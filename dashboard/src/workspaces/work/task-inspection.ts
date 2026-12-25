@@ -18,7 +18,10 @@ import type { ApiError } from '../../core/transport'
 import { formatRelativeTime } from '../../lib/format-time'
 import { err, ok, type Result } from '../../lib/result'
 import { readTaskItem, taskTopics } from './task-sources'
-import { asNonEmptyString, isRecord, type TaskItem } from './types'
+import { type TaskItem } from './types'
+import { isRecord } from '../../lib/type-guards'
+import { asNonEmptyString } from '../../lib/json-coerce'
+import { decodeFailed } from '../../core/transport'
 
 const taskInspectionQuery = graphql`
   query TaskInspectionQuery($taskId: String!) {
@@ -68,10 +71,6 @@ type InspectionAnswer = TaskInspectionQuery['response']['taskInspection']
  *  characters the server answers for the longer id. */
 const SERVER_BLANK_ENDS = /^[ \t\n\f\r]+|[ \t\n\f\r]+$/g
 
-function decodeFailure(message: string): ApiError {
-  return { kind: 'decode', status: 200, code: 'decode_failed', message, retryable: false }
-}
-
 /** The server's word for a lookup it could not make, kept as it wrote it. */
 function refused(code: string, detail: string): ApiError {
   return { kind: 'server', status: 200, code, message: detail, retryable: false }
@@ -95,21 +94,21 @@ function inspectionOf(answer: InspectionAnswer, asked: string): Result<TaskInspe
   switch (answer.__typename) {
     case 'TaskInspectionBacklog':
     case 'TaskInspectionArchive': {
-      if (answer.taskId !== asked) return err(decodeFailure('Task 조회 응답이 다른 Task를 가리킵니다.'))
+      if (answer.taskId !== asked) return err(decodeFailed('Task 조회 응답이 다른 Task를 가리킵니다.'))
       const task = readTaskItem(answer.task)
-      if (task === null || task.id !== asked) return err(decodeFailure('Task 조회 응답의 Task를 읽을 수 없습니다.'))
+      if (task === null || task.id !== asked) return err(decodeFailed('Task 조회 응답의 Task를 읽을 수 없습니다.'))
       return ok({ observation: answer.__typename === 'TaskInspectionBacklog' ? 'backlog' : 'archive', task })
     }
     case 'TaskInspectionDeletionRecorded': {
-      if (answer.taskId !== asked) return err(decodeFailure('Task 조회 응답이 다른 Task를 가리킵니다.'))
+      if (answer.taskId !== asked) return err(decodeFailed('Task 조회 응답이 다른 Task를 가리킵니다.'))
       // The store takes any request time that is not blank, so this does too.
       const requestedAt = asNonEmptyString(answer.requestedAt)
       const cleanup = cleanupOf(answer.cleanup)
-      if (requestedAt === null || cleanup === null) return err(decodeFailure('Task 조회 응답의 삭제 기록을 읽을 수 없습니다.'))
+      if (requestedAt === null || cleanup === null) return err(decodeFailed('Task 조회 응답의 삭제 기록을 읽을 수 없습니다.'))
       return ok({ observation: 'deletion_recorded', requestedAt, cleanup })
     }
     case 'TaskInspectionNotObserved':
-      if (answer.taskId !== asked) return err(decodeFailure('Task 조회 응답이 다른 Task를 가리킵니다.'))
+      if (answer.taskId !== asked) return err(decodeFailed('Task 조회 응답이 다른 Task를 가리킵니다.'))
       return ok({ observation: 'not_observed' })
     case 'TaskInspectionInvalidRequest':
       return err(refused('task_inspection_invalid_request', answer.detail))
@@ -117,7 +116,7 @@ function inspectionOf(answer: InspectionAnswer, asked: string): Result<TaskInspe
       return err(refused('task_inspection_unavailable', answer.detail))
     default: {
       const unnamed: '%other' = answer.__typename
-      return err(decodeFailure(`Task 조회 응답이 모르는 위치를 말합니다 (${String(unnamed)}).`))
+      return err(decodeFailed(`Task 조회 응답이 모르는 위치를 말합니다 (${String(unnamed)}).`))
     }
   }
 }
@@ -133,7 +132,7 @@ export async function readTaskInspection(
   // An answer without the union is a broken contract. The check reads an
   // `unknown` alias so the switch below keeps the generated type.
   const answered: unknown = res.value.taskInspection
-  if (!isRecord(answered)) return err(decodeFailure('Task 조회 응답 형식이 잘못되었습니다.'))
+  if (!isRecord(answered)) return err(decodeFailed('Task 조회 응답 형식이 잘못되었습니다.'))
   return inspectionOf(res.value.taskInspection, taskId.replace(SERVER_BLANK_ENDS, ''))
 }
 

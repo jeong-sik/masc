@@ -8,7 +8,7 @@
  */
 
 import type { ObserverFrame } from '../core/observer'
-import { apiGet, apiMutate, type ApiError } from '../core/transport'
+import { type ApiError, apiGet, apiMutate, decodeFailed } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
 import {
   DOCUMENT_RENDERER_SETUP_COMMAND,
@@ -17,6 +17,8 @@ import {
   type AttachmentRef,
   type DocumentFormat,
 } from './attachments'
+import { isRecord } from '../lib/type-guards'
+import { asSafeInt } from '../lib/json-coerce'
 
 export interface DraftTarget {
   readonly artifact_id: string
@@ -647,20 +649,12 @@ export function buildAuthorBodyPayload(prev: DraftBlockBody, editedText: string)
 
 // ── Strict Wire Decoders ──────────────────────────────────────────────────
 
-function isRec(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
-}
-
 function asStr(v: unknown): string | null {
   return typeof v === 'string' ? v : null
 }
 
-function asInt(v: unknown): number | null {
-  return typeof v === 'number' && Number.isSafeInteger(v) ? v : null
-}
-
 function decodeTarget(raw: unknown): DraftTarget | null {
-  if (!isRec(raw)) return null
+  if (!isRecord(raw)) return null
   const artifact_id = asStr(raw.artifact_id)
   const generation = asStr(raw.generation)
   if (!artifact_id || !generation) return null
@@ -671,7 +665,7 @@ function decodeInline(raw: unknown): readonly InlineSpan[] | null {
   if (!Array.isArray(raw)) return null
   const spans: InlineSpan[] = []
   for (const item of raw) {
-    if (!isRec(item)) return null
+    if (!isRecord(item)) return null
     if (item.kind === 'text' && typeof item.text === 'string') {
       spans.push({ kind: 'text', text: item.text })
     } else if (item.kind === 'mention' && typeof item.keeper === 'string') {
@@ -695,7 +689,7 @@ function decodeInlineList(raw: unknown): readonly (readonly InlineSpan[])[] | nu
 }
 
 export function decodeDraftBlockBody(raw: unknown): DraftBlockBody | null {
-  if (!isRec(raw)) return null
+  if (!isRecord(raw)) return null
   const kind = asStr(raw.kind)
   switch (kind) {
     case 'heading': {
@@ -719,7 +713,7 @@ export function decodeDraftBlockBody(raw: unknown): DraftBlockBody | null {
       if (!Array.isArray(raw.items)) return null
       const items: ChecklistItem[] = []
       for (const it of raw.items) {
-        if (!isRec(it) || typeof it.checked !== 'boolean') return null
+        if (!isRecord(it) || typeof it.checked !== 'boolean') return null
         const text = decodeInline(it.text)
         if (!text) return null
         items.push({ checked: it.checked, text })
@@ -768,7 +762,7 @@ export function decodeDraftBlockBody(raw: unknown): DraftBlockBody | null {
       const id = asStr(raw.id)
       let start_sec: number | null = null
       if (raw.start_sec !== null && raw.start_sec !== undefined) {
-        start_sec = asInt(raw.start_sec)
+        start_sec = asSafeInt(raw.start_sec)
         if (start_sec === null) return null
       }
       return id ? { kind: 'youtube', id, start_sec } : null
@@ -785,7 +779,7 @@ export function decodeDraftBlockBody(raw: unknown): DraftBlockBody | null {
 }
 
 export function decodeDraftBlock(raw: unknown): DraftBlock | null {
-  if (!isRec(raw)) return null
+  if (!isRecord(raw)) return null
   const id = asStr(raw.id)
   let parent: string | null = null
   if (raw.parent !== null && raw.parent !== undefined) {
@@ -793,7 +787,7 @@ export function decodeDraftBlock(raw: unknown): DraftBlock | null {
     if (parent === null) return null
   }
   const body = decodeDraftBlockBody(raw.body)
-  const rev = asInt(raw.rev)
+  const rev = asSafeInt(raw.rev)
   const edited_by = asStr(raw.edited_by)
   const edited_at = asStr(raw.edited_at)
   if (!id || !body || rev === null || edited_by === null || edited_at === null) return null
@@ -801,7 +795,7 @@ export function decodeDraftBlock(raw: unknown): DraftBlock | null {
 }
 
 function decodeMentionDelivery(raw: unknown): MentionDeliveryStatus | null {
-  if (!isRec(raw)) return null
+  if (!isRecord(raw)) return null
   const kind = asStr(raw.kind)
   const validKinds: readonly MentionDeliveryKind[] = [
     'passive', 'pending', 'accepted', 'already_accepted',
@@ -815,7 +809,7 @@ function decodeMentionDelivery(raw: unknown): MentionDeliveryStatus | null {
 }
 
 function decodeMentionReceipt(raw: unknown): DraftMentionReceipt | null {
-  if (!isRec(raw)) return null
+  if (!isRecord(raw)) return null
   const keeper = asStr(raw.keeper)
   const request_id = asStr(raw.request_id)
   if (!keeper || !request_id) return null
@@ -828,17 +822,17 @@ function decodeMentionReceipt(raw: unknown): DraftMentionReceipt | null {
 }
 
 function decodeAnchorState(raw: unknown): DraftAnchorState | null {
-  if (!isRec(raw)) return null
+  if (!isRecord(raw)) return null
   switch (raw.state) {
     case 'anchored': {
-      const start = asInt(raw.start)
-      const stop = asInt(raw.stop)
+      const start = asSafeInt(raw.start)
+      const stop = asSafeInt(raw.stop)
       return start !== null && stop !== null ? { state: 'anchored', start, stop } : null
     }
     case 'anchor_lost':
       return { state: 'anchor_lost' }
     case 'anchor_ambiguous': {
-      const matches = asInt(raw.matches)
+      const matches = asSafeInt(raw.matches)
       return matches !== null && matches >= 2 ? { state: 'anchor_ambiguous', matches } : null
     }
     case 'block_gone':
@@ -849,7 +843,7 @@ function decodeAnchorState(raw: unknown): DraftAnchorState | null {
 }
 
 function decodeThread(raw: unknown): DraftThread | null {
-  if (!isRec(raw) || !isRec(raw.anchor)) return null
+  if (!isRecord(raw) || !isRecord(raw.anchor)) return null
   const id = asStr(raw.id)
   const block = asStr(raw.anchor.block)
   const quote = asStr(raw.anchor.quote)
@@ -871,7 +865,7 @@ function decodeThread(raw: unknown): DraftThread | null {
   if (raw.replies !== undefined) {
     if (!Array.isArray(raw.replies)) return null
     for (const r of raw.replies) {
-      if (!isRec(r)) return null
+      if (!isRecord(r)) return null
       const rid = asStr(r.id)
       const actor = asStr(r.actor)
       const at = asStr(r.at)
@@ -900,8 +894,8 @@ function decodeThread(raw: unknown): DraftThread | null {
   if (raw.answers !== undefined) {
     if (!Array.isArray(raw.answers)) return null
     for (const a of raw.answers) {
-      if (!isRec(a)) return null
-      const rev = asInt(a.draft_revision)
+      if (!isRecord(a)) return null
+      const rev = asSafeInt(a.draft_revision)
       const actor = asStr(a.actor)
       const at = asStr(a.at)
       if (rev === null || !actor || !at) return null
@@ -929,7 +923,7 @@ function decodeThread(raw: unknown): DraftThread | null {
     mentions,
     proposal: asStr(raw.proposal),
     proposal_status: pstatus,
-    applied_revision: asInt(raw.applied_revision),
+    applied_revision: asSafeInt(raw.applied_revision),
     status: raw.status,
     replies,
     answers,
@@ -946,10 +940,10 @@ export function parseDraftExportFormat(raw: unknown): DraftExportFormat | null {
 }
 
 export function decodeDraftExportReceipt(raw: unknown): DraftExportReceipt | null {
-  if (!isRec(raw)) return null
+  if (!isRecord(raw)) return null
   const format = parseDraftExportFormat(raw.format)
   const attachment = asStr(raw.attachment)?.trim() ?? ''
-  const draft_revision = asInt(raw.draft_revision)
+  const draft_revision = asSafeInt(raw.draft_revision)
   const actor = asStr(raw.actor)?.trim() ?? ''
   const at = asStr(raw.at)?.trim() ?? ''
   if (!format || !attachment || draft_revision === null || draft_revision < 0 || !actor || !at) {
@@ -971,16 +965,16 @@ function decodeDraftExportReceiptList(raw: unknown, allowOmitted: boolean): read
 }
 
 export function decodePublishedArtifactSummary(raw: unknown): PublishedArtifactSummary | null {
-  if (!isRec(raw)) return null
+  if (!isRecord(raw)) return null
   const id = asStr(raw.id)?.trim() ?? ''
   const title = asStr(raw.title)?.trim() ?? ''
-  const revision = asInt(raw.revision)
+  const revision = asSafeInt(raw.revision)
   if (!id || !title || revision === null || revision < 1) return null
   if (raw.format !== 'markdown' && raw.format !== 'html') return null
-  const bodyObj = isRec(raw.body) ? raw.body : null
-  const blobObj = bodyObj && isRec(bodyObj._blob) ? bodyObj._blob : bodyObj
+  const bodyObj = isRecord(raw.body) ? raw.body : null
+  const blobObj = bodyObj && isRecord(bodyObj._blob) ? bodyObj._blob : bodyObj
   const sha256 = (blobObj ? asStr(blobObj.sha256)?.trim() : null) || asStr(raw.sha256)?.trim() || ''
-  const bytes = blobObj ? asInt(blobObj.bytes) : asInt(raw.bytes)
+  const bytes = blobObj ? asSafeInt(blobObj.bytes) : asSafeInt(raw.bytes)
   const taskId = asStr(raw.task_id)?.trim() || null
   const goalId = asStr(raw.goal_id)?.trim() || null
   const url = asStr(raw.url)?.trim() || null
@@ -1001,11 +995,11 @@ export function decodePublishedArtifactSummary(raw: unknown): PublishedArtifactS
 }
 
 export function decodeDraftReadView(raw: unknown): DraftReadView | null {
-  if (!isRec(raw)) return null
+  if (!isRecord(raw)) return null
   const target = decodeTarget(raw.target)
-  const base_publication = asInt(raw.base_publication)
+  const base_publication = asSafeInt(raw.base_publication)
   const base_sha256 = asStr(raw.base_sha256)
-  const rev = asInt(raw.rev)
+  const rev = asSafeInt(raw.rev)
   const next_request_id = asStr(raw.next_request_id) ?? generateUuidV7()
   if (!target || base_publication === null || !base_sha256 || rev === null) return null
 
@@ -1022,7 +1016,7 @@ export function decodeDraftReadView(raw: unknown): DraftReadView | null {
   if (!exports) return null
 
   if (raw.mode === 'delta') {
-    const from_rev = asInt(raw.from_rev)
+    const from_rev = asSafeInt(raw.from_rev)
     if (from_rev === null || !Array.isArray(raw.changed_blocks) || !Array.isArray(raw.deleted_blocks) || !Array.isArray(raw.block_order)) {
       return null
     }
@@ -1073,7 +1067,7 @@ export function decodeDraftReadView(raw: unknown): DraftReadView | null {
 }
 
 function decodeHunk(raw: unknown): DraftHunk | null {
-  if (!isRec(raw)) return null
+  if (!isRecord(raw)) return null
   const strList = (v: unknown) =>
     Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v as string[]) : null
   if (raw.kind === 'same') {
@@ -1090,7 +1084,7 @@ function decodeHunk(raw: unknown): DraftHunk | null {
 }
 
 function decodeBlockConflict(raw: unknown): DraftBlockConflict | null {
-  if (!isRec(raw) || !isRec(raw.reason)) return null
+  if (!isRecord(raw) || !isRecord(raw.reason)) return null
   const block = asStr(raw.block)
   const kind = asStr(raw.reason.kind)
   if (!block || !kind) return null
@@ -1123,10 +1117,10 @@ function decodeBlockConflict(raw: unknown): DraftBlockConflict | null {
 }
 
 export function decodeDraftSaveResult(raw: unknown): DraftSaveResult | null {
-  if (!isRec(raw)) return null
+  if (!isRecord(raw)) return null
   switch (raw.status) {
     case 'saved': {
-      const rev = asInt(raw.rev)
+      const rev = asSafeInt(raw.rev)
       if (rev === null || !Array.isArray(raw.blocks)) return null
       const blocks: DraftBlock[] = []
       for (const b of raw.blocks) {
@@ -1151,7 +1145,7 @@ export function decodeDraftSaveResult(raw: unknown): DraftSaveResult | null {
       }
     }
     case 'conflict': {
-      const current_rev = asInt(raw.current_rev)
+      const current_rev = asSafeInt(raw.current_rev)
       if (current_rev === null || !Array.isArray(raw.conflicts)) return null
       const conflicts: DraftBlockConflict[] = []
       for (const c of raw.conflicts) {
@@ -1235,24 +1229,20 @@ export function applyDraftDelta(current: DraftFullView, delta: DraftDeltaView): 
  * scoped to `["artifact", artifactId]`.
  */
 export function isArtifactDraftInvalidation(frame: ObserverFrame, artifactId: string): boolean {
-  if (!isRec(frame.data)) return false
-  const payload = isRec(frame.data.payload) ? frame.data.payload : frame.data
+  if (!isRecord(frame.data)) return false
+  const payload = isRecord(frame.data.payload) ? frame.data.payload : frame.data
   if (payload.topic !== 'artifact_draft') return false
   const scope = payload.scope
   if (Array.isArray(scope) && scope.length === 2 && scope[0] === 'artifact' && scope[1] === artifactId) {
     return true
   }
-  if (isRec(scope) && scope.kind === 'Artifact' && scope.value === artifactId) {
+  if (isRecord(scope) && scope.kind === 'Artifact' && scope.value === artifactId) {
     return true
   }
   return false
 }
 
 // ── HTTP API Client Functions ─────────────────────────────────────────────
-
-function decodeError(message: string): ApiError {
-  return { kind: 'decode', status: null, code: 'decode_error', message, retryable: false }
-}
 
 export async function openArtifactDraft(
   artifactId: string,
@@ -1268,7 +1258,7 @@ export async function openArtifactDraft(
   if (!res.ok) return res
   const view = decodeDraftReadView(res.value)
   if (!view || view.mode !== 'full') {
-    return err(decodeError('초안 열기 응답을 해석할 수 없습니다.'))
+    return err(decodeFailed('초안 열기 응답을 해석할 수 없습니다.'))
   }
   return ok(view)
 }
@@ -1286,7 +1276,7 @@ export async function fetchArtifactDraft(
   if (!res.ok) return res
   const view = decodeDraftReadView(res.value)
   if (!view) {
-    return err(decodeError('초안 조회 응답을 해석할 수 없습니다.'))
+    return err(decodeFailed('초안 조회 응답을 해석할 수 없습니다.'))
   }
   return ok(view)
 }
@@ -1322,7 +1312,7 @@ export async function saveArtifactDraft(
   }
   const decoded = decodeDraftSaveResult(res.value)
   if (!decoded) {
-    return err(decodeError('초안 저장 응답을 해석할 수 없습니다.'))
+    return err(decodeFailed('초안 저장 응답을 해석할 수 없습니다.'))
   }
   return ok(decoded)
 }
@@ -1344,9 +1334,9 @@ export async function sendArtifactDiscussion(
   if (!res.ok) return res
   const view = decodeDraftReadView(res.value)
   if (!view || view.mode !== 'full') {
-    return err(decodeError('초안 댓글 응답을 해석할 수 없습니다.'))
+    return err(decodeFailed('초안 댓글 응답을 해석할 수 없습니다.'))
   }
-  const rawRec = isRec(res.value) ? res.value : {}
+  const rawRec = isRecord(res.value) ? res.value : {}
   const mention_deliveries: DraftMentionReceipt[] = []
   if (Array.isArray(rawRec.mention_deliveries)) {
     for (const item of rawRec.mention_deliveries) {
@@ -1378,12 +1368,12 @@ export async function publishArtifactDraft(
     { signal },
   )
   const raw = res.ok ? res.value : res.error.body
-  if (isRec(raw)) {
+  if (isRecord(raw)) {
     if (raw.status === 'published') {
       const target = decodeTarget(raw.target)
-      const base_publication = asInt(raw.base_publication)
+      const base_publication = asSafeInt(raw.base_publication)
       const base_sha256 = asStr(raw.base_sha256)
-      const rev = asInt(raw.rev)
+      const rev = asSafeInt(raw.rev)
       if (target && base_publication !== null && base_sha256 && rev !== null) {
         return ok({
           status: 'published',
@@ -1399,14 +1389,14 @@ export async function publishArtifactDraft(
     if (raw.status === 'publication_moved') {
       return ok({
         status: 'publication_moved',
-        latest: asInt(raw.latest) ?? 0,
+        latest: asSafeInt(raw.latest) ?? 0,
         message: asStr(raw.error) ?? '외부에서 새 리비전이 발행되었습니다.',
       })
     }
     if (raw.status === 'base_uncertain') {
       return ok({
         status: 'base_uncertain',
-        publication: asInt(raw.publication) ?? 0,
+        publication: asSafeInt(raw.publication) ?? 0,
         message: asStr(raw.error) ?? '발행은 완료되었지만 초안 기준 갱신이 불확실합니다. 재시도해 복구하세요.',
       })
     }
@@ -1431,8 +1421,8 @@ function extractStructuredErrorDetails(error: ApiError): {
   readonly setupCommand: string | null
   readonly target: DraftTarget | null
 } {
-  const body = isRec(error.body) ? error.body : null
-  const nested = body && isRec(body.error) ? body.error : null
+  const body = isRecord(error.body) ? error.body : null
+  const nested = body && isRecord(body.error) ? body.error : null
   const code =
     (nested ? asStr(nested.code) : null)
     ?? (body ? asStr(body.code) : null)
@@ -1452,9 +1442,9 @@ function extractStructuredErrorDetails(error: ApiError): {
 }
 
 export function decodeDraftExportSuccess(raw: unknown): Extract<DraftExportResult, { readonly status: 'exported' }> | null {
-  if (!isRec(raw) || raw.status !== 'exported') return null
+  if (!isRecord(raw) || raw.status !== 'exported') return null
   const format = parseDraftExportFormat(raw.format)
-  const draft_revision = asInt(raw.draft_revision)
+  const draft_revision = asSafeInt(raw.draft_revision)
   const attachment = decodeAttachmentRef(raw.attachment)
   const receipt = decodeDraftExportReceipt(raw.export)
   const exports = decodeDraftExportReceiptList(raw.exports, false)
@@ -1527,13 +1517,13 @@ export async function exportArtifactDraft(
   }
   const decoded = decodeDraftExportSuccess(res.value)
   if (!decoded) {
-    return err(decodeError('문서 내보내기 응답을 해석할 수 없습니다.'))
+    return err(decodeFailed('문서 내보내기 응답을 해석할 수 없습니다.'))
   }
   return ok(decoded)
 }
 
 export function decodeDraftImportSuccess(raw: unknown): Extract<DraftImportResult, { readonly status: 'imported' }> | null {
-  if (!isRec(raw) || raw.status !== 'imported') return null
+  if (!isRecord(raw) || raw.status !== 'imported') return null
   const source_attachment_id = asStr(raw.source_attachment_id)?.trim() ?? ''
   const source_format = parseDocumentFormat(raw.source_format)
   const artifact = decodePublishedArtifactSummary(raw.artifact)
@@ -1577,7 +1567,7 @@ export async function importDocumentToArtifactDraft(
   if (!res.ok) {
     const details = extractStructuredErrorDetails(res.error)
     const failureBody = res.error.body
-    if (isRec(failureBody)) {
+    if (isRecord(failureBody)) {
       const artifact = decodePublishedArtifactSummary(failureBody.artifact)
       if (artifact?.format === 'markdown'
         && failureBody.artifact_id === artifact.id
@@ -1627,7 +1617,7 @@ export async function importDocumentToArtifactDraft(
   }
   const decoded = decodeDraftImportSuccess(res.value)
   if (!decoded) {
-    return err(decodeError('문서 가져오기 응답을 해석할 수 없습니다.'))
+    return err(decodeFailed('문서 가져오기 응답을 해석할 수 없습니다.'))
   }
   return ok(decoded)
 }

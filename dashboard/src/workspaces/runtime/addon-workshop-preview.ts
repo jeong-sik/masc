@@ -2,11 +2,11 @@ import { createContext, useContext, useLayoutEffect, useRef, useState, type Reac
 import { authSession, canManageWorkspaceContent, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { randomUuid } from '../../lib/uuid'
-import { isJsonRecord } from '../../lib/wire-decode'
 import { callOperator, currentAdmin } from './addon-operator'
 import { MAX_PREVIEW_BASE64, previewSchema, type Progress, type WorkshopDelivery, type WorkshopRun } from './addon-workshop-model'
 import type { QuestionTarget } from './addon-workshop-request'
 import { isServingWorker } from './types'
+import { isRecord } from '../../lib/type-guards'
 
 const checks = { pending: '대기', passed: '통과', failed: '수정 필요', unknown: '미확인' }
 const uploads = { pending: '대기', uploaded: '전송 완료', not_submitted: '미제출', unconfirmed: '미확인', disabled: '꺼짐' }
@@ -75,7 +75,7 @@ function PageFrame({ page, epoch, phone, failed }: {
     }
     const receive = (event: MessageEvent<unknown>) => {
       if (event.source !== node.contentWindow || event.origin !== 'null' ||
-        !isJsonRecord(event.data) || event.data.kind !== 'masc-workshop-frame-v1' ||
+        !isRecord(event.data) || event.data.kind !== 'masc-workshop-frame-v1' ||
         event.data.id !== id || event.ports.length !== 1 || !currentAdmin(epoch)) return
       disconnect()
       const port = event.ports[0]!
@@ -101,7 +101,7 @@ async function readPreview(target: QuestionTarget, { run, revision }: Selection,
   const response = await callOperator(epoch, signal, address, { mode: 'invoke', arguments: {
     tool: 'workshop_preview_v1', arguments: { operation: 'read', run, expected_revision: revision },
   } })
-  if (!response || !isJsonRecord(response.result)) return 'unavailable'
+  if (!response || !isRecord(response.result)) return 'unavailable'
   const r = response.result
   if (response.status === 'failed_before_effect') {
     if (r.code === 'stale_preview') return 'stale'

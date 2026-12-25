@@ -27,7 +27,7 @@ import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from
 import { noticeNamesFor } from '../../core/observer-notice'
 import { resourceCache } from '../../core/resource-cache'
 import { SERVER_BOOTING_CODE } from '../../core/server-boot'
-import { apiMutate, type ApiError } from '../../core/transport'
+import { type ApiError, apiMutate, decodeFailed } from '../../core/transport'
 import { earliestFirst } from '../../lib/earliest-first'
 import { formatDuration } from '../../lib/format-time'
 import { ADMIN_DECISION_LOCKED, gateDecisionLabel, KEEPER_ANSWER_LOCKED } from '../../lib/gate-approval-labels'
@@ -126,15 +126,9 @@ async function readGateRequests(signal: AbortSignal): Promise<Result<ReadonlyMap
   if (!res.ok) return res
   const queue = res.value.approvalQueue
   if (queue.__typename !== 'DashboardGateApprovalQueueReady') {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'gate_queue_unavailable',
-      message: queue.__typename === 'DashboardGateApprovalQueueUnavailable'
+    return err(decodeFailed(queue.__typename === 'DashboardGateApprovalQueueUnavailable'
         ? queue.operatorDetail
-        : '응답에서 대기 목록을 확인할 수 없습니다.',
-      retryable: false,
-    })
+        : '응답에서 대기 목록을 확인할 수 없습니다.', 'gate_queue_unavailable'))
   }
   const requests = new Map<string, GateRequest>()
   for (const row of queue.items) {

@@ -25,6 +25,7 @@ import { fetchRelayQuery } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
 import { DataTable, RefreshButton, type DataTableColumn } from '../../components/primitives'
 import { formatCompactNumber, formatMs, formatPercent } from './types'
+import { decodeFailed } from '../../core/transport'
 
 /** The server holds a window to at most 168 hours (max_window_hours). */
 export const TOOL_QUALITY_MAX_WINDOW_HOURS = 168
@@ -123,13 +124,7 @@ function mapToolQualityData(
     || !Array.isArray(data.byRuntime)
     || !Array.isArray(data.failureCategories)
   ) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'invalid_tool_quality',
-      message: 'Query.toolQuality 응답 형식이 올바르지 않습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('Query.toolQuality 응답 형식이 올바르지 않습니다.', 'invalid_tool_quality'))
   }
   let window_hours: number | null
   switch (data.sampling) {
@@ -140,13 +135,7 @@ function mapToolQualityData(
       window_hours = null
       break
     default:
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'invalid_tool_quality',
-        message: `알 수 없는 toolQuality.sampling 값: ${String(data.sampling)}`,
-        retryable: false,
-      })
+      return err(decodeFailed(`알 수 없는 toolQuality.sampling 값: ${String(data.sampling)}`, 'invalid_tool_quality'))
   }
   return ok({
     generated_at: data.generatedAt,

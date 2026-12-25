@@ -5,9 +5,7 @@
  * error instead of being silently coerced to an empty collection.
  */
 
-export function isJsonRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
+import { isRecord } from './type-guards'
 
 export function describeWireType(value: unknown): string {
   if (value === null) return 'null'
@@ -16,7 +14,7 @@ export function describeWireType(value: unknown): string {
 }
 
 export function expectWireRecord(raw: unknown, context: string): Record<string, unknown> {
-  if (!isJsonRecord(raw)) {
+  if (!isRecord(raw)) {
     throw new Error(`${context}: JSON 객체가 필요합니다 (${describeWireType(raw)} 수신).`)
   }
   return raw
@@ -53,7 +51,7 @@ export function expectRequiredRecordField(
   context: string,
 ): Record<string, unknown> {
   const value = record[field]
-  if (!isJsonRecord(value)) {
+  if (!isRecord(value)) {
     throw new Error(`${context}: "${field}" 필드는 필수 객체입니다 (${describeWireType(value)} 수신).`)
   }
   return value
@@ -104,7 +102,7 @@ export function expectRecordElements<T>(
 ): readonly T[] {
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i]
-    if (!isJsonRecord(item)) {
+    if (!isRecord(item)) {
       throw new Error(`${context}: "${field}[${i}]" 항목은 객체여야 합니다 (${describeWireType(item)} 수신).`)
     }
   }

@@ -18,6 +18,7 @@
 
 import { apiGet, apiMutate, type ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
+import { isRecord } from '../../lib/type-guards'
 
 export interface SlackLink {
   readonly linkId: string
@@ -47,10 +48,6 @@ export interface SlackLinkCode {
 
 /** The start body that sends the browser back to this tab after Slack. */
 const RETURN_TO_DASHBOARD = Object.freeze({ return: 'dashboard' })
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
-}
 
 function nonEmptyString(v: unknown): string | null {
   return typeof v === 'string' && v.length > 0 ? v : null

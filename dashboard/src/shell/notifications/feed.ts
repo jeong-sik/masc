@@ -11,7 +11,7 @@ import { graphql } from 'relay-runtime'
 import { readKeeperAskResolutionRelay, readOpenKeeperAsks } from '../../api/keeper-asks-read'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
-import { apiGet, type ApiError } from '../../core/transport'
+import { type ApiError, apiGet, decodeFailed } from '../../core/transport'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { readInstantMs } from '../../lib/format-time'
 import { err, ok, type Result } from '../../lib/result'
@@ -27,6 +27,8 @@ import type {
   RuntimeAlertsFeed,
   TaskFeedItem,
 } from './diff'
+import { isRecord } from '../../lib/type-guards'
+import { firstLineTitle } from '../../lib/first-line-title'
 
 /** Refresh triggers may arrive several times a second; reads may not. */
 export const NOTIFICATION_FEED_TTL_MS = 15_000
@@ -104,10 +106,6 @@ const feedTasksQuery = graphql`
   }
 `
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 type RelayBoardFeedPost = FeedBoardPostsQuery['response']['boardPosts']['posts'][number]
 
 function mapFeedBoardPostKind(kind: RelayBoardFeedPost['postKind']): BoardPostItem['postKind'] {
@@ -126,19 +124,13 @@ function mapFeedBoardPostKind(kind: RelayBoardFeedPost['postKind']): BoardPostIt
   }
 }
 
-function firstLineTitleFallback(body: string): string {
-  const nl = body.indexOf('\n')
-  const firstLine = (nl === -1 ? body : body.slice(0, nl)).trim()
-  return firstLine.length > 0 ? firstLine.slice(0, 80) : '제목 없음'
-}
-
 function mapFeedBoardPost(raw: RelayBoardFeedPost): BoardFeedPost | null {
   const id = typeof raw.postId === 'string' ? raw.postId.trim() : ''
   const author = typeof raw.author === 'string' ? raw.author.trim() : ''
   if (!id || !author) return null
   const body = typeof raw.body === 'string' ? raw.body : ''
   const titleRaw = typeof raw.title === 'string' ? raw.title.trim() : ''
-  const title = titleRaw.length > 0 ? titleRaw : firstLineTitleFallback(body)
+  const title = titleRaw.length > 0 ? titleRaw : firstLineTitle(body)
   const commentCount = typeof raw.replyCount === 'number' && Number.isFinite(raw.replyCount)
     ? raw.replyCount
     : 0
@@ -158,13 +150,7 @@ async function fetchBoardFeed(signal: AbortSignal): Promise<Result<readonly Boar
   if (!res.ok) return res
   const rawPosts = res.value?.boardPosts?.posts
   if (!Array.isArray(rawPosts)) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'decode_failed',
-      message: 'Board 목록 응답 형식이 잘못되었습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('Board 목록 응답 형식이 잘못되었습니다.'))
   }
   const posts: BoardFeedPost[] = []
   for (const item of rawPosts) {
@@ -371,24 +357,12 @@ function mapTaskUnansweredRejection(
 function mapTasksFeedResponse(data: FeedTasksQuery['response']): Result<readonly TaskFeedItem[], ApiError> {
   const tasksResult = data?.tasks
   if (!tasksResult) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'decode_failed',
-      message: 'Task 목록 응답 형식이 잘못되었습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('Task 목록 응답 형식이 잘못되었습니다.'))
   }
   switch (tasksResult.__typename) {
     case 'TasksSnapshot': {
       if (!Array.isArray(tasksResult.currentTasks as unknown)) {
-        return err({
-          kind: 'decode',
-          status: 200,
-          code: 'decode_failed',
-          message: 'Task 목록 응답 형식이 잘못되었습니다.',
-          retryable: false,
-        })
+        return err(decodeFailed('Task 목록 응답 형식이 잘못되었습니다.'))
       }
       const tasks: TaskFeedItem[] = []
       for (const row of tasksResult.currentTasks) {
@@ -417,13 +391,7 @@ function mapTasksFeedResponse(data: FeedTasksQuery['response']): Result<readonly
       })
     default: {
       const unnamed: '%other' = tasksResult.__typename
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'invalid_tasks_union',
-        message: `알 수 없는 Task 응답 형식입니다: ${String(unnamed)}`,
-        retryable: false,
-      })
+      return err(decodeFailed(`알 수 없는 Task 응답 형식입니다: ${String(unnamed)}`, 'invalid_tasks_union'))
     }
   }
 }

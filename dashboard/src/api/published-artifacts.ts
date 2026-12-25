@@ -1,6 +1,6 @@
 import { graphql } from 'relay-runtime'
 import { fetchRelaySnapshot } from '../core/relay-environment'
-import { apiMutate, type ApiError } from '../core/transport'
+import { type ApiError, apiMutate, decodeFailed } from '../core/transport'
 import { PUBLISHED_ARTIFACT_ID_RE } from '../lib/keeper-media'
 import type { PublishedArtifactDetailQuery } from '../__generated__/PublishedArtifactDetailQuery.graphql'
 import type { PublishedArtifactsListQuery } from '../__generated__/PublishedArtifactsListQuery.graphql'
@@ -325,13 +325,7 @@ export async function fetchPublishedArtifactsGql(
   if (!res.ok) return res
   const result = res.value.publishedArtifacts
   if (!result) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'decode',
-      message: '아티팩트 목록 응답이 비어 있습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('아티팩트 목록 응답이 비어 있습니다.', 'decode'))
   }
   switch (result.__typename) {
     case 'PublishedArtifactsListing':
@@ -346,13 +340,7 @@ export async function fetchPublishedArtifactsGql(
       })
     default: {
       const unnamed: '%other' = result.__typename
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'decode',
-        message: `알 수 없는 아티팩트 목록 응답 형식입니다: ${String(unnamed)}`,
-        retryable: false,
-      })
+      return err(decodeFailed(`알 수 없는 아티팩트 목록 응답 형식입니다: ${String(unnamed)}`, 'decode'))
     }
   }
 }
@@ -382,13 +370,7 @@ export async function fetchPublishedArtifactGql(
   if (!res.ok) return res
   const result = res.value.publishedArtifact
   if (!result) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'decode',
-      message: '아티팩트 문서 응답이 비어 있습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('아티팩트 문서 응답이 비어 있습니다.', 'decode'))
   }
   switch (result.__typename) {
     case 'PublishedArtifactDocument':
@@ -427,13 +409,7 @@ export async function fetchPublishedArtifactGql(
       })
     default: {
       const unnamed: '%other' = result.__typename
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'decode',
-        message: `알 수 없는 아티팩트 문서 응답 형식입니다: ${String(unnamed)}`,
-        retryable: false,
-      })
+      return err(decodeFailed(`알 수 없는 아티팩트 문서 응답 형식입니다: ${String(unnamed)}`, 'decode'))
     }
   }
 }

@@ -15,6 +15,7 @@ import type {
 import { fetchRelayQuery, type FetchRelayQueryOptions } from '../core/relay-environment'
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
+import { decodeFailed } from '../core/transport'
 
 const runtimeMetricsReadQuery = graphql`
   query RuntimeMetricsReadQuery {
@@ -123,13 +124,7 @@ type WireRuntime = Extract<Wire, { readonly __typename: 'RuntimeMetricsReady' }>
 type WireCachedInput = WireRuntime['cachedInput']
 
 function undecodable(message: string): Result<never, ApiError> {
-  return err({
-    kind: 'decode',
-    status: 200,
-    code: 'invalid_runtime_metrics',
-    message: `Query.runtimeMetrics: ${message}`,
-    retryable: false,
-  })
+  return err(decodeFailed(`Query.runtimeMetrics: ${message}`, 'invalid_runtime_metrics'))
 }
 
 function cachedInput(wire: WireCachedInput): PairedCacheInput | null {

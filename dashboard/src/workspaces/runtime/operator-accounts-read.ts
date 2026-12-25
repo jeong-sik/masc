@@ -55,6 +55,7 @@ import type {
   StandingCause,
   StandingState,
 } from './types'
+import { decodeFailed } from '../../core/transport'
 
 const RUNTIME_ACCOUNTS_KEY = 'runtime:accounts'
 
@@ -185,13 +186,7 @@ type RelayUsageWindow = RelayUsageReported['windows'][number]
 type RelayStanding = NonNullable<RelayRuntimeAccount['standing']>
 
 function runtimeAccountsDecodeError(detail: string): ApiError {
-  return {
-    kind: 'decode',
-    status: 200,
-    code: 'invalid_runtime_accounts',
-    message: `Query.runtimeAccounts: ${detail}`,
-    retryable: false,
-  }
+  return decodeFailed(`Query.runtimeAccounts: ${detail}`, 'invalid_runtime_accounts')
 }
 
 function mapCredentialState(

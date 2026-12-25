@@ -11,7 +11,6 @@ import { html } from '../../lib/html'
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { apiMutate, currentSessionEpoch, isEpochCurrent, resourceCache } from '../../core'
 import { err, ok, type Result } from '../../lib/result'
-import { isJsonRecord } from '../../lib/wire-decode'
 import { pushShellToast } from '../../shell/shell-state'
 import { scheduleCancelFailure } from '../work/schedule-cancel-failure'
 import {
@@ -27,6 +26,7 @@ import {
   type ScheduleRow,
 } from '../work/schedule-observation'
 import { fetchScheduledAutomationPage } from '../work/schedule-relay'
+import { isRecord } from '../../lib/type-guards'
 
 export const SCHEDULE_CREATE_TOOL_PATH = '/api/v1/tools/masc_schedule_lane_act_create'
 export const SCHEDULE_UPDATE_TOOL_PATH = '/api/v1/tools/masc_schedule_lane_act_update'
@@ -112,7 +112,7 @@ export function parseLaneActionJson(raw: string): Result<Record<string, unknown>
   } catch {
     return err('action JSON 형식을 확인하세요.')
   }
-  return isJsonRecord(parsed) ? ok(parsed) : err('action은 JSON 객체({ ... })여야 합니다.')
+  return isRecord(parsed) ? ok(parsed) : err('action은 JSON 객체({ ... })여야 합니다.')
 }
 
 /** Build validated due + recurrence arguments matching `masc_schedule_lane_act_{create,update}.toml`. */
@@ -390,8 +390,8 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
         setFormError(message)
         return
       }
-      if (!isJsonRecord(res.value) || res.value.ok !== true) {
-        const detail = isJsonRecord(res.value) && typeof res.value.message === 'string' && res.value.message.trim() !== ''
+      if (!isRecord(res.value) || res.value.ok !== true) {
+        const detail = isRecord(res.value) && typeof res.value.message === 'string' && res.value.message.trim() !== ''
           ? res.value.message
           : '원장이 반환한 저장 결과를 확인할 수 없습니다.'
         setFormError(detail)

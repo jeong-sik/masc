@@ -9,14 +9,11 @@ import { formatTimestampKo } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { Fragment, useRef, useState, type RefObject, type SyntheticEvent } from 'react'
 import type { LaneAddonInstanceRow, LaneAddonReadingSpec } from './types'
+import { isRecord } from '../../lib/type-guards'
 
 const ROWS_PER_LANE = 5
 
 type Json = Record<string, unknown>
-
-function isRecord(value: unknown): value is Json {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 export type ReadingValue =
   | { readonly kind: 'value'; readonly text: string }

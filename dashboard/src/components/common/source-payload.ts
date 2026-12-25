@@ -1,4 +1,5 @@
-import { isJsonRecord } from '../../lib/wire-decode'
+import { isRecord } from '../../lib/type-guards'
+
 
 /**
  * A tool payload that names a file and carries some of its text: a Read
@@ -57,7 +58,7 @@ function parseJson(raw: string): unknown {
  */
 export function decodeSourcePayload(raw: string): DecodedSourcePayload | null {
   const value = parseJson(raw)
-  if (!isJsonRecord(value)) return null
+  if (!isRecord(value)) return null
   const path = stringField(value, 'file_path') ?? stringField(value, 'path')
   if (path === null) return null
   const oldText = stringField(value, 'old_string')

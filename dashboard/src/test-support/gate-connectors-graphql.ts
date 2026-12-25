@@ -4,6 +4,7 @@
  */
 import { isRecord } from '../lib/type-guards'
 import { parseGraphqlRequest } from './graphql-request'
+import { asNonEmptyString } from '../lib/json-coerce'
 
 export function isGateConnectorsRead(url: string): boolean {
   return parseGraphqlRequest(url)?.op === 'GateConnectorsReadQuery'
@@ -11,12 +12,6 @@ export function isGateConnectorsRead(url: string): boolean {
 
 export function isGateConnectorNamesRead(url: string): boolean {
   return parseGraphqlRequest(url)?.op === 'GateConnectorNamesReadQuery'
-}
-
-function nonBlankOrNull(v: unknown): string | null {
-  if (typeof v !== 'string') return null
-  const trimmed = v.trim()
-  return trimmed.length > 0 ? trimmed : null
 }
 
 function mapConnection(status: unknown, connected: boolean): string {
@@ -42,7 +37,7 @@ function bindingsFromRest(raw: Record<string, unknown>): Record<string, unknown>
   if (raw.binding_store_read_ok === false) {
     return {
       __typename: 'GateConnectorBindingsUnreadable',
-      reason: nonBlankOrNull(raw.binding_store_error) ?? 'unavailable',
+      reason: asNonEmptyString(raw.binding_store_error) ?? 'unavailable',
     }
   }
   const targets = Array.isArray(raw.configured_targets)
@@ -51,7 +46,7 @@ function bindingsFromRest(raw: Record<string, unknown>): Record<string, unknown>
         targetId: String(t.target_id ?? ''),
         keeperName: String(t.keeper_name ?? ''),
         stance: {
-          trigger: nonBlankOrNull(t.trigger),
+          trigger: asNonEmptyString(t.trigger),
           unmentioned: mapEnumUpper(t.unmentioned, 'PASSIVE'),
         },
       }))
@@ -88,7 +83,7 @@ export function gqlGateConnectorFromRest(raw: Record<string, unknown>): Record<s
     const directory = keepsRows && typeof raw.directory_state === 'string'
       ? {
           phase: mapEnumUpper(raw.directory_state, 'NOT_STARTED'),
-          botUserName: nonBlankOrNull(raw.bot_user_name),
+          botUserName: asNonEmptyString(raw.bot_user_name),
           guildCount: typeof raw.guild_count === 'number' ? raw.guild_count : 0,
           authenticationFailed: Array.isArray(raw.directory_authentication_failed)
             ? raw.directory_authentication_failed
@@ -107,16 +102,16 @@ export function gqlGateConnectorFromRest(raw: Record<string, unknown>): Record<s
                 phase: mapEnumUpper(a.phase, 'VERIFYING'),
                 connected: a.connected === true,
                 gatewayState: mapEnumUpper(a.gateway_state, 'DISCONNECTED'),
-                botUserId: nonBlankOrNull(a.bot_user_id),
-                botName: nonBlankOrNull(a.bot_name),
-                workspaceId: nonBlankOrNull(a.workspace_id),
-                workspaceName: nonBlankOrNull(a.workspace_name),
-                error: nonBlankOrNull(a.error),
+                botUserId: asNonEmptyString(a.bot_user_id),
+                botName: asNonEmptyString(a.bot_name),
+                workspaceId: asNonEmptyString(a.workspace_id),
+                workspaceName: asNonEmptyString(a.workspace_name),
+                error: asNonEmptyString(a.error),
                 grantedScopes: Array.isArray(a.granted_scopes) ? a.granted_scopes : null,
               }))
             : [],
           strayFiles: Array.isArray(rawSlackApps.stray_files) ? rawSlackApps.stray_files : [],
-          folderError: nonBlankOrNull(rawSlackApps.folder_error),
+          folderError: asNonEmptyString(rawSlackApps.folder_error),
         }
       : null
     gateway = {
@@ -160,9 +155,9 @@ export function gqlGateConnectorFromRest(raw: Record<string, unknown>): Record<s
     enabled: raw.enabled !== false,
     configState: {
       state: mapEnumUpper(cs.state, 'ENABLED'),
-      reason: nonBlankOrNull(cs.reason),
+      reason: asNonEmptyString(cs.reason),
     },
-    error: nonBlankOrNull(raw.error),
+    error: asNonEmptyString(raw.error),
     botTokenPresent: gateway === null && typeof raw.bot_token_present === 'boolean'
       ? raw.bot_token_present
       : null,

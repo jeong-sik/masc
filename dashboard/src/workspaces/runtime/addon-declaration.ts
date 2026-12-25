@@ -13,8 +13,8 @@ import {
   expectRequiredStringField,
   expectStringElements,
   expectWireRecord,
-  isJsonRecord,
 } from '../../lib/wire-decode'
+import { isRecord } from '../../lib/type-guards'
 
 export interface WebhookPort {
   readonly id: string
@@ -95,7 +95,7 @@ export function decodeDeclarationDocument(raw: unknown, context: string): Declar
     ),
     enabled: nullable(record, 'enabled', context, isBoolean, '불리언'),
     runId: nullable(record, 'run_id', context, isString, '문자열'),
-    binding: nullable(record, 'binding', context, isJsonRecord, '객체'),
+    binding: nullable(record, 'binding', context, isRecord, '객체'),
     webhookPorts: webhookPortsOf(record, context),
   }
 }

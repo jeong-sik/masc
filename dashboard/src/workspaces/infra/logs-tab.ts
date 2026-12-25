@@ -133,7 +133,7 @@ function parseLogEntriesFromPayload(raw: unknown): { reset: boolean; entries: Ti
   return { reset, entries: out }
 }
 
-function levelColor(level: TimelineLevel): string {
+export function levelColor(level: TimelineLevel): string {
   switch (level) {
     case 'ERROR': return 'var(--err-fg)'
     case 'WARN': return 'var(--warn-fg)'

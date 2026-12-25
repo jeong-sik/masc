@@ -11,6 +11,7 @@
 import { batch, computed, effect, signal, type ReadonlySignal } from '@preact/signals-react'
 import { DEFAULT_UI_LANG, parseUiLang, setUiLang, type UiLang } from './copy'
 import { persistentSignal } from './persisted-ui-signal'
+import { isRecord } from './type-guards'
 
 export const USER_PREFS_STORAGE_KEY = 'masc:user-prefs:v1'
 
@@ -123,10 +124,6 @@ export const DEFAULT_USER_PREFS: UserPrefs = {
   noiseSuppression: true,
   echoCancellation: true,
   autoGainControl: true,
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function pickEnum<T extends string>(

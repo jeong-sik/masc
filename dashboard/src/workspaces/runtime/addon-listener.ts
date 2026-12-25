@@ -1,5 +1,5 @@
 /** Private inbox fields travel on the operator port, never in a Lane observation. */
-import { isRecord } from '../../lib/type-guards'
+import { isNonBlank, isRecord } from '../../lib/type-guards'
 
 export interface ListenerMessage {
   readonly message_id: string
@@ -20,21 +20,17 @@ export interface ListenerPage {
   readonly newer: string | null
 }
 
-function valid(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().length > 0
-}
-
 export function listenerReceipt(raw: unknown, request: string): ListenerReceipt | null {
   if (!isRecord(raw) || raw.request_id !== request) return null
   const { message_id, kind, text, notification, state, answer, delivery } = raw
-  if (!valid(message_id) || !valid(text) || (kind !== 'question' && kind !== 'opinion')) return null
+  if (!isNonBlank(message_id) || !isNonBlank(text) || (kind !== 'question' && kind !== 'opinion')) return null
   if (notification !== 'pending' && notification !== 'sending' && notification !== 'retained'
     && notification !== 'manual' && notification !== 'unconfirmed') return null
   if (state === 'pending') {
     if (answer !== null || delivery !== null) return null
   } else {
     if (state !== 'answered' && state !== 'queued' && state !== 'spoken' && state !== 'unconfirmed') return null
-    if (!valid(answer) || delivery !== (state === 'answered' ? 'screen' : 'on_air')) return null
+    if (!isNonBlank(answer) || delivery !== (state === 'answered' ? 'screen' : 'on_air')) return null
   }
   return { request_id: request, message_id, kind, text, notification, state, answer }
 }
@@ -45,6 +41,6 @@ export function listenerPage(raw: unknown, request: string | null): ListenerPage
   if (!isRecord(raw)) return undefined
   const { older, newer } = raw
   const item = listenerReceipt(raw.item, request)
-  if (!item || (older !== null && !valid(older)) || (newer !== null && !valid(newer))) return undefined
+  if (!item || (older !== null && !isNonBlank(older)) || (newer !== null && !isNonBlank(newer))) return undefined
   return { item, older, newer }
 }

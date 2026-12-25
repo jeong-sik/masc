@@ -51,6 +51,8 @@ import type {
   KeeperResolvedApprovalDecision,
   KeeperSummaryAttemptDisposition,
 } from '../types/gate'
+import { asFiniteNumber, asNonEmptyString, asSafeInt } from '../lib/json-coerce'
+import { decodeFailed } from '../core/transport'
 
 const dashboardGateReadSummaryStatusFragment = graphql`
   fragment DashboardGateReadSummaryStatus_status on DashboardGateSummaryStatus @inline {
@@ -362,20 +364,6 @@ const IDENTITY_UNBOUND_DETAIL =
   'Exact-output terminalization stopped before an attempt identity was bound.'
 const PERSISTENCE_UNCERTAIN_DETAIL =
   'Exact-output terminalization durability is not confirmed.'
-
-function asNonEmptyString(value: unknown): string | null {
-  if (typeof value !== 'string') return null
-  const trimmed = value.trim()
-  return trimmed.length > 0 ? trimmed : null
-}
-
-function asFiniteNumber(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null
-}
-
-function asSafeInt(value: unknown): number | null {
-  return typeof value === 'number' && Number.isSafeInteger(value) ? value : null
-}
 
 export function mapRelayApprovalQueuePhase(
   phase: DashboardGateApprovalQueuePhase,
@@ -779,13 +767,7 @@ export async function readDashboardGateRaw(
   )
   if (!res.ok) return res
   if (!res.value?.dashboardGate) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'decode_failed',
-      message: 'Channel Gate 응답 형식이 잘못되었습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('Channel Gate 응답 형식이 잘못되었습니다.'))
   }
   return ok(res.value.dashboardGate)
 }

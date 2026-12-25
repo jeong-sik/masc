@@ -1,7 +1,8 @@
 // MASC Dashboard — Gate / HITL transport and normalization boundary.
 
 import { ApiRequestError, post } from './core'
-import { isRecord, asBoolean, asInt, asNullableString, asString } from '../components/common/normalize'
+import { asBoolean, asInt, asNonEmptyString, asString } from '../lib/json-coerce'
+import { isRecord } from '../lib/type-guards'
 import {
   asNullableIsoTimestamp,
   normalizeKeeperApprovalQueueItem,
@@ -242,8 +243,8 @@ function normalizeKeeperResolvedApprovalItem(raw: unknown): KeeperResolvedApprov
       : undefined
   const resolvedAt = asNullableIsoTimestamp(raw.resolved_at)
   const turnId = raw.turn_id === null ? null : asInt(raw.turn_id)
-  const taskId = raw.task_id === null ? null : asNullableString(raw.task_id)
-  const goalId = raw.goal_id === null ? null : asNullableString(raw.goal_id)
+  const taskId = raw.task_id === null ? null : asNonEmptyString(raw.task_id)
+  const goalId = raw.goal_id === null ? null : asNonEmptyString(raw.goal_id)
   const actor = raw.actor === null
     ? null
     : typeof raw.actor === 'string' && raw.actor.trim() !== ''
@@ -363,9 +364,9 @@ export function normalizeDashboardGate(raw: unknown): DashboardGateResponse {
       const record = isRecord(item) ? item : undefined
       approvalQueueViolations.push({
         index,
-        id: record ? asNullableString(record.id) : null,
-        keeper_name: record ? asNullableString(record.keeper_name) : null,
-        tool_name: record ? asNullableString(record.tool_name) : null,
+        id: record ? asNonEmptyString(record.id) : null,
+        keeper_name: record ? asNonEmptyString(record.keeper_name) : null,
+        tool_name: record ? asNonEmptyString(record.tool_name) : null,
       })
     })
     approvalQueue = accepted
@@ -398,9 +399,9 @@ export function normalizeDashboardGate(raw: unknown): DashboardGateResponse {
       const record = isRecord(item) ? item : undefined
       recentResolvedViolations.push({
         index,
-        id: record ? asNullableString(record.id) : null,
-        keeper_name: record ? asNullableString(record.keeper_name) : null,
-        tool_name: record ? asNullableString(record.tool_name) : null,
+        id: record ? asNonEmptyString(record.id) : null,
+        keeper_name: record ? asNonEmptyString(record.keeper_name) : null,
+        tool_name: record ? asNonEmptyString(record.tool_name) : null,
       })
     })
     recentResolved = accepted

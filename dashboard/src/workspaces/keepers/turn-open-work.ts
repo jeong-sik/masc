@@ -14,14 +14,8 @@ import type {
   TurnToolReach,
 } from './types'
 import { TURN_ACTIVITY_COPY } from '../../lib/copy'
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
-}
-
-function finiteNumber(v: unknown): number | null {
-  return typeof v === 'number' && Number.isFinite(v) ? v : null
-}
+import { isRecord } from '../../lib/type-guards'
+import { asFiniteNumber } from '../../lib/json-coerce'
 
 function nonNegativeInt(v: unknown): number | null {
   return typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null
@@ -76,8 +70,8 @@ function decodeCohort(v: unknown): { readonly ok: true; readonly value: TurnTool
 
 function decodeOpenActivity(raw: unknown): TurnOpenActivity | null {
   if (!isRecord(raw)) return null
-  const startedAt = finiteNumber(raw.started_at_unix)
-  const since = finiteNumber(raw.since_unix)
+  const startedAt = asFiniteNumber(raw.started_at_unix)
+  const since = asFiniteNumber(raw.since_unix)
   if (startedAt === null || since === null) return null
   if (raw.kind === 'response') {
     const channel = decodeChannel(raw.channel)

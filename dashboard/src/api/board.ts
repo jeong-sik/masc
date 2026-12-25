@@ -1,5 +1,6 @@
 
-import { isRecord, asNullableString, asString, asNumber, asInt } from '../components/common/normalize'
+import { asInt, asNonEmptyString, asNumber, asString } from '../lib/json-coerce'
+import { isRecord } from '../lib/type-guards'
 import { normalizeKeeperApprovalOrigin, normalizeKeeperApprovalContinuationChannel } from '../lib/keeper-approval-origin'
 import { decodeApprovalQueuePhase } from '../lib/gate-approval-labels'
 import type {
@@ -361,10 +362,10 @@ export function normalizeKeeperApprovalQueueItem(raw: unknown): KeeperApprovalQu
     requested_at: asNullableIsoTimestamp(raw.requested_at),
     waiting_s: asNumber(raw.waiting_s),
     turn_id: asInt(raw.turn_id),
-    task_id: asNullableString(raw.task_id),
-    goal_id: asNullableString(raw.goal_id),
+    task_id: asNonEmptyString(raw.task_id),
+    goal_id: asNonEmptyString(raw.goal_id),
     input: raw.input,
-    input_preview: asNullableString(raw.input_preview),
+    input_preview: asNonEmptyString(raw.input_preview),
     ...(typeof raw.input_masked === 'boolean' ? { input_masked: raw.input_masked } : {}),
     phase,
     summary_status: summaryStatus,

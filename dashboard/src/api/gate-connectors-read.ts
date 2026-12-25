@@ -53,6 +53,8 @@ import type {
   SlackAppRow,
   SlackAppsStatus,
 } from './schemas/gate-connectors'
+import { asNonEmptyString } from '../lib/json-coerce'
+import { decodeFailed } from '../core/transport'
 
 export const gateConnectorsReadQuery = graphql`
   query GateConnectorsReadQuery {
@@ -185,22 +187,6 @@ export interface GateConnectorNamesPage {
   readonly total: number
 }
 
-function decodeError(message: string): ApiError {
-  return {
-    kind: 'decode',
-    status: 200,
-    code: 'decode_failed',
-    message,
-    retryable: false,
-  }
-}
-
-function asNonBlank(value: unknown): string | null {
-  if (typeof value !== 'string') return null
-  const trimmed = value.trim()
-  return trimmed.length > 0 ? trimmed : null
-}
-
 // Channel_gate_discord_binding.canonical_string rejects OCaml String.trim
 // padding. Other whitespace (including NBSP) is part of the stored key and
 // must survive the round trip to unbind, even for a non-snowflake target.
@@ -212,17 +198,17 @@ function storedDiscordField(value: unknown): string | null {
 
 function asNullableNonBlank(value: string | null | undefined, label: string): Result<string | null, ApiError> {
   if (value == null) return ok(null)
-  const trimmed = asNonBlank(value)
-  if (trimmed === null) return err(decodeError(`${label} must be a non-blank string or null`))
+  const trimmed = asNonEmptyString(value)
+  if (trimmed === null) return err(decodeFailed(`${label} must be a non-blank string or null`))
   return ok(trimmed)
 }
 
 function asNonBlankList(values: readonly string[] | null | undefined, label: string): Result<readonly string[], ApiError> {
-  if (!Array.isArray(values)) return err(decodeError(`${label} must be an array`))
+  if (!Array.isArray(values)) return err(decodeFailed(`${label} must be an array`))
   const out: string[] = []
   for (const item of values) {
-    const trimmed = asNonBlank(item)
-    if (trimmed === null) return err(decodeError(`${label} contains a blank entry`))
+    const trimmed = asNonEmptyString(item)
+    if (trimmed === null) return err(decodeFailed(`${label} contains a blank entry`))
     out.push(trimmed)
   }
   return ok(out)
@@ -230,7 +216,7 @@ function asNonBlankList(values: readonly string[] | null | undefined, label: str
 
 function asNonNegativeInt(value: unknown, label: string): Result<number, ApiError> {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
-    return err(decodeError(`${label} must be a non-negative integer`))
+    return err(decodeFailed(`${label} must be a non-negative integer`))
   }
   return ok(value)
 }
@@ -248,7 +234,7 @@ function mapCredentialSource(
       return ok('none')
     default: {
       const unexpected: '%future added value' = source
-      return err(decodeError(`${connectorId}: unknown GateConnectorCredentialSource ${String(unexpected)}`))
+      return err(decodeFailed(`${connectorId}: unknown GateConnectorCredentialSource ${String(unexpected)}`))
     }
   }
 }
@@ -274,7 +260,7 @@ function mapGatewayState(
       return ok('failed')
     default: {
       const unexpected: '%future added value' = state
-      return err(decodeError(`${connectorId}: unknown GateConnectorGatewayState ${String(unexpected)}`))
+      return err(decodeFailed(`${connectorId}: unknown GateConnectorGatewayState ${String(unexpected)}`))
     }
   }
 }
@@ -294,7 +280,7 @@ function mapDirectoryPhase(
       return ok('partial')
     default: {
       const unexpected: '%future added value' = phase
-      return err(decodeError(`${connectorId}: unknown GateConnectorDirectoryPhase ${String(unexpected)}`))
+      return err(decodeFailed(`${connectorId}: unknown GateConnectorDirectoryPhase ${String(unexpected)}`))
     }
   }
 }
@@ -314,7 +300,7 @@ function mapSlackAppPhase(
       return ok('refused')
     default: {
       const unexpected: '%future added value' = phase
-      return err(decodeError(`${connectorId}: unknown GateConnectorSlackAppPhase ${String(unexpected)}`))
+      return err(decodeFailed(`${connectorId}: unknown GateConnectorSlackAppPhase ${String(unexpected)}`))
     }
   }
 }
@@ -329,15 +315,15 @@ function mapConfigState(
     case 'DISABLED':
       return ok({ state: 'disabled' })
     case 'INVALID': {
-      const reason = asNonBlank(configState.reason)
+      const reason = asNonEmptyString(configState.reason)
       if (reason === null) {
-        return err(decodeError(`${connectorId}: GateConnectorConfigState INVALID requires a reason`))
+        return err(decodeFailed(`${connectorId}: GateConnectorConfigState INVALID requires a reason`))
       }
       return ok({ state: 'invalid', reason })
     }
     default: {
       const unexpected: '%future added value' = configState.state
-      return err(decodeError(`${connectorId}: unknown GateConnectorConfigPhase ${String(unexpected)}`))
+      return err(decodeFailed(`${connectorId}: unknown GateConnectorConfigPhase ${String(unexpected)}`))
     }
   }
 }
@@ -355,7 +341,7 @@ function mapUnmentioned(
       return ok('ignore')
     default: {
       const unexpected: '%future added value' = unmentioned
-      return err(decodeError(`${connectorId}: unknown GateConnectorUnmentioned ${String(unexpected)}`))
+      return err(decodeFailed(`${connectorId}: unknown GateConnectorUnmentioned ${String(unexpected)}`))
     }
   }
 }
@@ -371,7 +357,7 @@ function mapTargetKind(
       return ok('server')
     default: {
       const unexpected: '%future added value' = kind
-      return err(decodeError(`${connectorId}: unknown GateConnectorTargetKind ${String(unexpected)}`))
+      return err(decodeFailed(`${connectorId}: unknown GateConnectorTargetKind ${String(unexpected)}`))
     }
   }
 }
@@ -389,7 +375,7 @@ function mapImessagePollState(
       return ok('degraded')
     default: {
       const unexpected: '%future added value' = state
-      return err(decodeError(`${connectorId}: unknown GateConnectorImessagePollState ${String(unexpected)}`))
+      return err(decodeFailed(`${connectorId}: unknown GateConnectorImessagePollState ${String(unexpected)}`))
     }
   }
 }
@@ -405,7 +391,7 @@ function mapImessageReplyMode(
       return ok('source-chat')
     default: {
       const unexpected: '%future added value' = mode
-      return err(decodeError(`${connectorId}: unknown GateConnectorImessageReplyMode ${String(unexpected)}`))
+      return err(decodeFailed(`${connectorId}: unknown GateConnectorImessageReplyMode ${String(unexpected)}`))
     }
   }
 }
@@ -421,8 +407,8 @@ function decodeGateway(
   if (!state.ok) return state
   // The gateway matches the stored user_only suffix verbatim.
   const triggerPolicy = gateway.triggerPolicy
-  if (asNonBlank(triggerPolicy) === null) {
-    return err(decodeError(`${connectorId}: gateway.triggerPolicy must be non-blank`))
+  if (asNonEmptyString(triggerPolicy) === null) {
+    return err(decodeFailed(`${connectorId}: gateway.triggerPolicy must be non-blank`))
   }
 
   let directory: ServerDirectory | null = null
@@ -449,8 +435,8 @@ function decodeGateway(
       if (!phase.ok) return phase
       const appGatewayState = mapGatewayState(app.gatewayState, connectorId)
       if (!appGatewayState.ok) return appGatewayState
-      const keeper_name = asNonBlank(app.keeperName)
-      if (keeper_name === null) return err(decodeError(`${connectorId}: slackApps row has a blank keeperName`))
+      const keeper_name = asNonEmptyString(app.keeperName)
+      if (keeper_name === null) return err(decodeFailed(`${connectorId}: slackApps row has a blank keeperName`))
       const bot_user_id = asNullableNonBlank(app.botUserId, `${connectorId}.slackApps.botUserId`)
       if (!bot_user_id.ok) return bot_user_id
       const workspace_id = asNullableNonBlank(app.workspaceId, `${connectorId}.slackApps.workspaceId`)
@@ -509,7 +495,7 @@ function decodeBindingShape(
       return ok('stanced_targets')
     default: {
       const unexpected: '%future added value' = shape
-      return err(decodeError(`${connectorId}: unknown GateConnectorBindingShape ${String(unexpected)}`))
+      return err(decodeFailed(`${connectorId}: unknown GateConnectorBindingShape ${String(unexpected)}`))
     }
   }
 }
@@ -530,16 +516,16 @@ function decodeBindings(
 ): Result<DecodedBindings, ApiError> {
   if (rawBindings == null && rawShape == null) return ok({ bindings: null, targets: null })
   if (rawBindings == null || rawShape == null) {
-    return err(decodeError(`${connectorId}: bindings and bindingShape must be both present or both null`))
+    return err(decodeFailed(`${connectorId}: bindings and bindingShape must be both present or both null`))
   }
   const shape = decodeBindingShape(rawShape, connectorId)
   if (!shape.ok) return shape
 
   switch (rawBindings.__typename) {
     case 'GateConnectorBindingsUnreadable': {
-      const reason = asNonBlank(rawBindings.reason)
+      const reason = asNonEmptyString(rawBindings.reason)
       if (reason === null) {
-        return err(decodeError(`${connectorId}: GateConnectorBindingsUnreadable requires a reason`))
+        return err(decodeFailed(`${connectorId}: GateConnectorBindingsUnreadable requires a reason`))
       }
       return ok({
         bindings: { kind: 'unreadable', error: reason },
@@ -549,25 +535,25 @@ function decodeBindings(
     case 'GateConnectorBindingsRead': {
       const channelRows: GateConnectorBinding[] = []
       const stancedRows: GateConnectorTarget[] = []
-      const bindingField = shape.value === 'stanced_targets' ? storedDiscordField : asNonBlank
+      const bindingField = shape.value === 'stanced_targets' ? storedDiscordField : asNonEmptyString
       for (const t of rawBindings.targets) {
         const targetKind = mapTargetKind(t.kind, connectorId)
         if (!targetKind.ok) return targetKind
         const target_id = bindingField(t.targetId)
         const keeper_name = bindingField(t.keeperName)
         if (target_id === null || keeper_name === null) {
-          return err(decodeError(`${connectorId}: binding target has invalid id or keeperName`))
+          return err(decodeFailed(`${connectorId}: binding target has invalid id or keeperName`))
         }
 
         if (shape.value === 'stanced_targets') {
           if (t.stance == null) {
-            return err(decodeError(`${connectorId}: STANCED_TARGETS row ${target_id} is missing stance`))
+            return err(decodeFailed(`${connectorId}: STANCED_TARGETS row ${target_id} is missing stance`))
           }
           const unmentioned = mapUnmentioned(t.stance.unmentioned, connectorId)
           if (!unmentioned.ok) return unmentioned
           const trigger = t.stance.trigger ?? null
           if (trigger !== null && storedDiscordField(trigger) === null) {
-            return err(decodeError(`${connectorId}: invalid stored stance trigger`))
+            return err(decodeFailed(`${connectorId}: invalid stored stance trigger`))
           }
           stancedRows.push({
             target_kind: targetKind.value,
@@ -581,7 +567,7 @@ function decodeBindings(
           }
         } else {
           if (targetKind.value !== 'channel') {
-            return err(decodeError(`${connectorId}: CHANNEL_ONLY cannot contain ${t.kind} target`))
+            return err(decodeFailed(`${connectorId}: CHANNEL_ONLY cannot contain ${t.kind} target`))
           }
           channelRows.push({ channel_id: target_id, keeper_name })
         }
@@ -593,7 +579,7 @@ function decodeBindings(
     }
     default: {
       const unexpected: '%other' = rawBindings.__typename
-      return err(decodeError(`${connectorId}: unknown GateConnectorBindings ${String(unexpected)}`))
+      return err(decodeFailed(`${connectorId}: unknown GateConnectorBindings ${String(unexpected)}`))
     }
   }
 }
@@ -602,22 +588,22 @@ export function decodeRelayGateConnectors(
   payload: GateConnectorsReadQuery$data['gateConnectors'],
 ): Result<readonly GateConnectorRow[], ApiError> {
   if (!Array.isArray(payload)) {
-    return err(decodeError('gateConnectors response must be an array'))
+    return err(decodeFailed('gateConnectors response must be an array'))
   }
   const rows: GateConnectorRow[] = []
   for (const raw of payload) {
     if (!raw || typeof raw !== 'object') {
-      return err(decodeError('GateConnector row must be an object'))
+      return err(decodeFailed('GateConnector row must be an object'))
     }
-    const connector_id = asNonBlank(raw.connectorId)
-    const display_name = asNonBlank(raw.displayName)
+    const connector_id = asNonEmptyString(raw.connectorId)
+    const display_name = asNonEmptyString(raw.displayName)
     if (connector_id === null || display_name === null) {
-      return err(decodeError('GateConnector row is missing connectorId or displayName'))
+      return err(decodeFailed('GateConnector row is missing connectorId or displayName'))
     }
     const status = decodeChannelConnection(raw.connection, connector_id)
-    if (!status.ok) return err(decodeError(status.error))
+    if (!status.ok) return err(decodeFailed(status.error))
 
-    if (!raw.configState) return err(decodeError(`${connector_id}: missing GateConnectorConfigState`))
+    if (!raw.configState) return err(decodeFailed(`${connector_id}: missing GateConnectorConfigState`))
     const configState = mapConfigState(raw.configState, connector_id)
     if (!configState.ok) return configState
     let credential_source: ConnectorCredentialSource | undefined
@@ -722,7 +708,7 @@ function fromGraphqlNameScope(scope: GateConnectorNameScope): Result<GateConnect
       return ok('person')
     default: {
       const unexpected: '%future added value' = scope
-      return err(decodeError(`unknown GateConnectorNameScope ${String(unexpected)}`))
+      return err(decodeFailed(`unknown GateConnectorNameScope ${String(unexpected)}`))
     }
   }
 }
@@ -737,9 +723,9 @@ export function decodeRelayGateConnectorNamesPage(
   },
 ): Result<GateConnectorNamesPage, ApiError> {
   if (!page || typeof page !== 'object') {
-    return err(decodeError('서버가 대상 목록 응답을 반환하지 않았습니다.'))
+    return err(decodeFailed('서버가 대상 목록 응답을 반환하지 않았습니다.'))
   }
-  const connectorId = asNonBlank(page.connectorId)
+  const connectorId = asNonEmptyString(page.connectorId)
   const decodedScope = fromGraphqlNameScope(page.scope)
   if (!decodedScope.ok) return decodedScope
   const afterId = asNullableNonBlank(page.afterId, 'gateConnectorNames.afterId')
@@ -756,19 +742,19 @@ export function decodeRelayGateConnectorNamesPage(
     || decodedScope.value !== expected.scope
     || afterId.value !== expected.afterId
   ) {
-    return err(decodeError('서버가 요청한 범위의 대상 목록을 반환하지 않았습니다.'))
+    return err(decodeFailed('서버가 요청한 범위의 대상 목록을 반환하지 않았습니다.'))
   }
 
   const mappings: GateConnectorNameMapping[] = []
   let lastId = expected.afterId
   for (const item of page.mappings) {
-    const id = asNonBlank(item.mappingId)
-    const name = asNonBlank(item.name)
+    const id = asNonEmptyString(item.mappingId)
+    const name = asNonEmptyString(item.name)
     if (id === null || name === null) {
-      return err(decodeError('대상 목록 항목의 ID 또는 이름이 비어 있습니다.'))
+      return err(decodeFailed('대상 목록 항목의 ID 또는 이름이 비어 있습니다.'))
     }
     if (lastId !== null && id <= lastId) {
-      return err(decodeError('대상 목록의 ID 순서가 올바르지 않습니다.'))
+      return err(decodeFailed('대상 목록의 ID 순서가 올바르지 않습니다.'))
     }
     lastId = id
     mappings.push({ id, name })
@@ -776,7 +762,7 @@ export function decodeRelayGateConnectorNamesPage(
 
   const next = page.hasMore ? nextAfterId.value : null
   if (page.hasMore && (next === null || next !== mappings.at(-1)?.id)) {
-    return err(decodeError('대상 목록의 다음 페이지를 확인할 수 없습니다.'))
+    return err(decodeFailed('대상 목록의 다음 페이지를 확인할 수 없습니다.'))
   }
 
   return ok({
@@ -834,9 +820,9 @@ export async function fetchSlackAppChannelsGql(
   if (!res.ok) return res
   const channels: GateConnectorNameMapping[] = []
   for (const item of res.value.gateSlackAppChannels) {
-    const id = asNonBlank(item.mappingId)
-    const name = asNonBlank(item.name)
-    if (id === null || name === null) return err(decodeError('채널 목록 항목의 ID 또는 이름이 비어 있습니다.'))
+    const id = asNonEmptyString(item.mappingId)
+    const name = asNonEmptyString(item.name)
+    if (id === null || name === null) return err(decodeFailed('채널 목록 항목의 ID 또는 이름이 비어 있습니다.'))
     channels.push({ id, name })
   }
   return ok(channels)

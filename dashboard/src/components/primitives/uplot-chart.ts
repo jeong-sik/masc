@@ -24,6 +24,7 @@ import {
   reserveLegendValueWidths,
 } from './uplot-legend'
 import { LEGEND_TIME_STAMP, TIME_AXIS_STAMPS } from './uplot-time'
+import { prefersReducedMotion } from '../common/pan-zoom'
 
 export interface UPlotSeriesSpec {
   readonly label: string
@@ -161,16 +162,6 @@ export function computeChartWheelScale(input: ChartWheelScaleInput): ChartWheelS
     nextMin = Math.max(dataMin, dataMax - curSpan)
   }
   return { kind: 'pan', min: nextMin, max: nextMax, zoomed: true }
-}
-
-function prefersReducedMotion(): boolean {
-  if (typeof document !== 'undefined' && document.documentElement.getAttribute('data-reduce-motion') === 'on') {
-    return true
-  }
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    return window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  }
-  return false
 }
 
 function pad2(n: number): string {

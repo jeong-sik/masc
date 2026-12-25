@@ -2,9 +2,21 @@ import { resultImage } from './connector-media'
 import { actionTemplates } from './connector-actions'
 import { asRecord, asString } from '../../lib/json-coerce'
 import {
-  assigneeIdentity, collection, date, hasError, isCount, list, meta, operations, serviceLink, single,
-  type ConnectorItem, type Registration, type Row, type Template,
+  assigneeIdentity,
+  collection,
+  date,
+  hasError,
+  list,
+  meta,
+  operations,
+  serviceLink,
+  single,
+  type ConnectorItem,
+  type Registration,
+  type Row,
+  type Template,
 } from './connector-model'
+import { isCount } from '../../lib/type-guards'
 
 function count(raw: unknown): string | undefined {
   if (isCount(raw)) return String(raw)

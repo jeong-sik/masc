@@ -31,6 +31,7 @@ import { err, ok, type Result } from '../../lib/result'
 import { mapGraphqlHiveDeployment, type GraphqlHiveDeployment } from './graphql-hive-deployment-read'
 import { mapGraphqlHivePublish, type GraphqlHivePublish } from './graphql-hive-publish-read'
 import { mapGraphqlHiveUsage, type GraphqlHiveUsage } from './graphql-hive-usage-read'
+import { decodeFailed } from '../../core/transport'
 
 export const GRAPHQL_HIVE_STATUS_KEY = 'runtime:graphql-hive-status'
 
@@ -168,13 +169,7 @@ const graphqlHiveStatusReadQuery = graphql`
 type RelayStatus = GraphqlHiveStatusReadQuery$data['graphqlHiveStatus']
 
 function decodeError(detail: string): ApiError {
-  return {
-    kind: 'decode',
-    status: 200,
-    code: 'invalid_graphql_hive_status',
-    message: `Query.graphqlHiveStatus: ${detail}`,
-    retryable: false,
-  }
+  return decodeFailed(`Query.graphqlHiveStatus: ${detail}`, 'invalid_graphql_hive_status')
 }
 
 function mapSettings(raw: RelayStatus['settings']): GraphqlHiveSettingsState | null {

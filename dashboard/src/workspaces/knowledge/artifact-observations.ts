@@ -2,7 +2,9 @@ import { fetchPublishedArtifactsGql, mapPublishedArtifactFormat } from '../../ap
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
-import { asNonEmptyString, asSafeInt, asString, type PublishedArtifactItem } from './types'
+import { type PublishedArtifactItem } from './types'
+import { asNonEmptyString, asSafeInt, asString } from '../../lib/json-coerce'
+import { decodeFailed } from '../../core/transport'
 
 export interface ArtifactListBundle {
   readonly artifacts: readonly PublishedArtifactItem[]
@@ -35,13 +37,7 @@ export async function fetchPublishedArtifactsList(signal: AbortSignal): Promise<
     try {
       format = mapPublishedArtifactFormat(latest.format)
     } catch (cause) {
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'decode',
-        message: cause instanceof Error ? cause.message : String(cause),
-        retryable: false,
-      })
+      return err(decodeFailed(cause instanceof Error ? cause.message : String(cause), 'decode'))
     }
     artifacts.push({
       id,

@@ -4,6 +4,7 @@ import { fetchDashboardShellPaths } from '../../api/dashboard-shell-paths'
 import type { ObserverFrame } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { apiRequest } from '../../core/transport'
+import { isRecord } from '../../lib/type-guards'
 
 export interface DiscordReplyOrigin {
   readonly guildId: string | null
@@ -79,10 +80,6 @@ export function discordReplyBodyFields(body: DiscordReplyBody): Record<string, u
   }
 }
 
-function record(raw: unknown): raw is Record<string, unknown> {
-  return typeof raw === 'object' && raw !== null && !Array.isArray(raw)
-}
-
 export async function readDiscordOperator(): Promise<DiscordReplyAuthority | null> {
   const session = authSession.peek()
   if (!canAccessAdmin(session) || !('accountId' in session)) return null
@@ -99,7 +96,7 @@ export async function readDiscordOperator(): Promise<DiscordReplyAuthority | nul
 }
 
 export function decodeDiscordReplyOrigin(surface: unknown, messageId: unknown): DiscordReplyOrigin | null {
-  if (!record(surface) || surface.kind !== 'discord' || !isDiscordSnowflake(surface.channel_id) || !isDiscordSnowflake(messageId)) return null
+  if (!isRecord(surface) || surface.kind !== 'discord' || !isDiscordSnowflake(surface.channel_id) || !isDiscordSnowflake(messageId)) return null
   if (surface.server_name != null && typeof surface.server_name !== 'string') return null
   if (surface.channel_name != null && typeof surface.channel_name !== 'string') return null
   const { guild_id: guildId, channel_id: channelId, parent_channel_id: parent, thread_id: thread } = surface
@@ -113,7 +110,7 @@ export function discordMessageUrl(origin: DiscordReplyOrigin, messageId: string)
 }
 
 function decodeReceipt(raw: unknown, target: DiscordReplyTarget, operationId: string): DiscordReplyReceipt {
-  if (!record(raw) || raw.operation_id !== operationId || raw.keeper_name !== target.keeperName
+  if (!isRecord(raw) || raw.operation_id !== operationId || raw.keeper_name !== target.keeperName
       || raw.chat_id !== target.chatId || raw.channel_id !== target.origin.channelId
       || raw.original_message_id !== target.origin.messageId) {
     throw new Error('Discord 전송 결과의 대상이 요청과 일치하지 않습니다.')
@@ -141,11 +138,11 @@ function decodeReceipt(raw: unknown, target: DiscordReplyTarget, operationId: st
  */
 export function isDiscordReplySettled(frame: ObserverFrame, keeperName: string, operationId: string): boolean {
   const event = frame.data
-  if (!record(event) || event.type !== 'workspace_dataset_changed' || event.topic !== 'discord_reply') return false
+  if (!isRecord(event) || event.type !== 'workspace_dataset_changed' || event.topic !== 'discord_reply') return false
   const scope = event.scope
   if (!Array.isArray(scope) || scope.length !== 2 || scope[0] !== 'operation') return false
   const operation: unknown = scope[1]
-  return record(operation) && operation.keeper_name === keeperName && operation.operation_id === operationId
+  return isRecord(operation) && operation.keeper_name === keeperName && operation.operation_id === operationId
 }
 
 export function requestDiscordReply(

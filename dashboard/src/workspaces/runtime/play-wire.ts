@@ -1,5 +1,5 @@
 import { randomUuid } from '../../lib/uuid'
-import { isJsonRecord } from '../../lib/wire-decode'
+import { isRecord } from '../../lib/type-guards'
 
 // Wire shapes of the shared game room (`/api/v1/play/*`). The server writes
 // them in lib/play/play_room.ml and lib/server/server_routes_http_routes_play.ml.
@@ -31,7 +31,7 @@ const speakerOf = (value: unknown): RoomSpeaker | null =>
   (value === 'keeper' || value === 'participant' ? value : null)
 
 function decodeMessage(value: unknown): RoomMessage | null {
-  if (!isJsonRecord(value)) return null
+  if (!isRecord(value)) return null
   const { id, at, who, text } = value
   const speaker = speakerOf(value.speaker)
   const machine = machineOf(value.machine)
@@ -41,7 +41,7 @@ function decodeMessage(value: unknown): RoomMessage | null {
 }
 
 function decodeMember(value: unknown): RoomMember | null {
-  if (!isJsonRecord(value) || typeof value.name !== 'string') return null
+  if (!isRecord(value) || typeof value.name !== 'string') return null
   const speaker = speakerOf(value.speaker)
   const machine = machineOf(value.machine)
   return speaker === null || machine === null ? null : { name: value.name, speaker, machine }
@@ -59,7 +59,7 @@ function decodeAll<T>(value: unknown, decode: (entry: unknown) => T | null): rea
 }
 
 export function decodeRoomPage(value: unknown): RoomPage | null {
-  if (!isJsonRecord(value) || typeof value.has_more !== 'boolean') return null
+  if (!isRecord(value) || typeof value.has_more !== 'boolean') return null
   const viewer = value.viewer === undefined ? null : value.viewer
   if (viewer !== null && typeof viewer !== 'string') return null
   const messages = decodeAll(value.messages, decodeMessage)
@@ -77,7 +77,7 @@ export function mergeMessages(held: readonly RoomMessage[], page: readonly RoomM
 
 /** The observer frame the server sends when the room's messages or members change. */
 export function isPlayRoomChange(data: unknown): boolean {
-  return isJsonRecord(data) && data.type === 'workspace_dataset_changed' && data.dataset === 'play_room'
+  return isRecord(data) && data.type === 'workspace_dataset_changed' && data.dataset === 'play_room'
 }
 
 /** A room message's text limit in UTF-8 bytes (play_room.ml `parse_action`). */
@@ -86,9 +86,9 @@ export const ROOM_TEXT_MAX_BYTES = 4096
 export type Invite = { readonly name: string; readonly expiresAt: string; readonly expired: boolean }
 
 export function decodeInvites(value: unknown): readonly Invite[] | null {
-  if (!isJsonRecord(value)) return null
+  if (!isRecord(value)) return null
   return decodeAll(value.invites, (entry): Invite | null => {
-    if (!isJsonRecord(entry)) return null
+    if (!isRecord(entry)) return null
     const { name, expires_at: expiresAt, expired } = entry
     return typeof name === 'string' && typeof expiresAt === 'string' && typeof expired === 'boolean'
       ? { name, expiresAt, expired } : null
@@ -102,14 +102,14 @@ export type IssuedInvite = { readonly name: string; readonly expiresAt: string; 
 export type RevokedInvite = { readonly releasedController: boolean; readonly releaseError: string | null }
 
 export function decodeRevokedInvite(value: unknown): RevokedInvite | null {
-  if (!isJsonRecord(value) || typeof value.released_controller !== 'boolean') return null
+  if (!isRecord(value) || typeof value.released_controller !== 'boolean') return null
   const releaseError = value.release_error === undefined ? null : value.release_error
   return releaseError === null || typeof releaseError === 'string'
     ? { releasedController: value.released_controller, releaseError } : null
 }
 
 export function decodeIssuedInvite(value: unknown): IssuedInvite | null {
-  if (!isJsonRecord(value)) return null
+  if (!isRecord(value)) return null
   const { name, expires_at: expiresAt, link } = value
   return typeof name === 'string' && typeof expiresAt === 'string' && typeof link === 'string'
     ? { name, expiresAt, link } : null

@@ -1,4 +1,4 @@
-import { isRecord } from '../components/common/normalize'
+import { isCount, isNonBlank, isRecord } from '../lib/type-guards'
 
 type Receipt = {
   requested: number | null
@@ -24,9 +24,7 @@ export type RequestObservation = {
 function exact(raw: Record<string, unknown>, keys: string[]): boolean {
   return Object.keys(raw).length === keys.length && keys.every(k => Object.hasOwn(raw, k))
 }
-function text(value: unknown): value is string { return typeof value === 'string' && value.trim().length > 0 }
-function integer(value: unknown): value is number { return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 }
-function optionalInteger(value: unknown): boolean { return value === null || integer(value) }
+function optionalInteger(value: unknown): boolean { return value === null || isCount(value) }
 function receipt(raw: unknown): Receipt | null {
   if (!isRecord(raw) || !exact(raw, ['requested','effective','ceiling','ceiling_source','policy','envelope'])) return null
   if (!optionalInteger(raw.requested) || !optionalInteger(raw.effective) || !optionalInteger(raw.ceiling)) return null
@@ -54,7 +52,7 @@ function provenance(raw: unknown): RequestProvenance | null {
       const request = raw.request
       if (!isRecord(request) || !exact(request, ['output_token_receipt','body_bytes','body_sha256'])) return null
       const decision = receipt(request.output_token_receipt)
-      if (decision === null || !integer(request.body_bytes) || request.body_bytes === 0 || typeof request.body_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(request.body_sha256)) return null
+      if (decision === null || !isCount(request.body_bytes) || request.body_bytes === 0 || typeof request.body_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(request.body_sha256)) return null
       return { state: raw.state, request: { output_token_receipt: decision, body_bytes: request.body_bytes, body_sha256: request.body_sha256 } }
     }
     default: return null
@@ -64,21 +62,21 @@ export function decodeRequestObservations(raw: unknown): RequestObservation[] | 
   if (!Array.isArray(raw)) return null
   const decoded: RequestObservation[] = []
   for (const row of raw) {
-    if (!isRecord(row) || !exact(row, ['runtime_profile','attempt','evidence']) || !text(row.runtime_profile) || !integer(row.attempt) || !isRecord(row.evidence)) return null
+    if (!isRecord(row) || !exact(row, ['runtime_profile','attempt','evidence']) || !isNonBlank(row.runtime_profile) || !isCount(row.attempt) || !isRecord(row.evidence)) return null
     const evidence = row.evidence
     switch (evidence.status) {
       case 'not_dispatched': case 'no_durable_scope': case 'no_matching_call':
         if (!exact(evidence, ['status'])) return null
         decoded.push({ runtime_profile: row.runtime_profile, attempt: row.attempt, evidence: { status: evidence.status } }); break
       case 'read_failed':
-        if (!exact(evidence, ['status','detail']) || !text(evidence.detail)) return null
+        if (!exact(evidence, ['status','detail']) || !isNonBlank(evidence.detail)) return null
         decoded.push({ runtime_profile: row.runtime_profile, attempt: row.attempt, evidence: { status: 'read_failed', detail: evidence.detail } }); break
       case 'recorded': {
-        if (!exact(evidence, ['status','call_id','requests']) || !text(evidence.call_id) || !Array.isArray(evidence.requests)) return null
+        if (!exact(evidence, ['status','call_id','requests']) || !isNonBlank(evidence.call_id) || !Array.isArray(evidence.requests)) return null
         const requests: ProviderRequest[] = []
         const ids = new Set<string>()
         for (const req of evidence.requests) {
-          if (!isRecord(req) || !exact(req, ['node_id','turn','ordinal','provenance']) || !text(req.node_id) || !integer(req.turn) || !integer(req.ordinal) || ids.has(req.node_id)) return null
+          if (!isRecord(req) || !exact(req, ['node_id','turn','ordinal','provenance']) || !isNonBlank(req.node_id) || !isCount(req.turn) || !isCount(req.ordinal) || ids.has(req.node_id)) return null
           ids.add(req.node_id)
           const fact = req.provenance === null ? null : provenance(req.provenance)
           if (req.provenance !== null && fact === null) return null

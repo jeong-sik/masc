@@ -1,7 +1,7 @@
 import { failureClasses, type FailureClass } from './tool-failure'
-import { isJsonRecord } from './wire-decode'
 import { timeWindowSeconds, type TimeWindow } from '../core/time-window'
 import { SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from './format-time'
+import { isCount, isRecord } from './type-guards'
 
 export interface ToolCallCounts {
   readonly call_count: number
@@ -44,12 +44,8 @@ export function toolSeriesWindow(win: TimeWindow, utcOffsetMin: number) {
 
 export type ToolSeriesWindow = ReturnType<typeof toolSeriesWindow>
 
-function count(n: unknown): n is number {
-  return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
-}
-
 export function validToolCounts(c: unknown): c is ToolCallCounts {
-  return isJsonRecord(c) && count(c.call_count) && count(c.deferred_count) && count(c.failure_count)
+  return isRecord(c) && isCount(c.call_count) && isCount(c.deferred_count) && isCount(c.failure_count)
     && c.failure_count <= c.call_count - c.deferred_count
 }
 
@@ -64,17 +60,17 @@ function duration(value: unknown): value is number {
 
 /** Counts every invocation. Only measured calls contribute to the percentile. */
 export function validToolLatency(calls: number, measured: unknown, p95: unknown): boolean {
-  return count(measured) && measured <= calls && (measured === 0 ? p95 === null : duration(p95))
+  return isCount(measured) && measured <= calls && (measured === 0 ? p95 === null : duration(p95))
 }
 
 export function validToolStat(s: unknown): s is ToolMetricStat {
-  if (!isJsonRecord(s) || !validToolCounts(s)) return false
+  if (!isRecord(s) || !validToolCounts(s)) return false
   const { failure_classes: fc, p50_ms: p50, p95_ms: p95, max_ms: peak, total_ms: total } = s
-  if (!isJsonRecord(fc) || !duration(total)) return false
+  if (!isRecord(fc) || !duration(total)) return false
   let left = s.failure_count
   for (const name of failureClasses) {
     const n = fc[name]
-    if (!count(n) || n > left) return false
+    if (!isCount(n) || n > left) return false
     left -= n
   }
   if (left !== s.failure_unclassified_count) return false
@@ -89,9 +85,9 @@ export function matchesToolSeries(
   request: ToolSeriesWindow,
   series: unknown,
 ): series is ToolMetricsSeriesPayload {
-  if (!isJsonRecord(series)) return false
+  if (!isRecord(series)) return false
   const { window: w, buckets, total, generated_at } = series
-  if (series.tool !== null || !isJsonRecord(w) || !duration(generated_at)
+  if (series.tool !== null || !isRecord(w) || !duration(generated_at)
     || w.until !== generated_at || w.since !== w.until - request.sinceHours * SECONDS_PER_HOUR
     || w.bucket !== request.bucket || w.bucket_seconds !== request.bucketSeconds
     || w.utc_offset_min !== request.utcOffsetMin || !Array.isArray(buckets) || !buckets.length
@@ -102,7 +98,7 @@ export function matchesToolSeries(
   const width = request.bucketSeconds
   let start = Math.floor((Math.floor(w.since) + offset) / width) * width - offset
   for (const b of buckets) {
-    if (!isJsonRecord(b) || b.start !== start || start >= w.until || !validToolCounts(b)) return false
+    if (!isRecord(b) || b.start !== start || start >= w.until || !validToolCounts(b)) return false
     calls -= b.call_count
     pending -= b.deferred_count
     failed -= b.failure_count

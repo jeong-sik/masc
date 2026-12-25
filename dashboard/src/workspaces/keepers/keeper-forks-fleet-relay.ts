@@ -10,6 +10,7 @@ import type {
 import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
+import { decodeFailed } from '../../core/transport'
 
 export type KeeperForkFleetView = Exclude<RelayKeeperForkView, '%future added value'>
 
@@ -167,12 +168,6 @@ export async function fetchKeeperForksFleetRelay(
       degradedKeepers: [...fleet.degradedKeepers],
     })
   } catch (error) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'decode_failed',
-      message: error instanceof Error ? error.message : 'Fork·Walk 플릿 스냅샷을 해석할 수 없습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed(error instanceof Error ? error.message : 'Fork·Walk 플릿 스냅샷을 해석할 수 없습니다.'))
   }
 }

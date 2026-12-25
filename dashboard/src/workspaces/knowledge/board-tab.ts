@@ -64,7 +64,7 @@ import { boardTypedMedia, normalizeBoardAttachments, type BoardTypedMedia } from
 import { graphql } from 'relay-runtime'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
-import { apiMutate, type ApiError } from '../../core/transport'
+import { type ApiError, apiMutate, decodeFailed } from '../../core/transport'
 import type { BoardTabHearthsQuery } from '../../__generated__/BoardTabHearthsQuery.graphql'
 import type { BoardTabPostQuery } from '../../__generated__/BoardTabPostQuery.graphql'
 import type {
@@ -91,13 +91,7 @@ import { VirtualList, type VirtualListHandle } from '../../components/primitives
 import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/shell-state'
 import { createButtonFace, refreshIcon } from '../../components/common/list-head-buttons'
 import {
-  asFiniteNumber,
-  asNonEmptyString,
-  asSafeInt,
-  asString,
-  asStringArray,
   foldSuccessionChains,
-  isRecord,
   partitionReactions,
   type BoardAudience,
   type BoardCommentItem,
@@ -112,6 +106,9 @@ import {
 } from './types'
 import { listNavDelta as sharedListNavDelta } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
+import { isRecord } from '../../lib/type-guards'
+import { asFiniteNumber, asNonBlankStrings, asNonEmptyString, asSafeInt, asString } from '../../lib/json-coerce'
+import { firstLineTitle } from '../../lib/first-line-title'
 
 function listNavDelta(event: KeyboardEvent): -1 | 1 | 'home' | 'end' | 'enter' | null {
   return sharedListNavDelta(event, { arrows: 'outside-vlist', homeEnd: 'outside-vlist' })
@@ -143,12 +140,6 @@ function postedCommentId(ack: unknown, postId: string): string | null {
   } catch {
     return null
   }
-}
-
-function firstLineTitleFallback(body: string): string {
-  const nl = body.indexOf('\n')
-  const firstLine = (nl === -1 ? body : body.slice(0, nl)).trim()
-  return firstLine.length > 0 ? firstLine.slice(0, 80) : '제목 없음'
 }
 
 // Only the open post says where it came from. Nearly every post comes from a
@@ -667,7 +658,7 @@ function mapRelayBoardAudience(
   if (!raw) return null
   switch (raw.__typename) {
     case 'BoardAudienceTargets':
-      return { kind: 'targets', targets: asStringArray(raw.targets) }
+      return { kind: 'targets', targets: asNonBlankStrings(raw.targets) }
     case 'BoardAudienceBroadcast':
       return { kind: 'broadcast' }
     case 'BoardAudienceThreadParticipants':
@@ -802,7 +793,7 @@ function mapRelayBoardPost(raw: RelayBoardPost | null | undefined): BoardPostIte
   const author = asNonEmptyString(raw.author)
   if (!id || !author) return null
   const body = asString(raw.body, '')
-  const title = asNonEmptyString(raw.title) ?? firstLineTitleFallback(body)
+  const title = asNonEmptyString(raw.title) ?? firstLineTitle(body)
   const createdAt = asString(raw.createdAtIso, '')
   const updatedAt = asNonEmptyString(raw.updatedAtIso) ?? createdAt
 
@@ -838,7 +829,7 @@ function mapRelayBoardPost(raw: RelayBoardPost | null | undefined): BoardPostIte
     updatedAt,
     tags: [],
     reactions: mapRelayBoardReactions(raw.reactions),
-    supportedReactionEmojis: asStringArray(raw.supportedReactionEmojis),
+    supportedReactionEmojis: asNonBlankStrings(raw.supportedReactionEmojis),
     attachments: mapRelayBoardAttachments(raw.attachments),
     typedMedia: parseRelayTypedMedia(raw.metaJson),
     closed,
@@ -1062,13 +1053,7 @@ export function BoardTab(props: WorkspaceViewProps) {
 
         const boardPosts = postsRes.value?.boardPosts
         if (!boardPosts || !Array.isArray(boardPosts.posts as unknown)) {
-          return err({
-            kind: 'decode',
-            status: 200,
-            code: 'decode_failed',
-            message: 'Board 목록 응답 형식이 잘못되었습니다.',
-            retryable: false,
-          })
+          return err(decodeFailed('Board 목록 응답 형식이 잘못되었습니다.'))
         }
         const posts: BoardPostItem[] = []
         for (const raw of boardPosts.posts) {

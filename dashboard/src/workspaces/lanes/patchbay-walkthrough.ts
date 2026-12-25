@@ -22,6 +22,7 @@ import {
   type PatchbayToolPort,
 } from './patchbay-model'
 import { wiredGroupIds } from './patchbay-rack-scope'
+import { toolKey } from './patchbay-rack-helpers'
 
 export type WalkthroughTrackId =
   | 'track-basic-handoff'
@@ -353,8 +354,6 @@ function appendCable(
 }
 
 const groupKey = (group: WalkthroughGroupSpec) => moduleAddrKey({ kind: 'group', id: group.id })
-const toolKey = (tool: PatchbayToolPort) => moduleAddrKey({ kind: 'tool', name: tool.toolName })
-
 // The example, the step buttons and the progress check of a course all teach the same two connections.
 const toBuilders: TaughtCable = {
   // A builder submission also rings the domain's submission jack. It must not start another build.

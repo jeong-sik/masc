@@ -12,6 +12,7 @@ import type { KeeperToolApprovalsQuery } from '../__generated__/KeeperToolApprov
 import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../core/relay-environment'
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
+import { decodeFailed } from '../core/transport'
 
 /** A review refusal leaves the question unanswered. Other failures may have no receipt. */
 export function toolApprovalRefusalMessage({ status, code }: ApiError): string | null {
@@ -73,13 +74,7 @@ export async function readKeeperToolApprovals(
   // An answer without the list is a broken contract, not an empty list: an
   // operator who sees no waits would take it that nothing needs an answer.
   if (!Array.isArray(res.value.keeperToolApprovals)) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'decode_failed',
-      message: '도구 승인 응답에서 대기 목록을 확인할 수 없습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('도구 승인 응답에서 대기 목록을 확인할 수 없습니다.'))
   }
   return ok(
     res.value.keeperToolApprovals.map((wait) => ({

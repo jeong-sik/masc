@@ -1,4 +1,5 @@
-import { isRecord } from '../components/common/normalize'
+import { isRecord } from '../lib/type-guards'
+import { asCount } from '../lib/json-coerce'
 
 export type ProviderInputWire = {
   phase: 'Pre_dispatch_serialization'
@@ -85,14 +86,6 @@ function nonEmptyString(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null
 }
 
-function nonNegativeInteger(value: unknown): number | null {
-  return typeof value === 'number'
-    && Number.isSafeInteger(value)
-    && value >= 0
-    ? value
-    : null
-}
-
 function finiteNonNegative(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0
     ? value
@@ -111,8 +104,8 @@ const WORLD_FACT_ID = /^wf-[0-9a-f]{24}$/
 
 export function decodeCapturedWorldFactVersion(raw: unknown): CapturedWorldFactVersion | null {
   if (!isRecord(raw) || typeof raw.fact_id !== 'string' || !WORLD_FACT_ID.test(raw.fact_id)) return null
-  const revision = nonNegativeInteger(raw.revision)
-  const updatedSeq = nonNegativeInteger(raw.updated_seq)
+  const revision = asCount(raw.revision)
+  const updatedSeq = asCount(raw.updated_seq)
   return revision === null || revision === 0 || updatedSeq === null || updatedSeq === 0
     ? null : { factId: raw.fact_id, revision, updatedSeq }
 }
@@ -120,7 +113,7 @@ export function decodeCapturedWorldFactVersion(raw: unknown): CapturedWorldFactV
 function decodeAutomaticWorldRecall(raw: unknown, parts: readonly ProviderInputPart[]): AutomaticWorldRecall | null {
   if (!isRecord(raw) || !hasExactKeys(raw, ['part_index', 'facts'])
     || !Array.isArray(raw.facts) || raw.facts.length === 0) return null
-  const partIndex = nonNegativeInteger(raw.part_index)
+  const partIndex = asCount(raw.part_index)
   if (partIndex === null) return null
   const part = parts[partIndex]
   if (part?.kind !== 'message' || part.role !== 'user') return null
@@ -143,8 +136,8 @@ function decodeAutomaticMemoryDigest(raw: unknown, parts: readonly ProviderInput
     || !Array.isArray(raw.facts)
     || raw.facts.length === 0
   ) return null
-  const partIndex = nonNegativeInteger(raw.part_index)
-  const snapshotRevision = nonNegativeInteger(raw.snapshot_revision)
+  const partIndex = asCount(raw.part_index)
+  const snapshotRevision = asCount(raw.snapshot_revision)
   if (partIndex === null || snapshotRevision === null) return null
   const part = parts[partIndex]
   if (part?.kind !== 'message' || part.role !== 'user') return null
@@ -172,7 +165,7 @@ function decodeWire(raw: unknown): ProviderInputWire | null {
   const provider = nonEmptyString(raw.provider)
   const model = nonEmptyString(raw.model)
   const httpCodec = nonEmptyString(raw.http_codec)
-  const bodyBytes = nonNegativeInteger(raw.body_bytes)
+  const bodyBytes = asCount(raw.body_bytes)
   const bodySha256 = sha256(raw.body_sha256)
   if (
     raw.phase !== 'Pre_dispatch_serialization'
@@ -213,8 +206,8 @@ function isMessageOrigin(raw: unknown): raw is ProviderInputMessageOrigin {
 
 function decodePart(raw: unknown): ProviderInputPart | null {
   if (!isRecord(raw)) return null
-  const index = nonNegativeInteger(raw.index)
-  const bytes = nonNegativeInteger(raw.bytes)
+  const index = asCount(raw.index)
+  const bytes = asCount(raw.bytes)
   const digest = sha256(raw.sha256)
   if (index === null || bytes === null || digest === null) return null
   if (raw.kind === 'system_prompt') {
@@ -273,7 +266,7 @@ function decodeWireMessageRows(raw: unknown, parts: readonly ProviderInputPart[]
     if (!Array.isArray(row) || row.length === 0) return undefined
     const indexes: number[] = []
     for (const value of row) {
-      const index = nonNegativeInteger(value)
+      const index = asCount(value)
       if (index === null || index >= messageCount || (previousIndex !== undefined && index <= previousIndex)) return undefined
       indexes.push(index)
       previousIndex = index
@@ -313,7 +306,7 @@ function decodeProviderInputManifest(raw: unknown, exactReply: boolean): Provide
   const nodeId = isRecord(request) && hasExactKeys(request, ['node_id']) ? nonEmptyString(request.node_id) : null
   const keeper = nonEmptyString(raw.keeper)
   const traceId = nonEmptyString(raw.trace_id)
-  const absoluteTurn = nonNegativeInteger(raw.absolute_turn)
+  const absoluteTurn = asCount(raw.absolute_turn)
   const turnRef = nonEmptyString(raw.turn_ref)
   const runtimeProfile = nonEmptyString(raw.runtime_profile)
   const capturedAt = finiteNonNegative(raw.captured_at)

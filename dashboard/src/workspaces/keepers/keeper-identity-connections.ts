@@ -37,6 +37,7 @@ import { observedAbsent, observedLoading, resourceCache, type FetchReason, type 
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { readKeeperRosterSources } from './keepers-api'
+import { decodeFailed } from '../../core/transport'
 
 export const keeperIdentityConnectionsQuery = graphql`
   query KeeperIdentityConnectionsQuery($keepers: [String!]!) {
@@ -138,10 +139,6 @@ export function decodeKeeperIdentityConnections(
     byKeeper.set(row.keeper, connections)
   }
   return ok(byKeeper)
-}
-
-function decodeFailed(message: string): ApiError {
-  return { kind: 'decode', status: 200, code: 'decode_failed', message, retryable: false }
 }
 
 function listedConnections() {

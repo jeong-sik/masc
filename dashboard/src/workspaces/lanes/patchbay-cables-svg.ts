@@ -30,6 +30,7 @@ import { wakeModeText } from './patchbay-keeper-card'
 import { drawnCableState, type CableDrawContext } from './patchbay-rack-status'
 import type { CableActivity } from './patchbay-cable-activity'
 import { PatchbayWirePacket } from './patchbay-wire-packet'
+import { clamp } from '../../components/common/pan-zoom'
 
 export type JackShelf = 'top' | 'bot'
 
@@ -69,10 +70,6 @@ export interface PatchbayCablesSvgProps {
   readonly layoutSignature: string
   readonly onSelectCable: (cableId: string) => void
   readonly onHoverCable: (cableId: string | null) => void
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value))
 }
 
 function fmt(n: number): string {

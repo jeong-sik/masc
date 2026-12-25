@@ -78,18 +78,9 @@ import type {
   PulseTurnFailureStreak,
   PulseWorldMemoryDigest,
 } from './types'
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
-}
-
-function asStr(v: unknown): string | null {
-  return typeof v === 'string' && v.trim().length > 0 ? v.trim() : null
-}
-
-function asNum(v: unknown): number | null {
-  return typeof v === 'number' && Number.isFinite(v) ? v : null
-}
+import { isRecord } from '../../lib/type-guards'
+import { asFiniteNumber, asNonEmptyString, parseJsonOrNull } from '../../lib/json-coerce'
+import { decodeFailed } from '../../core/transport'
 
 /** The run of failed turns: a whole count above zero, and its start: a
  *  number, or null when the server does not know it. Any other shape is no
@@ -100,7 +91,7 @@ function decodeTurnFailureStreak(raw: unknown): PulseTurnFailureStreak | null {
   if (typeof count !== 'number' || !Number.isInteger(count) || count <= 0) return null
   const rawSince = raw.since ?? null
   if (rawSince === null) return { count, since: null }
-  const since = asNum(rawSince)
+  const since = asFiniteNumber(rawSince)
   return since === null ? null : { count, since }
 }
 
@@ -141,13 +132,7 @@ export function mapRelayPulseShell(
     !shell || !isRecord(shell.status) || !isRecord(shell.counts) || !isRecord(shell.scorecard24h)
     || !Array.isArray(shell.groups as unknown)
   ) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'invalid_dashboard_shell',
-      message: 'Query.dashboardShell 응답 형식이 잘못되었습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('Query.dashboardShell 응답 형식이 잘못되었습니다.', 'invalid_dashboard_shell'))
   }
   const groups: DashboardShellGroup[] = []
   for (const row of shell.groups) {
@@ -159,13 +144,7 @@ export function mapRelayPulseShell(
       || row.keeperCount !== row.keepers.length
       || !row.keepers.every((keeper): keeper is string => typeof keeper === 'string' && keeper.trim().length > 0)
     ) {
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'invalid_dashboard_shell',
-        message: 'Invalid Dashboard shell group',
-        retryable: false,
-      })
+      return err(decodeFailed('Invalid Dashboard shell group', 'invalid_dashboard_shell'))
     }
     groups.push({
       group: row.group,
@@ -175,19 +154,19 @@ export function mapRelayPulseShell(
   }
   const scorecard = shell.scorecard24h
   return ok({
-    generated_at: asStr(shell.generatedAt),
-    project: asStr(shell.status.project),
-    version: asStr(shell.status.version),
-    configured_keepers: asNum(shell.counts.configuredKeepers),
+    generated_at: asNonEmptyString(shell.generatedAt),
+    project: asNonEmptyString(shell.status.project),
+    version: asNonEmptyString(shell.status.version),
+    configured_keepers: asFiniteNumber(shell.counts.configuredKeepers),
     scorecard: {
-      tasks_done_24h: asNum(scorecard.tasksDone24h),
-      tasks_awaiting_verification: asNum(scorecard.tasksAwaitingVerification),
-      tasks_in_progress: asNum(scorecard.tasksInProgress),
-      unanswered_rejections: asNum(scorecard.unansweredRejections),
-      oldest_unanswered_rejection_at: asStr(scorecard.oldestUnansweredRejectionAt),
-      turns_24h: asNum(scorecard.turns24h),
-      verifications_passed_24h: asNum(scorecard.verificationsPassed24h),
-      verifications_rejected_24h: asNum(scorecard.verificationsRejected24h),
+      tasks_done_24h: asFiniteNumber(scorecard.tasksDone24h),
+      tasks_awaiting_verification: asFiniteNumber(scorecard.tasksAwaitingVerification),
+      tasks_in_progress: asFiniteNumber(scorecard.tasksInProgress),
+      unanswered_rejections: asFiniteNumber(scorecard.unansweredRejections),
+      oldest_unanswered_rejection_at: asNonEmptyString(scorecard.oldestUnansweredRejectionAt),
+      turns_24h: asFiniteNumber(scorecard.turns24h),
+      verifications_passed_24h: asFiniteNumber(scorecard.verificationsPassed24h),
+      verifications_rejected_24h: asFiniteNumber(scorecard.verificationsRejected24h),
     },
     groups,
   })
@@ -288,15 +267,6 @@ const pulseDataKeepersQuery = graphql`
   }
 `
 
-function parseJsonStringOrNull(raw: string | null | undefined): unknown {
-  if (typeof raw !== 'string' || raw.trim().length === 0) return null
-  try {
-    return JSON.parse(raw) as unknown
-  } catch {
-    return null
-  }
-}
-
 function mapPulseContextProvenance(
   provenance: 'MEASURED' | 'ESTIMATED' | 'UNAVAILABLE' | '%future added value',
 ): Result<'measured' | 'estimated' | 'unavailable', ApiError> {
@@ -309,13 +279,7 @@ function mapPulseContextProvenance(
       return ok('unavailable')
     default: {
       const unknownProv: '%future added value' = provenance
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'invalid_keeper_roster',
-        message: `Query.keepers: 알 수 없는 KeeperContextProvenance 값: ${String(unknownProv)}`,
-        retryable: false,
-      })
+      return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperContextProvenance 값: ${String(unknownProv)}`, 'invalid_keeper_roster'))
     }
   }
 }
@@ -332,13 +296,7 @@ function mapPulseAttention(
       return ok(decodeKeeperAttention({ state: 'blocked', summary: attention.summary }))
     default: {
       const unknownState: '%future added value' = attention.state
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'invalid_keeper_roster',
-        message: `Query.keepers: 알 수 없는 KeeperAttentionState 값: ${String(unknownState)}`,
-        retryable: false,
-      })
+      return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperAttentionState 값: ${String(unknownState)}`, 'invalid_keeper_roster'))
     }
   }
 }
@@ -353,13 +311,7 @@ function mapPulsePathRestStatus(
       return ok('resting')
     default: {
       const unknownStatus: '%future added value' = status
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'invalid_keeper_roster',
-        message: `Query.keepers: 알 수 없는 KeeperPathRestStatus 값: ${String(unknownStatus)}`,
-        retryable: false,
-      })
+      return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperPathRestStatus 값: ${String(unknownStatus)}`, 'invalid_keeper_roster'))
     }
   }
 }
@@ -368,24 +320,12 @@ export function mapRelayPulseKeepers(
   page: PulseDataKeepersQuery$data['keepers'] | null | undefined,
 ): Result<readonly PulseKeeperRow[], ApiError> {
   if (!page || !Array.isArray(page.members as unknown)) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'invalid_keeper_roster',
-      message: 'Query.keepers 응답 형식이 잘못되었습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('Query.keepers 응답 형식이 잘못되었습니다.', 'invalid_keeper_roster'))
   }
   const rows: PulseKeeperRow[] = []
   for (const keeper of page.members) {
     if (!isRecord(keeper) || !isRecord(keeper.observation)) {
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'invalid_keeper_roster',
-        message: 'Query.keepers: Keeper 행 형식이 잘못되었습니다.',
-        retryable: false,
-      })
+      return err(decodeFailed('Query.keepers: Keeper 행 형식이 잘못되었습니다.', 'invalid_keeper_roster'))
     }
     const { name, observation: item } = keeper
     switch (item.__typename) {
@@ -396,10 +336,10 @@ export function mapRelayPulseKeepers(
         if (!attRes.ok) return attRes
         const restStatusRes = mapPulsePathRestStatus(item.runtimePathRest.status)
         if (!restStatusRes.ok) return restStatusRes
-        const lastFailure = item.lastFailure && asStr(item.lastFailure.cause)
-          ? { cause: asStr(item.lastFailure.cause)!, at_unix: asNum(item.lastFailure.atUnix) }
+        const lastFailure = item.lastFailure && asNonEmptyString(item.lastFailure.cause)
+          ? { cause: asNonEmptyString(item.lastFailure.cause)!, at_unix: asFiniteNumber(item.lastFailure.atUnix) }
           : null
-        const laneObs = parseJsonStringOrNull(item.runtimeLaneObservationJson)
+        const laneObs = parseJsonOrNull(item.runtimeLaneObservationJson)
         const recentTurns = item.recentTurns
           ? decodeValidatedTurnSlots({
               known_since: item.recentTurns.knownSince,
@@ -418,32 +358,32 @@ export function mapRelayPulseKeepers(
           : null
         rows.push({
           name,
-          status: asStr(item.status) ?? 'unknown',
-          phase: asStr(item.phase) ?? 'idle',
-          health: asStr(item.health) ?? 'unknown',
+          status: asNonEmptyString(item.status) ?? 'unknown',
+          phase: asNonEmptyString(item.phase) ?? 'idle',
+          health: asNonEmptyString(item.health) ?? 'unknown',
           paused: item.paused === true,
           keepalive_running: item.keepaliveRunning === true,
-          runtime_id: asStr(item.runtimeId),
-          sandbox_profile: asStr(item.meta.sandboxProfile),
-          context_ratio: asNum(item.context.contextRatio),
-          context_tokens: asNum(item.context.contextTokens),
-          context_max: asNum(item.context.contextMax),
+          runtime_id: asNonEmptyString(item.runtimeId),
+          sandbox_profile: asNonEmptyString(item.meta.sandboxProfile),
+          context_ratio: asFiniteNumber(item.context.contextRatio),
+          context_tokens: asFiniteNumber(item.context.contextTokens),
+          context_max: asFiniteNumber(item.context.contextMax),
           context_provenance: provRes.value,
-          estimated_context_ratio: asNum(item.context.estimatedContextRatio),
-          context_unavailable_reason: asStr(item.context.metricsUnavailableReason),
-          next_action: asStr(item.nextAction),
+          estimated_context_ratio: asFiniteNumber(item.context.estimatedContextRatio),
+          context_unavailable_reason: asNonEmptyString(item.context.metricsUnavailableReason),
+          next_action: asNonEmptyString(item.nextAction),
           attention: attRes.value,
-          runtime_blocker_summary: asStr(item.runtimeBlockerSummary),
-          runtime_blocker_signature: asStr(item.runtimeBlockerSignature),
+          runtime_blocker_summary: asNonEmptyString(item.runtimeBlockerSummary),
+          runtime_blocker_signature: asNonEmptyString(item.runtimeBlockerSignature),
           runtime_path_rest: decodeKeeperPathRest({
             status: restStatusRes.value,
             runtime_id: item.runtimePathRest.runtimeId,
             release_at: item.runtimePathRest.releaseAt,
             release_basis: item.runtimePathRest.releaseBasis,
           }),
-          operator_disposition: asStr(item.operatorDisposition),
-          operator_disposition_reason: asStr(item.operatorDispositionReason),
-          failing_since: asNum(item.failingSince),
+          operator_disposition: asNonEmptyString(item.operatorDisposition),
+          operator_disposition_reason: asNonEmptyString(item.operatorDispositionReason),
+          failing_since: asFiniteNumber(item.failingSince),
           turn_failure_streak: item.turnFailureStreak
             ? decodeTurnFailureStreak({
                 count: item.turnFailureStreak.count,
@@ -462,8 +402,8 @@ export function mapRelayPulseKeepers(
         if (!attRes.ok) return attRes
         rows.push({
           name,
-          status: asStr(item.status) ?? 'unknown',
-          phase: asStr(item.phase) ?? 'idle',
+          status: asNonEmptyString(item.status) ?? 'unknown',
+          phase: asNonEmptyString(item.phase) ?? 'idle',
           health: 'unknown',
           paused: false,
           keepalive_running: item.keepaliveRunning === true,
@@ -492,7 +432,7 @@ export function mapRelayPulseKeepers(
         break
       }
       case 'KeeperRosterUnreadable': {
-        const issue = asStr(item.effectiveMetaError.message)
+        const issue = asNonEmptyString(item.effectiveMetaError.message)
         rows.push({
           name,
           status: 'unknown',
@@ -501,7 +441,7 @@ export function mapRelayPulseKeepers(
           paused: false,
           keepalive_running: item.keepaliveRunning === true,
           runtime_id: null,
-          sandbox_profile: item.persistedMeta ? asStr(item.persistedMeta.sandboxProfile) : null,
+          sandbox_profile: item.persistedMeta ? asNonEmptyString(item.persistedMeta.sandboxProfile) : null,
           context_ratio: null,
           context_tokens: null,
           context_max: null,
@@ -526,13 +466,7 @@ export function mapRelayPulseKeepers(
       }
       default: {
         const unknownRow: '%other' = item.__typename
-        return err({
-          kind: 'decode',
-          status: 200,
-          code: 'invalid_keeper_roster',
-          message: `Query.keepers: 알 수 없는 KeeperRosterRow 분기: ${String(unknownRow)}`,
-          retryable: false,
-        })
+        return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperRosterRow 분기: ${String(unknownRow)}`, 'invalid_keeper_roster'))
       }
     }
   }
@@ -583,28 +517,22 @@ async function fetchPulseKeeperCosts(
   if (!res.ok) return res
   const windowData = res.value.keeperCosts
   if (!isRecord(windowData) || !Array.isArray(windowData.keepers)) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'decode_failed',
-      message: 'Keeper 비용 응답에서 keepers 목록을 확인할 수 없습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('Keeper 비용 응답에서 keepers 목록을 확인할 수 없습니다.'))
   }
   const out: PulseKeeperCostRow[] = []
   for (const item of windowData.keepers) {
     if (!isRecord(item)) continue
-    const name = asStr(item.keeperName)
+    const name = asNonEmptyString(item.keeperName)
     if (!name) continue
     const costSamples = isRecord(item.costSamples) ? item.costSamples : null
     out.push({
       keeper_name: name,
       records_missing: item.recordsRead !== 'COMPLETE',
-      total_cost_usd: asNum(item.totalCostUsd),
-      cost_reported_samples: asNum(costSamples?.reported) ?? 0,
-      cost_unreported_samples: asNum(costSamples?.unreported) ?? 0,
-      total_tokens: asNum(item.totalTokens),
-      sample_count: asNum(item.sampleCount) ?? 0,
+      total_cost_usd: asFiniteNumber(item.totalCostUsd),
+      cost_reported_samples: asFiniteNumber(costSamples?.reported) ?? 0,
+      cost_unreported_samples: asFiniteNumber(costSamples?.unreported) ?? 0,
+      total_tokens: asFiniteNumber(item.totalTokens),
+      sample_count: asFiniteNumber(item.sampleCount) ?? 0,
     })
   }
   return ok(out)
@@ -819,7 +747,7 @@ function parseBoardMetaSuccessionParent(metaJson: string | null | undefined): st
   if (typeof metaJson !== 'string' || metaJson.trim().length === 0) return null
   try {
     const parsed: unknown = JSON.parse(metaJson)
-    return isRecord(parsed) ? asStr(parsed.succession_parent_id) : null
+    return isRecord(parsed) ? asNonEmptyString(parsed.succession_parent_id) : null
   } catch {
     return null
   }
@@ -829,28 +757,22 @@ export function mapRelayPulseBoardPosts(
   page: PulseDataBoardPostsQuery$data['boardPosts'] | null | undefined,
 ): Result<readonly PulseBoardPost[], ApiError> {
   if (!page || !Array.isArray(page.posts as unknown)) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'invalid_board_posts',
-      message: 'Query.boardPosts 응답에서 posts 목록을 확인할 수 없습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('Query.boardPosts 응답에서 posts 목록을 확인할 수 없습니다.', 'invalid_board_posts'))
   }
   const out: PulseBoardPost[] = []
   for (const p of page.posts) {
     if (!isRecord(p)) continue
-    const id = asStr(p.postId)
-    const author = asStr(p.author)
+    const id = asNonEmptyString(p.postId)
+    const author = asNonEmptyString(p.author)
     if (!id || !author) continue
     out.push({
       id,
-      title: asStr(p.title) ?? '',
-      body: asStr(p.body) ?? '',
+      title: asNonEmptyString(p.title) ?? '',
+      body: asNonEmptyString(p.body) ?? '',
       author,
-      hearth: asStr(p.hearth),
-      created_at: asStr(p.createdAtIso),
-      reply_count: asNum(p.replyCount) ?? 0,
+      hearth: asNonEmptyString(p.hearth),
+      created_at: asNonEmptyString(p.createdAtIso),
+      reply_count: asFiniteNumber(p.replyCount) ?? 0,
       mentions: [],
       succession_parent_id: parseBoardMetaSuccessionParent(p.metaJson),
     })
@@ -889,13 +811,7 @@ export function mapRelayPulseWorldMemory(
   wm: PulseDataWorldMemoryQuery$data['worldMemory'] | null | undefined,
 ): Result<PulseWorldMemoryDigest, ApiError> {
   if (!wm || !Array.isArray(wm.claims as unknown) || !Array.isArray(wm.conflicts as unknown)) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'invalid_world_memory',
-      message: 'Query.worldMemory 응답 형식이 잘못되었습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('Query.worldMemory 응답 형식이 잘못되었습니다.', 'invalid_world_memory'))
   }
   let ledger_state: PulseWorldMemoryDigest['ledger_state']
   switch (wm.state) {
@@ -907,13 +823,7 @@ export function mapRelayPulseWorldMemory(
       break
     default: {
       const _: '%future added value' = wm.state
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'invalid_world_memory',
-        message: `Query.worldMemory: 알 수 없는 WorldMemoryState: ${String(_)}`,
-        retryable: false,
-      })
+      return err(decodeFailed(`Query.worldMemory: 알 수 없는 WorldMemoryState: ${String(_)}`, 'invalid_world_memory'))
     }
   }
   const digest = ledger_state === 'available' ? wm.digest ?? null : null
@@ -924,9 +834,9 @@ export function mapRelayPulseWorldMemory(
     facts_count: ledger_state === 'available' ? wm.claims.length : 0,
     conflicts_count: ledger_state === 'available' ? wm.conflicts.length : 0,
     briefing_status: digest ? 'current' : 'missing',
-    briefing_text: digest ? asStr(digest.text) : null,
-    wiki_count: ledger_state === 'available' ? (digest ? asNum(digest.wikiCount) ?? 0 : 0) : null,
-    artifact_count: ledger_state === 'available' ? (digest ? asNum(digest.artifactCount) ?? 0 : 0) : null,
+    briefing_text: digest ? asNonEmptyString(digest.text) : null,
+    wiki_count: ledger_state === 'available' ? (digest ? asFiniteNumber(digest.wikiCount) ?? 0 : 0) : null,
+    artifact_count: ledger_state === 'available' ? (digest ? asFiniteNumber(digest.artifactCount) ?? 0 : 0) : null,
   })
 }
 

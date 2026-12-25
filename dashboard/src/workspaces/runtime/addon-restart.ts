@@ -10,9 +10,9 @@
  * a request, so the tab asks first.
  */
 import { formatDateTimeKo } from '../../lib/format-time'
-import { isJsonRecord } from '../../lib/wire-decode'
 import { configurationOf } from './addon-rack'
 import type { LaneAddonInstanceRow } from './types'
+import { isRecord } from '../../lib/type-guards'
 
 export const RESTART_PATH = '/api/v1/lane-addons/restart'
 
@@ -31,7 +31,7 @@ export interface RestartTarget {
 /** The request a live worker row carries, or null when it carries none or not in the server's shape. */
 export const restartRequestOf = (instance: LaneAddonInstanceRow): RestartRequest | null => {
   const request = instance.restart_request
-  if (!isJsonRecord(request)) return null
+  if (!isRecord(request)) return null
   const { requested_at: requestedAt, held_by: heldBy } = request
   if (typeof requestedAt !== 'number' || !Number.isFinite(requestedAt)) return null
   if (heldBy !== null && typeof heldBy !== 'string') return null

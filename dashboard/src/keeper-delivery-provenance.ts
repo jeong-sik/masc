@@ -1,3 +1,5 @@
+import { isCount, isRecord } from './lib/type-guards'
+
 export type KeeperChatDeliveryKey =
   | { readonly kind: 'operation'; readonly operation_id: string }
   | {
@@ -60,10 +62,6 @@ const REQUEST_ID_PATTERN = /^[A-Za-z0-9_.-]+$/
 const TRACE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 const SHA256_PATTERN = /^[0-9a-f]{64}$/
 
-function plainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
   const own = Object.keys(value)
   return own.length === keys.length && keys.every(key => Object.hasOwn(value, key))
@@ -72,10 +70,6 @@ function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): 
 function keeperRequestId(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 128
     && value !== '.' && value !== '..' && REQUEST_ID_PATTERN.test(value)
-}
-
-function nonNegativeSafeInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
 // The backend publishes Ids.Turn_ref.to_string's final '#' and decimal
@@ -92,7 +86,7 @@ function canonicalTurnRef(value: unknown): value is string {
 // (lib/keeper_chat_delivery_identity/keeper_chat_delivery_identity.ml):
 // one member per delivery_key constructor, with the same field names.
 function decodeDeliveryKey(raw: unknown): KeeperChatDeliveryKey | null {
-  if (!plainObject(raw)) return null
+  if (!isRecord(raw)) return null
   switch (raw.kind) {
     case 'operation':
       return hasExactKeys(raw, ['kind', 'operation_id']) && keeperRequestId(raw.operation_id)
@@ -104,7 +98,7 @@ function decodeDeliveryKey(raw: unknown): KeeperChatDeliveryKey | null {
       return hasExactKeys(raw, ['kind', 'operation_id', 'trace_id', 'turn_count', 'sha256'])
         && keeperRequestId(raw.operation_id)
         && typeof raw.trace_id === 'string' && TRACE_ID_PATTERN.test(raw.trace_id)
-        && nonNegativeSafeInteger(raw.turn_count)
+        && isCount(raw.turn_count)
         && typeof raw.sha256 === 'string' && SHA256_PATTERN.test(raw.sha256)
         ? { kind: 'operation_checkpoint', operation_id: raw.operation_id, trace_id: raw.trace_id,
             turn_count: raw.turn_count, sha256: raw.sha256 } : null
@@ -133,7 +127,7 @@ function decodeDeliveryKey(raw: unknown): KeeperChatDeliveryKey | null {
 }
 
 function decodeTranscriptSlot(raw: unknown): KeeperChatTranscriptSlot | null {
-  if (!plainObject(raw)) return null
+  if (!isRecord(raw)) return null
   switch (raw.kind) {
     case 'accepted_user':
     case 'settled_failure':
@@ -147,17 +141,17 @@ function decodeTranscriptSlot(raw: unknown): KeeperChatTranscriptSlot | null {
     case 'tool_call':
       return hasExactKeys(raw, ['kind', 'execution_id', 'ordinal'])
         && typeof raw.execution_id === 'string' && raw.execution_id.trim().length > 0
-        && nonNegativeSafeInteger(raw.ordinal)
+        && isCount(raw.ordinal)
         ? { kind: 'tool_call', execution_id: raw.execution_id, ordinal: raw.ordinal } : null
     case 'tool_delivery':
-      return hasExactKeys(raw, ['kind', 'ordinal']) && nonNegativeSafeInteger(raw.ordinal)
+      return hasExactKeys(raw, ['kind', 'ordinal']) && isCount(raw.ordinal)
         ? { kind: 'tool_delivery', ordinal: raw.ordinal } : null
     case 'autonomous_input_binding': {
       if (!hasExactKeys(raw, ['kind', 'inputs']) || !Array.isArray(raw.inputs) || raw.inputs.length === 0) return null
       const inputs: KeeperApprovalInputBinding[] = []
       const approvals = new Set<string>()
       for (const input of raw.inputs) {
-        if (!plainObject(input) || !hasExactKeys(input, ['approval_id', 'input_fingerprint'])
+        if (!isRecord(input) || !hasExactKeys(input, ['approval_id', 'input_fingerprint'])
           || !keeperRequestId(input.approval_id) || typeof input.input_fingerprint !== 'string'
           || !SHA256_PATTERN.test(input.input_fingerprint) || approvals.has(input.approval_id)) return null
         approvals.add(input.approval_id)

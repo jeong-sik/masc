@@ -48,15 +48,6 @@ function toUnixSeconds(ts: string | number): number {
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : Number.NaN
 }
 
-/** Accessible label for screen readers: combines relative "2분 전" with
-    the absolute ko-KR formatted date. Without this, an AT user hears only
-    "2분 전" and loses the anchor point. */
-export function toAccessibleLabel(ts: string | number): string {
-  const ms = toMs(ts)
-  if (!Number.isFinite(ms)) return '—'
-  return `${formatTimeAgo(ts)} (${formatTimestampKo(Math.floor(ms / 1000))})`
-}
-
 /** Pure: the hover-tooltip string for the <time> element. GitHub,
     Linear, Notion — all render a HUMAN-readable timestamp on hover,
     not the machine-readable ISO form. ISO stays on `datetime` attr
@@ -89,7 +80,7 @@ export function TimeAgo({ timestamp, mode = 'relative', class: cx }: TimeAgoProp
   void relativeClock.value
   const text = pickDisplayText(timestamp, mode)
   const iso = toIsoDatetime(timestamp)
-  const label = toAccessibleLabel(timestamp)
+  const label = toHumanTooltip(timestamp)
   const tooltip = toHumanTooltip(timestamp)
   const cls = cx ? `time-ago ${cx}` : 'time-ago'
   return html`<time className=${cls} dateTime=${iso || undefined} title=${tooltip} aria-label=${label}>${text}</time>`

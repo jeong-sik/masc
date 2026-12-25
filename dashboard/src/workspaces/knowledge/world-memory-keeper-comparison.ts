@@ -3,11 +3,12 @@ import { html } from '../../lib/html'
 import { useMemo, useState, type SyntheticEvent } from 'react'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { labelForWorldEdgeKind, type WorldMemoryEdge } from './memory-graph-model'
-import { asNonEmptyString, type WorldClaimRow } from './types'
+import { type WorldClaimRow } from './types'
 import { WorldMemoryDirectRequestComparison, type DirectRequestAccess, type DirectRequestPair } from './world-memory-direct-requests'
 import { projectWorldMemoryKeeperEvidence, type WorldMemoryKeeperRelation } from './world-memory-keeper-evidence'
 import type { WorldMemoryRelationRevisionRef } from './world-memory-chronology-model'
 import type { indexWorldMemoryParticipation } from './world-memory-participation'
+import { asNonEmptyString } from '../../lib/json-coerce'
 
 interface KeeperComparisonProps {
   readonly claims: readonly WorldClaimRow[]

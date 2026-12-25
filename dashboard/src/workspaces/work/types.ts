@@ -1,7 +1,7 @@
 import type { PortraitSlot } from '../../lib/keeper-portrait'
 import { parseUniqueJson } from '../../lib/json-unique'
 import { createSseParser } from '../../lib/sse-reader'
-import { isStringArray } from '../../lib/type-guards'
+import { isRecord, isStringArray } from '../../lib/type-guards'
 /**
  * Work Workspace (`2 Work`) — Shared Props, Closed-Sum Wire Types, Decoders & Safe Formatters.
  *
@@ -33,9 +33,10 @@ import { ok, err, type Result } from '../../lib/result'
 import { decodeReviewObservation, type ReviewObservation } from '../../lib/review-observation'
 import { fetchDashboardShellPaths } from '../../api/dashboard-shell-paths'
 import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../core/auth'
-import { apiGet, apiMutateText, type ApiError } from '../../core/transport'
+import { type ApiError, apiGet, apiMutateText, decodeFailed } from '../../core/transport'
 import { noticeNamesFor } from '../../core/observer-notice'
 import { resourceCache, type Observed } from '../../core/resource-cache'
+import { asNonEmptyString, asString } from '../../lib/json-coerce'
 
 export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
 
@@ -53,33 +54,6 @@ export interface WorkspacePreconditionSnapshot {
 }
 
 // ── Safe Type Guards ──────────────────────────────────────────────────────
-
-export function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
-}
-
-export function asNonEmptyString(v: unknown): string | null {
-  if (typeof v !== 'string') return null
-  const t = v.trim()
-  return t.length > 0 ? t : null
-}
-
-export function asString(v: unknown, fallback = ''): string {
-  return typeof v === 'string' ? v : fallback
-}
-
-export function asFiniteNumber(v: unknown): number | null {
-  return typeof v === 'number' && Number.isFinite(v) ? v : null
-}
-
-export function asSafeInt(v: unknown): number | null {
-  return typeof v === 'number' && Number.isSafeInteger(v) ? v : null
-}
-
-export function asStringArray(v: unknown): string[] {
-  if (!Array.isArray(v)) return []
-  return v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
-}
 
 // ── Workspace Precondition & MCP Tool Helper (Core Transport Only) ────────
 
@@ -164,13 +138,7 @@ export async function readWorkspacePrecondition(
         ? (asNonEmptyString(paths.effective_masc_root) ?? asNonEmptyString(paths.masc_root))
         : null
       if (!basePath || !mascRoot) {
-        return err({
-          kind: 'decode',
-          status: 200,
-          code: 'missing_workspace_paths',
-          message: '서버 /health 응답에서 작업 공간 경로(effective_base_path, effective_masc_root)를 확인하지 못했습니다.',
-          retryable: false,
-        })
+        return err(decodeFailed('서버 /health 응답에서 작업 공간 경로(effective_base_path, effective_masc_root)를 확인하지 못했습니다.', 'missing_workspace_paths'))
       }
       return ok({
         base_path: basePath,

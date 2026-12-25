@@ -19,6 +19,7 @@ import {
   type MemberRole,
   type MemberStatus,
 } from './wire'
+import { isRecord } from '../../lib/type-guards'
 
 // ── wire ────────────────────────────────────────────────────────────────
 
@@ -76,10 +77,6 @@ export interface MemberAccess {
   readonly keepers: readonly OwnedKeeper[]
   readonly openPats: number
   readonly tool: ToolCheck | null
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
 function stringOf(v: unknown, what: string): string {

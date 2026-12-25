@@ -1,7 +1,7 @@
 /** A worker opts into the question form through a closed action variant. No
  * installation names, prompt text or event-name guesses select a workflow. */
-import { isJsonRecord } from '../../lib/wire-decode'
 import { checkPointer, type CheckPointer } from './addon-workshop-evidence'
+import { isRecord } from '../../lib/type-guards'
 
 type Json = Record<string, unknown>
 type Scope = 'external_review_only' | 'external_review_and_submit'
@@ -20,20 +20,20 @@ function line(raw: unknown): string | null {
 
 export function workshopOffer(schema: Json | null): WorkshopOffer | null {
   if (!schema || schema.type !== 'object' || !Array.isArray(schema.oneOf) || 'properties' in schema) return null
-  const variants = schema.oneOf.filter(isJsonRecord)
+  const variants = schema.oneOf.filter(isRecord)
   if (variants.length !== schema.oneOf.length) return null
-  const candidates = variants.filter(v => isJsonRecord(v.properties) && isJsonRecord(v.properties.kind)
+  const candidates = variants.filter(v => isRecord(v.properties) && isRecord(v.properties.kind)
     && v.properties.kind.const === 'ask')
   const v = candidates[0]
   if (candidates.length !== 1 || !v || v.type !== 'object' || v.additionalProperties !== false
-      || !Array.isArray(v.required) || !isJsonRecord(v.properties)
+      || !Array.isArray(v.required) || !isRecord(v.properties)
       || !['topic', 'confirm', 'kind'].every(name => (v.required as unknown[]).includes(name))
       || v.required.length !== 3 || Object.keys(v.properties).length !== 3) return null
   const { topic, confirm, kind } = v.properties
-  if (!isJsonRecord(kind) || kind.type !== 'string' || !isJsonRecord(topic) || topic.type !== 'string'
+  if (!isRecord(kind) || kind.type !== 'string' || !isRecord(topic) || topic.type !== 'string'
       || 'enum' in topic || 'const' in topic || topic.minLength !== 1
       || typeof topic.maxLength !== 'number' || !Number.isSafeInteger(topic.maxLength) || topic.maxLength < 1
-      || !isJsonRecord(confirm) || confirm.type !== 'string' || 'const' in confirm || !Array.isArray(confirm.enum)
+      || !isRecord(confirm) || confirm.type !== 'string' || 'const' in confirm || !Array.isArray(confirm.enum)
       || confirm.enum.length !== 2 || !confirm.enum.includes('decline')) return null
   const scope = confirm.enum.find(item => item !== 'decline')
   if (scope !== 'external_review_only' && scope !== 'external_review_and_submit') return null
@@ -47,7 +47,7 @@ export function workshopOffer(schema: Json | null): WorkshopOffer | null {
 
 /** Every value a member's schema spells out, as `const`, `enum` or a `oneOf` of either. */
 function spelledValues(property: Json): readonly unknown[] {
-  const branches = Array.isArray(property.oneOf) ? property.oneOf.filter(isJsonRecord) : []
+  const branches = Array.isArray(property.oneOf) ? property.oneOf.filter(isRecord) : []
   return [property, ...branches].flatMap(item => [item.const, ...(Array.isArray(item.enum) ? item.enum : [])])
 }
 
@@ -55,15 +55,15 @@ function spelledValues(property: Json): readonly unknown[] {
  * when an older or newer worker advertises an unsupported consent shape. */
 export function carriesReviewConsent(schema: Json | null): boolean {
   if (!schema) return false
-  if (isJsonRecord(schema.properties)) {
+  if (isRecord(schema.properties)) {
     const { kind, topic, confirm } = schema.properties
-    if (isJsonRecord(confirm)) {
+    if (isRecord(confirm)) {
       if (spelledValues(confirm).some(isReviewScope)) return true
-      if (topic && isJsonRecord(kind) && spelledValues(kind).includes('ask')) return true
+      if (topic && isRecord(kind) && spelledValues(kind).includes('ask')) return true
     }
   }
   return [schema.oneOf, schema.anyOf, schema.allOf].some(branches => Array.isArray(branches)
-    && branches.some(branch => isJsonRecord(branch) && carriesReviewConsent(branch)))
+    && branches.some(branch => isRecord(branch) && carriesReviewConsent(branch)))
 }
 
 export function isReviewScope(value: unknown): boolean {
@@ -120,8 +120,8 @@ export interface WorkshopRun {
 }
 
 function reportedScope(fields: Json): WorkshopRun['scope'] {
-  const workshop = isJsonRecord(fields.workshop) ? fields.workshop : null
-  const wire = isJsonRecord(workshop?.delivery) ? workshop.delivery : null
+  const workshop = isRecord(fields.workshop) ? fields.workshop : null
+  const wire = isRecord(workshop?.delivery) ? workshop.delivery : null
   const delivery = {
     service: (['enabled', 'disabled'] as const).find(value => value === wire?.service),
     upload: uploads.find(value => value === wire?.upload),
@@ -157,7 +157,7 @@ function publicLink(value: unknown): string | null {
 // Service settings describe where work can go. Only the receipt can confirm
 // that a result arrived or was published. Never turn a job URL into a page.
 function readDelivery(raw: unknown, fields: Json, published: boolean): WorkshopDelivery | undefined {
-  if (!isJsonRecord(raw) || (raw.service !== 'enabled' && raw.service !== 'disabled')
+  if (!isRecord(raw) || (raw.service !== 'enabled' && raw.service !== 'disabled')
     || typeof raw.page !== 'boolean') return
   const gate = checkStates.find(value => value === raw.gate)
   const review = checkStates.find(value => value === raw.review)
@@ -220,20 +220,20 @@ function failureTitle(status: unknown): string | null {
 
 function progressOf(fields: Json): (Progress & Pick<WorkshopRun, 'scope'>) | null {
   const raw = fields.workshop
-  if (!isJsonRecord(raw) || raw.schema !== 'masc.lane.workshop.v1') return null
+  if (!isRecord(raw) || raw.schema !== 'masc.lane.workshop.v1') return null
   const step = steps.find(key => key === raw.step)
   const kind = stages.find(key => key === raw.kind)
   const headline = line(raw.headline)
   const detail = line(raw.detail)
   if (!step || !kind || !headline || !detail || (kind === 'closed' && step !== 'result')) return null
-  const dc = isJsonRecord(raw.discord) ? raw.discord : null
+  const dc = isRecord(raw.discord) ? raw.discord : null
   const milestone = milestones.find(key => key === dc?.milestone)
   const discord = deliveryStates.find(key => key === dc?.delivery)
   const failure = kind === 'closed' ? failureTitle(fields.status) : null
   const published = kind === 'closed' && (fields.status === 'ok' || !('status' in fields))
     && fields.publication === 'published' && fields.dry === false
   const delivery = readDelivery(raw.delivery, fields, published)
-  const preview = delivery?.page !== false && isJsonRecord(raw.preview) && raw.preview.schema === previewSchema && typeof raw.preview.revision === 'string'
+  const preview = delivery?.page !== false && isRecord(raw.preview) && raw.preview.schema === previewSchema && typeof raw.preview.revision === 'string'
     && /^[a-f0-9]{64}$/.test(raw.preview.revision) ? raw.preview.revision : undefined
   const checks = checkPointer(raw.checks)
   const scope = reportedScope(fields)
@@ -255,7 +255,7 @@ export function workshopRuns(instance: string, rows: readonly Json[]): WorkshopR
   const ambiguous = new Set<string>()
   for (const row of rows) {
     if (row.kind !== 'value' || typeof row.lane_id !== 'string' || !row.lane_id.startsWith(`${instance}/`) ||
-        typeof row.observed_at !== 'number' || !Number.isFinite(row.observed_at) || !isJsonRecord(row.fields)) continue
+        typeof row.observed_at !== 'number' || !Number.isFinite(row.observed_at) || !isRecord(row.fields)) continue
     const fields = row.fields
     const id = line(fields.run)
     const topic = line(fields.topic)
@@ -297,17 +297,17 @@ function rejection(raw: unknown) {
 
 export function readReceipt(raw: unknown, request: QuestionRequest): QuestionReceipt {
   const unverified = { state: 'unverified' } as const
-  if (!isJsonRecord(raw) || raw.instance_id !== request.instance_id || raw.incarnation !== request.expected_incarnation ||
-      raw.request_id !== request.request_id || !isJsonRecord(raw.action) || raw.action.kind !== 'ask' ||
+  if (!isRecord(raw) || raw.instance_id !== request.instance_id || raw.incarnation !== request.expected_incarnation ||
+      raw.request_id !== request.request_id || !isRecord(raw.action) || raw.action.kind !== 'ask' ||
       raw.action.topic !== request.action.topic || raw.action.confirm !== request.action.confirm) return unverified
-  const result = isJsonRecord(raw.result) ? raw.result : null
+  const result = isRecord(raw.result) ? raw.result : null
   const run = line(result?.run)
   const archived = result && progressOf(result)
   if (result && (raw.state === 'confirmed' || raw.state === 'outcome_unknown')) {
     // A starting question may have no receipt. A malformed progress envelope
     // must not turn an explicit, unreadable delivery into an absent one.
     const unreadable = archived ? archived.deliveryUnreadable
-      : isJsonRecord(result.workshop) && 'delivery' in result.workshop
+      : isRecord(result.workshop) && 'delivery' in result.workshop
     const reported = archived ? archived.scope : reportedScope(result)
     if (unreadable || (reported && reported !== request.action.confirm) ||
         ('topic' in result && (typeof result.topic !== 'string' || !sameTopic(result.topic, request.action.topic)))) return unverified

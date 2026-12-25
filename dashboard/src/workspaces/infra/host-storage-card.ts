@@ -55,6 +55,7 @@ import { StructuredPayloadView } from '../../components/primitives/structured-pa
 import { diskReasonCodes, diskReasonText, pressureBadgeLabel, pressureTone } from './disk-warning'
 import { formatUnixTs, type WorkspaceInspectPayload } from './types'
 import './infra.css'
+import { decodeFailed } from '../../core/transport'
 
 export interface HostStorageCardProps {
   readonly hostStorage: Record<string, unknown> | null
@@ -231,13 +232,7 @@ export function preloadHostStorageObservables(
 }
 
 function storeDecodeError(message: string): never {
-  throw new RelayTransportError({
-    kind: 'decode',
-    status: 200,
-    code: 'invalid_runtime_observables',
-    message: `Invalid runtime observables response: ${message}`,
-    retryable: false,
-  })
+  throw new RelayTransportError(decodeFailed(`Invalid runtime observables response: ${message}`, 'invalid_runtime_observables'))
 }
 
 function parseUnsignedByteString(value: string, context: string): number {

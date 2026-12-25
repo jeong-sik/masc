@@ -1,13 +1,9 @@
 import type { KeeperApprovalContinuationChannel, KeeperApprovalOrigin } from '../types'
-import { isRecord } from './type-guards'
+import { isNonBlank, isRecord } from './type-guards'
 
 function exactKeys(raw: Record<string, unknown>, required: string[], optional: string[] = []): boolean {
   return required.every(key => Object.hasOwn(raw, key))
     && Object.keys(raw).every(key => required.includes(key) || optional.includes(key))
-}
-
-function nonblank(value: unknown): value is string {
-  return typeof value === 'string' && value.trim() !== ''
 }
 
 export function normalizeKeeperApprovalOrigin(raw: unknown): KeeperApprovalOrigin | null {
@@ -20,7 +16,7 @@ export function normalizeKeeperApprovalOrigin(raw: unknown): KeeperApprovalOrigi
   }
   // Turn_ref is an opaque join key. Validate its canonical scalar envelope,
   // while the host retains authority for its trace/absolute-turn identity.
-  if (!nonblank(raw.turn_ref) || !/^.+#-?(0|[1-9][0-9]*)$/.test(raw.turn_ref)) return null
+  if (!isNonBlank(raw.turn_ref) || !/^.+#-?(0|[1-9][0-9]*)$/.test(raw.turn_ref)) return null
   if (source.kind === 'direct_operation') {
     if (!exactKeys(source, ['kind', 'operation_id']) || typeof source.operation_id !== 'string'
       || !/^[A-Za-z0-9_.-]{1,128}$/.test(source.operation_id)
@@ -36,7 +32,7 @@ export function normalizeKeeperApprovalOrigin(raw: unknown): KeeperApprovalOrigi
       || typeof item.snapshot_ref !== 'string' || !/^[a-f0-9]{64}$/.test(item.snapshot_ref)
       || typeof item.admitted_revision !== 'string' || !/^(0|[1-9][0-9]*)$/.test(item.admitted_revision)
       || BigInt(item.admitted_revision) > 9223372036854775807n
-      || (item.board_post_id !== null && (!nonblank(item.board_post_id) || item.board_post_id.trim() !== item.board_post_id))) return null
+      || (item.board_post_id !== null && (!isNonBlank(item.board_post_id) || item.board_post_id.trim() !== item.board_post_id))) return null
     const key = `${item.snapshot_ref}@${item.admitted_revision}`
     if (seen.has(key)) return null
     seen.add(key)
@@ -49,34 +45,34 @@ export function normalizeKeeperApprovalContinuationChannel(raw: unknown): Keeper
   if (!isRecord(raw)) return null
   switch (raw.kind) {
     case 'dashboard':
-      return exactKeys(raw, ['kind', 'thread_id']) && nonblank(raw.thread_id)
+      return exactKeys(raw, ['kind', 'thread_id']) && isNonBlank(raw.thread_id)
         ? { kind: 'dashboard', thread_id: raw.thread_id } : null
     case 'keeper':
-      return exactKeys(raw, ['kind', 'keeper_name']) && nonblank(raw.keeper_name)
+      return exactKeys(raw, ['kind', 'keeper_name']) && isNonBlank(raw.keeper_name)
         ? { kind: 'keeper', keeper_name: raw.keeper_name } : null
     case 'unrouted':
-      return exactKeys(raw, ['kind', 'reason']) && nonblank(raw.reason)
+      return exactKeys(raw, ['kind', 'reason']) && isNonBlank(raw.reason)
         ? { kind: 'unrouted', reason: raw.reason } : null
     case 'discord': {
       const optional = ['guild_id', 'parent_channel_id', 'thread_id', 'reply_to_message_id'] as const
       if (!exactKeys(raw, ['kind', 'channel_id', 'user_id'], [...optional])
-        || !nonblank(raw.channel_id) || !nonblank(raw.user_id)
-        || optional.some(key => Object.hasOwn(raw, key) && !nonblank(raw[key]))) return null
+        || !isNonBlank(raw.channel_id) || !isNonBlank(raw.user_id)
+        || optional.some(key => Object.hasOwn(raw, key) && !isNonBlank(raw[key]))) return null
       return { kind: 'discord', channel_id: raw.channel_id, user_id: raw.user_id,
         ...Object.fromEntries(optional.filter(key => Object.hasOwn(raw, key)).map(key => [key, raw[key]])) }
     }
     case 'slack': {
       const optional = ['team_id', 'thread_ts', 'direct_messages_team_id', 'sender_team_id'] as const
       if (!exactKeys(raw, ['kind', 'channel_id', 'user_id'], [...optional])
-        || !nonblank(raw.channel_id) || !nonblank(raw.user_id)
-        || optional.some(key => Object.hasOwn(raw, key) && !nonblank(raw[key]))) return null
+        || !isNonBlank(raw.channel_id) || !isNonBlank(raw.user_id)
+        || optional.some(key => Object.hasOwn(raw, key) && !isNonBlank(raw[key]))) return null
       return { kind: 'slack', channel_id: raw.channel_id, user_id: raw.user_id,
         ...Object.fromEntries(optional.filter(key => Object.hasOwn(raw, key)).map(key => [key, raw[key]])) }
     }
     case 'imessage':
       if (!exactKeys(raw, ['kind', 'chat_identifier', 'user_id'], ['chat_guid'])
-        || !nonblank(raw.chat_identifier) || !nonblank(raw.user_id)
-        || (Object.hasOwn(raw, 'chat_guid') && !nonblank(raw.chat_guid))) return null
+        || !isNonBlank(raw.chat_identifier) || !isNonBlank(raw.user_id)
+        || (Object.hasOwn(raw, 'chat_guid') && !isNonBlank(raw.chat_guid))) return null
       return { kind: 'imessage', chat_identifier: raw.chat_identifier, user_id: raw.user_id,
         ...(typeof raw.chat_guid === 'string' ? { chat_guid: raw.chat_guid } : {}) }
     default: return null

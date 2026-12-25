@@ -1,7 +1,7 @@
 import { type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
-import { isJsonRecord } from '../../lib/wire-decode'
 import { formatTimestampKo } from '../../lib/format-time'
+import { isRecord } from '../../lib/type-guards'
 
 interface LibraryEntry {
   readonly key: string
@@ -22,11 +22,11 @@ export interface Library {
 // rows as suggestions, and never accept markup or a URL from a search result.
 export function libraryOf(instanceId: string, rows: readonly Record<string, unknown>[]): Library | null {
   const sources = rows.filter(row => row.kind === 'value' && typeof row.lane_id === 'string'
-    && row.lane_id.startsWith(`${instanceId}/`) && isJsonRecord(row.fields)
-    && isJsonRecord(row.fields.library) && row.fields.library.schema === 'masc.lane.library.v1')
+    && row.lane_id.startsWith(`${instanceId}/`) && isRecord(row.fields)
+    && isRecord(row.fields.library) && row.fields.library.schema === 'masc.lane.library.v1')
   const row = sources[0]
   if (sources.length !== 1 || !row || typeof row.observed_at !== 'number' || !Number.isFinite(row.observed_at)
-    || !isJsonRecord(row.fields) || !isJsonRecord(row.fields.library)) return null
+    || !isRecord(row.fields) || !isRecord(row.fields.library)) return null
   const { origin, items } = row.fields.library
   if (typeof origin !== 'string' || !Array.isArray(items)) return null
   let site: URL
@@ -36,7 +36,7 @@ export function libraryOf(instanceId: string, rows: readonly Record<string, unkn
   const seen = new Set<string>()
   let published = 0
   for (const item of items) {
-    if (!isJsonRecord(item)) return null
+    if (!isRecord(item)) return null
     const { key, title, en, kind } = item
     if (typeof key !== 'string' || !/^@?[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)?$/.test(key)
       || seen.has(key) || typeof title !== 'string' || !title.trim() || (en !== null && typeof en !== 'string')

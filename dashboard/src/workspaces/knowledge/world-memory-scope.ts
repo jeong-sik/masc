@@ -14,6 +14,7 @@ import type { WorldMemoryTopology } from './memory-graph-model'
 import { GraphPageControls } from './memory-graph-relations'
 import type { indexWorldMemoryBundles } from './world-memory-bundles'
 import type { indexWorldMemoryParticipation } from './world-memory-participation'
+import { toggled } from '../settings/toggled'
 
 type ScopeChoice = 'categories' | 'bundles' | 'keepers'
 
@@ -33,13 +34,6 @@ export const emptyWorldMemoryScope: WorldMemoryScope = {
   pinned: new Set(),
   pinnedOnly: false,
   commonOnly: false,
-}
-
-export function toggleWorldMemorySelection(selection: ReadonlySet<string>, id: string): ReadonlySet<string> {
-  const next = new Set(selection)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
-  return next
 }
 
 type BundleIndex = ReturnType<typeof indexWorldMemoryBundles>
@@ -290,7 +284,7 @@ export function WorldMemoryScopePanel(props: ScopePanelProps) {
           label=${currentGroup.label} options=${options} selection=${scope[currentGroup.id]}
           onToggle=${(id: string) => {
             const group = currentGroup.id
-            const selection = toggleWorldMemorySelection(scope[group], id)
+            const selection = toggled(scope[group], id)
             onChange({ ...scope, [group]: selection, commonOnly: scope.commonOnly && (group !== 'keepers' || selection.size > 1) })
           }}
           onFocusTrigger=${focusOpenGroup}

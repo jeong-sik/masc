@@ -5,6 +5,7 @@ import { sessionEpoch } from '../../../core/auth'
 import { createConnectFlow, type ConnectFlow, type FlowServer } from './connect-flow'
 import type { ConnectableService, Connections, Found, FoundWay, fetchConnections, OwnServer } from './connections-read'
 import { tellMissed } from './opening'
+import { plain } from '../model-groups'
 
 export interface Look {
   /** `null` until the first look has ended well. */
@@ -128,8 +129,6 @@ export function openConnectSession(server: FlowServer, fetch: typeof fetchConnec
   }
 }
 
-/** What the search of the window goes through. */
-const plain = (text: string): string => text.toLowerCase().replace(/[-._]/g, '')
 const has = (query: string, text: string): boolean => query.split(/\s+/).every((word) => plain(text).includes(plain(word)))
 
 export const findsFound = (query: string, { service, label, way, login }: Found): boolean =>

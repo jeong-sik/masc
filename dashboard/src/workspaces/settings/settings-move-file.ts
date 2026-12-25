@@ -3,7 +3,7 @@
  * them, and the secrets it sealed under a passphrase.
  */
 
-import { isRecord } from '../../components/common/normalize'
+import { isRecord } from '../../lib/type-guards'
 
 export interface MoveFile {
   /** Absent when only secrets were chosen. */

@@ -13,6 +13,7 @@ import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import type { KeeperMemoryInternalsLive } from './keeper-memory-graph-data'
+import { decodeFailed } from '../../core/transport'
 
 const keeperMemoryInternalsReadQuery = graphql`
   query KeeperMemoryInternalsReadQuery($keeper: String!) {
@@ -59,17 +60,13 @@ const keeperMemoryInternalsReadQuery = graphql`
 
 type InternalsAnswer = KeeperMemoryInternalsReadQuery['response']['keeperMemoryOsInternals']
 
-function decodeFailure(message: string): ApiError {
-  return { kind: 'decode', status: 200, code: 'decode_failed', message, retryable: false }
-}
-
 /** The pending molt as the JSON object the server holds; `null` when none is pending. */
 function pendingMoltOf(pendingMoltJson: string | null | undefined): Result<unknown, ApiError> {
   if (pendingMoltJson === null || pendingMoltJson === undefined) return ok(null)
   try {
     return ok(JSON.parse(pendingMoltJson))
   } catch {
-    return err(decodeFailure('Memory OS 응답의 대기 molt 값을 읽을 수 없습니다.'))
+    return err(decodeFailed('Memory OS 응답의 대기 molt 값을 읽을 수 없습니다.'))
   }
 }
 
@@ -134,7 +131,7 @@ export async function readKeeperMemoryInternals(
   const answered: unknown = res.value.keeperMemoryOsInternals
   if (!isRecord(answered) || !isRecord(answered.compaction) || !isRecord(answered.canonicalTurns)
     || !isRecord(answered.memoryDigest) || !isRecord(answered.librarianMolt)) {
-    return err(decodeFailure('Memory OS 응답을 확인할 수 없습니다.'))
+    return err(decodeFailed('Memory OS 응답을 확인할 수 없습니다.'))
   }
   return decodeKeeperMemoryInternals(res.value.keeperMemoryOsInternals)
 }

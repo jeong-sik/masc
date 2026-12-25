@@ -1,6 +1,7 @@
 /** The authenticated owner manages code-based invitations for one Keeper. */
 import { apiReadOnce, apiMutate, type ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
+import { isRecord } from '../../lib/type-guards'
 
 export type SlackOwner =
   | { readonly state: 'unregistered' | 'another' | 'suspended' }
@@ -61,10 +62,6 @@ export const SLACK_GUEST_CODES_PATH = '/api/v1/auth/keepers/slack-guest-codes'
 
 function keeperQuery(keeperName: string): string {
   return `?keeper=${encodeURIComponent(keeperName)}`
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
 function nonEmptyString(v: unknown): string | null {

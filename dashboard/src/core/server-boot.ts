@@ -18,6 +18,7 @@
 
 import { computed, signal } from '@preact/signals-react'
 import { currentSessionEpoch, sessionEpoch } from './auth'
+import { isRecord } from '../lib/type-guards'
 
 /** The server's boot steps in boot order (`Startup_progress.step_to_string`). */
 export const SERVER_BOOT_STEPS = [
@@ -57,10 +58,6 @@ export type ServerBoot =
   | { readonly kind: 'degraded' }
   /** The readiness probe got no usable answer. */
   | { readonly kind: 'unreachable'; readonly reason: string }
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function decodeStep(value: unknown): ServerBootStep | null {
   return SERVER_BOOT_STEPS.find((step) => step === value) ?? null

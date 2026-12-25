@@ -17,6 +17,8 @@ import type { KeeperAskResolutionQuery } from '../__generated__/KeeperAskResolut
 import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../core/relay-environment'
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
+import { asFiniteNumber, asNonEmptyString } from '../lib/json-coerce'
+import { decodeFailed } from '../core/transport'
 
 interface OpenKeeperAskChoice {
   readonly choiceId: string
@@ -138,16 +140,6 @@ const keeperAskResolutionQuery = graphql`
   }
 `
 
-function asNonEmptyString(value: unknown): string | null {
-  if (typeof value !== 'string') return null
-  const trimmed = value.trim()
-  return trimmed.length > 0 ? trimmed : null
-}
-
-function asFiniteNumber(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null
-}
-
 function secondsToMs(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
     ? Math.round(value * 1000)
@@ -193,24 +185,12 @@ export function mapRelayOpenKeeperAsksResult(
   result: KeeperAsksOpenQuery['response']['keeperAsks'] | null | undefined,
 ): Result<readonly OpenKeeperAsk[], ApiError> {
   if (!result) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'decode_failed',
-      message: 'Keeper 질문 응답에서 질문 목록을 확인할 수 없습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('Keeper 질문 응답에서 질문 목록을 확인할 수 없습니다.'))
   }
   switch (result.__typename) {
     case 'KeeperAsksList': {
       if (!Array.isArray(result.asks as unknown)) {
-        return err({
-          kind: 'decode',
-          status: 200,
-          code: 'decode_failed',
-          message: 'Keeper 질문 응답에서 질문 목록을 확인할 수 없습니다.',
-          retryable: false,
-        })
+        return err(decodeFailed('Keeper 질문 응답에서 질문 목록을 확인할 수 없습니다.'))
       }
       const asks: OpenKeeperAsk[] = []
       for (const row of result.asks) {
@@ -218,13 +198,7 @@ export function mapRelayOpenKeeperAsksResult(
         // A state added on the server after this build may still wait on a person, so the list is not
         // given without it.
         if (open === null) {
-          return err({
-            kind: 'decode',
-            status: 200,
-            code: 'unknown_keeper_ask_resolution',
-            message: '이 화면이 모르는 Keeper 질문 상태가 있습니다. 페이지를 다시 불러오세요.',
-            retryable: false,
-          })
+          return err(decodeFailed('이 화면이 모르는 Keeper 질문 상태가 있습니다. 페이지를 다시 불러오세요.', 'unknown_keeper_ask_resolution'))
         }
         if (!open) continue
         const askId = asNonEmptyString(row.askId)
@@ -300,13 +274,7 @@ export function mapRelayOpenKeeperAsksResult(
       })
     default: {
       const unnamed: '%other' = result.__typename
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'invalid_keeper_asks_union',
-        message: `알 수 없는 Keeper 질문 응답 형식입니다: ${String(unnamed)}`,
-        retryable: false,
-      })
+      return err(decodeFailed(`알 수 없는 Keeper 질문 응답 형식입니다: ${String(unnamed)}`, 'invalid_keeper_asks_union'))
     }
   }
 }

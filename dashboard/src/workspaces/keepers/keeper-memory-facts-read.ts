@@ -27,6 +27,7 @@ import type {
   RichOrdinaryMemoryFact,
 } from './keeper-memory-graph-data'
 import type { SourceBoundInvalidation, SourceBoundMemoryBranch } from './types'
+import { decodeFailed } from '../../core/transport'
 
 const keeperMemoryFactsReadQuery = graphql`
   query KeeperMemoryFactsReadQuery($keeper: String!) {
@@ -144,10 +145,6 @@ const SEARCH_HISTORY_SCOPE = 'current_decision_log'
 
 const UNREADABLE = '기억 응답의 형식을 해석하지 못했습니다.'
 
-function decodeFailure(message: string): ApiError {
-  return { kind: 'decode', status: 200, code: 'decode_failed', message, retryable: false }
-}
-
 function unknownBasis(rawKind: string | null): KeeperFactBasis {
   return { kind: 'unknown', rawKind }
 }
@@ -251,7 +248,7 @@ function searchTurnsOf(
       turn.turnRef.trim() === '' || seen.has(turn.turnRef) || !Number.isFinite(turn.recordedAt)
       || !Number.isSafeInteger(turn.count) || turn.count < 1
     ) {
-      return err(decodeFailure('기억 검색의 턴 기록이 올바르지 않습니다.'))
+      return err(decodeFailed('기억 검색의 턴 기록이 올바르지 않습니다.'))
     }
     seen.add(turn.turnRef)
     out.push({ turn_ref: turn.turnRef, recorded_at: turn.recordedAt, count: turn.count })
@@ -310,11 +307,11 @@ function ordinaryBranchOf(branch: OrdinaryAnswer): Result<RichOrdinaryMemoryBran
       })
     }
     case '%other':
-      return err(decodeFailure(UNREADABLE))
+      return err(decodeFailed(UNREADABLE))
     default: {
       const exhaustive: never = branch
       void exhaustive
-      return err(decodeFailure(UNREADABLE))
+      return err(decodeFailed(UNREADABLE))
     }
   }
 }
@@ -345,7 +342,7 @@ function sourceBoundBranchOf(branch: SourceBoundAnswer): Result<SourceBoundMemor
       const invalidations: SourceBoundInvalidation[] = []
       for (const row of branch.invalidations) {
         const reason = invalidationReason(row.reason)
-        if (reason === null) return err(decodeFailure(`${UNREADABLE} (원본 무효화 사유: ${String(row.reason)})`))
+        if (reason === null) return err(decodeFailed(`${UNREADABLE} (원본 무효화 사유: ${String(row.reason)})`))
         invalidations.push({ source_path: row.sourcePath, invalidated_at: row.invalidatedAt, reason })
       }
       return ok({
@@ -362,11 +359,11 @@ function sourceBoundBranchOf(branch: SourceBoundAnswer): Result<SourceBoundMemor
       })
     }
     case '%other':
-      return err(decodeFailure(UNREADABLE))
+      return err(decodeFailed(UNREADABLE))
     default: {
       const exhaustive: never = branch
       void exhaustive
-      return err(decodeFailure(UNREADABLE))
+      return err(decodeFailed(UNREADABLE))
     }
   }
 }
@@ -376,7 +373,7 @@ function decodeKeeperMemoryFacts(
   keeper: string,
 ): Result<KeeperMemoryFactsGraphData, ApiError> {
   if (answer.keeper !== keeper) {
-    return err(decodeFailure('요청한 키퍼와 기억 기록의 소유자가 다릅니다.'))
+    return err(decodeFailed('요청한 키퍼와 기억 기록의 소유자가 다릅니다.'))
   }
   const ordinary = ordinaryBranchOf(answer.ordinary)
   if (!ordinary.ok) return ordinary
@@ -407,7 +404,7 @@ export async function readKeeperMemoryFacts(
   const answered: unknown = res.value.keeperMemoryFacts
   if (!isRecord(answered) || !isRecord(answered.ordinary)
     || !isRecord(answered.sourceBound) || !isRecord(answered.searchHistory)) {
-    return err(decodeFailure(UNREADABLE))
+    return err(decodeFailed(UNREADABLE))
   }
   return decodeKeeperMemoryFacts(res.value.keeperMemoryFacts, keeper)
 }

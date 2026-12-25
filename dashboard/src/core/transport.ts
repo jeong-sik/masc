@@ -29,6 +29,7 @@ import {
   workspaceTargets,
   type AuthSession,
 } from './auth'
+import { isRecord } from '../lib/type-guards'
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
@@ -60,6 +61,16 @@ export interface ApiError {
 /** Whether the session may no longer read what it asked for, so what it read before must go too. */
 export function accessLost(error: ApiError | null): boolean {
   return error?.kind === 'unauthorized' || error?.kind === 'forbidden' || error?.kind === 'epoch_stale'
+}
+
+/** The server answered, but not in a shape this build reads. */
+export function decodeFailed(message: string, code = 'decode_failed'): ApiError {
+  return { kind: 'decode', status: 200, code, message, retryable: false }
+}
+
+/** An answer that a newer read or another session made moot: nothing to tell the person. */
+export function isMoot(error: ApiError): boolean {
+  return error.kind === 'aborted' || error.kind === 'epoch_stale'
 }
 
 /** A caller can run out of time at the transport or while waiting for
@@ -288,10 +299,6 @@ function hasHeaderCI(headers: Record<string, string> | undefined, targetLower: s
   return false
 }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
-}
-
 export function classifyHttpError(status: number, body: unknown): ApiError {
   let code: string | null = null
   let message = `HTTP ${status}`
@@ -352,7 +359,7 @@ function httpFailure(status: number, body: unknown): ApiError {
 
 export function unwrapV2Envelope<T>(raw: unknown): Result<T, ApiError> {
   if (!isRecord(raw)) {
-    return err({ kind: 'decode', status: 200, code: 'invalid_envelope', message: 'Expected V2 JSON object', retryable: false })
+    return err(decodeFailed('Expected V2 JSON object', 'invalid_envelope'))
   }
   if (isRecord(raw.error)) {
     const code = typeof raw.error.code === 'string' ? raw.error.code : 'v2_error'
@@ -366,14 +373,14 @@ export function unwrapV2Envelope<T>(raw: unknown): Result<T, ApiError> {
     return err({ kind, status: null, code, message, retryable: kind === 'server', field })
   }
   if (!('data' in raw)) {
-    return err({ kind: 'decode', status: 200, code: 'missing_data', message: 'V2 envelope missing data field', retryable: false })
+    return err(decodeFailed('V2 envelope missing data field', 'missing_data'))
   }
   return ok(raw.data as T)
 }
 
 export function unwrapOkData<T>(raw: unknown): Result<T, ApiError> {
   if (!isRecord(raw) || typeof raw.ok !== 'boolean') {
-    return err({ kind: 'decode', status: 200, code: 'invalid_ok_envelope', message: 'Expected { ok, data } object', retryable: false })
+    return err(decodeFailed('Expected { ok, data } object', 'invalid_ok_envelope'))
   }
   if (!raw.ok) {
     return err({

@@ -89,9 +89,6 @@ import { DocumentTabs, UnsavedRowMark, reorderDocumentTabs, type DocumentTabItem
 import { forgetArtifactEdits, keepArtifactEdits, unsavedArtifactEdits } from './artifact-unsaved-edits'
 import { ArtifactDraftEditor, type DraftDirtyBlockMap } from './unified-doc-editor'
 import {
-  asNonEmptyString,
-  asSafeInt,
-  asString,
   formatBytes,
   type ArtifactDocumentData,
   type ArtifactRevisionRef,
@@ -102,6 +99,7 @@ import {
 import { ROUTE, entityPath } from '../../routes/paths'
 
 import { readPublishedArtifactsList, type ArtifactListBundle } from './artifact-observations'
+import { asNonEmptyString, asSafeInt, asString } from '../../lib/json-coerce'
 
 type HtmlHydrationState =
   | { readonly key: string; readonly kind: 'ready'; readonly result: SandboxedHtmlMediaHydrationResult }

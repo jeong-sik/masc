@@ -2,7 +2,8 @@ import { githubChangeLink } from './connector-github-identity'
 import { parsePatch } from 'diff'
 import { unifiedDiffStats } from '../../components/common/unified-diff'
 import { asRecord, asString } from '../../lib/json-coerce'
-import { hasError, isCount, operations, type ChangeSet, type FileChange, type Registration, type Template, type Row } from './connector-model'
+import { hasError, operations, type ChangeSet, type FileChange, type Registration, type Template, type Row } from './connector-model'
+import { isCount } from '../../lib/type-guards'
 
 const statuses = new Map([
   ['added', '추가'], ['removed', '삭제'], ['renamed', '이름 변경'], ['copied', '복사'],

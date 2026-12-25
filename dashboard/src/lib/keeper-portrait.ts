@@ -1,3 +1,5 @@
+import { isRecord } from './type-guards'
+
 export type KeeperScene = 'chapel' | 'eclipse'
 export type KeeperPortraitStyle = 'classic' | 'gothic' | 'gore'
 
@@ -39,9 +41,6 @@ export type KeeperPortraitReading =
   | { readonly state: 'ready'; readonly equipment: KeeperEquipment }
   | { readonly state: 'unavailable'; readonly reason: string }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 function fields(value: Record<string, unknown>, names: readonly string[]): boolean {
   return Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name))
 }
@@ -49,13 +48,13 @@ function member<Id extends string>(ids: readonly Id[], value: unknown): value is
   return typeof value === 'string' && ids.some(id => id === value)
 }
 export function isKeeperEquipment(value: unknown): value is KeeperEquipment {
-  return record(value) && fields(value, PORTRAIT_SLOTS)
+  return isRecord(value) && fields(value, PORTRAIT_SLOTS)
     && PORTRAIT_SLOTS.every(slot => member<string>(EQUIPMENT_IDS[slot], value[slot]))
 }
 
 /** A malformed portrait is not a producer-declared unavailable row. */
 export function isKeeperPortraitReading(value: unknown): value is KeeperPortraitReading {
-  if (!record(value) || !Object.hasOwn(value, 'state')) return false
+  if (!isRecord(value) || !Object.hasOwn(value, 'state')) return false
   switch (value.state) {
     case 'unavailable': return fields(value, ['state', 'reason'])
       && typeof value.reason === 'string' && value.reason.trim().length > 0

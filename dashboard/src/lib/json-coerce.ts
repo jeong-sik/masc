@@ -1,6 +1,6 @@
 // Shared coercion helpers for modules below the component layer.
 
-import { isRecord } from './type-guards'
+import { isCount, isNonBlank, isRecord } from './type-guards'
 
 export function asString(value: unknown): string | undefined
 export function asString(value: unknown, fallback: string): string
@@ -41,15 +41,44 @@ export function asStringArray(value: unknown): string[] {
     .filter(Boolean)
 }
 
+/** The texts of an array as they were written, without the blank ones. */
+export function asNonBlankStrings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter(isNonBlank) : []
+}
+
 export function asRecordArray(value: unknown): Record<string, unknown>[] {
   if (!Array.isArray(value)) return []
   return value.filter(isRecord)
 }
 
-export function asNullableString(value: unknown): string | null {
+/** Text without the space around it, or `null` when nothing is left. */
+export function asNonEmptyString(value: unknown): string | null {
   return asString(value) ?? null
+}
+
+export function asFiniteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+export function asSafeInt(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) ? value : null
+}
+
+/** A count of things: zero or a whole number above it. */
+export function asCount(value: unknown): number | null {
+  return isCount(value) ? value : null
 }
 
 export function asRecord(value: unknown): Record<string, unknown> | null {
   return isRecord(value) ? value : null
+}
+
+/** The value a JSON text holds, or `null` when it is blank or not JSON. */
+export function parseJsonOrNull(raw: string | null | undefined): unknown {
+  if (!isNonBlank(raw)) return null
+  try {
+    return JSON.parse(raw) as unknown
+  } catch {
+    return null
+  }
 }

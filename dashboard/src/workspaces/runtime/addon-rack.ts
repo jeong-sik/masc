@@ -20,10 +20,11 @@
  */
 
 import { err, ok, type Result } from '../../lib/result'
-import { describeWireType, isJsonRecord } from '../../lib/wire-decode'
+import { describeWireType } from '../../lib/wire-decode'
 import { configurationView, type DeclarationLine, type RefusedFileLine } from './addon-configuration'
 import { isDynamicWebhookPackage } from './addon-webhooks'
 import type { LaneAddonApplication, LaneAddonAskRow, LaneAddonDeclaration, LaneAddonInstanceRow, LaneAddonsPayload } from './types'
+import { isRecord } from '../../lib/type-guards'
 
 /** Mirrors `Lane_addon_sources.kind_to_string`. */
 const SOURCE_KINDS = ['lane_output', 'snapshot_file', 'msx_capture', 'dos_capture', 'browser_document'] as const
@@ -96,7 +97,7 @@ function lastActivities(raw: unknown): readonly BrowserActivity[] | null {
   if (!Array.isArray(raw)) return null
   const rows: BrowserActivity[] = []
   for (const item of raw) {
-    if (!isJsonRecord(item) || !isJsonRecord(item.work)) return null
+    if (!isRecord(item) || !isRecord(item.work)) return null
     const { actor, action } = item.work
     const outcome = oneOf(OUTCOMES, item.outcome)
     if (!outcome || (actor !== null && typeof actor !== 'string') || typeof action !== 'string') return null
@@ -116,21 +117,21 @@ export interface BrowserWorker {
 }
 
 export function browserConnection(client: unknown): BrowserConnection | null {
-  if (!isJsonRecord(client) || typeof client.clientId !== 'string' || !client.clientId.trim()) return null
+  if (!isRecord(client) || typeof client.clientId !== 'string' || !client.clientId.trim()) return null
   const { clientId, space } = client
   const activity = {
     pending: Array.isArray(client.interactions) ? client.interactions.length : null,
     lastActivities: lastActivities(client.lastActivities),
   }
   if (space === null) return { clientId, space, ...activity }
-  if (!isJsonRecord(space) || typeof space.name !== 'string' || !space.name.trim()
+  if (!isRecord(space) || typeof space.name !== 'string' || !space.name.trim()
     || typeof space.id !== 'number' || !Number.isSafeInteger(space.id) || space.id < 0) return null
   return { clientId, space: { id: space.id, name: space.name }, ...activity }
 }
 
 function browserWorker(instance: LaneAddonInstanceRow | null, rows: LaneAddonsPayload['rows']): BrowserWorker | null {
   if (instance?.package?.service !== 'browser') return null
-  const shared = isJsonRecord(instance.visibility) && instance.visibility.kind === 'shared'
+  const shared = isRecord(instance.visibility) && instance.visibility.kind === 'shared'
   const unknown = { instanceId: instance.instance_id, incarnation: instance.incarnation, shared, connections: null, observedAt: null }
   if (instance.runtime_presence !== 'live') return unknown
   // Browser_addon_observation.of_snapshot, namespaced by the instance and
@@ -139,7 +140,7 @@ function browserWorker(instance: LaneAddonInstanceRow | null, rows: LaneAddonsPa
     row.lane_id === `${instance.instance_id}/browser/connections`
       && row.id === `${instance.instance_id}/${instance.observation_seq}/browser`)
   const fields = matches.length === 1 ? matches[0]?.fields : null
-  if (!isJsonRecord(fields) || fields.state !== 'serving' || !Array.isArray(fields.clients)) return unknown
+  if (!isRecord(fields) || fields.state !== 'serving' || !Array.isArray(fields.clients)) return unknown
   const connections: BrowserConnection[] = []
   for (const client of fields.clients) {
     const seen = browserConnection(client)
@@ -259,7 +260,7 @@ function strings(what: string, raw: unknown): Result<readonly string[], string> 
 
 /** One entry of `binding.sources`, of a worker record or of a declaration document alike. */
 export function decodeInput(raw: unknown): Result<RackInput, string> {
-  if (!isJsonRecord(raw)) return err('a binding source is not an object')
+  if (!isRecord(raw)) return err('a binding source is not an object')
   const kind = oneOf(SOURCE_KINDS, raw.kind)
   if (kind === null) return err(`binding source kind ${JSON.stringify(raw.kind)} is not one this dashboard knows`)
   const sourceId = raw.source_id
@@ -280,7 +281,7 @@ export function decodeInput(raw: unknown): Result<RackInput, string> {
 
 /** One entry of `binding.records`, of a worker record or of a declaration document alike. */
 export function decodeRecord(raw: unknown): Result<RackRecord, string> {
-  if (!isJsonRecord(raw)) return err('a binding record is not an object')
+  if (!isRecord(raw)) return err('a binding record is not an object')
   const kind = oneOf(RECORD_KINDS, raw.kind)
   if (kind === null) return err(`binding record kind ${JSON.stringify(raw.kind)} is not one this dashboard knows`)
   const sourceId = raw.source_id
@@ -288,7 +289,7 @@ export function decodeRecord(raw: unknown): Result<RackRecord, string> {
 }
 
 function decodeVisibility(raw: unknown): RackVisibility | null {
-  if (!isJsonRecord(raw)) return null
+  if (!isRecord(raw)) return null
   const kind = oneOf(VISIBILITIES, raw.kind)
   if (kind === null) return null
   if (kind !== 'keeper') return { kind }
@@ -302,7 +303,7 @@ function decodeWiringFields(
   rawVisibility: unknown,
   allowNullVisibility: boolean,
 ): Result<RackWiring, string> {
-  if (!isJsonRecord(binding)) return err(`binding is ${describeWireType(binding)}`)
+  if (!isRecord(binding)) return err(`binding is ${describeWireType(binding)}`)
   if (pkg === undefined) return err(`the ${subject} carries no package`)
   if (!Array.isArray(binding.sources)) return err('binding.sources is not a list')
   const inputs = each(binding.sources, decodeInput)
@@ -312,14 +313,14 @@ function decodeWiringFields(
   if (!Array.isArray(rawRecords)) return err('binding.records is not a list')
   const records = each(rawRecords, decodeRecord)
   if (!records.ok) return records
-  if (!isJsonRecord(pkg.outputs)) return err('package.outputs is not an object')
+  if (!isRecord(pkg.outputs)) return err('package.outputs is not an object')
   const exportedTools = strings('package.exported_tools', pkg.exported_tools)
   if (!exportedTools.ok) return exportedTools
   const contributions = names('package.contributions', CONTRIBUTIONS, pkg.contributions)
   if (!contributions.ok) return contributions
   // A package that asks the host for no model answer leaves the field out.
   const exact = pkg.exact_outputs ?? {}
-  if (!isJsonRecord(exact)) return err('package.exact_outputs is not an object')
+  if (!isRecord(exact)) return err('package.exact_outputs is not an object')
   const refreshPolicy = oneOf(REFRESH_POLICIES, pkg.refresh_policy)
   if (refreshPolicy === null) return err(`refresh policy ${JSON.stringify(pkg.refresh_policy)} is not one this dashboard knows`)
   let visibility: RackVisibility | null
@@ -371,7 +372,7 @@ export function decodeDeclarationWiring(declaration: LaneAddonDeclaration): Resu
 /** The declaration that owns this instance, as the instance row reports it. */
 export function configurationOf(instance: LaneAddonInstanceRow): { readonly id: string; readonly revision: string } | null {
   const configuration = instance.configuration
-  if (!isJsonRecord(configuration)) return null
+  if (!isRecord(configuration)) return null
   const { id, revision } = configuration
   return typeof id === 'string' && typeof revision === 'string' ? { id, revision } : null
 }

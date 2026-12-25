@@ -3,10 +3,10 @@ import { preventRepeatedEnter } from '../../lib/keyboard'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type SubmitEvent as ReactSubmitEvent, type SyntheticEvent } from 'react'
 import { DialogOverlay } from '../../components/common/dialog'
 import type { ScheduleRepeat, ScheduleRow } from './schedule-observation'
-import { isRecord } from './types'
 // The dialog's own styles, so a screen outside Work can open it.
 import './work.css'
 import './schedule.css'
+import { isRecord } from '../../lib/type-guards'
 
 export type ScheduleDialog =
   | { readonly kind: 'create' | 'prune' }

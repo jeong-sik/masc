@@ -8,7 +8,8 @@ import { fetchRelayQuery } from '../core/relay-environment'
 import { apiMutate } from '../core/transport'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import { announceRuntimeTomlWritten, announceRuntimeTomlWriteUncertain } from '../lib/runtime-toml-source-generation'
-import { isRecord, asBoolean, asNumber, asNullableString, asString, asStringArray } from '../components/common/normalize'
+import { asBoolean, asNonEmptyString, asNumber, asString, asStringArray } from '../lib/json-coerce'
+import { isRecord } from '../lib/type-guards'
 import type { dashboardRuntimeConfigRawQuery } from '../__generated__/dashboardRuntimeConfigRawQuery.graphql'
 
 // --- Runtime config (raw runtime.toml editor) ---
@@ -182,7 +183,7 @@ function normalizeRuntimeTomlConfig(raw: unknown): RuntimeTomlConfig {
   if (typeof record.source_text !== 'string') throw new Error('runtime.toml 원문이 없습니다')
   return {
     ok: asBoolean(record.ok) ?? true,
-    path: asNullableString(record.path),
+    path: asNonEmptyString(record.path),
     file_name: asString(record.file_name) ?? 'runtime.toml',
     source_text: record.source_text,
     source_revision: sourceRevision,
@@ -190,8 +191,8 @@ function normalizeRuntimeTomlConfig(raw: unknown): RuntimeTomlConfig {
     validation: normalizeRuntimeConfigValidation(record.validation),
     keeper_setting_schema: record.keeper_setting_schema,
     keeper_settings: normalizeRuntimeKeeperSettings(record.keeper_settings),
-    message: asNullableString(record.message),
-    reason: asNullableString(record.reason),
+    message: asNonEmptyString(record.message),
+    reason: asNonEmptyString(record.reason),
     issues: record.issues,
   }
 }
@@ -562,12 +563,12 @@ function normalizeRuntimeKeeperSettings(raw: unknown): RuntimeKeeperSetting[] | 
   return raw.flatMap((value): RuntimeKeeperSetting[] => {
     if (!isRecord(value)) return []
     return [{
-      key: asNullableString(value.key),
+      key: asNonEmptyString(value.key),
       env: asString(value.env) ?? '',
-      configured_value: asNullableString(value.configured_value),
+      configured_value: asNonEmptyString(value.configured_value),
       source: asString(value.source) ?? 'unknown',
-      effective_value: asNullableString(value.effective_value),
-      effective_error: asNullableString(value.effective_error),
+      effective_value: asNonEmptyString(value.effective_value),
+      effective_error: asNonEmptyString(value.effective_error),
       applied_at: asNumber(value.applied_at) ?? null,
       application_status: asString(value.application_status) ?? 'unknown',
       consumers: asStringArray(value.consumers) ?? [],
@@ -756,7 +757,7 @@ export async function previewRuntimeTomlConfig(sourceText: string, options: Runt
     ok: asBoolean(raw.ok) ?? false,
     can_save: asBoolean(raw.can_save) ?? false,
     validation,
-    runtime_validation: asNullableString(raw.runtime_validation),
+    runtime_validation: asNonEmptyString(raw.runtime_validation),
     exact_output_warnings: asStringArray(raw.exact_output_warnings) ?? [],
     keeper_setting_schema: raw.keeper_setting_schema,
   }

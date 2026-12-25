@@ -76,6 +76,7 @@ import {
   type PromptSource,
 } from './prompts-wire'
 import { failureOutcome } from './write-outcome'
+import { decodeFailed } from '../../core/transport'
 
 export const PROMPT_CATALOG_CACHE_KEY = 'runtime:prompts'
 
@@ -124,13 +125,7 @@ const promptsTabCatalogQuery = graphql`
 `
 
 function promptCatalogDecodeError(detail: string): ApiError {
-  return {
-    kind: 'decode',
-    status: 200,
-    code: 'invalid_prompt_catalog',
-    message: `프롬프트 목록 응답이 올바르지 않습니다: ${detail}`,
-    retryable: false,
-  }
+  return decodeFailed(`프롬프트 목록 응답이 올바르지 않습니다: ${detail}`, 'invalid_prompt_catalog')
 }
 
 function mapPromptOperatorSurface(

@@ -11,8 +11,9 @@ import {
   expectWireRecord,
 } from '../../lib/wire-decode'
 import { answersOf, AskQuestionEditor, type AskAnswerDraft, type AskDraft, type AskAnswers } from '../work/ask-question-editor'
-import { asNonEmptyString, type AskChoiceItem, type AskQuestionItem } from '../work/types'
+import { type AskChoiceItem, type AskQuestionItem } from '../work/types'
 import type { LaneAddonAskRow, LaneAddonAsksResponse } from './types'
+import { asNonEmptyString } from '../../lib/json-coerce'
 
 function decodeMode(raw: string, context: string): AskQuestionItem['mode'] {
   if (raw === 'single' || raw === 'multi') return raw

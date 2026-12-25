@@ -25,6 +25,7 @@ import type {
   RuntimeResolvedRuntime_runtime$data,
   RuntimeResolvedRuntime_runtime$key,
 } from '../../__generated__/RuntimeResolvedRuntime_runtime.graphql'
+import { decodeFailed } from '../../core/transport'
 
 const runtimeResolvedRuntimeFragment = graphql`
   fragment RuntimeResolvedRuntime_runtime on RuntimeResolvedRuntime @inline {
@@ -127,16 +128,6 @@ const runtimeResolvedQuery = graphql`
 `
 
 export type RelayRuntimeResolvedRuntime = Omit<RuntimeResolvedRuntime_runtime$data, ' $fragmentType'>
-
-function decodeError(message: string): ApiError {
-  return {
-    kind: 'decode',
-    status: 200,
-    code: 'invalid_runtime_resolved',
-    message,
-    retryable: false,
-  }
-}
 
 function requireFiniteNumber(val: unknown, label: string): number {
   if (typeof val !== 'number' || !Number.isFinite(val)) {
@@ -509,7 +500,7 @@ export function mapRelayRuntimeResolved(
   raw: RelayRuntimeResolvedInput | null | undefined,
 ): Result<RuntimeResolvedPayload, ApiError> {
   if (!raw || !Array.isArray(raw.runtimes as unknown) || !Array.isArray(raw.lanes as unknown) || !Array.isArray(raw.assignments as unknown)) {
-    return err(decodeError('Query.runtimeResolved 응답 형식이 잘못되었습니다.'))
+    return err(decodeFailed('Query.runtimeResolved 응답 형식이 잘못되었습니다.', 'invalid_runtime_resolved'))
   }
   try {
     const runtimes: RuntimeResolution[] = []
@@ -545,7 +536,7 @@ export function mapRelayRuntimeResolved(
       ...(provider_admission.length > 0 ? { provider_admission } : {}),
     })
   } catch (cause) {
-    return err(decodeError(cause instanceof Error ? cause.message : String(cause)))
+    return err(decodeFailed(cause instanceof Error ? cause.message : String(cause), 'invalid_runtime_resolved'))
   }
 }
 
@@ -560,7 +551,7 @@ export async function fetchRuntimeResolvedRelay(
   if (!res.ok) return res
   const payload = res.value.runtimeResolved
   if (!payload || !Array.isArray(payload.runtimes as unknown)) {
-    return err(decodeError('Query.runtimeResolved 응답이 비어 있습니다.'))
+    return err(decodeFailed('Query.runtimeResolved 응답이 비어 있습니다.', 'invalid_runtime_resolved'))
   }
   const runtimes = payload.runtimes.map((ref) =>
     readInlineData<RuntimeResolvedRuntime_runtime$key>(

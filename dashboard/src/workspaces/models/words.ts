@@ -4,14 +4,13 @@ import { resolveCopy, type BilingualCopy } from '../../lib/copy'
 import { SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from '../../lib/format-time'
 import { seatName, type Caller, type ChainRef, type ModelAccount, type ModelMediaSeat, type ModelOrder, type ModelSettings, type ModelStep, type SeatName } from './model-types'
 import type { PlaceIn } from './parts'
+import { same } from './connect/check-words'
 
 /** A sentence in the language of the screen. A component that calls it follows the language. */
 export const say = (ko: string, en: string): string => resolveCopy({ ko, en })
 
 /** A number with its noun, in English: `1 Keeper`, `34 Keepers`. */
 export const counted = (count: number, one: string): string => `${count} ${one}${count === 1 ? '' : 's'}`
-
-const same = (text: string): BilingualCopy => ({ ko: text, en: text })
 
 /** Said of what a person was changing when somebody else has removed it. */
 export const GONE: BilingualCopy = { ko: '바꾸려던 것이 그 사이에 없어졌습니다.', en: 'What you were changing is gone.' }

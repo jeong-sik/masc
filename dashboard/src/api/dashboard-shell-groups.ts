@@ -4,6 +4,7 @@ import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
 import type { DashboardShellGroup } from '../types/keeper-group'
 import type { DashboardShellGroupsQuery } from '../__generated__/DashboardShellGroupsQuery.graphql'
+import { decodeFailed } from '../core/transport'
 
 const dashboardShellGroupsQuery = graphql`
   query DashboardShellGroupsQuery {
@@ -64,13 +65,7 @@ export async function fetchConfiguredKeeperGroups(signal?: AbortSignal): Promise
       || (row.name !== null && row.name.trim().length === 0)
       || !row.keepers.every((keeper) => keeper.trim().length > 0)
     ) {
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'invalid_keeper_group',
-        message: 'Invalid Dashboard shell group',
-        retryable: false,
-      })
+      return err(decodeFailed('Invalid Dashboard shell group', 'invalid_keeper_group'))
     }
     groups.push({
       group: row.name,

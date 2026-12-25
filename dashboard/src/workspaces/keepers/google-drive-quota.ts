@@ -10,6 +10,7 @@ import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import { isRecord } from '../../lib/type-guards'
 import { formatVolumeBytes } from '../shared-storage'
 import type { KeeperAttachedAccount } from './types'
+import { asNonEmptyString } from '../../lib/json-coerce'
 
 const WARN_PERCENT = 80
 const BAD_PERCENT = 90
@@ -26,10 +27,6 @@ export type GoogleDriveQuota =
   | { readonly kind: 'not_attached' }
   | { readonly kind: 'error'; readonly reason: string }
 
-function text(value: unknown): string | null {
-  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null
-}
-
 /** Google counts bytes in decimal strings. */
 function byteCount(raw: unknown): number | null {
   const value = typeof raw === 'string' && /^\d+$/.test(raw.trim()) ? Number(raw) : raw
@@ -40,14 +37,14 @@ export function decodeGoogleDriveQuota(raw: unknown): GoogleDriveQuota {
   if (!isRecord(raw)) return { kind: 'error', reason: '응답을 해석하지 못했습니다.' }
   switch (raw.status) {
     case 'not_attached': return { kind: 'not_attached' }
-    case 'error': return { kind: 'error', reason: text(raw.reason) ?? '서버가 이유를 알리지 않았습니다.' }
+    case 'error': return { kind: 'error', reason: asNonEmptyString(raw.reason) ?? '서버가 이유를 알리지 않았습니다.' }
     case 'ok': {
       const usageBytes = byteCount(raw.usage_bytes)
       const limitBytes = raw.unlimited === true ? null : byteCount(raw.limit_bytes)
       if (usageBytes === null || typeof raw.unlimited !== 'boolean' || (!raw.unlimited && limitBytes === null)) {
         return { kind: 'error', reason: '응답을 해석하지 못했습니다.' }
       }
-      return { kind: 'ok', usageBytes, limitBytes, trashBytes: byteCount(raw.usage_in_trash_bytes), email: text(raw.email) }
+      return { kind: 'ok', usageBytes, limitBytes, trashBytes: byteCount(raw.usage_in_trash_bytes), email: asNonEmptyString(raw.email) }
     }
     default: return { kind: 'error', reason: '응답을 해석하지 못했습니다.' }
   }

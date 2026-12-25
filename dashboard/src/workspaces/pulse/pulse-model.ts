@@ -7,7 +7,7 @@ import type { KeeperGroupName } from '../../lib/keeper-group'
  */
 
 import type uPlot from 'uplot'
-import { formatMilliCandleObserved, keeperOperatorAction } from '../../api/keeper-diagnostics'
+import { keeperOperatorAction } from '../../api/keeper-diagnostics'
 import {
   observedAbsent,
   observedFailed,
@@ -71,15 +71,6 @@ export function formatCompactCount(value: number): CompactNumber {
 
 function trimTrailingZero(text: string): string {
   return text.endsWith('.0') ? text.slice(0, -2) : text
-}
-
-/**
- * Formats integer or arbitrary-precision decimal-string milli-Candle values
- * (per #36 wire schema where `supply.*_milli` & `decayed_milli` are decimal strings).
- * Returns `Observed<string>` so missing data is `"없음"` and `"0"` is `"0.000"`.
- */
-export function formatMilliCandle(raw: string | number | null | undefined): Observed<string> {
-  return formatMilliCandleObserved(raw)
 }
 
 /**

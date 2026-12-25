@@ -1,4 +1,4 @@
-import { isRecord } from '../components/common/normalize'
+import { isRecord } from '../lib/type-guards'
 
 export interface ExactLaneUsage {
   inputTokens: number

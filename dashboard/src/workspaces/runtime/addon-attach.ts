@@ -9,7 +9,8 @@
  * binding: its refusal is shown as it wrote it (#56654).
  */
 
-import { describeWireType, expectRequiredRecordField, expectRequiredStringField, expectWireRecord, isJsonRecord } from '../../lib/wire-decode'
+import { describeWireType, expectRequiredRecordField, expectRequiredStringField, expectWireRecord } from '../../lib/wire-decode'
+import { isRecord } from '../../lib/type-guards'
 
 /** The binding every package accepts at the `sources` check: no observation sources. */
 export const EMPTY_BINDING_TEXT = '{\n  "sources": []\n}'
@@ -34,11 +35,11 @@ export function decodePackagePreview(raw: unknown): PackagePreview {
   const pkg = expectRequiredRecordField(record, 'package', PREVIEW_CONTEXT)
   const execution = expectRequiredRecordField(record, 'execution', PREVIEW_CONTEXT)
   const schema = pkg.binding_schema
-  if (schema !== null && !isJsonRecord(schema)) {
+  if (schema !== null && !isRecord(schema)) {
     throw new Error(`${PREVIEW_CONTEXT}: "package.binding_schema" 필드는 객체나 null 이어야 합니다 (${describeWireType(schema)} 수신).`)
   }
   const image = execution.image
-  const imageIssue = isJsonRecord(image) && image.state === 'unverified'
+  const imageIssue = isRecord(image) && image.state === 'unverified'
     ? expectRequiredStringField(image, 'detail', `${PREVIEW_CONTEXT} execution.image`)
     : null
   return {
@@ -66,6 +67,6 @@ export function parseBindingText(text: string): ParsedBinding {
   } catch (err) {
     return { kind: 'invalid', reason: err instanceof Error ? err.message : String(err) }
   }
-  if (!isJsonRecord(value)) return { kind: 'invalid', reason: `JSON 객체가 필요합니다 (${describeWireType(value)} 입력).` }
+  if (!isRecord(value)) return { kind: 'invalid', reason: `JSON 객체가 필요합니다 (${describeWireType(value)} 입력).` }
   return { kind: 'binding', binding: value }
 }

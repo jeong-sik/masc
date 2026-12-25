@@ -1,14 +1,14 @@
 import { describe, it, expect } from 'vitest'
 import {
-  isRecord,
-  asString,
-  asNumber,
-  asBoolean,
   asInt,
-  asStringArray,
+  asNonEmptyString,
+  asNumber,
   asRecordArray,
-  asNullableString,
-} from './normalize'
+  asString,
+  asStringArray,
+  asBoolean,
+} from './json-coerce'
+import { isRecord } from './type-guards'
 
 // ================================================================
 // isRecord
@@ -248,29 +248,29 @@ describe('asRecordArray', () => {
 })
 
 // ================================================================
-// asNullableString
+// asNonEmptyString
 // ================================================================
 
-describe('asNullableString', () => {
+describe('asNonEmptyString', () => {
   it('returns string value', () => {
-    expect(asNullableString('hello')).toBe('hello')
+    expect(asNonEmptyString('hello')).toBe('hello')
   })
 
   it('returns null for non-string', () => {
-    expect(asNullableString(42)).toBe(null)
-    expect(asNullableString(null)).toBe(null)
-    expect(asNullableString(undefined)).toBe(null)
+    expect(asNonEmptyString(42)).toBe(null)
+    expect(asNonEmptyString(null)).toBe(null)
+    expect(asNonEmptyString(undefined)).toBe(null)
   })
 
   it('returns null for empty string', () => {
-    expect(asNullableString('')).toBe(null)
+    expect(asNonEmptyString('')).toBe(null)
   })
 
   it('returns null for whitespace-only', () => {
-    expect(asNullableString('   ')).toBe(null)
+    expect(asNonEmptyString('   ')).toBe(null)
   })
 
   it('trims valid strings', () => {
-    expect(asNullableString('  hello  ')).toBe('hello')
+    expect(asNonEmptyString('  hello  ')).toBe('hello')
   })
 })

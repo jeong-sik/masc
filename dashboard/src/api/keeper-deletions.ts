@@ -1,7 +1,7 @@
 // MASC Dashboard — Keeper deletions that stopped partway: list them and retry
 // their cleanup.
 
-import { isRecord } from '../components/common/normalize'
+import { isRecord } from '../lib/type-guards'
 import { apiGet, apiMutate, type ApiError } from '../core/transport'
 import type { Result } from '../lib/result'
 

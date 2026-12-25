@@ -71,6 +71,7 @@ import {
 } from './presets-wire'
 import type { PromptCatalog } from './prompts-wire'
 import { failureOutcome } from './write-outcome'
+import { decodeFailed } from '../../core/transport'
 
 export const PRESET_LISTING_CACHE_KEY = 'runtime:presets'
 
@@ -102,13 +103,7 @@ function mapPresetListingData(
   data: PresetsPanelListingQuery$data['presets'] | null | undefined,
 ): Result<PresetListing, ApiError> {
   if (!data || !Array.isArray(data.presets) || !Array.isArray(data.unreadable)) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'invalid_preset_listing',
-      message: '프리셋 목록 응답에 presets 또는 unreadable 배열이 없습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('프리셋 목록 응답에 presets 또는 unreadable 배열이 없습니다.', 'invalid_preset_listing'))
   }
   return ok({
     ok: true,

@@ -4,9 +4,22 @@ import { githubDiff, recordedChanges } from './connector-changes'
 import { githubDiscussion, githubRepository } from './connector-github-identity'
 import { githubComment, githubComments, githubPerson } from './connector-repository'
 import {
-  date, hasError, isCount, list, markdownBody, meta, nonnegativeInt, operations, recordedArgs, serviceLink,
-  type ConnectorItem, type ConnectorPerson, type Registration, type Row, type Template,
+  date,
+  hasError,
+  list,
+  markdownBody,
+  meta,
+  nonnegativeInt,
+  operations,
+  recordedArgs,
+  serviceLink,
+  type ConnectorItem,
+  type ConnectorPerson,
+  type Registration,
+  type Row,
+  type Template,
 } from './connector-model'
+import { isCount } from '../../lib/type-guards'
 
 function githubPeople(field: 'reviewer' | 'assignee', entries: unknown) {
   if (!Array.isArray(entries)) return []

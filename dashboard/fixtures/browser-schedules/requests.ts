@@ -1,10 +1,10 @@
 import { browserWorker } from '../../src/workspaces/runtime/addon-browser.test-fixture'
 import type { BrowserClientRow, LaneAddonsPayload } from '../../src/workspaces/runtime/types'
-import { isRecord } from '../../src/workspaces/work/types'
 import { parseGraphqlRequest } from '../../src/test-support/graphql-request'
 import { laneAddonsRelayData } from '../../src/test-support/lane-addons-graphql'
 import { spaces } from './examples'
 import { scheduleLedger } from './schedule-ledger'
+import { isRecord } from '../../src/lib/type-guards'
 
 const clients: BrowserClientRow[] = spaces.map(([name], index) => ({
   clientId: 'client-' + index, browser: 'ego_lite', version: 'demo', transport: 'ego_task_space',

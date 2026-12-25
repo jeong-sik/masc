@@ -1,7 +1,7 @@
 import { html } from '../../lib/html'
 import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
 import { decodeCapturedWorldFactVersion, type CapturedWorldFactVersion } from '../../api/dashboard-provider-input'
-import { isRecord } from '../../components/common/normalize'
+import { isRecord } from '../../lib/type-guards'
 import { apiGet } from '../../core/transport'
 import { worldMemoryReplyHref } from '../../routes/world-memory-link'
 import { formationDay, FormationEventTime } from './keeper-reply-memory-formation'

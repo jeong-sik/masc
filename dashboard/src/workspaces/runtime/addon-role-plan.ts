@@ -6,9 +6,9 @@
 
 import { resolveCopy, type BilingualCopy } from '../../lib/copy'
 import { err, ok, type Result } from '../../lib/result'
-import { isJsonRecord } from '../../lib/wire-decode'
 import { CANNOT_JUDGE, EFFORT_NOT_TAKEN, say } from '../models/words'
 import type { RuntimeResolution, RuntimeReviewModelFamily, RuntimeReviewModelStatus } from './types'
+import { isRecord } from '../../lib/type-guards'
 
 /** What went wrong, in words for the person. */
 export class RoleError extends Error {}
@@ -157,12 +157,12 @@ export function modelLabelForId(model: string, labels?: ModelLabelIndex): string
 const namesNoModel = (model: string, { unspecified }: ModelNames): boolean => unspecified.has(bare(model))
 
 export function decodePanel(raw: unknown, approved: readonly string[], names: ModelNames): ReviewPanel {
-  if (!isJsonRecord(raw) || raw.protocol !== 'masc.lane.review-panel.v2' || raw.agreement !== 'all'
+  if (!isRecord(raw) || raw.protocol !== 'masc.lane.review-panel.v2' || raw.agreement !== 'all'
     || !label(raw.revision) || !Array.isArray(raw.roles) || !raw.roles.length
-    || !isJsonRecord(raw.plan) || !isJsonRecord(raw.outputs)) return invalid()
+    || !isRecord(raw.plan) || !isRecord(raw.outputs)) return invalid()
   const taken = new Set<string>()
   const declared = raw.roles.map((r: unknown): ReviewRole => {
-    if (!isJsonRecord(r) || !label(r.id) || !label(r.title) || !label(r.task)
+    if (!isRecord(r) || !label(r.id) || !label(r.title) || !label(r.task)
       || typeof r.images !== 'boolean' || !strings(r.seats) || r.id !== r.seats[0]
       || (Object.hasOwn(r, 'single_user_message') && typeof r.single_user_message !== 'boolean')) return invalid()
     for (const key of r.seats) {
@@ -185,7 +185,7 @@ export function decodePanel(raw: unknown, approved: readonly string[], names: Mo
     if (pinned && raw.single_model_guard !== true) return invalid()
     const models = new Set<string>()
     plan[id] = value.map((v: unknown, i): Voter => {
-      if (!isJsonRecord(v) || !label(v.output) || role.seats[i] !== v.output || !label(v.model)) return invalid()
+      if (!isRecord(v) || !label(v.output) || role.seats[i] !== v.output || !label(v.model)) return invalid()
       if (pinned ? v.pinned !== true || namesNoModel(v.model, names) : Object.hasOwn(v, 'pinned')) return invalid()
       const model = modelIdentity(v.model, names.identities)
       if (models.has(model)) return invalid()

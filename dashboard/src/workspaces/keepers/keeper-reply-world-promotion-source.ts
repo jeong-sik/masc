@@ -2,7 +2,7 @@ import { html } from '../../lib/html'
 import { useEffect, useId, useRef, useState } from 'react'
 import { decodeCapturedWorldFactVersion, type CapturedWorldFactVersion } from '../../api/dashboard-provider-input'
 import { fetchKeeperTurnTranscript, isMemoryOsMemoryId, type TurnTranscript } from '../../api/dashboard-turn-records'
-import { isRecord } from '../../components/common/normalize'
+import { isRecord } from '../../lib/type-guards'
 import { apiGet } from '../../core/transport'
 import { decodeChronology, FormationChronology } from './keeper-reply-memory-formation'
 

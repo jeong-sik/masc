@@ -1,10 +1,10 @@
 import { useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
 import { html } from '../../lib/html'
-import { isJsonRecord } from '../../lib/wire-decode'
 import { callOperator, currentAdmin } from './addon-operator'
 import type { CheckPointer, Comparison } from './addon-workshop-evidence'
 import type { QuestionTarget } from './addon-workshop-request'
 import { MAX_PREVIEW_BASE64 } from './addon-workshop-model'
+import { isRecord } from '../../lib/type-guards'
 
 type Side = 'previous' | 'current'
 interface Source { readonly side: Side; readonly key: string; readonly viewport: string }
@@ -63,7 +63,7 @@ export function readFrame(target: QuestionTarget, run: string, checks: CheckPoin
     const response = await callOperator(epoch, signal, address, { mode: 'invoke', arguments: {
       tool: 'workshop_checks_v1', arguments: { operation: 'frame', run, expected_revision: checks.revision, side, viewport },
     } })
-    if (response?.status !== 'confirmed' || !isJsonRecord(response.result)) return null
+    if (response?.status !== 'confirmed' || !isRecord(response.result)) return null
     const r = response.result
     if (r.schema !== checks.schema || r.revision !== checks.revision || r.run !== run || r.viewport !== viewport
       || r.side !== side || r.key !== key || r.media_type !== 'image/png') return null

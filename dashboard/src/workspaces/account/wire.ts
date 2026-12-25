@@ -13,10 +13,8 @@
 
 import { apiGet, apiMutate, type ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
-}
+import { isRecord } from '../../lib/type-guards'
+import { asCount } from '../../lib/json-coerce'
 
 function nonEmptyString(v: unknown): string | null {
   return typeof v === 'string' && v.length > 0 ? v : null
@@ -873,10 +871,6 @@ export interface ChangesPage {
   readonly older: boolean
 }
 
-function safeSeq(v: unknown): number | null {
-  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null
-}
-
 function changeString(row: Record<string, unknown>, field: string, kind: string): string {
   const value = nonEmptyString(row[field])
   if (value === null) throw new Error(`Invalid change ${kind}: missing ${field}`)
@@ -1017,14 +1011,14 @@ export function decodeChangesPage(raw: unknown): ChangesPage {
   if (typeof raw.more !== 'boolean' || typeof raw.older !== 'boolean') {
     throw new Error('Invalid changes payload: more and older must be booleans')
   }
-  const headSeq = safeSeq(raw.head.seq)
+  const headSeq = asCount(raw.head.seq)
   const headHash = nonEmptyString(raw.head.hash)
   if (headSeq === null || headHash === null) throw new Error('Invalid changes head')
   const seen = new Set<number>()
   const changes: ChangeEntry[] = []
   for (const row of raw.changes) {
     if (!isRecord(row)) throw new Error('Invalid change row')
-    const seq = safeSeq(row.seq)
+    const seq = asCount(row.seq)
     const atMs = safeTimestampMs(row.at_ms)
     if (seq === null || atMs === null) throw new Error('Invalid change metadata')
     if (seen.has(seq)) throw new Error(`Duplicate change seq: ${seq}`)

@@ -33,7 +33,6 @@ import {
   buildTeamHandoffPulse,
   failingStreakLabel,
   formatCompactCount,
-  formatMilliCandle,
   formatRelativeAge,
   observeKeeperContextPct,
 } from './pulse-model'
@@ -86,6 +85,7 @@ const NO_REJECTIONS = {
 }
 import type { ProviderUsageScope, RuntimeAccountsPayload, RuntimeResolvedPayload } from '../runtime/types'
 import { standingOf, UNVERIFIED } from '../runtime/runtime-standing.test-fixture'
+import { formatMilliCandleObserved } from '../../api/keeper-diagnostics'
 
 function makeKeeper(overrides: Partial<PulseKeeperRow> = {}): PulseKeeperRow {
   return {
@@ -610,9 +610,9 @@ describe('Pulse Workspace — Model & Formatters', () => {
   })
 
   it('formats decimal-string milli-Candle values without float precision loss', () => {
-    expect(formatObserved(formatMilliCandle('1234567890123'))).toBe('1,234,567,890.123')
-    expect(formatObserved(formatMilliCandle('0'))).toBe('0.000')
-    expect(formatObserved(formatMilliCandle(null))).toBe('없음')
+    expect(formatObserved(formatMilliCandleObserved('1234567890123'))).toBe('1,234,567,890.123')
+    expect(formatObserved(formatMilliCandleObserved('0'))).toBe('0.000')
+    expect(formatObserved(formatMilliCandleObserved(null))).toBe('없음')
   })
 })
 

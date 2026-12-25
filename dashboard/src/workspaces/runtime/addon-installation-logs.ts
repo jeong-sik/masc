@@ -15,22 +15,14 @@ import { InlineSpinner } from '../../components/common/inline-spinner'
 import { currentSessionEpoch, isEpochCurrent } from '../../core'
 import { INSTALLATION_LOGS_LIMIT } from '../infra/logs-installation'
 import { readLogsSnapshot } from '../infra/logs-read'
-import { formatUnixTs, type TimelineEntry, type TimelineLevel } from '../infra/types'
+import { formatUnixTs, type TimelineEntry } from '../infra/types'
+import { levelColor } from '../infra/logs-tab'
 
 type LoadState =
   | { readonly kind: 'idle' }
   | { readonly kind: 'loading' }
   | { readonly kind: 'loaded'; readonly entries: readonly TimelineEntry[] }
   | { readonly kind: 'failed'; readonly message: string }
-
-function levelColor(level: TimelineLevel): string {
-  switch (level) {
-    case 'ERROR': return 'var(--err-fg)'
-    case 'WARN': return 'var(--warn-fg)'
-    case 'INFO': return 'var(--info-fg)'
-    case 'DEBUG': return 'var(--fg-3)'
-  }
-}
 
 export interface AddonInstallationLogsProps {
   readonly installationId: string

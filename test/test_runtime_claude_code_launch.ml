@@ -432,7 +432,10 @@ let test_system_prompt_file_is_written_on_the_pool_and_never_stays () =
     |> List.sort String.compare
   in
   let with_file use =
-    Runtime_claude_code.with_system_prompt_file (Some contents) (function
+    Runtime_claude_code.with_system_prompt_file
+      ~with_admission_timeout:(fun write -> write ())
+      (Some contents)
+      (function
       | None -> fail "a prompt was given but no file was made"
       | Some path -> use path)
   in

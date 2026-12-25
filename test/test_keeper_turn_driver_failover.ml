@@ -355,60 +355,6 @@ tools-support = true
 streaming = true
 |}
 
-let runtime_toml_thinking_lane =
-  {|
-[runtime]
-default = "main"
-
-[providers.thinking]
-display-name = "Thinking Provider"
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:1"
-max-concurrent = 1
-
-[providers.plain]
-display-name = "Plain Provider"
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:2"
-max-concurrent = 1
-
-[runtime.orders.main]
-steps = [{ service = "thinking", model = "reasoning_big", thinking = true, preserve-thinking = true, temperature = 1.0 }]
-
-[runtime.orders.mixed]
-steps = [
-  { service = "thinking", model = "reasoning_big", thinking = true, preserve-thinking = true, temperature = 1.0 },
-  { service = "plain", model = "non_reasoning", thinking = false, preserve-thinking = false },
-]
-
-[runtime.services.thinking.models.reasoning_big]
-max-context = 1000000
-tools-support = true
-thinking-support = true
-streaming = true
-
-[runtime.services.thinking.models.reasoning_big.capabilities]
-thinking-control-format = "reasoning-enabled"
-
-[runtime.services.plain.models.non_reasoning]
-max-context = 200000
-tools-support = true
-thinking-support = false
-streaming = true
-|}
-
-let runtime_thinking_lane_model_catalog =
-  {|
-[[models]]
-model_id = "reasoning_big"
-provider_name = "thinking"
-base = "openai_chat"
-max_context_tokens = 1000000
-max_output_tokens = 200000
-supports_tools = true
-supports_reasoning = true
-|}
-
 let runtime_toml_media_lane_with_global_outside =
   {|
 [runtime]
@@ -1594,53 +1540,6 @@ let test_bare_runtime_assignment_walks_only_itself () =
         "the assigned runtime is the whole walk"
         [ "fallback.test_model" ]
         (Runtime_lane.ordered_candidates lane))
-
-let test_attempt_inference_policy_uses_attempt_runtime () =
-  with_model_catalog_content runtime_thinking_lane_model_catalog @@ fun () ->
-  with_runtime_config runtime_toml_thinking_lane (fun () ->
-    (* Runtime candidates resolve their own thinking and temperature policy. *)
-    let lane_policy =
-      Keeper_turn_driver.For_testing.attempt_inference_policy
-        ~runtime_id:"mixed"
-        ~fallback_enable_thinking:None
-        ()
-    in
-    Alcotest.(check (option bool))
-      "lane id has no runtime thinking policy"
-      None
-      lane_policy.Keeper_turn_driver.attempt_enable_thinking;
-    Alcotest.(check (option bool))
-      "lane id has no preserve thinking policy"
-      None
-      lane_policy.Keeper_turn_driver.attempt_preserve_thinking;
-    let thinking_policy =
-      Keeper_turn_driver.For_testing.attempt_inference_policy
-        ~runtime_id:"thinking.reasoning_big-thinking-true-preserve-thinking-true-temperature-1"
-        ~fallback_enable_thinking:(Some false)
-        ()
-    in
-    Alcotest.(check (option bool))
-      "thinking candidate enables thinking"
-      (Some true)
-      thinking_policy.Keeper_turn_driver.attempt_enable_thinking;
-    Alcotest.(check (option bool))
-      "thinking candidate preserves thinking when configured"
-      (Some true)
-      thinking_policy.Keeper_turn_driver.attempt_preserve_thinking;
-    let non_thinking_policy =
-      Keeper_turn_driver.For_testing.attempt_inference_policy
-        ~runtime_id:"plain.non_reasoning-thinking-false-preserve-thinking-false"
-        ~fallback_enable_thinking:(Some true)
-        ()
-    in
-    Alcotest.(check (option bool))
-      "non-thinking candidate forces thinking off"
-      (Some false)
-      non_thinking_policy.Keeper_turn_driver.attempt_enable_thinking;
-    Alcotest.(check (option bool))
-      "non-thinking candidate disables preserve thinking"
-      (Some false)
-      non_thinking_policy.Keeper_turn_driver.attempt_preserve_thinking)
 
 let advised_catalog =
   {|[[providers]]
@@ -12141,7 +12040,7 @@ let test_exhausted_access_errors_rotate_and_deterministic_requests_remain_termin
    provider see it; a refusal after an earlier request went out, and every
    provider answer, stay dispatched. *)
 let test_a_pipeline_refusal_is_not_a_dispatched_attempt () =
-  let dispatch = Keeper_turn_driver.For_testing.provider_attempt_dispatch in
+  let dispatch = Masc.Keeper_agent_core_candidate.dispatch_of_result in
   let pipeline_refusal =
     Agent_core.Error.Api
       (Llm_provider.Retry.InvalidRequest
@@ -13262,10 +13161,6 @@ let () =
             "runtime dedupe preserves first occurrence"
             `Quick
             test_runtime_dedupe_preserves_first_occurrence;
-          Alcotest.test_case
-            "attempt inference policy uses attempt runtime"
-            `Quick
-            test_attempt_inference_policy_uses_attempt_runtime;
           Alcotest.test_case
             "a silent step is sent what its model recommends"
             `Quick

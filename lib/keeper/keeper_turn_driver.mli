@@ -298,11 +298,6 @@ val run_named :
     before a Keeper's tool bundle reached them, so entry points without a
     bundle keep it; {!Keeper_agent_run} passes the bundle's declaration. *)
 
-type attempt_inference_policy =
-  { attempt_enable_thinking : bool option
-  ; attempt_preserve_thinking : bool option
-  }
-
 val run_fork :
   workspace:Keeper_isolated_walk.resolved_walk_base ->
   recheck:(unit -> (unit, string) result) ->
@@ -358,27 +353,11 @@ module For_testing : sig
   val model_retry_same_endpoint :
     current:Llm_provider.Provider_config.t -> Llm_provider.Provider_config.t -> bool
 
-  val provider_attempt_dispatch :
-    request_serialized:bool ->
-    (Runtime_agent.run_result, Agent_core.Error.t) result -> Keeper_attempt_dispatch.t
-  (** [Rejected_before_dispatch] when no request of the attempt was serialized
-      for sending and it ended with a refusal the pipeline's route stage makes
-      before sending ([Attempt_rejected], [InputCapacity], [ContextOverflow],
-      [InvalidConfig]); [Dispatched] otherwise. *)
-
   val run_result_answered : Runtime_agent.run_result -> bool
   (** Whether the returned outcome carries a completed provider-turn witness.
       Completed/yielded outcomes have an exact ordinal even when a client's
       count is zero; [InputRequired] has no such witness. Runtime-specific or
       restored turn counts alone never clear candidate failure evidence. *)
-
-  val read_provider_progress :
-    base_path:string ->
-    keeper_name:string ->
-    unit -> Keeper_provider_stall.provider_progress_sample option
-  (** The production watchdog's registry probe. Missing observations and read
-      failures return [None]; Eio cancellation propagates. Approval waits are
-      read from the shared approval registry, not copied onto the turn. *)
 
   val make_deferred_runtime_lane :
     assignment_id:string ->
@@ -441,12 +420,6 @@ module For_testing : sig
     lane_attempt_index:int ->
     (Runtime_agent.run_result, Agent_core.Error.t) result ->
     (named_run_result, Agent_core.Error.t) result
-
-  val attempt_inference_policy :
-    runtime_id:string ->
-    fallback_enable_thinking:bool option ->
-    unit ->
-    attempt_inference_policy
 
   val attempt_runtime_candidates :
     run_attempt:

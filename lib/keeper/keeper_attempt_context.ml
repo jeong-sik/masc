@@ -1,124 +1,81 @@
-type try_provider_ctx =
-  { (* Runtime identity *)
-    runtime_id : string
-  ; request_runtime_id : unit -> string
-  ; input_runtime : Runtime_instance.t option
-  ; error_runtime_id : string
-  ; front : Keeper_turn_front.t
-  ; request_input : Keeper_turn_continuity.request_input
-  ; turn_boundary : Keeper_carried_front.turn_start
-  ; this_turn_start : int option
-  ; history_front : Keeper_turn_history.front
-      (* Where [messages] starts in the stored history: its message number
-         names the atoms the ledger, the seed and the forecast count, and a
-         compaction producer reads what comes before it from here. *)
+type turn =
+  { keeper_name : string
   ; base_path : string
-  ; outbox_viewer : Keeper_client_tool_outbox.viewer
-      (** Which retained receipts this attempt's run may carry. *)
-  ; media_store : Agent_core.History.media_store
-  ; keeper_name : string
-  ; name : string
-  ; (* Agent config — fields passed through the runtime candidate boundary. *)
-    goal : string
-  ; goal_blocks : Agent_core.Types.content_block list option
-  ; (* Metadata AGENT_CORE stamps on the User message it creates for the goal:
-       the input speaker (RFC-0468 §3.2). *)
-    goal_metadata : Agent_core.Types.metadata
-  ; system_prompt : string
-  ; tools : Agent_core.Tool.t list
-  ; deferred_tools : Agent_core.Tool.t list
-  ; image_reader : Keeper_model_input_image_handle.image_reader
-  ; initial_messages : Agent_core.Types.message list
+  ; front : Keeper_turn_front.t
+  ; history_front : Keeper_turn_history.front
   ; argument_demotion_seed : Agent_core.Types.message list option
-  ; argument_replay_prefix : Keeper_replay_prefix.projection
-  ; prepare_request_media : Keeper_history_projection.preparation
-  ; read_retained_media : Keeper_client_tool_outbox.media_reader option
+  ; goal : string
+  ; goal_metadata : Agent_core.Types.metadata
+  ; system_prompt : string
   ; model_input_projection : Keeper_history_projection.t option
-  ; stream_idle_timeout_s : float
-    (* Bound on the silent gap between two streamed lines. It re-arms after
-       every line, so it detects a stalled stream, not a long turn. The keeper
-       always has one: the operator's value or the RFC-0345 floor. AGENT_CORE
-       reads it as an option; that [Some] is built once, where this record is
-       projected onto [Runtime_agent.config]. *)
-  ; first_event_timeout_s : float
-    (* Bound on the silent wait for the FIRST streaming provider event
-       (TTFT/prefill), distinct from [stream_idle_timeout_s] which arms only
-       after that event (RFC-AC-037). Always set, for the same reason. *)
-  ; body_timeout_s : float option
-  ; (* #27349, axis changed by #28417: the ceiling for THIS provider call
-       attempt. Distinct from [stream_idle_timeout_s] (streaming inter-line
-       gap) and [body_timeout_s] (non-streaming body read only): both of
-       those are AGENT_CORE-internal and observe the transport only, which is
-       why they left the non-streaming and pre-first-token (Queue)
-       stalls of #27355 unprotected.
-
-       #27349 measured this against total elapsed wall-clock. Elapsed cannot
-       separate "a turn that stopped" from "a turn that is taking a while",
-       and on 2026-08-12 the same 900s value did both at once: it correctly
-       rotated 4 wedged attempts (65 minutes with zero trajectory
-       events) and killed a healthy Keeper attempt 6 seconds after a
-       successful tool call (30+ tool calls inside the window, longest
-       progress gap 120s). #28417 moves the measurement onto the progress
-       signal, which is the distinction #27355's own observation side always
-       documented -- see the OTel help text emitted for
-       [InFlightElapsedSeconds]: "a supervising consumer judges staleness
-       against progress, not against this value alone."
-
-       Always set: the operator's value or the resolved layer's failsafe
-       floor. There is no "off" (an attempt this could not end would be one
-       only an operator could end). *)
-    provider_call_deadline_sec : float
-  ; (* #28417: reads the keeper's live turn progress signal. Injected as a
-       callback instead of calling [Keeper_registry] from here so the stall
-       decision stays a pure function of its inputs (unit-testable with no
-       registry on disk) and this module keeps its current dependency set.
-
-       [None] disables progress-awareness and the deadline degrades to the
-       pre-#28417 elapsed ceiling. That is the conservative direction: it can
-       fire early on a healthy turn, never late on a wedged one. *)
-    provider_progress_probe : (unit -> Keeper_provider_stall.provider_progress_sample option) option
-  ; temperature : float option
+  ; media_store : Agent_core.History.media_store
+  ; outbox_viewer : Keeper_client_tool_outbox.viewer
+  ; read_retained_media : Keeper_client_tool_outbox.media_reader option
   ; accept : Agent_core.Types.api_response -> bool
-  ; hooks : Agent_core.Hooks.hooks option
-  (* Installed on the config below when present: its pre_tool_use composes
-     over [hooks] as the outer set, and its callback is what AGENT_CORE calls
-     to settle an ElicitToolApproval. Absent means no call is held. *)
   ; approval_gate : Keeper_tool_approval_gate.t option
   ; raw_trace : Agent_core.Raw_trace.t option
   ; trace_link : (string * string) option
-  ; (* Session / checkpoint *)
-    checkpoint_sidecar : Yojson.Safe.t option
+  ; checkpoint_sidecar : Yojson.Safe.t option
   ; cache_system_prompt : bool
-  ; checkpoint_sink : Agent_core.Agent.checkpoint_sink option
   ; checkpoint_progress : Keeper_checkpoint_progress.t
   ; saved_tool_boundary_is_current : (turn:int -> bool) option
-  ; model_retry_failover : Agent_core.Agent.Advanced.model_retry_failover option
-  ; on_model_retry_attempt : unit -> unit
   ; context_injector : Agent_core.Hooks.context_injector option
   ; context : Agent_core.Context.t option
-  ; enable_thinking : bool option
-  ; preserve_thinking : bool option
   ; cooperative_yield_probe : Runtime_agent.cooperative_yield_probe option
   ; past_input_limit : Keeper_turn_input_limit.past_input_limit
-  ; continues : Keeper_turn_log_store.continuation
-  ; agent_core_checkpoint : Agent_core.Checkpoint.t option
-  ; provider_returned_at : float option ref
-        (** Only the winning attempt or watchdog supplies the observation time. *)
-  ; on_request_evidence : (Request_observation.evidence -> unit) option
   ; on_request_execution_ready : (runtime_id:string -> execution:Types_core.verifier_execution_reference -> (unit, string) result) option
   ; native_binding : Keeper_direct_native_continuation.binding option
-  ; native_retired_history_cut : Keeper_direct_native_continuation.retired_history_cut option
-  ; (* Eio concurrency *)
-    sw : Eio.Switch.t
+  ; sw : Eio.Switch.t
   ; net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
-  ; (* Callbacks *)
-    on_event : (Agent_core.Types.sse_event -> unit) option
-  ; effect_reading : unit -> Keeper_provider_attempt_effect.t
   ; on_yield : (unit -> unit) option
   ; on_resume : (unit -> unit) option
   ; agent_ref : Agent_core.Agent.t option ref option
   ; on_runtime_observation :
       (Runtime_observation.runtime_observation -> unit) option
+  ; on_model_input_window_observation :
+      (measurement:Turn_record.model_input_measurement
+       -> Runtime_model_input_tail_window.window_observation
+       -> unit)
+        option
+  ; on_response_observed_model_input :
+      (Turn_record.response_observed_model_input -> unit) option
+  ; event_bus : Agent_core.Event_bus.t option
+  ; manifest : Keeper_dispatch_manifest.t
+  }
+
+type try_provider_ctx =
+  { turn : turn
+  ; runtime : Runtime_instance.t
+  ; request_runtime_id : unit -> string
+  ; request_input : Keeper_turn_continuity.request_input
+  ; turn_boundary : Keeper_carried_front.turn_start
+  ; this_turn_start : int option
+  ; goal_blocks : Agent_core.Types.content_block list option
+  ; tools : Agent_core.Tool.t list
+  ; deferred_tools : Agent_core.Tool.t list
+  ; image_reader : Keeper_model_input_image_handle.image_reader
+  ; initial_messages : Agent_core.Types.message list
+  ; argument_replay_prefix : Keeper_replay_prefix.projection
+  ; prepare_request_media : Keeper_history_projection.preparation
+  ; stream_idle_timeout_s : float
+  ; first_event_timeout_s : float
+  ; body_timeout_s : float option
+  ; provider_call_deadline_sec : float
+  ; provider_progress_probe : unit -> Keeper_provider_stall.provider_progress_sample option
+  ; temperature : float option
+  ; hooks : Agent_core.Hooks.hooks option
+  ; checkpoint_sink : Agent_core.Agent.checkpoint_sink option
+  ; model_retry_failover : Agent_core.Agent.Advanced.model_retry_failover option
+  ; on_model_retry_attempt : unit -> unit
+  ; enable_thinking : bool option
+  ; preserve_thinking : bool option
+  ; continues : Keeper_turn_log_store.continuation
+  ; agent_core_checkpoint : Agent_core.Checkpoint.t option
+  ; provider_returned_at : float option ref
+  ; on_request_evidence : (Request_observation.evidence -> unit) option
+  ; native_retired_history_cut : Keeper_direct_native_continuation.retired_history_cut option
+  ; on_event : (Agent_core.Types.sse_event -> unit) option
+  ; effect_reading : unit -> Keeper_provider_attempt_effect.t
   ; on_request_wire_observation :
       (runtime_id:string ->
        body_bytes:int ->
@@ -131,23 +88,11 @@ type try_provider_ctx =
        provider_turn:int ->
        wire:Llm_provider.Request_wire_observer.observation ->
        unit) option
-  ; on_model_input_window_observation :
-      (measurement:Turn_record.model_input_measurement
-       -> Runtime_model_input_tail_window.window_observation
-       -> unit)
-        option
-  ; on_response_observed_model_input :
-      (Turn_record.response_observed_model_input -> unit) option
   ; on_request_composed : transmitted_bytes:int -> unit
-        (* Every Keeper composition's [composed.transmitted_bytes], the value
-           [state.last_composed_bytes] holds (RFC-0521 §4.3). *)
-  ; (* Event bus *)
-    event_bus : Agent_core.Event_bus.t option
-  ; manifest : Keeper_dispatch_manifest.t
   }
 
 let emit_runtime_manifest (ctx : try_provider_ctx) =
-  Keeper_dispatch_manifest.emit ctx.manifest ~runtime_id:ctx.runtime_id
+  Keeper_dispatch_manifest.emit ctx.turn.manifest ~runtime_id:ctx.runtime.id
 ;;
 
 (* Records a same-runtime retry after a refusal moved the carried front, on

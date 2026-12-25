@@ -153,9 +153,8 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         Knowledge_board_store.apply_board ~observed_at:t0
           {
             posts = many_alpha_posts;
-            count = List.length many_alpha_posts;
-            sort_by = "hot";
-            signal_only = false;
+            has_more = false;
+            unreadable_sources = [];
           }
           base.knowledge;
     }
@@ -978,9 +977,8 @@ let test_pillar2_scroll_bounds_all_surfaces () =
                       (if i = 7 then "CANDLE_LAST_POST"
                        else Printf.sprintf "Candle post %02d" i)
                     ~author:"alpha" ~signal:true);
-            count = 8;
-            sort_by = "hot";
-            signal_only = false;
+            has_more = false;
+            unreadable_sources = [];
           }
           base.knowledge;
     }
@@ -1014,9 +1012,8 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         |> Knowledge_board_store.apply_board ~observed_at:t0
              {
                posts = [ long_board_post ];
-               count = 1;
-               sort_by = "recent";
-               signal_only = true;
+               has_more = false;
+               unreadable_sources = [];
              };
     }
   in
@@ -1483,8 +1480,8 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         in
         {
           id = Printf.sprintf "c-%02d" i;
-          post_id = "post-1";
           parent_id = None;
+          audience_label = None;
           author = "alpha";
           body;
           created_at_unix = 1700000100.0 +. float_of_int i;

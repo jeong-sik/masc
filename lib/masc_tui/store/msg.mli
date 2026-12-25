@@ -267,10 +267,6 @@ type http_reply =
     }
       (** [filter] is the one the request was sent with. Two feeds with
           different filters can be out at once. *)
-  | Reply_board_feed_meta of {
-      filter : Wire_board.Feed_filter.t;
-      meta : Wire_board.board_feed_meta;
-    }
   | Reply_board_hearths of
       (Wire_board.board_hearth_entry list, http_error) result
   | Reply_board_thread of {
@@ -280,7 +276,6 @@ type http_reply =
         , http_error )
         result;
     }
-  | Reply_board_thread_meta of Wire_board.board_thread_meta
   | Reply_board_create of { modal_submission_id : int; result : (unit, http_error) result }
   | Reply_board_comment of { post_id : string; modal_submission_id : int; result : (unit, http_error) result }
   | Reply_board_vote of { post_id : string; result : (unit, http_error) result }

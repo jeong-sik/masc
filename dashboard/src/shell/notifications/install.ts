@@ -35,8 +35,6 @@ export const NOTIFICATION_TOPIC_FEEDS: Readonly<Record<string, readonly Notifica
   // Board
   board: ['board'],
   board_changed: ['board'],
-  board_post: ['board'],
-  board_comment: ['board'],
   'notifications/board': ['board'],
   // Tasks and verdicts
   task: ['tasks'],

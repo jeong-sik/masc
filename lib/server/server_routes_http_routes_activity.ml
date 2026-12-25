@@ -227,16 +227,6 @@ let handle_schedule_write_request
       (activity_result_json ~ok:false ~message:Http_error_body.internal_server_error)
 ;;
 
-let respond_board_reaction_result request reqd = function
-  | Ok json -> respond_json_value_with_cors request reqd json
-  | Error error ->
-    respond_json_value_with_cors
-      ~status:(Server_board_reaction_http.error_status error :> Httpun.Status.t)
-      request
-      reqd
-      (Server_board_reaction_http.error_json error)
-;;
-
 let json_upsert_string_field name value = function
   | `Assoc fields ->
       let fields = List.filter (fun (k, _) -> k <> name) fields in
@@ -427,23 +417,6 @@ let add_routes router =
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/board/karma/ledger" (fun _state req reqd ->
          Server_auth.with_board_access (fun reader _board_reader_actor ->
          Http.Response.json_value (board_karma_ledger_json ~reader req) reqd))
-
-  |> Server_route.post (Server_route.Token_permission Masc_domain.CanVote) "/api/v1/board/reactions" (fun state actor request reqd ->
-         Server_auth.with_board_access (fun reader _board_reader_actor ->
-            let actor = String.trim actor in
-            Http.Request.read_body_async reqd (fun body ->
-              let parsed =
-                match Yojson.Safe.from_string body with
-                | json -> Server_board_reaction_http.toggle_request_of_json json
-                | exception Yojson.Json_error message ->
-                  Error (Server_board_reaction_http.malformed_json message)
-              in
-              let result =
-                Result.bind
-                  parsed
-                  (Server_board_reaction_http.toggle_json ~reader ~actor)
-              in
-              respond_board_reaction_result request reqd result)))
 
   (* The four Board post/comment/vote routes below consume the auth resolver's
      actor. An ordinary bearer credential resolves to its owner; an admitted

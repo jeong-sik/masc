@@ -766,7 +766,7 @@ let test_unreadable_snapshots_reject_mutation_and_survive_flush () =
   let target = (Board.Reaction_post, post_id) in
   Alcotest.(check bool) "the vote lookup answers None, not \"no vote\"" true
     (Option.is_none (Server_utils.board_current_vote_lookup
-       ~reader:Masc_board_handlers.Board_access.Operator ~voter:(Some "blocked-voter")
+       ~reader:Masc_board_handlers.Board_access.Operator ~voter:"blocked-voter"
        ~targets:[target] target));
   expect_io_error
     "vote"

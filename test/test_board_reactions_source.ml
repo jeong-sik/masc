@@ -299,7 +299,7 @@ let test_partial_source_is_not_empty_wire_state base_path =
   require_io_error (read_reactions partial ~user_id:"retained-reactor" parent);
   Alcotest.(check bool) "the reaction lookup answers None, not an empty page" true
     (Option.is_none (Server_utils.board_reactions_batch
-       ~reader:Masc_board_handlers.Board_access.Operator ~voter:(Some "retained-reactor")
+       ~reader:Masc_board_handlers.Board_access.Operator ~voter:"retained-reactor"
        ~targets:[Board.Reaction_post, Board.Post_id.to_string parent.id]));
   require_io_error (toggle partial parent "refused-reactor" "🔥");
   rewrite_at_next_flush partial;

@@ -2,6 +2,7 @@
  * Pulse Workspace wire models.
  */
 
+import type { PulseDataBoardPostsQuery$data } from '../../__generated__/PulseDataBoardPostsQuery.graphql'
 import type { DashboardShellGroup } from '../../types/keeper-group'
 import type { KeeperGroupName } from '../../lib/keeper-group'
 import type { Observed } from '../../core/resource-cache'
@@ -143,16 +144,12 @@ export type PulseGoalsSnapshot =
       readonly detail: string
     }
 
-export interface PulseBoardPost {
-  readonly id: string
-  readonly title: string
-  readonly body: string
-  readonly author: string
-  readonly hearth: string | null
-  readonly created_at: string | null
-  readonly reply_count: number
-  readonly mentions: readonly string[]
-  readonly succession_parent_id: string | null
+export type PulseBoardPost = PulseDataBoardPostsQuery$data['boardPosts']['edges'][number]['node']
+
+export interface PulseBoard {
+  readonly posts: readonly PulseBoardPost[]
+  /** What the server could not read of the Board, in words. */
+  readonly unread: string | null
 }
 
 export interface PulseWorldMemoryDigest {

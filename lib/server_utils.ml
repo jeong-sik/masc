@@ -132,7 +132,6 @@ let evict_oldest_if_full ~max_entries ~age_of cache =
     | Some (k, _) -> Hashtbl.remove cache k
     | None -> ()
 
-
 (* A registry Keeper name is already lowercase ([Keeper_id.Keeper_name]), so
    its key holds the name as the registry does. Any other author is keyed by
    its trimmed spelling in lower case. *)
@@ -176,18 +175,11 @@ let board_actor_entity raw =
   | Some (keeper_name, _) -> Activity_graph.entity ~kind:"keeper" keeper_name
   | None -> Activity_graph.entity ~kind:"agent" (String.trim raw)
 
-let max_filtered_board_window = 5200
-
-let board_fetch_limit ~exclude_system ~exclude_automation ~limit ~offset =
-  let base = limit + offset in
-  if exclude_system || exclude_automation then max base max_filtered_board_window
-  else base
-
 let board_reactions_batch ~reader ~targets ~voter =
   match targets with
   | [] -> Some []
   | _ ->
-    (match Board_dispatch.list_reactions_batch ~reader ~targets ?user_id:voter () with
+    (match Board_dispatch.list_reactions_batch ~reader ~targets ~user_id:voter () with
      | Ok rows -> Some rows
      | Error error ->
        Log.Server.warn "board reaction batch failed: %s" (Board_types.show_board_error error);
@@ -210,19 +202,16 @@ let board_reactions_lookup = function
     fun target -> Some (Reaction_target_map.find_opt target table |> Option.value ~default:[])
 
 let board_current_vote_lookup ~reader ~voter ~targets =
-  match voter with
-  | None -> fun _ -> None
-  | Some voter ->
-    let votes =
-      List.fold_left2
-        (fun acc target answer ->
-           match answer with
-           | Ok vote -> Reaction_target_map.add target vote acc
-           | Error _ -> acc)
-        Reaction_target_map.empty targets
-        (Board_dispatch.current_votes ~reader ~voter ~targets)
-    in
-    fun target -> Reaction_target_map.find_opt target votes
+  let votes =
+    List.fold_left2
+      (fun acc target answer ->
+         match answer with
+         | Ok vote -> Reaction_target_map.add target vote acc
+         | Error _ -> acc)
+      Reaction_target_map.empty targets
+      (Board_dispatch.current_votes ~reader ~voter ~targets)
+  in
+  fun target -> Reaction_target_map.find_opt target votes
 
 (** Extract a path parameter after a known prefix.
     Returns None if the path doesn't start with prefix or the parameter is empty.

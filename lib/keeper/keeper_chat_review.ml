@@ -57,7 +57,8 @@ let taken_out = Re.compile (Re.str "[REDACTED]")
    link, a full stop, a Korean particle. Behind a marker they are no secret. *)
 let is_carried value =
   let left = Re.replace_string taken_out ~by:"" value in
-  String.equal left value || String.exists Secret_patterns.is_word_char (Uri.pct_decode left)
+  value <> ""
+  && (String.equal left value || String.exists Secret_patterns.is_word_char (Uri.pct_decode left))
 
 let carried value = if is_carried value then credential else value
 
@@ -69,25 +70,38 @@ let user_of_link =
     (seq [ bos; group (seq [ rep1 (compl [ set ":/" ]); str "://" ])
          ; group (rep (compl [ set "/?#\\" ])); char '@' ])
 
-(* One parameter of a URL, as [Uri.to_string] prints it. *)
+(* Where the value of a parameter begins in a URL as [Uri.to_string] prints it. A
+   value can be a URL with parameters of its own, and the [&] between those is
+   printed as [%26]. A sign-in link can carry its token behind the [#]. *)
 let parameter =
   let open Re in
   compile
-    (seq [ group (set "?&"); group (rep1 (compl [ set "?&#=" ])); char '='
-         ; group (rep1 (compl [ set "&#" ])) ])
+    (seq [ alt [ set "?&#"; str "%26" ]; group (rep1 (compl [ set "?&#=" ])); char '=' ])
 
-(* The value of a parameter can be a URL with parameters of its own. *)
-let rec hide_parameters url =
-  let hide found =
-    let name = Re.Group.get found 2 and value = Re.Group.get found 3 in
-    let shown =
-      if Secret_patterns.is_sensitive_config_key (Uri.pct_decode name)
-      then carried value
-      else hide_parameters value
-    in
-    Re.Group.get found 1 ^ name ^ "=" ^ shown
+let value_end = Re.compile (Re.alt [ Re.set "&#"; Re.eos ])
+
+(* A parameter without a value stands in front of the name of the next one. *)
+let names_a_secret name =
+  String.split_on_char '&' (Uri.pct_decode name)
+  |> List.exists Secret_patterns.is_sensitive_config_key
+
+let hide_parameters url =
+  let shown = Buffer.create (String.length url) in
+  let rec copy_from first =
+    match Re.exec_opt ~pos:first parameter url with
+    | None -> Buffer.add_substring shown url first (String.length url - first)
+    | Some found ->
+      let value = Re.Group.stop found 0 in
+      Buffer.add_substring shown url first (value - first);
+      if names_a_secret (Re.Group.get found 1)
+      then (
+        let past = Re.Group.start (Re.exec ~pos:value value_end url) 0 in
+        Buffer.add_string shown (carried (String.sub url value (past - value)));
+        copy_from past)
+      else copy_from value
   in
-  Re.replace parameter ~f:hide url
+  copy_from 0;
+  Buffer.contents shown
 
 let destination raw =
   let user, link =
@@ -98,7 +112,7 @@ let destination raw =
       let behind = Re.Group.stop found 0 in
       (* A user with a password is taken out of a message. *)
       let goes_out =
-        user <> "" && is_carried user && String.equal (Secret_patterns.redact_text front) front
+        is_carried user && String.equal (Secret_patterns.redact_text front) front
       in
       ( (if goes_out then credential ^ " " else "")
       , Re.Group.get found 1 ^ String.sub raw behind (String.length raw - behind) )

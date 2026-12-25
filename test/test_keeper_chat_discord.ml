@@ -3233,6 +3233,8 @@ let test_review_masks_confidential_text () =
     ^ "https://example.org/go?next=https://example.org/in?token=private-nested "
     ^ "https://login.example.org/go?next=https%3A%2F%2Fexample.org%2Fin%3Ftoken%3Dghp_Zq81mmTPfk22 "
     ^ "https://login.example.org/get?url=https%3A%2F%2Fbuild%3AZq81mmTPfk22%40example.org%2Flog "
+    ^ "https://login.example.org/go?next=https%3A%2F%2Fexample.org%2Fin%3Ftab%3D1%26token%3Dprivate-second "
+    ^ "https://example.org/signed-in#access_token=private-fragment "
     ^ "https://example.org/b?token=[REDACTED] "
     ^ "[build log](https://example.org/logs/42?token=ghp_Zq81mmTPfk22) "
     ^ "https://example.org/logs/43?token=[REDACTED]에 있어요. 토큰 Bearer abc123def456 이 만료됐어요. "
@@ -3253,7 +3255,8 @@ let test_review_masks_confidential_text () =
     check bool "the media label remains" true (contains draft "chart");
     List.iter (fun secret -> check bool "no private values" false (contains draft secret))
       [ id; other; alias; "secret-query"; "secret-header"; "person"; "secret-pass"
-      ; "single-user"; "signed-value"; "private-client"; "private-nested"; "private-file"; "private-upload"
+      ; "single-user"; "signed-value"; "private-client"; "private-nested"; "private-second"
+      ; "private-fragment"; "private-file"; "private-upload"
       ; "masc.example.org"; "private-download"; "private-clip"; "private-media"
       ; "Zq81mmTPfk22"; "abc123def456" ];
     (* What the answer still carries is told apart from what was taken out of it. *)
@@ -3264,6 +3267,8 @@ let test_review_masks_confidential_text () =
       ; "https://example.org/go?next=https://example.org/in?token=[credential]"
       ; "https://login.example.org/go?next=https://example.org/in?token=[credential]"
       ; "https://login.example.org/get?url=https[credential]example.org/log"
+      ; "https://login.example.org/go?next=https://example.org/in?tab=1%26token=[credential]"
+      ; "https://example.org/signed-in#access_token=[credential]"
       ; "https://example.org/b?token=[REDACTED]"
       ; "[build log](https://example.org/logs/42?token=[REDACTED])"
       ; "https://example.org/logs/43?token=[REDACTED]"

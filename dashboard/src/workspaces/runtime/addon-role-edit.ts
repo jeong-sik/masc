@@ -71,11 +71,11 @@ function misfitOf(settings: ModelSettings, role: ReviewRole, { service, model, l
   }
   if (singleUserMessage || serviceNamed(settings, service)?.kind !== 'CLIENT') return null
   return singleUserMessage === null ? {
-    ko: `Add-on이 「${title}」에 이미지를 어떻게 보내는지 알려 주지 않습니다. 여러 메시지로 나눠 보내면 공식 클라이언트는 받지 못하니 API 서비스의 모델을 고르세요.`,
-    en: `The Add-on does not say how it sends images to “${title}”. Over several messages an official client cannot take them, so choose a model of an API service.`,
+    ko: `Add-on이 「${title}」에 이미지를 어떻게 보내는지 알려 주지 않습니다. 여러 메시지로 나눠 보내면 공식 클라이언트는 받지 못하니 API 제공자의 모델을 고르세요.`,
+    en: `The Add-on does not say how it sends images to “${title}”. Over several messages an official client cannot take them, so choose a model of an API provider.`,
   } : {
-    ko: `「${title}」 역할은 이미지를 여러 메시지로 나눠 보냅니다. 공식 클라이언트는 그렇게 받지 못하니 API 서비스의 모델을 고르세요.`,
-    en: `“${title}” sends its images over several messages, which an official client cannot take. Choose a model of an API service.`,
+    ko: `「${title}」 역할은 이미지를 여러 메시지로 나눠 보냅니다. 공식 클라이언트는 그렇게 받지 못하니 API 제공자의 모델을 고르세요.`,
+    en: `“${title}” sends its images over several messages, which an official client cannot take. Choose a model of an API provider.`,
   }
 }
 

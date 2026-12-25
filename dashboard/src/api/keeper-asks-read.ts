@@ -198,7 +198,7 @@ export function mapRelayOpenKeeperAsksResult(
         // A state added on the server after this build may still wait on a person, so the list is not
         // given without it.
         if (open === null) {
-          return err(decodeFailed('이 화면이 모르는 Keeper 질문 상태가 있습니다. 페이지를 다시 불러오세요.', 'unknown_keeper_ask_resolution'))
+          return err(decodeFailed('알 수 없는 Keeper 질문 상태입니다. 페이지를 다시 불러오세요.', 'unknown_keeper_ask_resolution'))
         }
         if (!open) continue
         const askId = asNonEmptyString(row.askId)

@@ -62,7 +62,7 @@ describe('one person access', () => {
   it('keeps an answer it does not know as unrecognised', () => {
     const access = decodeMemberAccess({ ...MEMBER_ACCESS, tool: { name: 'x', answer: 'maybe', permission: null } })
     expect(access.tool?.answer).toBe('unrecognised')
-    expect(toolAnswerWords(access.tool!)).toContain('모르는')
+    expect(toolAnswerWords(access.tool!)).toContain('알 수 없는')
   })
 
   it('decodes permission_set and outside_permission_set tool answer', () => {

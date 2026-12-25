@@ -530,7 +530,7 @@ export function NowAccountStandings(props: NowStandingsProps) {
                   data-shortcut-search="true"
                   data-testid="qo-now-search"
                   aria-label="계정과 모델 검색"
-                  placeholder="계정 · 이메일 · 서비스 · 모델 검색…"
+                  placeholder="계정 · 이메일 · 제공자 · 모델 검색…"
                   value=${query}
                   onChange=${(e: ReactChangeEvent<HTMLInputElement>) => setQuery(e.currentTarget.value)}
                   onKeyDown=${handleSearchKeyDown}

@@ -205,7 +205,7 @@ function outcomeView(outcome: RunOutcome): { readonly status: string; readonly d
     default: {
       // A member this build does not know arrives under its own name.
       const unnamed: '%other' = outcome.__typename
-      return { status: `이 화면이 모르는 결과 (${unnamed})`, detail: null }
+      return { status: `알 수 없는 결과 (${unnamed})`, detail: null }
     }
   }
 }
@@ -258,7 +258,7 @@ function GoalVerificationRunRow(props: { readonly run: GoalVerificationRunsRow_r
         <div className="wk-kv" data-testid="goal-verification-run">
           <div className="wk-row-top">
             <span className="mono wk-sub-id">${run.runId}</span>
-            <span className="wk-badge">이 화면이 모르는 상태 (${unnamed})</span>
+            <span className="wk-badge">알 수 없는 상태 (${unnamed})</span>
           </div>
         </div>
       `

@@ -20,8 +20,10 @@ describe('slackGuestStatus', () => {
   it('requires next action when an owner is unregistered and includes former guest count', () => {
     const status = slackGuestStatus({ ...base, owner: { state: 'unregistered' }, guestPath: null, formerGuestCount: 3 })
     const ownerOnly = slackGuestStatus(base)
+    const withGuest = slackGuestStatus({ ...base, grants: [grant] })
     expect(status.tone).toBe('warn')
     expect(status.now).not.toBe(ownerOnly.now)
+    expect(status.now).not.toBe(withGuest.now)
     expect(status.next).toContain('3명')
   })
 
@@ -36,6 +38,7 @@ describe('slackGuestStatus', () => {
       guestPath: { state: 'unreadable', files: [{ patch: 'slack-guests', reason: 'invalid_schema' }] },
     })
     expect(status.tone).toBe('warn')
+    expect(status.now).toBe(slackGuestStatus(base).now)
     expect(status.now).not.toBe(open.now)
     expect(status.next).toContain('slack-guests')
   })
@@ -44,6 +47,7 @@ describe('slackGuestStatus', () => {
     const open = slackGuestStatus({ ...base, grants: [grant] })
     const status = slackGuestStatus({ ...base, grants: [grant], guestPath: { state, patchId: 'guests' } })
     expect(status.tone).toBe('warn')
+    expect(status.now).toBe(slackGuestStatus(base).now)
     expect(status.now).not.toBe(open.now)
     expect(status.next).toContain('guests')
   })
@@ -53,6 +57,7 @@ describe('slackGuestStatus', () => {
     const withGrants = slackGuestStatus({ ...base, grants: [grant], guestPath: { state: 'not_wired' } })
     const withoutGrants = slackGuestStatus({ ...base, guestPath: { state: 'not_wired' } })
     expect(withGrants.tone).toBe('warn')
+    expect(withGrants.now).toBe(slackGuestStatus(base).now)
     expect(withGrants.now).not.toBe(open.now)
     expect(withGrants.next).not.toBeNull()
     expect(withoutGrants.next).not.toBeNull()

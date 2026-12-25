@@ -221,7 +221,7 @@ export function toolAnswerWords(check: ToolCheck): string {
     case 'not_acting':
       return '현재 아무 작업도 수행할 수 없습니다. 비활성이거나 보류 중인 변경이 있습니다.'
     case 'unrecognised':
-      return '이 화면이 모르는 응답입니다.'
+      return '알 수 없는 응답입니다.'
   }
 }
 

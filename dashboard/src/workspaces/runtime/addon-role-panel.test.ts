@@ -541,7 +541,7 @@ it('keeps a client out of a role that sends its pictures over several messages, 
   const { studio } = mount()
   await press('그림 판독', /glm-6/)
   await choose(/^claude-opus-5-6/)
-  expect((await editor()).getByText(/API 서비스의 모델을 고르세요/)).toBeTruthy()
+  expect((await editor()).getByText(/API 제공자의 모델을 고르세요/)).toBeTruthy()
   await choose(/^unsaid/)
   expect((await editor()).getByText(/unsaid 모델이 이미지를 받는다고 알려져 있지 않습니다/)).toBeTruthy()
   expect(studio.wrote).toEqual([])

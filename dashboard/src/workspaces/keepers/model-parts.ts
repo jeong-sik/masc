@@ -65,7 +65,7 @@ export function ModelParts({ without = () => null, children }: { readonly withou
       return without(opening.read.kind === 'failed' ? opening.read.error.message : '')
     case 'readable':
       return stored === null ? without(null) : html`
-        <${StoreReadBoundary} read=${modelsRead} unnamed=${say('이 화면이 모르는 답입니다.', 'This screen does not know the answer.')} fallback=${without}>
+        <${StoreReadBoundary} read=${modelsRead} unnamed=${say('알 수 없는 응답입니다.', 'Unknown response.')} fallback=${without}>
           <${Settings} stored=${stored} isBehind=${opening.refreshError !== null || isReadBehind()}>${children}<//>
         <//>
       `

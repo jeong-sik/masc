@@ -222,14 +222,14 @@ export function buildPulseKpis(params: {
       const rejected = shell.data.scorecard.verifications_rejected_24h ?? 0
       const secParts: string[] = []
       secParts.push(awaitFmt !== null ? `검증 대기 ${awaitFmt.short}` : '검증 대기 미확인')
-      if (rejected > 0) secParts.push(`거절 ${rejected}`)
+      if (rejected > 0) secParts.push(`반려 ${rejected}`)
       tasksKpi = {
         id: 'tasks_24h',
         label: HERO_LABELS.tasks,
         value: doneFmt !== null ? observedValue(doneFmt.short) : observedUnreported(),
         exactTooltip: doneFmt !== null
-          ? `24h 완료 ${doneFmt.exact}건${awaitFmt ? ` · 검증 대기 ${awaitFmt.exact}건` : ''}${rejected > 0 ? ` · 24h 거절 ${rejected}건` : ''}`
-          : (awaitFmt !== null ? `검증 대기 ${awaitFmt.exact}건${rejected > 0 ? ` · 24h 거절 ${rejected}건` : ''}` : null),
+          ? `24h 완료 ${doneFmt.exact}건${awaitFmt ? ` · 검증 대기 ${awaitFmt.exact}건` : ''}${rejected > 0 ? ` · 24h 반려 ${rejected}건` : ''}`
+          : (awaitFmt !== null ? `검증 대기 ${awaitFmt.exact}건${rejected > 0 ? ` · 24h 반려 ${rejected}건` : ''}` : null),
         secondary: secParts.join(' · '),
         tone: rejected > 0 ? 'bad' : awaiting !== null && awaiting > 0 ? 'warn' : done !== null && done > 0 ? 'ok' : 'default',
         route: ROUTE.workTasks,

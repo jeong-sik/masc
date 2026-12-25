@@ -1104,7 +1104,7 @@ export function formatPersonalTurnFailure(
     case 'not_signed_in':
       return resolveCopy({ ko: `이 모델의 계정이 로그인되어 있지 않습니다. 「${MY_ACCOUNTS.ko}」에서 다시 로그인하세요.`, en: `The account of this model is not signed in. Sign in again in ${MY_ACCOUNTS.en}.` })
     case 'key_refused':
-      return resolveCopy({ ko: `서비스가 이 계정의 API 키를 거절했습니다. 「${MY_ACCOUNTS.ko}」에서 키를 바꾸세요.`, en: `The service refused the API key of this account. Replace the key in ${MY_ACCOUNTS.en}.` })
+      return resolveCopy({ ko: `제공자가 이 계정의 API 키를 거절했습니다. 「${MY_ACCOUNTS.ko}」에서 키를 바꾸세요.`, en: `The provider refused the API key of this account. Replace the key in ${MY_ACCOUNTS.en}.` })
     case 'no_quota':
       return resolveCopy({ ko: '이 계정의 한도를 모두 썼습니다. 한도가 다시 차면 시도하세요.', en: 'This account has no quota left. Try again when its limit resets.' })
     case 'silent':
@@ -1142,7 +1142,7 @@ export function formatPersonalKeeperError(
     return '세션이 만료되었거나 인증이 필요합니다. 「계정」에서 다시 로그인하세요.'
   }
   if (error.kind === 'csrf_rejected') {
-    return 'CSRF 검증이 거부되었습니다. 잠시 뒤 다시 시도하세요.'
+    return 'CSRF 검증이 거절되었습니다. 잠시 뒤 다시 시도하세요.'
   }
   const code = error.code
   switch (code) {
@@ -1167,7 +1167,7 @@ export function formatPersonalKeeperError(
     case 'account_runtime_invalid':
       return resolveCopy({ ko: `이 모델을 부를 수 없습니다: ${error.message}`, en: `This model cannot be called: ${error.message}` })
     case 'turn_refused':
-      return `턴 실행이 거부되었습니다: ${error.message}`
+      return `턴 실행이 거절되었습니다: ${error.message}`
     case 'deletion_refused':
       return '계정이 비활성 상태여서 대화를 삭제할 수 없습니다.'
     case 'unknown_keeper':
@@ -1183,7 +1183,7 @@ export function formatPersonalKeeperError(
     case 'key_unreadable':
       return resolveCopy({ ko: `서버가 이 계정의 API 키를 읽을 수 없습니다. 「${MY_ACCOUNTS.ko}」에서 키를 바꾸세요.`, en: `The server cannot read the API key of this account. Replace the key in ${MY_ACCOUNTS.en}.` })
     case 'key_refused':
-      return resolveCopy({ ko: `서비스가 이 계정의 API 키를 거절했습니다. 「${MY_ACCOUNTS.ko}」에서 키를 바꾸세요.`, en: `The service refused the API key of this account. Replace the key in ${MY_ACCOUNTS.en}.` })
+      return resolveCopy({ ko: `제공자가 이 계정의 API 키를 거절했습니다. 「${MY_ACCOUNTS.ko}」에서 키를 바꾸세요.`, en: `The provider refused the API key of this account. Replace the key in ${MY_ACCOUNTS.en}.` })
     case 'no_quota':
       return resolveCopy({ ko: '이 계정의 한도를 모두 썼습니다.', en: 'This account has no quota left.' })
     case 'silent':

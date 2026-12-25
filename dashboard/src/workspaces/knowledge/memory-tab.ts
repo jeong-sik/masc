@@ -791,7 +791,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
       const isRefused = res.error.status === 409
       setActFeedback({
         kind: isRefused ? 'warn' : 'err',
-        message: `${keeper} (${kind}) ${isRefused ? '거부됨' : '실패'}: ${res.error.message}`,
+        message: `${keeper} (${kind}) ${isRefused ? '거절됨' : '실패'}: ${res.error.message}`,
       })
       return
     }

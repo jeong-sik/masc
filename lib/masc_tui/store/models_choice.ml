@@ -301,8 +301,10 @@ let items settings t =
   in
   let typed, found = found settings t in
   let offered = List.filter is_offered found in
-  (* Who says how much it reads has the model in mind, and needs no longer list. *)
-  if Option.is_none typed.size then offered
+  (* Who says how much it reads has the model in mind, and needs no longer list. When
+     no service is called there yet, the first one would be a guess, and Enter would
+     save it. *)
+  if Option.is_none typed.size || called_there settings t.purpose = [] then offered
   else
     let lines, more =
       List.partition (function Line _ -> true | More _ -> false) offered

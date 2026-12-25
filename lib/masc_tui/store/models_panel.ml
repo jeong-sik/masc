@@ -93,13 +93,6 @@ let from_first_keeper settings finder =
 let from_first_order settings finder =
   { finder with chosen = Models_pick.first order_name (orders settings finder) }
 
-(* They are on [now] already. *)
-let from_another_order settings ~now finder =
-  let is_another (o : order) = not (Option.equal String.equal now (Some o.name)) in
-  match List.find_opt is_another (orders settings finder) with
-  | Some another -> { finder with chosen = Some another.name }
-  | None -> from_first_order settings finder
-
 let find_keepers settings order =
   let subject = { order; marked = [] } in
   Keepers (from_first_keeper settings { subject; query = ""; chosen = None })
@@ -111,14 +104,20 @@ let find_order (settings : Wire_models.t) ~from subject =
   let finder = { subject; query = ""; chosen = None } in
   let now =
     match subject with
-    | Users_go _ | Keepers_go [] -> None
-    | Keepers_go (name :: _) ->
-        Option.bind
-          (List.find_opt (fun (k : keeper) -> String.equal k.name name) settings.keepers)
-          (fun (k : keeper) -> k.order)
+    | Users_go _ -> []
+    | Keepers_go names ->
+        List.filter_map
+          (fun (k : keeper) -> if List.mem k.name names then k.order else None)
+          settings.keepers
   in
-  let now = match from with Some _ -> from | None -> now in
-  Orders (from_another_order settings ~now finder)
+  (* On an order they are on already, Enter would move nobody. *)
+  let elsewhere =
+    List.filter (fun (o : order) -> not (List.mem o.name now)) (orders settings finder)
+  in
+  let is_from (o : order) = Option.equal String.equal from (Some o.name) in
+  match List.find_opt is_from elsewhere, elsewhere with
+  | Some here, _ | None, here :: _ -> Orders { finder with chosen = Some here.name }
+  | None, [] -> Orders (from_first_order settings finder)
 
 let write settings value =
   let now = Models_value.now settings value in

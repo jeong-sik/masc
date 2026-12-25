@@ -9,11 +9,13 @@
  * - Strict `decodeGoalConfirmation()` + per-effect `AbortController` race guard.
  * - Full Keeper Ask draft clearing (text clear + deselecting last multi-choice cleanly clears the question draft).
  * - EVERY Approve / Deny / Answer / Confirm mutation strictly wrapped in `TargetLockedAction`.
+ * - The next request takes the place of an answered one, so what is left of a press decides nothing (`decide`).
  */
 
 import { html } from '../../lib/html'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
-import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape, isEditableTarget, isImeComposing, preventRepeatedEnter } from '../../lib/keyboard'
+import { useSettled } from '../../lib/settled-press'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import {
   Fragment,
@@ -52,7 +54,7 @@ import { useLateRead } from '../../core/late-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet, apiMutate, decodeFailed } from '../../core/transport'
 import { decodeScheduleFailures, scheduleFailuresPath } from './schedule-observation'
-import { isMobileViewport, refreshPendingHitl, rereadHitlAfterDecision, visibleInboxAsk } from '../../shell/shell-state'
+import { isMobileViewport, pushShellToast, refreshPendingHitl, rereadHitlAfterDecision, visibleInboxAsk } from '../../shell/shell-state'
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
 import { readOpenKeeperAsks } from '../../api/keeper-asks-read'
 import { askReturnNote } from '../../lib/ask-return-note'
@@ -1240,6 +1242,13 @@ export function InboxTab(props: WorkspaceViewProps) {
       || (observation.kind === 'value' && isRecord(observation.data) && observation.data.queueError === null)
   }
 
+  // A Goal's button comes with its evidence, and a phone's buttons come with the detail.
+  const settled = useSettled(`${detailVisible} ${selectedEntry?.key ?? ''} ${goalConfEvidence?.requestId ?? ''}`)
+  const decide = (send: () => Promise<void>) => {
+    if (settled()) void send()
+    else pushShellToast('요청이 방금 바뀌어 누른 것을 받지 않았습니다. 확인하고 다시 누르세요.', 'warning')
+  }
+
   const handleToolApproval = async (item: ToolApprovalWait, decision: 'approve' | 'deny') => {
     if (!item.viewerCanAnswer || !canSend('tool_approval')) return
     setBusy(true)
@@ -1840,10 +1849,10 @@ export function InboxTab(props: WorkspaceViewProps) {
               lockedEpoch=${epoch}
               onRefresh=${() => void loadInbox('manual', ['tool_approval'])}
             >
-              <button type="button" className="wk-btn-ok" disabled=${actionDisabled} onClick=${() => void handleToolApproval(selectedEntry.item, 'approve')}>
+              <button type="button" className="wk-btn-ok" disabled=${actionDisabled} onKeyDown=${preventRepeatedEnter} onClick=${() => decide(() => handleToolApproval(selectedEntry.item, 'approve'))}>
                 승인 (Approve)
               </button>
-              <button type="button" className="wk-btn-danger" disabled=${actionDisabled} onClick=${() => void handleToolApproval(selectedEntry.item, 'deny')}>
+              <button type="button" className="wk-btn-danger" disabled=${actionDisabled} onKeyDown=${preventRepeatedEnter} onClick=${() => decide(() => handleToolApproval(selectedEntry.item, 'deny'))}>
                 거부 (Deny)
               </button>
             <//>
@@ -1991,10 +2000,10 @@ export function InboxTab(props: WorkspaceViewProps) {
                 lockedEpoch=${epoch}
                 onRefresh=${() => void loadInbox('manual', ['channel_gate'])}
               >
-                <button type="button" className="wk-btn-ok" disabled=${actionDisabled} onClick=${() => void handleGateResolve(selectedEntry.item, 'approve')}>
+                <button type="button" className="wk-btn-ok" disabled=${actionDisabled} onKeyDown=${preventRepeatedEnter} onClick=${() => decide(() => handleGateResolve(selectedEntry.item, 'approve'))}>
                   승인 (Approve)
                 </button>
-                <button type="button" className="wk-btn-danger" disabled=${actionDisabled} onClick=${() => void handleGateResolve(selectedEntry.item, 'reject')}>
+                <button type="button" className="wk-btn-danger" disabled=${actionDisabled} onKeyDown=${preventRepeatedEnter} onClick=${() => decide(() => handleGateResolve(selectedEntry.item, 'reject'))}>
                   거절 (Reject)
                 </button>
                 ${isBlockedDisposition(selectedEntry.item.disposition)
@@ -2091,7 +2100,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                   else void loadInbox('manual', ['goal_confirmation'])
                 }}
               >
-                <button type="button" className="wk-btn-ok" disabled=${actionDisabled || !goalConfCurrent} onClick=${() => void handleConfirmGoal(goalConfEvidence)}>
+                <button type="button" className="wk-btn-ok" disabled=${actionDisabled || !goalConfCurrent} onKeyDown=${preventRepeatedEnter} onClick=${() => decide(() => handleConfirmGoal(goalConfEvidence))}>
                   목표 완료 최종 확정 (Confirm)
                 </button>
               <//>

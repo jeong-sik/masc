@@ -65,6 +65,7 @@ import {
 import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from '../../test-support/keeper-tool-approvals'
 import { renderInShell as render } from '../../test-support/relay-shell'
 import { RoutedScreen } from '../../test-support/routed-screen'
+import { stillClock } from '../../test-support/still-clock'
 import {
   gqlTaskHistoryFirstRead,
   gqlTaskHistoryNextRead,
@@ -2057,6 +2058,7 @@ describe('workspaces/work', () => {
   })
 
   it('shows a Channel Gate decision as decided, never as a changed request, and keeps a judged row open', async () => {
+    const clock = stillClock()
     const listeners = new Set<observerModule.ObserverListener>()
     const spy = vi.spyOn(observerModule, 'subscribeObserverFrames').mockImplementation((listener) => {
       listeners.add(listener)
@@ -2111,6 +2113,7 @@ describe('workspaces/work', () => {
       expect(container.querySelector('.md-detail .tla')?.getAttribute('data-locked')).toBe('false')
 
       // The operator approves, and the server announces that decision before it answers the POST.
+      clock.pass(500)
       approve()!.click()
       await flushUi()
       expect(posts).toEqual([expect.objectContaining({ id: 'gate-47', decision: 'approve' })])
@@ -2743,6 +2746,7 @@ describe('workspaces/work', () => {
   })
 
   it('Unified Inbox wraps decisions in TargetLockedAction, drops earlier-epoch evidence, and allows clearing Keeper Ask drafts', async () => {
+    const clock = stillClock()
     const postCalls: { url: string; body: unknown }[] = []
     let waitForNewEpoch = false
     let approvalReceipt = { settled: true, remembered: false }
@@ -2860,6 +2864,7 @@ describe('workspaces/work', () => {
       b.textContent?.includes('승인 (Approve)'),
     )
     expect(approveBtn).toBeDefined()
+    clock.pass(500)
     approveBtn!.click()
     await flushUi()
     expect(postCalls[0]).toEqual({
@@ -3748,6 +3753,7 @@ describe('workspaces/work', () => {
   })
 
   it('on a phone shows a decision\'s result at the top of the next item, where the filters were', async () => {
+    const clock = stillClock()
     let decided = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -3777,6 +3783,7 @@ describe('workspaces/work', () => {
       await flushUi()
       const detailPill = () => container.querySelector('.md-detail .wk-detail-pad > .wk-status-pill')?.textContent ?? null
       expect(detailPill()).toBeNull()
+      clock.pass(500)
       ;[...container.querySelectorAll<HTMLButtonElement>('.md-detail button')]
         .find((button) => button.textContent?.includes('승인 (Approve)'))!.click()
       await flushUi(5)
@@ -3789,6 +3796,100 @@ describe('workspaces/work', () => {
     // A wide screen keeps it beside the filters, where the list is in view.
     expect(container.querySelector('.md-detail .wk-detail-pad > .wk-status-pill')).toBeNull()
     expect(container.querySelector('.wk-toolbar-end .wk-status-pill')?.textContent).toBe('sangsu / tool-a → 승인됨')
+  })
+
+  it.each([
+    { kind: 'tool', first: 'tool-a', next: 'tool-b', button: '승인 (Approve)' },
+    { kind: 'gate', first: 'gate-a', next: 'gate-b', button: '승인 (Approve)' },
+    { kind: 'goal', first: 'goal-a', next: 'goal-b', button: '목표 완료 최종 확정 (Confirm)' },
+  ])('a second press does not answer the $kind request that took the place of the answered one', async ({ kind, first, next, button }) => {
+    const clock = stillClock()
+    const answered: string[] = []
+    const waiting = (of: string) => kind === of ? [first, next].filter((id) => !answered.includes(id)) : []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (init?.method === 'POST' && !url.startsWith('/graphql')) {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        answered.push(String(body.approval_id ?? body.goal_id ?? body.id))
+        return jsonResponse({ ok: true, settled: true })
+      }
+      if (isKeeperToolApprovalsRead(url)) {
+        return jsonResponse({
+          data: keeperToolApprovalsData(waiting('tool').map((id) => ({
+            approvalId: id, toolCallId: `call-${id}`, keeperName: 'sangsu', tool: id, askedAt: id === first ? 1_700_000_000 : 1_700_000_100,
+          }))),
+        })
+      }
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
+      if (isDashboardGateRead(url)) {
+        return jsonResponse({
+          data: gqlDashboardGateData({
+            approvalQueue: {
+              __typename: 'DashboardGateApprovalQueueReady',
+              items: waiting('gate').map((id) => gqlDashboardGatePendingItem({
+                approvalId: id, keeperName: 'sangsu', toolName: id, sequence: id === first ? 1 : 2, waitingSec: id === first ? 120 : 30,
+              })),
+            },
+          }),
+        })
+      }
+      if (url.startsWith('/graphql')) {
+        return gqlPlanning(waiting('goal').map((id) => gqlGoal({ id, title: id, phase: 'AWAITING_CONFIRMATION', criterionRevision: `rev-${id}` })))
+      }
+      if (url.startsWith('/health')) {
+        return jsonResponse({
+          build: { runtime_instance_id: 'instance-1' },
+          paths: { effective_base_path: '/ws/a', effective_masc_root: '/ws/a/.masc' },
+        })
+      }
+      if (url.startsWith('/api/v1/goals/confirmation')) {
+        const goalId = new URL(url, 'http://localhost').searchParams.get('goal_id')!
+        return jsonResponse({
+          inspection_operator_id: 'operator-1',
+          goal: { id: goalId, phase: 'Awaiting_confirmation' },
+          verification: {
+            goal_id: goalId,
+            completion: {
+              state: 'proof_proven',
+              verdict: {
+                outcome: 'proven', reason: null, request_id: `request-${goalId}`, verification_run_id: `run-${goalId}`,
+                criterion: { revision: `rev-${goalId}` }, authority: { kind: 'system_llm_agent', actor: 'verifier-agent' },
+                evidence: 'The report opens again.', recorded_at: '2026-11-24T06:00:00Z',
+              },
+            },
+          },
+        })
+      }
+      return jsonResponse({ goals: [] })
+    }) as typeof fetch
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const decide = () => [...container.querySelectorAll<HTMLButtonElement>('.md-detail button')]
+      .find((candidate) => candidate.textContent?.includes(button))
+    const ready = (id: string) => vi.waitFor(() => {
+      expect(container.querySelector('.md-detail .wk-heading')?.textContent).toBe(id)
+      expect(decide()?.disabled).toBe(false)
+    })
+    const refusals = () => shellToasts.value.filter((toast) => toast.message.includes('누른 것을 받지 않았습니다')).length
+    const refusalsBefore = refusals()
+    await ready(first)
+    clock.pass(500)
+
+    decide()!.click()
+    await ready(next)
+    clock.pass(499)
+    decide()!.click()
+    await flushUi(5)
+    expect(answered).toEqual([first])
+    expect(refusals()).toBe(refusalsBefore + 1)
+
+    // A held Enter presses the button again and again.
+    expect(fireEvent.keyDown(decide()!, { key: 'Enter', repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(decide()!, { key: 'Enter' })).toBe(true)
+
+    clock.pass(1)
+    decide()!.click()
+    await vi.waitFor(() => expect(answered).toEqual([first, next]))
   })
 
   it('lists an ask\'s short choices as rows on a phone and as chips on a wide screen', async () => {
@@ -5407,6 +5508,7 @@ describe('workspaces/work', () => {
   })
 
   it('enforces unified RBAC boundaries across Goals, Tasks, Inbox, Candle, readWorkspacePrecondition (D4), and POST /mcp (D3)', async () => {
+    const clock = stillClock()
     const seenUrls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -5608,6 +5710,7 @@ describe('workspaces/work', () => {
     const approveBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
       .find((b) => b.textContent?.includes('승인 (Approve)'))!
     expect(approveBtn.disabled).toBe(false)
+    clock.pass(500)
     approveBtn.click()
     await flushUi(5)
     expect(postedApproval).toBe(true)

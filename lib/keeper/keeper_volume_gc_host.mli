@@ -42,3 +42,13 @@ val run :
   -> timeout_sec:float
   -> request:Keeper_volume_gc.request
   -> (Keeper_volume_gc.report, string) result
+
+(** {!Keeper_microvm_volume_asking.choose_again}: the id of the question which work
+    volume this Keeper is to use from now on. *)
+val choose_volume_again :
+  ready
+  -> base_path:string
+  -> timeout_sec:float
+  -> keeper_name:string
+  -> created_at:string
+  -> (string, string) result

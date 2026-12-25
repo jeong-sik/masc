@@ -33,6 +33,48 @@ let volume_claims_of_output output =
     | _ -> Claims_invalid "the claims marker is not a JSON array"
 ;;
 
+type volume_workspaces =
+  { claimed : string list
+  ; left : string list
+  }
+
+let volume_workspaces_of_output output =
+  let open Result.Syntax in
+  let workspace_of_entry = function
+    | `Assoc fields ->
+      (match String_assoc.unique "workspace" fields with
+       | Some (`String workspace) when valid_volume_claimant workspace -> Ok workspace
+       | Some _ | None -> Error "an entry names no workspace")
+    | _ -> Error "an entry is not an object"
+  in
+  match Yojson.Safe.from_string output with
+  | exception Yojson.Json_error detail -> Error ("invalid JSON: " ^ detail)
+  | `Assoc fields ->
+    let* claimed =
+      match String_assoc.unique "claims" fields with
+      | Some `Null -> Ok []
+      | Some claims ->
+        (match volume_claims_of_output (Yojson.Safe.to_string claims) with
+         | Claims_read claimants -> Ok claimants
+         | Marker_absent -> Error "the claims marker is empty"
+         | Claims_invalid detail -> Error detail)
+      | None -> Error "the claims are missing"
+    in
+    let+ left =
+      match String_assoc.unique "left" fields with
+      | Some (`List entries) ->
+        List.fold_right
+          (fun entry rest ->
+             let* rest = rest in
+             let+ workspace = workspace_of_entry entry in
+             workspace :: rest)
+          entries (Ok [])
+      | Some _ | None -> Error "the workspaces that left are missing"
+    in
+    { claimed; left }
+  | _ -> Error "the answer is not an object"
+;;
+
 (* The release helper's stdout protocol: one outcome word, and for [kept]
    the marker content that remains. Pure, so the mapping is testable
    without a container runtime. *)
@@ -194,6 +236,33 @@ let add_apple_work_volume_claim ~run ~timeout_sec ~keeper_name ~volume_name ~ima
              (volume_claim_helper_name ~keeper_name)
              (Process_exit_text.label status)
              (output_for_log ~stdout ~stderr))
+;;
+
+let run_volume_helper ~run ~timeout_sec ~keeper_name argv ~read =
+  match run ~timeout_sec argv with
+  | Unix.WEXITED 0, stdout, _ -> read stdout
+  | ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status), stdout, stderr ->
+    Error
+      (Printf.sprintf "microvm_volume_claim_helper_failed: %s (%s; %s)"
+         (volume_claim_helper_name ~keeper_name)
+         (Process_exit_text.label status)
+         (output_for_log ~stdout ~stderr))
+;;
+
+let read_apple_volume_workspaces ~run ~timeout_sec ~keeper_name ~volume_name ~image =
+  run_volume_helper ~run ~timeout_sec ~keeper_name
+    (apple_volume_workspaces_read_argv ~keeper_name ~volume_name ~image)
+    ~read:(fun stdout ->
+      volume_workspaces_of_output stdout
+      |> Result.map_error (fun detail -> "microvm_volume_claims_unreadable: " ^ detail))
+;;
+
+let leave_apple_volume ~run ~timeout_sec ~keeper_name ~volume_name ~image ~claimant ~reason ~at =
+  run_volume_helper ~run ~timeout_sec ~keeper_name
+    (apple_volume_leave_argv ~keeper_name ~volume_name ~image ~claimant ~reason ~at)
+    ~read:(function
+      | "left\n" -> Ok ()
+      | other -> Error (Printf.sprintf "microvm_volume_claim_helper_unrecognized: %S" other))
 ;;
 
 type apple_volume_claim_release =

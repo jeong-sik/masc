@@ -246,6 +246,14 @@ credentials = { type = "file", path = "/nowhere/key" }
 max-context = 32768
 tools-support = true
 |} in
+  let a_job_without_a_deadline =
+    (String.split_on_char '\n' settings
+     |> List.filter (fun line -> not (String.starts_with ~prefix:"exact-body-timeout-s" line))
+     |> String.concat "\n")
+    ^ {|
+[runtime.exact_output_lanes.board_attention_exact]
+steps = [{ service = "ollama_cloud", model = "deepseek-v4.1-flash" }]
+|} in
   List.iter (fun (what, text, place) ->
     write runtime_path text;
     let observed = inspect ~base_path:(Some base) in
@@ -260,6 +268,9 @@ tools-support = true
     ; "an account whose key file is gone"
     , with_next_step {|service = "moved", model = "deepseek-v4.1-flash"|} ^ without_its_key
     , "providers.moved.credentials"
+    ; "a job on an account that says no deadline"
+    , a_job_without_a_deadline
+    , "providers.ollama_cloud.exact-body-timeout-s"
     ]
 
 (* Only what every Keeper shares holds history closed; the model connection,

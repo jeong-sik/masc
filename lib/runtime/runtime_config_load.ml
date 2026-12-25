@@ -508,7 +508,10 @@ let load_as_server ~config_path =
       loaded.account_faults
   in
   let steps = List.map error_of_order_refusal (gone_past ~jobs loaded.order_refusals) in
-  { loaded; goes_past = accounts @ steps }
+  let calls_of_jobs =
+    List.map error_of_absent_deadline (exact_slot_body_deadline_gaps_of loaded.runtimes jobs)
+  in
+  { loaded; goes_past = accounts @ steps @ calls_of_jobs }
 ;;
 
 let goes_past_text { goes_past; loaded = _ } =

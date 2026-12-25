@@ -15,7 +15,7 @@ import type { KeeperDeclaration, KeeperRosterItem } from './types'
 import { resolveCopy } from '../../lib/copy'
 import { isPersonKeeper } from './keeper-access'
 import { KEEPER_ACTION } from './keeper-action-words'
-import { KEEPER_PHASES, parseKeeperHealth, type KeeperHealth } from './keeper-health'
+import { parseKeeperHealth, parseKeeperPhase, type KeeperHealth } from './keeper-health'
 
 export const DEBUG_FOLD_LABEL = '디버깅용 세부 정보'
 
@@ -225,7 +225,7 @@ export function keeperStatusSentence(reading: KeeperStatusReading): KeeperStatus
   if (keeper.declaration) return notStarted(keeper.declaration, reading.restartButton)
   // Until the server loads a runtime, no Keeper runs and no button starts one.
   if (keeper.runtime_path_rest?.status === 'not_loaded') return sentence('bad', NO_MODEL_SETTINGS, NO_MODEL_SETTINGS_STEP)
-  const phase = oneOf(KEEPER_PHASES, keeper.phase)
+  const phase = parseKeeperPhase(keeper.phase)
   if (phase === null) return sentence('unknown', STATE_UNREAD_SAYS)
   switch (phase) {
     case 'offline':

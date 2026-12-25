@@ -86,7 +86,7 @@ import { releaseAllViewStreams, getActiveViewStreamKey } from '../../core/view-s
 import { KeeperChatTab } from './keeper-chat-tab'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
 import { toolResultMarkdownPreview } from './chat-blocks'
-import { KeeperHeader, isKeeperBooted } from './keeper-header'
+import { KeeperHeader } from './keeper-header'
 import { KeeperMemoryTab } from './keeper-memory-tab'
 import { KeeperPortraitCandleTab } from './keeper-portrait-candle-tab'
 import { KeeperReadNotice } from './keeper-read'
@@ -4975,7 +4975,6 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
   it('offers to start a Keeper only when it is off', () => {
     const runningKeeper = makeRosterKeeper({ keepalive_running: true, status: 'running', phase: 'running', paused: false })
-    expect(isKeeperBooted(runningKeeper)).toBe(true)
     const r1 = render(
       html`<${KeeperHeader} keeper=${runningKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
@@ -5003,7 +5002,6 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     rActive.unmount()
 
     const pausedKeeper = makeRosterKeeper({ keepalive_running: false, status: 'paused', phase: 'paused', paused: true })
-    expect(isKeeperBooted(pausedKeeper)).toBe(true)
     const r2 = render(
       html`<${KeeperHeader} keeper=${pausedKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
@@ -5013,7 +5011,6 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     r2.unmount()
 
     const unbootedKeeper = makeRosterKeeper({ keepalive_running: false, status: 'unbooted', phase: 'offline', paused: false })
-    expect(isKeeperBooted(unbootedKeeper)).toBe(false)
     const r3 = render(
       html`<${KeeperHeader} keeper=${unbootedKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
@@ -5025,8 +5022,23 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(r3.getByTestId('keeper-actions-popover').textContent).toContain('삭제')
     r3.unmount()
 
-    expect(isKeeperBooted(makeRosterKeeper({ keepalive_running: false, status: 'crashed', phase: 'crashed', paused: false }))).toBe(false)
-    expect(isKeeperBooted(makeRosterKeeper({ keepalive_running: false, status: 'stopped', phase: 'stopped', paused: false }))).toBe(false)
+    const offered = (overrides: Partial<KeeperRosterItem>) => {
+      const r = render(
+        html`<${KeeperHeader} keeper=${makeRosterKeeper(overrides)} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
+      )
+      const names = ['켜기', '이어서 하기', '잠시 멈추기'].filter((name) => r.queryByRole('button', { name }) !== null)
+      r.unmount()
+      return names
+    }
+    // The status and health of every phase but running read "offline".
+    const notRunning = { keepalive_running: false, status: 'offline', health: 'offline', paused: false }
+    expect(offered({ ...notRunning, phase: 'crashed' })).toEqual(['켜기'])
+    expect(offered({ ...notRunning, phase: 'stopped' })).toEqual(['켜기'])
+    // The server starts or resumes no Keeper that is still draining or restarting.
+    for (const phase of ['draining', 'restarting']) {
+      expect(offered({ ...notRunning, phase })).toEqual(['잠시 멈추기'])
+      expect(offered({ ...notRunning, phase, paused: true })).toEqual([])
+    }
   })
 
   it('says so when the server took a stop and stopped nothing', async () => {

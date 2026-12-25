@@ -44,8 +44,14 @@ export function keeperHealthTone(raw: string): 'ok' | 'bad' | 'default' {
 }
 
 /** The phases a Keeper goes through, as the server names them. */
-export const KEEPER_PHASES = ['offline', 'running', 'draining', 'paused', 'stopped', 'crashed', 'restarting'] as const
+const KEEPER_PHASES = ['offline', 'running', 'draining', 'paused', 'stopped', 'crashed', 'restarting'] as const
 type KeeperPhase = (typeof KEEPER_PHASES)[number]
+
+/** The phase of a Keeper row, or `null` when it is outside the closed set. */
+export function parseKeeperPhase(raw: string): KeeperPhase | null {
+  const word = raw.trim().toLowerCase()
+  return KEEPER_PHASES.find((known) => known === word) ?? null
+}
 
 const PHASE_WORDS: Record<KeeperPhase, string> = {
   offline: '꺼짐',
@@ -59,8 +65,8 @@ const PHASE_WORDS: Record<KeeperPhase, string> = {
 
 /** The short words for a raw phase. A phase outside the set is shown as sent. */
 export function keeperPhaseLabel(raw: string): string {
-  const phase = KEEPER_PHASES.find((known) => known === raw)
-  return phase === undefined ? raw : PHASE_WORDS[phase]
+  const phase = parseKeeperPhase(raw)
+  return phase === null ? raw : PHASE_WORDS[phase]
 }
 
 /** A Keeper that is written down and was never started. */

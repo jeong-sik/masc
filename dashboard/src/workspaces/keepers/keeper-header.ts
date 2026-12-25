@@ -89,7 +89,7 @@ import {
   keeperStatusSentence,
   type KeeperRestartButton,
 } from './keeper-status-sentence'
-import { keeperHealthLabel, keeperHealthTone, NOT_STARTED_LABEL } from './keeper-health'
+import { keeperHealthLabel, keeperHealthTone, NOT_STARTED_LABEL, parseKeeperPhase } from './keeper-health'
 import { COMMON_COPY, resolveCopy, type BilingualCopy } from '../../lib/copy'
 
 export interface KeeperHeaderProps {
@@ -186,17 +186,29 @@ const HEADER_IDENTITY_SLOTS = 8
 /** How many of the Add-ons the Keeper subscribes to the header draws before it counts the rest. */
 const HEADER_ADDON_SLOTS = 8
 
-const UNBOOTED_PHASES = new Set(['offline', 'stopped', 'crashed'])
-const UNBOOTED_STATUSES = new Set(['unbooted', 'offline', 'stopped', 'crashed', 'dead'])
-const LIVE_PHASES = new Set(['running', 'draining', 'restarting', 'paused'])
-
-export function isKeeperBooted(keeper: KeeperRosterItem): boolean {
-  if (keeper.keepalive_running) return true
-  if (keeper.paused) return true
-  const phase = keeper.phase.trim().toLowerCase()
-  const status = keeper.status.trim().toLowerCase()
-  if (UNBOOTED_PHASES.has(phase) || UNBOOTED_STATUSES.has(status)) return false
-  return LIVE_PHASES.has(phase) || status === 'running' || status === 'active'
+/** The button that changes whether this Keeper runs. The phase decides it: the status and health words say
+ *  "offline" for every phase but running. The server starts or resumes no lane that is still draining or
+ *  restarting, so such a lane offers neither. */
+function keeperLaneButton(
+  { phase, paused, keepalive_running }: Pick<KeeperRosterItem, 'phase' | 'paused' | 'keepalive_running'>,
+): 'boot' | 'resume' | 'pause' | 'none' {
+  switch (parseKeeperPhase(phase)) {
+    case 'running':
+      return paused ? 'resume' : 'pause'
+    case 'draining':
+    case 'restarting':
+      return paused ? 'none' : 'pause'
+    case 'paused':
+      return 'resume'
+    case 'offline':
+    case 'stopped':
+    case 'crashed':
+      return paused ? 'resume' : 'boot'
+    // A row whose record the server could not read carries no phase, only whether the lane runs.
+    case null:
+      if (paused) return 'resume'
+      return keepalive_running ? 'pause' : 'boot'
+  }
 }
 
 export function KeeperHeader(props: KeeperHeaderProps) {
@@ -293,8 +305,8 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const ctxDetail = formatContextDetail(keeper)
   const ctxText = ctxObs.kind === 'value' ? ctxDetail.label : formatObserved(ctxObs, (v) => `${v}%`)
   const failing = needsRosterAttention(keeper)
-  const booted = isKeeperBooted(keeper)
-  const isPaused = keeper.paused || keeper.phase.trim().toLowerCase() === 'paused'
+  const laneButton = keeperLaneButton(keeper)
+  const booted = laneButton !== 'boot'
   const resting = isKeeperPathResting(keeper)
   const idleHealth = keeper.health === 'idle'
   // A fault the next attempt clears says one word; its cause is the
@@ -314,9 +326,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const laneFailures = keeper.runtime_lane_failures ?? []
   const turnBreakdown = keeper.turns_24h_breakdown
   // The lifecycle button this viewer sees below, so the next step can name it.
-  let restartButton: KeeperRestartButton = 'none'
-  if (canAdminLifecycle && !booted) restartButton = 'boot'
-  else if (canAdminLifecycle && isPaused) restartButton = 'resume'
+  const restartButton: KeeperRestartButton = canAdminLifecycle && laneButton !== 'pause' ? laneButton : 'none'
   const status = keeperStatusSentence({ keeper, turnStatus: props.turnStatus, restartButton })
   const statusWarning = approvalModeRestoreError !== null || status.tone === 'bad' || status.tone === 'unknown'
   const waitingParts = waitingUnavailable
@@ -741,7 +751,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
         ${canAdminLifecycle
           ? html`
               <div className="kp-lifecycle-bar" role="group" aria-label="Keeper 켜고 끄기">
-                ${!booted && html`
+                ${laneButton === 'boot' && html`
                   <button
                     type="button"
                     className="btn-primary"
@@ -751,27 +761,26 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                     ${resolveCopy(KEEPER_ACTION.start)}
                   </button>
                 `}
-                ${booted && (isPaused
-                  ? html`
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        disabled=${busyAction !== null}
-                        onClick=${() => void runLifecycle(KEEPER_ACTION.resume, () => resumeKeeperAction(keeper.name))}
-                      >
-                        ${resolveCopy(KEEPER_ACTION.resume)}
-                      </button>
-                    `
-                  : html`
-                      <button
-                        type="button"
-                        className="btn-ghost"
-                        disabled=${busyAction !== null}
-                        onClick=${() => void runLifecycle(KEEPER_ACTION.pause, () => pauseKeeperAction(keeper.name))}
-                      >
-                        ${resolveCopy(KEEPER_ACTION.pause)}
-                      </button>
-                    `)}
+                ${laneButton === 'resume' && html`
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled=${busyAction !== null}
+                    onClick=${() => void runLifecycle(KEEPER_ACTION.resume, () => resumeKeeperAction(keeper.name))}
+                  >
+                    ${resolveCopy(KEEPER_ACTION.resume)}
+                  </button>
+                `}
+                ${laneButton === 'pause' && html`
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    disabled=${busyAction !== null}
+                    onClick=${() => void runLifecycle(KEEPER_ACTION.pause, () => pauseKeeperAction(keeper.name))}
+                  >
+                    ${resolveCopy(KEEPER_ACTION.pause)}
+                  </button>
+                `}
                 ${keeper.active_turn !== null && html`
                   <button
                     type="button"

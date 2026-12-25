@@ -255,8 +255,8 @@ let test_no_workspace_starts_no_server () =
   Fun.protect
     ~finally:(fun () ->
       Unix.putenv "PATH" (Option.value ~default:"" path);
-      rm_rf folder;
-      rm_rf bin)
+      Fs_compat.remove_tree folder;
+      Fs_compat.remove_tree bin)
     (fun () ->
       Unix.putenv "PATH" bin;
       let cli =

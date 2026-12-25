@@ -43,6 +43,23 @@ let with_account_state f =
      | Ok trusted -> Ok (Some (f (trusted :> Authz_zone.snapshot).Authz_zone.state ~now_ms:(now_ms ()))))
 ;;
 
+(* A service credential plays as an agent's MCP client: it is no seat a pass
+   can reach, but while it is open its service can still move the machine it
+   holds. It has no expiry. *)
+let is_open_service (state : Authz_state.t) holder =
+  Authz_service_credential_state.bindings state.Authz_state.service_credentials
+  |> List.exists
+       (fun (credential_id, (credential : Authz_service_credential_state.credential)) ->
+         String.equal holder (Authz_types.Service_id.to_string credential.service_id)
+         &&
+         match credential.status with
+         | Authz_service_credential_state.Open ->
+           not
+             (Authz_state.is_held state
+                (Authz_records.Subject.Service_credential credential_id))
+         | Authz_service_credential_state.Revoked -> false)
+;;
+
 let presence_in state ~now_ms holder =
   let principals = state.Authz_state.principals in
   let person =
@@ -60,7 +77,10 @@ let presence_in state ~now_ms holder =
   | Some participation -> Account_holder_present participation
   | None ->
     (match Authz_types.Player_name.of_string holder with
-     | Error (_ : Authz_id.error) -> Account_holder_absent
+     | Error (_ : Authz_id.error) ->
+       if is_open_service state holder
+       then Account_holder_present No_browser_seat
+       else Account_holder_absent
      | Ok player_name ->
        let credentials = state.Authz_state.player_credentials in
        let active =
@@ -79,6 +99,8 @@ let presence_in state ~now_ms holder =
        in
        if active
        then Account_holder_present Browser_seat
+       else if is_open_service state holder
+       then Account_holder_present No_browser_seat
        else if open_but_ended
        then Account_holder_expired
        else Account_holder_absent)

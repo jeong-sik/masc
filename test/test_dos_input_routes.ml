@@ -433,6 +433,51 @@ let test_a_person_keeps_its_turn_after_its_pat_expires role () =
            (post ~headers:operator "/api/v1/dos/pass" (Printf.sprintf {|{"to":%S}|} operator_actor)));
       check (option string) "the person keeps the controller" (Some "minsu") (controller ()))
 
+(* An agent's MCP client takes a free controller under its service credential,
+   which has no expiry: its turn ends with a pass or a revoke. *)
+let test_a_service_keeps_its_turn_until_it_is_revoked () =
+  with_dir "dos-service-turn-" (fun base_path ->
+    let state = Masc.Mcp_server.For_testing.create_state ~base_path in
+    with_worker ~base_path (fun ~fx ~detach ->
+      let operator_actor = Masc_test_rbac_fixture.admin_actor fx in
+      let operator =
+        Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
+      in
+      let service = Masc_test_rbac_fixture.service_headers fx.service_credential in
+      let post headers target body = status_of (dispatch ~state ~target ~headers ~body ()) in
+      let step headers =
+        post headers "/api/v1/dos/step" {|{"steps":1,"until_ready":false}|}
+      in
+      let dir = Filename.temp_dir "dos-service-machine-" "" in
+      Fun.protect
+        ~finally:(fun () ->
+          Dos_lane.install_activity_observer None;
+          (match Dos_lane.eject ~who:(Option.value (controller_opt ()) ~default:operator_actor) ~announce:ignore () with
+           | Ok () | Error _ -> ());
+          Fs_compat.remove_tree dir)
+        (fun () ->
+          Dos_lane.install_activity_observer (Some (fun () -> Machine_configuration.Enabled));
+          dos_ok "load"
+            (Dos_lane.load ~who:operator_actor ~ledger_dir:(Filename.concat dir "ledger")
+               ~saves_dir:(Filename.concat dir "saves")
+               ~checkpoint_dir:(Filename.concat dir "checkpoints") ~previous_autosave:Dos_lane.Keep_previous_autosave ~program_name:"game.com"
+               ~program_bytes:hello_com ~files:[] ~announce:ignore);
+          check int "the operator frees the controller" 200
+            (post operator "/api/v1/dos/pass" "{}");
+          check int "the service moves and takes it" 200 (step service);
+          check int "the operator does not move on the service's turn" 400 (step operator);
+          check (option string) "the service keeps the controller" (Some "fixture-service")
+            (controller ());
+          (match
+             Authz_service_credential.revoke fx.zone
+               (Authz_credential_token.Service_credential.id fx.service_credential)
+           with
+           | Ok () -> ()
+           | Error error -> fail (Authz_write.error_to_string error));
+          check int "the operator moves after the revoke" 200 (step operator);
+          check (option string) "and holds the controller" (Some operator_actor) (controller ());
+          detach ())))
+
 let () =
   run "dos-input-routes"
     [ ("routes",
@@ -443,4 +488,6 @@ let () =
            (test_a_person_keeps_its_turn_after_its_pat_expires Masc_domain.Admin)
        ; test_case "a Member keeps its turn after its PAT expires" `Quick
            (test_a_person_keeps_its_turn_after_its_pat_expires Masc_domain.Worker)
+       ; test_case "a service keeps its turn until it is revoked" `Quick
+           test_a_service_keeps_its_turn_until_it_is_revoked
        ]) ]

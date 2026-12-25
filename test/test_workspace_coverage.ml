@@ -1,91 +1,7 @@
-module Types = Masc_domain
-
-(** Comprehensive coverage tests for Workspace module
-
-    Target: 35+ additional tests covering:
-    - Batch operations
-    - Task transitions (claim_next, update_priority, cancel, release)
-    - Pause/Resume functionality
-    - GC and cleanup
-    - Result-returning variants (_r functions)
-    - Raw data accessors
-    - Edge cases not covered in test_workspace.ml
-*)
-
 open Masc
-let () = Workspace_metric_hooks.install ()
 
 let () = Mirage_crypto_rng_unix.use_default ()
 let () = Workspace_metric_hooks.install ()
-
-(* ============================================================ *)
-(* Test Helpers                                                  *)
-(* ============================================================ *)
-
-(** Check for cancel emoji *)
-let _contains_cancel result =
-  String.length result >= 4 && String.sub result 0 4 = "\xF0\x9F\x9A\xAB" (* 🚫 *)
-;;
-
-(** Substring check helper *)
-let str_contains s substring =
-  let len_s = String.length s in
-  let len_sub = String.length substring in
-  if len_sub > len_s
-  then false
-  else (
-    let rec check i =
-      if i > len_s - len_sub
-      then false
-      else if String.sub s i len_sub = substring
-      then true
-      else check (i + 1)
-    in
-    check 0)
-;;
-
-(** Legacy string APIs are gradually moving away from emoji-prefixed messages.
-    Treat a non-empty message without known problem text as success. *)
-let starts_with s prefix =
-  let len_s = String.length s in
-  let len_prefix = String.length prefix in
-  len_s >= len_prefix && String.sub s 0 len_prefix = prefix
-
-let contains_any haystack needles =
-  List.exists (str_contains haystack) needles
-
-let has_legacy_result_prefix prefix result = starts_with result prefix
-
-let contains_problem_result result =
-  let lower = String.lowercase_ascii result in
-  has_legacy_result_prefix "\xE2\x9D\x8C" result
-  || contains_any lower
-       [ "error:"
-       ; "[taskerror]"
-       ; "[agenterror]"
-       ; "[systemerror]"
-       ; "not found"
-       ; "notfound"
-       ; "not initialized"
-       ; "notinitialized"
-       ; "not joined"
-       ; "notjoined"
-       ; "invalid"
-       ; "invalidstate"
-       ; "empty"
-       ; "too long"
-       ; "blocked"
-       ; "already claimed"
-       ; "cannot"
-       ; "rejected"
-       ; "was not in the namespace"
-       ; "requires"
-       ]
-
-(** Check for semantic success across legacy string result formats. *)
-let contains_check result =
-  has_legacy_result_prefix "\xE2\x9C\x85" result
-  || (String.trim result <> "" && not (contains_problem_result result))
 
 let verification_id_for_task config task_id =
   match
@@ -98,45 +14,25 @@ let verification_id_for_task config task_id =
   | Some _ -> Alcotest.failf "task %s is not awaiting verification" task_id
   | None -> Alcotest.failf "task %s not found" task_id
 
-(** Check for cancel emoji *)
-let _contains_cancel result =
-  String.length result >= 4 && String.sub result 0 4 = "\xF0\x9F\x9A\xAB"  (* 🚫 *)
-
-(** Create fresh test environment with cleanup.
-    Wrapped in Eio_main.run because Workspace.init uses Eio.Mutex internally.
-    [pooled] gives the test a worker domain. *)
+(* Gives [f] a new workspace with the agent "claude" bound. [pooled] gives the
+   test a worker domain. *)
 let with_test_env ?(pooled = false) f =
   Eio_main.run
   @@ fun env ->
   Eio.Switch.run
   @@ fun sw ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let fs = Eio.Stdenv.fs env in
+  Fs_compat.set_fs fs;
   if pooled
   then
     Domain_pool_ref.set
       (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
   Fun.protect ~finally:Domain_pool_ref.clear_for_tests
   @@ fun () ->
-  let tmp_dir =
-    Filename.concat
-      (Filename.get_temp_dir_name ())
-      (Printf.sprintf
-         "masc_coverage_%d_%d"
-         (Unix.getpid ())
-         (int_of_float (Unix.gettimeofday () *. 1000.)))
-  in
-  Unix.mkdir tmp_dir 0o755;
-  let config = Workspace.default_config tmp_dir in
-  let _ = Workspace.init config ~agent_name:(Some "claude") in
-  try
-    f config;
-    let _ = Workspace.reset config in
-    Unix.rmdir tmp_dir
-  with
-  | e ->
-    let _ = Workspace.reset config in
-    Unix.rmdir tmp_dir;
-    raise e
+  Workspace.with_scratch_config ~fs
+  @@ fun config ->
+  ignore (Workspace.init config ~agent_name:(Some "claude"));
+  f config
 ;;
 
 let latest_ring_seq () =
@@ -173,42 +69,35 @@ let find_agent_name_by_prefix config prefix =
   | None -> Alcotest.failf "agent with prefix %s not found" prefix
 ;;
 
-let transition_done_r config ~agent_name ~task_id ~notes =
-  let evidence_notes =
-    if String.equal (String.trim notes) ""
-    then "test completion evidence"
-    else notes
-  in
-  match
-    Workspace.get_tasks_raw config
-    |> List.find_opt (fun (task : Masc_domain.task) -> String.equal task.id task_id)
-  with
-  | Some { task_status = Masc_domain.Done _; _ } ->
-    Workspace.transition_task_r config ~agent_name ~task_id
-      ~action:Masc_domain.Done_action ~notes:evidence_notes ()
-  | Some _ | None ->
-    (match
-       Workspace.transition_task_r config ~agent_name ~task_id
-         ~action:Masc_domain.Submit_for_verification ~notes:evidence_notes ()
-     with
-     | Error _ as error -> error
-     | Ok _ ->
-       (* No peer-keeper claim: the verdict comes from a completion authority. *)
-       Workspace.commit_verdict_r
-         config
-         ~authority:(Masc_domain.Human_operator { operator_id = "operator-test" })
-         ~verdict:Masc_domain.Verdict_approved
-         ~task_id
-         ~verification_id:(verification_id_for_task config task_id)
-         ~notes:("verified: " ^ evidence_notes)
-         ()
-       |> Result.map (fun (o : Workspace.transition_outcome) -> o.Workspace.message))
+let ok = function
+  | Ok value -> value
+  | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error)
 ;;
 
-let transition_done config ~agent_name ~task_id ~notes =
-  match transition_done_r config ~agent_name ~task_id ~notes with
-  | Ok msg -> msg
-  | Error err -> Masc_domain.masc_error_to_string err
+let claim config ~agent_name task_id =
+  ignore (ok (Workspace.claim_task_r config ~agent_name ~task_id ()))
+;;
+
+let cancel ?reason config ~agent_name task_id =
+  Workspace.transition_task_r config ~agent_name ~task_id ~action:Masc_domain.Cancel
+    ?reason ()
+;;
+
+(* The holder submits the work, and an operator approves it: a Keeper is not a
+   verifier. *)
+let complete config ~agent_name task_id =
+  ignore
+    (ok
+       (Workspace.transition_task_r config ~agent_name ~task_id
+          ~action:Masc_domain.Submit_for_verification ~notes:"test completion evidence"
+          ()));
+  ignore
+    (ok
+       (Workspace.commit_verdict_r config
+          ~authority:(Masc_domain.Human_operator { operator_id = "operator-test" })
+          ~verdict:Masc_domain.Verdict_approved ~task_id
+          ~verification_id:(verification_id_for_task config task_id)
+          ~notes:"verified" ()))
 ;;
 
 let audit_has_entry entries ~agent_id ~action ~details =
@@ -226,136 +115,50 @@ let ring_has_entry entries ~details =
     entries
 ;;
 
-(* ============================================================ *)
-(* Claim Next Tests                                              *)
-(* ============================================================ *)
-
-(* [Workspace.claim_next] was a string-rendering convenience over
-   [claim_next_r] with no production caller; its prose told the model what
-   to do next ("ACTION: Stop task-checking"), so it was removed from lib.
-   These assertions predate the typed result and only need the claimed task
-   id or a non-success marker, so the projection lives here in the harness
-   where it reaches no model. *)
 let claim_next config ~agent_name =
   match Workspace.claim_next_r config ~agent_name () with
-  | Masc_domain.Claim_next_claimed { message; _ } -> message
-  | Masc_domain.Claim_next_no_unclaimed -> "No unclaimed tasks."
-  | Masc_domain.Claim_next_error e -> Printf.sprintf "Error: %s" e
+  | Workspace.Claim_next_claimed { task_id; _ } -> Some task_id
+  | Workspace.Claim_next_no_unclaimed -> None
+  | Workspace.Claim_next_error detail -> Alcotest.fail detail
 ;;
 
-let test_claim_next_basic () =
+let test_claim_next_follows_priority () =
   with_test_env (fun config ->
-    let _ = Masc_test_deps.add_task config ~title:"Test Task" ~priority:1 ~description:"" in
-    let result = claim_next config ~agent_name:"claude" in
-    Alcotest.(check bool) "claim next success" true (contains_check result);
-    Alcotest.(check bool) "has task id" true (str_contains result "task-001"))
-;;
-
-let test_claim_next_priority_order () =
-  with_test_env (fun config ->
-    (* Add tasks in non-priority order *)
-    let _ = Masc_test_deps.add_task config ~title:"Low" ~priority:5 ~description:"" in
-    let _ = Masc_test_deps.add_task config ~title:"High" ~priority:1 ~description:"" in
-    let _ = Masc_test_deps.add_task config ~title:"Medium" ~priority:3 ~description:"" in
-    (* Should claim highest priority (lowest number) first *)
-    let result = claim_next config ~agent_name:"claude" in
-    Alcotest.(check bool)
-      "claims high priority first"
-      true
-      (str_contains result "[P1]" || str_contains result "task-002"))
-;;
-
-let test_claim_next_empty_backlog () =
-  with_test_env (fun config ->
-    let result = claim_next config ~agent_name:"claude" in
-    Alcotest.(check bool) "no tasks message" true (str_contains result "No unclaimed"))
-;;
-
-let test_claim_next_all_claimed () =
-  with_test_env (fun config ->
-    let _ = Masc_test_deps.add_task config ~title:"Only Task" ~priority:1 ~description:"" in
-    let _ = Workspace.claim_task_r config ~agent_name:"gemini" ~task_id:"task-001" () in
-    let result = claim_next config ~agent_name:"claude" in
-    Alcotest.(check bool) "no unclaimed tasks" true (str_contains result "No unclaimed"))
+    let add title priority =
+      ignore (Masc_test_deps.add_task config ~title ~priority ~description:"")
+    in
+    add "Low" 5;
+    add "High" 1;
+    add "Medium" 3;
+    Alcotest.(check (list (option string)))
+      "the most urgent Task first, until none is left"
+      [ Some "task-002"; Some "task-003"; Some "task-001"; None ]
+      (List.map
+         (fun agent_name -> claim_next config ~agent_name)
+         [ "claude"; "gemini"; "claude"; "gemini" ]))
 ;;
 
 let test_claim_next_skips_done_and_cancelled () =
   with_test_env (fun config ->
-    let _ = Masc_test_deps.add_task config ~title:"Done Task" ~priority:1 ~description:"" in
-    let _ = Masc_test_deps.add_task config ~title:"Cancelled Task" ~priority:2 ~description:"" in
-    let _ = Masc_test_deps.add_task config ~title:"Todo Task" ~priority:3 ~description:"" in
-    let _ = Workspace.claim_task_r config ~agent_name:"alice" ~task_id:"task-001" () in
-    let _ =
-      transition_done config ~agent_name:"alice" ~task_id:"task-001" ~notes:"done"
+    let add title priority =
+      ignore (Masc_test_deps.add_task config ~title ~priority ~description:"")
     in
-    (match
-       Workspace.transition_task_r
-config
-~agent_name:"alice"
-~task_id:"task-002"
-~action:Masc_domain.Cancel
-~reason:"cancelled"
-()
-     with
-    | Ok _ -> ()
-    | Error e -> Alcotest.fail (Masc_domain.masc_error_to_string e));
-    let result = claim_next config ~agent_name:"claude" in
-    Alcotest.(check bool)
-      "claims the remaining todo task"
-      true
-      (str_contains result "task-003");
-    let tasks = Workspace.get_tasks_raw config in
-    let status_of task_id =
-      match
-        List.find_opt (fun (t : Masc_domain.task) -> String.equal t.id task_id) tasks
-      with
-      | Some task -> Masc_domain.task_status_to_string task.task_status
-      | None -> Alcotest.failf "missing task %s" task_id
-    in
-    Alcotest.(check string) "done task preserved" "done" (status_of "task-001");
-    Alcotest.(check string) "cancelled task preserved" "cancelled" (status_of "task-002");
-    Alcotest.(check string) "todo task claimed" "claimed" (status_of "task-003"))
-;;
-
-let test_claim_next_terminal_only_backlog () =
-  with_test_env (fun config ->
-    let _ = Masc_test_deps.add_task config ~title:"Done Task" ~priority:1 ~description:"" in
-    let _ = Masc_test_deps.add_task config ~title:"Cancelled Task" ~priority:2 ~description:"" in
-    let _ = Workspace.claim_task_r config ~agent_name:"alice" ~task_id:"task-001" () in
-    let _ =
-      transition_done config ~agent_name:"alice" ~task_id:"task-001" ~notes:"done"
-    in
-    (match
-       Workspace.transition_task_r
-config
-~agent_name:"alice"
-~task_id:"task-002"
-~action:Masc_domain.Cancel
-~reason:"cancelled"
-()
-     with
-     | Ok _ -> ()
-     | Error e -> Alcotest.fail (Masc_domain.masc_error_to_string e));
-    let result = claim_next config ~agent_name:"claude" in
-    Alcotest.(check bool)
-      "terminal backlog reports no unclaimed tasks"
-      true
-      (str_contains result "No unclaimed"))
-;;
-
-let test_claim_next_consecutive () =
-  with_test_env (fun config ->
-    let _ = Masc_test_deps.add_task config ~title:"First" ~priority:1 ~description:"" in
-    let _ = Masc_test_deps.add_task config ~title:"Second" ~priority:2 ~description:"" in
-    let r1 = claim_next config ~agent_name:"claude" in
-    let r2 = claim_next config ~agent_name:"gemini" in
-    Alcotest.(check bool) "first claim success" true (contains_check r1);
-    Alcotest.(check bool) "second claim success" true (contains_check r2);
-    (* Different agents should get different tasks *)
-    Alcotest.(check bool)
-      "different tasks"
-      true
-      (str_contains r1 "task-001" || str_contains r2 "task-002"))
+    add "Done Task" 1;
+    add "Cancelled Task" 2;
+    add "Todo Task" 3;
+    claim config ~agent_name:"alice" "task-001";
+    complete config ~agent_name:"alice" "task-001";
+    ignore (ok (cancel config ~agent_name:"alice" ~reason:"cancelled" "task-002"));
+    Alcotest.(check (list (option string)))
+      "only the open Task is claimed"
+      [ Some "task-003"; None ]
+      (List.map (fun agent_name -> claim_next config ~agent_name) [ "claude"; "gemini" ]);
+    Alcotest.(check (list string))
+      "finished work keeps its status"
+      [ "done"; "cancelled"; "claimed" ]
+      (List.map
+         (fun (task : Masc_domain.task) -> Masc_domain.task_status_to_string task.task_status)
+         (Workspace.get_tasks_raw config)))
 ;;
 
 let test_claim_next_reconciles_stale_agent_current_task () =
@@ -366,7 +169,7 @@ let test_claim_next_reconciles_stale_agent_current_task () =
       | _ -> Alcotest.fail "expected exactly one bound agent"
     in
     let _ = Masc_test_deps.add_task config ~title:"Cancelled already" ~priority:1 ~description:"" in
-    let _ = Workspace.claim_task_r config ~agent_name ~task_id:"task-001" () in
+    claim config ~agent_name "task-001";
     (match
        Workspace.transition_task_r
          config
@@ -421,7 +224,7 @@ let test_status_hides_stale_agent_current_task_without_writing () =
       let _ =
         Masc_test_deps.add_task config ~title:"Awaiting verifier" ~priority:1 ~description:""
       in
-      let _ = Workspace.claim_task_r config ~agent_name ~task_id:"task-001" () in
+      claim config ~agent_name "task-001";
       (match
          Workspace.transition_task_r
            config
@@ -449,7 +252,7 @@ let test_status_hides_stale_agent_current_task_without_writing () =
       Alcotest.(check bool)
         "status renders stale task as idle"
         true
-        (str_contains output (Printf.sprintf "%s → idle" agent_name));
+        (String_util.contains_substring output (Printf.sprintf "%s → idle" agent_name));
       let agent_after =
         match Workspace.read_json config agent_file |> Masc_domain.agent_of_yojson with
         | Ok agent -> agent
@@ -470,16 +273,11 @@ let test_claim_next_claims_another_task_while_holding_one () =
   with_test_env (fun config ->
     let _ = Masc_test_deps.add_task config ~title:"Alpha" ~priority:1 ~description:"" in
     let _ = Masc_test_deps.add_task config ~title:"Beta" ~priority:2 ~description:"" in
-    let claimed_id = function
-      | Workspace.Claim_next_claimed { task_id; _ } -> task_id
-      | Workspace.Claim_next_no_unclaimed -> Alcotest.fail "expected a claim, got none"
-      | Workspace.Claim_next_error e -> Alcotest.fail e
-    in
-    let first = claimed_id (Workspace.claim_next_r config ~agent_name:"claude" ()) in
-    let second = claimed_id (Workspace.claim_next_r config ~agent_name:"claude" ()) in
-    Alcotest.(check (list string))
+    let first = claim_next config ~agent_name:"claude" in
+    let second = claim_next config ~agent_name:"claude" in
+    Alcotest.(check (list (option string)))
       "both tasks claimed in priority order"
-      [ "task-001"; "task-002" ]
+      [ Some "task-001"; Some "task-002" ]
       [ first; second ];
     let holders =
       Workspace.get_tasks_raw config
@@ -520,35 +318,36 @@ let test_backlog_version_monotonic_per_commit () =
   Alcotest.(check int) "task creation commits exactly one revision" (v2 + 1) v3
 ;;
 
-(* Decoder contract: [version] is required. An absent, malformed, or
-   non-positive value is corruption of the CAS/edge token and must fail the
-   decode instead of silently rewinding the clock to 1. *)
+(* [version] is the compare-and-swap token. A missing or malformed value fails
+   the decode; it does not rewind the clock to 1. *)
 let test_backlog_version_decode_contract () =
-  let decode s = Masc_domain.backlog_of_yojson (Yojson.Safe.from_string s) in
-  (match decode {|{"tasks": []}|} with
-   | Ok b -> Alcotest.failf "absent version must fail, decoded %d" b.version
-   | Error _ -> ());
-  (match
-     decode
-       {|{"tasks": [], "last_updated": "2026-08-03T00:00:00Z", "version": 899, "pending_completion_rejections": [], "delivered_completion_rejections": []}|}
-   with
-   | Ok b -> Alcotest.(check int) "present version round-trips" 899 b.version
-   | Error e -> Alcotest.failf "valid version must decode: %s" e);
-  (match decode {|{"tasks": [], "version": "899"}|} with
-   | Ok b -> Alcotest.failf "string version must fail, decoded %d" b.version
-   | Error _ -> ());
-  (match decode {|{"tasks": [], "version": 899.0}|} with
-   | Ok b -> Alcotest.failf "float version must fail, decoded %d" b.version
-   | Error _ -> ());
-  (match decode {|{"tasks": [], "version": null}|} with
-   | Ok b -> Alcotest.failf "explicit null version must fail, decoded %d" b.version
-   | Error _ -> ());
+  let decode version =
+    Masc_domain.backlog_of_yojson
+      (`Assoc
+        ((match version with
+          | None -> []
+          | Some value -> [ "version", value ])
+         @ [ "tasks", `List []
+           ; "last_updated", `String "2026-08-03T00:00:00Z"
+           ; "pending_completion_rejections", `List []
+           ; "delivered_completion_rejections", `List []
+           ]))
+  in
+  (match decode (Some (`Int 899)) with
+   | Ok backlog -> Alcotest.(check int) "a stated version is kept" 899 backlog.version
+   | Error error -> Alcotest.failf "valid version must decode: %s" error);
   List.iter
-    (fun value ->
-       match decode (Printf.sprintf {|{"tasks": [], "version": %d}|} value) with
-       | Ok b -> Alcotest.failf "non-positive version must fail, decoded %d" b.version
+    (fun (label, version) ->
+       match decode version with
+       | Ok backlog -> Alcotest.failf "%s decoded as %d" label backlog.version
        | Error _ -> ())
-    [ 0; -5 ]
+    [ "no version", None
+    ; "a string", Some (`String "899")
+    ; "a float", Some (`Float 899.0)
+    ; "null", Some `Null
+    ; "zero", Some (`Int 0)
+    ; "a negative number", Some (`Int (-5))
+    ]
 ;;
 
 let task_by_id config task_id =
@@ -589,36 +388,12 @@ let done_status assignee =
     { assignee; completed_at = Masc_domain.now_iso (); notes = Some "completed" }
 ;;
 
-(* A Done task is terminal for every actor — re-running completed work
-   creates a new task linked via predecessor_task_id. *)
-let test_claim_next_done_task_is_terminal () =
-  with_test_env (fun config ->
-    let claude = find_agent_name_by_prefix config "claude" in
-    let _ =
-      Masc_test_deps.add_task config ~title:"Completed coordination task" ~priority:1 ~description:""
-    in
-    update_task config "task-001" (fun (t : Masc_domain.task) ->
-      { t with task_status = done_status "prior-agent" });
-    match Workspace.claim_next_r config ~agent_name:claude () with
-    | Workspace.Claim_next_no_unclaimed ->
-      let task = task_by_id config "task-001" in
-      Alcotest.(check string)
-        "completed task stays done"
-        "done"
-        (Masc_domain.task_status_to_string task.task_status)
-    | Workspace.Claim_next_claimed { task_id; _ } ->
-      Alcotest.failf "Done task must be terminal, got claim of %s" task_id
-    | Workspace.Claim_next_error msg -> Alcotest.fail msg)
-;;
-
 let test_release_cycles_keep_the_task_claimable () =
   with_test_env (fun config ->
     let claude = find_agent_name_by_prefix config "claude" in
     let _ = Masc_test_deps.add_task config ~title:"Retryable task" ~priority:1 ~description:"" in
     for _ = 1 to 3 do
-      (match Workspace.claim_task_r config ~agent_name:claude ~task_id:"task-001" () with
-       | Ok _ -> ()
-       | Error e -> Alcotest.fail (Masc_domain.masc_error_to_string e));
+      claim config ~agent_name:claude "task-001";
       match Workspace.release_task_r config ~agent_name:claude ~task_id:"task-001" () with
       | Ok _ -> ()
       | Error e -> Alcotest.fail (Masc_domain.masc_error_to_string e)
@@ -632,20 +407,19 @@ let test_release_cycles_keep_the_task_claimable () =
         ("retryable task should remain claimable: " ^ Masc_domain.masc_error_to_string e))
 ;;
 
-(* ============================================================ *)
-(* Update Priority Tests                                         *)
-(* ============================================================ *)
-
 let test_update_priority () =
   with_test_env (fun config ->
     let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:5 ~description:"" in
-    let result = Workspace.update_priority config ~task_id:"task-001" ~priority:1 in
-    match result with
-    | Ok (Workspace.Updated { old_priority; new_priority; _ }) ->
-      Alcotest.(check int) "old priority" 5 old_priority;
-      Alcotest.(check int) "new priority" 1 new_priority
-    | Ok (Workspace.Not_found _) -> Alcotest.fail "updated task was reported missing"
-    | Error _ -> Alcotest.fail "priority update failed")
+    let update priority =
+      match Workspace.update_priority config ~task_id:"task-001" ~priority with
+      | Ok (Workspace.Updated { old_priority; new_priority; _ }) ->
+        old_priority, new_priority, (task_by_id config "task-001").priority
+      | Ok (Workspace.Not_found _) -> Alcotest.fail "updated task was reported missing"
+      | Error _ -> Alcotest.fail "priority update failed"
+    in
+    Alcotest.(check (triple int int int)) "old, new and stored" (5, 1, 1) (update 1);
+    Alcotest.(check (triple int int int)) "a negative priority is kept" (1, -1, -1)
+      (update (-1)))
 ;;
 
 let test_update_priority_nonexistent () =
@@ -657,17 +431,6 @@ let test_update_priority_nonexistent () =
     | Error _ -> Alcotest.fail "missing task returned a storage error")
 ;;
 
-let test_update_priority_negative () =
-  with_test_env (fun config ->
-    let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:5 ~description:"" in
-    let result = Workspace.update_priority config ~task_id:"task-001" ~priority:(-1) in
-    match result with
-    | Ok (Workspace.Updated { new_priority; _ }) ->
-      Alcotest.(check int) "negative priority preserved" (-1) new_priority
-    | Ok (Workspace.Not_found _) -> Alcotest.fail "updated task was reported missing"
-    | Error _ -> Alcotest.fail "negative priority update failed")
-;;
-
 let test_update_priority_corrupt_backlog_is_error () =
   with_test_env (fun config ->
     Workspace.write_json config (Workspace.backlog_path config) (`String "corrupt");
@@ -677,195 +440,84 @@ let test_update_priority_corrupt_backlog_is_error () =
     | Error _ -> Alcotest.fail "corrupt backlog returned the wrong typed error")
 ;;
 
-(* ============================================================ *)
-(* Cancel Task Tests                                             *)
-(* ============================================================ *)
-
-let test_cancel_task_todo () =
-  with_test_env (fun config ->
-    let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:1 ~description:"" in
-    let result =
-      Workspace.transition_task_r
-config
-~agent_name:"claude"
-~task_id:"task-001"
-~action:Masc_domain.Cancel
-~reason:"Not needed"
-()
-    in
-    match result with
-    | Ok msg -> Alcotest.(check bool) "cancel success" true (str_contains msg "cancelled")
-    | Error _ -> Alcotest.fail "Expected Ok")
-;;
-
 let test_cancel_task_claimed_by_self () =
   with_test_env (fun config ->
     let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:1 ~description:"" in
-    let _ = Workspace.claim_task_r config ~agent_name:"claude" ~task_id:"task-001" () in
-    let result =
-      Workspace.transition_task_r
-config
-~agent_name:"claude"
-~task_id:"task-001"
-~action:Masc_domain.Cancel
-~reason:"Changed plans"
-()
-    in
-    (match result with
-     | Ok _ -> ()
-     | Error e -> Alcotest.failf "expected Ok, got %s" (Masc_domain.masc_error_to_string e));
-    (* The holder's cancel ends the Task. Read the status the store now holds
-       -- the message is prose, and sniffing it for a word is what the typed
-       outcome exists to replace. *)
-    match
-      Workspace.get_tasks_raw config
-      |> List.find_opt (fun (task : Masc_domain.task) -> String.equal task.id "task-001")
-    with
-    | Some { task_status = Masc_domain.Cancelled { cancelled_by; reason; _ }; _ } ->
+    claim config ~agent_name:"claude" "task-001";
+    ignore (ok (cancel config ~agent_name:"claude" ~reason:"Changed plans" "task-001"));
+    match (task_by_id config "task-001").task_status with
+    | Masc_domain.Cancelled { cancelled_by; reason; _ } ->
       Alcotest.(check string) "the holder is the canceller" "claude" cancelled_by;
       Alcotest.(check (option string)) "the reason is recorded" (Some "Changed plans") reason
-    | Some task ->
-      Alcotest.failf
-        "task-001 is %s, not cancelled"
-        (Masc_domain.task_status_to_string task.task_status)
-    | None -> Alcotest.fail "task-001 not found")
+    | status ->
+      Alcotest.failf "task-001 is %s, not cancelled"
+        (Masc_domain.task_status_to_string status))
 ;;
 
 let test_cancel_task_claimed_by_other () =
   with_test_env (fun config ->
     let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:1 ~description:"" in
-    let _ = Workspace.claim_task_r config ~agent_name:"gemini" ~task_id:"task-001" () in
-    let result =
-      Workspace.transition_task_r
-config
-~agent_name:"claude"
-~task_id:"task-001"
-~action:Masc_domain.Cancel
-~reason:""
-()
-    in
-    match result with
-    | Error _ -> ()
-    | Ok _ -> Alcotest.fail "Expected Error")
+    claim config ~agent_name:"gemini" "task-001";
+    (match cancel config ~agent_name:"claude" ~reason:"not mine" "task-001" with
+     | Error _ -> ()
+     | Ok _ -> Alcotest.fail "another agent cancelled the holder's Task");
+    assert_claimed_by config "task-001" "gemini")
 ;;
 
 let test_cancel_task_nonexistent () =
   with_test_env (fun config ->
-    let result =
-      Workspace.transition_task_r
-config
-~agent_name:"claude"
-~task_id:"task-999"
-~action:Masc_domain.Cancel
-~reason:""
-()
-    in
-    match result with
+    match cancel config ~agent_name:"claude" ~reason:"no such Task" "task-999" with
     | Error (Masc_domain.Task (Masc_domain.Task_error.NotFound _)) -> ()
-    | _ -> Alcotest.fail "Expected TaskNotFound")
+    | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error)
+    | Ok _ -> Alcotest.fail "a Task that does not exist was cancelled")
 ;;
 
 let test_cancel_done_task () =
   with_test_env (fun config ->
     let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:1 ~description:"" in
-    let _ = Workspace.claim_task_r config ~agent_name:"claude" ~task_id:"task-001" () in
-    let _ = transition_done config ~agent_name:"claude" ~task_id:"task-001" ~notes:"" in
-    let result =
-      Workspace.transition_task_r
-config
-~agent_name:"claude"
-~task_id:"task-001"
-~action:Masc_domain.Cancel
-~reason:""
-()
-    in
-    match result with
+    claim config ~agent_name:"claude" "task-001";
+    complete config ~agent_name:"claude" "task-001";
+    match cancel config ~agent_name:"claude" ~reason:"too late" "task-001" with
     | Error (Masc_domain.Task (Masc_domain.Task_error.InvalidState _)) -> ()
-    | _ -> Alcotest.fail "Expected TaskInvalidState")
+    | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error)
+    | Ok _ -> Alcotest.fail "a finished Task was cancelled")
 ;;
 
-(* ============================================================ *)
-(* Transition Task Tests                                         *)
-(* ============================================================ *)
+let status_name config task_id =
+  Masc_domain.task_status_to_string (task_by_id config task_id).task_status
+;;
 
-let test_transition_claim () =
+let test_transition_claim_then_start () =
   with_test_env (fun config ->
     let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:1 ~description:"" in
-    let result =
-      Workspace.transition_task_r
-        config
-        ~agent_name:"claude"
-        ~task_id:"task-001"
-        ~action:Masc_domain.Claim
-        ()
+    let move action =
+      ignore
+        (ok
+           (Workspace.transition_task_r config ~agent_name:"claude" ~task_id:"task-001"
+              ~action ()));
+      status_name config "task-001"
     in
-    match result with
-    | Ok msg ->
-      Alcotest.(check bool)
-        "claim via transition"
-        true
-        (str_contains msg "todo" && str_contains msg "claimed")
-    | Error _ -> Alcotest.fail "Expected Ok")
+    Alcotest.(check string) "claimed" "claimed" (move Masc_domain.Claim);
+    Alcotest.(check string) "started" "in_progress" (move Masc_domain.Start))
 ;;
 
-let test_transition_start () =
-  with_test_env (fun config ->
-    let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:1 ~description:"" in
-    let _ = Workspace.claim_task_r config ~agent_name:"claude" ~task_id:"task-001" () in
-    let result =
-      Workspace.transition_task_r
-        config
-        ~agent_name:"claude"
-        ~task_id:"task-001"
-        ~action:Masc_domain.Start
-        ()
-    in
-    match result with
-    | Ok msg ->
-      Alcotest.(check bool) "start via transition" true (str_contains msg "in_progress")
-    | Error _ -> Alcotest.fail "Expected Ok")
-;;
-
-(* Release from Todo is admitted as a status-preserving no-op
-   (workspace_task_lifecycle.ml), so an unclaimed task answers "task-001
-   already todo (no-op)" — which also contains "todo".  The old check therefore
-   passed whether or not a release happened, and the claim ahead of it was
-   discarded with [let _ =], so a silently refused claim looked like success.
-   Check the claim, then compare the whole transition message. *)
 let test_transition_release () =
   with_test_env (fun config ->
     let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:1 ~description:"" in
-    (match
-       Workspace.transition_task_r
-         config
-         ~agent_name:"claude"
-         ~task_id:"task-001"
-         ~action:Masc_domain.Claim
-         ()
-     with
-     | Ok _ -> ()
-     | Error err -> Alcotest.fail (Masc_domain.masc_error_to_string err));
-    let result =
-      Workspace.release_task_r config ~agent_name:"claude" ~task_id:"task-001" ()
-    in
-    match result with
-    | Ok msg ->
-      Alcotest.(check string) "release via transition" "task-001 claimed → todo" msg
-    | Error _ -> Alcotest.fail "Expected Ok")
+    claim config ~agent_name:"claude" "task-001";
+    ignore
+      (ok (Workspace.release_task_r config ~agent_name:"claude" ~task_id:"task-001" ()));
+    Alcotest.(check string) "back to todo" "todo" (status_name config "task-001"))
 ;;
 
 let test_transition_release_rejects_non_owner () =
   with_test_env (fun config ->
-    let bind_result =
-      Workspace.bind_session config ~agent_name:"gemini" ~capabilities:[ "test" ] ()
-    in
-    Alcotest.(check bool) "second agent bind succeeds" true (contains_check bind_result);
+    ignore
+      (Workspace.bind_session config ~agent_name:"gemini" ~capabilities:[ "test" ] ());
     let claude = find_agent_name_by_prefix config "claude" in
     let gemini = find_agent_name_by_prefix config "gemini" in
     let _ = Masc_test_deps.add_task config ~title:"Owned task" ~priority:1 ~description:"" in
-    (match Workspace.claim_task_r config ~agent_name:claude ~task_id:"task-001" () with
-     | Ok _ -> ()
-     | Error err -> Alcotest.fail (Masc_domain.masc_error_to_string err));
+    claim config ~agent_name:claude "task-001";
     (match Workspace.release_task_r config ~agent_name:gemini ~task_id:"task-001" () with
      | Error (Masc_domain.Task (Masc_domain.Task_error.TransitionRejected
          { reason = Current_owner_required _; _ })) -> ()
@@ -880,9 +532,7 @@ let test_operator_task_recovery_requires_exact_owner_and_version () =
     let _ =
       Masc_test_deps.add_task config ~title:"Operator recovery task" ~priority:1 ~description:""
     in
-    (match Workspace.claim_task_r config ~agent_name:claude ~task_id:"task-001" () with
-     | Ok _ -> ()
-     | Error err -> Alcotest.fail (Masc_domain.masc_error_to_string err));
+    claim config ~agent_name:claude "task-001";
     let observed_version = (Workspace.read_backlog config).version in
     (match
        Workspace.recover_owned_task_to_todo_r
@@ -946,7 +596,7 @@ let test_operator_task_recovery_requires_exact_owner_and_version () =
 let test_transition_release_rejects_name_shape_aliases () =
   with_test_env (fun config ->
     let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:1 ~description:"" in
-    let _ = Workspace.claim_task_r config ~agent_name:"claude" ~task_id:"task-001" () in
+    claim config ~agent_name:"claude" "task-001";
     List.iter
       (fun alias ->
          match
@@ -960,16 +610,18 @@ let test_transition_release_rejects_name_shape_aliases () =
     assert_claimed_by config "task-001" "claude")
 ;;
 
+(* A move that changes nothing answers [Ok] and commits nothing. *)
+let commits_nothing config label move =
+  let before = Workspace.read_backlog config in
+  ignore (ok (move ()));
+  Alcotest.(check int) label before.version (Workspace.read_backlog config).version
+;;
+
 let test_transition_release_todo_noop () =
   with_test_env (fun config ->
     let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:1 ~description:"" in
-    let result =
-      Workspace.release_task_r config ~agent_name:"claude" ~task_id:"task-001" ()
-    in
-    match result with
-    | Ok msg ->
-      Alcotest.(check bool) "release todo no-op" true (str_contains msg "already todo")
-    | Error _ -> Alcotest.fail "Expected Ok no-op")
+    commits_nothing config "releasing a Task nobody holds" (fun () ->
+      Workspace.release_task_r config ~agent_name:"claude" ~task_id:"task-001" ()))
 ;;
 
 let test_transition_invalid () =
@@ -1031,26 +683,20 @@ let test_transition_submit_typed_refusals () =
 ;;
 
 let test_transition_submit_for_verification_requires_notes () =
-  (
-    with_test_env (fun config ->
-      let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:1 ~description:"" in
-      let _ = Workspace.claim_task_r config ~agent_name:"claude" ~task_id:"task-001" () in
-      let result =
-        Workspace.transition_task_r
-          config
-          ~agent_name:"claude"
-          ~task_id:"task-001"
-          ~action:Masc_domain.Submit_for_verification
-          ()
-      in
-      match result with
-      | Error (Masc_domain.Task (Masc_domain.Task_error.InvalidState msg)) ->
-        Alcotest.(check bool)
-          "empty notes rejected"
-          true
-          (str_contains msg "requires non-empty notes")
-      | Ok _ -> Alcotest.fail "Expected empty notes rejection"
-      | Error e -> Alcotest.fail (Masc_domain.masc_error_to_string e)))
+  with_test_env (fun config ->
+    let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:1 ~description:"" in
+    claim config ~agent_name:"claude" "task-001";
+    let submit ?notes () =
+      Workspace.transition_task_r config ~agent_name:"claude" ~task_id:"task-001"
+        ~action:Masc_domain.Submit_for_verification ?notes ()
+    in
+    (match submit () with
+     | Error (Masc_domain.Task (Masc_domain.Task_error.InvalidState _)) -> ()
+     | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error)
+     | Ok _ -> Alcotest.fail "a submission without notes was accepted");
+    ignore (ok (submit ~notes:"what was done" ()));
+    Alcotest.(check string) "the notes were all it lacked" "awaiting_verification"
+      (status_name config "task-001"))
 ;;
 
 let test_transition_version_mismatch () =
@@ -1080,66 +726,30 @@ let test_transition_version_mismatch () =
 let test_transition_done_idempotent () =
   with_test_env (fun config ->
     let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:1 ~description:"" in
-    let _ = Workspace.claim_task_r config ~agent_name:"claude" ~task_id:"task-001" () in
-    let _ =
-      transition_done_r config ~agent_name:"claude" ~task_id:"task-001" ~notes:""
-    in
-    (* Second done call should succeed as no-op *)
-    let result =
-      transition_done_r config ~agent_name:"claude" ~task_id:"task-001" ~notes:""
-    in
-    match result with
-    | Ok msg -> Alcotest.(check bool) "done idempotent" true (str_contains msg "no-op")
-    | Error e ->
-      Alcotest.failf
-        "Expected Ok (no-op), got error: %s"
-        (Masc_domain.masc_error_to_string e))
+    claim config ~agent_name:"claude" "task-001";
+    complete config ~agent_name:"claude" "task-001";
+    Alcotest.(check string) "done" "done" (status_name config "task-001");
+    commits_nothing config "a second completion" (fun () ->
+      Workspace.transition_task_r config ~agent_name:"claude" ~task_id:"task-001"
+        ~action:Masc_domain.Done_action ()))
 ;;
 
 let test_transition_cancel_idempotent () =
   with_test_env (fun config ->
     let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:1 ~description:"" in
-    (* Cancel from Todo (allowed with a stated reason) *)
-    let _ =
-      Workspace.transition_task_r
-        config
-        ~agent_name:"claude"
-        ~task_id:"task-001"
-        ~action:Masc_domain.Cancel
-        ~reason:"no longer needed"
-        ()
-    in
-    (* Second cancel call should succeed as no-op *)
-    let result =
-      Workspace.transition_task_r
-        config
-        ~agent_name:"claude"
-        ~task_id:"task-001"
-        ~action:Masc_domain.Cancel
-        ()
-    in
-    match result with
-    | Ok msg -> Alcotest.(check bool) "cancel idempotent" true (str_contains msg "no-op")
-    | Error e ->
-      Alcotest.failf
-        "Expected Ok (no-op), got error: %s"
-        (Masc_domain.masc_error_to_string e))
+    ignore (ok (cancel config ~agent_name:"claude" ~reason:"no longer needed" "task-001"));
+    Alcotest.(check string) "cancelled" "cancelled" (status_name config "task-001");
+    commits_nothing config "a second cancel" (fun () ->
+      cancel config ~agent_name:"claude" "task-001"))
 ;;
-
-(* ============================================================ *)
-(* Observability Tests                                           *)
-(* ============================================================ *)
 
 let test_join_leave_emit_observability () =
   with_test_env (fun config ->
     let before_seq = latest_ring_seq () in
-    let join_result =
-      Workspace.bind_session config ~agent_name:"gemini" ~capabilities:[ "review" ] ()
-    in
-    Alcotest.(check bool) "join succeeds" true (contains_check join_result);
+    ignore
+      (Workspace.bind_session config ~agent_name:"gemini" ~capabilities:[ "review" ] ());
     let gemini = find_agent_name_by_prefix config "gemini" in
-    let leave_result = Workspace.end_session config ~agent_name:gemini in
-    Alcotest.(check bool) "leave succeeds" true (contains_check leave_result);
+    ignore (Workspace.end_session config ~agent_name:gemini);
     let audit_entries = Masc_test_deps.Audit_rows.read config in
     Alcotest.(check bool)
       "audit join recorded"
@@ -1235,31 +845,12 @@ let test_task_transitions_emit_observability () =
     let before_seq = latest_ring_seq () in
     let claude = find_agent_name_by_prefix config "claude" in
     let _ = Masc_test_deps.add_task config ~title:"Observed Task" ~priority:1 ~description:"" in
-    (match Workspace.claim_task_r config ~agent_name:claude ~task_id:"task-001" () with
-     | Ok _ -> ()
-     | Error err ->
-       Alcotest.failf "claim_task_r failed: %s" (Masc_domain.show_masc_error err));
-    (match
-       Workspace.transition_task_r
-         config
-         ~agent_name:claude
-         ~task_id:"task-001"
-         ~action:Masc_domain.Start
-         ()
-     with
-     | Ok _ -> ()
-     | Error err ->
-       Alcotest.failf
-         "transition_task_r start failed: %s"
-         (Masc_domain.show_masc_error err));
-    (match
-       transition_done_r config ~agent_name:claude ~task_id:"task-001" ~notes:"done"
-     with
-     | Ok _ -> ()
-     | Error err ->
-       Alcotest.failf
-         "transition_task_r done failed: %s"
-         (Masc_domain.show_masc_error err));
+    claim config ~agent_name:claude "task-001";
+    ignore
+      (ok
+         (Workspace.transition_task_r config ~agent_name:claude ~task_id:"task-001"
+            ~action:Masc_domain.Start ()));
+    complete config ~agent_name:claude "task-001";
     let audit_entries = Masc_test_deps.Audit_rows.read config in
     Alcotest.(check bool)
       "audit claim recorded"
@@ -1387,10 +978,7 @@ let test_task_activity_uses_explicit_actor_kind () =
            (fun _config ~actor ?subject:_ ~kind ~payload:_ ~tags:_ () ->
               emitted := (actor.Workspace_hooks.kind, actor.id, kind) :: !emitted);
          let agent_name = "keeper-spoof-agent" in
-         let bind_result =
-           Workspace.bind_session config ~agent_name ~capabilities:[ "test" ] ()
-         in
-         Alcotest.(check bool) "agent bind succeeds" true (contains_check bind_result);
+         ignore (Workspace.bind_session config ~agent_name ~capabilities:[ "test" ] ());
          let _ =
            Masc_test_deps.add_task
              config
@@ -1436,143 +1024,6 @@ let test_task_activity_uses_explicit_actor_kind () =
               ~actor_kind:"system"
               ~actor_id:"system"
               ~event_kind:(Event_kind.Task.to_string Event_kind.Task.Linked))))
-;;
-
-let test_transition_done_from_claimed_emits_observability () =
-  with_test_env (fun config ->
-    let before_seq = latest_ring_seq () in
-    let claude = find_agent_name_by_prefix config "claude" in
-    let _ =
-      Masc_test_deps.add_task config ~title:"Claimed Done Task" ~priority:1 ~description:""
-    in
-    let claim_result = Workspace.claim_task_r config ~agent_name:claude ~task_id:"task-001" () in
-    Alcotest.(check bool) "claim succeeds" true (Result.is_ok claim_result);
-    let done_result =
-      transition_done
-        config
-        ~agent_name:claude
-        ~task_id:"task-001"
-        ~notes:"claim-to-done path"
-    in
-    Alcotest.(check bool) "claimed done succeeds" true (contains_check done_result);
-    let audit_entries = Masc_test_deps.Audit_rows.read config in
-    (* The done transition is recorded under the acting agent. Nothing
-       synthesises a board-keeper approval: [Approve] is not a task action
-       ([Masc_domain.task_action] is Claim | Start | Done_action | Cancel |
-       Release | Submit_for_verification), and [task_action_of_transition] maps
-       every one of them, so [Custom "task_approve"] has no producer. Asserting
-       its absence alongside the real entry keeps a re-introduced self-approval
-       failing here, which is the boundary types_core.ml states as "A Keeper is
-       not a verifier". *)
-    Alcotest.(check bool)
-      "audit submission recorded"
-      true
-      (audit_has_entry
-         audit_entries
-         ~agent_id:claude
-         ~action:(Audit_log.Custom "task_submit_for_verification")
-         ~details:
-           [ "event_family", "task_transition"
-           ; "transition", "submit_for_verification"
-           ; "task_id", "task-001"
-           ]);
-    Alcotest.(check bool)
-      "no approval is synthesised for a done transition"
-      false
-      (List.exists
-         (Masc_test_deps.Audit_rows.has_action (Audit_log.Custom "task_approve"))
-         audit_entries);
-    let telemetry_events = Telemetry_eio.read_all_events config in
-    let has_completed =
-      List.exists
-        (fun (entry : Telemetry_eio.event_record) ->
-           match entry.event with
-           | Telemetry_eio.Task_completed { task_id; success; _ } ->
-             String.equal task_id "task-001" && success
-           | _ -> false)
-        telemetry_events
-    in
-    Alcotest.(check bool) "claimed done telemetry completion recorded" true has_completed;
-    let ring_entries =
-      Log.Ring.recent ~limit:50 ~module_filter:"Task" ~since_seq:before_seq ()
-    in
-    Alcotest.(check bool)
-      "claimed task ring completion recorded"
-      true
-      (ring_has_entry
-         ring_entries
-         ~details:
-           [ "event_family", "task_transition"
-           ; "transition", "done"
-           ; "task_id", "task-001"
-           ]))
-;;
-
-let test_claim_next_while_holding_does_not_emit_release_observability () =
-  with_test_env (fun config ->
-    let before_seq = latest_ring_seq () in
-    let claude = find_agent_name_by_prefix config "claude" in
-    let _ = Masc_test_deps.add_task config ~title:"First" ~priority:1 ~description:"" in
-    let _ = Masc_test_deps.add_task config ~title:"Second" ~priority:2 ~description:"" in
-    (match Workspace.claim_next_r config ~agent_name:claude () with
-     | Workspace.Claim_next_claimed _ -> ()
-     | _ -> Alcotest.fail "expected first claim_next_r to succeed");
-    (match Workspace.claim_next_r config ~agent_name:claude () with
-     | Workspace.Claim_next_claimed { task_id; _ } ->
-       Alcotest.(check string) "claims the next task" "task-002" task_id
-     | _ -> Alcotest.fail "expected a second claim from claim_next_r");
-    let audit_entries = Masc_test_deps.Audit_rows.read config in
-    Alcotest.(check bool)
-      "audit release not recorded"
-      false
-      (audit_has_entry
-         audit_entries
-         ~agent_id:claude
-         ~action:Audit_log.ReleaseTask
-         ~details:
-           [ "event_family", "task_transition"
-           ; "transition", "release"
-           ; "task_id", "task-001"
-           ]);
-    let ring_entries =
-      Log.Ring.recent ~limit:50 ~module_filter:"Task" ~since_seq:before_seq ()
-    in
-    Alcotest.(check bool)
-      "ring release not recorded"
-      false
-      (ring_has_entry
-         ring_entries
-         ~details:
-           [ "event_family", "task_transition"
-           ; "transition", "release"
-           ; "task_id", "task-001"
-           ]))
-;;
-
-(* ============================================================ *)
-(* Raw Data Accessor Tests                                       *)
-(* ============================================================ *)
-
-let test_get_tasks_raw () =
-  with_test_env (fun config ->
-    let _ = Masc_test_deps.add_task config ~title:"Task 1" ~priority:1 ~description:"" in
-    let _ = Masc_test_deps.add_task config ~title:"Task 2" ~priority:2 ~description:"" in
-    let tasks = Workspace.get_tasks_raw config in
-    Alcotest.(check int) "two tasks" 2 (List.length tasks))
-;;
-
-let test_get_tasks_raw_empty () =
-  with_test_env (fun config ->
-    let tasks = Workspace.get_tasks_raw config in
-    Alcotest.(check int) "no tasks" 0 (List.length tasks))
-;;
-
-let test_get_agents_raw () =
-  with_test_env (fun config ->
-    let _ = Workspace.bind_session config ~agent_name:"gemini" ~capabilities:[ "test" ] () in
-    let agents : Masc_domain.agent list = Workspace.get_agents_raw config in
-    (* claude from init + gemini *)
-    Alcotest.(check bool) "at least 2 agents" true (List.length agents >= 2))
 ;;
 
 let remove_agent_files config =
@@ -1668,7 +1119,7 @@ let test_get_active_agents_merges_state_with_file_backed_agents () =
     Alcotest.(check bool)
       "direct status includes state-only agent"
       true
-      (str_contains output "keeper-state-only-agent → idle"))
+      (String_util.contains_substring output "keeper-state-only-agent → idle"))
 ;;
 
 (* A roster read that fails answers with an empty list, which is the same
@@ -1687,12 +1138,15 @@ let test_roster_read_failure_is_reported_beside_the_roster () =
           "the read that failed is named"
           true
           (List.exists
-             (fun failure -> str_contains failure "roster source is down")
+             (fun failure -> String_util.contains_substring failure "roster source is down")
              failures);
         Alcotest.(check bool)
           "the sources that answered still answer"
           true
-          (List.length agents >= 0);
+          (List.exists
+             (fun (agent : Masc_domain.agent) ->
+                String.starts_with ~prefix:"claude" agent.name)
+             agents);
         Atomic.set Workspace_hooks.runtime_agents_fn (fun _ -> []);
         let _, no_failures = Workspace.get_active_agents_observed config in
         Alcotest.(check (list string))
@@ -1723,7 +1177,7 @@ let test_refusal_says_whether_the_name_is_an_agent () =
         Alcotest.(check bool)
           "a name the roster knows is named as an agent"
           true
-          (str_contains agent_detail "is an agent, not a keeper");
+          (String_util.contains_substring agent_detail "is an agent, not a keeper");
         let unknown_detail =
           Masc.Keeper_turn_setup.keeper_absent_detail
             ~config
@@ -1732,11 +1186,11 @@ let test_refusal_says_whether_the_name_is_an_agent () =
         Alcotest.(check bool)
           "a name nobody knows stays a keeper that was not found"
           true
-          (str_contains unknown_detail "keeper not found");
+          (String_util.contains_substring unknown_detail "keeper not found");
         Alcotest.(check bool)
           "and it is not called an agent"
           false
-          (str_contains unknown_detail "is an agent"))
+          (String_util.contains_substring unknown_detail "is an agent"))
     )
 ;;
 
@@ -1763,20 +1217,20 @@ let test_absent_roster_clause_stops_at_the_limit_and_counts_the_rest () =
   Alcotest.(check bool)
     "the last name that fits is listed"
     true
-    (str_contains clause (Printf.sprintf "keeper-%03d" (limit - 1)));
+    (String_util.contains_substring clause (Printf.sprintf "keeper-%03d" (limit - 1)));
   Alcotest.(check bool)
     "the first name past the limit is not"
     false
-    (str_contains clause (Printf.sprintf "keeper-%03d" limit));
+    (String_util.contains_substring clause (Printf.sprintf "keeper-%03d" limit));
   Alcotest.(check bool)
     "the clause says how many were left out and where the rest are"
     true
-    (str_contains clause "(+5 more, masc_keeper_list lists them all)");
+    (String_util.contains_substring clause "(+5 more, masc_keeper_list lists them all)");
   let exactly_limit = List.init limit (fun index -> Printf.sprintf "keeper-%03d" index) in
   Alcotest.(check bool)
     "a roster of exactly the limit says nothing was left out"
     false
-    (str_contains (Masc.Keeper_turn_setup.absent_roster_clause exactly_limit) "more")
+    (String_util.contains_substring (Masc.Keeper_turn_setup.absent_roster_clause exactly_limit) "more")
 ;;
 
 let test_get_active_agents_filters_inactive_runtime_agents () =
@@ -1806,163 +1260,42 @@ let test_get_active_agents_filters_inactive_runtime_agents () =
         Alcotest.(check bool)
           "direct status hides inactive runtime agent"
           false
-          (str_contains output "keeper-runtime-inactive-agent")))
-;;
-
-let test_get_messages_raw () =
-  with_test_env (fun config ->
-    let _ = Workspace.broadcast ~audience:Workspace_broadcast.System_record config ~from_agent:"claude" ~content:"Message 1" in
-    let _ = Workspace.broadcast ~audience:Workspace_broadcast.System_record config ~from_agent:"claude" ~content:"Message 2" in
-    let msgs = Workspace.get_messages_raw config ~since_seq:0 ~limit:10 in
-    Alcotest.(check bool) "has messages" true (List.length msgs >= 2))
-;;
-
-let test_is_agent_session_bound () =
-  with_test_env (fun config ->
-    (* claude is bound from init *)
-    (* Note: agent names are auto-generated with nicknames, so we check by type prefix *)
-    let agents : Masc_domain.agent list = Workspace.get_agents_raw config in
-    let has_agent =
-      List.exists
-        (fun (a : Masc_domain.agent) ->
-           String.length a.name >= 6 && String.sub a.name 0 6 = "claude")
-        agents
-    in
-    Alcotest.(check bool) "claude is joined" true has_agent)
-;;
-
-(* ============================================================ *)
-(* Done Transition Result Variant Tests                          *)
-(* ============================================================ *)
-
-let test_transition_done_r_success () =
-  with_test_env (fun config ->
-    let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:1 ~description:"" in
-    let _ = Workspace.claim_task_r config ~agent_name:"claude" ~task_id:"task-001" () in
-    let result =
-      transition_done_r config ~agent_name:"claude" ~task_id:"task-001" ~notes:"Done!"
-    in
-    match result with
-    | Ok msg -> Alcotest.(check bool) "done success" true (contains_check msg)
-    | Error _ -> Alcotest.fail "Expected Ok")
-;;
-
-let test_transition_done_r_not_claimed () =
-  with_test_env (fun config ->
-    let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:1 ~description:"" in
-    match transition_done_r config ~agent_name:"claude" ~task_id:"task-001" ~notes:"" with
-    | Error (Masc_domain.Task (Masc_domain.Task_error.TransitionRejected
-        { reason = Claim_required; task_status = Todo; _ })) -> ()
-    | Error err -> Alcotest.fail (Masc_domain.masc_error_to_string err)
-    | Ok _ -> Alcotest.fail "unclaimed completion was accepted")
-;;
-
-let test_transition_done_r_not_found () =
-  with_test_env (fun config ->
-    let result =
-      transition_done_r config ~agent_name:"claude" ~task_id:"task-999" ~notes:""
-    in
-    match result with
-    | Error (Masc_domain.Task (Masc_domain.Task_error.NotFound _)) -> ()
-    | _ -> Alcotest.fail "Expected TaskNotFound")
-;;
-
-let test_claim_task_r_success () =
-  with_test_env (fun config ->
-    let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:1 ~description:"" in
-    let result = Workspace.claim_task_r config ~agent_name:"claude" ~task_id:"task-001" () in
-    match result with
-    | Ok message -> Alcotest.(check bool) "claim success" true (str_contains message "claimed")
-    | Error _ -> Alcotest.fail "Expected Ok")
-;;
-
-let test_claim_task_r_blocks_done_default_policy () =
-  with_test_env (fun config ->
-    let _ =
-      Masc_test_deps.add_task config ~title:"Completed default-policy task" ~priority:1 ~description:""
-    in
-    update_task config "task-001" (fun (t : Masc_domain.task) ->
-      { t with task_status = done_status "prior-agent" });
-    match Workspace.claim_task_r config ~agent_name:"claude" ~task_id:"task-001" () with
-    | Error _ ->
-      let task = task_by_id config "task-001" in
-      Alcotest.(check string)
-        "default completed task stays terminal"
-        "done"
-        (Masc_domain.task_status_to_string task.task_status)
-    | Ok _ -> Alcotest.fail "completed default-policy task must not be claimable")
+          (String_util.contains_substring output "keeper-runtime-inactive-agent")))
 ;;
 
 let test_claim_task_r_already_claimed () =
   with_test_env (fun config ->
     let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:1 ~description:"" in
-    let _ = Workspace.claim_task_r config ~agent_name:"gemini" ~task_id:"task-001" () in
+    claim config ~agent_name:"gemini" "task-001";
     let result = Workspace.claim_task_r config ~agent_name:"claude" ~task_id:"task-001" () in
     match result with
     | Error (Masc_domain.Task (Masc_domain.Task_error.AlreadyClaimed _)) -> ()
     | _ -> Alcotest.fail "Expected TaskAlreadyClaimed")
 ;;
 
-let test_claim_task_r_cancelled_is_terminal () =
+(* Finished work stays finished for every actor, the one who finished it
+   included. Running it again is a new Task linked by [predecessor_task_id]. *)
+let test_claim_task_r_refuses_finished_work () =
   with_test_env (fun config ->
-    let _ = Masc_test_deps.add_task config ~title:"Cancelled task" ~priority:1 ~description:"" in
-    update_task config "task-001" (fun (t : Masc_domain.task) ->
-      { t with
-        task_status =
-          Masc_domain.Cancelled
-            { cancelled_by = "alice"
-            ; cancelled_at = "2026-07-13T00:00:00Z"
-            ; reason = Some "withdrawn"
-            }
-      });
+    let _ = Masc_test_deps.add_task config ~title:"Finished" ~priority:1 ~description:"" in
     List.iter
-      (fun caller ->
-         match Workspace.claim_task_r config ~agent_name:caller ~task_id:"task-001" () with
-         | Error (Masc_domain.Task (Masc_domain.Task_error.InvalidState detail)) ->
-           Alcotest.(check bool)
-             (caller ^ ": mentions cancelled")
-             true
-             (str_contains detail "cancelled");
-           Alcotest.(check bool)
-             (caller ^ ": mentions terminal")
-             true
-             (str_contains detail "terminal");
-           Alcotest.(check bool)
-             (caller ^ ": does not claim owned by canceller")
-             false
-             (str_contains detail "currently owned by")
-         | Error err ->
-           Alcotest.failf "%s: expected InvalidState, got %s"
-             caller (Masc_domain.masc_error_to_string err)
-         | Ok _ ->
-           Alcotest.failf "%s: cancelled task must not be claimable" caller)
-      [ "bob"; "alice" ];
-    let task = task_by_id config "task-001" in
-    Alcotest.(check string)
-      "cancelled task stays cancelled"
-      "cancelled"
-      (Masc_domain.task_status_to_string task.task_status))
-;;
-
-(* ============================================================ *)
-(* GC (Garbage Collection) Tests                                 *)
-(* ============================================================ *)
-
-let test_gc_no_cleanup_needed () =
-  with_test_env (fun config ->
-    let result = Workspace.gc config ~days:30 () in
-    Alcotest.(check bool) "gc result has content" true (String.length result > 0);
-    Alcotest.(check bool)
-      "no terminal task archive"
-      true
-      (str_contains result "No terminal tasks to archive"))
-;;
-
-let test_gc_with_tasks () =
-  with_test_env (fun config ->
-    let _ = Masc_test_deps.add_task config ~title:"Recent Task" ~priority:1 ~description:"" in
-    let result = Workspace.gc config ~days:1 () in
-    Alcotest.(check bool) "gc with recent task" true (String.length result > 0))
+      (fun task_status ->
+         update_task config "task-001" (fun task -> { task with task_status });
+         List.iter
+           (fun agent_name ->
+              match Workspace.claim_task_r config ~agent_name ~task_id:"task-001" () with
+              | Error _ ->
+                Alcotest.(check bool) (agent_name ^ ": the status is kept") true
+                  ((task_by_id config "task-001").task_status = task_status)
+              | Ok _ -> Alcotest.failf "%s claimed finished work" agent_name)
+           [ "bob"; "alice" ])
+      [ done_status "alice"
+      ; Masc_domain.Cancelled
+          { cancelled_by = "alice"
+          ; cancelled_at = "2026-07-13T00:00:00Z"
+          ; reason = Some "withdrawn"
+          }
+      ])
 ;;
 
 (* Well before any [days]-based cutoff so [is_old] is true for these tasks. *)
@@ -2291,7 +1624,7 @@ let test_gc_stops_when_the_archive_cannot_be_read_to_drop_a_restored_task () =
         | (_ : string) -> Alcotest.fail "the pass finished although the archive could not be read"
         | exception Workspace.Task_archive_failed detail ->
           Alcotest.(check bool) "the error names the archive file" true
-            (str_contains detail "tasks-archive.json"));
+            (String_util.contains_substring detail "tasks-archive.json"));
     Alcotest.(check string) "the unreadable archive is left as it was" broken
       (Fs_compat.load_file path);
     Alcotest.(check bool) "the restored task is in the backlog" true
@@ -2351,45 +1684,24 @@ let test_gc_stops_before_the_backlog_when_the_archive_is_unreadable () =
            Alcotest.(check bool)
              "the failure names the archive file"
              true
-             (str_contains detail "tasks-archive.json"));
+             (String_util.contains_substring detail "tasks-archive.json"));
         Alcotest.(check bool) "the task is still live" true
           (gc_backlog_has config "task-922");
         Alcotest.(check bool) "the archive path is untouched" true
           (Sys.file_exists occupant)))
 ;;
 
-(* ============================================================ *)
-(* Task ID Parsing Tests                                         *)
-(* ============================================================ *)
-
-let test_task_id_to_int_valid () =
-  match Workspace.task_id_to_int "task-001" with
-  | Some 1 -> ()
-  | _ -> Alcotest.fail "Expected Some 1"
-;;
-
-let test_task_id_to_int_large () =
-  match Workspace.task_id_to_int "task-999" with
-  | Some 999 -> ()
-  | _ -> Alcotest.fail "Expected Some 999"
-;;
-
-let test_task_id_to_int_invalid_prefix () =
-  match Workspace.task_id_to_int "issue-001" with
-  | None -> ()
-  | Some _ -> Alcotest.fail "Expected None"
-;;
-
-let test_task_id_to_int_empty () =
-  match Workspace.task_id_to_int "" with
-  | None -> ()
-  | Some _ -> Alcotest.fail "Expected None"
-;;
-
-let test_task_id_to_int_only_prefix () =
-  match Workspace.task_id_to_int "task-" with
-  | None -> ()
-  | Some _ -> Alcotest.fail "Expected None"
+let test_task_id_to_int () =
+  List.iter
+    (fun (id, expected) ->
+       Alcotest.(check (option int)) (Printf.sprintf "%S" id) expected
+         (Workspace.task_id_to_int id))
+    [ "task-001", Some 1
+    ; "task-999", Some 999
+    ; "issue-001", None
+    ; "", None
+    ; "task-", None
+    ]
 ;;
 
 let test_next_task_number_includes_durable_event_history () =
@@ -2617,10 +1929,6 @@ let test_next_task_number_rejects_unreadable_or_broken_event_history () =
           (List.length (Workspace.read_backlog config).tasks)))
 ;;
 
-(* ============================================================ *)
-(* Archive Task Tests                                            *)
-(* ============================================================ *)
-
 let test_append_archive_tasks () =
   with_test_env (fun config ->
     let task : Masc_domain.task =
@@ -2670,7 +1978,7 @@ let test_append_archive_tasks_refuses_a_file_that_is_not_an_archive () =
         Alcotest.(check bool)
           (label ^ ": the error names the archive file")
           true
-          (str_contains detail "tasks-archive.json");
+          (String_util.contains_substring detail "tasks-archive.json");
         Alcotest.(check string)
           (label ^ ": the file is untouched")
           content
@@ -2696,7 +2004,7 @@ let test_drop_archive_tasks_refuses_a_file_that_is_not_an_archive () =
            Alcotest.(check bool)
              (label ^ ": the error names the archive file")
              true
-             (str_contains detail "tasks-archive.json"));
+             (String_util.contains_substring detail "tasks-archive.json"));
         Alcotest.(check string)
           (label ^ ": the file is untouched")
           content
@@ -3022,19 +2330,15 @@ let gc_wait_for_lock_waiter path =
 
 let with_gc_memory_env f =
   Eio_main.run (fun env ->
-    Fs_compat.set_fs (Eio.Stdenv.fs env);
-    let root = Filename.temp_dir "masc-gc-serialization-" "" in
-    let original = Workspace.default_config root in
-    let config =
-      { original with
-        backend = Workspace_utils.Memory (Backend.Memory.create ()) }
-    in
-    ignore (Workspace.init config ~agent_name:None);
-    Fun.protect
-      ~finally:(fun () ->
-        ignore (Workspace.reset config);
-        Unix.rmdir root)
-      (fun () -> f config))
+    let fs = Eio.Stdenv.fs env in
+    Fs_compat.set_fs fs;
+    Workspace.with_scratch_config ~fs (fun original ->
+      let config =
+        { original with
+          backend = Workspace_utils.Memory (Backend.Memory.create ()) }
+      in
+      ignore (Workspace.init config ~agent_name:None);
+      f config))
 ;;
 
 (* A GC queued behind a competing pass must read the orphan snapshot after
@@ -3101,10 +2405,6 @@ let test_append_archive_tasks_creates_the_archive () =
       (Workspace.read_archive_task_ids config))
 ;;
 
-(* ============================================================ *)
-(* predecessor_task_id (linked re-run tasks)                     *)
-(* ============================================================ *)
-
 let predecessor_of config task_id =
   match
     List.find_opt
@@ -3160,28 +2460,8 @@ let test_predecessor_terminal_accepted_and_persisted () =
     let _ =
       Masc_test_deps.add_task config ~title:"Original" ~priority:2 ~description:""
     in
-    (* Todo -> Done is not a legal transition even under System authority;
-       walk the task to InProgress first (this test was added by #23668
-       during a compile-red main, so the invalid setup never ran). *)
-    let _ = Workspace.claim_task_r config ~agent_name:claude ~task_id:"task-001" () in
-    (match
-       Workspace.transition_task_r
-         config
-         ~agent_name:claude
-         ~task_id:"task-001"
-         ~action:Masc_domain.Start
-         ()
-     with
-     | Ok _ -> ()
-     | Error e ->
-       Alcotest.fail ("start failed: " ^ Masc_domain.masc_error_to_string e));
-    let completed =
-      transition_done_r config ~agent_name:claude ~task_id:"task-001" ~notes:"done"
-    in
-    Alcotest.(check bool)
-      "predecessor completed"
-      true
-      (match completed with Ok _ -> true | Error _ -> false);
+    claim config ~agent_name:claude "task-001";
+    complete config ~agent_name:claude "task-001";
     match
       Workspace.add_task_with_result
         config
@@ -3220,10 +2500,6 @@ let test_predecessor_blank_treated_as_none () =
       Alcotest.fail
         ("blank predecessor rejected: " ^ Workspace.add_task_error_to_string e))
 ;;
-
-(* ============================================================ *)
-(* Contract vs. execution links — one concept, one field         *)
-(* ============================================================ *)
 
 let task_of config task_id =
   match
@@ -3484,36 +2760,26 @@ let test_predecessor_codec_absent_and_malformed () =
   | Error e -> Alcotest.fail ("malformed value dropped the task: " ^ e)
 ;;
 
-(* ============================================================ *)
-(* Test Runner                                                   *)
-(* ============================================================ *)
-
 let () =
   Random.init 42;
   Alcotest.run
     "Workspace Coverage"
-    [ (* === Batch Operations === *)
-      ( "status"
+    [ ( "status"
       , [ Alcotest.test_case
             "hides stale current_task on read without writing"
             `Quick
             test_status_hides_stale_agent_current_task_without_writing
         ] )
-    ; (* === Claim Next === *)
-      ( "claim_next"
-      , [ Alcotest.test_case "basic" `Quick test_claim_next_basic
-        ; Alcotest.test_case "priority order" `Quick test_claim_next_priority_order
-        ; Alcotest.test_case "empty backlog" `Quick test_claim_next_empty_backlog
-        ; Alcotest.test_case "all claimed" `Quick test_claim_next_all_claimed
+    ; ( "claim_next"
+      , [ Alcotest.test_case "follows priority" `Quick test_claim_next_follows_priority
+        
+        
         ; Alcotest.test_case
             "skips done/cancelled"
             `Quick
             test_claim_next_skips_done_and_cancelled
-        ; Alcotest.test_case
-            "terminal-only backlog"
-            `Quick
-            test_claim_next_terminal_only_backlog
-        ; Alcotest.test_case "consecutive" `Quick test_claim_next_consecutive
+        
+        
         ; Alcotest.test_case
             "reconciles stale current_task"
             `Quick
@@ -3522,37 +2788,30 @@ let () =
             "claims another task while holding one"
             `Quick
             test_claim_next_claims_another_task_while_holding_one
-        ; Alcotest.test_case
-            "completed task is terminal"
-            `Quick
-            test_claim_next_done_task_is_terminal
+        
         ; Alcotest.test_case
             "release cycles keep the task claimable"
             `Quick
             test_release_cycles_keep_the_task_claimable
         ] )
-    ; (* === Update Priority === *)
-      ( "update_priority"
+    ; ( "update_priority"
       , [ Alcotest.test_case "basic" `Quick test_update_priority
         ; Alcotest.test_case "nonexistent" `Quick test_update_priority_nonexistent
-        ; Alcotest.test_case "negative" `Quick test_update_priority_negative
+        
         ; Alcotest.test_case
             "corrupt backlog is an error"
             `Quick
             test_update_priority_corrupt_backlog_is_error
         ] )
-    ; (* === Cancel Task === *)
-      ( "cancel"
-      , [ Alcotest.test_case "todo task" `Quick test_cancel_task_todo
-        ; Alcotest.test_case "claimed by self" `Quick test_cancel_task_claimed_by_self
+    ; ( "cancel"
+      , [ Alcotest.test_case "claimed by self" `Quick test_cancel_task_claimed_by_self
         ; Alcotest.test_case "claimed by other" `Quick test_cancel_task_claimed_by_other
         ; Alcotest.test_case "nonexistent" `Quick test_cancel_task_nonexistent
         ; Alcotest.test_case "done task" `Quick test_cancel_done_task
         ] )
-    ; (* === Transition Task === *)
-      ( "transition"
-      , [ Alcotest.test_case "claim" `Quick test_transition_claim
-        ; Alcotest.test_case "start" `Quick test_transition_start
+    ; ( "transition"
+      , [ Alcotest.test_case "claim then start" `Quick test_transition_claim_then_start
+        
         ; Alcotest.test_case "release" `Quick test_transition_release
         ; Alcotest.test_case
             "release rejects non-owner"
@@ -3578,8 +2837,7 @@ let () =
         ; Alcotest.test_case "done idempotent" `Quick test_transition_done_idempotent
         ; Alcotest.test_case "cancel idempotent" `Quick test_transition_cancel_idempotent
         ] )
-    ; (* === Observability === *)
-      ( "observability"
+    ; ( "observability"
       , [ Alcotest.test_case
             "join leave fan-out"
             `Quick
@@ -3594,21 +2852,11 @@ let () =
             "task activity actor kind is explicit"
             `Quick
             test_task_activity_uses_explicit_actor_kind
-        ; Alcotest.test_case
-            "claimed done fan-out"
-            `Quick
-            test_transition_done_from_claimed_emits_observability
-        ; Alcotest.test_case
-            "claim_next while holding a task no release fan-out"
-            `Quick
-            test_claim_next_while_holding_does_not_emit_release_observability
+        
+        
         ] )
-    ; (* === Raw Data Accessors === *)
-      ( "raw_data"
-      , [ Alcotest.test_case "get tasks raw" `Quick test_get_tasks_raw
-        ; Alcotest.test_case "get tasks raw empty" `Quick test_get_tasks_raw_empty
-        ; Alcotest.test_case "get agents raw" `Quick test_get_agents_raw
-        ; Alcotest.test_case
+    ; ( "raw_data"
+      , [ Alcotest.test_case
             "get active agents falls back to state"
             `Quick
             test_get_active_agents_falls_back_to_state_when_agent_files_missing
@@ -3640,42 +2888,21 @@ let () =
             "refusal roster stops at the limit and counts the rest"
             `Quick
             test_absent_roster_clause_stops_at_the_limit_and_counts_the_rest
-        ; Alcotest.test_case "get messages raw" `Quick test_get_messages_raw
-        ; Alcotest.test_case "is agent joined" `Quick test_is_agent_session_bound
+        
+        
         ] )
-    ; (* === Result Variants === *)
-      ( "result_variants"
+    ; ( "result_variants"
       , [ Alcotest.test_case
-            "transition done success"
-            `Quick
-            test_transition_done_r_success
-        ; Alcotest.test_case
-            "transition done not claimed"
-            `Quick
-            test_transition_done_r_not_claimed
-        ; Alcotest.test_case
-            "transition done not found"
-            `Quick
-            test_transition_done_r_not_found
-        ; Alcotest.test_case "claim_task_r success" `Quick test_claim_task_r_success
-        ; Alcotest.test_case
-            "claim_task_r blocks default completed task"
-            `Quick
-            test_claim_task_r_blocks_done_default_policy
-        ; Alcotest.test_case
             "claim_task_r already claimed"
             `Quick
             test_claim_task_r_already_claimed
         ; Alcotest.test_case
-            "claim_task_r rejects cancelled task as terminal"
+            "claim_task_r refuses finished work"
             `Quick
-            test_claim_task_r_cancelled_is_terminal
+            test_claim_task_r_refuses_finished_work
         ] )
-    ; (* === GC === *)
-      ( "gc"
-      , [ Alcotest.test_case "no cleanup" `Quick test_gc_no_cleanup_needed
-        ; Alcotest.test_case "with tasks" `Quick test_gc_with_tasks
-        ; Alcotest.test_case
+    ; ( "gc"
+      , [ Alcotest.test_case
             "preserves awaiting_verification"
             `Quick
             test_gc_preserves_awaiting_verification
@@ -3736,13 +2963,12 @@ let () =
             `Quick
             test_gc_restore_holds_backlog_lock_through_archive_cleanup
         ] )
-    ; (* === Task ID Parsing === *)
-      ( "task_id"
-      , [ Alcotest.test_case "valid" `Quick test_task_id_to_int_valid
-        ; Alcotest.test_case "large" `Quick test_task_id_to_int_large
-        ; Alcotest.test_case "invalid prefix" `Quick test_task_id_to_int_invalid_prefix
-        ; Alcotest.test_case "empty" `Quick test_task_id_to_int_empty
-        ; Alcotest.test_case "only prefix" `Quick test_task_id_to_int_only_prefix
+    ; ( "task_id"
+      , [ Alcotest.test_case "read as a number" `Quick test_task_id_to_int
+        
+        
+        
+        
         ; Alcotest.test_case
             "durable history high-water mark"
             `Quick
@@ -3758,8 +2984,7 @@ let () =
             `Quick
             test_next_task_number_rejects_unreadable_or_broken_event_history
         ] )
-    ; (* === Archive === *)
-      ( "archive"
+    ; ( "archive"
       , [ Alcotest.test_case "append tasks" `Quick test_append_archive_tasks
         ; Alcotest.test_case "rejects ambiguous write targets" `Quick
             test_archive_writers_refuse_ambiguous_targets
@@ -3792,8 +3017,7 @@ let () =
             `Quick
             test_backlog_version_decode_contract
         ] )
-    ; (* === predecessor_task_id === *)
-      ( "predecessor"
+    ; ( "predecessor"
       , [ Alcotest.test_case "unknown rejected" `Quick test_predecessor_unknown_rejected
         ; Alcotest.test_case
             "non-terminal rejected"

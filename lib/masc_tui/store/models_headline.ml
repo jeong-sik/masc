@@ -142,9 +142,9 @@ let everybody (settings : Wire_models.t) =
     | idle ->
         [
           urgent
-            ~ko:(Printf.sprintf "내부 작업 %d개는 지금 맡을 모델이 없습니다." idle)
+            ~ko:(Printf.sprintf "내부 작업 %d개는 지금 돌지 않습니다." idle)
             ~en:
-              (Printf.sprintf "No model can do %d internal %s right now." idle
+              (Printf.sprintf "%d internal %s cannot run right now." idle
                  (plural idle "job" "jobs"));
         ]
   in

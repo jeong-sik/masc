@@ -135,8 +135,8 @@ export function Headline() {
         `In ${counted(passedOn, 'order')} the first model cannot answer, so a later one does.`,
       )}</span>`}
       ${undone > 0 && html`<button type="button" className="mdl-link" onClick=${showUndone}>${say(
-        `내부 작업 ${undone}개는 지금 맡을 모델이 없습니다.`,
-        `No model can do ${counted(undone, 'internal job')} right now.`,
+        `내부 작업 ${undone}개는 지금 돌지 않습니다.`,
+        `${counted(undone, 'internal job')} cannot run right now.`,
       )}</button>`}
       ${firstAbsent && html`<button type="button" className="mdl-link" disabled=${!mayChange} onClick=${() => openConnect(firstAbsent.service, firstAbsent.account)}>${absent.length === 1
         ? resolveCopy(notHereWords(firstAbsent.label))

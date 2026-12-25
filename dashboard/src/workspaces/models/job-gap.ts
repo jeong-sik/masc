@@ -50,7 +50,10 @@ function lackOf({ followsDefault, lacks }: ModelJob): Gap | null {
 export const isUndone = ({ enabled, lacks, answersNow }: ModelJob): boolean => enabled && (Boolean(lacks) || !answersNow)
 
 /** Whether the model a person chose for a seat is not called now. MASC finds one for a seat that has none. */
-export const isVacant = ({ step, answersNow }: ModelMediaSeat): boolean => Boolean(step) && !answersNow
+export const isAway = ({ step, answersNow }: ModelMediaSeat): boolean => Boolean(step) && !answersNow
+
+/** Whether nobody fills a seat now. Only the chosen model reads images; while the one that makes them is away, MASC looks for another. */
+export const isVacant = (media: ModelMediaSeat): boolean => media.seat === 'READS_IMAGES' && isAway(media)
 
 /** Before the first order nothing is to be done about a job without a model: the order brings it one. */
 export const waitsForAnOrder = ({ orders }: ModelSettings, { enabled, steps }: ModelJob): boolean =>

@@ -294,22 +294,28 @@ let test_a_job_somebody_does_is_folded () =
     (in_sight { Fixture.settings with jobs; orders });
   Alcotest.(check (list string)) "or while the server runs no settings" on_now
     (in_sight { Fixture.settings with jobs; file = Rejected "no such effort" });
-  let seat_in_sight answered =
+  let with_seat seat ~answered =
     let of_reader (m : media) =
-      { m with seat = Makes_images; answers_now = (if answered then m.answers_now else None) }
+      { m with seat; answers_now = (if answered then m.answers_now else None) }
     in
-    let media =
-      List.filter_map
-        (fun (m : media) -> if Option.is_some m.step then Some (of_reader m) else None)
-        Fixture.settings.media
-    in
-    let is_seat (row : Models_rows.t) =
-      match row with Step { owner = In_seat Makes_images; _ } -> true | _ -> false
-    in
-    List.exists is_seat (Models_store.rows (opened { Fixture.settings with media }))
+    let chosen = List.filter (fun (m : media) -> Option.is_some m.step) Fixture.settings.media in
+    { Fixture.settings with media = List.map of_reader chosen }
   in
-  Alcotest.(check (pair bool bool)) "nor a seat for images whose one model rests" (true, false)
-    (seat_in_sight false, seat_in_sight true)
+  let seat_in_sight seat ~answered =
+    let is_seat (row : Models_rows.t) =
+      match row with Step { owner = In_seat _; _ } -> true | _ -> false
+    in
+    List.exists is_seat (Models_store.rows (opened (with_seat seat ~answered)))
+  in
+  Alcotest.(check (list bool)) "nor a seat for images whose own model is away"
+    [ true; true; false; false ]
+    [
+      seat_in_sight Reads_images ~answered:false; seat_in_sight Makes_images ~answered:false;
+      seat_in_sight Reads_images ~answered:true; seat_in_sight Makes_images ~answered:true;
+    ];
+  let said seat = List.length (Models_headline.everybody (with_seat seat ~answered:false)) in
+  Alcotest.(check int) "another model makes the images meanwhile, and nobody else reads them"
+    (said Makes_images + 1) (said Reads_images)
 
 let test_down_reaches_every_line () =
   let store = opened Fixture.settings in

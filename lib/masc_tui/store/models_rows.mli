@@ -86,12 +86,17 @@ type jobs = {
           there is nothing else to do about them, so nobody can stand on them. *)
   asking : work list;
       (** On, and nobody does it now or the server goes past one of its steps. Where
-          the job itself does not say why, the default order or the headline does. *)
+          the job itself does not say why, the default order or the headline does.
+          A seat whose own model is away is here too. *)
   quiet : work list;  (** The rest: somebody does them now, or they are off. *)
 }
 
+val is_away : media -> bool
+(** The model a person chose for the seat is not called now. *)
+
 val is_undone : work -> bool
-(** On, and nobody does it now. A seat MASC picks a model for is never said to be. *)
+(** On, and nobody does it now. Only the chosen model reads images. While the one that
+    makes them is away, MASC looks for another, so that seat is never said to be. *)
 
 val jobs : Wire_models.t -> jobs
 

@@ -54,13 +54,24 @@ let job view columns (job : job) =
   in
   named view ~row:(Job job.name) ~right (Models_words.job job.name) @ models
 
-let seat view columns ({ seat; step; answers_now } : media) =
+(* While the model that makes images is away. *)
+let another_makes_them view (media : media) =
+  match media.seat with
+  | Makes_images
+    when Models_rows.is_away media && Option.is_none (Models_rows.halt view.settings) ->
+      note view
+        (Say.make ~ko:"그동안에는 MASC가 그림을 만들 수 있는 다른 모델을 찾습니다."
+           ~en:"Until then MASC looks for another model that makes images.")
+  | Makes_images | Reads_images -> []
+
+let seat view columns ({ seat; step; answers_now } as media : media) =
   named view (Models_words.seat seat)
   @
   match step with
   | Some step ->
       let row = Models_rows.Step { owner = In_seat seat; step = 0; was = step.spec } in
       Screen_models_steps.alone view columns row ~answers_now step
+      @ another_makes_them view media
   | None ->
       selectable view (Empty_seat seat)
         (T.line

@@ -33,11 +33,13 @@ it('blames no account while the server has not read a file that is fine', () => 
   expect(headlineOf({ changedRevision: 'r2' })).toContain(CANNOT)
 })
 
-it('counts the internal jobs that nobody does, and the seats for images whose one model rests', () => {
+it('counts the internal jobs that nobody does, and images that nobody reads', () => {
   const luna = makeStep('codex', 'luna')
   const jobs = [makeJob('stuck', [luna]), makeJob('well', [luna], { answersNow: { step: 0, account: 'a' } }), makeJob('off', [luna], { enabled: false })]
-  const media = [{ seat: 'READS_IMAGES' as const, step: null, answersNow: null }, { seat: 'MAKES_IMAGES' as const, step: luna, answersNow: null }]
-  expect(headlineOf({ jobs, media })).toContain('내부 작업 2개')
+  const away = (seat: 'READS_IMAGES' | 'MAKES_IMAGES') => [{ seat, step: luna, answersNow: null }]
+  expect(headlineOf({ jobs, media: away('READS_IMAGES') })).toContain('내부 작업 2개')
+  // Another model makes the images while the chosen one is away.
+  expect(headlineOf({ jobs, media: away('MAKES_IMAGES') })).toContain('내부 작업 1개')
   expect(headlineOf({ jobs: jobs.slice(1) })).not.toContain('내부 작업')
   // What the first order brings a model is not said to want one.
   expect(headlineOf({ orders: [], jobs: [makeJob('new', [], { lacks: 'MODEL' })] })).not.toContain('내부 작업')

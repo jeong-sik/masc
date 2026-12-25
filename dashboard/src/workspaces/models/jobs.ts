@@ -12,7 +12,7 @@ import { ShellIcon } from '../../shell/icons'
 import { Chain, StepRefusal } from './chain'
 import type { Edit } from './edit'
 import { InlineField } from './inline-field'
-import { isUndone, isVacant, JobGap, stuckWords, waitsForAnOrder } from './job-gap'
+import { isAway, isUndone, isVacant, JobGap, stuckWords, waitsForAnOrder } from './job-gap'
 import { setJob, setSeat, type JobSetting } from './job-edits'
 import { callAt, ownSteps, seatName, type ModelJob, type ModelMediaSeat } from './model-types'
 import { useModels } from './models-view'
@@ -120,7 +120,8 @@ function JobRow({ job, stuck, isFolded, isLinked }: {
   `
 }
 
-function SeatRow({ media: { seat: kind, step, answersNow }, isFolded }: { readonly media: ModelMediaSeat; readonly isFolded: boolean }) {
+function SeatRow({ media, isFolded }: { readonly media: ModelMediaSeat; readonly isFolded: boolean }) {
+  const { seat: kind, step, answersNow } = media
   const { stored, mayChange, canChange } = useModels()
   /** The step as it was when the editor was opened, `was: null` for a seat that had none. */
   const [open, setOpen] = useState<{ readonly was: StepDraft | null } | null>(null)
@@ -132,7 +133,7 @@ function SeatRow({ media: { seat: kind, step, answersNow }, isFolded }: { readon
   const close = () => setOpen(null)
   const toggle = seat === null ? undefined : () => setOpen(open === null ? { was: step ? draftOf(stored, step) : null } : null)
   return html`
-    <li className="mdl-job" data-testid="models-seat" data-undone=${isVacant({ seat: kind, step, answersNow }) || undefined} hidden=${isFolded}>
+    <li className="mdl-job" data-testid="models-seat" data-undone=${isVacant(media) || undefined} hidden=${isFolded}>
       <div>
         <h3>${name}</h3>
         ${words.about && html`<p className="mdl-hint">${resolveCopy(words.about)}</p>`}
@@ -157,6 +158,7 @@ function SeatRow({ media: { seat: kind, step, answersNow }, isFolded }: { readon
               </li>`}
         </ol>
         ${step && open === null && html`<${StepRefusal} step=${step} number=${null} />`}
+        ${seat === 'makes_images' && isAway(media) && stored.running && html`<p className="mdl-hint">${say('그동안에는 MASC가 그림을 만들 수 있는 다른 모델을 찾습니다.', 'Until then MASC looks for another model that makes images.')}</p>`}
         ${mayChange && open && seat !== null && html`
           <${StepEditor}
             label=${name} first=${open.was ? [open.was] : []} many=${false}
@@ -221,7 +223,7 @@ export function Jobs({ linked }: {
       return {
         spot,
         name: resolveCopy(seatKindWords(media.seat).name),
-        asks: stored.media.some((entry) => entry.seat === media.seat && isVacant(entry)) || (name !== null && noteSpot === `seat ${name}`),
+        asks: stored.media.some((entry) => entry.seat === media.seat && isAway(entry)) || (name !== null && noteSpot === `seat ${name}`),
         draw: (isFolded) => html`<${SeatRow} key=${spot} media=${media} isFolded=${isFolded} />`,
       }
     }),

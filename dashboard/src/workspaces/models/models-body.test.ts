@@ -225,6 +225,18 @@ it('keeps in sight a seat for images whose one model rests, and folds it once th
   expect(inSight()).toEqual([false, false])
 })
 
+it('leads from the top of the screen to a job that nobody does', async () => {
+  const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
+  const answersNow = { step: 0, account: 'a' }
+  server.begin(at('r1', { jobs: [makeJob('well', [terra], { answersNow }), makeJob('stuck', [terra])] }))
+  open()
+  await press(screen.getByRole('button', { name: /^내부 작업 1개/ }))
+  const row = screen.getAllByTestId('models-job')[1]
+  expect(scrolled.mock.contexts).toEqual([row])
+  expect(row?.contains(document.activeElement)).toBe(true)
+  scrolled.mockRestore()
+})
+
 it('shows the job that a link leads to, also one that is off', () => {
   const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
   server.begin(at('r1', { jobs: ['atlas/outline', 'atlas/check'].map((name) => makeJob(name, [terra], { enabled: false })) }))

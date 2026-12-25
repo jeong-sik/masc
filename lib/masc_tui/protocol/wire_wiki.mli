@@ -59,7 +59,7 @@ type wiki_media =
   | Media_unavailable
 
 type wiki_embed_target =
-  | Embed_media of { sha256 : string; media : wiki_media }
+  | Embed_media of { sha256 : Agent_core_sha256.t; media : wiki_media }
       (** [exists] is [None] when the server could not read the attachment
           metadata. *)
   | Embed_wiki of { slug : string; exists : bool }

@@ -1988,7 +1988,7 @@ let test_wiki_page_embeds_roundtrip () =
                     | Media_missing -> "missing"
                     | Media_unavailable -> "unavailable"
                   in
-                  Printf.sprintf "media %s %s" sha256 resolution
+                  Printf.sprintf "media %s %s" (Agent_core_sha256.to_hex sha256) resolution
               | Wire_wiki.Embed_wiki { slug; exists } ->
                   Printf.sprintf "wiki %s %b" slug exists
               | Wire_wiki.Embed_artifact { id; _ } -> "artifact " ^ id

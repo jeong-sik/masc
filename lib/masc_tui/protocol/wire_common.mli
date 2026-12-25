@@ -193,8 +193,6 @@ val gql_require_nonblank : field:string -> string -> (string, string) result
 
 val gql_require_finite_float : field:string -> float -> (float, string) result
 
-val is_lowercase_sha256_hex : string -> bool
-
 val observed_of_nullable : observed_at:Masc_tui_core.Clock.Mono.t -> 'a option -> 'a Masc_tui_core.Observed.t
 
 val map_result : ('a -> ('b, 'c) result) -> 'a list -> ('b list, 'c) result

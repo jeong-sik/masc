@@ -774,9 +774,3 @@ let nonblank_opt_str = function
   | Some s ->
       let trimmed = String.trim s in
       if String.equal trimmed "" then None else Some trimmed
-
-let is_lowercase_sha256_hex s =
-  String.length s = 64
-  && String.for_all
-       (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false)
-       s

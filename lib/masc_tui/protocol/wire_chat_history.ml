@@ -309,7 +309,7 @@ let is_valid_media_or_attachment_path path =
   match Wire_attachment.served_path path with
   | Some (Wire_attachment.Attachment_id id) -> not (String.equal id "")
   | Some (Wire_attachment.Media_token token) ->
-      Wire_common.is_lowercase_sha256_hex token
+      Result.is_ok (Agent_core_sha256.of_hex token)
       || String.starts_with ~prefix:"att_" token
   | None -> false
 

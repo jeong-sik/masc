@@ -833,7 +833,8 @@ let wiki_markdown_embeds ~lang t (detail : Wire_wiki.wiki_page_detail) =
                  {
                    label =
                      named ~ko:"그림" ~en:"Image"
-                       (Option.value embed.label ~default:(String.sub sha256 0 (Int.min 12 (String.length sha256))));
+                       (Option.value embed.label
+                          ~default:(String.sub (Agent_core_sha256.to_hex sha256) 0 12));
                    path;
                    rows = (if graphics then wiki_image_rows else 0);
                    fallback =
@@ -843,12 +844,13 @@ let wiki_markdown_embeds ~lang t (detail : Wire_wiki.wiki_page_detail) =
         | Wire_wiki.Embed_media { sha256; media = Media_missing } ->
             Some
               (Embed_note
-                 (named ~ko:"없는 그림" ~en:"Missing image" (Option.value embed.label ~default:sha256)))
+                 (named ~ko:"없는 그림" ~en:"Missing image"
+                    (Option.value embed.label ~default:(Agent_core_sha256.to_hex sha256))))
         | Wire_wiki.Embed_media { sha256; media = Media_unavailable } ->
             Some
               (Embed_note
                  (named ~ko:"확인하지 못한 그림" ~en:"Unchecked image"
-                    (Option.value embed.label ~default:sha256)))
+                    (Option.value embed.label ~default:(Agent_core_sha256.to_hex sha256))))
         | Wire_wiki.Embed_invalid | Wire_wiki.Embed_unsupported -> None
       in
       Option.map (fun shown -> { Masc_tui_ui.Markdown.raw = embed.raw; shown }) shown)

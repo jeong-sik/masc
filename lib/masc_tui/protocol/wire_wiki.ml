@@ -61,7 +61,7 @@ type wiki_media =
   | Media_unavailable
 
 type wiki_embed_target =
-  | Embed_media of { sha256 : string; media : wiki_media }
+  | Embed_media of { sha256 : Agent_core_sha256.t; media : wiki_media }
   | Embed_wiki of { slug : string; exists : bool }
   | Embed_artifact of { id : string; exists : bool option }
   | Embed_invalid
@@ -861,8 +861,8 @@ let decode_wiki_media ~exists ~path ~sha256 =
   | Some true, Some path ->
       let matches_sha =
         match Wire_attachment.served_path path with
-        | Some (Attachment_id id) -> String.equal id ("att_" ^ sha256)
-        | Some (Media_token token) -> String.equal token sha256
+        | Some (Attachment_id id) -> String.equal id ("att_" ^ Agent_core_sha256.to_hex sha256)
+        | Some (Media_token token) -> String.equal token (Agent_core_sha256.to_hex sha256)
         | None -> false
       in
       if matches_sha then Ok (Media_ready { path })
@@ -876,12 +876,14 @@ let decode_wiki_page_embed (row : Wiki_page_graphql_t.embed) =
   let* target =
     match row.kind with
     | Wiki_page_graphql_t.Embed_media ->
-        let* sha256 = target_text () in
-        if not (Wire_common.is_lowercase_sha256_hex sha256) then
-          Error "wiki media target must be a lowercase SHA-256 digest"
-        else
-          let* media = decode_wiki_media ~exists:row.exists ~path:row.path ~sha256 in
-          Ok (Embed_media { sha256; media })
+        let* text = target_text () in
+        let* sha256 =
+          Agent_core_sha256.of_hex text
+          |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+                 "wiki media target must be a lowercase SHA-256 digest")
+        in
+        let* media = decode_wiki_media ~exists:row.exists ~path:row.path ~sha256 in
+        Ok (Embed_media { sha256; media })
     | Wiki_page_graphql_t.Embed_wiki ->
         let* slug = target_text () in
         (match row.exists with

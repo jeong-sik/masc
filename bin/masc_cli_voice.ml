@@ -176,7 +176,7 @@ let voice_verify_cmd ~workspace_published =
   let message =
     Arg.(
       value
-      & opt string "Checking voice connection"
+      & opt string "음성 연결을 확인합니다"
       & info
           [ "message" ]
           ~docv:"TEXT"

@@ -646,9 +646,11 @@ let test_event_queue_pending_rows_carry_operator_visible_fields () =
      && Astring.String.is_infix ~affix:"verification-3" appr_what);
   let board_row = U.(keeper |> member "waiting_on" |> to_list)
     |> List.find (fun row -> U.member "waiting_on" row = `String "board_signal") in
-  check bool "public Board sentence carries no author" true
+  check bool "public Board sentence carries no author or title" true
     (let s = json_string_member "what" board_row in
-     String.trim s <> "" && not (Astring.String.is_infix ~affix:"alpha" s));
+     String.trim s <> ""
+     && not (Astring.String.is_infix ~affix:"operator" s)
+     && not (Astring.String.is_infix ~affix:"private title" s));
   let message_detail = detail_of message.Keeper_event_queue.post_id in
   check string "workspace message retains its recorded urgency" "immediate"
     (json_string_member "urgency" message_detail);

@@ -61,11 +61,11 @@ let remove_order (settings : Wire_models.t) name =
         (Say.make
            ~ko:
              (Printf.sprintf
-                "%s에서도 이 순서를 사용합니다. Patchbay 패널 심의 설정에서 먼저 변경하세요."
+                "%s에서도 이 순서를 사용합니다. 설정의 「Keeper · 조직」 아래 Panel Deliberation에서 먼저 변경하세요."
                 seats.ko)
            ~en:
              (Printf.sprintf
-                "Also used by %s. Change it in Patchbay panel deliberation settings first."
+                "Also used by %s. Change it in Settings, under Keepers & Organizations, Panel Deliberation."
                 seats.en))
   | Some _ when List.length settings.orders = 1 ->
       tell

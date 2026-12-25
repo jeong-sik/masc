@@ -155,7 +155,10 @@ let test_cd_operand_is_judged_by_its_path () =
       [ "cd /etc", stage ~bin_name:"cd" ~workdir [ "/etc" ]
       ; "a folder outside that is not there", script "cd /etc/masc-is-not-there && ls"
       ; ( "a path out of a folder made in the line"
-        , script "git clone https://example.com/r.git r && cd r && rm ../../../etc/passwd" )
+        , script
+            ("git clone https://example.com/r.git r && cd r && rm "
+             ^ String.concat "/" (List.init 32 (fun _ -> ".."))
+             ^ "/etc/passwd") )
       ])
 ;;
 

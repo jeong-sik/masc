@@ -38,6 +38,11 @@ let suite =
   ; dest_test "git worktree add target ignores the trailing commit-ish" [ "/tmp/wt" ]
       "git worktree add /tmp/wt my-branch"
   ; dest_test "git worktree remove target" [ "/tmp/wt" ] "git worktree remove /tmp/wt"
+  ; dest_test "a worktree is named from the folder of -C" [ "/tmp/a"; "/tmp/a/../b" ]
+      "git -C /tmp/a worktree add ../b"
+  ; dest_test "each -C from the one before, and the rest from the last"
+      [ "/tmp/a"; "/tmp/a/b"; "/tmp/a/b/.git" ]
+      "git --git-dir=.git -C /tmp/a -C b status"
   ; empty_test "git without -C or worktree-add owns nothing" "git status --short"
   ; dest_test "mkdir literal targets" [ "/tmp/a"; "/tmp/b" ] "mkdir -p /tmp/a /tmp/b"
   ; dest_test "rm flags skipped" [ "/tmp/a" ] "rm -rf /tmp/a"
@@ -100,6 +105,12 @@ let judge_suite =
   ; judge_test "the words of a comment name nothing" ~expect_ok:true
       "mkdir -p /tmp/build # see /etc/hosts"
   ; judge_test "which folder is a home is not on the line" ~expect_ok:true "cd ~ && ls"
+  ; judge_test "nor is what lies next to a folder in it" ~expect_ok:true
+      "cd ~/a && git worktree add ../b"
+  ; judge_test "a full path names the same from there" ~expect_ok:false
+      "cd ~/a && rm -rf /etc/x"
+  ; judge_test "a git folder that is not on the line is no reason to judge a name from here"
+      ~expect_ok:true "git -C ~/a --git-dir=.git status"
   ; judge_test "a cd target written as adjacent quoted pieces is judged" ~expect_ok:false
       "cd '/e'tc && ls"
   ; judge_test "a command string written as adjacent quoted pieces is the script" ~expect_ok:false
@@ -455,13 +466,13 @@ let test_a_substitution_is_judged_once_where_it_is_written () =
     (judged_by "cd /tmp/a && ksh 'cd /tmp/b; echo' $(mkdir sub)")
 ;;
 
-(* [cd -] names no folder, so what a later step names is not under one
-   called [-]. *)
+(* [cd -] names no folder, so a later step's relative path names nothing
+   either, until a [cd] says where the line stands again. *)
 let test_cd_back_names_no_folder () =
   Alcotest.(check (list string))
     "cd -"
-    [ "/tmp/a"; "b" ]
-    (judged_by "cd /tmp/a && cd - && mkdir b")
+    [ "/tmp/a"; "/tmp/b"; "/tmp/b/d" ]
+    (judged_by "cd /tmp/a && cd - && mkdir c && cd /tmp/b && mkdir d")
 ;;
 
 let judged_argv bin args =

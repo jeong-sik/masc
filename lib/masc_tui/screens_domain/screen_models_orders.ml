@@ -123,6 +123,7 @@ let lines view =
         let is_open = view.folds.unused in
         let line =
           fold view Unused_orders ~is_open
+            ~holds:(List.map (fun (o : order) -> o.name) unused)
             ~open_:(say view ~ko:"사용 중인 Keeper가 없는 순서 접기" ~en:"Hide unused orders")
             ~closed:
               (say view

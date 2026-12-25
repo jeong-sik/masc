@@ -85,14 +85,19 @@ let note (settings : Wire_models.t) = function
         (Say.make ~ko:"비워 두면 첫 모델의 이름을 사용합니다."
            ~en:"If left empty, it uses the name of the first model.")
   | Name_of_order _ | Label_of_account _ -> None
-  | Context_of_order _ ->
-      Some
-        (Say.concat ~sep:" "
-           [
-             context;
-             Say.make ~ko:"비워 두면 기본 상한을 따릅니다."
-               ~en:"If left empty, it uses the default context limit.";
-           ])
+  | Context_of_order name ->
+      let how =
+        match order_named settings name with
+        | Some { context_limit = None; window = Some window; _ } ->
+            let window = Models_words.tokens window in
+            Say.make
+              ~ko:(Printf.sprintf "지금은 %s까지 사용합니다. 줄이려면 200k처럼 입력하세요." window)
+              ~en:(Printf.sprintf "It uses up to %s now. Enter a value such as 200k for less." window)
+        | Some { context_limit = Some _; _ } | Some { window = None; _ } | None ->
+            Say.make ~ko:"비워 두면 기본 상한을 따릅니다."
+              ~en:"If left empty, it uses the default context limit."
+      in
+      Some (Say.concat ~sep:" " [ context; how ])
   | Context_of_every_order ->
       Some
         (Say.concat ~sep:" "

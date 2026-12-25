@@ -65,16 +65,23 @@ let selectable view row text =
        (fun (at, says) -> if Models_rows.equal at row then note view says else [])
        view.refused
 
-let fold view row ~is_open ~open_ ~closed =
+let fold view row ~is_open ~open_ ~closed ~holds =
   let glyph = if is_open then Glyph.Expand_open else Expand_closed in
+  let line =
+    [
+      T.gap margin;
+      T.text Faint (Glyph.to_utf8 glyph);
+      T.gap 1;
+      T.text Soft (if is_open then open_ else closed);
+    ]
+  in
+  (* As many of the names as there is room for. *)
+  let some names =
+    let is_all = List.length names = List.length holds in
+    [ T.gap 2; T.text Faint (String.concat ", " names ^ if is_all then "" else ", …") ]
+  in
   selectable view row
-    (T.line
-       [
-         T.gap margin;
-         T.text Faint (Glyph.to_utf8 glyph);
-         T.gap 1;
-         T.text Soft (if is_open then open_ else closed);
-       ])
+    (if is_open then T.line line else roomiest view line (List.map some (shorter holds)))
 
 let spaced view groups =
   match groups with

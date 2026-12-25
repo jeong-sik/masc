@@ -47,6 +47,9 @@ type wanted =
           (** The service and the model that are called, which stay in the list
               whatever the model can do. *)
       leads : string option;  (** The service whose models go first. *)
+      calls : string list;
+          (** The services that are called there already. For a name nobody lists they
+              go before the others. *)
     }
 
 val is_named_by : query:string -> service -> string -> bool

@@ -117,22 +117,25 @@ let test_a_model_with_its_effort_and_context () =
 let test_a_model_nobody_lists_and_its_service () =
   let settings = Fixture.settings in
   let model = "gpt-nova-7" in
-  let _, requests =
-    press (letters "+codex gpt-nova-7 high 300k" @ [ enter ]) (on_order "main" settings)
-  in
   let steps = specs settings "main" @ [ plain_spec ~effort:Effort_high "codex" model ] in
-  Alcotest.check sent "it is described and put in at once"
-    (writes
-       [
-         Setting
-           (Describe_model
-              {
-                service = "codex"; model; max_context = 300_000; tools_support = None;
-                efforts = None; images_support = None;
-              });
-         Set_order { order = "main"; steps; max_context = None };
-       ])
-    requests
+  let put_in text =
+    let _, requests = press (letters ("+" ^ text) @ [ enter ]) (on_order "main" settings) in
+    Alcotest.check sent "it is described and put in at once"
+      (writes
+         [
+           Setting
+             (Describe_model
+                {
+                  service = "codex"; model; max_context = 300_000; tools_support = None;
+                  efforts = None; images_support = None;
+                });
+           Set_order { order = "main"; steps; max_context = None };
+         ])
+      requests
+  in
+  put_in "codex gpt-nova-7 high 300k";
+  (* Codex is what this order calls first. *)
+  put_in "gpt-nova-7 high 300k"
 
 let test_a_name_can_end_like_an_effort () =
   let max : offer =
@@ -279,6 +282,14 @@ let test_a_keeper_goes_to_another_order () =
   Alcotest.check sent "both were found by a few letters"
     (writes [ Assign { keepers = [ "writer" ]; order = Some "reviewers" } ])
     requests
+
+let test_a_keeper_is_not_offered_the_order_it_is_on () =
+  let store, _ = press (letters "w" @ [ enter ]) (on_order "main" Fixture.settings) in
+  match open_now store with
+  | Orders { chosen; _ } ->
+      Alcotest.(check bool) "Enter goes somewhere else" true
+        (Option.is_some chosen && chosen <> Some "main")
+  | _ -> Alcotest.fail "the list of orders is not open"
 
 let test_several_keepers_go_together () =
   let settings = Fixture.settings in
@@ -645,6 +656,7 @@ let () =
           case "a job without a limit" test_a_job_is_first_told_how_long_its_answers_may_be;
           case "the values of a step" test_the_values_of_a_step_go_with_one_key;
           case "a Keeper" test_a_keeper_goes_to_another_order;
+          case "another order" test_a_keeper_is_not_offered_the_order_it_is_on;
           case "several Keepers" test_several_keepers_go_together;
           case "an account" test_an_account_moves_in_its_service;
         ] );

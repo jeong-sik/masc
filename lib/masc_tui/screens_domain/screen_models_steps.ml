@@ -8,13 +8,7 @@ module T = Screen_models_text
 type columns = {
   model : int;
   service : int option;  (** Where there is room, the service has a place of its own. *)
-  dots : int;
 }
-
-let most_dots = 8
-
-(* The accounts a step calls: none while its settings do not fit. *)
-let calls (step : step) = if Option.is_none step.refusal then step.calls else []
 
 let columns view =
   let steps = List.map (fun (_, _, step) -> step) (Models_edit.every_step view.settings) in
@@ -25,24 +19,7 @@ let columns view =
     model = column ~least:16 ~most:(if is_wide then 42 else 32) (List.map model steps);
     service =
       (if is_wide then Some (column ~least:8 ~most:18 (List.map service steps)) else None);
-    dots =
-      List.fold_left (fun w s -> Int.max w (List.length (calls s))) 1 steps
-      |> Int.min most_dots;
   }
-
-let tone_of (call : call) = Models_standing.tone ~enabled:call.enabled call.standing
-
-(* One dot for each account, or how many there are of each kind. *)
-let dots step =
-  let tones = List.map tone_of (calls step) in
-  if List.length tones <= most_dots then List.map T.dot tones
-  else
-    List.concat_map
-      (fun tone ->
-        match List.length (List.filter (( = ) tone) tones) with
-        | 0 -> []
-        | count -> [ T.dot tone; T.text Soft (string_of_int count) ])
-      [ Models_standing.Ready; Resting; Needs_person; Off ]
 
 let ink_of : Models_standing.tone -> T.ink = function
   | Ready -> Soft
@@ -82,9 +59,9 @@ let state view columns turn ~room (step : step) =
     match turn with
     | Answers { account } ->
         let now = Say.make ~ko:"현재 활성" ~en:"Active now" in
-        (* Beside several dots, whose turn it is. *)
+        (* Of several accounts, whose turn it is. *)
         let whose =
-          match calls step with
+          match step.calls with
           | [] | [ _ ] -> []
           | _ :: _ :: _ ->
               let name = Models_words.account view.settings account in
@@ -113,7 +90,7 @@ let state view columns turn ~room (step : step) =
   |> List.map one_after_another |> fitting ~room
 
 let step_line view columns row ~number ~turn (step : step) =
-  let { model; service; dots = dot_width } = columns in
+  let { model; service } = columns in
   let manner = Models_words.manner ~effort:step.spec.effort ~thinking:step.spec.thinking in
   let tone, _ = Models_standing.step ~clock:view.clock view.settings step in
   let name_ink : T.ink =
@@ -141,12 +118,10 @@ let step_line view columns row ~number ~turn (step : step) =
     | Some width ->
         [ T.cell Soft width (Models_words.service view.settings step.spec.service); T.gap 2 ]
   in
-  let dots = dots step in
-  let dots = dots @ [ T.gap (dot_width - T.width dots) ] in
   let before =
     List.concat
       [
-        [ T.gap margin; number; T.gap 2 ]; name; [ T.gap 2 ]; service; dots; [ T.gap 2 ];
+        [ T.gap margin; number; T.gap 2 ]; name; [ T.gap 2 ]; service; [ T.dot tone; T.gap 2 ];
       ]
   in
   let after = state view columns turn ~room:(view.width - T.width before) step in

@@ -219,6 +219,7 @@ let lines view =
         let is_open = view.folds.off in
         let line =
           fold view Off_services ~is_open
+            ~holds:(List.map (fun (s : service) -> s.label) off)
             ~open_:(say view ~ko:"비활성 제공자 접기" ~en:"Hide inactive providers")
             ~closed:
               (say view

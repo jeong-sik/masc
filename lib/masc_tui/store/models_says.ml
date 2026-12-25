@@ -184,14 +184,28 @@ let setting settings = function
         ~ko:(Printf.sprintf "%s 모델 설명을 삭제했습니다." model)
         ~en:(Printf.sprintf "Deleted custom metadata for %s." model)
 
+(* What was written down of a model along with the step. *)
+let with_its_size (call : Models_edit.call) says =
+  match call.describe with
+  | None -> says
+  | Some { max_context; _ } ->
+      let size = tokens max_context in
+      Say.concat ~sep:" "
+        [
+          says;
+          Say.make
+            ~ko:(Printf.sprintf "이 모델의 컨텍스트 크기는 %s 토큰입니다." size)
+            ~en:(Printf.sprintf "The context size of the model is %s tokens." size);
+        ]
+
 let saved settings : Models_edit.t -> Say.t = function
   | Set change -> setting settings change
-  | Add_step { owner; call } -> step_added owner call.spec
-  | Change_step { at; call } -> step_changed settings at call.spec
+  | Add_step { owner; call } -> with_its_size call (step_added owner call.spec)
+  | Change_step { at; call } -> with_its_size call (step_changed settings at call.spec)
   | Drop_values at -> values_dropped settings at
   | Move_step { at; by } -> step_moved settings at by
   | Remove_step at -> step_removed at
-  | New_order { name; limit = None; _ } -> order_made name
+  | New_order { name; limit = None; call } -> with_its_size call (order_made name)
   | New_order { name; limit = Some count; _ } ->
       Say.make
         ~ko:

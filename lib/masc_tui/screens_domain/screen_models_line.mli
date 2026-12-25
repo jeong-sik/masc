@@ -65,7 +65,14 @@ val note : view -> Say.t -> line list
 (** Under a line, in as many lines as it needs. *)
 
 val fold :
-  view -> Models_rows.t -> is_open:bool -> open_:string -> closed:string -> line list
+  view ->
+  Models_rows.t ->
+  is_open:bool ->
+  open_:string ->
+  closed:string ->
+  holds:string list ->
+  line list
+(** While it is closed, the names of what it holds follow. *)
 
 val spaced : view -> line list list -> line list
 (** With an empty line between them when there is room. *)

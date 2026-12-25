@@ -345,6 +345,14 @@ let empty_seat settings seat =
   in
   (not_set :: Option.to_list picked) @ Option.to_list (Models_words.seat seat).about
 
+let quiet_jobs settings =
+  let name (work : Models_rows.work) =
+    match work with
+    | Internal job -> (Models_words.job job.name).name
+    | Image_seat { seat; _ } -> (Models_words.seat seat).name
+  in
+  List.map name (Models_rows.jobs settings).quiet
+
 let of_row ~clock (settings : Wire_models.t) (row : Models_rows.t) =
   match row with
   | Without_order -> without_order settings
@@ -372,12 +380,7 @@ let of_row ~clock (settings : Wire_models.t) (row : Models_rows.t) =
   | Job name -> job settings name
   | Follows_default _ -> follows_default settings
   | Quiet_jobs ->
-      let name (work : Models_rows.work) =
-        match work with
-        | Internal job -> (Models_words.job job.name).name
-        | Image_seat { seat; _ } -> (Models_words.seat seat).name
-      in
-      let names = Say.concat ~sep:", " (List.map name (Models_rows.jobs settings).quiet) in
+      let names = Say.concat ~sep:", " (quiet_jobs settings) in
       [
         Say.make
           ~ko:(Printf.sprintf "접힌 작업: %s." names.ko)

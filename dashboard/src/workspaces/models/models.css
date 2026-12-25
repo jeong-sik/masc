@@ -201,8 +201,7 @@ button.mdl-step[data-tone="now"]:hover { background: color-mix(in oklab, var(--i
 .mdl-step[data-tone="rest"] .mdl-step-line { color: var(--warn-fg); }
 .mdl-step[data-tone="bad"] .mdl-step-line { color: var(--err-fg); }
 
-/* An account in one dot. The shape says it too: full can answer, a ring rests, a square waits for a person. */
-.mdl-dots { display: inline-flex; gap: 3px; }
+/* How an account or a step stands. The shape says it too: full can answer, a ring rests, a square waits for a person. */
 .mdl-dot {
   flex: none;
   box-sizing: border-box;

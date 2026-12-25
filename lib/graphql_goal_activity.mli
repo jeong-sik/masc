@@ -1,5 +1,5 @@
-(** Goal activity and the most recent Keeper reference are independent
-    observations. A newer task can supersede a Keeper for the first one. *)
+(** When a Goal last moved: its Tasks, its approvals, the Keepers that hold its
+    Tasks, and the Goal's own record. *)
 
 type goal_activity_source =
   | Gas_task
@@ -15,8 +15,6 @@ type goal_activity_observed_view = {
   source : goal_activity_source;
   last_activity_at : string;
   stagnation_seconds : int;
-  latest_keeper_ref : string option;
-  latest_turn_ref : int option;
 }
 
 type goal_activity_view =
@@ -26,12 +24,11 @@ type goal_activity_view =
 type keeper_event
 
 val keeper_event :
-  keeper_name:string ->
   receipt:Yojson.Safe.t option ->
-  decision:(float * int option) option ->
+  decision:float option ->
   keeper_event option
-(** Keep the newest timed activity for each linked Keeper. Unreadable time cannot advance
-    activity. A missing or ambiguous turn still leaves a timed event. *)
+(** The later of a Keeper's newest receipt end and its newest decision-record
+    time. A time that cannot be read is no activity. *)
 
 val project_activity :
   now_ts:float ->
@@ -41,4 +38,4 @@ val project_activity :
   runtime:keeper_event list ->
   goal_activity_view
 (** Compare the original times before formatting. A tie across sources is
-    [Gas_multiple]. Conflicting Keeper references leave both fields empty. *)
+    [Gas_multiple]. *)

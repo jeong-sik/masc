@@ -17,7 +17,7 @@ let error_to_string = function
   | Raised exn -> "execution writer raised: " ^ Printexc.to_string exn
 ;;
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* Kept in the journal's terminal for whoever reads the tree; nothing parses it. *)
 let cancelled_reason =

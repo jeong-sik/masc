@@ -4,7 +4,7 @@ module Reply = Music_studio_reply
 module Request = Music_studio_request
 module Store = Music_studio_store
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type t = {
   path : string;

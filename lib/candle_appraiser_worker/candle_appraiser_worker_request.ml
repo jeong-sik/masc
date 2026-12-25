@@ -2,7 +2,7 @@ module Json = Addon_records.Json
 
 type t = { id : string; mark : string; sent : Yojson.Safe.t; listed : Yojson.Safe.t; bytes : int }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let kept_text record =
   let* text = Result.map_error (fun problem -> "it cannot be kept: " ^ Json.describe problem)

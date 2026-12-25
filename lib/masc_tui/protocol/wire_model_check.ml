@@ -26,7 +26,7 @@ type outcome =
 
 type event = { step : int; outcome : outcome }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let path = "/api/v1/runtime/models/check"
 let body steps : Yojson.Safe.t = `Assoc [ ("steps", Wire_models_write.steps_json steps) ]
 

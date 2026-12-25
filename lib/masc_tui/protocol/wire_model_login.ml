@@ -18,7 +18,7 @@ type told =
 type state = Still_runs | Somebody_got_in | Nobody_got_in | Nobody_knows
 type request = Write of Wire_setup_login.setup_login_input | Stop
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let base_path = "/api/v1/setup/host-accounts/login"
 let start_path = base_path
 

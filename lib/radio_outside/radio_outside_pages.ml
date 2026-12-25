@@ -4,7 +4,7 @@ module Traffic = Radio_reports.Traffic
 module Weather = Radio_reports.Weather
 module Web = Radio_outside_web
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let page ?(headers = []) (send : Web.send) who ~seconds ~kib url =
   let unanswered why = who ^ " did not answer: " ^ why in

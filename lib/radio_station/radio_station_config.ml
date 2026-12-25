@@ -151,7 +151,7 @@ module Default = struct
   let speech_retry_seconds = 30
 end
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 open Radio_station_table
 

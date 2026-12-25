@@ -60,7 +60,7 @@ let exact_string_member key fields =
   | [] -> Error (Printf.sprintf "%s is missing" key)
   | _ :: _ :: _ -> Error (Printf.sprintf "%s is duplicated" key)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let of_value text =
   match Yojson.Safe.from_string text with

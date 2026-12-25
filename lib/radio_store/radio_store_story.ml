@@ -7,7 +7,7 @@ module Laws = Radio_news_laws
 module Signal = Radio_store_signal
 module Text = Radio_station.Text
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type feeds = (string * string list) list option
 

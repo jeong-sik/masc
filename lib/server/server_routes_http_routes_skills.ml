@@ -24,7 +24,7 @@ let parse_skill_editor_body body_str =
          (match Skill_reference.of_yojson reference_json with
           | Error _ -> Error "reference must be an exact Skill reference"
           | Ok reference ->
-            let ( let* ) = Result.bind in
+            let open Result.Syntax in
             let* source_text =
               match Json_util.assoc_member_opt "source_text" json with
               | None -> Ok None
@@ -49,7 +49,7 @@ type skill_create_body =
 let parse_skill_create_body body_str =
   Result.bind (Server_json_object_body.fields body_str) (fun fields ->
       let json = `Assoc fields in
-      let ( let* ) = Result.bind in
+      let open Result.Syntax in
       let required name =
         match Json_util.assoc_member_opt name json with
         | Some (`String value) when not (String.equal (String.trim value) "") ->

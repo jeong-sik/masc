@@ -3,7 +3,7 @@ module Pin = Addon_records_pin
 
 type t = { source_id : string; pin : Pin.t; quote : string; sha256 : string }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let kind source = Pin.kind source.pin
 
 let to_json source =

@@ -1,6 +1,6 @@
 (* See the interface. *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* docs.github.com, "Authorizing OAuth apps" and "Get the authenticated
    user", read 2026-11-06. *)

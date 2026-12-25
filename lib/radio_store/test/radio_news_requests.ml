@@ -8,7 +8,7 @@ module Laws = Radio_news_laws
 module Story = Radio_store.Story
 module Wire = Radio_store.Wire
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let nothing = Radio_shift_requests.nothing
 let or_nothing = Radio_shift_requests.or_nothing
 let or_null = Radio_shift_requests.or_null

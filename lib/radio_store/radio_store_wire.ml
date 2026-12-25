@@ -6,7 +6,7 @@ module Json = Addon_records.Json
 module Laws = Radio_news_laws
 module Story = Radio_store_story
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let change db sql values = Result.map (ignore : int -> unit) (Database.change db sql values)
 
 type copy = {

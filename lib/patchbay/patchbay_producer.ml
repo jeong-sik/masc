@@ -571,7 +571,7 @@ let kind_of : FC.module_addr -> kind = function
 (* The name of every module, output and action in the events below. *)
 let witness = "witness"
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* An event of every constructor and every way it can turn out. [slug] is
    [witness]. *)

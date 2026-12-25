@@ -5,7 +5,7 @@ module I = Patch_walk_incarnation
 module L = Patch_walk_laws
 module N = Patch_walk_names
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let schema_version = 1
 

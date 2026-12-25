@@ -1,6 +1,6 @@
 (* See the interface. *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let http_ok = 200
 
 type kept =

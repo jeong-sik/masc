@@ -5,7 +5,7 @@ module Bodies = Operator_quiz_bodies
 module Grading = Operator_quiz_grading
 open Operator_quiz_parts
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let response (answer : Event.Answer_received.t) question_id =
   match Grading.response_to answer question_id with

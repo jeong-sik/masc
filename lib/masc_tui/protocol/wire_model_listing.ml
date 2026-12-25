@@ -12,7 +12,7 @@ type model = {
 
 type answer = Models of model list | Declined of Wire_models_answer.refusal list
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let path = "/api/v1/runtime/models/listed"
 let body ~account : Yojson.Safe.t = `Assoc [ ("account", `String account) ]
 

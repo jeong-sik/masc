@@ -8,7 +8,7 @@ module Order = Radio_search_order
 module Track = Radio_station.Track
 module Yt_dlp = Radio_search_yt_dlp
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* -- Requests. -- *)
 

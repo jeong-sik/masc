@@ -5,7 +5,7 @@ type t =
   | Window of window
   | Object of (string * t) list
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let rows_per_page = 20
 let notes_per_page = 100

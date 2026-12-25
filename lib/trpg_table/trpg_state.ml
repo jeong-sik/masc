@@ -4,7 +4,7 @@ module Scenes = Trpg_scene_laws
 module Event = Trpg_event
 module Ruleset = Trpg_ruleset
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let refuse = Trpg_json.refuse
 
 type character = {

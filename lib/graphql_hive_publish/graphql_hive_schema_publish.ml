@@ -81,7 +81,7 @@ let field name = function
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 ;;
 
-let ( let* ) = Option.bind
+open Option.Syntax
 
 let string_field name json =
   match field name json with

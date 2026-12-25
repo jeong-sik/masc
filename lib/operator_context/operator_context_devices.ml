@@ -207,7 +207,7 @@ let known ~where ~what = function
   | None -> Error (Printf.sprintf "%s: unknown %s" where what)
 ;;
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let rec all = function
   | [] -> Ok []

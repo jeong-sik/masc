@@ -6,7 +6,7 @@ module Links = Radio_search.Links
 module Track = Radio_station.Track
 module Tracks = Radio_store.Tracks
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let words text = `String text
 

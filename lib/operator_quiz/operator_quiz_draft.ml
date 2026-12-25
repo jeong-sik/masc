@@ -23,7 +23,7 @@ type t = {
   reask_of : string option;
 }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* -- The author schema's shape. A missing key is named as Python's KeyError
    named it, the key in quotes. -- *)

@@ -11,7 +11,7 @@ let describe = function
 ;;
 
 let inspect base_path keeper_name before limit =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* name = Keeper_id.Keeper_name.of_string keeper_name in
   let keeper = Keeper_id.Keeper_name.to_string name in
   let* workspace =

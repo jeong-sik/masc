@@ -9,7 +9,7 @@ module Piece = Radio_store.Piece
 module Reactions = Radio_store.Reactions
 module Requests = Radio_store.Requests
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let instant_or_nothing = Radio_shift_requests.instant_or_nothing
 let nothing = Radio_shift_requests.nothing
 let or_nothing = Radio_shift_requests.or_nothing

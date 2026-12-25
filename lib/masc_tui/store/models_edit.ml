@@ -48,7 +48,7 @@ type obstacle =
   | Account_missing of { service : string; account : string }
   | Settings_moved_on
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let some_or error = function Some value -> Ok value | None -> Error error
 
 (* {1 Lists} *)

@@ -3,7 +3,7 @@
 open Authz_types
 module Presentation = Authz_credential_presentation
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type binding =
   | Session of Session_id.t

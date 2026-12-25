@@ -2,7 +2,7 @@
 
 module Layout = Runtime_account_home_layout
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* Stage 1 official-client keys carry a Claude Code home; stage 2 HTTP
    provider keys have no CLI client and take [No_home]. *)

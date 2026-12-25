@@ -38,7 +38,7 @@ let evidence_directory = "evidence"
 let sequences_directory = Lane_addon_store.sequences_directory
 let native_state_directory = Lane_addon_worker_state.native_state_directory
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let is_lower_hex = function
   | '0' .. '9' | 'a' .. 'f' -> true

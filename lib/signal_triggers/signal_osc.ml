@@ -28,7 +28,7 @@ type error =
   | Bad_element_length
   | Too_many_elements
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let padded position = (position + word - 1) land lnot (word - 1)
 
 (* _read_osc_string: the text up to the first NUL from [offset], and where

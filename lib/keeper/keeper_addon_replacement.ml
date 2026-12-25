@@ -9,7 +9,7 @@ type plan =
       revision_field : string;
     }
 
-let ( let* ) = Option.bind
+open Option.Syntax
 let require b = if b then Some () else None
 
 let fields (json:Yojson.Safe.t) = match json with

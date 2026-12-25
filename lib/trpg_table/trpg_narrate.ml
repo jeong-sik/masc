@@ -3,7 +3,7 @@ module Event = Trpg_event
 module Ruleset = Trpg_ruleset
 module Json = Addon_records.Json
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let text value : Yojson.Safe.t = `String value
 let number value : Yojson.Safe.t = `Int value

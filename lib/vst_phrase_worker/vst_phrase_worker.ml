@@ -1,6 +1,6 @@
+open Result.Syntax
 module Worker = Addon_worker
 
-let ( let* ) = Result.bind
 let lane = "phrase"
 
 (* -- What the companion wrote. A missing key reads as null. -- *)

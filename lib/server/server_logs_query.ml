@@ -146,7 +146,7 @@ let installation_conflicts t =
 ;;
 
 let read_installation_rows ~logs_dir ~now ~installation ~limit ~min_level =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   (* The sink writes [details] with the same compact encoder, so a row of
      this installation always carries [needle]; the decoded field decides. *)
   let needle = "\"installation_id\":" ^ Yojson.Safe.to_string (`String installation) in

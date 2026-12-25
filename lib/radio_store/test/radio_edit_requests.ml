@@ -5,7 +5,7 @@ module Config = Radio_station.Config
 module Edit = Radio_station.Edit
 module Table = Radio_station.Table
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let words text = `String text
 
 let value : Yojson.Safe.t -> (Edit.value, string) result = function

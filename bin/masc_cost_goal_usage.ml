@@ -70,7 +70,7 @@ let outside_window ~since ~until fields =
   | _ -> false
 
 let add_entry ~since ~until ~task_ids entries (json : Yojson.Safe.t) =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let decoded =
     let* fields = cost_fields json in
     let* row = Result.map_error Cost_ledger.decode_error_to_string (Cost_ledger.of_json json) in
@@ -111,7 +111,7 @@ let empty = { with_tokens = Task_ids.empty; unique_readings = 0; token_readings 
   conflicting_keys = 0 }
 
 let add_reading totals reading =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let totals = { totals with unique_readings = totals.unique_readings + 1 } in
   let* totals = match reading.tokens with
     | None -> Ok totals
@@ -132,7 +132,7 @@ let add_reading totals reading =
     else Error "Goal cost subtotal exceeds the supported range"
 
 let read ~base_path ~since ~until ~task_ids =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let claims = ref (Ok Inferences.empty) in
   let consume entry =
     match !claims, entry with

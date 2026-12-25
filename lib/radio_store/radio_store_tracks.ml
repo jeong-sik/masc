@@ -5,7 +5,7 @@ module Laws = Radio_catalog_laws
 module Text = Radio_station.Text
 module Track = Radio_station.Track
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type details = Radio_recording.isrc Laws.details
 type song = { place : Track.place; about : details }

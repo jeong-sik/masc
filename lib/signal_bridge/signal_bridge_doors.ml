@@ -9,7 +9,7 @@ module Text = Signal_triggers.Text
 module Websocket = Signal_triggers.Websocket
 module Wire = Signal_bridge_wire
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* -- What the client asks for. -- *)
 

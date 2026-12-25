@@ -1,4 +1,4 @@
-let ( let* ) = Result.bind
+open Result.Syntax
 let agents_directory = Filename.concat ".kimi-code" "agents"
 let file_relative_path = Filename.concat agents_directory "agent.md"
 

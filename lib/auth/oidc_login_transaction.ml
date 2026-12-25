@@ -229,7 +229,7 @@ let return_of_json (json : Yojson.Safe.t) =
   | `String label when String.equal label dashboard_label -> Some Dashboard
   | `Assoc [ "keeper", `String name; "app", `String app_id; "team", `String team ]
     when not (String.equal app_id "") ->
-    let ( let* ) = Option.bind in
+    let open Option.Syntax in
     let* engine = Result.to_option (Authz_types.Engine_name.of_string name) in
     let* team_id = Result.to_option (Authz_types.Slack_team_id.of_string team) in
     Some (Keeper (engine, { app_id; team_id }))
@@ -307,7 +307,7 @@ let optional read : Yojson.Safe.t -> _ option option = function
   | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ -> None
 ;;
 
-let ( let* ) = Option.bind
+open Option.Syntax
 
 (* Only the bytes that [json_of] wrote open under the key, so a shape that
    is not read here is a text of another build. *)

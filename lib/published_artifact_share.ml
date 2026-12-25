@@ -9,7 +9,7 @@ type t = { id : string; snapshot : snapshot; latest : receipt option }
 type error = Invalid of string | Operation_reused
 type transition = Recorded of t * receipt | Replay of receipt
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let max_safe_integer = 9_007_199_254_740_991L
 let valid_version value = value >= 0 && Int64.of_int value <= max_safe_integer
 

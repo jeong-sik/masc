@@ -2,7 +2,7 @@ module P = Patchbay_passage
 module Days = Dated_jsonl_kept_days
 module String_map = Map.Make (String)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* [masc_root] is [<base>/.masc]. *)
 let location masc_root =

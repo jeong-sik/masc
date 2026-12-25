@@ -246,7 +246,7 @@ let render_every key vars = render ~required_variables:(List.map fst vars) key v
 let confirmation_section = function
   | None -> Ok ""
   | Some { Flaw_rejection_chain.baseline; new_flaws } ->
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let* new_flaws_section =
       match new_flaws with
       | [] -> Ok ""

@@ -401,7 +401,7 @@ let published_artifact_node =
 let dashboard_gate_fields =
   Graphql_dashboard_gate.make_fields ~keeper:Graphql_entity_graph.keeper_edge
     ~authorize:(fun ctx ~parent ~field ->
-      let ( let* ) = Result.bind in
+      let open Result.Syntax in
       let* live = Graphql_field_permissions.authorize_entry ctx ~parent ~field in
       let* reader =
         match Auth_gate.holds live.Graphql_request_context.caller Masc_domain.CanAdmin, live.Graphql_request_context.reads_keeper with

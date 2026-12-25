@@ -31,7 +31,7 @@ type prompt_result = { description : string option; messages : prompt_message li
 
 module Prompt_arguments = Map.Make (String)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* A member named twice is not an answer to read one way or the other. *)
 let member key = function

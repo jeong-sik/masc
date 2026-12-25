@@ -6,7 +6,7 @@
 
 open Authz_types
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type event =
   | Fresh_bootstrap

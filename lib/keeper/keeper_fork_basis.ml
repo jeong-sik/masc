@@ -1,4 +1,4 @@
-let ( let* ) = Option.bind
+open Option.Syntax
 
 module Laws = Keeper_fork_laws
 module Membership = Workspace_goal_membership

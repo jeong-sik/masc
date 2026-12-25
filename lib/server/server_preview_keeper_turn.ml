@@ -6,7 +6,7 @@ module Login = Server_setup_account_login
 module Conversation = Server_keeper_conversation
 module E = Server_preview_keeper_error
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let max_message_bytes = 4096
 let admission_window_s = 120.0
 let ms_per_second = 1000.

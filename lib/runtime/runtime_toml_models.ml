@@ -131,7 +131,7 @@ let parse_model_capabilities ~(path : string) (tbl : Otoml.t)
     | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ | Otoml.TomlArray _
     | Otoml.TomlTableArray _ -> error path "capabilities must be a TOML table"
   in
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* () =
     match unknown_key_errors with
     | [] -> Ok ()
@@ -553,7 +553,7 @@ let parse_model_row ~(path : string) (id : string) (tbl : Otoml.t)
         ~key:Runtime_schema.explicit_context_cache_ttl_s_key
         tbl
     in
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let* tools_support = tools_support_result in
     let* thinking_support = thinking_support_result in
     let* preserve_thinking = preserve_thinking_result in

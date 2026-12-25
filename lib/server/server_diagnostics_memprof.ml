@@ -54,7 +54,7 @@ let single query name =
   | [(_, [value])] when not (String.equal value "") -> Ok (Some value)
   | _ :: _ -> Error Invalid_query
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let identity_query ~required ~stacks query =
   let allowed = List.for_all (fun (name, values) -> values<>[] && match name with

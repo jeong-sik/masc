@@ -3,7 +3,7 @@ module Feeds = Radio_reports_feeds
 module Json = Addon_records.Json
 module Text = Radio_station.Text
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type t = {
   address : string;

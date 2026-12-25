@@ -18,7 +18,7 @@ type t = {
   mutable context : (string * Yojson.Safe.t) list option;
 }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let max_reply_bytes worker = worker.max_reply_bytes
 

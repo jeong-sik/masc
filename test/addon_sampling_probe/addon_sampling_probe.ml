@@ -1,6 +1,6 @@
 module Sampling = Mcp_protocol.Sampling
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let text binding key =
   match List.assoc_opt key binding with

@@ -1,4 +1,4 @@
-open Result_syntax
+open Result.Syntax
 module Batch = Execution_batch_validation
 module Event = Execution_event
 module Frame = Execution_wal_frame

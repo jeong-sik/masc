@@ -244,7 +244,7 @@ let check_argv ~root ~checkout paths = [ "sh"; "-c"; check_script; "sh"; root; c
 
 (* --- reading the output --- *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let split_place output =
   match String.index_opt output '\000' with

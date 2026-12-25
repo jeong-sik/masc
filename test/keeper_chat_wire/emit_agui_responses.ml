@@ -5,7 +5,7 @@
    case, stops this program, so the dune rule and the case list cannot
    drift apart. *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let suffix = ".sse.gen"
 
 let case_of_target path =

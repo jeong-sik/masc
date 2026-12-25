@@ -6,7 +6,7 @@ module Laws = Kept_request_laws
 type held = (Request.t, string, Yojson.Safe.t) Laws.held
 type t = { folder : string; fsync : Unix.file_descr -> unit }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let create ?(fsync = Unix.fsync) state = { folder = Filename.concat state "requests"; fsync }
 let said result = Result.map_error Addon_records.Errors.message result
 let suffix = ".json"

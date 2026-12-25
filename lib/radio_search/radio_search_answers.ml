@@ -2,7 +2,7 @@ module Json = Addon_records.Json
 module Track = Radio_station.Track
 module Tracks = Radio_store.Tracks
 
-let ( let* ) = Option.bind
+open Option.Syntax
 
 type t = {
   song : Tracks.song;

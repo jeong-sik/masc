@@ -38,7 +38,7 @@ let docker_up ~run =
   | Ok _ -> true
   | Error () -> false
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let parse_binding : Yojson.Safe.t -> (Prerequisites.searxng_binding, unit) result =
   function

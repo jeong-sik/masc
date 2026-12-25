@@ -6,7 +6,7 @@ module Points = Radio_reports_points
 module Spoken = Radio_reports_spoken
 module Text = Radio_station.Text
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type reading = {
   point : Points.t;
@@ -55,7 +55,7 @@ type hour = {
 }
 
 let hour_of node =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* shown = Text.after "기상실황표" (String.concat "" (Json.words (Document.text_content node))) in
   match String.split_on_char '.' shown with
   | [ year; month; day; time ] ->
@@ -132,7 +132,7 @@ let asked name link =
 
 (* The point that a row is of, when its link leads to the table of this hour. *)
 let point_of times cell =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* anchor = List.nth_opt (List.rev (Document.elements_named "a" [ cell ])) 0 in
   let link = Uri.of_string (Option.value (Document.attribute "href" anchor) ~default:"") in
   match asked "tm" link, asked "stn" link with

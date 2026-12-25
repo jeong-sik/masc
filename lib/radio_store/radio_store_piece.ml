@@ -4,7 +4,7 @@ module Db = Addon_database
 module Instant = Radio_store_instant
 module Laws = Radio_panel_laws
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type kept = {
   piece : Laws.piece;

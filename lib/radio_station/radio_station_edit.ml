@@ -3,7 +3,7 @@ module Json = Addon_records.Json
 module Lines = Toml_line_editor
 module Table = Radio_station_table
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type value = Flag of bool | Number of int | Text of string
 

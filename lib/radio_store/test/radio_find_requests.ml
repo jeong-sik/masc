@@ -6,7 +6,7 @@ module Laws = Radio_catalog_laws
 module Order = Radio_search.Order
 module Track = Radio_station.Track
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let or_null shown = Option.fold ~none:`Null ~some:shown
 let words text = `String text

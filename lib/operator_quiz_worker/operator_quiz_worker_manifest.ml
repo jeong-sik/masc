@@ -1,6 +1,6 @@
 type t = { revision : string; max_reply_bytes : int; prompts : Operator_quiz.Flow.prompts }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let file read path =
   match read path with

@@ -51,7 +51,7 @@ let failure_of ~token (error : Slack_app.slack_call_error) =
 ;;
 
 let check ?(other_reservations = []) slack ~keeper_name (tokens : Server_slack_keeper_apps.tokens) =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let of_call token result =
     Result.map_error (fun error -> Token (failure_of ~token error)) result
   in

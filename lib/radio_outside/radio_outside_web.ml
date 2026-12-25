@@ -1,4 +1,4 @@
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type reply = { status : int; headers : (string * string) list; body : string }
 type send = seconds:float -> most:int -> Radio_search.Services.request -> (reply, string) result

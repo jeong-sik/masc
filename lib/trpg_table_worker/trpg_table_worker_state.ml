@@ -8,7 +8,7 @@ module Answers = Trpg_answer_laws
 module Writes = Addon_records.Writes
 module Host = Lane_addon_call_context
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type t = {
   package : Package.t;

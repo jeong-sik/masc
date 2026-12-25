@@ -4,7 +4,7 @@ module Store = Keeper_memory_postcard_store
 module Renderer = Keeper_generate_image
 module Shared = Server_keeper_memory_illustration
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type view = Scene | Image of string
 type target = { keeper : string; scene : Scene.t; view : view }

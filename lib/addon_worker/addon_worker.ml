@@ -11,7 +11,7 @@ type source = {
   snapshot : Yojson.Safe.t option;
 }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* An absent key reads as null, as Python's [dict.get] does. *)
 let field fields key = Option.value (List.assoc_opt key fields) ~default:`Null

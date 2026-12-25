@@ -1,6 +1,6 @@
 (** See [keeper_prompt_capture.mli]. *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type block =
   { id : Prompt_block_id.t

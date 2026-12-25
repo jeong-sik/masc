@@ -360,7 +360,7 @@ let close_open_turn_if_source
     (known : known_canonical)
     (closing : Objects.closing)
   =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let refs =
     let* expected =
       Keeper_id.Trace_id.of_string session_id

@@ -1,4 +1,4 @@
-let ( let* ) = Result.bind
+open Result.Syntax
 let max_string = 0xFFFF
 let nul = '\000'
 let level_separator = '/'

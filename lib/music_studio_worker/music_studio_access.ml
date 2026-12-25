@@ -4,7 +4,7 @@ module Store = Music_studio_store
 
 type t = { path : string }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let create ~beside =
   { path = Filename.concat (Filename.concat (Filename.dirname beside) "keeper-access") "grants.sqlite3" }

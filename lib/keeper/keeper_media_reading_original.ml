@@ -2,7 +2,7 @@ module History = Agent_core.History
 module Request = Keeper_sandbox_remote.Stdio_request
 module Channel = Keeper_continuation_channel
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type error =
   | Invalid_binding of string

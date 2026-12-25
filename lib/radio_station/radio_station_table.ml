@@ -1,4 +1,4 @@
-let ( let* ) = Result.bind
+open Result.Syntax
 let error form = Printf.ksprintf Result.error form
 
 (* What a TOML value is. *)

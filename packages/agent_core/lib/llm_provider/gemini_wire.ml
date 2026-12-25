@@ -153,7 +153,7 @@ let gemini_part_metadata_fields =
 ;;
 
 let validate_gemini_part_metadata ~path part =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* () =
     match Json_util.assoc_member_opt "thought" part with
     | None | Some `Null | Some (`Bool _) -> Ok ()
@@ -195,7 +195,7 @@ let validate_gemini_part_metadata ~path part =
 let gemini_supported_part_payloads = [ "text"; "functionCall"; "inlineData" ]
 
 let validate_gemini_part ~position part =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let path = Printf.sprintf "gemini.candidates[0].content.parts[%d]" position in
   let* fields =
     match part with
@@ -379,7 +379,7 @@ let gemini_optional_object ~path key json =
 ;;
 
 let validate_gemini_unsupported_part_envelope ~path fields =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* () =
     gemini_validate_allowed_fields ~path ~allowed:gemini_unsupported_part_fields fields
   in
@@ -403,7 +403,7 @@ let gemini_unsupported_part_of_json ~position part =
     (match streaming_function_call with
      | Some unsupported_part ->
        Some
-         (let ( let* ) = Result.bind in
+         (let open Result.Syntax in
           let* () =
             gemini_validate_allowed_fields
               ~path
@@ -466,7 +466,7 @@ let gemini_unsupported_part_of_json ~position part =
         | [] -> None
         | _ :: _ :: _ -> Some (Error (path ^ ":multiple_payloads"))
         | [ (Gemini_executable_code_payload, value) ] ->
-          let ( let* ) = Result.bind in
+          let open Result.Syntax in
           Some
             (let* () = validate_gemini_unsupported_part_envelope ~path fields in
              let* code_fields =
@@ -490,7 +490,7 @@ let gemini_unsupported_part_of_json ~position part =
              in
              Ok Gemini_executable_code)
         | [ (Gemini_code_execution_result_payload, value) ] ->
-          let ( let* ) = Result.bind in
+          let open Result.Syntax in
           Some
             (let* () = validate_gemini_unsupported_part_envelope ~path fields in
              let* result_fields =
@@ -520,7 +520,7 @@ let gemini_unsupported_part_of_json ~position part =
              in
              Ok Gemini_code_execution_result)
         | [ (Gemini_tool_call_payload, value) ] ->
-          let ( let* ) = Result.bind in
+          let open Result.Syntax in
           Some
             (let* () = validate_gemini_unsupported_part_envelope ~path fields in
              let tool_call_path = path ^ ".toolCall" in
@@ -539,7 +539,7 @@ let gemini_unsupported_part_of_json ~position part =
              let* () = gemini_optional_object ~path:tool_call_path "args" tool_call in
              Ok Gemini_tool_call)
         | [ (Gemini_tool_response_payload, value) ] ->
-          let ( let* ) = Result.bind in
+          let open Result.Syntax in
           Some
             (let* () = validate_gemini_unsupported_part_envelope ~path fields in
              let tool_response_path = path ^ ".toolResponse" in
@@ -568,7 +568,7 @@ let gemini_unsupported_part_of_json ~position part =
                | Gemini_audio_transcription_payload ) as kind)
             , value )
           ] ->
-          let ( let* ) = Result.bind in
+          let open Result.Syntax in
           Some
             (let* () = validate_gemini_unsupported_part_envelope ~path fields in
              let* _ =
@@ -613,7 +613,7 @@ let parse_gemini_json ~previous json =
   let read_count ~default key json =
     malformed (gemini_optional_count ~path:"gemini.usageMetadata" ~default key json)
   in
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* () =
     match json with
     | `Assoc _ -> Ok ()

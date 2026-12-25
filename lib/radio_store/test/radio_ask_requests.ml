@@ -8,7 +8,7 @@ module Services = Radio_search.Services
 module Track = Radio_station.Track
 module Tracks = Radio_store.Tracks
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let origin = "https://radio.example"
 let words text = `String text

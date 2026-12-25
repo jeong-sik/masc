@@ -8,7 +8,7 @@ module Reply = Music_studio_reply
 module Shape = Music_studio_shape
 module Tools = Music_studio_tools
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* A row stays the same as long as its fields do. *)
 type shown = { fields : (string * Yojson.Safe.t) list; row : Yojson.Safe.t }

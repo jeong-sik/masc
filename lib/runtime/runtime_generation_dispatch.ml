@@ -1,7 +1,7 @@
 module Gate = Llm_provider.Generation_dispatch
 module Journal = Runtime_dispatch_journal
 module Account = Llm_provider.Provider_config.Admission_account
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type config = {
   origin : string; authority_id : string; token_file : string;

@@ -36,7 +36,7 @@ type service = {
 type connectable = Service of service | Own_server of { connected : int }
 type t = { found : found list; connectable : connectable list }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* What a value of an enum comes with, or an error naming what is missing. *)
 let given path ~for_ = Option.to_result ~none:(Printf.sprintf "%s: missing for %s" path for_)

@@ -6,7 +6,7 @@ module Text = Radio_station.Text
 module Track = Radio_station.Track
 module Tracks = Radio_store_tracks
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* -- Words. They are compared by their letters and digits, in one case. -- *)
 

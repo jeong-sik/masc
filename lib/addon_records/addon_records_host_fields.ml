@@ -3,7 +3,7 @@ module Material = Addon_records_material
 
 type fields = (string * Yojson.Safe.t) list
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let refuse text = Error (`Invalid_result text)
 
 let obj value label =

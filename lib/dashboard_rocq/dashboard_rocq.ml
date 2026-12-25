@@ -31,7 +31,7 @@ let problem_code = function
   | Inputs_changed -> "inputs_changed"
 ;;
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let require condition = if condition then Ok () else Error Invalid_report
 
 let fields expected = function

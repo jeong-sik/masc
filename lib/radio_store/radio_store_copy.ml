@@ -2,7 +2,7 @@ module Json = Addon_records.Json
 module Story = Radio_store_story
 module Track = Radio_station.Track
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type recording = {
   track : Track.t;

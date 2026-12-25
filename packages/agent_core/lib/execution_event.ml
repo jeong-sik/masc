@@ -1,4 +1,4 @@
-open Result_syntax
+open Result.Syntax
 
 module type ID = Execution_id.S
 

@@ -1,7 +1,7 @@
 module Account = Llm_provider.Provider_config.Admission_account
 module Digest = Agent_core_sha256
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type id = string
 let id_of_string = Random_id.parse_uuid_v7

@@ -1,7 +1,7 @@
 open Wire_models
 module G = Model_settings_graphql_t
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let unknown path token = Error (Printf.sprintf "%s: unknown value %S" path token)
 
 let closed table path token =

@@ -56,7 +56,7 @@ let encode_line line =
   Yojson.Safe.to_string json ^ "\n"
 ;;
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let string_member name fields =
   match List.assoc_opt name fields with

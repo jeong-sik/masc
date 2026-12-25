@@ -9,7 +9,7 @@ module Source = Signal_bridge_source
 module Trouble = Signal_bridge_trouble
 module Web = Signal_bridge_web
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let usage = "usage: masc-addon-worker signal-hub (--config FILE | --routes JSON) [--dry-run]"
 

@@ -1,4 +1,4 @@
-let ( let* ) = Result.bind
+open Result.Syntax
 let io operation path error = `Io_error (Printf.sprintf "%s %s: %s" operation path (Unix.error_message error))
 let close descriptor = try Unix.close descriptor with Unix.Unix_error _ -> ()
 

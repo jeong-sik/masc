@@ -62,7 +62,7 @@ type answer =
   | Refused of refusal list
   | Revision_conflict
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let token_of ~field of_token token =
   match of_token token with

@@ -1,4 +1,4 @@
-open Result_syntax
+open Result.Syntax
 open Llm_provider.Types
 
 let tool_result_to_json ~tool_use_id ~content ~outcome encoded_blocks =

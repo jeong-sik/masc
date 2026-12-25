@@ -8,7 +8,7 @@ module Settings = Radio_reports.Settings
 module Traffic = Radio_reports.Traffic
 module Weather = Radio_reports.Weather
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let words text = `String text
 
 let weather (report : Weather.t) instants =

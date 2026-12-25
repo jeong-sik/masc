@@ -3,7 +3,7 @@ module Db = Addon_database
 type t = Db.db
 type writing = { file : Db.db; mutable over : bool }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* Everything but the tables SQLite keeps for itself. *)
 let ours = "name NOT LIKE 'sqlite_%'"

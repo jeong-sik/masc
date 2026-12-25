@@ -352,7 +352,7 @@ type exact_output_commit_plan =
       }
 
 let prepare_exact_output_replacement ~runtimes ~turned_off_ids ~lanes =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* catalog =
     match exact_output_resolver_catalog ~turned_off_ids ~exact_output_lane_decls:lanes runtimes with
     | Ok catalog -> Ok catalog

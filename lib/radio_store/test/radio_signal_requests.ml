@@ -8,7 +8,7 @@ module Mode = Radio_store.Mode
 module Signal = Radio_store.Signal
 module Signals = Radio_store.Signals
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let nothing = Radio_shift_requests.nothing
 let or_null = Radio_shift_requests.or_null
 let or_nothing = Radio_shift_requests.or_nothing

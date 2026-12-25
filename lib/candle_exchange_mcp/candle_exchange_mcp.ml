@@ -105,7 +105,7 @@ let escrowed_milli_for_actor ex ~corp_id ~actor_id =
        Z.zero
 
 let dispatch_tool ex ~tool_name ~args =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* fields = get_assoc args in
   match tool_of_string tool_name with
   | Some Fund_wallet ->

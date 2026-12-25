@@ -1,6 +1,6 @@
 include Addon_database
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let caught path act =
   let result = Addon_database.caught act in

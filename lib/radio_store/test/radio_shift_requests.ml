@@ -8,7 +8,7 @@ module Laws = Radio_shifts_laws
 module Shifts = Radio_store.Shifts
 module Standby = Radio_store.Standby
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let nothing result = Result.map (fun () -> `Null) result
 let or_null write = function Some value -> write value | None -> `Null
 let written value = `String value

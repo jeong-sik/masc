@@ -337,7 +337,7 @@ let run_loop_detailed
       agent
       user_blocks
   =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* user_blocks, execution_store =
     Agent_input.prepare agent ~metadata:input_metadata ~execution_store user_blocks
     |> Result.map_error detailed_error_of_core_error
@@ -891,7 +891,7 @@ module Advanced = struct
         agent
         user_blocks
     =
-    let open Result_syntax in
+    let open Result.Syntax in
     let* user_blocks, execution_store =
       Agent_input.prepare agent ~metadata:input_metadata ~execution_store user_blocks
       |> Result.map_error detailed_error_of_core_error
@@ -1008,7 +1008,7 @@ module Advanced = struct
         ~on_tool_boundary
         agent
     =
-    let open Result_syntax in
+    let open Result.Syntax in
     let* () = Agent_input.verify_continuation agent execution_store
         |> Result.map_error detailed_error_of_core_error in
     with_raw_trace_run_classified_result
@@ -1094,7 +1094,7 @@ let run_turn_stream_detailed ~sw ?clock ~on_event ?on_telemetry ?execution_store
       | `TerminalToolCompleted receipt -> Agent_lifecycle_events.Completed receipt.Terminal_tool_receipt.response
       | `ToolsExecuted -> Agent_lifecycle_events.Yielded {turn=agent.state.turn_count})
   @@ fun () ->
-  let open Result_syntax in
+  let open Result.Syntax in
   let* () = Agent_input.verify_continuation agent execution_store
       |> Result.map_error detailed_error_of_core_error in
   Agent_invocation.single_turn agent @@ fun () ->

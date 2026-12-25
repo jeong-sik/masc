@@ -505,7 +505,7 @@ let spawn_streaming_child ~sw mgr ?cwd ?env argv =
   match argv with
   | [] -> Error Empty_argv
   | executable :: _ ->
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let* stdin_w, stdin_r = child_stream ~sw ~executable in
     let* stdout_w, stdout_r = child_stream ~sw ~executable in
     let* stderr_r, stderr_w = child_pipe ~sw mgr ~executable in

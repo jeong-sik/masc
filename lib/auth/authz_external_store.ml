@@ -8,7 +8,7 @@ open Authz_types
 open Authz_records
 module Hash = Authz_record.Hash
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 module Change = struct
   type authz_event =

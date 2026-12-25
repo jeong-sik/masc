@@ -5,7 +5,7 @@ module Sample = Masc.Runtime_token_sample
 module Receipt = Masc.Runtime_sample_receipt
 module Remote = Masc_cli_runtime_config_remote
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let emit record =
   print_endline (Yojson.Safe.to_string record);

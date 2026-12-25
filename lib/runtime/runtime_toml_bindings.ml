@@ -187,7 +187,7 @@ let parse_binding_row ~(path : string) ~(spec : Runtime_schema.model_spec) (prov
   let return_progress_result =
     typed_find "a boolean" path tbl "return-progress" Otoml.get_boolean
   in
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* disable_parallel_tool_use = disable_parallel_tool_use_result in
   let* cache_retention = cache_retention_result in
   let* provider_only = provider_only_result in

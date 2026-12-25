@@ -2,7 +2,7 @@ type db = Sqlite3.db
 type value = Sqlite3.Data.t
 type row = Sqlite3.Data.t array
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let trouble db = Error (Sqlite3.errmsg db)
 let went_well db rc = if Sqlite3.Rc.is_success rc then Ok () else trouble db
 let run db sql = went_well db (Sqlite3.exec db sql)

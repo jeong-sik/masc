@@ -5,7 +5,7 @@ module Instant = Radio_store_instant
 module Laws = Radio_requests_laws
 module Piece = Radio_store_piece
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type kept = {
   id : string;

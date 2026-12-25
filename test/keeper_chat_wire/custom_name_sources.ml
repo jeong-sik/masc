@@ -18,7 +18,7 @@ type source =
       (** A frame the RunAgentInput route writes itself, from the builder it
           calls; no journal event projects to it. *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let timestamp = Agui_frame_cases.timestamp
 let run_id = Agui_frame_cases.run
 

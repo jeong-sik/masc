@@ -3,7 +3,7 @@ module Json = Addon_records.Json
 module Laws = Radio_reports_laws
 module Spoken = Radio_reports_spoken
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type condition =
   | Smooth

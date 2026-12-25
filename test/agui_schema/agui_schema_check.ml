@@ -14,7 +14,7 @@ open Agui_json_schema
 
 let event_def = "Event"
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let errorf fmt = Printf.ksprintf (fun message -> Error message) fmt
 
 let map_result f items =

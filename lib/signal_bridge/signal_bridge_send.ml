@@ -8,7 +8,7 @@ module Web = Signal_bridge_web
 module Websocket = Signal_triggers.Websocket
 module Wire = Signal_bridge_wire
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let usage = "masc-addon-worker signal-send udp HOST:PORT TEXT
        masc-addon-worker signal-send tcp HOST:PORT TEXT

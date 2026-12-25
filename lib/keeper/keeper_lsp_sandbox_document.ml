@@ -266,7 +266,7 @@ let read ~runner ~keeper_root ~path ~language ~question ~program =
         if length > document_limit
         then too_large ()
         else (
-          let ( let* ) = Result.bind in
+          let open Result.Syntax in
           let* server = server_of ~program ~server ~executable ~missing ~first_line in
           let* project = project_of ~markers ~index ~state ~found ~index_state ~server in
           let text = String.sub stdout from length in

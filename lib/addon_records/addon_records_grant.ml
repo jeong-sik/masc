@@ -3,7 +3,7 @@ module Field = Addon_records_field
 type kind = Board | Repository of string list | Wiki | Github_pulls
 type t = { source_id : string; kind : kind }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let kind_name = function
   | Board -> "board"

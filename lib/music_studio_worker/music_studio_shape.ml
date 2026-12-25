@@ -3,7 +3,7 @@ type 'a t = { schema : Yojson.Safe.t; read : string -> Yojson.Safe.t -> ('a, str
 type field = { key : string; of_ : Yojson.Safe.t; needed : bool }
 type 'a fields = { names : field list; take : given -> ('a, string) result }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let schema shape = shape.schema
 let read shape = shape.read
 

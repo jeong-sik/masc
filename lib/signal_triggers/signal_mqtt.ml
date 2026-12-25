@@ -1,4 +1,4 @@
-let ( let* ) = Result.bind
+open Result.Syntax
 let max_remaining_length = 268_435_455
 let max_packet_length = 262_144
 let max_length_bytes = 4

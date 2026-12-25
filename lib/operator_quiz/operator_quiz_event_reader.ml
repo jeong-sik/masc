@@ -3,7 +3,7 @@ module Json = Addon_records.Json
 open Operator_quiz_parts
 open Operator_quiz_event
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let refuse text = Error (`Log_error text)
 
 let rec each check = function

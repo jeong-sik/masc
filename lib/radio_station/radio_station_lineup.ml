@@ -21,7 +21,7 @@ type pop_up = {
 
 type timetable = Config.programme Laws.show list
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let plain most = Text.plain ~most
 
 let pop_up value =

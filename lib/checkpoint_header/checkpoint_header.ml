@@ -365,7 +365,7 @@ let decode_head_summary_wire (wire : string) :
     match Yojson.Safe.from_string wire with
     | exception Yojson.Json_error msg -> Error (Malformed_wire_json msg)
     | `Assoc fields ->
-        let ( let* ) = Result.bind in
+        let open Result.Syntax in
         let* schema_version = decode_int fields "schema_version" in
         let* keeper_id = decode_string fields "keeper_id" in
         let* corporation_id = decode_opt_string fields "corporation_id" in
@@ -726,7 +726,7 @@ let delivery_state_to_yojson = function
 
 let delivery_state_of_yojson = function
   | `Assoc fields ->
-      let ( let* ) = Result.bind in
+      let open Result.Syntax in
       let* status = decode_string fields "status" in
       (match status with
        | "settled" -> Ok Settled
@@ -751,7 +751,7 @@ let gate_entry_to_yojson (e : gate_entry) : Yojson.Safe.t =
 
 let gate_entry_of_yojson = function
   | `Assoc fields ->
-      let ( let* ) = Result.bind in
+      let open Result.Syntax in
       let* source_id = decode_string fields "source_id" in
       let* last_sha256 = decode_string fields "last_sha256" in
       let* observed_seq = decode_int fields "observed_seq" in

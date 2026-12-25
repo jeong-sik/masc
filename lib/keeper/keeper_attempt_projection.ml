@@ -54,7 +54,7 @@ let model_input
   =
   let open Result.Syntax in
   let compose_history =
-    Keeper_request_composition.bounded_model_input_projection
+    Keeper_request_composition.composer
       ctx
       ~state
       ~agent_cell

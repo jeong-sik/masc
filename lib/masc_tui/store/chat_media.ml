@@ -306,13 +306,9 @@ let collect_chat_media_matching ~predicate ~(model : Model.t) ~keeper =
   let rev_acc = ref [] in
   let add (img : Wire_chat_history.retained_image) =
     if predicate img then
-      let key =
-        match img.attachment_id with
-        | Some id when not (String.equal id "") -> "id:" ^ id
-        | Some _ | None -> "url:" ^ img.media_path
-      in
-      if not (Hashtbl.mem seen key) then begin
-        Hashtbl.replace seen key ();
+      let file = Wire_chat_history.retained_file img in
+      if not (Hashtbl.mem seen file) then begin
+        Hashtbl.replace seen file ();
         rev_acc := img :: !rev_acc
       end
   in

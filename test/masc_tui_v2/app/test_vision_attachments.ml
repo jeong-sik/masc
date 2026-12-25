@@ -344,7 +344,8 @@ let test_wire_fleet_bidirectional_media () =
   | Error _ -> ()
   | Ok _ -> fail "expected bare top-level masc.KEEPER_MEDIA_DELTA type to be refused");
 
-  (* Chat History: user, tool, and assistant rows all decode attachments & blocks *)
+  (* Chat history rows as the server sends them: [attachments] names a row's
+     files, and an image block names the file it shows by its path. *)
   let att_u = "att_" ^ String.make 64 '1' in
   let att_t = "att_" ^ String.make 64 '2' in
   let att_a = "att_" ^ String.make 64 '3' in
@@ -362,8 +363,8 @@ let test_wire_fleet_bidirectional_media () =
                  {"attachment_id": "%s", "url": "/api/v1/attachments/%s", "mime_type": "image/jpeg", "kind": "image", "bytes": 1200, "width": 800, "height": 600, "filename": "u.jpg"}
                ],
                "blocks": [
-                 {"t": "text", "text": "Check this"},
-                 {"t": "attachment", "attachment_id": "%s", "url": "/api/v1/attachments/%s", "mime_type": "image/jpeg"}
+                 {"t": "p", "html": "Check this"},
+                 {"t": "image", "src": "/api/v1/attachments/%s", "mimeType": "image/jpeg"}
                ]
              },
              {
@@ -371,8 +372,8 @@ let test_wire_fleet_bidirectional_media () =
                "role": "tool",
                "content": "Screenshot captured",
                "ts": 1795252005.0,
-               "blocks": [
-                 {"t": "attachment", "attachment_id": "%s", "url": "/api/v1/attachments/%s", "mime_type": "image/png", "filename": "tool.png"}
+               "attachments": [
+                 {"attachment_id": "%s", "url": "/api/v1/attachments/%s", "mime_type": "image/png", "filename": "tool.png"}
                ]
              },
              {
@@ -380,15 +381,18 @@ let test_wire_fleet_bidirectional_media () =
                "role": "assistant",
                "content": "Generated chart",
                "ts": 1795252010.0,
+               "attachments": [
+                 {"attachment_id": "%s", "url": "/api/v1/attachments/%s", "mime_type": "image/webp", "kind": "image", "bytes": 5000, "filename": "gen.webp"}
+               ],
                "blocks": [
-                 {"t": "image", "url": "/api/v1/attachments/%s", "mime_type": "image/webp", "caption": "Chart"}
+                 {"t": "image", "src": "/api/v1/attachments/%s", "cap": "Chart", "mimeType": "image/webp"}
                ]
              }
            ],
            "has_more": false,
            "next_cursor": null
          }|}
-         att_u att_u att_u att_u att_t att_t att_a)
+         att_u att_u att_u att_t att_t att_a att_a att_a)
   in
   match Wire_chat_history.decode_chat_history_page hist_json with
   | Error err -> fail ("decode_chat_history failed: " ^ err)
@@ -397,7 +401,7 @@ let test_wire_fleet_bidirectional_media () =
       let m_user = List.nth page.messages 0 in
       let m_tool = List.nth page.messages 1 in
       let m_asst = List.nth page.messages 2 in
-      check int "user row deduplicates attachments[] + blocks[]" 1
+      check int "a file named twice in the user row is one picture" 1
         (List.length m_user.retained_images);
       check (option string) "user row mime is image/jpeg" (Some "image/jpeg")
         (List.hd m_user.retained_images).mime_type;
@@ -405,10 +409,13 @@ let test_wire_fleet_bidirectional_media () =
         (List.length m_tool.retained_images);
       check string "tool row attachment path" ("/api/v1/attachments/" ^ att_t)
         (List.hd m_tool.retained_images).media_path;
-      check int "assistant row keeps image block" 1
+      check int "a file named twice in the assistant row is one picture" 1
         (List.length m_asst.retained_images);
-      check (option string) "assistant row caption" (Some "Chart")
-        (List.hd m_asst.retained_images).caption
+      let generated = List.hd m_asst.retained_images in
+      check (option string) "with the caption of its block" (Some "Chart")
+        generated.caption;
+      check (option int) "and the size of its attachment" (Some 5000)
+        generated.bytes
 
 (* --- 3. Wire_chat_journal: preserves all 4 media event types --- *)
 

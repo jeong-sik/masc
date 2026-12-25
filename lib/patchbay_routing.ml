@@ -53,7 +53,8 @@ let config_root_of (config : Workspace.config) =
 let broadcast_patchbay_updated ~effect_count:_ =
   Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
 
-(* An operator's patch refreshes the add-ons an operator Keeper may read. Any
+(* An operator's patch refreshes the add-ons an operator Keeper's turn may
+   read: the operator's own, and a person's whose Keeper its owner shares. Any
    patch may hold a refresh cable, so another patch refreshes the shared ones
    only. *)
 let caller_of_patch = function

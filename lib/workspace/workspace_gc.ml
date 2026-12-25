@@ -80,7 +80,7 @@ let archive_task_phase config {days; cutoff} =
         exhaustive match over [task_status] with no [_] catch-all, so adding a
         new status forces a compile-time decision there rather than silently
         defaulting to "archive". *)
-  let live_tasks_after_gc, archived_tasks, restored, withheld, blocked, archive_drop =
+  let live_tasks_after_gc, archived_tasks, restored, withheld, blocked, unread_rows, archive_drop =
     let lock_path = backlog_lock_path config in
     with_file_lock config lock_path (fun () ->
       (* Keep the archive snapshot and its cleanup on the same backlog
@@ -91,7 +91,8 @@ let archive_task_phase config {days; cutoff} =
         | Ok backlog -> backlog
         | Error message -> raise (Backlog_read_failed message)
       in
-      let { orphan_candidates = orphaned; live_task_ids; blocked_task_ids; withheld_open_ids } =
+      let { orphan_candidates = orphaned; live_task_ids; blocked_task_ids; withheld_open_ids
+          ; unread_rows } =
         match read_archive_for_gc config ~backlog with
         | Ok inputs -> inputs
         | Error detail -> raise (Task_archive_failed ("tasks-archive.json: " ^ detail))
@@ -173,7 +174,8 @@ let archive_task_phase config {days; cutoff} =
           orphaned
       in
       let archive_drop = drop_archive_tasks config ~ids:stale_orphan_ids in
-      live_tasks_after_gc, archived_tasks, restored, withheld_open_ids, blocked_task_ids, archive_drop)
+      live_tasks_after_gc, archived_tasks, restored, withheld_open_ids, blocked_task_ids,
+      unread_rows, archive_drop)
   in
   let stale_count = List.length archived_tasks in
   let restore_count = List.length restored in
@@ -216,8 +218,16 @@ let archive_task_phase config {days; cutoff} =
     task_results :=
       Printf.sprintf "Restored %d non-terminal task(s) from archive" restore_count
       :: !task_results;
-  if not (Task_id_set.is_empty blocked && Task_id_set.is_empty withheld) then
-    task_results := "Disputed Task identities were left in place" :: !task_results;
+  (match Task_id_set.elements (Task_id_set.union blocked withheld) with
+   | [] -> ()
+   | ids ->
+     task_results :=
+       ("Left in place, neither moved nor restored: "
+        ^ String.concat ", " (List.map (Printf.sprintf "%S") ids))
+       :: !task_results);
+  List.iter
+    (fun row -> task_results := ("Archive row does not read: " ^ row) :: !task_results)
+    unread_rows;
   live_tasks_after_gc, withheld, String.concat "\n" (List.rev !task_results)
 
 let archive_terminal_tasks config ~days () =

@@ -52,6 +52,7 @@ type archive_gc_inputs =
   ; live_task_ids : Workspace_backlog.Task_id_set.t
   ; blocked_task_ids : Workspace_backlog.Task_id_set.t
   ; withheld_open_ids : Workspace_backlog.Task_id_set.t
+  ; unread_rows : string list
   }
 
 (** Read non-terminal candidates and the set of identities GC must leave
@@ -60,8 +61,9 @@ type archive_gc_inputs =
     Repeated or invalid ids, deletion receipts and approvals awaiting
     delivery prevent a stale obligation from becoming active again.
     [withheld_open_ids] keeps every possible message reference on disputed
-    open rows and on rows that do not read as a Task. A single canonical copy
-    in each store is normal during crash recovery. *)
+    open rows and on rows that do not read as a Task. [unread_rows] says for
+    each of the latter which ids it carries and why it does not read. A single
+    canonical copy in each store is normal during crash recovery. *)
 val read_archive_for_gc :
   Workspace_utils_backend_setup.config -> backlog:backlog ->
   (archive_gc_inputs, string) result

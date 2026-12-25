@@ -43,15 +43,15 @@ type agent_meta =
 [@@deriving yojson { strict = false }, show]
 
 type agent =
-  { id : Agent_id.t option [@default None]
+  { id : Agent_id.t option
   ; name : string
-  ; agent_type : string [@default "unknown"]
+  ; agent_type : string
   ; status : agent_status
   ; capabilities : string list
-  ; current_task : string option [@default None]
+  ; current_task : string option
   ; session_bound_at : string
   ; last_seen : string
-  ; meta : agent_meta option [@default None]
+  ; meta : agent_meta option
   }
 [@@deriving show]
 
@@ -220,7 +220,8 @@ val task_status_to_yojson : task_status -> Yojson.Safe.t
 val task_status_of_yojson : Yojson.Safe.t -> (task_status, string) result
 (** Every lifecycle timestamp ([claimed_at], [started_at], [submitted_at],
     [completed_at], [cancelled_at]) must be present and RFC 3339. A missing or
-    malformed value is an [Error], never an empty or substituted time. *)
+    malformed value is an [Error], never an empty or substituted time. A
+    [notes] or [reason] that is neither a string nor null is an [Error] too. *)
 
 (** Latest recorded execution references. A Keeper session is the trace;
     direct operations can change within one trace. A batch records its
@@ -301,23 +302,22 @@ type task =
   { id : string
   ; title : string
   ; description : string
-  ; task_status : task_status [@key "status"]
-  ; priority : int [@default 3]
-  ; files : string list [@default []]
+  ; task_status : task_status
+  ; priority : int
+  ; files : string list
   ; created_at : string
-  ; created_by : string option [@default None]
-  ; predecessor_task_id : string option [@default None]
+  ; created_by : string option
+  ; predecessor_task_id : string option
         (** write-once lineage pointer to the terminal task this
             one re-runs. Set only at creation; transitions carry it through. *)
-  ; contract : task_contract option [@default None]
+  ; contract : task_contract option
   ; execution_links : task_execution_links
-        [@default no_execution_links]
         (** Runtime identifiers attached after creation by whichever execution
             picks the task up. Separate from [contract] so linking them never
             rewrites what counts as done. *)
-  ; handoff_context : stored_handoff_context option [@default None]
-  ; cycle_count : int [@default 0]
-  ; flaw_rejections : Flaw_rejection.t list [@default []]
+  ; handoff_context : stored_handoff_context option
+  ; cycle_count : int
+  ; flaw_rejections : Flaw_rejection.t list
         (** The rejections that named flaws, oldest first. *)
   }
 [@@deriving show, eq]
@@ -533,23 +533,6 @@ val backlog_of_yojson : Yojson.Safe.t -> (backlog, string) result
 (** Stored rows require exactly one nonblank string id and cannot repeat
     status, actor, lifecycle clock or verification id. Two rows with the
     same id remain visible to readers and the mutation target selector. *)
-
-type sse_session =
-  { agent_name : string
-  ; connected_at : string
-  ; last_activity : float
-  ; is_listening : bool
-  }
-[@@deriving show]
-
-type tool_result =
-  { success : bool
-  ; message : string
-  ; data : Yojson.Safe.t option [@default None]
-  }
-[@@deriving show]
-
-val tool_result_to_yojson : tool_result -> Yojson.Safe.t
 
 type tool_schema =
   { name : string

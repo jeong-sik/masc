@@ -432,7 +432,12 @@ let test_gc_retains_every_disputed_message () =
       List.map old_message [ "task-960"; "task-961"; "task-962"; "task-964" ]
     in
     let unrelated = old_message "task-963" in
-    ignore (Workspace.gc config ~days:1 ());
+    let summary = Workspace.gc config ~days:1 () in
+    List.iter
+      (fun id ->
+         Alcotest.(check bool) ("the result names " ^ id) true
+           (String_util.contains_substring summary id))
+      [ "task-960"; "task-961"; "task-962"; "task-964" ];
     Alcotest.(check bool) "messages for all disputed identities" true
       (List.for_all Sys.file_exists messages);
     Alcotest.(check bool) "other messages expired" false (Sys.file_exists unrelated);

@@ -507,7 +507,8 @@ let task_status_of_yojson json =
           with
           | Error detail, _ | Ok _, Error detail -> Error detail
           | Ok assignee, Ok completed_at ->
-            Ok (Done { assignee; completed_at; notes = opt (row_key Notes) }))
+            Json_decode_fields.optional_string_field json (row_key Notes)
+            |> Result.map (fun notes -> Done { assignee; completed_at; notes }))
        | Some Task_status_tag.Awaiting_verification ->
          (* A submission has one meaning: completion. A row carrying another
             intent must not be silently reinterpreted on a direct server start
@@ -543,9 +544,9 @@ let task_status_of_yojson json =
           with
           | Error detail, _ | Ok _, Error detail -> Error detail
           | Ok cancelled_by, Ok cancelled_at ->
-            Ok
-              (Cancelled
-                 { cancelled_by; cancelled_at; reason = opt (row_key Reason) }))
+            Json_decode_fields.optional_string_field json (row_key Reason)
+            |> Result.map (fun reason ->
+              Cancelled { cancelled_by; cancelled_at; reason }))
        | None -> Error ("Unknown task status: " ^ status_raw))
   with e -> Error (Printexc.to_string e)
 
@@ -664,25 +665,25 @@ type task = {
   id: string;
   title: string;
   description: string;
-  task_status: task_status; [@key "status"]
-  priority: int; [@default 3]
-  files: string list; [@default []]
+  task_status: task_status;
+  priority: int;
+  files: string list;
   created_at: string;
-  created_by: string option; [@default None]
+  created_by: string option;
   (* write-once lineage pointer to the terminal task this one
      re-runs. Set only at creation (masc_add_task); every transition carries
      it through unchanged. Distinct from goal linkage (many-to-many side
      registry). *)
-  predecessor_task_id: string option; [@default None]
-  contract: task_contract option; [@default None]
+  predecessor_task_id: string option;
+  contract: task_contract option;
   (* Runtime identifiers attached after the task is created, by whichever
      execution picks it up. Separate from [contract] so linking them never
      touches what counts as done. *)
-  execution_links: task_execution_links; [@default no_execution_links]
-  handoff_context: stored_handoff_context option; [@default None]
-  cycle_count: int; [@default 0]
+  execution_links: task_execution_links;
+  handoff_context: stored_handoff_context option;
+  cycle_count: int;
   (* The rejections that named flaws, oldest first. A release keeps them. *)
-  flaw_rejections: Flaw_rejection.t list; [@default []]
+  flaw_rejections: Flaw_rejection.t list;
 } [@@deriving show, eq]
 
 type task_claim_block =
@@ -1357,30 +1358,6 @@ let backlog_of_yojson = function
       (Printf.sprintf
          "backlog must be an object, got %s"
          (Yojson.Safe.to_string other))
-
-(** SSE Session info (for tracking connected agents) *)
-type sse_session = {
-  agent_name: string;
-  connected_at: string;
-  last_activity: float; (* Unix timestamp for easy comparison *)
-  is_listening: bool;
-} [@@deriving show]
-
-(** MCP Tool result *)
-type tool_result = {
-  success: bool;
-  message: string;
-  data: Yojson.Safe.t option; [@default None]
-} [@@deriving show]
-
-let tool_result_to_yojson r =
-  let base = [
-    ("success", `Bool r.success);
-    ("message", `String r.message);
-  ] in
-  match r.data with
-  | Some d -> `Assoc (base @ [("data", d)])
-  | None -> `Assoc base
 
 (** Tool schema for MCP *)
 type tool_schema = {

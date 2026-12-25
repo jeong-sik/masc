@@ -483,6 +483,7 @@ describe('A stored reference in the chat tool card', () => {
         const params = new URL(url, 'http://localhost').searchParams
         return artifact(params.get('offset'), params.get('source_id'))
       }
+      if (url.includes('/waiting-inventory')) return jsonResponse({ total_row_count: 0, oldest_age_seconds: null, rows: [] })
       return jsonResponse({})
     }))
     return routes

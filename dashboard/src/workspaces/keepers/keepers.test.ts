@@ -2469,6 +2469,53 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(chat.getByText(/Pending request 7/)).toBeTruthy()
   })
 
+  it('says that what waits could not be read, and keeps the list from before as such', async () => {
+    let observer: ReadableStreamDefaultController<Uint8Array> | undefined
+    const row = { source: 'event_queue_pending', waiting_on: 'board_signal', what: 'Board 알림 대기', next_action: '', since: null, due_at: null }
+    const list = (rows: readonly object[]) => Response.json({ total_row_count: rows.length, oldest_age_seconds: null, rows })
+    // One row without what it waits on makes the whole list unreadable.
+    const answers = [
+      () => list([row, { ...row, waiting_on: undefined }]),
+      () => list([row]),
+      () => Response.json({ error: 'inventory is away' }, { status: 500 }),
+      () => Response.json({ error: 'not yours' }, { status: 403 }),
+    ]
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/auth/events') {
+        return new Response(new ReadableStream({ start(c) { observer = c } }), { headers: observerHeaders })
+      }
+      if (url.includes('/waiting-inventory')) return answers.shift()!()
+      if (url.includes('/chat/operations')) return Response.json(queuedOperations())
+      return Response.json({ messages: [], has_more: false, next_cursor: null })
+    }))
+    const stream = startObserverStream({ autoReconnect: false, fetchImpl: globalThis.fetch })
+    try {
+      await waitFor(() => expect(observerConnected.value).toBe(true))
+      const chat = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+      const change = () => observer!.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({
+        type: 'keeper_waiting_inventory_changed', keeper_name: 'code-reviewer-sister', queue_kind: 'event_queue',
+      })}\n\n`))
+      const problem = () => chat.queryByTestId('chat-waiting-problem')?.textContent?.trim()
+      const strip = () => chat.queryByTestId('chat-waiting-strip')
+
+      await waitFor(() => expect(problem()).toMatch(/^기다리는 일을 읽지 못했습니다/))
+      expect(strip()).toBeNull()
+      change()
+      await waitFor(() => expect(strip()?.textContent).toContain('Board 알림 대기'))
+      expect(problem()).toBeUndefined()
+      change()
+      await waitFor(() => expect(problem()).toBe('기다리는 일을 읽지 못했습니다: inventory is away 아래는 그 전에 읽은 목록입니다.'))
+      expect(strip()?.textContent).toContain('Board 알림 대기')
+      // Who may no longer read the list does not keep it.
+      change()
+      await waitFor(() => expect(strip()).toBeNull())
+      expect(problem()).toBe('기다리는 일을 읽지 못했습니다: not yours')
+    } finally {
+      await finishObserver(observer, stream)
+    }
+  })
+
   it('does not flash an empty queue strip open during background observer queue refreshes', async () => {
     let observerCtrl: ReadableStreamDefaultController<Uint8Array> | undefined
     const encoder = new TextEncoder()

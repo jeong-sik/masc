@@ -2,8 +2,6 @@ open Test_graphql_api_fixture
 
 module Graphql_field_permissions = Masc.Graphql_field_permissions
 
-module Graphql_mounted_fields = Masc.Graphql_mounted_fields
-
 module Graphql_node_ref = Masc.Graphql_node_ref
 module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate

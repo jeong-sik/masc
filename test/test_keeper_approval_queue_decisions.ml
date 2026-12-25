@@ -398,6 +398,7 @@ let test_expired_rule_reapproval_reaches_gate_and_http_readback () =
          | Gate.Deferred { approval_id; reason = Gate.Human_requested; _ } -> approval_id
          | Gate.Deferred _ -> Alcotest.fail "Manual request used a different reason"
          | Gate.Allow _ -> Alcotest.fail "expired or absent rule authorized the request"
+         | Gate.Refused _ -> Alcotest.fail "a tool cable stopped the call"
          | Gate.Unavailable reason -> Alcotest.fail (Gate.unavailable_reason_to_string reason)
        in
        let approve ~created_by ~id expires_at =
@@ -472,6 +473,7 @@ let test_expired_rule_reapproval_reaches_gate_and_http_readback () =
          Alcotest.(check string) "Gate honors the renewed exact rule" rule_id applied_id
        | Gate.Allow _ -> Alcotest.fail "Gate used a broader authorization"
        | Gate.Deferred _ -> Alcotest.fail "renewed exact rule still deferred"
+       | Gate.Refused _ -> Alcotest.fail "a tool cable stopped the call"
        | Gate.Unavailable reason -> Alcotest.fail (Gate.unavailable_reason_to_string reason))
 ;;
 
@@ -690,6 +692,7 @@ let test_cycle_grant_uses_exact_effect_and_is_consumed_once () =
        let source_of = function
          | Gate.Allow { source; _ } -> source
          | Gate.Deferred _ -> Alcotest.fail "keeper Always Allow unexpectedly deferred"
+         | Gate.Refused _ -> Alcotest.fail "a tool cable stopped the call"
          | Gate.Unavailable reason ->
            Alcotest.fail (Gate.unavailable_reason_to_string reason)
        in
@@ -709,7 +712,8 @@ let test_cycle_grant_uses_exact_effect_and_is_consumed_once () =
         | Gate.Workspace_always_allow
         | Gate.Readonly_sandbox
         | Gate.Local_output
-        | Gate.Observed_in_box _ ->
+        | Gate.Observed_in_box _
+        | Gate.Judged_by_cable _ ->
           Alcotest.fail "different exact input consumed the grant");
        (match
           Gate.decide
@@ -728,7 +732,8 @@ let test_cycle_grant_uses_exact_effect_and_is_consumed_once () =
         | Gate.Workspace_always_allow
         | Gate.Readonly_sandbox
         | Gate.Local_output
-        | Gate.Observed_in_box _ ->
+        | Gate.Observed_in_box _
+        | Gate.Judged_by_cable _ ->
           Alcotest.fail "exact effect did not consume its one-shot grant");
        (match
           Gate.decide
@@ -743,7 +748,8 @@ let test_cycle_grant_uses_exact_effect_and_is_consumed_once () =
         | Gate.Workspace_always_allow
         | Gate.Readonly_sandbox
         | Gate.Local_output
-        | Gate.Observed_in_box _ ->
+        | Gate.Observed_in_box _
+        | Gate.Judged_by_cable _ ->
           Alcotest.fail "one-shot grant was consumed more than once");
        AQ.For_testing.reset_runtime_state ();
        let _ = install_exn ~base_path in
@@ -899,9 +905,15 @@ let test_default_auto_judge_defers_without_blocking () =
          reject_and_cleanup ~base_path approval_id
        | Gate.Deferred { reason = Gate.Judge_requested; _ } ->
          Alcotest.fail "test unexpectedly has a running server Auto Judge context"
-       | Gate.Deferred { reason = (Gate.Human_requested | Gate.Mode_state_invalid _); _ } ->
+       | Gate.Deferred
+           { reason =
+               ( Gate.Human_requested | Gate.Mode_state_invalid _ | Gate.Already_asked
+               | Gate.Cable_handover _ )
+           ; _
+           } ->
          Alcotest.fail "default Gate mode did not select Auto Judge"
        | Gate.Allow _ -> Alcotest.fail "default Auto Judge allowed without a verdict"
+       | Gate.Refused _ -> Alcotest.fail "a tool cable stopped the call"
        | Gate.Unavailable reason ->
          Alcotest.fail (Gate.unavailable_reason_to_string reason))
 ;;
@@ -948,7 +960,7 @@ let test_unavailable_cycle_grant_never_falls_through () =
           Alcotest.fail "unconsumed grant failure fell through to Always Allow"
         | Gate.Deferred _ ->
           Alcotest.fail "unconsumed grant failure created a second approval"
-        | Gate.Unavailable _ ->
+        | Gate.Refused _ | Gate.Unavailable _ ->
           Alcotest.fail "unexpected unavailable reason for unreadable grant");
        ignore (install_exn ~base_path);
        (match Gate.decide ~cycle_grant:grant ~keeper_always_allow:false request with
@@ -956,6 +968,7 @@ let test_unavailable_cycle_grant_never_falls_through () =
           Alcotest.(check string) "grant remains unconsumed" approval_id actual
         | Gate.Allow _ -> Alcotest.fail "restored exact grant used the wrong source"
         | Gate.Deferred _ -> Alcotest.fail "restored exact grant did not authorize"
+        | Gate.Refused _ -> Alcotest.fail "a tool cable stopped the call"
         | Gate.Unavailable reason ->
           Alcotest.fail (Gate.unavailable_reason_to_string reason));
        drop_resolution ~base_path ~keeper_name resolution)

@@ -77,7 +77,7 @@ let request ~base_path ~keeper_name ~input : Gate.request =
 let pending_approval request =
   match Gate.decide ~keeper_always_allow:false request with
   | Gate.Deferred { approval_id; reason = Gate.Human_requested; _ } -> approval_id
-  | Gate.Deferred _ | Gate.Allow _ | Gate.Unavailable _ ->
+  | Gate.Deferred _ | Gate.Allow _ | Gate.Refused _ | Gate.Unavailable _ ->
     Alcotest.fail "the Manual workspace did not ask for an approval"
 ;;
 
@@ -133,13 +133,13 @@ let pending_ids ~base_path =
 let expect_allow id = function
   | Gate.Allow { source = Gate.One_shot_resolution actual; _ } ->
     Alcotest.(check string) "the carried approval authorized the run" id actual
-  | Gate.Allow _ | Gate.Deferred _ | Gate.Unavailable _ ->
+  | Gate.Allow _ | Gate.Deferred _ | Gate.Refused _ | Gate.Unavailable _ ->
     Alcotest.fail "the carried grant did not authorize its own request"
 ;;
 
 let expect_new_approval what = function
   | Gate.Deferred { reason = Gate.Human_requested; _ } -> ()
-  | Gate.Allow _ | Gate.Deferred _ | Gate.Unavailable _ -> Alcotest.fail what
+  | Gate.Allow _ | Gate.Deferred _ | Gate.Refused _ | Gate.Unavailable _ -> Alcotest.fail what
 ;;
 
 let test_carried_grant_authorizes_one_matching_decision () =
@@ -184,7 +184,7 @@ let test_carried_grant_ignores_another_request () =
     (match Gate.decide ~cycle_grant:carried ~keeper_always_allow:false other_keeper with
      | Gate.Allow { source = Gate.One_shot_resolution _; _ } ->
        Alcotest.fail "another Keeper used the carried approval"
-     | Gate.Allow _ | Gate.Deferred _ | Gate.Unavailable _ -> ());
+     | Gate.Allow _ | Gate.Deferred _ | Gate.Refused _ | Gate.Unavailable _ -> ());
     expect_allow id (Gate.decide ~cycle_grant:carried ~keeper_always_allow:false req))
 ;;
 

@@ -127,8 +127,16 @@ val audit_allow :
   ?decision_source:Keeper_approval_queue_rules_types.decision_source ->
   authorization_source -> Keeper_approval.Audit.receipt
 
+val open_request :
+  request ->
+  (Keeper_approval_queue_result.pending_submission option,
+   Keeper_approval_queue_result.storage_error)
+  result
+(** The approval onto which {!submit} would fold this request. *)
+
 val submit :
   ?observation:Keeper_approval_queue_rules_types.observed_refusal ->
+  ?cable_handover:Keeper_approval_queue_rules_types.cable_handover ->
   request ->
   (Keeper_approval_queue_result.pending_submission,
    Keeper_approval_queue_result.storage_error)

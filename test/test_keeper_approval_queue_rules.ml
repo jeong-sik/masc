@@ -171,6 +171,7 @@ let test_gate_allows_only_the_exact_persisted_rule () =
          check string "exact rule id" rule.id rule_id
        | Gate.Allow _ -> fail "Gate used a broader Always Allowed source"
        | Gate.Deferred _ -> fail "exact Always Allowed rule unexpectedly deferred"
+       | Gate.Refused _ -> fail "a tool cable stopped the call"
        | Gate.Unavailable reason ->
          fail (Gate.unavailable_reason_to_string reason))
 ;;
@@ -1194,6 +1195,7 @@ let test_manual_mode_continues_when_rule_store_is_unavailable () =
    | Gate.Deferred { reason = Gate.Human_requested; _ } -> ()
    | Gate.Deferred _ -> fail "Manual mode used the wrong deferred reason"
    | Gate.Allow _ -> fail "Manual mode allowed after exact-rule storage failure"
+   | Gate.Refused _ -> fail "a tool cable stopped the call"
    | Gate.Unavailable reason ->
      fail
        ("exact-rule storage failure blocked Manual HITL: "
@@ -1220,6 +1222,7 @@ let test_auto_judge_continues_when_rule_store_is_unavailable () =
     ()
   | Gate.Deferred _ -> fail "default Auto Judge used a non-judge deferred reason"
   | Gate.Allow _ -> fail "Auto Judge allowed without a judgment"
+  | Gate.Refused _ -> fail "a tool cable stopped the call"
   | Gate.Unavailable reason ->
     fail
       ("exact-rule storage failure blocked Auto Judge: "
@@ -1238,6 +1241,7 @@ let test_invalid_mode_continues_to_explicit_defer_when_rule_store_is_unavailable
     check bool "invalid mode detail is explicit" true (String.trim detail <> "")
   | Gate.Deferred _ -> fail "invalid mode used the wrong deferred reason"
   | Gate.Allow _ -> fail "invalid mode allowed after rule storage failure"
+  | Gate.Refused _ -> fail "a tool cable stopped the call"
   | Gate.Unavailable reason ->
     fail
       ("exact-rule storage failure hid the invalid mode: "
@@ -1262,6 +1266,7 @@ let test_gate_allows_unexpired_exact_rule () =
     check string "unexpired exact rule id" rule.id rule_id
   | Gate.Allow _ -> fail "Gate used a broader Always Allowed source"
   | Gate.Deferred _ -> fail "unexpired exact rule unexpectedly deferred"
+  | Gate.Refused _ -> fail "a tool cable stopped the call"
   | Gate.Unavailable reason -> fail (Gate.unavailable_reason_to_string reason)
 ;;
 
@@ -1284,6 +1289,7 @@ let test_gate_defers_and_observes_expired_exact_rule () =
    | Gate.Deferred { reason = Gate.Human_requested; _ } -> ()
    | Gate.Deferred _ -> fail "expired exact rule used the wrong deferred reason"
    | Gate.Allow _ -> fail "expired exact rule still authorized the request"
+   | Gate.Refused _ -> fail "a tool cable stopped the call"
    | Gate.Unavailable reason ->
      fail
        ("expired exact rule blocked Manual HITL: "
@@ -1313,6 +1319,7 @@ let test_keeper_always_allow_does_not_depend_on_rule_store () =
        | Gate.Allow { source = Gate.Keeper_always_allow; _ } -> ()
        | Gate.Allow _ -> fail "unexpected Always Allowed source"
        | Gate.Deferred _ -> fail "Keeper Always Allowed unexpectedly deferred"
+       | Gate.Refused _ -> fail "a tool cable stopped the call"
        | Gate.Unavailable reason -> fail (Gate.unavailable_reason_to_string reason))
 ;;
 
@@ -1330,6 +1337,7 @@ let test_workspace_always_allow_does_not_depend_on_rule_store () =
        | Gate.Allow { source = Gate.Workspace_always_allow; _ } -> ()
        | Gate.Allow _ -> fail "unexpected Always Allowed source"
        | Gate.Deferred _ -> fail "workspace Always Allowed unexpectedly deferred"
+       | Gate.Refused _ -> fail "a tool cable stopped the call"
        | Gate.Unavailable reason -> fail (Gate.unavailable_reason_to_string reason))
 ;;
 

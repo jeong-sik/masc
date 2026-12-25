@@ -496,9 +496,17 @@ let handle_content_with_endpoint
                   ~context:(`Assoc [ "path", `String target ])
                   ()
                 |> Keeper_gate_deferred_payload.to_execution
+              | Ok (Keeper_gate.Refused refusal) ->
+                Keeper_tool_execution.failure
+                  ~class_:(Keeper_gate_refusal.failure_class refusal)
+                  ~effect_disposition:Tool_result.Proven_pre_effect
+                  (error_json
+                     ~fields:(("path", `String target) :: Keeper_gate_refusal.fields refusal)
+                     (Keeper_gate_refusal.message refusal))
               | Ok (Keeper_gate.Unavailable reason) ->
                 Keeper_tool_execution.failure
                   ~class_:Tool_result.Dependency_unavailable
+                  ~effect_disposition:Tool_result.Proven_pre_effect
                   (error_json
                      ~fields:
                        [ "path", `String target

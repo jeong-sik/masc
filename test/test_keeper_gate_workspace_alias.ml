@@ -49,6 +49,7 @@ let manual_approval request decide =
   | Gate.Deferred { approval_id; reason = Gate.Human_requested; _ } -> approval_id
   | Gate.Deferred _ -> Alcotest.fail "canonical manual mode did not govern the alias request"
   | Gate.Allow _ -> Alcotest.fail "manual approval was bypassed"
+  | Gate.Refused _ -> Alcotest.fail "a tool cable stopped the call"
   | Gate.Unavailable reason -> Alcotest.fail (Gate.unavailable_reason_to_string reason)
 ;;
 
@@ -104,7 +105,7 @@ let test_alias_consumes_one_exact_grant () =
     (match Gate.decide ~cycle_grant:grant ~keeper_always_allow:false { req with base_path = alias } with
      | Gate.Allow { source = Gate.One_shot_resolution consumed; _ } ->
        Alcotest.(check string) "alias consumes the original approval" id consumed
-     | Gate.Allow _ | Gate.Deferred _ | Gate.Unavailable _ -> Alcotest.fail "alias lost its canonical one-shot grant");
+     | Gate.Allow _ | Gate.Deferred _ | Gate.Refused _ | Gate.Unavailable _ -> Alcotest.fail "alias lost its canonical one-shot grant");
     Alcotest.(check bool) "grant consumption is committed" false (unspent ~base_path id);
     let rows = Keeper_approval.Audit.read_recent ~base_path () |> get Keeper_approval.Audit.read_error_to_string in
     let event_count event = List.filter (fun row ->
@@ -138,13 +139,13 @@ let test_execute_network_change_spends_the_replaced_approval () =
     let changed = { req with input = make_input Network.Network_inherit args } in
     (match Gate.decide ~cycle_grant:grant ~keeper_always_allow:false changed with
      | Gate.Deferred { reason = Gate.Human_requested; _ } -> ()
-     | Gate.Allow _ | Gate.Deferred _ | Gate.Unavailable _ ->
+     | Gate.Allow _ | Gate.Deferred _ | Gate.Refused _ | Gate.Unavailable _ ->
        Alcotest.fail "changed network condition used the old approval");
     Alcotest.(check bool) "the replaced approval is spent" false (unspent ~base_path id);
     let replayed = { req with input = make_input Network.Network_none args } in
     match Gate.decide ~cycle_grant:grant ~keeper_always_allow:false replayed with
     | Gate.Deferred { reason = Gate.Human_requested; _ } -> ()
-    | Gate.Allow _ | Gate.Deferred _ | Gate.Unavailable _ ->
+    | Gate.Allow _ | Gate.Deferred _ | Gate.Refused _ | Gate.Unavailable _ ->
       Alcotest.fail "one approval let two calls start")
 ;;
 
@@ -183,7 +184,7 @@ let test_alias_reads_the_canonical_exact_rule () =
     match Gate.decide ~keeper_always_allow:false { req with base_path = alias } with
     | Gate.Allow { source = Gate.Exact_always_rule actual; _ } ->
       Alcotest.(check string) "alias uses the original persisted exact rule" rule.id actual
-    | Gate.Allow _ | Gate.Deferred _ | Gate.Unavailable _ ->
+    | Gate.Allow _ | Gate.Deferred _ | Gate.Refused _ | Gate.Unavailable _ ->
       Alcotest.fail "alias did not read its canonical exact-rule store")
 ;;
 

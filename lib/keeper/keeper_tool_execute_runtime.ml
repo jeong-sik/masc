@@ -336,7 +336,8 @@ let secret_files_for_source ~source ~observed ~prepare =
   | Keeper_gate.Keeper_always_allow
   | Keeper_gate.Workspace_always_allow
   | Keeper_gate.Readonly_sandbox
-  | Keeper_gate.Local_output -> prepare ()
+  | Keeper_gate.Local_output
+  | Keeper_gate.Judged_by_cable _ -> prepare ()
 ;;
 
 module For_testing = struct
@@ -1057,6 +1058,11 @@ let handle_tool_execute_typed
              ~context:(`Assoc (typed_context_fields () @ observation_fields))
              ()
            |> Keeper_gate_deferred_payload.to_execution
+         | Keeper_gate.Refused refusal ->
+           typed_error_json
+             ~class_:(Keeper_gate_refusal.failure_class refusal)
+             ~extra_fields:(("code", `String "gate_refused") :: Keeper_gate_refusal.fields refusal)
+             (Keeper_gate_refusal.message refusal)
          | Keeper_gate.Unavailable reason ->
            typed_error_json
              ~class_:Tool_result.Dependency_unavailable
@@ -1381,7 +1387,8 @@ let handle_tool_execute_typed
             let dispatch_receipts = match authorization.source with
               | Keeper_gate.Observed_in_box _ -> receipts
               | One_shot_resolution _ | Exact_always_rule _ | Keeper_always_allow
-              | Workspace_always_allow | Readonly_sandbox | Local_output ->
+              | Workspace_always_allow | Readonly_sandbox | Local_output
+              | Judged_by_cable _ ->
                 List.drop prior_receipt_count receipts
             in
             let observation = command_observation dispatch_receipts in

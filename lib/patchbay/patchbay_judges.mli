@@ -51,3 +51,6 @@ type silence =
       (** The accounts of all its models are at a limit, or wait for a time that
           their provider stated. *)
   | No_verdict  (** No model gave a verdict that can be read. *)
+
+val silence_name : silence -> string
+(** The constructor in lower snake case, for an answer that a program reads. *)

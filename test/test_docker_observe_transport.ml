@@ -65,7 +65,7 @@ let run ~base_path ~container ~missing_container ~receipt_path ~workdir =
       | Gate.Allow { source = (Gate.Observed_in_box _ as source); _ } -> source
       | Gate.Allow _ -> fail (label ^ ": static classification replaced execution evidence")
       | Gate.Deferred _ -> fail (label ^ ": waited for Judge")
-      | Gate.Unavailable _ -> fail (label ^ ": Gate unavailable") in
+      | Gate.Refused _ | Gate.Unavailable _ -> fail (label ^ ": Gate unavailable") in
     let result = match Stage.dispatch_authorized ~source ~on_output_chunk:(fun _ -> ())
       ~dispatch:(fun () -> fail "observed result was replayed") with
       | Ok result -> result | Error _ -> fail "execution failed before payload" in
@@ -128,7 +128,7 @@ let run ~base_path ~container ~missing_container ~receipt_path ~workdir =
     ; continuation_channel = None; sandbox_profile = Some Keeper_types_profile_sandbox.Docker } in
   (match Gate.decide ~keeper_always_allow:false ~observe:(Stage.observe stage) request with
    | Gate.Deferred _ -> ()
-   | Gate.Allow _ | Gate.Unavailable _ -> fail "missing shim did not retain ordinary permission handling");
+   | Gate.Allow _ | Gate.Refused _ | Gate.Unavailable _ -> fail "missing shim did not retain ordinary permission handling");
   check bool "no invented receipt for missing shim" true (!unsupported_receipts = []);
   rows := `Assoc ["scenario", `String "missing_shim"; "payload_dispatches", `Int 0;
     "outcome", `String "ordinary_gate_deferred"] :: !rows;

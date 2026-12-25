@@ -762,7 +762,7 @@ tools-support = false
           |> Option.get in
         match request_review ~cycle_grant () with
         | Masc.Keeper_gate.Allow _ -> ()
-        | Masc.Keeper_gate.Deferred _ | Masc.Keeper_gate.Unavailable _ ->
+        | Masc.Keeper_gate.Deferred _ | Masc.Keeper_gate.Refused _ | Masc.Keeper_gate.Unavailable _ ->
           fail "the run that goes on lost the approval of its call");
       (* A used approval is settled however the run ends. An unused one is
          closed by a run that was answered and has nothing left to do. *)

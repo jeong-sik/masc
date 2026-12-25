@@ -122,5 +122,6 @@ let dispatch_authorized ~source ~on_output_chunk ~dispatch =
   | Keeper_gate.Keeper_always_allow
   | Keeper_gate.Workspace_always_allow
   | Keeper_gate.Readonly_sandbox
-  | Keeper_gate.Local_output -> dispatch ()
+  | Keeper_gate.Local_output
+  | Keeper_gate.Judged_by_cable _ -> dispatch ()
 ;;

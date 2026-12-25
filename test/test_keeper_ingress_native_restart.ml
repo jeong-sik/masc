@@ -276,7 +276,7 @@ let approval_path root = Filename.concat root "approval-id"
 let stop_for_review ~config ~session_dir root =
   let approval_id = match Keeper_gate.decide_review ~authorize (reviewed_call root) with
     | Ok (Keeper_gate.Deferred {approval_id; _}) -> approval_id
-    | Ok (Keeper_gate.Allow _ | Keeper_gate.Unavailable _) | Error _ -> fail "the call asked for no review" in
+    | Ok (Keeper_gate.Allow _ | Keeper_gate.Refused _ | Keeper_gate.Unavailable _) | Error _ -> fail "the call asked for no review" in
   let saved = Checkpoint.load_agent_core_exact_snapshot ~session_dir ~session_id
     |> require "saved history" |> Checkpoint.exact_snapshot_checkpoint in
   let frame = Keeper_repetition_snapshot.admit Keeper_repetition_snapshot.empty
@@ -316,7 +316,7 @@ let make_reviewed_call root =
   let cycle_grant = Keeper_gate.cycle_grant_of_resolution resolution |> Option.get in
   match Keeper_gate.decide_review ~cycle_grant ~authorize (reviewed_call root) with
   | Ok (Keeper_gate.Allow _) -> ()
-  | Ok (Keeper_gate.Deferred _ | Keeper_gate.Unavailable _) | Error _ -> fail "the approved call was refused"
+  | Ok (Keeper_gate.Deferred _ | Keeper_gate.Refused _ | Keeper_gate.Unavailable _) | Error _ -> fail "the approved call was refused"
 
 let run_phase ?(empty_terminal = false) ?(approved = false) ~child ~cut root =
   let fresh = child || empty_terminal in

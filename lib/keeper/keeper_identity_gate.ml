@@ -182,7 +182,7 @@ let decide
   in
   (match decision with
    | Keeper_gate.Deferred { approval_id; _ } -> observe ~approval_id
-   | Allow _ | Unavailable _ -> ());
+   | Allow _ | Refused _ | Unavailable _ -> ());
   decision
 ;;
 
@@ -484,6 +484,20 @@ let agent_tool
                Yojson.Safe.to_string (Keeper_gate_deferred_payload.data payload)
            ; content_blocks = None; _meta = None
            }
+       | Keeper_gate.Refused refusal ->
+         let class_ = Keeper_gate_refusal.failure_class refusal in
+         observe
+           (observed_failure
+              ~tool_name
+              ~start_time
+              ~class_
+              ~effect_disposition:Tool_result.Proven_pre_effect);
+         Error
+           { Agent_core.Types.message = Keeper_gate_refusal.payload refusal
+           ; recoverable = true
+           ; error_class =
+               Some (Tool_projection.agent_core_error_class_of_tool_failure_class class_)
+           }
        | Keeper_gate.Unavailable reason ->
          observe
            (observed_failure
@@ -615,6 +629,7 @@ let replay_call_with_outcome
             ~reason
             ~audit_receipts
             ())
+     | Keeper_gate.Refused refusal -> Keeper_gate_refusal.to_execution refusal
      | Keeper_gate.Unavailable reason ->
        Keeper_tool_execution.failure
          ~class_:Tool_result.Dependency_unavailable

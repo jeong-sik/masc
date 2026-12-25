@@ -122,6 +122,15 @@ type boxed_execution =
     return. [Observe] reaches this state only on exit 0. [Guest_local] reaches
     it for every process status: guest writes may already have landed. *)
 
+(** A call that a patch's tool cable took from the Gate mode (RFC
+    a-patch-chooses-what-sits-in-an-agent-core-hook §2.3). *)
+type taken_call =
+  { patch_id : string
+  ; cable_id : string
+  ; judge_id : string  (** The judge of the patch that the cable names. *)
+  ; call_id : string  (** What the passage record calls it. *)
+  }
+
 type authorization_source =
   | One_shot_resolution of string
   | Exact_always_rule of string
@@ -151,6 +160,9 @@ type authorization_source =
           asked; the audit row names which box it was. A [Guest_local] failure
           is returned as a failed process result too, without whole-call
           replay: an arbitrary script may already have changed the tree. *)
+  | Judged_by_cable of taken_call
+      (** The cable's judge read the call and let it run, whatever the mode
+          is. *)
 
 (* The closed reading of the shim's refusal, the same type the approval row
    stores. The child names which of its rules could not be installed over the
@@ -214,6 +226,13 @@ type deferred_reason =
   | Judge_requested
   | Auto_judge_unavailable of string
   | Mode_state_invalid of string
+  | Already_asked
+      (** This very call has an approval of the same request that waits for its
+          answer or that is not spent yet. Nothing new was asked, and the judge
+          of a tool cable does not read the call again: the approval runs it. *)
+  | Cable_handover of Keeper_approval_queue_rules_types.cable_handover
+      (** The tool cable left the call to a person. The row says the same, so
+          the Auto Judge does not take it. *)
 
 type unavailable_reason =
   | Human_review_required
@@ -229,6 +248,19 @@ type unavailable_reason =
     [Agent_core.Types.Unknown] -- an uncertain outcome, next to a message
     saying the effect was not executed. *)
 
+(** A call that the tool cable took and that does not run. Nobody is asked and
+    nothing waits: the Keeper that made the call learns why in the same turn.
+    The note of a judge that stopped it is in [stop]. *)
+type refusal =
+  { taken : taken_call
+  ; stop :
+      ( Patchbay_passage.not_delivered
+        , Patch_walk_laws.block_reason
+        , string
+        , Patchbay_judges.silence )
+        Tool_cable_laws.call_stop
+  }
+
 type decision =
   | Allow of authorization
   | Deferred of
@@ -237,6 +269,7 @@ type decision =
       ; reason : deferred_reason
       ; audit_receipts : Keeper_approval.Audit.receipt list
       }
+  | Refused of refusal
   | Unavailable of unavailable_reason
 
 type auto_judge_completion_rejection =

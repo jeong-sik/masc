@@ -80,6 +80,7 @@ let authorization_source_to_string = function
   | Readonly_sandbox -> "readonly_sandbox"
   | Local_output -> "local_output"
   | Observed_in_box _ -> "observed_in_box"
+  | Judged_by_cable _ -> "judged_by_cable"
 ;;
 
 let deferred_reason_to_string = function
@@ -91,6 +92,10 @@ let deferred_reason_to_string = function
   | Mode_state_invalid _ ->
     Keeper_approval_queue_rules_types.summary_attempt_pre_worker_unavailable_code_to_string
       Keeper_approval_queue_rules_types.Summary_pre_worker_mode_state_invalid
+  | Already_asked -> "already_asked"
+  | Cable_handover Keeper_approval_queue_rules_types.Patches_unread -> "patches_unread"
+  | Cable_handover (Keeper_approval_queue_rules_types.Judge_asks _) ->
+    "judge_asks_a_person"
 ;;
 
 let unavailable_reason_to_string = function
@@ -101,6 +106,33 @@ let unavailable_reason_to_string = function
     Keeper_approval_queue_result.grant_error_to_string error
   | Approval_grant_consumption_in_progress approval_id ->
     Printf.sprintf "approval %s is being consumed" approval_id
+;;
+
+let taken_call_fields { patch_id; cable_id; judge_id; call_id } =
+  [ "patch_id", `String patch_id
+  ; "cable_id", `String cable_id
+  ; "judge_id", `String judge_id
+  ; "call_id", `String call_id
+  ]
+;;
+
+let stop_fields = function
+  | Tool_cable_laws.Stop_closed reason ->
+    [ "reason", `String "cable_closed"
+    ; "closed", `String (Patchbay_passage.not_delivered_to_string reason)
+    ]
+  | Tool_cable_laws.Stop_judged (reason, note) ->
+    [ "reason", `String "stopped_by_judge"
+    ; "stopped_for", `String (Patch_walk_names.block_reason_name reason)
+    ; "note", `String note
+    ]
+  | Tool_cable_laws.Stop_unjudged silence ->
+    [ "reason", `String "unjudged"
+    ; "silence", `String (Patchbay_judges.silence_name silence)
+    ]
+  | Tool_cable_laws.Stop_path_changed -> [ "reason", `String "cable_changed" ]
+  | Tool_cable_laws.Stop_path_unread ->
+    [ "reason", `String "patches_unread_after_judgment" ]
 ;;
 
 let source_fields = function
@@ -125,6 +157,8 @@ let source_fields = function
     ; ( "observation_run"
       , `String (Keeper_types_profile_sandbox.observation_run_to_string run) )
     ]
+  | Judged_by_cable taken ->
+    ("authorization_source", `String "judged_by_cable") :: taken_call_fields taken
 ;;
 
 let audit_receipts_to_yojson receipts =
@@ -134,6 +168,7 @@ let audit_receipts_to_yojson receipts =
 let authorization_subject_id = function
   | One_shot_resolution approval_id -> Some approval_id
   | Exact_always_rule rule_id -> Some rule_id
+  | Judged_by_cable { call_id; _ } -> Some call_id
   | Keeper_always_allow
   | Workspace_always_allow
   | Readonly_sandbox
@@ -155,7 +190,16 @@ let decision_to_yojson = function
       | Mode_state_invalid detail -> [ "mode_read_error", `String detail ]
       | Auto_judge_unavailable detail ->
         [ "auto_judge_error", `String detail ]
-      | Human_requested | Judge_requested -> []
+      | Cable_handover
+          (Keeper_approval_queue_rules_types.Judge_asks { patch_id; judge_id; note }) ->
+        [ "patch_id", `String patch_id
+        ; "judge_id", `String judge_id
+        ; "note", `String note
+        ]
+      | Human_requested
+      | Judge_requested
+      | Already_asked
+      | Cable_handover Keeper_approval_queue_rules_types.Patches_unread -> []
     in
     (* Host replay, stated where the model reads it: without
        this line the payload reads as a plain block and the model
@@ -187,6 +231,9 @@ let decision_to_yojson = function
        ; "audit_receipts", audit_receipts_to_yojson audit_receipts
        ]
        @ detail)
+  | Refused { taken; stop } ->
+    `Assoc
+      (("decision", `String "refused") :: (stop_fields stop @ taken_call_fields taken))
   | Unavailable reason ->
     `Assoc
       [ "decision", `String "unavailable"

@@ -321,7 +321,7 @@ let execute_through_gate
        | Ok result -> Some result
        | Error _ -> fail "the real Execute dispatcher rejected the authorised request")
     | Gate.Deferred _ -> None
-    | Gate.Unavailable _ -> fail "Gate persistence was unavailable"
+    | Gate.Refused _ | Gate.Unavailable _ -> fail "Gate persistence was unavailable"
   in
   let pending =
     match Masc.Keeper_approval_queue.pending_count_for_keeper_in_workspace
@@ -429,7 +429,7 @@ let test_unverified_microvm_guest_local_reaches_the_judge_without_running () =
   check bool "no result was fabricated" true (result = None && chunks = []);
   match decision with
   | Gate.Deferred _ -> ()
-  | Gate.Allow _ | Gate.Unavailable _ -> fail "unverified guest-local execution did not defer"
+  | Gate.Allow _ | Gate.Refused _ | Gate.Unavailable _ -> fail "unverified guest-local execution did not defer"
 ;;
 
 let test_approved_effect_replay_consumes_one_exact_grant () =
@@ -505,7 +505,7 @@ let test_effect_capable_auto_request_waits_and_runs_once_after_approval () =
   check bool "no output before judgment" false (Sys.file_exists output_path);
   check bool "no premature result" true (Option.is_none result);
   let approval_id = match first with Gate.Deferred { approval_id; _ } -> approval_id
-    | Gate.Allow _ | Gate.Unavailable _ -> fail "effect-capable command bypassed judgment" in
+    | Gate.Allow _ | Gate.Refused _ | Gate.Unavailable _ -> fail "effect-capable command bypassed judgment" in
   (match AQ.resolve_with_policy ~base_path ~id:approval_id
       ~decision:Keeper_approval_queue_rules_types.Decision.Approve
       ~source:Keeper_approval_queue_rules_types.Human_operator () with
@@ -524,7 +524,7 @@ let test_effect_capable_auto_request_waits_and_runs_once_after_approval () =
   (match decision with
    | Gate.Allow { source = Gate.One_shot_resolution id; _ } ->
      check string "the grant belongs to this request" approval_id id
-   | Gate.Allow _ | Gate.Deferred _ | Gate.Unavailable _ -> fail "the exact grant did not authorize execution");
+   | Gate.Allow _ | Gate.Deferred _ | Gate.Refused _ | Gate.Unavailable _ -> fail "the exact grant did not authorize execution");
   check string "the approved effect reached the output" "one\ntwo\n" (Fs_compat.load_file output_path);
   let _, result, count, _, _ = execute ~cycle_grant:grant () in
   check int "the consumed grant cannot run the command again" 0 count;
@@ -610,7 +610,7 @@ let test_observed_capture_is_returned_without_second_child () =
                ~dispatch:(fun () -> dispatch target) with
        | Ok result -> result
        | Error _ -> fail "observed capture was rejected")
-    | Gate.Allow _ | Gate.Deferred _ | Gate.Unavailable _ ->
+    | Gate.Allow _ | Gate.Deferred _ | Gate.Refused _ | Gate.Unavailable _ ->
       fail "successful observation was not used as the authorization source"
   in
   check int "one actual child execution" 1 !dispatch_count;
@@ -724,7 +724,7 @@ let require_boxed_git ~run ~argv base_path =
    | Gate.Allow { source; _ } ->
      failf "Git effects were assumed static: %s" (Gate.authorization_source_to_string source)
    | Gate.Deferred _ -> fail "successful Git observation paid a Judge turn"
-   | Gate.Unavailable _ -> fail "Git scenario gate persistence failed");
+   | Gate.Refused _ | Gate.Unavailable _ -> fail "Git scenario gate persistence failed");
   check int "one execution, no replay" 1 count;
   check int "no Judge queue entry" 0 pending;
   match result with

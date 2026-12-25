@@ -1092,7 +1092,7 @@ let test_consumed_without_outcome_is_terminal_indeterminate () =
             request
         with
         | Masc.Keeper_gate.Allow _ -> ()
-        | Masc.Keeper_gate.Deferred _ | Masc.Keeper_gate.Unavailable _ ->
+        | Masc.Keeper_gate.Deferred _ | Masc.Keeper_gate.Refused _ | Masc.Keeper_gate.Unavailable _ ->
           fail "crash-gap fixture did not consume its approval");
        let restarted_grant =
          match Masc.Keeper_gate.cycle_grant_of_resolution resolution with
@@ -1176,7 +1176,7 @@ let test_interrupted_review_leaves_the_approval_of_a_post () =
        let approval_id =
          match Masc.Keeper_gate.decide ~keeper_always_allow:false request with
          | Masc.Keeper_gate.Deferred { approval_id; _ } -> approval_id
-         | Masc.Keeper_gate.Allow _ | Masc.Keeper_gate.Unavailable _ ->
+         | Masc.Keeper_gate.Allow _ | Masc.Keeper_gate.Refused _ | Masc.Keeper_gate.Unavailable _ ->
            fail "the post did not wait for a person"
        in
        (match
@@ -1282,7 +1282,7 @@ let test_unsupported_approved_operation_retains_exact_model_issued_path () =
              request
          with
          | Masc.Keeper_gate.Deferred { approval_id; _ } -> approval_id
-         | Masc.Keeper_gate.Allow _ | Masc.Keeper_gate.Unavailable _ ->
+         | Masc.Keeper_gate.Allow _ | Masc.Keeper_gate.Refused _ | Masc.Keeper_gate.Unavailable _ ->
            fail "unsupported replay fixture did not defer"
        in
        (match

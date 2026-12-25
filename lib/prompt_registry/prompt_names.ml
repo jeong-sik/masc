@@ -678,6 +678,16 @@ let keeper_tool_filesystem_patch_source_changed =
   "keeper.tool_filesystem.patch_source_changed"
 ;;
 
+(* keeper.gate_cable.* — why a patch's tool cable did not let a call run. *)
+let keeper_gate_cable_changed = "keeper.gate_cable.changed"
+let keeper_gate_cable_closed = "keeper.gate_cable.closed"
+let keeper_gate_cable_stopped = "keeper.gate_cable.stopped"
+let keeper_gate_cable_unjudged_every_model_resting =
+  "keeper.gate_cable.unjudged.every_model_resting"
+let keeper_gate_cable_unjudged_no_verdict = "keeper.gate_cable.unjudged.no_verdict"
+let keeper_gate_cable_unjudged_nobody_to_ask = "keeper.gate_cable.unjudged.nobody_to_ask"
+let keeper_gate_cable_unread = "keeper.gate_cable.unread"
+
 (* keeper.gate_replay.* — one slot per replay resolution state; composed per
    state arm, never one shared template. *)
 let keeper_gate_replay_resolution_consumed_without_outcome =

@@ -94,6 +94,11 @@ val failure_next_move : Tool_result.tool_failure_class -> string option
     ([config/prompts/tool_failure.<class>.md]); [None] when that asset is
     absent from every source, which is logged. *)
 
+val agent_core_error_class_of_tool_failure_class :
+  Tool_result.tool_failure_class -> Agent_core.Types.tool_error_class
+(** The class a tool answers with when it hands AGENT_CORE an error itself
+    instead of a {!Tool_result.result}. *)
+
 val fits_inline :
   model_projection:Tool_output.model_projection -> Tool_result.result -> bool
 (** Whether a result whose data names no artifact reaches the model whole

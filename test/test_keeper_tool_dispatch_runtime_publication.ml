@@ -1523,6 +1523,7 @@ let test_native_filesystem_approval_preserves_producer_boundary () =
       | Masc.Keeper_gate.Deferred { approval_id; _ } ->
           check bool "durable approval identity exists" true (String.length approval_id > 0)
       | Masc.Keeper_gate.Allow _ -> fail "Manual Gate authorized an unapproved external effect"
+      | Masc.Keeper_gate.Refused _ -> fail "a tool cable stopped the call"
       | Masc.Keeper_gate.Unavailable reason -> fail (Masc.Keeper_gate.unavailable_reason_to_string reason))
 ;;
 
@@ -1864,6 +1865,7 @@ let test_binary_write_reference_survives_replay () =
          base_path=config.base_path; causal_context=None; task_id=None; continuation_channel=None} with
       | Masc.Keeper_gate.Deferred {approval_id; _} -> approval_id
       | Masc.Keeper_gate.Allow _ -> fail "binary approval unexpectedly allowed"
+      | Masc.Keeper_gate.Refused _ -> fail "a tool cable stopped the call"
       | Masc.Keeper_gate.Unavailable reason -> fail (Masc.Keeper_gate.unavailable_reason_to_string reason) in
     check bool "deferred file absent" false (Sys.file_exists target);
     Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();

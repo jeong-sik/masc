@@ -267,6 +267,7 @@ let test_mixed_hitl_board_origin_keeps_exact_grant_separate () =
        let deferred_id = function
          | Gate.Deferred {approval_id;_} -> approval_id
          | Gate.Allow _ -> Alcotest.fail "new effect unexpectedly allowed"
+         | Gate.Refused _ -> Alcotest.fail "a tool cable stopped the call"
          | Gate.Unavailable error -> Alcotest.fail (Gate.unavailable_reason_to_string error) in
        let id_b = decide (current 2) input_b |> deferred_id in
        Alcotest.(check bool) "new nonmatching B never folds onto A" true (id_a <> id_b);
@@ -279,6 +280,7 @@ let test_mixed_hitl_board_origin_keeps_exact_grant_separate () =
        AQ.For_testing.reset_runtime_state ();
        (match decide (current 2) input_a with
         | Gate.Unavailable (Gate.Approval_grant_unavailable _) -> ()
+        | Gate.Refused _ -> Alcotest.fail "a tool cable stopped the call"
         | Gate.Unavailable ((Gate.Human_review_required | Gate.Queue_storage_unavailable _
                              | Gate.Approval_grant_consumption_in_progress _) as error) ->
           Alcotest.fail (Gate.unavailable_reason_to_string error)
@@ -291,8 +293,10 @@ let test_mixed_hitl_board_origin_keeps_exact_grant_separate () =
        (match decide (current 3) input_a with
         | Gate.Allow {source=Gate.One_shot_resolution id;_} -> Alcotest.(check string) "exact A consumed once" id_a id
         | Gate.Allow {source=(Gate.Exact_always_rule _ | Gate.Keeper_always_allow | Gate.Workspace_always_allow
-            | Gate.Readonly_sandbox | Gate.Local_output | Gate.Observed_in_box _);_}
+            | Gate.Readonly_sandbox | Gate.Local_output | Gate.Observed_in_box _
+            | Gate.Judged_by_cable _);_}
         | Gate.Deferred _ -> Alcotest.fail "exact A lost original grant"
+        | Gate.Refused _ -> Alcotest.fail "a tool cable stopped the call"
         | Gate.Unavailable error -> Alcotest.fail (Gate.unavailable_reason_to_string error));
        (match AQ.observe_waiting_request ~base_path ~id:id_a with
         | Ok (Some observed) -> Alcotest.(check yojson) "grant retains original A origin"

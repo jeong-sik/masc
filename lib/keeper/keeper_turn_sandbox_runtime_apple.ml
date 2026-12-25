@@ -8,6 +8,7 @@ open Keeper_turn_sandbox_runtime_container
 open Keeper_turn_sandbox_runtime_work_volume
 open Keeper_turn_sandbox_runtime_start_failure
 open Keeper_turn_sandbox_runtime_remote_endpoint
+open Keeper_turn_sandbox_runtime_volume_removal
 
 type apple_guest_observation =
   | Apple_absent
@@ -242,6 +243,23 @@ let prepare_apple_first_handoff ~timeout_sec (t : t) snapshot ~container_name =
    | Some _ | None ->
      Error (Adopted_guest_volume_unverified "microvm guest readiness changed during build preparation"))
 
+(* A guest still up for a removed Keeper of this name has that Keeper's files
+   mounted. A record that cannot be read does not stop a running guest: the
+   next boot refuses on it. *)
+let holds_removed_keeper_files (t : t) =
+  let base_path = t.config.base_path and keeper_name = t.meta.name in
+  match Keeper_microvm_volume_record.load ~base_path ~keeper_name with
+  | Ok record -> Option.is_some (Keeper_microvm_volume_record.removal_pending ~base_path record)
+  | Error detail ->
+    Log.Keeper.warn ~keeper_name "running guest kept without its volume record: %s" detail;
+    false
+;;
+
+let note_volume_in_use (t : t) ~volume =
+  Keeper_microvm_volume_record.note_in_use ~base_path:t.config.base_path
+    ~keeper_name:t.meta.name ~created_at:t.meta.created_at ~volume
+;;
+
 let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
   let open Result.Syntax in
   let module Store = Keeper_microvm_github_identity in
@@ -334,6 +352,11 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
              ~connect_budget_sec:(float_of_int Keeper_sandbox_microvm.remote_connect_timeout_sec)
              ~budget_sec:timeout_sec
          with
+         | Keeper_microvm_agent_socket.Agent_answered when holds_removed_keeper_files t ->
+           Log.Keeper.info
+             "microvm guest replaced instead of adopted keeper=%s name=%s: it holds a removed Keeper's files"
+             t.meta.name container_name;
+           Ok `Boot
          | Keeper_microvm_agent_socket.Agent_answered -> Ok `Adopt
          | Keeper_microvm_agent_socket.Agent_unusable reason ->
            (* The Boot arm verifies the mounted shim before it stops this
@@ -349,7 +372,16 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
   match decision with
   | `Adopt ->
     (match stored with
-     | Ok (Some snapshot) -> adopt snapshot
+     | Ok (Some snapshot) ->
+       (* The guest already runs on this volume, so a record that cannot be
+          written does not stop it. *)
+       Option.iter
+         (fun volume ->
+            match note_volume_in_use t ~volume with
+            | Ok () -> ()
+            | Error detail -> Log.Keeper.warn ~keeper_name:t.meta.name "%s" detail)
+         adoption_work_volume_name;
+       adopt snapshot
      | Ok None -> Error (Github_identity_invalid "validated guest identity is missing")
      | Error error -> Error (Guest_identity_store_unavailable error))
   | `Boot ->
@@ -408,6 +440,13 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
     else
       let* () = Keeper_sandbox_microvm.image_present_for backend ~name:t.meta.sandbox_image
           ~image ~timeout_sec |> Result.map_error (fun detail -> Guest_provisions_unavailable detail) in
+      let* () =
+        finish_apple_volume_removal_with
+          ~run:(fun ~timeout_sec argv -> run_argv_with_status_split ~timeout_sec argv)
+          ~timeout_sec ~base_path:t.config.base_path ~keeper_name:t.meta.name
+          ~sandbox_image:image
+        |> Result.map_error (fun detail -> Guest_provisions_unavailable detail)
+      in
       let* apple_volumes =
         resolve_apple_volume_names
           ~base_path:t.config.base_path ~keeper_name:t.meta.name ~timeout_sec
@@ -424,6 +463,8 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
       in
       let* () = Plan.validate plan |> Result.map_error (fun errors -> Invalid_boot_plan errors) in
       let* _provisions = microvm_guest_provisions ~apple_volumes t ~backend ~shim ~timeout_sec
+        |> Result.map_error (fun detail -> Guest_provisions_unavailable detail) in
+      let* () = note_volume_in_use t ~volume:work_volume_name
         |> Result.map_error (fun detail -> Guest_provisions_unavailable detail) in
       Eio.Switch.run @@ fun boot_sw ->
       let rollback_policy_network = ref None in

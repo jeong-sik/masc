@@ -77,6 +77,7 @@
   keeper_turn_sandbox_runtime_start_failure
   keeper_turn_sandbox_runtime_process_bound
   keeper_turn_sandbox_runtime_remote_endpoint
+  keeper_turn_sandbox_runtime_volume_removal
   keeper_turn_sandbox_runtime_apple
   keeper_turn_sandbox_runtime_teardown
   keeper_turn_sandbox_runtime_start
@@ -125,6 +126,7 @@
   keeper_sandbox_microvm_guest_argv
   keeper_sandbox_microvm_work_volume
   keeper_sandbox_microvm_shim
+  keeper_microvm_volume_record
   keeper_sandbox_microvm_volume_probe
   keeper_sandbox_microvm_volume_claim_scripts
   keeper_sandbox_microvm_volume_claims

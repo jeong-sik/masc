@@ -266,6 +266,11 @@ val microvm_identity_dir : base_path:string -> backend:string -> string
 (** [<base_path>/.masc/microvm/identity/<backend>/]. The caller supplies the
     canonical backend spelling; this leaf resolver does not select a runtime. *)
 
+val microvm_volume_record_dir : base_path:string -> backend:string -> string
+(** [<base_path>/.masc/microvm/volumes/<backend>/]. One file per Keeper that
+    says which work volume it last used. Removing a Keeper does not remove
+    this directory. *)
+
 val microvm_agent_socket_dir : base_path:string -> string
 (** [<base_path>/.masc/microvm/agent/]. The host ends of the sockets Apple
     [container] publishes for guest agents. A process that can connect to one

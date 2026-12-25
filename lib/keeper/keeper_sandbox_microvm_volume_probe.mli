@@ -80,8 +80,10 @@ val resolve_apple_volume_names_with :
 (** Which volumes this workspace's Keeper mounts on Apple: the
     workspace-scoped work volume when it exists, else the legacy work volume
     when that exists, else the scoped one a fresh boot creates. The build
-    volume is the workspace-scoped one in every case. A failed probe is an
-    [Error], never absence. This names volumes; it does not establish who else
+    volume is the workspace-scoped one in every case. The legacy volume is
+    passed over when {!Keeper_microvm_volume_record} says a removed Keeper of
+    this name left it. A failed probe or an unreadable record is an [Error],
+    never absence. This names volumes; it does not establish who else
     uses a legacy one. *)
 
 val resolve_apple_volume_names :

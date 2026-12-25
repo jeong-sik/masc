@@ -83,7 +83,10 @@ let read config directory name =
   Runtime.read_declaration ~access:Lane_addon_sources.Operator_configuration ~config (`Assoc ["source_path",`String (Filename.concat directory name)]) |> unwrap
 let save config args = Runtime.save_declaration ~access:Lane_addon_sources.Operator_configuration ~config args |> unwrap
 let inspect config = Runtime.dispatch ~config ~operation:Lane_addon_operation.Inspect (`Assoc []) |> runtime_result
-let reconcile config directory = Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> runtime_result
+let reconcile config directory =
+  Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> runtime_result;
+  Lane_addon_snapshot.configuration_json (Lane_addon_instance.manager config)
+    ~access:Lane_addon_sources.Operator_configuration
 let live config = inspect config |> list "instances" |> List.filter (fun item -> text "kind" (member "phase" item) <> "detached")
 let one_live config = match live config with [entry] -> entry | _ -> fail "expected one active installation"
 let await clock predicate =

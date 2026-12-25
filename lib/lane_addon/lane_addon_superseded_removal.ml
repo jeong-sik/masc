@@ -1,21 +1,22 @@
 open Result.Syntax
+module String_set = Lane_addon_inventory.String_set
 
 (* RFC-0497 layer one: what section 4.1 would delete from one whole reading,
-   with the instances this process holds or cleans up now. *)
-let superseded_count m (reading : Lane_addon_retained_binding.retained_reading) =
+   with the instances this process holds or cleans up at [now]. *)
+let superseded_count ~now ~(held : Lane_addon_inventory.held) (reading : Lane_addon_retained_binding.retained_reading) =
   Lane_addon_superseded.plan
-    ~now_ms:(Int64.of_float (Time_compat.now () *. 1000.))
-    ~live:(fun id -> Hashtbl.mem m.Lane_addon_instance.entries id || Hashtbl.mem m.Lane_addon_instance.recovering id)
+    ~now_ms:(Int64.of_float (now *. 1000.))
+    ~live:(fun id -> String_set.mem id held.running || String_set.mem id held.recovering)
     ~owner_faulted:(fun (o : Lane_addon_superseded.owner) ->
       Lane_addon_retained_binding.blocking_faults ~id:o.id ~source_path:o.source_path reading.Lane_addon_retained_binding.faults <> [])
     (List.map (fun (binding : Lane_addon_retained_binding.retained_binding) ->
        binding.Lane_addon_retained_binding.superseded) reading.Lane_addon_retained_binding.readable)
 (* What one configuration pass removes, planned
    under the configuration lock from the folders listed before [reading] and
-   the instances this process holds at that moment. *)
+   the instances this process held after it. *)
 type superseded_removal = { bindings : string list; folders : Lane_addon_store.instance_folder list }
 let no_removal = { bindings = []; folders = [] }
-let superseded_removal m ~folders ~(reading : Lane_addon_retained_binding.retained_reading) (count : Lane_addon_superseded.count) =
+let superseded_removal ~(held : Lane_addon_inventory.held) ~folders ~(reading : Lane_addon_retained_binding.retained_reading) (count : Lane_addon_superseded.count) =
   let leaving = Hashtbl.create (List.length count.eligible) in
   List.iter (fun id -> Hashtbl.replace leaving id ()) count.eligible;
   let kept = List.fold_left (fun kept (binding : Lane_addon_retained_binding.retained_binding) ->
@@ -29,7 +30,7 @@ let superseded_removal m ~folders ~(reading : Lane_addon_retained_binding.retain
   let claims = match kept, named with
     | Some kept, Some named ->
         Lane_addon_superseded.Claimed (kept @ named
-          @ List.of_seq (Hashtbl.to_seq_keys m.Lane_addon_instance.entries) @ List.of_seq (Hashtbl.to_seq_keys m.Lane_addon_instance.recovering))
+          @ String_set.elements held.running @ String_set.elements held.recovering)
     | None, (Some _ | None) | Some _, None -> Lane_addon_superseded.Unattributed in
   { bindings = count.eligible;
     folders = Lane_addon_superseded.unclaimed ~folder_key:Lane_addon_store.instance_folder_key
@@ -96,11 +97,13 @@ type superseded_reading = { root : string; eligible : string list; kept : string
 let superseded_reading ~config = Eio_context.run_on_owner_domain (fun () ->
   let m = Lane_addon_instance.manager config in
   let* reading = Lane_addon_inventory.read_retained_bindings m in
-  let eligible = (superseded_count m reading).Lane_addon_superseded.eligible in
-  let leaving = Hashtbl.create (List.length eligible) in
-  List.iter (fun id -> Hashtbl.replace leaving id ()) eligible;
-  let kept = List.filter_map (fun (binding : Lane_addon_retained_binding.retained_binding) ->
-    match Lane_addon_json.text binding.Lane_addon_retained_binding.binding_fields "instance_id" with
-    | Ok id when not (Hashtbl.mem leaving id) -> Some id
-    | Ok _ | Error _ -> None) reading.Lane_addon_retained_binding.readable in
-  Ok { root = Lane_addon_store.root m.Lane_addon_instance.store; eligible; kept })
+  let held = Lane_addon_inventory.held m and now = Time_compat.now () in
+  Ok (Lane_addon_instance.offload (fun () ->
+    let eligible = (superseded_count ~now ~held reading).Lane_addon_superseded.eligible in
+    let leaving = Hashtbl.create (List.length eligible) in
+    List.iter (fun id -> Hashtbl.replace leaving id ()) eligible;
+    let kept = List.filter_map (fun (binding : Lane_addon_retained_binding.retained_binding) ->
+      match Lane_addon_json.text binding.Lane_addon_retained_binding.binding_fields "instance_id" with
+      | Ok id when not (Hashtbl.mem leaving id) -> Some id
+      | Ok _ | Error _ -> None) reading.Lane_addon_retained_binding.readable in
+    { root = Lane_addon_store.root m.Lane_addon_instance.store; eligible; kept })))

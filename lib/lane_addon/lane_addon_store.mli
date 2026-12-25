@@ -342,6 +342,9 @@ val read_bindings : t -> (binding_reading, string) result
     reconciliation. A binding's sequence is its instance's committed
     observation; no observation directory is listed. Exact record reads still
     require their own durability and payload verification. *)
+val list_bindings : t -> (unit, string) result
+(** Whether the directory {!read_bindings} reads can be listed. Opens no
+    binding file and confirms no durability. *)
 val read_binding : t -> instance_id:string -> (binding_reading, string) result
 (** {!read_bindings} for one instance: opens only that instance's binding
     file and classifies it by the same rules, with the same directory

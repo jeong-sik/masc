@@ -454,7 +454,10 @@ max_reply_bytes=4194304
     condition_met = (fun ~runtime:_ _ -> true);
     sweep = (fun ~runtime:_ ~is_live_instance:_ -> Ok [])} in
   Lane_addon_runtime.For_testing.with_backend backend (fun () ->
-    let reconcile () = require (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory) in
+    let reconcile () =
+      require (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory);
+      Lane_addon_snapshot.configuration_json (Lane_addon_instance.manager config)
+        ~access:Lane_addon_sources.Operator_configuration in
     let inspect () = Lane_addon_runtime.dispatch ~config ~operation:Lane_addon_operation.Inspect (`Assoc [])
       |> Result.map_error Lane_addon_operation.error_to_string |> require in
     let stable_refusal label =

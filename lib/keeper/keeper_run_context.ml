@@ -71,9 +71,13 @@ let build_base_system_prompt
    {!build_base_system_prompt} reads, rendered as {!Keeper_turn_system.issue}
    decides, or a native continuation's recorded bytes as
    {!Keeper_turn_system.resend} gives them. [held] is what the loaded
-   checkpoint's session context recorded. *)
+   checkpoint's session context recorded.
+
+   One job on a worker: every slot of the System reads its file and takes the
+   prompt registry's lock, and the whole text is hashed. *)
 let issue_system ~config ~profile_defaults ~(meta : keeper_meta) ~held
       (source : Keeper_turn_start.system_source) =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
   let* workspace_root =
     Keeper_workspace_namespace.resolve ~config ~meta ~profile_defaults

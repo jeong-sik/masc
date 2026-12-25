@@ -1,8 +1,9 @@
 (** One pass over the declaration files: attaches, replaces, detaches and cleans up until the running instances match them, and the service that repeats it. *)
 
 (** Reconcile a complete TOML declaration inventory with owned observers.
-    Returned declaration metadata includes the exact [source_revision] and a
-    typed [application] observation, plus the optional current [ui_category].
+    {!Lane_addon_snapshot.configuration_json} reads what the pass found: the
+    issues, and each declaration with its exact [source_revision], a typed
+    [application] observation and the optional current [ui_category].
     Category-only manifest edits preserve worker identity and authority. Each
     worker's package and retained history preserve its original category;
     current-installation grouping reads the matching current declaration,
@@ -15,7 +16,7 @@
     configuration. Confirmed declaration removal detaches its owned observer.
     The directory is explicit for isolated feature tests. *)
 val reconcile_configuration : config:Workspace.config -> directory:string ->
-  (Yojson.Safe.t, string) result
+  (unit, string) result
 
 (** Declaration reads and writes use the same explicit authority boundary as
     [dispatch]; an omitted [access] grants no private authority. *)

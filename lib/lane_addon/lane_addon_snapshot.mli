@@ -34,12 +34,17 @@ val configuration_json :
   ?detail:configuration_detail -> Lane_addon_instance.manager ->
   access:Lane_addon_sources.access -> Yojson.Safe.t
 
-type retained_instances = With_retained | Live_only
+type shown =
+  | Every_instance  (** What runs and every saved record. *)
+  | Live_only
+  | One_instance of string
+      (** Running or saved. [Error] when this caller can read neither. *)
 
 val snapshot :
-  Lane_addon_instance.manager -> access:Lane_addon_sources.access ->
-  retained:retained_instances -> ?instance_id:string -> unit ->
+  Lane_addon_instance.manager -> access:Lane_addon_sources.access -> shown ->
   (Yojson.Safe.t * string list, string) result
+(** The instances and the configuration, and the installations it shows. A
+    store of records that cannot be listed is an [Error] for every reader. *)
 
 val live_listing :
   Lane_addon_instance.manager -> access:Lane_addon_sources.access ->

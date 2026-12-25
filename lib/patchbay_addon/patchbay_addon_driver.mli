@@ -20,8 +20,9 @@ type act_error =
 
 (** The Lane add-on runtime as this module uses it. *)
 type lane =
-  { inspect : unit -> (Yojson.Safe.t, string) result
-      (** The [Inspect] snapshot of every instance. *)
+  { live_instances : run_id:string -> installation_id:string -> string list
+      (** The ids of the instances that one declaration runs in one world, in
+          order. *)
   ; act : Yojson.Safe.t -> (Yojson.Safe.t, act_error) result
       (** Sends the closed [Act] argument object and returns the worker's
           receipt JSON. *)
@@ -84,16 +85,16 @@ type dispatch_result =
 
 (** Starts the dispatch, or continues the one its [request_id] already names.
 
-    With no receipt, reads [Inspect] and goes ahead only when exactly one live
-    instance belongs to the add-on: the receipt is written fixed to that
+    With no receipt, asks for the live instances and goes ahead only when
+    exactly one belongs to the add-on (RFC rule 3): the receipt is written fixed to that
     instance, then [Act] is sent. A refused [Act], or a request body that could
     not be built, closes the receipt as aborted. So does
     {!Worker_unavailable}, which answers [Not_dispatched No_live_instance].
     [Act_failed] is an [Error] and leaves the receipt [Preparing_dispatch] for
     {!advance_request}.
 
-    With a receipt, [Inspect] and [Act] are not called again: the recorded
-    instance is asked for its status.
+    With a receipt, neither the live instances nor [Act] are asked again: the
+    recorded instance is asked for its status.
 
     [now] is when the call began. An outcome this call records is dated by
     it, which is no later than the outcome was written. *)

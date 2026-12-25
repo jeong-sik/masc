@@ -1882,7 +1882,8 @@ let run_inspect (auth : authorized) ~scope =
     match
       Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
           Lane_addon_runtime.dispatch ~caller ~access:auth.access
-            ~config:auth.request.config ~operation args)
+            ~config:auth.request.config ~operation args
+          |> Result.map decode_inspect_snapshot)
     with
     | Error (Lane_addon_operation.Policy_rejected msg) ->
         Error (Gql_field_error.Forbidden msg)
@@ -1890,10 +1891,8 @@ let run_inspect (auth : authorized) ~scope =
         Ok (Error msg)
     | Error (Lane_addon_operation.Runtime_failed msg) ->
         Ok (Error msg)
-    | Ok json -> (
-        match decode_inspect_snapshot json with
-        | Ok snap -> Ok (Ok snap)
-        | Error msg -> Error (Gql_field_error.Failed msg))
+    | Ok (Ok snap) -> Ok (Ok snap)
+    | Ok (Error msg) -> Error (Gql_field_error.Failed msg)
   in
   match scope with
   | One_instance _ -> run ()

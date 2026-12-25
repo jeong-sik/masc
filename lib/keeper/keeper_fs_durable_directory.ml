@@ -19,6 +19,7 @@ module Directory_key = struct
   let compare_domain left right =
     match left, right with
     | Follow_symbolic_links, Follow_symbolic_links -> 0
+    (* First of its path: {!cached_at_or_below} starts a run from it. *)
     | Follow_symbolic_links, Owned_no_follow _ -> -1
     | Owned_no_follow _, Follow_symbolic_links -> 1
     | Owned_no_follow left, Owned_no_follow right ->
@@ -164,24 +165,41 @@ let mark_if_valid preparation key token =
       true))
 ;;
 
+let prefix_below root =
+  if String.ends_with ~suffix:Filename.dir_sep root
+  then root
+  else root ^ Filename.dir_sep
+;;
+
 let path_is_at_or_below ~root path =
-  String.equal root path
-  ||
-  let prefix =
-    if String.ends_with ~suffix:Filename.dir_sep root
-    then root
-    else root ^ Filename.dir_sep
+  String.equal root path || String.starts_with ~prefix:(prefix_below root) path
+;;
+
+(* The cache is ordered by path, so the paths at or below [root] are two runs of
+   it: [root] itself, and what starts with [root] and a separator. A name such as
+   [root ^ "-old"] sorts between the two. One look at either run ends at the first
+   path outside it, whatever else the cache holds. *)
+let cached_at_or_below ~root cache =
+  let run ~from belongs =
+    Directory_key_map.to_seq_from
+      { path = from; validation_domain = Follow_symbolic_links }
+      cache
+    |> Seq.map fst
+    |> Seq.take_while (fun key -> belongs key.path)
   in
-  String.starts_with ~prefix path
+  let below = prefix_below root in
+  Seq.append
+    (run ~from:root (String.equal root))
+    (run ~from:below (String.starts_with ~prefix:below))
 ;;
 
 let rec invalidate_cache_subtree path =
   let current = Atomic.get durable_cache in
   let updated =
-    Directory_key_map.filter
-      (fun candidate _ ->
-         not (path_is_at_or_below ~root:path candidate.path))
+    Seq.fold_left
+      (fun cache key -> Directory_key_map.remove key cache)
       current
+      (cached_at_or_below ~root:path current)
   in
   if not (Atomic.compare_and_set durable_cache current updated)
   then invalidate_cache_subtree path

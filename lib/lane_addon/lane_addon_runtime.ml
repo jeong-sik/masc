@@ -134,10 +134,13 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ?
   | Lane_addon_operation.Action_status -> Result.map (fun receipt -> receipt, named) (Lane_addon_action_dispatch.action_status m args)
   | Lane_addon_operation.List_live -> Ok (Lane_addon_snapshot.live_listing m ~access)
   | Lane_addon_operation.Inspect ->
-      let* instance_id = match List.assoc_opt "instance_id" args with
-        | None -> Ok None | Some _ -> Result.map Option.some (Lane_addon_operation.request_result (Lane_addon_json.text args "instance_id")) in
-      Lane_addon_operation.runtime_result (Lane_addon_snapshot.snapshot m ~access ~retained:Lane_addon_snapshot.With_retained ?instance_id ())
-  | Lane_addon_operation.Inspect_live -> Lane_addon_operation.runtime_result (Lane_addon_snapshot.snapshot m ~access ~retained:Lane_addon_snapshot.Live_only ())
+      let* shown = match List.assoc_opt "instance_id" args with
+        | None -> Ok Lane_addon_snapshot.Every_instance
+        | Some _ ->
+            Lane_addon_operation.request_result (Lane_addon_json.text args "instance_id")
+            |> Result.map (fun instance_id -> Lane_addon_snapshot.One_instance instance_id) in
+      Lane_addon_operation.runtime_result (Lane_addon_snapshot.snapshot m ~access shown)
+  | Lane_addon_operation.Inspect_live -> Lane_addon_operation.runtime_result (Lane_addon_snapshot.snapshot m ~access Lane_addon_snapshot.Live_only)
   | Lane_addon_operation.Slice -> Lane_addon_snapshot.slice m ~access args
   (* The answer names retained records by digest and holds none of their text. *)
   | Lane_addon_operation.Evidence -> unattributed (

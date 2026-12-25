@@ -10,15 +10,15 @@ val superseded_reading : config:Workspace.config -> (superseded_reading, string)
     a store that cannot be listed. *)
 
 val superseded_count :
-  Lane_addon_instance.manager -> Lane_addon_retained_binding.retained_reading ->
-  Lane_addon_superseded.count
+  now:float -> held:Lane_addon_inventory.held ->
+  Lane_addon_retained_binding.retained_reading -> Lane_addon_superseded.count
 
 type superseded_removal = { bindings : string list; folders : Lane_addon_store.instance_folder list }
 
 val no_removal : superseded_removal
 
 val superseded_removal :
-  Lane_addon_instance.manager -> folders:Lane_addon_store.instance_folder list ->
+  held:Lane_addon_inventory.held -> folders:Lane_addon_store.instance_folder list ->
   reading:Lane_addon_retained_binding.retained_reading -> Lane_addon_superseded.count ->
   superseded_removal
 

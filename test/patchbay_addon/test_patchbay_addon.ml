@@ -204,43 +204,6 @@ let string_member label fields key =
   | Some _ | None -> Alcotest.failf "%s: expected string member %s" label key
 
 let test_lane_addon_wire_protocol () =
-  let inspect_json : Yojson.Safe.t =
-    `Assoc
-      [ ( "instances"
-        , `List
-            [ `Assoc
-                [ ("instance_id", `String "inst-b")
-                ; ("runtime_presence", `String "live")
-                ; ("run_id", `String "run-1")
-                ; ("configuration", `Assoc [ ("id", `String "judge") ])
-                ]
-            ; `Assoc
-                [ ("instance_id", `String "inst-retained")
-                ; ("runtime_presence", `String "retained")
-                ; ("run_id", `String "run-1")
-                ; ("configuration", `Assoc [ ("id", `String "judge") ])
-                ]
-            ; `Assoc
-                [ ("instance_id", `String "inst-a")
-                ; ("runtime_presence", `String "live")
-                ; ("run_id", `String "run-1")
-                ; ("configuration", `Assoc [ ("id", `String "judge") ])
-                ]
-            ; `Assoc
-                [ ("instance_id", `String "inst-other")
-                ; ("runtime_presence", `String "live")
-                ; ("run_id", `String "run-2")
-                ; ("configuration", `Assoc [ ("id", `String "judge") ])
-                ]
-            ] )
-      ]
-  in
-  let live =
-    expect_ok
-      "resolve_live_instances"
-      (AC.resolve_live_instances ~run_id:"run-1" ~installation_id:"judge" inspect_json)
-  in
-  Alcotest.(check (list string)) "sorted live ids" [ "inst-a"; "inst-b" ] live;
   let req_id = request_id_of_char 'c' in
   let task_ref : FC.payload_ref =
     { FC.kind = FC.Task_ref; id = "task-7"; revision_digest = "rev-7" }
@@ -886,7 +849,7 @@ let test_unreadable_receipts_do_not_stop_recovery () =
 
 type lane_script =
   { mutable live : string list
-  ; mutable inspect_calls : int
+  ; mutable live_calls : int
   ; mutable act_bodies : Yojson.Safe.t list
   ; mutable status_calls : (string * string) list
   ; mutable act_answer : unit -> (Yojson.Safe.t, AD.act_error) result
@@ -895,33 +858,18 @@ type lane_script =
 
 let new_lane_script ~live =
   { live
-  ; inspect_calls = 0
+  ; live_calls = 0
   ; act_bodies = []
   ; status_calls = []
   ; act_answer = (fun () -> Alcotest.fail "Act was not expected")
   ; status_answer = (fun () -> Alcotest.fail "Action_status was not expected")
   }
 
-let inspect_snapshot live : Yojson.Safe.t =
-  `Assoc
-    [ ( "instances"
-      , `List
-          (List.map
-             (fun instance_id ->
-                `Assoc
-                  [ ("instance_id", `String instance_id)
-                  ; ("run_id", `String "run-1")
-                  ; ("runtime_presence", `String "live")
-                  ; ("configuration", `Assoc [ ("id", `String "judge") ])
-                  ])
-             live) )
-    ]
-
 let scripted_lane (script : lane_script) : AD.lane =
-  { inspect =
-      (fun () ->
-        script.inspect_calls <- script.inspect_calls + 1;
-        Ok (inspect_snapshot script.live))
+  { live_instances =
+      (fun ~run_id:_ ~installation_id:_ ->
+        script.live_calls <- script.live_calls + 1;
+        script.live)
   ; act =
       (fun body ->
         script.act_bodies <- body :: script.act_bodies;
@@ -994,7 +942,7 @@ let test_driver_dispatch_to_completion () =
     let first = waiting "dispatch" (dispatched "dispatch" (AD.dispatch ~masc_dir ~now:test_now ~lane req)) in
     Alcotest.(check string) "fixed to the one live instance" "inst-a" first.instance_id;
     check_phase "worker holds it" AC.Dispatched_to_worker first.phase;
-    Alcotest.(check int) "one Inspect" 1 script.inspect_calls;
+    Alcotest.(check int) "the live instances are asked once" 1 script.live_calls;
     (match script.act_bodies with
      | [ body ] ->
        let fields = assoc_fields "act body" body in
@@ -1038,7 +986,7 @@ let test_driver_dispatch_to_completion () =
     (* The same request again starts nothing. *)
     script.live <- [ "inst-z" ];
     let _ = closed "replay" (continued "replay" (AD.dispatch ~masc_dir ~now:test_now ~lane req)) in
-    Alcotest.(check int) "Inspect not repeated" 1 script.inspect_calls;
+    Alcotest.(check int) "the live instances are not asked again" 1 script.live_calls;
     Alcotest.(check int) "Act not repeated" 1 (List.length script.act_bodies);
     Alcotest.(check bool) "an unknown request has nothing to advance" true
       (Option.is_none
@@ -1054,7 +1002,7 @@ let test_driver_needs_exactly_one_live_instance () =
      | AD.Not_dispatched AD.No_live_instance -> ()
      | AD.Not_dispatched (AD.Ambiguous_instances _) | AD.Dispatched _ | AD.Continued _ ->
        Alcotest.fail "expected No_live_instance");
-    let two = new_lane_script ~live:[ "inst-b"; "inst-a" ] in
+    let two = new_lane_script ~live:[ "inst-a"; "inst-b" ] in
     (match expect_ok "two instances" (AD.dispatch ~masc_dir ~now:test_now ~lane:(scripted_lane two) req) with
      | AD.Not_dispatched (AD.Ambiguous_instances ids) ->
        Alcotest.(check (list string)) "both named" [ "inst-a"; "inst-b" ] ids
@@ -1129,7 +1077,7 @@ let test_driver_keeps_instance_and_closes_lost_requests () =
     script.status_answer <- (fun () -> Ok (AC.Holds (worker_answer ~request_id "running")));
     let again = waiting "in flight" (continued "in flight" (AD.dispatch ~masc_dir ~now:test_now ~lane req)) in
     Alcotest.(check string) "instance unchanged" "inst-a" again.instance_id;
-    Alcotest.(check int) "Inspect not repeated" 1 script.inspect_calls;
+    Alcotest.(check int) "the live instances are not asked again" 1 script.live_calls;
     Alcotest.(check int) "Act not repeated" 1 (List.length script.act_bodies);
     (match script.status_calls with
      | (instance_id, _) :: _ -> Alcotest.(check string) "asked inst-a" "inst-a" instance_id
@@ -1283,7 +1231,7 @@ let () =
         ] )
     ; ( "lane_addon_wire"
       , [ Alcotest.test_case
-            "Inspect live resolution, Act/Action_status builders, 5-state receipt decode"
+            "Act/Action_status builders, 5-state receipt decode"
             `Quick
             test_lane_addon_wire_protocol
         ] )

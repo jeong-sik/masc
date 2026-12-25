@@ -4,6 +4,17 @@
     only on administrator paths, never as a worker-supplied identity. *)
 val storage_installations : config:Workspace.config -> Keeper_storage.lane list
 
+module String_set : Set.S with type elt = string and type t = Set.Make (String).t
+
+type held = {
+  running : String_set.t;  (** The instances this process runs. *)
+  recovering : String_set.t;  (** Those whose cleanup it is running. *)
+}
+
+val held : Lane_addon_instance.manager -> held
+(** As they are at this moment, on the owner domain. A reading is taken first:
+    what it is then laid against holds every instance that started before it. *)
+
 type inventory_presence = Live | Retained
 
 type inventory_instance = {
@@ -25,6 +36,11 @@ val live_instances : config:Workspace.config -> inventory_instance list
 (** The instances this process holds, by instance id. Reads memory only: no
     retained record is read and nothing is reconciled. *)
 
+val live_of_declaration :
+  config:Workspace.config -> run_id:string -> installation_id:string -> string list
+(** The ids of the {!live_instances} that one declaration runs in one world, in
+    order. A cable names an add-on this way. *)
+
 type inventory_issue = {
   issue_path : string;
   issue_owner : Lane_addon_retained_binding.retained_owner;
@@ -32,7 +48,11 @@ type inventory_issue = {
   issue_reason : Lane_addon_retained_binding.retained_fault_reason;
 }
 
-type inventory = { instances : inventory_instance list; issues : inventory_issue list }
+type inventory = {
+  instances : inventory_instance list;
+      (** What this process runs, and the saved records that are not detached. *)
+  issues : inventory_issue list;
+}
 
 val read_retained_bindings :
   Lane_addon_instance.manager -> (Lane_addon_retained_binding.retained_reading, string) result
@@ -41,12 +61,11 @@ val read_retained_binding :
   Lane_addon_instance.manager -> instance_id:string ->
   (Lane_addon_retained_binding.retained_reading, string) result
 
-val without_live :
-  Lane_addon_instance.manager -> Lane_addon_retained_binding.retained_reading ->
-  Lane_addon_retained_binding.retained_reading
+val is_running : held -> Lane_addon_retained_binding.retained_binding -> bool
 
-val historical :
-  Lane_addon_instance.manager -> (Lane_addon_retained_binding.retained_reading, string) result
+val without_live :
+  held:held -> Lane_addon_retained_binding.retained_reading ->
+  Lane_addon_retained_binding.retained_reading
 
 val inventory_at_root : root:string -> inventory
 

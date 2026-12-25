@@ -123,25 +123,6 @@ let req_time ~context fields key =
   | `Float _ | `Assoc _ | `Bool _ | `Intlit _ | `List _ | `Null | `String _ ->
     Error (Printf.sprintf "%s.%s: expected Unix seconds" context key)
 
-let req_list ~context fields key =
-  let* v = req_field ~context fields key in
-  match (v : Yojson.Safe.t) with
-  | `List xs -> Ok xs
-  | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
-    Error (Printf.sprintf "%s.%s: expected JSON array" context key)
-
-let opt_string_field fields key =
-  match List.assoc_opt key fields with
-  | Some (`String s) -> Some s
-  | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null)
-  | None -> None
-
-let opt_assoc_field fields key =
-  match List.assoc_opt key fields with
-  | Some (`Assoc sub) -> Some sub
-  | Some (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _)
-  | None -> None
-
 (* --- 1. Pointer-only payload references --- *)
 
 let validate_payload_ref (r : FC.payload_ref) =
@@ -244,48 +225,6 @@ let receipt_path ~masc_dir ~request_id =
   Ok (Filename.concat (receipts_dir ~masc_dir) (hex ^ ".json"))
 
 (* --- 3. Exact Lane_addon_runtime wire builders & decoders --- *)
-
-let resolve_live_instances ~run_id ~installation_id inspect_json =
-  let* () = validate_ref_owner ~run_id ~installation_id in
-  let context = "lane_addon_inspect" in
-  let* top = as_assoc ~context inspect_json in
-  let* instances = req_list ~context top "instances" in
-  let rec collect acc = function
-    | [] -> Ok (List.sort_uniq String.compare acc)
-    | (entry : Yojson.Safe.t) :: rest ->
-      (match entry with
-       | `Assoc fields ->
-         let is_live =
-           match opt_string_field fields "runtime_presence" with
-           | Some "live" -> true
-           | Some _ | None -> false
-         in
-         let same_run =
-           match opt_string_field fields "run_id" with
-           | Some r -> String.equal r run_id
-           | None -> false
-         in
-         let same_inst =
-           match opt_assoc_field fields "configuration" with
-           | Some cfg ->
-             (match opt_string_field cfg "id" with
-              | Some id -> String.equal id installation_id
-              | None -> false)
-           | None -> false
-         in
-         let next_acc =
-           if is_live && same_run && same_inst
-           then
-             match opt_string_field fields "instance_id" with
-             | Some iid when not (is_blank iid) -> iid :: acc
-             | Some _ | None -> acc
-           else acc
-         in
-         collect next_acc rest
-       | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
-         Error (Printf.sprintf "%s.instances: expected object entry" context))
-  in
-  collect [] instances
 
 type lane_worker_state =
   | Worker_queued

@@ -531,12 +531,14 @@ let live_installations config =
     Option.map (fun (owner : Lane_addon_retained_binding.configuration_owner) -> owner.id) instance.configuration)
 (* Attaches every declaration in [directory]. Reconcile adds a run's entry
    before it returns, so an installation without one was refused, and the
-   reply says why. *)
+   issues it kept say why. *)
 let attach ~config ~directory installation_id =
-  let reply = Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> ok in
+  Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> ok;
   if not (List.mem installation_id (live_installations config)) then
     failf "%s has no attached run; reconcile issues: %s" installation_id
-      (Yojson.Safe.to_string (Yojson.Safe.Util.member "issues" reply))
+      (Lane_addon_snapshot.configuration_json (Lane_addon_instance.manager config)
+         ~access:Lane_addon_sources.Operator_configuration
+       |> Yojson.Safe.Util.member "issues" |> Yojson.Safe.to_string)
 (* Removes the declarations and waits until their runs are gone, so the test's switch can end. *)
 let detach_all ~clock ~config ~directory =
   Array.iter (fun name -> Sys.remove (Filename.concat directory name)) (Sys.readdir directory);

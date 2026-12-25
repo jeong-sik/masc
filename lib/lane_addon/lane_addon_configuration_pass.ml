@@ -60,7 +60,7 @@ let configuration_notices_changed previous (current : Lane_addon_instance.config
       before.Lane_addon_instance.issues <> current.Lane_addon_instance.issues
 let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain (fun () ->
   let m = Lane_addon_instance.manager config in
-  let* (result,changed,load_changed,notices_changed),removal=Eio.Mutex.use_ro m.Lane_addon_instance.configuration_mutex (fun () ->
+  let* (changed,load_changed,notices_changed),removal=Eio.Mutex.use_ro m.Lane_addon_instance.configuration_mutex (fun () ->
     let snapshot = Lane_addon_instance.offload (fun () -> Lane_addon_config.load ~packages:(Lane_addon_instance.carried_packages m) ~workspace:m.Lane_addon_instance.base_path ~directory) in
     let desired_visibility visiting d =
       Lane_addon_binding_visibility.declaration_desired_visibility snapshot.declarations visiting d in
@@ -81,26 +81,21 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
     (* A store whose directory cannot be listed stops reconciliation. A record
        that cannot be read is a fault that holds back the declarations it may
        belong to; every other declaration proceeds. *)
-    let reading = Lane_addon_inventory.read_retained_bindings m in
-    let counted = Result.map (fun reading -> reading, Lane_addon_superseded_removal.superseded_count m reading) reading in
-    let superseded = Result.to_option (Result.map snd counted) in
-    let removal = match counted with
-      | Error _ -> Lane_addon_superseded_removal.no_removal
-      | Ok (reading, count) ->
-          let folders = match folders with
-            | Ok folders -> folders
-            | Error message -> add_issue directory ("Lane instance folders cannot be listed: " ^ message); [] in
-          Lane_addon_superseded_removal.superseded_removal m ~folders ~reading count in
-    let past = Result.map (Lane_addon_inventory.without_live m) reading in
-    let histories, faults = match past with
-      | Error message -> add_issue directory message; [], []
-      | Ok reading ->
-          List.filter_map (fun (binding : Lane_addon_retained_binding.retained_binding) ->
-            Option.map (fun owner -> (owner, binding.Lane_addon_retained_binding.binding_fields)) binding.Lane_addon_retained_binding.binding_owner) reading.Lane_addon_retained_binding.readable,
-          reading.Lane_addon_retained_binding.faults in
+    let reading = Lane_addon_pass_records.read m ~folders:(Result.value folders ~default:[]) in
+    (match reading, folders with
+     | Error message, (Ok _ | Error _) -> add_issue directory message
+     | Ok _, Error message -> add_issue directory ("Lane instance folders cannot be listed: " ^ message)
+     | Ok _, Ok _ -> ());
+    let superseded, records = match reading with
+      | Error _ -> None, Lane_addon_pass_records.none
+      | Ok (superseded, records) -> Some superseded, records in
+    let faults = records.faults in
+    let unfinished_of id = List.filter (fun (owner, _) ->
+      String.equal owner.Lane_addon_retained_binding.id id) records.unfinished in
+    let records_of = Lane_addon_pass_records.of_declaration m records in
     let own_faults (d : Lane_addon_config.declaration) =
       Lane_addon_retained_binding.blocking_faults ~id:d.id ~source_path:d.source_path faults in
-    let can_apply = Result.is_ok past && snapshot.complete in
+    let can_apply = Result.is_ok reading && snapshot.complete in
     if not can_apply then
       List.iter (fun (d : Lane_addon_config.declaration) ->
         if not d.enabled then add_issue ~id:d.id d.source_path
@@ -134,7 +129,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
           let path = Option.fold ~none:directory ~some:(fun o -> o.Lane_addon_retained_binding.source_path) e.Lane_addon_instance.configuration in
           add_issue path message in
     let retire_past sw (owner, fields) =
-      if record_waiting fields then () else
+      if record_waiting fields || Lane_addon_pass_records.cleanup_ended m records fields then () else
       match Lane_addon_retained_cleanup.historical_detach ~sw m fields with
       | Ok _ -> () | Error message -> add_issue ~id:owner.Lane_addon_retained_binding.id owner.Lane_addon_retained_binding.source_path message in
     (* Containers a dead server left behind are found by their labels, not by
@@ -147,10 +142,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
     let runtimes_in_use =
       let declared = List.filter_map (fun (d : Lane_addon_config.declaration) ->
         Lane_addon_types.container_runtime d.package) snapshot.declarations in
-      let retained = List.filter_map (fun (_, fields) ->
-        Option.bind (List.assoc_opt "package" fields) (fun json ->
-          (let* package = Lane_addon_json.object_ json in Lane_addon_retained_binding.retained_runtime package) |> Result.to_option |> Option.join)) histories in
-      List.sort_uniq Stdlib.compare (declared @ retained) in
+      List.sort_uniq Stdlib.compare (declared @ records.runtimes) in
     if can_apply then
       List.iter (fun runtime ->
         if not (List.mem runtime m.Lane_addon_instance.swept) then
@@ -283,8 +275,8 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
          List.iter (fun e -> match e.Lane_addon_instance.configuration with
            | Some owner when not (protected owner) -> retire sw e
            | Some _ | None -> ()) (Lane_addon_instance.entries m);
-         List.iter (fun ((owner, fields) as history) ->
-           if not (protected owner) && not (Lane_addon_retained_binding.record_is_detached fields) then retire_past sw history) histories
+         List.iter (fun ((owner, _) as record) ->
+           if not (protected owner) then retire_past sw record) records.unfinished
      | Ok _ -> ());
     (match root_switch with
      | Error _ -> ()
@@ -322,15 +314,14 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                   retention decision cannot be made, so nothing is revoked,
                   while the worker cleanup still runs. *)
                List.iter (retire sw) (live_for d.id);
-               List.iter (retire_past sw)
-                 (List.filter (fun (owner, fields) -> owner.Lane_addon_retained_binding.id = d.id && not (Lane_addon_retained_binding.record_is_detached fields)) histories)
+               List.iter (retire_past sw) (unfinished_of d.id)
            | true, [] | false, [] ->
            let retained_visibility =
              let same (owner : Lane_addon_retained_binding.configuration_owner) = owner.Lane_addon_retained_binding.id = d.id
                && owner.Lane_addon_retained_binding.source_path = d.source_path && owner.Lane_addon_retained_binding.revision = d.revision in
              let live = live_for d.id |> List.filter_map (fun e ->
                match e.Lane_addon_instance.configuration with Some owner when same owner -> Some e.Lane_addon_instance.visibility | _ -> None) in
-             let past = histories |> List.filter_map (fun (owner, fields) ->
+             let past = records_of d.id |> List.filter_map (fun (owner, fields) ->
                if same owner then Result.to_option (Lane_addon_visibility.visibility_of_fields fields) else None) in
              (* An unreadable record that names this same declaration may
                 hold its privacy owner, detached records included: they hold
@@ -394,15 +385,14 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
               | Error (Records_unsettled message | Owner_write_failed message) ->
                   add_issue ~id:d.id d.source_path message);
              List.iter (retire sw) (live_for d.id);
-             List.iter (retire_past sw)
-               (List.filter (fun (owner, fields) -> owner.Lane_addon_retained_binding.id = d.id && not (Lane_addon_retained_binding.record_is_detached fields)) histories))
+             List.iter (retire_past sw) (unfinished_of d.id))
            else
            let admitted =
              let* visibility = document_owner |> Result.map_error document_owner_fault_message in
              let* () = Lane_addon_binding_visibility.preserve_state_owner ~visibility
                ~configuration:(Some {Lane_addon_retained_binding.id=d.id; source_path=d.source_path; revision=d.revision})
                ~package:d.package
-               (List.map Lane_addon_instance.entry_json (Lane_addon_instance.entries m) @ List.map (fun (_,fields) -> `Assoc fields) histories
+               (List.map Lane_addon_instance.entry_json (live_for d.id) @ List.map (fun (_,fields) -> `Assoc fields) (records_of d.id)
                 @ Lane_addon_retained_binding.terminal_fault_records ~id:d.id ~source_path:d.source_path faults) in
              let* _ = Lane_addon_attach.validate_connection m ~run_id:d.run_id ~configuration_id:d.id ~binding:d.binding in
              Ok visibility in
@@ -468,7 +458,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                                   keep ())
                      | Some _ | None -> retire sw e))
            | [] ->
-               let pending = List.filter (fun (owner, fields) -> owner.Lane_addon_retained_binding.id = d.id && not (Lane_addon_retained_binding.record_is_detached fields)) histories in
+               let pending = unfinished_of d.id in
                if pending <> [] then List.iter (retire_past sw) pending
                else (
                  (* A missing image is reported by [attach_entry] as this
@@ -515,7 +505,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
     let load_changed=configuration_load_changed m.Lane_addon_instance.configuration_status reading in
     let notices_changed=configuration_notices_changed m.Lane_addon_instance.configuration_status reading in
     m.Lane_addon_instance.configuration_status <- Some reading;
-    Ok ((Lane_addon_snapshot.configuration_json m ~access:Lane_addon_sources.Operator_configuration,changed,load_changed,notices_changed),removal)) in
+    Ok ((changed,load_changed,notices_changed),records.removal)) in
   (* The patchbay rack reads the declarations each time it is asked
      ([Patchbay_offered_jacks.load_addon_config]): which add-ons it offers,
      their jacks, whether they ring and which files were refused follow them.
@@ -530,8 +520,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
   then Workspace_dataset_event.announce Workspace_dataset_event.Lane_addon_declarations;
   Lane_addon_superseded_removal.remove_superseded m (Lane_addon_superseded_removal.keep_owed_receipts m ~config removal);
   List.iter (fun package_id -> Lane_addon_instance.publish_owner_event ~root:(Lane_addon_store.root m.Lane_addon_instance.store) ~package_id Lane_addon_instance.Configuration_observed) changed;
-  Lane_addon_instance_record.notify_change m;
-  Ok result)
+  Ok (Lane_addon_instance_record.notify_change m))
 
 let wake_expired_exact_waits m ~now =
   Eio_context.run_on_owner_domain (fun () ->
@@ -565,7 +554,7 @@ let start_configuration_service ~config ~sw ~clock =
       let should_act _ = !active
       let on_beat _ =
         wake_expired_exact_waits (Lane_addon_instance.manager config) ~now:(Eio.Time.now clock);
-        Result.map (fun _ -> ()) (reconcile_configuration ~config ~directory)
+        reconcile_configuration ~config ~directory
     end) in
     (* Configuration is maintenance work. Reuse the existing maintenance
        cadence on an independent Pulse, outside Keeper sweeps and turns. *)

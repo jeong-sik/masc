@@ -89,34 +89,52 @@ let health t ~timeout_sec ~path ~epoch =
   in
   (match result with
   | Ok { auth_methods; _ } ->
+      (* The whoami that follows a health answer asks whether a session found
+         in the file works, and signs in when not. *)
       if
         Account_connection.note_auth_methods t.Executor_state.account ~epoch
           ~stream_epoch:(Atomic.get t.Executor_state.stream_epoch)
           auth_methods
         && (!credential_refused || not (Http_client.has_credential endpoint))
+        && not
+             (Executor_credential.use_session_signed_in_elsewhere t
+                ~refused:endpoint.credential)
       then ignore (Executor_credential.refresh_local_session_via_login t : (unit, string) result)
   | Error _ -> ());
   result
 
+(* A session that ended is replaced by the one another terminal, or masc login,
+   saved since. The key makes one more only when that one is refused too. *)
 let whoami t ~timeout_sec ~path =
-  let read () =
-    Executor_http.fetch_startup_probe ~timeout_sec t (Executor_state.current_endpoint t) ~path
+  let read endpoint =
+    Executor_http.fetch_startup_probe ~timeout_sec t endpoint ~path
       ~decode:Wire_common.decode_auth_whoami
   in
-  match read () with
-  | Error { error = Msg.Http_error { status = 401; _ }; _ } as rejected -> (
-      match Executor_credential.refresh_local_session_via_login t with
-      | Ok () -> read ()
-      | Error _ -> rejected)
-  | ( Ok _
+  let refused : (Wire_common.auth_whoami, Msg.startup_probe_error) result -> bool = function
+    | Error { error = Msg.Http_error { status = 401; _ }; _ } -> true
+    | Ok _
     | Error
         {
           error =
             ( Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
             | Msg.Decode_error _ );
           _;
-        } ) as answer ->
-      answer
+        } ->
+        false
+  in
+  let endpoint = Executor_state.current_endpoint t in
+  let first = read endpoint in
+  let answer =
+    if
+      refused first
+      && Executor_credential.use_session_signed_in_elsewhere t ~refused:endpoint.credential
+    then read (Executor_state.current_endpoint t)
+    else first
+  in
+  if
+    refused answer && Result.is_ok (Executor_credential.refresh_local_session_via_login t)
+  then read (Executor_state.current_endpoint t)
+  else answer
 
 (* A move to the end assigns a new sequence between pages. Each operation is
    given once, at its last observed position. *)

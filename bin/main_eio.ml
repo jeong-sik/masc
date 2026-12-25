@@ -20,7 +20,7 @@ let cmd =
     ; Masc_cli_start.cmd
     ; Masc_cli_start.schema_observe_cmd
     ; Masc_cli_login.login_cmd
-    ; Masc_cli_login.mcp_config_cmd
+    ; Masc_cli_pat.mcp_config_cmd
     ; Masc_cli_runtime_sample.cmd
     ; Masc_cli_runtime_sample.status_cmd
     ; Masc_cli_runtime_verify.cmd

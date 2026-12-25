@@ -601,5 +601,5 @@ let resolve_against_base_path raw_path =
 (** {1 Auth} *)
 
 (** The bearer a client (masc-tui, masc-stdio, an emitted MCP config) reads
-    when the operator sets it; [masc login --client-env] defaults to it. *)
+    when the operator sets it; [masc mcp-config --client-env] defaults to it. *)
 let client_token_env_key = "MASC_TOKEN"

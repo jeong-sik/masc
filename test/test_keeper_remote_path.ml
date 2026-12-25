@@ -111,7 +111,11 @@ let test_relative_dot_segments () =
    | Ok path -> failf "escaping relative path translated to %s" path
    | Error error ->
      check bool "escape is a named jail error" true
-       (String.starts_with ~prefix:"remote_ssh_path_jail_violation:" error))
+       (String.starts_with ~prefix:"remote_ssh_path_jail_violation:" error);
+     check bool "it names the Keeper's folder on the endpoint" true
+       (String_util.contains_substring error remote_workspace_root);
+     check bool "it does not name this server's folder" false
+       (String_util.contains_substring error base_path))
 ;;
 
 (* A microVM Keeper sees only its guest. A refused path names the guest lane
@@ -141,7 +145,6 @@ let test_microvm_refusal_names_the_guest_root () =
       ; breach = Keeper_remote_path.Outside_keeper_root
       ; path
       ; endpoint_root
-      ; host_root = _
       } ->
     check string "the refused path as given" "/masc-work/keeper-b/src" path;
     check string "the guest root" remote_workspace_root endpoint_root

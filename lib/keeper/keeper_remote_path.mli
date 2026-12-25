@@ -26,14 +26,13 @@ type jail_refusal = private
   { lane : lane
   ; breach : breach
   ; path : string  (** The path as the caller gave it. *)
-  ; host_root : string
   ; endpoint_root : string
   }
 
 val jail_refusal_to_string : jail_refusal -> string
-(** [remote_ssh_path_jail_violation: ...] naming the host bookkeeping root on
-    the SSH lane; [microvm_remote_path_jail_violation: ...] naming the guest
-    root on the microVM lane. *)
+(** [remote_ssh_path_jail_violation: ...] on the SSH lane and
+    [microvm_remote_path_jail_violation: ...] on the microVM lane, naming the
+    Keeper's folder on that machine. *)
 
 val host_to_remote :
   lane:lane ->

@@ -8,14 +8,15 @@ type t = {
 
 let unavailable () = Error (Io_error "Board data is unavailable.")
 
-let validate_parent ~reader ~post_id ~audience (post : post) =
+let validate_parent ~reader ~post_id ~audience ~find_post (post : post) =
   if not (Board_access.can_read ~reader post) then Error (Post_not_found post_id)
   else match post.closed with
   | Some closed ->
-    let message = match closed.successor_id with
-      | Some sid -> Printf.sprintf "Post %s is closed; see successor %s"
-          post_id (Post_id.to_string sid)
-      | None -> Printf.sprintf "Post %s is closed" post_id in
+    let message = match Option.bind closed.successor_id find_post with
+      | Some successor when Board_access.can_read ~reader successor ->
+        Printf.sprintf "Post %s is closed; see successor %s"
+          post_id (Post_id.to_string successor.id)
+      | Some _ | None -> Printf.sprintf "Post %s is closed" post_id in
     Error (Validation_error message)
   | None ->
     match post.visibility, audience with
@@ -42,7 +43,8 @@ let capture store ~reader (comment : comment) =
   let* audience = match comment.audience with
     | Some audience -> Ok audience
     | None -> Error (Validation_error "Comment audience is unavailable.") in
-  let* () = validate_parent ~reader ~post_id ~audience post in
+  let* () = validate_parent ~reader ~post_id ~audience post
+      ~find_post:(fun id -> Board_row_index.find (Post_id.to_string id) posts) in
   (* A public source-only settlement can leave an older model behind. That
      model drives routing and commit, so a fresh source cannot authorize its
      old access/hearth fields. The counts in memory can be ahead of the row. *)

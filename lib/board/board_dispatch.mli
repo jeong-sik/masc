@@ -10,7 +10,7 @@
     flusher-started flag inside the [Active] variant since Tier D D-7,
     [start_flusher_actor], [ensure_flusher_actor],
     [board_signal_hook] / [board_sse_hook] Atomics,
-    [emit_board_signal], [backend], [sort_posts_in_memory],
+    [emit_board_signal], [backend],
     [normalize_author_filter], [agent_matches_author_filter],
     [matching_post_ids_for_comment_author_filter], the
     [all_sort_orders] convenience list)
@@ -317,6 +317,66 @@ val get_comment : reader:Board_access.reader -> comment_id:string -> (Board.comm
     answer [Comment_not_found]. While the comments or the posts were not all
     read, every id answers [Io_error]. *)
 
+(** Where one post stands in one order: the key that order sorts by. A
+    Trending position also says when its posts were ranked, because the rank
+    falls with a post's age. *)
+type post_position =
+  | Hot_position of Board.hot_post_key
+  | Trending_position of { as_of : float; key : Board_sort.trending_key }
+  | Recent_position of Board.recent_post_key
+  | Updated_position of { updated_at : float; post_id : string }
+  | Discussed_position of Board_sort.discussed_key
+
+type page_start =
+  | First_page of sort_order
+  | Next_page of post_position
+      (** The posts after this position in its order. The post that stood there
+          may be gone or may have moved since. *)
+
+(** A file that the rows of a page are read from. *)
+type page_source =
+  | Posts
+  | Comments
+  | Votes
+  | Reactions
+
+type posts_page = {
+  rows : (Board.post * post_position) list;
+  unreadable : page_source list;
+      (** The files that could not all be read. With [Posts] here, posts can
+          be missing. With [Comments], [Votes] or [Reactions], what the rows
+          say of them can be wrong, and so can an order that sorts by it. *)
+}
+
+val list_posts_page : reader:Board_access.reader ->
+  start:page_start ->
+  limit:int ->
+  ?visibility_filter:Board.visibility option ->
+  ?hearth:string ->
+  ?author_filter:string ->
+  ?exclude_author_filter:string ->
+  ?post_kind_filter:Board.post_kind ->
+  ?text_query:string ->
+  ?exclude_system:bool ->
+  ?exclude_automation:bool ->
+  ?exclude_superseded:bool ->
+  unit ->
+  posts_page
+(** At most [limit] posts of one page, each with its position. The other
+    filters are those of {!list_posts}.
+
+    Reading page after page gives every post once in Recent, whose order never
+    changes. In the other orders a vote, a comment or a pin moves a post, and
+    one that moves between two pages can be on neither or on both.
+
+    [exclude_superseded] leaves a post out when the list also has a post that
+    succeeds it, directly or through others. {!predecessors} gives it back
+    from there.
+
+    Hot, Recent and Updated start at the position in the store's index.
+    Trending and Discussed have no index, so every page of them sorts the
+    posts that match. *)
+
 val list_posts : reader:Board_access.reader ->
   ?visibility_filter:Board.visibility option ->
   ?hearth:string ->
@@ -324,23 +384,29 @@ val list_posts : reader:Board_access.reader ->
   ?exclude_author_filter:string ->
   ?post_kind_filter:Board.post_kind ->
   ?text_query:string ->
-  ?choose:(Board.post -> bool) ->
   ?sort_by:sort_order ->
   ?exclude_system:bool ->
   ?exclude_automation:bool ->
   ?limit:int ->
   unit ->
   Board.post list
-(** [text_query] keeps the posts whose title, body, author id and hearth
-    together hold every word of it, in any order, the same match as {!search}.
-    It is trimmed first, and a blank one filters nothing. A text query reads
-    every post rather than the Hot window, and it filters only posts the reader
-    may read, before [limit] cuts the list.
+(** The first page of [sort_by] (Hot when omitted), without the positions.
 
-    [choose] is asked right after the reader's access check and before every
-    other filter, so a post it refuses costs no text match and does not use up
-    [limit]. It runs under the Board lock, so it must not call the Board, and
-    an exception from it disables that lock for every later Board call. *)
+    [text_query] is what somebody types above a list. It keeps the posts whose
+    title, body, author id and hearth together hold every word of it, in any
+    order and ignoring ASCII case. A word may be the start of a longer one,
+    also where {!search} asks for a whole word. It is trimmed first, and a
+    blank one filters nothing. A text query reads every post rather than the
+    Hot window, and it filters only posts the reader may read, before [limit]
+    cuts the list. *)
+
+val predecessors : reader:Board_access.reader -> unit ->
+  post_id:string -> Board.post list
+(** The posts the reader may read that this one succeeds: those closed in its
+    favour, directly or through each other, newest first. A line that runs
+    through a post the reader may not read is followed all the same.
+
+    The Board is read when [()] is given, and not again for each [post_id]. *)
 
 val list_recent_posts_matching_author_unchecked :
   author_matches:(Board.Agent_id.t -> bool) ->
@@ -552,8 +618,6 @@ val get_karma_ledger : reader:Board_access.reader ->
     reader's [get_all_karma] totals for every recipient. *)
 
 val get_all_karma : reader:Board_access.reader -> unit -> (string * int) list
-
-val get_agent_karma : reader:Board_access.reader -> agent_name:string -> int
 
 (** {1 Aggregates} *)
 

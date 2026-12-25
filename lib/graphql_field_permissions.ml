@@ -176,6 +176,12 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "webPushSubscriptions", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "saveWebPushSubscription", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "deleteWebPushSubscription", Holds Masc_domain.CanAdmin)
+  ; ("Mutation", "createBoardPost", Holds Masc_domain.CanBroadcast)
+  ; ("Mutation", "addBoardComment", Holds Masc_domain.CanBroadcast)
+  ; ("Mutation", "castBoardVote", Holds Masc_domain.CanVote)
+  ; ("Mutation", "toggleBoardReaction", Holds Masc_domain.CanVote)
+  ; ("Mutation", "setBoardPostPinned", Holds Masc_domain.CanAdmin)
+  ; ("Mutation", "deleteBoardPost", Holds Masc_domain.CanAdmin)
   ]
 
 let authorize_caller (caller : Auth_gate.authenticated) (gate : field_gate) :

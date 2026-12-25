@@ -1,13 +1,25 @@
-(** Board_sort — single source of truth for board post ranking formulas.
+(** Board_sort — the post orders that no store index keeps: Trending changes
+    with the clock, and Discussed has no index. Both orders are total. *)
 
-    See {!Board_sort} for the rationale (Hot-sort deduplication, Trending
-    net-vote-only semantics). *)
+type trending_key =
+  { score : float
+        (** Net vote / sqrt(age in hours), age floored at 1h. *)
+  ; written : Board_types.recent_post_key
+  }
+(** What Trending sorts a post by at one evaluation time. *)
 
-val hot_compare : Board_types.post -> Board_types.post -> int
-(** Hot ordering comparator: net vote DESC, then created_at DESC, then post_id ASC. *)
+val trending_key : now:float -> Board_types.post -> trending_key
 
-val trending_score : now:float -> Board_types.post -> float
-(** Trending score: net vote / sqrt(age in hours), age floored at 1h. *)
+val compare_trending_key : trending_key -> trending_key -> int
+(** Score DESC, then the Recent order (created_at DESC, post_id ASC). *)
 
-val trending_compare : now:float -> Board_types.post -> Board_types.post -> int
-(** Trending ordering comparator: trending score DESC. *)
+type discussed_key =
+  { replies : int
+  ; written : Board_types.recent_post_key
+  }
+(** What Discussed sorts a post by. *)
+
+val discussed_key : Board_types.post -> discussed_key
+
+val compare_discussed_key : discussed_key -> discussed_key -> int
+(** Reply count DESC, then the Recent order. *)

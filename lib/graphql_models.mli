@@ -29,14 +29,12 @@ val asked_fields :
 
 val types :
   standing:('ctx, Runtime_standing.standing option) Gql_field_error.Schema.typ ->
-  failed_attempt:
-    ('ctx, Runtime_candidate_backpressure.failed_attempt option) Gql_field_error.Schema.typ ->
   request_value:
     ('ctx, (string * Runtime_schema.request_value) option) Gql_field_error.Schema.typ ->
   job_lack:('ctx, Models_view.job_lack option) Gql_field_error.Schema.typ ->
   'ctx types
 (** A type of one name is one value in a schema: those that both answer are
-    made once, and the four that other fields answer too are given. *)
+    made once, and the three that other fields answer too are given. *)
 
 (** {1 Names}
 

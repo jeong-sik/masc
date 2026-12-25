@@ -11,8 +11,9 @@
     walk host keeps beside the answers (its tool-call record). *)
 
 type report =
-  { removed : string list  (** Key hexes whose answers were removed. *)
-  ; unread : (string * Patch_walk_store_error.t) list
+  { removed : Agent_core_sha256.t list
+      (** The digests of the keys whose answers were removed. *)
+  ; unread : (Agent_core_sha256.t * Patch_walk_store_error.t) list
       (** A key whose receipt or folder did not read, and why. Its answers
           are kept. *)
   }

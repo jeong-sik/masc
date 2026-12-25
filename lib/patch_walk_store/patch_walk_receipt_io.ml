@@ -42,30 +42,27 @@ let ask_law ~receipt_id ~at ~step ~expect =
 
 let disagrees ~receipt_id detail = Error (E.Law_disagrees { receipt_id; detail })
 
-let path_of ~masc_dir key = R.path_of_hex ~masc_dir (K.hex key)
+let path_of ~masc_dir key = R.path_of_digest ~masc_dir (K.digest key)
 let encode r = Yojson.Safe.to_string (R.to_yojson r) ^ "\n"
 
-let read_hex ~masc_dir hex =
-  let path = R.path_of_hex ~masc_dir hex in
-  if not (K.is_hex hex)
-  then Error (E.Bad_input (Printf.sprintf "%S is not a receipt hex" hex))
-  else
-    E.guard_io ~path (fun () ->
-        match Fs_compat.load_file_opt path with
-        | None -> Ok None
-        | Some raw -> (
-          match Result.bind (J.parse ~context:"walk_receipt" raw) R.of_yojson with
-          | Error detail -> Error (E.Corrupt { path; detail })
-          | Ok r ->
-            if String.equal (K.hex r.key) hex
-            then Ok (Some r)
-            else
-              Error
-                (E.Identity_mismatch
-                   { path; detail = "the receipt names " ^ K.receipt_id r.key })))
+let read_by_digest ~masc_dir digest =
+  let path = R.path_of_digest ~masc_dir digest in
+  E.guard_io ~path (fun () ->
+      match Fs_compat.load_file_opt path with
+      | None -> Ok None
+      | Some raw -> (
+        match Result.bind (J.parse ~context:"walk_receipt" raw) R.of_yojson with
+        | Error detail -> Error (E.Corrupt { path; detail })
+        | Ok r ->
+          if Agent_core_sha256.equal (K.digest r.key) digest
+          then Ok (Some r)
+          else
+            Error
+              (E.Identity_mismatch
+                 { path; detail = "the receipt names " ^ K.receipt_id r.key })))
 
 let read ~masc_dir key =
-  let* found = read_hex ~masc_dir (K.hex key) in
+  let* found = read_by_digest ~masc_dir (K.digest key) in
   match found with
   | None -> Ok None
   | Some r when K.equal r.key key -> Ok (Some r)

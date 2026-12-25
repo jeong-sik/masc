@@ -77,8 +77,8 @@ let statuses recipients = List.map (fun r -> r.status) recipients
 let receipts_dir ~masc_dir =
   Filename.concat (Filename.concat masc_dir "patchbay") "walk-receipts"
 
-let path_of_hex ~masc_dir hex =
-  Filename.concat (receipts_dir ~masc_dir) (hex ^ ".json")
+let path_of_digest ~masc_dir digest =
+  Filename.concat (receipts_dir ~masc_dir) (Agent_core_sha256.to_hex digest ^ ".json")
 
 (* Writing *)
 
@@ -93,10 +93,13 @@ let claim_to_yojson c =
     ; ("claimed_at", `Float c.claimed_at)
     ]
 
+let answered_to_yojson kind (r : A.answer_ref) =
+  `Assoc
+    [ ("kind", `String kind); ("digest", `String (Agent_core_sha256.to_hex r.digest)) ]
+
 let result_to_yojson = function
-  | Answered r -> `Assoc [ ("kind", `String "answered"); ("digest", `String r.A.digest) ]
-  | Answered_reviewed r ->
-    `Assoc [ ("kind", `String "answered_reviewed"); ("digest", `String r.A.digest) ]
+  | Answered r -> answered_to_yojson "answered" r
+  | Answered_reviewed r -> answered_to_yojson "answered_reviewed" r
   | Blocked reason ->
     `Assoc
       [ ("kind", `String "blocked")
@@ -166,17 +169,21 @@ let result_of_yojson ~key json =
     J.fields ~context ~allowed:[ "kind"; "digest"; "reason"; "failure" ] json
   in
   let only names = J.fields ~context ~allowed:("kind" :: names) json in
+  let answer_ref () =
+    let* _ = only [ "digest" ] in
+    let* text = J.req_string ~context fields "digest" in
+    match Agent_core_sha256.of_hex text with
+    | Ok digest -> Ok { A.key; digest }
+    | Error (_ : Agent_core_sha256.hex_error) ->
+      Error (Printf.sprintf "answer digest %S is not 64 lowercase hex" text)
+  in
   let* kind = J.req_string ~context fields "kind" in
   match kind with
   | "answered" ->
-    let* _ = only [ "digest" ] in
-    let* digest = J.req_string ~context fields "digest" in
-    let* r = A.answer_ref ~key ~digest in
+    let* r = answer_ref () in
     Ok (Answered r)
   | "answered_reviewed" ->
-    let* _ = only [ "digest" ] in
-    let* digest = J.req_string ~context fields "digest" in
-    let* r = A.answer_ref ~key ~digest in
+    let* r = answer_ref () in
     Ok (Answered_reviewed r)
   | "blocked" ->
     let* _ = only [ "reason" ] in

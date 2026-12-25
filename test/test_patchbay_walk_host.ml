@@ -329,7 +329,10 @@ let test_one_event_runs_one_walk () =
      Fs_compat.load_file
        (List.fold_left Filename.concat
           (Workspace.masc_dir config)
-          [ "patchbay"; "walk-answers"; K.hex ended.key; "calls.jsonl" ])
+          [ "patchbay"; "walk-answers"
+          ; Agent_core_sha256.to_hex (K.digest ended.key)
+          ; "calls.jsonl"
+          ])
      |> String.split_on_char '\n'
      |> List.filter (fun line -> not (String.equal line ""))
      |> List.map Yojson.Safe.from_string
@@ -365,7 +368,7 @@ let test_one_event_runs_one_walk () =
          ; refs =
              [ { FC.kind = FC.Walk_result_ref
                ; id = K.receipt_id ended.key
-               ; revision_digest = answer_ref.digest
+               ; revision_digest = Agent_core_sha256.to_hex answer_ref.digest
                }
              ]
          })
@@ -525,7 +528,7 @@ let test_a_patch_saved_while_a_result_goes_out () =
 let left_by_a_stopped_server ~config (r : R.t) =
   let module I = Patch_walk_incarnation in
   let path =
-    R.path_of_hex ~masc_dir:(Workspace.masc_dir config) (K.hex r.key)
+    R.path_of_digest ~masc_dir:(Workspace.masc_dir config) (K.digest r.key)
   in
   let gone =
     let zeros = String.make 32 '0' in
@@ -938,7 +941,7 @@ let test_a_guest_answer_goes_as_its_cable_says () =
   Alcotest.(check bool) "its lookup is on record" true
     (Sys.file_exists
        (Filename.concat
-          (Patch_walk_answer_store.key_dir ~masc_dir ~key_hex:(K.hex key))
+          (Patch_walk_answer_store.key_dir ~masc_dir ~key_digest:(K.digest key))
           "calls.jsonl"));
   (match Rc.read ~masc_dir key with
    | Ok None -> ()

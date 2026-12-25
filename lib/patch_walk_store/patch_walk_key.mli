@@ -23,37 +23,32 @@ val of_strings :
 
 val equal : t -> t -> bool
 
-(** Lowercase SHA-256 hex of the length-prefixed
-    [[patch_id; walk_id; event_id]]. Each part is written after its byte
-    length, so two different keys never frame to the same bytes. Receipt and
-    answer file names use it. *)
-val hex : t -> string
+(** The SHA-256 of the length-prefixed [[patch_id; walk_id; event_id]]. Each
+    part is written after its byte length, so two different keys never frame
+    to the same bytes. Receipt and answer file names are its hex. *)
+val digest : t -> Agent_core_sha256.t
 
-(** ["patch-walk:" ^ hex]. *)
+(** ["patch-walk:"] and the hex of {!digest}. *)
 val receipt_id : t -> string
 
-(** The hex a {!receipt_id} was made from; [None] for any other string. *)
-val hex_of_receipt_id : string -> string option
+(** The digest a {!receipt_id} was made from; [None] for any other string. *)
+val digest_of_receipt_id : string -> Agent_core_sha256.t option
 
-(** ["pb-walk-" ^ hex]: the id of the event the walk's output jack
-    publishes for this key. A resend after a restart publishes the same id,
-    so a receiver that took the first send finds it again. It never equals
-    the key's own [event_id] unless that id was made from this key. *)
+(** ["pb-walk-"] and the hex of {!digest}: the id of the event the walk's
+    output jack publishes for this key. A resend after a restart publishes
+    the same id, so a receiver that took the first send finds it again. It
+    never equals the key's own [event_id] unless that id was made from this
+    key. *)
 val output_event_id : t -> string
 
-(** 64 lowercase hex characters, the form {!hex} has. *)
-val is_hex : string -> bool
-
-val sha256_hex : string -> string
-
-(** The sha256 of the fields, each after its length, so no two lists of
-    fields share one. *)
+(** The SHA-256 hex of the fields, each after its length, so no two lists of
+    fields share one. It is a revision, which is kept as text. *)
 val digest_fields : string list -> string
 
-(** The stems of the names of the form [<64-hex>.json], in the given order.
+(** The digests of the names of the form [<digest>.json], in the given order.
     Staging files of the atomic writer start with a dot and are left out,
     with every other name. *)
-val hex_json_stems : string list -> string list
+val digests_of_json_names : string list -> Agent_core_sha256.t list
 
 (** The run policy a claim fixes: the hash of the walk declaration, the
     lookup tools the walk runs with, and the revision of the memory block

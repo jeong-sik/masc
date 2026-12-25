@@ -8,15 +8,11 @@ let schema_version = 1
 
 type answer_ref =
   { key : K.t
-  ; digest : string
+  ; digest : Agent_core_sha256.t
   }
 
-let answer_ref ~key ~digest =
-  if K.is_hex digest
-  then Ok { key; digest }
-  else Error (Printf.sprintf "answer digest %S is not 64 lowercase hex" digest)
-
-let equal_answer_ref a b = K.equal a.key b.key && String.equal a.digest b.digest
+let equal_answer_ref a b =
+  K.equal a.key b.key && Agent_core_sha256.equal a.digest b.digest
 
 type review =
   | Unreviewed
@@ -43,10 +39,13 @@ let review_fits ~(policy : K.policy) review =
 let answers_dir ~masc_dir =
   Filename.concat (Filename.concat masc_dir "patchbay") "walk-answers"
 
-let key_dir ~masc_dir ~key_hex = Filename.concat (answers_dir ~masc_dir) key_hex
+let key_dir ~masc_dir ~key_digest =
+  Filename.concat (answers_dir ~masc_dir) (Agent_core_sha256.to_hex key_digest)
 
 let answer_path ~masc_dir r =
-  Filename.concat (key_dir ~masc_dir ~key_hex:(K.hex r.key)) (r.digest ^ ".json")
+  Filename.concat
+    (key_dir ~masc_dir ~key_digest:(K.digest r.key))
+    (Agent_core_sha256.to_hex r.digest ^ ".json")
 
 (* The bytes are the canonical form: the same answer always serialises to
    the same bytes, so its digest names it. *)
@@ -108,8 +107,8 @@ let read ~masc_dir r =
       match Fs_compat.load_file_opt path with
       | None -> Error (E.Answer_missing { path })
       | Some raw ->
-        let actual = K.sha256_hex raw in
-        if String.equal actual r.digest
+        let actual = Agent_core_sha256.digest_string raw in
+        if Agent_core_sha256.equal actual r.digest
         then decode ~path r raw
         else Error (E.Digest_mismatch { path; expected = r.digest; actual }))
 
@@ -124,7 +123,7 @@ let write ~masc_dir ~key ~input_rev ~policy ~body ~review =
           and Unreviewed for one that names none")
   else
     let bytes = encode ~key ~input_rev ~policy ~body ~review in
-    let r = { key; digest = K.sha256_hex bytes } in
+    let r = { key; digest = Agent_core_sha256.digest_string bytes } in
     let path = answer_path ~masc_dir r in
     let* created = Patch_walk_store_write.create ~path bytes in
     match created with
@@ -141,12 +140,12 @@ let write ~masc_dir ~key ~input_rev ~policy ~body ~review =
               (E.Io { path; detail = "the answer vanished after its name was taken" }))
 
 let find_complete ~masc_dir ~key ~input_rev ~policy =
-  let dir = key_dir ~masc_dir ~key_hex:(K.hex key) in
+  let dir = key_dir ~masc_dir ~key_digest:(K.digest key) in
   let* names = E.list_dir ~path:dir in
   let* answers =
     J.map_result
       (fun digest -> read ~masc_dir { key; digest })
-      (K.hex_json_stems names)
+      (K.digests_of_json_names names)
   in
   let matching =
     List.filter
@@ -158,7 +157,7 @@ let find_complete ~masc_dir ~key ~input_rev ~policy =
      still Claimed, so every restart takes the same one: the least digest. *)
   match
     List.sort
-      (fun a b -> String.compare a.answer_ref.digest b.answer_ref.digest)
+      (fun a b -> Agent_core_sha256.compare a.answer_ref.digest b.answer_ref.digest)
       matching
   with
   | [] -> Ok None

@@ -411,7 +411,7 @@ let envelope : t -> S.trigger_envelope = function
               [
                 pointer FC.Walk_result_ref
                   ~id:(Patch_walk_key.receipt_id key)
-                  ~revision_digest:answer.digest;
+                  ~revision_digest:(Agent_core_sha256.to_hex answer.digest);
               ] )
         | Patch_walk_receipt_record.Blocked reason -> (S.Walk_blocked reason, [])
         | Patch_walk_receipt_record.Failed failure -> (S.Walk_failed failure, [])
@@ -579,9 +579,11 @@ let witness_events slug =
   let* key =
     Patch_walk_key.make ~patch_id:slug ~walk_id:slug ~event_id:witness
   in
-  let* answer =
-    Patch_walk_answer_store.answer_ref ~key
-      ~digest:(Patch_walk_key.sha256_hex witness)
+  let answer =
+    {
+      Patch_walk_answer_store.key;
+      digest = Agent_core_sha256.digest_string witness;
+    }
   in
   let goals = Goals_linked [] in
   let output_ref =

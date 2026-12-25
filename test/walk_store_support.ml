@@ -66,6 +66,11 @@ let error_name = function
   | E.Recipient_not_pending _ -> "recipient_not_pending"
   | E.Law_disagrees _ -> "law_disagrees"
 
+let sha256 =
+  Alcotest.testable
+    (fun ppf digest -> Format.pp_print_string ppf (Agent_core_sha256.to_hex digest))
+    Agent_core_sha256.equal
+
 let expect_error label expected = function
   | Ok _ -> Alcotest.failf "%s: expected %s, got Ok" label expected
   | Error e -> Alcotest.(check string) label expected (error_name e)
@@ -138,16 +143,18 @@ let restart ~masc_dir k = ok "restart" (Rs.on_restart ~masc_dir k)
 let read_receipt ~masc_dir k = Option.get (ok "read" (Rc.read ~masc_dir k))
 
 let receipt_files masc_dir =
-  K.hex_json_stems (Fs_compat.read_dir (R.receipts_dir ~masc_dir))
+  K.digests_of_json_names (Fs_compat.read_dir (R.receipts_dir ~masc_dir))
 
-let receipt_path ~masc_dir k = R.path_of_hex ~masc_dir (K.hex k)
+let receipt_path ~masc_dir k = R.path_of_digest ~masc_dir (K.digest k)
 let read_raw path = In_channel.with_open_bin path In_channel.input_all
 
 let write_raw path data =
   Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc data)
 
 let answer_path ~masc_dir (r : A.answer_ref) =
-  Filename.concat (A.key_dir ~masc_dir ~key_hex:(K.hex r.key)) (r.digest ^ ".json")
+  Filename.concat
+    (A.key_dir ~masc_dir ~key_digest:(K.digest r.key))
+    (Agent_core_sha256.to_hex r.digest ^ ".json")
 
 (* Hand edits of a stored JSON file, as someone else might make them. *)
 

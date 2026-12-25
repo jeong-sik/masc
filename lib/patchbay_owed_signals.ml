@@ -3,12 +3,14 @@
    nothing inside it waits. *)
 type owing = Waiting | Publishing
 
-type t = {
+type 'id t = {
   mutex : Stdlib.Mutex.t;
-  table : (string * string, owing) Hashtbl.t;
+  compare : 'id -> 'id -> int;
+  table : (string * 'id, owing) Hashtbl.t;
 }
 
-let create () = { mutex = Stdlib.Mutex.create (); table = Hashtbl.create 8 }
+let create ~compare =
+  { mutex = Stdlib.Mutex.create (); compare; table = Hashtbl.create 8 }
 
 let note t ~masc_dir request_id =
   Stdlib.Mutex.protect t.mutex (fun () ->
@@ -25,7 +27,7 @@ let listed t ~masc_dir =
         (fun (dir, request_id) (_ : owing) ids ->
           if String.equal dir masc_dir then request_id :: ids else ids)
         t.table [])
-  |> List.sort String.compare
+  |> List.sort t.compare
 
 type after_publish = Leaves | Stays
 

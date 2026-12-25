@@ -97,6 +97,8 @@ let test_strict_reader () =
           ]);
       corrupt "answered with a reason" settled [ "stage"; "result"; "reason" ]
         (`String "secret");
+      corrupt "an answer named by no digest" settled [ "stage"; "result"; "digest" ]
+        (`String (String.make 64 'A'));
       corrupt "settled with incarnation" settled [ "stage"; "incarnation" ]
         (`String (foreign_incarnation ()));
       corrupt_with "emitted with a pending recipient" settled
@@ -116,10 +118,12 @@ let test_least_digest_answer () =
       ignore (claim ~masc_dir k);
       let first = write_answer ~masc_dir k and second = write_answer ~body:"other" ~masc_dir k in
       ignore (write_answer ~policy:(policy_with "decl-2") ~body:"third" ~masc_dir k);
-      let least = if String.compare first.digest second.digest <= 0 then first else second in
+      let least =
+        if Agent_core_sha256.compare first.digest second.digest <= 0 then first else second
+      in
       (match ok "find" (A.find_complete ~masc_dir ~key:k ~input_rev ~policy) with
        | Some found ->
-         Alcotest.(check string) "least digest" least.digest found.answer_ref.digest
+         Alcotest.(check sha256) "least digest" least.digest found.answer_ref.digest
        | None -> Alcotest.fail "no answer found");
       Alcotest.(check bool) "another policy is not found" true
         (Option.is_none
@@ -128,7 +132,7 @@ let test_least_digest_answer () =
       make_foreign ~masc_dir k;
       match restart ~masc_dir k with
       | Rs.Restart_recover { result = R.Answered answer; _ } ->
-        Alcotest.(check string) "recovers with it" least.digest answer.digest
+        Alcotest.(check sha256) "recovers with it" least.digest answer.digest
       | Rs.Restart_recover { result = R.Answered_reviewed _ | R.Blocked _ | R.Failed _; _ } ->
         Alcotest.fail "recovered as another result"
       | ( Rs.Restart_none _ | Rs.Restart_already_taken _ | Rs.Restart_rerun _

@@ -26,7 +26,7 @@ let ledger_mutex = Eio.Mutex.create ()
 let with_ledger f = Eio.Mutex.use_ro ledger_mutex f
 
 (* The ends this server knows a receipt still owes the signal of. *)
-let owed_signals = OS.create ()
+let owed_signals = OS.create ~compare:String.compare
 
 (* The receipts a stopped server left are closed before this process writes
    its first one in the same workspace: a receipt that names a run and no end

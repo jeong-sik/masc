@@ -76,7 +76,8 @@ type t =
   ; settling : bool Atomic.t
   ; on_change : unit -> unit
   ; publish_end : publish_end
-  ; owed_ends : Owed_signals.t  (** The runs whose end is recorded and not routed. *)
+  ; owed_ends : string Owed_signals.t
+    (** The runs whose end is recorded and not routed. *)
   }
 
 (* The end a run has in the record and whose event no patch was given yet. *)
@@ -106,7 +107,7 @@ let create ?ssh_bin ~base_path ~record ~on_change ~publish_end () =
     ; settling = Atomic.make false
     ; on_change
     ; publish_end
-    ; owed_ends = Owed_signals.create ()
+    ; owed_ends = Owed_signals.create ~compare:String.compare
     }
   in
   List.iter (note_if_unrouted t) (Record.runs record);

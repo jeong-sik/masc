@@ -14,24 +14,26 @@
 
     @stability Evolving *)
 
-type t
+type 'id t
+(** ['id] is what the host names its receipts by. *)
 
-val create : unit -> t
+val create : compare:('id -> 'id -> int) -> 'id t
+(** [compare] gives the order of {!listed}. *)
 
-val note : t -> masc_dir:string -> string -> unit
+val note : 'id t -> masc_dir:string -> 'id -> unit
 (** Lists the request id as owed in [masc_dir]. A listed one is left as it
     is. *)
 
-val forget : t -> masc_dir:string -> string -> unit
+val forget : 'id t -> masc_dir:string -> 'id -> unit
 (** Takes the request id off the list: its receipt closed, or is gone. *)
 
-val listed : t -> masc_dir:string -> string list
+val listed : 'id t -> masc_dir:string -> 'id list
 (** The request ids listed for [masc_dir], in order. *)
 
 val publish_once :
-  t ->
+  'id t ->
   masc_dir:string ->
-  request_id:string ->
+  request_id:'id ->
   (unit -> (unit, string) result) ->
   (unit, string) result
 (** Runs the publish function for a listed signal that no other fiber is

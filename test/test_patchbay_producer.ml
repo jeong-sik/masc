@@ -886,8 +886,8 @@ let test_a_walks_end_is_the_event_of_its_receipt () =
       (Patch_walk_key.make ~patch_id:(slug "guests")
          ~walk_id:(slug "imp-guest") ~event_id:"ev-question")
   in
-  let digest = String.make 64 'a' in
-  let answer = ok "answer ref" (Patch_walk_answer_store.answer_ref ~key ~digest) in
+  let digest = Agent_core_sha256.digest_string "an answer" in
+  let answer = { Patch_walk_answer_store.key; digest } in
   let ended result =
     P.envelope (P.Walk_finished { key; subject_key = "task-1"; result })
   in
@@ -912,7 +912,7 @@ let test_a_walks_end_is_the_event_of_its_receipt () =
           {
             FC.kind = FC.Walk_result_ref;
             id = Patch_walk_key.receipt_id key;
-            revision_digest = digest;
+            revision_digest = Agent_core_sha256.to_hex digest;
           };
         ] );
       ( "an answer its review passed points at the stored answer too",
@@ -922,7 +922,7 @@ let test_a_walks_end_is_the_event_of_its_receipt () =
           {
             FC.kind = FC.Walk_result_ref;
             id = Patch_walk_key.receipt_id key;
-            revision_digest = digest;
+            revision_digest = Agent_core_sha256.to_hex digest;
           };
         ] );
       ( "a block carries its reason and no pointer",

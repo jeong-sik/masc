@@ -7,8 +7,9 @@ module R = Patch_walk_receipt_record
 
 type scan =
   { receipts : R.t list  (** In file name order. *)
-  ; unread : (string * Patch_walk_store_error.t) list
-      (** A file that did not read, and why. It is left as it is. *)
+  ; unread : (Agent_core_sha256.t * Patch_walk_store_error.t) list
+      (** The key digest of a file that did not read, and why. It is left as
+          it is. *)
   }
 
 (** Every stored receipt. Only [<64-hex>.json] names are read. *)

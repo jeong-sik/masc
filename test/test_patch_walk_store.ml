@@ -8,7 +8,8 @@ let test_key_ids () =
   let k1 = key () and k2 = key ~event:"evt-2" () in
   Alcotest.(check string) "same key, same output id" (K.output_event_id k1)
     (K.output_event_id (key ()));
-  Alcotest.(check bool) "keys differ" false (String.equal (K.hex k1) (K.hex k2));
+  Alcotest.(check bool) "keys differ" false
+    (Agent_core_sha256.equal (K.digest k1) (K.digest k2));
   Alcotest.(check bool) "output id is not the input event" false
     (String.equal (K.output_event_id k1) k1.event_id);
   Alcotest.(check bool) "output id is not the receipt id" false
@@ -87,7 +88,9 @@ let test_concurrent_claims () =
 let test_settle_needs_claim_and_answer () =
   with_masc_dir (fun masc_dir ->
       let k = key () in
-      let unwritten = ok_s "ref" (A.answer_ref ~key:k ~digest:(String.make 64 'a')) in
+      let unwritten =
+        { A.key = k; digest = Agent_core_sha256.digest_string "never written" }
+      in
       expect_error "no claim" "receipt_missing"
         (settle ~masc_dir k (R.Failed L.Walk_error) []);
       ignore (claim ~masc_dir k);
@@ -163,9 +166,9 @@ let test_prune_keeps_held_answers () =
       expect_error "zero retention" "bad_input" (P.prune ~masc_dir ~now ~retention_days:0);
       expect_error "no time" "bad_input" (P.prune ~masc_dir ~now:Float.nan ~retention_days:1);
       let young = ok "young" (P.prune ~masc_dir ~now:(now +. day) ~retention_days:30) in
-      Alcotest.(check (list string)) "nothing old yet" [] young.removed;
+      Alcotest.(check (list sha256)) "nothing old yet" [] young.removed;
       let report = ok "prune" (P.prune ~masc_dir ~now:(now +. (2. *. day)) ~retention_days:1) in
-      Alcotest.(check (list string)) "emitted answers go" [ K.hex emitted ] report.removed;
+      Alcotest.(check (list sha256)) "emitted answers go" [ K.digest emitted ] report.removed;
       Alcotest.(check int) "unread" 0 (List.length report.unread);
       ignore (ok "settled kept" (A.read ~masc_dir settled_answer));
       ignore (ok "claimed kept" (A.read ~masc_dir claimed_answer));
@@ -177,9 +180,7 @@ let test_identity_mismatch () =
   with_masc_dir (fun masc_dir ->
       let k1 = key () and k2 = key ~event:"evt-2" () in
       ignore (claim ~masc_dir k1);
-      write_raw
-        (R.path_of_hex ~masc_dir (K.hex k2))
-        (read_raw (R.path_of_hex ~masc_dir (K.hex k1)));
+      write_raw (receipt_path ~masc_dir k2) (read_raw (receipt_path ~masc_dir k1));
       expect_error "claim" "identity_mismatch"
         (Rc.claim ~masc_dir ~key:k2 ~policy ~input ~now);
       expect_error "read" "identity_mismatch" (Rc.read ~masc_dir k2);
@@ -193,11 +194,11 @@ let test_prune_orphan_folders () =
       let old = key ~event:"old" () and fresh = key ~event:"fresh" () in
       ignore (write_answer ~masc_dir old);
       ignore (write_answer ~masc_dir fresh);
-      let folder k = A.key_dir ~masc_dir ~key_hex:(K.hex k) in
+      let folder k = A.key_dir ~masc_dir ~key_digest:(K.digest k) in
       Unix.utimes (folder old) now now;
       Unix.utimes (folder fresh) (now +. (3. *. day)) (now +. (3. *. day));
       let report = ok "prune" (P.prune ~masc_dir ~now:(now +. (3. *. day)) ~retention_days:2) in
-      Alcotest.(check (list string)) "old folder goes" [ K.hex old ] report.removed;
+      Alcotest.(check (list sha256)) "old folder goes" [ K.digest old ] report.removed;
       Alcotest.(check bool) "fresh folder stays" true (Sys.file_exists (folder fresh)))
 
 (* The parent folder lets a file be created and renamed into it but not be
@@ -232,7 +233,8 @@ let test_a_pointer_reads_the_stored_answer () =
       let k = key () in
       let answer = answered ~masc_dir k [ "ana" ] in
       let pointed ~receipt_id ~digest =
-        Rc.read_pointed_answer ~masc_dir ~receipt_id ~digest
+        Rc.read_pointed_answer ~masc_dir ~receipt_id
+          ~digest:(Agent_core_sha256.to_hex digest)
       in
       (match
          ok "pointed answer"
@@ -248,7 +250,7 @@ let test_a_pointer_reads_the_stored_answer () =
         ~receipt_id:(K.receipt_id (key ~event:"evt-2" ()))
         ~digest:answer.digest;
       absent "an answer of another digest" ~receipt_id:(K.receipt_id k)
-        ~digest:(String.make 64 '0');
+        ~digest:(Agent_core_sha256.digest_string "never written");
       let written_only = key ~event:"evt-3" () in
       ignore (claim ~masc_dir written_only);
       let draft = write_answer ~masc_dir written_only in

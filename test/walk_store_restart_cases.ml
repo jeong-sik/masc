@@ -90,7 +90,7 @@ let test_tampered_answer () =
       let k = key () in
       ignore (claim ~masc_dir k);
       let r = write_answer ~masc_dir k in
-      Alcotest.(check string) "idempotent rewrite" r.digest (write_answer ~masc_dir k).digest;
+      Alcotest.(check sha256) "idempotent rewrite" r.digest (write_answer ~masc_dir k).digest;
       write_raw (answer_path ~masc_dir r) (String.concat "" [ read_raw (answer_path ~masc_dir r); " " ]);
       expect_error "read" "digest_mismatch" (A.read ~masc_dir r);
       make_foreign ~masc_dir k;
@@ -168,10 +168,13 @@ let test_resend_checks_the_settled_answer () =
         expect_error "send" reason (Rc.plan_sends ~masc_dir ~key:k ~allowed_now:[ "a" ])
       in
       let other = write_answer ~input_rev:"older" ~masc_dir k in
-      let point_to digest = edit_receipt ~masc_dir k [ "stage"; "result"; "digest" ] (`String digest) in
-      point_to other.digest;
+      let point_to (stored : A.answer_ref) =
+        edit_receipt ~masc_dir k [ "stage"; "result"; "digest" ]
+          (`String (Agent_core_sha256.to_hex stored.digest))
+      in
+      point_to other;
       refused "answer_off_claim";
-      point_to answer.digest;
+      point_to answer;
       let plan = ok "restore" (Rc.plan_sends ~masc_dir ~key:k ~allowed_now:[ "a"; "b" ]) in
       Alcotest.(check (list string)) "a revoked route stays closed" [ "a" ] plan.send_now;
       write_raw path (original ^ " ");

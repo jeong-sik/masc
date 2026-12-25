@@ -86,13 +86,14 @@ let live_ground ~config =
   | None, Some post -> Ok { fork = post; memory; run; review_connector_answer }
   | None, None -> Error "patch walk: no server switch takes the run"
 
-(* The receipts this server knows still owe their result, by key hex. *)
-let owed_signals = OS.create ()
+(* The receipts this server knows still owe their result, by key digest. *)
+let owed_signals = OS.create ~compare:Agent_core_sha256.compare
 
 (* The receipts a stopped server left claimed that this server has not taken
-   up yet, by key hex. A list apart from [owed_signals]: a walk run again from
-   one lists its own end there, and may end before this list lets it go. *)
-let left_claims = OS.create ()
+   up yet, by key digest. A list apart from [owed_signals]: a walk run again
+   from one lists its own end there, and may end before this list lets it
+   go. *)
+let left_claims = OS.create ~compare:Agent_core_sha256.compare
 
 (* How the walks of this server ended that their receipts do not say yet. A
    receipt settles with the cables its result goes out on, and the patches may
@@ -100,19 +101,20 @@ let left_claims = OS.create ()
    tick. *)
 module Unsettled = struct
   let mutex = Stdlib.Mutex.create ()
-  let table : (string * string, R.walk_result) Hashtbl.t = Hashtbl.create 8
+  let table : (string * Agent_core_sha256.t, R.walk_result) Hashtbl.t =
+    Hashtbl.create 8
 
-  let note ~masc_dir hex result =
+  let note ~masc_dir digest result =
     Stdlib.Mutex.protect mutex (fun () ->
-        Hashtbl.replace table (masc_dir, hex) result)
+        Hashtbl.replace table (masc_dir, digest) result)
 
-  let find ~masc_dir hex =
+  let find ~masc_dir digest =
     Stdlib.Mutex.protect mutex (fun () ->
-        Hashtbl.find_opt table (masc_dir, hex))
+        Hashtbl.find_opt table (masc_dir, digest))
 
-  let forget ~masc_dir hex =
+  let forget ~masc_dir digest =
     Stdlib.Mutex.protect mutex (fun () ->
-        Hashtbl.remove table (masc_dir, hex))
+        Hashtbl.remove table (masc_dir, digest))
 end
 
 let patch_id_of (key : K.t) = Patchbay_first_class.slug_to_string key.patch_id
@@ -137,7 +139,9 @@ let no_patch_rev = "no_patch"
 
 let wiring_rev = function
   | None -> no_patch_rev
-  | Some patch -> K.sha256_hex (Patchbay_toml.to_toml_string patch)
+  | Some patch ->
+      Patchbay_toml.to_toml_string patch
+      |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
 
 (* The text a Keeper is told with the event: the answer itself. A block and a
    failure say why in the event's own fact. *)
@@ -206,55 +210,57 @@ let publish_settled ~masc_dir ~(exits : exits) (receipt : R.t)
         ("a receiver did not take the result yet, behind: "
         ^ String.concat ", " (List.rev waiting))
 
-(* What the receipt of [hex] owes, read as the receipt stands now. A claimed
-   receipt whose walk has not ended in this server owes nothing yet: the run
-   lists it when it ends. *)
-let publish_receipt ~masc_dir ~exits hex =
+(* What the receipt of [digest] owes, read as the receipt stands now. A
+   claimed receipt whose walk has not ended in this server owes nothing yet:
+   the run lists it when it ends. *)
+let publish_receipt ~masc_dir ~exits digest =
   let publish (receipt : R.t) =
     match receipt.stage with
     | R.Claimed _ | R.Emitted _ -> Ok ()
     | R.Settled { settlement; recipients = _ } ->
         publish_settled ~masc_dir ~exits receipt settlement
   in
-  let* receipt = stored (Rc.read_hex ~masc_dir hex) in
-  match (receipt, Unsettled.find ~masc_dir hex) with
+  let* receipt = stored (Rc.read_by_digest ~masc_dir digest) in
+  match (receipt, Unsettled.find ~masc_dir digest) with
   | None, None -> Ok ()
   | Some receipt, None -> publish receipt
   | Some ({ R.stage = R.Claimed _; _ } as receipt), Some result ->
       let* receipt = settle ~masc_dir ~exits receipt result in
-      Unsettled.forget ~masc_dir hex;
+      Unsettled.forget ~masc_dir digest;
       publish receipt
   | None, Some _ ->
-      Unsettled.forget ~masc_dir hex;
+      Unsettled.forget ~masc_dir digest;
       Ok ()
   | Some ({ R.stage = R.Settled _ | R.Emitted _; _ } as receipt), Some _ ->
-      Unsettled.forget ~masc_dir hex;
+      Unsettled.forget ~masc_dir digest;
       publish receipt
 
-let report ~hex = function
+let report ~digest = function
   | Ok () -> ()
   | Error detail ->
-      Log.Keeper.warn "patchbay_walk_host: walk receipt=%s: %s" hex detail
+      Log.Keeper.warn "patchbay_walk_host: walk receipt=%s: %s"
+        (Agent_core_sha256.to_hex digest)
+        detail
 
 (* Every result is settled and goes out here: a walk's end, an event that
    names a receipt still owing, and a maintenance tick. Each is listed first,
    then sent by one fiber at a time. One that fails stays listed for the next
    tick. *)
-let publish_listed ~masc_dir ~exits hexes =
-  let hexes = List.sort_uniq String.compare hexes in
-  List.iter (OS.note owed_signals ~masc_dir) hexes;
+let publish_listed ~masc_dir ~exits digests =
+  let digests = List.sort_uniq Agent_core_sha256.compare digests in
+  List.iter (OS.note owed_signals ~masc_dir) digests;
   List.iter
-    (fun hex ->
-      report ~hex
-        (OS.publish_once owed_signals ~masc_dir ~request_id:hex (fun () ->
-             publish_receipt ~masc_dir ~exits hex)))
-    hexes
+    (fun digest ->
+      report ~digest
+        (OS.publish_once owed_signals ~masc_dir ~request_id:digest (fun () ->
+             publish_receipt ~masc_dir ~exits digest)))
+    digests
 
 (* Beside the answers of the same receipt, so it is kept as long as they are
    ({!Patch_walk_answer_prune}). *)
 let calls_path ~masc_dir key =
   Filename.concat
-    (Patch_walk_answer_store.key_dir ~masc_dir ~key_hex:(K.hex key))
+    (Patch_walk_answer_store.key_dir ~masc_dir ~key_digest:(K.digest key))
     "calls.jsonl"
 
 (* A call that could not be recorded does not stop the walk: its answer is
@@ -345,18 +351,18 @@ let walked ~masc_dir ~(ground : ground) { walk; memory; reviewer }
    than this walk. A walk the server's stop cancels leaves its receipt
    claimed. *)
 let run_claimed ~masc_dir ~exits ~ground taken (receipt : R.t) =
-  let hex = K.hex receipt.key in
+  let digest = K.digest receipt.key in
   try
     let result = walked ~masc_dir ~ground taken receipt in
-    Unsettled.note ~masc_dir hex result;
-    publish_listed ~masc_dir ~exits [ hex ]
+    Unsettled.note ~masc_dir digest result;
+    publish_listed ~masc_dir ~exits [ digest ]
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | exn -> report ~hex (Error (Printexc.to_string exn))
+  | exn -> report ~digest (Error (Printexc.to_string exn))
 
 let held ~masc_dir ~exits (receipt : R.t) =
   (match receipt.stage with
-  | R.Settled _ -> publish_listed ~masc_dir ~exits [ K.hex receipt.key ]
+  | R.Settled _ -> publish_listed ~masc_dir ~exits [ K.digest receipt.key ]
   | R.Claimed _ | R.Emitted _ -> ());
   Patchbay_passage.Already_held { row_id = K.receipt_id receipt.key }
 
@@ -542,13 +548,13 @@ let walk_taken declared (receipt : R.t) =
    take and the run.
    A result found here settles as a walk's end does, on the next step that
    can read the patches. *)
-let resume_claim ~masc_dir ~ground ~(exits : exits) hex =
+let resume_claim ~masc_dir ~ground ~(exits : exits) digest =
   let ended result =
-    Unsettled.note ~masc_dir hex result;
-    publish_listed ~masc_dir ~exits [ hex ];
+    Unsettled.note ~masc_dir digest result;
+    publish_listed ~masc_dir ~exits [ digest ];
     Ok ()
   in
-  let* receipt = stored (Rc.read_hex ~masc_dir hex) in
+  let* receipt = stored (Rc.read_by_digest ~masc_dir digest) in
   match receipt with
   | None | Some { R.stage = R.Settled _ | R.Emitted _; _ } -> Ok ()
   | Some { R.stage = R.Claimed _; key; claim = _ } -> (
@@ -559,7 +565,7 @@ let resume_claim ~masc_dir ~ground ~(exits : exits) hex =
       match restart with
       | Rs.Restart_none _ | Rs.Restart_already_taken _ -> Ok ()
       | Rs.Restart_resend _ ->
-          publish_listed ~masc_dir ~exits [ hex ];
+          publish_listed ~masc_dir ~exits [ digest ];
           Ok ()
       | Rs.Restart_recover { receipt = _; result } -> ended result
       | Rs.Restart_rerun receipt -> (
@@ -579,14 +585,14 @@ let resume_claim ~masc_dir ~ground ~(exits : exits) hex =
 let publish_owed ~ground ~(config : Workspace.config) ~exits =
   let masc_dir = Workspace.masc_dir config in
   List.iter
-    (fun hex ->
-      report ~hex
-        (OS.publish_once left_claims ~masc_dir ~request_id:hex (fun () ->
-             resume_claim ~masc_dir ~ground ~exits hex)))
+    (fun digest ->
+      report ~digest
+        (OS.publish_once left_claims ~masc_dir ~request_id:digest (fun () ->
+             resume_claim ~masc_dir ~ground ~exits digest)))
     (OS.listed left_claims ~masc_dir);
   match OS.listed owed_signals ~masc_dir with
   | [] -> ()
-  | _ :: _ as hexes -> publish_listed ~masc_dir ~exits hexes
+  | _ :: _ as digests -> publish_listed ~masc_dir ~exits digests
 
 (* It runs on a fiber of the server switch, where an escaping exception would
    stop the server. *)
@@ -599,15 +605,15 @@ let recover ~ground ~(config : Workspace.config) ~exits =
           (Patch_walk_store_error.to_string error)
     | Ok { receipts; unread } ->
         List.iter
-          (fun (hex, error) ->
-            report ~hex (Error (Patch_walk_store_error.to_string error)))
+          (fun (digest, error) ->
+            report ~digest (Error (Patch_walk_store_error.to_string error)))
           unread;
         List.iter
           (fun (receipt : R.t) ->
-            let hex = K.hex receipt.key in
+            let digest = K.digest receipt.key in
             match receipt.stage with
-            | R.Claimed _ -> OS.note left_claims ~masc_dir hex
-            | R.Settled _ -> OS.note owed_signals ~masc_dir hex
+            | R.Claimed _ -> OS.note left_claims ~masc_dir digest
+            | R.Settled _ -> OS.note owed_signals ~masc_dir digest
             | R.Emitted _ -> ())
           receipts;
         publish_owed ~ground ~config ~exits
@@ -628,8 +634,8 @@ let prune ~(config : Workspace.config) ~retention_days =
         (Patch_walk_store_error.to_string error)
   | Ok { removed; unread } -> (
       List.iter
-        (fun (hex, error) ->
-          report ~hex (Error (Patch_walk_store_error.to_string error)))
+        (fun (digest, error) ->
+          report ~digest (Error (Patch_walk_store_error.to_string error)))
         unread;
       match removed with
       | [] -> ()

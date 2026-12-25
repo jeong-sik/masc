@@ -11,7 +11,7 @@ module Lock = Patch_walk_store_lock
 let ( let* ) = Result.bind
 
 let read = Io.read
-let read_hex = Io.read_hex
+let read_by_digest = Io.read_by_digest
 
 type admission =
   | Admitted of R.t
@@ -218,11 +218,11 @@ let mark_emitted ~masc_dir ~key ~now =
         Io.disagrees ~receipt_id "a receipt that is not settled was let emit")
 
 let read_pointed_answer ~masc_dir ~receipt_id ~digest =
-  match K.hex_of_receipt_id receipt_id with
+  match K.digest_of_receipt_id receipt_id with
   | None ->
     Error (E.Bad_input (Printf.sprintf "not a walk receipt id: %S" receipt_id))
-  | Some hex -> (
-    let* receipt = read_hex ~masc_dir hex in
+  | Some key_digest -> (
+    let* receipt = read_by_digest ~masc_dir key_digest in
     let settled_answer (r : R.t) =
       match r.stage with
       | R.Claimed _ -> None
@@ -230,7 +230,7 @@ let read_pointed_answer ~masc_dir ~receipt_id ~digest =
         R.answer_of settlement.result
     in
     match Option.bind receipt settled_answer with
-    | Some answer when String.equal answer.A.digest digest -> (
+    | Some answer when String.equal (Agent_core_sha256.to_hex answer.A.digest) digest -> (
       match A.read ~masc_dir answer with
       | Ok answer -> Ok (Some answer)
       | Error (E.Answer_missing { path = _ }) -> Ok None

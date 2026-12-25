@@ -24,9 +24,6 @@ let equal a b =
   && FC.equal_slug a.walk_id b.walk_id
   && String.equal a.event_id b.event_id
 
-let sha256_hex data =
-  data |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
-
 let len_prefixed parts =
   let buf = Buffer.create 96 in
   List.iter
@@ -34,40 +31,31 @@ let len_prefixed parts =
     parts;
   Buffer.contents buf
 
-let digest_fields parts = sha256_hex (len_prefixed parts)
+let digest_of_fields parts = Agent_core_sha256.digest_string (len_prefixed parts)
+let digest_fields parts = Agent_core_sha256.to_hex (digest_of_fields parts)
 
-let hex key =
-  digest_fields
+let digest key =
+  digest_of_fields
     [ FC.slug_to_string key.patch_id
     ; FC.slug_to_string key.walk_id
     ; key.event_id
     ]
 
 let receipt_id_prefix = "patch-walk:"
-let receipt_id key = receipt_id_prefix ^ hex key
-let output_event_id key = "pb-walk-" ^ hex key
+let receipt_id key = receipt_id_prefix ^ Agent_core_sha256.to_hex (digest key)
+let output_event_id key = "pb-walk-" ^ Agent_core_sha256.to_hex (digest key)
+let read_digest text = Result.to_option (Agent_core_sha256.of_hex text)
 
-let hex_length = 64
-
-let is_hex s =
-  String.length s = hex_length
-  && String.for_all (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) s
-
-let hex_of_receipt_id id =
-  let prefix = String.length receipt_id_prefix in
-  if String.length id = prefix + hex_length
-     && String.equal (String.sub id 0 prefix) receipt_id_prefix
+let digest_of_receipt_id id =
+  if String.starts_with ~prefix:receipt_id_prefix id
   then
-    let hex = String.sub id prefix hex_length in
-    if is_hex hex then Some hex else None
+    let prefix = String.length receipt_id_prefix in
+    read_digest (String.sub id prefix (String.length id - prefix))
   else None
 
-let hex_json_stems names =
+let digests_of_json_names names =
   List.filter_map
-    (fun name ->
-      match Filename.chop_suffix_opt ~suffix:".json" name with
-      | Some stem when is_hex stem -> Some stem
-      | Some _ | None -> None)
+    (fun name -> Option.bind (Filename.chop_suffix_opt ~suffix:".json" name) read_digest)
     names
 
 type policy =

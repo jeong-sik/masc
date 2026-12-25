@@ -3,21 +3,17 @@
     A walk's answer body is written here before its receipt settles, and the
     receipt keeps only an {!answer_ref}. A file lives at
     [<masc_dir>/patchbay/walk-answers/<key-hex>/<digest>.json], where
-    [<key-hex>] is {!Patch_walk_key.hex} and [<digest>] is the SHA-256 hex of
-    the file's bytes. A file is never replaced: the same key, input, policy,
-    body and review give the same bytes and the same file, so writing them
-    again during a rerun changes nothing. A draft that waits for its review
-    is never stored: a walk that names a reviewer has a file here only once
-    its answer passed (§3.7). *)
+    [<key-hex>] is the hex of {!Patch_walk_key.digest} and [<digest>] is the
+    SHA-256 hex of the file's bytes. A file is never replaced: the same key,
+    input, policy, body and review give the same bytes and the same file, so
+    writing them again during a rerun changes nothing. A draft that waits for
+    its review is never stored: a walk that names a reviewer has a file here
+    only once its answer passed (§3.7). *)
 
-type answer_ref = private
+type answer_ref =
   { key : Patch_walk_key.t
-  ; digest : string
+  ; digest : Agent_core_sha256.t
   }
-
-(** Refuses a [digest] that is not 64 lowercase hex characters. *)
-val answer_ref :
-  key:Patch_walk_key.t -> digest:string -> (answer_ref, string) result
 
 val equal_answer_ref : answer_ref -> answer_ref -> bool
 
@@ -43,8 +39,8 @@ type answer = private
 (** [<masc_dir>/patchbay/walk-answers]. *)
 val answers_dir : masc_dir:string -> string
 
-(** The folder that holds the answers of the key whose hex is [key_hex]. *)
-val key_dir : masc_dir:string -> key_hex:string -> string
+(** The folder that holds the answers of the key with [key_digest]. *)
+val key_dir : masc_dir:string -> key_digest:Agent_core_sha256.t -> string
 
 (** Writes the answer and returns its ref. Refuses a blank [input_rev], an
     [Unreviewed] answer under a [policy] with a reviewer, and a [Passed] one

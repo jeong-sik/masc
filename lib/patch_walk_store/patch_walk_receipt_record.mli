@@ -88,8 +88,9 @@ val statuses : recipient list -> Patch_walk_laws.recipient_status list
 (** [<masc_dir>/patchbay/walk-receipts]. *)
 val receipts_dir : masc_dir:string -> string
 
-(** [<masc_dir>/patchbay/walk-receipts/<key-hex>.json]. *)
-val path_of_hex : masc_dir:string -> string -> string
+(** [<masc_dir>/patchbay/walk-receipts/<key-hex>.json], for the key's
+    {!Patch_walk_key.digest}. *)
+val path_of_digest : masc_dir:string -> Agent_core_sha256.t -> string
 
 val to_yojson : t -> Yojson.Safe.t
 

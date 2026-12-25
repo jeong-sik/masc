@@ -18,7 +18,7 @@ let ledger_mutex = Eio.Mutex.create ()
 let with_ledger f = Eio.Mutex.use_ro ledger_mutex f
 
 (* The completed signals this server knows a receipt still owes. *)
-let owed = OS.create ()
+let owed = OS.create ~compare:String.compare
 
 (* [request] is the request a dispatch sends; a receipt read again sends
    none. [terminal] is the Fusion ending the request was made for, when it was

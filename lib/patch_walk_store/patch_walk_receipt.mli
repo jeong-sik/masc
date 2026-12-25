@@ -101,14 +101,17 @@ val read :
   Patch_walk_key.t ->
   (R.t option, Patch_walk_store_error.t) result
 
-(** The receipt stored as [<hex>.json], checked to name a key whose hex is
-    [hex]. *)
-val read_hex :
-  masc_dir:string -> string -> (R.t option, Patch_walk_store_error.t) result
+(** The receipt stored under a key's {!Patch_walk_key.digest}, checked to name
+    a key with that digest. *)
+val read_by_digest :
+  masc_dir:string ->
+  Agent_core_sha256.t ->
+  (R.t option, Patch_walk_store_error.t) result
 
 (** The answer a [walk_result] pointer names: [receipt_id] is the walk
     receipt's id ({!Patch_walk_key.receipt_id}) and [digest] the digest of
-    the answer file. The file is read as {!Patch_walk_answer_store.read}
+    the answer file, both as the pointer spells them. The file is read as
+    {!Patch_walk_answer_store.read}
     reads it. [None] when no receipt has the id, when the receipt is not
     settled with the answer of that digest, whatever other files its key
     holds, or when that answer's file is gone. An id that is no receipt id is

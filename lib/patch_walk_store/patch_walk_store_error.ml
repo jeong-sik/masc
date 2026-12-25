@@ -6,7 +6,11 @@ type t =
   | Corrupt of { path : string; detail : string }
   | Identity_mismatch of { path : string; detail : string }
   | Answer_missing of { path : string }
-  | Digest_mismatch of { path : string; expected : string; actual : string }
+  | Digest_mismatch of
+      { path : string
+      ; expected : Agent_core_sha256.t
+      ; actual : Agent_core_sha256.t
+      }
   | Answer_conflict of { path : string }
   | Answer_off_claim of { receipt_id : string }
   | Receipt_missing of { receipt_id : string }
@@ -35,7 +39,8 @@ let to_string = function
     Printf.sprintf "walk store: answer %s does not exist" path
   | Digest_mismatch { path; expected; actual } ->
     Printf.sprintf "walk store: answer %s hashes to %s, expected %s" path
-      actual expected
+      (Agent_core_sha256.to_hex actual)
+      (Agent_core_sha256.to_hex expected)
   | Answer_conflict { path } ->
     Printf.sprintf "walk store: answer %s holds other bytes" path
   | Answer_off_claim { receipt_id } ->

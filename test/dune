@@ -5698,6 +5698,7 @@
   unix
   yojson
   fs_compat
+  masc.agent_core.digest
   masc.patch_walk_laws
   masc.patchbay_stage
   masc.patch_walk_store))

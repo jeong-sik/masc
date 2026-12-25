@@ -17,7 +17,11 @@ type t =
           or was asked for. The record is left as it is. *)
   | Answer_missing of { path : string }
       (** An answer ref names a file that does not exist. *)
-  | Digest_mismatch of { path : string; expected : string; actual : string }
+  | Digest_mismatch of
+      { path : string
+      ; expected : Agent_core_sha256.t
+      ; actual : Agent_core_sha256.t
+      }
       (** The bytes of an answer file do not hash to the digest that names
           it. *)
   | Answer_conflict of { path : string }

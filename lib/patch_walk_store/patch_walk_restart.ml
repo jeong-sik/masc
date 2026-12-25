@@ -11,20 +11,20 @@ let ( let* ) = Result.bind
 
 type scan =
   { receipts : R.t list
-  ; unread : (string * E.t) list
+  ; unread : (Agent_core_sha256.t * E.t) list
   }
 
 let scan ~masc_dir =
   let* names = E.list_dir ~path:(R.receipts_dir ~masc_dir) in
   let receipts, unread =
     List.fold_left
-      (fun (receipts, unread) hex ->
-        match Io.read_hex ~masc_dir hex with
+      (fun (receipts, unread) digest ->
+        match Io.read_by_digest ~masc_dir digest with
         | Ok (Some r) -> (r :: receipts, unread)
         (* Gone between the listing and the read. *)
         | Ok None -> (receipts, unread)
-        | Error e -> (receipts, (hex, e) :: unread))
-      ([], []) (K.hex_json_stems names)
+        | Error e -> (receipts, (digest, e) :: unread))
+      ([], []) (K.digests_of_json_names names)
   in
   Ok { receipts = List.rev receipts; unread = List.rev unread }
 

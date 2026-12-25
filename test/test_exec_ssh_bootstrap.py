@@ -138,14 +138,13 @@ sys.exit(subprocess.run(["/bin/sh", "-c", command], env=env).returncode)
                 self.assertEqual(receipt.read_text(), "retained work")
             receipt.write_text("retained work")
 
-    def test_host_global_reserved_names_are_rejected_before_ssh(self):
-        for name in ("tenants", "corps", "TeNaNtS", "CORPS"):
+    def test_names_no_keeper_can_have_are_rejected_before_ssh(self):
+        for name in ("tenants", "corps", "TeNaNtS", "CORPS", "docker"):
             for flag, value in (("--keeper", name),
                                 ("--github-token-file", f"{name}={self.key}")):
                 with self.subTest(name=name, flag=flag):
                     result = self.run_bootstrap(flag, value)
                     self.assertNotEqual(result.returncode, 0, result.stdout)
-                    self.assertIn("reserved host-global Keeper name", result.stderr)
                     self.assertFalse(self.events.exists())
 
     def test_tenants_install_without_sudo_and_keep_config_and_workspaces_separate(self):

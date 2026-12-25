@@ -602,9 +602,7 @@ let keeper_root_mode = 0o700
 
 let effective_keeper_root ~tenant ~corporation (endpoint : Exec_ssh_endpoint.t) keeper =
   match (tenant, corporation) with
-  | None, None ->
-    Sandbox_tenancy.host_global_keeper_root
-      ~remote_base_root:endpoint.remote_root ~keeper_id:keeper
+  | None, None -> Ok (Filename.concat endpoint.remote_root keeper)
   | Some _, _ | None, Some _ ->
     Sandbox_tenancy.keeper_tenant_root
       ~remote_base_root:endpoint.remote_root
@@ -719,13 +717,10 @@ let install_shim ssh ~privilege (endpoint : Exec_ssh_endpoint.t) shim_path =
 ;;
 
 let validate_keeper_name ~tenant ~corporation endpoint keeper =
-  let keeper = String.trim keeper in
-  let* _ = effective_keeper_root ~tenant ~corporation endpoint keeper in
-  let safe_keeper = Workspace_utils.safe_filename keeper in
-  if keeper = "" || keeper = "." || keeper = ".."
-     || not (String.equal keeper safe_keeper)
-  then Error (Printf.sprintf "invalid keeper name for remote provisioning: %S" keeper)
-  else Ok keeper
+  let* name = Keeper_id.Keeper_name.of_string (String.trim keeper) in
+  let keeper = Keeper_id.Keeper_name.to_string name in
+  let* (_ : string) = effective_keeper_root ~tenant ~corporation endpoint keeper in
+  Ok keeper
 ;;
 
 let provision_keeper_workspace ~tenant ~corporation ssh ~privilege

@@ -13,13 +13,13 @@ import {
   makePublishedArtifactDocumentGqlEnvelope,
   parseGqlVariables,
 } from '../../test-support/published-artifacts-graphql'
+import { isWorkspacePathsRead, workspacePathsReply } from '../../test-support/workspace-paths-graphql'
 import { ArtifactShareControl, artifactShareUrl, changeArtifactShare, opensOnlyOnThisComputer } from './artifact-share'
 import type { ArtifactRevisionRef, ArtifactShareState } from './types'
 
 const ID = `artifact-${'a'.repeat(32)}`
 const SHA = 'b'.repeat(64)
 const NEWER_SHA = 'c'.repeat(64)
-const PATHS = { effective_base_path: '/ws', effective_masc_root: '/ws/.masc' }
 
 function revision(number: number, sha256: string) {
   return {
@@ -69,7 +69,7 @@ function startServer(initial: Partial<Server> = {}): Server {
     const url = String(input)
     const reply = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
       new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } })
-    if (url.includes('/health')) return reply({ paths: PATHS })
+    if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/ws')
     if (url.endsWith('/api/v1/published-artifact-shares')) {
       const sent = JSON.parse(String(init?.body)) as Record<string, unknown>
       server.posts.push(sent)

@@ -5,6 +5,16 @@ open Masc_tui_protocol
 
 val inline_modal_for : Nav.inline_action_kind -> Model.inline_modal_state
 
+val goal_proof_to_confirm :
+  Model.inline_modal_state -> Wire_goal_confirmation.proof option
+(** What Enter confirms in a [Nav.Goal_confirm] dialog. [None] while the proof
+    is being read or when it could not be read, when nothing proves the Goal,
+    and when the Goal no longer waits for a confirmation. *)
+
+val takes_enter : Model.inline_modal_state -> bool
+(** [false] only for a [Nav.Goal_confirm] dialog with no proof to confirm, so
+    that no footer offers Enter there. *)
+
 val modal_field_value : key:string -> Model.inline_modal_state -> string
 
 val connector_form_allows_server : Model.inline_modal_state -> bool
@@ -30,4 +40,5 @@ val modal_cycle_field : delta:int -> Model.inline_modal_state -> Model.inline_mo
 
 val is_editable : Model.t -> Model.inline_modal_state -> bool
 (** Whether keys and pasted text still go into the fields: the form is not being
-    sent, and a [/btw] form is not showing its answer. *)
+    sent, and a [/btw] form is not showing its answer. A [Nav.Goal_confirm]
+    dialog has no fields. *)

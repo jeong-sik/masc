@@ -14,9 +14,10 @@ type authorized =
 
 val make_fields :
   authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->
+  start_mutation:('ctx -> field:string -> (authorized, Gql_field_error.t) result) ->
   ('ctx, unit) Gql_field_error.Schema.field list * ('ctx, unit) Gql_field_error.Schema.field list
 (** [Query.webPushKey] and [Query.webPushSubscriptions], then
     [Mutation.saveWebPushSubscription] and
-    [Mutation.deleteWebPushSubscription]. [authorize] admits the caller for
-    the named field before any file is read. A subscription is saved for a
+    [Mutation.deleteWebPushSubscription]. [authorize] and [start_mutation]
+    admit the caller for the named field before any file is read. A subscription is saved for a
     person: a service caller is refused. *)

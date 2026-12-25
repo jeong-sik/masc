@@ -35,6 +35,7 @@ const taskSourcesGoalFragment = graphql`
     title
     phase {
       kind
+      resumePhase
     }
   }
 `

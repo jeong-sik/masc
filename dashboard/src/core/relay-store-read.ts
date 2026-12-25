@@ -272,6 +272,20 @@ function openingOf<Q extends OperationType>(state: StoreReadState<Q> | null): St
   }
 }
 
+/**
+ * The root of the answer, for a component that draws several reads at once:
+ * `useFragment` takes it, and takes `null` while there is no answer, where
+ * `usePreloadedQuery` needs a component of its own. The query of such a read
+ * is one fragment on `Query`, so the root points at the store and holds no
+ * data.
+ */
+export function answerRoot<Q extends OperationType>(
+  read: StoreRead<Q>,
+  opening: StoreReadOpening<Q>,
+): Q['response'] | null {
+  return opening.kind === 'readable' ? opening.environment.lookup(read.operation.fragment).data : null
+}
+
 /** Reads the signals of a read, so the component that calls it follows them. */
 export function storeReadOpening<Q extends OperationType>(read: StoreRead<Q>): StoreReadOpening<Q> {
   return openingOf(readStoreState(read))

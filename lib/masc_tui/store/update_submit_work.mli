@@ -15,5 +15,8 @@ val save_goal : Form.t -> id:string option -> Form.sent
 (** Creates a Goal when there is no [id]. *)
 
 val drop_goal : Form.t -> goal_id:string -> Form.sent
-val confirm_goal : Form.t -> Form.sent
+
+val confirm_goal : Form.t -> goal_id:string -> Form.sent
+(** Sends nothing while the dialog shows no proof to confirm. *)
+
 val create_schedule : Form.t -> Form.sent

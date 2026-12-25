@@ -2413,14 +2413,13 @@ let run_heartbeat_loop
   (* A turn keeps the tools it opened with. After a server start the Add-ons
      come up some seconds after the Keepers do, so the first turn waits for the
      ones this Keeper reads. Which those are is known once the server has gone
-     through the declarations, so until then every Keeper waits. True when
-     something woke the lane before they were up. *)
+     through the declarations, so until then every Keeper waits. *)
+  let addons_are_starting () =
+    Keeper_lane_addon_runtime.still_starting ~config:ctx.config ~keeper_name:m.name
+  in
+  (* True when something woke the lane before they were up. *)
   let rec woken_before_addons_are_up ~until =
-    if Atomic.get stop
-       || not
-            (Keeper_lane_addon_runtime.still_starting
-               ~config:ctx.config
-               ~keeper_name:m.name)
+    if Atomic.get stop || not (addons_are_starting ())
     then false
     else if cadence_now () >= until
     then (
@@ -2458,6 +2457,12 @@ let run_heartbeat_loop
     | Keeper_keepalive_signal.At_launch -> loop ()
     | Keeper_keepalive_signal.At_next_tick ->
       let dispatch_snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name:m.name in
+      if addons_are_starting ()
+      then
+        Log.Keeper.info
+          ~keeper_name:m.name
+          "%s: the first turn waits for the Add-ons to start, at most until this Keeper's second tick"
+          m.name;
       (* The first tick can come before the Add-ons do. The second does not
          wait for one that never starts. *)
       if await_addons ~until:(on_cadence_clock (tick_after first_tick)) ~woken:false

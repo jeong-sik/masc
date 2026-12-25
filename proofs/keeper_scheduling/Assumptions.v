@@ -26,6 +26,7 @@ Print Assumptions bug_kbp_successor_yield_violates_turn_bound.
 Print Assumptions bug_kbp_receipt_row_yield_violates_turn_bound.
 Print Assumptions krq_safety_invariant_unbounded.
 Print Assumptions krq_a_start_keeps_every_bound.
+Print Assumptions krq_a_held_start_adds_at_most_the_hold.
 Print Assumptions bug_krq_a_start_delay_holds_waiting_rows.
 Print Assumptions bug_krq_missed_wake_and_now_waits_and_unraised_turn.
 Print Assumptions bug_krq_claim_one_source_and_one_turn_per_tick.

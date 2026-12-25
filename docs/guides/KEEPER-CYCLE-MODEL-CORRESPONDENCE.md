@@ -26,12 +26,17 @@ and the first self-wake comes at the Keeper's next place on the tick grid.
 Until then a cycle has the source `Attention`, or `Deferred false` when the lane
 restored a deferred runtime suffix. `before_boundary_only_input_runs` says that
 with `Attention` a waiting reaction or a due schedule opens its turn and an
-empty queue opens none. A restored suffix opens its turn even with an empty
-queue (`deferred_resumes_without_tick`). `early_cycle_keeps_boundary` says that
+empty queue opens none. A restored suffix wakes nothing by itself: the first
+cycle after the start, at a wake or at the first tick, opens its turn even with
+an empty queue (`deferred_resumes_without_tick`). `early_cycle_keeps_boundary` says that
 a turn that served no due schedule leaves the self-wake where it was. The first
 turn also waits for the Add-ons that the Keeper reads to start, at the latest
 until the Keeper's second tick. Which Add-ons those are is known once the server
 has gone through the declarations, so until then every Keeper waits.
+`krq_a_held_start_adds_at_most_the_hold` in
+[KeeperSchedulingLaws.v](../../proofs/keeper_scheduling/KeeperSchedulingLaws.v)
+says that such a wait makes no row wait longer than its bound by more than the
+wait itself.
 
 [Composition.v](../../proofs/keeper_cycle/Composition.v) relates the
 `keeper_heartbeat` wake table to these decisions. A scheduled stimulus has

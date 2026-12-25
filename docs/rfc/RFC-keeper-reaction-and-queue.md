@@ -366,6 +366,7 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 - `Carry` 의 상한이 「간격의 상한과 턴 하나」인 까닭: 주기 경계는 그 경계에서 연 턴이 끝날 때 채워진다. 그 턴이 입력을 가져간 직후 온 `Carry` 는 턴이 끝난 뒤 간격 하나를 더 기다린다.
 - 간격이 `1 <= interval <= period` 범위에서 어떻게 바뀌든, 임의의 `period >= 1`, `turn_bound >= 1`과 무경계 입력 수·출처 수에 대해 `krq_safety_invariant_unbounded`가 공리 없이 증명한다.
 - 서버가 뜬 순간부터도 같다. 남아 있던 입력은 몇 개든 그 순간에 하나씩 들어온 것과 같다(`krq_a_start_keeps_every_bound`).
+- 서버가 뜬 뒤 정해진 시각까지 아무 턴도 열지 않으면, 상한은 길어야 그 시각만큼 늘어난다(`krq_a_held_start_adds_at_most_the_hold`). Add-on 을 기다리는 첫 턴(§4.4)이 이 경우이고, 그 시각은 늦어도 두 번째 틱 경계다.
 
 ### 5.3 일부러 심은 결함과 반례 정리
 
@@ -376,7 +377,7 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 | `bug_krq_missed_wake_and_now_waits_and_unraised_turn` | 깨우기 신호 유실 / `Now` 경계 대기 / 미상승 입력에 대한 턴 개시 | `RaisedRoutable`, `NowRoutable`, `TurnHasCause` |
 | `bug_krq_claim_one_source_and_one_turn_per_tick` | 가장 오래된 출처만 claim / 남은 입력의 깨우기까지 상실 | `AtTickAgeBound`, `RaisedRoutable` |
 | `bug_krq_periodic_skips_carry_and_interval_past_cap` | 주기 사이클이 `Carry`를 두고 경계 소비 / 턴 종료 시 간격이 `period` 초과 | `CarryAgeBound` |
-| `bug_krq_a_start_delay_holds_waiting_rows` | 서버가 뜬 뒤 정해진 시각까지 아무 턴도 열지 않음 | `NowAgeBound` |
+| `bug_krq_a_start_delay_holds_waiting_rows` | 서버가 뜬 뒤 턴 하나보다 오래 아무 턴도 열지 않음 | `NowAgeBound` |
 
 - `bug_krq_claim_one_source_and_one_turn_per_tick` 는 §4.3 선행 조건의 근거다.
   - 반례: `Carry` 입력(출처 1)과 `At_tick` 입력(출처 2)이 같이 기다릴 때 경계 뒤 턴이 출처 1 만 가져가면 다음 경계에서 `At_tick` 입력의 나이가 `max(1, turn_bound)`를 넘는다.
@@ -386,7 +387,7 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 
 ### 5.4 검증 결과
 
-`bash proofs/verify.sh`(고정된 Rocq 컨테이너)가 `krq_safety_invariant_unbounded`, `krq_a_start_keeps_every_bound`와 위 반례 정리가 모두 `Closed under the global context`(공리 0개)임을 확인한다. 임의의 자연수 `period >= 1`, `turn_bound >= 1`과 무경계 시각·입력·출처에 대해 성립한다.
+`bash proofs/verify.sh`(고정된 Rocq 컨테이너)가 `krq_safety_invariant_unbounded`, `krq_a_start_keeps_every_bound`, `krq_a_held_start_adds_at_most_the_hold`와 위 반례 정리가 모두 `Closed under the global context`(공리 0개)임을 확인한다. 임의의 자연수 `period >= 1`, `turn_bound >= 1`과 무경계 시각·입력·출처에 대해 성립한다.
 
 ### 5.5 구현이 지킬 것
 
@@ -408,7 +409,6 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 - 예약 전달의 답할 곳 갈래(§3.2). 예약은 제 시각에 깨고, 이 RFC 는 예약의 묶음 규칙을 바꾸지 않는다.
 - Keeper 여럿과 고정 시차(`offset(k)`). Keeper 하나의 모델에서는 보이지 않는다. 같은 초에 몰리는지는 §8 에서 잰다.
 - provider 쉼(`Serve_wakeup_after_duration`). 쉬는 동안은 `Now` 입력도 쉼이 끝날 때까지 기다린다. `NowAgeBound` 는 쉼이 없을 때의 값이다.
-- 서버가 뜬 뒤 Add-on 을 기다리는 시간(§4.4). 그동안은 `Now` 입력도 기다린다.
 - 실패하거나 체크포인트에서 멈춘 턴. 모델의 `CycleStart` 는 기다리던 입력을 한 번에 가져가 모두 처리한다. 그래서 §5.2 의 나이 상한은 턴이 끝까지 돌 때만 선다.
   - 실패한 사이클은 받은 행을 ack 하지 않는다(`stimuli_acked = false`). 그 행은 큐에 남는다. 그래서 나이 상한 셋에는 실패 한 번마다 턴 하나와 다시 해 보기까지의 기다림이 더해진다. 그 기다림은 시작값 이하다(기본 30분 = 틱 6개).
   - 그런 턴이 남긴 행은 시작값 간격(§4.4)으로 다시 시도한다.

@@ -1625,8 +1625,8 @@ let test_a_server_start_does_not_wait_past_the_second_tick () =
 
 (* Launches one lane in a fresh workspace and observes it when it enters its
    cadence sleep ([cadence_sleeping], true only inside that sleep). *)
-let observe_a_lane_at_rest ~keeper_name ~activation_mode ~first_self_wake
-    ~before_launch observe =
+let observe_a_lane_at_rest ?(after_launch = fun _ _ -> ()) ~keeper_name
+    ~activation_mode ~first_self_wake ~before_launch observe =
   Eio_main.run @@ fun env ->
   install_test_env env;
   R.For_testing.clear ();
@@ -1673,6 +1673,7 @@ let observe_a_lane_at_rest ~keeper_name ~activation_mode ~first_self_wake
          failf
            "the lane failed to start: %s"
            (Masc.Keeper_keepalive.start_keepalive_outcome_to_string outcome));
+      after_launch ctx keeper_name;
       let entry () =
         match R.get ~base_path:config.base_path keeper_name with
         | Some entry -> entry
@@ -1718,6 +1719,42 @@ let test_a_server_start_keeps_a_self_wake_for_its_tick () =
     ~first_self_wake:Masc.Keeper_keepalive_signal.At_next_tick
     ~before_launch:(fun _ _ -> ())
     (fun _ _ -> ())
+
+(* A wake can come while the lane waits for the Add-ons, for a resolved
+   approval for one. The lane takes the wake to look, and the cycle it asked for
+   comes when they are up, not at the first tick. The queue is empty, so that
+   cycle opens no turn, and what it leaves is why it opened none. *)
+let test_a_wake_during_the_wait_for_addons_keeps_its_cycle () =
+  let end_addon_start = ref ignore in
+  observe_a_lane_at_rest
+    ~keeper_name:(fun () -> keeper_far_from_its_tick "start-woken-in-the-wait")
+    ~activation_mode:Masc.Keeper_activation_mode.Autonomous
+    ~first_self_wake:Masc.Keeper_keepalive_signal.At_next_tick
+    ~before_launch:(fun config _ -> end_addon_start := attach_starting_addon config)
+    ~after_launch:(fun (ctx : _ Keeper_types_profile.context) keeper_name ->
+      let base_path = ctx.config.base_path in
+      let launched_at = Eio.Time.now ctx.clock in
+      let rec await what holds =
+        match R.get ~base_path keeper_name with
+        | Some entry when holds entry -> ()
+        | Some _ | None ->
+          if Eio.Time.now ctx.clock -. launched_at >= first_cycle_deadline_sec
+          then failf "%s within %.0fs of launch" what first_cycle_deadline_sec
+          else (
+            Eio.Time.sleep ctx.clock first_cycle_poll_interval_sec;
+            await what holds)
+      in
+      await "the lane did not run" (fun entry ->
+        String.equal (KSM.phase_to_string entry.R.phase) "running");
+      Masc.Keeper_keepalive_signal.wakeup_keeper ~base_path keeper_name;
+      await "the waiting lane did not take the wake" (fun entry ->
+        Masc.Keeper_wake_flag.get entry.R.cycle_before_turn);
+      !end_addon_start ())
+    (fun config keeper_name ->
+      check bool "the wake's cycle ran before the lane rested" true
+        (match R.get ~base_path:config.base_path keeper_name with
+         | Some entry -> Option.is_some entry.R.last_skip_observation
+         | None -> false))
 
 (* #34673: a fiber that starts with a failure streak left by earlier turns must
    not report a failed turn before it has run one. After a server restart the
@@ -6315,6 +6352,8 @@ let () =
         test_a_server_start_serves_a_queued_wake_before_its_tick;
       test_case "a server start waits for Add-ons that are starting" `Quick
         test_a_server_start_waits_for_starting_addons;
+      test_case "a wake during the wait for Add-ons keeps its cycle" `Quick
+        test_a_wake_during_the_wait_for_addons_keeps_its_cycle;
       test_case "a server start does not wait past the second tick" `Quick
         test_a_server_start_does_not_wait_past_the_second_tick;
       test_case "a server start without a tick serves a tick row at once" `Quick

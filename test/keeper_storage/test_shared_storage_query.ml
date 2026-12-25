@@ -288,6 +288,48 @@ let test_edit_authority ~base_path (_ : query) =
   Alcotest.(check bool) "a replacement directory stays unassigned" true (grants () = [])
 ;;
 
+(* A registration written while the rule still let a Keeper be named so. *)
+let test_a_refused_name_takes_the_folder_from_no_other_keeper ~base_path (query : query) =
+  let author = grant "audio-author" Read_write and gone = grant "audio-listener" Read in
+  let refused = "docker" in
+  let folder_at name =
+    let path = Filename.concat base_path name in
+    Unix.mkdir path 0o700;
+    path
+  in
+  Result.get_ok (Storage.set ~base_path ~name:"studio" ~path:(folder_at "Studio") ~grants:[author; gone]);
+  Result.get_ok (Storage.set ~base_path ~name:"team" ~path:(folder_at "Team") ~grants:[author]);
+  let registration =
+    Filename.concat (Common.masc_dir_from_base_path ~base_path)
+      (Filename.concat Storage.registry_dirname "studio.toml") in
+  Fs_compat.save_file registration
+    (String_util.replace_substring ~needle:"\"audio-listener\"" ~by:(Printf.sprintf "%S" refused)
+       (Fs_compat.load_file registration));
+  let visible keeper (g : Storage.grant) =
+    Result.get_ok (Storage.visible ~base_path ~keeper ~uid:(Some g.uid)) in
+  let check = Alcotest.(check bool) in
+  let sees_both label =
+    check label true (visible "audio-author" author = ["studio", Storage.Read_write; "team", Read_write]) in
+  sees_both "the other Keeper keeps both folders";
+  check "the refused name lets nobody in" true (visible refused gone = []);
+  let studio () =
+    List.find (fun folder -> Json.member "name" folder = `String "studio")
+      (rows (query ~reads_keeper:(Fun.const true) ())) in
+  let named () =
+    Json.member "grants" (studio ()) |> Json.to_list
+    |> List.map (fun row -> Json.member "keeperName" row |> Json.to_string) in
+  Alcotest.(check (list string)) "the operator sees the row" ["audio-author"; refused] (named ());
+  let revision () =
+    let folder = List.find (fun (f : Storage.inspection) -> String.equal f.name "studio")
+        (Result.get_ok (Storage.inspect ~base_path ~reads_keeper:(Fun.const true))) in
+    folder.revision in
+  check_status "REGISTRATION_CHANGED" (edit ~base_path ~expected:(revision ()) "audio-listener" "REVOKE");
+  Alcotest.(check (list string)) "it stays until it is revoked" ["audio-author"; refused] (named ());
+  check_status "SAVED" (edit ~base_path ~expected:(revision ()) refused "REVOKE");
+  Alcotest.(check (list string)) "and can revoke it" ["audio-author"] (named ());
+  sees_both "the other Keeper still has both folders"
+;;
+
 let test_addon_grants ~base_path (_query : query) =
   let path = Filename.concat base_path "Studio" in
   Unix.mkdir path 0o700;
@@ -1003,8 +1045,8 @@ let test_shared_storage_browse ~base_path (_query : query) =
     let alice_rev = List.assoc "browse-alice" (candidates ~base_path ()) in
     Result.get_ok
       (Storage.change_grant ~base_path ~name:"r2-browse" ~expected_revision:rev
-         ~reads_keeper:(Fun.const true) ~keeper:alice.keeper
-         (Grant { access = Read; keeper_revision = alice_rev }));
+         ~reads_keeper:(Fun.const true)
+         (Grant { keeper = alice.keeper; access = Read; keeper_revision = alice_rev }));
     let s3_root =
       list_entries "browse-alice" "r2-browse"
       |> Json.member "data" |> Json.member "sharedStorageEntries"
@@ -1034,6 +1076,8 @@ let () =
       [ Alcotest.test_case "admin inventory and identity checks" `Quick (with_workspace test_query)
       ; Alcotest.test_case "measure a verified folder's disk" `Quick (with_workspace test_volume)
       ; Alcotest.test_case "failed inventory" `Quick (with_workspace test_failure)
+      ; Alcotest.test_case "a refused name takes the folder from no other Keeper" `Quick
+          (with_workspace test_a_refused_name_takes_the_folder_from_no_other_keeper)
       ; Alcotest.test_case "assign, transfer, downgrade, revoke and refuse stale edits" `Quick
           (with_workspace test_assign)
       ; Alcotest.test_case "verify caller, tool readiness, identity and folder at save time" `Quick

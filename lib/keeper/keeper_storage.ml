@@ -5,7 +5,8 @@ module Uid = Keeper_id.Uid
 type access = Read | Read_write
 let access_name = function Read -> "read" | Read_write -> "read_write"
 
-type grant = { keeper : Name.t; uid : Uid.t; access : access }
+type 'keeper granted = { keeper : 'keeper; uid : Uid.t; access : access }
+type grant = Name.t granted
 type lane = { installation_id : string; worker_revision : string }
 type lane_grant = { lane : lane; permission : access }
 type s3_target =
@@ -22,6 +23,7 @@ type folder =
   ; path : string
   ; backend : backend
   ; grants : grant list
+  ; refused_grants : string granted list
   ; lane_grants : lane_grant list
   }
 type error =
@@ -72,10 +74,10 @@ let validate_grants grants lane_grants =
   else Error Invalid_grants
 ;;
 
-let render {path; backend; grants; lane_grants; name = _} =
-  let grant {keeper; uid; access} =
+let render {path; backend; grants; refused_grants; lane_grants; name = _} =
+  let grant name_of {keeper; uid; access} =
     Otoml.TomlTable
-      [ "keeper", TomlString (Name.to_string keeper)
+      [ "keeper", TomlString (name_of keeper)
       ; "uid", TomlString (Uid.to_string uid)
       ; "access", TomlString (access_name access)
       ]
@@ -92,9 +94,10 @@ let render {path; backend; grants; lane_grants; name = _} =
     | rows -> ["lane", Otoml.TomlTableArray (List.map lane_row rows)]
   in
   let grant_field =
-    "grant", (match grants with
+    "grant", (match List.map (grant Name.to_string) grants
+                    @ List.map (grant Fun.id) refused_grants with
               | [] -> Otoml.TomlArray []
-              | _ :: _ -> Otoml.TomlTableArray (List.map grant grants))
+              | _ :: _ as rows -> Otoml.TomlTableArray rows)
   in
   let fields : (string * Otoml.t) list =
     match backend with
@@ -151,11 +154,14 @@ let parse ~name content =
   let text t key = checked (Otoml.find_result t Otoml.get_string [key]) in
   let read_grant row access =
     let* () = fields row ["access"; "keeper"; "uid"] in
-    let* raw = text row "keeper" in
-    let* keeper = checked (Name.of_string raw) in
+    let* stored = text row "keeper" in
     let* raw = text row "uid" in
     let* uid = checked (Uid.of_string raw) in
-    Ok {keeper; uid; access}
+    (* No Keeper can have a name the rule refuses, so such a row lets nobody
+       in. It must not take the folder from the Keepers of the other rows. *)
+    Ok (match Name.of_string stored with
+      | Ok keeper -> Either.Left {keeper; uid; access}
+      | Error (_ : string) -> Either.Right {keeper = stored; uid; access})
   in
   let read_lane row permission =
     let* () = fields row ["access"; "installation"; "revision"] in
@@ -179,6 +185,11 @@ let parse ~name content =
   let* keys = checked (Otoml.list_table_keys_result t) in
   let has_lanes = List.mem "lane" keys in
   let rows key = checked (Otoml.find_result t (Otoml.get_array Otoml.get_value) [key]) in
+  let read_grants () =
+    let* stored = rows "grant" in
+    let* read = collect read_grant [] stored in
+    Ok (List.partition_map Fun.id read)
+  in
   if List.mem "backend" keys then (
     let* backend_tag = text t "backend" in
     if not (String.equal backend_tag "s3") then Error Invalid_config
@@ -217,7 +228,7 @@ let parse ~name content =
           S3_sigv4.validate_config ~provider ~endpoint ~region ~bucket ?prefix ~addressing ()
           |> Result.map_error (fun _ -> Invalid_config)
         in
-        let* grants = Result.bind (rows "grant") (collect read_grant []) in
+        let* grants, refused_grants = read_grants () in
         let* lane_grants =
           if has_lanes then Result.bind (rows "lane") (collect read_lane []) else Ok []
         in
@@ -227,6 +238,7 @@ let parse ~name content =
           ; path = S3_sigv4.display_uri config
           ; backend = S3_backend { config; access_key_hint }
           ; grants
+          ; refused_grants
           ; lane_grants
           })
   else (
@@ -236,12 +248,19 @@ let parse ~name content =
     if Filename.is_relative path || String.contains path '\000' then Error Invalid_config else
     let* device = checked (Otoml.find_result t Otoml.get_integer ["device"]) in
     let* inode = checked (Otoml.find_result t Otoml.get_integer ["inode"]) in
-    let* grants = Result.bind (rows "grant") (collect read_grant []) in
+    let* grants, refused_grants = read_grants () in
     let* lane_grants =
       if has_lanes then Result.bind (rows "lane") (collect read_lane []) else Ok []
     in
     let* () = validate_grants grants lane_grants in
-    Ok { name; path; backend = Local_backend { device; inode }; grants; lane_grants })
+    Ok
+      { name
+      ; path
+      ; backend = Local_backend { device; inode }
+      ; grants
+      ; refused_grants
+      ; lane_grants
+      })
 ;;
 
 let file registry name = Filename.concat registry (name ^ ".toml")
@@ -472,7 +491,13 @@ let set ~base_path ~name ~path ~grants =
   let* _ = check_directory ~root ~config ~device ~inode path in
   let* () =
     save ~root ~registry
-      { name; path; backend = Local_backend { device; inode }; grants; lane_grants = [] }
+      { name
+      ; path
+      ; backend = Local_backend { device; inode }
+      ; grants
+      ; refused_grants = []
+      ; lane_grants = []
+      }
   in
   remove_credentials_best_effort ~registry name;
   Ok ()
@@ -1072,6 +1097,7 @@ let register_preset ?home_dir ?xdg_data_home ?external_roots ?name ?subfolder ~b
            ; path = target_path
            ; backend = Local_backend { device = target_stat.st_dev; inode = target_stat.st_ino }
            ; grants = []
+           ; refused_grants = []
            ; lane_grants = []
            }
          |> Result.map_error (fun e -> Storage e))
@@ -1149,6 +1175,7 @@ let set_s3 ~base_path ~name ~provider ~endpoint ~region ~bucket ?prefix ?address
          ; path = S3_sigv4.display_uri s3_config
          ; backend = S3_backend { config = s3_config; access_key_hint }
          ; grants = []
+         ; refused_grants = []
          ; lane_grants = []
          }
        in
@@ -1300,8 +1327,8 @@ let candidates ~base_path ~reads_keeper =
 ;;
 
 type change =
-  | Grant of { access : access; keeper_revision : string }
-  | Revoke
+  | Grant of { keeper : Name.t; access : access; keeper_revision : string }
+  | Revoke of string
 
 let edit ~base_path ~name ~expected_revision update =
   let* () = validate_name name in
@@ -1317,28 +1344,31 @@ let edit ~base_path ~name ~expected_revision update =
     save ~root ~registry next
 ;;
 
-let change_grant ~base_path ~name ~expected_revision ~reads_keeper ~keeper change =
+let change_grant ~base_path ~name ~expected_revision ~reads_keeper change =
   edit ~base_path ~name ~expected_revision @@ fun ~verify folder ->
-    let target g = Name.equal g.keeper keeper in
-    let previous = List.find_opt target folder.grants in
-    let* grants = match change with
-      | Revoke ->
-          if Option.is_none previous then Error Registration_changed
-          else Ok (List.filter (fun g -> not (target g)) folder.grants)
-      | Grant {access; keeper_revision = expected} ->
-          let* () = if reads_keeper (Name.to_string keeper) then Ok () else Error Denied in
-          let* uid = assignable_uid ~base_path keeper |> Option.to_result ~none:Keeper_changed in
-          if not (String.equal (keeper_revision keeper uid) expected)
-             || Option.exists (fun g -> not (Uid.equal g.uid uid)) previous
-          then Error Keeper_changed
-          else
-            let* _ = verify () in
-            let next = {keeper; uid; access} in
-            Ok (match previous with
-              | None -> folder.grants @ [next]
-              | Some _ -> List.map (fun g -> if target g then next else g) folder.grants)
-    in
-    Ok {folder with grants}
+    match change with
+    | Revoke stored ->
+        let without name_of = List.filter (fun g -> not (String.equal (name_of g.keeper) stored)) in
+        let grants = without Name.to_string folder.grants in
+        let refused_grants = without Fun.id folder.refused_grants in
+        if List.compare_lengths grants folder.grants = 0
+           && List.compare_lengths refused_grants folder.refused_grants = 0
+        then Error Registration_changed
+        else Ok {folder with grants; refused_grants}
+    | Grant {keeper; access; keeper_revision = expected} ->
+        let target g = Name.equal g.keeper keeper in
+        let previous = List.find_opt target folder.grants in
+        let* () = if reads_keeper (Name.to_string keeper) then Ok () else Error Denied in
+        let* uid = assignable_uid ~base_path keeper |> Option.to_result ~none:Keeper_changed in
+        if not (String.equal (keeper_revision keeper uid) expected)
+           || Option.exists (fun g -> not (Uid.equal g.uid uid)) previous
+        then Error Keeper_changed
+        else
+          let* _ = verify () in
+          let next = {keeper; uid; access} in
+          Ok {folder with grants = (match previous with
+            | None -> folder.grants @ [next]
+            | Some _ -> List.map (fun g -> if target g then next else g) folder.grants)}
 ;;
 
 type lane_change = Allow_lane of lane_grant | Revoke_lane of string
@@ -1378,6 +1408,7 @@ type inspection =
   ; revision : string
   ; directory_verified : bool
   ; checked_grants : (grant * identity) list
+  ; refused_grants : string granted list
   ; lane_grants : lane_grant list
   }
 
@@ -1418,6 +1449,7 @@ let inspect ~base_path ~reads_keeper =
        ; revision = revision folder.name data
        ; directory_verified
        ; checked_grants = List.map check folder.grants
+       ; refused_grants = folder.refused_grants
        ; lane_grants = folder.lane_grants
        }) entries)
 ;;

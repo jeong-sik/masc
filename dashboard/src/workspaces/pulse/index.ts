@@ -143,10 +143,6 @@ const SPARKLINE_SERIES: readonly UPlotSeriesSpec[] = [
   },
 ]
 
-function isPulseKeeperRow(v: unknown): v is PulseKeeperRow {
-  return typeof v === 'object' && v !== null && typeof (v as { name?: unknown }).name === 'string'
-}
-
 function formatLastFailureTime(atUnix: number): { readonly label: string; readonly title: string } {
   if (!Number.isFinite(atUnix)) {
     return { label: '시각 미확인', title: String(atUnix) }
@@ -622,21 +618,20 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
           type="button"
           className="btn-ghost"
           onClick=${() => {
-            const row = item.raw
-            if (item.kind === 'keeper_failure' && isPulseKeeperRow(row)) {
+            if (item.kind === 'keeper_failure') {
               props.onInspect({
                 title: item.title,
                 subtitle: item.keeper ?? undefined,
                 kind: item.kind,
-                data: row,
-                render: () => renderPulseKeeperErrorDetail(row),
+                data: item.raw,
+                render: () => renderPulseKeeperErrorDetail(item.raw),
               })
             } else {
               props.onInspect({
                 title: item.title,
                 subtitle: item.keeper ?? undefined,
                 kind: item.kind,
-                data: row,
+                data: item.raw,
               })
             }
           }}

@@ -198,9 +198,8 @@ export interface AttentionCause {
   readonly label: string
 }
 
-export interface PulseAttentionItem {
+interface PulseAttentionRow {
   readonly id: string
-  readonly kind: 'approval' | 'ask' | 'keeper_failure' | 'gate' | 'goal_confirmation' | 'verification' | 'unanswered_rejection'
   readonly severity: AttentionSeverity
   /** The Keeper the row is about; `null` for a row that names none: a Goal
    *  waiting for its completion to be confirmed, or a verification request,
@@ -216,8 +215,16 @@ export interface PulseAttentionItem {
   /** The cause the row shares with others; `null` when the row stands alone. */
   readonly cause: AttentionCause | null
   readonly route: string
-  readonly raw: unknown
 }
+
+/** A row of the queue, with the record the preview shows. */
+export type PulseAttentionItem = PulseAttentionRow & (
+  | { readonly kind: 'keeper_failure'; readonly raw: PulseKeeperRow }
+  | {
+      readonly kind: 'approval' | 'ask' | 'gate' | 'goal_confirmation' | 'verification' | 'unanswered_rejection'
+      readonly raw: unknown
+    }
+)
 
 export interface PulseFleetGroup {
   readonly group: KeeperGroupName | undefined

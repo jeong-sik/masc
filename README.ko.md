@@ -137,7 +137,7 @@ masc dashboard --base-path /path/to/your/workspace
 | **순서** | Keeper가 차례로 부르는 모델입니다. 새 Keeper는 기본 순서를 씁니다. |
 
 <p align="center">
-  <img src="docs/assets/models-screen.png" width="960" alt="지어낸 작업 공간의 대시보드 모델 화면. 왼쪽에 순서 넷(main, review, quick, last-resort)이 있습니다. main에서는 claude-opus-5-5와 glm-5.4가 쉬는 중이고 돌아오는 때가 적혀 있으며, gpt-6.2-sol에 지금 답한다는 표시가 있습니다. 오른쪽에는 Claude Code, Codex, GLM Coding Plan, OpenRouter, Studio box 계정이 있습니다. Codex 계정 하나는 로그인이, OpenRouter 계정은 다른 키가 필요합니다. 화면 글자는 영어입니다.">
+  <img src="docs/assets/models-screen.png" width="960" alt="지어낸 작업 공간의 대시보드 모델 화면. 왼쪽에 순서 넷(main, review, quick, last-resort)이 있습니다. main에서는 claude-opus-5-5와 glm-5.4가 쉬는 중이고 돌아오는 때가 적혀 있으며, gpt-6.2-sol에 지금 부른다는 표시가 있습니다. 오른쪽에는 Claude Code, Codex, GLM Coding Plan, OpenRouter, Studio box 계정이 있습니다. Codex 계정 하나는 로그인이, OpenRouter 계정은 다른 키가 필요합니다. 화면 글자는 영어입니다.">
 </p>
 
 순서에 Claude Opus, GPT, GLM을 차례로 적으면 연결한 Claude 계정을 모두 부른 뒤에
@@ -157,7 +157,7 @@ Codex로 넘어가고, Codex 계정을 모두 부른 뒤에 GLM으로 넘어갑�
   계정 연결을 끊는 것은 되돌릴 수 없습니다. 화면이 끊기 전에 그렇게 말합니다.
 - **어디서나 같은 말입니다.** 대시보드, 터미널 화면(`Ctrl+L`), `masc models`가 같은 `runtime.toml`을 읽고 씁니다.
 
-2026년 12월 24일에 서버를 띄우고 스크립트로 두 화면을 조작해 쟀습니다. 작업 공간은 지어낸 것으로
+2026년 12월 26일에 서버를 띄우고 스크립트로 두 화면을 조작해 쟀습니다. 작업 공간은 지어낸 것으로
 Keeper 여덟, 순서 넷, 계정 여섯이 있고, 모델 서비스 자리에는 대역을 세웠습니다.
 「번」은 클릭하거나 키를 누른 수이고 「칸」은 직접 적어 넣는 값입니다. 스크롤은 세지 않았습니다.
 0.88.0 열은 잰 값이 아닙니다. 누름은 그 대시보드의 코드에서 가장 짧은 길로 셌고,
@@ -168,7 +168,7 @@ Keeper 여덟, 순서 넷, 계정 여섯이 있고, 모델 서비스 자리에�
 | Claude Code 구독을 하나 더 연결하기 | 12번, 2칸 | 4번 | 3번, 1칸 |
 | GLM 키를 넣고 그 모델 쓰기 | 11번, 2칸 | 4번, 1칸 | 4번, 2칸 |
 | context와 effort를 정해 모델 더하기 | 11번, 2칸 | 7번, 1칸 | 15번, 2칸 |
-| 모든 Keeper가 A, B, C를 차례로 부르게 하기 | 11번, 5칸 | 7번 | 11번, 3칸 |
+| 모든 Keeper가 A, B, C를 차례로 부르게 하기 | 11번, 5칸 | 7번 | 12번, 3칸 |
 | Keeper 하나를 다른 순서로 옮기기 | 6번 | 3번 | 5번, 1칸 |
 | Keeper가 왜 이 모델로 답하는지 보기 | 9번, 2칸 | 2번 | 2번, 1칸 |
 | 쉬는 계정과 돌아오는 때 보기 | 7번 | 1번 | 2번 |

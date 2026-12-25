@@ -51,7 +51,7 @@ export function validToolCounts(c: unknown): c is ToolCallCounts {
 
 export function toolFailurePercent(c: ToolCallCounts): number | null {
   const settled = c.call_count - c.deferred_count
-  return settled > 0 && validToolCounts(c) ? (c.failure_count / settled) * 100 : null
+  return settled > 0 ? (c.failure_count / settled) * 100 : null
 }
 
 function duration(value: unknown): value is number {

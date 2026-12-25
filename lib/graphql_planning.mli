@@ -18,9 +18,7 @@ type task_backlog_counts = {
 }
 
 type planning_snapshot = {
-  generated_at : string;
   goals : Goal_store.goal list;
-  rollup : Goal_store.rollup;
   task_backlog : task_backlog_counts;
 }
 
@@ -31,10 +29,8 @@ type cached_entry = {
 }
 
 type goals_snapshot = {
-  generated_at : string;
   goals : Goal_store.goal list;
   pending_approvals_total : int;
-  rollup : Goal_store.rollup;
 }
 
 type planning_cache_state = {
@@ -51,7 +47,6 @@ val load_planning_cached :
   (planning_snapshot * Graphql_request_context.backing_cache_stamp option, Goal_store.unavailable) result
 
 type tasks_snapshot = {
-  ts_generated_at : string;
   ts_tasks : Masc_domain.task list;
   ts_backlog : task_backlog_counts;
 }

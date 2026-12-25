@@ -206,6 +206,9 @@ def payload(rng: random.Random, kind: SignalKind) -> dict[str, object]:
         "reason": rng.choice((*REASONS, *FITTING.get(kind, ()), 5, None))}
     for flag in FLAGS:
         said[flag] = rng.choice((True, True, False, 1, "밤편지"))
+    if kind == SignalKind.BREAK_REMINDER:
+        # This one also chooses the line of the reminder. The station only ever writes true.
+        said["standby_unfilled"] = said["standby_unfilled"] is True
     for word in rng.sample(("channel", "slot_start", "slot_end", "reason", *FLAGS), rng.randint(0, 3)):
         # The Python station looks for the channel of a call for music.
         if (kind, word) != (SignalKind.BREAK_DUE, "channel"):

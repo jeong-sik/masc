@@ -767,14 +767,11 @@ let cost_window_turns config =
       0 costs.Keeper_cost_view.keepers
 ;;
 
-(* [f] with the number of times the Keeper cost window was announced. *)
-let with_cost_announcements ~id f =
+(* [f] with the number of times [dataset] was announced. *)
+let with_announcements ~id dataset f =
   let announced = ref 0 in
-  Fun.protect
-    ~finally:(fun () ->
-      Sse.unsubscribe_external id;
-      Keeper_types_support.install_cost_row_written_observer (fun ~base_path:_ -> ());
-      Dashboard_http_keeper_feeds.install_keeper_costs_kept_observer (fun ~base_path:_ -> ()))
+  let name = Workspace_dataset_event.dataset_name dataset in
+  Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id)
   @@ fun () ->
   Sse.subscribe_external ~may_read:(fun _ -> true) ~id
     ~callback:(fun (event : Sse.external_event) ->
@@ -784,11 +781,28 @@ let with_cost_announcements ~id f =
                (Json_util.assoc_string_opt "type" event.ext_payload)
                (Some Workspace_dataset_event.event_type) ->
         (match Workspace_dataset_event.of_fields fields with
-         | Ok Workspace_dataset_event.Keeper_costs -> incr announced
-         | Ok _ | Error _ -> ())
+         | Ok other ->
+           if String.equal name (Workspace_dataset_event.dataset_name other) then incr announced
+         | Error _ -> ())
       | _ -> ())
     ();
   f announced
+;;
+
+let with_cost_announcements ~id f =
+  Fun.protect
+    ~finally:(fun () ->
+      Keeper_types_support.install_cost_row_written_observer (fun ~base_path:_ -> ());
+      Dashboard_http_keeper_feeds.install_keeper_costs_kept_observer (fun ~base_path:_ -> ()))
+  @@ fun () -> with_announcements ~id Workspace_dataset_event.Keeper_costs f
+;;
+
+let with_runtime_metrics_announcements ~id f =
+  Fun.protect
+    ~finally:(fun () ->
+      Cost_ledger_row_signal.install (fun ~masc_root:_ -> ());
+      Model_inference_metrics_kept.install_shared_observer (fun ~base_path:_ ~window_minutes:_ -> ()))
+  @@ fun () -> with_announcements ~id Workspace_dataset_event.Runtime_metrics f
 ;;
 
 (* A turn row changes the cost window's answer, and the read the announcement
@@ -822,9 +836,30 @@ module Scripted_clock = struct
   let sleep_until (_ : t) (_ : time) = Eio.Fiber.await_cancel ()
 end
 
-(* The watcher takes the time, then looks for the next row to leave. Here a
-   read keeps rows and that row leaves before the look is over, so the wait
-   ends at the read and the row is already gone. *)
+(* A watcher of a window takes the time, then looks for the next row to leave.
+   On this clock a read keeps rows and that row leaves before the look is over,
+   so the wait ends at the read and the row is already gone. [watch] starts the
+   watcher, and the result is how often it announced. *)
+let announcements_of_a_row_that_left_during_the_look ~announced ~keep_a_new_row ~started ~leaves watch =
+  let read_again, set_read_again = Eio.Promise.create () in
+  let clock : float Eio.Time.clock_ty Eio.Resource.t =
+    let read = function
+      | 1 ->
+        keep_a_new_row ();
+        announced := 0;
+        started
+      | _ ->
+        ignore (Eio.Promise.try_resolve set_read_again () : bool);
+        leaves
+    in
+    Eio.Resource.T
+      ({ Scripted_clock.readings = 0; read }, Eio.Time.Pi.clock (module Scripted_clock))
+  in
+  watch clock;
+  Eio.Promise.await read_again;
+  !announced
+;;
+
 let test_keeper_costs_announce_a_row_that_left_during_the_look () =
   with_authentication @@ fun ~base_path ~fx:_ ~clock:_ ->
   let config = Workspace.default_config base_path in
@@ -846,23 +881,58 @@ let test_keeper_costs_announce_a_row_that_left_during_the_look () =
   in
   Eio.Switch.run @@ fun sw ->
   with_cost_announcements ~id:"keeper-costs-left-during-the-look" @@ fun announced ->
-  let read_again, set_read_again = Eio.Promise.create () in
-  let clock : float Eio.Time.clock_ty Eio.Resource.t =
-    let read = function
-      | 1 ->
-        keep_a_new_row ();
-        announced := 0;
-        started
-      | _ ->
-        ignore (Eio.Promise.try_resolve set_read_again () : bool);
-        leaves
-    in
-    Eio.Resource.T
-      ({ Scripted_clock.readings = 0; read }, Eio.Time.Pi.clock (module Scripted_clock))
+  check int "the row that left is announced" 1
+    (announcements_of_a_row_that_left_during_the_look ~announced ~keep_a_new_row ~started ~leaves
+       (fun clock -> Server_keeper_cost_broadcast.install ~sw ~clock ~config))
+;;
+
+let decision_row () =
+  `Assoc
+    [ "ts_unix", `Float (Unix.gettimeofday () -. 1.0)
+    ; "trace_id", `String "trace"
+    ; "turn_id", `Int 1
+    ; "tool_call_count", `Int 0
+    ; "tools_used", `List []
+    ; ( "telemetry"
+      , `Assoc
+          [ "model_used", `String "internal-model"
+          ; "outcome", `String "success"
+          ; "turn_count", `Int 1
+          ; "agent_core_turn_ordinal", `Int 0
+          ; "usage_reported", `Bool false
+          ; "telemetry_reported", `Bool false
+          ] )
+    ]
+;;
+
+let test_runtime_metrics_announce_a_row_that_left_during_the_look () =
+  with_authentication @@ fun ~base_path ~fx:_ ~clock:_ ->
+  let config = Workspace.default_config base_path in
+  let base_path = config.Workspace.base_path in
+  let keeper = "alpha" in
+  persist_keeper_meta config keeper;
+  let keep_a_new_row () =
+    Keeper_types_support.append_decision_record config keeper (decision_row ());
+    ignore
+      (Runtime_metrics_history.history_now ~base_path
+       : float * Model_inference_metrics.runtime_history)
   in
-  Server_keeper_cost_broadcast.install ~sw ~clock ~config;
-  Eio.Promise.await read_again;
-  check int "the row that left is announced" 1 !announced
+  keep_a_new_row ();
+  let started = Unix.gettimeofday () in
+  let leaves =
+    let window_minutes = Runtime_metrics_history.window_minutes in
+    match
+      Option.bind (Model_inference_metrics_kept.peek_shared ~base_path ~window_minutes)
+        (Model_inference_metrics_kept.next_change ~window_minutes ~after:started)
+    with
+    | Some at -> at
+    | None -> fail "the kept row has a time it leaves"
+  in
+  Eio.Switch.run @@ fun sw ->
+  with_runtime_metrics_announcements ~id:"runtime-metrics-left-during-the-look" @@ fun announced ->
+  check int "the row that left is announced" 1
+    (announcements_of_a_row_that_left_during_the_look ~announced ~keep_a_new_row ~started ~leaves
+       (fun clock -> Runtime_metrics_history.install ~sw ~clock ~config))
 ;;
 
 let test_memprof_numeric_routes_preserve_operator_read_authority () =
@@ -1538,6 +1608,8 @@ let () =
             test_keeper_costs_follow_the_row_write
         ; test_case "Keeper costs announce a row that left during the look" `Quick
             test_keeper_costs_announce_a_row_that_left_during_the_look
+        ; test_case "the runtime metrics announce a row that left during the look" `Quick
+            test_runtime_metrics_announce_a_row_that_left_during_the_look
         ; test_case "numeric memprof routes preserve operator read authority" `Quick
             test_memprof_numeric_routes_preserve_operator_read_authority
         ; test_case "numeric memprof wire and selective stacks" `Quick test_memprof_counter_wire_and_selective_stacks

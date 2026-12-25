@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
-import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
+import { useFollowedReads } from '../../core/followed-reads'
 import { apiGet } from '../../core/transport'
 import { isRecord } from '../../lib/type-guards'
 import { workScopes } from './connector-timeline-scope'
@@ -9,7 +9,7 @@ import { connectorTemplate } from './connector-results'
 import { matchedService, calendarDay, normalizeActivity, type TimelinePeriod, type TimelineSource, type TimelineCallSummary } from './connector-timeline-model'
 import type { KeeperCalls } from './connector-timeline-read'
 import { readPersonalConnections } from './keeper-identity-connections'
-import { decodePersonalKeeperObserverFrame, fetchPersonalKeepersApi } from './personal-keepers-wire'
+import { fetchPersonalKeepersApi, PERSONAL_KEEPERS_READS } from './personal-keepers-wire'
 
 interface PersonalRoster {
   readonly names: ReadonlyMap<string, string>
@@ -21,17 +21,17 @@ export function usePersonalRoster(accountId: string) {
   const [read, setRead] = useState<PersonalRoster | 'loading' | 'failed'>('loading')
   const [version, setVersion] = useState(0)
   const retry = useCallback(() => setVersion(v => v + 1), [])
+  useFollowedReads(PERSONAL_KEEPERS_READS, retry)
   useEffect(() => {
     const epoch = currentSessionEpoch()
     const controller = new AbortController()
     const { signal } = controller
     const current = () => !signal.aborted && isEpochCurrent(epoch)
-    let names = new Map<string, string>()
     async function load() {
       const res = await fetchPersonalKeepersApi(signal)
       if (!current()) return
       if (!res.ok) { setRead('failed'); return }
-      names = new Map(res.value.map(k => [k.engine_name, k.keeper_id]))
+      const names = new Map(res.value.map(k => [k.engine_name, k.keeper_id]))
       const services = await readPersonalConnections([...names.keys()], signal).catch(() => null)
       if (!current()) return
       const sources: TimelineSource[] = []
@@ -42,13 +42,8 @@ export function usePersonalRoster(accountId: string) {
       setRead({ names, sources, connectionFailure: !services })
     }
     void load().catch(() => { if (current()) setRead('failed') })
-    const unsubscribe = subscribeObserverFrames(frame => {
-      if (current() && decodePersonalKeeperObserverFrame(frame, names)?.refreshKeepers) retry()
-    })
-    const resync = subscribeObserverResync(retry)
-    const reconnect = subscribeObserverReconnect(retry)
-    return () => { controller.abort(); unsubscribe(); resync(); reconnect() }
-  }, [accountId, version, retry])
+    return () => { controller.abort() }
+  }, [accountId, version])
   return { read, retry }
 }
 

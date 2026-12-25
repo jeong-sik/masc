@@ -75,6 +75,7 @@ import {
   fetchPersonalProviderAccountsApi,
   formatPersonalKeeperError,
   PERSONAL_KEEPER_INSTRUCTIONS_MAX_BYTES,
+  PERSONAL_KEEPERS_READS,
   setPersonalKeeperReadersApi,
   utf8ByteLength,
   validatePersonalKeeperName,
@@ -224,32 +225,23 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   useEffect(() => {
     void refreshAll()
   }, [refreshAll])
+  useFollowedReads(PERSONAL_KEEPERS_READS, () => void loadKeepers())
   // The Runtimes a Keeper can be put on come from this list.
   useFollowedReads(PROVIDER_ACCOUNTS_READS, () => void loadProviderAccounts())
 
-  // Subscribe cleanly to shared `GET /api/v1/auth/events` keeper chat/preview/lifecycle events.
+  // Subscribe cleanly to shared `GET /api/v1/auth/events` keeper chat/preview events.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null
     let disposed = false
-    let pendingKeepers = false
-    let pendingConversation = false
 
     const flush = () => {
       timer = null
       if (disposed || !isSignedInAccountMember(authSession.peek())) return
-      const doKeepers = pendingKeepers
-      const doConversation = pendingConversation
-      pendingKeepers = false
-      pendingConversation = false
-      if (doKeepers) void loadKeepers()
-      if (doConversation) setConversationRefreshTick((n) => n + 1)
+      setConversationRefreshTick((n) => n + 1)
     }
 
-    const schedule = (needKeepers: boolean, needConversation: boolean) => {
-      if (disposed) return
-      if (needKeepers) pendingKeepers = true
-      if (needConversation) pendingConversation = true
-      if (timer !== null) return
+    const refreshConversation = () => {
+      if (disposed || timer !== null) return
       timer = setTimeout(flush, 450)
     }
 
@@ -259,15 +251,12 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       // person's own Keepers decode, and only the shown one rereads its chat.
       const decoded = decodePersonalKeeperObserverFrame(frame, keeperIdOfEngineRef.current)
       if (!decoded) return
-      const shown = decoded.keeperId === activeKeeperIdRef.current
-      if (shown) setObserverSignal(decoded)
-      const refreshConversation = decoded.refreshConversation && shown
-      if (decoded.refreshKeepers || refreshConversation) {
-        schedule(decoded.refreshKeepers, refreshConversation)
-      }
+      if (decoded.keeperId !== activeKeeperIdRef.current) return
+      setObserverSignal(decoded)
+      if (decoded.refreshConversation) refreshConversation()
     })
-    const unsubResync = subscribeObserverResync(() => schedule(true, true))
-    const unsubReconnect = subscribeObserverReconnect(() => schedule(true, true))
+    const unsubResync = subscribeObserverResync(refreshConversation)
+    const unsubReconnect = subscribeObserverReconnect(refreshConversation)
 
     return () => {
       disposed = true
@@ -276,7 +265,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       unsubReconnect()
       if (timer !== null) clearTimeout(timer)
     }
-  }, [loadKeepers])
+  }, [])
 
   const runtimes = providerData?.runtimes ?? []
   const integrationsObs = resourceCache.observe<MultiAccountIntegrationsResponse>(INTEGRATIONS_KEY).value

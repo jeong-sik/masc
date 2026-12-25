@@ -22,7 +22,7 @@ type settings =
   }
 
 type observation =
-  { revision : string
+  { revision : Runtime_config_projection.config_source_revision
   ; settings : settings
   ; problems : string list
   }
@@ -255,10 +255,6 @@ let checked contents changes =
        updated)
 ;;
 
-let revision_of (observation : Runtime_config_projection.config_observation) =
-  Runtime_config_projection.config_source_revision_to_string observation.source_revision
-;;
-
 let settings_of_doc doc =
   let string key = Keeper_toml_loader.toml_string_opt doc (dotted key) in
   { searxng_url = string Searxng_url
@@ -275,7 +271,7 @@ let observation_of (observation : Runtime_config_projection.config_observation) 
     (match section_problems observation.source_text with
      | Error message -> Error (Configuration_unavailable message)
      | Ok problems ->
-       Ok { revision = revision_of observation; settings = settings_of_doc doc; problems })
+       Ok { revision = observation.source_revision; settings = settings_of_doc doc; problems })
 ;;
 
 let observe ~runtime_config_path =
@@ -309,8 +305,10 @@ let apply ~runtime_config_path ~expected_revision changes =
     (* The revision is checked inside edit_config_text's lock, because
        [observe] read it outside one. *)
     let edit contents =
-      let observation = Runtime_config_projection.config_observation ~path:runtime_config_path contents in
-      if not (String.equal (revision_of observation) expected_revision)
+      if not
+           (Runtime_config_projection.equal_config_source_revision
+              (Runtime_config_projection.config_source_revision_of_text contents)
+              expected_revision)
       then raise Revision_changed;
       match edit_text changes contents with
       | Ok updated -> updated
@@ -319,7 +317,7 @@ let apply ~runtime_config_path ~expected_revision changes =
     (match Runtime_config_commit.edit_config_text ~runtime_config_path edit with
      (* The revision this write produced, out of the commit itself. A second,
         unlocked read afterwards could answer another writer's revision. *)
-     | Ok receipt -> Ok (revision_of receipt.Runtime_config_projection.observation)
+     | Ok receipt -> Ok receipt.Runtime_config_projection.observation.source_revision
      | Error detail -> Error (Configuration_rejected detail)
      | exception Revision_changed -> Error Configuration_changed
      | exception Edit_refused error -> Error error)

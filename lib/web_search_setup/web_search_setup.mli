@@ -69,7 +69,7 @@ type settings =
     appears in the [problems] of {!observation}. *)
 
 type observation =
-  { revision : string
+  { revision : Runtime_config_projection.config_source_revision
         (** Hand back as [expected_revision] to {!apply}. *)
   ; settings : settings
   ; problems : string list
@@ -130,9 +130,9 @@ val edit_text : change list -> string -> (string, error) result
 
 val apply
   :  runtime_config_path:string
-  -> expected_revision:string
+  -> expected_revision:Runtime_config_projection.config_source_revision
   -> change list
-  -> (string, error) result
+  -> (Runtime_config_projection.config_source_revision, error) result
 (** Apply every change in order, in one commit under the config write lock.
     [Ok] carries the revision this commit produced, taken from the commit
     itself.

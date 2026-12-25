@@ -156,7 +156,7 @@ let decide ~find_ego request = function
 
 type plan =
   { store : Runtime_table_edit.store
-  ; revision : string
+  ; revision : Runtime_config_projection.config_source_revision
   ; existing : Browser_configuration.live_ego option
   ; table : Browser_configuration.live_ego
   ; set : key list
@@ -197,7 +197,7 @@ let plan ~find_ego (request : request) =
     let* () = validated ~path ~existing ~table ~set observation.source_text in
     Ok
       { store = request.store
-      ; revision = Runtime_table_edit.revision_of_observation observation
+      ; revision = observation.source_revision
       ; existing
       ; table
       ; set

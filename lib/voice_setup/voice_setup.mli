@@ -102,7 +102,7 @@ type source =
 val observe
   :  runtime_config_path:string
   -> standalone_path:string
-  -> (string * (source * Voice_config.t) option, error) result
+  -> (Runtime_config_projection.config_source_revision * (source * Voice_config.t) option, error) result
 (** The current runtime.toml revision and the voice configuration in effect,
     from one observation so a caller cannot join a revision to a different
     read. Hand the revision back as [expected_revision].
@@ -117,7 +117,7 @@ val preview
   :  check_command_voices:(Voice_config.endpoint -> voices:string list -> (unit, string) result)
   -> runtime_config_path:string
   -> standalone_path:string
-  -> expected_revision:string
+  -> expected_revision:Runtime_config_projection.config_source_revision
   -> change list
   -> (string, error) result
 (** The runtime.toml text these changes would commit, without committing it,
@@ -137,9 +137,9 @@ val apply
   :  check_command_voices:(Voice_config.endpoint -> voices:string list -> (unit, string) result)
   -> runtime_config_path:string
   -> standalone_path:string
-  -> expected_revision:string
+  -> expected_revision:Runtime_config_projection.config_source_revision
   -> change list
-  -> (string, error) result
+  -> (Runtime_config_projection.config_source_revision, error) result
 (** Apply every change in order, in one commit under the config write lock.
     [Ok] carries the source revision this commit produced, taken from the
     commit itself so a caller can keep editing against a revision it has

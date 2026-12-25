@@ -15,8 +15,6 @@ type t =
 let create ~startup_config =
   { startup_config; signal = Atomic.make None; watchdog = Atomic.make None }
 
-let pending_signal t = Atomic.get t.signal
-
 (* A signal handler does the minimum async-signal-safe work: mark the sticky
    global flag so any fiber that observes [Eio.Cancel.Cancelled] before the
    waiting fiber wakes up can still classify itself as a graceful drop

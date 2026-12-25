@@ -27,12 +27,10 @@ type t =
                               client SHOULD resume via Last-Event-ID. *)
   | Session_evicted       (** -32006 — session lifecycle terminated by server
                               policy (oldest-eviction at cap, idle timeout). *)
-  | Insufficient_scope    (** -32007 — the OAuth access token's role lacks the
-                              permission the called tool needs, and a wider
-                              scope would grant it. HTTP 403; the response
-                              carries a [WWW-Authenticate] [insufficient_scope]
-                              challenge (MCP 2026-07-28 Scope Challenge
-                              Handling). *)
+  | Insufficient_scope    (** -32007 — the caller may not read the resource, or
+                              the MCP session belongs to another caller. The
+                              session refusal is HTTP 403, without a challenge
+                              header; a refused read is a JSON-RPC error. *)
   | Header_mismatch
   | Missing_required_client_capability
         (** -32021 — the request needs a capability its own [_meta] does not

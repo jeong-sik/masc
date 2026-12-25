@@ -11,6 +11,5 @@ val around
     it ends, also when it ends with an exception.
 
     When [serve] and the report both fail, the exception that leaves is: the
-    one of [serve] if it is reserved ({!Llm_provider.Reserved_exn}) or an
-    [EINTR], which the caller reads as an escape of the scheduler; the
+    one of [serve] if it is reserved ({!Llm_provider.Reserved_exn}); the
     report's if that one is reserved; else both, combined. *)

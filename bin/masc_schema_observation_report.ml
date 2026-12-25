@@ -23,19 +23,13 @@ let raise_if_reserved (error, backtrace) ~other =
     log_other other;
     Printexc.raise_with_backtrace reserved backtrace
 
-(* [Eio.Exn.combine] would discard a bare cancellation, and an [EINTR] wrapped
-   in it would bypass the diagnostic of the scheduler, so those leave as they
-   are. *)
+(* [Eio.Exn.combine] would discard a bare cancellation, so one leaves as it
+   is. *)
 let raise_both ~served ~report =
   raise_if_reserved served ~other:report;
-  match served with
-  | (Unix.Unix_error (code, _, _) as error), backtrace when code = Unix.EINTR ->
-    log_other report;
-    Printexc.raise_with_backtrace error backtrace
-  | _ ->
-    raise_if_reserved report ~other:served;
-    let combined, backtrace = Eio.Exn.combine served report in
-    Printexc.raise_with_backtrace combined backtrace
+  raise_if_reserved report ~other:served;
+  let combined, backtrace = Eio.Exn.combine served report in
+  Printexc.raise_with_backtrace combined backtrace
 
 let around ~mode ~directory serve =
   Unix.mkdir directory 0o700;
@@ -44,9 +38,8 @@ let around ~mode ~directory serve =
      server has settled, and the report does not observe itself. *)
   match Schema_observation.within observer serve with
   | result ->
-    (* [Fun.protect] wraps a failure to write, so an [EINTR] of the report is
-       not read as one of the scheduler. *)
-    Fun.protect (fun () -> result) ~finally:(fun () -> write observer directory)
+    write observer directory;
+    result
   | exception error ->
     let served = error, Printexc.get_raw_backtrace () in
     (match write observer directory with

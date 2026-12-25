@@ -446,6 +446,8 @@ let render ~cache_dir ?timeout_s ?clock ?(cancelled = fun () -> false) ?on_progr
       with
       | Eio.Cancel.Cancelled _ as ex -> raise ex
       | Unix.Unix_error (Unix.ENOENT, "create_process", _) ->
-          Error "masc-pele is not installed; run scripts/install-pele.sh"
+          Error
+            "masc-pele is not installed; in a masc source checkout of this version, \
+             run scripts/install-pele.sh"
       | Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
       | Sys_error detail -> Error detail)

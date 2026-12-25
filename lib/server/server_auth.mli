@@ -217,8 +217,7 @@ val auth_error_json : Masc_domain.masc_error -> string
 val auth_error_headers :
   status:Httpun.Status.t -> cors:(string * string) list -> (string * string) list
 (** Shared HTTP/1 and HTTP/2 headers for generic auth errors. Unauthorized
-    responses receive a plain Bearer challenge; MCP resource metadata is added
-    only by MCP transport responders. *)
+    responses receive a plain Bearer challenge. *)
 
 val auth_error_cors_headers : Httpun.Request.t -> (string * string) list
 (** The CORS headers an auth-error response carries, for either protocol.

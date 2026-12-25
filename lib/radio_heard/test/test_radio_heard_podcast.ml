@@ -12,7 +12,8 @@ let feed items =
    <rss version=\"2.0\" xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\"><channel><title>Example</title>"
   ^ String.concat "" items ^ "</channel></rss>"
 
-let newest items = Podcast.newest (feed items)
+let noon = 1_797_940_800 (* 22 December 2026, UTC. *)
+let newest items = Podcast.newest ~now:noon (feed items)
 
 let is_guid expected items = match newest items with
   | Ok episode -> Alcotest.(check string) "the episode" expected episode.guid
@@ -27,7 +28,9 @@ let test_the_latest_date () =
   is_guid "new" [ item ~guid:"old" ~date:monday "Old"; item ~guid:"new" ~date:tuesday "New" ];
   is_guid "new"
     [ item ~guid:"pinned" "Trailer"; item ~guid:"new" ~date:tuesday "New"; item ~guid:"old" ~date:monday "Old" ];
-  is_guid "first" [ item ~guid:"first" ~date:"yesterday" "One"; item ~guid:"second" "Two" ]
+  is_guid "first" [ item ~guid:"first" "One"; item ~guid:"second" "Two" ];
+  (* Announced ahead, or a year that was mistyped. *)
+  is_guid "new" [ item ~guid:"next" ~date:"Tue, 22 Dec 2026 12:00:01 GMT" "Next"; item ~guid:"new" ~date:tuesday "New" ]
 
 let test_what_an_episode_says () =
   let sound = "https://cdn.example.org/a.mp3?x=1&amp;y=2" in
@@ -44,6 +47,8 @@ let test_an_older_one_does_not_stand_in () =
   refused "no guid" [ item ~date:tuesday "New"; old ];
   refused "http" [ item ~guid:"new" ~date:tuesday ~sound:"http://cdn.example.org/a.mp3" "New"; old ];
   refused "a name in the address" [ item ~guid:"new" ~date:tuesday ~sound:"https://a:b@example.org/a.mp3" "New"; old ];
+  refused "a date that cannot be read" [ item ~guid:"new" ~date:"Tue, 22 Dec 2026 06:00:00 BST" "New"; old ];
+  refused "nothing is out" [ item ~guid:"next" ~date:"Wed, 23 Dec 2026 06:00:00 GMT" "Next" ];
   refused "no episode" []
 
 let () =

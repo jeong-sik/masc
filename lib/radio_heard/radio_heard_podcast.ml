@@ -9,21 +9,23 @@ type episode = { guid : string; title : string option; aired_at : int option; so
 let longest_title = 200
 let longest_guid = 1024
 
-(* Of two with the same date, the one that stands first. *)
-let latest items =
-  let later found item = match found, Rss.published item with
-    | Some (_, before), Some at when at <= before -> found
-    | (Some _ | None), Some at -> Some (item, at)
-    | (Some _ | None), None -> found in
-  match List.fold_left later None items with
-  | Some (item, at) -> Some (item, Some at)
-  | None -> Option.map (fun item -> item, None) (List.nth_opt items 0)
+let out ~now item = match Rss.published item with
+  | Some at -> Ok (if at <= now then Some (item, Some at) else None)
+  | None when Json.is_blank (Rss.field "pubDate" item) -> Ok (Some (item, None))
+  | None -> Error "the feed has a date that cannot be read"
 
-let newest text =
+(* Of two with the same date, the one that stands first. *)
+let later found (item, at) = match found, at with
+  | Some (_, Some before), Some at when at <= before -> found
+  | Some _, None -> found
+  | (Some _ | None), (Some _ | None) -> Some (item, at)
+
+let newest ~now text =
   let* () = if String.is_valid_utf_8 text then Ok () else Error "the feed is not UTF-8 text" in
   let* items = Rss.items (Rss.without_mark text) in
-  match latest items with
-  | None -> Error "the feed has no episode"
+  let* episodes = Masc_result_list.map (out ~now) items in
+  match List.fold_left later None (List.filter_map Fun.id episodes) with
+  | None -> Error "the feed has no episode that is out"
   | Some (item, aired_at) ->
     let guid = Json.stripped (Rss.field "guid" item) in
     let* () =

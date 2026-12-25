@@ -13,7 +13,9 @@ val follow :
 val whole :
   net:Eio_context.eio_net -> clock:_ Eio.Time.clock -> seconds:float -> most:int -> string -> (string, string) result
 (** {!follow} without reaching this computer or a private network. [seconds] is
-    for each request. Refused when the body has more than [most] bytes. *)
+    for each request, of which there are at most eleven, and does not count the
+    lookup of its host. Refused when the body has more than [most] bytes, also
+    after it was unpacked. *)
 
 val beginning :
   net:Eio_context.eio_net -> clock:_ Eio.Time.clock -> seconds:float -> bytes:int -> string -> (string, string) result

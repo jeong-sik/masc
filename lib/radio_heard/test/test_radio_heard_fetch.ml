@@ -23,8 +23,8 @@ let hosts = Alcotest.(list string)
 
 let test_every_address_is_admitted () =
   let answers = function
-    | "https://count.example.org/a.mp3" -> leads_to "https://cdn.example.org/b.mp3?key=1"
-    | "https://cdn.example.org/b.mp3?key=1" -> leads_to "/c.mp3"
+    | "https://count.example.org/a.mp3" -> leads_to "https://cdn.example.org/b%2B1.mp3?sig=a%2Fb+c%3D"
+    | "https://cdn.example.org/b%2B1.mp3?sig=a%2Fb+c%3D" -> leads_to "/c.mp3"
     | "https://cdn.example.org/c.mp3" -> reply 206 ~body:"sound"
     | _ -> reply 404 in
   let result, asked = fetch answers "https://count.example.org/a.mp3" in

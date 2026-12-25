@@ -29,7 +29,7 @@ Keeper가 만든 결과도 다시 출력 단자가 되므로, 다음 단계를 �
 
 밤사이 빌드가 실패했다고 가정해 봅니다. 서명된 Webhook이 원인 분석 담당 Keeper를 깨우고,
 그 Keeper가 수정 결과를 제출하면 작성자가 아닌 리뷰어에게 Task가 넘어갑니다.
-아침에 **Lanes**에서 신호 흐름을 따라 해당 Keeper의 대화를 확인하고, **작업** 화면에서
+아침에 **Lanes**에서 신호 흐름을 따라 해당 Keeper의 대화를 확인하고, **Work** 화면에서
 제출한 산출물과 검증 결과를 볼 수 있습니다. 급하지 않은 알림은 바로 깨우지 않고 다음 턴에
 읽도록 남길 수 있습니다.
 
@@ -54,7 +54,7 @@ Keeper가 만든 결과도 다시 출력 단자가 되므로, 다음 단계를 �
 ## Patchbay
 
 유로랙(Eurorack) 신시사이저처럼 한 모듈의 출력 단자와 다른 모듈의 입력 단자를 케이블로 잇습니다.
-**Lanes → 워크플로**에서 **Patchbay** 화면을 열고 두 단자를 고른 뒤, 경로를 미리 보고 저장하세요.
+**Lanes → Workflows**에서 **패치베이** 화면을 열고 두 단자를 고른 뒤, 경로를 미리 보고 저장하세요.
 목록 화면에서 최근 신호를 확인하고, 각 케이블의 통과 기록에서 이벤트가 전달됐는지 또는 왜
 보류됐는지 확인할 수 있습니다.
 
@@ -64,7 +64,7 @@ Keeper가 만든 결과도 다시 출력 단자가 되므로, 다음 단계를 �
 
 실습 화면은 아무것도 저장하지 않으며 Keeper를 깨우지 않습니다. 위 예시에서는 새 Task가
 구현자 한 명에게 전달되고, 구현자가 제출하면 작성자를 제외한 리뷰어 한 명에게 넘어갑니다.
-**Lanes → 워크플로**에서 실습 모드를 열거나 대시보드 주소 뒤에
+**Lanes → Workflows → 패치베이 실습 ↗**을 누르거나 대시보드 주소 뒤에
 `#/lanes?view=patchbay&practice=example`을 붙여 직접 시험해 볼 수 있습니다.
 
 | 이벤트 출력 | 입력 대상 | 동작 |
@@ -111,11 +111,11 @@ masc dashboard --base-path /path/to/your/workspace
 
 | 하고 싶은 일 | 여는 곳 |
 | --- | --- |
-| 작업 현황과 Patchbay 신호 흐름 확인하기 | **Lanes → 워크플로** |
+| 작업 현황과 Patchbay 신호 흐름 확인하기 | **Lanes → Workflows** |
 | 외부 워커 연결 및 Add-on 입출력 살펴보기 | **Lanes → Add-on** |
-| 승인·질문 응답, Task 관리, Goal 추적하기 | **작업 → 승인 · 질문 / Task / Goal** |
+| 승인·질문 응답, Task 관리, Goal 추적하기 | **Work → 승인 · 질문 / Task / Goal** |
 | Keeper와 대화, 기억 조회, 설정 변경하기 | **Keepers → 대화 / 기억 / 설정** |
-| 토론, Wiki 문서, [게시한 산출물](docs/design/report-artifacts.md#user-flow) 보기 | **지식 → Board / Wiki / 산출물** |
+| 토론, Wiki 문서, [게시한 산출물](docs/design/report-artifacts.md#user-flow) 보기 | **Knowledge → Board / Wiki / 산출물** |
 | 플릿 상태, 사용량·한도, 도구, 샌드박스·로그 확인하기 | **관측 → Pulse / 사용량 · 한도 / 도구 / 인프라** |
 | 모델 계정 연결 및 호출 순서 정하기 | **모델** |
 | 작업 공간 기본값과 추적 저장소 관리하기 | **설정 → Git 저장소** |
@@ -210,7 +210,7 @@ bash /tmp/masc-install.sh
 3. 새 작업 공간에는 Keeper가 없습니다. Patchbay의 빈 Keeper 슬롯에서 **+ Keeper 만들기**를
    눌러 이름과 샌드박스를 지정하세요.
 4. 새 Keeper 대화창에서 샌드박스 디렉터리 목록을 출력하고 작업 아이디어를 Board에 올려 달라고
-   요청해 보세요. **지식 → Board**에서 글을 확인한 뒤, 이벤트 출력에서 Keeper 입력으로
+   요청해 보세요. **Knowledge → Board**에서 글을 확인한 뒤, 이벤트 출력에서 Keeper 입력으로
    케이블을 연결해 저장하면 대화 없이도 작업이 전달됩니다.
 
 설치가 멈추면 `masc doctor --base-path /path/to/your/workspace`로 상태를 점검하세요.

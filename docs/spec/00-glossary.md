@@ -103,7 +103,7 @@ Patchbay 케이블이 실행하는 이름 있는 다단계 검토·처리 흐름
 `<base-path>/.masc/wiki/` 아래에 저장되는 작업 공간 공용 Markdown 지식 베이스다. 구조화된 frontmatter, 수정 이력(`log.md`), 단어 경계 기반 검색(ASCII 2자 이하 짧은 토큰에 단어 경계 적용), 구조 린트(`masc_wiki_lint`)를 제공한다.
 
 ### Artifact (산출물)
-Keeper나 운영자가 대화 밖에서 다시 열어볼 수 있게 게시한 버전 관리 문서(Markdown 또는 HTML)다. 대시보드 **지식 → 산출물**과 TUI **3 Knowledge → Artifacts**에서 버전별 열람, 검증 체크, 공유, 내보내기를 지원한다.
+Keeper나 운영자가 대화 밖에서 다시 열어볼 수 있게 게시한 버전 관리 문서(Markdown 또는 HTML)다. 대시보드 **Knowledge → 산출물**과 TUI **3 Knowledge → Artifacts**에서 버전별 열람, 검증 체크, 공유, 내보내기를 지원한다.
 
 ### Patchbay
 모듈 간 이벤트 출력을 입력에 연결하는 케이블 기반 워크플로 엔진이다. 케이블은 전달 조건, 필터, 분기, 전달 시점(`now`, `at_tick`, `carry`)을 선언하며, 모든 통과·보류 기록을 남긴다.

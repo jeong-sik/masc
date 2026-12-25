@@ -114,17 +114,18 @@ function CatalogDetails({ keeper, provider, connections }: {
   </div>`
 }
 
-export function ConnectorCatalog({ service, byKeeper, onClose }: {
+export function ConnectorCatalog({ service, keeper, byKeeper, onKeeper, onClose }: {
   service: { providerId: string; providerLabel: string; inspectableKeepers: readonly string[] }
+  keeper: string
   byKeeper: KeeperIdentityConnections['byKeeper']
+  onKeeper: (keeper: string) => void
   onClose: () => void
 }) {
   const { providerId, providerLabel, inspectableKeepers } = service
-  const [keeper, select] = useState(inspectableKeepers[0]!)
   const title = useId()
   const picker = useRef<HTMLSelectElement>(null)
   const connections = byKeeper.get(keeper)
-  if (!connections || !inspectableKeepers.includes(keeper)) return null
+  if (!connections) return null
   return createPortal(html`
     <${DialogOverlay} labelledBy=${title} initialFocusRef=${picker} onClose=${onClose}
       overlayClass="catalog-overlay" panelClass="catalog-panel">
@@ -141,7 +142,7 @@ export function ConnectorCatalog({ service, byKeeper, onClose }: {
         <div className="catalog-row">
           <label>Keeper
             <select ref=${picker} value=${keeper} aria-label="점검할 Keeper"
-              onChange=${(e: Event) => select((e.currentTarget as HTMLSelectElement).value)}>
+              onChange=${(e: Event) => onKeeper((e.currentTarget as HTMLSelectElement).value)}>
               ${inspectableKeepers.map(name => html`<option key=${name} value=${name}>${name}</option>`)}
             </select>
           </label>

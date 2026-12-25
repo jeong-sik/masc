@@ -1,25 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useState } from 'react'
 import { ScanLine, Search } from 'lucide-react'
-import type { KeeperIdentityConnectionsQuery } from '../../__generated__/KeeperIdentityConnectionsQuery.graphql'
 import { IdentityMark } from '../../components/common/identity-mark'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
-import {
-  authSession,
-  canAccessMemberWorkspace,
-  currentSessionEpoch,
-  isEpochCurrent,
-  sessionEpoch,
-} from '../../core/auth'
-import { keeperIdentityChanges } from '../../core/keeper-oauth-flow'
-import { fetchRelaySnapshot } from '../../core/relay-environment'
+import { authSession } from '../../core/auth'
+import { RETAINED_VALUE_NOTE, type Observed } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { GOOGLE_WORKSPACE_SERVICES } from '../../lib/google-workspace'
+import { readFailureMessage } from '../../lib/read-failure'
 import { connectorTimelinePath, keeperToolsPath } from '../../routes/paths'
 import {
-  decodeKeeperIdentityConnections,
-  keeperIdentityConnectionsQuery,
-  type IdentityConnection,
+  identityConnectionsFailure,
+  identityConnectionsOf,
+  loadKeeperIdentityConnections,
+  readKeeperIdentityConnections,
+  useKeeperIdentityConnections,
   type KeeperIdentityConnections,
 } from '../keepers/keeper-identity-connections'
 import { timelinePreferenceKey } from '../keepers/connector-timeline-preferences'
@@ -40,14 +34,8 @@ interface ServiceAggregate {
   readonly inspectableKeepers: readonly string[]
 }
 
-type LoadState =
-  | { readonly kind: 'idle' }
-  | { readonly kind: 'loading' }
-  | ({ readonly kind: 'ready'; readonly scope: string } & KeeperIdentityConnections)
-  | { readonly kind: 'error' }
-
 function aggregateConnections(
-  byKeeper: ReadonlyMap<string, readonly IdentityConnection[]>, keeperFilter: string,
+  read: Observed<KeeperIdentityConnections>, keepers: readonly string[],
 ): readonly ServiceAggregate[] {
   const map = new Map<
     string,
@@ -58,9 +46,8 @@ function aggregateConnections(
       unreadable: Set<string>
     }
   >()
-  for (const [keeper, connections] of byKeeper) {
-    if (keeperFilter && keeper !== keeperFilter) continue
-    for (const conn of connections) {
+  for (const keeper of keepers) {
+    for (const conn of identityConnectionsOf(read, keeper)) {
       let bucket = map.get(conn.providerId)
       if (!bucket) {
         bucket = {
@@ -108,6 +95,11 @@ function rememberedKeeper(key: string | null): string {
   try { return key ? window.localStorage.getItem(key) ?? '' : '' } catch { return '' }
 }
 
+/**
+ * The services the listed Keepers are attached to, service by service. The answer is the one the roster
+ * draws its marks from, and nothing of it is kept here. It is about every Keeper on the roster: only the
+ * ones in `keeperNames` are offered.
+ */
 export function ConnectorOAuthSummary({
   keeperNames,
   canAdmin,
@@ -119,70 +111,20 @@ export function ConnectorOAuthSummary({
   readonly canManage: boolean
   readonly preferred?: string
 }) {
-  const epoch = sessionEpoch.value
-  const identitySeq = keeperIdentityChanges.value
-  const [reading, setState] = useState<LoadState>({ kind: 'idle' })
+  useKeeperIdentityConnections(true)
+  const read = readKeeperIdentityConnections()
+  const failure = identityConnectionsFailure(read)
   const preference = timelinePreferenceKey(authSession.value)
   const key = preference && preference + '.settings.keeper'
   const [filter, setFilter] = useState(() => preferred || rememberedKeeper(key))
-  const abortRef = useRef<AbortController | null>(null)
-  const sortedKeepers = useMemo(() => [...keeperNames].sort(), [keeperNames])
-  const keepersKey = useMemo(() => sortedKeepers.join('\0'), [sortedKeepers])
-  const scope = JSON.stringify([epoch, identitySeq, keepersKey])
-  const [selected, inspect] = useState<string | null>(null)
+  const [opened, inspect] = useState<{ readonly service: string; readonly keeper: string } | null>(null)
   const [query, search] = useState('')
-  const keepersRef = useRef(sortedKeepers)
-  keepersRef.current = sortedKeepers
+  if (keeperNames.length === 0 || read.kind === 'absent') return null
 
-  const load = useCallback(async () => {
-    const names = keepersRef.current
-    if (!canAccessMemberWorkspace(authSession.peek()) || names.length === 0) {
-      abortRef.current?.abort()
-      abortRef.current = null
-      setState({ kind: 'idle' })
-      return
-    }
-    abortRef.current?.abort()
-    const ctrl = new AbortController()
-    abortRef.current = ctrl
-    const startEpoch = currentSessionEpoch()
-    setState({ kind: 'loading' })
-    inspect(null)
-    const res = await fetchRelaySnapshot<KeeperIdentityConnectionsQuery>(
-      keeperIdentityConnectionsQuery,
-      { keepers: [...names] },
-      { signal: ctrl.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
-    )
-    if (ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
-    if (abortRef.current === ctrl) abortRef.current = null
-    // The server deliberately omits private Keepers. Accept a unique
-    // subset, never an extra name, and offer only these names to the picker.
-    const payload = res.ok && res.value.keeperIdentityConnections
-    const requested = new Set(names)
-    if (payload && Array.isArray(payload)) {
-      const decoded = decodeKeeperIdentityConnections(payload)
-      if (decoded.ok && decoded.value.size === payload.length && [...decoded.value.keys()].every(name => requested.has(name))) {
-        setState({ kind: 'ready', scope, byKeeper: decoded.value })
-        return
-      }
-    }
-    setState({ kind: 'error' })
-  }, [scope])
-
-  useEffect(() => {
-    void load()
-    return () => {
-      abortRef.current?.abort()
-      abortRef.current = null
-    }
-  }, [load])
-
-  const state = reading.kind === 'ready' && reading.scope !== scope ? { kind: 'loading' as const } : reading
-  const services = useMemo(() => state.kind === 'ready' ? aggregateConnections(state.byKeeper, filter) : [], [state, filter])
-  if (keeperNames.length === 0 || state.kind === 'idle') return null
-
-  const options = state.kind === 'ready' ? [...state.byKeeper.keys()].sort() : []
+  // The server gives a Keeper this session may not read no row, so a listed name can be missing here.
+  const options = read.kind === 'value' ? keeperNames.filter(name => read.data.byKeeper.has(name)).sort() : []
   const missing = !!filter && !options.includes(filter)
+  const services = aggregateConnections(read, filter ? options.filter(name => name === filter) : options)
   function chooseKeeper(name: string) {
     if (name && !options.includes(name)) return
     inspect(null)
@@ -197,8 +139,15 @@ export function ConnectorOAuthSummary({
   const needle = query.trim().toLowerCase()
   const visible = needle ? services.filter(svc =>
     [svc.providerId, svc.providerLabel].some(name => name.toLowerCase().includes(needle))) : services
-  const canInspect = canAdmin && canManage && state.kind === 'ready'
-  const active = canInspect && selected && visible.find(svc => svc.providerId === selected && svc.inspectableKeepers.length)
+  const canInspect = canAdmin && canManage
+  const active = canInspect && opened
+    ? visible.find(svc => svc.providerId === opened.service && svc.inspectableKeepers.includes(opened.keeper)) : undefined
+  // An opened account stays open while the services are read again. Once a read ends without its service it
+  // is forgotten while rendering, so that it does not open by itself when the service is back.
+  if (opened && read.kind !== 'loading' && !active) inspect(null)
+  // The first read is out, or a change made the list stale and it stays while a newer one is read.
+  const reading = read.kind === 'loading' || (read.kind === 'value' && read.stale && !failure)
+  const refresh = () => loadKeeperIdentityConnections('manual')
   const googleCount = services.filter(s => s.isGoogleWorkspace).length
   const totalKeeperBindings = services.reduce(
     (sum, s) => sum + s.onKeepers.length + s.offKeepers.length + s.unreadableKeepers.length,
@@ -211,19 +160,19 @@ export function ConnectorOAuthSummary({
       <div className="conn-block-title">
         <div className="kp-pill-row">
           <h3>MCP 서비스</h3>
-          ${state.kind === 'ready' && html`
+          ${read.kind === 'value' && html`
             <span className="kp-pill">
               서비스 ${services.length}개 · 등록 ${totalKeeperBindings}건
             </span>
           `}
-          ${state.kind === 'ready' && googleCount > 0 && html`
+          ${read.kind === 'value' && googleCount > 0 && html`
             <span className="kp-pill" data-tone="brass">
               Google Workspace ${googleCount}/${GOOGLE_WORKSPACE_SERVICES.length}
             </span>
           `}
         </div>
         <div className="conn-oauth-head-links">
-          <${RefreshButton} label="새로고침" reading=${state.kind === 'loading'} onRefresh=${load} />
+          <${RefreshButton} label="새로고침" reading=${reading} onRefresh=${refresh} />
         </div>
       </div>
 
@@ -231,18 +180,18 @@ export function ConnectorOAuthSummary({
         켜짐은 Keeper에서 사용하도록 설정했다는 뜻입니다.${canManage && ' 계정별 점검에서 서버 응답과 실제 호출 기록을 확인하세요.'}
       </p>
 
-      ${state.kind === 'loading' && html`
+      ${read.kind === 'loading' && html`
         <p className="conn-desc" role="status">등록된 서비스를 불러오는 중…</p>
       `}
 
-      ${state.kind === 'error' && html`
+      ${failure && html`
         <div className="conn-oauth-fallback" role="status">
-          <span>등록된 서비스를 불러오지 못했습니다.</span>
-          <button type="button" className="btn-ghost" onClick=${() => void load()}>다시 불러오기</button>
+          <span>${read.kind === 'value' ? RETAINED_VALUE_NOTE : '등록된 서비스를 불러오지 못했습니다'}: ${readFailureMessage(failure)}</span>
+          <button type="button" className="btn-ghost" onClick=${() => void refresh()}>다시 불러오기</button>
         </div>
       `}
 
-      ${state.kind === 'ready' && html`
+      ${read.kind === 'value' && html`
         <div className="conn-oauth-filters">
           <label className="conn-oauth-search">
             <${Search} size=${15} aria-hidden="true" />
@@ -301,7 +250,8 @@ export function ConnectorOAuthSummary({
                 <div className="conn-oauth-card-foot">
                   ${canInspect && svc.inspectableKeepers.length > 0 && html`
                     <button type="button" className="catalog-test" aria-haspopup="dialog"
-                      aria-label=${svc.providerLabel + ' 계정별 점검'} onClick=${() => inspect(svc.providerId)}>
+                      aria-label=${svc.providerLabel + ' 계정별 점검'}
+                      onClick=${() => inspect({ service: svc.providerId, keeper: svc.inspectableKeepers[0]! })}>
                       <${ScanLine} size=${15} aria-hidden="true" />계정별 점검
                     </button>`}
                   ${canAdmin && html`
@@ -315,8 +265,8 @@ export function ConnectorOAuthSummary({
             `
           })}
         </div>
-        ${active && html`<${ConnectorCatalog} service=${active} byKeeper=${state.byKeeper}
-          key=${JSON.stringify([scope, active.providerId, filter])}
+        ${opened && active && html`<${ConnectorCatalog} service=${active} keeper=${opened.keeper} byKeeper=${read.data.byKeeper}
+          onKeeper=${(keeper: string) => inspect({ service: active.providerId, keeper })}
           onClose=${() => inspect(null)} />`}
       `}
     </div>

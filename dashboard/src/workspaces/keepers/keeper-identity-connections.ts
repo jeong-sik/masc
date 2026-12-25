@@ -1,17 +1,19 @@
 /**
  * Which outside services each Keeper on the roster is attached to (`Query.keeperIdentityConnections`).
  *
- * The Config tab lists one Keeper's attachments. The roster and the header show a mark per attachment, so
- * this asks the server once for every listed Keeper. The server reads the identity catalogs and the switch
- * list, the same record the Config tab reads, and nothing is stored for it.
+ * The Config tab lists one Keeper's attachments. The roster and the header show a mark per attachment, and
+ * the connector timeline lists the services of every Keeper, so this asks the server once for every listed
+ * Keeper. The server reads the identity catalogs and the switch list, the same record the Config tab reads,
+ * and nothing is stored for it.
  *
- * The read is taken when the workspace opens, when the listed Keepers change, and after a change:
+ * The read is taken when the workspace or its list of services opens, when the listed Keepers change, and
+ * after a change:
  * - this session attaches, detaches, switches or refreshes a service (`KEEPER_IDENTITY_TOPIC`), wherever
  *   the call is made;
  * - the server announces that an OAuth login attempt of a Keeper started, ended or expired
  *   (`KEEPER_OAUTH_ATTEMPTS_DATASET`), so a login finished in another tab or browser is followed while
  *   this read holds a value. A read that failed holds nothing to mark: it waits for one of the reads
- *   above or for the roster's manual read.
+ *   above or for a manual read.
  * The server announces nothing for a switch, a refresh, a disconnect, or an attachment made without a
  * login attempt (GitHub through the CLI), so one of those made in another browser shows at the next read.
  *
@@ -39,7 +41,7 @@ import { err, ok, type Result } from '../../lib/result'
 import { readKeeperRosterSources } from './keeper-roster-read'
 import { decodeFailed } from '../../core/transport'
 
-export const keeperIdentityConnectionsQuery = graphql`
+const keeperIdentityConnectionsQuery = graphql`
   query KeeperIdentityConnectionsQuery($keepers: [String!]!) {
     keeperIdentityConnections(keepers: $keepers) {
       keeper

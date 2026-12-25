@@ -786,14 +786,18 @@ let same_verdict_payload (stored : verdict) (incoming : verdict) =
   stored = { incoming with recorded_at = stored.recorded_at }
 
 let record_proof_verdict ?before_commit config ~goal_id (verdict : verdict) =
+  (* The verdict as the ledger would give it back. One it could not hold is
+     refused before [before_commit] has an effect, and a repeated delivery is
+     compared with the words that were stored. *)
+  let* verdict =
+    verdict_of_yojson (Safe_ops.sanitize_json_utf8 (verdict_to_yojson verdict))
+  in
   update_record config ~goal_id (fun current ->
     match current.completion with
     | Proof_proven stored | Proof_refuted stored when same_verdict_payload stored verdict -> Ok current
     | Proof_pending pending
       when String.equal pending.request_id verdict.request_id
         && Goal_store.criterion_equal pending.criterion verdict.criterion ->
-        (* Validate the typed write against the same strict persistence codec. *)
-        let* _ = verdict_of_yojson (verdict_to_yojson verdict) in
         let* () = match before_commit with None -> Ok () | Some step -> step () in
         let completion = match verdict.outcome with
           | Proven -> Proof_proven verdict | Refuted _ -> Proof_refuted verdict

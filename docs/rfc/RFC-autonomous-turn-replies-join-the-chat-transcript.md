@@ -54,7 +54,7 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 
 | 읽는 쪽 | 부르는 API | 자율 턴 답 |
 |---|---|---|
-| 대시보드 Keepers 대화 탭 (11-24 #54576) | 페이지 API (`keepers-api.ts`) | 게시한 답만 |
+| 대시보드 Keepers 대화 탭 (11-24 #54576) | 페이지 API (`chat-history-api.ts`) | 게시한 답만 |
 | TUI v2.5 (11-22 #54401) | 페이지 API (`store/cmd.ml` `Get_chat_history`) | 게시한 답만 |
 | 네이티브 앱 (RFC Draft) | 페이지 API | 게시한 답만 |
 | 전체 기록 API | 제품 코드 호출처 0 | 읽을 때 붙임 |
@@ -233,7 +233,7 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 - 「Memory & Internal」 보기 설정은 자율 턴 답을 가리지 않는다. 지금은 도구를 안 쓴 자율 턴이 기본 설정에서 숨는다(`chat-blocks.ts` `isInternalOnly`).
 - 따로 접히는 자율 턴 카드(`chat-autonomous-card`)와 JSON 모양으로 자율 턴을 알아내던 분기는 지운다. 행의 배달 키가 종류를 정한다.
 - 상태 행(`Status { kind = No_visible_reply }`)은 "답 없이 끝남" 표시와 붙은 `Trace` 의 도구로 그린다. 대시보드에서 고칠 곳은 셋이다.
-  - 대화 탭의 행 디코더 `decodeHistoryRow`(`keepers-api.ts:1159`)와 그 블록 디코더 `decodeHistoryBlocks`(`keepers-api.ts:889`)는 지금 `status` 블록을 옮기지 않는다. `no_visible_reply` 를 옮기는 갈래를 더한다.
+  - 대화 탭의 행 디코더 `decodeHistoryRow`(`chat-history-api.ts`)와 그 블록 디코더 `decodeHistoryBlocks`(`chat-history-api.ts`)는 지금 `status` 블록을 옮기지 않는다. `no_visible_reply` 를 옮기는 갈래를 더한다.
   - 디코더가 만드는 `ChatTranscriptEntry`(`workspaces/keepers/types.ts:332`)에는 상태를 담을 칸이 없다. 칸을 더한다.
   - 행은 `KeeperChatView`(`keeper-chat-tab.ts:530`)가 그린다. 그 칸이 있으면 "답 없이 끝남" 표시를 단다.
   - 3층 전에는 상태 행이 본문 없이 붙은 `Trace` 의 도구만 가진 행으로 보인다. 페이지는 깨지지 않는다.
@@ -377,5 +377,5 @@ head `c7654e4` 리뷰의 지적과 반영한 자리다. 부록 C 의 `Not_dispat
 | 등급 | 지적 | 확인 | 반영 |
 |---|---|---|---|
 | P2 | "`finalize` 를 지났다"는 "provider 까지 갔다"가 아니다. 요청 전 거절도 receipt 를 남기고 실패 행을 쓴다 | 맞다(`keeper_agent_run.ml:1229`·`:2351`, `keeper_agent_run_receipt.ml:25-32`, `Keeper_attempt_dispatch.Rejected_before_dispatch`) | 리뷰가 낸 두 안 가운데 "receipt 가 있다"를 경계로 골랐다. D1 의 이름·문장·반복 처리, 6장, §7 2층 확인 |
-| P3 | 상태 행의 화면 규칙이 D6 과 4층에 없다 | 맞다(`keepers-api.ts:750`, `keeper-state.ts:575`, `types/core.ts:957`, `wire_fleet.mli` 의 `chat_message`) | D6, §7 4층 확인 |
+| P3 | 상태 행의 화면 규칙이 D6 과 4층에 없다 | 맞다(`chat-history-api.ts`, `keeper-state.ts:575`, `types/core.ts:957`, `wire_fleet.mli` 의 `chat_message`) | D6, §7 4층 확인 |
 | P3 | 타입을 쓰는 파일 목록이 틀렸다 | 맞다. `keeper_memory_os_recall` 은 다른 타입이고, 시험 `test_keeper_terminal_reason_typed.ml:1599` 가 빠졌다 | D1 목록, 5.4 |

@@ -4,7 +4,7 @@
 //   node tools/design/cli.ts values f.txt
 //   node tools/design/cli.ts cross f.txt --colour g.txt --type h.txt --name both
 //   node tools/design/cli.ts read page.html e12        the twelfth element, as it is written
-//   node tools/design/cli.ts edit page.html '[{"kind":"swap","in":"e12","old":"a","new":"b"}]'
+//   node tools/design/cli.ts edit page.html '[{"in":"e12","old":"a","new":"b"}]'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -17,11 +17,12 @@ import { openFetcher } from './src/fetch.ts'
 import { openFonts } from './src/fonts.ts'
 import { nameOf, readFrame } from './src/frames.ts'
 import { orderOf } from './src/order.ts'
-import { edit, type Edit, read as readElement } from './src/nodes.ts'
+import { edit, read as readElement } from './src/nodes.ts'
 import { outline } from './src/outline.ts'
 import { openHand } from './src/studio.ts'
 import { tell } from './src/tell.ts'
 import type { Asset } from './src/compose.ts'
+import type { SheetEdit } from './src/protocol.ts'
 import { settle, type Values } from './src/values.ts'
 import { wantedBy } from './src/wanted.ts'
 
@@ -96,9 +97,9 @@ else switch (verb) {
   }
   case 'read': say(readElement(await readFile(file, 'utf8'), more ?? '') ?? stop(`there is no element ${more}`)); break
   case 'edit': {
-    const done = edit(await readFile(file, 'utf8'), JSON.parse(more ?? '[]') as Edit[])
+    const done = edit(await readFile(file, 'utf8'), [], JSON.parse(more ?? '[]') as SheetEdit[])
     if (!done.ok) stop(`change ${done.edit + 1}: ${done.why}`)
-    else await writeFile(file, done.source)
+    else await writeFile(file, done.value.sheet)
     break
   }
   default: stop(`"${verb}" is not something this program does`)

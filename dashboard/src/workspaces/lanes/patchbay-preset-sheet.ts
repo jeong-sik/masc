@@ -196,7 +196,7 @@ export function PresetSheet(props: PresetSheetProps) {
             <${RackDiagram}
               key=${bindsOutputs ? renderPatchToml(patch) : patch.id}
               patch=${patch}
-              edited=${bindsOutputs || plan.savesCopy || props.draftEdited}
+              edited=${bindsOutputs || plan.savesCopy || plan.keptToolCables.length > 0 || props.draftEdited}
               viewDraft=${props.viewDraft}
               groupNameById=${new Map([
                 ...preset.groups.map((g): [string, string] => [g.id, g.name]),

@@ -456,52 +456,59 @@ let persisted_keeper_names_in_base_path_read_only_result ~base_path =
   Ok (persisted_keeper_names_of_entries entries)
 ;;
 
-let retained_keeper_names_read_only_result config =
+type refused_directory =
+  { directory_entry : string
+  ; detail : string
+  }
+
+type retained_keepers =
+  { names : string list
+  ; refused : refused_directory list
+  }
+
+let retained_keepers_read_only_result config =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
   let* dir, entries = retained_root_entries_read_only_result config in
-  let* names =
+  let* names, refused =
     List.fold_left
       (fun result entry ->
-         let* names = result in
+         let* names, refused = result in
+         let passed_over = Ok (names, refused) in
          if String.equal entry "." || String.equal entry ".."
-         then Ok names
+         then passed_over
          else
          match Keeper_runtime_root_entry.metadata_keeper_name entry with
-         | Some name when validate_name name -> Ok (name :: names)
-         | Some _ -> Ok names
+         | Some name when validate_name name -> Ok (name :: names, refused)
+         | Some _ -> passed_over
          (* A store kept beside the keepers ([keepers/tool_usage]) is not a
-            keeper directory; an unknown directory with an invalid name still
-            fails the listing. *)
-         | None when Common.is_keepers_root_store_dirname entry -> Ok names
+            keeper directory. *)
+         | None when Common.is_keepers_root_store_dirname entry -> passed_over
          | None ->
            let path = Filename.concat dir entry in
            (match Unix.lstat path with
             | { Unix.st_kind = Unix.S_DIR; _ } ->
-              Keeper_id.Keeper_name.of_string entry
-              |> Result.map_error (fun detail ->
-                   Printf.sprintf
-                     "invalid retained Keeper directory %S: %s"
-                     entry
-                     detail)
-              |> Result.map (fun name ->
-                   Keeper_id.Keeper_name.to_string name :: names)
+              Ok
+                (match Keeper_id.Keeper_name.of_string entry with
+                 | Ok name -> Keeper_id.Keeper_name.to_string name :: names, refused
+                 | Error detail -> names, { directory_entry = entry; detail } :: refused)
             | { Unix.st_kind = Unix.S_LNK; _ } ->
               (match Keeper_id.Keeper_name.of_string entry with
                | Ok _ -> Error ("retained Keeper entry is a symlink: " ^ entry)
-               | Error _ -> Ok names)
+               | Error _ -> passed_over)
             | { Unix.st_kind = Unix.(S_REG | S_CHR | S_BLK | S_FIFO | S_SOCK); _ } ->
-              Ok names
+              passed_over
             | exception Unix.Unix_error (cause, _, _) ->
               Error
                 (Printf.sprintf
                    "failed to inspect retained Keeper entry %s: %s"
                    entry
                    (Unix.error_message cause))))
-      (Ok [])
+      (Ok ([], []))
       entries
   in
-  Ok (List.sort_uniq String.compare names)
+  let by_entry a b = String.compare a.directory_entry b.directory_entry in
+  Ok { names = List.sort_uniq String.compare names; refused = List.sort by_entry refused }
 ;;
 
 let persisted_keeper_names config =

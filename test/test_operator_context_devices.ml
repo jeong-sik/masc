@@ -52,7 +52,8 @@ let with_store run =
     ~finally:(fun () ->
       (* Fun.protect would hide the test's own failure behind this one. *)
       try Fs_compat.remove_tree dir with
-      | Sys_error detail -> prerr_endline ("test_operator_context_devices: temp dir left: " ^ detail))
+      | (Sys_error _ | Unix.Unix_error _) as error ->
+        prerr_endline ("test_operator_context_devices: temp dir left: " ^ Printexc.to_string error))
     (fun () -> run (Filename.concat dir "operator_context.json"))
 ;;
 

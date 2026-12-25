@@ -227,7 +227,8 @@ let with_temp_dir run =
     ~finally:(fun () ->
       (* Fun.protect would hide the test's own failure behind this one. *)
       try Fs_compat.remove_tree dir with
-      | Sys_error detail -> prerr_endline ("test_web_push: temp dir left behind: " ^ detail))
+      | (Sys_error _ | Unix.Unix_error _) as error ->
+        prerr_endline ("test_web_push: temp dir left behind: " ^ Printexc.to_string error))
     (fun () -> run dir)
 ;;
 

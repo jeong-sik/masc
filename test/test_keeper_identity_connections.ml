@@ -22,7 +22,7 @@ let temp_bases = ref []
 (* Every base path is removed when the run ends. *)
 let () =
   at_exit (fun () ->
-    List.iter (fun path -> try Fs_compat.remove_tree path with Sys_error _ -> ()) !temp_bases)
+    List.iter (fun path -> try Fs_compat.remove_tree path with Sys_error _ | Unix.Unix_error _ -> ()) !temp_bases)
 
 let temp_base () =
   let path = Filename.temp_dir "masc-identity-connections-" "" in

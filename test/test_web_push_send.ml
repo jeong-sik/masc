@@ -60,7 +60,8 @@ let in_dir run =
   Fun.protect
     ~finally:(fun () ->
       try Fs_compat.remove_tree dir with
-      | Sys_error detail -> prerr_endline ("test_web_push_send: temp dir left behind: " ^ detail))
+      | (Sys_error _ | Unix.Unix_error _) as error ->
+        prerr_endline ("test_web_push_send: temp dir left behind: " ^ Printexc.to_string error))
     (fun () -> Eio_main.run @@ fun env -> run ~env dir)
 ;;
 

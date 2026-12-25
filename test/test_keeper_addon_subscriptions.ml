@@ -62,7 +62,7 @@ let with_field f =
   let config_dir = Filename.concat base_path ".masc/config" in
   Fun.protect
     ~finally:(fun () ->
-      try Fs_compat.remove_tree base_path with Sys_error _ -> ())
+      try Fs_compat.remove_tree base_path with Sys_error _ | Unix.Unix_error _ -> ())
     (fun () ->
       Eio_main.run @@ fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);

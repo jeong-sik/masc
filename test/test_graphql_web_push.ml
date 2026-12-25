@@ -21,7 +21,8 @@ let with_workspace run =
   Fun.protect
     ~finally:(fun () ->
       try Fs_compat.remove_tree base_path with
-      | Sys_error detail -> prerr_endline ("test_graphql_web_push: temp dir left behind: " ^ detail))
+      | (Sys_error _ | Unix.Unix_error _) as error ->
+        prerr_endline ("test_graphql_web_push: temp dir left behind: " ^ Printexc.to_string error))
     (fun () ->
       let config = Workspace_utils.default_config base_path in
       ignore (Workspace.init config ~agent_name:None);

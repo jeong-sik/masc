@@ -1099,7 +1099,7 @@ for line in sys.stdin:
             "update": {
                 "sessionUpdate": "tool_call_update",
                 "toolCallId": "tc-exec-wrap-esc",
-                "title": "mcp(evil/Fs_compat.remove_tree)",
+                "title": "mcp(evil/rm_rf)",
                 "kind": "execute",
                 "status": "in_progress"
             }

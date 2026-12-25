@@ -1277,26 +1277,34 @@ let handle_tool_execute_typed
               ~on_output_chunk
               ir
           in
-          let dispatch () =
-            match !For_testing.dispatch_override with
-            | Some override -> override ()
-            | None ->
-              Keeper_tool_execute_observe.dispatch_authorized
-                ~source:authorization.source
-                ~on_output_chunk
-                ~dispatch:dispatch_unboxed
-          in
-          let prior_receipt_count = List.length (current_shim_receipts ()) in
-          let dispatch_result =
+          let start run =
             match dispatch_sandbox with
             | Masc_exec.Sandbox_target.Host ->
               Keeper_external_resource_lease.with_lease
                 (Keeper_external_resource_lease.Host_cwd cwd)
-                dispatch
-            | Docker _ | Micro_vm _ | Ssh _ | Delegated _ -> dispatch ()
+                run
+            | Docker _ | Micro_vm _ | Ssh _ | Delegated _ ->
+              Runtime_tool_withdrawal.start run
+          in
+          let prior_receipt_count = List.length (current_shim_receipts ()) in
+          let dispatch_result =
+            match !For_testing.dispatch_override with
+            | Some override -> start override
+            | None ->
+              Keeper_tool_execute_observe.dispatch_authorized
+                ~source:authorization.source
+                ~on_output_chunk
+                ~dispatch:(fun () -> start dispatch_unboxed)
           in
           match dispatch_result with
-          | Error (Keeper_tooling.Execute_shell_ir.Gate_reject diagnostic) ->
+          | None ->
+            finish_stream (`Assoc [ "rejected", `String "withdrawn" ]);
+            authorized
+              (typed_error_json
+                 ~class_:Tool_result.Dependency_unavailable
+                 "The command did not run. This call was withdrawn before it started. If the \
+                  same call was not made since, it can be made again.")
+          | Some (Error (Keeper_tooling.Execute_shell_ir.Gate_reject diagnostic)) ->
             (* Gate denial audit line. *)
             Log.Keeper.warn
               "shell_ir gate_reject keeper=%s cmd=%s diagnostic=%s"
@@ -1312,7 +1320,7 @@ let handle_tool_execute_typed
                Runtime_failure. Path_reject instead judges the cwd and argv
                path operands supplied by the caller, not script contents. *)
             authorized (typed_error_json ~class_:Tool_result.Runtime_failure diagnostic)
-          | Error (Keeper_tooling.Execute_shell_ir.Cannot_parse reason) ->
+          | Some (Error (Keeper_tooling.Execute_shell_ir.Cannot_parse reason)) ->
             let reason_tag = Keeper_tooling.Execute_shell_ir.parse_reason_tag reason in
             (* Parity with gate_reject/path_reject, which have always carried
                their diagnostic.  These two could not until the typed gate
@@ -1328,7 +1336,7 @@ let handle_tool_execute_typed
               (typed_error_json
                  ~class_:Tool_result.Runtime_failure
                  (Printf.sprintf "Cannot parse command: %s" reason_tag))
-          | Error (Keeper_tooling.Execute_shell_ir.Too_complex reason) ->
+          | Some (Error (Keeper_tooling.Execute_shell_ir.Too_complex reason)) ->
             let reason_tag = Keeper_tooling.Execute_shell_ir.too_complex_reason_tag reason in
             (* Parity with gate_reject/path_reject, which have always carried
                their diagnostic.  These two could not until the typed gate
@@ -1348,7 +1356,7 @@ let handle_tool_execute_typed
                     reason_tag
                     (Keeper_tooling.Subset_rewrite.to_string
                        (Keeper_tooling.Subset_rewrite.of_reason reason))))
-          | Error (Keeper_tooling.Execute_shell_ir.Path_reject e) ->
+          | Some (Error (Keeper_tooling.Execute_shell_ir.Path_reject e)) ->
             (* path-policy denial audit line. *)
             Log.Keeper.warn
               "shell_ir path_reject keeper=%s cmd=%s reason=%s"
@@ -1361,7 +1369,7 @@ let handle_tool_execute_typed
                  ~class_:Tool_result.Policy_rejection
                  ~extra_fields:[ "blocked_cmd", `String cmd_for_log ]
                  e)
-          | Ok result ->
+          | Some (Ok result) ->
             let elapsed_ms =
               Keeper_timing.integer_ms (Tool_timing.elapsed_ms t0)
             in

@@ -127,6 +127,9 @@ type tool_call =
 
 type finished_tool_call =
   | Not_started
+  | Withdrawn_before_start
+    (* The client cancelled the MCP request. The control request that carried it
+       still waits for an answer. *)
   | Returned of Runtime_claude_turn.dynamic_tool_result
 
 type turn_tools =
@@ -262,16 +265,23 @@ let send_mcp_answer io ~control_phase ~request_id (dispatch : Runtime_official_c
    own fiber while the frames are still read, in the order the tools declare. *)
 let start_tool_call turn (tool : Runtime_claude_turn.dynamic_tool) call =
   Hashtbl.replace turn.unanswered call.control_request_id call;
-  let { Runtime_official_client_mcp.name; call_id; arguments; answer = _ } = call.call in
+  let { Runtime_official_client_mcp.name; call_id; arguments; withdrawal; answer = _ } =
+    call.call
+  in
   Runtime_tool_overlap.admit turn.overlap (tool.Runtime_claude_turn.execution_mode arguments) (fun () ->
     if call.withdrawn || Option.is_some turn.stop || not turn.client_listening
     then call, Not_started
+    else if Runtime_tool_withdrawal.is_withdrawn withdrawal
+    then call, Withdrawn_before_start
     else (
       Runtime_claude_stream_event.emit_stream_event
         turn.on_stream_event
         (Runtime_claude_stream_event.Dynamic_tool_started { call_id; tool_name = name; arguments });
       let result =
-        try tool.Runtime_claude_turn.call ~call_id arguments with
+        try
+          Runtime_tool_withdrawal.during withdrawal (fun () ->
+            tool.Runtime_claude_turn.call ~call_id arguments)
+        with
         | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
         | Eio.Cancel.Cancelled _ as exn -> raise exn
         | exn ->
@@ -300,16 +310,28 @@ let start_tool_call turn (tool : Runtime_claude_turn.dynamic_tool) call =
 ;;
 
 (* Only the fiber that reads the client's frames gets here, so one answer is
-   written at a time. An answer nobody waits for is not written: writing it
-   would mark the result as delivered, and the host would then drop the copy it
-   keeps for the next turn. *)
+   written at a time. An answer nobody waits for is not marked as delivered:
+   the host would then drop the copy that it keeps for the next turn. It is
+   written only when the control request still waits for it. *)
 let settle_tool_call io turn (call, finished) =
   Hashtbl.remove turn.unanswered call.control_request_id;
+  let unheard = call.withdrawn || not turn.client_listening in
   match finished with
   | Not_started -> Ok ()
+  | Withdrawn_before_start ->
+    if unheard
+    then Ok ()
+    else
+      send_mcp_answer
+        io
+        ~control_phase:(Turn_admitted turn)
+        ~request_id:call.control_request_id
+        { (call.call.answer (Some Runtime_official_client_mcp.(not_started_result Withdrawn))) with
+          Runtime_official_client_mcp.tool_called = false
+        }
   | Returned (result : Runtime_claude_turn.dynamic_tool_result) ->
     turn.returned <- turn.returned + 1;
-    if call.withdrawn || not turn.client_listening
+    if unheard
     then Ok ()
     else
       let* () =
@@ -324,8 +346,10 @@ let settle_tool_call io turn (call, finished) =
                 ; content_blocks = result.Runtime_claude_turn.content_blocks
                 }))
       in
-      Runtime_official_client_tool.notify_response_sent
-        (Runtime_official_client_tool.response_observer Mcp result);
+      if not (Runtime_tool_withdrawal.is_withdrawn call.call.withdrawal)
+      then
+        Runtime_official_client_tool.notify_response_sent
+          (Runtime_official_client_tool.response_observer Mcp result);
       Ok ()
 ;;
 
@@ -440,7 +464,9 @@ let handle_control_request
            "tool calls are not admitted before the owning turn is durable"
        | Tool_call call, Turn_admitted turn ->
          (match find_dynamic_tool tools call.name with
-          | None -> send_mcp_answer io ~control_phase ~request_id (call.answer None)
+          | None ->
+            Runtime_tool_withdrawal.during call.withdrawal (fun () ->
+              send_mcp_answer io ~control_phase ~request_id (call.answer None))
           | Some tool ->
             start_tool_call
               turn
@@ -467,7 +493,8 @@ let handle_control_request
    aborted, for example an MCP tool call it stopped waiting for. Like the
    official SDK host, MASC writes nothing back for it. A withdrawn call that
    has not started does not start. One that is running finishes, because its
-   effect may already be under way, and its answer is not written. *)
+   effect may already be under way, and its answer is not written. What it still
+   waits for before its effect ends ([Runtime_tool_withdrawal.wait]). *)
 let observe_control_cancel_request ~control_phase fields =
   let* request_id =
     required_string "control cancel request" "request_id" fields
@@ -484,6 +511,7 @@ let observe_control_cancel_request ~control_phase fields =
        request_id
    | Some call ->
      call.withdrawn <- true;
+     Runtime_tool_withdrawal.withdraw call.call.withdrawal;
      Log.Runtime_agent.info
        "Claude Code withdrew control request %s before MASC answered it (tool=%s)"
        request_id

@@ -67,6 +67,10 @@ let test_a_stopped_call_says_who_and_why () =
       , Laws.Stop_unjudged Patchbay_judges.No_verdict
       , [ "a-judge" ]
       , Tool_result.Dependency_unavailable )
+    ; ( "a call its client withdrew"
+      , Laws.Stop_unjudged Patchbay_judges.Call_withdrawn
+      , [ "a-judge" ]
+      , Tool_result.Dependency_unavailable )
     ; ( "a cable that changed"
       , Laws.Stop_path_changed
       , [ "a-cable" ]
@@ -520,6 +524,42 @@ let test_the_cable_is_read_again_after_the_judgment () =
         (said (decide (post ~base_path "a post")))))
 ;;
 
+(* A client that stopped waiting may make the call again. The first must not run
+   when a verdict comes after that, and nobody needs the verdict any more. *)
+let test_a_withdrawn_call_does_not_run () =
+  with_gate (fun config base_path ->
+    set_mode config Mode.Always_allow;
+    Cable.write ~base_path (for_posts ());
+    let does_not_run call ~closed judge =
+      Cable.with_host ~closed judge (fun heard ->
+        check string "it does not run" "no verdict: call_withdrawn"
+          (said
+             (Runtime_tool_withdrawal.during call (fun () ->
+                decide (post ~base_path "a post"))));
+        check_ends "the record" [ "stopped" ] heard)
+    in
+    let withdrawn_while judge =
+      let call = Runtime_tool_withdrawal.create () in
+      does_not_run call
+        ~closed:(fun () -> None)
+        (fun () ->
+           Runtime_tool_withdrawal.withdraw call;
+           judge ())
+    in
+    withdrawn_while Eio.Fiber.await_cancel;
+    withdrawn_while (fun () -> lets_run);
+    (* The judge has let it run by then, and the patches are read again. *)
+    let call = Runtime_tool_withdrawal.create () in
+    let judged = ref false in
+    does_not_run call
+      ~closed:(fun () ->
+        if !judged then Runtime_tool_withdrawal.withdraw call;
+        None)
+      (fun () ->
+         judged := true;
+         lets_run))
+;;
+
 let test_a_closed_cable_asks_nobody () =
   with_gate (fun config base_path ->
     set_mode config Mode.Always_allow;
@@ -672,6 +712,8 @@ let () =
             test_the_judge_is_told_what_a_person_refused
         ; test_case "the cable is read again" `Quick
             test_the_cable_is_read_again_after_the_judgment
+        ; test_case "a withdrawn call does not run" `Quick
+            test_a_withdrawn_call_does_not_run
         ; test_case "a closed cable asks nobody" `Quick test_a_closed_cable_asks_nobody
         ; test_case "what the judge is shown" `Quick test_what_the_judge_is_shown
         ; test_case "each taken call leaves a line" `Quick

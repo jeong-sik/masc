@@ -678,10 +678,15 @@ let keeper_tool_filesystem_patch_source_changed =
   "keeper.tool_filesystem.patch_source_changed"
 ;;
 
+let keeper_tool_filesystem_withdrawn_before_write =
+  "keeper.tool_filesystem.withdrawn_before_write"
+;;
+
 (* keeper.gate_cable.* — why a patch's tool cable did not let a call run. *)
 let keeper_gate_cable_changed = "keeper.gate_cable.changed"
 let keeper_gate_cable_closed = "keeper.gate_cable.closed"
 let keeper_gate_cable_stopped = "keeper.gate_cable.stopped"
+let keeper_gate_cable_unjudged_call_withdrawn = "keeper.gate_cable.unjudged.call_withdrawn"
 let keeper_gate_cable_unjudged_every_model_resting =
   "keeper.gate_cable.unjudged.every_model_resting"
 let keeper_gate_cable_unjudged_no_verdict = "keeper.gate_cable.unjudged.no_verdict"

@@ -368,6 +368,44 @@ let test_non_eio_rejection_closes_stream () =
       check (list string) "the rejected stream closes exactly once" ["gate_reject"]
         (List.map (text "rejected") !recorded))
 
+(* The client may have made the same call again by then. *)
+let test_a_withdrawn_command_is_not_sent () =
+  with_workspace ~response_kind:"recorded" @@ fun _execute requests run _base_path ->
+  with_stream_end @@ fun recorded ->
+  let call = Runtime_tool_withdrawal.create () in
+  Runtime_tool_withdrawal.withdraw call;
+  let result =
+    Runtime_tool_withdrawal.during call (fun () -> run ~always_allow:true ["echo"; "first"]) in
+  check bool "the command is known not to have run" true
+    (match result.disposition, result.failure_effect_disposition with
+     | Tool_result.Failed Tool_result.Dependency_unavailable, Tool_result.Proven_pre_effect -> true
+     | (Tool_result.Completed _ | Deferred _ | Failed _), _ -> false);
+  check int "no request was dispatched" 0 (List.length (requests ()));
+  check (list string) "the stream says why it ends" ["withdrawn"]
+    (List.map (text "rejected") !recorded)
+
+(* The client takes the call back while the Gate has the command in its box. The
+   command has run then: an answer that it did not would have it made again. *)
+let test_a_withdrawn_call_keeps_the_result_of_its_box () =
+  with_workspace ~private_home:true ~response_kind:"recorded" @@ fun _execute requests run _base_path ->
+  let call = Runtime_tool_withdrawal.create () in
+  Keeper_keepalive_signal.register_record_execute_stream_start
+    (fun ~keeper_name:_ ~stream_id:_ ~task_id:_ ~command:_ -> Runtime_tool_withdrawal.withdraw call);
+  let result =
+    Fun.protect
+      ~finally:(fun () ->
+        Keeper_keepalive_signal.register_record_execute_stream_start
+          (fun ~keeper_name:_ ~stream_id:_ ~task_id:_ ~command:_ -> ()))
+      (fun () ->
+        Runtime_tool_withdrawal.during call (fun () -> run ~always_allow:false ["git"; "status"])) in
+  check bool "the client took the call back" true (Runtime_tool_withdrawal.is_withdrawn call);
+  check (list string) "the command ran once, in the box" ["observe"]
+    (List.map (text "mode") (requests ()));
+  check bool "its result is told" true
+    (match result.disposition with
+     | Tool_result.Completed () -> true
+     | Deferred _ | Failed _ -> false)
+
 let test_unsent_request_is_proven_pre_effect () =
   with_workspace ~response_kind:"recorded" @@ fun _execute requests run _base_path ->
   with_stream_end @@ fun recorded ->
@@ -598,6 +636,8 @@ let () =
       test_case "boxed observation publishes no unapproved content" `Quick test_box_observation_stream_hides_unapproved_content;
       test_case "cancelled boxed observation closes unknown" `Quick test_cancelled_box_observation_closes_unknown;
       test_case "non-Eio rejection closes stream" `Quick test_non_eio_rejection_closes_stream;
+      test_case "withdrawn command is not sent" `Quick test_a_withdrawn_command_is_not_sent;
+      test_case "withdrawn call keeps the result of its box" `Quick test_a_withdrawn_call_keeps_the_result_of_its_box;
       test_case "unsent request is pre-effect" `Quick test_unsent_request_is_proven_pre_effect;
       test_case "transport loss remains unknown without replay" `Quick test_transport_loss_is_unknown_without_replay;
       test_case "shim refusal never becomes a child exit" `Quick test_shim_refusal_is_not_a_child_exit;

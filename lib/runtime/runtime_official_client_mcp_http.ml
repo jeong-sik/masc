@@ -330,14 +330,25 @@ let close_admission t (turn_stop : turn_stop_state) stop =
                Runtime_official_client_tool.prefer_host_stop ~previous stop)))
 ;;
 
-let run_reserved t turn_stop reservation ~on_stop call =
+let run_reserved t turn_stop reservation ~on_stop ~on_withdrawn call =
   Fun.protect ~finally:reservation.finish (fun () ->
-    List.iter Eio.Promise.await reservation.predecessors;
-    let response = call () in
-    Option.iter (fun response -> Option.iter (fun stop ->
-      on_stop stop;
-      close_admission t turn_stop stop) response.stop) response;
-    response)
+    match
+      Runtime_tool_withdrawal.wait (fun () ->
+        List.iter Eio.Promise.await reservation.predecessors)
+    with
+    | None ->
+      on_withdrawn ();
+      Some
+        { outcome = Runtime_official_client_mcp.(not_started_result Withdrawn)
+        ; delivery_observer = (fun () -> ignore)
+        ; stop = None
+        }
+    | Some () ->
+      let response = call () in
+      Option.iter (fun response -> Option.iter (fun stop ->
+        on_stop stop;
+        close_admission t turn_stop stop) response.stop) response;
+      response)
 ;;
 
 let begin_turn t =
@@ -380,13 +391,6 @@ let await_host_stop t =
     | Some stop, _ -> stop
     | None, Admission_closed stop -> stop
     | None, (Admission_open | Admission_draining) -> boundary_stop)
-;;
-
-let turn_closed_result : Runtime_official_client_mcp.tool_result =
-  { success=false
-  ; content=Yojson.Safe.to_string (`Assoc
-      ["execution", `String "not_started"; "reason", `String "turn_closed"])
-  ; content_blocks=None }
 ;;
 
 let message_request_id = function
@@ -461,17 +465,23 @@ let dispatch t ~request ~tool_specs ~tool_execution_mode ~call_tool message =
                     (* The refusal is a result too, and printing one waits for
                        the pool. *)
                     release_protocol ();
-                    Some turn_closed_result
+                    Some Runtime_official_client_mcp.(not_started_result Turn_closed)
                   | Admission_open ->
                     let turn_stop = t.turn_stop in
                     let reservation = reserve_tool t execution_mode in
                     release_protocol ();
                     match run_reserved t turn_stop reservation
                         ~on_stop:(fun stop -> response_boundary := (fun () -> turn_stop.signal stop))
+                        ~on_withdrawn:(fun () ->
+                          Log.Runtime_agent.info
+                            "official client withdrew a tool call before it started (tool=%s call_id=%s)"
+                            name
+                            call_id)
                         (fun () -> call_tool ~name ~call_id ~arguments) with
                     | None -> None
                     | Some response ->
-                      after_response_sent := Some (response.delivery_observer ());
+                      after_response_sent :=
+                        Some (Runtime_tool_withdrawal.unless_withdrawn (response.delivery_observer ()));
                       Some response.outcome)
              with
              | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn

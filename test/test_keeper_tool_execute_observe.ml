@@ -316,10 +316,11 @@ let execute_through_gate
       (match
          Stage.dispatch_authorized ~source
            ~on_output_chunk:(fun chunk -> chunks := chunk :: !chunks)
-           ~dispatch:(fun () -> dispatch target)
+           ~dispatch:(fun () -> Some (dispatch target))
        with
-       | Ok result -> Some result
-       | Error _ -> fail "the real Execute dispatcher rejected the authorised request")
+       | Some (Ok result) -> Some result
+       | Some (Error _) | None ->
+         fail "the real Execute dispatcher rejected the authorised request")
     | Gate.Deferred _ -> None
     | Gate.Refused _ | Gate.Unavailable _ -> fail "Gate persistence was unavailable"
   in
@@ -607,9 +608,9 @@ let test_observed_capture_is_returned_without_second_child () =
     match decision with
     | Gate.Allow { source = Gate.Observed_in_box _ as source; _ } ->
       (match Stage.dispatch_authorized ~source ~on_output_chunk:(fun _ -> ())
-               ~dispatch:(fun () -> dispatch target) with
-       | Ok result -> result
-       | Error _ -> fail "observed capture was rejected")
+               ~dispatch:(fun () -> Some (dispatch target)) with
+       | Some (Ok result) -> result
+       | Some (Error _) | None -> fail "observed capture was rejected")
     | Gate.Allow _ | Gate.Deferred _ | Gate.Refused _ | Gate.Unavailable _ ->
       fail "successful observation was not used as the authorization source"
   in

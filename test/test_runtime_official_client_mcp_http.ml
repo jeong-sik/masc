@@ -983,6 +983,124 @@ let test_serial_boundary_waits_for_predecessors_and_fences_followers ~fail_seria
           ["first entered";"first settled";"serial entered";"serial settled";"follower entered";"follower settled"] !events))
 ;;
 
+(* A client that stopped waiting may ask for the same thing again, so a call that
+   it withdrew must not start after all. One that runs already goes on, but what
+   it still waits for before its effect ends. *)
+let test_a_withdrawn_call_does_not_start () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Eio.Time.with_timeout_exn env#clock 10.0 (fun () ->
+    let entered, mark_entered = Eio.Promise.create () in
+    let queued, mark_queued = Eio.Promise.create () in
+    let released, release = Eio.Promise.create () in
+    let taken, mark_taken = Eio.Promise.create () in
+    let started = ref [] and delivered = ref [] in
+    let call_tool ~name ~call_id:_ ~arguments:_ =
+      started := name :: !started;
+      let content =
+        if not (String.equal name "first")
+        then name
+        else (
+          Eio.Promise.resolve mark_entered ();
+          let waited = Runtime_tool_withdrawal.wait Eio.Fiber.await_cancel in
+          Eio.Promise.await released;
+          match waited with
+          | None -> "stopped waiting and went on"
+          | Some () -> "its wait ended by itself")
+      in
+      Some
+        { Runtime_official_client_mcp_http.outcome =
+            { Runtime_official_client_mcp.success = true; content; content_blocks = None }
+        ; stop = None
+        ; delivery_observer =
+            (fun () () ->
+              delivered := name :: !delivered;
+              if String.equal name "third" then Eio.Promise.resolve mark_taken ())
+        }
+    in
+    let bridge =
+      Runtime_official_client_mcp_http.start ~sw ~net:env#net
+        ~secure_random:env#secure_random ~server_name:"masc"
+        ~tool_specs:(fun () ->
+          List.map (fun name -> `Assoc [ "name", `String name ]) [ "first"; "second"; "third" ])
+        ~tool_execution_mode:(fun ~name ~arguments:_ ->
+          if String.equal name "second" then Eio.Promise.resolve mark_queued ();
+          Some Agent_core.Tool_contract.Serial)
+        ~call_tool ()
+    in
+    let endpoint, authorization = config_fields bridge in
+    let protocol_version = initialize_session ~sw ~net:env#net ~endpoint ~authorization in
+    let send = request ~protocol_version ~sw ~net:env#net ~endpoint ~authorization in
+    let call id name =
+      Eio.Fiber.fork_promise ~sw (fun () ->
+        send
+          (json_request id "tools/call"
+             (`Assoc [ "name", `String name; "arguments", `Assoc [] ])))
+    in
+    let withdraw id =
+      let answer =
+        send
+          (Printf.sprintf
+             {|{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":%d}}|}
+             id)
+      in
+      check int "a notification has no answer" 202 answer.status
+    in
+    let content answer =
+      let result = Yojson.Safe.from_string (Eio.Promise.await_exn answer).body |> member "result" in
+      match Yojson.Safe.Util.to_list (member "content" result) with
+      | [ block ] -> Yojson.Safe.Util.to_string (member "text" block)
+      | blocks -> failf "expected one block, got %d" (List.length blocks)
+    in
+    let first = call 7 "first" in
+    Eio.Promise.await entered;
+    let second = call 8 "second" in
+    Eio.Promise.await queued;
+    withdraw 8;
+    (* The first still runs, so nothing but the withdrawal ends this one. *)
+    check string "a call that waits for its turn" "not_started"
+      (Yojson.Safe.from_string (content second)
+       |> member "execution" |> Yojson.Safe.Util.to_string);
+    withdraw 7;
+    Eio.Promise.resolve release ();
+    check string "a call that runs" "stopped waiting and went on" (content first);
+    withdraw 7;
+    check string "the next call" "third" (content (call 9 "third"));
+    Eio.Promise.await taken;
+    check (list string) "what started" [ "first"; "third" ] (List.rev !started);
+    check (list string) "whose result is marked delivered" [ "third" ] !delivered)
+;;
+
+(* A Keeper that a call started lives on after the call. Its own calls have no
+   client that could withdraw them, before the call was over or after. *)
+let test_a_fiber_that_outlives_its_call_waits_as_any_other () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let call = Runtime_tool_withdrawal.create () in
+  let over, finish = Eio.Promise.create () in
+  let lives_on =
+    Runtime_tool_withdrawal.during call (fun () ->
+      Runtime_tool_withdrawal.withdraw call;
+      Eio.Fiber.fork_promise ~sw (fun () ->
+        Eio.Promise.await over;
+        Runtime_tool_withdrawal.wait (fun () -> "its own answer")))
+  in
+  Eio.Promise.resolve finish ();
+  check (option string) "its wait has its own answer" (Some "its own answer")
+    (Eio.Promise.await_exn lives_on);
+  let answered = Runtime_tool_withdrawal.create () in
+  let answer, give = Eio.Promise.create () in
+  let waits =
+    Runtime_tool_withdrawal.during answered (fun () ->
+      Eio.Fiber.fork_promise ~sw (fun () ->
+        Runtime_tool_withdrawal.wait (fun () -> Eio.Promise.await answer)))
+  in
+  Runtime_tool_withdrawal.withdraw answered;
+  Eio.Promise.resolve give "its own answer";
+  check (option string) "a late withdrawal does not end it" (Some "its own answer")
+    (Eio.Promise.await_exn waits)
+;;
+
 let test_absent_producer_contract_cannot_execute_a_tool () =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   let executed = ref false in
@@ -1562,6 +1680,10 @@ let () =
             (test_serial_boundary_waits_for_predecessors_and_fences_followers ~fail_serial:false)
         ; test_case "Serial failure waits for predecessors and releases followers" `Quick
             (test_serial_boundary_waits_for_predecessors_and_fences_followers ~fail_serial:true)
+        ; test_case "a withdrawn call does not start" `Quick
+            test_a_withdrawn_call_does_not_start
+        ; test_case "a fiber that outlives its call waits as any other" `Quick
+            test_a_fiber_that_outlives_its_call_waits_as_any_other
         ; test_case "absent producer contract cannot execute a tool" `Quick
             test_absent_producer_contract_cannot_execute_a_tool
         ; test_case "host stop drains admitted peer and refuses late execution" `Quick

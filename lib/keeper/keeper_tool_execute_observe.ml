@@ -116,7 +116,7 @@ let dispatch_authorized ~source ~on_output_chunk ~dispatch =
     then on_output_chunk (`Stdout result.stdout);
     if not (String.equal result.stderr "")
     then on_output_chunk (`Stderr result.stderr);
-    Ok result
+    Some (Ok result)
   | Keeper_gate.One_shot_resolution _
   | Keeper_gate.Exact_always_rule _
   | Keeper_gate.Keeper_always_allow

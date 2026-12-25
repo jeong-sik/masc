@@ -8,7 +8,8 @@ type t =
   | File_path of string
   | Host_cwd of string
 
-val with_lease : t -> (unit -> 'a) -> 'a
+val with_lease : t -> (unit -> 'a) -> 'a option
 (** Run [f] while exclusively owning the exact resource. Waiting applies
-    backpressure. Cancellation and exceptions always release the registry
-    reference and the mutex. *)
+    backpressure. [None] if the client withdrew the call before its turn came
+    ({!Runtime_tool_withdrawal}): [f] does not start. Cancellation and
+    exceptions always release the registry reference and the mutex. *)

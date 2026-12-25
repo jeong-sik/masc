@@ -760,6 +760,49 @@ let test_a_declared_root_patch_is_not_written_over_a_later_change () =
     ]
 ;;
 
+(* The write may wait for another write of the same file, and an edit reads its
+   file again after the Gate's answer. The client can take the call back by then,
+   and may have made it again. *)
+let test_a_withdrawn_call_writes_nothing () =
+  with_eio @@ fun () ->
+  let edit =
+    [ "path", `String "/app/conf.py"; "mode", `String "patch"
+    ; "old_string", `String "a = 1"; "new_string", `String "a = 2" ]
+  in
+  let overwrite =
+    [ "path", `String "/app/out.txt"; "mode", `String "overwrite"; "content", `String "x" ]
+  in
+  let writes_nothing label ~before ~while_deciding ~asked args =
+    let f = declared_fixture ~mode:"ok" in
+    save (f.frame_path ^ ".source") "a = 1\n";
+    let call = Runtime_tool_withdrawal.create () in
+    before call;
+    let result, questions =
+      Runtime_tool_withdrawal.during call (fun () ->
+        handle_declared f ~decision:allow
+          ~while_deciding:(fun () -> while_deciding call)
+          args)
+    in
+    check int (label ^ ": the Gate was asked") asked (List.length questions);
+    check bool (label ^ ": it is refused as withdrawn") true
+      (failed_as Tool_result.Dependency_unavailable result
+       && member "error" result
+          = `String
+              (Keeper_tool_filesystem_guidance.text
+                 Keeper_tool_filesystem_guidance.Withdrawn_before_write));
+    check bool (label ^ ": nothing took effect") true
+      (nothing_written f
+       && result.failure_effect_disposition = Tool_result.Proven_pre_effect)
+  in
+  let withdraw = Runtime_tool_withdrawal.withdraw in
+  List.iter
+    (fun (label, args) ->
+      writes_nothing label ~before:withdraw ~while_deciding:ignore ~asked:0 args)
+    [ "an edit, before its turn", edit; "a new file, before its turn", overwrite ];
+  writes_nothing "an edit, before it is written" ~before:ignore ~while_deciding:withdraw
+    ~asked:1 edit
+;;
+
 (* Only the endpoint the write runs on can declare a root. A runtime.toml that
    declares /app does not make a guest endpoint's refused path writable. *)
 let test_a_guest_endpoint_declares_no_roots () =
@@ -1404,6 +1447,8 @@ let () =
               test_declared_root_patch_asks_with_the_patched_body
           ; test_case "a declared root patch is not written over a later change" `Quick
               test_a_declared_root_patch_is_not_written_over_a_later_change
+          ; test_case "a withdrawn call writes nothing" `Quick
+              test_a_withdrawn_call_writes_nothing
           ; test_case "replaying a patch binds its source before opening it" `Quick
               test_replay_binds_patch_source_before_read
           ; test_case "a guest endpoint declares no roots" `Quick

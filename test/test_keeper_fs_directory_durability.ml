@@ -947,6 +947,43 @@ let test_invalidate_reaps_resolved_ticket () =
          (Atomic.get reclaimed_before_release))
 ;;
 
+(* [run-old] and [run.d] sort between [run] and [run/deep], and [run0] behind them. *)
+let test_invalidate_forgets_only_its_subtree () =
+  Eio_main.run
+  @@ fun _env ->
+  with_eio_guard
+  @@ fun () ->
+  KF.clear_dir_cache ();
+  let base = temp_dir () in
+  Fun.protect
+    ~finally:(fun () -> cleanup_dir base)
+    (fun () ->
+       let leases names =
+         List.concat_map
+           (fun name ->
+              let directory = Filename.concat base name in
+              List.map
+                (fun ownership_root ->
+                   match
+                     KDD.ensure ~before_prepare:ignore ~before_directory_fsync:ignore
+                       ?ownership_root directory
+                   with
+                   | Ok lease -> name, lease
+                   | Error _ -> failf "%s: directory preparation failed" name)
+                [ None; Some base ])
+           names
+       in
+       let subtree = leases [ "run"; "run/deep"; "run/deep/leaf" ] in
+       let others = leases [ "ru"; "run-old"; "run.d/deep"; "run0" ] in
+       KDD.invalidate (Filename.concat base "run");
+       List.iter
+         (fun (name, lease) -> check bool name false (KDD.lease_is_current lease))
+         subtree;
+       List.iter
+         (fun (name, lease) -> check bool name true (KDD.lease_is_current lease))
+         others)
+;;
+
 let test_durable_commit_observer_cardinality () =
   KF.clear_dir_cache ();
   let base = temp_dir () in
@@ -1486,6 +1523,10 @@ let () =
             "invalidate reaps resolved ticket"
             `Quick
             test_invalidate_reaps_resolved_ticket
+        ; test_case
+            "invalidate forgets only its subtree"
+            `Quick
+            test_invalidate_forgets_only_its_subtree
         ] )
     ]
 ;;

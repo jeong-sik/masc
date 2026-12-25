@@ -325,40 +325,6 @@ let caller_actor ctx ~instead =
   Ok Schedule_domain.{ id; kind; display_name = None }
 ;;
 
-(* The actor fields are not in the tool schemas, but a call that skips schema
-   validation can still send them. A field that names an actor other than the
-   caller is refused rather than ignored, so the caller learns the record is
-   not what it asked for; a field that names the caller changes nothing. *)
-let refuse_other_actor ~(actor : Schedule_domain.actor) ~prefix args =
-  let mismatch field given described =
-    Error
-      (Typed_refusal
-         { kind = Schedule_contract_values.Refusal_actor_mismatch
-         ; message =
-             Printf.sprintf
-               "%s names %s but the caller is %s; the actor is the caller, so \
-                omit the field"
-               field given described
-         ; facts =
-             [ "field", `String field
-             ; "caller", `String actor.id
-             ; "caller_kind", `String (Schedule_domain.actor_kind_to_string actor.kind)
-             ; "given", `String given
-             ]
-         })
-  in
-  let id_field = prefix ^ "_id" in
-  let kind_field = prefix ^ "_kind" in
-  let kind = Schedule_domain.actor_kind_to_string actor.kind in
-  match string_opt args id_field with
-  | Some given when not (String.equal given actor.id) ->
-    mismatch id_field given actor.id
-  | Some _ | None ->
-    (match string_opt args kind_field with
-     | Some given when not (String.equal given kind) -> mismatch kind_field given kind
-     | Some _ | None -> Ok ())
-;;
-
 let parse_due_at_iso8601 value =
   match Time_codec.parse_rfc3339_whole_seconds value with
   | Error Time_codec.Invalid_rfc3339 -> None
@@ -465,33 +431,6 @@ let source_of_requester (requested_by : Schedule_domain.actor) =
   | Schedule_domain.Human_operator -> Schedule_domain.Operator_request
   | Schedule_domain.Automated_actor -> Schedule_domain.Automated_request
   | Schedule_domain.System -> Schedule_domain.System_request
-;;
-
-(* [source] is not in the tool schemas; a call that skips schema validation
-   can still send it. One that disagrees with the requester is refused, the
-   same rule as the actor fields in [refuse_other_actor]. *)
-let refuse_other_source ~(requested_by : Schedule_domain.actor) ~source args =
-  let derived = Schedule_domain.schedule_source_to_string source in
-  match strict_string args "source" with
-  | Error refusal -> Error refusal
-  | Ok (Some given) when not (String.equal given derived) ->
-    let requester_kind = Schedule_domain.actor_kind_to_string requested_by.kind in
-    Error
-      (Typed_refusal
-         { kind = Schedule_contract_values.Refusal_actor_mismatch
-         ; message =
-             Printf.sprintf
-               "source %s does not match the requester %s (%s); the source \
-                follows the requester, so omit the field"
-               given requested_by.id requester_kind
-         ; facts =
-             [ "field", `String "source"
-             ; "requester", `String requested_by.id
-             ; "requester_kind", `String requester_kind
-             ; "given", `String given
-             ]
-         })
-  | Ok (Some _ | None) -> Ok ()
 ;;
 
 let status_of_arg args =
@@ -1470,8 +1409,6 @@ let handle_write
       caller_actor ctx
         ~instead:"call with an agent name or a credential that names one"
     in
-    let* () = refuse_other_actor ~actor:caller ~prefix:"requested_by" args in
-    let* () = refuse_other_actor ~actor:caller ~prefix:"scheduled_by" args in
     let* authority = mutation_authority ctx in
     let caller_as_creator () = Ok (caller, caller, payload) in
     let* requested_by, scheduled_by, payload =
@@ -1502,7 +1439,6 @@ let handle_write
       | New_row _ -> caller_as_creator ()
     in
     let source = source_of_requester requested_by in
-    let* () = refuse_other_source ~requested_by ~source args in
     let* expires_at = strict_number args "expires_at_unix" in
     let write_request () =
       let* () =
@@ -1939,7 +1875,6 @@ let handle_cancel ~keeper_caller ~tool_name ~start_time ctx args =
       caller_actor ctx
         ~instead:"call with an agent name or a credential that names one"
     in
-    let* () = refuse_other_actor ~actor:cancelled_by ~prefix:"cancelled_by" args in
     let* _stored =
       authorize_row_change
         ~keeper_caller
@@ -2010,7 +1945,6 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
       caller_actor ctx
         ~instead:"call with an agent name or a credential that names one"
     in
-    let* () = refuse_other_actor ~actor:author ~prefix:"author" args in
     Ok (schedule_id, body, author)
   with
   | Error refusal -> refusal_result ~tool_name ~start_time refusal

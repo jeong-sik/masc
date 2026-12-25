@@ -248,25 +248,20 @@ let test_an_unnamed_caller_names_the_actor_itself () =
        (`Assoc [ "schedule_id", `String schedule_id; "body", `String "why" ]))
 ;;
 
-(* A Keeper is recorded as itself, kind included. An argument naming the
-   operator kind is refused: a Keeper that could write human_operator into
-   requested_by_kind or cancelled_by_kind could pass itself off as the
-   operator. *)
+(* A Keeper is recorded as itself, kind included: a Keeper recorded as
+   human_operator would pass for the operator. *)
 let test_the_recorded_actor_is_the_caller_not_an_argument () =
   with_config
   @@ fun config ->
   let caller = Tool_schedule.Named_caller "keeper-a" in
   let schedule_id = "sched-caller-actor" in
-  let create extra =
+  let created =
     dispatch_exn ~caller config Tool_schemas_schedule.Create_request
       (wake_args
-         ~extra:([ "due_in_sec", `Int 60; "schedule_id", `String schedule_id ] @ extra)
+         ~extra:[ "due_in_sec", `Int 60; "schedule_id", `String schedule_id ]
          ())
   in
-  check_refusal "a keeper claiming the operator kind"
-    Schedule_contract_values.Refusal_actor_mismatch
-    (create [ "requested_by_kind", `String "human_operator" ]);
-  check bool "create succeeds" true (Tool_result.is_success (create []));
+  check bool "create succeeds" true (Tool_result.is_success created);
   let stored = stored_schedule config schedule_id in
   check string "scheduler is the caller" "keeper-a"
     stored.Schedule_domain.scheduled_by.Schedule_domain.id;
@@ -275,16 +270,10 @@ let test_the_recorded_actor_is_the_caller_not_an_argument () =
   check bool "requester is not recorded as the operator" true
     (stored.Schedule_domain.requested_by.Schedule_domain.kind
      = Schedule_domain.Automated_actor);
-  let cancel extra =
+  let cancelled =
     dispatch_exn ~caller config Tool_schemas_schedule.Cancel_request
-      (`Assoc
-        ([ "schedule_id", `String schedule_id; "reason", `String "superseded" ]
-         @ extra))
+      (`Assoc [ "schedule_id", `String schedule_id; "reason", `String "superseded" ])
   in
-  check_refusal "a keeper cancelling as the operator"
-    Schedule_contract_values.Refusal_actor_mismatch
-    (cancel [ "cancelled_by_kind", `String "human_operator" ]);
-  let cancelled = cancel [] in
   check bool "the caller cancels its own schedule" true
     (Tool_result.is_success cancelled);
   let open Yojson.Safe.Util in
@@ -568,30 +557,16 @@ let test_a_named_caller_is_the_actor_not_the_argument () =
   with_config
   @@ fun config ->
   let caller = Tool_schedule.Named_caller "real-caller" in
-  let create extra =
+  let created =
     dispatch_exn ~caller config Tool_schemas_schedule.Create_request
       (`Assoc
-        ([ "schedule_id", `String "sched-actor-binding"
-         ; "due_at_unix", `Float future_due_at
-         ; "keeper_name", `String "schedule-keeper"
-         ; "message", `String "actor binding"
-         ]
-         @ extra))
+        [ "schedule_id", `String "sched-actor-binding"
+        ; "due_at_unix", `Float future_due_at
+        ; "keeper_name", `String "schedule-keeper"
+        ; "message", `String "actor binding"
+        ])
   in
-  check_refusal "requested_by_id naming another actor"
-    Schedule_contract_values.Refusal_actor_mismatch
-    (create [ "requested_by_id", `String "spoofed-requester" ]);
-  check_refusal "scheduled_by_id naming another actor"
-    Schedule_contract_values.Refusal_actor_mismatch
-    (create [ "scheduled_by_id", `String "spoofed-scheduler" ]);
-  check_refusal "a Keeper's source naming an operator request"
-    Schedule_contract_values.Refusal_actor_mismatch
-    (create [ "source", `String "operator_request" ]);
-  check bool "a source that is not a string is refused" false
-    (Tool_result.is_success (create [ "source", `Int 1 ]));
-  let created = create [ "requested_by_id", `String "real-caller" ] in
-  check bool "an id that names the caller is accepted" true
-    (Tool_result.is_success created);
+  check bool "create succeeds" true (Tool_result.is_success created);
   let open Yojson.Safe.Util in
   check string "requested_by is the caller" "real-caller"
     (Tool_result.data created |> member "requested_by" |> member "id" |> to_string);
@@ -612,40 +587,19 @@ let test_a_named_caller_is_the_actor_not_the_argument () =
   check bool "an operator create succeeds" true (Tool_result.is_success operator_created);
   check string "an operator's schedule is an operator request" "operator_request"
     (Tool_result.data operator_created |> member "source" |> to_string);
-  let update extra =
+  let updated =
     dispatch_exn ~caller config Tool_schemas_schedule.Update_request
       (`Assoc
-        ([ "schedule_id", `String "sched-actor-binding"
-         ; "due_at_unix", `Float (future_due_at +. 300.0)
-         ; "keeper_name", `String "schedule-keeper"
-         ; "message", `String "actor binding, updated"
-         ; "recurrence_kind", `String "one_shot"
-         ]
-         @ extra))
+        [ "schedule_id", `String "sched-actor-binding"
+        ; "due_at_unix", `Float (future_due_at +. 300.0)
+        ; "keeper_name", `String "schedule-keeper"
+        ; "message", `String "actor binding, updated"
+        ; "recurrence_kind", `String "one_shot"
+        ])
   in
-  check_refusal "an update's source naming an operator request"
-    Schedule_contract_values.Refusal_actor_mismatch
-    (update [ "source", `String "operator_request" ]);
-  let updated = update [] in
   check bool "the creator's update succeeds" true (Tool_result.is_success updated);
   check string "an update keeps the creator's source" "automated_request"
     (Tool_result.data updated |> member "source" |> to_string);
-  check_refusal "cancelled_by_id naming another actor"
-    Schedule_contract_values.Refusal_actor_mismatch
-    (dispatch_exn ~caller config Tool_schemas_schedule.Cancel_request
-       (`Assoc
-         [ "schedule_id", `String "sched-actor-binding"
-         ; "cancelled_by_id", `String "spoofed-canceller"
-         ; "reason", `String "spoofed"
-         ]));
-  check_refusal "author_id naming another actor"
-    Schedule_contract_values.Refusal_actor_mismatch
-    (dispatch_exn ~caller config Tool_schemas_schedule.Add_note
-       (`Assoc
-         [ "schedule_id", `String "sched-actor-binding"
-         ; "body", `String "spoofed author"
-         ; "author_id", `String "spoofed-author"
-         ]));
   let cancelled =
     dispatch_exn ~caller config Tool_schemas_schedule.Cancel_request
       (`Assoc

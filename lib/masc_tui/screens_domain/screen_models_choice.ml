@@ -379,8 +379,11 @@ let window view (choice : Models_choice.t) : Window.t =
               ]
       in
       let items = Models_choice.items view.settings choice in
-      let is_model = function Models_items.Line _ -> true | More _ -> false in
-      let columns = if List.exists is_model items then [ columns view ] else [] in
+      let has_context = function
+        | Models_items.Line (Offered _ | Listed _) -> true
+        | Line (Written _) | More _ -> false
+      in
+      let columns = if List.exists has_context items then [ columns view ] else [] in
       {
         head = (head @ [ search ]) @ columns;
         items = List.map (item view choice) items;

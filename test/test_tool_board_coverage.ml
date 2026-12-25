@@ -2986,12 +2986,6 @@ let test_post_get_refuses_page_arguments_that_are_not_integers () =
     ; ( "fractional limit"
       , [ "comment_limit", `Float 2.9 ]
       , "comment_limit must be an integer (got float)" )
-    ; ( "literal past the int range"
-      , [ "comment_offset", `Intlit "99999999999999999999999" ]
-      , "comment_offset must be an integer this server can hold" )
-    ; ( "float past the int range"
-      , [ "comment_offset", `Float 1e30 ]
-      , "comment_offset must be an integer this server can hold" )
     ]
 
 (* What the model reads is the thread. A page whose data was a JSON object
@@ -3044,25 +3038,6 @@ let test_post_get_reaches_the_model_as_text () =
          3
          position.Board.Comment_page.Position.total
      | None -> Alcotest.fail "the bridged result carries no page position")
-
-(* A JSON number with no fractional part is an integer, and the tool-call
-   validator lets it through, so the handler must read it the same way. *)
-let test_post_get_accepts_an_integer_valued_float () =
-  with_eio @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  cleanup ();
-  let post_id = create_post_with_comments ~count:4 in
-  check_page
-    ~label:"integer-valued float page"
-    (read_page
-       ~result_boundary:Tool_output.Sent_to_client
-       ~label:"integer-valued float page"
-       post_id
-       [ "comment_offset", `Float 2.0; "comment_limit", `Float 2.0 ])
-    ~offset:2
-    ~returned:2
-    ~total:4
-    ~next_offset:None
 
 (* On the official-client lane a thread whose comments do not fit one inline
    result arrives as pages that each do, chained by next_offset, and every
@@ -4511,10 +4486,6 @@ let () =
             "get refuses page arguments that are not integers"
             `Quick
             test_post_get_refuses_page_arguments_that_are_not_integers;
-          Alcotest.test_case
-            "get accepts an integer-valued float"
-            `Quick
-            test_post_get_accepts_an_integer_valued_float;
           Alcotest.test_case
             "get reaches the model as text"
             `Quick

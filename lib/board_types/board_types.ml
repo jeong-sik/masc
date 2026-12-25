@@ -485,10 +485,6 @@ module Comment_page = struct
         { argument : argument
         ; given : string
         }
-    | Integer_out_of_range of
-        { argument : argument
-        ; literal : string
-        }
     | Not_a_string of
         { argument : argument
         ; given : string
@@ -520,21 +516,8 @@ module Comment_page = struct
     match List.assoc_opt (argument_name argument) fields with
     | None -> Ok None
     | Some (`Int value) -> Ok (Some value)
-    | Some (`Intlit literal) -> Error (Integer_out_of_range { argument; literal })
-    (* A JSON number with no fractional part is an integer, which is the rule
-       the tool-call validator applies before a call reaches a handler
-       (Agent_core.Tool_input_validation's integer type check). Refusing 50.0
-       here rejected a call the schema had already accepted. The two cannot
-       share one function: the validator ships in the agent_core package,
-       which takes no MASC library. *)
-    | Some (`Float value)
-      when Float.is_finite value
-           && Float.is_integer value
-           && value >= Float.of_int Int.min_int
-           && value < Float.of_int Int.max_int -> Ok (Some (int_of_float value))
-    | Some (`Float value) when Float.is_finite value && Float.is_integer value ->
-      Error (Integer_out_of_range { argument; literal = Printf.sprintf "%.0f" value })
-    | Some ((`Null | `Bool _ | `Float _ | `String _ | `Assoc _ | `List _) as value) ->
+    | Some ((`Null | `Bool _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) as value)
+      ->
       Error (Not_an_integer { argument; given = Json_util.kind_name value })
   ;;
 
@@ -609,11 +592,6 @@ module Comment_page = struct
     | Arguments_not_an_object -> "the arguments must be a JSON object"
     | Not_an_integer { argument; given } ->
       Printf.sprintf "%s must be an integer (got %s)" (argument_name argument) given
-    | Integer_out_of_range { argument; literal } ->
-      Printf.sprintf
-        "%s must be an integer this server can hold (got %s)"
-        (argument_name argument)
-        literal
     | Not_a_string { argument; given } ->
       Printf.sprintf "%s must be a string (got %s)" (argument_name argument) given
     | Not_a_comment_id raw ->

@@ -15,9 +15,9 @@ type argument_error =
 
 val of_args : Yojson.Safe.t -> (read_line_window, argument_error) result
 (** The only constructor, so [start_line >= 1] holds for every window.
-    Only absent coordinates use defaults. JSON integers, including integer
-    literals and integral finite numbers, must fit the native index type.
-    Present malformed or out-of-range values are errors, never absence. *)
+    Only absent coordinates use defaults. A coordinate is a JSON integer from
+    1 on, in the form the tool-call check gives it. Any other present value is
+    an error, never absence. *)
 
 type read_window_slice =
   { window_content : string

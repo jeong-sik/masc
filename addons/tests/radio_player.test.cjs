@@ -59,7 +59,10 @@ function receiver(overrides = {}, options = {}) {
       ...options.document,
     },
     performance: { now: () => now * 1000 },
-    AbortController, URL, setTimeout, clearTimeout,
+    AbortController, URL, clearTimeout,
+    // A song still loading when its test ends must not hold the run open until
+    // the player gives up on it.
+    setTimeout: (fn, ms) => setTimeout(fn, ms).unref(),
     requestAnimationFrame(fn) { frame = fn; return 1; }, addEventListener() {},
     fetch: async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) }),
     AudioContext: class {

@@ -36,7 +36,7 @@ let a_person_calls_mcp () =
         ~path:"/api/v1/auth/pats"
         ~headers:(("Content-Type", "application/json") :: changing ~csrf ())
         ~body:
-          {|{"scope":{"runtimes":"all","channels":["direct"],"allowed_effects":["read_state"]},"expires_at_ms":null}|}
+          {|{"name":"a test","scope":{"runtimes":"all","channels":["direct"],"allowed_effects":["read_state"]},"expires_at_ms":null}|}
     in
     let pat_id, token =
       match member "pat_id" issued, member "token" issued with
@@ -261,7 +261,7 @@ let person_pat router browser ~csrf effects =
       ~headers:(("Content-Type", "application/json") :: changing ~csrf ())
       ~body:
         (Printf.sprintf
-           {|{"scope":{"runtimes":"all","channels":["direct"],"allowed_effects":%s},"expires_at_ms":null}|}
+           {|{"name":"a test","scope":{"runtimes":"all","channels":["direct"],"allowed_effects":%s},"expires_at_ms":null}|}
            effects)
   in
   match member "token" issued with

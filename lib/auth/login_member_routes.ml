@@ -404,11 +404,7 @@ let keeper_rows state user_id =
 ;;
 
 let open_pats state user_id ~now_ms =
-  List.length
-    (List.filter
-       (fun (pat_id, (_ : Authz_pat_state.pat)) ->
-         Result.is_ok (Authz_pat_state.find_active state.S.pats pat_id ~now_ms))
-       (Authz_pat_state.of_user state.S.pats user_id))
+  List.length (Authz_pat_state.active_of_user state.S.pats user_id ~now_ms)
 ;;
 
 let tool_answer ~acts ~role ~narrowing tool_name =

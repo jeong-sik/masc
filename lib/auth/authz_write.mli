@@ -63,3 +63,15 @@ val write
   -> kind:Authz_record.Kind.t
   -> (Authz_body.t, Authz_body.error) result
   -> (unit, error) result
+
+(** {!write}, for a record that the state takes from the log of an earlier
+    version and that nobody writes any more. [refused] reads the state the
+    record lands on, once the state took the record, and its refusal is told as
+    one of the state: [Commit_failed (Refused _)], and nothing was written. *)
+val write_unless
+  :  Authz_zone.t
+  -> refused:(Authz_state.t -> Authz_state.refusal option)
+  -> author:Authz_records.Author.t
+  -> kind:Authz_record.Kind.t
+  -> (Authz_body.t, Authz_body.error) result
+  -> (unit, error) result

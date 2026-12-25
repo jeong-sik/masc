@@ -22,11 +22,11 @@ let helds holds = List.map snd holds
    so a shown kind that does not read here is a defect. It is reported where it
    happens, and the record stays in the log: the ring is a view, and a view that
    cannot show a record is no reason to refuse it. *)
-let remember changes (record : R.t) =
+let remember changes ~state (record : R.t) =
   match changes with
   | None -> None
   | Some ring ->
-    (match Authz_change_view.of_record record with
+    (match Authz_change_view.of_record ~state record with
      | Ok None -> changes
      | Ok (Some entry) -> Some (Authz_change_view.add ring entry)
      | Error { Authz_change_view.kind; record_seq; what } ->
@@ -86,7 +86,7 @@ module Replay = struct
            ; unreached
            ; probe = H.Probe.add replay.probe record ~high_water
            ; head = R.head_after record
-           ; changes = remember replay.changes record
+           ; changes = remember replay.changes ~state record
            })
     | Error refusal -> Error refusal
   ;;
@@ -536,7 +536,7 @@ let in_zone t draft store_writer log_writer head settlement ~before_write ~finis
   Atomic.set t.probe (H.Probe.add (Atomic.get t.probe) record ~high_water);
   (* The record is in the log from here, so this is where its change joins the
      ring. [apply] ran before the append, and the append can fail. *)
-  let snapshot = { state; head; changes = remember published.changes record } in
+  let snapshot = { state; head; changes = remember published.changes ~state record } in
   Atomic.set t.current snapshot;
   tell (Recorded record.R.kind);
   let* () =

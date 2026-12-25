@@ -232,6 +232,13 @@ val admin_reading_snapshot
 (** A JSON object answer with [cache-control: no-store]. *)
 val json : status -> (string * Yojson.Safe.t) list -> answer
 
+(** A 204 with [cache-control: no-store]. *)
+val no_content : answer
+
+(** The answer, which also takes the session cookie from the browser: for a
+    request that ended the session it came with. *)
+val clearing_the_session : answer -> answer
+
 (** [text] with the ampersand, the angle brackets and both quote marks
     written as character references, for an HTML text node or a quoted
     attribute value. *)

@@ -56,6 +56,13 @@ type inactive =
 (** The open PAT with this id, if it has not expired at [now_ms]. *)
 val find_active : t -> Authz_types.Pat_id.t -> now_ms:int -> (pat, inactive) result
 
+(** Every PAT of [user_id] that {!find_active} gives, in the order of the ids. *)
+val active_of_user
+  :  t
+  -> Authz_types.User_id.t
+  -> now_ms:int
+  -> (Authz_types.Pat_id.t * pat) list
+
 type refusal =
   | Already_issued of Authz_types.Pat_id.t  (** The id names a PAT, open or not. *)
   | Issued_for_another of

@@ -8,9 +8,9 @@ import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { IntervalSlider } from './interval-slider'
 import { dayName, sameDays, WEEK_DAYS, WORK_DAYS, type WeekDay } from './schedule-calendar'
 import {
-  addTime, atClock, chosenWhen, cronOf, firstBeat, MAX_TIMES_A_DAY, minuteOfDay, moveFirst, moveTime, nextRuns, onDays,
-  removeTime, turnWhen, type CalendarPlace, type CronWhen, type EveryWhen, type OnceWhen, type WeeklyWhen, type When,
-  type WhenDraft,
+  addTime, atClock, chosenWhen, cronOf, editRuns, firstBeat, MAX_TIMES_A_DAY, minuteOfDay, moveFirst, moveTime, nextRuns,
+  onDays, removeTime, turnWhen, type CalendarPlace, type CronWhen, type EveryWhen, type OnceWhen, type WeeklyWhen,
+  type When, type WhenDraft, type WhenEdit,
 } from './schedule-when'
 import { ClockInput, DateInput, marking, textOf, WeekDayPicker, type Marked } from './schedule-when-inputs'
 import { clockWords, INTERVAL_UNITS, intervalAmount, runWords } from './schedule-words'
@@ -235,8 +235,9 @@ function PlacePicker({ when, now, disabled, onChange }: {
   `
 }
 
-function NextRuns({ when, now }: { readonly when: When; readonly now: number }) {
-  const runs = nextRuns(when, now, RUNS_SHOWN)
+function NextRuns({ edit, now }: { readonly edit: WhenEdit; readonly now: number }) {
+  const when = chosenWhen(edit.draft)
+  const runs = editRuns(edit, now, RUNS_SHOWN)
   if (runs === null || runs.length === 0) return null
   // The ruler shows the rule's own zone, and the runs are read on this computer's clock.
   const elsewhere = 'zone' in when && zoneOffset(when.zone) !== hereOffset()
@@ -248,44 +249,46 @@ function NextRuns({ when, now }: { readonly when: When; readonly now: number }) 
   `
 }
 
-export function ScheduleWhenEditor({ draft, onceOnly = false, disabled = false, problem = null, onChange }: {
-  readonly draft: WhenDraft
+export function ScheduleWhenEditor({ edit, onceOnly = false, disabled = false, problem = null, onChange }: {
+  readonly edit: WhenEdit
   /** A wake that waits for a receipt or a GitHub run comes once. */
   readonly onceOnly?: boolean
   readonly disabled?: boolean
   readonly problem?: string | null
-  readonly onChange: (draft: WhenDraft) => void
+  readonly onChange: (edit: WhenEdit) => void
 }) {
   useNowSecondsTicker()
   const now = nowSecondsSignal.value * 1000
   const id = useId()
   const problemId = problem === null ? undefined : id
+  const { draft } = edit
   const when = chosenWhen(draft)
+  const set = (next: WhenDraft) => onChange({ ...edit, draft: next })
   // The week days take a change with them to the cron way, which then says the same again.
-  const setWeekly = (weekly: WeeklyWhen) => onChange({ ...draft, weekly, cron: null })
-  const setCron = (cron: CronWhen) => onChange({ ...draft, cron })
+  const setWeekly = (weekly: WeeklyWhen) => set({ ...draft, weekly, cron: null })
+  const setCron = (cron: CronWhen) => set({ ...draft, cron })
   const pressed = useRef(draft)
   return html`
     <div className="wk-when" role="group" aria-label="실행 시각과 반복"
       onPointerDownCapture=${() => { pressed.current = draft }}
       onPointerCancel=${() => {
         // The browser took the press to scroll the page, so it has set nothing.
-        if (pressed.current !== draft) onChange(pressed.current)
+        if (pressed.current !== draft) set(pressed.current)
       }}>
       ${!onceOnly && html`
         <${SegmentedControl} ariaLabel="반복" value=${draft.kind} options=${KINDS.map((kind) => ({ ...kind, disabled }))}
-          onChange=${(kind: When['kind']) => onChange(turnWhen(draft, kind))} />
+          onChange=${(kind: When['kind']) => set(turnWhen(draft, kind))} />
       `}
       ${draft.kind === 'once' && html`
         <${OncePicker} when=${draft.once} now=${now} disabled=${disabled} problemId=${problemId}
-          onChange=${(once: OnceWhen) => onChange({ ...draft, once })} />
+          onChange=${(once: OnceWhen) => set({ ...draft, once })} />
       `}
       ${draft.kind === 'weekly' && html`
         <${WeeklyPicker} when=${draft.weekly} disabled=${disabled} problemId=${problemId} onChange=${setWeekly} />
       `}
       ${draft.kind === 'every' && html`
         <${EveryPicker} when=${draft.every} now=${now} disabled=${disabled} problemId=${problemId}
-          onChange=${(every: EveryWhen) => onChange({ ...draft, every })} />
+          onChange=${(every: EveryWhen) => set({ ...draft, every })} />
       `}
       ${draft.kind === 'cron' && (when.kind === 'weekly' || when.kind === 'cron') && html`
         <input ...${marking(problemId)} type="text" className="wk-input mono" aria-label="cron 규칙" disabled=${disabled}
@@ -294,7 +297,7 @@ export function ScheduleWhenEditor({ draft, onceOnly = false, disabled = false, 
       `}
       ${problem !== null && html`<small id=${id} className="wk-schedule-field-error" role="alert">${problem}</small>`}
       <div className="wk-when-foot">
-        <${NextRuns} when=${when} now=${now} />
+        <${NextRuns} edit=${edit} now=${now} />
         ${(when.kind === 'weekly' || when.kind === 'cron') && html`
           <${PlacePicker} when=${when} now=${now} disabled=${disabled} onChange=${(place: Partial<CalendarPlace>) => {
             if (when.kind === 'weekly') setWeekly({ ...when, ...place })

@@ -294,13 +294,15 @@ function startingOn({ zone, from }: CalendarPlace, due: string | undefined, rule
 export interface WhenEdit {
   /** What the server has. Null for a schedule that is being made. */
   readonly stored: WhenDraft | null
+  /** The next run the server has. The tools take a first run beside a rule, so it need not be one the rule names. */
+  readonly due: number | null
   readonly draft: WhenDraft
   /** The stored expiry in Unix seconds. The server drops it when a new time does not come with it. */
   readonly expiry: number | null
 }
 
 export function newWhenEdit(now: number): WhenEdit {
-  return { stored: null, draft: newWhen(now), expiry: null }
+  return { stored: null, due: null, draft: newWhen(now), expiry: null }
 }
 
 /** Null when the row's rule, or the one time it runs, did not read: such a time is left alone. */
@@ -309,7 +311,7 @@ export function storedWhenEdit(
 ): WhenEdit | null {
   const stored = storedWhen(row, now)
   const expiry = row.expiresAtUnix ?? (row.expiresAt === null ? null : Date.parse(row.expiresAt) / 1000)
-  return stored === null ? null : { stored, draft: stored, expiry }
+  return stored === null ? null : { stored, due: readInstantMs(row.nextDueAt ?? row.dueAt), draft: stored, expiry }
 }
 
 /** What a time says, whatever order its hours were set in. */
@@ -317,10 +319,22 @@ function said(when: When): string {
   return JSON.stringify(when.kind === 'weekly' ? { ...when, hours: hoursInOrder(when.hours) } : when)
 }
 
+/** Whether it is what the server already has. */
+function isAsStored({ stored, draft }: WhenEdit): boolean {
+  return stored !== null && said(chosenWhen(draft)) === said(chosenWhen(stored))
+}
+
+/** The next runs after `now` once it is saved, or null for a rule that does not read. */
+export function editRuns(edit: WhenEdit, now: number, count: number): readonly number[] | null {
+  const when = chosenWhen(edit.draft)
+  const { due } = edit
+  if (due === null || due <= now || !isAsStored(edit)) return nextRuns(when, now, count)
+  return [due, ...(nextRuns(when, due, count - 1) ?? [])]
+}
+
 /** The arguments to save it with: none while it is what the server already has, which leaves the next run alone. */
-export function whenEditArguments({ stored, draft, expiry }: WhenEdit, now: number): Result<Record<string, unknown>, string> {
-  const when = chosenWhen(draft)
-  if (stored !== null && said(when) === said(chosenWhen(stored))) return ok({})
-  const timing = whenArguments(when, now)
-  return timing.ok && expiry !== null ? ok({ ...timing.value, expires_at_unix: expiry }) : timing
+export function whenEditArguments(edit: WhenEdit, now: number): Result<Record<string, unknown>, string> {
+  if (isAsStored(edit)) return ok({})
+  const timing = whenArguments(chosenWhen(edit.draft), now)
+  return timing.ok && edit.expiry !== null ? ok({ ...timing.value, expires_at_unix: edit.expiry }) : timing
 }

@@ -26,7 +26,7 @@ import {
   type ScheduleRow,
 } from '../work/schedule-observation'
 import { fetchScheduledAutomationPage } from '../work/schedule-relay'
-import { newWhenEdit, storedWhenEdit, whenEditArguments, type WhenDraft, type WhenEdit } from '../work/schedule-when'
+import { newWhenEdit, storedWhenEdit, whenEditArguments, type WhenEdit } from '../work/schedule-when'
 import { ScheduleWhenEditor } from '../work/schedule-when-editor'
 import { isRecord } from '../../lib/type-guards'
 
@@ -393,10 +393,10 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
               ${form.time === null
                 ? html`<p>저장된 반복 규칙을 읽지 못했습니다. 실행 시각은 그대로 둡니다.</p>`
                 : html`
-                  <${ScheduleWhenEditor} draft=${form.time.draft} disabled=${busy}
-                    onChange=${(next: WhenDraft) => {
+                  <${ScheduleWhenEditor} edit=${form.time} disabled=${busy}
+                    onChange=${(time: WhenEdit) => {
                       setFormError(null)
-                      if (form.time !== null) setForm({ ...form, time: { ...form.time, draft: next } })
+                      setForm({ ...form, time })
                     }} />
                 `}
               ${formError !== null && html`

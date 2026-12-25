@@ -41,7 +41,10 @@ export function ClockInput({ label, dayMinute, second = 0, disabled, onChange, .
 // A browser takes years up to 275760 unless told otherwise. `Date` reads no year of five digits.
 const LAST_DAY = '9999-12-31'
 
-/** A date in figures, as `2027-01-04`. A day before `today` is only shown: 2027 is typed by way of the year 202. */
+/**
+ * A date in figures, as `2027-01-04`. A day before `today` is only shown, for 2027 is typed by way of the year 202, and
+ * the browser sends no form with it.
+ */
 export function DateInput({ label, day, today, disabled, onPick }: {
   readonly label: string
   readonly day: string
@@ -51,7 +54,8 @@ export function DateInput({ label, day, today, disabled, onPick }: {
 }) {
   const [typed, setTyped] = useState<string | null>(null)
   return html`
-    <input type="date" className="wk-input tnum wk-when-date" aria-label=${label} disabled=${disabled} max=${LAST_DAY}
+    <input type="date" className="wk-input tnum wk-when-date" aria-label=${label} disabled=${disabled}
+      min=${day < today ? undefined : today} max=${LAST_DAY}
       value=${typed ?? day} onBlur=${() => setTyped(null)}
       onChange=${(event: SyntheticEvent) => {
         const text = textOf(event)

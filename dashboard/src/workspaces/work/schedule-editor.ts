@@ -3,7 +3,7 @@ import { preventRepeatedEnter } from '../../lib/keyboard'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type SubmitEvent as ReactSubmitEvent, type SyntheticEvent } from 'react'
 import { DialogOverlay } from '../../components/common/dialog'
 import type { ScheduleRow } from './schedule-observation'
-import { newWhenEdit, storedWhenEdit, whenEditArguments, type WhenDraft, type WhenEdit } from './schedule-when'
+import { newWhenEdit, storedWhenEdit, whenEditArguments, type WhenEdit } from './schedule-when'
 import { ScheduleWhenEditor } from './schedule-when-editor'
 // The dialog's own styles, so a screen outside Work can open it.
 import './work.css'
@@ -224,11 +224,11 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
               </div>
             `}
             ${time === null ? html`<p>저장된 반복 규칙을 읽지 못했습니다. 실행 시각은 그대로 둡니다.</p>` : html`
-              <${ScheduleWhenEditor} draft=${time.draft} onceOnly=${oneShotOnly} disabled=${busy}
+              <${ScheduleWhenEditor} edit=${time} onceOnly=${oneShotOnly} disabled=${busy}
                 problem=${validation?.field === 'when' ? validation.message : null}
-                onChange=${(draft: WhenDraft) => {
+                onChange=${(next: WhenEdit) => {
                   if (validation?.field === 'when') setValidation(null)
-                  setTime({ ...time, draft })
+                  setTime(next)
                 }} />
             `}
           ` : html`

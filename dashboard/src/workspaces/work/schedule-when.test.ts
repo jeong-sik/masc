@@ -3,8 +3,8 @@ import { calendarRuns, readCron } from './schedule-calendar'
 import { INTERVAL_STOPS, intervalPosition } from './interval-slider'
 import type { ScheduleRepeat } from './schedule-observation'
 import {
-  addTime, chosenWhen, cronOf, moveFirst, moveTime, newWhenEdit, nextRuns, onDays, removeTime, storedWhenEdit, turnWhen,
-  weeklyOfCron, whenEditArguments, type EveryWhen, type WeeklyWhen, type WhenDraft, type WhenEdit,
+  addTime, chosenWhen, cronOf, editRuns, moveFirst, moveTime, newWhenEdit, nextRuns, onDays, removeTime, storedWhenEdit,
+  turnWhen, weeklyOfCron, whenEditArguments, type EveryWhen, type WeeklyWhen, type WhenDraft, type WhenEdit,
 } from './schedule-when'
 import { repeatWords, runWords } from './schedule-words'
 import { zoneChoices, zoneOffset } from './schedule-zone'
@@ -104,6 +104,16 @@ describe('what is sent for a time', () => {
     expect(moved('0 7 30 2 *').ok).toBe(false)
     const dueTomorrow = stored({ kind: 'daily', hour: 9, minute: 0, second: 0, zone: 'UTC' }, '2026-12-25T09:00:00.000Z')
     expect(dueTomorrow.draft.weekly.from).toBeNull()
+  })
+
+  it('runs first when the server has it, whatever the rule names, until the time is changed', () => {
+    const runs = (edit: WhenEdit) => editRuns(edit, NOW, 3)?.map((at) => new Date(at).toISOString())
+    const twiceADay = stored({ kind: 'cron', expression: '0 9,18 * * *', zone: 'UTC' }, '2026-12-27T18:00:00.000Z')
+    expect(runs(twiceADay)).toEqual(['2026-12-27T18:00:00.000Z', '2026-12-28T09:00:00.000Z', '2026-12-28T18:00:00.000Z'])
+    const inTenMinutes = stored({ kind: 'daily', hour: 9, minute: 0, second: 0, zone: 'UTC' }, new Date(NOW + 600_000).toISOString())
+    expect(runs(inTenMinutes)?.[0]).toBe(new Date(NOW + 600_000).toISOString())
+    const changed = { ...inTenMinutes, draft: toKst(inTenMinutes.draft) }
+    expect(runs(changed)).toEqual(nextRuns(chosenWhen(changed.draft), NOW, 3)?.map((at) => new Date(at).toISOString()))
   })
 
   it('carries the expiry with a new time, which the server would otherwise drop', () => {

@@ -199,7 +199,7 @@ type declarative_manifest_snapshot =
   | Declarative_manifest_missing
   | Declarative_manifest_present of
       { path : string
-      ; sha256 : string
+      ; sha256 : Agent_core_sha256.t
       }
 
 type declarative_materialization_defaults =

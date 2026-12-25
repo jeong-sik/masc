@@ -14,7 +14,7 @@ type outcome =
 
 and revision =
   | Missing
-  | Sha256 of string
+  | Sha256 of Agent_core_sha256.t
 
 type config_revision =
   { manifest : revision

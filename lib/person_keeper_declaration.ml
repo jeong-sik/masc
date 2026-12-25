@@ -189,7 +189,7 @@ let has_the_choice_of { choice; loaded; content = _ } (held : Profile.keeper_pro
    that is decided the same way. *)
 let rec settle ~base_path ~engine_name ~path declaration (observed : Persistence.config_revision) =
   match observed.manifest with
-  | Persistence.Sha256 (_ : string) ->
+  | Persistence.Sha256 (_ : Agent_core_sha256.t) ->
     (match Profile.load_keeper_profile_defaults_result_for_base_path ~base_path engine_name with
      | Error error ->
        Error (Read_failed { path; reason = Profile.keeper_toml_load_error_to_string error })

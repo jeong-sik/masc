@@ -11,7 +11,7 @@ type outcome =
 
 and revision =
   | Missing
-  | Sha256 of string
+  | Sha256 of Agent_core_sha256.t
 
 type config_revision =
   { manifest : revision
@@ -77,22 +77,25 @@ type declaration_error =
 
 let revision_to_yojson = function
   | Missing -> `Assoc [ "state", `String "missing" ]
-  | Sha256 value ->
-    `Assoc [ "state", `String "sha256"; "value", `String value ]
+  | Sha256 digest ->
+    `Assoc [ "state", `String "sha256"; "value", `String (Agent_core_sha256.to_hex digest) ]
+
+let sha256_state_refused =
+  "config_revision.manifest sha256 state requires only a lowercase SHA-256 value"
 
 let revision_of_yojson = function
   | `Assoc [ ("state", `String "missing") ] -> Ok Missing
   | `Assoc
-      ([ ("state", `String "sha256"); ("value", `String value) ]
-      | [ ("value", `String value); ("state", `String "sha256") ])
-    when String_util.is_lowercase_sha256_hex value ->
-    Ok (Sha256 value)
+      ([ ("state", `String "sha256"); ("value", `String text) ]
+      | [ ("value", `String text); ("state", `String "sha256") ]) ->
+    Agent_core_sha256.of_hex text
+    |> Result.map (fun digest -> Sha256 digest)
+    |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> sha256_state_refused)
   | `Assoc fields ->
     (match List.assoc_opt "state" fields with
      | Some (`String "missing") ->
        Error "config_revision.manifest missing state has unexpected fields"
-     | Some (`String "sha256") ->
-       Error "config_revision.manifest sha256 state requires only a lowercase SHA-256 value"
+     | Some (`String "sha256") -> Error sha256_state_refused
      | Some (`String state) ->
        Error (Printf.sprintf "unsupported config_revision.manifest.state: %S" state)
      | Some _ -> Error "config_revision.manifest.state must be a string"
@@ -127,7 +130,7 @@ let config_revision_of_yojson = function
 
 let revision_display = function
   | Missing -> "missing"
-  | Sha256 value -> "sha256:" ^ value
+  | Sha256 digest -> "sha256:" ^ Agent_core_sha256.to_hex digest
 
 let error_to_string = function
   | Io_error detail -> detail
@@ -214,8 +217,7 @@ let read_snapshot_unlocked path =
 
 let revision_of_snapshot = function
   | Absent -> Missing
-  | Present bytes ->
-    Sha256 Agent_core_sha256.(digest_string bytes |> to_hex)
+  | Present bytes -> Sha256 (Agent_core_sha256.digest_string bytes)
 
 let revision_of_path_unlocked path =
   read_snapshot_unlocked path |> Result.map revision_of_snapshot

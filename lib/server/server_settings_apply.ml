@@ -150,7 +150,7 @@ let write_keeper { config; _ } { name; here; text } =
   let judged =
     match here with
     | None -> Persistence.Missing
-    | Some text -> Persistence.Sha256 (Plan.digest text)
+    | Some text -> Persistence.Sha256 (Agent_core_sha256.digest_string text)
   in
   match Persistence.current_config_revision ~config ~keeper_name with
   | Error reason -> Refused reason

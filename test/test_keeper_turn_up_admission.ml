@@ -10,7 +10,11 @@ let snapshot = function
     Profile.Declarative_manifest_present { path = "keeper.toml"; sha256 }
 ;;
 
-let revisions = [ Config.Missing; Config.Sha256 "first"; Config.Sha256 "second" ]
+let revisions =
+  [ Config.Missing
+  ; Config.Sha256 (Agent_core_sha256.digest_string "first")
+  ; Config.Sha256 (Agent_core_sha256.digest_string "second")
+  ]
 
 let assignments =
   let present assignment =

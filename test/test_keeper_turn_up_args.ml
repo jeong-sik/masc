@@ -1164,7 +1164,8 @@ let run_cas_child base name expected_hex instructions ready_path start_path =
     Keeper_turn_up_config_persistence.persist
       ~expected_revision:
         (config_revision_with_manifest
-           (Keeper_turn_up_config_persistence.Sha256 expected_hex))
+           (Keeper_turn_up_config_persistence.Sha256
+              (Result.get_ok (Agent_core_sha256.of_hex expected_hex))))
       ~config:ctx.config
       ~parsed
       ~meta
@@ -1207,9 +1208,9 @@ let test_two_processes_same_revision_have_one_winner () =
     with
     | Ok
         { value =
-            { revision = Keeper_turn_up_config_persistence.Sha256 value; _ }
+            { revision = Keeper_turn_up_config_persistence.Sha256 digest; _ }
         ; _
-        } -> value
+        } -> Agent_core_sha256.to_hex digest
     | Ok _ -> fail "initial manifest did not produce a sha256 revision"
     | Error error ->
       fail (Keeper_turn_up_config_persistence.error_to_string error)
@@ -3211,9 +3212,8 @@ sandbox_image = "masc-keeper-sandbox:local"
       | Keeper_types_profile.Declarative_manifest_missing ->
         fail "merged snapshot must record the manifest on disk"
       | Keeper_types_profile.Declarative_manifest_present { sha256; _ } ->
-        check string "snapshot hashes the disk bytes"
-          Agent_core_sha256.(digest_string current |> to_hex)
-          sha256));
+        check bool "snapshot hashes the disk bytes" true
+          (Agent_core_sha256.equal (Agent_core_sha256.digest_string current) sha256)));
   match
     Keeper_types_profile.load_declarative_materialization_defaults_or_merged
       ~base_path

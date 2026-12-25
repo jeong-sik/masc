@@ -415,7 +415,7 @@ type declarative_manifest_snapshot =
   | Declarative_manifest_missing
   | Declarative_manifest_present of
       { path : string
-      ; sha256 : string
+      ; sha256 : Agent_core_sha256.t
       }
 
 type declarative_materialization_defaults =
@@ -447,7 +447,7 @@ let assess_declarative_materialization ~base_path ~name ~toml_edits =
     | Ok current ->
       let manifest_snapshot =
         Declarative_manifest_present
-          { path; sha256 = Agent_core_sha256.(digest_string current |> to_hex) }
+          { path; sha256 = Agent_core_sha256.digest_string current }
       in
       let validate content =
         Result.map (fun profile_defaults -> { profile_defaults; manifest_snapshot })

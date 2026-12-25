@@ -1381,13 +1381,12 @@ let handle_goal_transition ~actor ~tool_name ~start_time (ctx : context) args =
    names the row only when the confirmation moves the phase, so a repeated
    confirmation adds none. The outbox is drained before returning, also for
    a repeated confirmation that finds the Goal already completed, so an event
-   the ledger refused earlier is delivered then. [effect_delivery] in the
-   answer says what that drain did. *)
+   the ledger refused earlier is delivered then. *)
 let confirm_completion ?after_confirmation config ~goal_id ~operator_id
     ~request_id ~verification_run_id ~criterion_revision =
   (* The operator the confirmation ledger kept is the actor, also when a
      retry after a crash names another operator. *)
-  let effects _goal (_, confirming_operator, moved) =
+  let effects _goal (confirming_operator, moved) =
     if moved then
       [ Goal_event_row.Phase_changed
           (Goal_event_row.Completion_confirmed
@@ -1420,9 +1419,7 @@ let confirm_completion ?after_confirmation config ~goal_id ~operator_id
       | Goal_phase.Move_to phase ->
           { goal with phase; last_review_at = Some (Masc_domain.now_iso ()) }, true
       | Goal_phase.Already _ -> goal, false in
-    Ok (updated, (record, confirming_operator, moved)))
-  |> Result.map (fun ((goal : Goal_store.goal), (record, _, _)) ->
-    let delivery = deliver_goal_effects config in
-    `Assoc ["goal", Goal_store.goal_to_yojson goal;
-      "verification", Goal_verification.record_to_yojson_for_goal ~goal record;
-      "effect_delivery", delivery])
+    Ok (updated, (confirming_operator, moved)))
+  |> Result.map (fun (goal, _) ->
+    ignore (deliver_goal_effects config);
+    goal)

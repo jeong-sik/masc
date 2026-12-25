@@ -180,34 +180,15 @@ let drop_goal form ~goal_id =
          expected_workspace;
        })
 
-let confirm_goal (form : Form.t) =
-  let* expected_workspace, expected_runtime_instance_id =
-    match
-      ( Model.expected_workspace_of form.m,
-        Option.map String.trim form.m.server_identity.observer_instance_id )
-    with
-    | Some workspace, Some instance when not (String.equal instance "") ->
-        Ok (workspace, instance)
-    | (Some _ | None), (Some _ | None) ->
-        Error
-          "Server workspace and runtime instance identity must be loaded \
-           before confirming a goal"
-  in
-  let goal_id = Form.text form "confirm_goal_id" in
-  Form.close_and_post form
-    (Say.make
-       ~ko:("Goal 완료 확정 전송 중: " ^ goal_id)
-       ~en:("Submitting goal confirmation: " ^ goal_id))
-    (Cmd.Post_goal_confirmation
-       {
-         goal_id;
-         criterion_revision = Form.text form "confirm_criterion_revision";
-         request_id = Form.text form "confirm_request_id";
-         verification_run_id = Form.text form "confirm_verification_run_id";
-         expected_workspace;
-         expected_operator_id = Form.text form "confirm_operator_id";
-         expected_runtime_instance_id;
-       })
+let confirm_goal (form : Form.t) ~goal_id =
+  match Modal_form.goal_proof_to_confirm form.modal with
+  | None -> Ok (form.m, [])
+  | Some proof ->
+      Form.close_and_post form
+        (Say.make
+           ~ko:("Goal 완료 확정 전송 중: " ^ goal_id)
+           ~en:("Submitting goal confirmation: " ^ goal_id))
+        (Cmd.Post_goal_confirmation { goal_id; proof })
 
 let seconds_per_delay_unit = function
   | 's' -> Some 1

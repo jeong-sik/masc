@@ -258,8 +258,8 @@ let fast_approve_top ~now (m : Model.t) =
              Ask Answer Modal while preserving any composer draft. *)
           Nav_forms.open_ask_modal m ask
       | Attention.Payload_goal_confirmation g ->
-          (* Goal completion confirmation requires exact server-issued proof run
-             and operator credentials; never fabricate tokens from the strip. *)
+          (* The strip shows no proof, so it only leads to the Goal. The dialog
+             there reads the proof and confirms the one it shows. *)
           let next, cmds = Nav_jump.jump_to_goal ~zoomed:true m g.id in
           ( Model.with_toast ~now ~level:Model.Toast_info
               (Say.make ~ko:"목표 상세에서 검증 증명을 확인한 뒤 완료 확정하세요"

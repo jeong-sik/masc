@@ -79,19 +79,18 @@ import {
   taskHistoryDisclosure,
   toggleTaskHistory,
 } from '../../test-support/task-history'
+import { isWorkspacePathsRead, workspacePathsReply } from '../../test-support/workspace-paths-graphql'
 import {
   WorkWorkspace,
   buildCandleTrendSeries,
   checkTaskGoalLinkable,
   computeTaskFilterCounts,
-  decodeGoalConfirmation,
   decodeGoalPhaseStrict,
   formatMilliCandles,
   parseCandleMilli,
   preloadWorkSubroute,
   validateNewGoalInput,
   type TaskItem,
-  type WorkspacePreconditionSnapshot,
 } from './index'
 import { workTabs } from './subroutes'
 import { refreshGoalList } from './goals-tab-reads'
@@ -521,81 +520,6 @@ describe('workspaces/work', () => {
     expect(decodeGoalPhaseStrict({ phase: 'Blocked' }).ok).toBe(false)
   })
 
-  it('decodeGoalConfirmation parses nested verification.completion.verdict + /health runtime_instance_id and fails closed on non-proven or missing fields', () => {
-    const wsOk: WorkspacePreconditionSnapshot = {
-      base_path: '/ws/masc',
-      masc_root: '/ws/masc/.masc',
-      runtime_instance_id: 'inst-live-42',
-    }
-    const validRaw = {
-      inspection_operator_id: 'op-1',
-      goal: { id: 'goal-1', phase: 'Awaiting_confirmation' },
-      verification: {
-        goal_id: 'goal-1',
-        completion: {
-          state: 'proof_proven',
-          verdict: {
-            outcome: 'proven',
-            reason: null,
-            request_id: 'vr-100',
-            verification_run_id: 'vrun-9',
-            criterion: { revision: 'crev-7' },
-            authority: { kind: 'system_llm_agent', actor: 'verifier-agent' },
-            evidence: '574/574 tests green',
-            recorded_at: '2026-11-24T06:00:00Z',
-          },
-        },
-      },
-    }
-
-    const decoded = decodeGoalConfirmation(validRaw, 'goal-1', wsOk)
-    expect(decoded.ok).toBe(true)
-    if (decoded.ok) {
-      expect(decoded.value.runtimeInstanceId).toBe('inst-live-42')
-      expect(decoded.value.inspectionOperatorId).toBe('op-1')
-      expect(decoded.value.requestId).toBe('vr-100')
-      expect(decoded.value.verificationRunId).toBe('vrun-9')
-      expect(decoded.value.criterionRevision).toBe('crev-7')
-      expect(decoded.value.authorityKind).toBe('system_llm_agent')
-      expect(decoded.value.actor).toBe('verifier-agent')
-    }
-
-    // Fails closed if runtime_instance_id missing from /health
-    expect(decodeGoalConfirmation(validRaw, 'goal-1', { ...wsOk, runtime_instance_id: null }).ok).toBe(false)
-
-    // Fails closed on stale_criterion or proof_refuted
-    const staleRaw = {
-      ...validRaw,
-      verification: { goal_id: 'goal-1', completion: { state: 'stale_criterion', verdict: validRaw.verification.completion.verdict } },
-    }
-    expect(decodeGoalConfirmation(staleRaw, 'goal-1', wsOk).ok).toBe(false)
-
-    const refutedRaw = {
-      ...validRaw,
-      verification: {
-        goal_id: 'goal-1',
-        completion: {
-          state: 'proof_refuted',
-          verdict: { ...validRaw.verification.completion.verdict, outcome: 'refuted', reason: 'failed assertion' },
-        },
-      },
-    }
-    expect(decodeGoalConfirmation(refutedRaw, 'goal-1', wsOk).ok).toBe(false)
-
-    // Fails closed when verification_run_id or request_id is absent (never fabricates req-/run-)
-    const missingRunId = {
-      ...validRaw,
-      verification: {
-        goal_id: 'goal-1',
-        completion: {
-          state: 'proof_proven',
-          verdict: { ...validRaw.verification.completion.verdict, verification_run_id: '' },
-        },
-      },
-    }
-    expect(decodeGoalConfirmation(missingRunId, 'goal-1', wsOk).ok).toBe(false)
-  })
-
   it('Goal creation validation enforces measure and non-empty procedure per constitution.xml', () => {
     const missingProc = validateNewGoalInput({
       title: 'Ship renewal',
@@ -660,17 +584,12 @@ describe('workspaces/work', () => {
     expect(checkTaskGoalLinkable(tasks[4]!)).toEqual({ ok: false, error: 'Task_finished' })
   })
 
-  it('Goals tab decodes nested proof_proven verdict + /health runtime_instance_id, scopes verifications strictly to linkedTasks, and dispatches confirmation via TargetLockedAction', async () => {
+  it('Goals tab scopes verifications strictly to linkedTasks and opens a linked Task', async () => {
     const onNavigate = vi.fn()
     const onInspect = vi.fn()
-    const postCalls: { url: string; body: unknown }[] = []
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url === '/api/v1/goals/confirmation' && init?.method === 'POST') {
-        postCalls.push({ url, body: JSON.parse(String(init.body)) })
-        return jsonResponse({ ok: true })
-      }
       if (isGoalsVerificationRead(url, init)) {
         return gqlVerificationRequests({
           requests: [
@@ -697,7 +616,6 @@ describe('workspaces/work', () => {
           gqlGoal({
             id: 'goal-1',
             title: 'Finish Layer 6 Work & Knowledge',
-            phase: 'AWAITING_CONFIRMATION',
             priority: 1,
             condition: 'All Work & Knowledge tests pass',
             procedure: 'Run pnpm --dir dashboard test',
@@ -713,34 +631,6 @@ describe('workspaces/work', () => {
             ],
           }),
         ])
-      }
-      if (url.startsWith('/health')) {
-        return jsonResponse({
-          build: { runtime_instance_id: 'inst-real-777' },
-          paths: { effective_base_path: '/ws/masc', effective_masc_root: '/ws/masc/.masc' },
-        })
-      }
-      if (url.startsWith('/api/v1/goals/confirmation')) {
-        return jsonResponse({
-          inspection_operator_id: 'op-1',
-          goal: { id: 'goal-1', phase: 'Awaiting_confirmation' },
-          verification: {
-            goal_id: 'goal-1',
-            completion: {
-              state: 'proof_proven',
-              verdict: {
-                outcome: 'proven',
-                reason: null,
-                request_id: 'conf-req-1',
-                verification_run_id: 'vrun-9',
-                criterion: { revision: 'crev-7' },
-                authority: { kind: 'system_llm_agent', actor: 'verifier-agent' },
-                evidence: '574/574 tests green',
-                recorded_at: '2026-11-24T06:00:00Z',
-              },
-            },
-          },
-        })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -763,32 +653,6 @@ describe('workspaces/work', () => {
     expect(submissions.textContent).toContain('report.pdf')
     expect(submissions.textContent).toContain('Submitted snapshot is unreadable')
     expect(submissions.textContent).not.toContain('제출된 근거 없음')
-
-    const tla = container.querySelector('.tla')
-    expect(tla).not.toBeNull()
-    expect(tla!.getAttribute('data-locked')).toBe('false')
-    expect(tla!.getAttribute('data-request-id')).toBe('conf-req-1')
-    expect(tla!.getAttribute('data-revision')).toBe('crev-7')
-
-    // Confirm sends real runtime_instance_id + real verification IDs (never synthetic fallbacks)
-    const confirmBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('최종 완료 확정 (Confirm Completion)'),
-    ) as HTMLButtonElement
-    expect(confirmBtn).toBeDefined()
-    confirmBtn.click()
-    await flushUi()
-    expect(postCalls[0]).toEqual({
-      url: '/api/v1/goals/confirmation',
-      body: {
-        goal_id: 'goal-1',
-        criterion_revision: 'crev-7',
-        request_id: 'conf-req-1',
-        verification_run_id: 'vrun-9',
-        expected_operator_id: 'op-1',
-        expected_runtime_instance_id: 'inst-real-777',
-        expected_workspace: { base_path: '/ws/masc', masc_root: '/ws/masc/.masc' },
-      },
-    })
 
     // Clicking linked task jumps to /work/tasks/task-42
     const taskButtons = [...container.querySelectorAll('button')].filter((b) =>
@@ -1473,14 +1337,14 @@ describe('workspaces/work', () => {
         procedure: 'Invalidate the read before the transition',
       })
     let tree = [goal('goal-selected'), goal('goal-other')]
-    let finishHealth!: (response: Response) => void
-    const health = new Promise<Response>((resolve) => { finishHealth = resolve })
+    let finishPaths!: (response: Response) => void
+    const paths = new Promise<Response>((resolve) => { finishPaths = resolve })
     const writes: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isGoalsVerificationRead(url, init)) return gqlVerificationRequests()
+      if (isWorkspacePathsRead(url, init)) return (await paths).clone()
       if (url.startsWith('/graphql')) return gqlGoals(tree)
-      if (url.startsWith('/health')) return (await health).clone()
       if (init?.method === 'POST') writes.push(url)
       return jsonResponse({})
     }) as typeof fetch
@@ -1491,10 +1355,7 @@ describe('workspaces/work', () => {
     const pause = [...transition.querySelectorAll('button')].find((button) => button.textContent?.trim() === '일시정지')!
     pause.click()
     resourceCache.invalidateTopic('goals')
-    finishHealth(jsonResponse({
-      build: { runtime_instance_id: 'test-instance' },
-      paths: { effective_base_path: '/ws/masc', effective_masc_root: '/ws/masc/.masc' },
-    }))
+    finishPaths(workspacePathsReply('/ws/masc'))
     await flushUi()
     expect(writes).toEqual([])
     expect(container.textContent).toContain('목표 정보가 변경되었습니다.')
@@ -1505,7 +1366,7 @@ describe('workspaces/work', () => {
     expect(container.querySelector('[aria-label="목표 목록"]')?.textContent).toContain('goal-other')
   })
 
-  it('Goals tab allows Worker reads & member mutations while skipping Admin-only /api/v1/goals/confirmation, and denies Player all fetches', async () => {
+  it('Goals tab allows Worker reads & member mutations without the confirm button, and denies Player all fetches', async () => {
     authSession.value = makeSignedInSession({ role: 'worker' })
     const fetchedUrls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1534,13 +1395,12 @@ describe('workspaces/work', () => {
     await flushUi()
 
     expect(fetchedUrls.some((u) => isGoalsVerificationRead(u))).toBe(true)
-    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/goals/confirmation'))).toBe(false)
     expect(container.querySelector('[aria-label="목표 단계 전환"]')).not.toBeNull()
     expect(container.textContent).toContain('+ 새 목표')
     expect(container.textContent).toContain('Unified RBAC Goal')
     expect([...container.querySelectorAll('button')].some((b) => b.textContent?.includes('최종 완료 확정'))).toBe(false)
 
-    // Player cannot write or fetch admin goal confirmation
+    // Player cannot write or fetch
     fetchedUrls.length = 0
     render(null, { container })
     resourceCache.clearAll()
@@ -1597,7 +1457,7 @@ describe('workspaces/work', () => {
       expect(verdicts?.textContent).toContain('이 서버는 검증 대기열을 제공하지 않습니다.')
       expect(verdicts?.querySelector('button')).toBeNull()
       expect(container.querySelector('[aria-label="목표 단계 전환"]')).toBeNull()
-      expect(container.querySelector('[aria-label="목표 최종 완료 확인"]')).toBeNull()
+      expect(container.textContent).not.toContain('최종 완료 확정')
 
       render(null, { container })
       render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-observed" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -1613,8 +1473,7 @@ describe('workspaces/work', () => {
       expect(calls.some(({ url }) =>
         isGoalsVerificationRead(url)
         || isTaskVerificationsRead(url)
-        || url.startsWith('/api/v1/verification/requests')
-        || url.startsWith('/api/v1/goals/confirmation'),
+        || url.startsWith('/api/v1/verification/requests'),
       )).toBe(false)
       // The goals GraphQL query exceeds the GET URL limit and arrives as a
       // read-only POST; every other call must stay GET.
@@ -2990,7 +2849,7 @@ describe('workspaces/work', () => {
     expect(container.textContent).toContain('Keeper 질문 불러오는 중')
   })
 
-  it('Unified Inbox lets Workers read HITL queues read-only (0x /goals/confirmation or /health) and blocks Player with zero fetches', async () => {
+  it('Unified Inbox lets Workers read HITL queues read-only and blocks Player with zero fetches', async () => {
     authSession.value = makeSignedInSession({ role: 'worker' })
     const fetchedUrls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -3027,8 +2886,6 @@ describe('workspaces/work', () => {
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/keepers/asks'))).toBe(false)
     expect(fetchedUrls.some(isDashboardGateRead)).toBe(true)
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/dashboard/gate'))).toBe(false)
-    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/goals/confirmation'))).toBe(false)
-    expect(fetchedUrls.some((u) => u.startsWith('/health'))).toBe(false)
     expect(container.textContent).toContain('Awaiting Confirmation Goal')
     expect(container.querySelector('[data-testid="inbox-answer-locked"]')?.textContent).toBe(ADMIN_DECISION_LOCKED)
 
@@ -3171,9 +3028,7 @@ describe('workspaces/work', () => {
       if (isCandleTabLedgerRead(input, init)) {
         return jsonResponse({ data: { candleLedger: samplePayload } })
       }
-      if (url === '/health') {
-        return jsonResponse({ paths: { effective_base_path: '/work', effective_masc_root: '/work/.masc' } })
-      }
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/work')
       if (isGoalCandleObservationRead(input, init)) {
         const parsed = parseGraphqlRequest(input, init)
         expect(parsed?.vars.expectedMascRoot).toBe('/work/.masc')
@@ -3838,10 +3693,9 @@ describe('workspaces/work', () => {
   })
 
   it.each([
-    { kind: 'tool', first: 'tool-a', next: 'tool-b', button: '승인 (Approve)' },
-    { kind: 'gate', first: 'gate-a', next: 'gate-b', button: '승인 (Approve)' },
-    { kind: 'goal', first: 'goal-a', next: 'goal-b', button: '목표 완료 최종 확정 (Confirm)' },
-  ])('a second press does not answer the $kind request that took the place of the answered one', async ({ kind, first, next, button }) => {
+    { kind: 'tool', first: 'tool-a', next: 'tool-b' },
+    { kind: 'gate', first: 'gate-a', next: 'gate-b' },
+  ])('a second press does not answer the $kind request that took the place of the answered one', async ({ kind, first, next }) => {
     const clock = stillClock()
     const answered: string[] = []
     const waiting = (of: string) => kind === of ? [first, next].filter((id) => !answered.includes(id)) : []
@@ -3849,7 +3703,7 @@ describe('workspaces/work', () => {
       const url = String(input)
       if (init?.method === 'POST' && !url.startsWith('/graphql')) {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
-        answered.push(String(body.approval_id ?? body.goal_id ?? body.id))
+        answered.push(String(body.approval_id ?? body.id))
         return jsonResponse({ ok: true, settled: true })
       }
       if (isKeeperToolApprovalsRead(url)) {
@@ -3872,39 +3726,13 @@ describe('workspaces/work', () => {
           }),
         })
       }
-      if (url.startsWith('/graphql')) {
-        return gqlPlanning(waiting('goal').map((id) => gqlGoal({ id, title: id, phase: 'AWAITING_CONFIRMATION', criterionRevision: `rev-${id}` })))
-      }
-      if (url.startsWith('/health')) {
-        return jsonResponse({
-          build: { runtime_instance_id: 'instance-1' },
-          paths: { effective_base_path: '/ws/a', effective_masc_root: '/ws/a/.masc' },
-        })
-      }
-      if (url.startsWith('/api/v1/goals/confirmation')) {
-        const goalId = new URL(url, 'http://localhost').searchParams.get('goal_id')!
-        return jsonResponse({
-          inspection_operator_id: 'operator-1',
-          goal: { id: goalId, phase: 'Awaiting_confirmation' },
-          verification: {
-            goal_id: goalId,
-            completion: {
-              state: 'proof_proven',
-              verdict: {
-                outcome: 'proven', reason: null, request_id: `request-${goalId}`, verification_run_id: `run-${goalId}`,
-                criterion: { revision: `rev-${goalId}` }, authority: { kind: 'system_llm_agent', actor: 'verifier-agent' },
-                evidence: 'The report opens again.', recorded_at: '2026-11-24T06:00:00Z',
-              },
-            },
-          },
-        })
-      }
+      if (url.startsWith('/graphql')) return gqlPlanning([])
       return jsonResponse({ goals: [] })
     }) as typeof fetch
     authSession.value = makeSignedInSession({ role: 'admin' })
     render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const decide = () => [...container.querySelectorAll<HTMLButtonElement>('.md-detail button')]
-      .find((candidate) => candidate.textContent?.includes(button))
+      .find((button) => button.textContent?.includes('승인 (Approve)'))
     const ready = (id: string) => vi.waitFor(() => {
       expect(container.querySelector('.md-detail .wk-heading')?.textContent).toBe(id)
       expect(decide()?.disabled).toBe(false)
@@ -4120,127 +3948,6 @@ describe('workspaces/work', () => {
     } finally {
       await act(async () => { viewportWidth.value = width })
     }
-  })
-
-  it('retains Goal Confirmation evidence across stale/loading revalidation and clears it on authoritative rejection', async () => {
-    let goalCalls = 0
-    let confirmCalls = 0
-    let resolveSecondGoals!: (r: Response) => void
-    let resolveSecondConfirm!: (r: Response) => void
-    const goalPayload = {
-      data: {
-        goals: {
-          __typename: 'GoalsSnapshot',
-          goals: [
-            gqlGoal({
-              id: 'g-await-1',
-              title: 'Stable confirmation goal',
-              phase: 'AWAITING_CONFIRMATION',
-              priority: 1,
-              condition: 'All invariants green',
-              procedure: 'Check evidence without layout collapse',
-              criterionRevision: 'crev-501',
-              criterionReview: { __typename: 'GoalCriterionReviewViable', reason: 'Testable' },
-            }),
-          ],
-        },
-      },
-    }
-    const confirmationPayload = {
-      inspection_operator_id: 'op-1',
-      goal: { id: 'g-await-1', phase: 'Awaiting_confirmation' },
-      verification: {
-        goal_id: 'g-await-1',
-        completion: {
-          state: 'proof_proven',
-          verdict: {
-            outcome: 'proven',
-            reason: null,
-            request_id: 'vr-501',
-            verification_run_id: 'vrun-501',
-            criterion: { revision: 'crev-501' },
-            authority: { kind: 'system_llm_agent', actor: 'verifier-exact' },
-            evidence: 'Persistent confirmation evidence body',
-            recorded_at: '2026-11-26T06:00:00Z',
-          },
-        },
-      },
-    }
-    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (isGoalsVerificationRead(url, init)) {
-        return Promise.resolve(gqlVerificationRequests())
-      }
-      if (url.startsWith('/graphql')) {
-        goalCalls += 1
-        if (goalCalls === 1) return Promise.resolve(jsonResponse(goalPayload))
-        return new Promise<Response>((resolve) => { resolveSecondGoals = resolve })
-      }
-      if (url.startsWith('/health')) {
-        return Promise.resolve(jsonResponse({
-          build: { runtime_instance_id: 'inst-501' },
-          paths: { effective_base_path: '/ws/masc', effective_masc_root: '/ws/masc/.masc' },
-        }))
-      }
-      if (url.startsWith('/api/v1/goals/confirmation')) {
-        confirmCalls += 1
-        if (confirmCalls === 1) return Promise.resolve(jsonResponse(confirmationPayload))
-        return new Promise<Response>((resolve) => { resolveSecondConfirm = resolve })
-      }
-      return Promise.resolve(jsonResponse({}))
-    })
-
-    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await flushUi()
-
-    expect(container.textContent).toContain('Persistent confirmation evidence body')
-    const confirmBtn = () => [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.includes('최종 완료 확정'))
-    expect(confirmBtn()?.disabled).toBe(false)
-
-    // 1. The stream came back maybe behind -> goal list becomes stale while refetching.
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    rereadMountedViews()
-    await vi.advanceTimersByTimeAsync(READ_LATE_AFTER_MS - 1)
-
-    // Evidence stays mounted without collapsing and Confirm disables at once.
-    expect(container.textContent).toContain('Persistent confirmation evidence body')
-    expect(confirmBtn()?.disabled).toBe(true)
-    expect(container.textContent).toContain('증거 · 마지막 조회')
-    // The list says so itself only once the re-read has stayed out.
-    const listState = () => container.querySelector('.wk-pane-col [data-testid="read-state"]')
-    expect(listState()).toBeNull()
-    await vi.advanceTimersByTimeAsync(1)
-    vi.useRealTimers()
-    await flushUi()
-    expect(listState()?.textContent).toContain('마지막 조회')
-
-    // 2. Goal list resolves -> confirmation starts reloading while evidence stays mounted.
-    resolveSecondGoals(jsonResponse(goalPayload))
-    await flushUi()
-    expect(container.textContent).toContain('Persistent confirmation evidence body')
-    expect(container.textContent).toContain('증거 확인 중')
-    expect(confirmBtn()?.disabled).toBe(true)
-
-    // 3. Authoritative proof_refuted clears prior proof_proven evidence immediately (fail closed).
-    resolveSecondConfirm(jsonResponse({
-      ...confirmationPayload,
-      verification: {
-        goal_id: 'g-await-1',
-        completion: {
-          state: 'proof_refuted',
-          verdict: {
-            ...confirmationPayload.verification.completion.verdict,
-            outcome: 'refuted',
-            reason: 'Verification failed on rerun',
-          },
-        },
-      },
-    }))
-    await flushUi()
-    expect(container.textContent).not.toContain('Persistent confirmation evidence body')
-    expect(confirmBtn()).toBeUndefined()
-    expect(container.querySelector('[role="alert"]')).not.toBeNull()
   })
 
   function goalsFetch(tree: readonly { id: string; title: string; phase: 'EXECUTING' | 'COMPLETED' }[]) {
@@ -5717,21 +5424,7 @@ describe('workspaces/work', () => {
       const url = String(input)
       seenUrls.push(url)
       const asked = graphqlOperation(url, init)
-      if (graphqlOperation(url, init) === 'DashboardShellPathsQuery') {
-        return jsonResponse({
-          data: {
-            dashboardShell: {
-              paths: { effectiveBasePath: '/ws/worker', effectiveMascRoot: '/ws/worker/.masc' },
-            },
-          },
-        })
-      }
-      if (url === '/health') {
-        return jsonResponse({
-          paths: { effective_base_path: '/ws/admin', effective_masc_root: '/ws/admin/.masc' },
-          runtime_instance_id: 'rt-admin-1',
-        })
-      }
+      if (isWorkspacePathsRead(url, init)) return workspacePathsReply('/ws/masc')
       if (url === '/mcp' && init?.method === 'POST') {
         const rpc = JSON.parse(String(init.body)) as { id?: unknown }
         return jsonResponse({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: '{"ok":true}' }] } })
@@ -5787,22 +5480,14 @@ describe('workspaces/work', () => {
       return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch
 
-    // 1. Worker readWorkspacePrecondition reads Query.dashboardShell (CanReadState), never /health
+    // 1. Worker readWorkspacePrecondition reads Query.dashboardShell (CanReadState)
     authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-worker-mcp' })
     const workerPre = await readWorkspacePrecondition()
     expect(workerPre.ok).toBe(true)
     if (workerPre.ok) {
-      expect(workerPre.value.base_path).toBe('/ws/worker')
-      expect(workerPre.value.masc_root).toBe('/ws/worker/.masc')
-      expect(workerPre.value.runtime_instance_id).toBeNull()
+      expect(workerPre.value).toEqual({ base_path: '/ws/masc', masc_root: '/ws/masc/.masc' })
     }
-    expect(seenUrls.some((u) => graphqlOperation(u) === 'DashboardShellPathsQuery')).toBe(true)
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/shell'))).toBe(false)
-    expect(seenUrls.some((u) => u.startsWith('/health'))).toBe(false)
-
-    // Worker fails closed when requireRuntimeInstanceId is requested
-    const workerReqId = await readWorkspacePrecondition(undefined, { requireRuntimeInstanceId: true })
-    expect(workerReqId.ok).toBe(false)
+    expect(seenUrls.some((u) => isWorkspacePathsRead(u))).toBe(true)
 
     // Worker can call unified POST /mcp (D3)
     const workerMcp = await callMcpToolViaCore('masc_add_task', { title: 'Test' })
@@ -5812,7 +5497,6 @@ describe('workspaces/work', () => {
     seenUrls.length = 0
     render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" entityId="goal-rbac-1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(10)
-    expect(seenUrls.some((u) => u.includes('/api/v1/goals/confirmation'))).toBe(false)
     expect([...container.querySelectorAll('button')].some((b) => b.textContent?.includes('최종 완료 확정'))).toBe(false)
 
     seenUrls.length = 0
@@ -5821,7 +5505,6 @@ describe('workspaces/work', () => {
     render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="candle" entityId="goal-rbac-1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(10)
     expect(seenUrls.some((u) => isGoalCandleObservationRead(u))).toBe(false)
-    expect(seenUrls.some((u) => u.startsWith('/health'))).toBe(false)
     expect(container.querySelector('[data-testid="candle-goal-admin-locked"]')).not.toBeNull()
     expect(container.querySelector('input[aria-label="Goal Candle 조회 ID"]')).toBeNull()
     expect(container.textContent).not.toContain('보류 확인')
@@ -5893,9 +5576,6 @@ describe('workspaces/work', () => {
           gqlGoal({ id: 'goal-local-1', title: 'Local Goal', phase: 'AWAITING_CONFIRMATION', priority: 1 }),
         ])
       }
-      if (url.startsWith('/api/v1/goals/confirmation')) {
-        return jsonResponse({ goal_id: 'goal-local-1', verification: { completion: { verdict: 'pass' } } })
-      }
       return jsonResponse({})
     }) as typeof fetch
 
@@ -5940,11 +5620,11 @@ describe('workspaces/work', () => {
   it('readWorkspacePrecondition isolates caller AbortSignal from the shared resourceCache flight', async () => {
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'admin' })
-    let resolveHealth!: (res: Response) => void
+    let resolvePaths!: (res: Response) => void
     let receivedSignal: AbortSignal | undefined
     globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       receivedSignal = init?.signal ?? undefined
-      return new Promise<Response>((resolve) => { resolveHealth = resolve })
+      return new Promise<Response>((resolve) => { resolvePaths = resolve })
     }) as typeof fetch
 
     const caller1 = new AbortController()
@@ -5959,15 +5639,8 @@ describe('workspaces/work', () => {
     // Caller 1 abort must NOT abort the shared cache flight
     expect(receivedSignal?.aborted).toBe(false)
 
-    resolveHealth(jsonResponse({
-      paths: { effective_base_path: '/ws/a', effective_masc_root: '/ws/a/.masc' },
-    }))
-    const r2 = await p2
-    expect(r2.ok).toBe(true)
-    if (r2.ok) {
-      expect(r2.value.base_path).toBe('/ws/a')
-      expect(r2.value.masc_root).toBe('/ws/a/.masc')
-    }
+    resolvePaths(workspacePathsReply('/ws/a'))
+    expect(await p2).toEqual({ ok: true, value: { base_path: '/ws/a', masc_root: '/ws/a/.masc' } })
     expect(resourceCache.observe('work:workspace-precondition').value.kind).toBe('value')
   })
   it('Scheduled Automation shows prune button for Admin, calls POST /api/v1/dashboard/schedule/prune, refreshes, and toasts', async () => {

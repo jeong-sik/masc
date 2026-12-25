@@ -88,10 +88,6 @@ let expect_error (result : Tool_result.result option) =
    mirror:{status, goal_count}, reset_step}] on every goal tool, with failure
    class [Dependency_unavailable], and never a [goals] member. *)
 
-let confirmation_error_to_string =
-  Server_routes_http_routes_verification.For_testing.confirmation_error_to_string
-;;
-
 let expect_unavailable (result : Tool_result.result option) =
   match result with
   | Some ((Tool_result.Failed { class_ = Tool_result.Dependency_unavailable; message; _ }) as failure) ->
@@ -1338,51 +1334,31 @@ let test_goal_completion_ignores_metric_text () =
   check string "proof completes the goal" "awaiting_confirmation"
     (transition_phase (prove_complete config goal.id))
 ;;
-let test_memory_confirmation_reports_backend_unavailable () =
+let current_proof config ~goal_id =
+  match Goal_verification.get_record_authoritative config ~goal_id with
+  | Ok (Some {completion = Goal_verification.Proof_proven verdict; _}) -> verdict
+  | Ok (Some {completion = Goal_verification.Completion_idle | Goal_verification.Proof_pending _
+                         | Goal_verification.Proof_refuted _ | Goal_verification.Human_confirmed _; _})
+  | Ok None | Error _ -> fail "missing current proof"
+;;
+
+let test_memory_confirmation_is_refused () =
   with_workspace @@ fun config ->
   let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Proof backend unavailable"
     ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"observed artifacts" () with
     | Ok value -> value | Error error -> fail (Goal_store.write_error_to_string error) in
   ignore (request_complete config goal.id);
   ignore (prove_complete config goal.id);
-  let verdict = match Goal_verification.get_record_authoritative config ~goal_id:goal.id with
-    | Ok (Some {completion = Goal_verification.Proof_proven verdict; _}) -> verdict
-    | Ok (Some {completion = Goal_verification.Completion_idle | Goal_verification.Proof_pending _
-                           | Goal_verification.Proof_refuted _ | Goal_verification.Human_confirmed _; _})
-    | Ok None | Error _ -> fail "missing current proof" in
+  let verdict = current_proof config ~goal_id:goal.id in
   let primary = Goal_verification.verifications_path config in
   let primary_before = Fs_compat.load_file primary in
   let goal_path = Goal_store.goals_path config in
   let goal_before = Fs_compat.load_file goal_path in
-  let backend = Backend.Memory.create () in
-  let memory = {config with Workspace_utils.backend = Workspace_utils.Memory backend} in
-  let expect_status label expected result =
-    let status, _ = Server_routes_http_routes_verification.goal_confirmation_response result in
-    check bool label true (status = expected) in
-  let read target =
-    let req = Httpun.Request.create `GET target in
-    Server_routes_http_routes_verification.read_goal_confirmation
-      ~config:memory ~operator_id:"operator" req in
-  expect_status "Memory GET is a service failure" `Service_unavailable
-    (read ("/api/v1/goals/confirmation?goal_id=" ^ goal.id));
-  expect_status "missing GET input remains a caller error" `Bad_request
-    (read "/api/v1/goals/confirmation");
-  expect_status "unknown GET Goal remains a caller error" `Bad_request
-    (read "/api/v1/goals/confirmation?goal_id=missing-goal");
-  let workspace = `Assoc ["base_path", `String (Unix.realpath config.base_path);
-                          "masc_root", `String (Unix.realpath (Workspace.masc_dir config))] in
-  let fields = ["goal_id", `String goal.id; "criterion_revision", `String goal.criterion_revision;
-    "request_id", `String verdict.request_id; "verification_run_id", `String verdict.verification_run_id;
-    "expected_workspace", workspace; "expected_operator_id", `String "operator";
-    "expected_runtime_instance_id", `String Build_identity.runtime_instance_id] in
-  let post fields =
-    Server_routes_http_routes_verification.For_testing.commit_goal_confirmation_json
-      ~config:memory ~operator_id:"operator" (`Assoc fields) in
-  expect_status "Memory POST is a service failure" `Service_unavailable (post fields);
-  expect_status "invalid POST input remains a caller error" `Bad_request
-    (post (List.remove_assoc "request_id" fields));
-  expect_status "unknown POST Goal remains a caller error" `Bad_request
-    (post (("goal_id", `String "missing-goal") :: List.remove_assoc "goal_id" fields));
+  let memory = {config with Workspace_utils.backend = Workspace_utils.Memory (Backend.Memory.create ())} in
+  (match Workspace_goals.confirm_completion memory ~goal_id:goal.id ~operator_id:"operator"
+     ~criterion_revision:goal.criterion_revision ~request_id:verdict.request_id
+     ~verification_run_id:verdict.verification_run_id with
+   | Error _ -> () | Ok _ -> fail "a Memory backend cannot hold proof authority");
   check string "confirmation leaves the proof unchanged" primary_before (Fs_compat.load_file primary);
   check string "confirmation leaves the Goal unchanged" goal_before (Fs_compat.load_file goal_path)
 ;;
@@ -1395,42 +1371,11 @@ let test_operator_confirmation_binds_current_proof () =
   ignore (request_complete config goal.id);
   check string "verifier cannot complete" "awaiting_confirmation"
     (transition_phase (prove_complete config goal.id));
-  let verdict = match Goal_verification.get_record_authoritative config ~goal_id:goal.id with
-    | Ok (Some {completion = Goal_verification.Proof_proven verdict; _}) -> verdict
-    | _ -> fail "missing current proof" in
-  let workspace = `Assoc ["base_path", `String (Unix.realpath config.base_path);
-                          "masc_root", `String (Unix.realpath (Workspace.masc_dir config))] in
+  let verdict = current_proof config ~goal_id:goal.id in
   let confirm ?(request_id=verdict.request_id) ?(run_id=verdict.verification_run_id)
-      ?(operator_id="authenticated-operator") ?expected_operator_id ?(expected_workspace=workspace) () =
-    let expected_operator_id = Option.value expected_operator_id ~default:operator_id in
-    Server_routes_http_routes_verification.For_testing.commit_goal_confirmation_json
-      ~config ~operator_id (`Assoc ["goal_id", `String goal.id;
-        "criterion_revision", `String goal.criterion_revision; "request_id", `String request_id;
-        "verification_run_id", `String run_id; "expected_workspace", expected_workspace;
-        "expected_operator_id", `String expected_operator_id;
-        "expected_runtime_instance_id", `String Build_identity.runtime_instance_id]) in
-  let required_fields = ["goal_id", `String goal.id; "criterion_revision", `String goal.criterion_revision;
-    "request_id", `String verdict.request_id; "verification_run_id", `String verdict.verification_run_id;
-    "expected_operator_id", `String "authenticated-operator";
-    "expected_runtime_instance_id", `String Build_identity.runtime_instance_id] in
-  let refused fields =
-    match Server_routes_http_routes_verification.For_testing.commit_goal_confirmation_json
-      ~config ~operator_id:"authenticated-operator" (`Assoc fields) with
-    | Error _ -> () | Ok _ -> fail "invalid workspace binding accepted" in
-  refused required_fields;
-  refused (("expected_workspace", workspace) :: List.remove_assoc "expected_operator_id" required_fields);
-  refused (("expected_workspace", workspace) :: List.remove_assoc "expected_runtime_instance_id" required_fields);
-  refused (("expected_workspace", workspace) :: ("expected_runtime_instance_id", `String "different-instance") ::
-    List.remove_assoc "expected_runtime_instance_id" required_fields);
-  refused (("expected_workspace", `Null) :: required_fields);
-  refused (("expected_workspace", workspace) :: ("expected_workspace", workspace) :: required_fields);
-  (match confirm ~expected_workspace:(`Assoc ["base_path", `String "/different"; "masc_root", `String "/different/.masc"]) () with
-   | Error _ -> () | Ok _ -> fail "foreign workspace accepted");
-  (match confirm ~operator_id:"different-operator" ~expected_operator_id:"authenticated-operator" () with
-   | Error _ -> () | Ok _ -> fail "different inspection operator accepted");
-  (match Goal_verification.get_record_authoritative config ~goal_id:goal.id with
-   | Ok (Some {completion = Goal_verification.Proof_proven _; _}) -> ()
-   | _ -> fail "refused workspace binding changed the proof");
+      ?(operator_id="authenticated-operator") () =
+    Workspace_goals.confirm_completion config ~goal_id:goal.id ~operator_id
+      ~criterion_revision:goal.criterion_revision ~request_id ~verification_run_id:run_id in
   (match confirm ~request_id:"another-request" () with
    | Error _ -> () | Ok _ -> fail "stale request accepted");
   (match confirm ~run_id:"another-run" () with
@@ -1440,10 +1385,12 @@ let test_operator_confirmation_binds_current_proof () =
   (match Goal_verification.record_human_confirmation config ~goal_id:goal.id verdict
       ~operator_id:"authenticated-operator" with
    | Ok _ -> () | Error detail -> fail detail);
-  let first = match confirm ~operator_id:"another-operator" () with
-    | Ok json -> json | Error detail -> fail (confirmation_error_to_string detail) in
-  check string "operator confirmation completes" "completed"
-    Yojson.Safe.Util.(member "goal" first |> member "phase" |> to_string);
+  let confirmed ?operator_id () =
+    match confirm ?operator_id () with
+    | Ok goal -> goal, Goal_verification.get_record_authoritative config ~goal_id:goal.id
+    | Error error -> fail (Goal_store.write_error_to_string error) in
+  let first = confirmed ~operator_id:"another-operator" () in
+  check string "operator confirmation completes" "completed" (Goal_phase.to_string (fst first).phase);
   let history_path = Filename.concat (Workspace_utils.masc_dir config) "goal_events.jsonl" in
   let history = Fs_compat.load_file history_path in
   let completion_events = String.split_on_char '\n' history
@@ -1453,20 +1400,9 @@ let test_operator_confirmation_binds_current_proof () =
    | [event] -> check string "crash retry event credits persisted first operator" "authenticated-operator"
        Yojson.Safe.Util.(member "payload" event |> member "actor" |> member "id" |> to_string)
    | _ -> fail "expected one completion event");
-  let second_operator = Workspace_goals.confirm_completion config ~goal_id:goal.id
-    ~operator_id:"another-operator" ~criterion_revision:goal.criterion_revision
-    ~request_id:verdict.request_id ~verification_run_id:verdict.verification_run_id in
-  (match second_operator with
-   | Ok json -> check bool "retry never rewrites original operator attribution" true
-       Yojson.Safe.Util.(member "goal" first = member "goal" json && member "verification" first = member "verification" json)
-   | Error error -> fail (Goal_store.write_error_to_string error));
-  (match Server_routes_http_routes_verification.For_testing.commit_goal_confirmation_json
-    ~config ~operator_id:"credential-owner" (`Assoc ["actor", `String "human"] ) with
-   | Error _ -> () | Ok _ -> fail "body actor impersonation accepted");
-  let second = match confirm () with
-    | Ok json -> json | Error detail -> fail (confirmation_error_to_string detail) in
-  check bool "exact confirmation replay preserves timestamp and identity" true
-    Yojson.Safe.Util.(member "goal" first = member "goal" second && member "verification" first = member "verification" second);
+  List.iter (fun (label, again) -> check bool label true (first = again))
+    ["retry never rewrites original operator attribution", confirmed ~operator_id:"another-operator" ();
+     "exact confirmation replay preserves timestamp and identity", confirmed ()];
   check string "retries emit no duplicate confirmation event" history (Fs_compat.load_file history_path);
   (match Goal_verification.reopen_goal config ~goal_id:goal.id ~actor:(Goal_event_row.Person "operator") ~note:None with
    | Ok _ -> () | Error detail -> fail detail);
@@ -1490,10 +1426,7 @@ let goal_awaiting_confirmation config title =
   ignore (request_complete config goal.id);
   check string "the verifier proves it" "awaiting_confirmation"
     (transition_phase (prove_complete config goal.id));
-  let verdict = match Goal_verification.get_record_authoritative config ~goal_id:goal.id with
-    | Ok (Some {completion = Goal_verification.Proof_proven verdict; _}) -> verdict
-    | _ -> fail "missing current proof" in
-  goal, verdict
+  goal, current_proof config ~goal_id:goal.id
 ;;
 
 let confirm_with ?after_confirmation config (goal : Goal_store.goal)
@@ -1504,7 +1437,7 @@ let confirm_with ?after_confirmation config (goal : Goal_store.goal)
 ;;
 
 let phase_of_confirmation = function
-  | Ok json -> Yojson.Safe.Util.(member "goal" json |> member "phase" |> to_string)
+  | Ok (goal : Goal_store.goal) -> Goal_phase.to_string goal.phase
   | Error error -> fail (Goal_store.write_error_to_string error)
 ;;
 
@@ -1564,8 +1497,8 @@ let () =
   run
     "goal_tools"
     [ ( "tool_workspace"
-      , [ test_case "Memory confirmation reports backend unavailable" `Quick
-            test_memory_confirmation_reports_backend_unavailable
+      , [ test_case "a Memory backend refuses the confirmation" `Quick
+            test_memory_confirmation_is_refused
         ; test_case "operator confirms exact current proof" `Quick test_operator_confirmation_binds_current_proof
         ; test_case "a confirmation step runs once the confirmation is recorded" `Quick
             test_confirmation_step_runs_once_the_confirmation_is_recorded

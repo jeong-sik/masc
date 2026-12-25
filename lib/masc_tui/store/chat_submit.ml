@@ -107,7 +107,7 @@ let start_btw_query ~now ~prompt (m : Model.t) =
             overlay = Some (Nav.Inline_action Nav.Btw_query);
             return_overlay = None;
             filter_focused = false;
-            btw_scroll_offset = 0;
+            dialog_scroll_offset = 0;
             modal_edit_cursor = 0;
           }
         in
@@ -139,22 +139,18 @@ let btw_max_scroll (m : Model.t) =
   match body_opt with
   | None -> 0
   | Some body ->
-      let overlay_h = max 0 (m.viewport.rows - 2) in
-      let w = min (max 0 (m.viewport.cols - 4)) 84 in
-      let desired_h =
-        min (max 13 (overlay_h * 65 / 100)) (max 7 (overlay_h - 4))
+      let overlay = Inline_card.overlay m in
+      let text =
+        Inline_card.text ~w:(Inline_card.width overlay)
+          ~h:(Inline_card.height overlay ~wanted:(Inline_card.reply_height overlay))
       in
-      let h = min (max 0 (overlay_h - 2)) desired_h in
-      let inner_w = if w >= 2 && h >= 2 then w - 2 else 0 in
-      let inner_h = if w >= 2 && h >= 2 then h - 2 else 0 in
-      if inner_w <= 0 || inner_h < 3 then 0
+      if text.h < 3 then 0
       else
-        let pad_x = if inner_w >= 48 then 2 else 1 in
-        let padded_w = max 1 (inner_w - (2 * pad_x)) in
-        let md_h = max 1 (inner_h - 2) in
         let theme = Theme.of_preset m.theme_preset in
         let scrubbed = Chat_secrets.scrub_secrets_in_text body in
-        Detail_text.markdown_max_scroll ~theme ~width:padded_w ~height:md_h scrubbed
+        (* The question and a line under it stay on the first two rows. *)
+        Detail_text.markdown_max_scroll ~theme ~width:text.w ~height:(text.h - 2)
+          scrubbed
 
 let queue_intro_rows (m : Model.t) ~keeper =
   let overview_rows =

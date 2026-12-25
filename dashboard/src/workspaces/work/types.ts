@@ -7,9 +7,6 @@ import { isRecord, isStringArray } from '../../lib/type-guards'
  *
  * Constitution invariants enforced here:
  * - Strict closed-sum `GoalPhase` decoder rejects any Goal object carrying a legacy `status` field.
- * - Strict `decodeGoalConfirmation()` reads `verification.completion.state === 'proof_proven'` ->
- *   `verdict.{request_id, verification_run_id, criterion.revision, authority.actor, evidence, recorded_at}`
- *   + `raw.inspection_operator_id` + server `runtime_instance_id` from `/health`, failing closed.
  * - Strict closed-sum `TaskStatus` with accurate mutually-consistent filter counts
  *   (`active = Claimed + InProgress`, eliminating contradictory active vs in_progress metrics).
  * - Goalless tasks may link to a Goal once; already-linked tasks are refused (`Already_assigned`).
@@ -27,14 +24,15 @@ import type {
   KeeperSummaryAttemptDisposition,
 } from '../../types/gate'
 import { goalPhaseSemanticTone } from '../../lib/goal-phase-tone'
+import type { AwaitingGoal } from './inbox-goals'
 import type { OutsideTextQuestion } from './outside-text-question'
 import { formatMilliCandleObserved } from '../../api/keeper-diagnostics'
 import type { GoalProof } from '../../types/core'
 import { ok, err, type Result } from '../../lib/result'
 import { decodeReviewObservation, type ReviewObservation } from '../../lib/review-observation'
 import { fetchDashboardShellPaths } from '../../api/dashboard-shell-paths'
-import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../core/auth'
-import { type ApiError, apiGet, apiMutateText, decodeFailed } from '../../core/transport'
+import { authSession, canAccessMemberWorkspace } from '../../core/auth'
+import { type ApiError, apiMutateText } from '../../core/transport'
 import { noticeNamesFor } from '../../core/observer-notice'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { asNonEmptyString, asString } from '../../lib/json-coerce'
@@ -43,48 +41,21 @@ export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
 
 export { normalizeWorkSubroute, type WorkSubroute } from './subroutes'
 
+/** The workspace a write means. The server refuses one that names another. */
 export interface ExpectedWorkspace {
   readonly base_path: string
   readonly masc_root: string
-}
-
-export interface WorkspacePreconditionSnapshot {
-  readonly base_path: string
-  readonly masc_root: string
-  readonly runtime_instance_id: string | null
 }
 
 // ── Safe Type Guards ──────────────────────────────────────────────────────
 
 // ── Workspace Precondition & MCP Tool Helper (Core Transport Only) ────────
 
-function extractRuntimeInstanceId(health: Record<string, unknown>): string | null {
-  const candidates: Record<string, unknown>[] = []
-  if (isRecord(health.build)) candidates.push(health.build)
-  if (isRecord(health.startup)) candidates.push(health.startup)
-  candidates.push(health)
-  for (const obj of candidates) {
-    const rid = asNonEmptyString(obj.runtime_instance_id) ?? asNonEmptyString(obj.instance_id)
-    if (rid) return rid
-  }
-  return null
-}
-
-/**
- * Reads authoritative `expected_workspace` (`effective_base_path`, `effective_masc_root`)
- * and (for Admin) `runtime_instance_id`.
- * - Admin (`canAccessAdmin`): reads `GET /health`, whose `build` names the
- *   `runtime_instance_id` that `Confirm_completion` needs.
- * - Worker (`canAccessMemberWorkspace` without Admin): reads the workspace paths from
- *   `Query.dashboardShell`.
- *   Fails closed if `requireRuntimeInstanceId` is requested by a non-Admin session.
- */
+/** Reads which workspace this dashboard shows, from `Query.dashboardShell`. */
 export async function readWorkspacePrecondition(
   signal?: AbortSignal,
-  opts?: { readonly requireRuntimeInstanceId?: boolean },
-): Promise<Result<WorkspacePreconditionSnapshot, ApiError>> {
-  const cur = authSession.peek()
-  if (!canAccessMemberWorkspace(cur)) {
+): Promise<Result<ExpectedWorkspace, ApiError>> {
+  if (!canAccessMemberWorkspace(authSession.peek())) {
     return err({
       kind: 'forbidden',
       status: null,
@@ -93,17 +64,7 @@ export async function readWorkspacePrecondition(
       retryable: false,
     })
   }
-  const isAdmin = canAccessAdmin(cur)
-  if (opts?.requireRuntimeInstanceId && !isAdmin) {
-    return err({
-      kind: 'forbidden',
-      status: null,
-      code: 'admin_only',
-      message: '런타임 인스턴스 확인은 관리자 전용입니다.',
-      retryable: false,
-    })
-  }
-  const abortedResult = (): Result<WorkspacePreconditionSnapshot, ApiError> =>
+  const abortedResult = (): Result<ExpectedWorkspace, ApiError> =>
     err({
       kind: 'aborted',
       status: null,
@@ -113,42 +74,17 @@ export async function readWorkspacePrecondition(
     })
   if (signal?.aborted) return abortedResult()
 
-  const cacheKey = isAdmin ? 'work:workspace-precondition' : 'work:workspace-precondition:member'
-
   // Decouple caller-scoped AbortSignal from the shared resourceCache flight so
   // one unmounting view cannot abort a shared fetch and leave the cache stuck.
-  const sharedFetch = resourceCache.fetch<WorkspacePreconditionSnapshot>(
-    cacheKey,
+  const sharedFetch = resourceCache.fetch<ExpectedWorkspace>(
+    'work:workspace-precondition',
     async (s) => {
-      if (!isAdmin) {
-        const res = await fetchDashboardShellPaths(s)
-        if (!res.ok) return res
-        return ok({
-          base_path: res.value.effective_base_path,
-          masc_root: res.value.effective_masc_root,
-          runtime_instance_id: null,
-        })
-      }
-      const res = await apiGet<Record<string, unknown>>('/health', { signal: s })
-      if (!res.ok) return res
-      const paths = isRecord(res.value.paths) ? res.value.paths : null
-      const basePath = paths
-        ? (asNonEmptyString(paths.effective_base_path) ?? asNonEmptyString(paths.base_path))
-        : null
-      const mascRoot = paths
-        ? (asNonEmptyString(paths.effective_masc_root) ?? asNonEmptyString(paths.masc_root))
-        : null
-      if (!basePath || !mascRoot) {
-        return err(decodeFailed('서버 /health 응답에서 작업 공간 경로(effective_base_path, effective_masc_root)를 확인하지 못했습니다.', 'missing_workspace_paths'))
-      }
-      return ok({
-        base_path: basePath,
-        masc_root: mascRoot,
-        runtime_instance_id: extractRuntimeInstanceId(res.value),
-      })
+      const res = await fetchDashboardShellPaths(s)
+      return res.ok
+        ? ok({ base_path: res.value.effective_base_path, masc_root: res.value.effective_masc_root })
+        : res
     },
-    // A Worker's paths come from the Shell, so a Shell notice marks them stale.
-    { ttlMs: 30_000, topics: isAdmin ? ['workspace', 'config'] : ['workspace', 'config', ...noticeNamesFor(['shell'])] },
+    { ttlMs: 30_000, topics: ['workspace', 'config', ...noticeNamesFor(['shell'])] },
   )
 
   let obs: Awaited<typeof sharedFetch> | null = null
@@ -176,10 +112,6 @@ export async function readWorkspacePrecondition(
     message: '작업 공간 경로를 확인할 수 없습니다.',
     retryable: true,
   })
-}
-
-export function toExpectedWorkspaceBody(snap: WorkspacePreconditionSnapshot): ExpectedWorkspace {
-  return { base_path: snap.base_path, masc_root: snap.masc_root }
 }
 
 const MCP_PROTOCOL_VERSION = '2026-07-28'
@@ -570,106 +502,6 @@ export function goalPhaseTone(phase: GoalPhase): 'ok' | 'info' | 'warn' | 'err' 
   return goalPhaseSemanticTone(phase)
 }
 
-/** Who committed a verdict, as the server stores `authority.kind`. */
-const COMPLETION_AUTHORITY_KINDS = ['system_llm_agent', 'human_operator'] as const
-export type CompletionAuthorityKind = (typeof COMPLETION_AUTHORITY_KINDS)[number]
-
-export interface GoalConfirmationEvidence {
-  readonly goalId: string
-  readonly phase: string
-  readonly criterionRevision: string
-  readonly requestId: string
-  readonly verificationRunId: string
-  readonly authorityKind: CompletionAuthorityKind
-  readonly actor: string
-  readonly evidence: string
-  readonly recordedAt: string
-  readonly inspectionOperatorId: string
-  readonly runtimeInstanceId: string
-  readonly workspace: ExpectedWorkspace
-}
-
-/**
- * Strictly decodes `GET /api/v1/goals/confirmation` matching `lib/goal/goal_verification.ml:80-125,212-222`
- * and `lib/server/server_routes_http_routes_verification.ml:170-216`:
- * - Requires non-empty `runtimeInstanceId` from `/health` (never fabricates `'runtime'`).
- * - Requires `verification.completion.state === 'proof_proven'` (rejects `stale_criterion`, `proof_refuted`, etc.).
- * - Reads proof identity strictly from `verification.completion.verdict` (`request_id`, `verification_run_id`,
- *   `criterion.revision`, `authority.{kind, actor}`, `evidence`, `recorded_at`) + `inspection_operator_id`.
- */
-export function decodeGoalConfirmation(
-  raw: unknown,
-  expectedGoalId: string,
-  ws: WorkspacePreconditionSnapshot,
-): Result<GoalConfirmationEvidence, string> {
-  if (!ws.runtime_instance_id) {
-    return err('서버 /health 응답에서 runtime_instance_id를 확인하지 못해 완료 확정을 진행할 수 없습니다.')
-  }
-  if (!isRecord(raw)) {
-    return err('목표 완료 확인 응답이 JSON 객체가 아닙니다.')
-  }
-  const inspectionOperatorId = asNonEmptyString(raw.inspection_operator_id)
-  if (!inspectionOperatorId) {
-    return err('증거를 조회한 운영자 식별자(inspection_operator_id)가 응답에 없습니다.')
-  }
-  const goalObj = isRecord(raw.goal) ? raw.goal : null
-  if (!goalObj || goalObj.id !== expectedGoalId || !asNonEmptyString(goalObj.phase)) {
-    return err('목표 완료 확인 응답의 goal 식별자가 일치하지 않습니다.')
-  }
-  const verif = isRecord(raw.verification) ? raw.verification : null
-  if (!verif || verif.goal_id !== expectedGoalId || !isRecord(verif.completion)) {
-    return err('목표 완료 확인 응답의 verification 레코드가 유효하지 않습니다.')
-  }
-  const completion = verif.completion
-  if (completion.state === 'stale_criterion') {
-    return err('Verifier 증명이 이전 기준(stale_criterion)에 대한 기록입니다. 현재 기준으로 다시 검증해야 합니다.')
-  }
-  if (completion.state === 'proof_refuted') {
-    return err('Verifier 판정이 반증(proof_refuted) 상태이므로 완료 확정할 수 없습니다.')
-  }
-  if (completion.state !== 'proof_proven') {
-    return err(`완료 확정 가능한 증명 상태(proof_proven)가 아닙니다: ${String(completion.state ?? 'unknown')}`)
-  }
-  const verdict = isRecord(completion.verdict) ? completion.verdict : null
-  if (!verdict) {
-    return err('proof_proven 상태에 verdict 객체가 누락되었습니다.')
-  }
-  if (verdict.outcome !== 'proven' || verdict.reason !== null) {
-    return err('verdict outcome이 proven(reason=null)이 아닙니다.')
-  }
-  const requestId = asNonEmptyString(verdict.request_id)
-  const verificationRunId = asNonEmptyString(verdict.verification_run_id)
-  const evidence = asNonEmptyString(verdict.evidence)
-  const recordedAt = asNonEmptyString(verdict.recorded_at)
-  const criterion = isRecord(verdict.criterion) ? verdict.criterion : null
-  const criterionRevision = criterion ? asNonEmptyString(criterion.revision) : null
-  const authority = isRecord(verdict.authority) ? verdict.authority : null
-  const authorityKind = COMPLETION_AUTHORITY_KINDS.find((kind) => kind === authority?.kind) ?? null
-  const actor = authority ? asNonEmptyString(authority.actor) : null
-
-  if (!requestId || !verificationRunId || !criterionRevision || !evidence || !recordedAt || !authorityKind || !actor) {
-    return err('Verifier verdict 필수 필드(request_id, verification_run_id, criterion.revision, authority.actor, evidence, recorded_at)가 누락되었습니다.')
-  }
-  if (typeof goalObj.criterion_revision === 'string' && goalObj.criterion_revision !== criterionRevision) {
-    return err('Goal criterion_revision과 Verifier 증명 criterion.revision이 일치하지 않습니다.')
-  }
-
-  return ok({
-    goalId: expectedGoalId,
-    phase: String(goalObj.phase),
-    criterionRevision,
-    requestId,
-    verificationRunId,
-    authorityKind,
-    actor,
-    evidence,
-    recordedAt,
-    inspectionOperatorId,
-    runtimeInstanceId: ws.runtime_instance_id,
-    workspace: toExpectedWorkspaceBody(ws),
-  })
-}
-
 export type VerificationLines =
   | { readonly kind: 'reported'; readonly lines: readonly string[] }
   | { readonly kind: 'unreported' }
@@ -775,6 +607,9 @@ export type TaskFlawProgress =
   | { readonly kind: 'shrunk' }
   /** `previous` holds the baseline's flaws. */
   | { readonly kind: 'not_shrinking'; readonly previous: readonly TaskFlaw[] }
+
+/** Who committed a verdict. */
+export type CompletionAuthorityKind = 'system_llm_agent' | 'human_operator'
 
 /** A committed rejection that named flaws. */
 export interface TaskFlawRejection {
@@ -1044,7 +879,7 @@ export type InboxEntry =
   | { readonly kind: 'tool_approval'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: ToolApprovalWait }
   | { readonly kind: 'keeper_ask'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: KeeperAskItem }
   | { readonly kind: 'channel_gate'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: GatePendingItem }
-  | { readonly kind: 'goal_confirmation'; readonly key: string; readonly waitingSinceMs: number | null; readonly goal: GoalItem }
+  | { readonly kind: 'goal_confirmation'; readonly key: string; readonly waitingSinceMs: number | null; readonly goal: AwaitingGoal }
   | { readonly kind: 'schedule_failure'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: ScheduleFailureItem }
 
 // ── 4. Candle Ledger & Decimal-String Milli Parsers (`#36`) ───────────────

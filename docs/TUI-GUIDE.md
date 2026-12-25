@@ -290,11 +290,11 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    between **Linked Tasks** and **Verifier Runs & Evidence**, `↑`/`↓` to select
    any linked task or verifier run, and `Enter` to dive straight into
    **Task Dive** or **Verification Dive**.
-   - Goal hotkeys: `a` advance/approve (opens server-issued confirmation proof
-     modal when `Awaiting_confirmation`, resumes when `Paused`, unblocks when
-     `Blocked`, reopens when `Completed`/`Dropped`), `c` request completion
-     verification (when `Executing`), `x` pause (or opens the drop-reason modal
-     when already `Paused`).
+   - Goal hotkeys: `a` advance/approve (when `Awaiting_confirmation`, shows the
+     proof, and `Enter` confirms the Goal with it; resumes when `Paused`,
+     unblocks when `Blocked`, reopens when `Completed`/`Dropped`), `c` request
+     completion verification (when `Executing`), `x` pause (or opens the
+     drop-reason modal when already `Paused`).
    - Verification hotkeys: `a` approve verdict, `x` reject modal (both guarded
      locally when already resolved or superseded), `h` / `X` context-aware
      harness overrule modal (auto-fills a linked 64-hex `notes_hash` and places
@@ -361,10 +361,10 @@ Pending operator decisions appear in two places:
     the same call is retried, or no call was waiting. In the last case
     nothing is recorded, the item stays, and the held approvals are read
     again.
-  - For **Goal confirmations**, `Y` never fabricates proof tokens — it dives
-    into **Goal Dive** so you can review verified proof and submit the exact
-    server-issued `criterion_revision`, `request_id`, `verification_run_id`,
-    and `operator_id`.
+  - For **Goal confirmations**, `Y` confirms nothing: it opens **Goal Dive**.
+    There `a` shows who verified the Goal, when, and the evidence, and `Enter`
+    confirms the Goal with the proof on screen. When nothing proves the Goal,
+    the dialog says so and `Enter` sends nothing.
 - **Dedicated Ask Answer Modal** (opened via `Y`/`Alt+Y` on an Ask, `J` teleport on an Ask, or `Enter` on an Ask in `Pulse` / `2 Work → Inbox`):
   - Supports **single-select**, **multi-select** (`Space` toggles checkboxes), **multi-question** Asks (`[`/`]` or `Tab`/`Shift+Tab` switch questions with per-question progress chips `✓`/`⊘`/`○`), **UTF-8 free-text** (`i` enters text editing when `allow_free_text` is enabled; `Esc` exits editing while preserving the draft), and **skip** (`⊘`).
   - Press `↑`/`↓` (`j`/`k`) to move the cursor across all choices (scrollable, never capped at 4), `J`/`K` (or `Shift+↑`/`↓`) to scroll long prompts, quick-pick letters (`a..f`, `h`, `l..z`) to select/toggle choices, `Enter` to confirm/advance/submit, `Ctrl+Enter` / `Alt+Enter` to submit all questions at once, `C` to jump directly to the Keeper's Chat, and `Esc` to close while preserving the underlying view and composer draft.

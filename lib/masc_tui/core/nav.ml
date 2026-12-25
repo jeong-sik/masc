@@ -89,7 +89,7 @@ type inline_action_kind =
   | Repo_add_form
   | Board_new_post
   | Board_goal_proposal
-  | Goal_confirmation_proof
+  | Goal_confirm of { goal_id : string }
   | Memory_act_form
   | Wiki_edit_form
   | Board_comment of { post_id : string; parent_id : string option }
@@ -579,7 +579,7 @@ let inline_action_tag = function
   | Addon_act_form _ -> 43
   | Browser_interact_form _ -> 44
   | Board_goal_proposal -> 45
-  | Goal_confirmation_proof -> 46
+  | Goal_confirm _ -> 46
   | Memory_act_form -> 47
   | Wiki_edit_form -> 48
   | Discord_reply_form _ -> 53
@@ -601,7 +601,6 @@ let equal_inline_action_kind a b =
     | Repo_add_form, Repo_add_form
     | Board_new_post, Board_new_post
     | Board_goal_proposal, Board_goal_proposal
-    | Goal_confirmation_proof, Goal_confirmation_proof
     | Memory_act_form, Memory_act_form
     | Wiki_edit_form, Wiki_edit_form
     | Ma_provider_login_form, Ma_provider_login_form
@@ -658,6 +657,7 @@ let equal_inline_action_kind a b =
     | Board_comment x, Board_comment y ->
         String.equal x.post_id y.post_id
         && Option.equal String.equal x.parent_id y.parent_id
+    | Goal_confirm x, Goal_confirm y -> String.equal x.goal_id y.goal_id
     | Task_transition_form x, Task_transition_form y ->
         String.equal x.task_id y.task_id
     | Task_link_goal x, Task_link_goal y ->
@@ -703,7 +703,7 @@ let equal_inline_action_kind a b =
       | Repo_add_form
       | Board_new_post
       | Board_goal_proposal
-      | Goal_confirmation_proof
+      | Goal_confirm _
       | Memory_act_form
       | Wiki_edit_form
       | Ma_provider_login_form

@@ -13,10 +13,9 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
   | Nav.Board_goal_proposal ->
       Say.resolve lang
         (Say.make ~ko:"#goals Board 제안 작성" ~en:"Board #goals Proposal")
-  | Nav.Goal_confirmation_proof ->
+  | Nav.Goal_confirm _ ->
       Say.resolve lang
-        (Say.make ~ko:"Goal 완료 확정 증명 입력"
-           ~en:"Goal Confirmation Proof")
+        (Say.make ~ko:"Goal 완료 확정" ~en:"Confirm Goal Completion")
   | Nav.Memory_act_form ->
       Say.resolve lang
         (Say.make ~ko:"사서 기억 복구" ~en:"Memory Recovery Act")
@@ -364,7 +363,10 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     Discord_reply_draft.discord_reply_attempt model kind
     |> Option.map Discord_reply_store.status
   in
-  let discord_rows = discord_reply_rows model kind modal in
+  let discord_rows =
+    discord_reply_rows model kind modal
+    |> List.map (fun (tone, line) -> (tone, Chat_secrets.scrub_secrets_in_text line))
+  in
   let focused_field = List.nth_opt modal.fields modal.active_field in
   let has_focused_help =
     match focused_field with
@@ -382,7 +384,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | Some field -> Form.inline_text_rows field.value - 1
     | None -> 0
   in
-  let w = Int.min (Int.max 0 (rect.w - 4)) 84 in
+  let w = Inline_card.width rect in
   let desired_h =
     match kind with
     | Nav.Btw_query -> (
@@ -390,8 +392,10 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         | Drafts.Btw_idle | Drafts.Btw_sending _ ->
             7 + if Option.is_some modal.error then 1 else 0
         | Drafts.Btw_streaming _ | Drafts.Btw_answered _ | Drafts.Btw_failed _ ->
-            Int.min (Int.max 13 (rect.h * 65 / 100)) (Int.max 7 (rect.h - 4)))
+            Inline_card.reply_height rect)
     | Nav.Code_finder_form -> 14 + if has_focused_help then 1 else 0
+    | Nav.Goal_confirm _ ->
+        (Goal_proof_page.lay_out ~lang ~overlay:rect modal).card_h
     | Nav.Gate_reject _
     | Nav.Verification_reject _
     | Nav.Harness_overrule _
@@ -402,7 +406,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | Nav.Repo_add_form
     | Nav.Board_new_post
     | Nav.Board_goal_proposal
-    | Nav.Goal_confirmation_proof
     | Nav.Memory_act_form
     | Nav.Wiki_edit_form
     | Nav.Ma_provider_login_form
@@ -443,9 +446,8 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         Int.max 7 (List.length modal.fields + 6 + if has_focused_help then 1 else 0)
   in
   let h =
-    Int.min
-      (Int.max 0 (rect.h - 2))
-      (desired_h + extra_text_rows + List.length discord_rows)
+    Inline_card.height rect
+      ~wanted:(desired_h + extra_text_rows + List.length discord_rows)
   in
   let x = rect.x + ((rect.w - w) / 2) in
   let y = Int.max rect.y (Rect.bottom rect - h - 1) in
@@ -501,6 +503,12 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
              else if loading_note then
                Say.make ~ko:"바로 입력 · [Esc] 닫기" ~en:"Type to edit · [Esc] Close"
              else Say.make ~ko:"[Enter] 저장 · [Esc] 닫기" ~en:"[Enter] Save · [Esc] Close")
+      | Nav.Goal_confirm _ ->
+          Say.resolve lang
+            (if Modal_form.takes_enter modal then
+               Say.make ~ko:"[Enter] 완료 확정 · [Esc] 닫기"
+                 ~en:"[Enter] Confirm · [Esc] Close"
+             else Say.make ~ko:"[Esc] 닫기" ~en:"[Esc] Close")
       | Nav.Gate_reject _
       | Nav.Verification_reject _
       | Nav.Harness_overrule _
@@ -511,7 +519,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Repo_add_form
       | Nav.Board_new_post
       | Nav.Board_goal_proposal
-      | Nav.Goal_confirmation_proof
       | Nav.Memory_act_form
       | Nav.Wiki_edit_form
       | Nav.Ma_provider_login_form
@@ -576,7 +583,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         }
     in
     if not (Rect.is_empty inner) then begin
-      let pad_x = if inner.w >= 48 then 2 else 1 in
+      let pad_x = Inline_card.pad_x inner in
       let bg = Color.of_rgb theme.surface_2 in
       let acc_st = Typography.accent ~bg ~bold:true theme in
       let ok_st = Typography.status ~bg ~bold:true theme Theme.Status_ok in
@@ -587,13 +594,34 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         Typography.status ~bg ~bold:true theme Theme.Status_critical
       in
       let padded = Card.pad_inner ~pad_x inner in
+      (* Its rows come masked: a second pass would change the mask itself. *)
+      let draw_toned_rows (r : Rect.t) rows =
+        List.iteri
+          (fun idx (tone, line) ->
+            if idx < r.h then
+              let style =
+                match tone with
+                | `Text -> Typography.primary ~bg theme
+                | `Hint -> Typography.whisper ~bg theme
+                | `Ready -> acc_st
+                | `Waiting | `Warning -> attn_st
+                | `Broken -> crit_st
+              in
+              let line =
+                String.map (function '\r' | '\n' | '\t' -> ' ' | c -> c) line
+              in
+              ignore
+                (Cell_grid.put_text ~clip:r grid ~x:r.x ~y:(r.y + idx) ~style
+                   (Grapheme.truncate_to_width ~max_width:r.w line)))
+          rows
+      in
       let draw_btw_header ~style ~max_s header_txt =
         let header_txt =
           String.map (function '\r' | '\n' | '\t' -> ' ' | c -> c) header_txt
         in
         let scroll_badge =
           if max_s > 0 then
-            let cur = Int.min max_s (Int.max 0 model.nav.btw_scroll_offset) in
+            let cur = Int.min max_s (Int.max 0 model.nav.dialog_scroll_offset) in
             Printf.sprintf " [%d/%d]" cur max_s
           else ""
         in
@@ -649,7 +677,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                                   keeper))))
           | Drafts.Btw_streaming { keeper; prompt; buffer; _ } ->
               let max_s = Chat_submit.btw_max_scroll model in
-              let scroll = Int.min max_s (Int.max 0 model.nav.btw_scroll_offset) in
+              let scroll = Int.min max_s (Int.max 0 model.nav.dialog_scroll_offset) in
               draw_btw_header ~style:acc_st ~max_s
                 (Printf.sprintf "%s @%s · %s"
                    (Glyph.to_utf8 Glyph.Live_working) keeper prompt);
@@ -667,7 +695,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               end
           | Drafts.Btw_answered { keeper; prompt; reply } ->
               let max_s = Chat_submit.btw_max_scroll model in
-              let scroll = Int.min max_s (Int.max 0 model.nav.btw_scroll_offset) in
+              let scroll = Int.min max_s (Int.max 0 model.nav.dialog_scroll_offset) in
               draw_btw_header ~style:ok_st ~max_s
                 (Printf.sprintf "%s @%s · %s"
                    (Glyph.to_utf8 Glyph.Live_healthy) keeper prompt);
@@ -693,6 +721,10 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                         (Printf.sprintf "%s @%s: %s"
                            (Glyph.to_utf8 Glyph.Live_failing) keeper
                            (Chat_secrets.scrub_secrets_in_text reason)))))
+      | Nav.Goal_confirm _ ->
+          Goal_proof_page.lay_out ~lang ~overlay:rect modal
+          |> Goal_proof_page.shown ~lang ~scroll:model.nav.dialog_scroll_offset
+          |> draw_toned_rows padded
       | Nav.Gate_reject _
       | Nav.Verification_reject _
       | Nav.Harness_overrule _
@@ -703,7 +735,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Repo_add_form
       | Nav.Board_new_post
       | Nav.Board_goal_proposal
-      | Nav.Goal_confirmation_proof
       | Nav.Memory_act_form
       | Nav.Wiki_edit_form
       | Nav.Ma_provider_login_form
@@ -770,7 +801,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 then 1
                 else 0
             | Nav.Board_goal_proposal
-            | Nav.Goal_confirmation_proof
+            | Nav.Goal_confirm _
             | Nav.Memory_act_form
             | Nav.Wiki_edit_form
             | Nav.Btw_query
@@ -982,27 +1013,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y
                      ~style:(if chips <> [] then acc_st else whisper_st)
                      (Grapheme.truncate_to_width ~max_width:er.w hint))
-            | Nav.Discord_reply_form _ ->
-                List.iteri
-                  (fun idx (tone, line) ->
-                    if idx < extra_rows then
-                      let style =
-                        match tone with
-                        | `Hint -> whisper_st
-                        | `Ready -> acc_st
-                        | `Waiting | `Warning -> attn_st
-                        | `Broken -> crit_st
-                      in
-                      let line =
-                        String.map
-                          (function '\r' | '\n' | '\t' -> ' ' | c -> c)
-                          (Chat_secrets.scrub_secrets_in_text line)
-                      in
-                      ignore
-                        (Cell_grid.put_text ~clip:er grid ~x:er.x
-                           ~y:(er.y + idx) ~style
-                           (Grapheme.truncate_to_width ~max_width:er.w line)))
-                  discord_rows
+            | Nav.Discord_reply_form _ -> draw_toned_rows er discord_rows
             | Nav.Skill_create_form -> (
                 match Observed.to_option model.runtime.skill_editor_preview with
                 | None -> ()
@@ -1037,7 +1048,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                       (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y ~style
                          (Grapheme.truncate_to_width ~max_width:er.w msg)))
             | Nav.Board_goal_proposal
-            | Nav.Goal_confirmation_proof
+            | Nav.Goal_confirm _
             | Nav.Memory_act_form
             | Nav.Wiki_edit_form
             | Nav.Btw_query

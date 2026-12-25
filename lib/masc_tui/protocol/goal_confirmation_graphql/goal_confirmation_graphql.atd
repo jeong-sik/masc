@@ -1,0 +1,159 @@
+(* What a person reads before confirming that a Goal is complete, GraphQL
+   [Query.node], and the confirmation itself, [Mutation.confirmGoal].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [goal_confirmation_graphql_query.ml] and
+   [goal_confirmation_graphql_mutation.ml] with their interfaces.
+
+   [Planning_graphql_normalize] rewrites the union objects before decoding, and
+   the decoder refuses a [__typename] that has no arm. So each union lists every
+   member it has in the schema, and a member that proves nothing selects one
+   field. *)
+
+type evidence_text = {
+  reference : string;
+}
+
+type evidence = [
+  | EvidenceArtifact <json name="EvidenceArtifact"> of evidence_text
+  | EvidenceBoardPost <json name="EvidenceBoardPost"> of evidence_text
+  | EvidenceNote <json name="EvidenceNote"> of evidence_text
+  | EvidenceTask <json name="EvidenceTask"> of evidence_text
+  | EvidenceUnresolvable <json name="EvidenceUnresolvable"> of evidence_text
+] <ocaml repr="classic">
+
+type criterion = {
+  revision : string;
+}
+
+type verdict <graphql fragment="GoalProofVerdict"> = {
+  request_id <json name="requestId"> : string;
+  verification_run_id <json name="verificationRunId"> : string;
+  criterion : criterion;
+  actor : string;
+  recorded_at <json name="recordedAt"> : string;
+  evidence : evidence;
+}
+
+type proven = {
+  verdict : verdict;
+}
+
+type completion_idle = {
+  idle : bool;
+}
+
+type proof_pending = {
+  requested_at <json name="requestedAt"> : string;
+}
+
+type proof_refuted = {
+  reason : string nullable;
+}
+
+type historical_human_confirmed = {
+  confirmed_at <json name="confirmedAt"> : string;
+}
+
+type historical_verdict = {
+  recorded_at <json name="recordedAt"> : string;
+}
+
+type historical_proof_proven = {
+  verdict : historical_verdict;
+}
+
+type historical_completion = [
+  | GoalHistoricalHumanConfirmed <json name="GoalHistoricalHumanConfirmed"> of historical_human_confirmed
+  | GoalHistoricalProofProven <json name="GoalHistoricalProofProven"> of historical_proof_proven
+  | Historical_proof_pending <json name="GoalProofPending"> of proof_pending
+  | Historical_proof_refuted <json name="GoalProofRefuted"> of proof_refuted
+] <ocaml repr="classic">
+
+type stale_criterion = {
+  historical_completion <json name="historicalCompletion"> : historical_completion nullable;
+}
+
+type completion = [
+  | GoalCompletionIdle <json name="GoalCompletionIdle"> of completion_idle
+  | GoalHumanConfirmed <json name="GoalHumanConfirmed"> of proven
+  | GoalProofPending <json name="GoalProofPending"> of proof_pending
+  | GoalProofProven <json name="GoalProofProven"> of proven
+  | GoalProofRefuted <json name="GoalProofRefuted"> of proof_refuted
+  | GoalStaleCriterion <json name="GoalStaleCriterion"> of stale_criterion
+] <ocaml repr="classic">
+
+type verification_ledger_error = {
+  detail : string;
+}
+
+type verification_record = {
+  completion : completion;
+}
+
+type verification = [
+  | GoalVerificationLedgerError <json name="GoalVerificationLedgerError"> of verification_ledger_error
+  | GoalVerificationRecord <json name="GoalVerificationRecord"> of verification_record
+] <ocaml repr="classic">
+
+type goal_phase_kind = [
+  | EXECUTING <json name="EXECUTING">
+  | VERIFYING <json name="VERIFYING">
+  | AWAITING_CONFIRMATION <json name="AWAITING_CONFIRMATION">
+  | COMPLETED <json name="COMPLETED">
+  | DROPPED <json name="DROPPED">
+  | PAUSED <json name="PAUSED">
+  | BLOCKED <json name="BLOCKED">
+] <ocaml repr="classic">
+
+type goal_phase = {
+  kind : goal_phase_kind;
+}
+
+type goal = {
+  id : string;
+  phase : goal_phase;
+  verification : verification;
+}
+
+(* [Node] has other members, but the id asked for is one of a Goal. *)
+type node_result = [
+  | Goal <json name="Goal"> of goal
+] <ocaml repr="classic">
+
+type query_root = {
+  node : node_result nullable;
+}
+
+type query_variables = {
+  id <graphql scalar="ID"> : string;
+}
+
+type confirmed_goal = {
+  id : string;
+}
+
+type goal_confirmed = {
+  goal : confirmed_goal;
+}
+
+type goal_confirmation_failed = {
+  detail : string;
+}
+
+type confirm_goal_result = [
+  | GoalConfirmed <json name="GoalConfirmed"> of goal_confirmed
+  | GoalConfirmationFailed <json name="GoalConfirmationFailed"> of goal_confirmation_failed
+] <ocaml repr="classic">
+
+type mutation_root = {
+  confirm_goal <json name="confirmGoal"> : confirm_goal_result;
+}
+
+type mutation_input = {
+  criterion_revision <json name="criterionRevision"> : string;
+  goal_id <json name="goalId"> <graphql scalar="ID"> : string;
+  request_id <json name="requestId"> : string;
+  verification_run_id <json name="verificationRunId"> : string;
+}

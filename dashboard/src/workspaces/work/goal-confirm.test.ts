@@ -1,0 +1,421 @@
+import { act, fireEvent, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { resourceCache } from '../../core/resource-cache'
+import { ROUTE } from '../../routes/paths'
+import { resetRouterForTests } from '../../routes/router'
+import { refreshPendingHitl, resetShellStateForTests, shellToasts } from '../../shell/shell-state'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { gqlDashboardGateData, gqlKeeperAsksListData } from '../../test-support/gate-graphql'
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
+import { keeperToolApprovalsData } from '../../test-support/keeper-tool-approvals'
+import { GoalsTab } from '../../test-support/ready-goals-tab'
+import { renderInShell as render } from '../../test-support/relay-shell'
+import { routed } from '../../test-support/routed-screen'
+import { stillClock } from '../../test-support/still-clock'
+import { inboxGoalsRead } from './inbox-goals'
+import { InboxTab } from './inbox-tab'
+
+type Fixture = Record<string, unknown>
+
+const revision = 'rev-current'
+
+const idle: Fixture = { __typename: 'GoalCompletionIdle', idle: true }
+
+const nodeId = (goalId: string) => btoa(`Goal:${goalId}`)
+
+function verdict(goalId: string): Fixture {
+  return {
+    requestId: `vr-${goalId}`,
+    verificationRunId: `vrun-${goalId}`,
+    verificationRun: { __typename: 'GoalVerificationReviewRunUnavailable', reason: 'ABSENT' },
+    actor: 'verifier-a',
+    evidence: { __typename: 'EvidenceUnresolvable', reference: `Rows of ${goalId} counted` },
+    recordedAt: '2026-12-08T01:30:00Z',
+    criterion: {
+      revision,
+      title: `Goal ${goalId}`,
+      procedure: 'Count the rows',
+      measure: { __typename: 'GoalDoneWhenMeasure', condition: 'Ready' },
+    },
+  }
+}
+
+const proven = (goalId: string, provenAt = '2026-12-08T01:30:00Z'): Fixture => ({
+  __typename: 'GoalProofProven',
+  timing: { __typename: 'GoalConfirmationAwaitingTiming', creationToProofSeconds: 60, provenAt },
+  verdict: verdict(goalId),
+})
+
+const confirmed = (goalId: string): Fixture => ({
+  __typename: 'GoalHumanConfirmed',
+  operatorId: 'operator-kim',
+  confirmedAt: '2026-12-08T02:00:00Z',
+  timing: { __typename: 'GoalConfirmationCompletedTiming', creationToProofSeconds: 60, proofToConfirmationSeconds: 1800 },
+  verdict: verdict(goalId),
+})
+
+function goal(goalId: string, phase: 'EXECUTING' | 'PAUSED' | 'AWAITING_CONFIRMATION' | 'COMPLETED', completion: Fixture): Fixture {
+  return {
+    __typename: 'Goal',
+    id: nodeId(goalId),
+    goalId,
+    criterionRevision: revision,
+    title: `Goal ${goalId}`,
+    measure: { __typename: 'GoalDoneWhenMeasure', condition: 'Ready' },
+    procedure: 'Count the rows',
+    dueDate: null,
+    priority: 1,
+    phase: { kind: phase, resumePhase: phase === 'PAUSED' ? 'EXECUTING' : null },
+    lastReviewNote: null,
+    createdAt: '2026-12-07T00:00:00Z',
+    updatedAt: '2026-12-07T00:00:00Z',
+    pushedToOperator: null,
+    criterionReview: { __typename: 'GoalCriterionReviewUnchecked', unchecked: true },
+    verification: { __typename: 'GoalVerificationRecord', goalId, completion },
+    linkedTaskSummary: { total: 0 },
+    tasks: [],
+    pendingApprovalCount: 0,
+    activity: { __typename: 'GoalActivityUnavailable', unavailable: true, detail: 'No activity' },
+    measurement: { __typename: 'GoalMeasurementNotRecorded', criterionRevision: revision },
+  }
+}
+
+const unreadableStore: Fixture = {
+  __typename: 'GoalStoreUnavailable',
+  reason: 'UNREADABLE',
+  field: null,
+  file: 'goals.json',
+  mirror: { status: 'MIRROR_ABSENT', goalCount: null },
+  resetStep: 'INSPECT_PATH',
+}
+
+/**
+ * Answers every read of the Goals tab, the Inbox and the Shell, and each confirmation with `answer`. A reply is
+ * made when it is asked for, and `hold` says what it waits for before it leaves. `tool` is the tool call that waits
+ * until it is approved.
+ */
+function serve(
+  goals: readonly Fixture[],
+  answer: () => Fixture,
+  { hold = () => null, storeReadable = () => true, tool }: {
+    readonly hold?: (operation: string) => Promise<void> | null
+    readonly storeReadable?: () => boolean
+    readonly tool?: string
+  } = {},
+) {
+  const confirmations: unknown[] = []
+  let toolWaits = tool === undefined ? [] : [{ approvalId: tool, tool }]
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST' && String(input) === '/api/v1/keepers/tool-approval') {
+      toolWaits = []
+      return Response.json({ settled: true })
+    }
+    const asked = parseGraphqlRequest(input, init)
+    const reply = async (data: unknown) => {
+      const made = Response.json({ data })
+      if (asked) await hold(asked.op)
+      return made
+    }
+    switch (asked?.op) {
+      case 'GoalsTabGoalsQuery': return reply({ goals: { __typename: 'GoalsSnapshot', goals } })
+      case 'InboxGoalsQuery':
+      case 'ShellPlanningAwaitingGoalsQuery':
+        return reply({ planning: storeReadable() ? { __typename: 'PlanningSnapshot', goals } : unreadableStore })
+      case 'KeeperToolApprovalsQuery': return reply(keeperToolApprovalsData(toolWaits))
+      case 'KeeperAsksOpenQuery': return reply(gqlKeeperAsksListData())
+      case 'DashboardGateQuery': return reply(gqlDashboardGateData())
+      case 'GoalsTabReadsVerificationRequestsQuery':
+        return reply({
+          verificationRequests: {
+            truncated: false, backlogError: null, backlogRecovery: null,
+            awaitingUnresolvedTotal: 0, unreadableTotal: 0, requests: [],
+          },
+        })
+      case 'GoalConfirmMutation':
+        confirmations.push(asked.vars)
+        return reply({ confirmGoal: answer() })
+      default: return Response.json({ failures: [] })
+    }
+  }))
+  return confirmations
+}
+
+const screenProps = () => ({ onNavigate: vi.fn(), onInspect: vi.fn() })
+
+/** A press is taken once the card has stood this long, in milliseconds. */
+const SETTLED = 500
+
+async function openGoalsTab(goalId: string) {
+  const clock = stillClock()
+  const view = render(routed(GoalsTab, { subroute: 'goals', entityId: goalId, ...screenProps() }))
+  const section = await view.findByRole('region', { name: '목표 최종 완료 확인' })
+  const button = () => within(section).queryByRole('button', { name: '최종 완료 확정' })
+  const press = () => {
+    clock.pass(SETTLED)
+    fireEvent.click(button()!)
+  }
+  return { view, section, button, press }
+}
+
+async function openInbox(waiting: number) {
+  const clock = stillClock()
+  resetRouterForTests(ROUTE.workInbox)
+  const view = render(routed(InboxTab, { subroute: 'inbox', ...screenProps() }))
+  const rows = () => [...view.container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
+  await waitFor(() => expect(rows()).toHaveLength(waiting))
+  const row = (title: string) => rows().find((candidate) => candidate.textContent?.includes(title))
+  const button = () => view.getByRole('button', { name: '최종 완료 확정' })
+  const press = (after = SETTLED, pressed = button()) => {
+    clock.pass(after)
+    fireEvent.click(pressed)
+  }
+  const approve = () => press(SETTLED, view.getByRole('button', { name: '승인 (Approve)' }))
+  return { view, rows, row, button, press, approve }
+}
+
+function gate() {
+  let open!: () => void
+  const opened = new Promise<void>((resolve) => { open = resolve })
+  return { open, opened }
+}
+
+beforeEach(() => {
+  resetAuthStateForTests()
+  resetRelayEnvironmentForTest()
+  resourceCache.clearAll()
+  resetShellStateForTests()
+  authSession.value = makeSignedInSession({ role: 'admin' })
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  resourceCache.clearAll()
+})
+
+describe('confirming a proven Goal', () => {
+  it('names the proof on the screen, and shows the Goal completed from the answer', async () => {
+    const confirmations = serve(
+      [goal('g', 'AWAITING_CONFIRMATION', proven('g'))],
+      () => ({ __typename: 'GoalConfirmed', goal: goal('g', 'COMPLETED', confirmed('g')) }),
+    )
+    const { view, section, press } = await openGoalsTab('g')
+    expect(section.textContent).toContain('Rows of g counted')
+    press()
+    const confirmedBy = await view.findByTestId('goal-confirmed-by')
+    expect(confirmedBy.textContent).toContain('operator-kim')
+    expect(view.queryByRole('region', { name: '목표 최종 완료 확인' })).toBeNull()
+    expect(confirmations).toEqual([{
+      input: { goalId: nodeId('g'), criterionRevision: revision, requestId: 'vr-g', verificationRunId: 'vrun-g' },
+    }])
+  })
+
+  it('keeps the proof and says why when the server refuses', async () => {
+    serve(
+      [goal('g', 'AWAITING_CONFIRMATION', proven('g'))],
+      () => ({ __typename: 'GoalConfirmationFailed', detail: 'the Goal has another proof now' }),
+    )
+    const { section, button, press } = await openGoalsTab('g')
+    press()
+    expect((await within(section).findByRole('alert')).textContent).toContain('the Goal has another proof now')
+    expect(section.textContent).toContain('Rows of g counted')
+    expect(button()).not.toBeNull()
+  })
+
+  it('finishes a confirmation that was recorded while the Goal stayed open', async () => {
+    const confirmations = serve(
+      [goal('g', 'AWAITING_CONFIRMATION', confirmed('g'))],
+      () => ({ __typename: 'GoalConfirmed', goal: goal('g', 'COMPLETED', confirmed('g')) }),
+    )
+    const { view, press } = await openGoalsTab('g')
+    press()
+    await waitFor(() => expect(view.queryByRole('region', { name: '목표 최종 완료 확인' })).toBeNull())
+    expect(confirmations).toHaveLength(1)
+  })
+
+  it('takes the confirmed Goal off the Inbox with the answer', async () => {
+    serve(
+      [goal('a', 'AWAITING_CONFIRMATION', proven('a')), goal('b', 'AWAITING_CONFIRMATION', proven('b'))],
+      () => ({ __typename: 'GoalConfirmed', goal: goal('a', 'COMPLETED', confirmed('a')) }),
+    )
+    const inbox = await openInbox(2)
+    fireEvent.click(inbox.row('Goal a')!)
+    await act(async () => inbox.press())
+    await waitFor(() => expect(inbox.row('Goal a')).toBeUndefined())
+    expect(inbox.row('Goal b')).toBeDefined()
+  })
+
+  it('takes no press that was aimed at the Goal confirmed before it', async () => {
+    const goals = [goal('a', 'AWAITING_CONFIRMATION', proven('a')), goal('b', 'AWAITING_CONFIRMATION', proven('b'))]
+    const confirmations = serve(goals, () => {
+      goals[0] = goal('a', 'COMPLETED', confirmed('a'))
+      return { __typename: 'GoalConfirmed', goal: goals[0] }
+    })
+    const inbox = await openInbox(2)
+    fireEvent.click(inbox.row('Goal a')!)
+    await act(async () => inbox.press())
+    await waitFor(() => expect(inbox.view.container.textContent).toContain('Rows of b counted'))
+
+    inbox.press(SETTLED - 1)
+    expect(shellToasts.value.at(-1)?.message).toContain('누른 것을 받지 않았습니다')
+    expect(confirmations).toHaveLength(1)
+    // A held Enter presses the button again and again.
+    expect(fireEvent.keyDown(inbox.button(), { key: 'Enter', repeat: true })).toBe(false)
+
+    await act(async () => inbox.press(1))
+    await waitFor(() => expect(confirmations.at(-1)).toMatchObject({ input: { goalId: nodeId('b') } }))
+  })
+
+  it('keeps the confirmed Goal off the Inbox when a list read from before the confirmation ends', async () => {
+    const goals = [goal('a', 'AWAITING_CONFIRMATION', proven('a')), goal('b', 'AWAITING_CONFIRMATION', proven('b'))]
+    const earlier = gate()
+    let holding = false
+    serve(goals, () => {
+      goals[0] = goal('a', 'COMPLETED', confirmed('a'))
+      return { __typename: 'GoalConfirmed', goal: goals[0] }
+    }, { hold: (operation) => (holding && operation === 'InboxGoalsQuery' ? earlier.opened : null) })
+    const inbox = await openInbox(2)
+    fireEvent.click(inbox.row('Goal a')!)
+
+    holding = true
+    let read!: Promise<unknown>
+    await act(async () => {
+      inboxGoalsRead.invalidate()
+      read = inboxGoalsRead.refresh('sse')
+    })
+    holding = false
+    await act(async () => inbox.press())
+    await waitFor(() => expect(inbox.row('Goal a')).toBeUndefined())
+    await act(async () => {
+      earlier.open()
+      await read
+    })
+    expect(inbox.row('Goal a')).toBeUndefined()
+    expect(inbox.row('Goal b')).toBeDefined()
+  })
+
+  it('tells of a refusal that comes after the person has left the card', async () => {
+    const refusal = gate()
+    serve(
+      [goal('a', 'AWAITING_CONFIRMATION', proven('a')), goal('b', 'AWAITING_CONFIRMATION', proven('b'))],
+      () => ({ __typename: 'GoalConfirmationFailed', detail: 'the Goal has another proof now' }),
+      { hold: (operation) => (operation === 'GoalConfirmMutation' ? refusal.opened : null) },
+    )
+    const inbox = await openInbox(2)
+    fireEvent.click(inbox.row('Goal a')!)
+    inbox.press()
+    fireEvent.click(inbox.row('Goal b')!)
+    await act(async () => refusal.open())
+    await waitFor(() => {
+      expect(shellToasts.value.map((toast) => toast.message).join('\n')).toContain('the Goal has another proof now')
+    })
+  })
+
+  it('opens the next request after the tool call the person went on to, though the Goal is confirmed in between', async () => {
+    const answer = gate()
+    const listWithoutTool = gate()
+    let holding = false
+    const goals = [goal('a', 'AWAITING_CONFIRMATION', proven('a')), goal('b', 'AWAITING_CONFIRMATION', proven('b'))]
+    serve(goals, () => {
+      goals[0] = goal('a', 'COMPLETED', confirmed('a'))
+      return { __typename: 'GoalConfirmed', goal: goals[0] }
+    }, {
+      tool: 'send_mail',
+      hold: (operation) => {
+        if (operation === 'GoalConfirmMutation') return answer.opened
+        return holding && operation === 'KeeperToolApprovalsQuery' ? listWithoutTool.opened : null
+      },
+    })
+    const inbox = await openInbox(3)
+    fireEvent.click(inbox.row('Goal a')!)
+    inbox.press()
+    fireEvent.click(inbox.row('send_mail')!)
+    holding = true
+    await act(async () => inbox.approve())
+    await act(async () => answer.open())
+    await waitFor(() => expect(inbox.row('Goal a')).toBeUndefined())
+    await act(async () => listWithoutTool.open())
+    await waitFor(() => expect(inbox.row('send_mail')).toBeUndefined())
+    expect(inbox.view.queryByTestId('inbox-request-gone')).toBeNull()
+    expect(inbox.view.container.textContent).toContain('Rows of b counted')
+  })
+
+  it('opens the next request when the person comes back to an Inbox they left before the answer', async () => {
+    const answer = gate()
+    const goals = [goal('a', 'AWAITING_CONFIRMATION', proven('a')), goal('b', 'AWAITING_CONFIRMATION', proven('b'))]
+    serve(goals, () => {
+      goals[0] = goal('a', 'COMPLETED', confirmed('a'))
+      return { __typename: 'GoalConfirmed', goal: goals[0] }
+    }, { hold: (operation) => (operation === 'GoalConfirmMutation' ? answer.opened : null) })
+    const left = await openInbox(2)
+    fireEvent.click(left.row('Goal a')!)
+    left.press()
+    left.view.unmount()
+    await act(async () => answer.open())
+    const back = await openInbox(1)
+    expect(back.view.queryByTestId('inbox-request-gone')).toBeNull()
+    expect(back.view.container.textContent).toContain('Rows of b counted')
+  })
+})
+
+describe('the Goals the Inbox lists', () => {
+  it('stand by when they were proven, each with its wait', async () => {
+    serve([
+      goal('later', 'AWAITING_CONFIRMATION', proven('later', '2026-12-08T03:30:00Z')),
+      goal('earlier', 'AWAITING_CONFIRMATION', proven('earlier', '2026-12-08T01:30:00Z')),
+    ], () => ({}))
+    const { rows, row } = await openInbox(2)
+    expect(rows()).toEqual([row('Goal earlier'), row('Goal later')])
+    expect(rows().map((each) => within(each).queryByTestId('inbox-row-wait'))).not.toContain(null)
+  })
+
+  it('stay, with the open card, while the Shell is the first to read a new Goal', async () => {
+    const goals = [goal('a', 'AWAITING_CONFIRMATION', proven('a')), goal('b', 'AWAITING_CONFIRMATION', proven('b'))]
+    const later = gate()
+    let holding = false
+    serve(goals, () => ({}), {
+      hold: (operation) => (holding && operation === 'InboxGoalsQuery' ? later.opened : null),
+    })
+    const inbox = await openInbox(2)
+    fireEvent.click(inbox.row('Goal b')!)
+
+    holding = true
+    goals.push(goal('new', 'EXECUTING', idle))
+    await act(async () => { await refreshPendingHitl(undefined, { sources: ['planning'] }) })
+    expect(inbox.row('Goal a')).toBeDefined()
+    expect(inbox.view.container.textContent).toContain('Rows of b counted')
+    await act(async () => later.open())
+  })
+
+  it('leave the Goals tab its rows when one of them was paused since', async () => {
+    const goals = [goal('a', 'AWAITING_CONFIRMATION', proven('a')), goal('b', 'EXECUTING', idle)]
+    const later = gate()
+    let holding = false
+    serve(goals, () => ({}), {
+      hold: (operation) => (holding && operation === 'GoalsTabGoalsQuery' ? later.opened : null),
+    })
+    const closed = await openGoalsTab('a')
+    closed.view.unmount()
+
+    goals[1] = goal('b', 'PAUSED', idle)
+    const inbox = await openInbox(1)
+    inbox.view.unmount()
+    // The tab opens on what the store holds of its Goals, the phase the Inbox read last among it.
+    holding = true
+    const { view } = await openGoalsTab('a')
+    expect(within(view.getByRole('list', { name: '목표 목록' })).getByText('Goal b')).toBeTruthy()
+    await act(async () => later.open())
+  })
+
+  it('are read again when the Inbox reopens after the Goal store could not be read', async () => {
+    let readable = false
+    serve([goal('a', 'AWAITING_CONFIRMATION', proven('a'))], () => ({}), { storeReadable: () => readable })
+    const closed = await openInbox(0)
+    await waitFor(() => expect(closed.view.container.textContent).toContain('goals.json'))
+    closed.view.unmount()
+    readable = true
+    const reopened = await openInbox(1)
+    expect(reopened.row('Goal a')).toBeDefined()
+  })
+})

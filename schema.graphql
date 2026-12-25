@@ -764,6 +764,15 @@ enum ConfigValueState {
   WRITTEN_UNSHIPPED
 }
 
+input ConfirmGoalInput {
+  criterionRevision: String!
+  goalId: ID!
+  requestId: String!
+  verificationRunId: String!
+}
+
+union ConfirmGoalResult = GoalConfirmationFailed | GoalConfirmed
+
 type ConnectorTurnsConnection {
   edges: [ConnectorTurnsEdge!]!
   pageInfo: PageInfo!
@@ -1748,11 +1757,6 @@ type GoalCompletionIdle {
 
 union GoalCompletionState = GoalCompletionIdle | GoalHumanConfirmed | GoalProofPending | GoalProofProven | GoalProofRefuted | GoalStaleCriterion
 
-enum GoalConfirmationAuthorityKind {
-  SYSTEM_LLM_AGENT
-  HUMAN_OPERATOR
-}
-
 type GoalConfirmationAwaitingTiming {
   creationToProofSeconds: Float
   provenAt: String
@@ -1763,91 +1767,14 @@ type GoalConfirmationCompletedTiming {
   proofToConfirmationSeconds: Float
 }
 
-union GoalConfirmationCompletion = GoalConfirmationHumanConfirmed | GoalConfirmationIdle | GoalConfirmationProofPending | GoalConfirmationProofProven | GoalConfirmationProofRefuted | GoalConfirmationStaleCriterion
-
-type GoalConfirmationHumanConfirmed {
-  verdict: GoalConfirmationVerdict!
-  operatorId: String!
-  confirmedAt: String!
-}
-
-type GoalConfirmationIdle {
-  state: String!
-}
-
-type GoalConfirmationInvalidWorkspace {
+type GoalConfirmationFailed {
   detail: String!
-}
-
-type GoalConfirmationProofBackendUnavailable {
-  detail: String!
-}
-
-type GoalConfirmationProofPending {
-  requestId: String!
-  requestedAt: String!
-  criterionRevision: String!
-}
-
-type GoalConfirmationProofProven {
-  verdict: GoalConfirmationVerdict!
-}
-
-type GoalConfirmationProofRefuted {
-  verdict: GoalConfirmationVerdict!
-  reason: String!
-}
-
-type GoalConfirmationReady {
-  inspectionOperatorId: String!
-  runtimeInstanceId: String!
-  goal: Goal!
-  verification: GoalConfirmationVerification
-}
-
-type GoalConfirmationRejected {
-  detail: String!
-}
-
-union GoalConfirmationResult = GoalConfirmationInvalidWorkspace | GoalConfirmationProofBackendUnavailable | GoalConfirmationReady | GoalConfirmationRejected | GoalConfirmationWorkspaceMismatch | GoalStoreUnavailable
-
-type GoalConfirmationStaleCriterion {
-  historicalState: String!
-  historicalVerdict: GoalConfirmationVerdict
-  historicalRequestId: String
-  historicalRequestedAt: String
-  historicalOperatorId: String
-  historicalConfirmedAt: String
 }
 
 union GoalConfirmationTiming = GoalConfirmationAwaitingTiming | GoalConfirmationCompletedTiming
 
-type GoalConfirmationVerdict {
-  outcome: GoalConfirmationVerdictOutcome!
-  reason: String
-  requestId: String!
-  criterionRevision: String!
-  verificationRunId: String!
-  authorityKind: GoalConfirmationAuthorityKind!
-  actor: String!
-  evidence: String!
-  recordedAt: String!
-}
-
-enum GoalConfirmationVerdictOutcome {
-  PROVEN
-  REFUTED
-}
-
-type GoalConfirmationVerification {
-  goalId: String!
-  updatedAt: String!
-  submittedEvidenceCount: Int!
-  completion: GoalConfirmationCompletion!
-}
-
-type GoalConfirmationWorkspaceMismatch {
-  detail: String!
+type GoalConfirmed {
+  goal: Goal!
 }
 
 type GoalCountMeasure {
@@ -5386,6 +5313,7 @@ type Mutation {
   toggleBoardReaction(input: ToggleBoardReactionInput!): BoardEntryWriteResult!
   setBoardPostPinned(input: SetBoardPostPinnedInput!): BoardEntryWriteResult!
   deleteBoardPost(input: DeleteBoardPostInput!): DeleteBoardPostResult!
+  confirmGoal(input: ConfirmGoalInput!): ConfirmGoalResult!
 }
 
 interface Node {
@@ -6783,7 +6711,6 @@ type Query {
   keeperPersonalMemory(keeper: String!): KeeperPersonalMemoryResult!
   keeperMemoryHealth(keeper: String): KeeperMemoryHealth!
   memoryDiff(fromRev: Int, keeper: String, scope: MemoryDiffScope!, toRev: Int, window: MemoryDiffWindow): MemoryDiffResult!
-  goalConfirmation(expectedBasePath: String, expectedMascRoot: String, goalId: String!): GoalConfirmationResult!
   configSchema(keeper: String, target: String!): ConfigSchemaResult!
   taskInspection(taskId: String!): TaskInspectionResult!
   laneAddonWebhookReceipts(installationId: String!, runId: String!): [LaneAddonWebhookReceipt!]

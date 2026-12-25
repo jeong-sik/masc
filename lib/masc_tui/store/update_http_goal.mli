@@ -6,6 +6,8 @@ open Masc_tui_protocol
 
 val goal_confirmation :
   goal_id:string ->
-  (Wire_goals.goal_confirmation_proof, Msg.http_error) result ->
+  (Wire_goal_confirmation.standing, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
+(** Puts what proves the Goal, or why that could not be read, in the open dialog
+    of this Goal. With no such dialog open nothing changes. *)

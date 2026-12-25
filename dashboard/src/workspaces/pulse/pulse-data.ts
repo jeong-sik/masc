@@ -546,6 +546,7 @@ const pulseGoalRowFragment = graphql`
     title
     phase {
       kind
+      resumePhase
     }
     updatedAt
     linkedTaskSummary {

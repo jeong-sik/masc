@@ -350,33 +350,7 @@ let request_goal_transition ~now (m : Model.t) ~level ~toast
 
 let goal_action_on_approve ~now (m : Model.t) (g : Wire_goals.goal) =
   match g.phase with
-  | Wire_goals.Awaiting_confirmation -> (
-      let rev_opt =
-        match g.criterion_revision with
-        | Some r when not (String.equal (String.trim r) "") -> Some (String.trim r)
-        | Some _ | None -> None
-      in
-      let ws_opt = m.server_identity.workspace in
-      let inst_opt =
-        match m.server_identity.observer_instance_id with
-        | Some id when not (String.equal (String.trim id) "") ->
-            Some (String.trim id)
-        | Some _ | None -> None
-      in
-      match rev_opt, ws_opt, inst_opt with
-      | Some criterion_revision, Some _, Some _ ->
-          open_goal_confirmation_proof_modal m ~goal_id:g.id ~criterion_revision
-      | _ ->
-          ( Model.with_toast ~now ~level:Model.Toast_warning
-              (Say.make
-                 ~ko:
-                   "완료 확정에는 서버 발급 증명(기준 리비전 / 작업 공간 / \
-                    런타임 인스턴스)이 필요합니다"
-                 ~en:
-                   "Goal confirmation requires loaded server identity \
-                    (criterion revision / workspace / runtime instance)")
-              m
-          , [] ))
+  | Wire_goals.Awaiting_confirmation -> open_goal_confirm_modal m g
   | Wire_goals.Executing ->
       request_goal_transition ~now m ~level:Model.Toast_info
         ~toast:

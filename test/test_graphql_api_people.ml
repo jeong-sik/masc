@@ -307,7 +307,6 @@ let test_player_is_refused_workspace_reads () =
     ; ("keeperPersonalMemory", "{ keeperPersonalMemory(keeper: \"alpha\") { __typename } }")
     ; ("keeperMemoryHealth", "{ keeperMemoryHealth { schema } }")
     ; ("memoryDiff", "{ memoryDiff(scope: WORLD) { __typename } }")
-    ; ("goalConfirmation", "{ goalConfirmation(goalId: \"g1\") { __typename } }")
     ; ("configSchema", "{ configSchema(target: \"runtime\") { __typename } }")
     ; ("taskInspection", "{ taskInspection(taskId: \"t1\") { __typename } }")
     ; ("laneAddons", "{ laneAddons { __typename } }")

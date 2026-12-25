@@ -180,7 +180,7 @@ let taint_response_cache (live : live_ctx) =
 
 type ctx =
   | Introspection_only
-  | Live of live_ctx
+  | Live of { mutable live : live_ctx; start_over : unit -> live_ctx }
 
 (* One request asks a question twice: before its pool job and in it. *)
 let answer_each_once read =
@@ -194,33 +194,36 @@ let answer_each_once read =
         answer
 
 let make_live_ctx ~(config : Workspace_utils.config) ~caller ~sources =
-  let models_metrics =
-    answer_each_once (fun (window_minutes, bucket_minutes) ->
-      sources.models_metrics ~window_minutes ~bucket_minutes)
-  in
-  let keeper_costs =
-    answer_each_once (fun window_minutes -> sources.keeper_costs ~window_minutes)
-  in
-  let tool_series =
-    answer_each_once (fun (since_hours, width, utc_offset_min, tool_name) ->
-      sources.tool_series ~since_hours ~width ?utc_offset_min ?tool_name ())
-  in
-  let tasks_cache = ref None in
-  let load_tasks () =
-    memoize "tasks" tasks_cache (fun () -> Graphql_goal_ledgers.load_tasks_uncached config)
-  in
-  let pending_approvals_lookup =
-    lazy
-      (Keeper_approval_queue.list_pending_dashboard_json_for_workspace
-         ~base_path:config.base_path)
-  in
-  let goal_links_lookup =
-    lazy (Graphql_goal_ledgers.project_goal_links config pending_approvals_lookup load_tasks)
-  in
-  let goal_activity_lookup =
-    lazy (Graphql_goal_ledgers.project_goal_activity config goal_links_lookup)
-  in
-  Live
+  let entity_edge_resolutions = ref 0 in
+  let response_cache_stamps = ref [] in
+  let response_cache_taint = ref false in
+  let start_over () =
+    let models_metrics =
+      answer_each_once (fun (window_minutes, bucket_minutes) ->
+        sources.models_metrics ~window_minutes ~bucket_minutes)
+    in
+    let keeper_costs =
+      answer_each_once (fun window_minutes -> sources.keeper_costs ~window_minutes)
+    in
+    let tool_series =
+      answer_each_once (fun (since_hours, width, utc_offset_min, tool_name) ->
+        sources.tool_series ~since_hours ~width ?utc_offset_min ?tool_name ())
+    in
+    let tasks_cache = ref None in
+    let load_tasks () =
+      memoize "tasks" tasks_cache (fun () -> Graphql_goal_ledgers.load_tasks_uncached config)
+    in
+    let pending_approvals_lookup =
+      lazy
+        (Keeper_approval_queue.list_pending_dashboard_json_for_workspace
+           ~base_path:config.base_path)
+    in
+    let goal_links_lookup =
+      lazy (Graphql_goal_ledgers.project_goal_links config pending_approvals_lookup load_tasks)
+    in
+    let goal_activity_lookup =
+      lazy (Graphql_goal_ledgers.project_goal_activity config goal_links_lookup)
+    in
     {
       workspace_config = config;
       candle_request = Graphql_candle.create_request config;
@@ -268,10 +271,16 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ~sources =
           Domain_pool_ref.submit_cpu_or_inline ~name:"Graphql_api.board_post_memories" (fun () ->
             Graphql_board_post_memories.read ~base_path:config.base_path
               ~reads_keeper:sources.reads_keeper ~reader:sources.board_reader));
-      entity_edge_resolutions = ref 0;
-      response_cache_stamps = ref [];
-      response_cache_taint = ref false;
+      entity_edge_resolutions;
+      response_cache_stamps;
+      response_cache_taint;
     }
+  in
+  Live { live = start_over (); start_over }
+
+let forget_reads = function
+  | Introspection_only -> ()
+  | Live request -> request.live <- request.start_over ()
 
 let max_entity_edge_resolutions = 2000
 
@@ -392,4 +401,4 @@ let keepers_reader (live : live_ctx) : Graphql_keepers.authorized =
 
 let require_live = function
   | Introspection_only -> failwith "unreachable in introspection context"
-  | Live live -> live
+  | Live { live; _ } -> live

@@ -90,7 +90,7 @@ let open_overlay (m : Model.t) overlay =
       help_scroll_offset;
       help_filter_query;
       queue_scroll_offset;
-      btw_scroll_offset = 0;
+      dialog_scroll_offset = 0;
       palette_scroll_offset = 0;
       modal_edit_cursor = 0;
     }

@@ -157,10 +157,14 @@ val taint_response_cache : live_ctx -> unit
 
 type ctx =
   | Introspection_only
-  | Live of live_ctx
+  | Live of { mutable live : live_ctx; start_over : unit -> live_ctx }
 
 val make_live_ctx :
   config:Workspace_utils.config -> caller:Auth_gate.authenticated -> sources:sources -> ctx
+
+val forget_reads : ctx -> unit
+(** What the request reads from here on is read again. What it may still read,
+    and what its answer rests on, carry over. *)
 
 val consume_entity_edge_budget : live_ctx -> int -> (unit, Gql_field_error.t) result
 

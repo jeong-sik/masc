@@ -180,8 +180,10 @@ val recover_current_proof : Workspace_utils_backend_setup.config -> goal_id:stri
 val confirm_completion : ?after_confirmation:confirmation_step ->
   Workspace_utils_backend_setup.config -> goal_id:string ->
   operator_id:string -> request_id:string -> verification_run_id:string ->
-  criterion_revision:string -> (Yojson.Safe.t, Goal_store.write_error) result
-(** HTTP-only operator authority. Identity comes from token-bound CanAdmin,
+  criterion_revision:string -> (Goal_store.goal, Goal_store.write_error) result
+(** Answers the Goal after the confirmation.
+
+    HTTP-only operator authority. Identity comes from token-bound CanAdmin,
     never the request body or agent tool surface. Exact current proof
     required; a binding that does not name it is [Rejected], and a store
     this build cannot read is [Store_unavailable] with its own value.
@@ -193,8 +195,7 @@ val confirm_completion : ?after_confirmation:confirmation_step ->
     recorded, the phase does not move, and confirming again runs it again.
 
     The completed phase and its audit intent commit in one Goal write, and the
-    outbox is drained before this returns; [effect_delivery] in the answer says
-    what that drain did. When the audit ledger refuses the append, the
-    confirmation is still [Ok] and the intent stays in the outbox: the
-    maintenance pass, a later Goal transition or this call repeated delivers
-    it once. *)
+    outbox is drained before this returns. When the audit ledger refuses the
+    append, the confirmation is still [Ok] and the intent stays in the outbox:
+    the maintenance pass, a later Goal transition or this call repeated
+    delivers it once. *)

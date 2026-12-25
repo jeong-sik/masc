@@ -228,7 +228,6 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("keeperPersonalMemory", "{ keeperPersonalMemory(keeper: \"alpha\") { __typename } }")
     ; ("keeperMemoryHealth", "{ keeperMemoryHealth { schema } }")
     ; ("memoryDiff", "{ memoryDiff(scope: WORLD) { __typename } }")
-    ; ("goalConfirmation", "{ goalConfirmation(goalId: \"g1\") { __typename } }")
     ; ("configSchema", "{ configSchema(target: \"runtime\") { __typename } }")
     ; ("taskInspection", "{ taskInspection(taskId: \"t1\") { __typename } }")
     ; ("laneAddons", "{ laneAddons { __typename } }")
@@ -379,15 +378,6 @@ let test_permission_set_narrowing_denies_reads () =
        (fun (parent, field, perm) ->
          parent = "Query"
          && field = "providerUsageHistory"
-         && perm = Graphql_field_permissions.Holds Masc_domain.CanAdmin)
-       Graphql_field_permissions.field_permissions);
-  Alcotest.(check bool)
-    "field_permissions declares Query.goalConfirmation with CanAdmin"
-    true
-    (List.exists
-       (fun (parent, field, perm) ->
-         parent = "Query"
-         && field = "goalConfirmation"
          && perm = Graphql_field_permissions.Holds Masc_domain.CanAdmin)
        Graphql_field_permissions.field_permissions);
   Alcotest.(check bool)
@@ -1008,9 +998,6 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
   ignore
     (check_forbidden "worker on CanAdmin providerUsageHistory" ~caller:worker
        "{ providerUsageHistory { __typename } }");
-  ignore
-    (check_forbidden "worker on CanAdmin goalConfirmation" ~caller:worker
-       "{ goalConfirmation(goalId: \"g1\") { __typename } }");
   ignore
     (check_forbidden "worker on CanAdmin configSchema" ~caller:worker
        "{ configSchema(target: \"runtime\") { __typename } }");

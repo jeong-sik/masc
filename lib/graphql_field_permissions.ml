@@ -84,7 +84,6 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "keeperPersonalMemory", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperMemoryHealth", Holds Masc_domain.CanReadState)
   ; ("Query", "memoryDiff", Holds Masc_domain.CanReadState)
-  ; ("Query", "goalConfirmation", Holds Masc_domain.CanAdmin)
   ; ("Query", "configSchema", Holds Masc_domain.CanAdmin)
   ; ("Query", "taskInspection", Holds Masc_domain.CanReadState)
   ; ("Query", "setupInventory", Holds Masc_domain.CanAdmin)
@@ -182,6 +181,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Mutation", "toggleBoardReaction", Holds Masc_domain.CanVote)
   ; ("Mutation", "setBoardPostPinned", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "deleteBoardPost", Holds Masc_domain.CanAdmin)
+  ; ("Mutation", "confirmGoal", Holds Masc_domain.CanAdmin)
   ]
 
 let authorize_caller (caller : Auth_gate.authenticated) (gate : field_gate) :
@@ -216,9 +216,16 @@ let authorize_entry (ctx : Graphql_request_context.ctx) ~parent ~field =
   match ctx with
   | Graphql_request_context.Introspection_only ->
       Error (Gql_field_error.Failed "introspection-only context")
-  | Graphql_request_context.Live live ->
+  | Graphql_request_context.Live { live; _ } ->
       Result.map (fun () -> live)
         (authorize_caller_entry live.Graphql_request_context.caller ~parent ~field)
+
+(* The library runs the fields of a mutation one after another, each down to its
+   leaves. A field answers with what it changed only when it reads nothing the
+   field before it had read. *)
+let start_mutation ctx ~field =
+  Graphql_request_context.forget_reads ctx;
+  authorize_entry ctx ~parent:"Mutation" ~field
 
 (* Whether the caller may answer what a Keeper waits for. The two answer routes
    ([/api/v1/keepers/tool-approval] and [/ask-answer]) ask [Private_mutate] of

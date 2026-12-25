@@ -79,7 +79,7 @@ type nav_state = {
   help_scroll_offset : int;
   help_filter_query : string;
   queue_scroll_offset : int;
-  btw_scroll_offset : int;
+  dialog_scroll_offset : int;
   palette_scroll_offset : int;
   modal_edit_cursor : int;
   return_overlay : Nav.overlay option;
@@ -169,6 +169,7 @@ type inline_modal_state = {
   skill_target_at_open : Yojson.Safe.t option;
   skill_preview_id : int option;
   note_prefill_id : int option;
+  goal_standing : Wire_goal_confirmation.standing option;
   error : string option;
 }
 
@@ -459,7 +460,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
         help_scroll_offset = 0;
         help_filter_query = "";
         queue_scroll_offset = 0;
-        btw_scroll_offset = 0;
+        dialog_scroll_offset = 0;
         palette_scroll_offset = 0;
         modal_edit_cursor = 0;
         return_overlay = None;

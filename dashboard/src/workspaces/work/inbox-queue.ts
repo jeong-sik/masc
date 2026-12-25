@@ -14,7 +14,8 @@ import { html } from '../../lib/html'
 import { earliestFirst } from '../../lib/earliest-first'
 import { formatDuration, readInstantMs } from '../../lib/format-time'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
-import { toolApprovalTimeout, type GatePendingItem, type GoalItem, type InboxEntry } from './types'
+import type { AwaitingGoal } from './inbox-goals'
+import { toolApprovalTimeout, type GatePendingItem, type InboxEntry } from './types'
 
 const MS_PER_SECOND = 1000
 
@@ -36,10 +37,8 @@ export function waitingSinceGateRead(
 }
 
 /** When a Goal began to wait for the operator to confirm it. */
-export function waitingSinceProven(goal: Pick<GoalItem, 'verification'>): number | null {
-  if (goal.verification?.state !== 'current') return null
-  const timing = goal.verification.timing
-  return timing?.stage === 'awaiting_operator' ? readInstantMs(timing.provenAt) : null
+export function waitingSinceProven(goal: Pick<AwaitingGoal, 'provenAt'>): number | null {
+  return readInstantMs(goal.provenAt)
 }
 
 /** Longest wait first. An entry with no time comes after those, in the place it had. */

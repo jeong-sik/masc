@@ -376,7 +376,7 @@ let route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
   | Nav.Task_cancel _
   | Nav.Task_link_goal _
   | Nav.Repo_add_form
-  | Nav.Goal_confirmation_proof
+  | Nav.Goal_confirm _
   | Nav.Memory_act_form
   | Nav.Github_token_form _
   | Nav.Board_delete_post _

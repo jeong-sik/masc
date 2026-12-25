@@ -37,6 +37,7 @@ val make_fields :
     ( Workspace_utils.config * Patchbay_toml.caller * Lane_addon_sources.access,
       Gql_field_error.t )
     result) ->
+  patch_writer:('ctx -> Patchbay_toml.caller option) ->
   authorize_patch_delete:
     ('ctx -> (Workspace_utils.config * Patchbay_toml.caller, Gql_field_error.t) result) ->
   authorize_group_write:('ctx -> (Workspace_utils.config, Gql_field_error.t) result) ->
@@ -85,5 +86,9 @@ val make_fields :
     ([Graphql_execution.create]'s [pool_fields]): each root reads the workspace
     as a pool job already, and the fields below it take their values from that
     reading and from the caller's rights.
+    [patch_writer] is the reader as [savePatch] sees them, [None] for one who
+    cannot save a patch. [Query] fields ask it, so it does not start the
+    mutation as [authorize_patch_write] does: the request keeps what it has
+    read.
     Must be invoked exactly once at top level when constructing the schema so
     every [Gql_field_error.Schema.add_type] union registration executes once. *)

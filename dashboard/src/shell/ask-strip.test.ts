@@ -8,6 +8,7 @@ import { h } from '../lib/html'
 import { currentRoute, navigate, resetRouterForTests } from '../routes/router'
 import { makeSignedInSession } from '../test-support/auth-session'
 import { gqlKeeperAsk, gqlKeeperAsksListData, isKeeperAsksOpenRead } from '../test-support/gate-graphql'
+import { renderInShell } from '../test-support/relay-shell'
 import { routed } from '../test-support/routed-screen'
 import { stillClock } from '../test-support/still-clock'
 import { InboxTab } from '../workspaces/work/inbox-tab'
@@ -578,7 +579,7 @@ describe('a question on the line under the top bar', () => {
 
   it.each(['배포', '답변 제출 (Submit Answer)'])('takes no letter pressed at「%s」in the Inbox for the approval', async (name) => {
     await show(ask())
-    render(routed(InboxTab, { subroute: 'inbox', onNavigate: vi.fn(), onInspect: vi.fn() }))
+    renderInShell(routed(InboxTab, { subroute: 'inbox', onNavigate: vi.fn(), onInspect: vi.fn() }))
     await press(await screen.findByRole('button', { name: /Keeper Ask/ }))
     const clock = stillClock()
     act(() => { pendingApprovals.value = [APPROVAL] })

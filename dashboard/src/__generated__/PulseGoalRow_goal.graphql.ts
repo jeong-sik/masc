@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<33019287c29b7edb25750a977686f46d>>
+ * @generated SignedSource<<f2eb6459ab8133fba3cb7e98f23e4650>>
  * @lightSyntaxTransform
  */
 
@@ -9,6 +9,7 @@
 
 import { ReaderInlineDataFragment } from 'relay-runtime';
 export type GoalPhaseKind = "AWAITING_CONFIRMATION" | "BLOCKED" | "COMPLETED" | "DROPPED" | "EXECUTING" | "PAUSED" | "VERIFYING" | "%future added value";
+export type GoalResumablePhase = "AWAITING_CONFIRMATION" | "EXECUTING" | "VERIFYING" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type PulseGoalRow_goal$data = {
   readonly goalId: string;
@@ -21,6 +22,7 @@ export type PulseGoalRow_goal$data = {
   readonly pendingApprovalCount: number;
   readonly phase: {
     readonly kind: GoalPhaseKind;
+    readonly resumePhase: GoalResumablePhase | null | undefined;
   };
   readonly title: string;
   readonly updatedAt: string;
@@ -36,6 +38,6 @@ const node: ReaderInlineDataFragment = {
   "name": "PulseGoalRow_goal"
 };
 
-(node as any).hash = "16ea6e157fc519893322067cbdbd3055";
+(node as any).hash = "0554418237a779e89c862f87367884f8";
 
 export default node;

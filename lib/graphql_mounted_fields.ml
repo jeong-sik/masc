@@ -85,35 +85,39 @@ let patchbay_query_fields, patchbay_mutation_fields =
           ( live.Graphql_request_context.workspace_config,
             patchbay_caller_of_live live,
             patchbay_read_access_of_live live ))
-        (Graphql_field_permissions.authorize_entry ctx ~parent:"Mutation" ~field:"savePatch"))
+        (Graphql_field_permissions.start_mutation ctx ~field:"savePatch"))
+    ~patch_writer:(fun ctx ->
+      Graphql_field_permissions.authorize_entry ctx ~parent:"Mutation" ~field:"savePatch"
+      |> Result.map patchbay_caller_of_live
+      |> Result.to_option)
     ~authorize_patch_delete:(fun ctx ->
       Result.map
         (fun live -> (live.Graphql_request_context.workspace_config, patchbay_caller_of_live live))
-        (Graphql_field_permissions.authorize_entry ctx ~parent:"Mutation" ~field:"deletePatch"))
+        (Graphql_field_permissions.start_mutation ctx ~field:"deletePatch"))
     ~authorize_group_write:(fun ctx ->
       Result.map
         (fun live -> live.Graphql_request_context.workspace_config)
-        (Graphql_field_permissions.authorize_entry ctx ~parent:"Mutation" ~field:"saveKeeperGroup"))
+        (Graphql_field_permissions.start_mutation ctx ~field:"saveKeeperGroup"))
     ~authorize_group_delete:(fun ctx ->
       Result.map
         (fun live -> live.Graphql_request_context.workspace_config)
-        (Graphql_field_permissions.authorize_entry ctx ~parent:"Mutation" ~field:"deleteKeeperGroup"))
+        (Graphql_field_permissions.start_mutation ctx ~field:"deleteKeeperGroup"))
     ~authorize_check_harness_upload:(fun ctx ->
       Result.map
         (fun live -> live.Graphql_request_context.workspace_config)
-        (Graphql_field_permissions.authorize_entry ctx ~parent:"Mutation" ~field:"uploadCheckHarness"))
+        (Graphql_field_permissions.start_mutation ctx ~field:"uploadCheckHarness"))
     ~authorize_check_run_cancel:(fun ctx ->
       Result.map
         (fun live -> live.Graphql_request_context.workspace_config)
-        (Graphql_field_permissions.authorize_entry ctx ~parent:"Mutation" ~field:"cancelCheckRun"))
+        (Graphql_field_permissions.start_mutation ctx ~field:"cancelCheckRun"))
     ~authorize_keeper_group_assign:(fun ctx ->
       Result.map
         (fun live -> live.Graphql_request_context.workspace_config)
-        (Graphql_field_permissions.authorize_entry ctx ~parent:"Mutation" ~field:"setKeeperGroup"))
+        (Graphql_field_permissions.start_mutation ctx ~field:"setKeeperGroup"))
     ~authorize_cover_generate:(fun ctx ->
       Result.map
         (fun live -> live.Graphql_request_context.workspace_config)
-        (Graphql_field_permissions.authorize_entry ctx ~parent:"Mutation" ~field:"generateLaneCover"))
+        (Graphql_field_permissions.start_mutation ctx ~field:"generateLaneCover"))
     ~authorize_dock:(fun ctx ->
       Result.map
         (fun live ->
@@ -213,51 +217,53 @@ let shared_storage_field =
                Gql_field_error.Failed (Keeper_storage.error_message e)))
 
 let storage_candidate_fields, storage_mutation_fields =
-  Graphql_shared_storage.make_grant_fields ~authorize:(fun ctx ~parent ~field ->
-    match Graphql_field_permissions.authorize_entry ctx ~parent ~field with
-    | Error msg -> Error msg
-    | Ok live ->
-        Ok
-          { Graphql_shared_storage.config = live.Graphql_request_context.workspace_config
-          ; reads_keeper = live.Graphql_request_context.sources.reads_keeper
-          ; actor = Auth_gate.actor_of_principal live.Graphql_request_context.caller.Auth_gate.principal
-          })
+  let authorized (live : Graphql_request_context.live_ctx) =
+    { Graphql_shared_storage.config = live.workspace_config
+    ; reads_keeper = live.sources.reads_keeper
+    ; actor = Auth_gate.actor_of_principal live.caller.Auth_gate.principal
+    }
+  in
+  Graphql_shared_storage.make_grant_fields
+    ~authorize:(fun ctx ~parent ~field ->
+      Result.map authorized (Graphql_field_permissions.authorize_entry ctx ~parent ~field))
+    ~start_mutation:(fun ctx ~field ->
+      Result.map authorized (Graphql_field_permissions.start_mutation ctx ~field))
 
 let web_push_query_fields, web_push_mutation_fields =
-  Graphql_web_push.make_fields ~authorize:(fun ctx ~parent ~field ->
-    match Graphql_field_permissions.authorize_entry ctx ~parent ~field with
-    | Error msg -> Error msg
-    | Ok live ->
-        Ok
-          { Graphql_web_push.dir =
-              Filename.concat (Workspace.masc_dir live.Graphql_request_context.workspace_config)
-                Web_push_file.dir_name
-          ; caller = live.Graphql_request_context.caller.Auth_gate.principal
-          })
+  let authorized (live : Graphql_request_context.live_ctx) =
+    { Graphql_web_push.dir =
+        Filename.concat (Workspace.masc_dir live.workspace_config) Web_push_file.dir_name
+    ; caller = live.caller.Auth_gate.principal
+    }
+  in
+  Graphql_web_push.make_fields
+    ~authorize:(fun ctx ~parent ~field ->
+      Result.map authorized (Graphql_field_permissions.authorize_entry ctx ~parent ~field))
+    ~start_mutation:(fun ctx ~field ->
+      Result.map authorized (Graphql_field_permissions.start_mutation ctx ~field))
 
-(* The check of a Board field of [Query] or [Mutation]: its permission row,
-   then the active workspace member, then the Board reader. A Board Node takes
-   the check of its root (RFC every-entity-is-a-node §3.1 point 2). *)
-let authorize_board ~parent ctx ~field =
-  match Graphql_field_permissions.authorize_entry ctx ~parent ~field with
-  | Error msg -> Error msg
-  | Ok live ->
-      if not (Auth_gate.is_human_member live.Graphql_request_context.caller) then
-        Error
-          (Gql_field_error.Forbidden
-             "member access requires an active workspace member")
-      else
-        Ok
-          { Graphql_board.base_path = live.Graphql_request_context.workspace_config.base_path
-          ; reader = live.Graphql_request_context.sources.board_reader
-          ; actor =
-              Auth_gate.actor_of_principal
-                live.Graphql_request_context.caller.Auth_gate.principal
-          ; charge = Graphql_request_context.consume_entity_edge_budget live
-          }
+(* What a Board field asks after its permission row: that the caller is an
+   active workspace member. *)
+let board_access (live : Graphql_request_context.live_ctx) =
+  if not (Auth_gate.is_human_member live.caller) then
+    Error
+      (Gql_field_error.Forbidden
+         "member access requires an active workspace member")
+  else
+    Ok
+      { Graphql_board.base_path = live.workspace_config.base_path
+      ; reader = live.sources.board_reader
+      ; actor = Auth_gate.actor_of_principal live.caller.Auth_gate.principal
+      ; charge = Graphql_request_context.consume_entity_edge_budget live
+      }
+
+(* The check of a Board field of [Query]. A Board Node takes the check of its
+   root (RFC every-entity-is-a-node §3.1 point 2). *)
+let authorize_board ctx ~field =
+  Result.bind (Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field) board_access
 
 let board_bundle =
-  Graphql_board.make_bundle ~authorize:(authorize_board ~parent:"Query")
+  Graphql_board.make_bundle ~authorize:authorize_board
     ~page_info_typ:Graphql_connections.page_info_typ
 
 (* A Board mutation answers with the post or comment it changed, so its caller
@@ -265,9 +271,8 @@ let board_bundle =
    by each mutation. *)
 let board_mutation_fields =
   Graphql_board_mutations.make_fields board_bundle ~authorize:(fun ctx ~field ->
-      match authorize_board ~parent:"Query" ctx ~field:"boardPost" with
-      | Error _ as refused -> refused
-      | Ok _ -> authorize_board ~parent:"Mutation" ctx ~field)
+      Result.bind (authorize_board ctx ~field:"boardPost") (fun (_ : Graphql_board.authorized) ->
+          Result.bind (Graphql_field_permissions.start_mutation ctx ~field) board_access))
 
 (* A row shows one Keeper's memory next to the post it was read from, so the
    caller needs both rights: to read that Keeper and to read that post. *)
@@ -276,7 +281,7 @@ let board_post_memories_field =
     let field = "boardPostMemories" in
     match
       ( Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field
-      , authorize_board ~parent:"Query" ctx ~field )
+      , authorize_board ctx ~field )
     with
     | Error msg, _ | _, Error msg -> Error msg
     | Ok live, Ok (_ : Graphql_board.authorized) ->
@@ -289,7 +294,7 @@ let make_board_node_entry node_type ~load typ =
     Graphql_nodes.as_node = Schema.add_type Graphql_nodes.node_typ typ;
     Graphql_nodes.authorize =
       (fun ctx ->
-        authorize_board ~parent:"Query" ctx
+        authorize_board ctx
           ~field:(Graphql_field_permissions.node_root_field node_type));
     load;
   }
@@ -313,7 +318,7 @@ let authorize_attachment ctx =
   let field = Graphql_field_permissions.node_root_field Graphql_node_ref.Attachment_node in
   match
     ( Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field
-    , authorize_board ~parent:"Query" ctx ~field )
+    , authorize_board ctx ~field )
   with
   | Error msg, _ | _, Error msg -> Error msg
   | Ok live, Ok { Graphql_board.base_path; _ } ->
@@ -459,19 +464,30 @@ let logs_and_keeper_memory_bundle =
           ; authz_state = live.Graphql_request_context.sources.authz_state
           })
 
-let ops_core_bundle =
-  Graphql_ops_core.make_bundle
+let ops_core_query_fields =
+  Graphql_ops_core.make_fields
     ~authorize:(fun ctx ~parent ~field ->
       match Graphql_field_permissions.authorize_entry ctx ~parent ~field with
       | Error msg -> Error msg
       | Ok live ->
           Ok
             { Graphql_ops_core.config = live.Graphql_request_context.workspace_config
-            ; operator_id =
-                Auth_gate.actor_of_principal live.Graphql_request_context.caller.Auth_gate.principal
             ; reads_keeper = live.Graphql_request_context.sources.reads_keeper
             })
-    ~goal_typ:Graphql_entity_graph.goal_typ ~task_typ:Graphql_entity_graph.task_typ ~goal_store_unavailable_typ:Graphql_planning.goal_store_unavailable_typ
+    ~task_typ:Graphql_entity_graph.task_typ
+
+let goal_mutation_fields =
+  Graphql_goal_confirmation.make_fields
+    ~authorize:(fun ctx ~field ->
+      match Graphql_field_permissions.start_mutation ctx ~field with
+      | Error msg -> Error msg
+      | Ok live ->
+          Ok
+            { Graphql_goal_confirmation.config = live.Graphql_request_context.workspace_config
+            ; operator_id =
+                Auth_gate.actor_of_principal live.Graphql_request_context.caller.Auth_gate.principal
+            })
+    ~goal_typ:Graphql_entity_graph.goal_typ
 
 let authorize_lane_addons ctx ~parent ~field =
   match Graphql_field_permissions.authorize_entry ctx ~parent ~field with
@@ -579,14 +595,14 @@ let with_lane_cover_generator_for_test ~is_available ~generate f =
     { is_available; generate } f
 
 let wiki_bundle =
-  Graphql_wiki.make_bundle ~page_info_typ:Graphql_connections.page_info_typ ~authorize:(fun ctx ~parent ~field ->
-    match Graphql_field_permissions.authorize_entry ctx ~parent ~field with
-    | Error msg -> Error msg
-    | Ok live ->
-        Ok
-          { Graphql_wiki.config = live.Graphql_request_context.workspace_config
-          ; caller = live.Graphql_request_context.caller
-          })
+  let authorized (live : Graphql_request_context.live_ctx) =
+    { Graphql_wiki.config = live.workspace_config; caller = live.caller }
+  in
+  Graphql_wiki.make_bundle ~page_info_typ:Graphql_connections.page_info_typ
+    ~authorize:(fun ctx ~parent ~field ->
+      Result.map authorized (Graphql_field_permissions.authorize_entry ctx ~parent ~field))
+    ~start_mutation:(fun ctx ~field ->
+      Result.map authorized (Graphql_field_permissions.start_mutation ctx ~field))
 
 let world_memory_and_skills_fields =
   Graphql_world_memory_and_skills.make_fields ~authorize:(fun ctx ~parent ~field ->

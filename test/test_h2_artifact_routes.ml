@@ -8,7 +8,6 @@ type transport = H1 | H2
 type gateway =
   { client : H2_eio.Client.t
   ; router : Http.Router.t
-  ; state : Masc.Mcp_server.server_state
   ; authority : Server_request_authority.authority
   ; mutable next_stream : int
   }
@@ -74,7 +73,6 @@ let with_gateway ?resources run =
                   |> Server_routes_http_routes_frontend.add_routes
                   |> Server_routes_http_routes_artifacts.add_routes
                   |> Server_routes_http_routes_published_artifacts.add_routes
-                  |> Server_routes_http_routes_verification.add_routes
                   |> Server_routes_http_routes_dashboard.add_routes ~sw ~clock:(Eio.Stdenv.clock env) in
                 let handler = Server_h2_gateway.make_request_handler ~routes:router ~trust_policy in
                 let server_flow, client_flow = Eio_unix.Net.socketpair_stream ~sw () in
@@ -86,7 +84,7 @@ let with_gateway ?resources run =
                 let closing = ref false in
                 let client = H2_eio.Client.create_connection ~sw
                   ~error_handler:(fun _ -> if not !closing then fail "H2 connection failed") client_flow in
-                let gateway = { client; router; state; authority; next_stream = 1 } in
+                let gateway = { client; router; authority; next_stream = 1 } in
                 Fun.protect ~finally:(fun () -> closing := true; Eio.Flow.shutdown client_flow `All) (fun () ->
                   run ~base_path ~worker ~player ~admin ~admin_actor gateway);
                 Eio.Promise.await_exn server))))))
@@ -258,141 +256,6 @@ let test_goal_planning_workspace_read_h1_h2 () =
       (endpoint ^ query base_path root ^ "&expected_base_path=" ^ Uri.pct_encode base_path) in
     pair_status "duplicate planning workspace" 400 duplicate;
     pair_code "duplicate planning workspace" "invalid_workspace_precondition" duplicate)
-
-let test_goal_confirmation_h1_h2 () =
-  with_gateway (fun ~base_path ~worker ~player ~admin ~admin_actor gateway ->
-    let config = Masc.Workspace.default_config base_path in
-    let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config
-      ~title:"Transport parity" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"proof" () with
-      | Ok goal -> goal | Error error -> fail (Goal_store.write_error_to_string error) in
-    let ctx : Masc.Tool_workspace.context = {config; agent_name = "planner"} in
-    (match Masc_test_deps.dispatch_workspace_as_person ctx ~name:"masc_goal_transition"
-      ~args:(`Assoc ["goal_id", `String goal.id; "action", `String "request_complete"]) with
-     | Some result when Tool_result.is_success result -> ()
-     | Some result -> fail (Tool_result.message result)
-     | None -> fail "goal transition route missing");
-    let request_id, criterion = match Goal_verification.get_record_authoritative config ~goal_id:goal.id with
-      | Ok (Some {completion = Goal_verification.Proof_pending pending; _}) ->
-        pending.request_id, pending.criterion
-      | _ -> fail "missing pending proof" in
-    let proof = Masc.Workspace_goals.commit_verifier_decision
-      ~tool_name:"goal_verifier_commit" ~start_time:(Tool_timing.start ()) config
-      ~goal_id:goal.id ~request_id ~criterion
-      ~verification_run_id:"transport-test-run" ~decision:Masc.Workspace_goals.Proof_proven
-      ~evidence:"proof for both HTTP transports" in
-    if not (Tool_result.is_success proof) then fail (Tool_result.message proof);
-    let root = Filename.concat base_path ".masc" in
-    let path = "/api/v1/goals/confirmation?goal_id=" ^ Uri.pct_encode goal.id
-      ^ "&expected_base_path=" ^ Uri.pct_encode base_path
-      ^ "&expected_masc_root=" ^ Uri.pct_encode root in
-    let endpoint = "/api/v1/goals/confirmation" in
-    List.iter (fun (label, auth, expected) ->
-      pair_status (label ^ " GET") expected (both gateway ~auth path);
-      pair_status (label ^ " POST") expected (both gateway ~auth ~meth:`POST ~body:"{}" endpoint))
-      ["anonymous", [], 401; "invalid token", invalid_auth, 401;
-       "worker", worker, 403; "player", player, 403];
-    let wrong_workspace = "/api/v1/goals/confirmation?goal_id=" ^ Uri.pct_encode goal.id
-      ^ "&expected_base_path=" ^ Uri.pct_encode base_path
-      ^ "&expected_masc_root=" ^ Uri.pct_encode (root ^ "-other") in
-    pair_status "wrong workspace" 409 (both gateway ~auth:admin wrong_workspace);
-    pair_status "partial workspace" 400
-      (both gateway ~auth:admin (endpoint ^ "?expected_base_path=" ^ Uri.pct_encode base_path));
-    pair_status "missing goal" 400 (both gateway ~auth:admin endpoint);
-    pair_status "unsupported method" 405 (both gateway ~meth:`PUT endpoint);
-    List.iter (fun payload ->
-      let h1, h2 = both gateway ~auth:admin ~meth:`POST ~body:payload endpoint in
-      pair_status "invalid confirmation body" 400 (h1, h2);
-      check_json "same body refusal" (json h1) (json h2))
-      ["{"; "{}"; "{\"goal_id\":\"x\",\"goal_id\":\"y\"}"];
-    let h1, h2 = both gateway ~auth:admin ~headers:["origin", "http://localhost:8935"] path in
-    pair_status "proof read" 200 (h1, h2);
-    check_json "same proof on both transports" (json h1) (json h2);
-    List.iter (fun reply ->
-      check (option string) "workspace admission receipt" (Some "matched-v1")
-        (header "x-masc-workspace-read" reply);
-      check (option string) "response CORS" (Some "http://localhost:8935")
-        (header "access-control-allow-origin" reply);
-      check (option string) "credential-bound evidence is not stored" (Some "private, no-store")
-        (header "cache-control" reply);
-      check string "proof is attributed to authenticated operator" admin_actor
-        (field_string "inspection_operator_id" (json reply))) [h1; h2];
-    let conditional_h1, conditional_h2 = both gateway ~auth:admin ~headers:["if-none-match", "*"] path in
-    pair_status "confirmation always returns current proof" 200 (conditional_h1, conditional_h2);
-    check_json "conditional H1 still returns the proof" (json h1) (json conditional_h1);
-    check_json "conditional H2 still returns the proof" (json h2) (json conditional_h2);
-    let foreign_headers = ["origin", "https://untrusted.example"] in
-    let foreign_h1, foreign_h2 = both gateway ~auth:admin ~headers:foreign_headers path in
-    pair_status "foreign-origin session proof refused" 403 (foreign_h1, foreign_h2);
-    List.iter (fun reply ->
-      check (option string) "foreign origin cannot read proof" None
-        (header "access-control-allow-origin" reply);
-      check (option string) "foreign origin is not granted credentials" None
-        (header "access-control-allow-credentials" reply)) [foreign_h1; foreign_h2];
-    let rejected_h1, rejected_h2 = both gateway ~auth:admin ~headers:foreign_headers
-      ~meth:`POST ~body:"{}" endpoint in
-    pair_status "foreign-origin confirmation refusal" 403 (rejected_h1, rejected_h2);
-    List.iter (fun reply ->
-      check (option string) "foreign origin cannot read refusal" None
-        (header "access-control-allow-origin" reply)) [rejected_h1; rejected_h2];
-    let payload ?(operator = admin_actor) ?(workspace_root = root) ?(run = "transport-test-run")
-        ?(instance = Masc.Build_identity.runtime_instance_id) () =
-      body ["goal_id", `String goal.id; "criterion_revision", `String goal.criterion_revision;
-        "request_id", `String request_id; "verification_run_id", `String run;
-        "expected_operator_id", `String operator;
-        "expected_runtime_instance_id", `String instance;
-        "expected_workspace", `Assoc ["base_path", `String base_path; "masc_root", `String workspace_root]] in
-    List.iter (fun (label, invalid) ->
-      let h1, h2 = both gateway ~auth:admin ~meth:`POST ~body:invalid endpoint in
-      pair_status label 400 (h1, h2);
-      check_json (label ^ " same refusal") (json h1) (json h2))
-      ["different operator", payload ~operator:"someone-else" ();
-       "different workspace", payload ~workspace_root:(root ^ "-other") ();
-       "different server instance", payload ~instance:"another-instance" ();
-       "stale verification run", payload ~run:"another-run" ()];
-    let primary = Goal_verification.verifications_path config in
-    let primary_before = Fs_compat.load_file primary in
-    let goal_path = Goal_store.goals_path config in
-    let goal_before = Fs_compat.load_file goal_path in
-    let memory = {config with Workspace_utils.backend = Workspace_utils.Memory (Backend.Memory.create ())} in
-    let select config = match Masc.Mcp_server.set_workspace_config gateway.state config with
-      | Ok () -> () | Error _ -> fail "could not select fixture workspace" in
-    select memory;
-    Fun.protect ~finally:(fun () -> select config) (fun () ->
-      let get_h1, get_h2 = both gateway ~auth:admin path in
-      pair_status "Memory proof GET" 503 (get_h1, get_h2);
-      check_json "Memory GET has the same response" (json get_h1) (json get_h2);
-      let post_h1, post_h2 = both gateway ~auth:admin ~meth:`POST ~body:(payload ()) endpoint in
-      pair_status "Memory proof POST" 503 (post_h1, post_h2);
-      check_json "Memory POST has the same response" (json post_h1) (json post_h2);
-      pair_status "Memory malformed POST remains 400" 400
-        (both gateway ~auth:admin ~meth:`POST ~body:"{}" endpoint));
-    check string "Memory confirmation leaves proof untouched" primary_before (Fs_compat.load_file primary);
-    check string "Memory confirmation leaves Goal untouched" goal_before (Fs_compat.load_file goal_path);
-    let still_pending = request H2 gateway ~auth:admin path in
-    check string "refusals did not confirm" "awaiting_confirmation"
-      (member "goal" (json still_pending) |> field_string "phase");
-    let allowed_origin = ["origin", "http://localhost:8935"] in
-    let first = request H2 gateway ~auth:admin ~headers:allowed_origin ~meth:`POST ~body:(payload ()) endpoint in
-    check_status "H2 confirmation" 200 first;
-    check string "H2 completed the proof" "completed" (member "goal" (json first) |> field_string "phase");
-    let repeated = request H1 gateway ~auth:admin ~headers:allowed_origin ~meth:`POST ~body:(payload ()) endpoint in
-    check_status "H1 same proof retry" 200 repeated;
-    List.iter (fun reply ->
-      check (option string) "allowed origin survives deferred POST body" (Some "http://localhost:8935")
-        (header "access-control-allow-origin" reply)) [first; repeated];
-    check_json "retry keeps original confirmation over either transport" (json first) (json repeated);
-    let after_h1, after_h2 = both gateway ~auth:admin path in
-    check_json "both transports read same persisted completion" (json after_h1) (json after_h2);
-    check string "persisted completion" "completed" (member "goal" (json after_h2) |> field_string "phase");
-    Fs_compat.save_file (Goal_store.goals_path config) "unreadable primary";
-    List.iter (fun (label, replies) ->
-      let h1, h2 = replies in
-      pair_status label 503 (h1, h2);
-      check_json (label ^ " same unavailable envelope") (json h1) (json h2);
-      check string (label ^ " identifies Goal store") "goal_store_unavailable"
-        (field_string "error_code" (json h2)))
-      ["unavailable read", both gateway ~auth:admin path;
-       "unavailable write", both gateway ~auth:admin ~meth:`POST ~body:(payload ()) endpoint])
 
 let test_access_and_preconditions () = with_gateway (fun ~base_path ~worker ~player ~admin ~admin_actor gateway ->
   let created = request H2 gateway ~auth:admin ~meth:`POST ~body:(publication_body "version one") list in
@@ -705,7 +568,6 @@ let () =
   run "H2 artifact gateway"
     ["access and workspace", ["H1/H2 parity, publication, body admission", `Quick, test_access_and_preconditions;
        "Schedule reads bind workspaces on H1 and H2", `Quick, test_schedule_workspace_read_h1_h2;
-       "Goal planning binds workspace reads on H1 and H2", `Quick, test_goal_planning_workspace_read_h1_h2;
-       "Goal confirmation shares H1 and H2 authority and completion", `Quick, test_goal_confirmation_h1_h2];
+       "Goal planning binds workspace reads on H1 and H2", `Quick, test_goal_planning_workspace_read_h1_h2];
      "response capacity", ["a write commits before its H2 capacity refusal", `Quick,
        test_write_commits_before_response_capacity_refusal]]

@@ -16,3 +16,5 @@ export const TRANSPORT_RETRY_JITTER_MS = 1_000
 
 // --- Refresh & debounce (milliseconds) ---
 export const WORK_READ_COALESCE_MS = 450
+/** How long the Inbox takes a list it has read as current when no notice has marked it stale. */
+export const INBOX_READ_TTL_MS = 8_000

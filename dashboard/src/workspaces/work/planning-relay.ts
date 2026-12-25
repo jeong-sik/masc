@@ -766,6 +766,11 @@ const goalsTabProofVerdictFragment = graphql`
   }
 `
 
+/**
+ * A phase has no id, so the store keeps one for each Goal, and every query that asks for it writes into that one. Each
+ * asks for all of it: `kind` alone would leave the `resumePhase` of an earlier answer beside a newer kind, and a Goal
+ * that is paused without one, or runs with one, is refused here.
+ */
 const goalsTabCoreGoalFragment = graphql`
   fragment GoalsTabCoreGoal_goal on Goal @inline {
     goalId
@@ -913,6 +918,11 @@ const goalsTabCoreGoalFragment = graphql`
 
 function readInlineMeasure(ref: GoalsTabMeasure_measure$key): RelayMeasureShape {
   return readInlineData<GoalsTabMeasure_measure$key>(goalsTabMeasureFragment, ref)
+}
+
+/** A Goal's measure in words. */
+export function readGoalMeasureText(ref: GoalsTabMeasure_measure$key): string {
+  return goalMeasureText(mapRelayMeasure(readInlineMeasure(ref)))
 }
 
 function readInlineCriterion(ref: GoalsTabCriterion_criterion$key): RelayCriterionShape {

@@ -1,16 +1,14 @@
 (** Contract tests for standalone [Graphql_ops_core]:
     - [Query.memoryDiff]
-    - [Query.goalConfirmation]
     - [Query.configSchema]
     - [Query.taskInspection]
     - [Task.history], read through the Task that [taskInspection] returns
 
     Verifies RBAC ([CanReadState] vs [CanAdmin], [FORBIDDEN] extensions vs
     plain [Failed] input/config errors), per-Keeper privacy on [memoryDiff],
-    workspace precondition and transactional proof binding on
-    [goalConfirmation], secret redaction and target validation on
-    [configSchema], backlog/unobserved/invalid-id observations on
-    [taskInspection], and the Relay connection contract of [Task.history]. *)
+    secret redaction and target validation on [configSchema],
+    backlog/unobserved/invalid-id observations on [taskInspection], and the
+    Relay connection contract of [Task.history]. *)
 
 open Masc
 
@@ -195,96 +193,7 @@ let test_memory_diff_world_keeper_and_privacy () =
 ;;
 
 (* ------------------------------------------------------------------------- *)
-(* 2. Query.goalConfirmation                                                 *)
-(* ------------------------------------------------------------------------- *)
-
-let test_goal_confirmation_authz_preconditions_and_read () =
-  let open Yojson.Safe.Util in
-  with_workspace @@ fun ~base_path ~config ->
-  let worker = make_worker_caller () in
-  (* Worker lacks CanAdmin -> FORBIDDEN *)
-  assert_forbidden "worker on goalConfirmation"
-    (exec_api ~config ~caller:worker
-       "{ goalConfirmation(goalId: \"goal-1\") { __typename } }");
-  (* Single-sided workspace precondition -> GoalConfirmationInvalidWorkspace *)
-  let half_ws =
-    exec_api ~config
-      (Printf.sprintf
-         "{ goalConfirmation(goalId: \"goal-1\", expectedBasePath: %S) { __typename ... on GoalConfirmationInvalidWorkspace { detail } } }"
-         base_path)
-  in
-  Alcotest.(check int) "half ws no graphql errors" 0 (List.length (error_list half_ws));
-  Alcotest.(check string) "half ws typename" "GoalConfirmationInvalidWorkspace"
-    (half_ws |> member "data" |> member "goalConfirmation" |> member "__typename" |> to_string);
-  (* Mismatched workspace precondition -> GoalConfirmationWorkspaceMismatch *)
-  let wrong_ws =
-    exec_api ~config
-      "{ goalConfirmation(goalId: \"goal-1\", expectedBasePath: \"/nonexistent\", expectedMascRoot: \"/nonexistent/.masc\") { __typename } }"
-  in
-  Alcotest.(check string) "wrong ws typename" "GoalConfirmationWorkspaceMismatch"
-    (wrong_ws |> member "data" |> member "goalConfirmation" |> member "__typename" |> to_string);
-  (* Blank goalId -> GoalConfirmationRejected *)
-  let blank_res =
-    exec_api ~config
-      "{ goalConfirmation(goalId: \"   \") { __typename ... on GoalConfirmationRejected { detail } } }"
-  in
-  Alcotest.(check string) "blank goalId typename" "GoalConfirmationRejected"
-    (blank_res |> member "data" |> member "goalConfirmation" |> member "__typename" |> to_string);
-  (* Unknown goalId -> GoalConfirmationRejected *)
-  let missing_res =
-    exec_api ~config
-      "{ goalConfirmation(goalId: \"missing-goal\") { __typename } }"
-  in
-  Alcotest.(check string) "missing goalId typename" "GoalConfirmationRejected"
-    (missing_res |> member "data" |> member "goalConfirmation" |> member "__typename" |> to_string);
-  (* Create a real Goal and read confirmation with matching workspace precondition *)
-  let measure = Goal_measure_fixture.done_when "All checks pass" in
-  let goal, _, _ =
-    match
-      Goal_store.upsert_goal_with_events config
-        ~actor:(Goal_event_row.Person "operator") ~id:"goal-confirm-1"
-        ~title:"Confirm me" ~measure ~procedure:"Run checks" ~priority:1 ()
-    with
-    | Ok v -> v
-    | Error err -> Alcotest.fail (Goal_store.write_error_to_string err)
-  in
-  let masc_root = Filename.concat base_path Common.masc_dirname in
-  let ready_res =
-    exec_api ~config
-      (Printf.sprintf
-         {|{
-             goalConfirmation(
-               goalId: "goal-confirm-1",
-               expectedBasePath: %S,
-               expectedMascRoot: %S
-             ) {
-               __typename
-               ... on GoalConfirmationReady {
-                 inspectionOperatorId
-                 runtimeInstanceId
-                 goal { goalId criterionRevision title }
-                 verification { goalId }
-               }
-             }
-           }|}
-         base_path masc_root)
-  in
-  Alcotest.(check int) "ready no errors" 0 (List.length (error_list ready_res));
-  let gc = ready_res |> member "data" |> member "goalConfirmation" in
-  Alcotest.(check string) "ready typename" "GoalConfirmationReady"
-    (gc |> member "__typename" |> to_string);
-  Alcotest.(check string) "ready goalId" goal.id
-    (gc |> member "goal" |> member "goalId" |> to_string);
-  Alcotest.(check string) "ready criterionRevision" goal.criterion_revision
-    (gc |> member "goal" |> member "criterionRevision" |> to_string);
-  Alcotest.(check bool) "inspectionOperatorId non-empty" true
-    (String.length (gc |> member "inspectionOperatorId" |> to_string) > 0);
-  Alcotest.(check bool) "verification is null before proof" true
-    (gc |> member "verification" = `Null)
-;;
-
-(* ------------------------------------------------------------------------- *)
-(* 3. Query.configSchema                                                     *)
+(* 2. Query.configSchema                                                     *)
 (* ------------------------------------------------------------------------- *)
 
 let test_config_schema_authz_redaction_and_targets () =
@@ -377,7 +286,7 @@ let test_config_schema_authz_redaction_and_targets () =
 ;;
 
 (* ------------------------------------------------------------------------- *)
-(* 4. Query.taskInspection                                                   *)
+(* 3. Query.taskInspection                                                   *)
 (* ------------------------------------------------------------------------- *)
 
 let test_task_inspection () =
@@ -435,7 +344,7 @@ let test_task_inspection () =
 ;;
 
 (* ------------------------------------------------------------------------- *)
-(* 5. Task.history                                                           *)
+(* 4. Task.history                                                           *)
 (* ------------------------------------------------------------------------- *)
 
 (* The connection contract a Relay client pages by
@@ -703,10 +612,6 @@ let () =
     [ ( "memory_diff"
       , [ Alcotest.test_case "world, keeper, privacy, validation" `Quick
             test_memory_diff_world_keeper_and_privacy
-        ] )
-    ; ( "goal_confirmation"
-      , [ Alcotest.test_case "authz, preconditions, and ready read" `Quick
-            test_goal_confirmation_authz_preconditions_and_read
         ] )
     ; ( "config_schema"
       , [ Alcotest.test_case "authz, secret redaction, and targets" `Quick

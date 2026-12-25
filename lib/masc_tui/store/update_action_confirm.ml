@@ -12,7 +12,7 @@ let btw_is_over (m : Model.t) =
   | Btw_idle | Btw_sending _ | Btw_streaming _ -> false
 
 let close_btw (m : Model.t) =
-  let nav = { m.nav with overlay = None; filter_focused = false; btw_scroll_offset = 0 } in
+  let nav = { m.nav with overlay = None; filter_focused = false; dialog_scroll_offset = 0 } in
   ({ m with nav; drafts = Drafts.clear_btw m.drafts; inline_modal = None }, [])
 
 (* Sends the answers when every question has one, or goes to the next that has none. *)

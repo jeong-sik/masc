@@ -95,7 +95,7 @@ type inline_action_kind =
   | Repo_add_form
   | Board_new_post
   | Board_goal_proposal
-  | Goal_confirmation_proof
+  | Goal_confirm of { goal_id : string }
   | Memory_act_form
   | Wiki_edit_form
   | Board_comment of { post_id : string; parent_id : string option }

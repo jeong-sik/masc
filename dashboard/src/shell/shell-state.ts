@@ -28,7 +28,7 @@ import { graphql, readInlineData } from 'relay-runtime'
 import { readDashboardGateQueue } from '../api/dashboard-gate-read'
 import { readOpenKeeperAsks, type OpenKeeperAsk } from '../api/keeper-asks-read'
 import { readKeeperToolApprovals, toolApprovalRefusalMessage, type KeeperToolApprovalRow } from '../api/keeper-tool-approvals'
-import { fetchRelayQuery } from '../core/relay-environment'
+import { fetchRelayQuery, fetchRelaySnapshot } from '../core/relay-environment'
 import { apiGet, apiMutate, type ApiError } from '../core/transport'
 import { goalStoreUnavailableSummary } from '../lib/goal-store-unavailable-labels'
 import { mapRelayGoalStoreUnavailable, mapRelayPhaseKind } from '../workspaces/work/planning-relay'
@@ -1400,7 +1400,9 @@ function fetchSingleHitlSource(
     })
   }
   if (key === 'planning') {
-    return fetchRelayQuery<ShellPlanningAwaitingGoalsQuery>(shellPlanningAwaitingGoalsQuery, {}, reqOpts).then((planRes) => {
+    // The Inbox and the Goals tab follow the shared Relay store. There this answer would add a Goal without the
+    // fields they draw, or say that a Goal waits before its proof is read.
+    return fetchRelaySnapshot<ShellPlanningAwaitingGoalsQuery>(shellPlanningAwaitingGoalsQuery, {}, reqOpts).then((planRes) => {
       if (!isCurrent()) return
       batch(() => {
         if (planRes.ok) {

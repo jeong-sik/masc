@@ -202,6 +202,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
   let goal_confirm : Wire_goals.goal =
     {
       id = "goal-100";
+      node_id = "node-goal-100";
       title = "Ship v2.5";
       phase = Wire_goals.Awaiting_confirmation;
       priority = 1;
@@ -218,7 +219,9 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       linked_task_count = Observed.known ~observed_at:t0 1;
     }
   in
-  let goal_exec = { goal_confirm with id = "goal-101"; phase = Wire_goals.Executing } in
+  let goal_exec =
+    { goal_confirm with id = "goal-101"; node_id = "node-goal-101"; phase = Wire_goals.Executing }
+  in
   let ws_id : Wire_common.workspace_identity =
     {
       instance_id = Some "inst-9";
@@ -667,174 +670,6 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       ("Connector form with unmentioned shout", [ ("unmentioned", "shout") ]);
     ];
 
-  (* Zoomed Work > Goals: Awaiting_confirmation [a] NEVER fabricates proof — opens explicit server-proof modal *)
-  let m_gdive_conf, _ = Nav_jump.jump_to_goal ~zoomed:true m_work "goal-100" in
-  let m_gconf_mod, cmds_gconf0 = step m_gdive_conf (char_key "a") in
-  Alcotest.(check bool) "Zoomed Goal [a] never fires fabricated Post_goal_confirmation directly"
-    false
-    (has_cmd
-       (function
-         | Cmd.Http_post { req = Cmd.Post_goal_confirmation _; _ } -> true
-         | _ -> false)
-       cmds_gconf0);
-  Alcotest.(check bool) "Zoomed Goal [a] opens explicit proof modal with empty server-issued fields"
-    true
-    (match m_gconf_mod.inline_modal with
-    | Some md ->
-        String.equal (Modal_form.modal_field_value ~key:"confirm_request_id" md) ""
-        && String.equal
-             (Modal_form.modal_field_value ~key:"confirm_verification_run_id" md)
-             ""
-        && String.equal (Modal_form.modal_field_value ~key:"confirm_operator_id" md) ""
-    | None -> false);
-  (* Empty proof submit is rejected without POST *)
-  let m_gconf_err, cmds_gconf_empty = step m_gconf_mod (key Keymap.Input.Enter) in
-  Alcotest.(check int) "empty proof modal emits 0 cmds" 0
-    (List.length (Cmd.flatten cmds_gconf_empty));
-  Alcotest.(check bool) "empty proof modal sets validation error" true
-    (match m_gconf_err.inline_modal with
-    | Some { error = Some _; _ } -> true
-    | _ -> false);
-  (* Operator supplies genuine server-issued proof fields -> submits & closes modal *)
-  let m_gconf_filled =
-    match m_gconf_mod.inline_modal with
-    | None -> Alcotest.fail "expected proof modal"
-    | Some md ->
-        let fields =
-          List.map
-            (fun (f : Model.modal_form_field) ->
-              match f.key with
-              | "confirm_request_id" -> { f with value = "srv-req-42" }
-              | "confirm_verification_run_id" -> { f with value = "srv-run-99" }
-              | "confirm_operator_id" -> { f with value = "op-admin" }
-              | _ -> f)
-            md.fields
-        in
-        { m_gconf_mod with inline_modal = Some { md with fields } }
-  in
-  let m_gconf_done, cmds_gconf = step m_gconf_filled (key Keymap.Input.Enter) in
-  Alcotest.(check bool) "Goal confirmation modal with operator proof emits Post_goal_confirmation"
-    true
-    (has_cmd
-       (function
-         | Cmd.Http_post
-             {
-               req =
-                 Cmd.Post_goal_confirmation
-                   {
-                     goal_id = "goal-100";
-                     criterion_revision = "rev-7";
-                     request_id = "srv-req-42";
-                     verification_run_id = "srv-run-99";
-                     expected_operator_id = "op-admin";
-                     expected_runtime_instance_id = "inst-9";
-                     _;
-                   };
-               _;
-             } ->
-             true
-         | _ -> false)
-       cmds_gconf);
-  Alcotest.(check bool) "Goal confirmation modal closes on submit" true
-    (Option.is_none m_gconf_done.inline_modal
-     && Option.is_none m_gconf_done.nav.overlay);
-  (* Opening the modal fetches the server-issued proof instead of asking the
-     operator to type it. *)
-  Alcotest.(check bool) "Goal confirmation open emits Get_goal_confirmation fetch"
-    true
-    (has_cmd
-       (function
-         | Cmd.Http_get { req = Cmd.Get_goal_confirmation { goal_id = "goal-100" }; _ } ->
-             true
-         | _ -> false)
-       cmds_gconf0);
-  let proof_ok : Wire_goals.goal_confirmation_proof =
-    {
-      goal_id = "goal-100";
-      criterion_revision = "rev-7";
-      request_id = Some "srv-req-42";
-      verification_run_id = Some "srv-run-99";
-      inspection_operator_id = "op-admin";
-      state = Wire_goals.Proof_proven;
-    }
-  in
-  let m_gconf_prefilled, _ =
-    Update.step ~now:t2 m_gconf_mod
-      (Msg.Http_reply
-         {
-           epoch = m_gconf_mod.epoch;
-           reply =
-             Msg.Reply_goal_confirmation { goal_id = "goal-100"; result = Ok proof_ok };
-         })
-  in
-  Alcotest.(check bool) "confirmation reply prefills server proof fields" true
-    (match m_gconf_prefilled.inline_modal with
-    | Some md ->
-        String.equal (Modal_form.modal_field_value ~key:"confirm_request_id" md) "srv-req-42"
-        && String.equal
-             (Modal_form.modal_field_value ~key:"confirm_verification_run_id" md)
-             "srv-run-99"
-        && String.equal (Modal_form.modal_field_value ~key:"confirm_operator_id" md) "op-admin"
-        && String.equal
-             (Modal_form.modal_field_value ~key:"confirm_criterion_revision" md)
-             "rev-7"
-    | None -> false);
-  (* A reply for a different goal must not clobber the open modal. *)
-  let m_gconf_other, _ =
-    Update.step ~now:t2 m_gconf_mod
-      (Msg.Http_reply
-         {
-           epoch = m_gconf_mod.epoch;
-           reply =
-             Msg.Reply_goal_confirmation
-               { goal_id = "goal-999"; result = Ok { proof_ok with goal_id = "goal-999" } };
-         })
-  in
-  Alcotest.(check bool) "confirmation reply for other goal leaves modal untouched" true
-    (match m_gconf_other.inline_modal with
-    | Some md ->
-        String.equal (Modal_form.modal_field_value ~key:"confirm_request_id" md) ""
-    | None -> false);
-  (* A proof payload naming another goal than requested must be ignored. *)
-  let m_gconf_mismatch, _ =
-    Update.step ~now:t2 m_gconf_mod
-      (Msg.Http_reply
-         {
-           epoch = m_gconf_mod.epoch;
-           reply =
-             Msg.Reply_goal_confirmation
-               {
-                 goal_id = "goal-100";
-                 result = Ok { proof_ok with goal_id = "goal-999" };
-               };
-         })
-  in
-  Alcotest.(check bool) "proof payload with mismatched goal_id leaves modal untouched"
-    true
-    (match m_gconf_mismatch.inline_modal with
-    | Some md ->
-        String.equal (Modal_form.modal_field_value ~key:"confirm_request_id" md) ""
-    | None -> false);
-  (* Prefilled proof submits with Enter, no typing. *)
-  let _, cmds_gconf_auto = step m_gconf_prefilled (key Keymap.Input.Enter) in
-  Alcotest.(check bool) "prefilled confirmation submits with Enter" true
-    (has_cmd
-       (function
-         | Cmd.Http_post
-             {
-               req =
-                 Cmd.Post_goal_confirmation
-                   {
-                     goal_id = "goal-100";
-                     request_id = "srv-req-42";
-                     verification_run_id = "srv-run-99";
-                     expected_operator_id = "op-admin";
-                     _;
-                   };
-               _;
-             } -> true
-         | _ -> false)
-       cmds_gconf_auto);
   let m_gdive_exec, _ = Nav_jump.jump_to_goal ~zoomed:true m_work "goal-101" in
   let _, cmds_greq = step m_gdive_exec (char_key "a") in
   Alcotest.(check bool) "Zoomed Goal Executing [a] emits Request_complete" true
@@ -1533,9 +1368,184 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
        (function Cmd.Http_get { req = Cmd.Get_model_settings; _ } -> true | _ -> false)
        cmds_mod)
 
+(* A Goal that waits for a person, with [a] pressed on its detail. *)
+let open_goal_confirmation (goal : Wire_goals.goal) =
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
+  let work =
+    Work_store.apply_planning ~observed_at:t0 { goals = [ goal ]; tasks = [] }
+      m0.work
+  in
+  let detail, _ = Nav_jump.jump_to_goal ~zoomed:true { m0 with work } goal.id in
+  Update.step ~now:t0 detail (Msg.Key_event (char_key "a"))
+
+(* Its ids are not the ones the Goal's own row holds. *)
+let sample_goal_proof (goal : Wire_goals.goal) : Wire_goal_confirmation.proof =
+  {
+    goal_node_id = goal.node_id;
+    criterion_revision = "rev-of-the-proof";
+    request_id = "req-1";
+    verification_run_id = "run-1";
+    actor = "verifier";
+    recorded_at = "2026-12-25T01:02:03Z";
+    evidence = "All 12 checks passed.";
+  }
+
+let answer_goal_confirmation ~goal_id result (m : Model.t) =
+  fst
+    (Update.step ~now:t1 m
+       (Msg.Http_reply
+          {
+            epoch = m.epoch;
+            reply = Msg.Reply_goal_confirmation { goal_id; result };
+          }))
+
+let confirmations_after_enter (m : Model.t) =
+  let next, cmds = Update.step ~now:t2 m (Msg.Key_event (key Keymap.Input.Enter)) in
+  ( next
+  , List.filter_map
+      (function
+        | Cmd.Http_post
+            { req = Cmd.Post_goal_confirmation { goal_id; proof }; _ } ->
+            Some (goal_id, proof)
+        | _ -> None)
+      (Cmd.flatten cmds) )
+
+let test_goal_confirmation_reads_its_goal () =
+  let goal = sample_goal () in
+  let _, cmds = open_goal_confirmation goal in
+  let reads =
+    List.filter_map
+      (function
+        | Cmd.Http_get
+            { req = Cmd.Get_goal_confirmation { goal_id; node_id }; _ } ->
+            Some (goal_id, node_id)
+        | _ -> None)
+      (Cmd.flatten cmds)
+  in
+  Alcotest.(check (list (pair string string)))
+    "the dialog reads the proof of the Goal it opened on"
+    [ (goal.id, goal.node_id) ]
+    reads
+
+let test_goal_confirmation_waits_for_a_proof () =
+  let goal = sample_goal () in
+  let reading, _ = open_goal_confirmation goal in
+  let proven = Ok (Wire_goal_confirmation.Proven (sample_goal_proof goal)) in
+  let answered ~goal_id result = answer_goal_confirmation ~goal_id result reading in
+  let failed =
+    answered ~goal_id:goal.id (Error (Msg.Transport Health.Timeout))
+  in
+  List.iter
+    (fun (label, m) ->
+      let next, confirmations = confirmations_after_enter m in
+      Alcotest.(check int) (label ^ ": Enter confirms nothing") 0
+        (List.length confirmations);
+      Alcotest.(check bool) (label ^ ": the dialog stays open") true
+        (Option.is_some next.inline_modal))
+    [
+      ("the proof is being read", reading);
+      ("the proof of another Goal came", answered ~goal_id:"g-2" proven);
+      ( "nothing proves the Goal",
+        answered ~goal_id:goal.id (Ok Wire_goal_confirmation.Unproven) );
+      ( "the Goal no longer waits",
+        answered ~goal_id:goal.id (Ok Wire_goal_confirmation.Not_waiting) );
+      ("the read failed", failed);
+    ];
+  (* In a form a letter goes to a field and clears the error. This dialog has no
+     field. *)
+  let typed, _ = Update.step ~now:t2 failed (Msg.Key_event (char_key "z")) in
+  let error_of (m : Model.t) =
+    Option.bind m.inline_modal (fun (modal : Model.inline_modal_state) ->
+        modal.error)
+  in
+  Alcotest.(check bool) "the dialog says that the read failed" true
+    (Option.is_some (error_of failed));
+  Alcotest.(check (option string)) "a letter leaves the error there"
+    (error_of failed) (error_of typed)
+
+let test_goal_confirmation_sends_the_proof_shown () =
+  let goal = sample_goal () in
+  let proof = sample_goal_proof goal in
+  let reading, _ = open_goal_confirmation goal in
+  List.iter
+    (fun (label, standing) ->
+      let next, confirmations =
+        confirmations_after_enter
+          (answer_goal_confirmation ~goal_id:goal.id (Ok standing) reading)
+      in
+      Alcotest.(check bool) (label ^ ": Enter names the proof that was shown")
+        true
+        (confirmations = [ (goal.id, proof) ]);
+      Alcotest.(check bool) (label ^ ": the dialog closes") true
+        (Option.is_none next.inline_modal && Option.is_none next.nav.overlay))
+    [
+      ("a proven Goal", Wire_goal_confirmation.Proven proof);
+      ( "a confirmation the server did not finish",
+        Wire_goal_confirmation.Confirmed_unfinished proof );
+    ]
+
+(* The new epoch drops the answer the dialog waits for, and a proof it already
+   shows was read from the process that is gone. *)
+let test_goal_confirmation_closes_with_its_server () =
+  let goal = sample_goal () in
+  let reading, _ = open_goal_confirmation goal in
+  let shown =
+    answer_goal_confirmation ~goal_id:goal.id
+      (Ok (Wire_goal_confirmation.Proven (sample_goal_proof goal)))
+      reading
+  in
+  List.iter
+    (fun (label, m) ->
+      let next, _ = Update.step ~now:t2 m (Msg.Server_start_result (Ok ())) in
+      Alcotest.(check bool) label true
+        (Option.is_none next.inline_modal && Option.is_none next.nav.overlay))
+    [
+      ("a dialog that reads closes", reading);
+      ("a dialog that shows a proof closes", shown);
+    ]
+
+let test_refused_goal_confirmation_says_why () =
+  let goal = sample_goal () in
+  let m = Model.initial ~auth_session:Rbac.admin_session () in
+  let reason = "the Goal has another proof" in
+  let refused, _ =
+    Update.step ~now:t1 m
+      (Msg.Http_reply
+         {
+           epoch = m.epoch;
+           reply =
+             Msg.Reply_work_mutation
+               {
+                 label = Say.literal "Goal confirmed";
+                 attention_id = Some ("goal:" ^ goal.id);
+                 decision_kind = Some Work_store.Decision_goal_confirmed;
+                 target_id = Some goal.id;
+                 keeper = None;
+                 result = Error (Msg.Decode_error reason);
+               };
+         })
+  in
+  Alcotest.(check int) "no decision is recorded" 0
+    (List.length refused.work.recent_decisions_24h);
+  match refused.toast with
+  | Some { level = Model.Toast_error; message; _ } ->
+      Alcotest.(check string) "the toast is the server's reason" reason
+        (Say.resolve Say.Lang_ko message)
+  | Some _ | None -> Alcotest.fail "a refusal must be told"
+
 let suites =
   [ ( "command_mutations"
     , [ Alcotest.test_case "P0-3/P0-4/P1-11 Settings safety & all wired Cmd mutations"
             `Quick test_p0_actions_settings_safety_and_wired_cmds
+      ; Alcotest.test_case "goal confirmation reads its goal" `Quick
+            test_goal_confirmation_reads_its_goal
+      ; Alcotest.test_case "goal confirmation waits for a proof" `Quick
+            test_goal_confirmation_waits_for_a_proof
+      ; Alcotest.test_case "goal confirmation sends the proof shown" `Quick
+            test_goal_confirmation_sends_the_proof_shown
+      ; Alcotest.test_case "goal confirmation closes with its server" `Quick
+            test_goal_confirmation_closes_with_its_server
+      ; Alcotest.test_case "refused goal confirmation says why" `Quick
+            test_refused_goal_confirmation_says_why
       ] )
   ]

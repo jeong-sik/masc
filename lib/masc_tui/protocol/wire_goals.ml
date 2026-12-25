@@ -3,11 +3,6 @@ open Masc_tui_core
 open Json_decode_fields
 open Wire_common
 
-let goal_confirmation_path = "/api/v1/goals/confirmation"
-
-let goal_confirmation_get_path ~goal_id =
-  goal_confirmation_path ^ "?goal_id=" ^ percent_encode (String.trim goal_id)
-
 type goal_resumable =
   | Resume_executing
   | Resume_verifying
@@ -44,6 +39,7 @@ type goal_proof_refusal =
 
 type goal = {
   id : string;
+  node_id : string;
   title : string;
   phase : goal_phase;
   priority : int;
@@ -58,39 +54,6 @@ type goal = {
   created_at : string option;
   updated_at : string option;
   linked_task_count : int Observed.t;
-}
-
-type goal_confirmation_request = {
-  goal_id : string;
-  criterion_revision : string;
-  request_id : string;
-  verification_run_id : string;
-  expected_workspace : expected_workspace;
-  expected_operator_id : string;
-  expected_runtime_instance_id : string;
-}
-
-type goal_confirmation_proof_state =
-  | Proof_proven
-  | Human_confirmed
-  | Proof_pending
-  | Proof_no_record
-  | Proof_state_other of string
-
-let goal_confirmation_proof_state_to_string = function
-  | Proof_proven -> "proof_proven"
-  | Human_confirmed -> "human_confirmed"
-  | Proof_pending -> "proof_pending"
-  | Proof_no_record -> "no_record"
-  | Proof_state_other s -> s
-
-type goal_confirmation_proof = {
-  goal_id : string;
-  criterion_revision : string;
-  request_id : string option;
-  verification_run_id : string option;
-  inspection_operator_id : string;
-  state : goal_confirmation_proof_state;
 }
 
 let goal_phase_to_string = function
@@ -235,6 +198,7 @@ let review_text (goal : goal) =
 
 let map_graphql_goal (g : Planning_graphql_t.goal) : (goal, string) result =
   let* id = require_nonblank_str "goalId" g.Planning_graphql_t.goal_id in
+  let* node_id = require_nonblank_str "id" g.Planning_graphql_t.id in
   let* title = require_nonblank_str "title" g.Planning_graphql_t.title in
   let* phase = map_graphql_goal_phase g.Planning_graphql_t.phase in
   let* measure = map_graphql_measure g.Planning_graphql_t.measure in
@@ -244,6 +208,7 @@ let map_graphql_goal (g : Planning_graphql_t.goal) : (goal, string) result =
   Ok
     {
       id;
+      node_id;
       title;
       phase;
       priority = g.Planning_graphql_t.priority;
@@ -302,83 +267,6 @@ let encode_goal_transition ~goal_id ~action ~note ~expected_workspace =
      ]
     @ note_field
     @ [ ("expected_workspace", encode_expected_workspace expected_workspace) ])
-
-let encode_goal_confirmation (req : goal_confirmation_request) =
-  (* Exact 7-field allowlist enforced by [server_routes_http_routes_verification.ml:204]. *)
-  `Assoc
-    [
-      ("goal_id", `String req.goal_id);
-      ("criterion_revision", `String req.criterion_revision);
-      ("request_id", `String req.request_id);
-      ("verification_run_id", `String req.verification_run_id);
-      ("expected_workspace", encode_expected_workspace req.expected_workspace);
-      ("expected_operator_id", `String req.expected_operator_id);
-      ("expected_runtime_instance_id", `String req.expected_runtime_instance_id);
-    ]
-
-(* Decode [GET /api/v1/goals/confirmation?goal_id=...], which returns
-   [inspection_operator_id], the full [goal], and the authoritative
-   [verification] record. Only the proof fields the confirmation modal
-   needs are extracted; anything else is ignored. *)
-let decode_goal_confirmation json =
-  let* inspection_operator_id =
-    required_nonblank_string json "inspection_operator_id"
-  in
-  let* (goal_json, verification_json) =
-    match (member "goal" json, member "verification" json) with
-    | (`Assoc _ as g, v) -> Ok (g, v)
-    | _ -> Error "goal confirmation requires goal and verification fields"
-  in
-  let* goal_id = required_nonblank_string goal_json "id" in
-  let* criterion_revision =
-    match optional_nonblank_string goal_json "criterion_revision" with
-    | Ok (Some r) -> Ok r
-    | Ok None ->
-        (* A Goal without a criterion revision has no proof to name; surface
-           it as a decode error rather than prefilling a bogus revision. *)
-        Error "goal confirmation requires goal.criterion_revision"
-    | Error _ as err -> err
-  in
-  let state, request_id, verification_run_id =
-    match verification_json with
-    | `Null -> (Proof_no_record, None, None)
-    | `Assoc _ as v -> (
-        let completion =
-          match member "completion" v with `Assoc _ as c -> c | _ -> v
-        in
-        match optional_nonblank_string completion "state" with
-        | Ok (Some (("proof_proven" | "human_confirmed") as raw_state)) -> (
-            let parsed_state =
-              if String.equal raw_state "proof_proven" then Proof_proven
-              else Human_confirmed
-            in
-            match member "verdict" completion with
-            | `Assoc _ as verdict ->
-                let rid = optional_nonblank_string verdict "request_id" in
-                let run =
-                  optional_nonblank_string verdict "verification_run_id"
-                in
-                ( parsed_state
-                , (match rid with Ok r -> r | Error _ -> None)
-                , (match run with Ok r -> r | Error _ -> None) )
-            | _ -> (parsed_state, None, None))
-        | Ok (Some "proof_pending") ->
-            let rid = optional_nonblank_string completion "request_id" in
-            (Proof_pending, (match rid with Ok r -> r | Error _ -> None), None)
-        | Ok (Some state) -> (Proof_state_other state, None, None)
-        | Ok None -> (Proof_state_other "unknown", None, None)
-        | Error _ -> (Proof_state_other "unknown", None, None))
-    | _ -> (Proof_state_other "unknown", None, None)
-  in
-  Ok
-    {
-      goal_id;
-      criterion_revision;
-      request_id;
-      verification_run_id;
-      inspection_operator_id;
-      state;
-    }
 
 type goal_measure_direction =
   | At_least

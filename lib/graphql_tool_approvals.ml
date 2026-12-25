@@ -77,7 +77,7 @@ let keeper_tool_approval_typ =
           ~resolve:(fun info (p : Keeper_tool_approval_registry.pending) ->
             match info.Schema.ctx with
             | Graphql_request_context.Introspection_only -> false
-            | Graphql_request_context.Live live -> Graphql_field_permissions.caller_answers_keeper live p.keeper_name)
+            | Graphql_request_context.Live { live; _ } -> Graphql_field_permissions.caller_answers_keeper live p.keeper_name)
       ]
 
 (* Why the late-approval journal cannot name the attempts whose outcome is

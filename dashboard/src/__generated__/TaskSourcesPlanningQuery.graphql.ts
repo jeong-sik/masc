@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<6f34d8cbcd340b0f75c8a3c1227ed7a0>>
- * @relayHash 609eca01d4f3350c99491bf0fb6272ed
+ * @generated SignedSource<<4dca3da8a4a421b795af94089790e3c7>>
+ * @relayHash b5e50b74d6a6dee57114881ce5e2d16f
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 4571ab55331e1cf46b008210cfa72acb5689da386c06f9c439f7acec8c04a02a
+// @relayRequestID bfdedd66b326da8ffc57df72b988bfe67b26726460186be76b81c97cfb37d208
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -78,6 +78,13 @@ v3 = {
       "args": null,
       "kind": "ScalarField",
       "name": "kind",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "resumePhase",
       "storageKey": null
     }
   ],
@@ -246,12 +253,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "609eca01d4f3350c99491bf0fb6272ed",
-    "id": "4571ab55331e1cf46b008210cfa72acb5689da386c06f9c439f7acec8c04a02a",
+    "cacheID": "b5e50b74d6a6dee57114881ce5e2d16f",
+    "id": "bfdedd66b326da8ffc57df72b988bfe67b26726460186be76b81c97cfb37d208",
     "metadata": {},
     "name": "TaskSourcesPlanningQuery",
     "operationKind": "query",
-    "text": "query TaskSourcesPlanningQuery {\n  planning {\n    __typename\n    ... on PlanningSnapshot {\n      goals {\n        ...TaskSourcesGoal_goal\n        id\n      }\n    }\n    ... on GoalStoreUnavailable {\n      reason\n      field\n      file\n      mirror {\n        status\n        goalCount\n      }\n      resetStep\n    }\n  }\n}\n\nfragment TaskSourcesGoal_goal on Goal {\n  goalId\n  title\n  phase {\n    kind\n  }\n}\n"
+    "text": "query TaskSourcesPlanningQuery {\n  planning {\n    __typename\n    ... on PlanningSnapshot {\n      goals {\n        ...TaskSourcesGoal_goal\n        id\n      }\n    }\n    ... on GoalStoreUnavailable {\n      reason\n      field\n      file\n      mirror {\n        status\n        goalCount\n      }\n      resetStep\n    }\n  }\n}\n\nfragment TaskSourcesGoal_goal on Goal {\n  goalId\n  title\n  phase {\n    kind\n    resumePhase\n  }\n}\n"
   }
 };
 })();

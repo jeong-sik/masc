@@ -32,6 +32,16 @@ val authorize_caller_entry :
 val authorize_entry :
   Graphql_request_context.ctx -> parent:string -> field:string ->
   (Graphql_request_context.live_ctx, Gql_field_error.t) result
+(** Whether the request's caller may enter the field, and what it may then
+    read. *)
+
+val start_mutation :
+  Graphql_request_context.ctx -> field:string ->
+  (Graphql_request_context.live_ctx, Gql_field_error.t) result
+(** {!authorize_entry} of a field of [Mutation], made as the field starts: the
+    request first forgets what it has read
+    ({!Graphql_request_context.forget_reads}). A field that only asks whether
+    its reader may write calls {!authorize_entry}. *)
 
 val caller_answers_keeper : Graphql_request_context.live_ctx -> string -> bool
 

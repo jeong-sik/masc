@@ -74,6 +74,132 @@ let test_verification_outcome_and_evidence () =
   Alcotest.(check bool) "a verdict that came after the Task was closed is not a stopped review" true
     (verification_outcome (request ~aggregate "SUPERSEDED") = Verification_superseded)
 
+(* The answer to the read of one Goal whose verification record says
+   [completion]. *)
+let goal_completion_answer ?(phase = "AWAITING_CONFIRMATION") completion =
+  parse_json
+    (Printf.sprintf
+       {|{ "data": { "node": {
+             "__typename": "Goal",
+             "id": "node-goal-1",
+             "phase": { "kind": "%s" },
+             "verification": {
+               "__typename": "GoalVerificationRecord",
+               "completion": %s
+             }
+         } } }|}
+       phase completion)
+
+let goal_verdict_json =
+  {|{
+      "requestId": "req-1",
+      "verificationRunId": "run-1",
+      "criterion": { "revision": "rev-3" },
+      "actor": "verifier",
+      "recordedAt": "2026-12-25T01:02:03Z",
+      "evidence": { "__typename": "EvidenceNote", "reference": "All 12 checks passed." }
+    }|}
+
+let goal_proof : Wire_goal_confirmation.proof =
+  {
+    goal_node_id = "node-goal-1";
+    criterion_revision = "rev-3";
+    request_id = "req-1";
+    verification_run_id = "run-1";
+    actor = "verifier";
+    recorded_at = "2026-12-25T01:02:03Z";
+    evidence = "All 12 checks passed.";
+  }
+
+let test_goal_standing () =
+  let check_standing ?phase label expected completion =
+    Alcotest.(check bool) label true
+      (expect_ok label
+         (Wire_goal_confirmation.decode_standing
+            (goal_completion_answer ?phase completion))
+      = expected)
+  in
+  check_standing "a proof of the criterion the Goal has"
+    (Wire_goal_confirmation.Proven goal_proof)
+    (Printf.sprintf {|{ "__typename": "GoalProofProven", "verdict": %s }|}
+       goal_verdict_json);
+  check_standing "a recorded confirmation keeps the proof it named"
+    (Wire_goal_confirmation.Confirmed_unfinished goal_proof)
+    (Printf.sprintf {|{ "__typename": "GoalHumanConfirmed", "verdict": %s }|}
+       goal_verdict_json);
+  List.iter
+    (fun (label, completion) ->
+      check_standing label Wire_goal_confirmation.Unproven completion)
+    [
+      ("no review was asked for", {|{ "__typename": "GoalCompletionIdle", "idle": true }|});
+      ( "the review is not finished",
+        {|{ "__typename": "GoalProofPending", "requestedAt": "2026-12-25T01:00:00Z" }|} );
+      ( "the verifier refuted the Goal",
+        {|{ "__typename": "GoalProofRefuted", "reason": "2 checks failed" }|} );
+      ( "the proof is of an older criterion",
+        {|{ "__typename": "GoalStaleCriterion",
+            "historicalCompletion": {
+              "__typename": "GoalHistoricalProofProven",
+              "verdict": { "recordedAt": "2026-12-25T01:02:03Z" } } }|} );
+      ( "an older criterion with no verdict",
+        {|{ "__typename": "GoalStaleCriterion", "historicalCompletion": null }|} );
+    ];
+  (* The dialog opens on a row of the list, and the Goal may have moved since. *)
+  check_standing ~phase:"COMPLETED" "another person confirmed the Goal"
+    Wire_goal_confirmation.Not_waiting
+    (Printf.sprintf {|{ "__typename": "GoalHumanConfirmed", "verdict": %s }|}
+       goal_verdict_json);
+  check_standing ~phase:"PAUSED" "the proven Goal was paused"
+    Wire_goal_confirmation.Not_waiting
+    (Printf.sprintf {|{ "__typename": "GoalProofProven", "verdict": %s }|}
+       goal_verdict_json);
+  List.iter
+    (fun (label, answer) ->
+      ignore
+        (expect_err label (Wire_goal_confirmation.decode_standing answer)
+          : string))
+    [
+      ("the server has no such Goal", parse_json {|{ "data": { "node": null } }|});
+      ( "the server cannot read the ledger",
+        parse_json
+          {|{ "data": { "node": {
+                "__typename": "Goal",
+                "id": "node-goal-1",
+                "phase": { "kind": "AWAITING_CONFIRMATION" },
+                "verification": {
+                  "__typename": "GoalVerificationLedgerError",
+                  "detail": "goal_verifications.json is not JSON"
+                }
+            } } }|} );
+      ( "a completion this client does not know",
+        goal_completion_answer {|{ "__typename": "GoalProofDisputed" }|} );
+    ]
+
+let test_goal_confirmation_names_the_proof () =
+  let input =
+    Wire_goal_confirmation.confirm_body goal_proof
+    |> json_field "variables" |> json_field "input"
+  in
+  Alcotest.(check string) "the input holds the ids of the proof"
+    {|{"criterionRevision":"rev-3","goalId":"node-goal-1","requestId":"req-1","verificationRunId":"run-1"}|}
+    (Yojson.Safe.to_string (Yojson.Safe.sort input));
+  expect_ok "the Goal is completed"
+    (Wire_goal_confirmation.decode_confirmed
+       (parse_json
+          {|{ "data": { "confirmGoal": {
+                "__typename": "GoalConfirmed", "goal": { "id": "node-goal-1" }
+            } } }|}));
+  let reason = "the Goal has another proof" in
+  Alcotest.(check string) "a refusal answers the server's reason" reason
+    (expect_err "a refusal"
+       (Wire_goal_confirmation.decode_confirmed
+          (parse_json
+             (Printf.sprintf
+                {|{ "data": { "confirmGoal": {
+                      "__typename": "GoalConfirmationFailed", "detail": %S
+                  } } }|}
+                reason))))
+
 let test_wire_work () =
   (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)
   let valid_goal_graphql =
@@ -84,6 +210,7 @@ let test_wire_work () =
             "__typename": "PlanningSnapshot",
             "goals": [
               {
+                "id": "node-goal-1",
                 "goalId": "goal-1",
                 "criterionRevision": "rev-3",
                 "title": "Ship MASC TUI v2",
@@ -122,6 +249,7 @@ let test_wire_work () =
             "__typename": "PlanningSnapshot",
             "goals": [
               {
+                "id": "node-g-bad",
                 "goalId": "g-bad",
                 "criterionRevision": "rev-1",
                 "title": "Bad",
@@ -147,26 +275,6 @@ let test_wire_work () =
     (expect_err "reject paused goal missing resumePhase"
        (Wire_planning.decode_planning_graphql ~observed_at:t0 bad_paused_graphql)
       : string);
-  (* POST /api/v1/goals/confirmation exact 7-key allowlist *)
-  let confirm_json =
-    Wire_goals.encode_goal_confirmation
-      {
-        goal_id = "goal-1";
-        criterion_revision = "rev-3";
-        request_id = "req-1";
-        verification_run_id = "vrun-1";
-        expected_workspace = { base_path = "/srv/masc"; masc_root = "/srv/masc/.masc" };
-        expected_operator_id = "dancer";
-        expected_runtime_instance_id = "srv-84bc6b04";
-      }
-  in
-  Alcotest.(check (list string)) "goal confirmation exact allowlist"
-    [
-      "criterion_revision"; "expected_operator_id";
-      "expected_runtime_instance_id"; "expected_workspace";
-      "goal_id"; "request_id"; "verification_run_id";
-    ]
-    (assoc_keys confirm_json);
   (* Task missing priority MUST fail (zero silent default) *)
   ignore
     (expect_err "reject task missing priority"
@@ -1214,6 +1322,7 @@ let test_live_round1_wire_payloads () =
             "__typename": "PlanningSnapshot",
             "goals": [
               {
+                "id": "node-g-count",
                 "goalId": "g-count",
                 "criterionRevision": "rev-1",
                 "title": "Ship 3 stacks",
@@ -1230,6 +1339,7 @@ let test_live_round1_wire_payloads () =
                 "verification": { "__typename": "GoalVerificationRecord", "completion": { "__typename": "GoalCompletionIdle", "idle": true } }
               },
               {
+                "id": "node-g-qty",
                 "goalId": "g-qty",
                 "criterionRevision": "rev-2",
                 "title": "Cut latency",
@@ -1246,6 +1356,7 @@ let test_live_round1_wire_payloads () =
                 "verification": { "__typename": "GoalVerificationRecord", "completion": { "__typename": "GoalCompletionIdle", "idle": true } }
               },
               {
+                "id": "node-g-donewhen",
                 "goalId": "g-donewhen",
                 "criterionRevision": "rev-3",
                 "title": "Visual QA green",
@@ -1361,7 +1472,10 @@ let test_live_round1_wire_payloads () =
 
 let suites =
   [ ( "work_and_board"
-    , [ Alcotest.test_case "goal, task, approval and candle wires" `Quick test_wire_work
+    , [ Alcotest.test_case "goal standing" `Quick test_goal_standing
+      ; Alcotest.test_case "goal confirmation" `Quick
+            test_goal_confirmation_names_the_proof
+      ; Alcotest.test_case "goal, task, approval and candle wires" `Quick test_wire_work
       ; Alcotest.test_case "verification outcomes and evidence reads" `Quick
             test_verification_outcome_and_evidence
       ; Alcotest.test_case "board, wiki and memory wires" `Quick test_wire_knowledge

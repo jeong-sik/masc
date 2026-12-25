@@ -5,6 +5,10 @@
 
     - [Nav.Btw_query]: the prompt form while the side query is idle, then the
       question with the progress, the reply or the failure of the query.
+    - [Nav.Goal_confirm]: the proof of the Goal wrapped to the card, why there
+      is none to confirm, or that it is being read. When the card cannot hold
+      every row, its last one says which rows it shows, and moving shows the
+      others.
     - Every other kind: the form of the action, the extra rows some forms
       add, and one status row for an error, a request in flight, or the state
       of a Discord reply. *)

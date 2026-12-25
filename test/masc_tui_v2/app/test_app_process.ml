@@ -220,6 +220,7 @@ let test_exit_line_fd_and_local_tz_offset () =
   let sample_goal : Masc_tui_protocol.Wire_goals.goal =
     {
       id = "g-1";
+      node_id = "node-g-1";
       title = "Goal";
       phase = Masc_tui_protocol.Wire_goals.Executing;
       priority = 1;

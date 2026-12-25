@@ -4114,6 +4114,7 @@
 (include stanzas/test_graphql_runtime_tools_usage.inc)
 (include stanzas/test_graphql_logs_and_keeper_memory.inc)
 (include stanzas/test_graphql_ops_core.inc)
+(include stanzas/test_graphql_goal_confirmation.inc)
 (include stanzas/test_graphql_lane_addons.inc)
 (include stanzas/test_graphql_merged_activity.inc)
 

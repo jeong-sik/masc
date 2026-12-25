@@ -71,6 +71,7 @@ let make_bundle (type ctx)
        parent:string ->
        field:string ->
        (authorized, Gql_field_error.t) result)
+    ~(start_mutation : ctx -> field:string -> (authorized, Gql_field_error.t) result)
   : ctx bundle =
   let make_connection_typ ~prefix
       (node_typ : (ctx, 'a option) Schema.typ) :
@@ -1128,7 +1129,7 @@ let make_bundle (type ctx)
           Arg.
             [ Arg.arg "input" ~typ:(Arg.non_null save_wiki_page_input_typ) ]
         ~resolve:(fun info () input ->
-          match authorize info.ctx ~parent:"Mutation" ~field:"saveWikiPage" with
+          match start_mutation info.ctx ~field:"saveWikiPage" with
           | Error msg -> Error msg
           | Ok auth ->
             let config = auth.config in

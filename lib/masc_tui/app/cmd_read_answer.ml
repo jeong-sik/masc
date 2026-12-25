@@ -570,8 +570,8 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
         Result.bind (read Wire_lane_runs.decode_exact_lane_run_detail_read) lane_run_detail
       in
       reply (Reply_exact_lane_run_detail { run_id; result })
-  | Get_goal_confirmation { goal_id } ->
-      let result = read Wire_goals.decode_goal_confirmation in
+  | Get_goal_confirmation { goal_id; _ } ->
+      let result = read Wire_goal_confirmation.decode_standing in
       reply (Reply_goal_confirmation { goal_id; result })
   | Get_lane_addon_declaration { source_path } ->
       let result = read Wire_lane_addons.decode_addon_declaration_document in

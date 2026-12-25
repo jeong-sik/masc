@@ -229,7 +229,7 @@ export function CandleTab(props: WorkspaceViewProps) {
       setGoalCandleError(wsRes.error.message)
       return
     }
-    const workspace = { base_path: wsRes.value.base_path, masc_root: wsRes.value.masc_root }
+    const workspace = wsRes.value
     const res = await fetchGoalCandleObservation({
       goalId,
       expectedBasePath: workspace.base_path,

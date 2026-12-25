@@ -303,8 +303,8 @@ let test_ux_batch2_modals_settings_overlays () =
     }
   in
   let m_btw_sc, _ = step m_btw_ans (char_key "j") in
-  Alcotest.(check bool) "UX-15 /btw j scrolls btw_scroll_offset > 0" true
-    (m_btw_sc.nav.btw_scroll_offset > 0);
+  Alcotest.(check bool) "UX-15 /btw j scrolls dialog_scroll_offset > 0" true
+    (m_btw_sc.nav.dialog_scroll_offset > 0);
   let _, cmds_btw_copy = step m_btw_sc (char_key "y") in
   Alcotest.(check bool) "UX-15 /btw y emits Copy_clipboard with reply" true
     (has_cmd

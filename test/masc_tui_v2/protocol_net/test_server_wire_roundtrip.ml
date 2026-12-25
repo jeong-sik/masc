@@ -27,6 +27,8 @@ module Wire_verification = Masc_tui_protocol.Wire_verification
 module Wire_gate = Masc_tui_protocol.Wire_gate
 module Wire_tasks = Masc_tui_protocol.Wire_tasks
 module Wire_goals = Masc_tui_protocol.Wire_goals
+module Wire_goal_confirmation = Masc_tui_protocol.Wire_goal_confirmation
+module Wire_planning = Masc_tui_protocol.Wire_planning
 module Config_store = Masc_tui_store.Config_store
 module Owner_registry = Masc.Keeper_owner_registry
 module Workspace = Masc.Workspace
@@ -2042,6 +2044,143 @@ let test_goal_transition_workspace_roundtrip () =
       | Error error ->
           Alcotest.fail (Workspace.expected_workspace_error_message error))
 
+(* The proof of a Goal as the TUI reads it, and the confirmation as the TUI
+   sends it: its own generated documents, run by the server's GraphQL handlers,
+   decoded by the TUI. *)
+let goal_standing_read ~config ~node_id =
+  let response =
+    Masc_test_graphql.handle_query ~config ~caller:(operator_caller ())
+      ~allow_mutations:false
+      ~variables_json:(`Assoc [ ("id", `String node_id) ])
+      ~query:Masc_tui_protocol.Goal_confirmation_graphql_query.query ()
+  in
+  Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
+  Wire_goal_confirmation.decode_standing (Yojson.Safe.from_string response.body)
+
+let goal_confirmation_sent ~config proof =
+  let response =
+    Masc_test_graphql.handle_request ~config ~caller:(operator_caller ())
+      ~find_document:(fun id ->
+        Alcotest.failf "the TUI names no document id: %s" id)
+      (Yojson.Safe.to_string (Wire_goal_confirmation.confirm_body proof))
+  in
+  Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
+  Wire_goal_confirmation.decode_confirmed (Yojson.Safe.from_string response.body)
+
+(* Query.node and Mutation.confirmGoal: the id the Goals screen holds reads the
+   Goal's proof once the verifier commits it, while the Goal waits. The server
+   refuses a confirmation that names another verifier run, and completes the
+   Goal for the proof that was read. *)
+let test_goal_confirmation_roundtrip () =
+  with_workspace (fun config _ ->
+      let goal_id =
+        match
+          Goal_store.upsert_goal_with_events config
+            ~actor:(Goal_event_row.Person "operator") ~title:"Ship it"
+            ~measure:(Goal_measure_fixture.done_when "All checks pass")
+            ~procedure:"Run the checks" ()
+        with
+        | Ok (goal, _, _) -> goal.Goal_store.id
+        | Error error -> Alcotest.fail (Goal_store.write_error_to_string error)
+      in
+      let node_id =
+        let response =
+          Masc_test_graphql.handle_query ~config ~caller:(operator_caller ())
+            ~allow_mutations:false
+            ~query:Masc_tui_protocol.Planning_graphql_query.query ()
+        in
+        match
+          Wire_planning.decode_planning_graphql ~observed_at
+            (Yojson.Safe.from_string response.body)
+        with
+        | Error e -> Alcotest.fail ("planning decode failed: " ^ e)
+        | Ok (snapshot, _) -> (
+            match snapshot.Wire_planning.goals with
+            | [ goal ] -> goal.Wire_goals.node_id
+            | goals ->
+                Alcotest.failf "expected the one Goal, got %d"
+                  (List.length goals))
+      in
+      let standing () =
+        match goal_standing_read ~config ~node_id with
+        | Ok standing -> standing
+        | Error e -> Alcotest.fail ("goal standing decode failed: " ^ e)
+      in
+      let phase () =
+        match Goal_store.find_goal config ~goal_id with
+        | Goal_store.Goal_found goal -> goal.Goal_store.phase
+        | Goal_store.Goal_absent | Goal_store.Store_unavailable _ ->
+            Alcotest.fail "the Goal cannot be read"
+      in
+      let succeeds result =
+        if not (Tool_result.is_success result) then
+          Alcotest.fail (Tool_result.message result)
+      in
+      Alcotest.(check bool) "a Goal nobody reviewed waits for no confirmation"
+        true
+        (standing () = Wire_goal_confirmation.Not_waiting);
+      let ctx : Masc.Workspace_types.context =
+        { config; agent_name = "planner" }
+      in
+      succeeds
+        (Masc.Workspace_goals.handle_goal_transition
+           ~actor:(Goal_event_row.Person "planner")
+           ~tool_name:"masc_goal_transition" ~start_time:(Tool_timing.start ())
+           ctx
+           (`Assoc
+              [
+                ("goal_id", `String goal_id);
+                ("action", `String "request_complete");
+              ]));
+      let request_id, criterion =
+        match Goal_verification.get_record_authoritative config ~goal_id with
+        | Ok
+            (Some
+              {
+                Goal_verification.completion =
+                  Goal_verification.Proof_pending { request_id; criterion; _ };
+                _;
+              }) ->
+            (request_id, criterion)
+        | Ok (Some _) | Ok None -> Alcotest.fail "no review was asked for"
+        | Error e -> Alcotest.fail e
+      in
+      succeeds
+        (Masc.Workspace_goals.commit_verifier_decision
+           ~tool_name:"goal_verifier_commit" ~start_time:(Tool_timing.start ())
+           config ~goal_id ~verification_run_id:"run-1" ~request_id ~criterion
+           ~decision:Masc.Workspace_goals.Proof_proven
+           ~evidence:"The checks passed.");
+      let proof =
+        match standing () with
+        | Wire_goal_confirmation.Proven proof -> proof
+        | Wire_goal_confirmation.Confirmed_unfinished _
+        | Wire_goal_confirmation.Unproven | Wire_goal_confirmation.Not_waiting ->
+            Alcotest.fail "the verifier's proof was not read"
+      in
+      Alcotest.(check (list string)) "the proof the verifier committed"
+        [ request_id; "run-1"; "The checks passed." ]
+        [
+          proof.Wire_goal_confirmation.request_id;
+          proof.Wire_goal_confirmation.verification_run_id;
+          proof.Wire_goal_confirmation.evidence;
+        ];
+      (match
+         goal_confirmation_sent ~config
+           { proof with Wire_goal_confirmation.verification_run_id = "run-2" }
+       with
+      | Error (_ : string) -> ()
+      | Ok () -> Alcotest.fail "a run that proved nothing was confirmed");
+      Alcotest.(check bool) "the Goal still waits" true
+        (phase () = Goal_phase.Awaiting_confirmation);
+      (match goal_confirmation_sent ~config proof with
+      | Ok () -> ()
+      | Error e -> Alcotest.fail ("the proof that was read is refused: " ^ e));
+      Alcotest.(check bool) "the Goal is completed" true
+        (phase () = Goal_phase.Completed);
+      Alcotest.(check bool) "a completed Goal waits for no confirmation" true
+        (standing () = Wire_goal_confirmation.Not_waiting))
+
 (* POST /api/v1/dashboard/tasks/cancel: the route's own parser and commit
    take the body the TUI encodes. The body the TUI sent before, without
    [expected_workspace], is refused. *)
@@ -3783,6 +3922,8 @@ let () =
           Alcotest.test_case
             "goal transition body -> validate_expected_workspace" `Quick
             test_goal_transition_workspace_roundtrip;
+          Alcotest.test_case "goal proof -> decode_standing -> confirmGoal"
+            `Quick test_goal_confirmation_roundtrip;
           Alcotest.test_case "task cancel body -> commit_operator_cancel_json"
             `Quick test_task_cancel_roundtrip;
           Alcotest.test_case "verification evidence query -> decode_verification_evidence"

@@ -1,8 +1,7 @@
-(* The one projection of a [Goal_store.unavailable] value onto
-   the wire. Every surface that answers with a store this build cannot read
-   (MCP goal tools, task creation and assignment with goal_ids, the dashboard
-   goal delete route, the proof confirmation route) calls this module; none
-   renders the value itself, and none branches on the rendered line. *)
+(* The one projection of a [Goal_store.unavailable] value onto JSON. The MCP
+   tools and the REST routes that answer with a store this build cannot read
+   call this module; none renders the value itself, and none branches on the
+   rendered line. *)
 
 let error_code = Tool_args.Unavailable
 

@@ -236,6 +236,7 @@ let populated_model ~cols ~rows ~lang =
     [
       {
         id = "goal-1";
+        node_id = "node-goal-1";
         title = "MASC Core Overhaul (Clockwork/ACP/Memory)";
         phase = Wire_goals.Executing;
         priority = 1;
@@ -253,6 +254,7 @@ let populated_model ~cols ~rows ~lang =
       };
       {
         id = "goal-2";
+        node_id = "node-goal-2";
         title = "TUI V2 Ground-Up Redesign";
         phase = Wire_goals.Awaiting_confirmation;
         priority = 1;
@@ -270,6 +272,7 @@ let populated_model ~cols ~rows ~lang =
       };
       {
         id = "goal-3";
+        node_id = "node-goal-3";
         title = "Completed Previous Wave";
         phase = Wire_goals.Completed;
         priority = 2;
@@ -2002,6 +2005,7 @@ let test_attention_reserves_an_approval_strip () =
   let long_goal : Wire_goals.goal =
     {
       id = "goal-long";
+      node_id = "node-goal-long";
       title = long_goal_title;
       phase = Wire_goals.Awaiting_confirmation;
       priority = 1;
@@ -2157,6 +2161,7 @@ let test_setup_key_inline_modal_masks_secret () =
       skill_target_at_open = None;
       skill_preview_id = None;
       note_prefill_id = None;
+      goal_standing = None;
       error = None;
     }
   in
@@ -2185,10 +2190,80 @@ let test_setup_key_inline_modal_masks_secret () =
         (Nav.equal_inline_action_kind kind kind))
     [
       Nav.Board_goal_proposal;
-      Nav.Goal_confirmation_proof;
+      Nav.Goal_confirm { goal_id = "goal-1" };
       Nav.Memory_act_form;
       Nav.Wiki_edit_form;
     ]
+
+(* A person confirms what this dialog says: the rows that do not fit are reached
+   by moving, and no key passes over one. *)
+let test_goal_confirmation_shows_all_of_a_long_proof () =
+  let cols = 100 in
+  let line index = Printf.sprintf "check %02d passed" index in
+  let proof : Wire_goal_confirmation.proof =
+    {
+      goal_node_id = "node-goal-1";
+      criterion_revision = "rev-1";
+      request_id = "req-1";
+      verification_run_id = "run-1";
+      actor = "verifier";
+      recorded_at = "2026-12-25T01:02:03Z";
+      evidence = String.concat "\n" ("password=hunter2" :: List.init 60 line);
+    }
+  in
+  let kind = Nav.Goal_confirm { goal_id = "goal-1" } in
+  let opened ~rows =
+    let initial =
+      Model.initial ~auth_session:Rbac.admin_session ~cols ~rows
+        ~lang:Say.Lang_en ()
+    in
+    {
+      initial with
+      nav = { initial.nav with overlay = Some (Nav.Inline_action kind) };
+      inline_modal =
+        Some
+          {
+            (Modal_form.inline_modal_for kind) with
+            goal_standing = Some (Wire_goal_confirmation.Proven proof);
+          };
+    }
+  in
+  let receive message model =
+    fst (Update.step ~now:Clock.Mono.zero model message)
+  in
+  let press key = receive (Msg.Key_event { key; mods = Keymap.Input.no_mods }) in
+  let screen (model : Model.t) =
+    render_full ~model ~cols ~rows:model.viewport.rows |> fst |> grid_all_text
+  in
+  let lines_on_screen model =
+    let text = screen model in
+    List.filter
+      (fun index -> has_substring ~needle:(line index) text)
+      (List.init 60 Fun.id)
+  in
+  let first model = List.nth_opt (lines_on_screen model) 0 in
+  let last model =
+    List.fold_left (fun _ index -> Some index) None (lines_on_screen model)
+  in
+  let dialog = opened ~rows:24 in
+  Alcotest.(check (option int)) "it opens at the first line" (Some 0)
+    (first dialog);
+  Alcotest.(check bool) "a secret is masked, and masked once" true
+    (has_substring ~needle:"password=[redacted] " (screen dialog));
+  Alcotest.(check (option int)) "j shows one more line"
+    (Option.map succ (last dialog))
+    (last (press (Keymap.Input.Char "j") dialog));
+  let at_the_end = press Keymap.Input.End dialog in
+  Alcotest.(check (option int)) "End shows the last line" (Some 59)
+    (last at_the_end);
+  let short = opened ~rows:12 in
+  Alcotest.(check (option int)) "PgDn goes on where a short page ended"
+    (Option.map succ (last short))
+    (first (press Keymap.Input.Page_down short));
+  let grown = receive (Msg.Resize { cols; rows = 50 }) at_the_end in
+  Alcotest.(check (option int)) "k moves at once in a window that grew"
+    (Option.map pred (first grown))
+    (first (press (Keymap.Input.Char "k") grown))
 
 let test_memory_activity_journal_window () =
   let keeper = "alpha" in
@@ -2637,6 +2712,8 @@ let () =
             `Quick test_attention_reserves_an_approval_strip;
           Alcotest.test_case "Setup API key inline modal masks secret field on screen"
             `Quick test_setup_key_inline_modal_masks_secret;
+          Alcotest.test_case "Goal confirmation shows all of a long proof" `Quick
+            test_goal_confirmation_shows_all_of_a_long_proof;
           Alcotest.test_case "Model build labels and commit mismatch"
             `Quick test_build_commit_display_in_help_and_settings;
           Alcotest.test_case "PR #54557: Settings secret edit masking"

@@ -49,6 +49,7 @@ let request =
 
 let goal ?(verdict = Wire_goals.Criterion_pending) ?(phase = Wire_goals.Executing) () =
   { Wire_goals.id = "goal-1795158933041"
+  ; node_id = "node-goal-1795158933041"
   ; title = "TUI 고도화"
   ; phase
   ; priority = 1

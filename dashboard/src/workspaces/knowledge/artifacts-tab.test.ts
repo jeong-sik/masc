@@ -19,6 +19,7 @@ import {
   parseGqlVariables,
 } from '../../test-support/published-artifacts-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
+import { isWorkspacePathsRead, workspacePathsReply } from '../../test-support/workspace-paths-graphql'
 import { ArtifactsTab } from './artifacts-tab'
 
 const PNG_1X1 = Uint8Array.from(atob(
@@ -1104,7 +1105,6 @@ describe('ArtifactsTab links that name a revision', () => {
 })
 
 describe('ArtifactsTab external sharing', () => {
-  const PATHS = { effective_base_path: '/ws', effective_masc_root: '/ws/.masc' }
   const OLDER_SHA = 'a'.repeat(64)
   const NEWEST_SHA = 'b'.repeat(64)
 
@@ -1168,7 +1168,7 @@ describe('ArtifactsTab external sharing', () => {
           return jsonResponse(makePublishedArtifactDocumentGqlEnvelope({ ...document(newest), workspaceMatched: true }))
         }
       }
-      if (url.includes('/health')) return jsonResponse({ paths: PATHS })
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/ws')
       if (url.endsWith('/api/v1/published-artifact-shares')) {
         const sent = JSON.parse(String(init?.body)) as Record<string, unknown>
         posts.push(sent)
@@ -1220,7 +1220,7 @@ describe('ArtifactsTab external sharing', () => {
           return jsonResponse(makePublishedArtifactDocumentGqlEnvelope({ ...document(newest), workspaceMatched: true }))
         }
       }
-      if (url.includes('/health')) return jsonResponse({ paths: PATHS })
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/ws')
       if (url.endsWith('/api/v1/published-artifact-shares')) {
         const sent = JSON.parse(String(init?.body)) as Record<string, unknown>
         server.posts += 1
@@ -1257,7 +1257,7 @@ describe('ArtifactsTab external sharing', () => {
     let readsOfA = 0
     let release = () => {}
     const hold = new Promise<void>((resolve) => { release = resolve })
-    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (input) => {
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const url = String(input)
       if (isPublishedArtifactsListGqlUrl(url)) return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [newest, summaryB], diagnostics: [] }))
       if (isPublishedArtifactDetailGqlUrl(url)) {
@@ -1276,7 +1276,7 @@ describe('ArtifactsTab external sharing', () => {
           return jsonResponse(makePublishedArtifactDocumentGqlEnvelope(documentOf(summaryB, 'body of B', [summaryB])))
         }
       }
-      if (url.includes('/health')) return jsonResponse({ paths: PATHS })
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/ws')
       return new Response(null, { status: 404 })
     }))
     resetRouterForTests(`/knowledge/artifacts/${idA}`)
@@ -1319,7 +1319,7 @@ describe('ArtifactsTab external sharing', () => {
           return jsonResponse(makePublishedArtifactDocumentGqlEnvelope(documentOf(summaryB, 'body of B', [summaryB])))
         }
       }
-      if (url.includes('/health')) return jsonResponse({ paths: PATHS })
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/ws')
       if (url.endsWith('/api/v1/published-artifact-shares')) {
         posts += 1
         await hold
@@ -1354,7 +1354,7 @@ describe('ArtifactsTab external sharing', () => {
     let plainReads = 0
     let release = () => {}
     const hold = new Promise<void>((resolve) => { release = resolve })
-    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (input) => {
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const url = String(input)
       if (isPublishedArtifactsListGqlUrl(url)) return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [newest], diagnostics: [] }))
       if (isPublishedArtifactDetailGqlUrl(url)) {
@@ -1373,7 +1373,7 @@ describe('ArtifactsTab external sharing', () => {
           return jsonResponse(makePublishedArtifactDocumentGqlEnvelope(documentOf(newest, 'fresh body', [newest, older])))
         }
       }
-      if (url.includes('/health')) return jsonResponse({ paths: PATHS })
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/ws')
       return new Response(null, { status: 404 })
     }))
     resetRouterForTests(`/knowledge/artifacts/${artId}`)
@@ -1434,7 +1434,7 @@ describe('ArtifactsTab external sharing', () => {
         mediaReads += 1
         return new Response(PNG_1X1, { status: 200, headers: { 'Content-Type': 'image/png' } })
       }
-      if (url.includes('/health')) return jsonResponse({ paths: PATHS })
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/ws')
       if (url.endsWith('/api/v1/published-artifact-shares')) {
         const sent = JSON.parse(String(init?.body)) as Record<string, unknown>
         share.shared = sent.shared as boolean
@@ -1474,7 +1474,7 @@ describe('ArtifactsTab external sharing', () => {
             }))
           }
         }
-        if (url.includes('/health')) return jsonResponse({ paths: PATHS })
+        if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/ws')
         if (url.endsWith('/api/v1/published-artifact-shares')) {
           const sent = JSON.parse(String(init?.body)) as Record<string, unknown>
           share.shared = sent.shared as boolean

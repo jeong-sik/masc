@@ -73,13 +73,29 @@ let move_inline_action ~delta (m : Model.t) (dir : Keymap.move_dir) =
   | None -> (m, [])
   | Some modal ->
       if not (Modal_form.is_editable m modal) then
+        let scroll ~max_scroll ~by =
+          let within = Store_scroll.clamp_scroll ~max_scroll in
+          (* A window that grew holds more rows, and may leave the kept offset
+             past the last one. *)
+          let dialog_scroll_offset = within (within m.nav.dialog_scroll_offset + by) in
+          ({ m with nav = { m.nav with dialog_scroll_offset } }, [])
+        in
         match modal.kind with
-        | Nav.Btw_query ->
-            let max_scroll = Chat_submit.btw_max_scroll m in
-            let btw_scroll_offset =
-              Store_scroll.clamp_scroll ~max_scroll (m.nav.btw_scroll_offset + delta)
+        | Nav.Btw_query -> scroll ~max_scroll:(Chat_submit.btw_max_scroll m) ~by:delta
+        | Nav.Goal_confirm _ ->
+            let page =
+              Goal_proof_page.lay_out ~lang:m.lang
+                ~overlay:(Inline_card.overlay m) modal
             in
-            ({ m with nav = { m.nav with btw_scroll_offset } }, [])
+            let by =
+              match dir with
+              | Keymap.Page_up -> -Goal_proof_page.rows_on_a_page page
+              | Keymap.Page_down -> Goal_proof_page.rows_on_a_page page
+              | Keymap.Up | Keymap.Down | Keymap.Left | Keymap.Right | Keymap.Home
+              | Keymap.End ->
+                  delta
+            in
+            scroll ~max_scroll:(Goal_proof_page.max_scroll page) ~by
         | Nav.Gate_reject _
         | Nav.Verification_reject _
         | Nav.Harness_overrule _
@@ -90,7 +106,6 @@ let move_inline_action ~delta (m : Model.t) (dir : Keymap.move_dir) =
         | Nav.Repo_add_form
         | Nav.Board_new_post
         | Nav.Board_goal_proposal
-        | Nav.Goal_confirmation_proof
         | Nav.Memory_act_form
         | Nav.Wiki_edit_form
         | Nav.Ma_provider_login_form

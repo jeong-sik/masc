@@ -116,6 +116,7 @@ let mk_keeper ~name ~company ~health : Wire_keepers_roster.keeper_summary =
 let mk_goal ~id ~title ~phase : Wire_goals.goal =
   {
     id;
+    node_id = "node-" ^ id;
     title;
     phase;
     priority = 1;

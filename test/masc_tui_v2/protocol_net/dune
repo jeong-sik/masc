@@ -110,6 +110,8 @@
   masc.server
   masc.tool_schemas
   masc_test_graphql
+  ;; The Goal confirmation case reads the results of the Goal's own tools.
+  masc.tool_types
   masc_tui_core
   masc_tui_protocol
   masc_tui_store

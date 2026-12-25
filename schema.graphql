@@ -475,7 +475,6 @@ enum CandleHalfLifeMode {
 }
 
 type CandleLedgerReady {
-  generatedAtUnix: Float!
   ledgerState: CandleLedgerState!
   totalEvents: Int!
   balanceError: String
@@ -1672,13 +1671,6 @@ type GoalActivityUnavailable {
   detail: String!
 }
 
-enum GoalCandleCandidateStage {
-  CANDIDATES_UNRECORDED
-  CANDIDATES_CONSISTENT
-  CANDIDATES_INCONSISTENT
-  CANDIDATES_UNCHECKED
-}
-
 enum GoalCandleExecutionState {
   NOT_OBSERVED
 }
@@ -1690,17 +1682,6 @@ enum GoalCandleHoldOrigin {
 
 type GoalCandleInvalidWorkspace {
   message: String!
-}
-
-type GoalCandleIssueObservation {
-  state: GoalCandleIssueObservationState!
-  entries: [GoalCandleWindowIssue!]!
-}
-
-enum GoalCandleIssueObservationState {
-  COMPLETE
-  SNAPSHOT_INDEPENDENT
-  UNAVAILABLE
 }
 
 type GoalCandleLedger {
@@ -1728,14 +1709,7 @@ type GoalCandlePayout {
   state: GoalCandlePayoutState!
   requestId: String
   verificationRunId: String
-  snapshot: GoalCandleSnapshotState
-  stage: GoalCandleCandidateStage
   origin: GoalCandleHoldOrigin
-  issues: GoalCandleIssueObservation
-  recordedAt: String
-  allocations: [CandleAllocation!]!
-  unattributedReason: CandleUnattributedReason
-  failureReason: String
 }
 
 enum GoalCandlePayoutState {
@@ -1750,38 +1724,10 @@ enum GoalCandlePayoutState {
 
 union GoalCandleResult = GoalCandleInvalidWorkspace | GoalCandleObserved | GoalCandleWorkspaceMismatch
 
-enum GoalCandleSnapshotState {
-  MATCHING
-  MISSING
-  CONFLICTING
-}
-
 enum GoalCandleUnavailableReason {
   LOCKED
   UNREADABLE
   INVALID_ROW
-}
-
-enum GoalCandleWindowBoundary {
-  GOAL_CREATED
-  HUMAN_CONFIRMED
-}
-
-type GoalCandleWindowIssue {
-  kind: GoalCandleWindowIssueKind!
-  taskId: String
-  boundary: GoalCandleWindowBoundary
-  completedAt: String
-  goalCreatedAt: String
-  confirmedAt: String
-}
-
-enum GoalCandleWindowIssueKind {
-  SAME_SECOND
-  TASK_MISSING
-  TASK_UNOBSERVED
-  UNFENCED_NONTERMINAL
-  REVERSED_WINDOW
 }
 
 type GoalCandleWorkspaceMismatch {

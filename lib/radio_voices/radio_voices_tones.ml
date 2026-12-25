@@ -101,5 +101,5 @@ let keep_handover ~folder sound =
   let* file = handover_file sound in
   if is_handover ~folder file then Ok file
   else
-    let+ () = Voice.save ~folder file sound in
-    file
+    let* () = Voice.save ~folder file sound in
+    if is_handover ~folder file then Ok file else Error "nobody can read the music that was just saved"

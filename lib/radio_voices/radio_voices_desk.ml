@@ -240,7 +240,7 @@ let largest_recording = 320 * 1024
 let largest_heard t = min largest_recording (t.most_bytes / 4 * 3)
 
 (* The numbers are those that the operator saw, whatever the file says by now. *)
-let hear t now route (line : Reading.line) =
+let read_aloud t now route (line : Reading.line) =
   Master.in_a_folder (fun folder ->
     let reading = Reading.create t.env { t.voices with folder; numbers = (fun () -> Ok now.numbers) } in
     match Reading.read reading (Reading.limits now.station) (Own [ route ]) line ~wanted:(Fun.const true) with
@@ -251,6 +251,14 @@ let hear t now route (line : Reading.line) =
        | Ok (Some { content; _ }) -> Ok (Ready { sound = content; seconds })
        | Ok None -> Error "the recording is gone"
        | Error reason -> Error reason))
+
+(* A preview must not end the station, whatever happens to it. What an exception
+   says can have a number or a key in it. *)
+let hear t now route line = match read_aloud t now route line with
+  | Ok heard -> heard
+  | Error why -> Failed why
+  | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
+  | exception error -> Failed ("unexpected " ^ Printexc.exn_slot_name error)
 
 let preview t writes ~revision ~speaker { route; words; allow_paid; short } =
   let* now = for_speaker t ~revision ~speaker in
@@ -267,7 +275,7 @@ let preview t writes ~revision ~speaker { route; words; allow_paid; short } =
   Addon_records.Writes.perform (Some writes) (fun ~fsync:_ ->
     t.preview <- Some preview;
     Eio.Fiber.fork_daemon ~sw:t.sw (fun () ->
-      preview.heard <- Result.fold (hear t now route line) ~ok:Fun.id ~error:(fun why -> Failed why);
+      preview.heard <- hear t now route line;
       Eio.Time.sleep (Eio.Stdenv.clock t.env) kept_seconds;
       (* Another one may have taken its place. *)
       if Option.fold ~none:false ~some:(( == ) preview) t.preview then t.preview <- None;

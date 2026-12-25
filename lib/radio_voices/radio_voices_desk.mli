@@ -15,7 +15,8 @@ val create :
 (** [station] is the path of [station.toml], and [on_air] adds the channels that
     were opened since. [live] is the voice of presenters without one of their own.
     No answer to [status] or [save] is larger than [most_bytes], and a recording
-    must fit too. Lines are read in [sw]. *)
+    must fit too. The worker puts such an answer into its own, so [most_bytes]
+    has to leave room for that. Lines are read in [sw]. *)
 
 type request
 

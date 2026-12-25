@@ -27,7 +27,6 @@ val reaction_target_type_of_string_opt : string -> reaction_target_type option
 
 val reaction_target_type_of_string_exact : string -> reaction_target_type option
 (** Exact parse for persisted rows. *)
-val valid_reaction_target_type_strings : string list
 val board_reaction_emojis : string list
 
 val reaction_key : target:reaction_target -> user_id:string -> emoji:string -> string

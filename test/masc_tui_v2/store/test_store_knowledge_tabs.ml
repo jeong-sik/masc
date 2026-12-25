@@ -469,9 +469,8 @@ let test_ux_batch4_knowledge_runtime_infra () =
       hearth = Some "ops";
       post_kind = None;
       visibility = None;
-      succession_chain_root_id = Some "root-solo";
-      chain_depth = Some 1;
-      is_signal = true;
+      line = Some { Wire_board.root_id = "root-solo"; position = 2; length = 2 };
+      extras = None;
       pinned = false;
       typed_media = [];
       attachments = [];
@@ -483,9 +482,8 @@ let test_ux_batch4_knowledge_runtime_infra () =
     |> Knowledge_board_store.apply_board ~observed_at:t0
          {
            posts = [ solo_chain_post ];
-           count = 1;
-           sort_by = "recent";
-           signal_only = false;
+           has_more = false;
+           unreadable_sources = [];
          }
   in
   Alcotest.(check (option string))
@@ -897,18 +895,17 @@ let suites =
                   typed_media = [];
       attachments = [];
                   author_karma = Observed.absent;
-                  is_signal = true;
                   post_kind = Some Wire_board.Human_post;
                   visibility = Some Wire_board.Vis_public;
-                  succession_chain_root_id = None;
-                  chain_depth = None;
+                  line = None;
+                  extras = None;
                 }
               in
               let c1 : Wire_board.board_comment =
                 {
                   id = "w3-c1";
-                  post_id = "w3-p1";
                   parent_id = None;
+                  audience_label = None;
                   author = "beta";
                   body = "First comment body";
                   created_at_unix = 1_795_254_100.0;
@@ -919,8 +916,8 @@ let suites =
               let c2 : Wire_board.board_comment =
                 {
                   id = "w3-c2";
-                  post_id = "w3-p1";
                   parent_id = Some "w3-c1";
+                  audience_label = None;
                   author = "gamma";
                   body = "Second comment body";
                   created_at_unix = 1_795_254_200.0;
@@ -966,9 +963,8 @@ let suites =
                 |> Knowledge_board_store.apply_board ~observed_at:t0
                      {
                        Wire_board.posts = [ p1 ];
-                       count = 1;
-                       sort_by = "recent";
-                       signal_only = true;
+                       has_more = false;
+                       unreadable_sources = [];
                      }
                 |> Knowledge_board_store.apply_thread ~observed_at:t0 (p1, [ c1; c2 ])
                 |> Knowledge_documents_store.apply_artifacts ~observed_at:t0 [ art ]

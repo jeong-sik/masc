@@ -370,7 +370,7 @@ let jump_to_knowledge_thread ?zoomed ?return_from (m : Model.t)
     |> Knowledge_board_store.select_post_by_id
          ~read:
            (Cmd.read_of_get ~epoch:m.epoch ~now:m.freshness.last_mono
-              (Cmd.Get_board_thread { post_id; comment_limit = Some 100 }))
+              (Cmd.Get_board_thread { post_id }))
          ~post_id
   in
   let next0 =
@@ -411,7 +411,7 @@ let jump_to_knowledge_thread ?zoomed ?return_from (m : Model.t)
       Cmd.Http_get
         {
           epoch = next.epoch;
-          req = Cmd.Get_board_thread { post_id; comment_limit = Some 100 };
+          req = Cmd.Get_board_thread { post_id };
         }
       :: View_fetches.fetches_for_current_view next
   in

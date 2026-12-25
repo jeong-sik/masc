@@ -353,12 +353,6 @@ let get_karma_rollup store =
 let get_all_karma store = fst (get_karma_rollup store)
 let get_karma_by_post store = snd (get_karma_rollup store)
 
-(** Calculate karma (total peer upvotes) for an agent *)
-let get_agent_karma store ~agent_name =
-  get_all_karma store
-  |> List.assoc_opt agent_name
-  |> Option.value ~default:0
-
 (** Available flairs *)
 let available_flairs = [
   ("insight", "💡", "Insight");

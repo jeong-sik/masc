@@ -51,16 +51,13 @@ let decode_float_bits_hex (hex : string) : (float, string) result =
 let is_valid_prefix prefix =
   String.length prefix > 0 && not (String.contains prefix ':')
 
-let encode_key_cursor codec key =
-  if not (is_valid_prefix codec.prefix) then
-    invalid_arg "Graphql_relay_connection.encode_key_cursor: invalid prefix"
-  else
-    let payload = codec.encode_key key in
-    Base64.encode_string (codec.prefix ^ ":" ^ payload)
+let cursor_of_text ~prefix text =
+  if not (is_valid_prefix prefix) then
+    invalid_arg "Graphql_relay_connection.cursor_of_text: invalid prefix"
+  else Base64.encode_string (prefix ^ ":" ^ text)
 
-let decode_key_cursor codec cursor =
-  if not (is_valid_prefix codec.prefix) then
-    Error "Invalid cursor prefix"
+let text_of_cursor ~prefix cursor =
+  if not (is_valid_prefix prefix) then Error "Invalid cursor prefix"
   else
     match Base64.decode cursor with
     | Error _ -> Error "Invalid Base64 cursor"
@@ -71,17 +68,20 @@ let decode_key_cursor codec cursor =
           (match String.index_opt decoded ':' with
            | None -> Error "Cursor missing type separator"
            | Some sep ->
-               let actual_prefix = String.sub decoded 0 sep in
-               if not (String.equal actual_prefix codec.prefix) then
+               if not (String.equal (String.sub decoded 0 sep) prefix) then
                  Error
-                   (Printf.sprintf "Cursor prefix mismatch: expected %S"
-                      codec.prefix)
+                   (Printf.sprintf "Cursor prefix mismatch: expected %S" prefix)
                else
-                 let payload =
-                   String.sub decoded (sep + 1)
-                     (String.length decoded - sep - 1)
-                 in
-                 codec.decode_key payload)
+                 Ok
+                   (String.sub decoded (sep + 1)
+                      (String.length decoded - sep - 1)))
+
+let encode_key_cursor codec key =
+  cursor_of_text ~prefix:codec.prefix (codec.encode_key key)
+
+let decode_key_cursor codec cursor =
+  let* text = text_of_cursor ~prefix:codec.prefix cursor in
+  codec.decode_key text
 
 let bounds codec ~first ~last ~after ~before =
   let validate arg = function

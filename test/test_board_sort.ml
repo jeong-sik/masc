@@ -1,4 +1,5 @@
-(** Unit tests for Board_sort — the extracted Hot/Trending ranking SSOT. *)
+(** Unit tests for the Board's post orders: the keys of {!Board_sort} and the
+    store's indexes. *)
 
 open Masc
 module Board_sort = Masc_board_handlers.Board_sort
@@ -14,8 +15,8 @@ let agent_id_exn s =
   | Error _ -> Alcotest.fail (Printf.sprintf "invalid agent_id fixture: %s" s)
 
 (** Minimal fixture post. [votes_up]/[votes_down]/[reply_count]/[created_at]
-    are the only fields Board_sort's formulas read; everything else is a
-    fixed placeholder. *)
+    and the id are the only fields an order reads; everything else is a fixed
+    placeholder. *)
 let make_post ~id ~created_at ~votes_up ~votes_down ~reply_count () : Board.post =
   { patchbay_work = None
   ; id = post_id_exn id
@@ -41,6 +42,16 @@ let make_post ~id ~created_at ~votes_up ~votes_down ~reply_count () : Board.post
   ; attachment_ids = []
   }
 
+let ids posts =
+  List.map (fun (post : Board.post) -> Board.Post_id.to_string post.id) posts
+
+let sort_by_key ~key_of ~compare_key posts =
+  List.sort (fun a b -> compare_key (key_of a) (key_of b)) posts
+
+let sort_trending ~now =
+  sort_by_key ~key_of:(Board_sort.trending_key ~now)
+    ~compare_key:Board_sort.compare_trending_key
+
 (* Regression for the pre-Board_sort formula ((net + reply_count * 2) /
    sqrt(age)), which let a heavily-downvoted, high-reply post outrank a
    cleanly upvoted, low-reply post of the same age (e.g. net -98 with 80
@@ -57,91 +68,71 @@ let test_trending_ranks_net_vote_not_reply_count () =
     make_post ~id:"p-upvoted" ~created_at:(now -. hour) ~votes_up:40 ~votes_down:0
       ~reply_count:0 ()
   in
-  let sorted =
-    List.sort (Board_sort.trending_compare ~now) [ downvoted_high_reply; upvoted_low_reply ]
-  in
-  Alcotest.(check string)
-    "upvoted low-reply post ranks first despite fewer replies"
-    "p-upvoted"
-    (Board.Post_id.to_string (List.hd sorted).id)
+  Alcotest.(check (list string))
+    "the upvoted post ranks first despite fewer replies"
+    [ "p-upvoted"; "p-downvoted" ]
+    (ids (sort_trending ~now [ downvoted_high_reply; upvoted_low_reply ]))
 
-let test_trending_tiebreaks_on_created_at_desc () =
+let test_trending_ties_fall_to_the_newer_post_then_the_id () =
   let now = 1_000_000.0 in
   let hour = Masc_time_constants.hour in
-  (* net_vote / sqrt(age_hours) ties at 5.0 for both (10/sqrt(4) = 5/sqrt(1) = 5.0)
-     despite different ages and net votes; only created_at should distinguish
-     the order. *)
+  (* net_vote / sqrt(age_hours) is 5.0 for every one of them (10/sqrt(4) =
+     5/sqrt(1)) despite different ages and net votes. *)
   let older = make_post ~id:"p-older" ~created_at:(now -. (4.0 *. hour)) ~votes_up:10
       ~votes_down:0 ~reply_count:0 ()
   in
-  let newer = make_post ~id:"p-newer" ~created_at:(now -. hour) ~votes_up:5 ~votes_down:0
+  let newer id = make_post ~id ~created_at:(now -. hour) ~votes_up:5 ~votes_down:0
       ~reply_count:3 ()
   in
-  Alcotest.(check bool)
-    "fixture actually ties on trending_score (else this isn't testing the tiebreak)"
-    true
-    (Board_sort.trending_score ~now older = Board_sort.trending_score ~now newer);
-  let sorted = List.sort (Board_sort.trending_compare ~now) [ older; newer ] in
-  Alcotest.(check string)
-    "newer post wins the tiebreak"
-    "p-newer"
-    (Board.Post_id.to_string (List.hd sorted).id)
+  let posts = [ older; newer "p-newer-b"; newer "p-newer-a" ] in
+  List.iter
+    (fun post ->
+      Alcotest.(check (float 0.0)) "the scores tie" 5.0
+        (Board_sort.trending_key ~now post).score)
+    posts;
+  Alcotest.(check (list string)) "newer first, then the id"
+    [ "p-newer-a"; "p-newer-b"; "p-older" ]
+    (ids (sort_trending ~now posts))
 
-let test_hot_post_set_matches_hot_compare () =
+let test_discussed_ranks_replies_then_the_newer_post_then_the_id () =
+  let post id ~created_at ~reply_count =
+    make_post ~id ~created_at ~votes_up:0 ~votes_down:0 ~reply_count ()
+  in
+  Alcotest.(check (list string)) "replies, then newer, then the id"
+    [ "p-most"; "p-newer"; "p-older-a"; "p-older-b" ]
+    (ids
+       (sort_by_key ~key_of:Board_sort.discussed_key
+          ~compare_key:Board_sort.compare_discussed_key
+          [ post "p-older-b" ~created_at:10.0 ~reply_count:2
+          ; post "p-newer" ~created_at:20.0 ~reply_count:2
+          ; post "p-older-a" ~created_at:10.0 ~reply_count:2
+          ; post "p-most" ~created_at:1.0 ~reply_count:9
+          ]))
+
+let test_post_indexes_hold_total_orders () =
   let now = 1_000_000.0 in
-  let p_high =
-    make_post ~id:"p-high" ~created_at:(now -. 100.0) ~votes_up:10 ~votes_down:2
-      ~reply_count:0 ()
+  let post id ~age ~votes_up ~votes_down =
+    make_post ~id ~created_at:(now -. age) ~votes_up ~votes_down ~reply_count:0 ()
   in
-  let p_tie_newer =
-    make_post ~id:"p-tie-b" ~created_at:(now -. 10.0) ~votes_up:5 ~votes_down:0
-      ~reply_count:0 ()
-  in
-  let p_tie_older_a =
-    make_post ~id:"p-tie-a" ~created_at:(now -. 50.0) ~votes_up:5 ~votes_down:0
-      ~reply_count:10 ()
-  in
-  let p_tie_older_b =
-    make_post ~id:"p-tie-c" ~created_at:(now -. 50.0) ~votes_up:5 ~votes_down:0
-      ~reply_count:1 ()
-  in
-  let posts = [ p_tie_older_b; p_high; p_tie_older_a; p_tie_newer ] in
-  let sorted_ids =
-    List.sort Board_sort.hot_compare posts
-    |> List.map (fun (p : Board.post) -> Board.Post_id.to_string p.id)
-  in
-  let index_ids =
-    List.fold_left
-      (fun acc (p : Board.post) ->
-        Board.Hot_post_set.add (Board.hot_post_key_of_post p) acc)
-      Board.Hot_post_set.empty
-      posts
-    |> Board.Hot_post_set.to_seq
-    |> List.of_seq
-    |> List.map (fun (k : Board.hot_post_key) -> k.post_id)
+  let posts =
+    [ post "p-tie-c" ~age:50.0 ~votes_up:5 ~votes_down:0
+    ; post "p-high" ~age:100.0 ~votes_up:10 ~votes_down:2
+    ; post "p-tie-a" ~age:50.0 ~votes_up:5 ~votes_down:0
+    ; post "p-tie-b" ~age:10.0 ~votes_up:5 ~votes_down:0
+    ]
   in
   Alcotest.(check (list string))
-    "Hot_post_set order matches hot_compare total order"
+    "Hot is net vote desc, created_at desc, then post_id asc"
     [ "p-high"; "p-tie-b"; "p-tie-a"; "p-tie-c" ]
-    sorted_ids;
+    (Board.Hot_post_set.of_list (List.map Board.hot_post_key_of_post posts)
+     |> Board.Hot_post_set.elements
+     |> List.map (fun (key : Board.hot_post_key) -> key.post_id));
   Alcotest.(check (list string))
-    "Hot_post_set sequence equals sorted_ids"
-    sorted_ids
-    index_ids;
-  let recent_ids =
-    List.fold_left
-      (fun acc (p : Board.post) ->
-        Board.Recent_post_set.add (Board.recent_post_key_of_post p) acc)
-      Board.Recent_post_set.empty
-      posts
-    |> Board.Recent_post_set.to_seq
-    |> List.of_seq
-    |> List.map (fun (k : Board.recent_post_key) -> k.recent_post_id)
-  in
-  Alcotest.(check (list string))
-    "Recent_post_set orders created_at desc then post_id asc"
+    "Recent is created_at desc, then post_id asc"
     [ "p-tie-b"; "p-tie-a"; "p-tie-c"; "p-high" ]
-    recent_ids
+    (Board.Recent_post_set.of_list (List.map Board.recent_post_key_of_post posts)
+     |> Board.Recent_post_set.elements
+     |> List.map (fun (key : Board.recent_post_key) -> key.recent_post_id))
 
 let test_indexed_reads_lifecycle_across_votes_deletions_and_reloads () =
   Eio_main.run @@ fun _env ->
@@ -357,10 +348,12 @@ let () =
     [ ( "trending"
       , [ Alcotest.test_case "ranks net vote, not reply count" `Quick
             test_trending_ranks_net_vote_not_reply_count
-        ; Alcotest.test_case "tiebreaks on created_at desc" `Quick
-            test_trending_tiebreaks_on_created_at_desc
-        ; Alcotest.test_case "Hot_post_set matches hot_compare total order" `Quick
-            test_hot_post_set_matches_hot_compare
+        ; Alcotest.test_case "ties fall to the newer post, then the id" `Quick
+            test_trending_ties_fall_to_the_newer_post_then_the_id
+        ; Alcotest.test_case "discussed ranks replies, newer posts, then ids" `Quick
+            test_discussed_ranks_replies_then_the_newer_post_then_the_id
+        ; Alcotest.test_case "the post indexes hold total orders" `Quick
+            test_post_indexes_hold_total_orders
         ; Alcotest.test_case "updated cursor range lifecycle" `Quick test_updated_cursor_range_lifecycle
         ; Alcotest.test_case "indexed reads across votes, deletions, and reloads" `Quick
             test_indexed_reads_lifecycle_across_votes_deletions_and_reloads

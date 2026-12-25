@@ -34,7 +34,7 @@ val recent_transitions :
 val recent_transitions_json :
   keeper_name:string -> limit:int -> Yojson.Safe.t
 
-(** Record a completed keeper turn in the per-keeper ring buffer (last 50). *)
+(** Append a completed keeper turn to the same durable audit sink. *)
 val record_completed_turn :
   keeper_name:string -> completed_turn_record -> unit
 
@@ -42,10 +42,6 @@ val record_completed_turn :
     lifecycle transitions and completed turns. *)
 val record_turn_fsm_transition :
   keeper_name:string -> turn_fsm_transition_record -> unit
-
-(** Retrieve recent completed keeper turns for a keeper, newest first. *)
-val recent_completed_turns :
-  keeper_name:string -> limit:int -> completed_turn_record list
 
 (** {1 Async Forensics Append}
 

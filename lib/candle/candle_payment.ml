@@ -93,7 +93,6 @@ let to_fields p = [
   "weight_max", `Int p.weight_max; "deduction_rate", `Int p.deduction_rate;
   "deduction_floor", `Int p.deduction_floor; "overdue_hours", `Int p.overdue_hours;
   "coefficient", `Int p.coefficient; "allocations", `List (List.map allocation_json p.allocations)]
-let to_yojson p = `Assoc (to_fields p)
 let allocation_of_json json =
   let context = "allocation" in
   let* fields = Candle_json.object_fields ~context json in

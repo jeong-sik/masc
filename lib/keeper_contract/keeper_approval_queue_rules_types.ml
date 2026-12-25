@@ -101,14 +101,6 @@ type approval_queue_phase =
   | Phase_human_required
   | Phase_blocked
 
-let approval_queue_phases =
-  [ Phase_queued
-  ; Phase_judging
-  ; Phase_human_required
-  ; Phase_blocked
-  ]
-;;
-
 let approval_queue_phase_to_string = function
   | Phase_queued -> "queued"
   | Phase_judging -> "judging"
@@ -116,33 +108,8 @@ let approval_queue_phase_to_string = function
   | Phase_blocked -> "blocked"
 ;;
 
-let approval_queue_phase_of_string = function
-  | "queued" -> Some Phase_queued
-  | "judging" -> Some Phase_judging
-  | "human_required" -> Some Phase_human_required
-  | "blocked" -> Some Phase_blocked
-  | _ -> None
-;;
-
 let approval_queue_phase_to_yojson phase =
   `String (approval_queue_phase_to_string phase)
-;;
-
-let approval_queue_phase_of_yojson_with_error = function
-  | `String raw ->
-    (match approval_queue_phase_of_string raw with
-     | Some phase -> Ok phase
-     | None ->
-       Error
-         (Printf.sprintf
-            "invalid approval_queue_phase: %s (expected one of %s)"
-            raw
-            (String.concat ", " (List.map approval_queue_phase_to_string approval_queue_phases))))
-  | other ->
-    Error
-      (Printf.sprintf
-         "approval_queue_phase must be a string, got %s"
-         (Yojson.Safe.to_string other))
 ;;
 
 let phase_of_summary_attempt
@@ -313,17 +280,6 @@ let authorization_source_to_string = function
   | Observed_in_box -> "observed_in_box"
 ;;
 
-let authorization_source_of_string = function
-  | "one_shot_resolution" -> Some One_shot_resolution
-  | "exact_always_rule" -> Some Exact_always_rule
-  | "keeper_always_allow" -> Some Keeper_always_allow
-  | "workspace_always_allow" -> Some Workspace_always_allow
-  | "readonly_sandbox" -> Some Readonly_sandbox
-  | "local_output" -> Some Local_output
-  | "observed_in_box" -> Some Observed_in_box
-  | _ -> None
-;;
-
 (* ── What the box refused ────────────────────────────────────────────── *)
 
 let observed_refusal_kind_to_string = function
@@ -464,12 +420,6 @@ let observed_refusal_of_yojson = function
      | Some _ | None ->
        Error "observation.stderr_omitted_bytes must be a non-negative integer")
   | _ -> Error "observation must be an object"
-;;
-
-let bool_member key json ~default =
-  match Json_util.assoc_member_opt key json with
-  | Some (`Bool value) -> value
-  | _ -> default
 ;;
 
 let rule_match_to_yojson (matched : rule_match) =
@@ -963,8 +913,3 @@ let approval_rule_of_yojson_with_error json =
   | _ -> Error "approval rule must be a JSON object"
 ;;
 
-let approval_rule_of_yojson json =
-  match approval_rule_of_yojson_with_error json with
-  | Ok rule -> Some rule
-  | Error _ -> None
-;;

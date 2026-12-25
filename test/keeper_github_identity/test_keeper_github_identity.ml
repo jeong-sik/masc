@@ -86,16 +86,8 @@ let test_pure_environment_contract () =
   let configured = Github.overlay_config_env ~config_dir:"/keeper/github" input in
   Alcotest.(check (option string)) "keeper config wins" (Some "/keeper/github")
     (env_value "GH_CONFIG_DIR" configured);
-  Alcotest.(check (option string)) "projected config is recoverable"
-    (Some "/keeper/github")
-    (Github.projected_config_dir configured);
   Alcotest.(check (option string)) "unrelated env preserved" (Some "value")
     (env_value "KEEP" configured);
-  let stripped = Github.strip_github_token_env configured in
-  List.iter
-    (fun name ->
-       Alcotest.(check (option string)) (name ^ " removed") None (env_value name stripped))
-    [ "GH_TOKEN"; "GITHUB_TOKEN"; "GH_ENTERPRISE_TOKEN"; "GITHUB_ENTERPRISE_TOKEN" ];
   Alcotest.(check (list string)) "projected token names are exact"
     [ "GH_TOKEN"; "GITHUB_TOKEN"; "GH_ENTERPRISE_TOKEN"; "GITHUB_ENTERPRISE_TOKEN" ]
     (Github.projected_token_env_names configured)

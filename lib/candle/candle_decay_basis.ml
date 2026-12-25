@@ -58,36 +58,12 @@ let half_life_to_json = function
   | Candle_decay.Off -> `String "off"
   | Candle_decay.Hours hours -> `Int hours
 
-let half_life_of_json = function
-  | `String "off" -> Ok Candle_decay.Off
-  | `Int hours -> Candle_decay.half_life_of_hours hours
-  | _ -> Error "Candle half-life must be \"off\" or a positive number of hours"
-
 let keeper_to_json (name, { since; amount_milli }) =
   `Assoc
     [ "name", `String name
     ; "since", Candle_time.to_yojson since
     ; "amount_milli", `String (string_of_int amount_milli)
     ]
-
-let amount_of_json json =
-  let* amount = Candle_observation.amount_of_json json in
-  Ok (Z.of_string amount)
-
-let int_amount_of_json json =
-  let* amount = Candle_observation.amount_of_json json in
-  match int_of_string_opt amount with
-  | Some amount -> Ok amount
-  | None -> Error "Candle balance does not fit a machine integer"
-
-let keeper_of_json json =
-  let context = "Candle decay basis Keeper" in
-  let* fields = Candle_json.object_fields ~context json in
-  let* name, fields = Candle_json.field ~context "name" Candle_json.as_non_blank fields in
-  let* since, fields = Candle_json.field ~context "since" Candle_time.of_yojson fields in
-  let* amount_milli, fields = Candle_json.field ~context "amount_milli" int_amount_of_json fields in
-  let* () = Candle_json.finish ~context fields in
-  Ok (name, { since; amount_milli })
 
 let to_json t =
   let half_life, keepers =
@@ -102,34 +78,3 @@ let to_json t =
     ; "keepers", `List (List.map keeper_to_json keepers)
     ]
 
-let of_json json =
-  let context = "Candle decay basis" in
-  let* fields = Candle_json.object_fields ~context json in
-  let* issued_milli, fields = Candle_json.field ~context "issued_milli" amount_of_json fields in
-  let* burned_milli, fields = Candle_json.field ~context "burned_milli" amount_of_json fields in
-  let* half_life, fields =
-    Candle_json.field ~context "half_life" (Candle_json.as_nullable half_life_of_json) fields
-  in
-  let* keepers, fields = Candle_json.field ~context "keepers" (Candle_json.as_list keeper_of_json) fields in
-  let* () = Candle_json.finish ~context fields in
-  let names = List.map fst keepers in
-  let* () =
-    if List.equal String.equal (List.sort_uniq String.compare names) names then Ok ()
-    else Error "Candle decay basis Keepers must be in name order without repeats"
-  in
-  let* decay =
-    match half_life, keepers with
-    | None, [] -> Ok No_decaying_balance
-    | Some half_life, _ :: _ -> Ok (Decaying { half_life; keepers })
-    | None, _ :: _ -> Error "Candle decay basis has balances without a half-life"
-    | Some _, [] -> Error "Candle decay basis has a half-life without balances"
-  in
-  let held =
-    match decay with
-    | No_decaying_balance -> Z.zero
-    | Decaying { keepers; _ } ->
-        List.fold_left (fun held (_, { amount_milli; _ }) -> Z.add held (Z.of_int amount_milli))
-          Z.zero keepers
-  in
-  if Z.equal (Z.sub issued_milli burned_milli) held then Ok { issued_milli; burned_milli; decay }
-  else Error "Candle decay basis wallets do not hold what was issued less what was burned"

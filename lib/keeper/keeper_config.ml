@@ -1,7 +1,5 @@
 (** Keeper configuration — defaults and the shared readers. *)
 
-let default_runtime_id () = Runtime.get_default_runtime_id ()
-
 let validate_max_context_override_value value =
   if value > 0
   then Ok value

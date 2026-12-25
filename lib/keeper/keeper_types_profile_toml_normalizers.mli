@@ -1,4 +1,3 @@
-val default_runtime_id : unit -> string
 val validate_name : string -> bool
 val utf8_repair_string : string -> string
 val keeper_batch_limit : unit -> int

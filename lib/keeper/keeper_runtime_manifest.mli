@@ -129,15 +129,3 @@ val execution_receipt_path_for_today :
 val path_for_trace : Workspace.config -> keeper_name:string -> trace_id:string -> string
 
 val append_best_effort : ?site:string -> Workspace.config -> t -> unit
-
-(** Extract the source_clock from a manifest's decision JSON. *)
-val source_clock_from_manifest : t -> source_clock option
-
-(** {2 F8: Turn completeness policy} *)
-
-(** The clock_refs keys that are mandatory for a structurally complete
-    manifest at this event lane. *)
-val mandatory_clock_refs_for_event : event_kind -> string list
-
-(** Whether a list of manifests includes a [Turn_finished] event. *)
-val is_finished_turn : t list -> bool

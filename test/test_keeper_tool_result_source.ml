@@ -162,6 +162,14 @@ let retained_output () =
   let output=String.concat "\n" (List.init 120 (fun index ->
     Printf.sprintf "원문 %03d · C → C# → D 🙂 \" %s" (index+1) (String.make 600 'q'))) ^ "\n" in
   Yojson.Safe.to_string (`Assoc ["output",`String output])
+let page_bytes json =
+  let open Yojson.Safe.Util in
+  let page = json |> member "page" in
+  let content = page |> member "content" |> to_string in
+  match page |> member "encoding" |> to_string with
+  | "utf-8" -> content
+  | "base64" -> Base64.decode_exn content
+  | encoding -> Alcotest.failf "unknown page encoding %s" encoding
 let test_owned_stream_and_pages () = with_record Direct (fun config record ->
   let content=retained_output () in
   ignore (write_raw record (records content));
@@ -169,28 +177,25 @@ let test_owned_stream_and_pages () = with_record Direct (fun config record ->
     | Ok reading -> reading | Error detail -> Alcotest.fail detail in
   Alcotest.(check string) "every record byte survives chunk boundaries" content reading.body.content;
   let module Page=Keeper_tool_result_page in
+  let execution_id=Ids.Execution_id.to_string id in
   let identity : Page.identity={source_id=reading.source_id;sha256=reading.sha256;
     recorded_bytes=reading.body.recorded_bytes;is_error=reading.body.is_error} in
   let buffer=Buffer.create 4096 in
-  let rec pages previous offset =
+  let rec pages offset =
     let request : Keeper_artifact_read.request={sha256=reading.sha256;offset;max_bytes=37} in
     let page=match Keeper_artifact_read.page
-        ~envelope:(Page.page_envelope ~keeper ~execution_id:(Ids.Execution_id.to_string id) identity)
+        ~envelope:(Page.page_envelope ~keeper ~execution_id identity)
         request reading.body.content with
       | Ok page -> page | Error detail -> Alcotest.fail detail in
-    let json=Page.to_json ~keeper ~execution_id:(Ids.Execution_id.to_string id) (Page.Page (identity,page)) in
-    let response=Page.of_json ~keeper ~execution_id:(Ids.Execution_id.to_string id) json in
-    let identity,page=match response with Ok (Page.Page (identity,page)) -> identity,page
-      | Ok (Pending | Unavailable _) | Error _ -> Alcotest.fail "page protocol decode failed" in
-    (match Page.validate_continuation ~offset ~previous identity page with
-     | Ok () -> () | Error detail -> Alcotest.fail detail);
-    let bytes=match Page.bytes page with Ok bytes -> bytes | Error detail -> Alcotest.fail detail in
+    let json=Page.to_json ~keeper ~execution_id (Page.Page (identity,page)) in
+    Alcotest.(check string) "every page names its source" reading.source_id
+      Yojson.Safe.Util.(json |> member "source_id" |> to_string);
+    let bytes=page_bytes json in
+    Alcotest.(check int) "a page carries exactly the bytes it counts"
+      (page.next_offset-offset) (String.length bytes);
     Buffer.add_string buffer bytes;
-    if page.eof then
-      (match Page.verify_body identity page (Buffer.contents buffer) with
-       | Ok () -> () | Error detail -> Alcotest.fail detail)
-    else pages (Some (identity,page)) page.next_offset in
-  pages None 0;
+    if not page.eof then pages page.next_offset in
+  pages 0;
   Alcotest.(check string) "all UTF8 and escapes reassembled from byte pages" content (Buffer.contents buffer))
 let test_changed_owned_source () = with_record Direct (fun config record ->
   let path,content=write_raw record (records (retained_output ())) in
@@ -223,30 +228,18 @@ let test_changed_owned_source () = with_record Direct (fun config record ->
   Alcotest.(check bool) "symlink is never a source handle" true
     (Result.is_error (Keeper_tool_result_file.read ~config ~keeper (target record))))
 let test_page_failures () =
-  let module Page=Keeper_tool_result_page in
   let sha=Agent_core_sha256.hex "🙂x" in
-  let identity : Page.identity={source_id=sha;sha256=sha;recorded_bytes=5;is_error=false} in
   let request : Keeper_artifact_read.request={sha256=sha;offset=0;max_bytes=1} in
   let first=match Keeper_artifact_read.page request "🙂x" with
     | Ok page -> page | Error detail -> Alcotest.fail detail in
   Alcotest.(check string) "single UTF8 byte uses reversible base64" "\240"
-    (match Page.bytes first with Ok bytes -> bytes | Error detail -> Alcotest.fail detail);
+    (page_bytes (`Assoc ["page", Keeper_artifact_read.page_to_json first]));
   List.iter (fun request -> Alcotest.(check bool) "invalid direct bound refused" true
     (Result.is_error (Keeper_artifact_read.page request "🙂x")))
     [{request with offset=(-1)};{request with offset=max_int};{request with max_bytes=0}];
   let envelope value=`Assoc ["padding",`String (String.make Common.max_tool_result_wire_bytes 'x');"page",value] in
   Alcotest.(check bool) "oversized envelope cannot stall at empty non-EOF page" true
-    (Result.is_error (Keeper_artifact_read.page ~envelope request "🙂x"));
-  let forged={first with Keeper_artifact_read.next_offset=0} in
-  Alcotest.(check bool) "no-progress reply is refused" true
-    (Result.is_error (Page.validate_continuation ~offset:0 ~previous:None identity forged));
-  let changed={identity with Page.source_id=String.make 64 '0'} in
-  Alcotest.(check bool) "new source cannot continue old bytes" true
-    (Result.is_error (Page.validate_continuation ~offset:first.next_offset
-      ~previous:(Some (identity,first)) changed
-      {first with offset=first.next_offset;next_offset=first.next_offset+1}));
-  Alcotest.(check bool) "wrong final body cannot satisfy digest" true
-    (Result.is_error (Page.verify_body identity {first with eof=true;total_bytes=5} "other"))
+    (Result.is_error (Keeper_artifact_read.page ~envelope request "🙂x"))
 let raster ?(mime = "image/png") ?(preview = "") ?(bytes = 68) digit =
   Tool_output.make_artifact_ref ~sha256:(String.make 64 digit) ~bytes ~mime ~preview
   |> Result.get_ok |> Tool_output.normalized_artifact_ref_to_json
@@ -361,17 +354,18 @@ let test_server_exact_body () = with_record Direct (fun config record ->
     (Yojson.Safe.Util.member "mcp_view" json = Keeper_mcp_view.to_json view
      && Yojson.Safe.Util.member "mcp_images" json = `List [`Assoc [
       "sha256",`String (String.make 64 'a'); "mime_type",`String "image/png"; "bytes",`Int 68]]);
-  let identity,page=match Keeper_tool_result_page.of_json ~keeper
-      ~execution_id:(Ids.Execution_id.to_string id) json with
-    | Ok (Page (identity,page)) -> identity,page
-    | _ -> Alcotest.fail "expected original body page" in
-  Alcotest.(check bool) "source bytes still advance" true (page.next_offset > 0 && not page.eof);
+  let open Yojson.Safe.Util in
+  Alcotest.(check string) "the answer is a page" "page" (json |> member "state" |> to_string);
+  let source_id=json |> member "source_id" |> to_string in
+  let next_offset=json |> member "page" |> member "next_offset" |> to_int in
+  Alcotest.(check bool) "source bytes still advance" true
+    (next_offset > 0 && not (json |> member "page" |> member "eof" |> to_bool));
   let invalid_queries=["&offset=1";"&max_bytes=0";"&offset=-1";"&offset=1&offset=2";
     "&path=/private/other";"&source_id=bad"] in
   List.iter (fun query -> let status,_=Server_keeper_tool_result.response ~config ~keeper (request query) in
     Alcotest.(check bool) "malformed request refused" true (status=`Bad_request)) invalid_queries;
   let status,continuation=Server_keeper_tool_result.response ~config ~keeper
-      (request (Printf.sprintf "&offset=%d&source_id=%s" page.next_offset identity.source_id)) in
+      (request (Printf.sprintf "&offset=%d&source_id=%s" next_offset source_id)) in
   Alcotest.(check bool) "same source continues" true (status=`OK);
   Alcotest.(check bool) "no repeated gallery on continuation" true
     (Yojson.Safe.Util.member "mcp_images" continuation = `Null
@@ -379,7 +373,7 @@ let test_server_exact_body () = with_record Direct (fun config record ->
   let path,_=write_raw record (records "changed original output") in
   ignore path;
   let status,_=Server_keeper_tool_result.response ~config ~keeper
-      (request (Printf.sprintf "&offset=%d&source_id=%s" page.next_offset identity.source_id)) in
+      (request (Printf.sprintf "&offset=%d&source_id=%s" next_offset source_id)) in
   Alcotest.(check bool) "source change is a conflict" true (status=`Conflict))
 
 let test_server_stored_original () = with_record Direct (fun config record ->
@@ -393,9 +387,12 @@ let test_server_stored_original () = with_record Direct (fun config record ->
   let answer_with view query =
     let status,json = view ~config ~keeper (request query) in
     Alcotest.(check bool) "answered" true (status=`OK);
-    match Keeper_tool_result_page.of_json ~keeper ~execution_id json with
-    | Ok response -> response
-    | Error detail -> Alcotest.fail detail in
+    json in
+  let open Yojson.Safe.Util in
+  let state json = json |> member "state" |> to_string in
+  let recorded_text label json =
+    Alcotest.(check string) label "page" (state json);
+    page_bytes json in
   let answer = answer_with Server_keeper_tool_result.artifact_response in
   let record_original text = ignore (write_raw record (records text)) in
   let body = String.concat "\n" (List.init 400 (fun index ->
@@ -404,17 +401,18 @@ let test_server_stored_original () = with_record Direct (fun config record ->
   let artifact = Tool_blob_store.put_durable store ~bytes:body ~mime:"text/plain" in
   let reference = Tool_output.encode_for_agent_core (Tool_output.Stored artifact) in
   record_original reference;
-  (match answer_with Server_keeper_tool_result.response "" with
-   | Keeper_tool_result_page.Page (_,page) ->
-       Alcotest.(check string) "the recorded view keeps the reference text" reference page.content
-   | Pending | Unavailable _ -> Alcotest.fail "the recorded view is a page");
-  let rec read query joined = match answer query with
-    | Keeper_tool_result_page.Page (identity,page) ->
-        Alcotest.(check string) "source is the stored artifact" artifact.sha256 identity.source_id;
-        let joined = joined ^ page.content in
-        if page.eof then joined
-        else read (Printf.sprintf "&offset=%d&source_id=%s" page.next_offset identity.source_id) joined
-    | Pending | Unavailable _ -> Alcotest.fail "a stored original is a page" in
+  Alcotest.(check string) "the recorded view keeps the reference text" reference
+    (recorded_text "the recorded view is a page"
+       (answer_with Server_keeper_tool_result.response ""));
+  let rec read query joined =
+    let json = answer query in
+    let joined = joined ^ recorded_text "a stored original is a page" json in
+    let source_id = json |> member "source_id" |> to_string in
+    Alcotest.(check string) "source is the stored artifact" artifact.sha256 source_id;
+    let page = json |> member "page" in
+    if page |> member "eof" |> to_bool then joined
+    else read (Printf.sprintf "&offset=%d&source_id=%s"
+      (page |> member "next_offset" |> to_int) source_id) joined in
   Alcotest.(check string) "pages join to the stored artifact" body (read "" "");
   let status,_ = Server_keeper_tool_result.artifact_response ~config ~keeper
       (request ("&offset=1&source_id="^String.make 64 'f')) in
@@ -423,37 +421,24 @@ let test_server_stored_original () = with_record Direct (fun config record ->
       ~preview:"" ~mime:"text/plain" with
     | Ok artifact -> artifact | Error detail -> Alcotest.fail (Tool_output.make_error_to_string detail) in
   record_original (Tool_output.encode_for_agent_core (Tool_output.Stored absent));
-  (match answer "" with
-   | Keeper_tool_result_page.Unavailable Original_not_retained -> ()
-   | Unavailable Turn_untraced | Pending | Page _ ->
-       Alcotest.fail "an artifact the store no longer holds is unavailable as not retained");
+  let missing = answer "" in
+  Alcotest.(check (pair string string))
+    "an artifact the store no longer holds is unavailable as not retained"
+    ("unavailable", "original_not_retained")
+    (state missing, missing |> member "reason" |> to_string);
   let invalid = "[masc:blob sha256=not-a-digest" in
   record_original invalid;
-  (match answer "" with
-   | Keeper_tool_result_page.Page (_,page) -> Alcotest.(check string) "marker-shaped text stays as recorded" invalid page.content
-   | Pending | Unavailable _ -> Alcotest.fail "marker-shaped text is still the recorded original"))
+  Alcotest.(check string) "marker-shaped text stays as recorded" invalid
+    (recorded_text "marker-shaped text is still the recorded original" (answer "")))
 
 
-(* An unavailable answer names one of two final reasons on the wire; a reader
-   refuses any other word instead of showing it as a reason. *)
+(* An unavailable answer names one of two final reasons on the wire. *)
 let test_unavailable_reasons () =
   let module Page = Keeper_tool_result_page in
-  let keeper = "k" and execution_id = "exec-1" in
-  List.iter (fun reason ->
-      match Page.of_json ~keeper ~execution_id
-              (Page.to_json ~keeper ~execution_id (Page.Unavailable reason)) with
-      | Ok (Page.Unavailable decoded) when decoded = reason -> ()
-      | Ok (Page.Unavailable _ | Page.Pending | Page.Page _) | Error _ ->
-        Alcotest.fail "unavailable reason must round-trip")
-    [ Page.Turn_untraced; Page.Original_not_retained ];
-  let unknown = match Page.to_json ~keeper ~execution_id (Page.Unavailable Page.Turn_untraced) with
-    | `Assoc fields ->
-      `Assoc (List.map (fun (name, value) ->
-          if String.equal name "reason" then (name, `String "gone") else (name, value)) fields)
-    | _ -> Alcotest.fail "unavailable answer is an object" in
-  match Page.of_json ~keeper ~execution_id unknown with
-  | Error _ -> ()
-  | Ok (Page.Unavailable _ | Page.Pending | Page.Page _) -> Alcotest.fail "an unknown reason must be refused"
+  List.iter (fun (reason, word) ->
+      let json = Page.to_json ~keeper:"k" ~execution_id:"exec-1" (Page.Unavailable reason) in
+      Alcotest.(check string) word word Yojson.Safe.Util.(json |> member "reason" |> to_string))
+    [ Page.Turn_untraced, "turn_untraced"; Page.Original_not_retained, "original_not_retained" ]
 
 let () = Alcotest.run "original tool result source" ["canonical source",[
   Alcotest.test_case "full result in direct and autonomous turns" `Quick test_full_result;
@@ -462,9 +447,9 @@ let () = Alcotest.run "original tool result source" ["canonical source",[
   Alcotest.test_case "full redaction and whitespace" `Quick test_full_redaction;
   Alcotest.test_case "owned chunk scan and UTF8 pages" `Quick test_owned_stream_and_pages;
   Alcotest.test_case "source changes and symlinks" `Quick test_changed_owned_source;
-  Alcotest.test_case "page progress and source validation" `Quick test_page_failures;
+  Alcotest.test_case "page bytes and direct bounds" `Quick test_page_failures;
   Alcotest.test_case "MCP view authority" `Quick test_mcp_view_authority;
   Alcotest.test_case "gallery authority and original occurrence" `Quick test_image_authority;
   Alcotest.test_case "server exact original body route" `Quick test_server_exact_body;
   Alcotest.test_case "operator view pages the artifact a recorded reference names" `Quick test_server_stored_original;
-  Alcotest.test_case "unavailable reasons are closed on the wire" `Quick test_unavailable_reasons]]
+  Alcotest.test_case "unavailable reasons are named on the wire" `Quick test_unavailable_reasons]]

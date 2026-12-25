@@ -97,7 +97,6 @@ val anchor_to_json : compaction_anchor -> Yojson.Safe.t
 val anchor_of_json : Yojson.Safe.t -> (compaction_anchor, string) result
 
 val trigger_to_json : compaction_trigger -> Yojson.Safe.t
-val trigger_of_json : Yojson.Safe.t -> (compaction_trigger, string) result
 
 (** Render an immutable {!compaction_anchor} as a pinned [Agent_core.Types.message]
     tagged with {!Runtime_model_input_tail_window.compaction_anchor_metadata}.

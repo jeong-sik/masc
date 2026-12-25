@@ -378,10 +378,8 @@ let test_raw_io_routes_require_admin () =
         Alcotest.(check int) "original source denies anonymous reads" 401 anonymous;
         Alcotest.(check int) "original source denies Worker reads" 403 worker_status;
         Alcotest.(check int) "workspace-bound Admin original read is accepted" 200 admin_status;
-        (match Keeper_tool_result_page.of_json ~keeper:"editor"
-            ~execution_id:"protected-original" body with
-         | Ok Pending -> ()
-         | Ok (Unavailable _ | Page _) | Error _ -> Alcotest.fail "unpublished original turn must remain pending");
+        Alcotest.(check string) "unpublished original turn must remain pending" "pending"
+          (body |> member "state" |> to_string);
         List.iter (fun path ->
           let wrong_status,wrong_body=get ~router ~headers:admin state path in
           Alcotest.(check int) "original read cannot cross workspace precondition" 409 wrong_status;

@@ -90,19 +90,6 @@ let clock_refs ?edge_id ?lane ?source_clock ?observed_at ?started_at
          int_field_opt "logical_seq" logical_seq;
        ])
 
-let extract_clock_refs decision =
-  match decision with
-  | `Assoc fields -> List.assoc_opt "clock_refs" fields
-  | _ -> None
-
-let source_clock_from_manifest manifest =
-  match extract_clock_refs manifest.decision with
-  | Some (`Assoc fields) ->
-    (match List.assoc_opt "source_clock" fields with
-    | Some (`String s) -> source_clock_of_string s
-    | _ -> None)
-  | _ -> None
-
 let clock_lane_of_event = function
   | Turn_started
   | Phase_gate_decided

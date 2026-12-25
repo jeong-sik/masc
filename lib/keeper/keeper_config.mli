@@ -1,11 +1,8 @@
-(** The default runtime id, the check of a Keeper's name and a few readers
-    shared by the Keeper modules. The settings themselves are in
-    [Env_config_keeper], [File_setting] and [Keeper_runtime_setting_registry]. *)
+(** The check of a Keeper's name and a few readers shared by the Keeper
+    modules. The settings themselves are in [Env_config_keeper],
+    [File_setting] and [Keeper_runtime_setting_registry]. *)
 
 (** {1 Core Constants} *)
-
-(** Default runtime id for keeper turns. *)
-val default_runtime_id : unit -> string
 
 (** Validate one persisted/requested context override value. This is a
     structural invariant only: positive integers are accepted verbatim and no

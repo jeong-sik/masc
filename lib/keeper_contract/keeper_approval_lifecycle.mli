@@ -27,12 +27,6 @@ type approval_lifecycle_phase =
   | Approval_continuation_recorded
   | Approval_continuation_failed
 
-val approval_lifecycle_phases : approval_lifecycle_phase list
-(** Every phase once, in declaration order. The list is walked through an
-    exhaustive successor match, so a new constructor needs a successor arm
-    before it compiles; the contract tests pin the list against every
-    constructor. *)
-
 val approval_lifecycle_phase_to_label : approval_lifecycle_phase -> string
 (** The durable label one phase is persisted under. *)
 

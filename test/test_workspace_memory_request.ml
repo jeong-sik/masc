@@ -87,37 +87,10 @@ let test_each_fact_and_entry_is_listed_once () =
   List.iter (fun (fact : Ledger.pending_fact) ->
     match fact.fact with
     | Ledger.Ordinary { claim_sha256; _ } | Ledger.Source_bound { claim_sha256; _ } ->
-      Alcotest.(check bool) "ledger hashes stay in the host snapshot" false (contains ~sub:claim_sha256 text))
+      Alcotest.(check bool) "ledger hashes stay with the host" false (contains ~sub:claim_sha256 text))
     current;
   Alcotest.(check (list string)) "selected facts carry short ids, oldest first" ["f1"; "f2"]
     (List.map fst (Request.selected_ids batch))
-
-let test_narrow_keeps_the_oldest_half_and_its_context () =
-  let batch = prepare [changed; second; third] in
-  let narrowed = match Request.narrow ~render ~ledger batch with
-    | Ok (Some narrowed) -> narrowed
-    | Ok None -> Alcotest.fail "a three-row batch was indivisible"
-    | Error error -> Alcotest.fail (Request.error_to_string error) in
-  Alcotest.(check bool) "the oldest row stays" true (narrowed.selected = [changed]);
-  Alcotest.(check bool) "neighbors stay whole" true
-    ((List.hd narrowed.rows).neighbors = (List.hd batch.rows).neighbors);
-  Alcotest.(check bool) "only facts the kept row references are listed" true
-    (List.length (ids_of "facts" narrowed) = 1 + List.length (List.hd narrowed.rows).neighbors);
-  (match Request.narrow ~render ~ledger batch with
-   | Ok (Some again) ->
-     Alcotest.check json "one parent always yields the same child"
-       (Request.batch_to_json narrowed) (Request.batch_to_json again);
-     Alcotest.(check string) "and the same child prompt" narrowed.rendered_prompt again.rendered_prompt
-   | Ok None | Error _ -> Alcotest.fail "narrowing the same parent changed");
-  Alcotest.(check int) "narrowing does not rebuild the index"
-    batch.index_stats.index_builds narrowed.index_stats.index_builds;
-  (match Request.narrow ~render:(fun _ -> Alcotest.fail "single row rendered again") ~ledger narrowed with
-   | Ok None -> () | Ok (Some _) | Error _ -> Alcotest.fail "indivisible fact was dropped or truncated");
-  (match Request.narrow ~render:(fun _ -> Error "render unavailable") ~ledger batch with
-   | Error (Request.Render_failed _) -> ()
-   | Ok _ | Error (Request.Invalid_limit | Index_unavailable _ | Invalid_batch _ | Measure_failed _
-                  | Exceeds_frame _ | Invalid_size _) ->
-     Alcotest.fail "narrow render failure hidden")
 
 let test_no_change_does_not_render_or_search () =
   let render_calls = ref 0 in
@@ -127,25 +100,6 @@ let test_no_change_does_not_render_or_search () =
       ~size:Request.Fill_frame ~frame:max_int ~measure:(fun _ -> Ok 0) in
   (match result with Ok None -> () | Ok (Some _) | Error _ -> Alcotest.fail "no change built a request");
   Alcotest.(check int) "render was not called" 0 !render_calls
-
-let test_many_facts_drain_oldest_first_after_size_refusals () =
-  let facts = List.init 40 (fun i -> pending ("keeper-" ^ string_of_int i)
-      ("A changed claim number " ^ string_of_int i)) in
-  let rec narrow_to_single batch =
-    match Request.narrow ~render ~ledger:Ledger.empty batch with
-    | Ok None -> batch
-    | Ok (Some smaller) -> narrow_to_single smaller
-    | Error error -> Alcotest.fail (Request.error_to_string error) in
-  let rec drain classified remaining =
-    match remaining with
-    | [] -> List.rev classified
-    | _ :: _ ->
-      let batch = narrow_to_single (get (Request.prepare ~previous_claims:Ledger.Fact_map.empty ~neighbor_limit:0 ~render ~ledger:Ledger.empty
-        ~current:facts ~pending:remaining ~size:Request.Fill_frame ~frame:max_int ~measure:(fun _ -> Ok 0))) in
-      (match batch.selected with
-       | [fact] -> drain (fact :: classified) (List.filter (fun other -> other <> fact) remaining)
-       | [] | _ :: _ :: _ -> Alcotest.fail "a provider-refused batch must reach one complete fact") in
-  Alcotest.(check bool) "every fact is classified, oldest first" true (drain [] facts = facts)
 
 let test_model_answer_uses_request_local_ids () =
   let batch = prepare [changed; second] in
@@ -177,8 +131,7 @@ let test_model_answer_uses_request_local_ids () =
 (* A fact an answer revised from an earlier fact names the claims that
    earlier fact supported (RFC shared-ledger-keeps-support-through-molt-and-revise
    §3.2). The request lists them in its claim table even when no neighbor
-   belongs to them, names them on the fact's row, accepts a join to one, and
-   restores them from its snapshot. *)
+   belongs to them, names them on the fact's row, and accepts a join to one. *)
 let test_a_revised_fact_names_its_previous_claims () =
   let previous_claims = Ledger.Fact_map.singleton changed.fact [ "c-unrelated" ] in
   let batch =
@@ -205,72 +158,7 @@ let test_a_revised_fact_names_its_previous_claims () =
    | Ok assignments ->
      Alcotest.(check bool) "a join to the previous claim maps back to its ledger id" true
        (List.mem { Ledger.fact = changed.fact; decision = Ledger.Join_claim "c-unrelated" } assignments)
-   | Error detail -> Alcotest.fail detail);
-  let snapshot = Request.batch_to_json batch in
-  match Request.batch_of_json ~ledger ~render snapshot with
-  | Ok restored ->
-    Alcotest.check json "the snapshot keeps the previous claims" snapshot (Request.batch_to_json restored);
-    Alcotest.(check (list string)) "the restored row names the ledger claim" [ "c-unrelated" ]
-      (match List.find_opt (fun (row : Request.row) -> row.fact = changed) restored.rows with
-       | Some row -> row.previous_claims
-       | None -> Alcotest.fail "the restored batch lost the revised fact")
-  | Error error -> Alcotest.fail (Request.error_to_string error)
-
-let test_snapshot_is_bound_to_the_captured_ledger () =
-  let batch = prepare [changed; second] in
-  let snapshot = Request.batch_to_json batch in
-  (match Request.batch_of_json ~ledger ~render snapshot with
-   | Ok restored -> Alcotest.check json "snapshot round trip" snapshot (Request.batch_to_json restored)
-   | Error error -> Alcotest.fail (Request.error_to_string error));
-  let replace key value = function
-    | `Assoc fields -> `Assoc (List.map (fun (name, old) -> name, if name = key then value else old) fields)
-    | _ -> Alcotest.fail "expected an object" in
-  let map_list key f node = replace key (`List (List.map f (member key node |> to_list))) node in
-  let refused label ?(against = ledger) tampered =
-    match Request.batch_of_json ~ledger:against ~render tampered with
-    | Error (Request.Invalid_batch _) -> ()
-    | Ok _ | Error (Request.Invalid_limit | Render_failed _ | Index_unavailable _ | Measure_failed _
-                   | Exceeds_frame _ | Invalid_size _) ->
-      Alcotest.fail (label ^ " was restored") in
-  let input = member "input" snapshot in
-  Alcotest.check json "a frame-filled batch has no count bound" `Null (member "up_to" snapshot);
-  refused "a zero fact count" (replace "up_to" (`Int 0) snapshot);
-  refused "a fact count below the facts it selected" (replace "up_to" (`Int 1) snapshot);
-  refused "a fact count written as text" (replace "up_to" (`String "3") snapshot);
-  refused "a changed membership" (replace "input" (map_list "facts" (fun fact ->
-    if member "member_of" fact = `String "c1" then replace "member_of" `Null fact else fact) input) snapshot);
-  refused "a changed claim text" (replace "input" (map_list "claims" (fun claim ->
-    replace "claim" (`String "Changed claim prose") claim) input) snapshot);
-  refused "a claim id pointing elsewhere" (map_list "claims" (fun pair ->
-    replace "claim_id" (`String "c-unrelated") pair) snapshot);
-  refused "a changed selected claim" (replace "input" (map_list "facts" (fun fact ->
-    if member "id" fact = `String "f1" then replace "claim" (`String "Changed selected prose") fact else fact)
-    input) snapshot);
-  (* Both rebuild to the same input, so only the row checks can refuse them. *)
-  let selected_rows f =
-    replace "input" (replace "new_facts" (`List (f (member "new_facts" input |> to_list))) input) snapshot in
-  refused "a row that repeats a neighbor" (selected_rows (function
-    | first :: rest ->
-      let neighbors = match member "neighbors" first |> to_list with
-        | neighbor :: others -> neighbor :: neighbor :: others
-        | [] -> Alcotest.fail "the first selected row needs a neighbor" in
-      replace "neighbors" (`List neighbors) first :: rest
-    | [] -> Alcotest.fail "expected a selected row"));
-  refused "a fact selected twice" (selected_rows (function
-    | first :: rest -> first :: first :: rest
-    | [] -> Alcotest.fail "expected a selected row"));
-  let disposed = ledger_of (`Assoc [
-    "schema", `String "workspace.memory.ledger.v1";
-    "claims", `List [`Assoc ["claim_id", `String "c-release"; "claim", `String "The release evidence is ready"];
-                     `Assoc ["claim_id", `String "c-unrelated"; "claim", `String unrelated.claim]];
-    "conflicts", `List [`Assoc ["conflict_id", `String "x-release";
-                                "description", `String "Conflicting release evidence"]];
-    "facts", `List [ledger_member shared "claim" "claim_id" "c-release";
-                    ledger_member disputed "conflict" "conflict_id" "x-release";
-                    ledger_member unrelated "claim" "claim_id" "c-unrelated";
-                    ledger_member changed "claim" "claim_id" "c-release"]]) in
-  refused "a selected fact the captured ledger already classified" ~against:disposed snapshot;
-  refused "the same snapshot against an empty ledger" ~against:Ledger.empty snapshot
+   | Error detail -> Alcotest.fail detail)
 
 let test_first_batch_fills_the_frame_with_the_oldest_facts () =
   let facts = List.init 40 (fun i -> pending ("keeper-" ^ string_of_int i)
@@ -321,15 +209,6 @@ let test_next_batch_takes_at_most_the_answered_size () =
     (batch.selected = List.take 5 facts);
   Alcotest.(check bool) "without ranking past the answered size" true
     (batch.index_stats.queries_executed <= 6);
-  Alcotest.(check bool) "the batch keeps the size it was prepared for, not what the frame held" true
-    (batch.size = Request.Up_to 6);
-  (match Request.narrow ~render ~ledger:Ledger.empty batch with
-   | Ok (Some child) -> Alcotest.(check bool) "a narrowed child keeps its parent's size" true
-                          (child.size = Request.Up_to 6)
-   | Ok None | Error _ -> Alcotest.fail "a five-row batch did not narrow");
-  (match Request.batch_of_json ~ledger:Ledger.empty ~render (Request.batch_to_json batch) with
-   | Ok restored -> Alcotest.(check bool) "the snapshot keeps the size" true (restored.size = Request.Up_to 6)
-   | Error error -> Alcotest.fail (Request.error_to_string error));
   Alcotest.(check int) "an answered size above the backlog takes the backlog" 40
     (List.length (get (within (Request.Up_to 100) every_fact)).selected);
   (match within (Request.Up_to 4) (per_fact - 1) with
@@ -410,8 +289,11 @@ let test_preparation_owns_its_cpu_domain () =
         Alcotest.(check bool) "preparation runs off the caller domain" true (worker <> caller);
         Alcotest.(check int) "nested work stays on its worker" worker nested) seen)
       [Atomic.get rendered_on; Atomic.get measured_on];
-    Alcotest.check json "pool placement preserves the complete captured batch"
-      (Request.batch_to_json expected) (Request.batch_to_json actual))
+    Alcotest.check json "pool placement does not change the request" expected.input actual.input;
+    Alcotest.(check bool) "or the ids it maps back" true
+      (Request.selected_ids expected = Request.selected_ids actual
+       && Request.claim_ids expected = Request.claim_ids actual
+       && Request.conflict_ids expected = Request.conflict_ids actual))
 
 let test_preparation_does_not_replay_a_failed_callback () =
   with_cpu_pool (fun ~sw:_ ~caller:_ ->
@@ -449,8 +331,6 @@ let () =
                          test_model_answer_uses_request_local_ids
                        ; Alcotest.test_case "a revised fact names its previous claims" `Quick
                            test_a_revised_fact_names_its_previous_claims
-                       ; Alcotest.test_case "snapshot is bound to the captured ledger" `Quick
-                         test_snapshot_is_bound_to_the_captured_ledger
                        ; Alcotest.test_case "first batch fills the frame with the oldest facts" `Quick
                          test_first_batch_fills_the_frame_with_the_oldest_facts
                        ; Alcotest.test_case "next batch takes at most the answered size" `Quick
@@ -462,8 +342,4 @@ let () =
                        ; Alcotest.test_case "callback failure is not replayed" `Quick
                          test_preparation_does_not_replay_a_failed_callback
                        ; Alcotest.test_case "cancellation joins callback cleanup" `Quick
-                         test_preparation_cancellation_joins_callback_cleanup]
-    ; "provider refusal", [Alcotest.test_case "narrow keeps the oldest half" `Quick
-                            test_narrow_keeps_the_oldest_half_and_its_context
-                          ; Alcotest.test_case "many changes drain oldest first" `Quick
-                            test_many_facts_drain_oldest_first_after_size_refusals] ]
+                         test_preparation_cancellation_joins_callback_cleanup] ]

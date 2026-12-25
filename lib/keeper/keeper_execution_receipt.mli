@@ -165,7 +165,6 @@ type operator_disposition_kind =
 
 val all_of_operator_disposition_kind : operator_disposition_kind list
 val operator_disposition_kind_to_string : operator_disposition_kind -> string
-val operator_disposition_kind_of_string : string -> operator_disposition_kind option
 
 (** Reason paired with [operator_disposition_kind]. Closed set. *)
 type operator_disposition_reason =
@@ -256,10 +255,6 @@ val all_of_operator_disposition_reason : operator_disposition_reason list
 val operator_disposition_reason_to_string : operator_disposition_reason -> string
 (** The [operator_disposition_reason] field of the receipt JSON. *)
 
-val operator_disposition_reason_of_string : string -> operator_disposition_reason option
-(** [None] for a string {!operator_disposition_reason_to_string} never
-    writes. *)
-
 val receipt_operator_disposition :
   Yojson.Safe.t ->
   (operator_disposition_kind * operator_disposition_reason) option
@@ -333,12 +328,6 @@ val runtime_lane_observation_of_receipt_json :
 val runtime_lane_observation_to_yojson : runtime_lane_observation -> Yojson.Safe.t
 (** Operator projection with derived failure summaries. The evidence's source
     failure payloads and ordering remain intact; this is not the storage codec. *)
-
-val runtime_lane_observation_of_yojson :
-  Yojson.Safe.t -> runtime_lane_observation option
-(** Decode the operator projection. Only explicit null means no receipt.
-    Invalid, missing, extra or duplicate observation fields become unreadable;
-    a separately valid source turn is retained. No current state is inferred. *)
 
 (** The newest receipt's terminal fields, read back from the store. Labels are
     prefixed so they do not collide with {!t}'s. *)

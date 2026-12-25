@@ -9,25 +9,6 @@ type approval_lifecycle_phase =
   | Approval_continuation_recorded
   | Approval_continuation_failed
 
-let next_approval_lifecycle_phase = function
-  | Approval_requested -> Some Approval_resolved_approved
-  | Approval_resolved_approved -> Some Approval_resolved_rejected
-  | Approval_resolved_rejected -> Some Approval_replay_applied
-  | Approval_replay_applied -> Some Approval_replay_applied_with_warning
-  | Approval_replay_applied_with_warning -> Some Approval_replay_failed
-  | Approval_replay_failed -> Some Approval_replay_indeterminate
-  | Approval_replay_indeterminate -> Some Approval_continuation_recorded
-  | Approval_continuation_recorded -> Some Approval_continuation_failed
-  | Approval_continuation_failed -> None
-;;
-
-let approval_lifecycle_phases =
-  let rec walk phase =
-    phase :: Option.fold ~none:[] ~some:walk (next_approval_lifecycle_phase phase)
-  in
-  walk Approval_requested
-;;
-
 let approval_lifecycle_phase_to_label = function
   | Approval_requested -> "requested"
   | Approval_resolved_approved -> "resolved_approved"

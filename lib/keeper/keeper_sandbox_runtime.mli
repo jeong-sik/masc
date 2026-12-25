@@ -162,19 +162,6 @@ val docker_mount_failure_context_suffix :
   string ->
   string
 
-(** Structured log payload for Docker mount failures.  Returns [None]
-    when [output] is not a mount failure. *)
-val docker_mount_failure_details :
-  ?image:string ->
-  ?status_label:string ->
-  ?container_kind:container_kind ->
-  ?network_label:string ->
-  base_path_hash:string ->
-  keeper_name:string ->
-  output:string ->
-  unit ->
-  Yojson.Safe.t option
-
 (** Docker network argv fragment and the MASC network label.  In
     particular, [Network_inherit] maps to [--network host] so the
     container shares the host network namespace. The MASC label remains
@@ -316,14 +303,6 @@ val docker_preflight_failed_label : string
     the failure classes, and the preflight's own next actions, on one line
     under {!docker_preflight_failed_label}. [None] when it is [ok]. *)
 val docker_preflight_rejection : docker_preflight -> string option
-(** Lightweight image-presence check for the concrete execution path. Docker
-    execution calls it immediately before [docker run] so an absent image is
-    reported explicitly instead of triggering an implicit registry pull. It is
-    not Keeper lifecycle authority. *)
-val ensure_keeper_sandbox_image_present
-  :  image:string
-  -> timeout_sec:float
-  -> (unit, string) result
 
 val ensure_keeper_sandbox_image_present_with_class
   :  image:string

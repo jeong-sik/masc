@@ -1,7 +1,7 @@
 (** A Docker keeper is shown container paths, never the host path.
 
-    Pins the Docker cwd translation, the typed Execute response and the base
-    prompt, so a refactor cannot silently echo the host absolute path.
+    Pins the typed Execute response and the base prompt, so a refactor cannot
+    silently echo the host absolute path.
 
     Background: PR #11080 removed [sandbox_host_root] / [playground_path] from
     [execution_context], but sibling [cwd] response fields still echoed the
@@ -44,30 +44,12 @@ let make_docker_meta ~name : Keeper_meta_contract.keeper_meta =
     }
   | Error e -> Alcotest.fail e
 
-let test_container_path_translation_under_sandbox () =
+let test_unresolved_ssh_location_is_unavailable () =
   let base = temp_dir "shell_docker_cwd_resp_" in
   Fun.protect
     ~finally:(fun () -> cleanup_dir base)
     (fun () ->
       let config = Workspace.default_config base in
-      let meta = make_docker_meta ~name:"cwd-pin-keeper" in
-      let host_root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
-      let host_cwd = Filename.concat host_root "repos/foo" in
-      let container_cwd =
-        Keeper_sandbox_docker_container_name.docker_private_workspace_cwd
-          ~config
-          ~meta
-          host_cwd
-      in
-      (* Sanity: translation produced an in-container path rooted
-         at the SSOT container playground prefix. *)
-      check bool "container_cwd does NOT contain base dir" false
-        (Astring.String.is_infix ~affix:base container_cwd);
-      check bool
-        "container_cwd is rooted at /home/keeper/playground"
-        true
-        (Astring.String.is_prefix ~affix:"/home/keeper/playground"
-           container_cwd);
       let explicit_cwd =
         Keeper_sandbox_repo_path.normalize_path
           (Filename.concat base "explicit-local-allowed")
@@ -311,8 +293,8 @@ let () =
       ( "translation"
       , [
           test_case
-            "host_cwd translates to a container path; unresolved SSH has no cwd"
-            `Quick test_container_path_translation_under_sandbox
+            "an unresolved SSH location has no cwd"
+            `Quick test_unresolved_ssh_location_is_unavailable
         ; test_case
             "typed Execute Docker cwd response does not leak host"
             `Quick test_typed_execute_response_cwd_uses_container_path

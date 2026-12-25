@@ -193,9 +193,7 @@ let test_a_held_only_slot_calls_no_runner () =
         check string "the held slot is named" official_client_runtime runtime_id;
         check (float 0.0) "it waits for the reset the provider stated" resets_at until;
         check bool "a held slot reads as the account's rest" true
-          (Cli_oneshot.refused_for_binding_rest held);
-        check bool "and never as an oversized input" false
-          (Cli_oneshot.refused_for_input_size held)
+          (Cli_oneshot.refused_for_binding_rest held)
       | Ok _ | Error _ -> fail "a lane whose only slot is held must end held, uncalled"))
 ;;
 
@@ -1171,57 +1169,10 @@ let test_claude_code_holds_the_output_schema_channel () =
      |> Option.map Yojson.Safe.to_string)
 ;;
 
-let test_input_size_refusal_classification () =
-  let claude_ctx_failure =
-    Cli_oneshot.Execution_failed
-      { runtime_id = "claude_code.sonnet"
-      ; cause =
-          Masc.Fusion_official_client.Claude_failure
-            (Runtime_claude_error.Context_window_exceeded
-               { message = "prompt too long"
-               ; tool_effect_attempted = false
-               ; response_emitted = false
-               })
-      }
-  in
-  let codex_ctx_failure =
-    Cli_oneshot.Execution_failed
-      { runtime_id = "codex.gpt-5.4"
-      ; cause =
-          Masc.Fusion_official_client.Codex_failure
-            (Runtime_codex_error.Context_window_exceeded
-               { message = "context window exceeded"
-               ; tool_effect_attempted = false
-               ; response_emitted = false
-               })
-      }
-  in
-  let non_size_failure =
-    Cli_oneshot.Invalid_json_output
-      { runtime_id = "claude_code.sonnet"; detail = "bad json" }
-  in
-  check
-    bool
-    "Claude Context_window_exceeded is refused_for_input_size"
-    true
-    (Cli_oneshot.refused_for_input_size claude_ctx_failure);
-  check
-    bool
-    "Codex Context_window_exceeded is refused_for_input_size"
-    true
-    (Cli_oneshot.refused_for_input_size codex_ctx_failure);
-  check
-    bool
-    "Invalid_json_output is not refused_for_input_size"
-    false
-    (Cli_oneshot.refused_for_input_size non_size_failure)
-;;
-
 (* #41906: agy keeps the first 192,000 bytes of the step around one message
    and drops the rest without refusing. The ACP client refuses such a
    message before sending it. The refusal is about the message, not the
-   account: the walk goes on to the next slot, the slot is not rested, and
-   the size is the lane's to read. *)
+   account: the walk goes on to the next slot and the slot is not rested. *)
 let test_a_message_the_client_would_cut_moves_the_walk_on_without_a_rest () =
   let over : Runtime_acp_driver.message_over_limit =
     { message_bytes = Runtime_acp_driver.antigravity_message_max_bytes + 1
@@ -1234,8 +1185,6 @@ let test_a_message_the_client_would_cut_moves_the_walk_on_without_a_rest () =
   let failure = Cli_oneshot.Execution_failed { runtime_id = "agy.gemini"; cause = acp_over } in
   check bool "the refusal does not rest the slot" false
     (Cli_oneshot.refused_for_binding_rest failure);
-  check bool "the refusal is for the prompt's size" true
-    (Cli_oneshot.refused_for_input_size failure);
   let now = Time_compat.now () in
   check bool "the refusal leaves no standing" true
     (Option.is_none
@@ -1294,12 +1243,6 @@ let test_codex_session_budget_and_acp_quota_refusal () =
   let provider_code value = `Assoc [ "code", `String value ] in
   let acp_quota = acp "kimi_acp.k3" ~data:(provider_code "exceeded_current_quota_error") "quota" in
   let acp_rate = acp "vibe_acp.mistral" ~code:429 "Too Many Requests" in
-  let acp_overflow =
-    acp "vibe_acp.mistral" ~data:(provider_code "context_length_exceeded") "prompt exceeds model window"
-  in
-  let acp_prose_overflow =
-    acp "vibe_acp.mistral" ~code:(-32602) "invalid parameter quoting context_length_exceeded"
-  in
   let acp_other = acp "vibe_acp.mistral" ~code:(-32603) "prior error: exceeded_current_quota_error" in
   check bool "Codex Session_budget_exceeded rests binding" true
     (Cli_oneshot.refused_for_binding_rest codex_session_budget);
@@ -1311,14 +1254,8 @@ let test_codex_session_budget_and_acp_quota_refusal () =
     (Cli_oneshot.refused_for_binding_rest acp_rate);
   check bool "ACP ordinary Rpc_error does not rest binding" false
     (Cli_oneshot.refused_for_binding_rest acp_other);
-  check bool "ACP context overflow counts as refused_for_input_size" true
-    (Cli_oneshot.refused_for_input_size acp_overflow);
-  check bool "ACP prose without wire code is NOT refused_for_input_size" false
-    (Cli_oneshot.refused_for_input_size acp_prose_overflow);
-  check bool "ACP quota is not refused_for_input_size" false
-    (Cli_oneshot.refused_for_input_size acp_quota);
   (* Precedence regression (#354 P1 #1): TPM/quota messages carrying overflow substrings
-     rest the binding and NEVER authorize input shrinking. *)
+     rest the binding. *)
   let acp_tpm_large =
     acp "vibe_acp.mistral" ~code:429 "Rate limit reached on tokens per min (TPM): Request too large for TPM limit"
   in
@@ -1327,12 +1264,8 @@ let test_codex_session_budget_and_acp_quota_refusal () =
   in
   check bool "ACP 429 TPM 'Request too large' rests binding" true
     (Cli_oneshot.refused_for_binding_rest acp_tpm_large);
-  check bool "ACP 429 TPM 'Request too large' is NOT refused_for_input_size" false
-    (Cli_oneshot.refused_for_input_size acp_tpm_large);
   check bool "ACP quota 'exceeds the maximum' rests binding" true
-    (Cli_oneshot.refused_for_binding_rest acp_quota_max);
-  check bool "ACP quota 'exceeds the maximum' is NOT refused_for_input_size" false
-    (Cli_oneshot.refused_for_input_size acp_quota_max)
+    (Cli_oneshot.refused_for_binding_rest acp_quota_max)
 ;;
 
 let () =
@@ -1343,10 +1276,6 @@ let () =
             "Codex Session_budget_exceeded and ACP/Antigravity quota refusal"
             `Quick
             test_codex_session_budget_and_acp_quota_refusal
-        ; test_case
-            "input-size refusal classification"
-            `Quick
-            test_input_size_refusal_classification
         ; test_case
             "a message the client would cut moves the walk on without a rest"
             `Quick

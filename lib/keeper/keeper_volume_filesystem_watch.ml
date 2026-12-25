@@ -120,4 +120,3 @@ let observation_fields observation =
   ]
 ;;
 
-let observation_to_yojson observation = `Assoc (observation_fields observation)

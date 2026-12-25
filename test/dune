@@ -731,7 +731,6 @@
   test_keeper_failed_selection_disposition
   test_keeper_cycle_failed_runtime_attribution
   test_keeper_degraded_retry_applied
-  test_keeper_invalid_request_auto_recover
   test_keeper_surface_post
   test_keeper_chat_store_append_result
   test_keeper_chat_store_approval_summary
@@ -1069,7 +1068,6 @@
   test_keeper_failed_selection_disposition
   test_keeper_cycle_failed_runtime_attribution
   test_keeper_degraded_retry_applied
-  test_keeper_invalid_request_auto_recover
   test_keeper_surface_post
   test_keeper_chat_store_append_result
   test_keeper_chat_store_approval_summary
@@ -3010,7 +3008,6 @@
 
 (include stanzas/test_keeper_runtime_manifest_completeness.inc)
 
-(include stanzas/test_keeper_runtime_manifest_clock_separation.inc)
 
 (include stanzas/test_keeper_invariant.inc)
 

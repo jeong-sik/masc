@@ -10,7 +10,7 @@ let lane_id = Standalone_lane.to_id Standalone_lane.Hitl_auto_judge
 let system_prompt = Hitl_judge_original.system_prompt
 
 (* The three messages of the judgment request are spelled once, in
-   [Hitl_judge_original], so a prepared original and this request cannot drift. *)
+   [Hitl_judge_original]. *)
 let messages_for_summary ~system_prompt ~context_bundle =
   Hitl_judge_original.messages_of
     ~system_prompt

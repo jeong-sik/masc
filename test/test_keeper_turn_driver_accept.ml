@@ -996,14 +996,6 @@ let test_reject_reason_describes_thinking_only_response () =
     true
     (contains ~needle:"thinking_chars=5" reason);
   Alcotest.(check bool)
-    "no-progress accept rejection is typed"
-    true
-    (Masc.Keeper_error_classify.is_accept_no_usable_progress_error err);
-  Alcotest.(check bool)
-    "no-progress accept rejection is not auto-recoverable"
-    false
-    (Masc.Keeper_error_classify.is_auto_recoverable_turn_error err);
-  Alcotest.(check bool)
     "no-progress accept rejection is not warn-handled"
     false
     (Masc.Keeper_error_classify.should_warn_keeper_cycle_failed err);
@@ -1142,19 +1134,11 @@ let test_custom_accept_reject_preserves_predicate_reason () =
       ~accept:(fun _ -> false)
       (run_result ~content:[ Llm_provider.Types.Text "visible answer" ] ())
   in
-  let err, reason_kind, _reason = expect_accept_rejected result in
+  let _, reason_kind, _reason = expect_accept_rejected result in
   Alcotest.(check bool)
     "custom predicate rejection kind is distinct"
     true
-    (reason_kind = Some Keeper_internal_error.Accept_predicate_rejected);
-  Alcotest.(check bool)
-    "custom predicate rejection is not no-progress"
-    false
-    (Masc.Keeper_error_classify.is_accept_no_usable_progress_error err);
-  Alcotest.(check bool)
-    "custom predicate rejection is not auto-recoverable"
-    false
-    (Masc.Keeper_error_classify.is_auto_recoverable_turn_error err)
+    (reason_kind = Some Keeper_internal_error.Accept_predicate_rejected)
 
 let test_media_with_tool_result_is_deliverable () =
   let result =
@@ -1395,11 +1379,6 @@ let test_dns_failure_exhaustion_classifies_as_runtime_exhausted () =
     "DNS exhaustion is a runtime-exhausted error"
     true
     (Masc.Keeper_error_classify.is_runtime_exhausted_error mapped);
-  Alcotest.(check bool)
-    "DNS exhaustion is not auto-recoverable (counts toward crash threshold, \
-     per record_failure_observation's counts_toward_crash)"
-    false
-    (Masc.Keeper_error_classify.is_auto_recoverable_turn_error mapped);
   match Keeper_internal_error.classify_masc_internal_error mapped with
   | Some (Keeper_internal_error.Runtime_exhausted { runtime_id; reason }) ->
     Alcotest.(check string) "runtime_id preserved" "runtime.dns-test" runtime_id;
@@ -1452,11 +1431,7 @@ let test_session_conflict_exhaustion_preserves_typed_terminal_reason () =
     Alcotest.(check string)
       "session conflict has a stable observation label"
       "session_conflict"
-      (Keeper_internal_error.runtime_exhaustion_reason_to_label reason);
-    Alcotest.(check bool)
-      "session conflict is not auto-recoverable"
-      false
-      (Masc.Keeper_error_classify.is_auto_recoverable_turn_error mapped)
+      (Keeper_internal_error.runtime_exhaustion_reason_to_label reason)
   | Some other ->
     Alcotest.failf "expected Runtime_exhausted, got %s"
       (Keeper_internal_error.kind_of_masc_internal_error other)

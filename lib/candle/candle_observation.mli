@@ -6,6 +6,3 @@ type t =
   | Ready of Candle_balance.supply
 
 val to_json : t -> Yojson.Safe.t
-val of_json : Yojson.Safe.t -> (t, string) result
-val amount_of_json : Yojson.Safe.t -> (string, string) result
-val balance_of_json : Yojson.Safe.t -> (string option, string) result

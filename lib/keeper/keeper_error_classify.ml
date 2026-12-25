@@ -259,69 +259,6 @@ let is_receipt_lost_error (err : Agent_core.Error.t) : bool =
 let is_provider_timeout_error (err : Agent_core.Error.t) : bool =
   Keeper_provider_runtime_boundary.is_provider_timeout_error err
 
-let is_auto_recoverable_runtime_exhausted_error (err : Agent_core.Error.t) : bool =
-  match Keeper_internal_error.classify_masc_internal_error err with
-  | Some
-      (Keeper_internal_error.Runtime_exhausted
-         { reason = Keeper_internal_error.Candidates_filtered_after_cycles; _ }) ->
-      true
-  | Some
-      (Keeper_internal_error.Runtime_exhausted
-         { reason =
-             ( Keeper_internal_error.Connection_refused | Keeper_internal_error.Dns_failure
-             | Keeper_internal_error.No_providers_available
-             | Keeper_internal_error.All_providers_failed
-             | Keeper_internal_error.Session_conflict
-             | Keeper_internal_error.Other_detail _ )
-         ; _
-         }) ->
-      false
-  | Some (Keeper_internal_error.Accept_rejected _)
-  | Some (Keeper_internal_error.Resumable_cli_session _)
-  (* Opaque internal failures. *)
-  | Some (Keeper_internal_error.Internal_unhandled_exception _)
-  | Some (Keeper_internal_error.Internal_bridge_exception _)
-  | Some (Keeper_internal_error.Internal_contract_rejected _)
-  | Some (Keeper_internal_error.Incomplete_tool_transcript _)
-  | Some (Keeper_internal_error.Terminal_effect_failed _)
-  | Some (Keeper_internal_error.Provider_attempt_effect_fenced _)
-  | Some (Keeper_internal_error.Tool_correction_lost _)
-  | Some (Keeper_internal_error.Host_stopped_turn _)
-  | Some (Keeper_internal_error.Runtime_connection_closed _)
-  | Some (Keeper_internal_error.Receipt_persistence_failed _)
-  | Some (Keeper_internal_error.Gate_replay_repair_required _)
-  | Some (Keeper_internal_error.Provider_paths_waiting _)
-  | None ->
-      false
-
-let is_accept_no_usable_progress_error (err : Agent_core.Error.t) : bool =
-  match Keeper_internal_error.classify_masc_internal_error err with
-  | Some
-      (Keeper_internal_error.Accept_rejected
-         { reason_kind = Some Keeper_internal_error.Accept_no_usable_progress; _ }) ->
-    true
-  | Some
-      (Keeper_internal_error.Accept_rejected
-         { reason_kind = None | Some Keeper_internal_error.Accept_predicate_rejected; _ }) ->
-    false
-  | Some
-      ( Keeper_internal_error.Runtime_exhausted _
-      | Keeper_internal_error.Resumable_cli_session _
-      | Keeper_internal_error.Internal_unhandled_exception _
-      | Keeper_internal_error.Internal_bridge_exception _
-      | Keeper_internal_error.Internal_contract_rejected _
-      | Keeper_internal_error.Incomplete_tool_transcript _
-      | Keeper_internal_error.Terminal_effect_failed _
-      | Keeper_internal_error.Provider_attempt_effect_fenced _
-      | Keeper_internal_error.Tool_correction_lost _
-      | Keeper_internal_error.Host_stopped_turn _
-      | Keeper_internal_error.Runtime_connection_closed _
-      | Keeper_internal_error.Receipt_persistence_failed _
-      | Keeper_internal_error.Gate_replay_repair_required _
-      | Keeper_internal_error.Provider_paths_waiting _ )
-  | None ->
-    false
-
 (* Why a turn continues on the next runtime of its lane. The producer is
    [recoverable_runtime_failure_reason]; the value labels the deferred lane
    suffix a failed turn leaves for the next one and the receipt that turn
@@ -528,46 +465,6 @@ let degraded_retry_of_deferred_lane
     | None -> Deferred_runtime_lane
   in
   { next_runtime; fallback_reason }
-
-(** [true] only for the typed API-side 400 rejection. Rendered provider text
-    carries no recovery authority. *)
-let is_invalid_request_error : Agent_core.Error.t -> bool = function
-  | Agent_core.Error.Api (InvalidRequest _) -> true
-  | Agent_core.Error.Api (Llm_provider.Retry.RateLimited _ | (Llm_provider.Retry.Overloaded _ | (Llm_provider.Retry.ServerError _ | (Llm_provider.Retry.AuthError _ | (Llm_provider.Retry.AuthorizationError _ | (Llm_provider.Retry.PaymentRequired _ | (Llm_provider.Retry.NotFound _ | (Llm_provider.Retry.ContextOverflow _ | (Llm_provider.Retry.InputCapacity _ | (Llm_provider.Retry.NetworkError _ | Llm_provider.Retry.Connect_failed _ | Llm_provider.Retry.Timeout _))))))))))
-  | Agent_core.Error.Provider _ | Agent_core.Error.Agent _ | Agent_core.Error.Mcp _
-  | Agent_core.Error.Config _ | Agent_core.Error.Serialization _ | Agent_core.Error.Io _
-  | Agent_core.Error.Orchestration _ | Agent_core.Error.Media _ | Agent_core.Error.Internal _
-  | Agent_core.Error.Internal_carried _ -> false
-
-(* Classification-only predicate: does this failure class describe a
-   condition a later turn could clear without operator action?
-
-   (#32105) This predicate has NO crash
-   accounting authority. Every turn failure advances the durable
-   crash-accounting streak in [Keeper_unified_turn_failure] regardless of
-   class; the next successful turn (or an operator clear) resets it. The
-   historical design exempted "auto-recoverable" classes from crash
-   accounting and required each exemption to carry its own compensating
-   budget. That invariant lived only in this comment and drifted from the
-   code twice: a provider emitting a malformed stream looped 923 rejections
-   across five keepers in 1h41m on 2026-07-21, and a fleet-wide transport
-   outage retried forever with [consecutive] pinned at 0 and fleet health
-   [ok] (#31958, 44 failures in 59s). No classification decides whether a
-   failure is visible.
-
-   What this predicate still feeds: telemetry labels and downstream failure
-   routing (see [Keeper_runtime_failure_route]). A failed turn never leaves
-   its lane: the lane walk tries the declared candidates and stops. The heartbeat durably
-   moves a failed source to its urgency-lane tail, so a persistently failing
-   transport cannot monopolize other independent queued sources; the source
-   is retained with a new incarnation and may be retried after independent
-   work. Those are handling choices for the next attempt, not visibility
-   decisions. *)
-let is_auto_recoverable_turn_error (err : Agent_core.Error.t) : bool =
-  is_transient_network_error err
-  || is_auto_recoverable_runtime_exhausted_error err
-  || is_empty_completion_error err
-  || is_invalid_request_error err
 
 let should_warn_keeper_cycle_failed (err : Agent_core.Error.t) : bool =
   if Keeper_provider_runtime_boundary.is_provider_timeout_error err

@@ -317,25 +317,6 @@ let overlay_config_env ~config_dir env =
     (remove_env_keys [ "GH_CONFIG_DIR" ] env)
 ;;
 
-let projected_config_dir env =
-  let prefix = "GH_CONFIG_DIR=" in
-  Array.find_map
-    (fun entry ->
-       if String.starts_with ~prefix entry
-       then
-         Some
-           (String.sub
-              entry
-              (String.length prefix)
-              (String.length entry - String.length prefix))
-       else None)
-    env
-;;
-
-let strip_github_token_env env =
-  remove_env_keys Exec_ssh_protocol.github_token_env_names env
-;;
-
 let projected_token_env_names env =
   List.filter
     (fun name -> Array.exists (fun entry -> String.equal (env_key entry) name) env)

@@ -13,12 +13,26 @@ module Slot_scheduler = Llm_provider.Slot_scheduler
 
 let yojson = testable Yojson.Safe.pretty_print Yojson.Safe.equal
 
-let original_message_texts original =
-  Original.messages original
+let context_bundle entry =
+  match Request.capture_context_bundle ~entry |> Masc.Lane_addon_action.canonical with
+  | Ok bundle -> bundle
+  | Error detail -> fail detail
+;;
+
+let request_message_texts entry =
+  let system_prompt =
+    match Original.system_prompt () with
+    | Ok prompt -> prompt
+    | Error detail -> fail detail
+  in
+  Original.messages_of
+    ~system_prompt
+    ~output_contract:(Original.canonical_output_contract ())
+    ~context_bundle:(context_bundle entry)
   |> List.map (fun (message : Llm_provider.Types.message) ->
     match message.content with
     | [ Llm_provider.Types.Text text ] -> text
-    | _ -> fail "judge original did not produce its three text messages")
+    | _ -> fail "a judgment request message is not one text block")
 ;;
 
 let judge_schema_instruction () =
@@ -945,11 +959,7 @@ let test_json_syntax_request_is_prompt_only_and_carries_canonical_domain_schema 
             ~source:"hitl-json-syntax-contract"
             [ { id = "hitl-json-syntax-contract"; base_url = server.base_url } ]);
        let entry = pending_entry ~base_path () in
-       let original =
-         match Original.prepare ~entry with
-         | Ok original -> original
-         | Error detail -> fail detail
-       in
+       let expected_texts = request_message_texts entry in
        (* The sink is what carries the branch to the run registry. Running the
           real flow inside one proves the worker's own [record_outcome] calls
           reach it -- a direct call to the codec would not. *)
@@ -987,8 +997,8 @@ let test_json_syntax_request_is_prompt_only_and_carries_canonical_domain_schema 
          |> List.map (fun message -> message |> member "content" |> to_string)
        in
        check (list string)
-         "HTTP request preserves original bytes plus the Core schema contract"
-         (original_message_texts original @ [ judge_schema_instruction () ])
+         "HTTP request carries the judgment messages plus the Core schema contract"
+         (expected_texts @ [ judge_schema_instruction () ])
          message_texts;
        let message_text = String.concat "\n" message_texts in
        List.iter
@@ -3137,20 +3147,15 @@ let test_cli_slot_answers_after_catalog_exhaustion ?(cli_only = false) () =
           | Ok () -> ()
           | Error detail -> fail detail);
        let entry = pending_entry ~base_path () in
-       let original =
-         match Original.prepare ~entry with
-         | Ok original -> original
-         | Error detail -> fail detail
-       in
        let expected_prompt =
-         Original.output_contract original ^ "\n\n"
-         ^ Yojson.Safe.to_string (Original.context_bundle original)
+         Original.canonical_output_contract () ^ "\n\n"
+         ^ Yojson.Safe.to_string (context_bundle entry)
          ^ "\n\n" ^ judge_schema_instruction ()
        in
        let seen_runtime = ref None in
        let runner ~runtime:{Runtime_instance.id=runtime_id;_} ~system_prompt:_ ~output_schema:_ ~prompt =
          seen_runtime := Some runtime_id;
-         check string "CLI prompt preserves original bytes plus the Core schema contract"
+         check string "CLI prompt carries the contract and context plus the Core schema contract"
            expected_prompt prompt;
          check bool
            "the cli prompt carries the judgment contract"
@@ -3773,99 +3778,6 @@ let test_outcome_labels_are_distinct () =
     (List.length labels)
 ;;
 
-(* ── Immutable judge original ──────────────────── *)
-
-let original_fields =
-  [ "schema", `String Original.schema
-  ; "approval_id", `String "approval-1"
-  ; "input_hash", `String "hash-1"
-  ; "sequence", `Int 3
-  ; "system_prompt", `String "judge this"
-  ; "output_contract", `String "answer with the schema"
-  ; "context_bundle", `Assoc [ "task", `String "t-1"; "facts", `List [ `Int 1 ] ]
-  ]
-;;
-
-let original_of_fields fields =
-  match Original.of_json (`Assoc fields) with
-  | Ok original -> original
-  | Error detail -> Alcotest.fail detail
-;;
-
-let test_judge_original_round_trips_and_ignores_key_order () =
-  let original = original_of_fields original_fields in
-  (match Original.of_json (Original.to_json original) with
-   | Ok again ->
-     check bool "decoding what was encoded gives the same original" true
-       (Original.to_json again = Original.to_json original)
-   | Error detail -> Alcotest.fail detail);
-  let digest value =
-    match Original.digest value with
-    | Ok digest -> digest
-    | Error detail -> Alcotest.fail detail
-  in
-  check string "the digest does not depend on the key order read"
-    (digest original)
-    (digest (original_of_fields (List.rev original_fields)));
-  check int "a judgment request is three messages" 3 (List.length (Original.messages original));
-  let with_context context =
-    original_of_fields
-      (("context_bundle", context) :: List.remove_assoc "context_bundle" original_fields)
-  in
-  let nested_left =
-    with_context
-      (`Assoc
-         [ "z", `Assoc [ "b", `Float 1.0; "a", `String "exact text\n" ]
-         ; "a", `List [ `String "second"; `String "first" ]
-         ])
-  in
-  let nested_right =
-    with_context
-      (`Assoc
-         [ "a", `List [ `String "second"; `String "first" ]
-         ; "z", `Assoc [ "a", `String "exact text\n"; "b", `Int 1 ]
-         ])
-  in
-  check (list string) "nested key and numeric forms preserve exact message bytes"
-    (original_message_texts nested_left) (original_message_texts nested_right);
-  check string "equivalent nested originals retain the same digest"
-    (digest nested_left) (digest nested_right);
-  let reordered_array =
-    with_context
-      (`Assoc
-         [ "a", `List [ `String "first"; `String "second" ]
-         ; "z", `Assoc [ "a", `String "exact text\n"; "b", `Int 1 ]
-         ])
-  in
-  check bool "array order remains part of model input" true
-    (original_message_texts nested_left <> original_message_texts reordered_array)
-;;
-
-let test_judge_original_refuses_loose_shapes () =
-  let refused label json =
-    match Original.of_json json with
-    | Error _ -> ()
-    | Ok _ -> Alcotest.fail (label ^ " must be refused")
-  in
-  refused "an extra field" (`Assoc (("extra", `Null) :: original_fields));
-  refused "a missing field" (`Assoc (List.remove_assoc "input_hash" original_fields));
-  refused "another schema"
-    (`Assoc (("schema", `String "keeper.hitl-judge-original.v0") :: List.remove_assoc "schema" original_fields));
-  refused "a blank approval id"
-    (`Assoc (("approval_id", `String " ") :: List.remove_assoc "approval_id" original_fields));
-  refused "a negative sequence"
-    (`Assoc (("sequence", `Int (-1)) :: List.remove_assoc "sequence" original_fields));
-  refused "not an object" (`List []);
-  refused "duplicate nested context keys"
-    (`Assoc
-       (("context_bundle", `Assoc [ "same", `Int 1; "same", `Int 2 ])
-        :: List.remove_assoc "context_bundle" original_fields));
-  refused "non-finite context number"
-    (`Assoc
-       (("context_bundle", `Assoc [ "number", `Float Float.nan ])
-        :: List.remove_assoc "context_bundle" original_fields))
-;;
-
 let () =
   run
     "Hitl_summary_worker"
@@ -4081,16 +3993,6 @@ let () =
             "source resolution preserves an earlier failure"
             `Quick
             test_source_resolution_preserves_prior_failure
-        ] )
-    ; ( "judge_original"
-      , [ test_case
-            "round trips and ignores key order"
-            `Quick
-            test_judge_original_round_trips_and_ignores_key_order
-        ; test_case
-            "refuses loose shapes"
-            `Quick
-            test_judge_original_refuses_loose_shapes
         ] )
     ]
 ;;

@@ -3,7 +3,7 @@ rfc: "keeper-reaction-and-queue"
 title: "Keeper 는 무엇에 깨고 언제 깨는가 — 바로·틱·실림"
 status: Draft
 created: 2026-11-22
-updated: 2026-12-09
+updated: 2026-12-25
 author: vincent
 related: ["a-keeper-takes-every-waiting-message-in-one-turn", "official-client-start-seed-window", "keeper-context-window-in-tokens"]
 ---
@@ -48,7 +48,7 @@ related: ["a-keeper-takes-every-waiting-message-in-one-turn", "official-client-s
    - 반응이 오면 간격은 30분으로 돌아가고, 다음 스스로 깨는 시각은 30분 뒤로 당겨진다. 이미 잡힌 시각보다 늦추지는 않는다. 그래서 반응이 계속 오는 Keeper 는 지금처럼 30분마다 스스로 깬다.
    - 시작값과 상한은 Keeper 마다 따로 정할 수 있다. 정하지 않은 Keeper 는 전체 기본값을 쓴다.
    - 까닭: 5분 틱은 처리할 입력이 없으면 턴을 열지 않는다. 반응이 없을 때 Keeper 를 깨우는 것은 이 간격 하나다.
-   - 반응 턴이 끝날 때마다 다음 시각을 다시 잡는 안은 고르지 않았다. 반응 턴에는 할 일 목록(`Task_backlog`)이 실리지 않는다. 반응이 30분 안에 계속 오는 Keeper 는 할 일 목록을 보는 턴을 갖지 못한다(§2.6).
+   - 반응 턴이 끝날 때마다 다음 시각을 다시 잡는 안은 고르지 않았다. 그러면 반응이 30분 안에 계속 오는 Keeper 에게는 스스로 할 일을 고르는 턴이 오지 않는다(§2.6).
 6. 묶음 RFC 의 나머지 결정은 그대로다.
    - §1-1 큐는 업무 종류를 모른다.
    - §1-2 메시지는 한 번에 쭉 들어간다.
@@ -151,7 +151,7 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 - 당기기는 고정보다 약 11% 적다. 반응이 30분 안에 계속 오는 Keeper 는 지금과 같고, 쉬는 Keeper 만 줄어든다. 주기 턴은 Claude Code 문맥 토큰의 9% 라(§2.2), 전체로는 약 1% 다.
 - 다시 잼은 약 86% 적다. 전체로는 약 8% 다. 대신 반응이 계속 오는 Keeper 는 스스로 깨는 턴을 거의 갖지 못한다.
 - 시작값을 300초로 두면 다시 잼으로도 751번으로 늘어난다. 입력 턴마다 300·600·1,200초 뒤에 턴이 열리기 때문이다.
-- 운영자는 당기기를 골랐다(§1.1-5). 할 일 목록을 보는 턴을 바쁜 Keeper 에게서 빼앗지 않는다.
+- 운영자는 당기기를 골랐다(§1.1-5). 스스로 할 일을 고르는 턴을 바쁜 Keeper 에게서 빼앗지 않는다.
 
 ## 3. 지금 코드
 

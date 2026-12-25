@@ -7,8 +7,7 @@
 
     [turn_reason] carries the reasons a keeper *runs* a turn
     (mention, board event, scope message, scheduled autonomous, idle
-    cooldown elapsed with timers, etc.). Inline-record variants carry
-    the timing fields the dashboard surfaces.
+    cooldown elapsed with timers, etc.).
 
     [skip_reason] carries the reasons a keeper *skips* a turn
     (paused, autonomous disabled, cooldown
@@ -76,10 +75,6 @@ type turn_reason =
   | Deferred_runtime_lane_pending
   | Scheduled_autonomous_turn
   | Scheduled_automation_due
-  | Task_backlog of
-      { unclaimed : int
-      ; failed : int
-      }
   | Never_started
 
 type skip_reason =
@@ -113,7 +108,6 @@ let turn_reason_to_string = function
   | Deferred_runtime_lane_pending -> "deferred_runtime_lane_pending"
   | Scheduled_autonomous_turn -> "scheduled_autonomous_turn"
   | Scheduled_automation_due -> "scheduled_automation_due"
-  | Task_backlog _ -> "task_backlog"
   | Never_started -> "never_started"
 ;;
 

@@ -308,7 +308,6 @@ val keeper_world_namespace_state_claimable : string
 val keeper_world_namespace_state_claimable_rows : string
 val keeper_world_namespace_state_claimable_more : string
 val keeper_world_namespace_state_unclaimed_not_offered : string
-val keeper_world_namespace_state_failed : string
 val keeper_world_autonomous_trigger_heading : string
 val keeper_world_autonomous_trigger_scheduler_scheduled : string
 val keeper_world_autonomous_trigger_scheduler_reactive : string

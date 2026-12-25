@@ -60,18 +60,16 @@ let requested s =
   (||) s.queued_schedule s.observed_schedule
 
 type duty =
-| Inspect_backlog
 | Serve_schedule
 | Serve_carried
 | Resume_lane
 
-(** val duties : bool -> bool -> bool -> bool -> duty list **)
+(** val duties : bool -> bool -> bool -> duty list **)
 
-let duties backlog due carry resume =
+let duties due carry resume =
   let tail = if resume then Resume_lane :: [] else [] in
   let tail0 = if carry then Serve_carried :: tail else tail in
-  let tail1 = if due then Serve_schedule :: tail0 else tail0 in
-  if backlog then Inspect_backlog :: tail1 else tail1
+  if due then Serve_schedule :: tail0 else tail0
 
 type refusal =
 | Reactions_disabled
@@ -87,13 +85,12 @@ type 'a choice =
 (** val reactive_work : inputs -> duty list **)
 
 let reactive_work s =
-  duties ((&&) (at_boundary s.source) s.proactive_enabled) (requested s)
-    s.carried (deferred s.source)
+  duties (requested s) s.carried (deferred s.source)
 
 (** val autonomous_work : inputs -> duty list **)
 
 let autonomous_work s =
-  duties true (requested s) s.carried false
+  duties (requested s) s.carried false
 
 (** val authorized : inputs -> bool **)
 

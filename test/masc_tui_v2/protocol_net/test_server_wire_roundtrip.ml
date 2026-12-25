@@ -3345,7 +3345,7 @@ let test_keeper_turns_preview_roundtrip () =
       ~redaction:Masc.Keeper_secret_redaction.empty
   in
   Preview.note_work_context ~writer
-    { task_id = Some "task-42"; start_reasons = [ "scheduled_automation_due"; "task_backlog" ] };
+    { task_id = Some "task-42"; start_reasons = [ "scheduled_automation_due"; "scheduled_autonomous_turn" ] };
   Preview.note_attempt ~writer:(Some writer) ~now:1795503001.0
     ~runtime_id:"ollama-rt" ~checkpoint_owner:Runtime_execution.Masc_agent_core;
   Preview.note_tool_started ~writer:(Some writer) ~now:1795503002.0 ~tool_use_id:None
@@ -3450,7 +3450,7 @@ let test_keeper_turns_preview_roundtrip () =
                    Alcotest.(check (option string)) "Task reference stays with its turn"
                      (Some "task-42") work.task_id;
                    Alcotest.(check (list string)) "decision inputs cross the wire"
-                     [ "scheduled_automation_due"; "task_backlog" ]
+                     [ "scheduled_automation_due"; "scheduled_autonomous_turn" ]
                      (List.map Wire_keeper_turns.start_reason_to_string work.start_reasons))
           | None -> Alcotest.fail "expected preview on r1")
       | Wire_keeper_turns.Turn_idle | Wire_keeper_turns.Turn_unavailable _ ->

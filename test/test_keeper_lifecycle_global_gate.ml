@@ -100,7 +100,6 @@ let base_obs : WO.world_observation =
   ; active_goals = Ok []
   ; unclaimed_task_count = 0
   ; claimable_tasks = []
-  ; failed_task_count = 0
   ; scheduled_automation = WO.empty_scheduled_automation_observation
   ; approval_authority =
       { revision = 1; state = WO.Approval_authority_complete; pending = [] }
@@ -289,29 +288,18 @@ let test_patchbay_event_opens_a_turn_by_its_cable_wake () =
     (periodic.should_run && periodic.channel = WO.Scheduled_autonomous)
 ;;
 
-let test_periodic_reactions_surface_due_work () =
+let test_a_mention_carries_a_due_schedule () =
   without_overrides @@ fun () ->
-  let meta = ready_meta () in
-  let observation = { mention_obs with failed_task_count = 1 } in
-  let reasons ~meta ~wake observation =
-    let decision = WO.keeper_cycle_decision ~meta ~wake observation in
-    check bool "the mention still owns the reactive channel" true (decision.channel = WO.Reactive);
-    match decision.verdict with
-    | WO.Run { reasons = first, rest } -> first :: rest
-    | WO.Skip _ -> fail "the mention did not open a turn"
+  let scheduled = { mention_obs with scheduled_automation = schedule_attention_obs.scheduled_automation } in
+  let decision =
+    WO.keeper_cycle_decision ~meta:(ready_meta ()) ~wake:WO.Attention_wake scheduled
   in
-  let backlog = WO.Task_backlog { unclaimed = 0; failed = 1 } in
-  let due = reasons ~meta ~wake:WO.Periodic_tick observation in
-  check bool "a reaction serving the boundary carries both duties" true
-    (List.mem WO.Mention_pending due && List.mem backlog due);
-  check bool "an early mention has no periodic work duty" false
-    (List.mem backlog (reasons ~meta ~wake:WO.Attention_wake observation));
-  let on_demand = { meta with activation_mode = Masc.Keeper_activation_mode.On_demand } in
-  check bool "an on-demand owner has no spontaneous backlog duty" false
-    (List.mem backlog (reasons ~meta:on_demand ~wake:WO.Periodic_tick observation));
-  let scheduled = { observation with scheduled_automation = schedule_attention_obs.scheduled_automation } in
-  check bool "a requested due schedule also reaches the reactive prompt" true
-    (List.mem WO.Scheduled_automation_due (reasons ~meta ~wake:WO.Attention_wake scheduled))
+  check bool "the mention still owns the reactive channel" true (decision.channel = WO.Reactive);
+  match decision.verdict with
+  | WO.Run { reasons } ->
+    check bool "the due schedule follows the mention" true
+      (reasons = (WO.Mention_pending, [ WO.Scheduled_automation_due ]))
+  | WO.Skip _ -> fail "the mention did not open a turn"
 ;;
 
 (* Exercise the real gate readers, queue partition, approvals, cycle
@@ -330,7 +318,6 @@ let test_cycle_matrix () =
       ~meta row |> Result.get_ok |> Option.get in
   let examined = ref 0 in
   let include_if yes reason = if yes then [reason] else [] in
-  let backlog = WO.Task_backlog {unclaimed=0; failed=1} in
   let run wake idx =
     incr examined;
     let bit n = idx land (1 lsl n) <> 0 in
@@ -341,7 +328,6 @@ let test_cycle_matrix () =
     let obs = { base_obs with
       pending_messages = (if mention then mention_obs.pending_messages else []);
       pending_board_events = include_if approval event;
-      failed_task_count = 1;
       scheduled_automation = (if observed then schedule_attention_obs else base_obs).scheduled_automation } in
     let event_queue_triggers = include_if queued WO.Scheduled_automation_stimulus in
     let decision = WO.keeper_cycle_decision ~wake ~meta:{meta with paused} ~event_queue_triggers obs in
@@ -357,13 +343,12 @@ let test_cycle_matrix () =
       if paused then stop (if mention then Reactive else Scheduled_autonomous) Keeper_paused
       else if mention && reaction then
         WO.Reactive, WO.Run {reasons = Mention_pending,
-          include_if (periodic && proactive) backlog @ duties @
-          include_if deferred WO.Deferred_runtime_lane_pending}, Some Pulse.Reacted
+          duties @ include_if deferred WO.Deferred_runtime_lane_pending}, Some Pulse.Reacted
       else if due || deferred || (periodic && (proactive || approval)) then
         let first, tail = if deferred
           then WO.Deferred_runtime_lane_pending, [WO.Scheduled_autonomous_turn]
           else WO.Scheduled_autonomous_turn, [] in
-        WO.Scheduled_autonomous, WO.Run {reasons = first, tail @ (backlog :: duties)},
+        WO.Scheduled_autonomous, WO.Run {reasons = first, tail @ duties},
         Some (if due then Pulse.Scheduled else Pulse.Own)
       else if mention then stop Reactive Reactive_disabled
       else stop Scheduled_autonomous
@@ -776,7 +761,7 @@ let () =
         ; test_case "a message starts no cycle on a person's Runtime" `Quick
             test_a_message_starts_no_cycle_on_a_persons_runtime
         ; test_case "turn admission and duties across all cycle inputs" `Quick test_cycle_matrix
-        ; test_case "periodic reactions surface due work" `Quick test_periodic_reactions_surface_due_work
+        ; test_case "a mention carries a due schedule" `Quick test_a_mention_carries_a_due_schedule
         ; test_case "default runs" `Quick test_default_reactive_runs
         ; test_case "global off does not suppress typed mention" `Quick
             test_global_reactive_off_does_not_suppress_typed_mention

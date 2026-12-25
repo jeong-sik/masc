@@ -114,7 +114,6 @@ const START_REASON_LABEL: Readonly<Record<string, string>> = {
   deferred_runtime_lane_pending: '보류한 실행 재개',
   scheduled_autonomous_turn: '자율 실행 주기',
   scheduled_automation_due: '예약 작업 도래',
-  task_backlog: '대기 중인 Task',
 }
 
 export function startReasonLabel(reason: string): string {

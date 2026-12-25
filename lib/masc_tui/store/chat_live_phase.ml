@@ -400,8 +400,6 @@ let start_reason_label = function
       Say.make ~ko:"자율 실행 주기" ~en:"Autonomous cadence"
   | Wire_keeper_turns.Start_scheduled_automation_due ->
       Say.make ~ko:"예약 실행 예정" ~en:"Scheduled work due"
-  | Wire_keeper_turns.Start_task_backlog ->
-      Say.make ~ko:"대기 중인 Task" ~en:"Task backlog"
   | Wire_keeper_turns.Start_unknown reason -> Say.literal reason
 
 type keeper_work_row =

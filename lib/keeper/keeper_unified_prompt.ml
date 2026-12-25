@@ -1781,8 +1781,7 @@ type backlog_statement =
     (* Neither primary nor recovery was a valid current backlog. The
        accompanying zero counts are not an observation. *)
   | Backlog_readable_empty
-    (* Authoritative read that returned no unclaimed, claimable, or failed
-       rows. *)
+    (* Authoritative read that returned no unclaimed or claimable rows. *)
   | Backlog_readable_with_rows
     (* Authoritative read with at least one counted row; the per-count lines
        carry the numbers. *)
@@ -1797,10 +1796,7 @@ let backlog_statement_of_observation
     let claimable_task_count =
       Keeper_world_observation.claimable_task_count observation
     in
-    if
-      observation.unclaimed_task_count = 0
-      && claimable_task_count = 0
-      && observation.failed_task_count = 0
+    if observation.unclaimed_task_count = 0 && claimable_task_count = 0
     then Backlog_readable_empty
     else Backlog_readable_with_rows
 ;;
@@ -2309,14 +2305,6 @@ let prepare_prompt
              (render_fragment
                 Prompt_names.keeper_world_namespace_state_unclaimed_not_offered
                 [ "count", string_of_int unclaimed_not_offered ]
-              ^ "\n");
-         if observation.failed_task_count > 0
-         then
-           Buffer.add_string
-             ubuf
-             (render_fragment
-                Prompt_names.keeper_world_namespace_state_failed
-                [ "count", string_of_int observation.failed_task_count ]
               ^ "\n");
          Buffer.add_char ubuf '\n';
          Buffer.contents ubuf)

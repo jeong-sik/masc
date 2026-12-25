@@ -13,12 +13,12 @@ channel and an ordered list of reasons. For example, a mention can open a
 | Input | Effect |
 | --- | --- |
 | Paused | Skip the turn, even with queued work. |
-| Enabled reaction | Keep the first trigger and the remaining triggers in order. Include backlog on a proactive periodic boundary. |
+| Enabled reaction | Keep the first trigger and the remaining triggers in order. |
 | Due schedule | A queue occurrence or a positive store count adds one schedule duty. Either suffices, including when reactions and spontaneous work are disabled. |
 | Deferred runtime suffix | Resume unfinished work even before the periodic boundary. Preserve the separate periodic flag. A suffix that a possible effect left is not unfinished work: it opens no turn, and the turn that another input opens starts with its runtimes. |
 | Approved Task | Carry on an eligible turn. With spontaneous work disabled it may still open the turn at a periodic boundary. |
 | Patchbay Work Event | A `now` row wakes the Keeper at once and an `at_tick` row at its next tick. Either is a reaction trigger when the cycle admits it. A `carry` row is carried as an approved Task is. |
-| Periodic boundary | With autonomy enabled, open the turn even with no backlog. |
+| Periodic boundary | With autonomy enabled, open the turn. |
 
 [Composition.v](../../proofs/keeper_cycle/Composition.v) relates the
 `keeper_heartbeat` wake table to these decisions. A scheduled stimulus has
@@ -176,9 +176,9 @@ loopback provider holds its request.
 ## Boundaries of the proof
 
 The adapter reads scope, board, lifecycle flags and the scheduler. It maps
-typed queue events to reasons and supplies the ordered reaction list, the
-backlog counts and the time since the previous autonomous turn. The proof
-takes these observations as input. It permits repeated reactive triggers.
+typed queue events to reasons and supplies the ordered reaction list and the
+time since the previous autonomous turn. The proof takes these observations
+as input. It permits repeated reactive triggers.
 The time values and boundary origins are opaque to Rocq. OCaml supplies
 monotonic seconds, interval arithmetic, tick alignment and actual sleeping.
 A decision alone gives no evidence of delivery, acknowledgement or model

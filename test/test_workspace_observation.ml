@@ -12,28 +12,6 @@ let keeper_meta_for_goal_filter agent_name =
   | Ok meta -> meta
   | Error err -> Alcotest.fail ("keeper_meta_for_goal_filter failed: " ^ err)
 
-(* Keepers can claim without a materialized [.masc/agents/] record. The keeper
-   backlog failed-task count must exclude the keeper's own claimed task so it
-   does not re-trigger a self-wake loop. *)
-let test_read_backlog_snapshot_excludes_self_owned_orphan () =
-  with_test_env (fun config ->
-    let keeper = "keeper-self-filter-agent" in
-    let _ = Workspace.bind_session config ~agent_name:keeper ~capabilities:[] () in
-    let _ = Workspace.claim_task_r config ~agent_name:keeper ~task_id:"task-001" () in
-    delete_agent config ~agent_name:keeper;
-    let meta = keeper_meta_for_self_filter keeper in
-    let snapshot =
-      Keeper_world_observation_inputs.read_backlog_snapshot
-        ~config
-        ~meta
-        ~active_goals:(Keeper_world_observation_inputs.in_progress_goal_ids ~config)
-    in
-    Alcotest.(check int)
-      "keeper's own orphan excluded from failed count"
-      0
-      snapshot.failed_count
-  )
-
 let test_read_backlog_snapshot_falls_back_to_unscoped_claimable_task () =
   with_test_env (fun config ->
     let keeper = "keeper-goal-filter-agent" in
@@ -104,7 +82,6 @@ let test_read_backlog_snapshot_preserves_unreadable_observation () =
       "recovery claimable rows are inert"
       0
       (List.length snapshot.claimable_tasks);
-    Alcotest.(check int) "recovery failed count is inert" 0 snapshot.failed_count;
     Alcotest.(check (option int))
       "recovery has no authoritative revision"
       None
@@ -125,7 +102,6 @@ let test_read_backlog_snapshot_preserves_unreadable_observation () =
       "unreadable claimable rows are inert"
       0
       (List.length snapshot.claimable_tasks);
-    Alcotest.(check int) "unreadable failed count is inert" 0 snapshot.failed_count;
     Alcotest.(check (option int))
       "unreadable backlog has no fabricated revision"
       None
@@ -276,9 +252,7 @@ let test_an_observation_reads_its_stores_in_one_job () =
 
 let suites =
   [ ( "observation"
-    , [ Alcotest.test_case "backlog snapshot excludes self-owned orphan" `Quick
-        test_read_backlog_snapshot_excludes_self_owned_orphan
-      ; Alcotest.test_case "backlog snapshot falls back to unscoped claimable"
+    , [ Alcotest.test_case "backlog snapshot falls back to unscoped claimable"
         `Quick
         test_read_backlog_snapshot_falls_back_to_unscoped_claimable_task
       ; Alcotest.test_case "backlog snapshot preserves unreadable observation" `Quick

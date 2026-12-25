@@ -398,7 +398,7 @@ World State sections sent with only the rows you have not yet received in this s
 - Task backlog: unavailable or recovery-only; task counts are non-authoritative and cannot drive task actions.
 
 ### world.namespace_state.backlog_empty
-- Task backlog: readable; it holds 0 unclaimed tasks, 0 claimable tasks for this keeper, and 0 failed tasks.
+- Task backlog: readable; it holds 0 unclaimed tasks and 0 claimable tasks for this keeper.
 
 ### world.namespace_state.backlog_revision (vars: revision)
 - Backlog revision: {{revision}}
@@ -417,9 +417,6 @@ Rows are ordered: linked to an in-progress Goal first, then lower `priority` num
 
 ### world.namespace_state.unclaimed_not_offered (vars: count)
 - Unclaimed but not offered to you: {{count}}
-
-### world.namespace_state.failed (vars: count)
-- Claimed tasks whose holder is not an active member: {{count}} (keeper_tasks_audit lists them)
 
 ### world.own_board_posts.heading (vars: count)
 ### Your Recent Board Posts ({{count}})

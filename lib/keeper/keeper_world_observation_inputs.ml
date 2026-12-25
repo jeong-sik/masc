@@ -43,14 +43,12 @@ type claimable_task_identity =
 type backlog_snapshot =
   { unclaimed_count : int
   ; claimable_tasks : claimable_task_identity list
-  ; failed_count : int
   ; revision : int option
   }
 
 let empty_backlog_snapshot =
   { unclaimed_count = 0
   ; claimable_tasks = []
-  ; failed_count = 0
   ; revision = None
   }
 ;;
@@ -266,20 +264,8 @@ let read_backlog_snapshot ~(config : Workspace.config) ~(meta : keeper_meta) ~ac
                  Workspace_task_schedule.task_is_claim_pool_candidate task)
               unclaimed_tasks)
        in
-       let failed =
-         (* "Failed" here means still-auditable active work. Terminal Cancelled
-            tasks are historical evidence, not a reason to wake every keeper.
-            Keep the current keeper's own task out of the count: keepers may
-            claim without a materialized [.masc/agents/] record, so the audit can
-            still see the self-assigned task as an orphan. *)
-         Workspace.audit_orphan_tasks_in_tasks config backlog.tasks
-         |> List.filter (fun (_, assignee) -> assignee <> meta.name)
-         |> List.map fst
-         |> List.length
-       in
        { unclaimed_count = unclaimed
        ; claimable_tasks
-       ; failed_count = failed
        ; revision = Some backlog.version
        })
   with

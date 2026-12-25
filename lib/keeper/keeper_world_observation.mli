@@ -279,9 +279,6 @@ type world_observation = {
       surface, from the same authoritative backlog read as
       [unclaimed_task_count]. *)
 
-  failed_task_count : int;
-  (** Number of failed/cancelled tasks in the workspace backlog. *)
-
   scheduled_automation : scheduled_automation_observation;
   (** Durable schedule-store state that needs keeper attention, such as due
       requests ready to dispatch. *)
@@ -374,7 +371,6 @@ type turn_reason = Keeper_world_observation_turn_types.turn_reason =
   | Deferred_runtime_lane_pending
   | Scheduled_autonomous_turn
   | Scheduled_automation_due
-  | Task_backlog of { unclaimed : int; failed : int }
   | Never_started
 
 (** Typed reason for skipping a keeper turn. *)
@@ -403,8 +399,7 @@ val channel_of_string : string -> keeper_cycle_channel option
 val is_autonomous : keeper_cycle_channel -> bool
 
 (** Extract all reasons as flat string tags from a verdict.
-    Tags map 1:1 to the typed reasons carried by the verdict and do not
-    include variant payloads. *)
+    Tags map 1:1 to the typed reasons carried by the verdict. *)
 val verdict_reasons_to_strings : turn_verdict -> string list
 
 type keeper_cycle_decision = {
@@ -486,8 +481,7 @@ val pending_board_event_of_stimulus :
 
 (** Build a world observation from workspace state and keeper metadata.
 
-    Reads workspace backlog, agent list, checkpoint context, and recent
-    board activity.
+    Reads workspace backlog, checkpoint context, and recent board activity.
     All I/O errors are caught and produce safe defaults (0, empty, Normal).
 
     @param pending_board_events The events queue intake admitted to this turn

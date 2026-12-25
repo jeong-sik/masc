@@ -102,7 +102,6 @@ type start_reason =
   | Start_deferred_runtime_lane_pending
   | Start_scheduled_autonomous_turn
   | Start_scheduled_automation_due
-  | Start_task_backlog
   | Start_unknown of string
 
 let start_reason_of_string raw =
@@ -125,7 +124,6 @@ let start_reason_of_string raw =
   | "deferred_runtime_lane_pending" -> Start_deferred_runtime_lane_pending
   | "scheduled_autonomous_turn" -> Start_scheduled_autonomous_turn
   | "scheduled_automation_due" -> Start_scheduled_automation_due
-  | "task_backlog" -> Start_task_backlog
   | other -> Start_unknown other
 
 let start_reason_to_string = function
@@ -147,7 +145,6 @@ let start_reason_to_string = function
   | Start_deferred_runtime_lane_pending -> "deferred_runtime_lane_pending"
   | Start_scheduled_autonomous_turn -> "scheduled_autonomous_turn"
   | Start_scheduled_automation_due -> "scheduled_automation_due"
-  | Start_task_backlog -> "task_backlog"
   | Start_unknown s -> s
 
 let equal_start_reason a b =

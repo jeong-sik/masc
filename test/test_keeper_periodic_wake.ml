@@ -16,7 +16,6 @@ let base_obs : WO.world_observation =
   ; active_goals = Ok []
   ; unclaimed_task_count = 0
   ; claimable_tasks = []
-  ; failed_task_count = 0
   ; scheduled_automation = WO.empty_scheduled_automation_observation
   ; approval_authority =
       { revision = 1; state = WO.Approval_authority_complete; pending = [] }
@@ -31,9 +30,9 @@ let base_obs : WO.world_observation =
 ;;
 
 
-let decide ?(obs = base_obs) wake triggers =
+let decide wake triggers =
   Keeper_heartbeat_loop.decide_keepalive_scheduling ~wake
-    ~event_queue_triggers:triggers ~stop:(Atomic.make false) ~meta:(meta ()) obs
+    ~event_queue_triggers:triggers ~stop:(Atomic.make false) ~meta:(meta ()) base_obs
 
 let deferred_lane =
   Keeper_turn_driver.For_testing.make_deferred_runtime_lane
@@ -139,11 +138,10 @@ let test_a_suffix_after_a_possible_effect_opens_no_turn () =
     scheduling.verdict_reasons
 ;;
 
-let test_reaction_carries_exactly_its_due_work () =
-  let obs = { base_obs with failed_task_count = 2 } in
+let test_reaction_carries_only_its_deferred_work () =
   let reasons ~periodic_due ~deferred_runtime_lane =
     let wake = Keeper_heartbeat_loop.For_testing.cycle_wake ~periodic_due ~deferred_runtime_lane in
-    let scheduling = decide ~obs wake [ WO.Workspace_message_stimulus ] in
+    let scheduling = decide wake [ WO.Workspace_message_stimulus ] in
     check bool "a workspace message opens a reactive turn" true
       (scheduling.should_run_turn && scheduling.turn_decision.channel = WO.Reactive);
     match scheduling.turn_decision.verdict with
@@ -151,14 +149,13 @@ let test_reaction_carries_exactly_its_due_work () =
     | WO.Skip _ -> fail "the reactive turn was skipped"
   in
   let input = WO.Workspace_message_pending in
-  let backlog = WO.Task_backlog { unclaimed = 0; failed = 2 } in
   let deferred = WO.Deferred_runtime_lane_pending in
   let check_reasons label expected actual = check bool label true (expected = actual) in
-  check_reasons "a due tick carries backlog with no deferred input" [input; backlog]
+  check_reasons "a due tick adds no reason of its own" [input]
     (reasons ~periodic_due:true ~deferred_runtime_lane:None);
-  check_reasons "an early deferred reaction has no periodic backlog duty" [input; deferred]
+  check_reasons "an early reaction carries the deferred input" [input; deferred]
     (reasons ~periodic_due:false ~deferred_runtime_lane:(Some deferred_lane));
-  check_reasons "a due tick with deferred input carries both duties" [input; backlog; deferred]
+  check_reasons "a due tick carries the deferred input once" [input; deferred]
     (reasons ~periodic_due:true ~deferred_runtime_lane:(Some deferred_lane))
 ;;
 
@@ -303,7 +300,7 @@ let () =
     ; test_case "deferred lane remains visible with reactive input" `Quick test_deferred_lane_remains_visible_with_reactive_input
     ; test_case "a suffix after a possible effect opens no turn" `Quick
         test_a_suffix_after_a_possible_effect_opens_no_turn
-    ; test_case "a reaction carries exactly the due and deferred duties" `Quick test_reaction_carries_exactly_its_due_work
+    ; test_case "a reaction carries only its deferred work" `Quick test_reaction_carries_only_its_deferred_work
     ; test_case "deferred lane consumes a simultaneously due cadence" `Quick
         test_deferred_lane_consumes_a_simultaneously_due_cadence
     ; test_case "a served due schedule moves the periodic boundary" `Quick

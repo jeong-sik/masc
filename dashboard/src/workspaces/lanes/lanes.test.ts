@@ -415,7 +415,7 @@ describe('buildLanesList: the Keepers that get a card, and the counts above them
       sources: { read_error: 1 }, waiting_heads: [failure],
     })!
     const turn = runningTurn({ tail: '작업 중' })
-    const active = { ...turn, preview: { ...turn.preview, work_context: { task_id: null, start_reasons: ['task_backlog'] } } }
+    const active = { ...turn, preview: { ...turn.preview, work_context: { task_id: null, start_reasons: ['scheduled_autonomous_turn'] } } }
     const list = buildLanesList({
       keepers: [
         makeKeeper('mixed', { waiting_summary: mixed }),
@@ -452,7 +452,7 @@ describe('buildLanesList: the Keepers that get a card, and the counts above them
     expect(card('running').noteText).toContain('조회 오류 1')
     const now = keeperNowIndex(list.keepers, ['running']).get('running')!
     expect(now.whyText).toContain('조회 오류 1')
-    expect(now.whyText).toContain(startReasonLabel('task_backlog'))
+    expect(now.whyText).toContain(startReasonLabel('scheduled_autonomous_turn'))
     expect(card('legacy').statusLabel).toBe('조회 오류')
     expect(card('legacy').noteText).not.toContain('대기 5')
     expect(card('unknown').statusLabel).toBe('목록 9건')
@@ -462,7 +462,7 @@ describe('buildLanesList: the Keepers that get a card, and the counts above them
   it.each(['', '최근 발화'])('keeps queued work beside the current turn on both cards (tail "%s")', tail => {
     const waiting = { ...waitingFor(2, { what: '댓글 검토', next_action: 'run_turn' }), count: 6 }
     const turn = runningTurn({ tail })
-    const started = { ...turn, preview: { ...turn.preview, work_context: { task_id: null, start_reasons: ['task_backlog'] } } }
+    const started = { ...turn, preview: { ...turn.preview, work_context: { task_id: null, start_reasons: ['scheduled_autonomous_turn'] } } }
     const list = buildLanesList({
       keepers: [
         makeKeeper('message', { active_turn: turn, waiting_summary: waiting }),
@@ -479,7 +479,7 @@ describe('buildLanesList: the Keepers that get a card, and the counts above them
         expect(rows.get(actor.name)?.whyText).toContain(count)
       }
     }
-    expect(rows.get('started')?.whyText).toContain(startReasonLabel('task_backlog'))
+    expect(rows.get('started')?.whyText).toContain(startReasonLabel('scheduled_autonomous_turn'))
     if (tail) expect(rows.get('message')?.whyText).toContain(tail)
   })
 

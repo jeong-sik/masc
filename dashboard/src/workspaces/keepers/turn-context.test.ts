@@ -41,8 +41,8 @@ describe('keeper turn context', () => {
   })
 
   it('reads why a turn started and its task', () => {
-    expect(decodeTurnWorkContext({ task_id: 'task-4085', start_reasons: ['scheduled_automation_due', 'task_backlog'] }))
-      .toEqual({ task_id: 'task-4085', start_reasons: ['scheduled_automation_due', 'task_backlog'] })
+    expect(decodeTurnWorkContext({ task_id: 'task-4085', start_reasons: ['scheduled_automation_due', 'scheduled_autonomous_turn'] }))
+      .toEqual({ task_id: 'task-4085', start_reasons: ['scheduled_automation_due', 'scheduled_autonomous_turn'] })
     expect(decodeTurnWorkContext({ task_id: null, start_reasons: [] })).toEqual({ task_id: null, start_reasons: [] })
     expect(decodeTurnWorkContext({ task_id: 3, start_reasons: [] })).toBeNull()
     expect(startReasonLabel('scheduled_automation_due')).toBe('예약 작업 도래')

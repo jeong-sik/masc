@@ -2175,7 +2175,6 @@ streaming = true
       ; active_goals = Ok []
       ; unclaimed_task_count = 0
       ; claimable_tasks = []
-      ; failed_task_count = 0
       ; scheduled_automation =
           Masc.Keeper_world_observation.empty_scheduled_automation_observation
       ; approval_authority =

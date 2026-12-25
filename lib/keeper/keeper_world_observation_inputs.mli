@@ -56,7 +56,6 @@ type claimable_task_identity =
 type backlog_snapshot =
   { unclaimed_count : int
   ; claimable_tasks : claimable_task_identity list
-  ; failed_count : int
   ; revision : int option
   }
 
@@ -73,8 +72,8 @@ val read_backlog_snapshot
   -> active_goals:(string list, Goal_store.unavailable) result
   -> backlog_snapshot
 (** One source-preserving primary backlog read. [claimable_tasks] and its count,
-    [unclaimed_count], [failed_count], and [revision] therefore cannot describe
-    different backlog revisions. Only typed task identities cross into prompt
+    [unclaimed_count], and [revision] therefore cannot describe different
+    backlog revisions. Only typed task identities cross into prompt
     observation; task titles remain behind the task-tool boundary.
 
     [claimable_tasks] is in the order the rows are shown: Tasks linked to an

@@ -11,10 +11,7 @@ val validate_max_context_override_value : int -> (int, string) result
 
 (** {1 Name Validation} *)
 
-(** Validate a keeper name: the shared portable-name grammar without capital
-    letters, bounded by {!Keeper_id.Keeper_name.max_length}, and not the
-    directory name of a runtime store kept directly under [keepers/]
-    ([Common.Keepers_root_scoped]). *)
+(** Whether {!Keeper_id.Keeper_name.of_string} accepts the name. *)
 val validate_name : string -> bool
 
 val invalid_name_error : string -> string

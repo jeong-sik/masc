@@ -28,25 +28,52 @@ module Keeper_name = struct
       (String.to_seqi s)
   ;;
 
+  (* Folders masc keeps where every Keeper has a folder of its own name. A
+     Keeper of such a name would have the whole folder for its own, and its
+     removal would take what the folder holds of others. Each name is read
+     from the module that makes the folder, and none has a capital letter. *)
+  let folders_beside_keepers =
+    [ ( Filename.concat Common.masc_dirname Common.keepers_runtime_dirname
+      , Common.keepers_root_store_dirnames )
+    ; Playground_paths.all_playgrounds_prefix, [ Playground_paths.docker_dirname ]
+    ; ( Filename.concat Common.masc_dirname Common.secrets_dirname
+      , [ Common.shared_secrets_dirname
+        ; Common.webhook_grants_dirname
+        ; Common.webhook_installation_keys_dirname
+        ] )
+    ; "<remote_root>", Sandbox_tenancy.host_global_dirnames
+    ]
+  ;;
+
   let of_string s =
     if not (Safe_identifier.is_portable_name s)
     then Error (Safe_identifier.portable_name_error ~field:"keeper_name")
     else (
-      match first_capital s with
-      | Some index ->
+      match
+        ( first_capital s
+        , List.find_opt (fun (_, names) -> List.mem s names) folders_beside_keepers )
+      with
+      | Some index, _ ->
         Error
           (Printf.sprintf
              "keeper_name must be lowercase: capital letter at byte %d. The name \
               becomes a directory, and a file system that does not tell case \
               apart gives two names that differ only in case one directory"
              index)
-      | None ->
-        if Common.is_keepers_root_store_dirname s
+      | None, Some (parent, _) ->
+        Error
+          (Printf.sprintf
+             "keeper_name %S is taken: the folder %s/%s is not one Keeper's"
+             s
+             parent
+             s)
+      | None, None ->
+        if Keeper_runtime_root_entry.names_a_root_file s
         then
           Error
             (Printf.sprintf
-               "keeper_name %S is the keepers/%s runtime store directory"
-               s
+               "keeper_name %S reads as a file .masc/keepers holds for another \
+                Keeper"
                s)
         else if String.length s > max_length
         then

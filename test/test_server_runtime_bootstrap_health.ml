@@ -513,17 +513,17 @@ let test_keeper_identity_drift_health_json_surfaces_config_meta_split () =
           (health |> member "keeper_identity_drift" |> member "status"
            |> to_string)))
 
-let test_keeper_identity_drift_treats_explicit_autoboot_base_as_materializable
+let test_keeper_identity_drift_treats_explicit_autoboot_keeper_as_materializable
     () =
-  with_temp_dir "keeper-identity-drift-base-autoboot" (fun dir ->
+  with_temp_dir "keeper-identity-drift-autoboot" (fun dir ->
     let config_root = make_base_path_config_root dir in
     Sys.remove (Filename.concat (Filename.concat config_root "keepers") "example.toml");
     write_file
-      (Filename.concat (Filename.concat config_root "keepers") "base.toml")
+      (Filename.concat (Filename.concat config_root "keepers") "mad-improver.toml")
       "[keeper]\nactivation_mode = \"autonomous\"\n";
     write_keeper_instructions
       (Filename.concat config_root "keepers")
-      "base"
+      "mad-improver"
       "default keeper\n";
     Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
@@ -537,7 +537,7 @@ let test_keeper_identity_drift_treats_explicit_autoboot_base_as_materializable
         Server_auth.For_testing.restore_server_state @@ Some state;
         let config = Mcp_server.workspace_config state in
         write_keeper_meta_exn config
-          (make_keeper_meta ~name:"base" ~trace_id:"trace-base" ());
+          (make_keeper_meta ~name:"mad-improver" ~trace_id:"trace-mad-improver" ());
         let json =
           Server_routes_http_runtime_fleet_scan.keeper_identity_drift_health_json
             config
@@ -545,10 +545,10 @@ let test_keeper_identity_drift_treats_explicit_autoboot_base_as_materializable
         let open Yojson.Safe.Util in
         Alcotest.(check string) "drift status" "ok"
           (json |> member "status" |> to_string);
-        Alcotest.(check bool) "base meta does not block drift" false
+        Alcotest.(check bool) "its meta does not block drift" false
           (json |> member "blocking" |> to_bool);
         Alcotest.(check (list string)) "materializable configured names"
-          [ "base" ]
+          [ "mad-improver" ]
           (json |> member "materializable_configured_keeper_names" |> to_list
            |> List.map to_string);
         Alcotest.(check (list string)) "meta without config"
@@ -1900,9 +1900,9 @@ let suites =
             `Quick
             test_keeper_identity_drift_health_json_surfaces_config_meta_split
       ; Alcotest.test_case
-            "health json treats explicit autoboot base as materializable"
+            "health json treats explicit autoboot keeper as materializable"
             `Quick
-            test_keeper_identity_drift_treats_explicit_autoboot_base_as_materializable
+            test_keeper_identity_drift_treats_explicit_autoboot_keeper_as_materializable
       ; Alcotest.test_case
             "health json reports unclassified persisted pause without mutation"
             `Quick test_health_json_reports_unclassified_timeout_pause_without_mutation

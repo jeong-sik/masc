@@ -150,7 +150,7 @@ not_a_field = true
 
 (* The Keeper's file. A docker Keeper names no endpoint; a remote_ssh Keeper
    names one that runtime.toml declares. *)
-let seed_keeper ~base_path ?(keeper_name = keeper) ?(profile = "docker") ?remote_endpoint () =
+let seed_keeper ~base_path ?(profile = "docker") ?remote_endpoint () =
   let endpoint =
     match remote_endpoint with
     | None -> ""
@@ -163,7 +163,7 @@ let seed_keeper ~base_path ?(keeper_name = keeper) ?(profile = "docker") ?remote
       profile endpoint
   in
   let image = if String.equal profile "remote_ssh" then "" else "\nsandbox_image = \"base\"" in
-  write_file (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper_name) (text ^ image)
+  write_file (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper) (text ^ image)
 ;;
 
 (* The runtime's endpoint registry: one endpoint, admitting [env_allowlist]. *)
@@ -188,8 +188,8 @@ let seed_endpoint ~base_path ~env_allowlist =
          })
 ;;
 
-let set_entry ~base_path ?(keeper_name = keeper) scope ~name ~value =
-  match Projection.set_env_entry ~base_path ~keeper_name ~scope ~name ~value with
+let set_entry ~base_path scope ~name ~value =
+  match Projection.set_env_entry ~base_path ~keeper_name:keeper ~scope ~name ~value with
   | Ok () -> ()
   | Error message -> Alcotest.failf "could not store an entry: %s" message
 ;;
@@ -211,9 +211,9 @@ let switch_off ~base_path =
   | Error message -> Alcotest.failf "could not throw the switch: %s" message
 ;;
 
-let handle ~base_path ?(keeper_name = keeper) ?transport ?clock
+let handle ~base_path ?transport ?clock
     ?(ceiling = fun () -> inline_ceiling_bytes) args =
-  Rest.handle ~config:(Masc.Workspace.default_config base_path) ~keeper_name ?transport ?clock
+  Rest.handle ~config:(Masc.Workspace.default_config base_path) ~keeper_name:keeper ?transport ?clock
     ~inline_ceiling_bytes:ceiling ~args ()
 ;;
 
@@ -1275,18 +1275,6 @@ let test_a_failure_s_body_holds_neither_another_secret_nor_the_key () =
     (not_answered (handle ~base_path ~transport (read "whoami" ())))
 ;;
 
-(* The Keeper named base has the shared directory for its own, and its entry
-   is read there. *)
-let test_the_keeper_named_base_reads_its_own_entry () =
-  with_declarations @@ fun base_path _clock ->
-  seed_keeper ~base_path ~keeper_name:"base" ();
-  set_entry ~base_path ~keeper_name:"base" Projection.Shared_secret ~name:"ACME_API_KEY" ~value:key;
-  let transport, sent = recording (fun () -> ok 200 "{}") in
-  ignore (completed (handle ~base_path ~keeper_name:"base" ~transport (read "whoami" ())));
-  check header "the entry in the shared directory is this Keeper's own" ("Authorization", "Bearer " ^ key)
-    (sent_header sent)
-;;
-
 (* A Keeper whose declaration does not read: which names its commands
    receive cannot be told, so a shared key is refused. Its own entry is read
    all the same, because it is the Keeper's own. *)
@@ -1432,8 +1420,6 @@ let () =
             test_the_key_is_read_from_the_store_once_per_call
         ; Alcotest.test_case "a failure's body holds neither another secret nor the key" `Quick
             test_a_failure_s_body_holds_neither_another_secret_nor_the_key
-        ; Alcotest.test_case "the Keeper named base reads its own entry" `Quick
-            test_the_keeper_named_base_reads_its_own_entry
         ; Alcotest.test_case "a Keeper whose declaration does not read is refused for a shared key" `Quick
             test_a_keeper_whose_declaration_does_not_read_is_refused_for_a_shared_key
         ; Alcotest.test_case "the words of an exception when the redaction raises" `Quick

@@ -816,37 +816,34 @@ let test_purge_stops_on_an_unreadable_identity_switch_store () =
   purge_exn config purged
 ;;
 
-(* RFC-deleting-a-keeper-removes-what-was-made-for-it 3.2 & 5:
-   purging a Keeper named [base] keeps the shared [secrets/base] scope, while
-   workspace-scoped identity catalogs and client bindings are still removed. *)
-let test_purge_preserves_shared_base_secrets () =
+(* Where each Keeper has a folder of its own name, these names stand for what
+   others have there: the bundles of the Docker Keepers, the metadata of
+   another Keeper, the secrets every Keeper receives and the webhook keys. *)
+let test_purge_refuses_a_name_whose_folder_is_not_one_keepers () =
   with_base_path @@ fun config base_path ->
-  (match
-     Secret_projection.set_env_entry ~base_path ~keeper_name:"base"
-       ~scope:Secret_projection.Shared_secret ~name:"SHARED_WORKSPACE_TOKEN"
-       ~value:"shared-secret"
-   with
-   | Ok () -> ()
-   | Error detail -> failf "seed shared base secret: %s" detail);
-  write
-    (Identity_tools.catalog_path ~account:Keeper_oauth_account.default ~base_path ~keeper_name:"base" ~provider_id:"custom")
-    "{}";
-  write
-    (Identity_tools.client_binding_path ~account:Keeper_oauth_account.default ~base_path ~keeper_name:"base" ~provider_id:"custom")
-    "{}";
-  purge_exn config "base";
-  check bool "shared secrets/base root is preserved" true
-    (Sys.file_exists (Secret_projection.secret_root ~base_path ~keeper_name:"base"));
-  (match Secret_projection.local_env_for_keeper ~host_env:[||] ~base_path ~keeper_name:kept () with
-   | Ok (Some entries) ->
-     check bool "shared workspace secret remains readable" true
-       (env_has_entry ~prefix:"SHARED_WORKSPACE_TOKEN=shared-secret" entries)
-   | Ok None -> fail "shared workspace secret missing"
-   | Error detail -> failf "local_env_for_keeper: %s" detail);
-  check bool "identity catalogs for base keeper removed" false
-    (Sys.file_exists (Identity_tools.catalogs_dir ~base_path ~keeper_name:"base"));
-  check bool "identity clients for base keeper removed" false
-    (Sys.file_exists (Identity_tools.clients_dir ~base_path ~keeper_name:"base"))
+  let bundle =
+    Filename.concat
+      base_path
+      (Keeper_sandbox_config.host_root_rel_of_profile Keeper_sandbox_config.Docker kept)
+  in
+  let metadata = Masc.Keeper_types_profile.keeper_meta_path config kept in
+  let secrets = Filename.dirname (Secret_projection.secret_root ~base_path ~keeper_name:kept) in
+  let others =
+    (Playground_paths.docker_dirname, Filename.concat bundle "notes.md")
+    :: (Filename.basename metadata, metadata)
+    :: List.map
+         (fun name -> name, List.fold_left Filename.concat secrets [ name; "env"; "TOKEN" ])
+         [ Common.shared_secrets_dirname
+         ; Common.webhook_grants_dirname
+         ; Common.webhook_installation_keys_dirname
+         ]
+  in
+  List.iter (fun (_, file) -> write file "of another") others;
+  List.iter
+    (fun (name, file) ->
+       check bool (name ^ " is not purged") true (Result.is_error (purge config name));
+       check bool (file ^ " stays") true (Sys.file_exists file))
+    others
 ;;
 
 let test_purge_rejects_invalid_keeper_name_without_touching_files () =
@@ -921,9 +918,9 @@ let () =
             `Quick
             test_purge_leaves_what_a_link_in_a_folder_leads_to
         ; test_case
-            "preserves shared base secrets"
+            "refuses a name whose folder is not one Keeper's"
             `Quick
-            test_purge_preserves_shared_base_secrets
+            test_purge_refuses_a_name_whose_folder_is_not_one_keepers
         ; test_case
             "rejects invalid keeper name without touching files"
             `Quick

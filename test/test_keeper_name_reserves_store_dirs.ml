@@ -36,6 +36,38 @@ let test_typed_name_agrees () =
   check bool "ordinary typed name" true
     (Result.is_ok (Keeper_id.Keeper_name.of_string "masc-pro-builder"))
 
+(* Every folder masc keeps where each Keeper has a folder of its own name, as
+   the module that makes it names it. *)
+let folders_beside_keepers =
+  Common.keepers_root_store_dirnames
+  @ [ Playground_paths.docker_dirname
+    ; Common.shared_secrets_dirname
+    ; Common.webhook_grants_dirname
+    ; Common.webhook_installation_keys_dirname
+    ]
+  @ Sandbox_tenancy.host_global_dirnames
+
+let test_a_folder_beside_the_keepers_is_not_a_keeper_name () =
+  List.iter
+    (fun dirname ->
+       check bool (dirname ^ " refused") false (Keeper_config.validate_name dirname);
+       let longer = "k-" ^ dirname in
+       check bool (longer ^ " accepted") true (Keeper_config.validate_name longer))
+    folders_beside_keepers
+
+(* The folder of a Keeper sits beside the files of the others in
+   .masc/keepers. *)
+let test_a_file_of_another_keeper_is_not_a_keeper_name () =
+  let file = Keeper_runtime_root_entry.keeper_basename ~keeper_name:"foo" in
+  let metadata = file Keeper_runtime_root_entry.Metadata in
+  let decisions = file Keeper_runtime_root_entry.Decision_log in
+  List.iter
+    (fun name -> check bool (name ^ " refused") false (Keeper_config.validate_name name))
+    [ metadata; decisions; decisions ^ ".2"; metadata ^ ".rejected-1"; metadata ^ ".lock" ];
+  List.iter
+    (fun name -> check bool name true (Keeper_config.validate_name name))
+    [ "foo"; "foo.bar"; "foo.json5"; "json" ]
+
 let test_case_is_ignored () =
   List.iter
     (fun dirname ->
@@ -44,7 +76,7 @@ let test_case_is_ignored () =
        let upper = String.uppercase_ascii dirname in
        check bool (upper ^ " refused: same directory on a case-insensitive disk") false
          (Keeper_config.validate_name upper))
-    Common.keepers_root_store_dirnames
+    folders_beside_keepers
 
 let rec mkdir_p path =
   if not (Sys.file_exists path) then (mkdir_p (Filename.dirname path); Unix.mkdir path 0o755)
@@ -102,6 +134,10 @@ let () =
       , [ test_case "store directory names are not keeper names" `Quick
             test_store_directory_names_are_not_keeper_names
         ; test_case "the typed name agrees" `Quick test_typed_name_agrees
+        ; test_case "a folder beside the Keepers is not a Keeper name" `Quick
+            test_a_folder_beside_the_keepers_is_not_a_keeper_name
+        ; test_case "a file of another Keeper is not a Keeper name" `Quick
+            test_a_file_of_another_keeper_is_not_a_keeper_name
         ; test_case "case is ignored" `Quick test_case_is_ignored
         ; test_case "retained listing passes over store directories" `Quick
             test_retained_listing_passes_over_store_directories

@@ -160,14 +160,36 @@ let agent_file_path config agent_name =
 ;;
 
 (* [Workspace.safe_filename] folds case, so the agents [Foo] and [foo] have one
-   record file. A record that names the other one is not this agent's. *)
+   record file. A record that names the other one is not this agent's, and one
+   that cannot be read is taken for this agent's only when its file has this
+   very name. *)
 let agent_artifact_paths config agent_name =
   let record = agent_file_path config agent_name in
   let metrics = Metrics_store_eio.agent_metrics_dir config agent_name in
   match Workspace_utils.read_agent_if_present config record with
   | Ok (Some (agent : Masc_domain.agent)) when not (String.equal agent.name agent_name) ->
-    [ metrics ]
-  | Ok (Some _ | None) | Error _ -> [ record; metrics ]
+    Ok [ metrics ]
+  | Ok (Some _ | None) -> Ok [ record; metrics ]
+  | Error _ when String.equal (Workspace.safe_filename agent_name) agent_name ->
+    Ok [ record; metrics ]
+  | Error (Workspace_utils.Agent_fd_pressure exn) ->
+    Error (path_error "read of the agent record" record exn)
+  | Error (Workspace_utils.Agent_read_error detail) ->
+    Error
+      (Printf.sprintf
+         "nothing was removed: %s may be the record of another agent and cannot be read: %s"
+         record
+         detail)
+;;
+
+let agents_artifact_paths config agent_names =
+  List.fold_left
+    (fun paths agent_name ->
+       Result.bind paths (fun paths ->
+         Result.map (List.rev_append paths) (agent_artifact_paths config agent_name)))
+    (Ok [])
+    agent_names
+  |> Result.map (List.sort_uniq String.compare)
 ;;
 
 let plain_agent_candidate_names requested_name =
@@ -185,7 +207,7 @@ let plain_agent_artifacts_exist config agent_name =
        | Ok (Some _) -> Ok true
        | Ok None -> any_path_exists rest)
   in
-  any_path_exists (agent_artifact_paths config agent_name)
+  Result.bind (agent_artifact_paths config agent_name) any_path_exists
 ;;
 
 let resolve_plain_agent_target config requested_name =
@@ -253,9 +275,15 @@ let unbind_exact_workspace_agents config aliases =
 ;;
 
 let purge_agent_filesystem_artifacts ~validate_alias config agent_names =
-  match exact_agent_aliases ~validate_alias agent_names with
+  let owned =
+    Result.bind (exact_agent_aliases ~validate_alias agent_names) (fun aliases ->
+      Result.map
+        (fun filesystem_paths -> aliases, filesystem_paths)
+        (agents_artifact_paths config aliases))
+  in
+  match owned with
   | Error _ as error -> error
-  | Ok aliases ->
+  | Ok (aliases, filesystem_paths) ->
     (match unbind_exact_workspace_agents config aliases with
      | Error _ as error -> error
      | Ok unbound ->
@@ -267,11 +295,6 @@ let purge_agent_filesystem_artifacts ~validate_alias config agent_names =
                   List.exists (String.equal agent_name) unbound
               })
            aliases
-       in
-       let filesystem_paths =
-         aliases
-         |> List.concat_map (agent_artifact_paths config)
-         |> List.sort_uniq String.compare
        in
        let removal = remove_paths_strict filesystem_paths in
        (* Reported once the records are gone or their removal has been

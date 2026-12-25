@@ -335,14 +335,18 @@ let test_a_plain_agent_purge_keeps_a_keepers_record () =
       ; meta = None } in
     let record = Filename.concat (Workspace.agents_dir config)
       (Workspace.safe_filename keeper_name ^ ".json") in
-    Out_channel.with_open_bin record (fun channel ->
-      output_string channel (Yojson.Safe.to_string (Masc_domain.agent_to_yojson agent)));
-    let status, _ = http ~router ~headers:admin_post ~meth:"POST"
-      ~path:"/api/v1/dashboard/agents/purge"
-      ~body:(Yojson.Safe.to_string
-        (`Assoc [ "agent_name", `String (String.uppercase_ascii keeper_name) ])) () in
-    check int "no agent has the name in capitals" 404 status;
-    check bool "the Keeper's agent record stays" true (Sys.file_exists record))
+    let write text = Out_channel.with_open_bin record (fun channel -> output_string channel text) in
+    let purge_in_capitals () =
+      fst (http ~router ~headers:admin_post ~meth:"POST"
+        ~path:"/api/v1/dashboard/agents/purge"
+        ~body:(Yojson.Safe.to_string
+          (`Assoc [ "agent_name", `String (String.uppercase_ascii keeper_name) ])) ()) in
+    write (Yojson.Safe.to_string (Masc_domain.agent_to_yojson agent));
+    check int "no agent has the name in capitals" 404 (purge_in_capitals ());
+    check bool "the Keeper's agent record stays" true (Sys.file_exists record);
+    write "{";
+    check int "a record that does not say whose it is refuses the purge" 500 (purge_in_capitals ());
+    check bool "the unreadable record stays" true (Sys.file_exists record))
 ;;
 
 let test_explicit_task_retry_authorization_cas_and_readback () =

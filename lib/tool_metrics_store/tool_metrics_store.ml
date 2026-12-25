@@ -748,6 +748,20 @@ let observe_series_with_callers ~masc_root ~window ?tool_name ~max_callers () =
       | Some held when held <= ts -> ()
       | Some _ | None -> earliest := Some ts
     in
+    (* An unreadable row fails only the charts that would count it. *)
+    let unreadable, unreadable_later =
+      Tool_metrics_calls.unreadable calls ~since
+      |> List.filter (fun (row : Tool_metrics_calls.unreadable) -> selected row.tool_name)
+      |> List.partition (fun (row : Tool_metrics_calls.unreadable) -> row.ts < until)
+    in
+    let* () =
+      match unreadable with
+      | [] -> Ok ()
+      | row :: _ -> Error row.reason
+    in
+    List.iter
+      (fun (row : Tool_metrics_calls.unreadable) -> note next row.ts)
+      unreadable_later;
     let* () =
       Tool_metrics_calls.iter calls ~since ~f:(fun (call : Tool_metrics_series.sample) ->
         if not (selected call.tool_name)

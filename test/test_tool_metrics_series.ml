@@ -1501,6 +1501,32 @@ let test_series_follows_the_table_between_reads () =
     check "an earlier start once its hours were dropped" [ "e"; "g"; "h"; "i"; "older" ] 0.)
 ;;
 
+(* A later version may write a failure class this one does not know. *)
+let test_an_unreadable_row_fails_only_the_charts_that_count_it () =
+  with_masc_root (fun ~masc_root ->
+    let at hours = utc_midnight +. (hours *. hour) in
+    let insert tool_name ts =
+      insert_exn ~masc_root ~record_id:tool_name ~ts ~tool_name ~disposition:"failed" 1.
+    in
+    let readable ?tool_name since until =
+      let window = window_exn ~since:(at since) ~until:(at until) ~width:S.Hour ~offset:0 in
+      Result.is_ok (Tool_metrics_store.read_series ~masc_root ~window ?tool_name ())
+    in
+    let check label expected actual = Alcotest.(check bool) label expected actual in
+    insert "known" (at 1.);
+    insert "unknown" (at 3.);
+    exec_exn
+      ~masc_root
+      "INSERT INTO tool_metric_failure_classes (record_id, failure_class) \
+       VALUES ('unknown', 'from a later version')";
+    check "every tool" false (readable 0. 5.);
+    check "its tool" false (readable ~tool_name:"unknown" 0. 5.);
+    check "another tool" true (readable ~tool_name:"known" 0. 5.);
+    check "a window that ends before it" true (readable 0. 3.);
+    check "a window that starts after it" true (readable 4. 5.);
+    check "a window that has reached it" false (readable 0. 4.))
+;;
+
 let () =
   if Array.length Sys.argv = 3 && String.equal Sys.argv.(1) writer_arg
   then try_writer Sys.argv.(2);
@@ -1622,6 +1648,10 @@ let () =
             test_series_observes_independent_commits
         ; Alcotest.test_case "read_series follows the table between reads" `Quick
             test_series_follows_the_table_between_reads
+        ; Alcotest.test_case
+            "an unreadable row fails only the charts that count it"
+            `Quick
+            test_an_unreadable_row_fails_only_the_charts_that_count_it
         ; Alcotest.test_case "read_series caches within deadline and invalidates on insert" `Quick
             test_read_series_caches_within_deadline_and_invalidates_on_insert
         ] )

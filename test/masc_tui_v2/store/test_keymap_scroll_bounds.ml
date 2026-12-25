@@ -3,6 +3,7 @@ open Masc_tui_keymap
 open Masc_tui_protocol
 open Masc_tui_store
 open Test_keymap_matrix_fixture
+module Diff_fixture = Tui_memory_diff_fixture
 
 (* ---------- Pillar 2: All 16 ArrowDown / End / Viewport Scroll Bounds ---------- *)
 
@@ -10,73 +11,22 @@ let test_pillar2_scroll_bounds_all_surfaces () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
   (* 1. Keeper_memory & Keeper_work_candle: >160 rows, End reaches exact bottom, no overshoot, ArrowUp steps -1 *)
   let big_facts =
-    List.init 220 (fun i : Wire_memory_diff.memory_fact_entry ->
-        {
-          event_order = None;
-          added_at_rev = Some 2;
-          memory_id = Printf.sprintf "fact-%03d" i;
-          category = "verified";
-          origin = "alpha";
-          text = Printf.sprintf "Detail fact line %03d" i;
-          first_seen_unix = 1700000000.0 +. float_of_int i;
-          last_seen_unix = Some (1700000010.0 +. float_of_int i);
-          retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = None; heat = Wire_memory_diff.Heat_hot };
-        })
-  in
-  let big_diff : Wire_memory_diff.memory_diff =
-    {
-      scope = Wire_memory_diff.Scope_keeper "alpha";
-      range =
-        {
-          window = Some "24h";
-          from_rev = Some 1;
-          to_rev = Some 2;
-          end_total = None;
-          from_unix = None;
-          to_unix = None;
-        };
-      retrieval_heat =
-        Some {
-          hot = 220;
-          warm = 0;
-          cold = 0;
-          never_retrieved = 0;
-          total_events = 220;
-          unreadable_event_lines = 0;
-        };
-      body =
-        Wire_memory_diff.Keeper_diff
+    List.init 220 (fun i ->
+        Wire_memory_diff.Fact_added
           {
-            counts =
-              {
-                total_facts_now = 220;
-                added = 220;
-                updated = 0;
-                retracted = 0;
-                invalidated = 1;
-                journal_failures_in_window = 0;
-                journal_quarantines_in_window = 0;
-                undecodable_journal_lines = 0;
-                history_coverage = None;
-              };
-            revisions = [];
-            added = big_facts;
-            updated = [];
-            retracted = [];
-            invalidated =
-              [
-                {
-                  memory_id = "inv-1";
-                  text = "Invalidated stale premise";
-                  event_order = None;
-                  at_rev = Some 2;
-                  at_unix = None;
-                  missing_premise_ids = [ "prem-secret-99" ];
-                };
-              ];
-            writer_status = None;
-          };
-    }
+            fact =
+              Diff_fixture.fact
+                ~id:(Printf.sprintf "fact-%03d" i)
+                (Printf.sprintf "Detail fact line %03d" i);
+          })
+  in
+  let big_diff =
+    Diff_fixture.keeper_diff ~total_facts_now:220
+      ~retrieval_heat:(Diff_fixture.heat ~total_events:220 220)
+      (big_facts
+      @ [ Wire_memory_diff.Fact_retracted
+            (Diff_fixture.retraction ~id:"inv-1"
+               ~missing_premise_ids:[ "prem-secret-99" ] "Invalidated stale premise") ])
   in
   let m_kmem =
     {
@@ -1024,58 +974,14 @@ let test_pillar2_scroll_bounds_all_surfaces () =
   (* 10e. 3 Knowledge > Memory pane 1 & pinned Window_revs with World_diff (unconditional 2-row heat bar).
      The World pane opens on the list of statements; [cycle_world_chart]
      switches the fixture to the chart and change rows this section scrolls. *)
-  let world_diff_40 : Wire_memory_diff.memory_diff =
-    {
-      scope = Wire_memory_diff.Scope_world;
-      range =
-        {
-          window = Some "24h";
-          from_rev = Some 1;
-          to_rev = Some 40;
-          end_total = None;
-          from_unix = None;
-          to_unix = None;
-        };
-      retrieval_heat =
-        Some {
-          hot = 0;
-          warm = 0;
-          cold = 0;
-          never_retrieved = 0;
-          total_events = 0;
-          unreadable_event_lines = 0;
-        };
-      body =
-        Wire_memory_diff.World_diff
-          {
-            counts =
-              {
-                total_claims_now = 40;
-                added = 40;
-                updated = 0;
-                retracted = 0;
-                incomplete_batches = 0;
-                aborted_batches = 0;
-              };
-            history = None;
-            unparseable_timestamps = 0;
-            revisions = [];
-            added =
-              List.init 40 (fun i ->
-                  {
-                    Wire_memory_diff.seq = i + 1;
-                    batch_id = Printf.sprintf "wb-%02d" i;
-                    fact_id = Printf.sprintf "wf-%02d" i;
-                    summary = Printf.sprintf "WORLD_CLAIM_LAST_%02d" i;
-                    recorded_at = "2026-11-22T10:00:00Z";
-                    claim_id = None; author_keeper = None;
-                    claim_text = None;
-                    payload = `Null;
-                  });
-            updated = [];
-            retracted = [];
-          };
-    }
+  let world_diff_40 =
+    Diff_fixture.world_diff ~total_claims_now:40
+      ~retrieval_heat:(Diff_fixture.heat ~total_events:0 0)
+      (List.init 40 (fun i ->
+           Wire_memory_diff.Claim_changed
+             (Diff_fixture.claim_change ~seq:(i + 1) ~kind:Claim_added
+                ~id:(Printf.sprintf "wf-%02d" i)
+                (Printf.sprintf "WORLD_CLAIM_%02d" i))))
   in
   let m_mem_world =
     {

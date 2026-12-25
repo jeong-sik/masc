@@ -160,6 +160,10 @@ val keeper_memory_diff_line_count : name:string -> Knowledge_state.t -> int
 (** Exact rendered line count of [name]'s diff over [memory_diff_window] in
     the [Keeper_memory] tab. *)
 
+val memory_diff_rev_bounds : Wire_memory_diff.memory_diff -> (int * int) option
+(** The revisions the diff covers, to pin them: the range the server names, or
+    the lowest and highest revision among its changes. *)
+
 val memory_flow_input_of_diff :
   Wire_memory_diff.memory_diff ->
   Knowledge_state.memory_diff_window ->

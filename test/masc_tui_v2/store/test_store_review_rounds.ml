@@ -679,51 +679,7 @@ let test_round2_store_regressions () =
         String.equal k name
     | _ -> false
   in
-  let alpha_mem_diff : Wire_memory_diff.memory_diff =
-    {
-      scope = Wire_memory_diff.Scope_keeper "alpha";
-      range =
-        {
-          window = Some "24h";
-          from_rev = None;
-          to_rev = None;
-          end_total = None;
-          from_unix = None;
-          to_unix = None;
-        };
-      retrieval_heat =
-        Some {
-          hot = 1;
-          warm = 0;
-          cold = 0;
-          never_retrieved = 0;
-          total_events = 1;
-          unreadable_event_lines = 0;
-        };
-      body =
-        Wire_memory_diff.Keeper_diff
-          {
-            counts =
-              {
-                total_facts_now = 1;
-                added = 0;
-                updated = 0;
-                retracted = 0;
-                invalidated = 0;
-                journal_failures_in_window = 0;
-                journal_quarantines_in_window = 0;
-                undecodable_journal_lines = 0;
-                history_coverage = None;
-              };
-            revisions = [];
-            added = [];
-            updated = [];
-            retracted = [];
-            invalidated = [];
-            writer_status = None;
-          };
-    }
-  in
+  let mem_diff = Tui_memory_diff_fixture.keeper_diff [] in
   let alpha_sandbox : Wire_infra.keeper_sandbox_response =
     {
       keeper = "alpha";
@@ -746,7 +702,7 @@ let test_round2_store_regressions () =
       knowledge =
         Knowledge_memory_store.set_memory_diff ~keeper:(Some "alpha")
           ~window:Knowledge_state.Window_24h
-          (Observed.known ~observed_at:t1 alpha_mem_diff)
+          (Observed.known ~observed_at:t1 mem_diff)
           m_k.knowledge;
     }
   in
@@ -767,12 +723,7 @@ let test_round2_store_regressions () =
                {
                  keeper = Some "beta";
                  window = Knowledge_state.Window_24h;
-                 result =
-                   Ok
-                     {
-                       alpha_mem_diff with
-                       scope = Wire_memory_diff.Scope_keeper "beta";
-                     };
+                 result = Ok (Wire_memory_diff.Memory_diff_ready mem_diff);
                };
          })
   in

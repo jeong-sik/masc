@@ -78,7 +78,6 @@ let history_reader () =
 type public_replacement =
   { predecessor_fact_id : string
   ; predecessor_claim : string
-  ; successor_fact_id : string
   ; successor_claim : string
   }
 
@@ -88,7 +87,6 @@ type shared_change =
   | Claim_retracted of { previous : fact_version option; current : fact_version }
   | Shared_edge of public_replacement option
   | Shared_index
-  | Shared_digest
   | Private_change
   | Missing_change_evidence
 
@@ -110,7 +108,6 @@ let public_replacement ~edges ~seq ~(successor : world_fact) ~(predecessor : wor
     Some
       { predecessor_fact_id = predecessor.fact_id
       ; predecessor_claim = predecessor.claim
-      ; successor_fact_id = successor.fact_id
       ; successor_claim = successor.claim
       }
   | Some _ | None -> None
@@ -145,7 +142,7 @@ let change_for_reader ~reads_keeper (snapshot : World_memory_snapshot.t) =
     match event.kind, event.evidence with
     | _ when not (gets readable event) -> Private_change
     | Index_upserted, None -> Shared_index
-    | Digest_committed, None -> Shared_digest
+    | Digest_committed, _ -> Private_change
     | ((Fact_upserted | Fact_lifecycle_changed) as kind), Some (Fact_written { previous; current }) ->
       change_of_fact ~kind ~previous ~current
     | Edge_added, Some (Edge_written { from_fact_id; from_scope; to_fact_id; to_scope })
@@ -155,7 +152,7 @@ let change_for_reader ~reads_keeper (snapshot : World_memory_snapshot.t) =
       else change_of_edge ~seq:event.seq ~from_fact_id ~to_fact_id
     | (Fact_upserted | Fact_lifecycle_changed), (None | Some (Edge_written _))
     | Edge_added, (None | Some (Fact_written _ | Edge_written _))
-    | (Index_upserted | Digest_committed), Some _ -> Missing_change_evidence
+    | Index_upserted, Some _ -> Missing_change_evidence
 ;;
 
 type balance_snapshot =
@@ -190,7 +187,7 @@ let balance_on ~reads_keeper db =
          | (Claim_added _ | Claim_updated _ | Claim_retracted _) when Check.disputed report event ->
            event, Missing_change_evidence
          | (Claim_added _ | Claim_updated _ | Claim_retracted _ | Shared_edge _ | Shared_index
-           | Shared_digest | Private_change | Missing_change_evidence) as change -> event, change)
+           | Private_change | Missing_change_evidence) as change -> event, change)
       events
   in
   let told =
@@ -199,7 +196,7 @@ let balance_on ~reads_keeper db =
          match change with
          | Private_change -> None
          | Claim_added _ | Claim_updated _ | Claim_retracted _ | Shared_edge _ | Shared_index
-         | Shared_digest | Missing_change_evidence -> Some event)
+         | Missing_change_evidence -> Some event)
       changes
   in
   { inventory

@@ -1051,82 +1051,6 @@ let test_wire_knowledge () =
       ()
   | Wire_world_memory.Writers_none_in_process | Wire_world_memory.Writers_running _ ->
       Alcotest.fail "expected live idle/asking/resting/refused_at_bottom writer states");
-  (* Real Keeper Memory Diff: nullable range, updated/retracted, retrieval_count, relation=revision, writer_status object *)
-  let keeper_diff_fixture = parse_json
-            {|{
-              "schema_version": 1, "instance_id": "srv-1", "generated_at_unix": 1795252092.45,
-              "data": {
-                "scope": { "kind": "keeper", "keeper": "k1" },
-                "range": { "window": "24h", "from_rev": null, "to_rev": 3828, "from_unix": 1795165692.0, "to_unix": 1795252092.0 },
-                "counts": { "total_facts_now": 10, "added": 1, "updated": 1, "retracted": 1, "invalidated": 0, "journal_failures_in_window": 0, "journal_quarantines_in_window": 0, "undecodable_journal_lines": 0 },
-                "retrieval_heat": { "status": "complete", "hot": 4, "warm": 3, "cold": 2, "never_retrieved": 1, "total_events": 20, "unreadable_event_lines": 0 },
-                "revisions": [{ "rev": 3828, "at_unix": 1795249100.0, "source": "librarian", "added": 1, "removed": 1, "invalidated": 0 }],
-                "added": [{ "added_at_rev": 3828, "memory_id": "m1", "category": "ci", "origin": "derived", "text": "Fact A", "first_seen_unix": 1795249100.0, "last_seen_unix": 1795249100.0, "retrieval_count": 6, "last_retrieved_at_unix": null, "heat": "hot" }],
-                "updated": [{
-                  "relation": "revision", "at_rev": 3825,
-                  "before": { "memory_id": "m0", "category": "ci", "origin": "derived", "text": "old", "first_seen_unix": 100.0, "last_seen_unix": 100.0, "retrieval_count": 0, "last_retrieved_at_unix": null, "heat": "never_retrieved" },
-                  "after": { "memory_id": "m1", "category": "ci", "origin": "derived", "text": "new", "first_seen_unix": 200.0, "last_seen_unix": 200.0, "retrieval_count": 1, "last_retrieved_at_unix": 201.0, "heat": "hot" }
-                }],
-                "retracted": [{ "memory_id": "m-old", "category": "lane", "text": "gone", "removed_at_rev": 3821, "removed_by": "librarian", "drop_reason": null }],
-                "invalidated": [],
-                "writer_status": { "kind": "writer", "row": { "state": "resting" } }
-              }
-            }|} in
-  let decode body = expect_ok "keeper memory diff" (Wire_memory_diff.decode_memory_diff body) in
-  let kdiff = decode keeper_diff_fixture in
-  let covered coverage =
-    match keeper_diff_fixture with
-    | `Assoc envelope -> (match List.assoc "data" envelope with
-      | `Assoc data -> (decode (`Assoc (("data", `Assoc (("coverage", coverage) :: data)) :: List.remove_assoc "data" envelope))).body
-      | _ -> Alcotest.fail "expected data object")
-    | _ -> Alcotest.fail "expected envelope" in
-  let folded = `Assoc ["through_seq", `Int 3; "min_revision", `Int 1; "max_revision", `Int 2;
-                       "min_at", `Float 1.; "max_at", `Float 3.] in
-  (match covered (`Assoc ["status", `String "complete"; "folded_detail", folded]) with
-   | Wire_memory_diff.Keeper_diff { counts = { history_coverage = Some (Complete_with_retention f); _ }; _ } ->
-     Alcotest.(check int) "recent complete response retains its historical boundary" 3 f.through_seq
-   | _ -> Alcotest.fail "missing retention boundary");
-  let partial = `Assoc ["status", `String "partial"; "folded_detail", folded; "retention_applies", `Bool true;
-    "input_limited", `Bool true; "output_limited", `Bool true;
-    "limit_causes", `List [`String "archive_bytes"; `String "result_rows"]; "conflicting_sequences", `Int 2;
-    "missing_sequences", `List []; "unsequenced_in_window", `Int 0; "unplaced_in_revision_range", `Int 0;
-    "unreadable_lines", `Int 1; "unresolved_successors", `Int 0; "snapshot_ahead", `Bool false; "snapshot_behind", `Bool false] in
-  (match covered partial with
-   | Wire_memory_diff.Keeper_diff { counts = { history_coverage = Some (Partial_history p); _ }; _ } ->
-     Alcotest.(check bool) "range, cause and damaged versus conflicting records remain distinguishable" true
-       (p.retention_applies && p.limit_causes = [Archive_bytes; Result_rows] && p.missing_sequences = []
-        && p.unreadable_lines = 1 && p.conflicting_sequences = 2)
-   | _ -> Alcotest.fail "missing partial history");
-  (match kdiff.retrieval_heat with
-   | Some heat -> Alcotest.(check int) "heat_hot" 4 heat.hot
-   | None -> Alcotest.fail "expected observed retrieval heat");
-  let incomplete_fixture =
-    parse_json {|{
-      "scope": { "kind": "keeper", "keeper": "k1" },
-      "range": { "window": "24h" },
-      "counts": { "total_facts_now": 1, "added": 1, "updated": 0, "retracted": 0, "invalidated": 0, "journal_failures_in_window": 0, "journal_quarantines_in_window": 0, "undecodable_journal_lines": 0 },
-      "retrieval_heat": { "status": "incomplete", "inventory_unavailable": false, "failed_event_sources": 1, "failed_snapshots": 0, "unreadable_event_lines": 0 },
-      "revisions": [],
-      "added": [{ "added_at_rev": 1, "memory_id": "m1", "category": "ci", "origin": "derived", "text": "Fact A", "first_seen_unix": 1750000000.0, "retrieval_count": null, "last_retrieved_at_unix": null, "heat": null }],
-      "updated": [],
-      "retracted": [],
-      "invalidated": []
-    }|}
-  in
-  (match decode incomplete_fixture with
-   | { retrieval_heat = None;
-       body = Keeper_diff { added = [{ retrieval = None; _ }]; _ }; _ } -> ()
-   | _ -> Alcotest.fail "the diff keeps the fact and leaves retrieval unobserved");
-  (match kdiff.body with
-  | Wire_memory_diff.Keeper_diff
-      {
-        writer_status =
-          Some (Wire_memory_diff.Keeper_writer_active { state = Wire_world_memory.Writer_resting; _ });
-        _;
-      } ->
-      ()
-  | Wire_memory_diff.Keeper_diff _ | Wire_memory_diff.World_diff _ ->
-      Alcotest.fail "expected Keeper_writer_active Writer_resting");
   (* POST /memory/act still decodes "store": "open" *)
   let act_ans =
     expect_ok "memory act open"
@@ -1135,37 +1059,6 @@ let test_wire_knowledge () =
   in
   Alcotest.(check bool) "memory act done open" true
     (act_ans = Wire_world_memory.Memory_act_done Wire_world_memory.Writer_open);
-  (* World scope diff *)
-  let wdiff =
-    expect_ok "world memory diff"
-      (Wire_memory_diff.decode_memory_diff
-         (parse_json
-            {|{
-              "scope": { "kind": "world" },
-              "range": { "window": "24h", "from_rev": null, "to_rev": 5, "from_unix": 100.0, "to_unix": 200.0 },
-              "counts": { "total_claims_now": 3, "added": 1, "updated": 1, "retracted": 0, "incomplete_batches": 0, "aborted_batches": 0 },
-              "history": { "edge_changes": 2, "index_updates": 3, "digest_commits": 4, "missing_evidence": 5, "retained_from_seq": 2 },
-              "retrieval_heat": { "status": "complete", "hot": 1, "warm": 0, "cold": 0, "never_retrieved": 2, "total_events": 1, "unreadable_event_lines": 0 },
-              "unparseable_timestamps": 0,
-              "revisions": [
-                { "rev": 4, "batch_id": "b1", "fact_id": "f1", "recorded_at": "2026-11-21T18:00:00Z", "op": "added" },
-                { "rev": 5, "batch_id": "b2", "fact_id": "f1", "recorded_at": "2026-11-21T18:10:00Z", "op": "updated" }
-              ],
-              "added": [{ "seq": 4, "batch_id": "b1", "fact_id": "f1", "summary": "New claim", "claim_text": "Original claim", "recorded_at": "2026-11-21T18:00:00Z", "payload": {} }],
-              "updated": [{ "seq": 5, "fact_id": "f1", "summary": "Revised claim", "before_text": "Original claim", "claim_text": "Current claim", "recorded_at": "2026-11-21T18:10:00Z", "before": null, "after": {} }],
-              "retracted": []
-            }|}))
-  in
-  (match wdiff.body with
-  | Wire_memory_diff.World_diff
-      { counts = { total_claims_now = 3; added = 1; _ }
-      ; history = Some { edge_changes = 2; index_updates = 3; digest_commits = 4; missing_evidence = 5; retained_from_seq = Some 2 }
-      ; added = [{ claim_text = Some "Original claim"; _ }]
-      ; updated = [{ before_text = Some "Original claim"; claim_text = Some "Current claim"; _ }]
-      ; _
-      } -> ()
-  | Wire_memory_diff.Keeper_diff _ | Wire_memory_diff.World_diff _ ->
-      Alcotest.fail "expected World_diff");
   (* Act_skip_line sends integer offset, NOT target *)
   let skip_req = Wire_world_memory.encode_memory_act_request (Wire_world_memory.Act_skip_line { offset = 128 }) in
   Alcotest.(check (list string)) "skip_line keys" [ "action"; "offset" ] (assoc_keys skip_req);

@@ -23,6 +23,15 @@ let test_wire_common () =
   let ts_tz = expect_ok "rfc3339 +09:00" (Wire_common.parse_rfc3339_unix "2026-11-22T03:04:28+09:00") in
   Alcotest.(check (float 0.001)) "tz matches UTC" ts ts_tz;
   let clock tz_offset_sec raw = Wire_common.on_local_clock ~tz_offset_sec raw in
+  let unix_clock = Wire_common.unix_on_local_clock ~tz_offset_sec:0 in
+  let check_clock = Alcotest.(check (option (pair string string))) in
+  check_clock "an offset and its Unix instant read as the same UTC time"
+    (clock 0 "2026-11-22T03:04:28+09:00") (unix_clock ts);
+  check_clock "the Unix epoch has a time" (Some ("1970-01-01", "00:00:00")) (unix_clock 0.);
+  check_clock "the last second of the preceding day"
+    (Some ("1969-12-31", "23:59:59")) (unix_clock (-1.));
+  List.iter (fun at -> check_clock "no clock for an unrepresentable time" None (unix_clock at))
+    [Float.nan; Float.infinity; 1e18];
   Alcotest.(check (option (pair string string)))
     "the local date can be the next one"
     (Some ("2026-11-22", "03:04:28"))

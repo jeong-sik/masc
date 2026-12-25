@@ -48,11 +48,12 @@ type memory_diff_item =
   | Keeper_added of Wire_memory_diff.memory_fact_entry
   | Keeper_updated of Wire_memory_diff.memory_updated_fact
   | Keeper_retracted of Wire_memory_diff.memory_retracted_fact
-  | Keeper_invalidated of Wire_memory_diff.memory_invalidated_fact
+  | Keeper_invalidated of {
+      fact : Wire_memory_diff.memory_retracted_fact;
+      missing_premise_ids : string list;
+    }
   | World_current of Wire_world_memory.world_claim
-  | World_added of Wire_memory_diff.world_change_entry
-  | World_updated of Wire_memory_diff.world_updated_entry
-  | World_retracted of Wire_memory_diff.world_change_entry
+  | World_changed of Wire_memory_diff.world_claim_change
 
 type world_memory_order = World_recent | World_changes | World_contributors
 
@@ -61,7 +62,7 @@ type world_story = {
   latest : memory_diff_item;
   seq : int option;
   claim : string;
-  recorded_at : string option;
+  at_unix : float option;
   changes : int;
   authors : String_set.t;
 }
@@ -329,8 +330,6 @@ val empty : t
 
 val active_thread_id : t -> string option
 val targets_post : post_id:string -> t -> bool
-
-val memory_diff_window_query : memory_diff_window -> string option
 val equal_memory_diff_window : memory_diff_window -> memory_diff_window -> bool
 val equal_memory_view_mode : memory_view_mode -> memory_view_mode -> bool
 val equal_memory_diagram_kind :

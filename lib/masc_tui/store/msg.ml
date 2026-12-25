@@ -554,7 +554,7 @@ type http_reply =
   | Reply_memory_diff of {
       keeper : string option;
       window : Knowledge_state.memory_diff_window;
-      result : (Wire_memory_diff.memory_diff, http_error) result;
+      result : (Wire_memory_diff.memory_diff_read, http_error) result;
     }
   | Reply_keeper_memory_os_internals of {
       keeper : string;

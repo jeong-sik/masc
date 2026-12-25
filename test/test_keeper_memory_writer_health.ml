@@ -105,15 +105,25 @@ let row_of config =
   | other -> failf "keepers is not a list: %s" (Yojson.Safe.to_string other)
 ;;
 
-let keeper_row_of (config : Masc.Workspace.config) name =
+let writer_of (config : Masc.Workspace.config) name =
   let binding = Masc.Keeper_memory_writers.binding ~base_path:config.base_path in
-  Health.(keeper_writer ~config binding name |> keeper_writer_to_json)
+  Health.keeper_writer ~config binding name
+;;
+
+(* Asked for alone, the Keeper's writer is the one the section lists. *)
+let check_listed_as_asked label config =
+  match Health.section ~visible:(Fun.const true) ~config with
+  | Section_none_in_process -> fail "the process runs no Memory writers"
+  | Section_running { keepers; _ } ->
+    let row = List.assoc_opt keeper keepers in
+    check bool "the section lists the Keeper" true (Option.is_some row);
+    check bool label true (Health.keeper_writer_row (writer_of config keeper) = row)
 ;;
 
 let test_a_process_without_writers () =
   let config = Masc.Workspace.default_config (Filename.temp_dir "writer-health" "") in
-  check string "a Keeper's row says the process runs none" "none_in_process"
-    (text "kind" (keeper_row_of config keeper));
+  check bool "a Keeper's writer says the process runs none" true
+    (writer_of config keeper = Health.Keeper_writer_none_in_process);
   check string "the section says so" "none_in_process"
     (text "writers" (Health.section_json ~config));
   check bool "and it lists no Keeper" true
@@ -133,12 +143,9 @@ let test_a_keeper_before_its_writer () =
     check (list string) "W1" [ "W1" ] (alarms row);
     check string "a warning" "warn" (text "level" row);
     check bool "the section counts it" true (member "warn" (Health.section_json ~config) = `Int 1);
-    let krow = keeper_row_of config keeper in
-    check string "the Keeper's row kind is writer" "writer" (text "kind" krow);
-    check string "the Keeper's row matches the section row"
-      (Yojson.Safe.to_string row) (Yojson.Safe.to_string (member "row" krow));
-    check string "and a Keeper outside the registry has no writer" "no_writer"
-      (text "kind" (keeper_row_of config "outside-the-registry"));
+    check_listed_as_asked "the Keeper's writer is booting too" config;
+    check bool "and a Keeper outside the registry has no writer" true
+      (writer_of config "outside-the-registry" = Health.Keeper_writer_none);
     check int "and the table still holds no writer" 0 (List.length (Writers.held (writers config))))
     ()
 ;;
@@ -176,10 +183,7 @@ let test_an_open_writer () =
     check string "of the turn log the Keeper has" (turn_log_id config) (text "turn_log" row);
     check bool "no ask has ended" true (member "last_read" row = `Null);
     check bool "Memory holds no fact" true (member "facts" (member "memory" row) = `Int 0);
-    let krow = keeper_row_of config keeper in
-    check string "the Keeper's row kind is writer" "writer" (text "kind" krow);
-    check string "the Keeper's row shows the same open writer"
-      (Yojson.Safe.to_string row) (Yojson.Safe.to_string (member "row" krow));
+    check_listed_as_asked "the Keeper's writer is the same open one" config;
     let section = Health.section_json ~config in
     check string "the section runs" "running" (text "writers" section);
     check bool "with none at error" true (member "error" section = `Int 0);
@@ -214,9 +218,7 @@ let test_a_stopped_writer () =
     let stopped_acts = string_list "available_acts" row in
     check bool "stopped writer offers adopt" true (List.mem "adopt" stopped_acts);
     check bool "stopped writer offers resume" true (List.mem "resume" stopped_acts);
-    let krow = keeper_row_of config keeper in
-    check string "the Keeper's row shows the same stopped store"
-      (Yojson.Safe.to_string row) (Yojson.Safe.to_string (member "row" krow));
+    check_listed_as_asked "the Keeper's writer has the same stopped store" config;
     check bool "the section counts it" true (member "error" (Health.section_json ~config) = `Int 1);
     let path =
       Masc.Keeper_memory_os_current_layout.path_for_keepers_dir
@@ -318,9 +320,7 @@ let test_a_writer_resting_on_an_input_fault () =
     let fault = member "fault" read in
     check string "the line does not decode" "line_unreadable" (text "kind" fault);
     check bool "at the offset the operator sends" true (member "offset" fault = `Int offset);
-    let krow = keeper_row_of config keeper in
-    check string "the Keeper's row shows the same fault"
-      (Yojson.Safe.to_string row) (Yojson.Safe.to_string (member "row" krow)))
+    check_listed_as_asked "the Keeper's writer offers the same acts" config)
     ()
 ;;
 
@@ -545,9 +545,7 @@ let test_a_writer_every_slot_refused () =
     check string "the refusal has its own end, about the lane value declared now"
       (Yojson.Safe.to_string (wire ~about_lane_now:true))
       (Yojson.Safe.to_string (member "last_read" row));
-    check string "the Keeper's row shows the same refusal"
-      (Yojson.Safe.to_string row)
-      (Yojson.Safe.to_string (member "row" (keeper_row_of config keeper)));
+    check_listed_as_asked "the Keeper's writer offers the same acts" config;
     Writers.declaration_changed (writers config) None;
     held_as ~clock:env.clock (writers config) ~what:"let the lane value go"
       (fun (machine : Masc.Librarian_machine.t) -> Option.is_none machine.lane);
@@ -555,10 +553,7 @@ let test_a_writer_every_slot_refused () =
     check (list string) "with the lane value gone E4 is off" [ "W1" ] (alarms row);
     check string "and the refusal is about a lane value that is not declared now"
       (Yojson.Safe.to_string (wire ~about_lane_now:false))
-      (Yojson.Safe.to_string (member "last_read" row));
-    check string "which the Keeper's row shows"
-      (Yojson.Safe.to_string row)
-      (Yojson.Safe.to_string (member "row" (keeper_row_of config keeper))))
+      (Yojson.Safe.to_string (member "last_read" row)))
     ()
 ;;
 

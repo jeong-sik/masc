@@ -1,0 +1,104 @@
+/* The card of a flow: its lines, and what a hand does with them. */
+
+.lk-lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.lk-lines section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.lk-lines h3 {
+  color: var(--lk-soft);
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.lk-lines li,
+.lk-laying {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding-block: var(--sp-1);
+}
+
+.lk-laying {
+  opacity: 0.7;
+}
+
+.lk-faces {
+  display: flex;
+  flex: none;
+  min-width: 32px;
+}
+
+.lk-faces .lk-face + .lk-face {
+  margin-inline-start: -14px;
+  box-shadow: 0 0 0 2px var(--lk-card);
+}
+
+.lk-line-words {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.lk-line-words :is(.lk-soft, .lk-lost, .lk-still) {
+  font-size: var(--fs-12);
+}
+
+.lk-line-count {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  color: var(--lk-accent);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+.lk-line-count b {
+  color: var(--lk-ink);
+  font-size: var(--fs-20);
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+/* It stands at the edge of its row, away from the other buttons. */
+.lk-unplug {
+  min-width: 44px;
+  min-height: 32px;
+  flex: none;
+  margin-inline-end: calc(var(--sp-2) * -1);
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--lk-soft);
+  font: inherit;
+  font-size: var(--fs-12);
+  cursor: pointer;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+
+.lk-unplug:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--lk-touch);
+  color: var(--lk-ink);
+}
+
+.lk-lines li[data-leaving] {
+  opacity: 0.5;
+}
+
+@media (pointer: coarse) {
+  .lk-unplug {
+    min-height: 44px;
+  }
+}

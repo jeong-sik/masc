@@ -40,10 +40,10 @@ function AskQuestion({ question: q, answer, locked, onAnswer }: {
   const asRows = isMobileViewport.value || q.choices.some((c) => Boolean(c.description))
   const wordsHint = q.freeTextHint ?? (hasChoices ? '선택' : null)
   return html`
-    <section className="wk-section" role="group" aria-labelledby=${promptId}>
+    <section className="wk-section" role="group" aria-labelledby=${promptId} data-answering>
       <div className="wk-section-head">
         <strong>${q.header}</strong>
-        ${hasChoices && html`<span className="wk-badge">${q.mode === 'multi' ? '복수 선택' : '단일 선택'}</span>`}
+        ${hasChoices && html`<span className="wk-badge" data-mode=${q.mode}>${q.mode === 'multi' ? '복수 선택' : '단일 선택'}</span>`}
       </div>
       <div id=${promptId}>
         <${MarkdownContent} class="wk-prose" text=${q.prompt} />

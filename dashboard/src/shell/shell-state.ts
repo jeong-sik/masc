@@ -50,6 +50,7 @@ import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER
 import type { ReviewObservation } from '../lib/review-observation'
 import { KEEPER_ANSWER_LOCKED } from '../lib/gate-approval-labels'
 import type { WorkspaceInspectPayload } from '../workspaces/types'
+import type { AskProgress } from '../workspaces/work/ask-answer'
 import { clearShellNotifications } from './notifications/store'
 import { isRecord } from '../lib/type-guards'
 import { asFiniteNumber, asNonEmptyString } from '../lib/json-coerce'
@@ -1112,6 +1113,10 @@ export const pendingApprovals = signal<readonly PendingApprovalItem[]>([])
 export const pendingAsks = signal<readonly PendingAskItem[]>([])
 /** The answer form actually shown in this session, including desktop split panes. */
 export const visibleInboxAsk = signal<{ readonly askId: string; readonly epoch: number } | null>(null)
+/** Set while a look on the Lanes screen shows every open question in this session. */
+export const asksOnStage = signal<{ readonly epoch: number } | null>(null)
+/** What is put down for the open questions, by ask id, in one session. `ask-progress.ts` reads and writes it. */
+export const askProgress = signal<{ readonly epoch: number; readonly of: ReadonlyMap<string, AskProgress> } | null>(null)
 export const pendingGateApprovals = signal<readonly PendingGateItem[]>([])
 export const pendingGoalConfirmations = signal<readonly PendingGoalConfirmItem[]>([])
 export const pendingVerifications = signal<readonly PendingVerificationItem[]>([])
@@ -1942,6 +1947,8 @@ export function resetShellStateForTests(): void {
     pendingApprovals.value = []
     pendingAsks.value = []
     visibleInboxAsk.value = null
+    asksOnStage.value = null
+    askProgress.value = null
     pendingGateApprovals.value = []
     pendingGoalConfirmations.value = []
     pendingVerifications.value = []

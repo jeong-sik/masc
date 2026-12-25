@@ -1,0 +1,89 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { useState } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { h } from '../../../lib/html'
+import type { LookId } from './catalogue'
+
+const NAMES = ['one', 'two', 'three', 'four', 'five', 'six']
+vi.mock('../../../lib/user-prefs', async (real) => ({ ...await real<object>(), LANES_LOOK_PREFS: ['list', ...NAMES] }))
+vi.mock('./catalogue', () => ({
+  LOOKS: Object.fromEntries(NAMES.map((name) => [name, { name, ground: 'black', ink: 'white', accent: 'gold', load: vi.fn() }])),
+}))
+const { LookPicker } = await import('./look-picker')
+
+const wore = vi.fn()
+/** The Lanes screen, as far as the picker knows it. */
+function Bar({ failed = false }: { readonly failed?: boolean }) {
+  const [chosen, setChosen] = useState<LookId | null>(null)
+  const onChoose = (id: LookId) => { wore(id); setChosen(id) }
+  return h('div', null, h(LookPicker, { chosen, worn: chosen !== null && !failed, failed: chosen !== null && failed, onChoose }), h('button', { type: 'button', onClick: () => setChosen(null) }, '목록'))
+}
+/** The one button of the wardrobe. It comes before everything else here. */
+const bar = () => { const [first] = screen.getAllByRole('button'); if (first === undefined) throw new Error('no button'); return first }
+const tile = (name: string) => screen.getByTestId(`lanes-look-${name}`)
+const isOpen = () => screen.queryByRole('group') !== null
+const key = (name: string) => fireEvent.keyDown(document.activeElement ?? document.body, { key: name })
+const press = (on: Element) => { fireEvent.pointerDown(on); fireEvent.click(on) }
+
+describe('LookPicker', () => {
+  afterEach(() => { cleanup(); wore.mockClear(); vi.unstubAllGlobals() })
+
+  it('wears each look that is pressed and stays open, until a press elsewhere', () => {
+    render(h(Bar, {}))
+    press(bar())
+    expect(isOpen()).toBe(false)
+    press(bar())
+    press(tile('three'))
+    press(tile('five'))
+    expect(wore.mock.calls.map(([id]) => id).slice(1)).toEqual(['three', 'five'])
+    expect(isOpen()).toBe(true)
+    press(document.body)
+    expect(isOpen()).toBe(false)
+  })
+
+  it('puts the look that was worn last on again from the list', () => {
+    render(h(Bar, {}))
+    press(bar())
+    press(bar())
+    press(tile('two'))
+    press(screen.getByRole('button', { name: '목록' }))
+    wore.mockClear()
+    press(bar())
+    expect(wore).toHaveBeenLastCalledWith('two')
+  })
+
+  it('leads to the other looks when the chosen one could not be drawn', () => {
+    render(h(Bar, { failed: true }))
+    press(bar())
+    press(bar())
+    press(tile('four'))
+    expect(wore).toHaveBeenLastCalledWith('four')
+  })
+
+  it('goes from picture to picture by key, wears one by Enter only, and gives the focus back on Escape', () => {
+    // There is room for four of the six, so they stand three by three.
+    vi.stubGlobal('innerWidth', 800)
+    render(h(Bar, {}))
+    press(bar())
+    press(bar())
+    press(tile('two'))
+    press(bar())
+    wore.mockClear()
+    press(bar())
+    expect(document.activeElement).toBe(tile('two'))
+    key('ArrowDown')
+    expect(document.activeElement).toBe(tile('five'))
+    key('ArrowRight')
+    key('ArrowRight')
+    expect(document.activeElement).toBe(tile('six'))
+    key('ArrowUp')
+    expect(document.activeElement).toBe(tile('three'))
+    key('Home')
+    expect(document.activeElement).toBe(tile('one'))
+    expect(wore).not.toHaveBeenCalled()
+    key('Escape')
+    expect(isOpen()).toBe(false)
+    expect(document.activeElement).toBe(bar())
+  })
+})

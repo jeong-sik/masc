@@ -1,0 +1,49 @@
+:host {
+  --ink: #1b0512;
+  --bone: #fae8c8;
+  --blood: #d8112f;
+  --name: 'look-cult-name', 'AppleSDGothicNeo-Bold', sans-serif;
+  --ko: 'look-cult-korean', 'AppleSDGothicNeo-Heavy', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+  --small: 'look-cult-small', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+  background: #1b0516;
+}
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.layer { position: absolute; inset: 0; overflow: hidden; outline: none; -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none; touch-action: none; }
+.layer.can { cursor: pointer; }
+.layer.holds { cursor: grab; }
+.layer.pulling { cursor: grabbing; }
+.layer * { pointer-events: none; }
+
+.w { position: absolute; display: grid; row-gap: 0; justify-items: center; white-space: nowrap; transition: opacity 0.18s; }
+.top { transform: translateX(-50%); }
+.middle { transform: translate(-50%, -50%); }
+.bottom { transform: translate(-50%, -100%); }
+.left { justify-items: start; }
+.spaced { row-gap: 4px; }
+.row { display: flex; align-items: baseline; gap: 1px; }
+.carved { text-shadow: 0 0 2px var(--ink), 1.5px 0 1px var(--ink), -1.5px 0 1px var(--ink), 0 1.5px 1px var(--ink), 0 -1.5px 1px var(--ink); }
+.off { opacity: 0.26; }
+.tag { padding: 1px 6px 2px; border-radius: 9px 11px 10px 8px; background: var(--ink); }
+.pill { padding: 0.3em 0.55em; border-radius: 15px 18px 16px 13px; box-shadow: 0 0 0 3.5px var(--ink); }
+/* Dark on fire: a glow of the heart lies behind what reaches over its edge. */
+.row:not(.tag) { text-shadow: 0 0 2px #ffefc6, 0 0 4px #ffefc6, 0 0 7px #ffe3a0; }
+/* Its rows burn in the turn that runs. */
+.burns { padding-left: 1.45em; }
+.burns::before { content: ''; position: absolute; left: 0.5em; top: 50%; width: 9px; height: 9px; margin-top: -4px; border-radius: 1px 50% 50% 50%; background: radial-gradient(circle at 66% 66%, #fff6ba 0 2.4px, #ff6a1c 3px); box-shadow: 0 0 0 2.4px var(--ink); transform: rotate(45deg); }
+.drop { width: 21px; height: 21px; place-content: center; }
+.drop::before { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: 3px 50% 50% 50%; background: var(--blood); box-shadow: 0 0 0 3px var(--ink); transform: rotate(45deg); }
+.unread::before { background: #4b2740; }
+.sign { min-width: 1.35em; padding: 1px 6px; border-radius: 46% 54% 52% 48%; background: var(--bone); box-shadow: 0 0 0 3.5px var(--ink); z-index: 1; }
+
+.letter { position: absolute; display: flex; flex-direction: column; overflow: hidden; color: #3a0d22; transition: opacity 0.18s; }
+.layer.still * { transition: none; }
+.letter[hidden] { display: none; }
+.letter.off { opacity: 0.28; }
+.letter h3 { margin: 0; font: 400 17px/19px var(--name); color: #8e1638; white-space: nowrap; }
+.letter p { margin: 1px 0 0; font: 400 20px/1.2 var(--ko); word-break: keep-all; overflow-wrap: anywhere; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.foot { margin-top: auto; padding: 0 2px 5px; display: flex; align-items: center; gap: 12px; }
+.foot b { flex: none; padding: 3px 15px 4px; border-radius: 13px 11px 14px 10px; background: var(--blood); box-shadow: 0 4px 0 #7d0a20; color: #fff0d2; font: 400 17px/1.2 var(--ko); white-space: nowrap; }
+.foot small { overflow: hidden; font: 700 13px/1.3 var(--small); color: #7d3042; text-overflow: ellipsis; white-space: nowrap; }
+.say { position: absolute; z-index: 3; white-space: nowrap; padding: 6px 14px 7px; border-radius: 15px 18px 14px 19px; background: var(--bone); box-shadow: 0 0 0 4px var(--ink); color: var(--ink); font: 400 17px/1.2 var(--name); }
+.say.no { background: #ffb8c0; color: #6d0a20; font-family: var(--ko); font-size: 15px; }
+.say[hidden] { display: none; }

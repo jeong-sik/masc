@@ -1,0 +1,170 @@
+/* The cards over the monitor: a dark panel under a row of lamps, with numbers that glow and days made of dots. */
+
+.lk-card,
+.lk-hung {
+  --num: 'look-btop-number', 'Apple SD Gothic Neo', monospace;
+  --ko: 'look-btop-korean', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+  font-family: var(--ko);
+}
+
+.lk-card {
+  --lk-card: #181311;
+  --lk-soft: #b3a899;
+  --lk-touch: rgb(255 226 178 / 0.09);
+  --lk-touch-on: rgb(255 226 178 / 0.17);
+  /* The foot, the body and the ridge of its light. */
+  --a: #ffe9c4;
+  --b: #ff9d42;
+  --c: #f2d9a6;
+  --deep: #7a2f18;
+  --lamps: var(--b), var(--a);
+  border-radius: 20px;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 4px, var(--lk-card) 4px 6px) 0 0 / 100% 8px no-repeat,
+    linear-gradient(90deg, var(--lamps)) 0 0 / 100% 8px no-repeat,
+    radial-gradient(130% 240px at 50% 0, color-mix(in oklab, var(--b) 24%, transparent), transparent),
+    var(--lk-card);
+  box-shadow: 0 0 0 5px #0a0909, 0 0 70px 6px color-mix(in oklab, var(--b) 26%, transparent), 0 30px 90px 20px rgb(0 0 0 / 0.75);
+}
+
+.lk-card h2 {
+  font: 700 21px/1.25 var(--ko);
+  color: color-mix(in oklab, var(--c) 40%, #fff);
+}
+
+.lk-card:is([data-kind="keeper"], [data-kind="ask"]) h2 {
+  font: 600 19px/1.25 var(--num);
+  letter-spacing: -0.02em;
+}
+
+:is(.lk-big:not(.lk-big--word), .lk-numbers dd:not([data-unknown]), .lk-line-count b, .lk-day figcaption) {
+  font-family: var(--num);
+  letter-spacing: -0.05em;
+}
+
+.lk-day figcaption {
+  letter-spacing: -0.02em;
+}
+
+.lk-big {
+  color: var(--c);
+  font-size: 70px;
+  font-weight: 800;
+}
+
+.lk-big:not(.lk-big--word, [data-off]) > span {
+  padding-right: 0.06em;
+  background: linear-gradient(in oklch, var(--a) 18%, var(--b) 84%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 0 14px color-mix(in oklab, var(--b) 55%, transparent));
+}
+
+.lk-big small {
+  font: 700 0.3em/1 var(--ko);
+}
+
+.lk-big--word {
+  font: 700 30px/1.1 var(--ko);
+  color: var(--lk-soft);
+}
+
+.lk-numbers dd {
+  color: var(--lk-ink);
+  font-size: 32px;
+}
+
+.lk-line-count b {
+  color: var(--c);
+  font-size: 24px;
+}
+
+/* A day is dots here too: two in a row for each half hour. */
+.lk-bars {
+  height: 66px;
+}
+
+.lk-bars i:not([data-unknown]) {
+  background: linear-gradient(90deg, #4d423b 0 2px, transparent 2px 3px, #4d423b 3px 5px, transparent 5px) 1px 100% / 5px 2px no-repeat;
+  box-shadow: none;
+}
+
+.lk-bars b {
+  width: 5px;
+  flex: none;
+  border-radius: 0;
+  background: linear-gradient(var(--a), var(--b) 45%, var(--deep)) 0 100% / 100% 66px;
+  -webkit-mask: linear-gradient(90deg, #000 0 2px, transparent 2px 3px, #000 3px) 0 100%, repeating-linear-gradient(0deg, transparent 0 1px, #000 1px 3px) 0 100%;
+  -webkit-mask-composite: source-in;
+  mask: linear-gradient(90deg, #000 0 2px, transparent 2px 3px, #000 3px) 0 100%, repeating-linear-gradient(0deg, transparent 0 1px, #000 1px 3px) 0 100%;
+  mask-composite: intersect;
+}
+
+.lk-bars i:is(:last-child, :hover) b {
+  background: linear-gradient(#fff, var(--a));
+}
+
+.lk-card blockquote {
+  color: var(--lk-ink);
+  font-style: normal;
+}
+
+.lk-head .lk-face {
+  width: 88px;
+  height: 88px;
+  box-shadow: 0 0 34px 3px color-mix(in oklab, var(--b) 50%, transparent);
+}
+
+.lk-face img {
+  scale: 1.06;
+}
+
+/* How long the turn runs and what waits burn from yellow to red, as they do on the wall. */
+.lk-card[data-kind="keeper"] {
+  --a: #ffd23c;
+  --b: #ff5a2e;
+  --c: #ffcf7a;
+  --deep: #7c1f16;
+  --lamps: #3fc793, #b5d64a, #f7c526, #ff8a2e, #ff4a34;
+}
+
+/* Nobody burns while they rest. */
+.lk-card[data-kind="keeper"]:has(.lk-big--word) {
+  --b: #b98a55;
+  --lamps: #6b5340, #b98a55;
+}
+
+.lk-card[data-kind="flow"] {
+  --lk-accent: var(--c);
+}
+
+.lk-card .lk-switch {
+  background: #342b27;
+}
+
+.lk-card .lk-switch > span {
+  background: #8c8176;
+}
+
+.lk-card .lk-switch[aria-checked="true"] {
+  background: color-mix(in oklab, var(--b) 45%, #181311);
+}
+
+.lk-card .lk-switch[aria-checked="true"] > span {
+  background: radial-gradient(circle, #fff, var(--a) 60%);
+  box-shadow: 0 0 16px 2px var(--b);
+}
+
+.lk-press:not(:disabled) {
+  box-shadow: 0 0 26px color-mix(in oklab, var(--b) 40%, transparent);
+}
+
+.lk-lost {
+  color: #ff8068;
+}
+
+.lk-hung .lk-words {
+  background: #181311;
+  box-shadow: 0 0 0 4px #0a0909, 0 0 34px rgb(255 157 66 / 0.25);
+}

@@ -1,0 +1,192 @@
+/** Turns what the Lanes screen has read into what a look draws, and keeps its hands: the scene, the clock, the moves. */
+
+import { useSignal, type ReadonlySignal } from '@preact/signals-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { authSession } from '../../../core/auth'
+import { observerConnected, viewProvenance } from '../../../core/observer'
+import type { Observed } from '../../../core/resource-cache'
+import { html } from '../../../lib/html'
+import { nowMs1sSignal, useNowMs1sTicker } from '../../../lib/now-signal'
+import { hitlSourceStatus, hostDiskReading, pendingAsks } from '../../../shell/shell-state'
+import { isWaitingUnavailable } from '../../keepers/turn-context'
+import type { FlowRead } from '../lanes-flows-view'
+import type { PatchbayTransport } from '../patchbay-relay'
+import type { LookEntry } from './catalogue'
+import { keptFlowTints, tintFlows } from './flow-tints'
+import { laneMovesFor } from './lane-hand'
+import type { LaneMoves } from './lane-moves'
+import { useCandles } from './look-candles'
+import { LookFrame } from './look-frame'
+import { answerTroubles, flowTrouble, lineOf, sourceTrouble } from './look-line'
+import type { ReadUntil } from './look-parts'
+import { dressOf } from './look-picker'
+import type { LookFailure } from './look-stage'
+import { readScene, type SceneInput } from './read-scene'
+import { HALF_HOUR_SEC, type LanesScene } from './scene'
+
+/** Four scenes a second at most, however fast the turns report. */
+const SCENE_EVERY_MS = 250
+
+export interface LookRoomProps extends Pick<SceneInput, 'turns' | 'tasks'> {
+  readonly look: LookEntry
+  /** Null until they were read once. */
+  readonly keepers: SceneInput['keepers'] | null
+  /** How the reads behind `keepers`, `turns` and `tasks` went. */
+  readonly reads: { readonly keepers: Observed<unknown>; readonly turns: Observed<unknown>; readonly tasks: Observed<unknown> }
+  readonly flowRead: FlowRead
+  /** Unix seconds when the flows that are shown were read. */
+  readonly flowsReadAt: number
+  /** The newest ask for the flows, the newest one that was answered, and one more. */
+  readonly flowsAsked: number
+  readonly flowsAnswered: number
+  readonly askFlows: () => void
+  readonly transport: PatchbayTransport
+  readonly isAdmin: boolean
+  readonly canWrite: boolean
+  /** Whose each personal Keeper is, as an account id. */
+  readonly keeperOwners: ReadonlyMap<string, string>
+  readonly onFail: (why: LookFailure) => void
+}
+
+/** Asks the tab's one reader of the flows for a read that starts now, and waits for its end. */
+function useFlowReread(asked: number, answered: number, ask: () => void): () => Promise<void> {
+  const newest = useRef(asked)
+  const waits = useRef<readonly { readonly past: number; readonly done: () => void }[]>([])
+  useEffect(() => {
+    newest.current = asked
+    for (const wait of waits.current) if (answered > wait.past) wait.done()
+    waits.current = waits.current.filter((wait) => answered <= wait.past)
+  }, [asked, answered])
+  return useCallback(() => new Promise((done) => {
+    waits.current = [...waits.current, { past: newest.current, done }]
+    ask()
+  }), [ask])
+}
+
+type ReadFacts = Omit<SceneInput, 'laying' | 'tints' | 'nowSec'>
+type Known = Pick<SceneInput, 'keepersUntil' | 'flowsUntil' | 'flowAgesHold'>
+
+function useScene(facts: ReadFacts, moves: LaneMoves, nowSec: number): ReadonlySignal<LanesScene> {
+  const latest = useRef({ ...facts, nowSec })
+  latest.current = { ...facts, nowSec }
+  const read = (before: LanesScene | null) => {
+    const { patches } = latest.current
+    if (patches !== null) keptFlowTints.value = tintFlows(keptFlowTints.peek(), patches.patches.map(({ id }) => id))
+    return readScene({ ...latest.current, laying: moves.laying.peek(), tints: keptFlowTints.peek() }, before)
+  }
+  const [first] = useState(() => read(null))
+  const scene = useSignal(first)
+  const pace = useRef<{ builtAt: number; timer: ReturnType<typeof setTimeout> | null }>({ builtAt: performance.now(), timer: null })
+  const halfHour = Math.floor(nowSec / HALF_HOUR_SEC)
+  const laying = moves.laying.value
+
+  // The flows come seldom, and a hand that changed one looks for it: they are drawn before their move ends.
+  const drawn = useRef(facts.patches)
+  useLayoutEffect(() => {
+    if (drawn.current === facts.patches) return
+    drawn.current = facts.patches
+    pace.current.builtAt = performance.now()
+    scene.value = read(scene.peek())
+  }, [facts.patches])
+  useEffect(() => {
+    const { current: at } = pace
+    if (at.timer !== null) return
+    at.timer = setTimeout(() => {
+      at.timer = null
+      at.builtAt = performance.now()
+      scene.value = read(scene.peek())
+    }, Math.max(0, at.builtAt + SCENE_EVERY_MS - performance.now()))
+  }, [facts.keepers, facts.turns, facts.tasks, facts.patches, facts.asks, facts.diskPct, facts.reader, facts.keepersUntil, facts.flowsUntil, facts.flowAgesHold, halfHour])
+  useEffect(() => () => { if (pace.current.timer !== null) clearTimeout(pace.current.timer) }, [])
+  // A line that was let go stays where the hand left it, so this one does not wait for its turn.
+  useLayoutEffect(() => { if (scene.peek().laying !== laying) scene.value = { ...scene.peek(), laying } }, [scene, laying])
+  return scene
+}
+
+/** Up to when an answer holds: null while it follows the server, then the last time it did or was read. */
+function useUntil(follows: boolean, nowSec: number, readAt: number): number | null {
+  const followed = useRef(0)
+  if (follows) followed.current = nowSec
+  return follows ? null : Math.max(followed.current, readAt)
+}
+
+const readAtOf = (read: Observed<unknown>) => (read.kind === 'value' ? read.updatedAt / 1000 : 0)
+const isCurrent = (read: Observed<unknown>) => read.kind === 'value' && read.refreshError === undefined
+
+export function LookRoom(props: LookRoomProps) {
+  const { flowRead, flowsReadAt, reads, keepers } = props
+  useNowMs1sTicker()
+  const nowSec = Math.floor(nowMs1sSignal.value / 1000)
+  // Back on the line, each source says for itself whether it was read again.
+  const cut = viewProvenance.value === 'STREAM_GAP' && !observerConnected.value
+  const flowsCurrent = flowRead.kind === 'value' && flowRead.refreshError === null
+  const cutUntil = useUntil(!cut, nowSec, 0)
+  const keepersUntil = useUntil(!cut && isCurrent(reads.keepers), nowSec, readAtOf(reads.keepers))
+  const flowsUntil = useUntil(!cut && flowsCurrent, nowSec, flowsReadAt)
+  const tasksUntil = useUntil(!cut && isCurrent(reads.tasks), nowSec, readAtOf(reads.tasks))
+
+  // What may have ended by now stands still. A turn that was not read has no beginning, so nothing else has to stop.
+  const now = cutUntil === null ? nowSec : Math.max(cutUntil, readAtOf(reads.keepers), readAtOf(reads.turns), flowsReadAt)
+  const clock = useSignal(now)
+  useLayoutEffect(() => { clock.value = now }, [clock, now])
+
+  const askStatus = hitlSourceStatus.value.asks
+  const askRows = pendingAsks.value
+  const patches = flowRead.kind === 'value' ? flowRead.snapshot : null
+  // The server reads the queues of all Keepers at once, so one of them speaks for all.
+  const queue = props.turns === 'live' ? keepers?.map(({ waiting_summary }) => waiting_summary).find(isWaitingUnavailable) : undefined
+  const line = lineOf(cutUntil === 0 ? 'unknown' : cutUntil, [
+    ...sourceTrouble('Keeper', reads.keepers, keepersUntil),
+    // Turns wait for the roster: without it their own trouble is not known yet.
+    ...sourceTrouble('턴', reads.turns, null),
+    ...flowTrouble(flowRead, flowsUntil),
+    ...(askStatus.kind === 'ok' || askStatus.kind === 'unread' ? [] : [{ name: '질문', why: askStatus.message, since: null }]),
+    ...sourceTrouble('작업', reads.tasks, tasksUntil),
+    ...answerTroubles(patches, queue === undefined ? null : queue.reason ?? ''),
+  ], nowSec)
+
+  // After a while who works, and for how long something waits, is not what it was when the connection ended.
+  const old = nowSec - now >= HALF_HOUR_SEC
+  const asksRead = askStatus.kind === 'ok' || askRows.length > 0
+  const asks = useMemo(
+    () => (asksRead ? askRows.map(({ prompt, ...ask }) => ({ ...ask, promptSummary: prompt, askedAt: old ? null : ask.askedAt })) : null),
+    [asksRead, askRows, old],
+  )
+  const known: Known = { keepersUntil, flowsUntil, flowAgesHold: cut ? !old : flowsCurrent }
+  return html`
+    ${line !== null && html`<p className="lk-line" role="status" data-testid="lanes-look-line" title=${line.title || undefined}>${line.text}</p>`}
+    ${keepers === null
+      // A look counts the Keepers it is given. Before they are read it would say that there are none.
+      ? html`<div className="lk-frame" style=${dressOf(props.look)}></div>`
+      : html`<${OpenRoom} ...${props} turns=${old ? 'unseen' : props.turns} keepers=${keepers} asks=${asks} clock=${clock} nowSec=${nowSec} known=${known} />`}
+  `
+}
+
+function OpenRoom(props: LookRoomProps & Pick<SceneInput, 'keepers' | 'asks' | 'nowSec'> & {
+  readonly clock: ReadonlySignal<number>
+  readonly known: Known
+}) {
+  const { flowRead, transport, asks, clock, keepers, turns, tasks } = props
+  const patches = flowRead.kind === 'value' ? flowRead.snapshot : null
+  const { isAdmin, canWrite, keeperOwners } = props
+  const reread = useFlowReread(props.flowsAsked, props.flowsAnswered, props.askFlows)
+  const moves = useMemo(() => laneMovesFor(transport), [transport])
+  const names = keepers.map(({ name }) => name).join('\n')
+  useLayoutEffect(
+    () => moves.know({ patches, isAdmin, canWrite, keeperOwners, keepers: new Set(names.split('\n')) }),
+    [moves, patches, isAdmin, canWrite, keeperOwners, names],
+  )
+  useLayoutEffect(() => moves.join(reread), [moves, reread])
+
+  const diskPct = hostDiskReading.value?.filesystem?.capacityPercent ?? null
+  const session = authSession.value
+  const reader = session.kind === 'signed_in' ? session.accountId : null
+  const candles = useCandles(keepers)
+  const { keepersUntil, flowsUntil } = props.known
+  const until = useMemo<ReadUntil>(() => ({ keepers: keepersUntil, flows: flowsUntil }), [keepersUntil, flowsUntil])
+  const scene = useScene({ keepers, turns, tasks, patches, asks, diskPct, reader, ...props.known }, moves, props.nowSec)
+
+  return html`
+    <${LookFrame} look=${props.look} scene=${scene} clock=${clock} candles=${candles} moves=${moves} canWrite=${canWrite} until=${until} onFail=${props.onFail} />
+  `
+}

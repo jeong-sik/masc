@@ -11,6 +11,7 @@ import { gqlKeeperAsk, gqlKeeperAsksListData, isKeeperAsksOpenRead } from '../te
 import { stillClock } from '../test-support/still-clock'
 import { FastApprovalStrip } from './fast-approval-strip'
 import {
+  asksOnStage,
   pendingApprovals,
   pendingAsks,
   refreshPendingHitl,
@@ -572,5 +573,44 @@ describe('a question on the line under the top bar', () => {
     expect(pendingApprovals.value).toEqual([])
     expect(form()).toBe(panel)
     expect(button('배포', panel)?.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('leaves the questions to a look that shows them, keeps the approvals, and has all back when the look is gone', async () => {
+    const lookShows = (epoch: number | null) => act(() => { asksOnStage.value = epoch === null ? null : { epoch } })
+    await show(ask())
+    await press(button('배포', await openForm()))
+    await lookShows(sessionEpoch.peek())
+    expect(line()).toBeNull()
+    expect(form()).toBeNull()
+    await key(document.body, SHIFT_J)
+    expect(form()).toBeNull()
+    expect(currentRoute.value.path).toBe(SCREEN)
+
+    const approval = {
+      approvalId: 'ap-1', keeper: 'librarian', toolCallId: 'tc-1', tool: 'bash', args: '{}', question: 'Run it?',
+      because: '', askedAt: 1_700_000_000, timeoutSec: 300, workspaceId: 'default', pushedToOperator: null,
+      viewerCanAnswer: true, revision: 'ap-1:1',
+    }
+    act(() => { pendingApprovals.value = [approval] })
+    expect(line()?.textContent).toContain('bash')
+    expect(form()).toBeNull()
+    act(() => { pendingApprovals.value = [] })
+
+    await lookShows(sessionEpoch.peek() - 1)
+    expect(form()).not.toBeNull()
+    await lookShows(null)
+    expect(button('배포', form())?.getAttribute('aria-pressed')).toBe('true')
+    expect(posted).toEqual([])
+  })
+
+  it('tells a refused answer in a toast when a look has come meanwhile', async () => {
+    const answers = holdAnswers()
+    await show(ask())
+    await press(button('배포'))
+    await press(button('보내기'))
+    await act(() => { asksOnStage.value = { epoch: sessionEpoch.peek() } })
+    await answers.refuse('ask-1')
+    expect(line()).toBeNull()
+    expect(tones()).toEqual(['error'])
   })
 })

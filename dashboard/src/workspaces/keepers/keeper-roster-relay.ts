@@ -14,7 +14,7 @@ import { err, ok, type Result } from '../../lib/result'
 import { type ApiError, decodeFailed } from '../../core/transport'
 import { readCandleAccountRevision } from '../../lib/candle-observation'
 import { isKeeperEquipment, type KeeperEquipment } from '../../lib/keeper-portrait'
-import { decodeRecentTurns } from './turn-context'
+import { decodeValidatedTurnSlots, sumTurnSlots } from './turn-context'
 import type { KeeperOwnership, KeeperPreparationRequirement, KeeperRosterItem } from './types'
 import { isRecord } from '../../lib/type-guards'
 import { asFiniteNumber, asNonEmptyString, asSafeInt, parseJsonOrNull } from '../../lib/json-coerce'
@@ -330,8 +330,8 @@ export function mapRelayKeeperRosterPage(
         const lf = row.lastFailure && asNonEmptyString(row.lastFailure.cause)
           ? { cause: asNonEmptyString(row.lastFailure.cause)!, at_unix: asFiniteNumber(row.lastFailure.atUnix) }
           : null
-        const turnsBreakdown = row.recentTurns
-          ? decodeRecentTurns({
+        const recentTurns = row.recentTurns
+          ? decodeValidatedTurnSlots({
               known_since: row.recentTurns.knownSince,
               slots: row.recentTurns.slots.map((slot) => ({
                 starts_at: slot.startsAt,
@@ -346,6 +346,7 @@ export function mapRelayKeeperRosterPage(
               })),
             })
           : null
+        const turnsBreakdown = recentTurns === null ? null : sumTurnSlots(recentTurns.slots)
         const turns24h = turnsBreakdown === null
           ? null
           : turnsBreakdown.ok + turnsBreakdown.rested + turnsBreakdown.failed
@@ -392,6 +393,7 @@ export function mapRelayKeeperRosterPage(
           directory_issue: null,
           turns_24h: turns24h,
           turns_24h_breakdown: turnsBreakdown,
+          recent_turns: recentTurns,
           candle_balance_milli: row.candleBalanceMilli ?? null,
           candle_account_revision: readCandleAccountRevision(row.candleAccountRevision),
           portrait_equipment: portraitRes.value,

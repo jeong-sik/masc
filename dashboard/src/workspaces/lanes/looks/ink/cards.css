@@ -1,0 +1,201 @@
+/* The cards over the painting are of the same paper: a torn sheet, and for a question the scroll it was written on. */
+
+.lk-card,
+.lk-hung {
+  --lk-ground: #f3efe4;
+  --lk-ink: #221d19;
+  --lk-soft: #554c41;
+  --lk-accent: #a5271a;
+  --lk-card: #ebe6da;
+  --lk-touch: rgb(74 58 38 / 0.1);
+  --lk-touch-on: rgb(74 58 38 / 0.2);
+  --pigment: #a98a5e;
+  --brush: 'look-ink-brush', 'Nanum Myeongjo', AppleMyungjo, serif;
+  --pen: 'look-ink-pen', 'Nanum Myeongjo', AppleMyungjo, serif;
+  --print: 'Nanum Myeongjo', AppleMyungjo, 'Batang', serif;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='360'%3E%3Cfilter id='g' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.012 .035' numOctaves='5' seed='4' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .36 0 0 0 0 .29 0 0 0 0 .2 .9 0 0 0 -.4'/%3E%3C/filter%3E%3Cfilter id='f' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='2' seed='9' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .3 0 0 0 0 .25 0 0 0 0 .18 0 .5 0 0 -.19'/%3E%3C/filter%3E%3Crect width='360' height='360' filter='url(%23g)' opacity='.5'/%3E%3Crect width='360' height='360' filter='url(%23f)' opacity='.6'/%3E%3Cg fill='none' stroke='%23fff' stroke-opacity='.75' stroke-width='1.1'%3E%3Cpath d='M20 60q40 -34 90 6t70 20'/%3E%3Cpath d='M210 30q-20 60 40 80t60 60'/%3E%3Cpath d='M60 210q60 -20 80 40t-40 70'/%3E%3Cpath d='M230 250q50 10 90 -20'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+.lk-card {
+  --fs-12: 13px;
+  --fs-13: 14px;
+  --fs-14: 15px;
+  padding: 10px 14px 12px;
+  border: 18px solid transparent;
+  border-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='420' height='420'%3E%3Cfilter id='t' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.05' numOctaves='4' seed='11' result='n'/%3E%3CfeDisplacementMap in='SourceGraphic' in2='n' scale='11' xChannelSelector='R' yChannelSelector='G' result='p'/%3E%3CfeMorphology in='p' operator='erode' radius='2.2' result='e'/%3E%3CfeGaussianBlur in='e' stdDeviation='1.2' result='b'/%3E%3CfeFlood flood-color='%23fbf8f0'/%3E%3CfeComposite in2='p' operator='in' result='lip'/%3E%3CfeFlood flood-color='%23ebe6da'/%3E%3CfeComposite in2='b' operator='in' result='sheet'/%3E%3CfeMerge%3E%3CfeMergeNode in='lip'/%3E%3CfeMergeNode in='sheet'/%3E%3C/feMerge%3E%3C/filter%3E%3Crect x='9' y='9' width='402' height='402' fill='%23fff' filter='url(%23t)'/%3E%3C/svg%3E") 18 fill / 18px;
+  border-radius: 0;
+  background: var(--grain) local;
+  background-clip: padding-box;
+  box-shadow: none;
+  filter: drop-shadow(0 2px 2px rgb(44 32 20 / 0.32)) drop-shadow(0 16px 26px rgb(44 32 20 / 0.4));
+  font-family: var(--print);
+}
+
+.lk-card h2 {
+  font: 400 29px/1.05 var(--pen);
+}
+
+.lk-card strong,
+.lk-owner,
+.lk-off,
+.lk-card .lk-now > p:first-child:not(.lk-soft) {
+  font-family: var(--pen);
+  font-size: 18px;
+  font-weight: 400;
+}
+
+/* Numbers are written with the wide brush, and their ink ran a little. */
+:is(.lk-big, .lk-numbers dd, .lk-line-count b) {
+  font-family: var(--brush);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.lk-big {
+  font-size: 118px;
+  line-height: 0.74;
+  text-shadow: 0 0 7px color-mix(in srgb, var(--pigment) 55%, transparent), 0 0 1px currentcolor;
+}
+
+.lk-big small {
+  font: 400 24px/1 var(--pen);
+  text-shadow: none;
+}
+
+.lk-big--word {
+  font: 400 34px/1.1 var(--pen);
+  text-shadow: none;
+}
+
+.lk-numbers dd {
+  font-size: 50px;
+  line-height: 0.86;
+}
+
+.lk-numbers dd[data-unknown] {
+  font: 400 24px/1.7 var(--pen);
+}
+
+.lk-line-count b {
+  font-size: 34px;
+  line-height: 0.9;
+}
+
+.lk-card blockquote {
+  font-family: var(--pen);
+  font-size: 17px;
+  font-style: normal;
+}
+
+/* A Keeper stands on the bank of the lake. */
+.lk-head .lk-face {
+  width: 84px;
+  height: 84px;
+  border-radius: 46% 54% 52% 48% / 52% 47% 53% 48%;
+  box-shadow: 0 0 12px 3px color-mix(in srgb, var(--pigment) 45%, transparent);
+}
+
+.lk-faces .lk-face + .lk-face {
+  box-shadow: 0 0 0 2px var(--lk-card);
+}
+
+/* Strokes of the brush, wet at the top. */
+.lk-bars b {
+  border-radius: 44% 56% 2px 1px / 5px 4px 1px 2px;
+  background: linear-gradient(color-mix(in srgb, var(--pigment) 60%, #17110d), var(--pigment) 9px, color-mix(in srgb, var(--pigment) 62%, var(--lk-card)));
+}
+
+.lk-bars i:is(:last-child, :hover) b {
+  background: linear-gradient(#17110d, color-mix(in srgb, var(--pigment) 70%, #17110d) 9px, var(--pigment));
+}
+
+/* The mountain of the flow stands over its card, its foot in the mist. */
+.lk-card[data-kind="flow"]::before {
+  content: '';
+  flex: none;
+  height: 92px;
+  margin: -14px -16px -20px;
+  background: linear-gradient(#17110d 6%, color-mix(in srgb, var(--pigment) 80%, #17110d) 34%, var(--pigment) 58%, color-mix(in srgb, var(--pigment) 70%, #fff));
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 440 90' preserveAspectRatio='none'%3E%3Cfilter id='r' x='0' y='0' width='1' height='1.1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.06' numOctaves='3' seed='6'/%3E%3CfeDisplacementMap in='SourceGraphic' scale='7' xChannelSelector='R' yChannelSelector='G'/%3E%3C/filter%3E%3ClinearGradient id='f' x2='0' y2='1'%3E%3Cstop offset='.45' stop-color='%23fff'/%3E%3Cstop offset='1' stop-color='%23fff' stop-opacity='0'/%3E%3C/linearGradient%3E%3Cpath filter='url(%23r)' fill='url(%23f)' d='M0 90V62C14 52 26 40 40 38 52 38 60 52 72 58 88 40 104 14 128 10 150 8 160 34 176 52 188 44 196 34 208 34 222 34 230 50 246 58 268 34 286 22 304 22 326 24 338 46 354 56 368 46 380 40 392 42 410 46 426 58 440 62V90Z'/%3E%3C/svg%3E") 0 0 / 100% 100%;
+  opacity: 0.94;
+}
+
+.lk-card[data-kind="flow"] h2 {
+  font: 400 40px/0.92 var(--brush);
+}
+
+.lk-card[data-kind="flow"]:has(.lk-big[data-off]) {
+  --pigment: #a7a49b;
+}
+
+/* A drop of the pigment that is there, or the dry ring that it left. */
+.lk-switch {
+  align-self: center;
+  border-radius: 17px 15px 18px 14px / 15px 18px 14px 17px;
+  background: linear-gradient(97deg, rgb(34 29 25 / 0.3), rgb(34 29 25 / 0.16) 60%, rgb(34 29 25 / 0.24));
+}
+
+.lk-switch[aria-checked="true"] {
+  background: linear-gradient(97deg, color-mix(in srgb, var(--pigment) 55%, transparent), color-mix(in srgb, var(--pigment) 28%, transparent) 60%, color-mix(in srgb, var(--pigment) 50%, transparent));
+}
+
+.lk-switch > span {
+  border-radius: 48% 52% 46% 54% / 53% 46% 54% 47%;
+  background: radial-gradient(closest-side, var(--lk-ground) 66%, #5f564a 74% 90%, transparent);
+}
+
+.lk-switch[aria-checked="true"] > span {
+  background: radial-gradient(circle at 42% 38%, color-mix(in srgb, var(--pigment) 82%, #fff), var(--pigment) 45%, color-mix(in srgb, var(--pigment) 55%, #17110d) 88%);
+  box-shadow: 0 0 7px color-mix(in srgb, var(--pigment) 70%, transparent);
+}
+
+/* What is done is sealed. */
+:is(.lk-press, .lk-ask .btn-primary):not(:disabled) {
+  border: 0;
+  border-radius: 6px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='48' preserveAspectRatio='none' viewBox='0 0 160 48'%3E%3Cfilter id='s' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.12' numOctaves='3' seed='3' result='n'/%3E%3CfeDisplacementMap in='SourceGraphic' in2='n' scale='5' xChannelSelector='R' yChannelSelector='G'/%3E%3C/filter%3E%3Crect x='3' y='3' width='154' height='42' rx='4' fill='%23b92a1c' filter='url(%23s)'/%3E%3C/svg%3E") 0 0 / 100% 100%;
+  color: #fdf8ec;
+  font: 800 16px/1 var(--print);
+}
+
+:is(.lk-press, .lk-ask .btn-primary):hover:not(:disabled) {
+  background-color: transparent;
+  filter: brightness(0.88);
+}
+
+:is(.lk-press:disabled, .lk-quiet, .lk-link, .lk-field, .lk-keepers button, .lk-options button, .lk-ask .wk-input) {
+  border-radius: 13px 9px 14px 8px / 9px 13px 8px 12px;
+  font-family: var(--print);
+}
+
+/* It covers what scrolls under it with the same sheet. */
+.lk-card > .lk-foot {
+  margin-inline: -14px;
+  padding-inline: 14px;
+}
+
+.lk-card[data-kind="ask"] {
+  --lk-card: #f1ece0;
+  padding: 14px 22px 16px;
+  border-width: 30px 16px;
+  border-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='420' height='420'%3E%3Cdefs%3E%3ClinearGradient id='r' x2='0' y2='1'%3E%3Cstop stop-color='%23b9b09e'/%3E%3Cstop offset='.22' stop-color='%23fdfaf2'/%3E%3Cstop offset='.62' stop-color='%23e9e2d2'/%3E%3Cstop offset='1' stop-color='%23998f7c'/%3E%3C/linearGradient%3E%3ClinearGradient id='k' x2='0' y2='1'%3E%3Cstop stop-color='%233a2a1f'/%3E%3Cstop offset='.3' stop-color='%23a5764a'/%3E%3Cstop offset='1' stop-color='%2324170f'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='12' y='14' width='396' height='392' fill='%23f1ece0'/%3E%3Crect x='12' y='26' width='396' height='4' fill='%236b5a40' opacity='.16'/%3E%3Crect x='12' y='390' width='396' height='4' fill='%236b5a40' opacity='.12'/%3E%3Crect x='1' y='7' width='418' height='14' rx='4' fill='url(%23k)'/%3E%3Crect x='1' y='399' width='418' height='14' rx='4' fill='url(%23k)'/%3E%3Crect x='8' y='2' width='404' height='24' rx='3' fill='url(%23r)'/%3E%3Crect x='8' y='394' width='404' height='24' rx='3' fill='url(%23r)'/%3E%3C/svg%3E") 30 16 fill / 30px 16px;
+}
+
+.lk-ask .wk-section > div > .wk-prose {
+  font: 400 21px/1.45 var(--pen);
+}
+
+.lk-ask .wk-chip,
+.lk-ask .wk-ask-choice-card {
+  border-radius: 15px 10px 16px 9px / 10px 15px 9px 14px;
+}
+
+.lk-hung .lk-words {
+  border: 0;
+  border-radius: 1px;
+  background: #f4efe3;
+  color: var(--lk-ink);
+  font: 400 17px/1.3 var(--pen);
+  rotate: -1.2deg;
+  box-shadow: 1px 3px 7px rgb(58 47 34 / 0.28), 0 0 1px rgb(58 47 34 / 0.4);
+}

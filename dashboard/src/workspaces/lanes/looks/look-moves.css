@@ -1,0 +1,133 @@
+/* The question of a move, and what came of one. */
+
+/* ── What a move asks ─────────────────────────────────────────────── */
+
+.lk-senders {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.lk-senders section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.lk-senders h3 {
+  color: var(--lk-soft);
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.lk-options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.lk-options button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  width: 100%;
+  min-height: 52px;
+  padding: var(--sp-2) var(--sp-4);
+  border: 0;
+  border-radius: 12px;
+  background: var(--lk-touch);
+  color: var(--lk-ink);
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: start;
+  cursor: pointer;
+}
+
+.lk-options small {
+  display: block;
+  color: var(--lk-soft);
+  font-size: var(--fs-12);
+}
+
+.lk-options button:hover {
+  background: var(--lk-touch-on);
+}
+
+/* A box to tick, so that nobody takes the options for buttons that act. */
+.lk-options button[role="checkbox"] {
+  position: relative;
+  padding-inline-start: 52px;
+}
+
+.lk-options button[role="checkbox"]::before {
+  content: '';
+  position: absolute;
+  inset-block-start: calc(50% - 11px);
+  inset-inline-start: var(--sp-4);
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: var(--lk-touch-on);
+  color: var(--lk-ground);
+  font-size: var(--fs-14);
+  line-height: 22px;
+  text-align: center;
+}
+
+.lk-options button[aria-checked="true"] {
+  background: var(--lk-touch-on);
+}
+
+.lk-options button[aria-checked="true"]::before {
+  content: '✓';
+  background: var(--lk-accent);
+}
+
+/* Many options stand side by side, so that all of them are in sight. */
+.lk-card:has(.lk-senders[data-many]) {
+  width: 460px;
+}
+
+.lk-senders[data-many] .lk-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+/* ── What came of a move ──────────────────────────────────────────── */
+
+.lk-words {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  color: var(--lk-ink);
+  font-weight: 600;
+}
+
+.lk-words > p {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  margin: 0;
+  line-height: 1.35;
+}
+
+.lk-words b {
+  color: var(--lk-soft);
+  font-size: var(--fs-12);
+}
+
+.lk-hung .lk-words {
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
+  min-height: 40px;
+  border-radius: 28px;
+  background: var(--lk-card);
+  box-shadow: 0 12px 36px oklch(0 0 0 / 0.5);
+  font-size: var(--fs-14);
+  animation: lk-arrive var(--t-fast) var(--ease-out);
+}
+
+.lk-hung .lk-words:not(:has(button)) {
+  padding-inline-end: var(--sp-4);
+}

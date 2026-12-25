@@ -191,7 +191,10 @@ function stylesheets(dir: string): string[] {
   })
 }
 
-/** Every style rule under `root`, each named by its path from `root`. */
+/** The stylesheet of a Lanes look (SPEC 4.3). It is put into the shadow root of that look only, so no other screen wears it. */
+const LOOK_STYLESHEET = /(?:^|\/)workspaces\/lanes\/looks\/([a-z-]+)\/\1\.css$/
+
+/** Every style rule under `root` that reaches the page itself, each named by its path from `root`. */
 export function stylesheetRules(root: string): Rule[] {
-  return stylesheets(root).flatMap((file) => rulesFromText(readFileSync(file, 'utf8'), relative(root, file)))
+  return stylesheets(root).filter((file) => !LOOK_STYLESHEET.test(file)).flatMap((file) => rulesFromText(readFileSync(file, 'utf8'), relative(root, file)))
 }

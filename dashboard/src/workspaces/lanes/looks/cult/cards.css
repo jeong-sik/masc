@@ -1,0 +1,238 @@
+/* The cards over the hall: bone slips cut out with the same thick ink. A flow bleeds over the top of its card. */
+
+.lk-card,
+.lk-hung {
+  --ink: #1b0512;
+  --bone: #fae8c8;
+  --blood: #d8112f;
+  --lk-ground: #fff0d2;
+  --lk-ink: #2a0b1c;
+  --lk-soft: #7a3f4c;
+  --lk-accent: #b50e2a;
+  --lk-card: var(--bone);
+  --lk-touch: #8e163822;
+  --lk-touch-on: #8e163840;
+  --number: 'look-cult-number', 'AppleMyungjo', serif;
+  --name: 'look-cult-name', 'look-cult-korean', 'Apple SD Gothic Neo', sans-serif;
+  --loud: 'look-cult-korean', 'Apple SD Gothic Neo', sans-serif;
+  font-family: 'look-cult-small', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+  font-synthesis: none;
+}
+
+.lk-card {
+  border-radius: 18px 24px 17px 26px;
+  box-shadow: 0 0 0 5px var(--ink), 0 9px 0 5px var(--ink);
+}
+
+.lk-card h2 {
+  font: 700 27px/1.1 var(--name);
+  color: #8e1638;
+}
+
+.lk-now > p:first-child:not(.lk-soft) {
+  font: 800 17px/1.4 var(--loud);
+}
+
+:is(.lk-big, .lk-numbers dd, .lk-line-count b) {
+  font-family: var(--number);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.lk-big {
+  font-size: 76px;
+  line-height: 0.85;
+}
+
+.lk-big small {
+  font: 800 21px/1 var(--loud);
+}
+
+.lk-card .lk-big--word {
+  font: 800 30px/1.1 var(--loud);
+}
+
+.lk-line-count b {
+  font-size: 26px;
+  line-height: 1;
+}
+
+.lk-card blockquote {
+  font-style: normal;
+}
+
+.lk-bars b {
+  border-radius: 3px 5px 0 0;
+  background: var(--lk-accent);
+  opacity: 0.72;
+}
+
+.lk-bars i:is(:last-child, :hover) b {
+  opacity: 1;
+}
+
+/* A Keeper stands in their arch, and what waits hangs from it as in the hall. */
+.lk-head .lk-face {
+  width: 88px;
+  height: 100px;
+  margin: 4px 6px 0 4px;
+  border-radius: 50% 50% 14px 12px / 56% 56% 12px 14px;
+  background: linear-gradient(#a3123a, #4a0f3c);
+  box-shadow: 0 0 0 4px var(--ink);
+  color: var(--bone);
+}
+
+.lk-numbers {
+  align-items: flex-end;
+}
+
+.lk-numbers > div:first-child {
+  position: relative;
+  isolation: isolate;
+  min-width: 78px;
+  box-sizing: border-box;
+  align-items: center;
+  margin: 4px 8px 4px 4px;
+  padding: 9px 12px 26px;
+  color: var(--lk-ground);
+}
+
+.lk-numbers > div:first-child::before,
+.lk-numbers > div:first-child::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, transparent 0 16px, #1b051240 16px 20px), var(--blood);
+  mask: radial-gradient(farthest-side at 50% 0, #000 97%, transparent) 0 100% / 25% 18px repeat-x, linear-gradient(#000 0 0) 0 0 / 100% calc(100% - 17px) no-repeat;
+}
+
+.lk-numbers > div:first-child::before {
+  inset: -4px;
+  background: var(--ink);
+}
+
+.lk-numbers > div:first-child :is(dt, dd) {
+  color: inherit;
+}
+
+.lk-numbers dt {
+  font-weight: 600;
+}
+
+.lk-numbers dd {
+  font-size: 34px;
+  line-height: 1;
+}
+
+.lk-numbers dd[data-unknown] {
+  font: 800 20px/1.7 var(--loud);
+}
+
+/* The wax of a flow, with an ink line below its drips. */
+.lk-card[data-kind="flow"] .lk-head {
+  --drips: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 440 44' preserveAspectRatio='none'%3E%3Cpath d='M0 0H440V13C434 12 430 14 430 21 430 31 412 31 412 20 412 10 390 8 384 14 380 18 381 28 372 28 362 28 364 12 354 9 330 3 306 7 296 10 288 13 291 38 279 38 267 38 270 14 260 10 238 4 212 6 196 9 188 11 190 23 181 23 172 23 174 9 164 7 140 3 112 6 100 9 90 12 94 33 82 33 70 33 73 12 62 10 52 8 50 19 42 19 34 19 34 9 24 10 14 11 18 28 9 28 2 28 3 18 0 16Z'/%3E%3C/svg%3E") 0 0 / 100% 100%;
+  position: relative;
+  flex: none;
+  min-height: 60px;
+  margin: calc(var(--sp-5) * -1) calc(var(--sp-5) * -1) 26px;
+  padding: 18px var(--sp-5) 8px;
+  background: radial-gradient(130% 90px at 22% 0, var(--light), transparent 80%), var(--wax);
+}
+
+.lk-card[data-kind="flow"] .lk-head::before,
+.lk-card[data-kind="flow"] .lk-head::after {
+  content: '';
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 38px;
+  margin-top: -1px;
+  background: var(--wax);
+  mask: var(--drips);
+  pointer-events: none;
+}
+
+.lk-card[data-kind="flow"] .lk-head::before {
+  height: 44px;
+  background: var(--ink);
+}
+
+.lk-card[data-kind="flow"] .lk-head :is(h2, p) {
+  color: var(--ink);
+}
+
+.lk-card[data-kind="flow"] h2 {
+  font: 800 24px/1.2 var(--loud);
+}
+
+.lk-card[data-kind="flow"]:has(.lk-big[data-off]) .lk-head {
+  --light: #b9aebf;
+  --wax: #9a8fa3;
+}
+
+/* A moon that is full, or out. */
+.lk-switch {
+  background: var(--ink);
+}
+
+.lk-card[data-kind="flow"] .lk-switch {
+  align-self: center;
+}
+
+.lk-switch > span {
+  background: #6f6479;
+}
+
+.lk-switch[aria-checked="true"] {
+  background: var(--ink);
+}
+
+.lk-switch[aria-checked="true"] > span {
+  background: radial-gradient(circle at 36% 32%, #fff 0 14%, var(--light) 18% 52%, var(--wax) 56%);
+}
+
+/* Pressed blood wax. */
+:is(.lk-press, .lk-ask .btn-primary):not(:disabled) {
+  border-radius: 15px 12px 16px 11px;
+  background: var(--blood);
+  box-shadow: 0 4px 0 #6d0a20;
+  color: var(--lk-ground);
+  font: 800 16px/1 var(--loud);
+}
+
+.lk-press:hover:not(:disabled) {
+  background: #b50e2a;
+}
+
+:is(.lk-quiet, .lk-link) {
+  border-radius: 13px 15px 12px 16px;
+}
+
+/* The parchment of the hall, unrolled. */
+.lk-card[data-kind="ask"] {
+  padding-inline: 42px;
+  background:
+    linear-gradient(90deg, #cf9f70, #e2b98c 60%, transparent 62%) 0 0 / 26px 100% no-repeat,
+    linear-gradient(270deg, #d9b181, #ebcfa4 60%, transparent 62%) 100% 0 / 26px 100% no-repeat,
+    var(--bone);
+}
+
+.lk-ask .wk-section > div > .wk-prose {
+  font: 800 19px/1.45 var(--loud);
+}
+
+.lk-ask .wk-chip[aria-pressed="true"],
+.lk-ask .wk-ask-choice-card[data-selected="true"] {
+  box-shadow: 0 4px 0 #6d0a20;
+}
+
+.lk-ask .wk-ask-choice-card[data-selected="true"] .wk-chip {
+  box-shadow: none;
+}
+
+.lk-hung .lk-words {
+  border-radius: 15px 18px 14px 19px;
+  background: var(--bone);
+  color: var(--ink);
+  box-shadow: 0 0 0 4px var(--ink);
+}

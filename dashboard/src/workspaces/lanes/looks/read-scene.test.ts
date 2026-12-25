@@ -1,0 +1,311 @@
+import { describe, expect, it } from 'vitest'
+import type { OpenKeeperAsk } from '../../../api/keeper-asks-read'
+import { keeperRosterRows } from '../../../test-support/keeper-rows'
+import type { KeeperRosterItem, KeeperWaitingSummary } from '../../keepers/types'
+import type { PatchbayCable, PatchbayGroup, PatchbayPatch, PatchbaySnapshot } from '../patchbay-model'
+import { undeliveredText } from '../patchbay-undelivered'
+import { readScene, type SceneInput } from './read-scene'
+import { DAY_SLOTS, HALF_HOUR_SEC, type LanesScene, type SceneFlow, type SceneKeeper } from './scene'
+
+const THIS_HALF_HOUR = 1_800_000_000
+const NOW_SEC = THIS_HALF_HOUR + 600
+const LAST = DAY_SLOTS - 1
+
+function keeper(name: string, over: Partial<KeeperRosterItem> = {}, row: Record<string, unknown> = {}): KeeperRosterItem {
+  const [item] = keeperRosterRows([{ name, health: 'healthy', status: 'idle', phase: 'idle', keepalive_running: true, ...row }])
+  if (item === undefined) throw new Error('no roster row')
+  return { ...item, ...over }
+}
+
+function waiting(count: number, holding: number, over: Partial<KeeperWaitingSummary> = {}): KeeperWaitingSummary {
+  return {
+    state: 'waiting', count, state_holding_count: holding, primary_reason: null, due_at: null, heads: [],
+    diagnostics: { read_error: 0, observation_unavailable: 0, runtime_quota_spent: 0 }, ...over,
+  }
+}
+
+function runningTurn(tool: string | null): NonNullable<KeeperRosterItem['active_turn']> {
+  return {
+    lane: 'main',
+    started_at_unix: NOW_SEC - 90,
+    preview: {
+      status_text: '', activity: tool === null ? 'streaming' : 'tool', preparation: null, work_context: null,
+      open_activities: tool === null ? [] : [{
+        kind: 'tool', tool_use_id: null, name: tool, stage: 'executing', started_at_unix: NOW_SEC - 5,
+        since_unix: NOW_SEC - 5, cohort: null, reach: null,
+      }],
+      text_tail: '  the last\nwords ', last_tool: null, last_failure: null, runtime_id: null,
+      updated_at_unix: NOW_SEC, revision: 1,
+    },
+  }
+}
+
+let cableCount = 0
+function cable(from: string, to: string, over: Partial<PatchbayCable> = {}): PatchbayCable {
+  cableCount += 1
+  return {
+    id: `c${cableCount}`, fromJack: from, toJack: to, wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null,
+    lastFiredAt: null, waiting: { rowCount: 0, oldestAt: null }, recentDeliveries: [], ...over,
+  }
+}
+
+/** A cable that delivered `count` times in the half hour that runs now. */
+const busy = (count: number, over: Partial<PatchbayCable> = {}) =>
+  cable('domain:tasks.out.task_done', 'keeper:ember.in.inbox', {
+    recentDeliveries: [{ startsAt: THIS_HALF_HOUR, deliveredCount: count }], ...over,
+  })
+
+function patch(id: string, cables: readonly PatchbayCable[], over: Partial<PatchbayPatch> = {}): PatchbayPatch {
+  return {
+    id, name: `Flow ${id}`, description: '', enabled: true, operatorAuthority: false, toml: '', utilities: [], walks: [],
+    cables, ...over,
+  }
+}
+
+function group(id: string, name: string): PatchbayGroup {
+  return {
+    id, name, description: '', instructions: '', goals: [], requiredIdentities: [], members: [], outJacks: [], checks: [],
+    checkRuns: null,
+  }
+}
+
+function patches(list: readonly PatchbayPatch[], over: Partial<PatchbaySnapshot> = {}): PatchbaySnapshot {
+  return {
+    groups: [], refusedGroups: [], unresolvedKeepers: [], patches: list, refusedPatches: [], shutGuestPaths: [],
+    templates: [], refusedTemplates: [], availableTools: [], availableAddons: [], outJacks: [],
+    goalThroughput: { linkedGoalIds: [] }, passageReadError: null, passageUnreadQueues: [], passageOldestAt: null,
+    passageUnreadableLines: 0, ...over,
+  }
+}
+
+function read(over: Partial<SceneInput>, before: LanesScene | null = null): LanesScene {
+  return readScene({
+    keepers: [], turns: 'live', tasks: [], patches: null, asks: null, diskPct: null, tints: new Map(), laying: [],
+    reader: 'u-1', nowSec: NOW_SEC, keepersUntil: null, flowsUntil: null, flowAgesHold: true, ...over,
+  }, before)
+}
+
+function onlyKeeper(over: Partial<SceneInput>): SceneKeeper {
+  const [one] = read(over).keepers
+  if (one === undefined) throw new Error('no Keeper')
+  return one
+}
+
+function onlyFlow(over: Partial<SceneInput>): SceneFlow {
+  const [one] = read(over).flows ?? []
+  if (one === undefined) throw new Error('no flow')
+  return one
+}
+
+const flowIds = (scene: LanesScene) => scene.flows?.map((flow) => flow.id)
+
+describe('a Keeper', () => {
+  it('has turns only up to when the roster was read', () => {
+    const recent_turns = { known_since: null, slots: [] }
+    const turns = onlyKeeper({ keepers: [keeper('ember', {}, { recent_turns })], keepersUntil: THIS_HALF_HOUR - 60 }).turns
+    expect(turns?.slice(-3)).toEqual([0, 0, null])
+  })
+
+  it('counts work alone as backlog, and what waits for its time apart', () => {
+    const diagnostics = { read_error: 1, observation_unavailable: 1, runtime_quota_spent: 2 }
+    const one = onlyKeeper({ keepers: [keeper('ember', { waiting_summary: waiting(12, 9, { diagnostics }) })] })
+    expect(one).toMatchObject({ backlog: 5, scheduled: 3 })
+  })
+
+  it.each([
+    ['a queue that could not be read', { unavailable: true, reason: null }],
+    ['a queue nobody read', null],
+    ['counts that contradict each other', waiting(4, 4, { diagnostics: null })],
+  ] as const)('leaves both unknown for %s', (_, waiting_summary) => {
+    expect(onlyKeeper({ keepers: [keeper('ember', { waiting_summary })] })).toMatchObject({ backlog: null, scheduled: null })
+  })
+
+  it('says what its turn does, and nothing of it when the turns are not seen', () => {
+    const keepers = [keeper('ember', { active_turn: runningTurn('board_post'), waiting_summary: waiting(2, 2) })]
+    expect(onlyKeeper({ keepers })).toMatchObject({
+      activity: 'turning', turnStartedAt: NOW_SEC - 90, tool: 'board_post', tail: 'the last words', backlog: 2,
+    })
+    expect(onlyKeeper({ keepers, turns: 'unseen' })).toMatchObject({
+      activity: 'unobserved', turnStartedAt: null, doing: null, tool: null, tail: null, backlog: null,
+    })
+  })
+
+  it('puts the turns in their half hours, with a gap before the server counted', () => {
+    const slot = (ago: number, ok: number, failed: number) => ({
+      starts_at: THIS_HALF_HOUR - ago * HALF_HOUR_SEC, ok, rested: 0, failed,
+      scheduled: ok + failed, reacted: 0, chat: 0, own: 0, unknown: 0,
+    })
+    const recent_turns = { known_since: THIS_HALF_HOUR - 2 * HALF_HOUR_SEC + 60, slots: [slot(0, 2, 1), slot(1, 4, 0)] }
+    const turns = onlyKeeper({ keepers: [keeper('ember', {}, { recent_turns })] }).turns
+    expect(turns).toHaveLength(DAY_SLOTS)
+    expect(turns?.slice(-4)).toEqual([null, 0, 4, 3])
+    expect(turns?.slice(0, -3).every((count) => count === null)).toBe(true)
+    expect(onlyKeeper({ keepers: [keeper('ember')] }).turns).toBeNull()
+  })
+})
+
+describe('a flow', () => {
+  it('joins the cables between the same two modules into one line', () => {
+    const flow = onlyFlow({
+      patches: patches([patch('f', [
+        cable('domain:tasks.out.task_done', 'keeper:ember.in.inbox', {
+          lastFiredAt: 50, waiting: { rowCount: 2, oldestAt: 40 }, recentDeliveries: [{ startsAt: THIS_HALF_HOUR, deliveredCount: 3 }],
+        }),
+        cable('domain:tasks.out.task_created', 'keeper:ember.in.inbox', {
+          wake: 'CARRY', lastFiredAt: 70, waiting: { rowCount: 1, oldestAt: 30 },
+          recentDeliveries: [{ startsAt: THIS_HALF_HOUR - HALF_HOUR_SEC, deliveredCount: 4 }, { startsAt: THIS_HALF_HOUR, deliveredCount: 1 }],
+        }),
+        cable('keeper:ash.out.turn_closed', 'keeper:ember.in.inbox', { waiting: { rowCount: 5, oldestAt: 60 } }),
+      ])]),
+    })
+    expect(flow.lines).toHaveLength(2)
+    const [tasks] = flow.lines
+    expect(tasks?.carries).toHaveLength(2)
+    expect(tasks).toMatchObject({ wakes: ['NOW', 'CARRY'], delivered: 8, lastAt: 70, waiting: { count: 3, oldestAt: 30 } })
+    expect(tasks?.day?.slice(-2)).toEqual([4, 4])
+    expect(flow.receivers).toHaveLength(1)
+    expect(flow.receivers[0]).toMatchObject({ end: { key: 'keeper:ember' }, waiting: { count: 8, oldestAt: 30 } })
+  })
+
+  it('keeps a delivery out of the day once it is older', () => {
+    const list = patches([patch('f', [busy(3)])])
+    expect(onlyFlow({ patches: list, nowSec: NOW_SEC + LAST * HALF_HOUR_SEC })).toMatchObject({ delivered: 3 })
+    expect(onlyFlow({ patches: list, nowSec: NOW_SEC + DAY_SLOTS * HALF_HOUR_SEC })).toMatchObject({ delivered: 0 })
+  })
+
+  it('knows no number of a record or a queue the server did not read', () => {
+    const unread = onlyFlow({ patches: patches([patch('f', [cable('keeper:ash.out.turn_closed', 'keeper:ember.in.inbox', { waiting: null, recentDeliveries: null })])]) })
+    for (const passage of [unread, ...unread.lines, ...unread.receivers]) {
+      expect(passage).toMatchObject({ day: null, delivered: null, lastAt: null, waiting: null })
+    }
+    const partly = onlyFlow({ patches: patches([patch('f', [
+      busy(2, { waiting: null }),
+      cable('domain:tasks.out.task_done', 'keeper:ash.in.inbox', { waiting: { rowCount: 1, oldestAt: 9 } }),
+    ])]) })
+    expect(partly).toMatchObject({ delivered: 2, waiting: null })
+    expect(partly.receivers.map((receiver) => receiver.waiting)).toEqual([null, { count: 1, oldestAt: 9, takenBy: [] }])
+  })
+
+  it('knows who works on what waits, unless the server could not tell', () => {
+    const at = (turns: PatchbayCable['turns']) => onlyFlow({ patches: patches([patch('f', [
+      busy(2, { waiting: { rowCount: 3, oldestAt: 40 }, turns }),
+      busy(1, { waiting: { rowCount: 1, oldestAt: 50 }, turns: [{ keeperName: 'ember', startedAt: 60 }] }),
+    ])]) }).waiting
+    expect(at([{ keeperName: 'ash', startedAt: 55 }, { keeperName: 'ember', startedAt: 60 }])).toMatchObject({ count: 4, takenBy: ['ash', 'ember'] })
+    expect(at(null)).toMatchObject({ count: 4, takenBy: null })
+  })
+
+  it('says what was lost until something is delivered again', () => {
+    const lost = (over: Partial<PatchbayCable>) => onlyFlow({ patches: patches([patch('f', [busy(2, over), busy(1)])]) }).lost
+    const undelivered = [{ reason: 'receiver_refused' as const, lastAt: 90 }]
+    expect(lost({ lastFiredAt: 80, undelivered })).toMatchObject({ at: 90, why: undeliveredText('receiver_refused') })
+    expect(lost({ lastFiredAt: 95, undelivered })).toBeNull()
+    expect(lost({ lastFiredAt: 80, undelivered: [{ reason: 'gate_shut', lastAt: 90 }] })).toBeNull()
+  })
+
+  it('is unknown, and not empty, outside the time that was read', () => {
+    const slots = [{ startsAt: THIS_HALF_HOUR - 3 * HALF_HOUR_SEC, deliveredCount: 4 }]
+    const list = patches([patch('f', [busy(0, { recentDeliveries: slots, lastFiredAt: 50, waiting: { rowCount: 2, oldestAt: 40 } })])], {
+      passageOldestAt: THIS_HALF_HOUR - 3 * HALF_HOUR_SEC,
+    })
+    const stale = { patches: list, flowsUntil: THIS_HALF_HOUR - HALF_HOUR_SEC - 60 }
+    const flow = onlyFlow(stale)
+    expect(flow.day?.slice(-5)).toEqual([null, 4, 0, null, null])
+    expect(flow.delivered).toBe(4)
+    // Nothing of the day was read: that is not a day on which nothing arrived.
+    const longAgo = { patches: patches([patch('f', [cable('domain:tasks.out.task_done', 'keeper:ember.in.inbox')])]), flowsUntil: NOW_SEC - DAY_SLOTS * HALF_HOUR_SEC * 2 }
+    expect(onlyFlow(longAgo)).toMatchObject({ delivered: null })
+    // Under a clock that runs on, a row that may be gone by now would seem to wait ever longer.
+    expect(onlyFlow({ ...stale, flowAgesHold: false })).toMatchObject({ lastAt: null, waiting: { count: 2, oldestAt: null } })
+    expect(flow).toMatchObject({ lastAt: 50, waiting: { count: 2, oldestAt: 40 } })
+  })
+
+  it('is the reader\'s own also where the server does not say so', () => {
+    const ownerOf = (accountId: string, mine: boolean) =>
+      onlyFlow({ patches: patches([patch('f', [busy(1)], { owner: { accountId, mine }, editable: mine })]) })
+    expect(ownerOf('u-1', false)).toMatchObject({ owner: 'mine', canChange: false })
+    expect(ownerOf('u-2', false)).toMatchObject({ owner: 'other', canChange: false })
+  })
+
+  it('names its ends as the workspace does, with the Keepers that stand there', () => {
+    const flow = onlyFlow({
+      keepers: [keeper('ember', { group: 'night' }), keeper('ash', { group: 'night' }), keeper('soot')],
+      patches: patches([patch('f', [
+        cable('addon:run/radio.out.script', 'group:night.in.broadcast'),
+        cable('addon:run/other.out.script', 'keeper:gone.in.inbox'),
+      ])], {
+        groups: [group('night', 'Night watch')],
+        availableAddons: [{
+          runId: 'run', installationId: 'radio', title: 'Station', outputs: [], actions: [], inPorts: [], outPorts: [], outJacks: [],
+        }],
+      }),
+    })
+    expect(flow.lines.map((line) => [line.from.title, line.to.title, line.to.keepers])).toEqual([
+      ['Station', 'Night watch', ['ash', 'ember']],
+      ['other', 'gone', []],
+    ])
+  })
+
+  it('stands with its rules alone, and under its id without a name', () => {
+    expect(onlyFlow({ patches: patches([patch('rules', [], { name: ' ' })]) })).toMatchObject({ name: 'rules', lines: [], delivered: 0 })
+  })
+})
+
+describe('the scene over time', () => {
+  const listed = (counts: Readonly<Record<string, number>>) =>
+    patches(Object.entries(counts).map(([id, count]) => patch(id, [busy(count)])))
+
+  it('orders flows by deliveries, and lets one pass its neighbour only by a fifth', () => {
+    const first = read({ patches: listed({ a: 50, b: 100, c: 10 }) })
+    expect(flowIds(first)).toEqual(['b', 'a', 'c'])
+    const near = read({ patches: listed({ a: 119, b: 100, c: 10 }) }, first)
+    expect(flowIds(near)).toEqual(['b', 'a', 'c'])
+    const past = read({ patches: listed({ a: 120, b: 100, c: 10 }) }, near)
+    expect(flowIds(past)).toEqual(['a', 'b', 'c'])
+    expect(flowIds(read({ patches: listed({ a: 120, b: 100, c: 300 }) }, past))).toEqual(['c', 'a', 'b'])
+  })
+
+  it('puts a new flow in front of the first that delivered less, and drops one that is gone', () => {
+    const first = read({ patches: listed({ a: 100, b: 50, c: 10 }) })
+    expect(flowIds(read({ patches: listed({ a: 100, c: 10, d: 55, e: 0 }) }, first))).toEqual(['a', 'd', 'c', 'e'])
+  })
+
+  it('keeps the order while the deliveries are not known', () => {
+    const first = read({ patches: listed({ a: 1, b: 2 }) })
+    const unread = patches(['a', 'b'].map((id) => patch(id, [busy(0, { recentDeliveries: null })])))
+    expect(flowIds(read({ patches: unread }, first))).toEqual(['b', 'a'])
+  })
+
+  it('keeps the identity of what did not change', () => {
+    const input = (ember: number, a: number) => ({
+      keepers: [keeper('ember', { waiting_summary: waiting(ember, ember) }), keeper('ash')], patches: listed({ a, b: 1 }),
+    })
+    const first = read(input(1, 9))
+    const same = read({ ...input(1, 9), nowSec: NOW_SEC + 5 }, first)
+    expect(same.flows).toBe(first.flows)
+    expect(same.keepers).toBe(first.keepers)
+
+    const worked = read(input(2, 9), first)
+    expect(worked.flows).toBe(first.flows)
+    expect(worked.keepers.map((one, i) => one === first.keepers[i])).toEqual([true, false])
+
+    const delivered = read(input(1, 10), first)
+    expect(delivered.flows).not.toBe(first.flows)
+    expect(delivered.flows?.map((flow, i) => flow === first.flows?.[i])).toEqual([false, true])
+  })
+
+  it('keeps what was not read apart from what is empty', () => {
+    expect(read({})).toMatchObject({ flows: null, asks: null, diskPct: null })
+    expect(read({ patches: patches([]), asks: [] })).toMatchObject({ flows: [], asks: [] })
+  })
+
+  it('puts the oldest question first', () => {
+    const ask = (askId: string, askedAt: number | null): OpenKeeperAsk => ({
+      askId, keeper: 'ember', askedAt, context: null, promptSummary: `${askId}?`, questionCount: 2, questions: [],
+      revision: '', returnsTo: 'KEEPER', pushedToOperator: null, viewerCanAnswer: false,
+    })
+    const scene = read({ asks: [ask('undated', null), ask('late', 20), ask('early', 10)] })
+    expect(scene.asks?.map((one) => one.id)).toEqual(['early', 'late', 'undated'])
+    expect(scene.asks?.[0]).toMatchObject({ text: 'early?', questionCount: 2, canAnswer: false })
+  })
+})

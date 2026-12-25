@@ -15,6 +15,7 @@ import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from './patchbay-d
 import * as observer from '../../core/observer'
 import { resetObserverStateForTests, viewProvenance } from '../../core/observer'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { resetUserPrefs, updateUserPrefs } from '../../lib/user-prefs'
 import { observedAbsent, observedValue, resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { routed } from '../../test-support/routed-screen'
@@ -795,7 +796,7 @@ function relayPatch(
       gate: null,
       lastSubjectKey: cable.lastSubjectKey ?? null,
       lastFiredAt: cable.lastFiredAt ?? null,
-      passage: { undelivered: [], waiting: { ...(cable.waiting ?? { rowCount: 0, oldestAt: null }), turns: [] } },
+      passage: { undelivered: [], recentDeliveries: [], waiting: { ...(cable.waiting ?? { rowCount: 0, oldestAt: null }), turns: [] } },
     })),
     selfRunningLoop: null,
   }
@@ -852,14 +853,17 @@ function relayGroup(id: string, members: readonly (readonly [string, 'IDLE' | 'B
   }
 }
 
-/** The turns read's answer: the named Keepers run a turn now, and the rest run none. */
-function turnsAnswer(running: readonly string[]): Response {
+/** The turns read's answer. It names every Keeper the reader may see: `running` run a turn now, and `still` run none. */
+function turnsAnswer(running: readonly string[], still: readonly string[] = []): Response {
   return jsonResponse(makeKeepersTurnsGqlEnvelope({
-    keepers: running.map((name) => ({
-      keeper_name: name,
-      status: 'ok',
-      turn: { lane: 'chat_operation', owner_key: `owner-${name}`, started_at_unix: Math.floor(Date.now() / 1000) - 60, preview: null },
-    })),
+    keepers: [
+      ...running.map((name) => ({
+        keeper_name: name,
+        status: 'ok',
+        turn: { lane: 'chat_operation', owner_key: `owner-${name}`, started_at_unix: Math.floor(Date.now() / 1000) - 60, preview: null },
+      })),
+      ...still.map((name) => ({ keeper_name: name, status: 'ok', turn: null })),
+    ],
   }))
 }
 
@@ -953,7 +957,7 @@ function stubServer(server: StubServer = {}): void {
         return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: server.keepers?.() ?? [] }))
       }
       if (isKeepersTurnsGqlUrl(url, init)) {
-        return server.turns?.() ?? jsonResponse(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
+        return server.turns?.() ?? turnsAnswer([], (server.keepers?.() ?? []).map(({ name }) => name))
       }
       if (asked === 'PatchbayRelayQuery') return server.patchbay?.(init?.signal ?? undefined) ?? patchbayResponse([])
       if (asked === 'TaskSourcesExecutionQuery') {
@@ -1008,6 +1012,8 @@ describe('WorkflowsTab DOM integration', () => {
   beforeEach(() => {
     container = document.createElement('div')
     document.body.appendChild(container)
+    // A reader of the list, not of a look.
+    updateUserPrefs({ lanesLook: 'list' })
     resetAuthStateForTests()
     resetRouterForTests()
     resetWorkflowsTabReadsForTest()
@@ -1019,6 +1025,7 @@ describe('WorkflowsTab DOM integration', () => {
 
   afterEach(() => {
     render(null, { container })
+    resetUserPrefs()
     resetWorkflowsTabReadsForTest()
     resetRelayEnvironmentForTest()
     container.remove()
@@ -1043,7 +1050,7 @@ describe('WorkflowsTab DOM integration', () => {
     const onNavigate = vi.fn()
     stubServer({
       keepers: () => [rosterRow('researcher'), rosterRow('idle-one')],
-      turns: () => turnsAnswer(['researcher']),
+      turns: () => turnsAnswer(['researcher'], ['idle-one']),
       tasks: () => [{ id: 't-1', title: '변경 사항 요약', status: 'InProgress', priority: 2, assignee: 'researcher', goal_id: null }],
       planning: () => ({ __typename: 'PlanningSnapshot', goals: [jsonGoal('g-1', '문서 검증 완료', 'AWAITING_CONFIRMATION')] }),
     })
@@ -1104,8 +1111,23 @@ describe('WorkflowsTab DOM integration', () => {
   })
 
   it('draws the same Keeper as idle once the turns are read and none runs', async () => {
-    const lamps = await mountKeeperWithTurns(() => jsonResponse(makeKeepersTurnsGqlEnvelope({ keepers: [] })))
+    const lamps = await mountKeeperWithTurns(() => turnsAnswer([], ['researcher']))
     expect(lamps.getAttribute('data-act')).toBe('dim')
+  })
+
+  it('counts a Keeper that the server left out of the turns as one whose turn is not known', async () => {
+    let running: readonly string[] = []
+    stubServer({ keepers: () => [rosterRow('researcher'), rosterRow('not-mine')], turns: () => turnsAnswer(running, running.length === 0 ? ['researcher'] : []) })
+    await mount()
+    // Nobody is seen at work, which says nothing of the one that is not seen.
+    await waitFor(() => expect(q('lanes-keepers-unseen')).not.toBeNull())
+    expect(keeperCount()).toBe('실행 — / 전체 2')
+    expect(q('lanes-keepers-quiet')).toBeNull()
+
+    running = ['researcher']
+    await pressRefresh()
+    await waitFor(() => expect(keeperCount()).toBe('실행 1+ / 전체 2'))
+    await refreshSettled()
   })
 
   it.each([
@@ -1134,9 +1156,9 @@ describe('WorkflowsTab DOM integration', () => {
       turns: () => {
         if (turnsDown) return new Response('turns are down', { status: 500 })
         // The server could not read the queue: input may wait there for the Keeper.
-        return jsonResponse(makeKeepersTurnsGqlEnvelope(queueUnread
-          ? { keepers: [{ keeper_name: 'idle-one', status: 'ok', turn: null }], waiting_errors: [{ what: '대기열 저장소' }] }
-          : { keepers: [] }))
+        return queueUnread
+          ? jsonResponse(makeKeepersTurnsGqlEnvelope({ keepers: [{ keeper_name: 'idle-one', status: 'ok', turn: null }], waiting_errors: [{ what: '대기열 저장소' }] }))
+          : turnsAnswer([], ['idle-one'])
       },
       tasksDown: () => tasksDown,
     })
@@ -1173,7 +1195,7 @@ describe('WorkflowsTab DOM integration', () => {
     const tasks = heldBack()
     stubServer({
       keepers: () => [rosterRow('idle-one')],
-      turns: () => turns.passed.then(() => turnsAnswer([])),
+      turns: () => turns.passed.then(() => turnsAnswer([], ['idle-one'])),
       tasks: () => tasks.passed.then(() => []),
     })
     await mount()
@@ -1212,7 +1234,7 @@ describe('WorkflowsTab DOM integration', () => {
   it('still says it is reading the Keepers when an event asks for them again before they answered', async () => {
     const send = captureObserverFrames()
     const turns = heldBack()
-    stubServer({ keepers: () => [rosterRow('idle-one')], turns: () => turns.passed.then(() => turnsAnswer([])) })
+    stubServer({ keepers: () => [rosterRow('idle-one')], turns: () => turns.passed.then(() => turnsAnswer([], ['idle-one'])) })
     await mount()
     await waitFor(() => expect(q('lanes-keepers-reading')).not.toBeNull())
 
@@ -1244,7 +1266,7 @@ describe('WorkflowsTab DOM integration', () => {
     let turnsUp = false
     stubServer({
       keepers: () => [rosterRow('idle-one')],
-      turns: () => turns.passed.then(() => (turnsUp ? turnsAnswer([]) : new Response('turns are down', { status: 500 }))),
+      turns: () => turns.passed.then(() => (turnsUp ? turnsAnswer([], ['idle-one']) : new Response('turns are down', { status: 500 }))),
     })
     await mount()
     // The warning says the turns failed, and the section says neither that it reads nor that nobody works.
@@ -1453,7 +1475,7 @@ describe('WorkflowsTab DOM integration', () => {
     let fired = false
     stubServer({
       keepers: () => [rosterRow('k-solo')],
-      turns: () => turnsAnswer(running ? ['k-solo'] : []),
+      turns: () => running ? turnsAnswer(['k-solo']) : turnsAnswer([], ['k-solo']),
       patchbay: () => patchbayResponse(
         [relayPatch('solo-wake', {
           stages: [[['domain:tasks', 'TASKS']], [['group:builders', 'GROUP']]],

@@ -27,6 +27,21 @@ let log_pass (pass : Periodic.t) =
   | Periodic.Failed reason -> Log.Server.warn "sandbox volume gc report failed: %s" reason
 ;;
 
+let log_left_volumes (pass : Periodic.t) =
+  match pass.Periodic.left_volumes with
+  | None -> ()
+  | Some (Error reason) -> Log.Server.warn "left sandbox volumes were not read: %s" reason
+  | Some (Ok { Keeper_microvm_old_volume_removal.sizes; records_not_read }) ->
+    let warn what (name, reason) = Log.Server.warn "%s %s: %s" what name reason in
+    List.iter
+      (fun (volume, size) ->
+         match size with
+         | Ok _ -> ()
+         | Error reason -> warn "size of left sandbox volume" (volume, reason))
+      sizes;
+    List.iter (warn "volume record of keeper") records_not_read
+;;
+
 let pass ~base_path =
   let timeout_sec = Keeper_volume_gc_host.default_timeout_sec () in
   Periodic.observe
@@ -36,6 +51,7 @@ let pass ~base_path =
       Keeper_volume_gc_host.resolve_claims_image ~base_path Keeper_volume_gc_host.claims_image)
     ~judge:(fun ready ~claims_image ~request ->
       Keeper_volume_gc_host.run ready ~base_path ~claims_image ~timeout_sec ~request)
+    ~left_volumes:(Keeper_volume_gc_host.left_volumes ~base_path ~timeout_sec)
 ;;
 
 let start ~sw ~clock ~(config : Workspace.config) =
@@ -52,6 +68,7 @@ let start ~sw ~clock ~(config : Workspace.config) =
        let rec tick () =
          let observed = pass ~base_path in
          log_pass observed;
+         log_left_volumes observed;
          Atomic.set last (Some {base_path; value = observed});
          (* The notice that reads the sandbox list again on every screen. *)
          Dashboard_observation_commit.written ~base_path ~scope:`Workspace `Host_disk;

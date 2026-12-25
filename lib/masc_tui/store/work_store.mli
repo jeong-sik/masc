@@ -384,10 +384,13 @@ val move_selection :
   ?pane_index:int ->
   ?has_linked_card:bool ->
   ?viewport_rows:int ->
-  ?max_detail_scroll:int ->
+  max_detail_scroll:int Lazy.t ->
   delta:int ->
   t ->
   t
+(** [max_detail_scroll] is where the detail beside the list ends, measured from
+    how it is drawn. Only a move that scrolls the detail asks for it. *)
+
 val reset_detail_scroll : t -> t
 val set_filter : string -> t -> t
 val equal_task_status_filter : task_status_filter -> task_status_filter -> bool

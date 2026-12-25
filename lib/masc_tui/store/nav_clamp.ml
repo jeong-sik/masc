@@ -38,29 +38,32 @@ let clamp_for_pane (m : Model.t) =
                   | Nav.Work_harness ->
                       1
               in
-              let max_detail_scroll = Work_scroll_limits.work_detail_max_scroll m in
               {
                 m with
                 work =
                   Work_store.move_selection ~pane_index:eff_pane
                     ~has_linked_card:(Pane_layout.work_pipeline_has_linked_card m)
-                    ~viewport_rows ~max_detail_scroll ~delta:0 m.work;
+                    ~viewport_rows
+                    ~max_detail_scroll:(lazy (Work_scroll_limits.work_detail_max_scroll m))
+                    ~delta:0 m.work;
               }
           | Nav.Runtime ->
               let rt = Model.sync_runtime_companies_if_needed m in
               let eff_pane = if zoomed then 1 else pane_index in
-              let max_detail_scroll =
-                Runtime_scroll_limits.runtime_pane_max_scroll ~pane_index:eff_pane m
-              in
               {
                 m with
                 runtime =
                   Runtime_store.move_selection ~pane_index:eff_pane
-                    ~viewport_rows ~max_detail_scroll ~delta:0 rt;
+                    ~viewport_rows
+                    ~max_detail_scroll:
+                      (lazy (Runtime_scroll_limits.runtime_pane_max_scroll ~pane_index:eff_pane m))
+                    ~delta:0 rt;
               }
           | Nav.Knowledge ->
               let eff_pane = if zoomed then 1 else pane_index in
-              let max_detail_scroll = Knowledge_scroll_limits.knowledge_detail_max_scroll m in
+              let max_detail_scroll =
+                lazy (Knowledge_scroll_limits.knowledge_detail_max_scroll m)
+              in
               let knowledge =
                 if
                   Nav.equal_knowledge_tab m.knowledge.active_tab
@@ -71,7 +74,7 @@ let clamp_for_pane (m : Model.t) =
                   {
                     m.knowledge with
                     thread_comment_scroll =
-                      Store_scroll.clamp_scroll ~max_scroll:max_detail_scroll
+                      Store_scroll.clamp_scroll ~max_scroll:(Lazy.force max_detail_scroll)
                         m.knowledge.thread_comment_scroll;
                   }
                 else
@@ -93,11 +96,11 @@ let clamp_for_pane (m : Model.t) =
                   | Nav.Infra_code ->
                       1
               in
-              let max_detail_scroll = Infra_scroll_limits.infra_detail_max_scroll m in
               {
                 m with
                 infra =
                   Infra_store.move_selection ~fleet:m.fleet ~pane_index:eff_pane ~viewport_rows
-                    ~max_detail_scroll ~delta:0 m.infra;
+                    ~max_detail_scroll:(lazy (Infra_scroll_limits.infra_detail_max_scroll m))
+                    ~delta:0 m.infra;
               }
           | Nav.Pulse | Nav.Keepers -> m))

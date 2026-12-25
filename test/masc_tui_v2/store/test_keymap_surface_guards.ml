@@ -761,7 +761,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
 
   (* 6c. Addons Package Preview scrolls when addon_catalog_mode=true & pane_index=1 *)
   let rt_cat_scroll =
-    Runtime_store.move_selection ~pane_index:1 ~max_detail_scroll:20 ~delta:5
+    Runtime_store.move_selection ~pane_index:1 ~max_detail_scroll:(lazy 20) ~delta:5
       m_add_cat.runtime
   in
   Alcotest.(check int) "Addons Package Preview scrolls detail_scroll_offset" 5

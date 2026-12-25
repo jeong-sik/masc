@@ -366,7 +366,7 @@ let test_a_task_no_longer_listed_leaves_the_index () =
 let test_a_cursor_on_a_repeated_id_does_not_move () =
   let twice = [ task "same" (in_progress (at 1)); task "same" (in_progress (at 2)) ] in
   let work = under Work_store.Status_all (on_tasks_tab (work_of twice)) in
-  let second = Work_store.move_selection ~delta:1 work in
+  let second = Work_store.move_selection ~max_detail_scroll:(lazy 0) ~delta:1 work in
   Alcotest.(check int) "the cursor is on the second row" 1 second.selected_index;
   Alcotest.(check int) "it is still there after the same reply" 1
     (reply twice second).selected_index

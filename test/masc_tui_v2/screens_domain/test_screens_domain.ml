@@ -1883,7 +1883,7 @@ let test_p1_p2_verifier_regressions () =
   let rt_eff_last =
     m_base.runtime
     |> Runtime_state.set_tab Nav.Runtime_efficiency_spend
-    |> Runtime_store.move_selection ~delta:1
+    |> Runtime_store.move_selection ~max_detail_scroll:(lazy 0) ~delta:1
   in
   let g_eff_last =
     render_into ~cols:140 ~rows:40 (fun ~cache ~rect g ->

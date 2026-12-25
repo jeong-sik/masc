@@ -1375,20 +1375,11 @@ let lsp_symbol_rows t =
   | Some (Wire_infra.Lsp_symbols symbols) -> flatten_symbols 0 symbols
   | Some (Wire_infra.Lsp_locations _ | Wire_infra.Lsp_hover_text _) | None -> []
 
-let move_selection ~fleet ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t =
+let move_selection ~fleet ?(pane_index = 0) ?viewport_rows ~max_detail_scroll ~delta t =
   match t.active_tab with
   | Nav.Infra_sandboxes ->
       if pane_index = 1 then
-        let max_scroll =
-          match max_detail_scroll with
-          | Some ms -> max 0 ms
-          | None -> (
-              match selected_sandbox_keeper ~fleet t with
-              | Some kp ->
-                  let vis = max 1 (Option.value viewport_rows ~default:8) in
-                  max 0 (sandbox_inspector_event_count ~keeper:kp t - vis)
-              | None -> 0)
-        in
+        let max_scroll = Lazy.force max_detail_scroll in
         let detail_scroll_offset =
           Store_scroll.clamp_scroll ~max_scroll
             (t.detail_scroll_offset + delta)
@@ -1428,20 +1419,7 @@ let move_selection ~fleet ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~d
         if has_changes then pane_index = 2 else pane_index = 1
       in
       if is_diff_pane then
-        let max_scroll =
-          match max_detail_scroll with
-          | Some ms -> max 0 ms
-          | None -> (
-              match selected_change t with
-              | Some fc ->
-                  let vis =
-                    max 1
-                      (Option.value viewport_rows
-                         ~default:Store_scroll.default_viewport_rows)
-                  in
-                  max 0 (List.length (change_preview_rows fc) - vis)
-              | None -> 0)
-        in
+        let max_scroll = Lazy.force max_detail_scroll in
         let diff_scroll_offset =
           Store_scroll.clamp_scroll ~max_scroll (t.diff_scroll_offset + delta)
         in
@@ -1510,13 +1488,7 @@ let move_selection ~fleet ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~d
                   List.length (String.split_on_char '\n' file.content)
               | None -> 0
             in
-            let max_scroll =
-              match max_detail_scroll with
-              | Some ms -> max 0 ms
-              | None ->
-                  let vis = max 1 (Option.value viewport_rows ~default:15) in
-                  max 0 (lines - vis)
-            in
+            let max_scroll = Lazy.force max_detail_scroll in
             (* The cursor moves and the view follows it: the rows shown are
                the file's lines less the rows the view cannot reach. *)
             let file_cursor_line =
@@ -1575,9 +1547,7 @@ let move_selection ~fleet ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~d
                 }
             | None ->
                 (* Hover is text: the keys scroll it, as in the git views. *)
-                let max_scroll =
-                  match max_detail_scroll with Some ms -> max 0 ms | None -> 0
-                in
+                let max_scroll = Lazy.force max_detail_scroll in
                 let git_scroll_offset =
                   Store_scroll.clamp_scroll ~max_scroll
                     (t.code.git_scroll_offset + delta)
@@ -1589,9 +1559,7 @@ let move_selection ~fleet ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~d
         | Code_git_blame
         | Code_git_log
         | Code_review ->
-            let max_scroll =
-              match max_detail_scroll with Some ms -> max 0 ms | None -> 0
-            in
+            let max_scroll = Lazy.force max_detail_scroll in
             let git_scroll_offset =
               Store_scroll.clamp_scroll ~max_scroll
                 (t.code.git_scroll_offset + delta)
@@ -1662,29 +1630,7 @@ let move_selection ~fleet ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~d
         }
   | Nav.Infra_activity_logs ->
       if pane_index = 1 then
-        let max_scroll =
-          match max_detail_scroll with
-          | Some ms -> max 0 ms
-          | None -> (
-              match selected_timeline_entry t with
-              | Some (Entry_log e) ->
-                  let vis = max 1 (Option.value viewport_rows ~default:8) in
-                  let total =
-                    List.length
-                      (Json_tree.flatten ~max_depth:4 ~redact_secrets:true
-                         e.details)
-                  in
-                  max 0 (total - vis)
-              | Some (Entry_event ev) ->
-                  let vis = max 1 (Option.value viewport_rows ~default:8) in
-                  let detail_lines =
-                    match ev.detail with
-                    | Some d -> List.length (String.split_on_char '\n' d)
-                    | None -> 0
-                  in
-                  max 0 (4 + detail_lines - vis)
-              | None -> 0)
-        in
+        let max_scroll = Lazy.force max_detail_scroll in
         let detail_scroll_offset =
           Store_scroll.clamp_scroll ~max_scroll
             (t.detail_scroll_offset + delta)
@@ -1939,19 +1885,6 @@ let code_right_mode_label = function
   | Code_git_blame -> Say.make ~ko:"Blame" ~en:"Blame"
   | Code_git_log -> Say.make ~ko:"Git 로그" ~en:"Git Log"
   | Code_review -> Say.make ~ko:"변경 검토" ~en:"Review"
-
-(* Whether Up and Down select a row in the right pane rather than scroll
-   it: search matches and an answer's places are lists to pick from. *)
-let code_right_pane_selects t =
-  match t.code.right_mode with
-  | Code_search_results -> true
-  | Code_lsp_results -> (
-      match Observed.to_option t.code.lsp_answer with
-      | Some (Wire_infra.Lsp_locations _ | Wire_infra.Lsp_symbols _) -> true
-      | Some (Wire_infra.Lsp_hover_text _) | None -> false)
-  | Code_file | Code_git_status | Code_git_branches | Code_git_worktrees
-  | Code_git_blame | Code_git_log | Code_review ->
-      false
 
 (* The rows of a hover answer, as the results pane draws them. *)
 let lsp_hover_lines t =

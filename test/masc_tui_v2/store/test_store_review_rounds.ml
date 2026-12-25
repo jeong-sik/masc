@@ -572,7 +572,7 @@ let test_verifier_regressions () =
   in
   Alcotest.(check bool) "index 0 selects open ask" true
     (Option.is_some (Work_store.selected_open_ask w_mix));
-  let w_mix1 = Work_store.move_selection ~delta:1 w_mix in
+  let w_mix1 = Work_store.move_selection ~max_detail_scroll:(lazy 0) ~delta:1 w_mix in
   Alcotest.(check bool) "index 1 (on tool approval) has selected_open_ask=None"
     true (Option.is_none (Work_store.selected_open_ask w_mix1))
 

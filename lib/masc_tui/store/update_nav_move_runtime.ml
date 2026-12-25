@@ -1,36 +1,6 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
-let scrolls_detail ~pane_index (rt : Runtime_state.t) =
-  match rt.active_tab, pane_index with
-  | Nav.Runtime_addons_browser, 1 when rt.addon_catalog_mode
-    ->
-      true
-  | Nav.Runtime_tools_usage, _
-    when Runtime_state.equal_tools_subview rt.tools_subview
-           Runtime_state.Tools_usage_calls ->
-      true
-  | Nav.Runtime_tools_usage, 0
-    when Runtime_state.equal_tools_subview rt.tools_subview
-           Runtime_state.Tools_keeper_skills ->
-      true
-  | Nav.Runtime_tools_usage, (0 | 1)
-    when Runtime_state.equal_tools_subview rt.tools_subview
-           Runtime_state.Tools_quality_gate ->
-      true
-  | Nav.Runtime_tools_usage, 1
-    when Runtime_state.equal_tools_subview rt.tools_subview
-           Runtime_state.Tools_prompts_presets ->
-      true
-  | ( ( Nav.Runtime_models
-      | Nav.Runtime_efficiency_spend
-      | Nav.Runtime_job_runs
-      | Nav.Runtime_tools_usage
-      | Nav.Runtime_connectors
-      | Nav.Runtime_addons_browser )
-    , _ ) ->
-      false
-
 (* Asks for what the list now names, when the selection moved to it. *)
 let reads_for_selection ~pane_index ~prev_browser_cid ~prev_catalog_manifest ~prev_connector_id
     (next_rt : Runtime_state.t) (m : Model.t) =
@@ -123,11 +93,6 @@ let apply_move ~delta ~pane_index ~viewport_rows (m : Model.t) =
       (fun (c : Wire_connectors.connector_row) -> c.connector_id)
       (Runtime_connectors_store.selected_connector rt)
   in
-  let is_detail_scroll = scrolls_detail ~pane_index rt in
-  let max_detail_scroll =
-    if not is_detail_scroll then None
-    else Some (Runtime_scroll_limits.runtime_pane_max_scroll ~pane_index m)
-  in
   let eff_viewport_rows =
     match rt.active_tab, pane_index with
     | Nav.Runtime_addons_browser, pane ->
@@ -142,7 +107,8 @@ let apply_move ~delta ~pane_index ~viewport_rows (m : Model.t) =
   in
   let next_rt =
     Runtime_store.move_selection ~pane_index
-      ~viewport_rows:eff_viewport_rows ?max_detail_scroll
+      ~viewport_rows:eff_viewport_rows
+      ~max_detail_scroll:(lazy (Runtime_scroll_limits.runtime_pane_max_scroll ~pane_index m))
       ~delta rt
   in
   let tab_cmds =

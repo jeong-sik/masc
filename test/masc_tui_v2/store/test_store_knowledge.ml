@@ -55,7 +55,7 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
   Alcotest.(check (list string))
     "the words may stand in different fields, and one may be half typed"
     [ "b-1" ] (filtered "alpha-1 singl");
-  let k1 = Knowledge_store.move_selection ~delta:1 k0 in
+  let k1 = Knowledge_store.move_selection ~max_detail_scroll:(lazy 0) ~delta:1 k0 in
   Alcotest.(check (option string))
     "Down on collapsed board steps a-1 -> b-1" (Some "b-1")
     (Option.map (fun (p : Wire_board.board_post) -> p.id)
@@ -84,7 +84,7 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
   Alcotest.(check int) "selected_index synced to 3 after expand" 3
     k_exp.selected_index;
   (* Move up into a-2, then collapse root-a -> snaps cleanly to a-1 (index 0) *)
-  let k_a2 = Knowledge_store.move_selection ~delta:(-2) k_exp in
+  let k_a2 = Knowledge_store.move_selection ~max_detail_scroll:(lazy 0) ~delta:(-2) k_exp in
   Alcotest.(check (option string))
     "Up twice lands on a-2" (Some "a-2")
     (Option.map (fun (p : Wire_board.board_post) -> p.id)
@@ -96,7 +96,7 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
        (Knowledge_board_store.selected_post k_col));
   Alcotest.(check int) "selected_index synced to 0 after collapse" 0
     k_col.selected_index;
-  let k_next = Knowledge_store.move_selection ~delta:1 k_col in
+  let k_next = Knowledge_store.move_selection ~max_detail_scroll:(lazy 0) ~delta:1 k_col in
   Alcotest.(check (option string))
     "Down after collapse advances cleanly to b-1" (Some "b-1")
     (Option.map (fun (p : Wire_board.board_post) -> p.id)
@@ -178,7 +178,7 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
     "wiki_display_pages matches flattened cluster order"
     [ "page-untagged"; "page-ops-1"; "page-ops-2"; "page-arch-1" ]
     disp_slugs;
-  let kw1 = Knowledge_store.move_selection ~delta:3 kw0 in
+  let kw1 = Knowledge_store.move_selection ~max_detail_scroll:(lazy 0) ~delta:3 kw0 in
   Alcotest.(check (option string))
     "selected_wiki_page after 3 Down steps is page-arch-1" (Some "page-arch-1")
     (Option.map (fun (p : Wire_wiki.wiki_page_summary) -> p.slug)
@@ -983,7 +983,7 @@ let test_uncached_knowledge_jumps () =
   let shown2 = thread_reply jumped2 "post-far" (Ok (far, [])) in
   let moved =
     { shown2 with
-      knowledge = Knowledge_store.move_selection ~delta:1 shown2.knowledge }
+      knowledge = Knowledge_store.move_selection ~max_detail_scroll:(lazy 0) ~delta:1 shown2.knowledge }
   in
   Alcotest.(check (option string)) "moving the selection shows the listed post"
     (Some "post-next") (detail_id moved);
@@ -1505,8 +1505,8 @@ let test_wiki_body_link_follow_and_back () =
   Alcotest.(check bool) "a jump to the page forgets the way back" false
     (Wiki_links.wiki_link_back_ready m_jumped);
   let moved_back =
-    Knowledge_store.move_selection ~delta:1
-      (Knowledge_store.move_selection ~delta:(-1) m3.knowledge)
+    Knowledge_store.move_selection ~max_detail_scroll:(lazy 0) ~delta:1
+      (Knowledge_store.move_selection ~max_detail_scroll:(lazy 0) ~delta:(-1) m3.knowledge)
   in
   Alcotest.(check (option string)) "the list returns to the opened page" (Some "page-b")
     (shown { m3 with knowledge = moved_back });

@@ -322,7 +322,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
     m0.infra
     |> Infra_store.set_tab Nav.Infra_activity_logs
     |> Infra_store.apply_log_snapshot [ mk_log 3; mk_log 2; mk_log 1 ]
-    |> Infra_store.move_selection ~fleet:Fleet_state.empty ~pane_index:0 ~delta:1
+    |> Infra_store.move_selection ~max_detail_scroll:(lazy 0) ~fleet:Fleet_state.empty ~pane_index:0 ~delta:1
   in
   Alcotest.(check int) "UX-32 logs starts at index 1 (seq 2)" 1
     inf_logs.selected_index;
@@ -433,7 +433,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
            error = None;
          }
     |> Runtime_browser_store.toggle_browser_right_focus
-    |> Runtime_store.move_selection ~pane_index:1 ~delta:1
+    |> Runtime_store.move_selection ~max_detail_scroll:(lazy 0) ~pane_index:1 ~delta:1
   in
   let rt_tabs_refreshed =
     Runtime_browser_store.apply_browser_tabs ~observed_at:t0 ~client_id:"cli-1"
@@ -680,7 +680,9 @@ let suites =
               Alcotest.(check bool) "background refresh keeps tabs empty" false
                 (has_open_doc_tabs_for Nav.Knowledge_wiki k_refreshed);
               (* 8. move_selection pane 0 & follow_wiki_link / wiki_link_back *)
-              let k_moved = move_selection ~pane_index:0 ~delta:1 k_refreshed in
+              let k_moved =
+                move_selection ~pane_index:0 ~max_detail_scroll:(lazy 0) ~delta:1 k_refreshed
+              in
               check_tabs "move_selection pane 0 opens w2" [ "w2" ]
                 (open_doc_tabs_for Nav.Knowledge_wiki k_moved);
               let k_followed =

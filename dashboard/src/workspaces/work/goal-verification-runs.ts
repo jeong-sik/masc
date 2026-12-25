@@ -121,11 +121,9 @@ const goalVerificationRunsQuery = graphql`
 
 const goalVerificationRunsProofVerdictFragment = graphql`
   fragment GoalVerificationRunsProofVerdict_verdict on GoalProofVerdict @inline {
-    verificationRunId
     verificationRun {
       __typename
       ... on GoalVerificationReviewRun {
-        runId
         ...GoalVerificationRunsRow_run @alias
       }
       ... on GoalVerificationReviewRunUnavailable {
@@ -345,7 +343,7 @@ export function GoalProofRun(props: { readonly goal: GoalVerificationRunsProof_g
   const goal = useFragment(goalVerificationRunsProofFragment, props.goal)
   const shown = proofVerdict(goal)
   if (shown.kind === 'none') return null
-  const { verificationRunId, verificationRun: run } = readInlineData<GoalVerificationRunsProofVerdict_verdict$key>(
+  const { verificationRun: run } = readInlineData<GoalVerificationRunsProofVerdict_verdict$key>(
     goalVerificationRunsProofVerdictFragment,
     shown.verdict,
   )
@@ -359,11 +357,6 @@ export function GoalProofRun(props: { readonly goal: GoalVerificationRunsProof_g
       </div>
     `
   }
-  // The verdict has no id of its own, so its record is shared with every
-  // query that reads it. The Inbox reads the verdict without this link, so a
-  // newer verdict can sit beside the link the Goal list wrote for the older
-  // one. Until the Goal list is read again, the run is not drawn.
-  if (run.runId !== verificationRunId) return null
   const rowRun = run.GoalVerificationRunsRow_run
   if (rowRun == null) return null
   return html`

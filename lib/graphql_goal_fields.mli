@@ -36,6 +36,8 @@ type authority_kind =
 
 val authority_kind_of_stored_string : string -> (authority_kind, Gql_field_error.t) result
 
+val goal_phase_kind_arg_typ : Goal_phase.Kind.t option Gql_field_error.Schema.Arg.arg_typ
+
 val goal_phase_typ :
   (Graphql_request_context.ctx, Goal_phase.t option) Gql_field_error.Schema.typ
 

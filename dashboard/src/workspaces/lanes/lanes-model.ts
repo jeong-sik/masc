@@ -19,6 +19,9 @@ import type { KeeperRosterItem } from '../keepers/types'
 import { modulesOf, type Rack } from '../runtime/addon-rack'
 import type { GoalItem, TaskItem } from '../work/types'
 
+/** What the list and the Patchbay draw of a Goal. */
+export type LanesGoal = Pick<GoalItem, 'id' | 'title' | 'phase'>
+
 /** A fault that waits on a person or stops the attempt in view
  *  (`active_fault`), apart from one the Keeper's next attempt clears on its
  *  own (`retrying`). The server's `attention` decides the second. */
@@ -136,7 +139,7 @@ export interface LanesListSnapshot {
 export interface BuildLanesListInput {
   readonly keepers: readonly KeeperRosterItem[]
   readonly tasks: readonly TaskItem[]
-  readonly goals: readonly GoalItem[]
+  readonly goals: readonly LanesGoal[]
   readonly rack: Rack | null
   /** Whether the turns behind `keepers` are current; `live` when omitted. */
   readonly turns?: TurnView
@@ -190,7 +193,7 @@ function collapseSingleLine(raw: string | null | undefined, maxLen = 140): strin
   return `${normalized.slice(0, maxLen - 1)}…`
 }
 
-function isGoalNeedsAttention(goal: GoalItem): boolean {
+function isGoalNeedsAttention(goal: LanesGoal): boolean {
   return goal.phase === 'Verifying' || goal.phase === 'Awaiting_confirmation' || goal.phase === 'Blocked'
 }
 

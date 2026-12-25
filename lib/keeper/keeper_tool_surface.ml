@@ -452,14 +452,11 @@ let keeper_sandbox_stop_body ~keeper_caller ~(config : Workspace.config) args : 
           (match preflight with
            | Error refusal -> refused refusal
            | Ok () ->
+             (* The log says whose the Keeper of a label is, also of one made
+                before a rule of Keeper names. *)
              let authorize_keeper = function
-               | Some raw_keeper ->
-                 (match Keeper_id.Keeper_name.of_string raw_keeper with
-                  | Error _ -> denied Keeper_access.Denied_access
-                  | Ok k ->
-                    judge_sandbox_keeper
-                      ~caller:keeper_caller
-                      ~keeper:(Keeper_id.Keeper_name.to_string k))
+               | Some labelled ->
+                 judge_sandbox_keeper ~caller:keeper_caller ~keeper:labelled
                | None ->
                  if Keeper_access.holds_admin ~caller:keeper_caller
                  then Ok ()

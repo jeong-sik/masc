@@ -143,7 +143,7 @@ let register_counter_routes router =
     let inherited = Http_server_eio.Response.scoped_headers () |> List.filter (fun (name,_) ->
       not (String.equal (String.lowercase_ascii name) "cache-control")) in
     Http_server_eio.Response.with_scoped_headers (("cache-control", "no-store") :: inherited) (fun () ->
-      Http_server_eio.Response.json_value_on_cpu ~status ~compress:true ~request json reqd) in
+      Http_server_eio.Response.json_value ~status ~compress:true ~request json reqd) in
   router
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) counters_path (handler counters_json)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) stacks_path (handler stacks_json)

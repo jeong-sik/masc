@@ -284,7 +284,13 @@ module Response = struct
           final_body
 
   let json_value ?status ?compress ?extra_headers ?request value reqd =
-    json ?status ?compress ?extra_headers ?request (Yojson.Safe.to_string value) reqd
+    let extra_headers = scoped_headers () @ Option.value ~default:[] extra_headers in
+    let request = match request with Some request -> request | None -> Http_reqd.request reqd in
+    let response, body =
+      Json_text.encode ~name:__FUNCTION__ value (fun body ->
+        prepare_json ?status ?compress ~extra_headers ~request body)
+    in
+    Http_reqd.respond_with_string reqd response body
 
   let json_value_of_work ?compress ?extra_headers ?request work reqd =
     let extra_headers = scoped_headers () @ Option.value ~default:[] extra_headers in
@@ -296,10 +302,6 @@ module Response = struct
           (Yojson.Safe.to_string value)))
     in
     Http_reqd.respond_with_string reqd response body
-
-  let json_value_on_cpu ?(status = `OK) ?compress ?extra_headers ?request value reqd =
-    json_value_of_work ?compress ?extra_headers ?request
-      (Pool_work.cpu ~name:__FUNCTION__ (fun () -> status, value)) reqd
 
   (** HTML response with ETag and conditional 304 support.
       For static HTML that only changes on rebuild (e.g. dashboard).

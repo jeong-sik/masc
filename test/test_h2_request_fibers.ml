@@ -207,7 +207,7 @@ let test_reader_control () =
   let admitted, admit = Eio.Promise.create () in
   let handler ~stream_end _ reqd =
     Eio.Promise.resolve admit ();
-    Response.json_value_on_cpu large_json (reqd_of_h2 ~stream_end reqd) in
+    Response.json_value large_json (reqd_of_h2 ~stream_end reqd) in
   with_connection Inline_reader handler (fun ~env ~client ~client_flow:_ ~release ~close_client:_ ~server:_ ->
     let slow = request client "/slow" in
     Eio.Promise.await admitted;
@@ -234,7 +234,7 @@ let test_multiplexed_progress meth =
       let respond () =
         Eio.Promise.resolve admit ();
         match meth with
-        | `GET -> Response.json_value_on_cpu large_json reqd
+        | `GET -> Response.json_value large_json reqd
         | `POST -> Response.json (Yojson.Safe.to_string large_json) reqd in
       (match meth with
        | `GET -> respond ()
@@ -281,7 +281,7 @@ let test_reset_does_not_break_siblings () =
     | "/slow" ->
       Eio.Promise.resolve admit ();
       Fun.protect ~finally:(fun () -> Eio.Promise.resolve finish ()) (fun () ->
-        Response.json_value_on_cpu large_json reqd)
+        Response.json_value large_json reqd)
     | "/fast" -> Response.json ~compress:false "alive" reqd
     | path -> failf "unexpected path %s" path in
   with_connection Request_fibers handler (fun ~env:_ ~client ~client_flow ~release ~close_client:_ ~server:_ ->
@@ -447,7 +447,7 @@ let test_connection_closes_pending_work () =
     | "/slow" ->
       Eio.Promise.resolve admit ();
       (try
-         Response.json_value_on_cpu large_json reqd;
+         Response.json_value large_json reqd;
          fail "worker unexpectedly admitted disconnected request"
        with Eio.Cancel.Cancelled _ as exn ->
          Eio.Promise.resolve mark_cancelled ();

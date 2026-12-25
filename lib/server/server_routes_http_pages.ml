@@ -716,62 +716,17 @@ let with_graphql_caller reqd f =
       Server_auth_context.respond reqd
         (Server_auth_context.gate_error_answer Auth_gate.Credential_required)
 
-let graphql_inline_encode_max_bytes = 2048
+let graphql_inline_encode_max_bytes = Json_text.inline_bytes
 let graphql_compressed_cache_max_entries = 32
 let graphql_compressed_cache_max_total_bytes = 8 * 1024 * 1024
 let graphql_compressed_cache_max_entry_bytes = 2 * 1024 * 1024
 let graphql_compressed_cache_min_body_bytes = graphql_inline_encode_max_bytes + 1
 
-(* Bounded O(budget) upper-bound estimator for serialized JSON byte length.
-   Returns [true] only when the conservative estimate stays within [budget].
-   Strings are charged 2x raw length + quotes; callers still verify actual
-   [String.length body <= graphql_inline_encode_max_bytes] after serialization
-   so control-character escaping cannot sneak a large body onto the inline
-   compression path. *)
+(* Callers still check the length of what they wrote: a text full of control
+   characters is longer than [Json_text.fits] counts. *)
 let is_small_graphql_json ?(budget = graphql_inline_encode_max_bytes)
     (json : Yojson.Basic.t) : bool =
-  let rec go acc (v : Yojson.Basic.t) =
-    if acc > budget then None
-    else
-      match v with
-      | `Null -> Some (acc + 4)
-      | `Bool b -> Some (acc + if b then 4 else 5)
-      | `Int _ -> Some (acc + 20)
-      | `Float _ -> Some (acc + 24)
-      | `String s ->
-          let slen = String.length s in
-          if slen > budget then None
-          else
-            let n = acc + 2 + (slen * 2) in
-            if n > budget then None else Some n
-      | `List items -> go_list (acc + 2) items
-      | `Assoc fields -> go_assoc (acc + 2) fields
-  and go_list acc = function
-    | [] -> if acc > budget then None else Some acc
-    | item :: rest -> (
-        match go acc item with
-        | None -> None
-        | Some next ->
-            let sep = match rest with [] -> 0 | _ :: _ -> 1 in
-            go_list (next + sep) rest)
-  and go_assoc acc = function
-    | [] -> if acc > budget then None else Some acc
-    | (k, v) :: rest ->
-        let klen = String.length k in
-        if klen > budget then None
-        else
-          let after_key = acc + 3 + (klen * 2) in
-          if after_key > budget then None
-          else
-            match go after_key v with
-            | None -> None
-            | Some next ->
-                let sep = match rest with [] -> 0 | _ :: _ -> 1 in
-                go_assoc (next + sep) rest
-  in
-  match go 0 json with
-  | Some n when n <= budget -> true
-  | Some _ | None -> false
+  Json_text.fits ~bytes:budget (json :> Yojson.Safe.t)
 
 type graphql_compressed_encoding =
   | Gql_enc_zstd

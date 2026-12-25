@@ -218,7 +218,7 @@ let handle_turn_get state req reqd ~name ~surface ~read ~error_status ~error_to_
                  Result.map with_surface (job ()))
              with
              | Ok json ->
-               Http.Response.json_value_on_cpu ~compress:true ~request:req json reqd
+               Http.Response.json_value ~compress:true ~request:req json reqd
              | Error error ->
                Http.Response.json_value
                  ~status:(error_status error)
@@ -320,7 +320,7 @@ let handle_prompt_captures_get state req reqd name =
              | Error _ as err -> err))
       in
       (match computed with
-       | Ok json -> Http.Response.json_value_on_cpu ~compress:true ~request:req json reqd
+       | Ok json -> Http.Response.json_value ~compress:true ~request:req json reqd
        | Error error ->
          Http.Response.json_value
            ~status:(prompt_capture_error_status error)
@@ -419,7 +419,7 @@ let handle_prompt_diff_get state req reqd name =
              | Error _ as err -> err))
       in
       (match computed with
-       | Ok json -> Http.Response.json_value_on_cpu ~compress:true ~request:req json reqd
+       | Ok json -> Http.Response.json_value ~compress:true ~request:req json reqd
        | Error error ->
          Http.Response.json_value
            ~status:(prompt_capture_error_status error)
@@ -633,7 +633,7 @@ let handle_reply_evidence_read ~parse ~read state req reqd keeper =
          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
            read representation ~config ~keeper coordinate)
        with
-       | Ok json -> Http.Response.json_value_on_cpu ~compress:true ~request:req ~extra_headers json reqd
+       | Ok json -> Http.Response.json_value ~compress:true ~request:req ~extra_headers json reqd
        | Error Unknown_reply -> respond_error ~status:`Not_found "reply not found"
        | Error Unknown_reply_part -> respond_error ~status:`Not_found "reply input part not found"
        | Error Reply_evidence_unavailable ->

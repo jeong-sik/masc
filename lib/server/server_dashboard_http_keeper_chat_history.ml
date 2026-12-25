@@ -465,7 +465,7 @@ let handle_page_get state req request reqd name =
          in
          (match page with
           | Ok page ->
-            Http.Response.json_value_on_cpu
+            Http.Response.json_value
               ~status:`OK ~compress:true ~request
               ~extra_headers:(Server_auth.admitted_cors_headers request)
               page reqd

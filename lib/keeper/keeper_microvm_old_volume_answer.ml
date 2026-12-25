@@ -72,8 +72,10 @@ let obstacle_to_json obstacle =
     | Old.In_use_here -> "in_use_here", "the Keeper of this workspace uses it"
     | Old.Keeper_may_start_on_it ->
       ( "keeper_may_start_on_it"
-      , "this workspace has a Keeper of that name with no volume recorded, and it may start \
-         on this one; it is recorded once the Keeper's sandbox starts" )
+      , "this workspace has a Keeper of that name with no volume recorded, and its Apple \
+         sandbox may start on this one; to free it, start that sandbox and then choose to \
+         start empty with masc_sandbox_volume_choose_again. A Keeper on another backend never \
+         records one" )
     | Old.Build_volume_beside build ->
       ( "build_volume_beside"
       , "its build volume " ^ build ^ " is still there; name both to delete them" )

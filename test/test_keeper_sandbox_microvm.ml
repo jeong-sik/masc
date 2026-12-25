@@ -2007,7 +2007,19 @@ let test_claim_scripts_add_is_idempotent_and_only_inserts () =
        Alcotest.(check string) "other claims survive Unicode release"
          "kept\n[\n\"/ws/fixture\"\n,\"/ws/other\"\n]\n" stdout;
        Alcotest.(check bool) "no temporary file is left behind" true
-         (not (Sys.file_exists (marker ^ ".tmp"))))
+         (not (Sys.file_exists (marker ^ ".tmp")));
+       (* A folder in its place cannot be taken away, so the helper stops there. *)
+       let left = Filename.concat dir ".masc-volume-left/left.json" in
+       Sys.remove left;
+       Unix.mkdir left 0o700;
+       let code, stdout =
+         run_claim_script ~dir ~claimant:"/ws/back" (M.volume_claim_add_script_with ~marker)
+       in
+       Alcotest.(check bool) "one that cannot forget that it left fails" true (code <> 0);
+       Alcotest.(check string) "and reports no success" "" stdout;
+       Alcotest.(check string) "it is named on the volume all the same"
+         "[\n\"/ws/fixture\"\n,\"/ws/other\"\n,\"/ws/back\"\n]\n"
+         (Option.value (read_file marker) ~default:""))
 ;;
 
 let test_claim_scripts_refuse_a_marker_they_do_not_understand () =

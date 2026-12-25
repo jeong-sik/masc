@@ -1,0 +1,18 @@
+(include_subdirs no)
+
+;; What a radio station heard of the programmes of others, heard.sqlite3 in its
+;; state folder. proofs/radio_heard says when an episode may be fetched and how
+;; long its transcript stays.
+
+(library
+ (name radio_heard)
+ (public_name masc.radio_heard)
+ (flags (:standard -open Masc_sqlite3))
+ (libraries
+  masc.addon_database
+  masc.addon_records
+  masc.radio_heard_laws
+  masc.result_list
+  masc.sqlite_file
+  masc.storage_locking
+  unix))

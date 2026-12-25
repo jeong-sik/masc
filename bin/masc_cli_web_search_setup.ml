@@ -377,27 +377,24 @@ let run
   match operation with
   | Error message -> refuse message
   | Ok operation ->
-    (match Unix.realpath base_path with
-     | exception Unix.Unix_error _ -> run_locally ~refuse ~base_path operation
-     | real_base_path ->
-       let route =
-         Masc_cli_runtime_config_remote.with_client (fun ~clock ->
-           match Masc_cli_runtime_config_remote.find_to_save ~clock ~base_path:real_base_path ~port with
-           | Error message -> `Refused message
-           | Ok Masc_cli_runtime_config_remote.No_server -> `Local
-           | Ok (Masc_cli_runtime_config_remote.Running_server server) ->
-             `Done
-               (match operation with
-                | Edit changes -> run_through_server ~clock ~refuse ~base_path server changes
-                | Check_searxng ->
-                  check_searxng_connection ~refuse
-                    (observe_through_server ~clock server |> Result.map snd)
-                | Initialize_searxng url -> initialize_searxng_through_server ~clock ~refuse server url))
-       in
-       (match route with
-        | `Refused message -> refuse message
-        | `Local -> run_locally ~refuse ~base_path operation
-        | `Done code -> code))
+    let route =
+      Masc_cli_runtime_config_remote.with_client (fun ~clock ->
+        match Masc_cli_runtime_config_remote.find_to_save ~clock ~base_path ~port with
+        | Error message -> `Refused message
+        | Ok Masc_cli_runtime_config_remote.No_server -> `Local
+        | Ok (Masc_cli_runtime_config_remote.Running_server server) ->
+          `Done
+            (match operation with
+             | Edit changes -> run_through_server ~clock ~refuse ~base_path server changes
+             | Check_searxng ->
+               check_searxng_connection ~refuse
+                 (observe_through_server ~clock server |> Result.map snd)
+             | Initialize_searxng url -> initialize_searxng_through_server ~clock ~refuse server url))
+    in
+    (match route with
+     | `Refused message -> refuse message
+     | `Local -> run_locally ~refuse ~base_path operation
+     | `Done code -> code)
 
 open Cmdliner
 

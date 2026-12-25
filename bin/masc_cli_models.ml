@@ -37,12 +37,6 @@ let private_request () =
 (* RFC-0482 §3.2: the server that runs the workspace is the one writer. *)
 let with_workspace ?(find = Remote.find) ~base_path ~port run =
   let* _ = or_unavailable (Runtime_model_catalog_boot.select_standalone ()) in
-  let* base_path =
-    match Unix.realpath base_path with
-    | path -> Ok path
-    | exception Unix.Unix_error (error, _, _) ->
-      unavailable (Printf.sprintf "%s: %s" base_path (Unix.error_message error))
-  in
   Remote.with_client (fun ~clock ->
     let* target = or_unavailable (find ~clock ~base_path ~port) in
     run ~clock ~base_path target)
@@ -485,7 +479,6 @@ let one_can_work ~clock ~base_path ~port (config : Schema.config) runtimes lanes
 ;;
 
 let last_check ~base_path ~port =
-  let base_path = Unix.realpath base_path in
   let loaded =
     let* runtimes, _, _, _, lanes =
       Runtime_model_catalog_boot.load_standalone_list

@@ -11,7 +11,6 @@ let run ~base_path ~path =
     if path = "" || not (Filename.is_relative path) then path
     else Filename.concat (Sys.getcwd ()) path
   in
-  let base_path = absolute (Env_config_core.normalize_masc_base_path_input base_path) in
   let path = absolute path in
   let start_time = Tool_timing.start () in
   let name = "inspect-file" in
@@ -21,8 +20,8 @@ let run ~base_path ~path =
   let source = ref `Null in
   let result =
     try
-      if String.trim base_path = "" || String.trim path = "" then
-        error Tool_result.Workflow_rejection "Workspace and input file paths must be nonempty"
+      if String.trim path = "" then
+        error Tool_result.Workflow_rejection "The input file path must be nonempty"
       else
         let maximum = Verification_pdf_inspection.max_source_bytes in
         match Fs_compat.load_owned_regular_file_prefix

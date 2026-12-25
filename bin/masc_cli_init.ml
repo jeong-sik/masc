@@ -106,7 +106,6 @@ let print_skill_lock_wait lock =
   Printf.eprintf "waiting for another Skill installation to release %s\n%!" lock
 
 let init_cmd_exit_with ~report base_path force scope record_default =
-  let base_path = Env_config.normalize_masc_base_path_input base_path in
   (* [init] seeds the explicitly requested workspace. *)
   let target_root =
     Config_dir_resolver.base_path_config_root
@@ -220,7 +219,6 @@ let init_cmd =
       $ init_record_default)
 
 let skills_refresh_exit base_path name apply expected_revision expected_bundle_revision export_to =
-  let base_path = Env_config.normalize_masc_base_path_input base_path in
   match List.find_opt (fun package -> Builtin_skill_package.name package = name)
           (Server_runtime_config_root_bootstrap.builtin_skills ()) with
   | None -> Printf.eprintf "Unknown builtin Skill package: %s\n" name; 1

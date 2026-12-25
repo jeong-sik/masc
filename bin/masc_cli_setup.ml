@@ -47,10 +47,6 @@ let validate_keeper_profile ~path body =
   |> Result.map (fun _ -> ())
   |> Result.map_error Masc.Keeper_types_profile.keeper_toml_load_error_to_string
 
-let preflight_base_path base_path =
-  let normalized = Env_config.normalize_masc_base_path_input base_path in
-  if Filename.is_relative normalized then Filename.concat (Sys.getcwd ()) normalized else normalized
-
 let workspace_preflight_at_root ~root =
   let check path validate =
     let present = try let (_ : Unix.stats) = Unix.lstat path in Ok true with
@@ -105,7 +101,7 @@ let workspace_preflight_at_root ~root =
   | issues -> Workspace_needs_attention issues
 
 let workspace_preflight ~base_path =
-  let requested_root = Filename.concat (preflight_base_path base_path) Common.masc_dirname in
+  let requested_root = Filename.concat base_path Common.masc_dirname in
   (* Deployment may link .masc to a volume. Resolve that root once, then apply
      owned-child checks below the physical root rather than through the link. *)
   let unreadable detail = Workspace_needs_attention
@@ -137,7 +133,7 @@ let workspace_preflight_json ~base_path preflight =
     | Workspace_needs_attention issues -> "needs_attention", issues in
   `Assoc ["status", `String status; "read_only", `Bool true;
     "scope", `String "keeper_goal_state_schema";
-    "base_path", `String (preflight_base_path base_path);
+    "base_path", `String base_path;
     "issues", `List (List.map (fun issue -> `Assoc [
       "path", `String issue.path;
       "kind", `String (match issue.kind with Invalid_state -> "invalid_state" | Unreadable_state -> "unreadable_state");
@@ -466,7 +462,6 @@ let run_with_selection ~base_path ~port ~initialize ~prepare_image ~validate_run
         require_valid_workspace_config base_path;
         require_compatible_workspace base_path;
         require_ok "Workspace initialization" initialize;
-        let base_path = Unix.realpath base_path in
         print_endline (start_line (Printf.sprintf "Preparing %s" base_path));
         (* The workspace's own config root: the one setup initialized, the
            one whose runtime.toml the model check reads, and the one the

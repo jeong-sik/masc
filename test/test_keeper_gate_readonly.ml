@@ -127,6 +127,8 @@ let test_observation_table_is_fully_read () =
   passes "git rev-parse of a branch" [ "git"; "rev-parse"; "--short"; "origin/main"; "main" ];
   passes "git rev-parse of a branch that may be missing"
     [ "git"; "rev-parse"; "--quiet"; "--verify"; "refs/heads/other" ];
+  passes "git rev-parse of names too short for an id"
+    [ "git"; "rev-parse"; "fix/package-gc"; "v1-1-gabc"; "abc" ];
   passes "git rev-parse of twelve digits" [ "git"; "rev-parse"; "--short=12"; "HEAD" ];
   passes "git rev-parse of the shared folder"
     [ "git"; "rev-parse"; "--path-format=absolute"; "--git-common-dir" ];

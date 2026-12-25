@@ -419,13 +419,20 @@ let rec git_prior_judgment_command = function
   | [] | _ :: _ -> None
 ;;
 
+(* From this many hexadecimal digits on, git takes a word for the beginning of
+   an object's id. *)
+let fewest_id_digits = 4
+
 (* A plain branch, tag or remote-branch name: not a revision expression, not a
    commit id. *)
 let names_a_ref word =
-  let may_begin_an_id =
-    String.for_all (function
-      | '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true
-      | _ -> false)
+  let may_begin_an_id text =
+    String.length text >= fewest_id_digits
+    && String.for_all
+         (function
+           | '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true
+           | _ -> false)
+         text
   in
   let last = List.fold_left (fun _ part -> part) "" (String.split_on_char '-' word) in
   String.length word > 0

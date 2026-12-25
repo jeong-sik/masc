@@ -120,6 +120,8 @@ let asked db = function
   | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> Error "not a song"
 
 let act db : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
+  | `List [ `String "player"; `String folder; `String name; `List steps ] ->
+    Radio_player_requests.act ~folder ~name steps
   | `List [ `String "run"; `String sql ] ->
     Result.map (fun rows -> `Int rows) (Database.transaction db (fun db -> Database.change db sql []))
   | `List [ `String "add song"; entry; by; `Float at ] ->

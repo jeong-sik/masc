@@ -269,6 +269,26 @@ let test_strict_request_codec () =
   (match Operator.request_of_yojson source_terminal_with_obsolete_settled_at with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "source-terminal request accepted obsolete settled_at field");
+  (* The queue snapshot keeps a control character as a space, so the queue
+     refuses such an id. The acknowledgement is refused here, before it saves a
+     receipt that the queue would not follow. *)
+  List.iter
+    (fun id ->
+       let changed =
+         match source_terminal with
+         | `Assoc fields ->
+           `Assoc
+             (List.map
+                (function
+                  | "operator_operation_id", _ -> "operator_operation_id", `String id
+                  | field -> field)
+                fields)
+         | _ -> Alcotest.fail "source-terminal fixture must be a JSON object"
+       in
+       match Operator.request_of_yojson changed with
+       | Error _ -> ()
+       | Ok _ -> Alcotest.fail "source-terminal request accepted an id the queue cannot keep")
+    [ "\001"; "operator\001terminal" ];
   let mismatched_source_terminal =
     match source_terminal with
     | `Assoc fields ->

@@ -583,14 +583,6 @@ let plan_admission identity (source : Keeper_event_queue.stimulus) state =
     else present_or_admit (exists same_post)
 ;;
 
-(* The snapshot keeps control characters as spaces and replaces broken ones. An
-   id that this changes would come back blank, or as the id of another
-   operation, and either closes this Keeper's whole queue. *)
-let is_operation_id id =
-  (not (String.equal (String.trim id) ""))
-  && String.equal id (Safe_ops.sanitize_text_utf8 id)
-;;
-
 let validate_accepted_transfer (transfer : accepted_transfer) =
   if Option.is_some (Keeper_event_queue.fork_completion transfer.source)
   then Error "a private fork cannot be transferred"
@@ -598,7 +590,7 @@ let validate_accepted_transfer (transfer : accepted_transfer) =
   then Error "accepted transfer source post id must not be empty"
   else if Int64.compare transfer.source_incarnation 0L < 0
   then Error "accepted transfer source incarnation must not be negative"
-  else if not (is_operation_id transfer.operator_operation_id)
+  else if not (Keeper_event_queue_operation_id.is_storable transfer.operator_operation_id)
   then Error "accepted transfer operator operation id must be non-empty text without control characters"
   else if String.equal (String.trim transfer.from_keeper) ""
   then Error "accepted transfer source Keeper must not be empty"
@@ -1025,7 +1017,7 @@ let validate_accepted_cancellation (cancellation : accepted_cancellation) =
   then Error "accepted cancellation source post id must not be empty"
   else if Int64.compare cancellation.source_incarnation 0L < 0
   then Error "accepted cancellation source incarnation must not be negative"
-  else if not (is_operation_id cancellation.operator_operation_id)
+  else if not (Keeper_event_queue_operation_id.is_storable cancellation.operator_operation_id)
   then Error "accepted cancellation operator operation id must be non-empty text without control characters"
   (* The snapshot keeps the text with control characters turned into spaces,
      and one blank reason there would close this Keeper's whole queue. *)
@@ -1073,7 +1065,7 @@ let validate_accepted_source_terminal
   then Error "source-terminal ACK source post id must not be empty"
   else if Int64.compare source_terminal.source_incarnation 0L < 0
   then Error "source-terminal ACK source incarnation must not be negative"
-  else if not (is_operation_id source_terminal.operator_operation_id)
+  else if not (Keeper_event_queue_operation_id.is_storable source_terminal.operator_operation_id)
   then Error "source-terminal ACK operation id must be non-empty text without control characters"
   else (
     match source_terminal.source_receipt with

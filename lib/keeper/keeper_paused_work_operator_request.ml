@@ -37,6 +37,14 @@ let nonblank field value =
   else Ok value
 ;;
 
+(* Asked before the request does anything: an acknowledgement saves its receipt
+   first and asks the queue second. *)
+let operation_id value =
+  if Keeper_event_queue_operation_id.is_storable value
+  then Ok value
+  else Error "operator_operation_id must be non-blank text without control characters"
+;;
+
 let nonnegative_int64 field value =
   if Int64.compare value 0L < 0
   then Error (field ^ " must not be negative")
@@ -49,9 +57,7 @@ let parse_resume = function
     ; ("schema", `String request_schema)
     ]
     when String.equal request_schema schema ->
-    let* operator_operation_id =
-      nonblank "operator_operation_id" operator_operation_id
-    in
+    let* operator_operation_id = operation_id operator_operation_id in
     Ok (Resume_owner Resume.{ operator_operation_id })
   | _ -> Error "resume_owner request fields are not exact"
 ;;
@@ -69,9 +75,7 @@ let parse_cancel_pending = function
     let* source = Queue.stimulus_of_yojson source_json in
     let* source_incarnation = int64_of_yojson "source_incarnation" source_incarnation_json in
     let* source_incarnation = nonnegative_int64 "source_incarnation" source_incarnation in
-    let* operator_operation_id =
-      nonblank "operator_operation_id" operator_operation_id
-    in
+    let* operator_operation_id = operation_id operator_operation_id in
     let* reason = nonblank "reason" reason in
     Ok
       (Cancel_pending
@@ -100,9 +104,7 @@ let parse_transfer = function
     let* continuation_binding =
       Disposition.continuation_binding_of_yojson continuation_binding_json
     in
-    let* operator_operation_id =
-      nonblank "operator_operation_id" operator_operation_id
-    in
+    let* operator_operation_id = operation_id operator_operation_id in
     let* to_keeper = nonblank "to_keeper" to_keeper in
     Ok
       (Transfer_owner
@@ -139,9 +141,7 @@ let parse_source_terminal = function
       then Ok ()
       else Error "source_receipt_kind does not match the exact source payload"
     in
-    let* operator_operation_id =
-      nonblank "operator_operation_id" operator_operation_id
-    in
+    let* operator_operation_id = operation_id operator_operation_id in
     Ok
       (Ack_source_terminal
          Source_terminal.

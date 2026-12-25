@@ -366,12 +366,16 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     else fieldsRef.current?.focus()
   }, [staged, shownSections, toggled, pageId])
 
+  // The address moves the page once. A search hides and shows the section again, and typing must stay in its box.
+  const movedTo = useRef<string | null>(null)
   useLayoutEffect(() => {
-    if (linkedSection === undefined) return
+    if (routeQuery.open === undefined) movedTo.current = null
+    if (linkedSection === undefined || movedTo.current === linkedSection) return
+    movedTo.current = linkedSection
     const section = fieldsRef.current?.querySelector<HTMLElement>(`[data-section="${CSS.escape(linkedSection)}"]`)
     section?.scrollIntoView({ block: 'start' })
     section?.querySelector<HTMLElement>('.set-section-toggle')?.focus({ preventScroll: true })
-  }, [linkedSection])
+  }, [linkedSection, routeQuery.open])
 
   const invalidFields = hasInvalidNumber
     ? allFields.filter((field) => staged[field.full_key]?.draft.op === 'invalid_number')

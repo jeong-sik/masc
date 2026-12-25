@@ -26,7 +26,6 @@ import {
   scopeWord,
   shimNeedsAction,
   shimWord,
-  sshEndpointsUnread,
 } from './sandboxes-words'
 import { DockerTable, MicroVmTable, SshPoolTable, UnboundTable, WordPill, WordText, socketCellWord } from './sandboxes-tables'
 import { normalizeFilterQuery, useSlashSearchFocus } from './sandboxes-keyboard'
@@ -166,6 +165,8 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
   const totalCount = fleet
     ? fleet.guests.length + fleet.pools.length + fleet.docker.length + fleet.unbound.length
     : 0
+  // SSH servers or a Keeper that could not be read are not known: that is not zero.
+  const missing = fleet ? fleet.unobserved.filter((item) => missingHere(item, fleet)) : []
   useSlashSearchFocus(filterInputRef, totalCount > 0)
   const matchedCount = filteredGuests.length + filteredPools.length + filteredDocker.length + filteredUnbound.length
   const handleFilterKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -251,7 +252,7 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
             </div>
           `}
           <${UnboundTable} keepers=${filteredUnbound} onOpen=${openKeeperSandboxConfig} onOpenRuntime=${openRuntime} />
-          ${totalCount === 0 && !sshEndpointsUnread(fleet) && html`
+          ${totalCount === 0 && missing.length === 0 && html`
             <p className="wka-card dtable-absent" data-testid="sandboxes-none">샌드박스를 쓰는 Keeper가 없습니다.</p>
           `}
           ${usesMicroVm && shimNeedsAction(fleet.shim) && html`<${ShimNotice} shim=${fleet.shim} />`}
@@ -264,7 +265,7 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
           ${fleet.docker.length > 0 && html`
             <${DockerTable} keepers=${filteredDocker} onOpen=${openKeeperSandboxConfig} emptyText=${noneFound} />
           `}
-          <${MissingList} items=${fleet.unobserved.filter((item) => missingHere(item, fleet))} />
+          <${MissingList} items=${missing} />
         </div>
       `}
     </div>

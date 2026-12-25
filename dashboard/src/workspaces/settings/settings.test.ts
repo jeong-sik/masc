@@ -1067,6 +1067,15 @@ describe('workspaces/settings', () => {
     act(() => { navigate(settingsPagePath('records', 'size')) })
     await vi.waitFor(() => expect(document.activeElement).toBe(size()))
     expect(container.querySelector('[data-field-key="metrics.max_bytes"]')).not.toBeNull()
+
+    // A search that hides the section and brings it back leaves the person in the box.
+    const box = container.querySelector<HTMLInputElement>('input[aria-label="설정 찾기"]')!
+    act(() => box.focus())
+    type('level server')
+    expect(size()).toBeNull()
+    type('')
+    expect(size()).not.toBeNull()
+    expect(document.activeElement).toBe(box)
   })
 
   it('opens on the words an address asks for, until a person types', async () => {

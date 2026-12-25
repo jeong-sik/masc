@@ -566,7 +566,10 @@ describe('workspaces/infra', () => {
     expect(container.querySelector('[data-testid="sandbox-ssh-pools-same"]')?.textContent).toContain('세션')
   })
 
-  it('does not call the sandboxes unused when the server could not read the endpoint settings', async () => {
+  it.each([
+    ['the endpoint settings', { scope: 'remote_ssh_endpoints', reason: 'endpoints file is not valid TOML' }],
+    ['a Keeper', { scope: 'keeper:alpha', reason: 'bad toml' }],
+  ])('does not call the sandboxes unused when the server could not read %s', async (_what, unread) => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       if (!isSandboxesFleetGqlUrl(String(input))) return jsonResponse({})
       return sandboxesGqlResponse({
@@ -579,12 +582,12 @@ describe('workspaces/infra', () => {
           docker_keepers: [],
           volume_gc_report: null,
           host_storage: null,
-          unobserved_reasons: [{ scope: 'remote_ssh_endpoints', reason: 'endpoints file is not valid TOML' }],
+          unobserved_reasons: [unread],
         })
     }) as typeof fetch
 
     render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="sandbox-unobserved-reasons"]')?.textContent).toContain('endpoints file is not valid TOML'))
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="sandbox-unobserved-reasons"]')?.textContent).toContain(unread.reason))
     expect(container.querySelector('[data-testid="sandboxes-none"]')).toBeNull()
   })
 

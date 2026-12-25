@@ -124,6 +124,14 @@ val acts : t -> Authz_types.User_id.t -> bool
 (** [acts], with an Admin assignment in force. *)
 val acts_as_admin : t -> Authz_types.User_id.t -> bool
 
+(** Whether who issued the invitation still stands behind it: an Admin that
+    acts, or the local operator, who is no principal and does not leave. An
+    invitation opens for whoever holds its token, and no list says who that is,
+    so an Admin who is demoted, disabled or deleted must not keep a way back in
+    through one. {!Authz_login} asks this before it writes an admission. {!apply}
+    does not, so a log whose invitations were spent before reads as it did. *)
+val issuer_acts : t -> Authz_invite_state.invitation -> bool
+
 (** Whether a Self grant of a Runtime or a delegated grant has this id. *)
 val grant_id_used : t -> Authz_types.Grant_id.t -> bool
 

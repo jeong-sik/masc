@@ -38,18 +38,23 @@ val draw_id
   -> taken:('id -> bool)
   -> ('id, error) result
 
-val draft
-  :  author:Authz_records.Author.t
-  -> kind:Authz_record.Kind.t
-  -> (Authz_body.t, Authz_body.error) result
-  -> (Authz_zone.draft, error) result
-
 val commit
   :  Authz_zone.t
   -> author:Authz_records.Author.t
   -> kind:Authz_record.Kind.t
   -> (Authz_body.t, Authz_body.error) result
   -> (Authz_zone.committed, error) result
+
+(** {!commit}, with the final check of {!Authz_zone.commit_if}: [guard] reads the
+    state the record lands on, inside the locks of the zone. [Ok (Error reason)]
+    is its refusal, and nothing was written. *)
+val commit_if
+  :  Authz_zone.t
+  -> guard:(Authz_state.t -> at_ms:int -> (unit, 'reason) result)
+  -> author:Authz_records.Author.t
+  -> kind:Authz_record.Kind.t
+  -> (Authz_body.t, Authz_body.error) result
+  -> ((Authz_zone.committed, 'reason) result, error) result
 
 (** {!commit}, for a caller that reads nothing of what was committed. *)
 val write

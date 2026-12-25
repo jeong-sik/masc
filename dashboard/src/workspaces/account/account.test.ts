@@ -518,6 +518,43 @@ describe('Unified /account wire parsers & workspace surface', () => {
     expect(row.textContent).toContain('해지')
   })
 
+  it("lists a Player's invite, and lets an Admin revoke one whose issuer is no longer an Admin", async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResp({
+      invites: [
+        {
+          invite_id: 'inv-player-1',
+          role: 'player',
+          issuer: { kind: 'admin', user_id: 'u-admin-1' },
+          expires_at_ms: 1_700_000_000_000,
+          status: 'open',
+        },
+        {
+          invite_id: 'inv-left-behind-1',
+          role: 'admin',
+          issuer: { kind: 'admin', user_id: 'u-former-admin' },
+          expires_at_ms: 1_700_000_000_000,
+          status: 'issuer_ended',
+        },
+      ],
+    }))
+    authSession.value = makeSignedInSession({
+      accountId: 'u-admin-1',
+      displayName: 'Admin One',
+      role: 'admin',
+      csrfToken: 'csrf-admin',
+      authMethods: AUTH_METHODS,
+    })
+
+    await act(async () => {
+      render(routed(AccountWorkspace, { subroute: 'invites', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-invite-id="inv-player-1"]')).not.toBeNull()
+    })
+    const leftBehind = container.querySelector('[data-invite-id="inv-left-behind-1"]')!
+    expect([...leftBehind.querySelectorAll('button')].some((button) => button.textContent?.trim() === '해지')).toBe(true)
+  })
+
   it('keeps the whole ID of who issued an invite and who used it reachable, not only its short form', async () => {
     const issuer = '8bde65590d1f3ac2ea13b73cc9346265ae90d2711f3fe5206ffcd1ff13231de9'
     const joined = 'e800c7177c88f00d2a8cf1b7e63e6d53aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'

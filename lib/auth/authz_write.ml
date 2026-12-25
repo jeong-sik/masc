@@ -59,6 +59,11 @@ let commit zone ~author ~kind body =
   Result.map_error (fun error -> Commit_failed error) (Authz_zone.commit zone draft)
 ;;
 
+let commit_if zone ~guard ~author ~kind body =
+  let* draft = draft ~author ~kind body in
+  Result.map_error (fun error -> Commit_failed error) (Authz_zone.commit_if zone ~guard draft)
+;;
+
 let write zone ~author ~kind body =
   let* (_ : Authz_zone.committed) = commit zone ~author ~kind body in
   Ok ()

@@ -375,6 +375,7 @@ let login_failure refusal =
     | Authz_login.Disabled (_ : Authz_types.User_id.t)
     | Authz_login.Blocked (_ : Authz_types.User_id.t)
     | Authz_login.Invitation_unknown
+    | Authz_login.Issuer_ended (_ : Authz_types.Invite_id.t)
     | Authz_login.Admission_refused (_ : Authz_principal_state.refusal) -> Forbidden
     | Authz_login.Uncertain | Authz_login.Not_bootstrapped -> Unavailable
     | Authz_login.Not_written error -> not_written error)

@@ -380,13 +380,14 @@ export type InviteStatus =
   | { readonly kind: 'open' }
   | { readonly kind: 'expired' }
   | { readonly kind: 'revocation_pending' }
+  | { readonly kind: 'issuer_ended' }
   | { readonly kind: 'revoked' }
   | { readonly kind: 'consumed'; readonly joined: string }
   | { readonly kind: 'unrecognised' }
 
 export interface InviteRecord {
   readonly id: string
-  readonly role: InviteRole
+  readonly role: MemberRole
   readonly issuer: InviteIssuer
   readonly expiresAtMs: number
   readonly status: InviteStatus
@@ -405,9 +406,9 @@ export function decodeInvitesList(raw: unknown): readonly InviteRecord[] {
   for (const row of raw.invites) {
     if (!isRecord(row) || !isRecord(row.issuer)) throw new Error('Invalid invite row')
     const id = nonEmptyString(row.invite_id)
-    const role: InviteRole | null = row.role === 'member' || row.role === 'admin' ? row.role : null
+    const role = decodeMemberRole(row.role)
     const expiresAtMs = safeTimestampMs(row.expires_at_ms)
-    if (!id || !role || expiresAtMs === null) throw new Error('Invalid invite metadata')
+    if (!id || expiresAtMs === null) throw new Error('Invalid invite metadata')
 
     let issuer: InviteIssuer
     if (row.issuer.kind === 'local_operator') {
@@ -429,6 +430,7 @@ export function decodeInvitesList(raw: unknown): readonly InviteRecord[] {
       case 'open':
       case 'expired':
       case 'revocation_pending':
+      case 'issuer_ended':
       case 'revoked':
         status = { kind: row.status }
         break

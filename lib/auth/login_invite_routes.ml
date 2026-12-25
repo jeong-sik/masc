@@ -146,7 +146,11 @@ let status_name state ~joins_at_ms invite_id (invitation : Authz_invite_state.in
   match invitation.status, S.revocation state (Authz_records.Subject.Invite invite_id) with
   | Authz_invite_state.Open, Authz_records.Revocation_state.Pending -> "revocation_pending"
   | Authz_invite_state.Open, Authz_records.Revocation_state.Not_pending ->
-    if joins_at_ms >= invitation.expires_at_ms then "expired" else "open"
+    if joins_at_ms >= invitation.expires_at_ms
+    then "expired"
+    else if S.issuer_acts state invitation
+    then "open"
+    else "issuer_ended"
   | ( Authz_invite_state.Revoked
     , (Authz_records.Revocation_state.Not_pending | Authz_records.Revocation_state.Pending) ) -> "revoked"
   | ( Authz_invite_state.Consumed (_ : Authz_types.User_id.t)

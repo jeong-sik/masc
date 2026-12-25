@@ -96,6 +96,12 @@ let acts_as_admin state user_id =
   Authz_principal_state.is_admin state.principals user_id && not (person_held state user_id)
 ;;
 
+let issuer_acts state (invitation : Authz_invite_state.invitation) =
+  match invitation.issuer with
+  | Authz_invite_state.Local_operator_issued -> true
+  | Authz_invite_state.Admin_issued user_id -> acts_as_admin state user_id
+;;
+
 let grant_id_used state grant_id =
   Authz_runtime_grant_state.mem state.runtime_grants grant_id
   || Authz_runtime_state.mem_grant state.runtimes grant_id

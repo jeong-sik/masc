@@ -872,13 +872,16 @@ val apple_keeper_owner_containers :
     uses this before touching a volume, and so does a claim release. *)
 
 val apple_keeper_workspace_owner_containers :
-  run:(timeout_sec:float -> string list -> Unix.process_status * string * string)
+  ?helpers:string list
+  -> run:(timeout_sec:float -> string list -> Unix.process_status * string * string)
   -> timeout_sec:float
   -> workspace_hash:string
   -> keeper_name:string
+  -> unit
   -> (string list, string) result
 (** Every observed container that references [(workspace_hash, keeper_name)]
-    plus any volume helper container for [keeper_name]. *)
+    plus any volume helper container for [keeper_name] and any container named
+    in [helpers]. *)
 
 type apple_volume_claim_release =
   | Kept_for_claimants of string list

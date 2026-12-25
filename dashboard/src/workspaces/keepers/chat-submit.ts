@@ -10,6 +10,7 @@ import {
 } from '../../core/auth'
 import { type AttachmentRef, toAttachmentWirePayload } from '../../api/attachments'
 import { decodeKeeperChatEvent } from '../../schemas/sse'
+import type { KeeperOperationState } from '../../lib/keeper-chat-stream-contract'
 import { isRecord } from '../../lib/type-guards'
 
 /** What a ⌘↵ Steer cuts: this tab's own running request, or the autonomous
@@ -80,6 +81,23 @@ export function buildChatStreamHeaders(): Record<string, string> {
   return headers
 }
 
+type EnqueueResult =
+  | {
+      readonly accepted: true
+      readonly rejected: false
+      readonly state: KeeperOperationState
+      readonly controlToken: string | null
+      readonly error: null
+    }
+  // Neither accepted nor rejected: the server may or may not have the message.
+  | {
+      readonly accepted: false
+      readonly rejected: boolean
+      readonly state: null
+      readonly controlToken: null
+      readonly error: string
+    }
+
 /**
  * Enqueues a follow-up Keeper chat operation via `POST /api/v1/keepers/chat/stream`
  * WITHOUT preempting the active Layer 3 `view-stream-slot` SSE stream.
@@ -95,13 +113,7 @@ export async function enqueueKeeperChat(params: {
   readonly attachments?: readonly AttachmentRef[]
   readonly signal?: AbortSignal
   readonly fetchImpl?: typeof fetch
-}): Promise<{
-  readonly accepted: boolean
-  readonly rejected: boolean
-  readonly state: string | null
-  readonly controlToken: string | null
-  readonly error: string | null
-}> {
+}): Promise<EnqueueResult> {
   const fetchImpl = params.fetchImpl ?? globalThis.fetch
   const startEpoch = currentSessionEpoch()
   if (params.signal?.aborted) {
@@ -137,13 +149,7 @@ export async function enqueueKeeperChat(params: {
       return { accepted: false, rejected: false, state: null, controlToken: null, error: 'SSE 스트림을 받을 수 없습니다.' }
     }
 
-    let result: {
-      readonly accepted: boolean
-      readonly rejected: boolean
-      readonly state: string | null
-      readonly controlToken: string | null
-      readonly error: string | null
-    } | null = null
+    let result: EnqueueResult | null = null
 
     const inspectFrame = (_name: string, dataLine: string) => {
       let ev: Record<string, unknown>

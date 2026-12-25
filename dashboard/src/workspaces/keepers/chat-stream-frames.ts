@@ -8,6 +8,7 @@ import type {
   KeeperChatStreamEvent,
   KeeperInteractiveReceipt,
   KeeperInterruptSkipped,
+  KeeperOperationState,
   KeeperStreamBlock,
   KeeperStreamResponse,
   KeeperToolOccurrence,
@@ -24,7 +25,7 @@ interface StreamAttachmentEvent {
 export interface StreamKeeperChatCallbacks {
   readonly onBatchBound?: (operationId: string, executionId: string) => void
   readonly onAccepted?: (info: {
-    readonly state: string
+    readonly state: KeeperOperationState
     readonly controlToken: string | null
     /** Set when an interrupt-and-send could not interrupt the running turn. */
     readonly interruptProblem: string | null

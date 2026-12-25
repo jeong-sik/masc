@@ -3,6 +3,7 @@
 import type { AttachmentRef } from '../api/attachments'
 
 export const KEEPER_OPERATION_STATES = ['Queued', 'Running', 'Succeeded', 'Failed', 'Cancelled'] as const
+export type KeeperOperationState = (typeof KEEPER_OPERATION_STATES)[number]
 
 export const KEEPER_INTERACTIVE_OUTCOMES = ['applied', 'stale_control', 'paused', 'replayed'] as const
 
@@ -23,7 +24,7 @@ export interface KeeperInteractiveReceipt {
 /** How the server took the message: metadata.masc of the RUN_STARTED that a
  *  Keeper chat response opens with. */
 export interface KeeperRunAcceptance {
-  readonly state: (typeof KEEPER_OPERATION_STATES)[number]
+  readonly state: KeeperOperationState
   readonly interactive?: KeeperInteractiveReceipt
 }
 

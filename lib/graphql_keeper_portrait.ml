@@ -71,8 +71,8 @@ let mouth_name = function
 
 let style_name style = String.uppercase_ascii (Style.to_string style)
 
-let field name typ read =
-  Schema.field name
+let field ?doc name typ read =
+  Schema.field name ?doc
     ~typ:(Schema.non_null typ)
     ~args:Arg.[]
     ~resolve:(fun _ source -> read source)
@@ -101,11 +101,18 @@ let make () =
   let drip_typ =
     Schema.obj "KeeperPortraitDrip"
       ~fields:
-        [ field "x" Schema.float (fun (drip : Look.drip) -> drip.drip_x)
-        ; field "length" Schema.float (fun (drip : Look.drip) ->
-              drip.drip_length)
-        ; field "width" Schema.float (fun (drip : Look.drip) ->
-              drip.drip_width)
+        [ field "x" Schema.float
+            ~doc:
+              "From the middle of the candle, in the units of halfWidth. \
+               Negative is to the left."
+            (fun (drip : Look.drip) -> drip.drip_x)
+        ; field "length" Schema.float
+            ~doc:
+              "From the top edge of the candle down, in the units of halfWidth."
+            (fun (drip : Look.drip) -> drip.drip_length)
+        ; field "width" Schema.float
+            ~doc:"Its radius at the top edge, in the units of halfWidth."
+            (fun (drip : Look.drip) -> drip.drip_width)
         ]
   in
   let body_typ =
@@ -114,21 +121,30 @@ let make () =
         [ field "wax"
             (enum "KeeperPortraitWax" wax_name Look.all_wax)
             (fun (body : Look.body) -> body.wax)
-        ; field "halfWidth" Schema.float (fun (body : Look.body) ->
-              body.half_width)
+        ; field "halfWidth" Schema.float
+            ~doc:
+              "Half the width of the candle, in the units of the drawing. \
+               halfHeight, corner, flameLean and the drips are in the same units."
+            (fun (body : Look.body) -> body.half_width)
         ; field "halfHeight" Schema.float (fun (body : Look.body) ->
               body.half_height)
-        ; field "corner" Schema.float (fun (body : Look.body) -> body.corner)
+        ; field "corner" Schema.float
+            ~doc:"The radius of the candle's corners."
+            (fun (body : Look.body) -> body.corner)
         ; field "drips"
             (Schema.list (Schema.non_null drip_typ))
             (fun (body : Look.body) -> body.drips)
         ; field "flame"
             (enum "KeeperPortraitFlame" flame_name Look.all_flames)
             (fun (body : Look.body) -> body.flame)
-        ; field "flameSize" Schema.float (fun (body : Look.body) ->
-              body.flame_size)
-        ; field "flameLean" Schema.float (fun (body : Look.body) ->
-              body.flame_lean)
+        ; field "flameSize" Schema.float
+            ~doc:"1 is the reference flame."
+            (fun (body : Look.body) -> body.flame_size)
+        ; field "flameLean" Schema.float
+            ~doc:
+              "How far to the side the tip of the flame is. Negative is to the \
+               left."
+            (fun (body : Look.body) -> body.flame_lean)
         ; field "twinFlame" Schema.bool (fun (body : Look.body) ->
               body.twin_flame)
         ; field "horns"
@@ -138,8 +154,9 @@ let make () =
             (enum "KeeperPortraitHornColour" horn_colour_name
                Look.all_horn_colours)
             (fun (body : Look.body) -> body.horn_colour)
-        ; field "hornLength" Schema.float (fun (body : Look.body) ->
-              body.horn_length)
+        ; field "hornLength" Schema.float
+            ~doc:"1 is the reference length."
+            (fun (body : Look.body) -> body.horn_length)
         ; field "eyes"
             (enum "KeeperPortraitEyes" eyes_name Look.all_eyes)
             (fun (body : Look.body) -> body.eyes)

@@ -1,0 +1,384 @@
+"""The OCaml station asks others as the Python station does.
+
+A server on this computer stands in for the weather service, the traffic centre,
+the publishers and the music services. It answers whole, in pieces, too much, with
+another status, half, or not at all. radio-store-driver and addons/radio must ask
+for the same pages and take the same answers.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections import Counter
+from collections.abc import Iterator
+import contextlib
+from dataclasses import dataclass, field
+from functools import partial
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import random
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+from unittest import mock
+from urllib.request import Request as WebRequest
+from xml.etree import ElementTree
+
+try:
+    import aiohttp
+except ImportError as missing:
+    raise unittest.SkipTest("aiohttp is not installed") from missing
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
+
+import news_wire  # noqa: E402
+import search  # noqa: E402
+import test_radio_feeds_in_ocaml as feeds  # noqa: E402
+import test_radio_reports_in_ocaml as reports  # noqa: E402
+import test_radio_store_in_ocaml as records  # noqa: E402
+import traffic  # noqa: E402
+import weather_kma  # noqa: E402
+
+STEPS = 200
+KIB = 1024
+# The most that is read of a page.
+MOST = {"weather": 1024 * KIB, "traffic": 16 * KIB, "articles": 2048 * KIB, "summary": 2048 * KIB, "search": 512 * KIB}
+# Nobody waits for a page that never comes as long as a station does.
+IMPATIENT = 1 / 40
+LONG = 20.0
+STATION = "MASC-Radio/1.0 (+https://github.com/jeong-sik/masc)"
+SEARCHES = ("https://itunes.apple.com/search?term=IU%20%ED%8C%94%EB%A0%88%ED%8A%B8&media=music&country=KR",
+            "https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DpaletteIU_1&format=json",
+            "https://open.spotify.com/oembed?url=https%3A%2F%2Fopen.spotify.com%2Ftrack%2F7abc")
+
+type Json = dict[str, object] | list[object] | str | float | None
+
+
+@dataclass(slots=True)
+class Page:
+    """What the server says to a request, and how."""
+
+    body: bytes
+    status: int = 200
+    headers: dict[str, str] = field(default_factory=dict)
+    manner: str = "whole"
+
+
+@dataclass(frozen=True, slots=True)
+class Step:
+    question: list[object]
+    page: Page
+
+    @property
+    def patience(self) -> float:
+        return IMPATIENT if self.page.manner in ("never", "never the rest") else 1.0
+
+
+@dataclass(frozen=True, slots=True)
+class Asked:
+    by: str
+    step: int
+    method: str
+    address: str
+    headers: dict[str, str]
+    body: bytes
+
+
+class Everybody(ThreadingHTTPServer):
+    """Answers a request for /<who asks>/<step>/<host>/<path> with the page of that step."""
+
+    daemon_threads = True
+
+    def __init__(self, pages: list[Page]):
+        super().__init__(("127.0.0.1", 0), partial(Answer))
+        self.pages = pages
+        self.asked: list[Asked] = []
+        self.over = threading.Event()
+
+    def here(self, who: str, step: int) -> str:
+        return f"http://127.0.0.1:{self.server_port}/{who}/{step}"
+
+    def handle_error(self, request: object, client_address: object) -> None:
+        """Some do not wait for the end of an answer."""
+
+
+class Answer(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server: Everybody
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        who, step, address = self.path[1:].split("/", 2)
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.server.asked.append(Asked(who, int(step), self.command, address, dict(self.headers), body))
+        page = self.server.pages[int(step)]
+        if page.manner == "never":
+            self.wait()
+            return
+        self.send_response_only(page.status)
+        for name, value in page.headers.items():
+            self.send_header(name, value)
+        match page.manner:
+            case "in pieces":
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                size = max(1, len(page.body) // 5)
+                for start in range(0, len(page.body), size):
+                    piece = page.body[start:start + size]
+                    self.wfile.write(b"%x\r\n%b\r\n" % (len(piece), piece))
+                self.wfile.write(b"0\r\n\r\n")
+            case "until the end":
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(page.body)
+                self.close_connection = True
+            case "half" | "never the rest":
+                self.send_header("Content-Length", str(len(page.body)))
+                self.end_headers()
+                self.wfile.write(page.body[:len(page.body) // 2])
+                self.wfile.flush()
+                if page.manner == "never the rest":
+                    self.wait()
+                self.close_connection = True
+            case _:
+                if page.status != 204:
+                    self.send_header("Content-Length", str(len(page.body)))
+                self.end_headers()
+                self.wfile.write(page.body)
+
+    do_POST = do_GET
+
+    def wait(self) -> None:
+        self.server.over.wait(LONG)
+        self.close_connection = True
+
+
+def question_and_page(rng: random.Random) -> tuple[list[object], Page]:
+    match rng.choice(tuple(MOST)):
+        case "weather":
+            _, text, now, _ = reports.weather(rng)
+            assert isinstance(text, str)
+            return ["weather", now], Page(text.encode(), headers={"Content-Type": "text/html; charset=utf-8"})
+        case "traffic":
+            _, text, date, age, now = reports.roads(rng)
+            assert isinstance(text, str)
+            kind = rng.choice(("application/json", "application/json", "application/json;charset=UTF-8",
+                               "Application/JSON ; charset=utf-8", "text/html", "application/json-seq"))
+            headers = {rng.choice(("Date", "date")): str(date), "Age": str(age), "Content-Type": kind}
+            for name in ("Age", "Content-Type", "Date"):
+                if rng.random() < 0.06:
+                    headers.pop(name, None)
+            return ["traffic", now], Page(text.encode(), headers=headers)
+        case "articles":
+            _, key, text = feeds.feed_text(rng)
+            assert isinstance(text, str)
+            return ["articles", key], Page(text.encode(), headers={"Content-Type": "application/rss+xml"})
+        case "summary":
+            _, key, address, headline, text = feeds.page(rng)
+            assert isinstance(text, str) and isinstance(address, str)
+            asked = feeds.spoiled_address(rng, address) if rng.random() < 0.15 else address
+            return ["summary", key, asked, headline], Page(text.encode(), headers={"Content-Type": "text/html"})
+        case _:
+            found = {"title": rng.choice(("팔레트", "밤편지")), "results": rng.sample(range(1_000), rng.randint(0, 9))}
+            return (["search", rng.choice(SEARCHES), {}, None],
+                    Page(json.dumps(found, ensure_ascii=False).encode(), headers={"Content-Type": "text/javascript"}))
+
+
+def sized(page: Page, size: int) -> None:
+    """Blanks at the end say nothing."""
+    page.body += b" " * (size - len(page.body))
+
+
+def spoil(rng: random.Random, kind: str, page: Page) -> None:
+    match rng.randrange(8):
+        case 0:
+            page.manner = "never"
+        case 1:
+            page.manner = "never the rest"
+        case 2:
+            page.manner = "half"
+        case 3:
+            page.status = rng.choice((201, 204, 206, 400, 404, 429, 500, 503))
+            if page.status == 204:
+                page.body = b""
+        case 4:
+            page.status = rng.choice((301, 302, 303, 307, 308))
+            page.headers["Location"] = "/elsewhere/0/example.com/"
+        case 5:
+            page.body = page.body.decode().encode("euc-kr", errors="replace")
+        case 6:
+            page.body = b""
+        case _:
+            sized(page, MOST[kind] + 1)
+            page.manner = rng.choice(("whole", "in pieces", "until the end"))
+
+
+def steps(rng: random.Random) -> list[Step]:
+    made: list[Step] = []
+    for _ in range(STEPS):
+        question, page = question_and_page(rng)
+        page.manner = rng.choice(("whole", "whole", "in pieces", "until the end"))
+        chance = rng.random()
+        if chance < 0.35:
+            spoil(rng, str(question[0]), page)
+        elif chance < 0.45:
+            sized(page, MOST[str(question[0])])
+        made.append(Step(question, page))
+    return made
+
+
+@contextlib.contextmanager
+def instead_of_everybody(here: str, patience: float) -> Iterator[None]:
+    """The Python station asks the server of the test."""
+    get, timeout, opener = aiohttp.ClientSession.get, aiohttp.ClientTimeout, search._NO_REDIRECT_OPENER
+
+    def there(address: str) -> str:
+        return here + address.removeprefix("https:/")
+
+    def opened(request: WebRequest, *, timeout: float) -> object:
+        request.full_url = there(request.full_url)
+        return opener.open(request, timeout=timeout * patience)
+
+    with (mock.patch.object(aiohttp.ClientSession, "get", lambda client, url, **more: get(client, there(url), **more)),
+          mock.patch.object(aiohttp, "ClientTimeout", lambda total: timeout(total=total * patience)),
+          mock.patch.object(search, "_NO_REDIRECT_OPENER", mock.Mock(open=opened))):
+        yield
+
+
+def found_by_python(question: list[object]) -> object:
+    """None when there is nothing to use."""
+    match question:
+        case ["weather", float() as now]:
+            page = asyncio.run(weather_kma.fetch_observations())
+            return reports.answer(["weather", page.decode(), now, []]).get("ok")
+        case ["traffic", float() as now]:
+            report = asyncio.run(traffic.fetch_topis(lambda: now))
+            return {"checked": report.checked, "city": report.city.tenths, "centre": report.centre.tenths,
+                    "words": report.words()}
+        case ["articles", str() as key]:
+            return feeds.answer(["articles", key, asyncio.run(news_wire.fetch_feed(key)).decode()]).get("ok")
+        case ["summary", str() as key, str() as address, str() as headline]:
+            item = {"source": {"url": address, "source_id": key}, "title": headline}
+            return asyncio.run(news_wire.read_summary(item))
+        case ["search", str() as address, *_]:
+            return search._http_get_json_sync(address)
+        case _:
+            raise AssertionError(f"not a question: {question}")
+
+
+def said_by_python(server: Everybody, number: int, step: Step) -> object:
+    with instead_of_everybody(server.here("python", number), step.patience):
+        try:
+            return found_by_python(step.question)
+        except (ValueError, TypeError, TimeoutError, aiohttp.ClientError, ElementTree.ParseError):
+            return None
+
+
+def said_by_ocaml(folder: Path, server: Everybody, made: list[Step]) -> list[object]:
+    [answer] = records.ask(folder, [["ask others", [
+        [server.here("ocaml", number), step.patience, step.question] for number, step in enumerate(made)]]])
+    said = answer["ok"]
+    assert isinstance(said, list)
+    return [usable(step, reply.get("ok")) for step, reply in zip(made, said, strict=True)]
+
+
+def usable(step: Step, answer: object) -> object:
+    match step.question, answer:
+        case ["search", *_], [200, str() as body]:
+            # Radio_search reads the answer, which has a test of its own.
+            with contextlib.suppress(ValueError):
+                return json.loads(body)
+            return None
+        case ["search", *_], _:
+            return None
+        case _:
+            return answer
+
+
+def program(folder: Path, name: str, text: str, mode: int = 0o700) -> str:
+    file = folder / name
+    file.write_text(f"#!/bin/sh\n{text}\n")
+    file.chmod(mode)
+    return str(file)
+
+
+@unittest.skipUnless(shutil.which(records.PROGRAM), f"{records.PROGRAM} is not built")
+class OutsideInOcaml(unittest.TestCase):
+    def folder(self) -> Path:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        return Path(folder.name).resolve()
+
+    def everybody(self, pages: list[Page]) -> Everybody:
+        server = Everybody(pages)
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        for end in (server.server_close, server.shutdown, server.over.set):
+            self.addCleanup(end)
+        return server
+
+    def test_the_same_answers_are_taken(self) -> None:
+        made = steps(random.Random(71_000))
+        server = self.everybody([step.page for step in made])
+        expected = [said_by_python(server, number, step) for number, step in enumerate(made)]
+        said = said_by_ocaml(self.folder(), server, made)
+        done: Counter[str] = Counter()
+        for number, (step, wanted, answer) in enumerate(zip(made, expected, said, strict=True)):
+            done[f"{step.question[0]}: {'nothing' if wanted is None else 'taken'}"] += 1
+            with self.subTest(step=number, question=step.question, status=step.page.status, manner=step.page.manner,
+                              size=len(step.page.body)):
+                self.assertEqual(answer, wanted)
+                if step.patience < 1:
+                    # The time may be over before anything was sent.
+                    continue
+                python, ocaml = ([(one.method, one.address, one.headers.get("Cache-Control"), one.body)
+                                  for one in server.asked if (one.by, one.step) == (who, number)]
+                                 for who in ("python", "ocaml"))
+                self.assertEqual(ocaml, python)
+        self.assertEqual(len(done), 2 * len(MOST), done)
+        self.assertGreater(min(done.values()), 5, done)
+        self.assertEqual({one.headers["User-Agent"] for one in server.asked if one.by == "ocaml"}, {STATION})
+
+    def test_a_login_is_sent_as_a_form(self) -> None:
+        server = self.everybody([Page(b'{"access_token": "abc"}')])
+        login = {"Authorization": "Basic b25lOnR3bw==", "Content-Type": "application/x-www-form-urlencoded"}
+        form = "grant_type=client_credentials"
+        question: list[object] = ["search", "https://accounts.spotify.com/api/token", login, form]
+        said = said_by_ocaml(self.folder(), server, [Step(question, server.pages[0])])
+        self.assertEqual(said, [{"access_token": "abc"}])
+        [asked] = server.asked
+        self.assertEqual((asked.method, asked.address, asked.body),
+                         ("POST", "accounts.spotify.com/api/token", form.encode()))
+        self.assertEqual({name: asked.headers[name] for name in login}, login)
+
+    def test_a_program_has_so_much_time_and_room(self) -> None:
+        folder = self.folder()
+        started = folder / "started"
+        programs: list[tuple[str, list[object], float, str | None]] = [
+            (program(folder, "says", "printf '%s\\n' \"$@\""), ["--", "아이유 팔레트", "a  b", "$HOME"], LONG,
+             "--\n아이유 팔레트\na  b\n$HOME\n"),
+            (program(folder, "asks", "cat; echo 'nothing more' >&2; echo done"), [], LONG, "done\n"),
+            (program(folder, "fails", "echo half; exit 3"), [], LONG, None),
+            (program(folder, "dies", "echo half; kill -9 $$"), [], LONG, None),
+            (program(folder, "waits", f"echo half; echo $$ > '{started}'; exec sleep {LONG:.0f}"), [], 1.0, None),
+            (program(folder, "never-ends", "exec yes"), [], LONG, None),
+            (program(folder, "not-a-program", "echo done", 0o600), [], LONG, None),
+            (str(folder / "missing"), [], LONG, None),
+        ]
+        said = records.ask(folder / "state", [["run", *asked] for *asked, _ in programs])
+        for (path, _, _, wanted), answer in zip(programs, said, strict=True):
+            with self.subTest(Path(path).name, answer=answer.get("refused")):
+                self.assertEqual(answer.get("ok"), wanted)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(started.read_text()), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

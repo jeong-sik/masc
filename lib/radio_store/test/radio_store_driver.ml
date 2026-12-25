@@ -184,7 +184,7 @@ let act db : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
     let* station = Result.bind (Config.load file) (Channels.on_air db) in
     let* instants = Masc_result_list.map whole instants in
     Result.map (fun fields -> `Assoc fields) (Radio_station.Inspect.meaning station instants)
-  | request -> Radio_ask_requests.act db request
+  | request -> Radio_outside_requests.act db request
 
 let rec answer db = match In_channel.input_line stdin with
   | None -> ()

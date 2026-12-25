@@ -1,0 +1,7 @@
+(** A program on this computer that asks others. *)
+
+val run : Eio_unix.Stdenv.base -> string -> Radio_search.Yt_dlp.run
+(** Runs the program at this path and gives all that it wrote. It is stopped when
+    the time is over, when it has written 16 MiB, and when the one that waits for it is
+    cancelled. [Error] in the first two cases, and when it could not start or
+    said that it failed. *)

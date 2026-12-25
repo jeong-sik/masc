@@ -41,10 +41,8 @@ let media_type value =
 let kind_of_format format =
   let open Attachment_store in
   match format with
-  | Image_png | Image_jpeg | Image_webp | Image_gif ->
-    if Result.is_ok (Keeper_vision_tool.validate_media_type (mime_to_string format))
-    then Some Image else None
   | Audio_midi -> None
+  | Image_png | Image_jpeg | Image_webp | Image_gif
   | Document _ | Text _
   | Audio_mpeg | Audio_wav | Audio_ogg | Audio_mp4 | Audio_webm
   | Video_mp4 | Video_webm | Video_quicktime -> Some (media_kind_of_mime format)

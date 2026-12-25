@@ -886,12 +886,12 @@ let media_result t tool ~name ~args ~start_time =
                     ~max_bytes:(min (limit + 1) Tool_shard_limits.read_file_default_max_bytes) () with
             | Error _ as error -> error
             | Ok probe ->
-              (match (Verification_media_inspection.is_pdf path probe || Verification_media_inspection.is_presentation path || Verification_media_inspection.is_mp4 path probe), Keeper_vision_tool.sniff_image_media_type probe with
-               | false, Error _ -> Ok probe
+              (match (Verification_media_inspection.is_pdf path probe || Verification_media_inspection.is_presentation path || Verification_media_inspection.is_mp4 path probe), Image_format.of_bytes probe with
+               | false, None -> Ok probe
                | true, _ -> Keeper_tool_filesystem_runtime.read_sandbox_raw_prefix ?read_authority:t.read_authority
                    ~config:t.config ~meta ~path ?cwd
                    ~max_bytes:(max_media_source_bytes + 1) ()
-               | false, Ok _ -> Keeper_tool_filesystem_runtime.read_sandbox_raw_prefix ?read_authority:t.read_authority
+               | false, Some _ -> Keeper_tool_filesystem_runtime.read_sandbox_raw_prefix ?read_authority:t.read_authority
                    ~config:t.config ~meta ~path ?cwd ~max_bytes:(limit + 1) ()))
          | Recorded_only ->
            Error (Keeper_sandbox_read_backend.Read_failed "no live producer tree was granted")
@@ -957,9 +957,10 @@ let media_result t tool ~name ~args ~start_time =
           else Some (Verification_media_inspection.pdf_result
             ~base_path:t.config.base_path ~name ~path ~bytes ~start_time ~max_image_bytes:limit)
         | Ok bytes ->
-          (match Keeper_vision_tool.sniff_image_media_type bytes with
-           | Error _ -> None
-           | Ok media_type ->
+          (match Image_format.of_bytes bytes with
+           | None -> None
+           | Some format ->
+             let media_type = Image_format.wire_mime format in
              let size = String.length bytes in
              if size > limit then
                Some (Tool_result.error ~failure_class:Tool_result.Policy_rejection

@@ -215,6 +215,11 @@ type snapshot =
 val initial : snapshot
 (** Before the first refresh: no reader resolved, no repository read. *)
 
+val resolved_reader : snapshot -> reader option
+(** The reader as a refresh resolved it. [None] before the first refresh has
+    returned: the [Reader_not_declared] in {!initial} is a starting value and
+    not something the server found out. *)
+
 val keeper_of_author : keepers:string list -> pull_request -> string option
 (** [Some author] when the pull request's [author] (its newest single-parent
     commit's author name) is exactly one of [keepers] (case counts); [None]

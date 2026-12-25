@@ -3,7 +3,7 @@ type capability_availability =
   | Outside_skill_surface
   | Not_model_invocable
   | Denied_by_profile
-  | Node_tools_outside_surface of { tools : string list }
+  | Github_reader_not_ready of Repository_pulls.reader
   | Invalid_definition
   | Missing_configured_skill
 
@@ -72,7 +72,7 @@ let skill_capability ~skill_names ~skill_projection = function
          | Outside_skill_surface
          | Not_model_invocable
          | Denied_by_profile
-         | Node_tools_outside_surface _
+         | Github_reader_not_ready _
          | Invalid_definition
          | Missing_configured_skill -> Operator_only)
     ; availability
@@ -119,6 +119,7 @@ let descriptor_admitted descriptors descriptor =
 
 let create_with_descriptors_policy
       ~masc_tools
+      ~pull_requests_reader
       ~tool_descriptors
       ~tool_deny
       ~skill_names
@@ -152,12 +153,29 @@ let create_with_descriptors_policy
        | None -> false)
   in
   let skills_offered = Keeper_masc_tools.is_full masc_tools in
+  (* [keeper_pull_requests_list] answers only from what the server's own
+     GitHub reader read, so without that reader no call can succeed. *)
+  let without_github_reader descriptor =
+    if not
+         (String.equal
+            descriptor.Keeper_tool_descriptor.internal_name
+            Tool_schemas_misc.(misc_tool_name Misc_pull_requests))
+    then None
+    else (
+      match pull_requests_reader with
+      | None | Some Repository_pulls.Reader_ready -> None
+      | Some
+          (( Repository_pulls.Reader_not_declared
+           | Repository_pulls.Reader_declaration_invalid _
+           | Repository_pulls.Reader_token_unreadable _ ) as reader) ->
+        Some (Github_reader_not_ready reader))
+  in
   let off_turn_availability descriptor =
     if not (in_masc_tools descriptor)
     then Some Denied_by_profile
     else if denied descriptor
     then Some Denied_by_profile
-    else None
+    else without_github_reader descriptor
   in
   let descriptors =
       (List.filter (fun descriptor -> Keeper_tool_descriptor.keeper_model_names descriptor <> []) tool_descriptors)
@@ -220,6 +238,7 @@ let create_with_descriptors
   =
   create_with_descriptors_policy
     ~masc_tools:Keeper_masc_tools.Full
+    ~pull_requests_reader:None
     ~tool_descriptors
     ~tool_deny
     ~skill_names
@@ -238,6 +257,7 @@ let create_with_policy
   =
   create_with_descriptors_policy
     ~masc_tools
+    ~pull_requests_reader:None
     ~tool_descriptors:(Keeper_tool_descriptor.all_descriptors ())
     ~tool_deny
     ~skill_names
@@ -329,7 +349,7 @@ let capability_availability_to_string = function
   | Outside_skill_surface -> "outside_skill_surface"
   | Not_model_invocable -> "not_model_invocable"
   | Denied_by_profile -> "denied_by_profile"
-  | Node_tools_outside_surface _ -> "node_tools_outside_surface"
+  | Github_reader_not_ready _ -> "github_reader_not_ready"
   | Invalid_definition -> "invalid_definition"
   | Missing_configured_skill -> "missing_configured_skill"
 ;;
@@ -349,8 +369,8 @@ let catalog_status_to_string = function
 ;;
 
 let availability_detail_fields = function
-  | Node_tools_outside_surface { tools } ->
-    [ "outside_node_tools", Json_encode.string_list tools ]
+  | Github_reader_not_ready reader ->
+    [ "github_reader", Repository_pulls.reader_to_yojson reader ]
   | Active
   | Outside_skill_surface
   | Not_model_invocable
@@ -461,7 +481,7 @@ let candidate_invocation_name = function
   | Ordinary_tool { availability = (Not_model_invocable
                                    | Denied_by_profile
                                    | Outside_skill_surface
-                                   | Node_tools_outside_surface _
+                                   | Github_reader_not_ready _
                                    | Invalid_definition
                                    | Missing_configured_skill)
                   ; _
@@ -469,7 +489,7 @@ let candidate_invocation_name = function
   | Skill { availability = (Not_model_invocable
                            | Denied_by_profile
                            | Outside_skill_surface
-                           | Node_tools_outside_surface _
+                           | Github_reader_not_ready _
                            | Invalid_definition
                            | Missing_configured_skill)
           ; _

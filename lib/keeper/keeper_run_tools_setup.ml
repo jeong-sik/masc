@@ -373,6 +373,7 @@ let prepare_agent_setup
   let capability_surface =
     Keeper_capability_surface.create_with_descriptors_policy
       ~masc_tools
+      ~pull_requests_reader:Repository_pulls.(resolved_reader (current ()))
       ~tool_descriptors
       ~tool_deny:profile_defaults.Keeper_types_profile.tool_deny
       ~skill_names

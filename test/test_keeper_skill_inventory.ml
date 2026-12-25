@@ -156,6 +156,7 @@ let capability_surface
       ?(lane_addon_exports = [])
       ?(tool_deny = [])
       ?(skill_names = None)
+      ?(pull_requests_reader = None)
       frozen
   =
   ignore (Masc_test_deps.init_unified_tool_registry ());
@@ -165,7 +166,9 @@ let capability_surface
     Masc.Keeper_skill_catalog.of_snapshot ~descriptors:tool_descriptors frozen
   in
   check int "catalog diagnostics" 0 (List.length diagnostics);
-  Masc.Keeper_capability_surface.create_with_descriptors
+  Masc.Keeper_capability_surface.create_with_descriptors_policy
+    ~masc_tools:Masc.Keeper_masc_tools.Full
+    ~pull_requests_reader
     ~tool_descriptors
     ~tool_deny
     ~skill_names
@@ -428,7 +431,7 @@ let active_capability_descriptor_ids surface =
     | Outside_skill_surface
     | Not_model_invocable
     | Denied_by_profile
-    | Node_tools_outside_surface _
+    | Github_reader_not_ready _
     | Invalid_definition
     | Missing_configured_skill -> None)
 ;;
@@ -897,6 +900,52 @@ let test_tool_deny_removes_descriptors_from_surface () =
     (Masc.Keeper_capability_surface.digest noop)
 ;;
 
+(* The list answers only from what the server's own GitHub reader read. *)
+let test_open_pull_request_list_needs_a_github_reader () =
+  let module Surface = Masc.Keeper_capability_surface in
+  let module Pulls = Masc.Repository_pulls in
+  let tool = "keeper_pull_requests_list" in
+  let config = parse_config (config_text (source_row ~id:"only" ~path:"skills")) in
+  let frozen = snapshot config [ [] ] in
+  let model_names surface =
+    Surface.descriptors surface
+    |> List.concat_map Masc.Keeper_tool_descriptor.keeper_model_names
+  in
+  let row surface =
+    match Surface.tool_row_availability_for_name surface tool with
+    | Some availability -> availability
+    | None -> fail "the pull request list has no inventory row"
+  in
+  let offered = model_names (capability_surface frozen) in
+  check bool "the list is a tool a Keeper can be given" true (List.mem tool offered);
+  List.iter
+    (fun (why, pull_requests_reader) ->
+       let surface = capability_surface ~pull_requests_reader frozen in
+       check (list string) (why ^ ": the turn keeps every tool") offered
+         (model_names surface);
+       check bool (why ^ ": the row is active") true (row surface = Surface.Active))
+    [ "no refresh has returned yet", None
+    ; "the reader can read", Some Pulls.Reader_ready
+    ];
+  List.iter
+    (fun (why, reader) ->
+       let surface = capability_surface ~pull_requests_reader:(Some reader) frozen in
+       check (list string) (why ^ ": only this tool leaves the turn")
+         (List.filter (fun name -> not (String.equal name tool)) offered)
+         (model_names surface);
+       check bool (why ^ ": the row carries what the reader lacks") true
+         (row surface = Surface.Github_reader_not_ready reader))
+    [ "no token file is declared", Pulls.Reader_not_declared
+    ; "the declaration is refused", Pulls.Reader_declaration_invalid "a relative path"
+    ];
+  let denied =
+    capability_surface ~tool_deny:[ tool ]
+      ~pull_requests_reader:(Some Pulls.Reader_not_declared) frozen
+  in
+  check bool "a profile that denies the tool is the reason given" true
+    (row denied = Surface.Denied_by_profile)
+;;
+
 
 let test_surface_digest_binds_exact_tool_reference () =
   let config = parse_config (config_text (source_row ~id:"only" ~path:"skills")) in
@@ -1136,6 +1185,8 @@ let () =
             test_lane_addon_surface_binds_incarnation_and_deny
         ; test_case "tool deny removes descriptors from surface" `Quick
             test_tool_deny_removes_descriptors_from_surface
+        ; test_case "the open pull request list needs a GitHub reader" `Quick
+            test_open_pull_request_list_needs_a_github_reader
         ; test_case "surface digest is path independent" `Quick
             test_surface_digest_is_path_independent
         ; test_case "unreadable diagnostics stay public only" `Quick

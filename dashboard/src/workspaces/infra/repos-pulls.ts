@@ -166,8 +166,18 @@ export function PullsSection(props: {
     `
   }
   if (!entry || entry.pulls.kind === 'not_read') {
+    // Until a refresh returns the server does not know its reader yet.
+    const readerProblem = snapshot.data.keepers.kind === 'not_listed'
+      ? null
+      : pullReaderSentence(snapshot.data.reader)
+    if (readerProblem === null) {
+      return html`<div className="rp-empty">아직 이 저장소의 PR을 읽지 않았습니다.</div>`
+    }
     return html`
-      <div className="rp-empty">${pullReaderSentence(snapshot.data.reader) ?? '아직 이 저장소의 PR을 읽지 않았습니다.'}</div>
+      <div className="rp-empty">
+        <p>${readerProblem}</p>
+        <p>고칠 때까지 Keeper에게 열린 PR 목록 도구를 주지 않습니다.</p>
+      </div>
     `
   }
   if (entry.pulls.kind === 'not_github') {

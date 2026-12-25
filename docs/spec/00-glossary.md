@@ -3429,7 +3429,9 @@ status: reference
   runtime.toml 을 못 읽거나 파일이 검사에 걸리면 서버는 그 이유(`Reader_not_declared`·
   `Reader_declaration_invalid`·`Reader_token_unreadable`)를 말하고, 다른 자격으로
   대신 읽지 않는다. 결과는 메모리에만 두고 GraphQL `Query.repositoryPulls` 로
-  보인다.
+  보인다. 읽을 수 없는 동안에는 Keeper 에게 `keeper_pull_requests_list` 를 주지
+  않는다. `keeper_tools_list` 는 그 도구를 `github_reader_not_ready` 아래에 이유와
+  함께 적는다. 서버가 켜진 뒤 아직 한 번도 읽지 않았을 때는 도구를 그대로 둔다.
   → [Server_repository_pulls](../../lib/server/server_repository_pulls.mli),
     [Repository_pulls](../../lib/repository_pulls.mli)
 

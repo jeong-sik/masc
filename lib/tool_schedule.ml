@@ -56,10 +56,13 @@ open Result.Syntax
 (* Why a call was refused. [Refusal] is one whose sentence is the whole
    answer. [Typed_refusal] names its [error_kind] and carries the facts a
    caller needs to act without a second read; see
-   [Schedule_contract_values.refusal_kind] for what each kind asks of it. *)
+   [Schedule_contract_values.refusal_kind] for what each kind asks of it.
+   [Authorization_unread] judged nobody: the authorization records cannot be
+   trusted. *)
 type refusal =
   | Refusal of string
   | Policy_refusal of string
+  | Authorization_unread of string
   | Typed_refusal of
       { kind : Schedule_contract_values.refusal_kind
       ; message : string
@@ -79,11 +82,18 @@ let has_duplicate_field key = function
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
 ;;
 
-let denied denial = Policy_refusal (Keeper_access.denial_to_string denial)
+let refused refusal =
+  let message = Keeper_access.refusal_to_string refusal in
+  match refusal with
+  | Keeper_access.Denied (_ : Keeper_access.denial) -> Policy_refusal message
+  | Keeper_access.Unjudged (_ : Authz_zone.uncertain) -> Authorization_unread message
+;;
+
+let denied denial = refused (Keeper_access.Denied denial)
 
 let judge_keeper_access ~caller ~scope ~allow_unregistered_for_admin ~keeper =
   Keeper_access.judge_named_keeper ~caller ~scope ~allow_unregistered_for_admin ~keeper
-  |> Result.map_error denied
+  |> Result.map_error refused
 ;;
 
 let authorize_raw_keeper_name ~caller ~scope ~allow_unregistered_for_admin raw_keeper =
@@ -854,16 +864,22 @@ let runtime_error ~tool_name ~start_time message =
     message
 ;;
 
+let refused_before_effect ~tool_name ~start_time ~class_ message =
+  Tool_result.make_err
+    ~tool_name
+    ~class_
+    ~effect_disposition:Tool_result.Proven_pre_effect
+    ~start_time
+    ~data:(Tool_args.error_assoc [ "message", `String message ])
+    message
+;;
+
 let refusal_result ~tool_name ~start_time = function
   | Refusal message -> workflow_error ~tool_name ~start_time message
   | Policy_refusal message ->
-    Tool_result.make_err
-      ~tool_name
-      ~class_:Tool_result.Policy_rejection
-      ~effect_disposition:Tool_result.Proven_pre_effect
-      ~start_time
-      ~data:(Tool_args.error_assoc [ "message", `String message ])
-      message
+    refused_before_effect ~tool_name ~start_time ~class_:Tool_result.Policy_rejection message
+  | Authorization_unread message ->
+    refused_before_effect ~tool_name ~start_time ~class_:Tool_result.Runtime_failure message
   | Typed_refusal { kind; message; facts } ->
     Tool_result.make_err
       ~tool_name

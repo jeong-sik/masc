@@ -382,14 +382,17 @@ let keeper_sandbox_stop_body ~keeper_caller ~(config : Workspace.config) args : 
     Keeper_tool_access.policy_refusal
       ~tool_name:"" ~start_time:(Tool_timing.start ()) msg
   in
-  let denied denial = Error (Keeper_access.denial_to_string denial) in
+  let refused refusal =
+    Keeper_tool_access.keeper_refusal
+      ~tool_name:"" ~start_time:(Tool_timing.start ()) refusal
+  in
+  let denied denial = Error (Keeper_access.Denied denial) in
   let judge_sandbox_keeper ~caller ~keeper =
     Keeper_access.judge_named_keeper
       ~caller
       ~scope:Keeper_access_scope.Sandbox_or_stop
       ~allow_unregistered_for_admin:false
       ~keeper
-    |> Result.map_error Keeper_access.denial_to_string
   in
   let respond_stop ~scope ~keeper_name (stop_result : Keeper_sandbox_runtime.stop_result) =
     let stop_json =
@@ -418,7 +421,7 @@ let keeper_sandbox_stop_body ~keeper_caller ~(config : Workspace.config) args : 
        (match keeper_name with
         | Some k ->
           (match judge_sandbox_keeper ~caller:keeper_caller ~keeper:k with
-           | Error msg -> policy_err msg
+           | Error refusal -> refused refusal
            | Ok () ->
              Keeper_sandbox_control.stop_containers
                ~keeper_name:k ~scope ~config ~timeout_sec ()
@@ -432,7 +435,7 @@ let keeper_sandbox_stop_body ~keeper_caller ~(config : Workspace.config) args : 
             | Runtime_account_access.Multi_account_zone _ ->
               (match keeper_caller with
                | Keeper_access.Unresolved_turn | Keeper_access.Slack_linked_person _ ->
-                 denied Keeper_access.Denied_access
+                 Error (Keeper_access.refusal_without_judgment ())
                | Keeper_access.Caller _
                | Keeper_access.Person_keeper_turn _
                | Keeper_access.Operator_keeper_turn ->
@@ -445,7 +448,7 @@ let keeper_sandbox_stop_body ~keeper_caller ~(config : Workspace.config) args : 
                  else Ok ())
           in
           (match preflight with
-           | Error msg -> policy_err msg
+           | Error refusal -> refused refusal
            | Ok () ->
              let authorize_keeper = function
                | Some raw_keeper ->
@@ -464,7 +467,7 @@ let keeper_sandbox_stop_body ~keeper_caller ~(config : Workspace.config) args : 
                 Keeper_sandbox_control.stop_all_containers_authorized
                   ~authorize_keeper ~scope ~config ~timeout_sec ()
               with
-              | Error msg -> policy_err msg
+              | Error refusal -> refused refusal
               | Ok stop_result -> respond_stop ~scope ~keeper_name:None stop_result))))
 
 let handle_keeper_sandbox_stop ~keeper_caller ctx args : tool_result =

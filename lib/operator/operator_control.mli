@@ -23,6 +23,10 @@ val action_json :
 type confirm_error =
   | Policy_rejected of string
   | Request_rejected of string
+  | Authorization_unread of string
+      (** Whether the caller has access was not judged, because the
+          authorization records cannot be trusted. The confirmation still
+          waits. *)
 
 val confirm_error_to_string : confirm_error -> string
 

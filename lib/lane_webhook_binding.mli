@@ -25,6 +25,7 @@ val identity_to_json : identity -> Yojson.Safe.t
 
 type error = Configuration_unavailable | Binding_unavailable | Direction_mismatch
   | Operator_authority_required | Owner_mismatch | Identity_unavailable
+  | Identity_unread  (** The authorization log cannot be trusted, so whose Keeper it is is not known. *)
   | Credential_unavailable | Invalid_signature | Authority_changed | Protocol_mismatch
 val error_to_string : error -> string
 val keeper_recipient_at_selection : string -> [ `Principal of string | `Unregistered | `Uncertain ]

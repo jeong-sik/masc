@@ -18,7 +18,7 @@ let destination x = x.url
 let identity_to_json = C.identity_to_json
 
 type error = Configuration_unavailable | Binding_unavailable | Direction_mismatch
-  | Operator_authority_required | Owner_mismatch | Identity_unavailable
+  | Operator_authority_required | Owner_mismatch | Identity_unavailable | Identity_unread
   | Credential_unavailable | Invalid_signature | Authority_changed | Protocol_mismatch
 let error_to_string = function
   | Configuration_unavailable -> "webhook configuration unavailable"
@@ -27,6 +27,7 @@ let error_to_string = function
   | Operator_authority_required -> "webhook requires operator-owned installation configuration"
   | Owner_mismatch -> "webhook identity does not own this installation"
   | Identity_unavailable -> "webhook identity unavailable"
+  | Identity_unread -> Keeper_connection_subject.(no_principal_to_string Authorization_unread)
   | Credential_unavailable -> "webhook credential unavailable"
   | Invalid_signature -> "invalid webhook signature"
   | Authority_changed -> "webhook connection authority changed"
@@ -101,11 +102,14 @@ let make_outbound ~declaration ~owner ~principal ~read_key ~binding_id =
     let+ connection,key = materialize ~declaration ~owner ~principal ~read_key item in
     {connection;action=action_id;url=destination;key}
 let operator_principal keeper = `Assoc ["kind",`String "operator_keeper";"keeper",`String keeper]
+let no_identity = function
+  | Keeper_connection_subject.Not_admitted -> Identity_unavailable
+  | Authorization_unread -> Identity_unread
 let principal = function
   | Installation -> Ok (`Assoc ["kind",`String "installation"])
-  | Keeper keeper -> Keeper_connection_subject.principal_json keeper |> Result.map_error (fun _ -> Identity_unavailable)
+  | Keeper keeper -> Keeper_connection_subject.principal_json keeper |> Result.map_error no_identity
 let keeper_recipient_at_selection = Keeper_connection_subject.keeper_recipient_at_selection
-let keeper_subject keeper = Keeper_connection_subject.keeper_subject keeper |> Result.map_error (fun _ -> Identity_unavailable)
+let keeper_subject keeper = Keeper_connection_subject.keeper_subject keeper |> Result.map_error no_identity
 let load ~config ~installation_id =
   let base_path = config.Workspace.base_path in
   let resolved = Config_dir_resolver.resolve_for_base_path ~base_path in

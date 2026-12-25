@@ -46,6 +46,7 @@ let respond request reqd = function
       let status =
         match error with
         | Lane_addon_operation.Policy_rejected _ -> `Forbidden
+        | Lane_addon_operation.Authorization_unread _ -> `Service_unavailable
         | Lane_addon_operation.Request_rejected _ | Lane_addon_operation.Runtime_failed _ -> `Bad_request
       in
       respond_json_value_with_cors ~status request reqd (error_json detail)
@@ -989,7 +990,7 @@ let register_delivery ~sw ~clock =
         ~allow_unregistered_for_admin:false
         ~keeper:keeper_name_str
     with
-    | Error denial -> Error (Keeper_access.denial_to_string denial)
+    | Error refusal -> Error (Keeper_access.refusal_to_string refusal)
     | Ok () ->
       (match current_server_state () with
        | None -> Error "server state is unavailable for Keeper evidence delivery"
@@ -1074,6 +1075,8 @@ let add_routes ~sw ~clock router =
                   (function
                     | Lane_addon_subscription.Policy_rejected detail ->
                       Lane_addon_operation.Policy_rejected detail
+                    | Lane_addon_subscription.Authorization_unread detail ->
+                      Lane_addon_operation.Authorization_unread detail
                     | Lane_addon_subscription.Request_rejected detail ->
                       Lane_addon_operation.Request_rejected detail)
                   result)))

@@ -439,9 +439,10 @@ let check_cloud ~config ~send ~url ~key ~admin ~await ~queued =
     (List.map (fun (id,_,_) -> id) (queued ()) |> List.sort String.compare);
   inbox_sql config ("UPDATE observations SET cloud_event=replace(cloud_event,'door.opened','forged') WHERE event='"^event_id^"'");
   (match Store.owned_body ~config ~event_id ~access:Lane_addon_sources.Operator_configuration with
-   | Error detail ->
+   | Error unread ->
        check string "context belongs to the retained revision"
-         "stored webhook receipt does not match its original bytes and origin" detail
+         "stored webhook receipt does not match its original bytes and origin"
+         (Store.body_unread_to_string unread)
    | Ok _ -> fail "changed context was accepted")
 
 let record_slack_message ~base_path ~keeper_name =
@@ -664,10 +665,11 @@ sources=[]
         check bool "the re-opened name has another immutable recipient" true (other <> original_subject);
         check bool "the copied delivery is there to read" true
           (Option.is_some (Store.owned_body ~config:replacement_config
-                             ~access:Lane_addon_sources.Operator_configuration ~event_id |> ok Fun.id));
+                             ~access:Lane_addon_sources.Operator_configuration ~event_id
+                           |> ok Store.body_unread_to_string));
         check bool "another person's Keeper of the same name cannot read the signed body" true
           (Option.is_none (Store.owned_body ~config:replacement_config ~access:(Keeper target) ~event_id
-                           |> ok Fun.id))));
+                           |> ok Store.body_unread_to_string))));
     let read_lane keeper =
       let tool_name = Tool_schemas_misc.misc_tool_name Misc_lane_evidence in
       let desc,args =
@@ -970,7 +972,8 @@ sources=[]
     let behind = deliver "behind-the-held-delivery" in
     await clock (fun () -> holds future_keeper behind);
     let read_body keeper event =
-      Store.owned_body ~config ~access:(Lane_addon_sources.Keeper keeper) ~event_id:event |> ok Fun.id in
+      Store.owned_body ~config ~access:(Lane_addon_sources.Keeper keeper) ~event_id:event
+      |> ok Store.body_unread_to_string in
     check bool "the Keeper does not read the body while its owner is disabled" true
       (Option.is_none (read_body target held));
     account (Authz_principal_event.Enabled { user_id = fx.worker_user_id });

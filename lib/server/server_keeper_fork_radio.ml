@@ -14,7 +14,8 @@ type delivery = { wire : Radio.wire; origin : Source.origin; event : string }
 
 let delivery ~config ~keeper ~event =
   let* found = Eio_guard.run_in_systhread ~label:"keeper-fork-invitation" (fun () ->
-    Source.owned_body ~config ~access:(Lane_addon_sources.Keeper keeper) ~event_id:event) in
+    Source.owned_body ~config ~access:(Lane_addon_sources.Keeper keeper) ~event_id:event)
+    |> Result.map_error Source.body_unread_to_string in
   match found with
   | Some ({source=Sender (Named _);origin;_}, body)
     when origin.identity = Lane_webhook_config.Installation

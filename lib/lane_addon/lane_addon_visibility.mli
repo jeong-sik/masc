@@ -10,6 +10,9 @@ val can_read : Lane_addon_sources.access -> visibility -> bool
 
 val require_read : Lane_addon_sources.access -> visibility -> (unit, string) result
 
+val refused : Keeper_access.refusal -> Lane_addon_operation.error
+(** The refusal of a Keeper-access judgment, as the error of an operation. *)
+
 val require_visibility_for_caller :
   access:Lane_addon_sources.access -> keeper_caller:Keeper_access.caller ->
   scope:Keeper_access_scope.t -> visibility -> (unit, Lane_addon_operation.error) result

@@ -31,7 +31,7 @@ let read config event_id =
   match S.owned_body ~config ~access:Lane_addon_sources.Operator_configuration ~event_id with
   | Ok (Some found) -> found
   | Ok None -> fail ("no retained arrival " ^ event_id)
-  | Error detail -> fail detail
+  | Error unread -> fail (S.body_unread_to_string unread)
 
 let receipt config event_id =
   let row, body = read config event_id in
@@ -113,7 +113,7 @@ let retry_after_inbox_cut () = with_inbox (fun ~base_path:_ config ->
   check bool "retained and redelivered once in the current inbox" true
     (a = S.Retained && b = S.Already_retained && first.event_id = retry.event_id);
   let previous = S.owned_body ~config ~access:Lane_addon_sources.Operator_configuration
-      ~event_id:earlier |> ok in
+      ~event_id:earlier |> Result.map_error S.body_unread_to_string |> ok in
   check bool "old activity cannot name a new receipt" true (Option.is_none previous))
 
 let test_signals_keep_no_delivery () = with_inbox (fun ~base_path:_ config ->
@@ -188,8 +188,9 @@ let stored_source_is_bound () = with_inbox (fun ~base_path config ->
   sql path (Printf.sprintf "UPDATE observations SET delivery=NULL WHERE event='%s'" named.event_id);
   List.iter (fun (what, event_id) ->
     match S.owned_body ~config ~access:Lane_addon_sources.Operator_configuration ~event_id with
-    | Error detail ->
-        check string what "stored webhook receipt does not match its original bytes and origin" detail
+    | Error unread ->
+        check string what "stored webhook receipt does not match its original bytes and origin"
+          (S.body_unread_to_string unread)
     | Ok _ -> fail (what ^ " was read"))
     ["an arrival changed into a test signal", unnamed.event_id;
      "a named arrival that lost its delivery", named.event_id];

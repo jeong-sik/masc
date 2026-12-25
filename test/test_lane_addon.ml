@@ -815,6 +815,7 @@ let test_request_refusals_preserve_runtime_failure_distinction () =
       | Error (Lane_addon_operation.Policy_rejected detail) ->
           failf "%s became policy rejection: %s" label detail
       | Error (Runtime_failed detail) -> failf "%s became runtime failure: %s" label detail
+      | Error (Authorization_unread detail) -> failf "%s was not judged: %s" label detail
       | Ok _ -> failf "%s was accepted" label in
     rejected "missing active instance" (dispatch Lane_addon_operation.Observe ["instance_id", `String "absent"]);
     rejected "missing retained instance" (dispatch Lane_addon_operation.Detach ["instance_id", `String "absent"]);
@@ -842,6 +843,7 @@ let test_request_refusals_preserve_runtime_failure_distinction () =
       | Error (Lane_addon_operation.Policy_rejected detail) ->
           failf "unreadable store became policy rejection: %s" detail
       | Error (Request_rejected detail) -> failf "unreadable store became input refusal: %s" detail
+      | Error (Authorization_unread detail) -> failf "unreadable store was not judged: %s" detail
       | Ok _ -> fail "unreadable store was accepted" in
     runtime_failed (dispatch Lane_addon_operation.Detach ["instance_id", `String "absent"]);
     runtime_failed (dispatch Lane_addon_operation.Slice []))
@@ -944,6 +946,7 @@ binding_schema = '''{"type":"object","properties":{"sources":{"type":"array","it
        | Error (Lane_addon_operation.Policy_rejected detail) ->
            failf "invalid binding became policy rejection: %s" detail
        | Error (Runtime_failed detail) -> failf "invalid binding became runtime failure: %s" detail
+       | Error (Authorization_unread detail) -> failf "invalid binding was not judged: %s" detail
        | Ok _ -> fail "direct attach bypassed the package binding schema");
       check Alcotest.int "invalid binding starts no worker" 0 (Hashtbl.length state.modes);
       check Alcotest.int "invalid binding creates no instance" 0
@@ -971,6 +974,7 @@ let test_direct_attach_looks_for_the_image_first () =
      | Error (Lane_addon_operation.Policy_rejected detail) ->
          failf "a missing image is not a policy rejection: %s" detail
      | Error (Request_rejected detail) -> failf "a missing image is not a rejected request: %s" detail
+     | Error (Authorization_unread detail) -> failf "a missing image was not judged: %s" detail
      | Ok _ -> fail "direct attach created an instance although the image is missing");
     check Alcotest.int "a missing image starts no worker" 0 (Hashtbl.length state.modes);
     check Alcotest.int "a missing image leaves no instance behind" 0

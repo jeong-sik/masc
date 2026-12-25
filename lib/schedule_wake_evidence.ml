@@ -117,8 +117,7 @@ let rec observe_occurrence ~check cache ~fresh ~after ~read_state ~base_path
     (* Projection can finish out of order. A compact receipt may describe a
        newer completed return even while an older transfer is still visible. *)
     let rows = Option.value ~default:[] (String_map.find_opt occurrence_id index) in
-    let* occurrence = Keeper_schedule_generation.resolve ~base_path ~keeper_name ~state rows receipt
-      |> Result.map_error (fun detail -> Observation.Inconsistent detail) in
+    let* occurrence = Keeper_schedule_generation.resolve ~base_path ~keeper_name ~state rows receipt in
     match occurrence with
     | None -> Ok (Absent_at keeper_name)
     | Some row -> disposition_of_occurrence row

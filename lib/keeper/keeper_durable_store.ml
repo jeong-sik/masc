@@ -951,7 +951,9 @@ let audit_schedule_histories ~base_path ~keeper_name report =
   Ok (Posts.fold (fun occurrence_id rows report ->
       let check =
         let* receipt = Keeper_queue_receipt_store.schedule ~base_path ~keeper_name ~occurrence_id in
-        let+ _ = Keeper_schedule_generation.resolve ~base_path ~keeper_name ~state rows receipt in
+        let+ _ = Keeper_schedule_generation.resolve ~base_path ~keeper_name ~state rows receipt
+          |> Result.map_error Keeper_event_queue_transition_laws.Observation.(function
+            | Unavailable detail | Inconsistent detail -> detail) in
         ()
       in
       count_row report (Result.map_error (fun detail -> keeper_name ^ ": " ^ detail) check))

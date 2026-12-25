@@ -54,7 +54,8 @@ let lane ?request ?terminal ?prepared ~(config : Workspace.config) () : AD.lane 
         | Ok Lane_addon_action_dispatch.Worker_unavailable ->
             Error AD.Worker_unavailable
         | Error (Lane_addon_operation.Request_rejected detail)
-        | Error (Lane_addon_operation.Policy_rejected detail) ->
+        | Error (Lane_addon_operation.Policy_rejected detail)
+        | Error (Lane_addon_operation.Authorization_unread detail) ->
             Error (AD.Act_refused detail)
         | Error (Lane_addon_operation.Runtime_failed detail) ->
             Error (AD.Act_failed detail))

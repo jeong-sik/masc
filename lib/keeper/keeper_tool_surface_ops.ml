@@ -1361,28 +1361,34 @@ let keeper_delegate_status_many_body
      | Error detail -> rejected detail
      | Ok references ->
        let entry index ((keeper_name, _operation_id) as reference) =
-         if
-           not
-             (Keeper_access.check_in_process
-                ~caller:keeper_caller
-                ~scope:Keeper_access_scope.Private_read
-                ~keeper:keeper_name)
-         then
+         match
+           Keeper_access.judge_named_keeper
+             ~caller:keeper_caller
+             ~scope:Keeper_access_scope.Private_read
+             ~allow_unregistered_for_admin:false
+             ~keeper:keeper_name
+         with
+         | Error refusal ->
+           let code =
+             match refusal with
+             | Keeper_access.Denied (_ : Keeper_access.denial) ->
+               Keeper_chat_public_error.(code Operation_forbidden)
+             | Keeper_access.Unjudged (_ : Authz_zone.uncertain) ->
+               Keeper_chat_public_error.(code Access_unreadable)
+           in
            `Assoc
              [ "index", `Int index
              ; ( "error"
                , `Assoc
-                   [ ( "error"
-                     , `String Keeper_chat_public_error.(code Operation_forbidden) )
-                   ; ( "message"
-                     , `String (Keeper_access.denial_to_string Keeper_access.Denied_access) )
+                   [ "error", `String code
+                   ; "message", `String (Keeper_access.refusal_to_string refusal)
                    ; "target", `String keeper_name
                    ] )
              ]
-         else (
-           match delegate_status_read ~config ~caller reference with
-           | Ok data -> `Assoc [ "index", `Int index; "data", data ]
-           | Error (_class, error) -> `Assoc [ "index", `Int index; "error", error ])
+         | Ok () ->
+           (match delegate_status_read ~config ~caller reference with
+            | Ok data -> `Assoc [ "index", `Int index; "data", data ]
+            | Error (_class, error) -> `Assoc [ "index", `Int index; "error", error ])
        in
        tool_result_ok_data
          (`Assoc [ "results", `List (List.mapi entry references) ]))

@@ -693,7 +693,8 @@ let test_webhook_confirmed_recovery () =
       match Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ~config ~caller:Patchbay_addon_host.requester
         ~access:Lane_addon_sources.Operator_configuration ~operation:Lane_addon_operation.Act forged with
       | Error (Lane_addon_operation.Policy_rejected _) -> ()
-      | Ok _ | Error (Lane_addon_operation.Request_rejected _ | Lane_addon_operation.Runtime_failed _) ->
+      | Ok _
+      | Error (Lane_addon_operation.Request_rejected _ | Lane_addon_operation.Runtime_failed _ | Lane_addon_operation.Authorization_unread _) ->
           fail "generic Act accepted or misclassified a forged native delivery ID"))
 
 let provision_owner_connection accounts ~root ~keeper ~key =
@@ -777,7 +778,8 @@ max_reply_bytes=65536
               ~operation:Lane_addon_operation.Act other with
       | Error (Lane_addon_operation.Request_rejected _) ->
           check int "unbound export obtained no HTTP authority" 1 (List.length !posts)
-      | Ok _ | Error (Lane_addon_operation.Policy_rejected _ | Lane_addon_operation.Runtime_failed _) ->
+      | Ok _
+      | Error (Lane_addon_operation.Policy_rejected _ | Lane_addon_operation.Runtime_failed _ | Lane_addon_operation.Authorization_unread _) ->
           fail "an unbound plugin export was treated as a host action"))
 
 let test_webhook_unknown_is_not_replayed () =

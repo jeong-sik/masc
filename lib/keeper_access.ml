@@ -279,20 +279,44 @@ let judged ~caller ~scope permitted =
 
 let judge ~state ~caller ~scope ~keeper = judged ~caller ~scope (check ~state ~caller ~scope ~keeper)
 
-let judge_named_keeper ~caller ~scope ~allow_unregistered_for_admin ~keeper =
+type refusal =
+  | Denied of denial
+  | Unjudged of Authz_zone.uncertain
+
+let refusal_to_string = function
+  | Denied denial -> denial_to_string denial
+  | Unjudged uncertain ->
+    "the authorization log cannot be trusted now, so access to a Keeper cannot be judged \
+     until the server restarts: "
+    ^ Authz_zone.uncertain_to_string uncertain
+;;
+
+let refusal_without_judgment () =
   match Runtime_account_access.keeper_access_environment () with
-  | Runtime_account_access.No_keeper_access -> Error Denied_access
-  | Runtime_account_access.Test_operator_access ->
-    judged ~caller ~scope (check_test_operator ~caller ~scope)
+  | Runtime_account_access.No_keeper_access
+  | Runtime_account_access.Test_operator_access -> Denied Denied_access
   | Runtime_account_access.Multi_account_zone zone ->
     (match Authz_zone.read zone with
-     | Error (_ : Authz_zone.uncertain) -> Error Denied_access
+     | Error uncertain -> Unjudged uncertain
+     | Ok (_ : Authz_zone.trusted) -> Denied Denied_access)
+;;
+
+let judge_named_keeper ~caller ~scope ~allow_unregistered_for_admin ~keeper =
+  let answer = Result.map_error (fun denial -> Denied denial) in
+  match Runtime_account_access.keeper_access_environment () with
+  | Runtime_account_access.No_keeper_access -> Error (Denied Denied_access)
+  | Runtime_account_access.Test_operator_access ->
+    answer (judged ~caller ~scope (check_test_operator ~caller ~scope))
+  | Runtime_account_access.Multi_account_zone zone ->
+    (match Authz_zone.read zone with
+     | Error uncertain -> Error (Unjudged uncertain)
      | Ok trusted ->
        let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
        (match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
-        | None when allow_unregistered_for_admin -> judged ~caller ~scope (holds_admin ~caller)
+        | None when allow_unregistered_for_admin ->
+          answer (judged ~caller ~scope (holds_admin ~caller))
         | None | Some (Authz_keeper_state.Operator | Authz_keeper_state.Person _) ->
-          judge ~state ~caller ~scope ~keeper))
+          answer (judge ~state ~caller ~scope ~keeper)))
 ;;
 
 let caller_of_keeper_turn keeper_name =

@@ -4,10 +4,15 @@ let person_json keeper owner keeper_id =
   `Assoc ["kind",`String "person_keeper";"keeper",`String keeper;
           "owner",`String (Authz_types.User_id.to_string owner);
           "keeper_id",`String (Authz_types.Keeper_id.to_string keeper_id)]
+type no_principal = Not_admitted | Authorization_unread
+let no_principal_to_string = function
+  | Not_admitted -> "Keeper principal unavailable"
+  | Authorization_unread -> "the authorization log cannot be trusted now, so whose Keeper it is is not known"
 let principal_json keeper = match Runtime_account_access.engine_keeper_admission keeper with
   | Registered_operator_keeper -> Ok (operator_json keeper)
   | Active_person_keeper {owner;keeper_id;runtime_assigned=_} -> Ok (person_json keeper owner keeper_id)
-  | Owner_disabled _ | Unregistered_keeper | Authz_uncertain -> Error "Keeper principal unavailable"
+  | Owner_disabled _ | Unregistered_keeper -> Error Not_admitted
+  | Authz_uncertain -> Error Authorization_unread
 let keeper_subject keeper = Result.map digest (principal_json keeper)
 
 let subject_in ~state keeper =

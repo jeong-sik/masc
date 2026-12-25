@@ -352,14 +352,14 @@ let operator_retain () = with_fixture (fun clock root config ->
     check bool "a replaced allocation directory refuses the retain" true
       (match retain third with
        | Error (Lane_addon_operation.Request_rejected _) -> true
-       | Ok _ | Error (Lane_addon_operation.Runtime_failed _) | Error (Lane_addon_operation.Policy_rejected _) -> false);
+       | Ok _ | Error (Lane_addon_operation.Runtime_failed _ | Lane_addon_operation.Policy_rejected _ | Lane_addon_operation.Authorization_unread _) -> false);
     check bool "the refused retain kept the failed record" true (still_failed third);
     check bool "the refused retain left no cleanup in progress" true
       (match Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
         ~caller:"retain-tester" ~access:Lane_addon_sources.Operator_configuration ~config
           ~operation:Lane_addon_operation.Detach (`Assoc ["instance_id",`String third]) with
        | Error (Lane_addon_operation.Runtime_failed _) -> true
-       | Ok _ | Error (Lane_addon_operation.Request_rejected _) | Error (Lane_addon_operation.Policy_rejected _) -> false));
+       | Ok _ | Error (Lane_addon_operation.Request_rejected _ | Lane_addon_operation.Policy_rejected _ | Lane_addon_operation.Authorization_unread _) -> false));
   (* With only a download its browser left for the Keeper, recovery moves the
      file to the store's kept files and releases the allocation: no operator
      retain is needed. *)

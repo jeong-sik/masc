@@ -62,7 +62,7 @@ let inspect ~base_path ~declaration ~connection =
            | Ok (Some row) -> inspect_record ~subject ~declaration ~connection row.content)
 let read ~base_path ~subject ~declaration ~connection =
   let* keeper = match connection.C.identity with Keeper name -> Ok name | Installation -> Error "not a personal webhook" in
-  let* current = Keeper_connection_subject.keeper_subject keeper in
+  let* current = Keeper_connection_subject.(keeper_subject keeper |> Result.map_error no_principal_to_string) in
   let* () = if String.equal subject current then Ok () else Error "webhook principal changed" in
   let file = path ~base_path ~subject declaration connection in
   let* observed = Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true
@@ -74,7 +74,7 @@ let read ~base_path ~subject ~declaration ~connection =
 let authorize_declaration ~base_path (d:Lane_addon_config.declaration) =
   List.fold_left (fun prior (connection:C.t) -> let* () = prior in match connection.identity with
     | Installation -> Ok () | Keeper name ->
-        let* subject = Keeper_connection_subject.keeper_subject name in
+        let* subject = Keeper_connection_subject.(keeper_subject name |> Result.map_error no_principal_to_string) in
         Result.map (fun _ -> ()) (read ~base_path ~subject ~declaration:d ~connection)) (Ok ()) d.webhooks
 let ensure_directory_with ~strict_permissions ~create_mode path =
   Systhread_host.run ~label:"lane-webhook-ensure-directory" (fun () ->

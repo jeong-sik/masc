@@ -25,7 +25,12 @@ let can_read access = function
       | Keeper keeper -> String.equal owner keeper | Unauthenticated -> false)
 let require_read access visibility =
   if can_read access visibility then Ok () else Error "Lane instance is unavailable to this caller"
-let denied denial = Lane_addon_operation.Policy_rejected (Keeper_access.denial_to_string denial)
+let refused refusal =
+  let detail = Keeper_access.refusal_to_string refusal in
+  match refusal with
+  | Keeper_access.Denied (_ : Keeper_access.denial) -> Lane_addon_operation.Policy_rejected detail
+  | Keeper_access.Unjudged (_ : Authz_zone.uncertain) -> Lane_addon_operation.Authorization_unread detail
+let denied denial = refused (Keeper_access.Denied denial)
 let judge_keeper_visibility ~caller ~scope ~keeper =
   match Keeper_id.Keeper_name.of_string keeper with
   | Error _ -> Error (denied Keeper_access.Denied_access)
@@ -35,7 +40,7 @@ let judge_keeper_visibility ~caller ~scope ~keeper =
       ~scope
       ~allow_unregistered_for_admin:false
       ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)
-    |> Result.map_error denied
+    |> Result.map_error refused
 let judge_operator_only_visibility ~access ~caller ~scope =
   match caller with
   (* An operator-owned Keeper retains its own Lane identity. Apply the
@@ -46,7 +51,7 @@ let judge_operator_only_visibility ~access ~caller ~scope =
   | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
   | Keeper_access.Unresolved_turn
   | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
-    Error (denied Keeper_access.Denied_access)
+    Error (refused (Keeper_access.refusal_without_judgment ()))
   | Keeper_access.Caller authenticated ->
     let operates =
       Keeper_access.is_admin_session authenticated

@@ -1886,7 +1886,8 @@ let run_inspect (auth : authorized) ~scope =
         Error (Gql_field_error.Forbidden msg)
     | Error (Lane_addon_operation.Request_rejected msg) ->
         Ok (Error msg)
-    | Error (Lane_addon_operation.Runtime_failed msg) ->
+    | Error (Lane_addon_operation.Runtime_failed msg)
+    | Error (Lane_addon_operation.Authorization_unread msg) ->
         Ok (Error msg)
     | Ok (Ok snap) -> Ok (Ok snap)
     | Ok (Error msg) -> Error (Gql_field_error.Failed msg)
@@ -2310,7 +2311,8 @@ let make_bundle ~receipt_readers ~authorize () =
                     Error (Gql_field_error.Forbidden msg)
                 | Error (Lane_addon_operation.Request_rejected msg) ->
                     Ok (slice_as_unavailable msg)
-                | Error (Lane_addon_operation.Runtime_failed msg) ->
+                | Error (Lane_addon_operation.Runtime_failed msg)
+                | Error (Lane_addon_operation.Authorization_unread msg) ->
                     Ok (slice_as_unavailable msg)
                 | Ok json -> (
                     match decode_slice json with
@@ -2354,7 +2356,8 @@ let make_bundle ~receipt_readers ~authorize () =
                     Error (Gql_field_error.Forbidden msg)
                 | Error (Lane_addon_operation.Request_rejected msg) ->
                     Ok (action_as_unavailable msg)
-                | Error (Lane_addon_operation.Runtime_failed msg) ->
+                | Error (Lane_addon_operation.Runtime_failed msg)
+                | Error (Lane_addon_operation.Authorization_unread msg) ->
                     Ok (action_as_unavailable msg)
                 | Ok json -> (
                     match Lane_addon_action.of_json json with

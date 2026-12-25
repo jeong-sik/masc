@@ -1,4 +1,4 @@
-(** What a caller can ask of a Lane Add-on instance, and the three ways a request ends in an error. *)
+(** What a caller can ask of a Lane Add-on instance, and the ways a request ends in an error. *)
 
 type operation = Attach | List_live | Inspect | Inspect_live | Observe | Detach | Restart | Retain | Slice | Evidence | Act | Action_status
 (** [List_live] names the instances that run now and the declarations, without
@@ -38,6 +38,10 @@ type error =
           re-derive policy from the rendered message: tool results map it
           to [Policy_rejection] and HTTP to 403 exactly here. *)
   | Runtime_failed of string
+  | Authorization_unread of string
+      (** Whether the caller has access was not judged, because the
+          authorization records cannot be trusted. Nothing was changed.
+          HTTP answers 503. *)
 
 val error_to_string : error -> string
 

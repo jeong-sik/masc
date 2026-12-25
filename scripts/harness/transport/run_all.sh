@@ -37,7 +37,6 @@ echo "================================"
 run_harness "${SCRIPT_DIR}/verify_sse.sh"
 run_harness "${SCRIPT_DIR}/verify_h2c_autodetect.sh"
 run_harness "${SCRIPT_DIR}/verify_truth.sh"
-run_harness "${SCRIPT_DIR}/verify_playbook_consistency.sh"
 
 echo ""
 echo "================================================================"

@@ -97,10 +97,7 @@ permissions:
 #
 # A new head does stop the runs of the heads before it: `stop-older-heads`
 # cancels them by run id. Their check runs sit on commits the pull
-# request has left, so none of them is a required check of the new head. In the
-# day before 2026-12-24 about 410 of 1270 pull request runs were still going
-# when the next head arrived; most branches push their changelog fragment
-# within three minutes of opening, because the file is named after the number.
+# request has left, so none of them is a required check of the new head.
 
 jobs:
   # A job of its own, because its token can cancel and start workflow runs.
@@ -258,20 +255,11 @@ jobs:
           fi
           echo "dashboard_since=$since" >> "$GITHUB_OUTPUT"
 
-      # The second thing this required job answers: are the changelog
-      # fragments this pull request adds or edits well formed? It is asked
-      # here, not in a workflow of its own, because only a required check
-      # blocks a merge: #50755 merged while the separate fragment check was
-      # red, and the whole-directory check on main (the one a release runs)
-      # failed until #50768. A failure here fails `changes`; `type-check` is
-      # then skipped and runs on the push that repairs the fragment.
-      #
-      # Every pull request answers for the fragments in its own difference
-      # from its first parent, stack layers included: a lower layer can merge
-      # before the top, so the top does not stand in for it. The merge commit
-      # is already here; git fetches the contents of the changed fragments
-      # and of the checker, nothing else. Like the decision script above,
-      # this one is read from the merge commit.
+      # The second thing this required job answers: if this pull request chooses
+      # to add or edit optional changelog fragments under changelog.d/, are they
+      # well formed? Pull requests without fragments pass immediately. Every
+      # layer of a native stack answers for its own changed fragments, read from
+      # the blobless merge commit already fetched above.
       - name: Check the changelog fragments this pull request changes
         if: github.event_name == 'pull_request'
         env:

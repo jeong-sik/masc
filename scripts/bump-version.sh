@@ -33,114 +33,9 @@ echo "Bumping release version to $NEW_VERSION"
 # A malformed changelog fragment stops the bump before any file changes.
 python3 "$ROOT_DIR/scripts/changelog-fragments.py" check --dir "$ROOT_DIR/changelog.d"
 
-# Before folding, list the pull requests merged since the last release whose
-# changes carry no fragment (#39079, #39095: nine entries had to be backfilled
-# after their releases). With --strict it refuses the bump when a merged
-# pull request still lacks a fragment. A broken report
-# (bad base, crash) announces itself instead of passing as an empty list.
-# The base cannot come from `git describe --tags --abbrev=0`, which only sees
-# tags that are ancestors of HEAD: release branches land back on main as
-# squash commits (#42169), so the latest tags v0.49.0 and v0.50.0 are not
-# ancestors of main and describe either picks v0.48.0 — making the report
-# rescan everything v0.49.0/v0.50.0 already folded — or, on a shallow
-# checkout, fails and silently skips the report. Pick the newest v*.*.* tag
-# by version instead, and start the scan where that release's fold stopped
-# seeing this branch.
-last_tag="$(git for-each-ref refs/tags --format='%(refname:short)' --sort=-v:refname 2>/dev/null \
-  | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed -n '1p' || true)"
-base_ref=""
-if [ -n "$last_tag" ]; then
-  # Two commits bound what the last release folded, and git names both.
-  #   fold: the first-parent commit that set dune-project's version to the
-  #         tag's. The fold and the version bump are one commit (this script
-  #         writes both), and nothing merged after it was folded.
-  #   cut:  the merge base of the tag and HEAD, the last commit of this
-  #         branch the release branch saw.
-  # The scan starts at whichever is the ancestor of the other. v0.70.0 was
-  # folded on its release branch and reached main 95 pull requests after the
-  # cut, with none of their fragments folded: the cut is the base. v0.71.0
-  # was folded on main and its release branch merged main 23 commits later:
-  # the fold is the base, and the tag would leave those 23 unscanned.
-  # The fold's subject says nothing reliable. These releases reached main as
-  # "Backport v0.70.0 release fold ..." and "chore(release): bump version to
-  # ...", a subject search for "merge <tag> back into main" matched none of
-  # them, and the tag stood in as the base for every one (#51334).
-  # -S lists the commits where the count of the version line changes — the
-  # one that writes it and the later one that replaces it — so the file is
-  # read at each candidate and only a commit that carries the line counts.
-  last_version_line="(version ${last_tag#v})"
-  fold_ref=""
-  fold_candidates="$(git log --first-parent --format=%H -S"$last_version_line" -- dune-project)"
-  for candidate in $fold_candidates; do
-    if grep -Fxq -- "$last_version_line" <<<"$(git show "$candidate:dune-project")"; then
-      fold_ref="$candidate"
-      break
-    fi
-  done
-  if [ -z "$fold_ref" ]; then
-    # Nothing on this branch folded the last release: it is not folded back
-    # here yet, or the checkout is too shallow to reach the fold. Any base
-    # picked now would be a guess that widens or narrows the report unseen,
-    # so the bump stops before it changes a file.
-    echo "error: no first-parent commit of HEAD sets dune-project to" \
-      "'$last_version_line', so the commit that folded $last_tag cannot be" \
-      "identified and the missing-fragment report has no base." \
-      "Fold $last_tag back onto this branch (or fetch the full history) and rerun." >&2
-    exit 1
-  fi
-  if ! cut_ref="$(git merge-base "$last_tag" HEAD)"; then
-    echo "error: $last_tag and HEAD share no commit, so the point where the" \
-      "release left this branch is unknown and the missing-fragment report" \
-      "has no base." >&2
-    exit 1
-  fi
-  if git merge-base --is-ancestor "$fold_ref" "$cut_ref"; then
-    base_ref="$fold_ref"
-  elif git merge-base --is-ancestor "$cut_ref" "$fold_ref"; then
-    base_ref="$cut_ref"
-  else
-    echo "error: the commit that folded $last_tag ($fold_ref) and the commit" \
-      "where $last_tag left this branch ($cut_ref) are on separate lines of" \
-      "history, so neither bounds the other and the missing-fragment report" \
-      "has no base." >&2
-    exit 1
-  fi
-fi
-if [ -n "$base_ref" ]; then
-  missing_err="$(mktemp)"
-  missing_out="$(mktemp)"
-  missing_status=0
-  python3 "$ROOT_DIR/scripts/changelog-fragments.py" missing \
-    --base "$base_ref" --dir "$ROOT_DIR/changelog.d" --strict \
-    >"$missing_out" 2>"$missing_err" || missing_status=$?
-  if [ "$missing_status" -eq 3 ]; then
-    # Exit 3 is the strict gate's "findings" verdict: the report listed
-    # non-exempt pull requests without fragments. Refuse the bump — write
-    # or backfill the fragments first. (Exempt-only output exits 0 and is
-    # echoed below, so the operator still sees every omission.)
-    cat "$missing_out" >&2
-    echo "error: merged pull requests above lack changelog fragments; refusing to bump" >&2
-    rm -f "$missing_err" "$missing_out"
-    exit 1
-  fi
-  if [ "$missing_status" -ne 0 ]; then
-    # An empty list means "nothing missing"; a crash must not look like one.
-    echo "warning: missing-fragment list failed (exit $missing_status)" >&2
-    sed 's/^/  /' "$missing_err" >&2
-  fi
-  if [ "$missing_status" -eq 0 ] && [ -s "$missing_out" ]; then
-    # Exempt-only findings still exit 0; echo them so the operator sees
-    # every omission, not just the blocking ones.
-    cat "$missing_out" >&2
-  fi
-  rm -f "$missing_err" "$missing_out"
-fi
-
-# A fragment whose pull request already owns an entry in CHANGELOG.md is
-# history a release folded elsewhere left behind: assembling it again would
-# duplicate the entry. The report lists each one with the CHANGELOG line
-# that proves it; --strict turns findings into a refusal with the same
-# exit-3 contract as the missing-fragment report above.
+# A fragment whose entries are already in CHANGELOG.md would duplicate them if
+# assembled again. Refuse with exit 3 while any remain so the release author can
+# clean them up with `changelog-fragments.py folded --delete`.
 folded_err="$(mktemp)"
 folded_out="$(mktemp)"
 folded_status=0
@@ -177,10 +72,9 @@ if [ -f "$ROOT_DIR/masc.opam" ]; then
   echo "  masc.opam version synchronized (CI verifies generated metadata)"
 fi
 
-# 3) CHANGELOG: make sure the [NEW_VERSION] section exists, then fold the
-# per-PR fragments (changelog.d/<PR>.md) — and anything still sitting in
-# [Unreleased] — straight into it. One assemble run reaches the release
-# section; the release author no longer moves entries by hand.
+# 3) CHANGELOG: make sure the [NEW_VERSION] section exists, then fold any
+# optional fragments in changelog.d/ — and anything still sitting in
+# [Unreleased] — straight into it.
 if ! grep -q "^## \[$NEW_VERSION\]" "$ROOT_DIR/CHANGELOG.md"; then
   tmp_file="$(mktemp)"
   # The stub goes under [Unreleased], above the newest release, so

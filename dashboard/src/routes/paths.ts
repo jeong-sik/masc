@@ -194,11 +194,13 @@ export const CONNECTOR_VIEW = 'connectors'
 
 /**
  * What a link to the connector timeline opens. A link with none opens its
- * first screen, the feed. Every other one opens the records: all of them, or
- * the ones it names.
+ * first screen, the feed. One opens the services, and every other one the
+ * records: all of them, or the ones it names.
  */
 export type ConnectorTimelineTarget =
   | { kind: 'records' }
+  /** The MCP services the Keepers are signed in to, or those of one Keeper. */
+  | { kind: 'services'; keeper?: string }
   /** The reference selects one turn. Its bounds in Unix seconds describe the selection. */
   | { kind: 'turn'; keeper: string; turnRef: string; from: number; until: number }
   | { kind: 'service'; service: string; keeper?: string }
@@ -214,6 +216,10 @@ export function connectorTimelinePath(target?: ConnectorTimelineTarget, personal
   switch (target?.kind) {
     case 'records':
       params.set('mode', target.kind)
+      break
+    case 'services':
+      params.set('mode', target.kind)
+      if (target.keeper) params.set('keeper', target.keeper)
       break
     case 'turn':
       params.set(target.kind, target.keeper)
@@ -255,6 +261,7 @@ export function connectorTimelineTarget(query: Readonly<Record<string, string>>)
   if (query.service) return { kind: 'service', service: query.service, keeper: query.keeper }
   if (query.turn) return { kind: 'turn', keeper: query.turn, turnRef: query.turn_ref ?? '', from: Number(query.from), until: Number(query.until) }
   if (query.mode === 'records') return { kind: 'records' }
+  if (query.mode === 'services') return { kind: 'services', keeper: query.keeper }
   return undefined
 }
 

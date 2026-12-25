@@ -32,13 +32,11 @@ import { summarizeConnectorTile, type ConnectorTileMeta } from './connector-stat
 import { ConnectorActivity, useLatestActivity } from './connector-activity'
 import { ConnectorCheck } from './connector-check'
 import { DiscordConnectorSection } from './connector-discord-section'
-import { ConnectorOAuthSummary } from './connector-oauth-summary'
 import { SimpleConnectorSection } from './connector-simple-section'
 import { SlackConnectorSection } from './connector-slack-section'
 import {
   fetchGateConnectorsApi,
   fetchConnectorRosterApi,
-  type ConnectorRoster,
   type ConnectorSectionProps,
 } from './connectors-shared'
 import './connectors-panel.css'
@@ -104,11 +102,10 @@ function ScopedConnectorPanel({
     normalizedQueryConnector || channels[0]!,
   )
   const [loadState, setLoadState] = useState<ConnectorsLoadState>({ kind: 'loading', rows: null })
-  const [roster, setRoster] = useState<(ConnectorRoster & { revision: number }) | null>(null)
+  const [roster, setRoster] = useState<readonly string[] | null>(null)
   const [refreshNonce, setRefreshNonce] = useState<number>(0)
   const [activityRevision, refreshActivity] = useState(0)
-  const keeperNames = roster?.names ?? []
-  const privateNames = roster?.revision === activityRevision ? roster.privateNames : []
+  const keeperNames = roster ?? []
   const activity = useLatestActivity(canReadMember, !canAdmin, epoch, activityRevision)
 
   const mountedRef = useRef(true)
@@ -188,7 +185,7 @@ function ScopedConnectorPanel({
       keepersReqRef.current = null
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       // A read that failed takes nothing away: a form may be open on one of these Keepers.
-      if (next !== null) setRoster({ ...next, revision: activityRevision })
+      if (next !== null) setRoster(next)
     })
 
     return () => {
@@ -246,7 +243,7 @@ function ScopedConnectorPanel({
     >
       <div className="wka-h">
         <div className="kp-pill-row">
-          <h2 className="conn-heading">메신저</h2>
+          <h2 className="conn-heading">이을 메신저 고르기</h2>
           ${loadingWithoutRows
             ? html`<span className="kp-pill">확인 중…</span>`
             : loadFailedWithoutRows
@@ -266,7 +263,7 @@ function ScopedConnectorPanel({
         </div>
         <div className="kp-pill-row">
           ${canManageWorkspaceContent(session) && html`
-            <a className="btn-ghost" href=${'#' + connectorSetupPath()}>외부 도구 · 웹훅 · 기기 연결 →</a>`}
+            <a className="btn-ghost" href=${'#' + connectorSetupPath()}>외부 도구 · 웹훅 · 기기 연결은 타임라인에서 →</a>`}
           <${RefreshButton}
             label="새로고침"
             reading=${loadState.kind === 'loading'}
@@ -374,14 +371,6 @@ function ScopedConnectorPanel({
           </div>
         `}
       </div>
-
-      <${ConnectorOAuthSummary} key=${JSON.stringify([epoch, preselectedKeeper])}
-        keeperNames=${privateNames}
-        canAdmin=${canAdmin}
-        canManage=${canManageWorkspaceContent(session)}
-        preferred=${preselectedKeeper}
-        refreshNonce=${activityRevision}
-      />
     </section>
   `
 }

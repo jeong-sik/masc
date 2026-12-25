@@ -41,7 +41,7 @@ describe('screenName', () => {
   it('says where the menu keeps a screen', () => {
     expect(menuPath(ROUTE.accountProviders)).toEqual({ ko: '계정 → 내 모델 계정', en: 'Account → My Model Accounts' })
     expect(menuPath(ROUTE.workInbox).ko).toBe('Work → 승인 · 질문')
-    expect(menuPath(ROUTE.settingsConnectors).ko).toBe('설정 → 외부 연결')
+    expect(menuPath(ROUTE.settingsConnectors).ko).toBe('설정 → 메신저')
     expect(menuPath(ROUTE.models).ko).toBe('모델')
     expect(openScreenLabel(ROUTE.accountProviders)).toBe('내 모델 계정 열기')
   })

@@ -197,11 +197,14 @@ export function fusionWords(seats: readonly string[]): BilingualCopy {
 
 const presetOf = (seat: string): string => seat.slice(0, Math.max(seat.lastIndexOf('.'), 0))
 
+/** The presets with a seat on the order. */
+export const fusionPresets = ({ fusionSeats }: Pick<ModelOrder, 'fusionSeats'>): readonly string[] => [...new Set(fusionSeats.map(presetOf))]
+
 /** Said of the order the seats go by. A preset with every seat on it is named once; one with a seat on another order says which it has here. */
 export function fusionUses({ name, fusionSeats: seats }: ModelOrder, orders: readonly ModelOrder[]): BilingualCopy {
   const elsewhere = orders.filter((other) => other.name !== name).flatMap(({ fusionSeats }) => fusionSeats)
   const split = new Set(['', ...elsewhere.map(presetOf)])
-  const whole = [...new Set(seats.map(presetOf))].filter((preset) => !split.has(preset))
+  const whole = fusionPresets({ fusionSeats: seats }).filter((preset) => !split.has(preset))
   const parts = seats.filter((seat) => split.has(presetOf(seat)))
   const all: readonly BilingualCopy[] = [
     ...(whole.length > 0 ? [{ ko: `Fusion ${whole.map((preset) => `「${preset}」`).join(', ')}`, en: `Fusion ${whole.map((preset) => `“${preset}”`).join(', ')}` }] : []),

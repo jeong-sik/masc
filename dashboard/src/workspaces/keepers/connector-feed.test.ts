@@ -633,6 +633,7 @@ describe('connector timeline links', () => {
   it('opens the feed first, and the records for a link that names some', () => {
     const links: Readonly<Record<ConnectorTimelineTarget['kind'], ConnectorTimelineTarget>> = {
       records: { kind: 'records' },
+      services: { kind: 'services', keeper: 'alpha' },
       turn: { kind: 'turn', keeper: 'alpha', turnRef: 'trace#alpha#42', from: 1_766_000_000.25, until: 1_766_000_060.5 },
       service: { kind: 'service', service: 'tracker', keeper: 'alpha' },
       tools: { kind: 'tools', keeper: 'alpha' },

@@ -25,7 +25,7 @@ export interface SettingsPageSpec {
 export const SETTINGS_PAGES = [
   {
     id: 'connectors',
-    title: { ko: '외부 연결', en: 'Connections' },
+    title: { ko: '메신저', en: 'Messengers' },
     about: {
       ko: 'Slack, Discord 같은 메신저를 Keeper에게 잇습니다.',
       en: 'Connect messengers such as Slack and Discord to Keepers.',
@@ -33,8 +33,6 @@ export const SETTINGS_PAGES = [
     sections: [
       { id: 'slack', title: { ko: 'Slack 연결을 확인하고 다시 잇는 시간', en: 'Checking and restoring the Slack connection' }, holds: ['slack', 'slack_socket', 'slack_events', 'slack_caches'], closed: true },
       { id: 'files', title: { ko: '메신저 파일을 주고받는 시간', en: 'Messenger file transfer timing' }, holds: ['slack_files', 'discord_files'], closed: true },
-      { id: 'oauth', title: { ko: 'MASC가 밖의 서비스에 알리는 이름과 주소', en: 'Names and addresses MASC gives outside services' }, holds: ['keeper_oauth', 'mcp_client'], closed: true },
-      { id: 'one-password', title: { ko: '1Password에서 시크릿 읽기', en: 'Reading secrets from 1Password' }, holds: ['one_password'], closed: true },
     ],
   },
   {
@@ -55,7 +53,7 @@ export const SETTINGS_PAGES = [
     about: { ko: 'Keeper가 웹에서 찾을 때 쓰는 서비스를 정합니다.', en: 'Choose the service Keepers search the web with.' },
     sections: [
       { id: 'service', title: { ko: '서비스', en: 'Services' }, note: {
-        ko: '키는 이 화면에서 넣지 않습니다. 서버를 켜는 셸에 아래 이름의 환경변수로 넣고 `masc restart`로 다시 시작합니다.',
+        ko: '여기서는 찾는 순서를 정합니다. 키는 서버를 켜는 셸에 아래 이름의 환경변수로 넣고 `masc restart`로 다시 시작합니다.',
         en: 'Set each key as the environment variable named below, in the shell that runs `masc restart`.',
       }, holds: ['web_search.provider_order', 'web_search.searxng_url', 'BRAVE_SEARCH_API_KEY', 'TAVILY_API_KEY', 'EXA_API_KEY', 'OLLAMA_API_KEY', 'ZAI_API_KEY'] },
       { id: 'time', title: { ko: '시간', en: 'Time' }, holds: ['web_search.timeout_sec', 'web_search.cache_ttl_sec'] },
@@ -102,8 +100,9 @@ export const SETTINGS_PAGES = [
     title: { ko: '판단 맡기기 (TypeSafe AI)', en: 'Outside decisions (TypeSafe AI)' },
     about: { ko: '새 글을 볼 Keeper 고르기 같은 판단을 외부 서비스 TypeSafe AI에 맡길지 정합니다.', en: 'Choose which decisions, such as who sees a new post, go to TypeSafe AI, an outside service.' },
     sections: [
-      { id: 'service', title: { ko: '서비스', en: 'Service' }, holds: ['typesafeai.enabled', 'typesafeai.destinations', 'typesafeai.excluded_keepers'] },
+      { id: 'service', title: { ko: '서비스', en: 'Service' }, holds: ['typesafeai.enabled', 'typesafeai.excluded_keepers'] },
       { id: 'questions', title: { ko: '맡기는 판단', en: 'What it decides' }, holds: ['typesafeai.board_attention', 'typesafeai.board_attention_confidence_floor', 'typesafeai'] },
+      { id: 'servers', title: { ko: '물어볼 서버', en: 'Servers it asks' }, holds: ['typesafeai.destinations'], closed: true },
     ],
   },
   {
@@ -148,6 +147,8 @@ export const SETTINGS_PAGES = [
       { id: 'shutdown', title: { ko: '켜고 끄기', en: 'Start and stop' }, holds: ['bootstrap', 'shutdown'] },
       { id: 'sessions', title: { ko: 'MCP 세션', en: 'MCP sessions' }, holds: ['session', 'transport.list_page_size'], closed: true },
       { id: 'dashboard', title: { ko: '대시보드', en: 'Dashboard' }, holds: ['dashboard', 'operator', 'tui', 'transport.dev_mutation_origins'], closed: true },
+      { id: 'oauth', title: { ko: 'MASC가 밖의 서비스에 알리는 이름과 주소', en: 'Names and addresses MASC gives outside services' }, holds: ['keeper_oauth', 'mcp_client'], closed: true },
+      { id: 'one-password', title: { ko: '1Password에서 시크릿 읽기', en: 'Reading secrets from 1Password' }, holds: ['one_password'], closed: true },
       { id: 'connections', title: { ko: '연결과 버퍼', en: 'Connections and buffers' }, holds: ['transport', 'host_pressure', 'supervisor'], closed: true },
     ],
   },

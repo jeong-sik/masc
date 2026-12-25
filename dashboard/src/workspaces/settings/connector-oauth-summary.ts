@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ScanLine, Search } from 'lucide-react'
 import type { KeeperIdentityConnectionsQuery } from '../../__generated__/KeeperIdentityConnectionsQuery.graphql'
 import { IdentityMark } from '../../components/common/identity-mark'
+import { RefreshButton } from '../../components/primitives/refresh-button'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import {
   authSession,
@@ -23,6 +24,7 @@ import {
 } from '../keepers/keeper-identity-connections'
 import { timelinePreferenceKey } from '../keepers/connector-timeline-preferences'
 import { ConnectorCatalog } from './connector-catalog'
+import './connectors-panel.css'
 
 const GOOGLE_ORDER_INDEX: ReadonlyMap<string, number> = new Map(
   GOOGLE_WORKSPACE_SERVICES.map((id, index) => [id, index]),
@@ -111,13 +113,11 @@ export function ConnectorOAuthSummary({
   canAdmin,
   canManage,
   preferred,
-  refreshNonce,
 }: {
   readonly keeperNames: readonly string[]
   readonly canAdmin: boolean
   readonly canManage: boolean
   readonly preferred?: string
-  readonly refreshNonce: number
 }) {
   const epoch = sessionEpoch.value
   const identitySeq = keeperIdentityChanges.value
@@ -128,7 +128,7 @@ export function ConnectorOAuthSummary({
   const abortRef = useRef<AbortController | null>(null)
   const sortedKeepers = useMemo(() => [...keeperNames].sort(), [keeperNames])
   const keepersKey = useMemo(() => sortedKeepers.join('\0'), [sortedKeepers])
-  const scope = JSON.stringify([epoch, identitySeq, keepersKey, refreshNonce])
+  const scope = JSON.stringify([epoch, identitySeq, keepersKey])
   const [selected, inspect] = useState<string | null>(null)
   const [query, search] = useState('')
   const keepersRef = useRef(sortedKeepers)
@@ -223,9 +223,7 @@ export function ConnectorOAuthSummary({
           `}
         </div>
         <div className="conn-oauth-head-links">
-          ${canAdmin && html`
-            <a className="conn-oauth-link" href=${'#' + connectorTimelinePath()}>커넥터 타임라인 ↗</a>
-          `}
+          <${RefreshButton} label="새로고침" reading=${state.kind === 'loading'} onRefresh=${load} />
         </div>
       </div>
 

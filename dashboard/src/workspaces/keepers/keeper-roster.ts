@@ -118,9 +118,10 @@ const ROSTER_MARK_SLOTS = 4
 const ROSTER_ADDON_SLOTS = 1
 
 /** What stands before the first start of a Keeper that is only declared in config (#55725). The server lists the model
- *  and the sandbox for every such Keeper, so only a declaration that does not read tells one from another. */
+ *  and the sandbox for every such Keeper, so only a declaration that does not read is told. Whether a model can answer
+ *  is not known here, so nothing is promised. */
 function preparationWords(declaration: KeeperDeclaration): string {
-  return declaration.requirements.includes('declaration_invalid') ? '설정 파일을 고쳐야 켤 수 있음' : '켜면 일을 맡길 수 있음'
+  return declaration.requirements.includes('declaration_invalid') ? '설정 파일을 고쳐야 켤 수 있음' : ''
 }
 
 function waitingWords(k: KeeperRosterItem): string | null {

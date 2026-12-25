@@ -1331,7 +1331,7 @@ The choice applies to this Keeper's first attempt on this question. Quota and
 tool restrictions can move another model ahead. Future questions and other
 Keepers keep their orders. Sending a question can incur cost and the
 connected tools retain their configured external delivery and submission behavior.
-Try the example under **Settings → Connections → Discord** without sending anything.
+Try the example under **Settings → Messengers → Discord** without sending anything.
 
 ## Keeper turns with a Lane Add-on
 

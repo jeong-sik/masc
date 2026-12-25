@@ -2,8 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { fetchKeeperRosterRowsGql, mapRelayKeeperRosterNames } from '../../api/keeper-roster-names'
-import { canAccessKeeperPrivateContent } from '../keepers/keeper-access'
-import { mapRelayOwnership } from '../keepers/keepers-api'
 import {
   fetchGateConnectorNamesPageGql,
   fetchGateConnectorsGql,
@@ -429,33 +427,18 @@ export function useConnectorNameDirectory(
   }
 }
 
-export type ConnectorRoster = {
-  readonly names: readonly string[]
-  readonly privateNames: readonly string[]
-}
-
 // Binding targets may include a declaration or a shared Person Keeper.
-// The latter's owner alone can inspect its history and use its account.
-// Keep the scope identical to the timeline, even on the fallback path.
 // `null` when no Keeper list could be read, which is not an empty list.
-export async function fetchConnectorRosterApi(signal: AbortSignal): Promise<ConnectorRoster | null> {
-  const page = await fetchKeeperRosterRowsGql({ signal, withOwnership: true })
+export async function fetchConnectorRosterApi(signal: AbortSignal): Promise<readonly string[] | null> {
+  const page = await fetchKeeperRosterRowsGql({ signal })
   if (page.ok && !signal.aborted) {
     const names = mapRelayKeeperRosterNames(page.value.keepers)
     if (names.ok && names.value.length) {
-      const allowed = new Set<string>()
-      for (const { name, observation } of page.value.keepers.members) {
-        if (observation?.__typename !== 'KeeperRosterReady' && observation?.__typename !== 'KeeperRosterUnreadable') continue
-        const mapped = mapRelayOwnership(observation.ownership)
-        if (mapped.ok && canAccessKeeperPrivateContent(mapped.value, authSession.peek())) allowed.add(name)
-      }
-      const sorted = [...names.value].sort((a, b) => a.localeCompare(b))
-      return { names: sorted, privateNames: sorted.filter(name => allowed.has(name)) }
+      return [...names.value].sort((a, b) => a.localeCompare(b))
     }
   }
   if (signal.aborted) return null
   const configured = await fetchConfiguredKeeperGroups(signal)
   if (!configured.ok) return null
-  const names = [...new Set(configured.value.configuredKeeperNames.map(name => name.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b))
-  return { names, privateNames: [] }
+  return [...new Set(configured.value.configuredKeeperNames.map(name => name.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b))
 }

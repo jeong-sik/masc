@@ -652,7 +652,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 ${!adminLocked && html`<a className="btn-ghost btn-sm"
                   href=${'#' + connectorTimelinePath({ kind: 'tools', keeper: keeperName })}>도구 호출 기록</a>`}
                 ${canReadOAuth && providers?.some(heldUnderAnyAccount) && html`
-                  <span className="kp-pill">연결됨 ${providers.filter(heldUnderAnyAccount).length}</span>
+                  ${adminLocked
+                    ? html`<span className="kp-pill">연결됨 ${providers.filter(heldUnderAnyAccount).length}</span>`
+                    : html`<a className="kp-pill" href=${'#' + connectorTimelinePath({ kind: 'services', keeper: keeperName })}>연결됨 ${providers.filter(heldUnderAnyAccount).length}</a>`}
                 `}
               </div>
             </div>
@@ -663,6 +665,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                   </div>
                 `
               : html`
+            ${providers && !providers.some(heldUnderAnyAccount) && html`
+              <div className="kp-roster-sub">로그인하면 이 Keeper가 그 서비스를 도구로 씁니다.</div>
+            `}
             ${!canMutateOAuth && html`
               <div className="kp-roster-sub" data-testid="keeper-oauth-admin-locked" role="status">
                 관리자만 연결을 변경할 수 있습니다.

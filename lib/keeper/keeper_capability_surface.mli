@@ -14,10 +14,10 @@ type capability_availability =
   | Denied_by_profile
       (** A model-visible Tool the Keeper profile's [tool_deny] names. It is
           not in {!descriptors}; the row says why. *)
-  | Node_tools_outside_surface of { tools : string list }
-      (** A composition Skill whose plan runs node tools this surface does not
-          admit, named by their model names. The composition is withheld from
-          the executable catalog. *)
+  | Github_reader_not_ready of Repository_pulls.reader
+      (** [keeper_pull_requests_list] while the server's own GitHub reader
+          cannot read. It is not in {!descriptors}, and the reader says what is
+          missing. Never [Reader_ready]. *)
   | Invalid_definition
   | Missing_configured_skill
 
@@ -86,6 +86,7 @@ val create_with_descriptors
 
 val create_with_descriptors_policy
   :  masc_tools:Keeper_masc_tools.t
+  -> pull_requests_reader:Repository_pulls.reader option
   -> tool_descriptors:Keeper_tool_descriptor.t list
   -> tool_deny:string list
   -> skill_names:string list option
@@ -93,7 +94,13 @@ val create_with_descriptors_policy
   -> skill_inventory:Keeper_skill_inventory.t
   -> t
 (** Use the same frozen descriptor objects that projected the Skill catalog
-    and inventory. Profile denial is applied here. *)
+    and inventory. Profile denial is applied here.
+
+    [pull_requests_reader] is the server's GitHub reader as a refresh resolved
+    it ({!Repository_pulls.resolved_reader}). While it cannot read,
+    [keeper_pull_requests_list] is left off the turn. [None], before the first
+    refresh, leaves the tool where it is: a restart must not take it away and
+    bring it back once the first refresh returns. *)
 
 val masc_tools : t -> Keeper_masc_tools.t
 (** The set this surface was frozen with. Under [Board_reads] every other
@@ -163,10 +170,11 @@ val inventory_to_yojson : t -> Yojson.Safe.t
 val capability_availability_to_string : capability_availability -> string
 
 val availability_detail_fields : capability_availability -> (string * Yojson.Safe.t) list
-(** The fields an availability carries beyond its name: [outside_node_tools] for
-    [Node_tools_outside_surface], none for the rest. The model-facing rows
-    append these: [keeper_tools_list], capability search, and a
-    frozen-surface dispatch rejection. Digest material carries the availability name only. *)
+(** The fields an availability carries beyond its name: [github_reader], the
+    reader's state, for [Github_reader_not_ready], none for the rest. The
+    model-facing rows append these: [keeper_tools_list], capability search, and
+    a frozen-surface dispatch rejection. A Tool's row in the digest material
+    carries them too; a Skill's row there has the availability name only. *)
 val skill_capability_to_yojson : skill_capability -> Yojson.Safe.t
 val candidate_to_yojson : candidate -> Yojson.Safe.t
 val candidate_name : candidate -> string

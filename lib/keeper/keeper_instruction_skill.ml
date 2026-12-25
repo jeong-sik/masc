@@ -300,7 +300,7 @@ let uncarried_skill_text ~skill_row_for_name name =
          named
      | Keeper_capability_surface.Active
      | Keeper_capability_surface.Denied_by_profile
-     | Keeper_capability_surface.Node_tools_outside_surface _ ->
+     | Keeper_capability_surface.Github_reader_not_ready _ ->
        Printf.sprintf "a Skill named %s is in the catalog, but it is not carried" named)
 ;;
 

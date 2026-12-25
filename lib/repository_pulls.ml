@@ -126,6 +126,11 @@ let initial =
   ; rejected_token = None
   }
 
+let resolved_reader snapshot =
+  match snapshot.keepers with
+  | Keepers_not_listed -> None
+  | Keepers_listed _ | Keepers_list_failed _ -> Some snapshot.reader
+
 (* Exact match: git records the author name as the runtime exported it, and
    a Keeper name that differs in case is another name. *)
 let keeper_of_author ~keepers pull =

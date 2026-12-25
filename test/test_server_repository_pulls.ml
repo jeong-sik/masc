@@ -345,6 +345,9 @@ let test_reader_not_declared_reads_nothing () =
   (match snapshot.reader with
    | Facts.Reader_not_declared -> ()
    | _ -> failf "no [repositories] github_token_file must read as not declared");
+  (match Facts.resolved_reader Facts.initial, Facts.resolved_reader snapshot with
+   | None, Some Facts.Reader_not_declared -> ()
+   | _ -> failf "the reader is resolved by a refresh, not by the starting value");
   match pulls_by_id snapshot with
   | [ ("masc", Facts.Pulls_not_read); ("mirror", Facts.Pulls_not_github) ] -> ()
   | _ -> failf "a GitHub repository stays unread and a non-GitHub one says so"

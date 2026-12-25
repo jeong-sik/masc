@@ -45,6 +45,7 @@ let surface ~config ~exports (meta : Keeper_meta_contract.keeper_meta)
       ~config ~keeper_name:meta.name ~snapshot ~exports in
   Surface.create_with_descriptors_policy
     ~masc_tools:(Keeper_meta_contract.masc_tools meta)
+    ~pull_requests_reader:Repository_pulls.(resolved_reader (current ()))
     ~tool_descriptors:frozen.descriptors ~tool_deny:profile.tool_deny
     ~skill_names:profile.skill_names
     ~global_skill_catalog:frozen.preparation.catalog ~skill_inventory:frozen.preparation.inventory

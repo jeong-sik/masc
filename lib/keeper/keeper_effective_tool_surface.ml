@@ -101,6 +101,7 @@ let descriptor_rows descriptors =
 ;;
 
 let project
+      ~pull_requests_reader
       ~masc_tools
       ~lane_addon_conflicts
       ~lane_addon_unready
@@ -138,6 +139,7 @@ let project
     let capability_surface =
       Keeper_capability_surface.create_with_descriptors_policy
         ~masc_tools
+        ~pull_requests_reader
         ~tool_descriptors
         ~tool_deny
         ~skill_names
@@ -489,6 +491,7 @@ let resolve ~config ~keeper_name =
                     ~config ~keeper_name ~snapshot:skill_snapshot ~exports:snapshot.exports in
                 (match
                    project
+                     ~pull_requests_reader:Repository_pulls.(resolved_reader (current ()))
                      ~masc_tools:(Keeper_meta_contract.masc_tools meta)
                      ~lane_addon_conflicts:snapshot.conflicts
                      ~lane_addon_unready:snapshot.unready
@@ -517,8 +520,10 @@ module For_testing = struct
   let lane_approval_surface = lane_approval_surface
 
   let project_with_masc_tools ~masc_tools =
-    project ~masc_tools ~lane_addon_conflicts:[] ~lane_addon_unready:[] ~lane_addon_exports:[]
+    project ~pull_requests_reader:None ~masc_tools ~lane_addon_conflicts:[]
+      ~lane_addon_unready:[] ~lane_addon_exports:[]
 
   let project =
-    project ~masc_tools:Keeper_masc_tools.Full ~lane_addon_conflicts:[] ~lane_addon_unready:[] ~lane_addon_exports:[]
+    project ~pull_requests_reader:None ~masc_tools:Keeper_masc_tools.Full
+      ~lane_addon_conflicts:[] ~lane_addon_unready:[] ~lane_addon_exports:[]
 end

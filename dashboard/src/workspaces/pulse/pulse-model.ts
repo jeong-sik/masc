@@ -430,7 +430,7 @@ export function buildAttentionQueue(params: {
       items.push({
         id: `keeper:${k.name}`,
         kind: 'keeper_failure',
-        severity: k.health.toLowerCase() === 'degraded' ? 'warn' : 'critical',
+        severity: 'critical',
         keeper: k.name,
         title: `${k.name} · ${k.directory_issue ? '설정 오류' : k.health}`,
         detail,

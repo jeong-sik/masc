@@ -114,18 +114,18 @@ function parseChartSpec(source) {
     const label = typeof entry.label === 'string' && entry.label.trim()
       ? entry.label.trim()
       : `Series ${idx + 1}`;
-    const values = Array.isArray(entry.values)
-      ? entry.values.map(v => Number(v)).filter(Number.isFinite)
-      : [];
+    // A missing value is not a zero, and leaving it out would move the later
+    // values under other labels. The server and the dashboard refuse it too.
+    const { values } = entry;
+    if (!Array.isArray(values) || values.length === 0 || !values.every(Number.isFinite)) {
+      throw new TypeError(`Chart series[${idx}] requires a number for every value`);
+    }
     const color = typeof entry.color === 'string' && parseHex(entry.color.trim())
       ? entry.color.trim()
       : null;
     return { label, values, color };
   });
-  const maxPoints = series.reduce((m, s) => Math.max(m, s.values.length), 0);
-  if (maxPoints === 0) {
-    throw new TypeError('Chart series must contain at least one finite numeric value');
-  }
+  const maxPoints = Math.max(...series.map(s => s.values.length));
   const labels = Array.isArray(raw.labels)
     ? raw.labels.map(v => String(v))
     : Array.from({ length: maxPoints }, (_, i) => String(i + 1));

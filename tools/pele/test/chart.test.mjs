@@ -84,6 +84,16 @@ test('structured chart format renders line, bar, area, and pie PNGs on dark and 
   }
 });
 
+test('a chart with a missing value is refused, not drawn with a zero or a shift', () => {
+  const chart = values => JSON.stringify({ type: 'line', title: 'p95', labels: ['Mon', 'Tue', 'Wed'],
+    series: [{ label: 'p95', values }] });
+  const draw = values => renderDocument({ format: 'chart', source: chart(values), maxWidth: 640 });
+  assert.ok(draw([12, 20, 30]).png.length > 0);
+  for (const values of [[12, null, 30], [12, 'n/a', 30], [], undefined]) {
+    assert.throws(() => draw(values), TypeError);
+  }
+});
+
 test('structured chart format rejects invalid JSON, unknown types, and empty series', () => {
   for (const bad of ['{broken', '{"type":"radar","series":[{"label":"a","values":[1]}]}', '{"type":"bar","series":[]}']) {
     assert.throws(() => renderDocument({ format: 'chart', source: bad, maxWidth: 640 }), TypeError);

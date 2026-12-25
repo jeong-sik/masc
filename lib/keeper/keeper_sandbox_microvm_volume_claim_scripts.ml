@@ -198,7 +198,8 @@ printf ']}\n'|sh}
 (* That the workspace left is written before its claim goes: a helper that stops
    in between leaves both, and a claim beside such an entry holds nothing. A
    workspace that is not on the marker writes nothing, so that a volume nobody
-   is known to use does not come to look like one that everybody left. *)
+   is known to use does not come to look like one that everybody left. When it
+   left before, the answer is the one it got then. *)
 let volume_claim_release_script_with ~marker =
   Printf.sprintf
     {sh|set -eu
@@ -206,7 +207,11 @@ LC_ALL=C
 export LC_ALL
 marker=%s
 %s
-if [ ! -f "$marker" ]; then printf 'absent\n'; exit 0; fi
+left_before() { [ -f "$(dirname "$marker")/%s/$MASC_VOLUME_LEFT_NAME" ]; }
+if [ ! -f "$marker" ]; then
+  if left_before; then printf 'released-last\n'; else printf 'absent\n'; fi
+  exit 0
+fi
 tmp=$marker.tmp
 if ! validate_marker > "$tmp" || ! cmp -s "$marker" "$tmp"; then
   rm -f "$tmp"
@@ -234,7 +239,7 @@ while IFS= read -r line || [ -n "$line" ]; do
 done < "$marker"
 if [ "$found" -eq 0 ]; then
   rm -f "$tmp"
-  printf 'not-claimed\n'
+  if left_before; then printf 'kept\n'; cat "$marker"; else printf 'not-claimed\n'; fi
   exit 0
 fi
 %s
@@ -247,7 +252,8 @@ printf ']\n' >> "$tmp"
 mv -f "$tmp" "$marker"
 printf 'kept\n'
 cat "$marker"|sh}
-    (Filename.quote marker) volume_claim_validate_script write_left_entry_script
+    (Filename.quote marker) volume_claim_validate_script volume_left_dir_name
+    write_left_entry_script
 ;;
 
 let volume_claims_read_script_with ~marker =

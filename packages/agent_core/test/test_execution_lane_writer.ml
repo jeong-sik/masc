@@ -966,24 +966,21 @@ let test_agent_scope_executes_pending_after_restart () =
               { reason = Some "pending command test complete"; data = None }))))
 ;;
 
-let rec await_reconciliation_wait writer ~outcome_count =
-  let observed = Writer.stats writer in
-  match observed.admission, observed.worker_phase, observed.current_reconciliation with
-  | Writer.Failed failure, _, _ -> fail (Writer.scope_failure_to_string failure)
-  | Writer.Closed, _, _ -> fail "writer closed before reconciliation wait"
-  | ( (Writer.Accepting | Writer.Draining)
-    , Writer.Awaiting_reconciliation_wake
-    , Some evidence )
-    when evidence.outcome_count = outcome_count -> observed
-  | ( (Writer.Accepting | Writer.Draining)
-    , ( Writer.Starting
-      | Writer.Idle
-      | Writer.Committing_group
-      | Writer.Reconciling_group
-      | Writer.Awaiting_reconciliation_wake )
-    , _ ) ->
-    Eio.Fiber.yield ();
-    await_reconciliation_wait writer ~outcome_count
+(* A directory where the store keeps its commit authority file: every commit
+   and every reopen then answers that the outcome is unknown. *)
+let block_commits dir =
+  let blocker = Eio.Path.(dir / "events.v1.commit") in
+  Eio.Path.mkdirs ~exists_ok:false ~perm:0o700 blocker;
+  Eio.Path.native_exn blocker
+;;
+
+(* Await a ticket whose commit outcome stayed unknown. Nobody else acts on the
+   writer: the await itself has to end. *)
+let await_unresolved ticket =
+  match Writer.await ticket with
+  | Error (Writer.Scope_failed (Writer.Reconciliation_unresolved { evidence })) -> evidence
+  | Error error -> fail (Writer.ticket_error_to_string error)
+  | Ok _ -> fail "ambiguous ticket reported durable success"
 ;;
 
 let test_single_command_commits_and_close_drains () =
@@ -1344,204 +1341,92 @@ let test_abort_transaction_is_one_durable_terminal_group () =
       require_closed (Writer.close_and_await writer)))
 ;;
 
-let test_repeated_unknown_waits_for_typed_external_wake () =
+let test_an_outcome_known_after_reopen_commits_once () =
   Eio_main.run
   @@ fun env ->
   with_temp_dir env (fun codec dir ->
     make_dir dir;
-    let blocker = Eio.Path.(dir / "events.v1.commit") in
-    Eio.Path.mkdirs ~exists_ok:false ~perm:0o700 blocker;
-    let durable_event = ref None in
-    let durable_through = ref None in
+    let blocker = block_commits dir in
+    let committed = ref None in
     with_fresh codec dir (fun _sw writer ->
-      let first =
+      let ticket =
         require_submit
-          (Writer.submit writer (Tx.start_run ~agent_name:"unknown-create" ()))
+          (Writer.submit writer (Tx.start_run ~agent_name:"unknown-once" ()))
       in
-      let waiting = await_reconciliation_wait writer ~outcome_count:2 in
-      check int "repeated unknown does not self-wake" 0 waiting.reconciliation_wakes;
-      check
-        bool
-        "no wake source before an external event"
-        true
-        (Option.is_none waiting.last_reconciliation_wake);
-      let second =
-        require_submit
-          (Writer.submit writer (Tx.start_run ~agent_name:"queued-during-wait" ()))
+      let rec unblock_after_the_first_unknown () =
+        match (Writer.stats writer).reconciliation_unknowns with
+        | 0 ->
+          Eio.Fiber.yield ();
+          unblock_after_the_first_unknown ()
+        | 1 -> Unix.rmdir blocker
+        | count -> failf "the store was asked %d times before it could answer" count
       in
-      Eio.Fiber.yield ();
-      let after_submit = Writer.stats writer in
-      check
-        int
-        "submission does not retry filesystem"
-        2
-        after_submit.reconciliation_unknowns;
-      check int "submission is not a durability wake" 0 after_submit.reconciliation_wakes;
-      Eio.Path.rmtree ~missing_ok:false blocker;
+      unblock_after_the_first_unknown ();
+      let receipt = require_ticket (Writer.await ticket) in
+      committed := Some receipt;
+      check int "the command commits once" 1 (Journal.cursor_seq receipt.through);
+      check int "the command is one durability group" 1 receipt.group_event_count;
       check
         bool
-        "unknown outcome accepts typed wake"
+        "the answered outcome is no longer pending"
         true
-        (Writer.wake_reconciliation writer ~source:Writer.Durability_health_changed);
-      check
-        bool
-        "a claimed wake cannot be claimed again"
-        false
-        (Writer.wake_reconciliation writer ~source:Writer.Operator_requested);
-      let receipt = require_ticket (Writer.await first) in
-      let _run, opened = receipt.value in
-      durable_event := Some opened;
-      durable_through := Some receipt.through;
-      (match Writer.await second with
-       | Error
-           (Writer.Transaction_rejected
-              (Journal.Invariant_violation Journal.Top_level_run_already_exists)) -> ()
-       | Error error -> fail (Writer.ticket_error_to_string error)
-       | Ok _ -> fail "second top-level run was accepted");
-      check int "reconciled command commits once" 1 (Journal.cursor_seq receipt.through);
-      check int "reconciled command is one durability group" 1 receipt.group_event_count;
-      let observed = Writer.stats writer in
-      check int "both unknown outcomes are observed" 2 observed.reconciliation_unknowns;
-      check int "reconciliation wake is observed" 1 observed.reconciliation_wakes;
-      check
-        bool
-        "typed wake source is retained"
-        true
-        (observed.last_reconciliation_wake
-         = Some (Writer.External_wake Writer.Durability_health_changed));
-      check
-        bool
-        "successful reconciliation clears current evidence"
-        true
-        (Option.is_none observed.current_reconciliation);
+        (Option.is_none (Writer.stats writer).current_reconciliation);
       require_closed (Writer.close_and_await writer));
-    let through = Option.get !durable_through in
+    let receipt = Option.get !committed in
+    let _run, opened = receipt.value in
     with_existing codec dir (fun _sw writer ->
       require_scope (Writer.await_ready writer);
-      let page =
-        match
-          Writer.read_page writer ~after:(cursor_at through 0) ~through ~limit:1 ()
-        with
-        | Ok page -> page
-        | Error error -> fail (Writer.read_error_to_string error)
+      let events, through =
+        read_complete_page writer ~after:(cursor_at receipt.through 0) ~limit:1
       in
       check
         bool
-        "reopen preserves the exact reconciled event"
+        "reopen reads the exact event"
         true
-        (List.equal Event.equal [ Option.get !durable_event ] page.events);
-      check_cursor "reopen preserves the reconciled cursor" through page.next_cursor))
+        (List.equal Event.equal [ opened ] events);
+      check_cursor "reopen reads the same cursor" receipt.through through))
 ;;
 
-let test_close_terminates_unresolved_reconciliation () =
+let test_a_second_unknown_outcome_fails_the_scope () =
   Eio_main.run
   @@ fun env ->
   with_temp_dir env (fun codec dir ->
     make_dir dir;
-    let blocker = Eio.Path.(dir / "events.v1.commit") in
-    Eio.Path.mkdirs ~exists_ok:false ~perm:0o700 blocker;
+    let blocker = block_commits dir in
     let writer_ref = ref None in
-    let first_waiter = ref None in
-    let second_waiter = ref None in
     let outcome =
-      Writer.run ~codec ~dir (fun ~sw writer ->
+      Writer.run ~codec ~dir (fun ~sw:_ writer ->
         writer_ref := Some writer;
-        let first =
-          require_submit
-            (Writer.submit writer (Tx.start_run ~agent_name:"close-unknown-1" ()))
+        let submit agent_name =
+          require_submit (Writer.submit writer (Tx.start_run ~agent_name ()))
         in
-        let second =
-          require_submit
-            (Writer.submit writer (Tx.start_run ~agent_name:"close-unknown-2" ()))
-        in
-        ignore (await_reconciliation_wait writer ~outcome_count:2);
-        Eio.Fiber.fork ~sw (fun () -> first_waiter := Some (Writer.await first));
-        Eio.Fiber.fork ~sw (fun () -> second_waiter := Some (Writer.await second)))
+        let first = submit "unknown-1" in
+        let second = submit "unknown-2" in
+        List.iter
+          (fun ticket ->
+             check int "the store was asked twice" 2 (await_unresolved ticket).outcome_count)
+          [ first; second ];
+        match Writer.submit writer (Tx.start_run ~agent_name:"late" ()) with
+        | Error (Writer.Admission_failed (Writer.Reconciliation_unresolved _)) -> ()
+        | Error error -> fail (Writer.submit_error_to_string error)
+        | Ok _ -> fail "a failed writer accepted another command")
     in
     (match outcome with
-     | Error (Writer.Reconciliation_unresolved_on_close { evidence }) ->
-       check int "close performs one final exact reconciliation" 3 evidence.outcome_count
+     | Error (Writer.Reconciliation_unresolved { evidence }) ->
+       check int "the scope keeps the evidence" 2 evidence.outcome_count
      | Error error -> fail (Writer.scope_failure_to_string error)
-     | Ok () -> fail "unresolved reconciliation closed successfully");
-    let check_waiter = function
-      | Error
-          (Writer.Scope_failed (Writer.Reconciliation_unresolved_on_close { evidence }))
-        -> check int "ticket retains close evidence" 3 evidence.outcome_count
-      | Error error -> fail (Writer.ticket_error_to_string error)
-      | Ok _ -> fail "ambiguous ticket reported durable success"
-    in
-    check_waiter (Option.get !first_waiter);
-    check_waiter (Option.get !second_waiter);
+     | Ok () -> fail "an unresolved scope closed successfully");
     let observed = Writer.stats (Option.get !writer_ref) in
-    check int "close wake is observed" 1 observed.reconciliation_wakes;
-    check
-      bool
-      "close wake source is typed"
-      true
-      (observed.last_reconciliation_wake = Some Writer.Close_requested);
-    check int "all ambiguous tickets settle" observed.accepted observed.settled;
-    check int "failed close clears queue" 0 observed.queue_depth;
-    check int "failed close clears in-flight" 0 observed.in_flight_commands;
-    Eio.Path.rmtree ~missing_ok:false blocker;
+    check int "every accepted ticket settles" observed.accepted observed.settled;
+    check int "the failed scope clears its queue" 0 observed.queue_depth;
+    check int "the failed scope clears its in-flight" 0 observed.in_flight_commands;
+    Unix.rmdir blocker;
     require_scope
       (Writer.resume ~codec ~dir (fun ~sw:_ writer ->
          require_scope (Writer.await_ready writer);
          match Writer.current_cursor writer with
-         | Ok cursor ->
-           check int "unresolved close publishes no events" 0 (Journal.cursor_seq cursor)
+         | Ok cursor -> check int "no event was stored" 0 (Journal.cursor_seq cursor)
          | Error error -> fail (Writer.read_error_to_string error))))
-;;
-
-let test_each_external_wake_authorizes_one_reconciliation () =
-  Eio_main.run
-  @@ fun env ->
-  with_temp_dir env (fun codec dir ->
-    make_dir dir;
-    let blocker = Eio.Path.(dir / "events.v1.commit") in
-    Eio.Path.mkdirs ~exists_ok:false ~perm:0o700 blocker;
-    let ticket_ref = ref None in
-    let outcome =
-      Writer.run ~codec ~dir (fun ~sw:_ writer ->
-        let ticket =
-          require_submit
-            (Writer.submit writer (Tx.start_run ~agent_name:"operator-wake" ()))
-        in
-        ticket_ref := Some ticket;
-        ignore (await_reconciliation_wait writer ~outcome_count:2);
-        check
-          bool
-          "operator wake is accepted"
-          true
-          (Writer.wake_reconciliation writer ~source:Writer.Operator_requested);
-        let waiting = await_reconciliation_wait writer ~outcome_count:3 in
-        (match Store.with_writer_absent ~dir (fun () -> ()) with
-         | Ok Store.Writer_active -> ()
-         | Ok (Writer_absent ()) -> fail "live reconciliation wait released actor ownership"
-         | Error error -> fail (Store.error_to_string error));
-        check int "one external wake causes one retry" 1 waiting.reconciliation_wakes;
-        check
-          bool
-          "operator wake source is retained"
-          true
-          (waiting.last_reconciliation_wake
-           = Some (Writer.External_wake Writer.Operator_requested));
-        Eio.Fiber.yield ();
-        let stable = Writer.stats writer in
-        check
-          int
-          "no autonomous retry follows the external attempt"
-          3
-          stable.reconciliation_unknowns)
-    in
-    (match outcome with
-     | Error (Writer.Reconciliation_unresolved_on_close { evidence }) ->
-       check int "close owns the next and final retry" 4 evidence.outcome_count
-     | Error error -> fail (Writer.scope_failure_to_string error)
-     | Ok () -> fail "blocked reconciliation closed successfully");
-    match Writer.await (Option.get !ticket_ref) with
-    | Error (Writer.Scope_failed (Writer.Reconciliation_unresolved_on_close _)) -> ()
-    | Error error -> fail (Writer.ticket_error_to_string error)
-    | Ok _ -> fail "blocked ticket reported durable success")
 ;;
 
 let test_owned_supervisor_drains_same_scope_waiter () =
@@ -1651,8 +1536,7 @@ let test_callback_exception_retains_unresolved_scope_failure () =
   @@ fun env ->
   with_temp_dir env (fun codec dir ->
     make_dir dir;
-    let blocker = Eio.Path.(dir / "events.v1.commit") in
-    Eio.Path.mkdirs ~exists_ok:false ~perm:0o700 blocker;
+    ignore (block_commits dir : string);
     let ticket_ref = ref None in
     (match
        Writer.run ~codec ~dir (fun ~sw:_ writer ->
@@ -1661,20 +1545,20 @@ let test_callback_exception_retains_unresolved_scope_failure () =
              (Writer.submit writer (Tx.start_run ~agent_name:"callback-unknown" ()))
          in
          ticket_ref := Some ticket;
-         let _observed = await_reconciliation_wait writer ~outcome_count:2 in
+         ignore (await_unresolved ticket : Writer.reconciliation_evidence);
          raise Callback_failed)
      with
      | exception
          Writer.Callback_failed_after_scope_failure
-           (Callback_failed, Writer.Reconciliation_unresolved_on_close { evidence }) ->
-       check int "callback and close retain exact evidence" 3 evidence.outcome_count
+           (Callback_failed, Writer.Reconciliation_unresolved { evidence }) ->
+       check int "callback and scope retain exact evidence" 2 evidence.outcome_count
      | exception exn -> raise exn
      | Ok _ | Error _ -> fail "callback failure returned as a normal scope result");
-    match Writer.await (Option.get !ticket_ref) with
-    | Error (Writer.Scope_failed (Writer.Reconciliation_unresolved_on_close { evidence }))
-      -> check int "ticket retains the same close evidence" 3 evidence.outcome_count
-    | Error error -> fail (Writer.ticket_error_to_string error)
-    | Ok _ -> fail "ambiguous ticket reported durable success")
+    check
+      int
+      "ticket retains the same evidence"
+      2
+      (await_unresolved (Option.get !ticket_ref)).outcome_count)
 ;;
 
 let test_reserved_callback_exception_survives_unresolved_scope_failure () =
@@ -1682,16 +1566,14 @@ let test_reserved_callback_exception_survives_unresolved_scope_failure () =
   @@ fun env ->
   with_temp_dir env (fun codec dir ->
     make_dir dir;
-    let blocker = Eio.Path.(dir / "events.v1.commit") in
-    Eio.Path.mkdirs ~exists_ok:false ~perm:0o700 blocker;
+    ignore (block_commits dir : string);
     match
       Writer.run ~codec ~dir (fun ~sw:_ writer ->
         let ticket =
           require_submit
             (Writer.submit writer (Tx.start_run ~agent_name:"reserved-callback" ()))
         in
-        ignore ticket;
-        ignore (await_reconciliation_wait writer ~outcome_count:2);
+        ignore (await_unresolved ticket : Writer.reconciliation_evidence);
         raise (Eio.Cancel.Cancelled Exit))
     with
     | exception Eio.Cancel.Cancelled Exit -> ()
@@ -1934,17 +1816,13 @@ let () =
             `Quick
             test_abort_transaction_is_one_durable_terminal_group
         ; test_case
-            "repeated unknown waits for typed external wake"
+            "an outcome known after reopen commits once"
             `Quick
-            test_repeated_unknown_waits_for_typed_external_wake
+            test_an_outcome_known_after_reopen_commits_once
         ; test_case
-            "close terminates unresolved reconciliation"
+            "a second unknown outcome fails the scope"
             `Quick
-            test_close_terminates_unresolved_reconciliation
-        ; test_case
-            "each external wake authorizes one reconciliation"
-            `Quick
-            test_each_external_wake_authorizes_one_reconciliation
+            test_a_second_unknown_outcome_fails_the_scope
         ; test_case
             "owned supervisor drains same-scope waiter"
             `Quick

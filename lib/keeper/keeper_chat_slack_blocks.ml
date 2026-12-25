@@ -66,7 +66,7 @@ let markdown_block text =
   `Assoc [ "type", `String "markdown"; "text", `String text ]
 
 let markdown_block_json ?(allow_subteam = false) ~mentionable text =
-  markdown_block (Keeper_chat_slack_text.markdown_wire ~allow_subteam ~mentionable text)
+  markdown_block (Keeper_chat_slack_text.markdown_of_text ~allow_subteam ~mentionable text)
 
 let mention_block_json user_ids =
   let text =

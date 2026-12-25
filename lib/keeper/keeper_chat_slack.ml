@@ -1197,7 +1197,7 @@ let adapter_loop_with_transport
         | [] -> drawn.text
         | _ :: _ -> Keeper_chat_slack_text.without_trailing_space drawn.text
       in
-      let render mentionable = Keeper_chat_slack_text.markdown_wire ~allow_subteam ~mentionable prose in
+      let render mentionable = Keeper_chat_slack_text.markdown_of_text ~allow_subteam ~mentionable prose in
       let target_wire = render turn_mentionable in
       (* A surviving preview may have escaped different people. Its original
          roster is evidence for comparison only. A replacement uses its own. *)

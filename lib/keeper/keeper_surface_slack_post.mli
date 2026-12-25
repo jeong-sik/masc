@@ -23,22 +23,21 @@ val slack_files_prepare :
   (Slack_rest_client.upload_file_spec list, string) result
 
 val slack_text_blocks : mention_user_ids:string list -> string -> Yojson.Safe.t list
+(** The blocks of a question without controls. A text over one message shows
+    the part that fits, then says that the rest is on the dashboard. *)
 
 val slack_post_blocks :
   mention_user_ids:string list ->
   content:string ->
   Keeper_surface_post.slack_files ->
   Keeper_surface_post.rich_block list option ->
-  Keeper_surface_post.rich_block list
-(** The blocks a Slack post's approval pins. Beside files, custom blocks
-    follow the mentions and content as blocks; files alone carry none. *)
-
-val slack_post_blocks_fit :
-  mention_user_ids:string list ->
-  content:string ->
-  Keeper_surface_post.slack_files ->
-  Keeper_surface_post.rich_block list option ->
-  (unit, string) result
+  (Keeper_surface_post.rich_block list, string) result
+(** The blocks a Slack post's approval pins, with secrets already masked in
+    [content] and the custom blocks. Beside files, custom blocks follow the
+    mentions and content as blocks; files alone carry none. [Error] says why
+    one message cannot hold them, so nothing is left out in silence: only the
+    pictures of [content] past Slack's block count are, and the last block
+    says how many. *)
 
 val slack_post_check :
   string option ->

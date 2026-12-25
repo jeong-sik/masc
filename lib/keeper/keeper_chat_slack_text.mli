@@ -6,7 +6,9 @@ val markdown_of_text :
     when [ID] is a valid Slack user id in [mentionable]; strict
     [<!subteam^S...>] user-group tokens stay intact only when [allow_subteam]
     is [true] ([false] by default). Every other [<@...>] and [<!...>] is
-    escaped and shows as text. *)
+    escaped and shows as text. It is never shortened: a reply is cut into
+    pieces that fit ({!Keeper_chat_slack_pieces}), and a post that does not
+    fit one message is refused ({!Keeper_surface_slack_post}). *)
 
 val slack_post_text_limit : int
 
@@ -37,7 +39,5 @@ val fallback_chars : string -> int
 val draw_reply : ?block_budget:int -> open_fence:Keeper_chat_slack_chart.open_fence -> string -> Keeper_chat_slack_chart.split
 
 val accessible_reply : string -> string
-
-val markdown_wire : ?allow_subteam:bool -> mentionable:string list -> string -> String.t
 
 val notice_wire : string -> String.t

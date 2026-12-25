@@ -17,7 +17,7 @@ Slack 에서 받은 요청의 답에 표, 숫자 비교, 상태 목록, 차트, 
 | 쓰는 곳 | Slack 에 보이는 것 |
 |---|---|
 | 평소 답 | 표준 Markdown. 조건을 충족하는 표는 `data_table`, `chart` 울타리는 `data_visualization`으로 그린다 |
-| `keeper_surface_post` 의 `content`만 | 글과 표, 차트는 평소 답과 같은 규칙을 쓴다. 파일을 함께 지정하면 `content`는 파일 설명이다 |
+| `keeper_surface_post` 의 `content`만 | 글과 표, 차트는 평소 답과 같은 규칙을 쓴다. 한 메시지로 가므로 12,000자를 넘으면 보내지 않고 거절된다. 평소 답은 길면 여러 메시지로 나뉜다. 파일을 함께 지정하면 `content`는 파일 설명이다 |
 | `keeper_surface_post` 의 `blocks` | 직접 작성한 Block Kit 블록을 보낸다. 파일 없이 보낼 때 `content`는 알림과 미리보기에 쓰인다 |
 
 ````markdown

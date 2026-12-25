@@ -82,8 +82,8 @@ let reply_blocks text =
    list longer than a piece can be cut inside a code block it holds.
 
    The limit is counted in codepoints as if every mention were escaped, the
-   most [markdown_wire] makes of them. The escaping each piece gets later cuts
-   nothing off; the pieces themselves stay unescaped for the fallback text,
+   most [markdown_of_text] makes of them. So each piece still fits when it is
+   escaped later; the pieces themselves stay unescaped for the fallback text,
    which escapes them its own way. *)
 let markdown_pieces text =
   let length = String.length text in

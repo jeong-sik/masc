@@ -172,10 +172,5 @@ let draw_reply ?block_budget ~open_fence text =
 let accessible_reply =
   Keeper_chat_slack_chart.fallback_text ~fits:(fun text -> fallback_chars text <= slack_post_text_limit)
 
-let markdown_wire ?(allow_subteam = false) ~mentionable text =
-  truncate_to_limit
-    (markdown_of_text ~allow_subteam ~mentionable text)
-    Slack_limits.markdown_text_chars
-
 (* A notice masc wrote mentions nobody. *)
-let notice_wire text = markdown_wire ~allow_subteam:false ~mentionable:[] text
+let notice_wire text = markdown_of_text ~mentionable:[] text

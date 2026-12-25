@@ -44,7 +44,10 @@ Standard Markdown message to deliver. Discord replies render chart fences as \
 PNG with readable values and aligned tables as text or a file when space \
 permits. With Discord components, content is the first Text Display and \
 the post uses the explicit layout. A voice message cannot carry additional files. Slack \
-renders Markdown, supported pipe tables and chart fences. With custom blocks \
+renders Markdown, supported pipe tables and chart fences. That content must \
+fit one Slack message of 12,000 characters: a longer one is refused before \
+anything is sent, so shorten it or attach the whole text as a file. \
+With custom blocks \
 and no files, content is the Slack notification and screen reader fallback. \
 With attachment_ids, content precedes custom blocks or serves as the file \
 comment when no blocks are supplied. Use readable \

@@ -22,16 +22,14 @@ Keeper마다 Memory writer(`Librarian_writer`)가 하나 있다. 상태 이름�
 
 ## 관측 범위와 배포
 
-Memory health 응답(`keeper.memory_os.current_health.v19`)은 Keeper별 단일
-Memory writer(`writer` 필드, `Librarian_writer`)의 상태와 `available_acts`를
-노출한다. 서버·TUI·dashboard를 같은 계약으로 배포한다. 다른 schema의 응답을
-decoder에 통과시키는 호환 경로는 없다.
-
-`/health?full=1`은 `librarian` 섹션으로 Memory writer 상태를 노출한다.
+Memory writer의 상태와 `available_acts`는 `/health?full=1`의 `librarian` 섹션과
+GraphQL `worldMemory`의 `writers`에 나온다. Keeper별 Memory의 크기, 읽기 실패,
+경보는 GraphQL `keeperMemoryHealth`와 `keeperMemoryHealthFleet`으로 읽는다. 읽을 권한이
+있는 Keeper만 나온다. 서버·TUI·dashboard는 같은 버전으로 배포한다. 다른 모양의 응답을
+읽는 호환 경로는 없다.
 
 대시보드는 갱신 실패 시 이전 값을 보존하면서 실패와 마지막 관측임을 표시한다.
-TUI는 보유 snapshot보다 앞선 행 응답으로 행을 교체하거나 없애지 않고 fleet을 다시 읽는다.
-이는 관측 순서를 지키는 동작이며 Memory 실행·복구를 새로 허가하지 않는다.
+남아 있는 이전 값이 Memory 실행·복구를 새로 허가하지는 않는다.
 
 ## 턴을 일부만 반영한 뒤 읽기 위치가 사라진 경우
 

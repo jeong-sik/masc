@@ -3,32 +3,24 @@
 
 type row =
   { health : Keeper_memory_health_snapshot.keeper_health
-  ; writer : Keeper_memory_writer_health.keeper_writer
+  ; age_bins : Keeper_memory_age_bins.t option
+      (** How old the facts are at the read, or [None] when the snapshot could
+          not say. *)
+  ; facts_by_hour : Keeper_memory_journal_outcome.facts_at_hour list
+      (** The hours of [health] still in the trend at the read, oldest first. *)
   }
 
-type 'rows reading =
-  { generated_at : float  (** The clock the rows' ages and hours are counted from. *)
-  ; rows : 'rows
-  }
-
-val read_fleet : base_path:string -> row list reading
+val read_fleet : base_path:string -> row list
 (** Every Keeper's row, largest stored Memory first.
-    A row is read from disk once and kept until its Keeper's inputs change.
+    A Keeper's [health] is read from disk once and kept until its inputs
+    change; its ages and hours are counted anew for each answer.
     Run it on a pool worker: a cold row parses that Keeper's stores. *)
 
-val read_row : base_path:string -> keeper:string -> row option reading
+val read_row : base_path:string -> keeper:string -> row option
 (** [keeper]'s row alone, equal to the one {!read_fleet} has for it, or
     [None] when the fleet has none (it left, or was never there). The name is
     matched against the Keepers of the fleet, so it never names a file on its
     own. *)
-
-val totals : row list -> Keeper_memory_health_totals.t
-
-val fleet_to_json : row list reading -> Yojson.Safe.t
-
-val row_to_json : row option reading -> Yojson.Safe.t
-(** [{"schema", "generated_at", "keeper"}] where ["keeper"] is the element
-    {!fleet_to_json} carries for the Keeper under ["keepers"], or [null]. *)
 
 val watch_fleet :
   base_path:string -> config_keepers_dir:string -> runtime_keepers_dir:string ->

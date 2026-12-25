@@ -332,6 +332,36 @@ let test_a_retained_source_is_not_old_while_copying () =
     Alcotest.check names "the checked copy stays" [ copy ] machine.volumes)
 ;;
 
+let test_what_keepers_here_left () =
+  with_machine
+    ~volumes:(fun ~base_path ->
+      [ work "alice"; build "alice"; own ~base_path "alice"; work "bob"; work "carol"; "not-masc" ])
+    (fun ~base_path ~other:_ ~gone:_ machine ->
+       let left () =
+         let { Removal.sizes; records_not_read } =
+           ok
+             (Removal.left_volumes ~run:(run machine) ~timeout_sec:5.0 ~base_path
+                ~on_disk:(fun _ -> Ok 4096))
+         in
+         List.map fst sizes, List.map fst records_not_read
+       in
+       let is label expected = Alcotest.(check (pair names names)) label expected (left ()) in
+       is "Keepers without a record may start on theirs" ([], []);
+       note ~base_path ~keeper_name:"alice" (own ~base_path "alice");
+       note ~base_path ~keeper_name:"bob" (work "bob");
+       is "the one that is on another volume left its older ones"
+         ([ work "alice"; build "alice" ], []);
+       ok
+         (Record.update ~base_path ~keeper_name:"bob"
+            (Record.removed ~base_path ~deleted:[] ~kept:[] ~legacy_work:(work "bob")
+               ~legacy_present:true));
+       is "and so did one that was removed" ([ work "alice"; build "alice"; work "bob" ], []);
+       Out_channel.with_open_text (Record.path ~base_path ~keeper_name:"bob") (fun channel ->
+         Out_channel.output_string channel "broken");
+       is "a record that cannot be read is named" ([ work "alice"; build "alice" ], [ "bob" ]);
+       Alcotest.check names "no volume was mounted" [] machine.read_on)
+;;
+
 let test_a_workspace_that_is_gone () =
   with_machine
     ~volumes:(fun ~base_path:_ -> [ work "alice" ])
@@ -610,6 +640,7 @@ let () =
             test_a_leftover_leaves_the_record
         ; Alcotest.test_case "a retained source is not old while copying" `Quick
             test_a_retained_source_is_not_old_while_copying
+        ; Alcotest.test_case "what Keepers here left" `Quick test_what_keepers_here_left
         ; Alcotest.test_case "a workspace that is gone" `Quick test_a_workspace_that_is_gone
         ; Alcotest.test_case "a leftover made elsewhere" `Quick test_a_leftover_made_elsewhere
         ; Alcotest.test_case "a mark that cannot be taken back" `Quick

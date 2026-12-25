@@ -12,7 +12,7 @@ include Keeper_agent_result
 include Keeper_agent_error
 module Contract_helpers = Keeper_agent_run_contract_helpers
 module Turn_helpers = Keeper_agent_run_turn_helpers
-module Request_evidence = Keeper_attempt_request_evidence
+module Requests = Keeper_turn_requests
 
 type native_continuation =
   { binding : Keeper_direct_native_continuation.binding
@@ -298,36 +298,6 @@ let raw_trace_reference_for_turn ~turn_trace_ref ~sink =
 ;;
 
 let terminal_effect_boundary_decision = Keeper_tool_terminal_boundary.decision
-
-let prompt_context_presence_for_owner
-      ~(checkpoint_owner : Runtime_execution.checkpoint_owner option)
-      (assembly_opt : Keeper_context_assembly.t option)
-  : Keeper_context_assembly.split_request_context_presence
-  =
-  match assembly_opt with
-  | None ->
-    { Keeper_context_assembly.system_context_present = false
-    ; outside_context_present = false
-    }
-  | Some assembly ->
-    (match checkpoint_owner with
-     | Some Runtime_execution.Official_client ->
-       (* All three official-client runtimes (Codex, Claude Code, ACP) run
-          [Keeper_official_client_host.project_start_system] before
-          [model_input_projection], moving [Completion_authority] and
-          [Goals_awaiting_proof] out of the [System_context] carrier and into
-          [start_context]/[turn_observation]. Match
-          [record_transmitted_model_input] by checking
-          [transmitted_carrier_receipt]: [None] when those were the carrier's
-          only blocks. *)
-       { Keeper_context_assembly.system_context_present =
-           Option.is_some
-             (Keeper_official_client_host.transmitted_carrier_receipt assembly)
-       ; outside_context_present = false
-       }
-     | Some Runtime_execution.Masc_agent_core | None ->
-       Keeper_context_assembly.split_request_context_presence assembly)
-;;
 
 let live_stream_consumer_for_turn ~(turn_kind : Turn_record.turn_kind) ~on_event =
   match turn_kind with
@@ -1502,177 +1472,11 @@ let run_turn
     let receipt_response_text_present_ref =
       s.Keeper_run_tools_hooks.receipt_response_text_present_ref
     in
-    let request_evidence_ref = ref Request_evidence.empty in
-    let reply_request_ref = ref None in
-    let input_segments_cache = ref None in
-    let compute_input_segments (attribution : Request_evidence.attribution) input_messages =
-      match !input_segments_cache with
-      | Some (previous, segments) when previous == attribution -> segments
-      | Some _ | None ->
-      let build () =
-        Schema_observation.with_site Final_attribution_bytes
-          (fun () -> Keeper_agent_prompt_metrics.build_ctx_segments
-            ~prompt_blocks:attribution.prompt_blocks
-            ~tools:attribution.tools
-            ~input_messages)
-      in
-      (* Final input can contain a large retained-result carrier. *)
-      let submit () =
-        let work = Schema_observation.capture build in
-        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ work
-      in
-      let segments = match attribution.schema_observation_scope with
-        | None -> submit ()
-        | Some scope -> Schema_observation.with_scope scope submit in
-      input_segments_cache := Some (attribution, segments);
-      segments
-    in
-    (* What the next provider request of this keeper turn is compared against.
-       Not cleared per runtime attempt: each row names its runtime profile, so
-       a lane switch between two requests stays visible in the rows. *)
-    let previous_request_projection_ref =
-      ref Keeper_projection_change.No_request_yet
-    in
-    (* The message digests this keeper turn has computed. Kept apart from the
-       comparison state above: a request left undigested breaks the pair the
-       next row compares, not the digest of a message that did not change.
-       Only this turn fiber writes it after an awaited CPU job succeeds. A
-       cancelled await leaves that job with a private snapshot, so a later
-       runtime attempt cannot overlap with a worker reading or writing this
-       table. *)
-    let request_digest_memo = Keeper_projection_change.create_digest_memo () in
-    (* Kept apart from the evidence cells rather than folded into them: the
-       window cut is observed before serialization, so a turn whose request was
-       refused at the wire has a real cut and no wire observation. Sharing one
-       cell would let the missing half erase the half that was measured. *)
-    let request_observations_rev = ref [] in
-    let model_input_window_ref = ref None in
-    let response_observed_model_input_ref = ref None in
-    let refused_model_input_ref = ref None in
-    let source_model_input_projection =
-      s.Keeper_run_tools_hooks.model_input_projection
-    in
-    (* The owner of the last candidate this turn dispatched. Lifted before
-       [model_input_projection] so the projection expects the unsplit single
-       [System_context] carrier for [Official_client] attempts and the split
-       [System_context]/[Outside_context] carriers for [Masc_agent_core]
-       attempts; the error path below also reads this when no [run_result]
-       is returned. *)
-    let last_attempt : Keeper_turn_driver.runtime_attempt option ref = ref None in
-    let checkpoint_owner () =
-      Option.map (fun (a : Keeper_turn_driver.runtime_attempt) -> a.checkpoint_owner) !last_attempt
-    in
-    let context_presence ~checkpoint_owner fleet_context =
-      let presence = prompt_context_presence_for_owner ~checkpoint_owner
-          acc.Keeper_run_tools_hook_accumulator.extra_system_context_assembly in
-      match fleet_context with
-      | None -> presence
-      | Some projection ->
-        { presence with outside_context_present = Keeper_fleet_context.outside_present projection }
-    in
-    let model_input_projection messages =
-      (* [messages] is the current provider attempt's transmission view: the
-         carried range [Keeper_request_composition.bounded_model_input_projection]
-         composed, as the wire's reasoning projection leaves it.
-         The closed source projection preserves retained messages and restores
-         typed Gate references in resolution order around surviving evidence.
-         Exact replay bytes remain in the artifact store. Since restoration
-         can insert before a surviving reference, measure the resulting view
-         by its typed carrier identity rather than assuming suffix-only edits.
-         Durable state and checkpoints receive the unwindowed history. *)
-      match source_model_input_projection messages with
-      | Error _ as error ->
-        request_evidence_ref :=
-          Request_evidence.observe_projection Request_evidence.Unprojected
-            !request_evidence_ref;
-        error
-      | Ok messages ->
-        (* Recompute against each selected request. A narrower retry may
-           have lost the only copy of the fleet list. The original issuer
-           assembly remains available for that retry and for failover. *)
-        let projected_messages, fleet_context =
-          match !last_attempt, acc.extra_system_context_assembly with
-          | Some attempt, Some assembly
-            when attempt.checkpoint_owner = Masc_agent_core && attempt.retains_outside_in_history
-                 && not (Keeper_context_assembly.has_connector_personal_memory assembly) ->
-            Keeper_fleet_context.project ~assembly messages
-          | _ -> messages, None
-        in
-        let { Keeper_context_assembly.system_context_present; outside_context_present } =
-          context_presence ~checkpoint_owner:(checkpoint_owner ()) fleet_context
-        in
-        let provider_content =
-          Keeper_agent_prompt_metrics.provider_content_of_transmitted
-            ~outside_context_present
-            ~prompt_context_present:system_context_present
-            ~messages:projected_messages
-        in
-        (* The failure is kept, not only logged. A warn line tells an operator
-           reading logs; the record has to tell a reader of the metrics why
-           the turn carries no bytes. *)
-        request_evidence_ref :=
-          Request_evidence.observe_projection ?fleet_context
-            (Request_evidence.Projected provider_content) !request_evidence_ref;
-        (match provider_content with
-         | Ok _ -> ()
-         | Error failure ->
-           Log.Keeper.warn
-             "turn input composition unavailable: keeper=%s trace=%s reason=%s"
-             meta.name trace_id
-             (Keeper_agent_prompt_metrics.provenance_failure_summary failure));
-        Ok projected_messages
-    in
-    (* Attribution recorded by an official-client lane, which windows the
-       provider-bound history inside the runtime and hands the result to a
-       client that assembles the wire itself.
-
-       The receipt distinguishes retransmitted MASC input from history held
-       by the client; it does not distinguish Start from Resume, as documented
-       by Keeper_official_client_host.transmitted_model_input. Client-owned
-       native history is not measured here.
-       Held_by_client_session becomes an explicit attribution gap rather than
-       zero bytes or an absent receipt, so it remains distinct from a turn
-       that never dispatched. *)
-    let record_transmitted_model_input ~runtime_id ~tools ~transmitted =
-      let () = match direct_resume with
-        | Some (Gate_continuation admission) ->
-          (match Keeper_direct_gate_continuation.observe_native_input
-             ~prepared:prepared_gate_input ?blocks:user_blocks ~config
-             ~user_message:original_gate_message admission ~transmitted:user_message with
-           | Ok () -> ()
-           | Error detail -> failwith detail)
-        | Some (Checkpoint_continuation _ | Runtime_continuation _) | None -> () in
-      (* An official turn hands its client the issuer's carrier without the
-         Completion Authority and Goals Awaiting Proof blocks, so a carrier
-         that held only those is not among the messages it reports. *)
-      let prompt_context_present =
-        Option.is_some
-          (Option.bind acc.Keeper_run_tools_hook_accumulator.extra_system_context_assembly
-             Keeper_official_client_host.transmitted_carrier_receipt)
-      in
-      let provider_content =
-        match transmitted with
-        | Keeper_official_client_host.Held_by_client_session ->
-          Error Keeper_agent_prompt_metrics.Client_session_holds_input
-        | Keeper_official_client_host.Whole_input_transmitted messages ->
-          Result.map_error
-            (fun failure ->
-               Keeper_agent_prompt_metrics.Input_provenance_unresolved failure)
-            (Keeper_agent_prompt_metrics.provider_content_of_transmitted
-               ~outside_context_present:false
-               ~prompt_context_present
-               ~messages)
-      in
-      let attribution : Request_evidence.attribution =
-        { runtime_profile = runtime_id
-        ; schema_observation_scope = Schema_observation.current_scope ()
-        ; prompt_blocks = acc.prompt_blocks
-        ; provider_content
-        ; tools
-        }
-      in
-      request_evidence_ref :=
-        Request_evidence.observe_attribution attribution !request_evidence_ref
+    let requests =
+      Requests.create ~config ~keeper_name:meta.name ~trace_id:meta.runtime.trace_id
+        ~keeper_turn_id:manifest_keeper_turn_id ~accumulator:acc ~built_tools
+        ~agent_cell:agent_ref
+        ~stage_skill_delivery:s.Keeper_run_tools_hooks.stage_skill_delivery_on_wire
     in
     (* 8. Run Agent *)
     let live_stream_consumer =
@@ -1692,7 +1496,7 @@ let run_turn
        ([write_cut_turn_record] below). What both carry -- above all the
        accepted start, [response_observed_model_input], which the next turn
        reads after a restart or a lane switch (RFC-librarian-lifecycle §4.10
-       rule 2) -- is read here from the turn's own cells. *)
+       rule 2) -- is read here from [requests]. *)
     let usage_unavailable : Turn_record.usage =
       { input_tokens = None
       ; output_tokens = None
@@ -1727,12 +1531,6 @@ let run_turn
         in
         turn_record_execution_ids_taken := Some taken;
         taken
-    in
-    let turn_record_blocks () =
-      match Request_evidence.attribution !request_evidence_ref with
-      | Some (attribution : Request_evidence.attribution) ->
-        attribution.prompt_blocks
-      | None -> acc.prompt_blocks
     in
     let write_turn_record
           ~runtime_profile
@@ -1781,31 +1579,12 @@ let run_turn
         ~price_output_per_million
         ~request_latency_ms
         ~ttfrc_ms
-        ~request_wire_observation:
-          (Option.map
-             (fun (evidence : Request_evidence.wire_evidence) ->
-              evidence.wire_observation)
-             (Request_evidence.wire_evidence !request_evidence_ref))
-        ~model_input_window:
-          (Option.map
-             (fun
-               ( (measurement : Turn_record.model_input_measurement)
-               , (observation :
-                   Runtime_model_input_tail_window.window_observation) )
-             ->
-                { Turn_record.transmitted_atoms =
-                    observation
-                      .Runtime_model_input_tail_window.transmitted_atoms
-                ; measurement
-                ; model_input_front =
-                    observation.Runtime_model_input_tail_window.model_input_front
-                })
-             !model_input_window_ref)
-        ~response_observed_model_input:
-          !response_observed_model_input_ref
-        ~refused_model_input:!refused_model_input_ref
+        ~request_wire_observation:(Requests.wire_observation requests)
+        ~model_input_window:(Requests.model_input_window requests)
+        ~response_observed_model_input:(Requests.answered_start requests)
+        ~refused_model_input:(Requests.refused_start requests)
         ~raw_trace_run_ref
-        ~request_observations:(List.rev !request_observations_rev)
+        ~request_observations:(Requests.journal requests)
         ~sampling:
           { temperature =
               Some
@@ -1868,7 +1647,7 @@ let run_turn
         ~usage:usage_unavailable
         ~turn_output_tokens:None
         ~execution_ids:(turn_record_execution_ids ())
-        ~blocks:(turn_record_blocks ())
+        ~blocks:(Requests.prompt_blocks requests)
         ~input_components:None
         ~tool_surface_ref:None
         ()
@@ -2011,7 +1790,9 @@ let run_turn
                       ~argument_demotion_seed
                       ~this_turn_opening:
                         (Keeper_run_prompt.this_turn_opening prompt_user_turn_record)
-                      ~model_input_projection
+                      ~model_input_projection:
+                        (Requests.project requests
+                           s.Keeper_run_tools_hooks.model_input_projection)
                       ~hooks
                       ?approval_gate
                       ~runtime_manifest_context
@@ -2055,23 +1836,15 @@ let run_turn
                            (Keeper_turn_scope.bus ~scope:event_scope)
                            event_bus)
                       ?trace_link
-                      ~on_request_observation:(fun observation ->
-                        request_observations_rev := observation :: !request_observations_rev)
+                      ~on_request_observation:(Requests.note_journal requests)
                       ~on_runtime_attempt:
                         (fun attempt ->
                            runtime_walk_observed := true;
-                           last_attempt := Some attempt;
                            Keeper_turn_finish.attempt finish ~runtime_id:attempt.runtime_id;
                            Keeper_turn_preview.note_attempt ~writer:preview
                              ~now:(Time_compat.now ()) ~runtime_id:attempt.runtime_id
                              ~checkpoint_owner:attempt.Keeper_turn_driver.checkpoint_owner;
-                           (* Reset every attempt-local request observation
-                              together. Turn-local windows and response facts
-                              retain their last actual observation. *)
-                           request_evidence_ref := Request_evidence.empty;
-                           reply_request_ref := None;
-                           acc.issued_ordinary_digest <- None;
-                           acc.issued_world_recall <- None;
+                           Requests.begin_attempt requests attempt;
                            s.Keeper_run_tools_hooks.on_runtime_attempt attempt)
                       ~on_runtime_attempt_error:
                         (fun ~runtime_id ~attempt ~dispatch error ->
@@ -2107,16 +1880,9 @@ let run_turn
                       ~on_runtime_observation:
                         (fun observation ->
                            receipt_runtime_observation_ref := Some observation)
-                      ~on_model_input_window_observation:
-                        (fun ~measurement observation ->
-                           model_input_window_ref :=
-                             Some (measurement, observation))
-                      ~on_response_observed_model_input:
-                        (fun observation ->
-                           response_observed_model_input_ref :=
-                             Some observation)
-                      ~on_refused_model_input:
-                        (fun refused -> refused_model_input_ref := Some refused)
+                      ~on_model_input_window_observation:(Requests.note_window requests)
+                      ~on_response_observed_model_input:(Requests.note_answered_start requests)
+                      ~on_refused_model_input:(Requests.note_refused_start requests)
                       ~carried_front_seed:(fun ~runtime_id ~openings ->
                         Keeper_carried_front.read_seed
                           ~config
@@ -2128,144 +1894,23 @@ let run_turn
                         acc.Keeper_run_tools_hook_accumulator.extra_system_context_assembly)
                       ~on_request_attribution:
                         (fun ~runtime_id ~tools ~transmitted ->
-                           (* Official-client lanes send their requests
-                              through their own client and never reach the
-                              wire observation below, so the next AGENT_CORE
-                              request cannot be compared with the one before
-                              this. *)
-                           previous_request_projection_ref
-                           := Keeper_projection_change.Request_not_digested;
-                           record_transmitted_model_input
-                             ~runtime_id
-                             ~tools
-                             ~transmitted)
-                      ~on_reply_request:
-                        (fun ~runtime_id ~attempt ~node_id ~provider_turn ~wire ->
-                           reply_request_ref := Some (runtime_id, attempt, node_id, provider_turn, wire))
-                      ~on_request_wire_observation:
-                        (fun ~runtime_id ~body_bytes ~serialized ~projected_messages ->
-                           let fleet_context = Request_evidence.fleet_context !request_evidence_ref in
-                           let final_provider_content =
-                             match Request_evidence.projection !request_evidence_ref,
-                                   projected_messages with
-                             | Request_evidence.Projected (Ok _), Some messages ->
-                               let { Keeper_context_assembly.system_context_present
-                                   ; outside_context_present
-                                   } =
-                                 context_presence ~checkpoint_owner:(Some Runtime_execution.Masc_agent_core)
-                                   fleet_context
-                               in
-                               Some (Keeper_agent_prompt_metrics.provider_content_of_transmitted
-                                 ~outside_context_present
-                                 ~prompt_context_present:system_context_present
-                                 ~messages)
-                             | Request_evidence.Projected (Error _ as failure), _ -> Some failure
-                             | Request_evidence.Unprojected, _
-                             | Request_evidence.Projected (Ok _), None -> None
-                           in
-                           (match Request_evidence.projection !request_evidence_ref with
-                            | Request_evidence.Projected (Ok provider_content) ->
-                              s.Keeper_run_tools_hooks.stage_skill_delivery_on_wire
-                                ~runtime_id
-                                ~agent_core_turn:acc.current_turn
-                                provider_content
-                            | Request_evidence.Projected (Error _)
-                            | Request_evidence.Unprojected -> ());
-                           Keeper_request_wire_observation.record
-                             ~keeper_name:meta.name
-                             ~runtime_id
-                             ~body_bytes;
-                           let request_tools =
-                             Keeper_agent_tool_surface.on_the_wire
-                               ~agent_cell:agent_ref
-                               ~built:built_tools
-                           in
-                           (match final_provider_content with
-                            | None -> ()
-                            | Some provider_content ->
-                              let provider_content =
-                                Result.map_error
-                                  (fun failure ->
-                                     Keeper_agent_prompt_metrics
-                                     .Input_provenance_unresolved failure)
-                                  provider_content
-                              in
-                              let attribution : Request_evidence.attribution =
-                                { runtime_profile = runtime_id
-                                ; schema_observation_scope = Schema_observation.current_scope ()
-                                ; prompt_blocks =
-                                    (match fleet_context with
-                                     | None -> acc.prompt_blocks
-                                     | Some projection ->
-                                       Keeper_fleet_context.prompt_blocks projection acc.prompt_blocks)
-                                ; provider_content
-                                ; tools = request_tools
-                                }
-                              in
-                              request_evidence_ref :=
-                                Request_evidence.observe_attribution attribution !request_evidence_ref);
-                           let retained_messages =
-                             if Option.exists Keeper_context_assembly.has_connector_personal_memory
-                                  acc.extra_system_context_assembly
-                             then None
-                             else projected_messages
-                           in
-                           let wire_ordinary_digest =
-                             match acc.issued_ordinary_digest, retained_messages with
-                             | Some (outside_text, proof), Some messages ->
-                               Keeper_provider_input_snapshot.bind_ordinary_digest ?fleet_context
-                                 ~outside_text proof messages
-                             | None, _ | Some _, None -> None
-                           in
-                           let wire_world_recall =
-                             match acc.issued_world_recall, retained_messages with
-                             | Some (system_text, facts), Some messages ->
-                               Keeper_provider_input_snapshot.bind_world_recall ~system_text facts messages
-                             | None, _ | Some _, None -> None
-                           in
-                           let wire_evidence : Request_evidence.wire_evidence =
-                             { wire_observation =
-                                 { Turn_record.runtime_profile = runtime_id
-                                 ; body_bytes
-                                 }
-                             ; wire_schema_observation_scope = Schema_observation.current_scope ()
-                             ; serialized_observation = serialized
-                             ; wire_projected_messages = retained_messages
-                             ; wire_ordinary_digest
-                             ; wire_world_recall
-                             ; wire_system_prompt = Option.bind acc.extra_system_context_assembly
-                                 (fun assembly -> Option.map (fun (issued : Keeper_context_assembly.system_prompt) ->
-                                     issued.text) assembly.Keeper_context_assembly.system_prompt)
-                             ; wire_tools = request_tools
-                             }
-                           in
-                           request_evidence_ref :=
-                             Request_evidence.observe_wire wire_evidence !request_evidence_ref;
-                           (* Compare the inner conversation view. Per-request
-                              context and retained-result carriers can sit at
-                              the tail before later history is appended; using
-                              the final list would report a false divergence. *)
-                           previous_request_projection_ref
-                           := (if not (Keeper_wire_capture.enabled ())
-                               then Keeper_projection_change.Request_not_digested
-                               else
-                                 match Request_evidence.projection !request_evidence_ref with
-                                 | Request_evidence.Projected (Ok provider_content) ->
-                                   Keeper_wire_capture
-                                   .capture_request_projection_change
-                                     ~masc_root:(Workspace.masc_dir config)
-                                     ~keeper_name:meta.name
-                                     ~turn_id:manifest_keeper_turn_id
-                                     ~agent_core_turn:acc.current_turn
-                                     ~trace_id:meta.runtime.trace_id
-                                     ~runtime_profile:runtime_id
-                                     ~memo:request_digest_memo
-                                     ~previous:!previous_request_projection_ref
-                                     ~tools:request_tools
-                                     ~messages:provider_content
-                                 | Request_evidence.Projected (Error _)
-                                 | Request_evidence.Unprojected ->
-                                   Keeper_projection_change.Request_not_digested))
+                           (match direct_resume with
+                            | Some (Gate_continuation admission) ->
+                              (match
+                                 Keeper_direct_gate_continuation.observe_native_input
+                                   ~prepared:prepared_gate_input
+                                   ?blocks:user_blocks
+                                   ~config
+                                   ~user_message:original_gate_message
+                                   admission
+                                   ~transmitted:user_message
+                               with
+                               | Ok () -> ()
+                               | Error detail -> failwith detail)
+                            | Some (Checkpoint_continuation _ | Runtime_continuation _) | None -> ());
+                           Requests.note_handed_to_client requests ~runtime_id ~tools ~transmitted)
+                      ~on_reply_request:(Requests.note_reply requests)
+                      ~on_request_wire_observation:(Requests.note_sent requests)
                       ?on_child_content_observation:
                         (Option.map
                            (fun observe ~attempt observation ->
@@ -2416,28 +2061,9 @@ let run_turn
                          }
                      | None -> None, None
                    in
-                   (* Absent evidence and unresolved provenance are recorded
-                      as what they are. Writing a zero here is what let a
-                      reader conclude the largest tool surfaces in the fleet
-                      cost nothing (masc#32995). *)
-                   let attribution =
-                     match Request_evidence.attribution !request_evidence_ref with
-                     | None ->
-                       Keeper_agent_prompt_metrics.Not_measured
-                         Keeper_agent_prompt_metrics.Dispatch_not_reached
-                     | Some (attribution : Request_evidence.attribution) ->
-                       (match attribution.provider_content with
-                        | Error gap ->
-                          Keeper_agent_prompt_metrics.Not_measured gap
-                        | Ok input_messages ->
-                          Keeper_agent_prompt_metrics.Attributed
-                            { runtime_profile = attribution.runtime_profile
-                            ; segments = compute_input_segments attribution input_messages
-                            })
-                   in
                    { Keeper_agent_prompt_metrics.input_tokens
                    ; input_provenance
-                   ; attribution
+                   ; attribution = Requests.attribution requests
                    }
                  in
                  let completion_observation ()
@@ -2524,7 +2150,7 @@ let run_turn
        (* An official-client turn that fails never reaches [finalize], yet its
           input is already a fragment and its tools may already have acted.
           Persist its tool observations and client-turn ledger line here. *)
-       (match turn_result, checkpoint_owner () with
+       (match turn_result, Requests.checkpoint_owner requests with
         | Error _, Some Runtime_execution.Official_client ->
           Keeper_agent_run_finalize_response.record_errored_official_turn
             ~config
@@ -2698,84 +2324,9 @@ let run_turn
            ([Keeper_execution_receipt.stop_reason_to_string]). Both are
            [None] on the error path (receipt refs unset), never a
            fabricated value. *)
-        (* The names and schema sizes of the surface this request carried.
-           [input_components] records what the schemas cost; without this the
-           byte total can never be resolved back into which tools it was.
-
-           Stored as a content-addressed blob and referenced by its canonical
-           marker: the surface repeats almost unchanged from turn to turn, so
-           inlining it would repeat in every record what one blob holds once.
-           The maintenance scan already walks the keepers root these records
-           live under and recognises the marker, so the blob stays reachable
-           for as long as the record does.
-
-           [None] when the turn recorded no request evidence, or when the put
-           failed -- an unwritable blob is an absent reference, never a marker
-           pointing at bytes that are not there. *)
-        let tool_surface_ref =
-          match Request_evidence.attribution !request_evidence_ref with
-          | None -> None
-          | Some (attribution : Request_evidence.attribution) ->
-            let request_tools = attribution.tools in
-            let payload =
-              Yojson.Safe.to_string
-                (Turn_record.tool_surface_to_json
-                   (List.map
-                      (fun (tool : Agent_core.Tool.t) ->
-                         (* Record the exact provider wire schema; storage-only
-                            derived parameters are excluded. *)
-                         { Turn_record.name = tool.Agent_core.Tool.schema.name
-                         ; schema_bytes =
-                             let count () =
-                               Schema_observation.measure
-                                 ~site:Final_attribution_bytes ~schema:tool.Agent_core.Tool.schema
-                                 (fun () -> Agent_core.Base.Tool.wire_bytes_of_schema
-                                   tool.Agent_core.Tool.schema)
-                             in
-                             (match attribution.schema_observation_scope with
-                              | None -> count ()
-                              | Some scope ->
-                                Schema_observation.with_scope scope count)
-                         })
-                      request_tools))
-            in
-            let store = Tool_blob_store.create ~base_path:config.base_path in
-            (match
-               Tool_blob_store.put_durable
-                 store
-                 ~bytes:payload
-                 ~mime:"application/json"
-             with
-             | reference ->
-               Some
-                 (Tool_output.encode_for_agent_core
-                    (Tool_output.Stored reference))
-             | exception (Sys_error _ | Unix.Unix_error _ | Eio.Io _ as exn) ->
-               Log.Keeper.warn ~keeper_name:meta.name
-                 "tool surface blob omitted from turn record: %s"
-                 (Printexc.to_string exn);
-               None)
-        in
-        let input_components =
-          match Request_evidence.attribution !request_evidence_ref with
-          | None -> None
-          | Some (attribution : Request_evidence.attribution) ->
-            (match attribution.provider_content with
-             | Error _ -> None
-             | Ok input_messages ->
-               let segments = compute_input_segments attribution input_messages in
-               Some
-                 (List.map
-                    (fun
-                      (component,
-                       (segment :
-                         Keeper_agent_prompt_metrics.prompt_segment_metrics)) ->
-                       { Turn_record.component = component
-                       ; bytes = segment.bytes
-                       })
-                    segments))
-        in
-        let blocks = turn_record_blocks () in
+        let tool_surface_ref = Requests.save_tool_surface requests in
+        let input_components = Requests.input_components requests in
+        let blocks = Requests.prompt_blocks requests in
         let raw_trace_run_ref =
           let turn_trace_ref =
             match turn_result with
@@ -2789,65 +2340,23 @@ let run_turn
           | Ok result -> result.runtime_observation
           | Error _ -> None
         in
-        let availability =
-          match Request_evidence.wire_evidence !request_evidence_ref with
-         | Some
-             { serialized_observation = Some wire
-             ; wire_projected_messages = Some messages
-             ; wire_ordinary_digest
-             ; wire_world_recall
-             ; wire_system_prompt = Some system_prompt
-             ; wire_tools = tools
-             ; wire_schema_observation_scope
-             ; wire_observation = { runtime_profile = wire_runtime_profile; _ }
-             ; _
-             } ->
-           let reply_request_node_id =
-             match receipt_result.Keeper_agent_result.result, !reply_request_ref with
-             | Ok { runtime_id; turn_outcome; stop_reason; _ },
-               Some (observed_runtime, attempt, node_id, provider_turn, observed_wire) ->
-               (match stop_reason with
-                | Runtime_agent.Completed { provider_turn_ordinal } ->
-                  if Keeper_turn_outcome.equal turn_outcome Keeper_turn_outcome.Visible_reply
-                     && String.equal runtime_id observed_runtime
-                     && Some attempt = !receipt_lane_attempt_index_ref
-                     && provider_turn = provider_turn_ordinal
-                     && observed_wire == wire
-                  then
-                    (* Both consumers received the same serialization observation.
-                       Equal bytes on a different request do not bind this capture. *)
-                    Some node_id
-                  else None
-                | Yielded_to_durable_stimulus _ | Rolled_over _ | InputRequired _ -> None)
-             | Ok _, _ | Error _, _ -> None in
-           let write () = Keeper_provider_input_snapshot.write_best_effort
-             ~config
-             ~keeper:meta.name
-             ~trace_id
-             ~absolute_turn:manifest_keeper_turn_id
-             ~runtime_profile:wire_runtime_profile
-             ~wire
-             ~reply_request_node_id
-             ~automatic_memory_digest:wire_ordinary_digest
-             ~automatic_world_recall:wire_world_recall
-             ~system_prompt
-             ~messages
-             ~tools
-           in
-           let archived =
-             match wire_schema_observation_scope with
-             | None -> write ()
-             | Some scope -> Schema_observation.with_scope scope write
-           in
-           (match reply_request_node_id, archived with
-            | Some _, Some id -> Keeper_reply_capture.Captured id
-            | Some _, None -> Keeper_reply_capture.Storage_failed
-            | None, _ -> Keeper_reply_capture.Unobserved)
-         | Some { serialized_observation = None; _ }
-         | Some { wire_projected_messages = None; _ }
-         | Some { wire_system_prompt = None; _ }
-         | None -> Keeper_reply_capture.Unobserved
+        let visible_reply : Requests.visible_reply option =
+          match receipt_result.Keeper_agent_result.result with
+          | Error _ -> None
+          | Ok { turn_outcome; _ }
+            when not (Keeper_turn_outcome.equal turn_outcome Keeper_turn_outcome.Visible_reply) ->
+            None
+          | Ok { runtime_id; stop_reason; _ } ->
+            (match stop_reason with
+             | Runtime_agent.Completed { provider_turn_ordinal } ->
+               Some
+                 { runtime_id
+                 ; lane_attempt = !receipt_lane_attempt_index_ref
+                 ; provider_turn = provider_turn_ordinal
+                 }
+             | Yielded_to_durable_stimulus _ | Rolled_over _ | InputRequired _ -> None)
         in
+        let availability = Requests.save_input requests visible_reply in
         write_turn_record
           ~runtime_profile:settled_runtime_id
           ~selected_model:!receipt_model_used_ref

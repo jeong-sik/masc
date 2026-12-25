@@ -1171,7 +1171,7 @@ let test_prompt_context_presence_for_owner_distinguishes_official_client () =
         ]
   in
   let official_presence =
-    KAR.prompt_context_presence_for_owner
+    Masc.Keeper_turn_requests.prompt_context_presence_for_owner
       ~checkpoint_owner:(Some Runtime_execution.Official_client)
       (Some assembly)
   in
@@ -1180,7 +1180,7 @@ let test_prompt_context_presence_for_owner_distinguishes_official_client () =
   check bool "Official_client expects no Outside_context carrier" false
     official_presence.outside_context_present;
   let core_presence =
-    KAR.prompt_context_presence_for_owner
+    Masc.Keeper_turn_requests.prompt_context_presence_for_owner
       ~checkpoint_owner:(Some Runtime_execution.Masc_agent_core)
       (Some assembly)
   in
@@ -1225,7 +1225,7 @@ let test_prompt_context_presence_for_owner_distinguishes_official_client () =
         ~blocks
     in
     let presence =
-      KAR.prompt_context_presence_for_owner
+      Masc.Keeper_turn_requests.prompt_context_presence_for_owner
         ~checkpoint_owner:(Some Runtime_execution.Official_client)
         (Some case_assembly)
     in

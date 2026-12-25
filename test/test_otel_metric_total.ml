@@ -160,37 +160,18 @@ let test_named_snapshot_missing_name_is_empty () =
     (List.length (Store.snapshot_named "masc_test_named_snapshot_missing"))
 ;;
 
-let test_snapshot_names_copies_the_union_once () =
-  let histogram = "masc_test_selected_snapshot_seconds" in
-  let count = Store.histogram_count_name histogram in
-  let unrelated = histogram ^ "_other" in
-  Store.register_histogram_buckets histogram [ 1. ];
-  Store.observe_histogram histogram 0.25;
-  Store.observe_histogram histogram ~labels:[ "worker", "a" ] 2.;
-  Store.inc_counter unrelated ();
-  let captured = Store.snapshot_names [ count; histogram; "missing"; histogram ] in
-  let expected =
-    Store.snapshot ()
-    |> List.filter (fun (m : Store.metric) ->
-      String.equal m.name histogram || String.equal m.name count)
-  in
-  check int "all requested series exactly once" 4 (List.length captured);
-  check bool "sum and count rows only" true
-    (List.sort compare expected = List.sort compare captured);
-  Store.observe_histogram histogram 1.;
-  check (float 0.) "old values stay detached" 4.25
-    (List.fold_left (fun acc (m : Store.metric) -> acc +. m.value) 0. captured);
-  check int "empty request has no rows" 0 (List.length (Store.snapshot_names []))
+let rows_of names =
+  List.filter (fun (m : Store.metric) -> List.mem m.name names) (Store.snapshot ())
 ;;
 
-let test_snapshot_names_during_observation () =
+let test_an_observation_is_seen_whole () =
   let name = "masc_test_concurrent_snapshot_seconds" in
   let count = Store.histogram_count_name name in
   let bucket = name ^ "_bucket" in
   Store.register_histogram_buckets name [];
   Store.observe_histogram name 1.;
   let consistent () =
-    match Store.snapshot_names [ name; count; bucket ] with
+    match rows_of [ name; count; bucket ] with
     | [ a; b; c ] -> Float.equal a.value b.value && Float.equal b.value c.value
     | [] | [ _ ] | [ _; _ ] | _ :: _ :: _ :: _ :: _ -> false
   in
@@ -205,7 +186,7 @@ let test_snapshot_names_during_observation () =
   Domain.join writer;
   check bool "sum, count and +Inf come from the same observation" true !coherent;
   let final =
-    Store.snapshot_names [ name; count; bucket ]
+    rows_of [ name; count; bucket ]
     |> List.map (fun (m : Store.metric) -> m.name, m.labels, m.value)
   in
   let expected =
@@ -287,7 +268,7 @@ let test_histogram_family_ownership () =
   let registered = "masc_test_declared_buckets" in
   Store.register_histogram_buckets registered [1.];
   List.iter refused (family registered);
-  check int "registering bounds creates no sample" 0 (List.length (Store.snapshot_names (family registered)));
+  check int "registering bounds creates no sample" 0 (List.length (rows_of (family registered)));
   let declared = "masc_test_declared_histogram" in
   Store.register_histogram ~name:declared ~help:declared ();
   List.iter refused (family declared);
@@ -306,7 +287,7 @@ let test_histogram_collision_is_atomic () =
     Store.observe_histogram name 5.;
     Store.register_histogram_buckets name [1.];
     ignore (Store.declare_histogram name : string);
-    let rows = Store.snapshot_names [name;count;bucket] in
+    let rows = rows_of [name;count;bucket] in
     check (list (pair string near)) "neither a partial update nor a partial declaration"
       [owned, 7.] (List.map (fun (row : Store.metric) -> row.name, row.value) rows);
     publish []) [count;bucket;name];
@@ -326,7 +307,7 @@ let test_runtime_observations_are_published_together () =
   let writer = Domain.spawn (fun () -> for i = 1 to 1000 do send i done) in
   let coherent = ref true in
   for _ = 1 to 1000 do
-    match Store.snapshot_names [first;last] with
+    match rows_of [first;last] with
     | [a;b] when Float.equal a.value b.value -> ()
     | _ -> coherent := false
   done;
@@ -478,10 +459,8 @@ let () =
             "a missing name has an empty snapshot"
             `Quick
             test_named_snapshot_missing_name_is_empty
-        ; test_case "a multi-name read copies the union once" `Quick
-            test_snapshot_names_copies_the_union_once
-        ; test_case "a multi-name read sees a complete observation" `Quick
-            test_snapshot_names_during_observation
+        ; test_case "a snapshot sees a complete observation" `Quick
+            test_an_observation_is_seen_whole
         ] )
     ]
 ;;

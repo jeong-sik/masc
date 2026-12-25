@@ -81,7 +81,7 @@ let as_reference id (about : Tracks.details) : Recording.reference_track =
 let candidate (found : Answers.t) : Recording.candidate_track =
   let about = found.song.about in
   { id = Track.to_string (track found); artist = about.de_artist; title = about.de_title; raw_title = found.upload;
-    channel = about.de_channel; duration_s = about.de_seconds; isrc = about.de_isrc; playable = found.measured }
+    channel = about.de_channel; duration_s = about.de_seconds; isrc = about.de_isrc; playable = true }
 
 let judged ~without ~preferred reference songs =
   let result =
@@ -240,7 +240,7 @@ let keep db trouble ~by ~at ~code id (known : Track.t list) others =
 
 let alone db id ~at = Database.transaction db (fun db -> Recordings.asked db id Laws.Alone ~at)
 
-let link_known db services ~country ~unavailable ~by ~now ~measured (song : Tracks.kept) (known : Tracks.kept list) =
+let link_known db services ~country ~unavailable ~by ~now (song : Tracks.kept) (known : Tracks.kept list) =
   let trouble = ref [] in
   let songs = song :: known in
   let lacking source service =
@@ -260,27 +260,25 @@ let link_known db services ~country ~unavailable ~by ~now ~measured (song : Trac
   | Laws.Youtube ->
     let reference = with_code code (as_reference song.id song.about) in
     (match Recording.derive_search_plan reference with
-     | Ok plan when measured -> kept ~code [] (of_a_video trouble ~apple ~spotify ~country reference plan)
-     | Ok _ | Error _ -> not_kept ())
+     | Ok plan -> kept ~code [] (of_a_video trouble ~apple ~spotify ~country reference plan)
+     | Error _ -> not_kept ())
   | Laws.Apple_music | Laws.Spotify ->
     let own = match code with
       | Some _ -> None
       | None -> own trouble ~apple:services.apple ~spotify:services.spotify ~country song.id in
-    let* about, code, measured = match own with
-      | None -> Ok (song.about, code, measured)
+    let* about, code = match own with
+      | None -> Ok (song.about, code)
       | Some own ->
         let* song = Database.transaction db (fun db -> Tracks.add db own.song ~by ~at:(now ())) in
-        Ok (song.about, isrc own, own.measured) in
+        Ok (song.about, isrc own) in
     let others =
-      if measured then
-        of_a_song trouble ~apple ~spotify ~videos ~country ~unavailable (with_code code (as_reference song.id about))
-      else [] in
+      of_a_song trouble ~apple ~spotify ~videos ~country ~unavailable (with_code code (as_reference song.id about)) in
     kept ~code (Option.to_list own) others
 
-let link db services ~country ~unavailable ~by ~now ~measured id =
+let link db services ~country ~unavailable ~by ~now id =
   let* song = Tracks.find db id in
   match song with
   | None -> Ok { kept = []; trouble = [] }
   | Some song ->
     let* known = Recordings.siblings db id in
-    link_known db services ~country ~unavailable ~by ~now ~measured song known
+    link_known db services ~country ~unavailable ~by ~now song known

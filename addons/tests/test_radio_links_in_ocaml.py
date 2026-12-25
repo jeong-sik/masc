@@ -179,8 +179,7 @@ class Services(finds.Services):
         super().__init__(folder)
         self.store, self.world, self.logins = store, world, logins
         self.allow_live_network = self.allow_youtube = True
-        self._unmeasured_ids: set[str] = set()
-        self.kept: list[list[object]] = []
+        self.kept: list[str] = []
         if "youtube" not in logins:
             self.yt_dlp = ""
 
@@ -224,7 +223,7 @@ class Services(finds.Services):
         return await super()._fetch_youtube_candidates(query, count, mixed=mixed)
 
     def noted(self, saved: list[dict]) -> list[dict]:
-        self.kept += [[song["id"], song["id"] not in self._unmeasured_ids] for song in saved]
+        self.kept += [song["id"] for song in saved]
         return saved
 
     def _commit_apple_candidates(self, candidates: list[dict], actor: str | None, *, country: str = "US") -> list[dict]:
@@ -256,7 +255,7 @@ async def on_apple(services: Services, country: str, without: str | None, song: 
         raise ValueError("not in the catalog")
     found, certain = await services._resolve_apple_storefront_impl(
         track, safe_cc=country, safe_cc_lower=country.lower(), isrc_hint=None, excl=without)
-    shown = None if found is None else [f"apple:{found['apple_song']}", True]
+    shown = None if found is None else f"apple:{found['apple_song']}"
     # A search that found the song may have gone wrong before. Only Python forgets it.
     return [shown, None if found else not certain, services.questions()]
 
@@ -306,31 +305,29 @@ def comparable(said: dict[str, object]) -> dict[str, object]:
     match said:
         case {"ok": [found, trouble, list() as questions]}:
             # What went wrong before a listener's song was found is not compared.
-            found_one = isinstance(found, list) and found and isinstance(found[0], str)
+            found_one = isinstance(found, str)
             return {"ok": [found, None if found_one else trouble, sorted(questions)]}
         case _:
             return {"refused": True} if "refused" in said else said
 
 
-async def answered(folder: Path, world: World, logins: list[str], songs: list[records.Request], unmeasured: list[str],
+async def answered(folder: Path, world: World, logins: list[str], songs: list[records.Request],
                    searches: list[Search]) -> tuple[list[records.Request], list[dict[str, object]]]:
     """The requests for OCaml, with all that the world said, and what the Python station makes of them."""
     store = RadioStore(folder)
     services = Services(folder.parent, store, world, logins)
-    services._unmeasured_ids.update(unmeasured)
     requests = list(songs)
     answers = [catalog.answer(store, request) for request in songs]
     try:
         for step, wanted in enumerate(searches):
-            measured = wanted.song not in services._unmeasured_ids
             match wanted:
                 case Link(song, country, unavailable):
                     at = float(1000 + step)
                     said = await link(services, country, list(unavailable), "keeper-a", at, song)
                     requests.append(
-                        ["link songs", world, logins, country, list(unavailable), "keeper-a", measured, at, song])
+                        ["link songs", world, logins, country, list(unavailable), "keeper-a", at, song])
                 case OnApple(song, country, without):
-                    if not measured or "apple" not in logins:
+                    if "apple" not in logins:
                         continue
                     said = await on_apple(services, country, without and without.removeprefix("apple:"), song)
                     requests.append(["on apple", world, country, [without] if without else [], song])
@@ -357,8 +354,7 @@ def work(rng: random.Random, folder: Path, number: int) -> tuple[list[records.Re
             searches.append(OnApple(song, country, rng.choice(sold) if sold and rng.random() < 0.5 else None))
         else:
             searches.append(Link(song, country, tuple(rng.sample(videos, len(videos) // 3))))
-    return asyncio.run(answered(folder / f"python-{number}", world, logins, songs, rng.sample(ids, len(ids) // 6),
-                                searches))
+    return asyncio.run(answered(folder / f"python-{number}", world, logins, songs, searches))
 
 
 @dataclass(frozen=True, slots=True)
@@ -463,10 +459,10 @@ SCENES = (
 def ids_of(found: object) -> list[object]:
     """The songs of an answer: those that were kept, or the one in the listener's shop."""
     match found:
-        case [str() as song, bool()]:
+        case str() as song:
             return [song]
         case list():
-            return [song for song, _ in found]
+            return found
         case _:
             return []
 
@@ -500,7 +496,7 @@ class LinksInOcaml(unittest.TestCase):
             for number, scene in enumerate(SCENES):
                 with self.subTest(scene.name):
                     requests, expected = asyncio.run(answered(
-                        folder / f"python-{number}", Told(scene.told), ALL, [scene.song], [], [scene.search]))
+                        folder / f"python-{number}", Told(scene.told), ALL, [scene.song], [scene.search]))
                     self.assertEqual(ids_of(expected[1]["ok"][0]), scene.found)
                     said = records.ask(folder / f"ocaml-{number}", requests)
                     self.assertEqual(comparable(said[1]), comparable(expected[1]))

@@ -1,4 +1,5 @@
 module Json = Addon_records.Json
+module Text = Radio_station.Text
 module Track = Radio_station.Track
 module Tracks = Radio_store.Tracks
 
@@ -6,7 +7,18 @@ open Option.Syntax
 
 type t = {
   song : Tracks.song;
-  measured : bool;
+  upload : string option;
+}
+
+type page = {
+  place : Track.place;
+  artist : string;
+  title : string;
+  seconds : int option;
+  channel : string option;
+  album : string option;
+  year : int option;
+  tags : string list;
   upload : string option;
 }
 
@@ -62,26 +74,69 @@ let measured milliseconds =
   if milliseconds <= 0. then None
   else Some (rounded (Float.max 30. (Float.min 1200. (milliseconds /. 1000.))))
 
-(* Of a song whose length nobody says. *)
-let usual = 210
-
 let shortest_video = 45
 let longest_video = 900
+let max_page_seconds = 86_400 * 365
+
+let page_number : Yojson.Safe.t -> float option = function
+  | `Int number -> Some (float_of_int number)
+  | `Float number when Float.is_finite number -> Some number
+  | `String text ->
+    (match float_of_string_opt (Json.stripped text) with
+     | Some number when Float.is_finite number -> Some number
+     | Some _ | None -> None)
+  | `Assoc _ | `Bool _ | `Float _ | `Intlit _ | `List _ | `Null -> None
+
+let page_seconds value =
+  let* raw = page_number value in
+  if raw <= 0. || raw > float_of_int max_page_seconds then None
+  else
+    let seconds = rounded raw in
+    if seconds > 0 && seconds <= max_page_seconds then Some seconds else None
 
 let playable seconds =
-  let* seconds = number seconds in
-  let seconds = rounded (Float.max 0. (Float.min (float_of_int (longest_video + 1)) seconds)) in
+  let* seconds = page_seconds seconds in
   if shortest_video <= seconds && seconds <= longest_video then Some seconds else None
 
 (* -- Songs. -- *)
+
+let longest_name = 120
+let longest_title = 180
+let first_year = 1900
+let last_year = 2100
 
 let about ~tags ~artist ~title seconds : Tracks.details =
   { de_artist = artist; de_title = title; de_seconds = seconds; de_channel = None; de_tags = tags; de_isrc = None;
     de_album = None; de_year = None; de_file = None }
 
-let found ?upload ~measured place about =
+let found ?upload place about =
   let* song = Result.to_option (Tracks.song place about) in
-  Some { song; measured; upload }
+  Some { song; upload }
+
+let plain ~most value = Result.to_option (Text.plain ~most value)
+
+let optional_plain ~most = function
+  | Some value when not (Json.is_blank value) -> Option.map Option.some (plain ~most value)
+  | Some _ | None -> Some None
+
+let valid_year = function
+  | Some y when first_year <= y && y <= last_year -> Some y
+  | Some _ | None -> None
+
+let make_page ?channel ?album ?year ?upload ~tags place ~artist ~title ~seconds =
+  let* artist = plain ~most:longest_name artist in
+  let* title = plain ~most:longest_title title in
+  let* channel = optional_plain ~most:longest_name channel in
+  let* album = optional_plain ~most:longest_title album in
+  Some { place; artist; title; seconds; channel; album; year = valid_year year; tags; upload }
+
+let playable_song (page : page) =
+  let* seconds = page.seconds in
+  if shortest_video <= seconds && seconds <= longest_video then
+    found ?upload:page.upload page.place
+      { (about ~tags:page.tags ~artist:page.artist ~title:page.title seconds) with
+        de_channel = page.channel; de_album = page.album; de_year = page.year }
+  else None
 
 (* -- Apple Music and iTunes. -- *)
 
@@ -90,7 +145,7 @@ let apple id ~artist ~title ~length ~album ~released ~isrc =
   let* artist = text artist in
   let* title = text title in
   let* seconds = measured length in
-  found place ~measured:true
+  found place
     { (about ~tags:[ "apple-music" ] ~artist ~title seconds) with
       de_album = text album; de_year = year released; de_isrc = isrc }
 
@@ -137,12 +192,11 @@ let names parts = match List.filter_map written parts with
 let spotify_song item =
   let* place = Option.bind (text (part "uri" item)) spotify_place in
   let* title = text (part "name" item) in
+  let* seconds = measured (part "duration_ms" item) in
   let artist = names (List.map (part "name") (each (part "artists" item))) in
-  let length = measured (part "duration_ms" item) in
   let album = part "album" item in
-  found place ~measured:(Option.is_some length)
-    { (about ~tags:[ "spotify" ] ~artist:(Option.value artist ~default:"Spotify Artist") ~title
-         (Option.value length ~default:usual)) with
+  found place
+    { (about ~tags:[ "spotify" ] ~artist:(Option.value artist ~default:"Spotify Artist") ~title seconds) with
       de_album = text (part "name" album); de_year = year (part "release_date" album);
       de_isrc = isrc (part "isrc" (part "external_ids" item)) }
 
@@ -151,7 +205,7 @@ let spotify_search answer = songs spotify_song (part "items" (part "tracks" answ
 let spotify_page place answer =
   let* title = text (part "title" answer) in
   let artist = Option.value (written (part "author_name" answer)) ~default:"Spotify" in
-  found place ~measured:false (about ~tags:[ "spotify" ] ~artist ~title usual)
+  make_page ~tags:[ "spotify" ] place ~artist ~title ~seconds:None
 
 let spotify_token answer =
   let* token = text (part "access_token" answer) in
@@ -166,7 +220,7 @@ let without_account account title =
   if String.ends_with ~suffix:ending title then String.sub title 0 (String.length title - String.length ending)
   else title
 
-let soundcloud_page place answer =
+let soundcloud_page ?described place answer =
   let* title = written (part "title" answer) in
   let* player = text (part "html" answer) in
   let account = written (part "author_name" answer) in
@@ -174,7 +228,8 @@ let soundcloud_page place answer =
   else
     let title = Option.fold account ~none:title ~some:(fun account -> without_account account title) in
     let artist = Option.value account ~default:"SoundCloud" in
-    found place ~measured:false (about ~tags:[ "soundcloud" ] ~artist ~title usual)
+    let seconds = Option.bind described (fun item -> page_seconds (part "duration" item)) in
+    make_page ~tags:[ "soundcloud" ] place ~artist ~title ~seconds
 
 (* -- YouTube. -- *)
 
@@ -206,15 +261,18 @@ let by_youtube answer =
   let uploader = Option.value (written (part "author_name" answer)) ~default:"" in
   Some { title; uploader; credit = None; album = None; released = None }
 
-let video_song place seconds { title; uploader; credit; album; released } =
+let video_page place seconds { title; uploader; credit; album; released } =
   let artist, song = match credit with
     | Some credit -> credit
     | None -> Radio_recording.split_upload ~title ~uploader in
   let artist = if artist = "" then "Unknown Artist" else artist in
   let upload = if title = "" then None else Some title in
-  found place ?upload ~measured:(Option.is_some seconds)
-    { (about ~tags:[ "youtube"; "search" ] ~artist ~title:song (Option.value seconds ~default:usual)) with
-      de_channel = Some uploader; de_album = album; de_year = released }
+  make_page ~tags:[ "youtube"; "search" ] ?upload ~channel:uploader ?album ?year:released place ~artist ~title:song
+    ~seconds
+
+let video_song place seconds upload =
+  let* page = video_page place (Some seconds) upload in
+  playable_song page
 
 let video_place item =
   let* link = first_of [ written (part "id" item); text (part "url" item) ] in
@@ -234,11 +292,11 @@ let videos output =
   let once kept ((place : Track.place), _, _ as video) =
     if List.exists (fun ((known : Track.place), _, _) -> known.id = place.id) kept then kept else video :: kept in
   let read = List.filter_map read_video (String.split_on_char '\n' output) in
-  List.filter_map (fun (place, seconds, upload) -> video_song place (Some seconds) upload)
+  List.filter_map (fun (place, seconds, upload) -> video_song place seconds upload)
     (List.rev (List.fold_left once [] read))
 
 let video place ~page ~described =
   let* titled = by_youtube page in
-  let seconds = Option.bind described (fun item -> playable (part "duration" item)) in
+  let seconds = Option.bind described (fun item -> page_seconds (part "duration" item)) in
   let uploads = Option.to_list (Option.bind described by_yt_dlp) @ [ titled ] in
-  List.find_map (video_song place seconds) uploads
+  List.find_map (video_page place seconds) uploads

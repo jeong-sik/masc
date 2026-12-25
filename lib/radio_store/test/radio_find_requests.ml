@@ -11,17 +11,25 @@ open Result.Syntax
 let or_null shown = Option.fold ~none:`Null ~some:shown
 let words text = `String text
 
-let found ({ song; measured; upload } : Answers.t) =
+let found ({ song; upload } : Answers.t) =
   let about = song.about in
   `List
     [ words (Track.to_string song.place.id); words about.de_artist; words about.de_title; `Int about.de_seconds;
-      `Bool measured; or_null words about.de_channel; or_null words about.de_album;
+      or_null words about.de_channel; or_null words about.de_album;
       or_null (fun year -> `Int year) about.de_year;
       or_null (fun isrc -> words (Radio_recording.isrc_to_string isrc)) about.de_isrc; or_null words upload ]
+
+let found_page ({ place; artist; title; seconds; channel; album; year; upload; _ } : Answers.page) =
+  `List
+    [ words (Track.to_string place.id); words artist; words title;
+      or_null (fun s -> `Int s) seconds;
+      or_null words channel; or_null words album;
+      or_null (fun y -> `Int y) year; `Null; or_null words upload ]
 
 let all_found songs = Ok (`List (List.map found songs))
 let list_found songs = Result.bind songs all_found
 let one_found song = all_found (Option.to_list song)
+let one_page page = Ok (`List (List.map found_page (Option.to_list page)))
 
 (* -- A song of the order: its id, artist, title and channel, whether it was
    played, and whether everybody hears it. -- *)
@@ -46,14 +54,20 @@ let act db = function
   | `List [ `String "page"; `String link; answer ] ->
     let* place = Option.to_result (Track.of_link link) ~none:"not a link of a song" in
     (match place.id with
-     | Spotify_song _ -> one_found (Answers.spotify_page place answer)
-     | Soundcloud_song _ -> one_found (Answers.soundcloud_page place answer)
+     | Spotify_song _ -> one_page (Answers.spotify_page place answer)
+     | Soundcloud_song _ -> one_page (Answers.soundcloud_page place answer)
      | Video _ | Apple_song _ | Vault_file _ | Local_file _ -> Error "not a link with such a page")
+  | `List [ `String "page"; `String link; answer; described ] ->
+    let* place = Option.to_result (Track.of_link link) ~none:"not a link of a song" in
+    let described = match described with `Null -> None | described -> Some described in
+    (match place.id with
+     | Soundcloud_song _ -> one_page (Answers.soundcloud_page ?described place answer)
+     | Spotify_song _ | Video _ | Apple_song _ | Vault_file _ | Local_file _ -> Error "not a link with such a page")
   | `List [ `String "videos"; `String output ] -> all_found (Answers.videos output)
   | `List [ `String "video"; `String link; page; described ] ->
     let* place = Option.to_result (Track.of_link link) ~none:"not a link of a video" in
     let described = match described with `Null -> None | described -> Some described in
-    one_found (Answers.video place ~page ~described)
+    one_page (Answers.video place ~page ~described)
   | `List [ `String "page of songs"; `String asked; `Int most; `List saved; `List songs ] ->
     let* saved = texts saved in
     let* choices = Masc_result_list.map (choice asked) songs in

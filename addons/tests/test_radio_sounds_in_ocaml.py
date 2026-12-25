@@ -31,9 +31,6 @@ NAMES = ("산울림 - 청춘", "Bjo\u0308rk - Jóga", "Nina - Sinnerman - Live",
          "가수 - " + "y" * 180, "줄\n바꿈 - 노래", "e\u200bf - g", "")
 FOLDERS = ("산울림", "Nina ", "앨범 - 하나", ".cache", "묶음.mp3")
 ENDINGS = (".mp3", ".MP3", ".m4a", ".flac", ".wav", ".ogg", ".opus", ".aac", ".txt", "", ".mp3.part", ".")
-# What ffprobe says of a file is what the file says. No length is Python's own answer
-# for a file that it cannot measure.
-UNMEASURED = 180
 LENGTHS = ("183.500000", "62.5", "63.5", "0.5", "0.51", "0", "-3", "1", "1e2", "14400.5", "14400.51", "99999999999999",
            "N/A", "nan", "inf", "", "fail", "  75.2  ")
 FFPROBE = """#!/bin/sh
@@ -190,8 +187,7 @@ class SoundsInOcaml(unittest.TestCase):
             music.mkdir()
             self.planted(rng, music)
             songs = TrackSearcher(store, music_dir=music, ffprobe=str(ffprobe), allow_youtube=False)
-            # OCaml leaves out a song whose length nobody can say.
-            entries = [entry for entry in songs._scan_local_files_sync() if entry["seconds"] != UNMEASURED]
+            entries = songs._scan_local_files_sync()
             with patch.object(search.LOG, "debug"), patch("time.time", return_value=AT):
                 found += songs._commit_local_entries(entries)
             with self.subTest(number=number):

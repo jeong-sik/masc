@@ -244,17 +244,14 @@ async def for_catalog(station: Station, service: str, kind: str, country: str, w
 
 @dataclass(frozen=True, slots=True)
 class Found:
-    """What the Python station finds: the songs, and whether a service said how long each is."""
+    """What the Python station finds: the song IDs, and whether the service answered."""
 
-    songs: list[list[object]]
+    songs: list[str]
     # Whether the service answered. None where the two stations do not mean the same by that.
     answered: bool | None = None
 
 
 async def said_by_python(station: Station, songs: dict[str, dict], step: Step) -> Found:
-    def measured(song: dict) -> list[object]:
-        return [song["id"], song["id"] not in station._unmeasured_ids]
-
     match step.question:
         case ["named", str() as service, str() as country, int() as most, str() as name]:
             gaps = search.Gaps()
@@ -263,18 +260,18 @@ async def said_by_python(station: Station, songs: dict[str, dict], step: Step) -
             if not answered and service == "apple_music" and station.has_apple_credentials():
                 # The OCaml station believes an iTunes that finds nothing, also when Apple Music did not answer.
                 answered = None
-            return Found([measured(song) for song in found], answered)
+            return Found([song["id"] for song in found], answered)
         case ["for the catalog", *question]:
             found = await for_catalog(station, *map(str, question))
-            return Found([[song["id"], song.get("duration_measured", True)] for song in found or []], found is not None)
+            return Found([song["id"] for song in found or []], found is not None)
         case ["linked", str() as country, str() as link]:
             # The Python station alone tells a page that does not exist from one that a service did not show.
-            return Found([measured(song) for song in await station.search(link, country=country)])
+            return Found([song["id"] for song in await station.search(link, country=country)])
         case ["on apple", str() as country, list() as without, str() as song]:
             left_out = str(without[0]).removeprefix("apple:") if without else None
             found = await station.resolve_apple_song_for_storefront_async(
                 songs[song], country=country, exclude_song_id=left_out)
-            return Found([[f"apple:{found['apple_song']}", True]] if found else [])
+            return Found([f"apple:{found['apple_song']}"] if found else [])
         case question:
             raise AssertionError(question)
 
@@ -323,16 +320,11 @@ def said_by_ocaml(folder: Path, songs: list[records.Request], steps: list[Step],
             for found, requests in answers]
 
 
-def comparable(step: Step, found: list[list[object]]) -> list[list[object]]:
+def comparable(step: Step, found: list[str]) -> list[str]:
     match step.question:
         case ["named", _, _, int() as most, _]:
             # A search shows no more songs than were wanted.
             return found[:most]
-        case ["linked", _, str() as link] if "soundcloud" in link:
-            # SoundCloud never says how long a song is. The Python station forgets that.
-            return [[song, True] for song, _ in found]
-        case ["on apple", *_]:
-            return [[song, True] for song, _ in found]
         case _:
             return found
 

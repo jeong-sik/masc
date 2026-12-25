@@ -211,7 +211,6 @@ let in_json = [ "format", "json" ]
 let linked t ~country (place : Track.place) =
   let itself (shop : Links.shop) = Links.only place.id (shop.song place.id) in
   let described service address fields = public t service address (("url", place.address) :: fields) in
-  let song_of read_page page = Result.map (fun page -> Option.to_list (read_page place page)) page in
   let ways = match place.id with
     | Track.Apple_song song ->
       let in_catalog login () = Links.anywhere (apple_shop t ~most:to_compare login) ~country itself in
@@ -222,15 +221,21 @@ let linked t ~country (place : Track.place) =
     | Track.Spotify_song _ ->
       let by_login login () = itself (spotify_shop t ~country ~most:to_compare login) in
       let by_page () =
-        song_of Answers.spotify_page (described "Spotify" "https://open.spotify.com/oembed" []) in
+        let* page = described "Spotify" "https://open.spotify.com/oembed" [] in
+        Ok (Option.to_list (Option.bind (Answers.spotify_page place page) Answers.playable_song)) in
       Option.to_list (Option.map by_login (t.spotify ())) @ [ by_page ]
     | Track.Soundcloud_song _ ->
-      [ (fun () -> song_of Answers.soundcloud_page (described "SoundCloud" "https://soundcloud.com/oembed" in_json)) ]
+      [ (fun () ->
+          let* page = described "SoundCloud" "https://soundcloud.com/oembed" in_json in
+          match Answers.soundcloud_page place page with
+          | None -> Ok []
+          | Some _ ->
+            let measured = Option.bind t.yt_dlp (fun run -> Result.to_option (Yt_dlp.describe run place)) in
+            Ok (Option.to_list (Option.bind (Answers.soundcloud_page ?described:measured place page) Answers.playable_song))) ]
     | Track.Video _ ->
       [ (fun () ->
           let* page = described "YouTube" "https://www.youtube.com/oembed" in_json in
-          (* Without yt-dlp's answer the song has no length that was measured. *)
           let measured = Option.bind t.yt_dlp (fun run -> Result.to_option (Yt_dlp.describe run place)) in
-          Ok (Option.to_list (Answers.video place ~page ~described:measured))) ]
+          Ok (Option.to_list (Option.bind (Answers.video place ~page ~described:measured) Answers.playable_song))) ]
     | Track.Vault_file _ | Track.Local_file _ -> [ (fun () -> Ok []) ] in
   Result.map (fun songs -> List.nth_opt songs 0) (Links.first (fun way -> way ()) ways)

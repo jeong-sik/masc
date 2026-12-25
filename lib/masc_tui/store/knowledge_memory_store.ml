@@ -289,12 +289,32 @@ let apply_keeper_memory_facts ~observed_at ?keeper
     (Observed.settle (Observed.answer ~observed_at facts)
        (keeper_memory_facts_for ~keeper:keeper_key t))
     t
-let apply_keeper_memory_health ~observed_at
-    (fleet : Wire_keeper_memory_health.keeper_memory_health_row list) t =
+
+let health_row_of ~keeper
+    (fleet : Wire_keeper_memory_health.keeper_memory_health_row list) =
+  List.find_opt
+    (fun (row : Wire_keeper_memory_health.keeper_memory_health_row) ->
+      String.equal row.keeper_id keeper)
+    fleet
+
+let apply_keeper_memory_health ~observed_at fleet t =
+  (* A notice reads the list again, not the one Keeper whose pane is open. That
+     Keeper's row in the list is the newer answer to what the pane asked. *)
+  let memory_health_keeper =
+    let held = t.Knowledge_state.memory_health_keeper in
+    match Observed.to_option held with
+    | None -> held
+    | Some (keeper, _) -> (
+        match health_row_of ~keeper fleet with
+        | None -> held
+        | Some _ as row ->
+            Observed.settle (Observed.answer ~observed_at (keeper, row)) held)
+  in
   {
     t with
     Knowledge_state.keeper_memory_health =
       Observed.settle (Observed.answer ~observed_at fleet) t.Knowledge_state.keeper_memory_health;
+    memory_health_keeper;
   }
 
 (* A value keeps its data and turns stale, as before. *)
@@ -457,13 +477,9 @@ let selected_memory_left_row t =
   List.nth_opt rows (Text_util.clamp_index (List.length rows) t.Knowledge_state.selected_index)
 
 let health_row_for_keeper ~keeper t =
-  match Observed.to_option t.Knowledge_state.keeper_memory_health with
-  | None -> None
-  | Some fleet ->
-      List.find_opt
-        (fun (row : Wire_keeper_memory_health.keeper_memory_health_row) ->
-          String.equal row.keeper_id keeper)
-        fleet
+  Option.bind
+    (Observed.to_option t.Knowledge_state.keeper_memory_health)
+    (health_row_of ~keeper)
 
 let filtered_memory_activity_events ~keeper t =
   match Observed.to_option (keeper_memory_activity_for ~keeper t) with
@@ -1041,14 +1057,7 @@ let mark_keeper_memory_journal_failed ~at ?active_keeper ~keeper ~reason
 let memory_health_for_keeper ~keeper t =
   match Observed.to_option t.Knowledge_state.memory_health_keeper with
   | Some (k, Some row) when String.equal k keeper -> Some row
-  | Some (_, None) | Some _ | None -> (
-      match Observed.to_option t.Knowledge_state.keeper_memory_health with
-      | Some fleet ->
-          List.find_opt
-            (fun (r : Wire_keeper_memory_health.keeper_memory_health_row) ->
-              String.equal r.keeper_id keeper)
-            fleet
-      | None -> None)
+  | Some (_, None) | Some _ | None -> health_row_for_keeper ~keeper t
 
 let memory_facts_for_keeper ~keeper t =
   match Observed.to_option (keeper_memory_facts_for ~keeper t) with

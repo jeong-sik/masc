@@ -666,7 +666,9 @@ let install_shim ssh ~privilege (endpoint : Exec_ssh_endpoint.t) shim_path =
         match layout.scope with
         | Sandbox_tenancy.Host_global -> endpoint.remote_root
         | Sandbox_tenancy.Tenant_user_space { tenant_id; _ } ->
-          Filename.concat (Filename.concat endpoint.remote_root "tenants") tenant_id
+          Filename.concat
+            (Filename.concat endpoint.remote_root Sandbox_tenancy.tenants_dirname)
+            tenant_id
       in
       let* config =
         endpoint_shim_config ~shim_conf_path:layout.shim_conf_path

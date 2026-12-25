@@ -7,26 +7,16 @@
 
 let wait_for_message_eio = Mcp_server_eio_helpers.wait_for_message_eio
 
-(* The Lane authority of the caller [Auth_gate] admitted
-   (RFC a-request-reads-its-bearer-once-at-the-door, D5): an Admin credential
-   configures, and a Worker credential whose owner is a Keeper acts as that
-   Keeper. *)
 let lane_access_for_caller (caller : Mcp_server_eio_caller_identity.t) =
-  match caller.bearer.role with
-  | Masc_domain.Admin -> Lane_addon_sources.Operator_configuration
-  | Masc_domain.Worker ->
-    (match caller.owner_keeper_identity with
-     | Some (keeper_name, _) -> Lane_addon_sources.Keeper keeper_name
-     | None -> Lane_addon_sources.Unauthenticated)
-  | Masc_domain.Player -> Lane_addon_sources.Unauthenticated
+  Mcp_server_eio_caller_identity.lane_access
+    ~owner_keeper:(fun () -> caller.owner_keeper_identity)
+    caller.bearer
 ;;
 
 let browser_principal_for_caller (caller : Mcp_server_eio_caller_identity.t) =
-  match lane_access_for_caller caller with
-  | Lane_addon_sources.Keeper name -> Lane_addon_call_context.Keeper name
-  | Operator_configuration | Unauthenticated ->
-    Lane_addon_call_context.Authenticated_agent
-      caller.bearer.agent_name
+  Mcp_server_eio_caller_identity.lane_principal
+    ~access:(lane_access_for_caller caller)
+    caller.bearer
 ;;
 
 (* Who reads the Board for the admitted caller. A person reads what the

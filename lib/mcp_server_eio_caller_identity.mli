@@ -56,6 +56,27 @@ type t = {
   mode_gate_error : string option;
 }
 
+val resolve_owner_keeper_identity :
+  Workspace_utils_backend_setup.config -> string -> owner_keeper_identity option
+(** The Keeper whose meta file the owner name of a credential names, or [None]
+    when there is none or it cannot be read. *)
+
+val lane_access :
+  owner_keeper:(unit -> owner_keeper_identity option) ->
+  Request_principal.t ->
+  Lane_addon_sources.access
+(** The Lane authority of the caller [Auth_gate] admitted
+    (RFC a-request-reads-its-bearer-once-at-the-door, D5): an Admin
+    configures, and a Worker whose credential is owned by a Keeper acts as that
+    Keeper. [owner_keeper] is asked for a Worker only. The tools a caller is
+    listed and the calls it makes both ask here. *)
+
+val lane_principal :
+  access:Lane_addon_sources.access ->
+  Request_principal.t ->
+  Lane_addon_call_context.principal
+(** The name an Add-on is told for a caller with that {!lane_access}. *)
+
 val credential_caller :
   config:Workspace_utils_backend_setup.config ->
   role:Masc_domain.agent_role ->

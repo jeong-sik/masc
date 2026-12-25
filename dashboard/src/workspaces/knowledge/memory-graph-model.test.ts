@@ -8,10 +8,7 @@ import {
   buildKeeperMergePipelineLayout,
   buildKeeperMergeVelocityData,
   buildWorldRelationGraphLayout,
-  computeWorldFlowBucketSizeSec,
   generateMemoryMermaid,
-  matchesWorldFlowBrushRange,
-  parseStructuredDiffEntry,
   prepareWorldRelationGraph,
   type KeeperGraphEvent,
   type KeeperGraphFact,
@@ -239,22 +236,6 @@ describe('memory-graph-model', () => {
     })
     expect(filtered.nodes.map((node) => node.rawId)).toEqual(['wf-1', 'wf-2', 'wf-3'])
     expect(filtered.edges[1]).toMatchObject({ fromId: 'wc:wf-2', toId: 'wc:wf-3', kind: 'refines' })
-
-    const diff = parseStructuredDiffEntry(
-      {
-        fact_id: 'wf-2',
-        before_text: 'Old policy',
-        claim_text: 'New policy',
-        author_keeper: 'atlas',
-        recorded_at: '2026-12-01T08:00:00Z',
-      },
-      'updated',
-      0,
-    )
-    expect(diff.beforeText).toBe('Old policy')
-    expect(diff.afterText).toBe('New policy')
-    expect(diff.authorKeeper).toBe('atlas')
-    expect(diff.timestampSec).not.toBeNull()
   })
 
   it('projects a snapshot without changing ordered relation evidence or borrowing it across snapshots', () => {
@@ -440,45 +421,5 @@ describe('memory-graph-model', () => {
     expect(goneNode?.status).toBe('consumed')
     expect(liveNode?.clusterId).toBe('stage:after')
     expect(liveNode?.status).toBe('retained')
-  })
-
-  it('aligns World flow chart brushing with bucketed x-axis timestamps across full and single-point drags', () => {
-    const revisions = [
-      { recordedAt: '2026-12-01T09:10:00Z' },
-      { recordedAt: '2026-12-01T10:20:00Z' },
-      { recordedAt: '2026-12-01T11:45:00Z' },
-    ]
-    const bucketSize = computeWorldFlowBucketSizeSec(revisions)
-    expect(bucketSize).toBe(3600)
-
-    const items = revisions.map((r, i) =>
-      parseStructuredDiffEntry({ fact_id: `wf-${i + 1}`, claim_text: `Claim ${i + 1}`, recorded_at: r.recordedAt }, 'added', i),
-    )
-
-    // Chart plots 1h buckets at 09:00, 10:00, 11:00.
-    // Dragging the entire chart [09:00, 11:00] must retain all 3 items (including 11:45 in the last bucket).
-    const fullChartRange = {
-      fromSec: Math.floor(Date.parse('2026-12-01T09:00:00Z') / 1000),
-      toSec: Math.floor(Date.parse('2026-12-01T11:00:00Z') / 1000),
-    }
-    expect(items.filter((it) => matchesWorldFlowBrushRange(it.timestampSec, fullChartRange, bucketSize))).toHaveLength(3)
-
-    // Dragging tightly around the 10:00 bucket point [09:50, 10:10] must keep the 10:20 item.
-    const singlePointRange = {
-      fromSec: Math.floor(Date.parse('2026-12-01T09:50:00Z') / 1000),
-      toSec: Math.floor(Date.parse('2026-12-01T10:10:00Z') / 1000),
-    }
-    const matched = items.filter((it) => matchesWorldFlowBrushRange(it.timestampSec, singlePointRange, bucketSize))
-    expect(matched.map((it) => it.factId)).toEqual(['wf-2'])
-
-    // Verify 1m (<2h) and 6h (>3d) bucket sizing matches buildMemoryFlowSeries
-    expect(computeWorldFlowBucketSizeSec([
-      { recordedAt: '2026-12-01T09:00:00Z' },
-      { recordedAt: '2026-12-01T09:30:00Z' },
-    ])).toBe(60)
-    expect(computeWorldFlowBucketSizeSec([
-      { recordedAt: '2026-11-26T09:00:00Z' },
-      { recordedAt: '2026-12-01T09:00:00Z' },
-    ])).toBe(21_600)
   })
 })

@@ -8,7 +8,7 @@
 (test
  (name test_memory_observation_time)
  (modules test_memory_observation_time)
- (libraries masc_tui_core masc_tui_protocol masc_tui_store masc_tui_ui alcotest))
+ (libraries tui_memory_diff_fixture masc_tui_core masc_tui_protocol masc_tui_store masc_tui_ui alcotest))
 
 (test
  (name test_tool_usage)
@@ -126,6 +126,7 @@
    test_store_work
    test_store_zoom)
  (libraries
+  tui_memory_diff_fixture
   tui_sandbox_fixture
   masc.sse_wire
   masc.keeper_portrait
@@ -187,6 +188,7 @@
    test_keymap_scroll_bounds
    test_keymap_surface_guards)
  (libraries
+  tui_memory_diff_fixture
   tui_sandbox_fixture
   tui_tools_fixture
   masc.masc_types

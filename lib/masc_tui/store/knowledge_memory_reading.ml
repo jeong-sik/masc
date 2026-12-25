@@ -143,30 +143,15 @@ let wrap_lines ~max_width text =
 
 let reading_say (lang : Say.lang) ~ko ~en = Say.resolve lang (Say.make ~ko ~en)
 
-type world_support_change = Support_gained | Support_lost
-
-let world_support_change item =
-  let payload = match item with
-    | Knowledge_state.World_added e -> e.payload
-    | Knowledge_state.World_updated e -> e.after
-    | Knowledge_state.World_current _ | Knowledge_state.World_retracted _ | Knowledge_state.Keeper_added _ | Knowledge_state.Keeper_updated _
-    | Knowledge_state.Keeper_retracted _ | Knowledge_state.Keeper_invalidated _ -> `Null in
-  match Wire_common.optional_nonblank_string payload "kind" with
-  | Ok (Some "claim_joined") -> Some Support_gained
-  | Ok (Some "claim_shrank") -> Some Support_lost
-  | Ok (Some _ | None) | Error _ -> None
-
-let world_change_label ~lang item =
-  match world_support_change item, item with
-  | Some Support_gained, _ -> reading_say lang ~ko:"지지 추가" ~en:"Support gained"
-  | Some Support_lost, _ -> reading_say lang ~ko:"지지 감소" ~en:"Support reduced"
-  | None, Knowledge_state.World_current _ -> reading_say lang ~ko:"현재 공유" ~en:"Currently shared"
-  | None, Knowledge_state.World_added _ -> reading_say lang ~ko:"추가" ~en:"Added"
-  | None, Knowledge_state.World_updated _ -> reading_say lang ~ko:"수정" ~en:"Updated"
-  | None, Knowledge_state.World_retracted _ -> reading_say lang ~ko:"철회" ~en:"Retracted"
-  | None, (Knowledge_state.Keeper_added _ | Knowledge_state.Keeper_updated _ | Knowledge_state.Keeper_retracted _ | Knowledge_state.Keeper_invalidated _) -> ""
-
-let reading_sanitize_single_line = Text_util.sanitize_single_line
+let world_change_label ~lang = function
+  | Knowledge_state.World_current _ -> reading_say lang ~ko:"현재 공유" ~en:"Currently shared"
+  | Knowledge_state.World_changed { kind; _ } -> (
+      match kind with
+      | Claim_added -> reading_say lang ~ko:"추가" ~en:"Added"
+      | Claim_updated -> reading_say lang ~ko:"수정" ~en:"Updated"
+      | Claim_retracted -> reading_say lang ~ko:"철회" ~en:"Retracted")
+  | Knowledge_state.Keeper_added _ | Knowledge_state.Keeper_updated _
+  | Knowledge_state.Keeper_retracted _ | Knowledge_state.Keeper_invalidated _ -> ""
 
 let memory_date at =
   match Memory_instant.utc_seconds at with
@@ -174,17 +159,19 @@ let memory_date at =
   | None -> Glyph.to_utf8 Glyph.Missing_absent
 
 let memory_change_time ~rev ~at =
-  match rev, at with
-  | Some revision, _ -> Printf.sprintf "@r%d" revision
-  | None, Some t -> memory_date t
-  | None, None -> ""
+  match rev with
+  | Some revision -> Printf.sprintf "@r%d" revision
+  | None -> memory_date at
+
+let memory_remover (fact : Wire_memory_diff.memory_retracted_fact) =
+  Option.fold ~none:"" ~some:Wire_memory_diff.removal_source_to_string fact.removed_by
 
 let memory_successor_source ~lang = function
-  | Some Wire_memory_diff.Current_snapshot ->
+  | Wire_memory_diff.Current_snapshot ->
     Some (reading_say lang ~ko:"현재 스냅샷에서 찾은 후속 사실" ~en:"Successor body from the current snapshot")
-  | Some Archived_fact ->
+  | Archived_fact ->
     Some (reading_say lang ~ko:"보관 이력에서 찾은 후속 사실" ~en:"Successor body from the archive")
-  | Some (Same_commit | Held_before) | None -> None
+  | Same_commit | Held_before -> None
 
 let reading_format_age = Memory_instant.age
 
@@ -220,19 +207,6 @@ let reading_heat_label = function
   | Wire_memory_diff.Heat_warm -> "WARM"
   | Wire_memory_diff.Heat_cold -> "COLD"
   | Wire_memory_diff.Heat_never_retrieved -> "0x"
-
-let reading_json_kv_summary = function
-  | `Assoc fields ->
-      List.filter_map
-        (fun (k, v) ->
-          match v with
-          | `String s -> Some (k, reading_sanitize_single_line s)
-          | `Int n -> Some (k, string_of_int n)
-          | `Float f -> Some (k, Printf.sprintf "%.2f" f)
-          | `Bool b -> Some (k, string_of_bool b)
-          | `Null | `List _ | `Assoc _ | `Intlit _ -> None)
-        fields
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> []
 
 let reading_format_basis_lines ~lang = function
   | Wire_keeper_memory.Basis_observed ->
@@ -468,7 +442,7 @@ let project_memory_reading_lines ~theme ~width ~lang ~now_unix entry =
           push_wrapped ~rail:Theme.Status_ok
             ~tone:(Reading_status { tone = Theme.Status_ok; bold = true })
             (Printf.sprintf "+ %s  ·  [%s] %s  ·  %s" scope_s f.category
-               f.origin retrieval);
+               (Wire_memory_diff.fact_origin_to_string f.origin) retrieval);
           push_wrapped ~tone:(Reading_whisper { italic = true })
             ("ID: " ^ f.memory_id);
           push_blank ();
@@ -493,79 +467,46 @@ let project_memory_reading_lines ~theme ~width ~lang ~now_unix entry =
           push_wrapped ~rail:Theme.Status_critical
             ~tone:(Reading_status { tone = Theme.Status_critical; bold = true })
             (Printf.sprintf "- %s  ·  [%s] %s  ·  %s" scope_s r.category
-               (memory_change_time ~rev:r.removed_at_rev ~at:r.at_unix) (Option.value ~default:"" r.removed_by));
+               (memory_change_time ~rev:r.at_rev ~at:r.at_unix) (memory_remover r));
           (match r.drop_reason with
           | Some rs -> push_kv (reading_say lang ~ko:"사유" ~en:"Reason") rs
           | None -> ());
           push_blank ();
           push_markdown ~rail:Theme.Status_critical r.text
-      | Knowledge_state.Keeper_invalidated inv ->
+      | Knowledge_state.Keeper_invalidated { fact; missing_premise_ids } ->
           push_wrapped ~rail:Theme.Status_attention
             ~tone:(Reading_status { tone = Theme.Status_attention; bold = true })
-            (Printf.sprintf "! %s  ·  %s" scope_s (memory_change_time ~rev:inv.at_rev ~at:inv.at_unix));
+            (Printf.sprintf "! %s  ·  %s" scope_s (memory_change_time ~rev:fact.at_rev ~at:fact.at_unix));
           push_kv
             (reading_say lang ~ko:"유실된 전제" ~en:"Missing premises")
-            (String.concat ", " inv.missing_premise_ids);
+            (String.concat ", " missing_premise_ids);
           push_blank ();
-          push_markdown ~rail:Theme.Status_attention inv.text
+          push_markdown ~rail:Theme.Status_attention fact.text
       | Knowledge_state.World_current c ->
           push_markdown ~rail:Theme.Status_active c.claim;
           push_kv (reading_say lang ~ko:"공유 단계" ~en:"Stage") c.stage;
           List.iter (push_wrapped ~tone:Reading_primary) c.supporting_keepers
-      | Knowledge_state.World_added e ->
-          let tone = Theme.Status_ok in
+      | Knowledge_state.World_changed e ->
+          let tone =
+            match e.kind with
+            | Claim_added -> Theme.Status_ok
+            | Claim_updated -> Theme.Status_active
+            | Claim_retracted -> Theme.Status_critical
+          in
           push_wrapped ~rail:tone ~tone:(Reading_status { tone; bold = true })
-            (Printf.sprintf "%s · %s  ·  #%d [%s]" (world_change_label ~lang item) scope_s e.seq e.fact_id);
-          push_kv (reading_say lang ~ko:"시각" ~en:"Recorded at") e.recorded_at;
+            (Printf.sprintf "%s · %s  ·  #%d [%s]" (world_change_label ~lang item) scope_s e.seq e.claim_id);
+          push_kv (reading_say lang ~ko:"시각" ~en:"Recorded at")
+            (Option.fold ~none:(Glyph.to_utf8 Glyph.Missing_absent) ~some:memory_date e.at_unix);
           push_blank ();
-          Option.iter (push_kv (reading_say lang ~ko:"기록 작성자" ~en:"Recorded by")) e.author_keeper;
+          push_kv (reading_say lang ~ko:"기록 작성자" ~en:"Recorded by") e.actor;
           push_markdown ~rail:tone e.summary;
-          Option.iter push_markdown e.claim_text;
-          let kvs = reading_json_kv_summary e.payload in
-          if kvs <> [] then begin
-            push_blank ();
-            List.iter (fun (k, v) -> push_kv k v) kvs
-          end
-      | Knowledge_state.World_retracted e ->
-          let tone = Theme.Status_critical in
-          push_wrapped ~rail:tone ~tone:(Reading_status { tone; bold = true })
-            (Printf.sprintf "- %s  ·  #%d [%s]" scope_s e.seq e.fact_id);
-          push_kv (reading_say lang ~ko:"시각" ~en:"Recorded at") e.recorded_at;
-          push_blank ();
-          Option.iter (push_kv (reading_say lang ~ko:"기록 작성자" ~en:"Recorded by")) e.author_keeper;
-          push_markdown ~rail:tone e.summary;
-          Option.iter push_markdown e.claim_text;
-          let kvs = reading_json_kv_summary e.payload in
-          if kvs <> [] then begin
-            push_blank ();
-            List.iter (fun (k, v) -> push_kv k v) kvs
-          end
-      | Knowledge_state.World_updated u ->
-          push_wrapped ~rail:Theme.Status_active
-            ~tone:(Reading_status { tone = Theme.Status_active; bold = true })
-            (Printf.sprintf "%s · %s  ·  #%d [%s]" (world_change_label ~lang item) scope_s u.seq u.fact_id);
-          push_kv (reading_say lang ~ko:"시각" ~en:"Recorded at") u.recorded_at;
-          push_blank ();
-          Option.iter (push_kv (reading_say lang ~ko:"기록 작성자" ~en:"Recorded by")) u.author_keeper;
-          push_markdown ~rail:Theme.Status_active u.summary;
-          Option.iter (fun text ->
-            push_section (reading_say lang ~ko:"이전 문장" ~en:"Previous claim"); push_markdown text) u.before_text;
-          Option.iter (fun text ->
-            push_section (reading_say lang ~ko:"이때의 문장" ~en:"Claim at this change"); push_markdown text) u.claim_text;
-          let b_kvs = reading_json_kv_summary u.before in
-          if b_kvs <> [] then begin
-            push_blank ();
-            push_section ~rail:Theme.Status_critical
-              (reading_say lang ~ko:"이전 (Before)" ~en:"Before");
-            List.iter (fun (k, v) -> push_kv k v) b_kvs
-          end;
-          let a_kvs = reading_json_kv_summary u.after in
-          if a_kvs <> [] then begin
-            push_blank ();
-            push_section ~rail:Theme.Status_ok
-              (reading_say lang ~ko:"이후 (After)" ~en:"After");
-            List.iter (fun (k, v) -> push_kv k v) a_kvs
-          end));
+          (match e.kind with
+           | Claim_added | Claim_retracted -> push_markdown e.text
+           | Claim_updated ->
+               Option.iter (fun text ->
+                 push_section (reading_say lang ~ko:"이전 문장" ~en:"Previous claim"); push_markdown text) e.before_text;
+               push_section (reading_say lang ~ko:"이때의 문장" ~en:"Claim at this change");
+               push_markdown e.text)));
   List.rev !acc
 
 let wiki_reading_for ~slug t =
@@ -573,27 +514,10 @@ let wiki_reading_for ~slug t =
   | Some reading when String.equal reading.Knowledge_state.reading_page slug -> Some reading
   | Some _ | None -> None
 
-let verified_window window (range : Wire_memory_diff.memory_diff_range) =
-  match window with
-  | Knowledge_state.Window_revs {from_rev; to_rev} ->
-    Option.is_none range.window && range.from_rev = Some from_rev && range.to_rev = Some to_rev
-  | Knowledge_state.Window_24h | Knowledge_state.Window_7d | Knowledge_state.Window_30d ->
-    range.window = Knowledge_state.memory_diff_window_query window &&
-    (match range.from_unix, range.to_unix with
-     | Some lo, Some hi -> Float.is_finite lo && Float.is_finite hi && lo < hi
-     | None, _ | Some _, None -> false)
-
-let json_has_kv_summary = function
-  | `Assoc (_ :: _) -> true
-  | `Assoc [] | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _
-  | `Null ->
-      false
-
 let memory_diff_item_lines = function
-  | Knowledge_state.Keeper_added _ | Knowledge_state.Keeper_retracted _ | Knowledge_state.Keeper_invalidated _ -> 2
-  | Knowledge_state.Keeper_updated _ -> 3
-  | Knowledge_state.World_current _ | Knowledge_state.World_added _ | Knowledge_state.World_retracted _ -> 1
-  | Knowledge_state.World_updated u ->
-      1
-      + (if json_has_kv_summary u.before then 1 else 0)
-      + (if json_has_kv_summary u.after then 1 else 0)
+  | Knowledge_state.World_current _ -> 1
+  | Knowledge_state.Keeper_added _ | Knowledge_state.Keeper_retracted _ | Knowledge_state.Keeper_invalidated _
+  | Knowledge_state.World_changed { kind = Claim_added | Claim_retracted; _ }
+  | Knowledge_state.World_changed { kind = Claim_updated; before_text = None; _ } -> 2
+  | Knowledge_state.Keeper_updated _
+  | Knowledge_state.World_changed { kind = Claim_updated; before_text = Some _; _ } -> 3

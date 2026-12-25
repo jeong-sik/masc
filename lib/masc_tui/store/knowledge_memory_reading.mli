@@ -43,14 +43,12 @@ val project_memory_reading_lines :
     [Memory_explorer.render_full_reading]. *)
 
 val world_change_label : lang:Say.lang -> Knowledge_state.memory_diff_item -> string
-val memory_change_time : rev:int option -> at:float option -> string
+val memory_date : float -> string
+(** The UTC instant, or the missing mark when the number is not a date. *)
 
-type world_support_change = Support_gained | Support_lost
-
-val world_support_change : Knowledge_state.memory_diff_item -> world_support_change option
+val memory_change_time : rev:int option -> at:float -> string
+val memory_remover : Masc_tui_protocol.Wire_memory_diff.memory_retracted_fact -> string
 
 val wiki_reading_for : slug:String.t -> Knowledge_state.t -> Knowledge_state.wiki_reading option
-
-val verified_window : Knowledge_state.memory_diff_window -> Masc_tui_protocol.Wire_memory_diff.memory_diff_range -> bool
 
 val memory_diff_item_lines : Knowledge_state.memory_diff_item -> int

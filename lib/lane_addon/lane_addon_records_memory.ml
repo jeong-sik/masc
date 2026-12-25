@@ -20,7 +20,7 @@ let project (snapshot : Changes.balance_snapshot) =
       | Changes.Claim_added current | Claim_updated { previous = Some _; current } ->
         Events.add event.seq (event.target_id, event.recorded_at, current) by_seq
       | Claim_updated { previous = None; _ } | Claim_retracted _
-      | Shared_edge _ | Shared_index | Shared_digest | Private_change | Missing_change_evidence -> by_seq in
+      | Shared_edge _ | Shared_index | Private_change | Missing_change_evidence -> by_seq in
   let by_seq = List.fold_left witness Events.empty snapshot.changes in
   let current (fact : Memory.world_fact) =
     match Events.find_opt fact.updated_seq by_seq with

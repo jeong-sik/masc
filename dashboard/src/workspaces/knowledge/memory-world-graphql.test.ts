@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { graphqlOperation } from '../../test-support/graphql-request'
-import { cleanup, fireEvent, render, within } from '@testing-library/react'
+import { cleanup, fireEvent, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { rereadMountedViews } from '../../core/observer'
@@ -10,7 +10,9 @@ import { resetTimeWindowForTests } from '../../core/time-window'
 import { html } from '../../lib/html'
 import { resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { renderInShell } from '../../test-support/relay-shell'
 import { RoutedScreen } from '../../test-support/routed-screen'
+import { fakeWorldLog } from '../../test-support/world-log-graphql'
 import { MemoryTab } from './memory-tab'
 
 vi.mock('pele/lazy', () => ({
@@ -25,21 +27,6 @@ function jsonResponse(body: unknown, status = 200): Response {
     status,
     headers: { 'Content-Type': 'application/json' },
   })
-}
-
-const EMPTY_DIFF = {
-  schema_version: 1,
-  instance_id: 'inst-1',
-  generated_at_unix: 1_796_200_000,
-  data: {
-    scope: { kind: 'world' },
-    range: { window: '24h', from_rev: 1, to_rev: 42, from_unix: null, to_unix: null },
-    counts: { total_claims_now: 2, added: 0, updated: 0, retracted: 0, incomplete_batches: 0, aborted_batches: 0 },
-    revisions: [],
-    added: [],
-    updated: [],
-    retracted: [],
-  },
 }
 
 describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
@@ -62,7 +49,8 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
 
   it('loads Query.worldMemory with indexCount, digest counts, claim facets/revision/proposals, edge createdSeq, writers, and WorldMemoryLogAvailable', async () => {
     const requested: string[] = []
-    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input) => {
+    const log = fakeWorldLog()
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
       const url = new URL(String(input), window.location.origin)
       requested.push(String(input))
       if (url.pathname === '/graphql' && url.searchParams.get('operationName') === 'MemoryTabWorldMemoryQuery') {
@@ -178,13 +166,11 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
           },
         })
       }
-      if (url.pathname === '/api/v1/memory/diff') {
-        return jsonResponse(EMPTY_DIFF)
-      }
+      if (log.asks(input, init)) return log.answer(input, init)
       return jsonResponse({}, 404)
     }))
 
-    const view = render(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = renderInShell(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const diveBtn = await view.findByRole('button', { name: '관계와 상세' })
     fireEvent.click(diveBtn)
 
@@ -298,19 +284,19 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
     const readLedger = vi.fn(() => jsonResponse({
       data: { workspaceMemoryLedger: { status: 'AVAILABLE', conflicts: [entry] } },
     }))
+    const log = fakeWorldLog()
+    if (!historyAvailable) log.unavailable = 'history unavailable'
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
       const operation = graphqlOperation(input, init)
       if (operation === 'MemoryTabWorldMemoryQuery') {
         return jsonResponse({ data: null, errors: [{ message: 'world memory db unavailable: locked' }] })
       }
       if (operation === 'CuratorConflictsQuery') return readLedger()
-      if (new URL(String(input), window.location.origin).pathname === '/api/v1/memory/diff') {
-        return historyAvailable ? jsonResponse(EMPTY_DIFF) : jsonResponse({ error: 'history unavailable' }, 500)
-      }
+      if (log.asks(input, init)) return log.answer(input, init)
       return jsonResponse({}, 404)
     }))
 
-    const view = render(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = renderInShell(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await vi.waitFor(() => {
       expect(resourceCache.observe('kn:memory:world').value.kind).toBe('failed')
       expect(resourceCache.observe('kn:memory:diff:24h').value.kind).toBe(historyAvailable ? 'value' : 'failed')
@@ -330,7 +316,8 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
 
   it('handles MISSING ledger state, WorldMemoryLogUnavailable, and GraphQL errors honestly', async () => {
     let mode: 'missing' | 'log_unavailable' | 'graphql_error' = 'missing'
-    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input) => {
+    const log = fakeWorldLog()
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
       const url = new URL(String(input), window.location.origin)
       if (url.pathname === '/graphql' && url.searchParams.get('operationName') === 'MemoryTabWorldMemoryQuery') {
         if (mode === 'graphql_error') {
@@ -367,13 +354,11 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
           },
         })
       }
-      if (url.pathname === '/api/v1/memory/diff') {
-        return jsonResponse(EMPTY_DIFF)
-      }
+      if (log.asks(input, init)) return log.answer(input, init)
       return jsonResponse({}, 404)
     }))
 
-    const view = render(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = renderInShell(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await vi.waitFor(() => {
       const obs = resourceCache.observe<{ readonly world: { readonly ledgerState: string; readonly worldMvcc: unknown; readonly writersMode: string } }>('kn:memory:world').value
       expect(obs.kind).toBe('value')

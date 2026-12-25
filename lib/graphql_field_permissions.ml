@@ -88,7 +88,8 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "keeperPersonalMemory", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperMemoryHealth", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperMemoryHealthFleet", Holds Masc_domain.CanReadState)
-  ; ("Query", "memoryDiff", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperMemoryDiff", Holds Masc_domain.CanReadState)
+  ; ("Query", "worldMemoryDiff", Holds Masc_domain.CanReadState)
   ; ("Query", "configSchema", Holds Masc_domain.CanAdmin)
   ; ("Query", "taskInspection", Holds Masc_domain.CanReadState)
   (* A plan can only be reached through taskInspection. Its body also

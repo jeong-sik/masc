@@ -55,13 +55,6 @@ val same_login : login -> login -> bool
 
 type account = {
   email : t;
-  plan : string list;
-      (** The client's own plan labels, as reported, in a fixed order per
-          client. Absent or invalid labels are omitted. Codex: the ID token's
-          [https://api.openai.com/auth.chatgpt_plan_type]. Claude Code:
-          [oauthAccount.organizationType], [organizationRateLimitTier],
-          [userRateLimitTier] (key names read on 2026-11-25). Antigravity: none.
-          The labels describe the account for display. *)
   login : login option;
       (** Codex: the ID token's [chatgpt_account_id] and [chatgpt_user_id].
           Claude Code: [oauthAccount.organizationUuid] and [accountUuid].
@@ -69,7 +62,7 @@ type account = {
 }
 
 val read_account : login_source -> (account, missing) result
-(** {!read_source} plus the plan labels, from the same single read. *)
+(** {!read_source} plus the login, from the same single read. *)
 
 type 'a observation = {
   integration_id : string;

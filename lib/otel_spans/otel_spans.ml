@@ -312,6 +312,8 @@ let with_span ~name ?(attrs = []) ?(force_new_trace_id = false) f =
         let span_id = OT.Span_id.to_hex (OT.Span_ctx.parent_id ctx) in
         Some (trace_id, span_id)))
 
+let without_span f = Ambient_context.with_key_unbound OT.Scope.ambient_scope_key f
+
 (** Add an event to the active OTel span. No-op when disabled or when no
     ambient span exists. *)
 let add_event ~name ?(attrs = []) () =

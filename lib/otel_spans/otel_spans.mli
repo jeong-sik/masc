@@ -92,6 +92,12 @@ val with_span :
   ((unit -> (string * string) option) -> 'a) ->
   'a
 
+(** [without_span f] runs [f] with no span open. A fiber starts with the span of
+    the fiber that made it. One that outlives that span opens its work here:
+    otherwise its spans stay children of an ended one, and what it adds to the
+    active span is lost. *)
+val without_span : (unit -> 'a) -> 'a
+
 (** [add_event ~name ~attrs ()] appends an event to the active OTel span.
     No-op when OTel is disabled or when no ambient span exists. *)
 val add_event :

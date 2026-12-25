@@ -54,6 +54,36 @@ let test_an_interrupt_ends_a_turn_waiting_on_its_own_owner () =
   check bool "the slot is free again" true (Option.is_none (Keeper_owner.turn_in_flight owner))
 ;;
 
+(* The tool call that starts a Keeper has a span, and the Owner lives on after
+   it. A turn the Owner runs later opens a trace of its own. *)
+let test_a_turn_is_not_in_the_trace_that_started_its_owner () =
+  let enabled value =
+    Config_boot_overrides.set_typed
+      Env_config_runtime.Otel.enabled_env
+      (Config_boot_overrides.Bool value);
+    Otel_config.load ()
+  in
+  enabled true;
+  Fun.protect ~finally:(fun () -> enabled false) @@ fun () ->
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let started_in, owner =
+    Otel_spans.with_span ~name:"start" (fun _ ->
+      let owner =
+        start_owner ~sw
+          ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
+          ~keeper_name:"own-trace" ~initial_meta:(Some (make_meta "own-trace"))
+        |> owner_ok
+      in
+      Otel_spans.current_trace_id (), owner)
+  in
+  check bool "the Owner started in a span" true (Option.is_some started_in);
+  match owner_ok (Keeper_owner.run_autonomous_turn owner Otel_spans.current_trace_id) with
+  | `Ran trace -> check (option string) "the turn starts with no span" None trace
+  | `Busy _ -> fail "the owner never admitted the turn"
+  | `Interrupted -> fail "nobody interrupted the turn"
+;;
+
 (* A cancelled caller leaves an answer that waits for the child, and not only
    for the command above. [begin_stopping] commits the stop, stops the running
    child and answers when that child ends. The child below ends only when the
@@ -1252,6 +1282,10 @@ let suites =
             "an interrupt ends a turn waiting on its own owner"
             `Quick
             test_an_interrupt_ends_a_turn_waiting_on_its_own_owner
+      ; test_case
+            "a turn is not in the trace that started its owner"
+            `Quick
+            test_a_turn_is_not_in_the_trace_that_started_its_owner
       ; test_case
             "a cancelled caller leaves a stop that waits for the child"
             `Quick

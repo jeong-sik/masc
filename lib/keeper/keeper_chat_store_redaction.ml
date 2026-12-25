@@ -16,6 +16,14 @@ let redaction_for ~base_dir ~keeper_name =
     ~base_path:base_dir
     ~keeper_name
 
+(* No signature names text, so the store keeps such bytes as [Text] when they
+   are UTF-8 without binary control bytes. An archive, a program or an encrypted
+   document has no signature here either, and a mask inside one breaks it. *)
+let text_file_bytes redaction bytes =
+  match Attachment_store.sniff_mime bytes, Text_format.body_fault bytes with
+  | None, None -> Keeper_secret_redaction.redact_text redaction bytes
+  | None, Some (Text_format.Not_utf8 | Text_format.Control_byte _) | Some _, _ -> bytes
+
 let redact_attachment redaction (att : attachment) =
   (* Never run text secret-redaction regexes over binary/base64 payloads or
      canonical attachment IDs/URLs. Redact only the human-supplied filename. *)
@@ -95,13 +103,10 @@ let persisted_attachment ?redaction ~base_dir (att : attachment) =
         ~height:att.height
         att
     | Ok bytes ->
-      (* No signature names text, so the store keeps such bytes as [Text].
-         They are redacted before [put], as the tool-blob path below redacts
-         them; bytes a signature names (images, documents, media) are not. *)
       let bytes =
-        match redaction, Attachment_store.sniff_mime bytes with
-        | Some r, None -> Keeper_secret_redaction.redact_text r bytes
-        | None, (None | Some _) | Some _, Some _ -> bytes
+        match redaction with
+        | Some r -> text_file_bytes r bytes
+        | None -> bytes
       in
       let declared_mime =
         let m = String.trim att.mime_type in

@@ -1527,7 +1527,8 @@ A Keeper sends a file from its sandbox to Slack or Discord in two calls. First
 it calls `keeper_artifact_transfer` with `{"action":"attach","path":"reports/summary.pdf"}`.
 The file becomes one of the Keeper's attachments and the result carries its
 `attachment_id`. The Keeper then puts that id in `keeper_surface_post`
-`attachment_ids`. `name` changes the file name people see. A format the server
+`attachment_ids`. `name` changes the file name people see. Secret values in a
+text file arrive as `[REDACTED]`, as in the text of a post. A format the server
 does not read, such as an archive, goes out as a download. A file that opens
 as HTML or SVG markup is refused, so a Keeper saves an SVG as a raster image
 first. The general sandbox image ships `convert` for that

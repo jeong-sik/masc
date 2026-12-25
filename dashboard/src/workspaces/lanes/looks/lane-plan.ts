@@ -8,7 +8,7 @@
 
 import { moduleAddrKey } from '../patchbay-address'
 import {
-  cableDelivery, createEmptyPatch, newCable, nextUniqueSlug, parseInJack, parseOutJack, wakeOptionsFor,
+  cableDelivery, createEmptyPatch, judgesToolCalls, newCable, nextUniqueSlug, parseInJack, parseOutJack, wakeOptionsFor,
   type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
 } from '../patchbay-model'
 import { clonePatch } from '../patchbay-rack-helpers'
@@ -298,10 +298,11 @@ export function planSwitch(facts: LaneFacts, id: string, on: boolean): Plan {
   if (flow.enabled === on) return no(on ? '이미 켜져 있습니다' : '이미 꺼져 있습니다')
   const rules = (flow.outsideText?.length ?? 0) > 0
   if (!on && rules && flow.cables.length === 0) return no('승인 규칙만 있는 흐름은 끄지 않습니다')
+  const stops = [...(rules ? ['승인 규칙도 멈췄습니다.'] : []), ...(flow.cables.some(judgesToolCalls) ? ['심판이 도구 호출을 판정하지 않습니다.'] : [])]
   return {
     kind: 'save',
     before: flow,
     next: { ...clonePatch(flow), enabled: on },
-    done: on ? '흐름을 켰습니다.' : `흐름을 껐습니다.${rules ? ' 승인 규칙도 멈췄습니다.' : ''}`,
+    done: on ? '흐름을 켰습니다.' : ['흐름을 껐습니다.', ...stops].join(' '),
   }
 }

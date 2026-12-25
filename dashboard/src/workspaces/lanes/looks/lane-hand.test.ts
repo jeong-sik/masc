@@ -157,11 +157,12 @@ describe('move', () => {
     expect(savePatch).not.toHaveBeenCalled()
   })
 
-  it('never moves a channel line', () => {
+  it('never moves a line whose event stays with its Keeper', () => {
     const { moves, said, savePatch } = desk([flow('a', [
       line('in', 'keeper:lee.out.connector_message', 'keeper:lee.in.connector_turn'),
       line('out', 'keeper:lee.out.connector_answer', 'keeper:lee.in.connector_reply'),
       line('call', 'keeper:lee.out.owner_mention', inbox('lee')),
+      line('tool', 'keeper:lee.out.tool_input', 'keeper:lee.in.tool_run', { judge: 'careful' }),
     ], { operatorAuthority: true })])
     moves.move('a', 'keeper:lee', 'kim')
     expect(said()?.tone).toBe('refused')

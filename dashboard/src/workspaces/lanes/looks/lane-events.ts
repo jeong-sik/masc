@@ -25,6 +25,7 @@ export function boundEvent(jack: string): string | null {
   const out = parseOutJack(jack)
   if (out === null) return null
   if (isConnectorOutPort(out.port) || out.port.kind === 'owner_mention') return '채널 글은 원래 Keeper에게만 갑니다'
+  if (out.port.kind === 'tool_input') return '도구 호출은 다른 Keeper에게 가지 않습니다'
   return out.owner.kind === 'schedule' ? '예약은 정해진 Keeper에게만 갑니다' : null
 }
 

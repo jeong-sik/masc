@@ -3,8 +3,8 @@
     serializer and a system-thread boundary. They never start workers.
     Revision conflict exclusion applies to callers sharing that serializer.
     Direct filesystem writers are not participants: the final read detects
-    already-visible edits, but cannot make replacement conditional on arbitrary
-    concurrent writes after that read. *)
+    already-visible edits, but cannot make replacement or removal conditional
+    on arbitrary concurrent writes after that read. *)
 type document = private {
   file_name : string; source_path : string; source_text : string;
   source_revision : string; desired_revision : string option;
@@ -28,11 +28,19 @@ type document = private {
 }
 type error_code = Invalid_request | Not_found | Revision_conflict | Invalid_declaration | Io_error
 type error = { code : error_code; message : string; current : document option }
-type expectation = Create | Save of string
-type write_request = private { file_name : string; source_text : string; expected : expectation }
-type write_state = Created | Saved | Unchanged
+type change =
+  | Create of { source_text : string }  (** The file must not exist yet. *)
+  | Save of { source_text : string; expected_source_revision : string }
+  | Remove of { expected_source_revision : string }
+      (** Deletes the file at exactly that revision, whether or not its text loads. *)
+type write_request = private { file_name : string; change : change }
+type write_state = Created | Saved | Unchanged | Removed
 type durability = Durable | Unconfirmed of string
-type receipt = private { document : document; state : write_state; durability : durability }
+type receipt = private {
+  document : document;
+  (** What the file holds now, or held until it was [Removed]. *)
+  state : write_state; durability : durability;
+}
 
 val read_request : Yojson.Safe.t -> (string, error) result
 val write_request : Yojson.Safe.t -> (write_request, error) result

@@ -69,13 +69,15 @@ Keeper는 기존 도구 선택 경로에서 `masc_lane_declaration_read`와
 | 읽기 | `GET /api/v1/lane-addons/declaration` | `source_path` query: 설정 목록에 표시된 정확한 선언 경로 |
 | 생성 | `POST /api/v1/lane-addons/declaration` | `mode="create"`, `file_name`, `source_text` |
 | 수정 | 같은 POST | `mode="save"`, `file_name`, `source_text`, 읽기 결과의 `expected_source_revision` |
+| 삭제 | 같은 POST | `mode="remove"`, `file_name`, 읽기 결과의 `expected_source_revision` |
 | 입력 항목 하나 고친 글 받기 | `POST /api/v1/lane-addons/declaration/edit` | `source_text`, `change` |
 
 마지막 행은 Dashboard가 쓰는 길이다. Keeper 도구로는 내보내지 않는다.
 
 `file_name`은 설정 디렉터리 바로 아래의 `.toml` 파일 이름이다. 임의의 호스트 파일이나
 패키지 구현 파일을 편집하는 통로가 아니다. 생성 요청에는 revision을 넣지 않는다.
-수정 요청은 읽었던 원문의 SHA-256을 요구하며, 빈 문자열이나 null로 이를 대신하지 않는다.
+수정과 삭제 요청은 읽었던 원문의 SHA-256을 요구하며, 빈 문자열이나 null로 이를 대신하지
+않는다. 삭제 요청에는 `source_text`를 넣지 않는다.
 
 읽기 결과에는 원문과 `source_revision`, `desired_revision`, 검증 진단이 들어 있다.
 로더가 읽은 `installation_id`, `enabled`, `run_id`, `binding`, `webhook_ports`도
@@ -146,8 +148,9 @@ Keeper는 기존 도구 선택 경로에서 `masc_lane_declaration_read`와
 | `desired_revision` | 패키지와 입력 연결을 해석한 의미적 설정 revision. 잘못된 선언에는 없을 수 있다. |
 | `applied_revision` | 실제 설치에 적용된 설정 revision. 기존 Lane 설정 상태에서 확인한다. |
 
-저장 영수증은 `created`, `saved`, `unchanged`를 구분한다. 파일 교체 뒤 디렉터리의
-영속화를 확인하지 못한 경우 `durability="unconfirmed"`와 상세 내용을 반환한다.
+저장 영수증은 `created`, `saved`, `unchanged`, `removed`를 구분한다. `removed`의
+`document`는 지운 파일에 있던 내용이다. 파일을 바꾸거나 지운 뒤 디렉터리의 영속화를
+확인하지 못한 경우 `durability="unconfirmed"`와 상세 내용을 반환한다.
 이 결과를 파일이 바뀌지 않았다는 뜻으로 해석하거나 성공한 작업을 무조건 반복하지 않는다.
 현재 원문과 실제 적용 상태를 다시 확인한다.
 
@@ -158,15 +161,23 @@ Keeper는 기존 도구 선택 경로에서 `masc_lane_declaration_read`와
 외부 프로그램의 직접 파일 수정은 계속 사용할 수 있지만 이 잠금을 공유하지 않는다.
 저장 전 두 번의 원문 확인은 이미 보이는 외부 변경을 검출한다. 마지막 확인 이후 파일
 교체 직전의 외부 저장까지 원자적으로 막지는 못하며, 그 구간에서는 나중 저장이 앞선
-변경을 덮어쓸 수 있다. Dashboard/Keeper와 외부 프로그램이 동시에 같은 파일을 저장할
+변경을 덮어쓸 수 있다. 삭제도 원문을 확인한 뒤 지우기 직전에 들어온 외부 저장은 막지
+못한다. Dashboard/Keeper와 외부 프로그램이 동시에 같은 파일을 저장할
 때는 이 차이를 고려해야 한다. 원문 revision만으로 임의의 외부 편집기까지 분산
 compare-and-swap을 보장하지 않는다. 잘못된 외부 변경은 기존 재조정 진단으로 표시된다.
 
-삭제는 Dashboard의 **Remove TOML + worker**를 쓰거나 선언 파일을 제거한다.
-TOML 관리 설치의 제거 요청은 일치하는 선언 파일도 디스크에서 삭제한다. 변경된 선언은 거절하며
-다른 인스턴스가 이어받은 선언은 보존한다. 수동 Attach 인스턴스의 **Remove worker**는
-선언 파일 없이 해당 worker를 정리한다. 해당 설치가 소유한 자원만 정리하며,
-이전 관측과 선택한 근거를 삭제하는 기능은 아니다.
+삭제 요청(`mode="remove"`)은 읽었던 revision 그대로인 선언 파일 하나만 지운다. 꺼 둔 선언과
+loader가 거절하는 선언도 지운다. 복사본은 남기지 않는다. 돌고 있던 worker는 다음
+완전한 설정 읽기에서 정리된다. 폴더에 읽지 못하는 다른 파일이 있으면 그 파일을 고칠 때까지 계속 돈다.
+읽은 뒤에 파일이 바뀌었으면 지우지 않고 `revision_conflict`로 답한다.
+운영자에게는 지금 원문도 함께 돌려준다. 파일이 없으면 `not_found`다. Keeper는 자기가 고칠 수
+있는 파일만 지운다. `operator_authority = true`가 적힌 파일은 운영자만 지운다.
+
+`masc_lane_detach`와 Dashboard의 **등록 해제**는 돌고 있는 인스턴스를 가리킨다. worker를 먼저
+정리하고, 그 인스턴스를 붙인 선언 파일도 디스크에서 삭제한다. 변경된 선언은 거절하며 다른
+인스턴스가 이어받은 선언은 보존한다. 수동 Attach 인스턴스는 지울 선언 파일이 없어 worker만
+정리한다. 두 방법 모두 해당 설치가 소유한 자원만 정리하며, 이전 관측과 선택한 근거를
+삭제하는 기능은 아니다.
 이 편집 경로는 Keeper의 기존 도구 권한이나 다른 활동의 필수 절차를 추가하지 않는다.
 
 A retained draft needs a fresh file read after workspace authority changes. Reading a comparison leaves the draft unchanged; choose **Use current file revision** or **Replace draft with current file** before saving it.

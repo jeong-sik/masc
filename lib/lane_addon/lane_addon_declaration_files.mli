@@ -9,6 +9,7 @@ val read_declaration :
 val save_declaration :
   ?access:Lane_addon_sources.access -> config:Workspace.config -> Yojson.Safe.t ->
   (Yojson.Safe.t, Lane_addon_declaration.error) result
+(** Carries out one request: create, save or remove a file. *)
 
 val save_declaration_receipt :
   ?access:Lane_addon_sources.access -> config:Workspace.config -> Yojson.Safe.t ->

@@ -8,9 +8,12 @@ type document = {
 }
 type error_code = Invalid_request | Not_found | Revision_conflict | Invalid_declaration | Io_error
 type error = { code : error_code; message : string; current : document option }
-type expectation = Create | Save of string
-type write_request = { file_name : string; source_text : string; expected : expectation }
-type write_state = Created | Saved | Unchanged
+type change =
+  | Create of { source_text : string }
+  | Save of { source_text : string; expected_source_revision : string }
+  | Remove of { expected_source_revision : string }
+type write_request = { file_name : string; change : change }
+type write_state = Created | Saved | Unchanged | Removed
 type durability = Durable | Unconfirmed of string
 type receipt = { document : document; state : write_state; durability : durability }
 open Result.Syntax
@@ -35,7 +38,8 @@ let document_to_json (d : document) = `Assoc ["file_name",`String d.file_name;
 let error_to_json error = `Assoc ["error",`String error.message;"code",`String (code error.code);
   "current",(match error.current with None -> `Null | Some d -> document_to_json d)]
 let receipt_to_json receipt =
-  let state = match receipt.state with Created -> "created" | Saved -> "saved" | Unchanged -> "unchanged" in
+  let state = match receipt.state with Created -> "created" | Saved -> "saved"
+    | Unchanged -> "unchanged" | Removed -> "removed" in
   let durability, detail = match receipt.durability with
     | Durable -> "durable",None | Unconfirmed detail -> "unconfirmed",Some detail in
   `Assoc ["document",document_to_json receipt.document;
@@ -59,14 +63,17 @@ let read_request json = let* fields = fields ["source_path"] json in text fields
 let write_request json =
   let* fields = fields ["mode";"file_name";"source_text";"expected_source_revision"] json in
   let* name = text fields "file_name" in let* file_name = file_name name in
-  let* source_text = match List.assoc_opt "source_text" fields with
-    | Some (`String value) -> Ok value | _ -> reject Invalid_request "source_text requires a string" in
-  let* expected = match List.assoc_opt "mode" fields, List.assoc_opt "expected_source_revision" fields with
-    | Some (`String "create"), None -> Ok Create
-    | Some (`String "save"), Some (`String revision)
-        when String_util.is_lowercase_sha256_hex revision -> Ok (Save revision)
-    | _ -> reject Invalid_request "mode=create forbids a revision; mode=save requires expected_source_revision as a lowercase SHA-256" in
-  Ok {file_name;source_text;expected}
+  let field name = List.assoc_opt name fields in
+  let* change = match field "mode", field "source_text", field "expected_source_revision" with
+    | Some (`String "create"), Some (`String source_text), None -> Ok (Create {source_text})
+    | Some (`String "save"), Some (`String source_text), Some (`String expected_source_revision)
+        when String_util.is_lowercase_sha256_hex expected_source_revision ->
+        Ok (Save {source_text;expected_source_revision})
+    | Some (`String "remove"), None, Some (`String expected_source_revision)
+        when String_util.is_lowercase_sha256_hex expected_source_revision ->
+        Ok (Remove {expected_source_revision})
+    | _ -> reject Invalid_request "mode=create requires source_text and forbids expected_source_revision; mode=save requires both; mode=remove requires expected_source_revision and forbids source_text; a revision is a lowercase SHA-256" in
+  Ok {file_name;change}
 let protect f = try f () with
   | Unix.Unix_error (error,call,path) -> reject Io_error (call ^ " " ^ path ^ ": " ^ Unix.error_message error)
   | Sys_error message -> reject Io_error message
@@ -166,19 +173,19 @@ let create ~replace_file ~directory ~(document : document) =
            with Unix.Unix_error (error,call,path) ->
              Ok {document;state=Created;durability=Unconfirmed (call ^ " " ^ path ^ ": " ^ Unix.error_message error)})
 
-let write_with ~replace_file ~packages ~workspace ~directory request = protect (fun () ->
+(* [expected_source_revision] is [None] for a file that must not exist yet. *)
+let create_or_save ~replace_file ~packages ~workspace ~directory ~path ~source_text ~expected_source_revision =
   Fs_compat.mkdir_p directory;
-  let path = Filename.concat directory request.file_name in
   let* bytes = read_bytes path in
   let snapshot = Lane_addon_config.load ~packages ~workspace ~directory in
   let current = Option.map (describe ~packages ~workspace ~snapshot ~path) bytes in
-  let* () = match request.expected,current with
-    | Create,None -> Ok ()
-    | Save revision,Some observed when revision=observed.source_revision -> Ok ()
-    | Create,Some _ | Save _,(None | Some _) -> reject ?current Revision_conflict "declaration source changed; read the current document before saving" in
+  let* () = match expected_source_revision,current with
+    | None,None -> Ok ()
+    | Some revision,Some observed when revision=observed.source_revision -> Ok ()
+    | None,Some _ | Some _,(None | Some _) -> reject ?current Revision_conflict "declaration source changed; read the current document before saving" in
   if not snapshot.complete then reject ?current Io_error "configuration inventory is unreadable; no declaration was written"
   else
-    let document = describe ~packages ~workspace ~snapshot ~path request.source_text in
+    let document = describe ~packages ~workspace ~snapshot ~path source_text in
     if document.messages <> [] then reject ?current Invalid_declaration (String.concat "; " document.messages)
     else
       (* Recheck after manifest/inventory I/O. This detects an external editor's
@@ -188,8 +195,9 @@ let write_with ~replace_file ~packages ~workspace ~directory request = protect (
       if latest <> bytes then
         let current = Option.map (describe ~packages ~workspace ~snapshot ~path) latest in
         reject ?current Revision_conflict "declaration changed while its candidate was validated"
-      else match current,request.expected with
-      | Some observed,Save _ when observed.source_text=request.source_text ->
+      else match current with
+      | None -> create ~replace_file ~directory ~document
+      | Some observed when observed.source_text=source_text ->
           let sync = try
             let fd = Unix.openfile path [Unix.O_RDONLY;Unix.O_CLOEXEC] 0 in
             Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Unix.fsync fd);
@@ -197,8 +205,36 @@ let write_with ~replace_file ~packages ~workspace ~directory request = protect (
             Durable
           with Unix.Unix_error (error,call,path) -> Unconfirmed (call ^ " " ^ path ^ ": " ^ Unix.error_message error) in
           Ok {document;state=Unchanged;durability=sync}
-      | _,Create -> create ~replace_file ~directory ~document
-      | _,Save _ -> replacement_result ~document ~state:Saved (replace_file path request.source_text))
+      | Some _ -> replacement_result ~document ~state:Saved (replace_file path source_text)
+
+(* The text need not load and the inventory need not be complete: a broken
+   declaration must be removable too. The inventory is read before the bytes
+   that decide, so the limit is the one a save has: a writer outside this
+   process's serializer can still save between that read and the unlink. *)
+let remove ~packages ~workspace ~directory ~path ~expected_source_revision =
+  let snapshot = Lane_addon_config.load ~packages ~workspace ~directory in
+  let* bytes = read_bytes path in
+  match bytes with
+  | None -> reject Not_found "declaration file is absent"
+  | Some bytes ->
+      let document = describe ~packages ~workspace ~snapshot ~path bytes in
+      if document.source_revision <> expected_source_revision then
+        reject ~current:document Revision_conflict "declaration source changed; read the current document before removing it"
+      else begin
+        Unix.unlink path;
+        let durability = try Directory_fsync.run directory; Durable
+          with Unix.Unix_error (error,call,path) -> Unconfirmed (call ^ " " ^ path ^ ": " ^ Unix.error_message error) in
+        Ok {document;state=Removed;durability}
+      end
+
+let write_with ~replace_file ~packages ~workspace ~directory request = protect (fun () ->
+  let path = Filename.concat directory request.file_name in
+  let create_or_save = create_or_save ~replace_file ~packages ~workspace ~directory ~path in
+  match request.change with
+  | Create {source_text} -> create_or_save ~source_text ~expected_source_revision:None
+  | Save {source_text;expected_source_revision} ->
+      create_or_save ~source_text ~expected_source_revision:(Some expected_source_revision)
+  | Remove {expected_source_revision} -> remove ~packages ~workspace ~directory ~path ~expected_source_revision)
 
 let write ~packages ~workspace ~directory request =
   write_with ~replace_file:Fs_compat.save_file_atomic_strict_staged ~packages ~workspace ~directory request

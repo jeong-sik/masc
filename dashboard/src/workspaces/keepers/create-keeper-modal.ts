@@ -73,11 +73,13 @@ function fieldsForProfile(profile: string): ProfileFields {
   }
 }
 
+function fieldOf(schema: ConfigSchemaData | null, key: string): ConfigFieldSpec | null {
+  return schema?.categories.flatMap((c) => c.fields).find((f) => f.full_key === key) ?? null
+}
+
 function writableField(schema: ConfigSchemaData | null, key: string): ConfigFieldSpec | null {
-  const found = schema?.categories
-    .flatMap((c) => c.fields)
-    .find((f) => f.full_key === key && f.writable && !f.secret)
-  return found ?? null
+  const field = fieldOf(schema, key)
+  return field?.writable && !field.secret ? field : null
 }
 
 // A sandbox field opens with nothing chosen. The server offers shipped images
@@ -134,9 +136,11 @@ function renderSandboxEditor(
 }
 
 /** Which models answer the new Keeper. It goes by the default order, and another one is there for whoever looks for it. */
-function ModelOrderField({ canChoose, chosen, isDisabled, onChoose }: {
+function ModelOrderField({ canChoose, problem, chosen, isDisabled, onChoose }: {
   /** Whether the server takes an order along with a new Keeper. */
   readonly canChoose: boolean
+  /** The server's reason when it takes none. */
+  readonly problem: string | undefined
   readonly chosen: OrderChoice
   readonly isDisabled: boolean
   readonly onChoose: (choice: OrderChoice) => void
@@ -150,6 +154,7 @@ function ModelOrderField({ canChoose, chosen, isDisabled, onChoose }: {
         ${settings
           ? html`<${OrderChoices} settings=${settings} chosen=${chosen} isDisabled=${isDisabled} onChoose=${canChoose ? onChoose : null} />`
           : html`<p>${say('기본 모델 순서를 따릅니다.', 'It follows the default model order.')}</p>`}
+        ${problem && html`<p className="kp-roster-sub">${say('지금은 다른 순서를 고를 수 없습니다.', 'Another order cannot be chosen now.')} ${problem}</p>`}
       </div>
     </div>
   `
@@ -378,7 +383,10 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
             ? html`<div className="kp-empty" role="status">선택지를 불러오는 중입니다…</div>`
             : schema && html`
                 <div>
-                  <${ModelOrderField} canChoose=${orderField !== null} chosen=${order} isDisabled=${busy} onChoose=${chooseOrder} />
+                  <${ModelOrderField}
+                    canChoose=${orderField !== null} problem=${fieldOf(schema, KEEPER_ORDER_FIELD)?.problem}
+                    chosen=${order} isDisabled=${busy} onChoose=${chooseOrder}
+                  />
                   ${profileField && html`
                     <div className="kp-field-row">
                       <label className="kp-roster-name" htmlFor=${`${id}-sandbox`}>${SANDBOX_PROFILE_LABEL}</label>

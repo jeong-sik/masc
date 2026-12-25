@@ -1,0 +1,15 @@
+(include_subdirs no)
+
+;; What a radio station records and reads by itself: the weather of the country,
+;; with an ending for every city, and the traffic of Seoul (radio RFC #60381
+;; layer 3). masc.radio_reports reads what others published and
+;; masc.radio_voices reads it aloud. masc.radio_bulletins_laws says which
+;; recording may start and which one takes the place of another.
+;; addons/radio/{weather_audio,weather_desk,traffic}.py do the same in Python
+;; until the core moves.
+
+(library
+ (name radio_bulletins)
+ (public_name masc.radio_bulletins)
+ (libraries digestif eio eio.unix yojson masc.fs_compat masc.radio_bulletins_laws masc.radio_outside masc.radio_reports
+  masc.radio_sounds masc.radio_voices))

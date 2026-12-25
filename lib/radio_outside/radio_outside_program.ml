@@ -4,7 +4,7 @@ let longest_complaint = 500
 type complaints = Unheard | Kept of Buffer.t
 
 (* The program ends with the switch at the latest. *)
-let answer env command ~stdin ~complaints =
+let answer env command ~stdin ~complaints read =
   Eio.Switch.run (fun sw ->
     let programs = Eio.Stdenv.process_mgr env in
     let stderr = match complaints with
@@ -15,7 +15,7 @@ let answer env command ~stdin ~complaints =
     let from, into = Eio.Process.pipe ~sw programs in
     let program = Eio.Process.spawn ~sw programs command ~stdout:into ~stdin ~stderr in
     Eio.Resource.close into;
-    let said = Eio.Buf_read.take_all (Eio.Buf_read.of_flow from ~max_size:longest_answer) in
+    let said = read (Eio.Buf_read.of_flow from ~max_size:longest_answer) in
     Eio.Process.await program, said)
 
 let within env path ~seconds ~complaint act =
@@ -33,7 +33,7 @@ let within env path ~seconds ~complaint act =
 let run env path arguments ~seconds =
   within env path ~seconds ~complaint:(fun () -> "") (fun () ->
     Eio.Path.with_open_in Eio.Path.(Eio.Stdenv.fs env / "/dev/null") (fun stdin ->
-      answer env (path :: arguments) ~stdin ~complaints:Unheard))
+      answer env (path :: arguments) ~stdin ~complaints:Unheard Eio.Buf_read.take_all))
 
 (* The words are in a file and not in a pipe, which a program that ends early
    would break. The file has no name any more when the program starts. *)
@@ -48,7 +48,7 @@ let with_words env words act =
         Eio.Path.open_in ~sw file) in
     act stdin)
 
-let feed env ~words path arguments ~seconds =
+let fed env ~words path arguments ~seconds read =
   let said = Buffer.create longest_complaint in
   let complaint () =
     let text = String.trim (Buffer.contents said) in
@@ -56,4 +56,9 @@ let feed env ~words path arguments ~seconds =
     let kept = min length longest_complaint in
     if text = "" then "" else ": " ^ String.sub text (length - kept) kept in
   within env path ~seconds ~complaint (fun () ->
-    with_words env words (fun stdin -> answer env (path :: arguments) ~stdin ~complaints:(Kept said)))
+    with_words env words (fun stdin -> answer env (path :: arguments) ~stdin ~complaints:(Kept said) read))
+
+let feed env ~words path arguments ~seconds = fed env ~words path arguments ~seconds Eio.Buf_read.take_all
+
+let follow env ~words path arguments ~seconds line =
+  fed env ~words path arguments ~seconds (fun said -> Seq.iter line (Eio.Buf_read.lines said))

@@ -10,3 +10,9 @@ val feed :
   Eio_unix.Stdenv.base -> words:string -> string -> string list -> seconds:float -> (string, string) result
 (** {!run} for a program that reads these words. When it says that it failed, the
     [Error] ends with the last 500 bytes of what it wrote about that. *)
+
+val follow :
+  Eio_unix.Stdenv.base -> words:string -> string -> string list -> seconds:float -> (string -> unit) ->
+  (unit, string) result
+(** {!feed} for a program that works for minutes: hands over each line as soon as
+    the program has written it. *)

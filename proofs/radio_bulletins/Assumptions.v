@@ -1,0 +1,14 @@
+From MascRadioBulletins Require Import RadioBulletinsLaws.
+
+Print Assumptions a_report_is_read_while_it_holds_and_leaves_in_time.
+Print Assumptions nothing_is_recorded_for_a_gap_that_closed.
+Print Assumptions nobody_is_asked_for_a_channel_that_did_not_ask.
+Print Assumptions no_earlier_hour_comes_back.
+Print Assumptions a_later_hour_always_takes_over.
+Print Assumptions a_refused_recording_has_nothing_for_a_listener.
+Print Assumptions what_a_listener_may_still_hear_stays.
+Print Assumptions nothing_out_of_date_is_kept.
+Print Assumptions the_country_does_not_wait_for_its_cities.
+Print Assumptions later_only_a_whole_round_is_published.
+Print Assumptions a_pause_is_never_longer_than_allowed.
+Print Assumptions another_failure_never_shortens_the_pause.

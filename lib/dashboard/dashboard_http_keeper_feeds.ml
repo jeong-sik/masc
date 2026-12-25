@@ -966,18 +966,19 @@ let keeper_costs ~(config : Workspace.config) ~(window_minutes : int)
     | Some _ -> None
     | None -> try_warm_workspace_costs ~config
   in
+  (* The sums go over every kept row of the window, for every Keeper. *)
+  let project { observed_at; readings } =
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      project_keeper_cost_view_cached
+        ~base_path:config.base_path ~window_minutes ~now_ts:observed_at readings)
+  in
   match warm with
-  | Some { observed_at; readings } ->
-      Ok
-        (project_keeper_cost_view_cached
-           ~base_path:config.base_path ~window_minutes ~now_ts:observed_at readings)
+  | Some readings -> Ok (project readings)
   | None ->
       Single_flight.run keeper_costs_flights ~key:config.base_path
         ~submit:(Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__)
         (fun () -> refresh_workspace_costs_once ~config)
-      |> Result.map (fun { observed_at; readings } ->
-           project_keeper_cost_view_cached
-             ~base_path:config.base_path ~window_minutes ~now_ts:observed_at readings)
+      |> Result.map project
 ;;
 
 module For_testing = struct

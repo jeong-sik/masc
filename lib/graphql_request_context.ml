@@ -182,19 +182,25 @@ type ctx =
   | Introspection_only
   | Live of live_ctx
 
-(* One request asks for its metrics twice: before its pool job and in it. *)
+(* One request asks for a window twice: before its pool job and in it. *)
 let read_each_window_once read =
   let answers = ref [] in
-  fun ~window_minutes ~bucket_minutes ->
-    let asked = (window_minutes, bucket_minutes) in
-    match List.assoc_opt asked !answers with
+  fun window ->
+    match List.assoc_opt window !answers with
     | Some answer -> answer
     | None ->
-        let answer = read ~window_minutes ~bucket_minutes in
-        answers := (asked, answer) :: !answers;
+        let answer = read window in
+        answers := (window, answer) :: !answers;
         answer
 
 let make_live_ctx ~(config : Workspace_utils.config) ~caller ~sources =
+  let models_metrics =
+    read_each_window_once (fun (window_minutes, bucket_minutes) ->
+      sources.models_metrics ~window_minutes ~bucket_minutes)
+  in
+  let keeper_costs =
+    read_each_window_once (fun window_minutes -> sources.keeper_costs ~window_minutes)
+  in
   let tasks_cache = ref None in
   let load_tasks () =
     memoize "tasks" tasks_cache (fun () -> Graphql_goal_ledgers.load_tasks_uncached config)
@@ -215,7 +221,13 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ~sources =
       workspace_config = config;
       candle_request = Graphql_candle.create_request config;
       caller;
-      sources = { sources with models_metrics = read_each_window_once sources.models_metrics };
+      sources =
+        { sources with
+          models_metrics =
+            (fun ~window_minutes ~bucket_minutes ->
+              models_metrics (window_minutes, bucket_minutes))
+        ; keeper_costs = (fun ~window_minutes -> keeper_costs window_minutes)
+        };
       sandbox_request = Graphql_sandboxes.create_request ~base_path:config.base_path;
       criterion_review_lookup =
         lazy

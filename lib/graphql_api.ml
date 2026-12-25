@@ -228,6 +228,22 @@ let keeper_tool_approval_modes_query_field =
       | Error msg -> Error msg
       | Ok live -> Ok (Graphql_tool_approvals.visible_keeper_tool_approval_modes live))
 
+(* The window comes from a read that every caller of it shares, so the request's
+   own fiber waits for it ([Graphql_execution.create]'s [read_first_fields]);
+   the fields below it take their values from the window, on a pool domain. *)
+let keeper_costs_query_field =
+  Schema.io_field "keeperCosts"
+    ~typ:(Schema.non_null Graphql_keeper_costs.keeper_cost_window_typ)
+    ~args:Arg.[ Arg.arg "windowMinutes" ~typ:(Arg.non_null Arg.int) ]
+    ~resolve:(fun info () window_minutes ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"keeperCosts"
+      with
+      | Error msg -> Error msg
+      | Ok live ->
+          live.Graphql_request_context.sources.keeper_costs ~window_minutes
+          |> Result.map_error Gql_field_error.failed)
+
 let execution =
   Graphql_execution.create ~introspection:Graphql_request_context.Introspection_only
     ~query_name:"Query" ~mutation_name:"Mutation"
@@ -253,7 +269,7 @@ let execution =
         ; keeper_tool_approval_modes_query_field
         ])
     ~read_first_fields:
-      (Graphql_mounted_fields.models_metrics_query_field
+      (Graphql_mounted_fields.models_metrics_query_field :: keeper_costs_query_field
        :: Graphql_mounted_fields.sandboxes_query_fields)
     ([ Schema.io_field "node"
         ~typ:Graphql_nodes.node_typ
@@ -1475,17 +1491,7 @@ let execution =
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                   Graphql_keeper_costs.ledger_read_result (fun () ->
                       Keeper_efficiency.read_month ~masc_root ~month)))
-    ; Schema.io_field "keeperCosts"
-        ~typ:(Schema.non_null Graphql_keeper_costs.keeper_cost_window_typ)
-        ~args:Arg.[ Arg.arg "windowMinutes" ~typ:(Arg.non_null Arg.int) ]
-        ~resolve:(fun info () window_minutes ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"keeperCosts"
-          with
-          | Error msg -> Error msg
-          | Ok live ->
-              live.Graphql_request_context.sources.keeper_costs ~window_minutes
-              |> Result.map_error Gql_field_error.failed)
+    ; keeper_costs_query_field
     ; Schema.io_field "keeperGatewaySpend"
         ~typ:(Schema.non_null Graphql_keeper_costs.keeper_gateway_spend_window_typ)
         ~args:Arg.[ Arg.arg "days" ~typ:(Arg.non_null Arg.int) ]

@@ -150,7 +150,6 @@ let dummy_before_turn_params =
     ; messages = []
     ; last_tool_results = []
     ; current_params = Hooks.default_turn_params
-    ; reasoning = Hooks.empty_reasoning_summary
     }
 ;;
 

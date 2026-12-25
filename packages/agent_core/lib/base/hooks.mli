@@ -18,18 +18,6 @@ type turn_params =
 
 val default_turn_params : turn_params
 
-(** Reasoning summary extracted from structured assistant message blocks.
-    [extract_reasoning] preserves Thinking blocks without inferring uncertainty
-    or tool rationale from prose. *)
-type reasoning_summary =
-  { thinking_blocks : string list
-  ; has_uncertainty : bool
-  ; tool_rationale : string option
-  }
-
-val empty_reasoning_summary : reasoning_summary
-val extract_reasoning : Types.message list -> reasoning_summary
-
 (** Exact stage owned by the tool dispatcher when a failure hook is emitted. *)
 type tool_failure_stage =
   | Validation_before_execution
@@ -93,7 +81,6 @@ type hook_event =
         (** The [ToolResult] blocks of the last Tool message whose blocks are
             all tool results. *)
       ; current_params : turn_params
-      ; reasoning : reasoning_summary
       }
   | AfterTurn of
       { turn : int

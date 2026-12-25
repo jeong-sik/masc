@@ -430,7 +430,6 @@ let resolve_turn_params ~hooks ~messages ~turn ~invoke_hook =
            ; messages
            ; last_tool_results = last_tool_results_from messages
            ; current_params = Hooks.default_turn_params
-           ; reasoning = Hooks.extract_reasoning messages
            })
     in
     (match decision with

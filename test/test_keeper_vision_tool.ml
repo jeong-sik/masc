@@ -243,13 +243,6 @@ let test_message_of_request () =
        assert (not (String.equal data bytes))
      | _ -> assert false)
 
-(* first_vision_runtime_id returns a typed result either way (no exception). With
-   no runtime cache loaded in this unit context it is Error; the value is what
-   matters (never raises). *)
-let test_first_vision_runtime_id_total () =
-  match Vt.first_vision_runtime_id ~now:(Unix.gettimeofday ()) with
-  | Ok _ | Error _ -> ()
-
 let test_provider_for_vision_preserves_configured_max_tokens () =
   let base =
     Llm_provider.Provider_config.make
@@ -644,9 +637,9 @@ supports-multimodal-inputs = true
 
 let test_provider_for_vision_uses_runtime_temperature () =
   with_temp_runtime_toml single_vision_runtime_toml (fun () ->
-    match Vt.first_vision_runtime_id ~now:(Unix.gettimeofday ()) with
-    | Error msg -> failwith ("expected configured vision runtime: " ^ msg)
-    | Ok runtime_id ->
+    match Vt.vision_runtime_ids ~now:(Unix.gettimeofday ()) with
+    | [] -> failwith "expected a configured vision runtime"
+    | runtime_id :: _ ->
       (match Runtime.get_runtime_by_id runtime_id with
        | None -> failwith "selected vision runtime should resolve"
        | Some runtime ->
@@ -717,11 +710,7 @@ let test_temp_runtime_toml_restores_runtime_cache () =
 
 let test_image_capable_vision_runtime_is_admitted_without_schema_capability () =
   with_temp_runtime_toml image_capable_vision_runtime_toml (fun () ->
-    assert (Vt.vision_runtime_ids ~now:(Unix.gettimeofday ()) = [ "local.vision" ]);
-    (match Vt.first_vision_runtime_id ~now:(Unix.gettimeofday ()) with
-     | Ok "local.vision" -> ()
-     | Ok runtime_id -> failwith ("unexpected vision runtime admitted: " ^ runtime_id)
-     | Error msg -> failwith ("image-capable runtime was rejected: " ^ msg)))
+    assert (Vt.vision_runtime_ids ~now:(Unix.gettimeofday ()) = [ "local.vision" ]))
 
 let test_invalid_structured_vision_response_is_runtime_failure () =
   with_temp_runtime_toml single_vision_runtime_toml (fun () ->
@@ -3223,7 +3212,6 @@ let run_all () =
   test_non_length_response_does_not_trigger_vision_failover ();
   test_length_failover_preserves_candidate_http_recovery ();
   test_message_of_request ();
-  test_first_vision_runtime_id_total ();
   test_provider_for_vision_preserves_configured_max_tokens ();
   test_provider_for_vision_leaves_thinking_uncontrolled ();
   test_max_image_bytes_reads_env_config ();

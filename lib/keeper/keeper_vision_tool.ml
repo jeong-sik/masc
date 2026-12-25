@@ -115,15 +115,6 @@ let vision_runtime_ids ~now : string list =
   List.map (fun (runtime_id, _, _) -> runtime_id)
     (vision_runtime_candidates ~now).Runtime_candidate_standing.walk
 
-let first_vision_runtime_id ~now : (string, string) result =
-  let { Runtime_candidate_standing.walk; held } = vision_runtime_candidates ~now in
-  match walk with
-  | (runtime_id, _, _) :: _ -> Ok runtime_id
-  | [] ->
-    Error (match earliest_hold held with
-      | Some until -> held_detail until
-      | None -> nobody_reads_images ())
-
 (* Per-keeper content-addressed storage. Workspace callers keep publication,
    read and promotion on the same explicit config-root resolution. *)
 let vision_keepers_dir ?base_path () =

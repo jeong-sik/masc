@@ -30,6 +30,12 @@ let scalars text =
       from (index + Uchar.utf_decode_length decoded) (Uchar.utf_decode_uchar decoded :: kept) in
   from 0 []
 
+let beginning ~most text =
+  let rec ends left index =
+    if left = 0 || index >= String.length text then index
+    else ends (left - 1) (index + Uchar.utf_decode_length (String.get_utf_8_uchar text index)) in
+  String.sub text 0 (ends most 0)
+
 let folded text =
   let kept = Buffer.create (String.length text) in
   List.iter (fun scalar ->

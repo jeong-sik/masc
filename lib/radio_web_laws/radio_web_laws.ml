@@ -158,3 +158,28 @@ let piece_end most low high =
   Stdlib.Int.min high
     ((+) low
       ((fun a b -> if a <= b then 0 else a - b) most (Stdlib.Int.succ 0)))
+
+type ('song, 'link, 'word) wish =
+| Our_song of 'song
+| Linked of 'link
+| Typed of 'word
+
+(** val wished :
+    'a1 option -> 'a2 list -> 'a3 option -> ('a1, 'a2, 'a3) wish option **)
+
+let wished known links typed =
+  match known with
+  | Some picked -> Some (Our_song picked)
+  | None ->
+    (match links with
+     | [] -> (match typed with
+              | Some text -> Some (Typed text)
+              | None -> None)
+     | there :: _ -> Some (Linked there))
+
+(** val is_for_now : int option -> int -> bool **)
+
+let is_for_now asked starts =
+  match asked with
+  | Some shown -> (=) shown starts
+  | None -> true

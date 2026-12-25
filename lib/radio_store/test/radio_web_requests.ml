@@ -1,7 +1,9 @@
-(* The door of the station's pages, asked by addons/tests/test_radio_web_in_ocaml.py. *)
+(* The station's pages, asked by addons/tests/test_radio_web_in_ocaml.py and by
+   test_radio_listener_pages_in_ocaml.py there. *)
 
 module Config = Radio_station.Config
 module Door = Radio_web.Door
+module Listener = Radio_web.Listener
 module Live = Radio_web.Live
 module Mode = Radio_store.Mode
 module Pages = Radio_web.Pages
@@ -57,6 +59,8 @@ type scene = {
   recording : string;
   mime : string;
   now : float;
+  outputs : string list;
+  music : Radio_search_requests.scene;
 }
 
 let bytes path ~low ~high =
@@ -65,10 +69,12 @@ let bytes path ~low ~high =
     In_channel.really_input_string channel (high - low + 1))
 
 (* What the test does to the station goes through pages of its own. *)
-let pages scene live pages reactions stop =
+let pages scene ~mono live ~woken ~stop =
+  let reactions = Visits.create () in
   let body_started, begin_body = Eio.Promise.create () in
   let told act = Server.Shown (fun asked -> act asked; Reply.done_) in
   function
+  | [ "test"; "woken" ] -> Server.Shown (fun _ -> Reply.json (`Int !woken))
   | [ "test"; "say" ] ->
     told (fun asked ->
       let given name = Option.value (asked.query name) ~default:"" in
@@ -87,9 +93,9 @@ let pages scene live pages reactions stop =
   | [ "test"; "react" ] ->
     let allows (asked : Server.asked) =
       if not (Eio.Promise.is_resolved body_started) then Eio.Promise.resolve begin_body ();
-      Visits.allows reactions ~most:30 asked.client ~now:(Pages.seconds pages) in
+      Visits.allows reactions ~most:30 asked.client ~now:(Visits.seconds mono) in
     Server.Changed { allows; take = (fun _ fields -> Reply.json (`Assoc [ "taken", `Assoc fields ])) }
-  | path -> Pages.page pages path
+  | _ -> Server.Nothing
 
 (* The address is told once the station answers there. *)
 let serve db scene =
@@ -107,7 +113,14 @@ let serve db scene =
     let* door = Door.create ~origin:scene.origin ~local:scene.local in
     let* own = Pages.create ~clock ~mono { config; mode = (fun () -> Mode.read db); warn } policy live in
     let stopped, stop = Eio.Promise.create () in
-    let page = pages scene live own (Visits.create ()) stop in
+    let woken = ref 0 in
+    let listener =
+      let nowhere = scene.settings ^ ".none" in
+      let services = Radio_search_requests.services scene.music ~apple:nowhere ~spotify:nowhere ~at:scene.now in
+      Listener.create ~mono
+        { records = db; services; config; outputs = (fun () -> scene.outputs); wake = (fun () -> incr woken);
+          now = (fun () -> scene.now); warn } live in
+    let page = Server.any_of [ pages scene ~mono live ~woken ~stop; Pages.page own; Listener.page listener ] in
     let behind_cloudflare () = (config ()).trust_cf_headers in
     let max_connections = Live.most + 16 and max_header_bytes = 8192 in
     let server = { Server.door; policy; behind_cloudflare; page; warn } in
@@ -128,7 +141,9 @@ let act db request =
   | `List [ `String "visits"; `List asked ] -> visits asked
   | `List [ `String "live news"; `List steps ] -> news steps
   | `List [ `String "answer pages"; `String origin; `Bool local; token; `String settings; `String recording;
-            `String mime; `Float now ] ->
+            `String mime; `Float now; `List outputs; `List replies ] ->
     let* token = or_nothing token in
-    serve db { origin; local; token; settings; recording; mime; now }
+    let* outputs = Masc_result_list.map text outputs in
+    let* music = Radio_search_requests.scene replies `Null in
+    serve db { origin; local; token; settings; recording; mime; now; outputs; music }
   | request -> Radio_newsroom_requests.act db request

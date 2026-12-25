@@ -5,3 +5,5 @@ module Policy = Radio_web_policy
 module Reply = Radio_web_reply
 module Server = Radio_web_server
 module Pages = Radio_web_pages
+module Song = Radio_web_song
+module Listener = Radio_web_listener

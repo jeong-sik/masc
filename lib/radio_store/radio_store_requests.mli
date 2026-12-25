@@ -48,10 +48,13 @@ val inbox :
 
 (** {1 Changes} *)
 
+type added =
+  | Added of kept
+  | Full  (** The channel has two hundred open ones. *)
+
 val add :
   Radio_store_database.writing -> channel:string -> listener:string -> query:string -> note:string ->
-  ?song:string -> at:float -> unit -> (kept, string) result
-(** Refused while the channel has two hundred open ones. *)
+  ?song:string -> at:float -> unit -> (added, string) result
 
 val check :
   Radio_store_database.t -> string -> channel:string -> ?song:string -> unit -> (kept, string) result

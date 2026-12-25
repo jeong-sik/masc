@@ -56,3 +56,13 @@ val within : int -> int -> int -> (int * int) option
 val part : int -> int option -> int option -> (int * int) option
 
 val piece_end : int -> int -> int -> int
+
+type ('song, 'link, 'word) wish =
+| Our_song of 'song
+| Linked of 'link
+| Typed of 'word
+
+val wished :
+  'a1 option -> 'a2 list -> 'a3 option -> ('a1, 'a2, 'a3) wish option
+
+val is_for_now : int option -> int -> bool

@@ -1,0 +1,377 @@
+"""What a listener does on the station's page, in OCaml (lib/radio_web, RFC #60381).
+
+Both stations serve the same catalog and settings, and the music services reply
+the same to both. A listener looks for songs, asks for some, presses buttons and
+lets the page say that it plays. The answers have to be the same, and so must
+the rows be that the stations then have.
+"""
+
+from __future__ import annotations
+
+from contextlib import closing
+import json
+from pathlib import Path
+import shutil
+import sqlite3
+import sys
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+from urllib.error import URLError
+from urllib.parse import urlencode
+from urllib.request import Request
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from models import SignalKind, TrackSource  # noqa: E402
+import search  # noqa: E402
+from store import RadioStore  # noqa: E402
+import test_radio_asks_in_ocaml as asks  # noqa: E402
+import test_radio_searches_in_ocaml as searches  # noqa: E402
+import test_radio_store_in_ocaml as records  # noqa: E402
+import test_radio_web_in_ocaml as pages  # noqa: E402
+
+SETTINGS = """
+[station]
+name = "Test Network FM"
+timezone = "Asia/Seoul"
+country = "KR"
+trust_cf_headers = {trusts}
+listener_report_seconds = 60
+listener_tab_limit = 3
+
+[participants]
+hosts = ["ann", "ben"]
+
+[[channels]]
+id = "main"
+name = "One"
+default_host = "ann"
+
+[[channels]]
+id = "night"
+name = "Two"
+
+[[channels.shows]]
+index = 0
+start_hour = 14
+end_hour = 18
+title = "Songs"
+host = "ben"
+
+[[channels]]
+id = "nobody"
+name = "Three"
+
+[[channels]]
+id = "books"
+name = "Four"
+
+[[channels.shows]]
+index = 0
+start_hour = 12
+end_hour = 24
+title = "Read aloud"
+format = "reading"
+
+[[channels]]
+id = "shut"
+name = "Five"
+enabled = false
+"""
+VIDEO, OTHER_VIDEO, NEW_VIDEO = "paletteIU_1", "sameTitle_1", "newVideo__1"
+SPOTIFY, NEW_SPOTIFY = f"spotify:track:{'5' * 22}", f"spotify:track:{'6' * 22}"
+APPLE, NEW_APPLE = "1220001001", "1220001002"
+SOUNDCLOUD, NEW_SOUNDCLOUD = "https://soundcloud.com/user-a/kept", "https://soundcloud.com/user-a/new"
+
+# What the OCaml station says of a song and the Python station does not.
+MORE = {"album", "release_year", "isrc"}
+
+
+def catalog(store: RadioStore) -> None:
+    def add(id: str, source: TrackSource, artist: str, title: str, **more: object) -> None:
+        store.upsert_track(track_id=id, source=source, artist=artist, title=title, seconds=217, **more)
+    add(VIDEO, TrackSource.YOUTUBE, "IU", "Palette", channel="IU - Topic", isrc="KRA381700241", album="Palette",
+        release_year=2017)
+    # The same names, so a listener is offered one of them.
+    add(OTHER_VIDEO, TrackSource.YOUTUBE, "IU", "Palette")
+    add(SPOTIFY, TrackSource.SPOTIFY, "아이유", "밤편지", album="Palette")
+    add(f"apple:{APPLE}", TrackSource.APPLE_MUSIC, "IU", "Through the Night", release_year=2017)
+    add(f"sc:{SOUNDCLOUD}", TrackSource.SOUNDCLOUD, "User A", "Night Tape", url=SOUNDCLOUD)
+    add("dQw4w9WgXcQ", TrackSource.YOUTUBE, "a" * 100, "b" * 100)
+
+
+def itunes(id: int, artist: str, title: str, **more: object) -> dict[str, object]:
+    return {"wrapperType": "track", "trackId": id, "artistName": artist, "trackName": title,
+            "trackTimeMillis": 200_000, **more}
+
+
+def asked_of(place: str, **fields: str) -> str:
+    return f"https://{place}?{urlencode(fields)}"
+
+
+def by_name(name: str, *songs: dict[str, object]) -> list[tuple[str, object]]:
+    """The Python station asks for as many as the catalog lacks, and the OCaml station for a whole list."""
+    return [(asked_of("itunes.apple.com/search", term=name, media="music", entity="song", country=country,
+                      limit=str(most)), {"results": songs}) for country in ("KR", "US") for most in range(1, 13)]
+
+
+def page_on(service: str, **said: str) -> tuple[str, object]:
+    link = said.pop("link")
+    more = {} if service == "open.spotify.com" else {"format": "json"}
+    return asked_of(f"{service}/oembed", url=link, **more), said
+
+
+LONG = "long" * 50
+REPLIES = dict([
+    *by_name("night", itunes(1, "IU", "Through the Night"),
+             itunes(2, "Elliott", "Night Walk", collectionName="Walks", releaseDate="2003-05-01T07:00:00Z")),
+    *by_name("nothing at all"), *by_name("iu", itunes(3, "IU", "Blueming")),
+    *by_name(LONG[:160], itunes(4, "A", "Long")), *by_name("한글 노래", itunes(5, "가수", "한글 노래")),
+    (asked_of("itunes.apple.com/lookup", id=NEW_APPLE, entity="song", country="KR"),
+     {"results": [itunes(int(NEW_APPLE), "IU", "Dear Name", collectionName="Palette")]}),
+    page_on("open.spotify.com", link=f"https://open.spotify.com/track/{'6' * 22}", title="Jam Jam"),
+    page_on("soundcloud.com", link=NEW_SOUNDCLOUD, title="New Tape by User A", author_name="User A",
+            html="api.soundcloud.com/tracks/1"),
+    page_on("www.youtube.com", link=f"https://www.youtube.com/watch?v={NEW_VIDEO}", title="IU - Blueming",
+            author_name="IU - Topic"),
+])
+# In the way that the stand-in for the services finds them.
+TOLD = [[searches.where(url), [200, json.dumps(said)]] for url, said in REPLIES.items()]
+
+
+def services(request: Request, timeout: float) -> asks.Said:
+    for where, (status, body) in TOLD:
+        if where == searches.where(request.full_url):
+            return asks.Said(status, body)
+    raise URLError("no reply")
+
+
+def offered(item: dict[str, object]) -> dict[str, object]:
+    """An offer of the Python station as the OCaml station writes it: a song of Apple Music has the same id, source,
+    shop and address however it was found, and a song of the catalog is one even when its link was asked for."""
+    item = {**item, "channel": item["channel"] or ""}
+    address = f"https://music.apple.com/us/song/{item.get('apple_song')}"
+    match item["provider"]:
+        case "catalog":
+            return {**item, "store": "Catalog"}
+        case "itunes" | "apple_music":
+            return {**item, "id": f"apple:{item['apple_song']}", "source": "apple_music", "provider": "itunes",
+                    "store": "Apple Music", "ref": address, "url": address}
+        case _:
+            return item
+
+
+REQUESTS = ("SELECT id, channel, listener_name, query_text, note, track_id, status, handled_by, reply_segment_id, "
+            "created_at, updated_at FROM listener_requests ORDER BY rowid")
+SIGNALS = ("SELECT id, binding, kind, priority, coalesce_key, payload_json, created_at, attempts, next_attempt_at, "
+           "delivered_at, receipt_id, terminal_error, return_binding, live_retry_base, reserved "
+           "FROM signals WHERE kind = 'radio_listener_request' ORDER BY rowid")
+OTHERS = ("SELECT * FROM reactions ORDER BY 1, 2, 3", "SELECT * FROM listener_hours ORDER BY 1, 2, 3, 4, 5")
+
+
+def rows(db: sqlite3.Connection) -> list[list[object]]:
+    """What a station has. The ids are random, so a request is told by its place."""
+    requests = [list(row) for row in db.execute(REQUESTS)]
+    places = {row[0]: f"request {place}" for place, row in enumerate(requests)}
+    signals = []
+    for row in db.execute(SIGNALS):
+        payload = json.loads(row["payload_json"])
+        request = payload["request_id"]
+        key = f"req:{payload['channel']}:{request}"
+        signals.append([row["id"] == RadioStore._signal_id(row["binding"], SignalKind(row["kind"]), key),
+                        {**payload, "request_id": places[request]}, *(row[name] for name in row.keys()
+                                                                      if name not in ("id", "payload_json"))])
+    return [[[places[row[0]], *row[1:]] for row in requests], signals,
+            *([list(row) for row in db.execute(question)] for question in OTHERS)]
+
+
+@unittest.skipUnless(shutil.which(records.PROGRAM), f"{records.PROGRAM} is not built")
+@unittest.skipIf(pages.web is None, "aiohttp is not installed")
+class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        opener = mock.patch.object(search, "_NO_REDIRECT_OPENER", SimpleNamespace(open=services))
+        opener.start()
+        self.addCleanup(opener.stop)
+
+    def stations(self, **scene: object):
+        return pages.stations(self, **{"template": SETTINGS, "prepare": catalog, "replies": TOLD,
+                                       "origin": "https://radio.example.org", "local": False, "trusts": True, **scene})
+
+    def same_rows(self, both: pages.Stations) -> list[list[object]]:
+        with closing(sqlite3.connect(f"file:{both.records}?mode=ro", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            ours = rows(db)
+        self.assertEqual(ours, rows(both.store.db))
+        return ours
+
+    async def look(self, both: pages.Stations, client: int, **query: object) -> pages.Page:
+        """The offers of both are compared, and whatever else they answer."""
+        raw = pages.written("GET", f"/discover?{urlencode(query, errors='surrogateescape')}",
+                            [("Host", both.host), ("CF-Connecting-IP", f"10.4.0.{client}")])
+        theirs, ours = [await pages.ask(port, raw) for port in (both.python, both.ocaml)]
+        self.assertEqual(ours.status, theirs.status, (query, ours.body, theirs.body))
+        both.seen["look", ours.status] += 1
+        if ours.status == 200:
+            items = json.loads(ours.body)["items"]
+            for item, other in zip(items, json.loads(theirs.body)["items"], strict=True):
+                expected = offered(other)
+                self.assertEqual({name: item.get(name) for name in expected}, expected, query)
+                self.assertLessEqual(item.keys() - expected.keys(), MORE, query)
+                both.seen[item["provider"], item["source"]] += 1
+        return ours
+
+    async def sends(self, both: pages.Stations, page: str, body: object, client: int = 1) -> tuple[int, object]:
+        text = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=client % 2 == 0).encode()
+        raw = pages.written("POST", page, [("Host", both.host), pages.JSON, ("Origin", f"https://{both.host}"),
+                                           ("CF-Connecting-IP", f"10.5.0.{client}"),
+                                           ("Content-Length", str(len(text)))], text)
+        theirs, ours = [await pages.ask(port, raw) for port in (both.python, both.ocaml)]
+        answers = [None if not answer.body else json.loads(answer.body) for answer in (ours, theirs)]
+        for answer in answers:
+            if answer is not None:
+                # A random id, and each says in its own words what is wrong.
+                self.assertTrue(answer.pop("request_id", "none") if ours.status == 201 else True)
+                self.assertTrue(answer.pop("error", None) if ours.status >= 400 else True)
+        self.assertEqual((ours.status, answers[0]), (theirs.status, answers[1]), (page, body))
+        both.seen[page, ours.status] += 1
+        return ours.status, answers[0]
+
+    async def test_a_listener_looks_for_a_song(self) -> None:
+        async with self.stations() as both:
+            asked: list[dict[str, object]] = [
+                {"q": "night", "limit": 8}, {"q": "  night  "}, {"q": "nothing at all"}, {"q": ""}, {"q": " \t"}, {},
+                {"q": "iu", "limit": 12}, {"q": "iu", "limit": 99}, {"q": "iu"}, {"q": "iu", "limit": 1},
+                {"q": "iu", "limit": -4}, {"q": "iu", "limit": 0}, {"q": "iu", "limit": "many"},
+                {"q": "iu", "limit": ""}, {"q": "nobody knows"}, {"q": LONG},
+                {"q": "한글 노래", "limit": 1}, {"q": "첫차"},
+                {"q": VIDEO}, {"q": f"https://youtu.be/{VIDEO}"}, {"q": SPOTIFY},
+                {"q": f"https://music.apple.com/kr/song/{APPLE}"}, {"q": SOUNDCLOUD},
+                {"q": f"https://www.youtube.com/watch?v={NEW_VIDEO}"},
+                {"q": f"  https://www.youtube.com/watch?{'a=1&' * 60}v={NEW_VIDEO}\n"},
+                {"q": NEW_SPOTIFY}, {"q": f"https://music.apple.com/kr/song/{NEW_APPLE}"}, {"q": NEW_SOUNDCLOUD},
+                {"q": f"https://soundcloud.com/user-a/{'x' * 1100}"}, {"q": "https://soundcloud.com/user-a/unknown"},
+            ]
+            for number, query in enumerate(asked):
+                await self.look(both, number // 15, **query)
+            kinds = {(service, source) for service, source in both.seen if isinstance(source, str)}
+            self.assertEqual(kinds, {
+                ("catalog", "youtube"), ("catalog", "spotify"), ("catalog", "apple_music"), ("catalog", "soundcloud"),
+                ("catalog", "local"), ("itunes", "apple_music"), ("youtube", "youtube"), ("spotify", "spotify"),
+                ("soundcloud", "soundcloud")}, both.seen)
+            self.assertGreater(min(both.seen["look", status] for status in (200, 400, 503)), 1, both.seen)
+            # Python reads bytes that are no text as question marks and searches for them.
+            raw = pages.written("GET", "/discover?q=%ff%fe", [("Host", both.host), ("CF-Connecting-IP", "10.4.9.9")])
+            self.assertEqual((await pages.ask(both.ocaml, raw)).status, 400)
+
+    async def test_a_listener_asks_for_a_song(self) -> None:
+        video = f"https://youtu.be/{NEW_VIDEO}"
+        asked: list[dict[str, object]] = [
+            {"query": "아이유 밤편지", "listener": "하나", "note": "비 오는 날에\n  잘 듣고 있어요"},
+            {"query": "IU - Palette", "track_id": VIDEO, "channel": "night"},
+            {"query": "IU - Palette", "track_id": VIDEO, "video": VIDEO}, {"query": "x", "track_id": f"apple:{APPLE}"},
+            {"query": "a song that is long", "track_id": "dQw4w9WgXcQ"},
+            {"query": "x", "track_id": SPOTIFY}, {"query": "gone", "track_id": "goneVideo_1"},
+            {"query": "gone", "track_id": "no id"}, {"query": "", "track_id": ""}, {"query": "", "track_id": None},
+            {"query": NEW_VIDEO, "video": NEW_VIDEO}, {"query": video}, {"query": f"  {video}  "}, {"video": NEW_VIDEO},
+            {"video": f"https://www.youtube.com/watch?v={NEW_VIDEO}", "query": ""}, {"video": "no video"},
+            {"query": "words", "video": "no video"}, {"query": "words", "video": NEW_SPOTIFY}, {"video": NEW_SPOTIFY},
+            {"query": NEW_SPOTIFY}, {"query": NEW_SPOTIFY, "video": NEW_VIDEO},
+            {"query": f"https://open.spotify.com/track/{'6' * 22}?si=1"},
+            {"query": f"https://music.apple.com/us/song/{NEW_APPLE}"}, {"query": NEW_SOUNDCLOUD},
+            {"query": "a" * 160}, {"query": "a" * 161}, {"query": "가" * 160}, {"query": "a" * 1025},
+            {"query": "a\nb"}, {"query": "a", "listener": "가" * 40}, {"query": "a", "listener": "a" * 41},
+            {"query": "a", "listener": " "},
+            {"query": "a", "listener": 7}, {"query": "a", "listener": None}, {"query": "a", "listener": "a\nb"},
+            {"query": "a", "listener": "  a  "}, {"query": "a", "note": "a" * 240}, {"query": "a", "note": "a" * 241},
+            {"query": "a", "note": f" {'a ' * 120}\r\n"}, {"query": "a", "note": "\t\n "}, {"query": "a", "note": 7},
+            {"query": "a", "note": "\u200b"}, {"query": 7}, {"query": "a", "video": 7}, {"query": "a", "track_id": 7},
+            {"query": "\u1100\u1161"}, {"query": " \u3000"}, {},
+            {"query": "a", "channel": ""}, {"query": "a", "channel": None}, {"query": "a", "channel": "nobody"},
+            {"query": "a", "channel": "shut"}, {"query": "a", "channel": "nowhere"}, {"query": "a", "channel": 7},
+            {"query": "a", "channel": "books"}, {"query": 7, "channel": "books"},
+        ]
+        mics = ("mic-ann", "mic-ben")
+        for outputs in ((), ("cue", *mics, "return-ann", "return-ben"), ("requests", "mic-ben"), ("cue", "mic-ann")):
+            async with self.stations(outputs=outputs) as both:
+                for client, body in enumerate(asked if not outputs else asked[:2] + asked[-6:-4]):
+                    await self.sends(both, "/request", body, client)
+                requests, signals, *_ = self.same_rows(both)
+                self.assertEqual(await self.woken(both), len(requests))
+                self.assertEqual(len(signals), len(requests))
+                if not outputs:
+                    self.assertEqual({row[2] for row in signals}, {*mics, "requests"})
+                    self.assertGreater(min(both.seen["/request", status] for status in (201, 400, 409)), 1, both.seen)
+
+    async def woken(self, both: pages.Stations) -> object:
+        """How often the OCaml station was told that a signal waits."""
+        raw = pages.written("GET", "/test/woken", [("Host", both.host)])
+        return json.loads((await pages.ask(both.ocaml, raw)).body)
+
+    async def test_so_many_requests_and_no_more(self) -> None:
+        def almost_full(store: RadioStore) -> None:
+            catalog(store)
+            for number in range(199):
+                store.add_listener_request(channel="main", listener_name="A", query_text=f"song {number}", now=1.0)
+        async with self.stations(prepare=almost_full) as both:
+            statuses = [(await self.sends(both, "/request", {"query": "a", "channel": channel}, client))[0]
+                        for client, channel in enumerate(("main", "main", "night"))]
+            self.assertEqual(statuses, [201, 429, 201])
+            self.assertEqual(await self.woken(both), 2)
+            self.assertEqual(len(self.same_rows(both)[0]), 201)
+
+    async def test_a_listener_presses_a_button(self) -> None:
+        now = int(pages.NOW) // 3600 * 3600
+        async with self.stations() as both:
+            heard = await pages.listens(both, "main", [("CF-Connecting-IP", "10.6.0.1")])
+            await heard.next()
+            bodies: list[object] = [
+                {"kind": "enjoy"}, {"kind": "enjoy", "start": now}, {"kind": "music", "start": None},
+                {"kind": "talk", "start": now - 3600}, {"kind": "talk", "start": 0}, {"kind": "talk", "start": now},
+                {"kind": "enjoy", "channel": "night"}, {"kind": "enjoy", "channel": "books"},
+                {"kind": "heart"}, {"kind": None}, {}, {"kind": 1}, {"kind": "enjoy", "start": "now"},
+                {"kind": "enjoy", "start": True}, {"kind": "enjoy", "start": float(now)},
+                {"kind": "enjoy", "channel": "shut"}, {"kind": "enjoy", "channel": 1}, [],
+            ]
+            for client, body in enumerate(bodies):
+                await self.sends(both, "/react", body, client)
+            # Only what was counted is news, and only on its channel.
+            news = [(await heard.next())[1] for _ in range(4)]
+            self.assertEqual(news[-1]["reactions"], {"enjoy": 2, "music": 1, "talk": 1})
+            await both.say("main", "playback", "track_started")
+            self.assertEqual((await heard.next())[1]["reason"], "track_started")
+            heard.leaves()
+            self.assertEqual(len(self.same_rows(both)[2]), 5)
+            self.assertGreater(min(both.seen["/react", status] for status in (200, 400)), 5, both.seen)
+
+    async def test_a_page_says_that_it_plays(self) -> None:
+        def says(receiver: int, **more: object) -> dict[str, object]:
+            return {"receiver": f"{receiver:022}", "listening": True, "channel": "main", "hidden": False,
+                    "apple": False, "source": "youtube", **more}
+        bodies = [says(1), says(2, channel="night"), says(3, hidden=True), says(4), says(4, listening=False),
+                  says(2, listening=False, channel="shut"), says(4), says(5), says(1), says(1, channel="shut"),
+                  says(1, channel=""), says(1, source="none"), says(1, apple=1), {}, {**says(1), "more": 1}]
+        async with self.stations() as both:
+            statuses = [(await self.sends(both, "/listening", body, client))[0] for client, body in enumerate(bodies)]
+            self.assertEqual(statuses[:9], [204, 204, 204, 503, 204, 204, 204, 503, 204])
+            self.assertEqual({*statuses[9:]}, {400})
+        nobody_counts = SETTINGS.replace("listener_report_seconds = 60\nlistener_tab_limit = 3\n", "")
+        async with self.stations(template=nobody_counts) as both:
+            await both.both("POST", "/listening", [pages.JSON, ("Origin", f"https://{both.host}")],
+                            json.dumps(says(1)).encode())
+            self.assertEqual(both.seen, {404: 1})
+
+    async def test_nobody_asks_too_often(self) -> None:
+        async with self.stations() as both:
+            looked = [(await self.look(both, 1, q=VIDEO)).status for _ in range(22)]
+            self.assertEqual(looked, [200] * 20 + [429] * 2)
+            for page, most in (("/request", 10), ("/react", 30), ("/listening", 6)):
+                statuses = [(await self.sends(both, page, {}, 1))[0] for _ in range(most + 2)]
+                self.assertEqual(statuses, [400] * most + [429] * 2, page)
+                self.assertEqual((await self.sends(both, page, {}, 2))[0], 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

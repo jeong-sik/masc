@@ -10,7 +10,7 @@ connection, for many listeners and long times.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -145,6 +145,8 @@ class Stations:
     ocaml: int
     max_header_bytes: int
     host: str
+    store: RadioStore
+    records: Path
 
     async def both(self, method: str, target: str, headers: Headers = [], body: bytes = b"", *,
                    ocaml_target: str | None = None, host: bool = True) -> Page:
@@ -206,11 +208,13 @@ class Stations:
 @asynccontextmanager
 async def stations(test: unittest.TestCase, *, origin: str = "http://127.0.0.1:19425", local: bool = True,
                    trusts: bool = False, token: str | None = None, mode: PlaybackMode = PlaybackMode.LIVE,
-                   recording: str = "song.mp3", size: int = 11) -> AsyncIterator[Stations]:
+                   recording: str = "song.mp3", size: int = 11, template: str = SETTINGS,
+                   prepare: Callable[[RadioStore], None] = lambda store: None, outputs: Sequence[str] = (),
+                   replies: Sequence[object] = ()) -> AsyncIterator[Stations]:
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder).resolve()
         settings = root / "station.toml"
-        settings.write_text(SETTINGS.format(trusts=str(trusts).lower(), late="true"))
+        settings.write_text(template.format(trusts=str(trusts).lower(), late="true"))
         settings.chmod(0o600)
         apple = root / "apple.token"
         if token is not None:
@@ -223,21 +227,24 @@ async def stations(test: unittest.TestCase, *, origin: str = "http://127.0.0.1:1
         song.chmod(0o600)
         store = RadioStore(root / "python")
         config = LiveConfig(root)
-        air = AirEngine(store, config, FakeVoice(store.audio_dir), clock=lambda: NOW)
+        air = AirEngine(store, config, FakeVoice(store.audio_dir), clock=lambda: NOW, wired_outputs=set(outputs))
         store.upsert_track(track_id=LOCAL, source=TrackSource.LOCAL, artist="한 사람", title="첫차", seconds=190,
                            local_path=str(song))
         store.enqueue_segment(kind=SegmentKind.TRACK, track_id=LOCAL, duration=190, now=NOW)
         await air.tick()
         store.set_mode(mode)
-        app = radio_web.build_app(store, config, TrackSearcher(store, music_dir=music, allow_youtube=False), air,
-                                  allowed_origin=origin, local_only=local, apple_token_file=apple)
+        prepare(store)
+        searcher = TrackSearcher(store, music_dir=music, allow_youtube=False, allow_live_network=bool(replies))
+        app = radio_web.build_app(store, config, searcher, air, allowed_origin=origin, local_only=local,
+                                  apple_token_file=apple)
         # The stage of this page is older than the policy.
         runner = web.AppRunner(app, access_log=None, auto_decompress=False)
         await runner.setup()
         site = web.TCPSite(runner, "127.0.0.1", 0)
         await site.start()
         shutil.copytree(root / "python", root / "ocaml")
-        request = ["answer pages", origin, local, str(apple), str(settings), str(song), MIME[song.suffix], NOW]
+        request = ["answer pages", origin, local, str(apple), str(settings), str(song), MIME[song.suffix], NOW,
+                   list(outputs), list(replies)]
         server = await asyncio.create_subprocess_exec(records.PROGRAM, str(root / "ocaml"),
                                                       stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
         try:
@@ -248,7 +255,7 @@ async def stations(test: unittest.TestCase, *, origin: str = "http://127.0.0.1:1
             ready = json.loads(await asyncio.wait_for(server.stdout.readline(), PATIENCE))
             test.assertIn("listening", ready)
             both = Stations(test, air, settings, runner.addresses[0][1], ready["listening"], ready["max_header_bytes"],
-                            origin.partition("://")[2])
+                            origin.partition("://")[2], store, root / "ocaml" / "radio.sqlite3")
             try:
                 yield both
             finally:

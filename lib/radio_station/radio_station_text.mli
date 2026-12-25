@@ -43,6 +43,9 @@ val port : string -> string -> (string, string) result
 val scalars : string -> Uchar.t list
 (** Of a UTF-8 text. *)
 
+val beginning : most:int -> string -> string
+(** The first characters of a UTF-8 text, at most so many. *)
+
 val folded : string -> string
 (** A UTF-8 text without the difference between capital and small letters, as
     Python's [str.casefold()] writes it. *)

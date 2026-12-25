@@ -16,11 +16,7 @@ val create :
   Radio_web_policy.t ->
   Radio_web_live.t ->
   (t, string) result
-(** Refused when the program carries no page. The limits count by [mono], which
-    nobody sets back. *)
-
-val seconds : t -> float
-(** By the same clock. *)
+(** Refused when the program carries no page. The limits count by [mono]. *)
 
 val page : t -> string list -> Radio_web_server.page
 

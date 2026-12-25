@@ -579,3 +579,71 @@ Proof.
     + replace (S high - low) with 0 by lia.
       split; [reflexivity | intros piece []].
 Qed.
+
+(* -- What a listener asks for. -- *)
+
+(** A song that the catalog has, the address of one, or what was typed. *)
+Inductive wish (song link word : Type) :=
+| Our_song (picked : song)
+| Linked (there : link)
+| Typed (text : word).
+
+Arguments Our_song {song link word} picked.
+Arguments Linked {song link word} there.
+Arguments Typed {song link word} text.
+
+(** [links]: the one that was typed, and the one that the page sent along. *)
+Definition wished {song link word : Type} (known : option song)
+  (links : list link) (typed : option word) : option (wish song link word) :=
+  match known with
+  | Some picked => Some (Our_song picked)
+  | None =>
+      match links with
+      | there :: _ => Some (Linked there)
+      | [] =>
+          match typed with
+          | Some text => Some (Typed text)
+          | None => None
+          end
+      end
+  end.
+
+Theorem a_named_song_is_not_searched_for_by_words :
+  forall (song link word : Type) (known : option song) (links : list link)
+    (typed : option word) text,
+  wished known links typed = Some (Typed text) -> known = None /\ links = [].
+Proof.
+  intros song link word known links typed text. unfold wished.
+  destruct known as [picked |]; [intros He; discriminate He |].
+  destruct links as [| there others]; [| intros He; discriminate He].
+  intros _. split; reflexivity.
+Qed.
+
+Theorem only_an_empty_request_asks_for_nothing :
+  forall (song link word : Type) (known : option song) (links : list link)
+    (typed : option word),
+  wished known links typed = None ->
+  known = None /\ links = [] /\ typed = None.
+Proof.
+  intros song link word known links typed. unfold wished.
+  destruct known as [picked |]; [intros He; discriminate He |].
+  destruct links as [| there others]; [| intros He; discriminate He].
+  destruct typed as [text |]; [intros He; discriminate He |].
+  intros _. repeat split.
+Qed.
+
+(* -- A button that was pressed. -- *)
+
+(** [asked]: the start of the programme that the page showed. One that does
+    not say so means the programme of now. *)
+Definition is_for_now (asked : option nat) (starts : nat) : bool :=
+  match asked with
+  | Some shown => shown =? starts
+  | None => true
+  end.
+
+Theorem another_programme_gets_no_praise :
+  forall shown starts, is_for_now (Some shown) starts = true -> shown = starts.
+Proof.
+  intros shown starts. unfold is_for_now. apply Nat.eqb_eq.
+Qed.

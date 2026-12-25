@@ -22,6 +22,16 @@ val problem : int -> string -> t
 (** [{"error": why}] *)
 
 val nothing_here : t
+
+val trouble : t
+(** Something of the station's own went wrong. A listener is not told what. *)
+
+val own : warn:(string -> unit) -> ('a, string) result -> ('a, t) result
+(** An [Error] is {!trouble}, and [warn] is told what. *)
+
+val either : (t, t) result -> t
+(** What a page answers that also refuses with a reply. *)
+
 val done_ : t
 (** 204: it was taken, and there is nothing to say. *)
 

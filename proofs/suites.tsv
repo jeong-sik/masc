@@ -109,6 +109,7 @@ proofs/signal_topics	MascSignalTopics	SignalTopicLaws.v	signal_topic_laws	lib/si
 proofs/signal_follow	MascSignalFollow	SignalFollowLaws.v	signal_follow_laws	lib/signal_follow_laws	6
 proofs/signal_watch	MascSignalWatch	SignalWatchLaws.v	signal_watch_laws	lib/signal_watch_laws	7
 proofs/signal_flow	MascSignalFlow	SignalFlowLaws.v	signal_flow_laws	lib/signal_flow_laws	4
+proofs/design_records	MascDesignRecords	DesignRecordsLaws.v	design_records_laws	lib/design_records_laws	27
 proofs/candle_payout	MascCandlePayout	CandlePayoutLaws.v	candle_payout_laws	lib/candle	26
 proofs/studio_arrangements	MascStudioArrangements	StudioArrangementLaws.v	studio_arrangement_laws	lib/studio_arrangement_laws	14
 proofs/login_sharing	MascLoginSharing	LoginSharingLaws.v	login_sharing_laws	lib/login_sharing_laws	21

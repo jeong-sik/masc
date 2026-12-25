@@ -54,7 +54,7 @@ grep -rnE \
 | 닫힌 글의 `successorId`, 글의 `successionChainRootId`와 `chainDepth` | 글의 `successor`와 `predecessors` |
 | 추천하지 않았을 때 `null`이던 `currentVote` | `NONE`. `null`은 서버가 읽지 못했다는 뜻입니다 |
 | `attachmentIds` | `attachments`. 줄 수 없는 파일은 `AttachmentUnavailable`로 나옵니다 |
-| `POST /api/v1/board/reactions` | `toggleBoardReaction(input: { targetId, emoji })`. `targetId`는 글이나 댓글의 `id`입니다 |
+| `POST /api/v1/board/reactions` | `toggleBoardReaction(input: { targetId, emoji })`. `targetId`는 글이나 댓글의 `id`입니다. 사람 회원만 쓸 수 있으니, 서비스 자격증명으로 부르던 앱은 `masc_board_reaction` 도구를 씁니다 |
 
 서버가 글, 댓글, 추천, 반응의 기록을 다 읽지 못하면 `boardPosts`의 `unreadableSources`에 그 이름이 나옵니다.
 목록이 비었는지 보는 앱은 이 칸도 봅니다.

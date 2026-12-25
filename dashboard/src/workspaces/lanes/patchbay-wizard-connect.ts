@@ -23,15 +23,16 @@ import {
 import {
   isSafeWebhookComponent,
   matchesWebhookSource,
+  parseWebhookKey,
   provisionInstallationWebhookKey,
   provisionKeeperWebhookKey,
   signalArgumentError,
   signalTransportForBinding,
   validateWebhookDraft,
-  validateWebhookKey,
   webhookJack,
   webhookSelectionKey,
   type WebhookDeclarationInventory,
+  type WebhookKey,
   type WebhookSource,
 } from '../runtime/addon-webhooks'
 import type { WizardTriggerChoice } from './patchbay-trigger-choices'
@@ -84,7 +85,7 @@ export interface WizardCompletion extends WebhookSource {
 
 /** The keys the last step can still show. The server never gives them back. */
 export interface HeldKeys {
-  readonly secret: string
+  readonly secret: WebhookKey | ''
   readonly bridgeToken: string
 }
 
@@ -138,7 +139,7 @@ export function credentialInputNotice(error: ApiError): string {
 export function provisionWebhookKey(
   identity: WebhookIdentity,
   binding: Pick<WebhookSource, 'installationId' | 'sourceRevision'> & { readonly bindingId: string },
-  key: string,
+  key: WebhookKey,
 ) {
   const request = {
     installationId: binding.installationId,
@@ -181,22 +182,12 @@ export function replacedBinding(
 /** A form with nothing left to correct. */
 export interface CheckedDraft {
   readonly draft: WizardDraft
-  readonly key: string
+  readonly key: WebhookKey
   readonly identity: WebhookIdentity
   readonly webhookId: string
   readonly spec: WebhookSpec
   /** `null` makes a new module. */
   readonly installation: WebhookDeclarationInventory | null
-}
-
-const CONTROL_CHARACTERS = /[\x00-\x1f\x7f]/
-
-/** What is wrong with a signing key as typed. `null` when it can be registered. */
-export function keyProblem(protocol: WebhookProtocol, key: string): string | null {
-  if (CONTROL_CHARACTERS.test(key)) {
-    return '서명 키에 줄바꿈이나 제어문자가 포함되어 있습니다. 공백·줄바꿈을 제거한 키를 입력해 주세요.'
-  }
-  return validateWebhookKey(protocol, key)
 }
 
 export function checkDraft(
@@ -209,9 +200,8 @@ export function checkDraft(
     const error = signalArgumentError(choice.signalKind, draft.signalArg)
     if (error !== null) return refuse(error)
   }
-  const key = draft.secret.trim()
-  const problem = keyProblem(protocol, key)
-  if (problem !== null) return refuse(problem)
+  const key = parseWebhookKey(protocol, draft.secret)
+  if (!key.ok) return refuse(key.error)
 
   const installation = draftInstallation(draft, inventory)
   const typed = draft.identity
@@ -247,7 +237,7 @@ export function checkDraft(
       return refuse(`${reason} ${choice.shortLabel} 연결을 유지하려면 Patchbay 포트 이름을 ${choice.defaultPort}로 바꾸세요.`, true)
     }
   }
-  return { ok: true, value: { draft, key, identity, webhookId, spec, installation } }
+  return { ok: true, value: { draft, key: key.value, identity, webhookId, spec, installation } }
 }
 
 // The server carries both packages, so a new installation names one and

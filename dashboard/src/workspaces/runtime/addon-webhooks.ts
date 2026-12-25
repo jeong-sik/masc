@@ -214,11 +214,16 @@ export interface KeeperWebhooksPayload {
   readonly connections: readonly KeeperWebhookConnection[]
 }
 
+declare const webhookKey: unique symbol
+
+/** A signing key as the server stores it. `parseWebhookKey` reads it from what was typed. */
+export type WebhookKey = string & { readonly [webhookKey]: true }
+
 export interface ProvisionWebhookKeyRequest {
   readonly installationId: string
   readonly bindingId: string
   readonly expectedSourceRevision: string
-  readonly key: string
+  readonly key: WebhookKey
 }
 
 export interface ProvisionWebhookKeyReceipt {
@@ -1449,23 +1454,38 @@ export function isValidWebhookDestination(raw: string): boolean {
   }
 }
 
-/** Validate a key string before sending it, mirroring `Lane_webhook_grant.decode_key`. */
-export function validateWebhookKey(protocol: WebhookProtocol, rawKey: string): string | null {
-  if (protocol === 'masc_v1') {
-    return rawKey.length === 0 ? '서명 키를 입력해 주세요.' : null
+const CONTROL_CHARACTERS = /[\x00-\x1f\x7f]/
+
+/**
+ * Reads the text of a key field into the key the server stores and checks signatures with
+ * (`Webhook_protocol.decode_key`).
+ *
+ * The server keeps a blank around a key as part of it, and the field does not show it, so a key pasted with one
+ * fails every signature. A key that a service issued has none, so it is dropped. A masc_v1 key is the exact text
+ * two servers agreed on: the person takes the blank out, on both sides.
+ */
+export function parseWebhookKey(protocol: WebhookProtocol, typed: string): Result<WebhookKey, string> {
+  const key = typed.trim()
+  if (protocol === 'masc_v1' && key !== '' && key !== typed) {
+    return err('키 앞이나 뒤에 공백이 있습니다. masc_v1은 공백까지 키로 쓰니, 공백을 지운 같은 키를 양쪽에 저장해 주세요.')
   }
-  const trimmed = rawKey.endsWith('\n') ? rawKey.slice(0, -1) : rawKey
+  const problem = webhookKeyProblem(protocol, key)
+  return problem === null ? ok(key as WebhookKey) : err(problem)
+}
+
+function webhookKeyProblem(protocol: WebhookProtocol, key: string): string | null {
   if (protocol === 'bearer_v1' || protocol === 'cloudevents_v1') {
-    if (trimmed.length === 0) return '공유 토큰을 입력해 주세요.'
-    if (!/^[\x21-\x7e]+$/.test(trimmed)) {
+    if (key === '') return '공유 토큰을 입력해 주세요.'
+    if (!/^[\x21-\x7e]+$/.test(key)) {
       return `${protocol} 토큰은 공백·줄바꿈·제어문자가 없는 출력 가능한 ASCII 문자열이어야 합니다.`
     }
     return null
   }
   if (protocol !== 'standard_v1') {
-    return trimmed.length === 0 ? '서명 키 또는 토큰을 입력해 주세요.' : null
+    if (key === '') return '서명 키 또는 토큰을 입력해 주세요.'
+    return CONTROL_CHARACTERS.test(key) ? '서명 키에 줄바꿈이나 제어문자가 들어 있습니다. 지우고 다시 입력해 주세요.' : null
   }
-  const parts = trimmed.split('_')
+  const parts = key.split('_')
   const encoded = parts[1]
   if (parts.length !== 2 || parts[0] !== 'whsec' || encoded === undefined || encoded === '') {
     return 'standard_v1 키는 whsec_<base64> 형식이어야 합니다.'

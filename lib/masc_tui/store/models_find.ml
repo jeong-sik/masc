@@ -9,8 +9,9 @@ let row line = line.row
 let both (text : Say.t) = [ text.ko; text.en ]
 
 let line settings (row : Models_rows.t) =
+  let subject = Models_subject.of_row settings row in
   let called ?(words = []) kind =
-    Option.map (fun name -> { row; name; kind; words }) (Models_subject.of_row settings row)
+    Option.map (fun name -> { row; name; kind; words }) subject
   in
   let of_service service =
     let label = Models_words.service settings service in
@@ -31,13 +32,15 @@ let line settings (row : Models_rows.t) =
         | In_job _ -> both (Models_words.job name).name
         | In_order _ | In_seat _ -> [ name ]
       in
-      called Say.empty ~words:(service :: list)
-      |> Option.map (fun line ->
-             {
-               line with
-               name = Models_words.model was;
-               kind = Say.concat ~sep:" · " [ line.name; Say.literal service ];
-             })
+      Option.map
+        (fun place ->
+          {
+            row;
+            name = Models_words.model was;
+            kind = Say.concat ~sep:" · " [ place; Say.literal service ];
+            words = service :: list;
+          })
+        subject
 
 let everything : Models_rows.folds = { unused = true; off = true; quiet = true }
 

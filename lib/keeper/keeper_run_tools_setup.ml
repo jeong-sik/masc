@@ -252,7 +252,7 @@ let prepare_agent_setup
       ~(skill_snapshot : Skill_catalog_snapshot.t)
       ~(skill_names : string list option)
       ~(tool_authority : Keeper_turn_tool_authority.t)
-      ~(trajectory_acc : Trajectory.accumulator option)
+      ~(trajectory : Trajectory.accumulator)
       ?dynamic_context_for_tools
       ?repetition_execution
       ?runtime_manifest_context
@@ -895,7 +895,7 @@ let prepare_agent_setup
     ~start_turn_count
     ~runtime_id_string
     ~config_root ~runtime_config_path
-    ~trajectory_acc
+    ~trajectory
     ~skill_projection_diagnostics:preparation.diagnostics
     ?runtime_manifest_context ?runtime_manifest_append ()
   in

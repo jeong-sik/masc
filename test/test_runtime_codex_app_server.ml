@@ -4887,7 +4887,7 @@ let production_fixture_session_base ~base_path = Filename.concat base_path "keep
 
 let run_production_keeper_turn_as ?on_produced_checkpoint ?(with_turn = fun run -> run ()) ~keeper_turn_id
     ~history:(history_user_source, history_assistant_source)
-    ~write_cost_ledger ~after_turn
+    ~after_turn
     ~dynamic_context_for_tools
     ~http_fixture ~base_path ~trace_id
     ~user_message ~cli_path ~model ~turn_instructions () =
@@ -4991,26 +4991,11 @@ steps = [%s]
                                 ; keeper_name = meta.name
                                 }
                               in
-                              (* The cost ledger is written only with a
-                                 trajectory accumulator, as a scheduled
-                                 Keeper turn runs. *)
-                              let trajectory_acc =
-                                if write_cost_ledger
-                                then
-                                  Some
-                                    (Trajectory.create_accumulator
-                                       ~masc_root:(Workspace.masc_dir config)
-                                       ~keeper_name:meta.name
-                                       ~trace_id
-                                       ())
-                                else None
-                              in
                               let run () = Keeper_agent_run.run_turn ~keeper_turn_id ~chat_writer:(Lazy.from_val Slack_turn_admission_laws.Not_slack)
                                 ~release_post:(fun _ ~draft:_ -> Ok ())
                                 ~history_user_source ~history_assistant_source
                                 ?on_produced_checkpoint
                                 ~approval_admission:Keeper_approval_origin.Unavailable
-                                ?trajectory_acc
                                 ~config
                                 ~meta
                                 ~publication_recovery
@@ -5057,18 +5042,18 @@ steps = [%s]
                               settlement.Keeper_agent_run.result))))))
 ;;
 
-let run_production_keeper_turn_with_projection ~write_cost_ledger ~after_turn
+let run_production_keeper_turn_with_projection ~after_turn
     ~dynamic_context_for_tools ~http_requests ~base_path ~trace_id
     ~user_message ~cli_path ~model ~turn_instructions =
   run_production_keeper_turn_as ~keeper_turn_id:1 ~history:direct_history
-    ~write_cost_ledger ~after_turn ~dynamic_context_for_tools
+    ~after_turn ~dynamic_context_for_tools
     ~http_fixture:(Option.map projection_http_fixture http_requests)
     ~base_path ~trace_id ~user_message ~cli_path ~model ~turn_instructions ()
 ;;
 
 let run_production_keeper_turn_with_predecessor ~http_requests ~base_path ~trace_id
     ~user_message ~cli_path ~model ~turn_instructions =
-  run_production_keeper_turn_with_projection ~write_cost_ledger:false ~after_turn:ignore ~dynamic_context_for_tools:None
+  run_production_keeper_turn_with_projection ~after_turn:ignore ~dynamic_context_for_tools:None
     ~http_requests ~base_path ~trace_id ~user_message ~cli_path ~model ~turn_instructions
 ;;
 
@@ -5078,7 +5063,7 @@ let run_production_keeper_turn_settled ~base_path ~trace_id ~user_message ~cli_p
     ~turn_instructions =
   let settled = ref None in
   let result =
-    run_production_keeper_turn_with_projection ~write_cost_ledger:false
+    run_production_keeper_turn_with_projection
       ~after_turn:(fun settlement -> settled := Some settlement)
       ~dynamic_context_for_tools:None ~http_requests:None ~base_path ~trace_id ~user_message
       ~cli_path ~model ~turn_instructions
@@ -5098,7 +5083,7 @@ let run_production_keeper_turn ~base_path ~trace_id ~user_message ~cli_path ~mod
 let run_production_keeper_turn_numbered ~keeper_turn_id ~history ~base_path ~trace_id
     ~user_message ~cli_path =
   run_production_keeper_turn_as ~keeper_turn_id ~history
-    ~write_cost_ledger:false ~after_turn:ignore
+    ~after_turn:ignore
     ~dynamic_context_for_tools:None ~http_fixture:None ~base_path ~trace_id ~user_message
     ~cli_path ~model:"gpt-fixture" ~turn_instructions:None ()
 ;;
@@ -5164,7 +5149,7 @@ let test_production_tool_result_durable_at_handoff () =
   in
   with_fixture ~close_before_turn:true [init_result; account_chatgpt; thread_result] @@ fun cli_path ->
   let result = run_production_keeper_turn_as ~on_produced_checkpoint ~with_turn:with_interval ~keeper_turn_id:1
-    ~history:direct_history ~write_cost_ledger:false ~after_turn:ignore
+    ~history:direct_history ~after_turn:ignore
     ~dynamic_context_for_tools:None ~http_fixture:(Some { candidates = [first_http]; respond })
     ~base_path ~trace_id ~user_message:"Post the result to the dashboard."
     ~cli_path ~model:"gpt-fixture" ~turn_instructions:None () in
@@ -5274,7 +5259,7 @@ let test_a_production_turn_reads_the_end_of_its_history ~cut_off () =
     @@ fun cli_path ->
     match
       run_production_keeper_turn_as ~with_turn ~keeper_turn_id:4 ~history:direct_history
-        ~write_cost_ledger:false ~after_turn
+        ~after_turn
         ~dynamic_context_for_tools:None
         ~http_fixture:(Some { candidates = [ first_http ]; respond })
         ~base_path ~trace_id ~user_message:"Read the history." ~cli_path ~model:"gpt-fixture"
@@ -5383,7 +5368,7 @@ let test_production_runtime_walk_receipt ~recover () =
           Printf.printf "RUNTIME_WALK_PRODUCER_RECEIPT %s\n%!" (Yojson.Safe.to_string raw)
         in
         let result=run_production_keeper_turn_as ~keeper_turn_id:1 ~history:direct_history
-          ~write_cost_ledger:false ~after_turn
+          ~after_turn
           ~dynamic_context_for_tools:None ~http_fixture:(Some http_fixture)
           ~base_path ~trace_id ~user_message:"Reply without tools."
           ~cli_path ~model:"gpt-fixture" ~turn_instructions:None () in
@@ -5424,7 +5409,7 @@ let test_production_turn_records_its_keeper_as_the_failure_recorder () =
       (fun cli_path ->
         let trace_id = "recorder-trace" in
         let result =
-          run_production_keeper_turn_with_projection ~write_cost_ledger:false
+          run_production_keeper_turn_with_projection
             ~after_turn:(fun _settlement -> read_mark ())
             ~dynamic_context_for_tools:None ~http_requests:None ~base_path ~trace_id
             ~user_message:"Start the turn." ~cli_path ~model:"gpt-fixture"
@@ -8519,7 +8504,6 @@ let raw_cost_rows ~base_path =
 
 let run_cost_ledger_turn ?(after_turn = ignore) ~base_path ~trace_id ~cli_path () =
   run_production_keeper_turn_with_projection
-    ~write_cost_ledger:true
     ~after_turn
     ~dynamic_context_for_tools:None
     ~http_requests:None
@@ -8898,7 +8882,7 @@ let test_production_dynamic_context_reaches_codex_instruction_wire ~project () =
          ]
          (fun cli_path ->
             match
-              run_production_keeper_turn_with_projection ~write_cost_ledger:false ~after_turn:ignore
+              run_production_keeper_turn_with_projection ~after_turn:ignore
                 ~dynamic_context_for_tools ~http_requests:None
                 ~turn_instructions:(Some turn_instructions)
                 ~base_path

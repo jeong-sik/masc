@@ -19,7 +19,7 @@ val create :
   turn_budget:int ->
   temperature:float ->
   turn_ctx_cell:Keeper_tool_call_log.turn_ctx_cell ->
-  trajectory:Trajectory.accumulator option ->
+  trajectory:Trajectory.accumulator ->
   accumulator:Keeper_run_tools_hook_accumulator.hook_accumulator ->
   requests:Keeper_turn_requests.t ->
   raw_trace:Keeper_turn_raw_trace.t ->

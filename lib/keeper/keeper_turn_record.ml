@@ -18,14 +18,11 @@ type t =
 
 (* The calls of the turn itself in the order they were made, then those made
    inside another call. *)
-let take_execution_ids ~trajectory accumulator =
+let take_execution_ids ~(trajectory : Trajectory.accumulator) accumulator =
   let called_by_the_turn =
-    match trajectory with
-    | None -> []
-    | Some (trajectory : Trajectory.accumulator) ->
-      List.rev trajectory.entries
-      |> List.filter_map (fun (entry : Trajectory.tool_call_entry) ->
-        Option.map Ids.Execution_id.of_string entry.execution_id)
+    List.rev trajectory.entries
+    |> List.filter_map (fun (entry : Trajectory.tool_call_entry) ->
+      Option.map Ids.Execution_id.of_string entry.execution_id)
   in
   Keeper_run_tools_hook_accumulator.take_execution_ids accumulator
     ~trajectory_execution_ids:called_by_the_turn

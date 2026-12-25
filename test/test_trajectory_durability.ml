@@ -234,6 +234,45 @@ let test_cancellation_after_write_keeps_acknowledgment () =
     ["committed-before-cancel"] (labels root "cancel-ack");
   (match T.flush_pending acc with B.Empty -> () | _ -> Alcotest.fail "committed row was retried")
 
+(* A record that is not sealed stays in memory with every call it holds. *)
+let test_every_end_of_a_run_seals_its_record () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_root @@ fun root ->
+  let config = Masc.Workspace.default_config root in
+  let meta =
+    match Masc_test_deps.meta_of_json_fixture (`Assoc ["name", `String "keeper"]) with
+    | Ok meta -> meta
+    | Error detail -> Alcotest.fail detail
+  in
+  let sealed_after end_run =
+    let opened = ref None in
+    end_run (fun ends ->
+      Masc.Keeper_turn_helpers.with_trajectory ~config ~meta (fun trajectory ->
+        opened := Some trajectory;
+        record trajectory "a-call";
+        ends ()));
+    match !opened with
+    | Some trajectory -> T.For_testing.finalized trajectory
+    | None -> Alcotest.fail "the run got no record"
+  in
+  Alcotest.(check bool) "a run that failed" true
+    (sealed_after (fun run ->
+       let (_ : Masc.Keeper_agent_result.turn_settlement) =
+         run (fun () ->
+           Masc.Keeper_agent_result.not_dispatched (Agent_core.Error.Internal "refused"))
+       in
+       ()));
+  Alcotest.(check bool) "a run that was stopped" true
+    (sealed_after (fun run ->
+       Eio.Fiber.first
+         (fun () ->
+           let (_ : Masc.Keeper_agent_result.turn_settlement) =
+             run (fun () -> Eio.Fiber.await_cancel ())
+           in
+           ())
+         ignore))
+
 let () = Alcotest.run "Trajectory durable ownership"
   ["failures", [
     Alcotest.test_case "prewrite callback and later turn" `Quick test_prewrite_callback_and_later_turn;
@@ -243,4 +282,5 @@ let () = Alcotest.run "Trajectory durable ownership"
     Alcotest.test_case "existing incomplete tail" `Quick test_incomplete_existing_tail_is_preserved;
     Alcotest.test_case "concurrent accepted FIFO" `Quick test_concurrent_enqueue_during_actual_transaction;
     Alcotest.test_case "cancel after fsync retains acknowledgment" `Quick test_cancellation_after_write_keeps_acknowledgment;
+    Alcotest.test_case "every end of a run seals its record" `Quick test_every_end_of_a_run_seals_its_record;
   ]]

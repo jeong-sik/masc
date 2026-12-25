@@ -128,7 +128,7 @@ val task_for_usage : meta:Keeper_meta_contract.keeper_meta -> string option
 
 val emit_client_usage_report :
   ?operation_id:Keeper_operation_id.t ->
-  trajectory_acc:Trajectory.accumulator option ->
+  masc_root:string ->
   task_id:string option ->
   agent_name:string ->
   trace_id:string ->
@@ -138,8 +138,7 @@ val emit_client_usage_report :
   unit
 (** Append one raw cost-ledger row for a usage report an official client
     sent on its own stream, under the scope the client reports in, keyed by
-    the client turn and conversation it names. Writes nothing without a
-    trajectory accumulator, as [AfterTurn] does. *)
+    the client turn and conversation it names. *)
 
 val broadcast_resolved_turn_complete :
   keeper_name:string ->

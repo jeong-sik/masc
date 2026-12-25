@@ -699,7 +699,6 @@ let run_keeper_cycle
                       base_dir
                       (Keeper_id.Trace_id.to_string meta.runtime.trace_id))
                in
-               let trajectory_acc = create_trajectory_acc ~config ~meta in
                (* One carrier per cycle. The pre-request hook
                   writes the effective turn policy here; the decision records
                   below read the same cell, so a concurrent run of this keeper
@@ -880,7 +879,6 @@ let run_keeper_cycle
                          ; skill_snapshot
                          ; tool_authority
                          ; shared_context
-                         ; trajectory_acc
                          ; deferred_runtime_lane
                          ; on_deferred_runtime_consumed
                          }
@@ -972,11 +970,6 @@ let run_keeper_cycle
                      Cleanup has drained tools and emitted Cancelled.
                      Surface as Ok so the
                      keeper cycle does not enter failure processing. *)
-                  finalize_trajectory_acc
-                    ~config
-                    ~keeper_name:meta.name
-                    trajectory_acc
-                    (Trajectory.Gated "input_required");
                   Otel_metric_store.inc_counter
                     Keeper_metrics.(to_string Turns)
                     ~labels:[ "keeper", meta.name; "outcome", "input_required" ]
@@ -1012,11 +1005,6 @@ let run_keeper_cycle
                    with
                    | Error missing_err -> Error missing_err, turn_state
                    | Ok final_execution ->
-                     finalize_trajectory_acc
-                       ~config
-                       ~keeper_name:meta.name
-                       trajectory_acc
-                       (Trajectory.Failed (Agent_core.Error.to_string err));
                   let e_str = Agent_core.Error.to_string err in
                   (* Route the failure (total over core_error). A provider's
                      dated quota refusal whose next dispatch waits is a rest,
@@ -1383,11 +1371,6 @@ let run_keeper_cycle
                    with
                    | Error missing_err -> Error missing_err, turn_state
                    | Ok final_execution ->
-                     finalize_trajectory_acc
-                          ~config
-                          ~keeper_name:meta.name
-                          trajectory_acc
-                          Trajectory.Completed;
                   (* Only the success handler can complete the audit. It
                      retains a prefix if a tool return is missing. *)
                   let success =

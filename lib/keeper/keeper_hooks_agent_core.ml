@@ -198,15 +198,14 @@ let raw_row_written = function
    observation under the scope the client reports it in, keyed by the
    official turn the client is running and the client's own identity for it.
    It is written when the report arrives, so a turn that later fails keeps
-   what the client already reported. Without a trajectory accumulator no row
-   is written, the same rule [AfterTurn] follows. *)
+   what the client already reported. *)
 let task_for_usage ~(meta : Keeper_meta_contract.keeper_meta) =
   Option.map Keeper_id.Task_id.to_string meta.current_task_id
 ;;
 
 let emit_client_usage_report
     ?operation_id
-    ~(trajectory_acc : Trajectory.accumulator option)
+    ~masc_root
     ~task_id
     ~agent_name
     ~trace_id
@@ -227,33 +226,30 @@ let emit_client_usage_report
     | Keeper_client_usage_report.Count_replaced ->
       Agent_core.Types.zero_api_usage, None, None
   in
-  match trajectory_acc with
-  | None -> ()
-  | Some acc ->
-    raw_row_written
-    @@ emit_cost_event
-      ?operation_id
-      ~masc_root:acc.masc_root
-      ~agent_name
-      ~task_id
-      ~trace_id
-      ~keeper_turn_id
-      ~agent_core_turn_ordinal:report.official_turn
-      ~model:report.model
-      ~usage_projection:(Cost_ledger.Raw_observation report.usage_scope)
-      ~response_id:report.response_id
-      ~conversation:(report.conversation_id, report.position)
-      ~spend_observation:(Keeper_spend_observation.Client_report report)
-      ?vendor_total_tokens:report.vendor_total_tokens
-      ?runtime_attempt
-      ~input_tokens:usage.input_tokens
-      ~output_tokens:usage.output_tokens
-      ~cost_usd:usage.cost_usd
-      ~usage_missing:(usage_missing_of_usage (Some usage))
-      ?cache_creation_input_tokens
-      ?cache_read_input_tokens
-      ~usage_trust:(classify_usage_trust ~usage ())
-      ()
+  raw_row_written
+  @@ emit_cost_event
+    ?operation_id
+    ~masc_root
+    ~agent_name
+    ~task_id
+    ~trace_id
+    ~keeper_turn_id
+    ~agent_core_turn_ordinal:report.official_turn
+    ~model:report.model
+    ~usage_projection:(Cost_ledger.Raw_observation report.usage_scope)
+    ~response_id:report.response_id
+    ~conversation:(report.conversation_id, report.position)
+    ~spend_observation:(Keeper_spend_observation.Client_report report)
+    ?vendor_total_tokens:report.vendor_total_tokens
+    ?runtime_attempt
+    ~input_tokens:usage.input_tokens
+    ~output_tokens:usage.output_tokens
+    ~cost_usd:usage.cost_usd
+    ~usage_missing:(usage_missing_of_usage (Some usage))
+    ?cache_creation_input_tokens
+    ?cache_read_input_tokens
+    ~usage_trust:(classify_usage_trust ~usage ())
+    ()
 
 type tool_stream_observation =
   | Runtime_attempt_started of

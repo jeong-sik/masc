@@ -135,7 +135,8 @@ OBJ = {"type": "object", "properties": {}, "additionalProperties": True}
 CALL = closed({"tool": STR, "arguments": OBJ, "caller": OBJ, "webhook_event_id": STR}, ("tool", "arguments", "caller"))
 OPERATOR = closed({"tool": STR, "arguments": OBJ}, ("tool", "arguments"))
 
-# Strictly pure read-only tools (zero database writes or side effects).
+# Tools that only read. What the caller gave is neither stored nor sent out. A read can bring forward
+# a write that the station's clock makes anyway, such as ending an introduction whose song may not repeat.
 # radio_search and radio_media are excluded because search/register mutate persistent catalogs.
 READ_TOOLS = {"radio_scripts", "radio_status", "radio_requests", "radio_inbox", "radio_listeners"}
 LISTENER_HOURS_DEFAULT = 24

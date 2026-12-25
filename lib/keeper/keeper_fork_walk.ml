@@ -87,8 +87,12 @@ let execute ~workspace ~recheck ~system_prompt ~goal (input : Fork.input) =
 ;;
 
 let run ~base_path ~config_dir ~recheck input =
-  let* system_prompt = reject (prompt input) in
-  let* goal = reject (goal ~base_path input) in
+  (* The room's earlier conversation is read, decoded and written into the goal:
+     one job on a worker. *)
+  let* system_prompt, goal = reject (Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    let* system_prompt = prompt input in
+    let* goal = goal ~base_path input in
+    Ok (system_prompt, goal))) in
   let* base = reject (Walk.base (Forks {base_path}) ~walk_id:(Fork.id input)) in
   let use workspace =
     let* () = recheck () in

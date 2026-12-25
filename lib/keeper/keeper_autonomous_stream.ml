@@ -57,13 +57,17 @@ let create ~sw ~base_path ~keeper_name ~turn_ref = Eio.Cancel.protect (fun () ->
       Log.Keeper.error ~keeper_name "autonomous stream journal unavailable: %s" detail;
       None
     | Ok first_seq ->
-      let public (published : Events.published) =
+      let public redaction (published : Events.published) =
         { published with event =
             Events.mask_approval_values redaction published.event
             |> Events.public_content
                  ~redact_text:(Keeper_secret_redaction.redact_text redaction) } in
+      (* One worker job masks the batch, encodes its lines and appends them:
+         an event can hold a whole tool result. *)
       let record batch =
-        Journal.append_batch journal (List.map public batch);
+        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+          let redaction = Keeper_secret_redaction.copy_for_current_domain redaction in
+          Journal.append_batch journal (List.map (public redaction) batch));
         (* Only the reader following this turn's journal hears the append; no
            observer is told (RFC an-idle-tui-receives-only-changes-it-draws T3). *)
         Eio.Condition.broadcast grew in

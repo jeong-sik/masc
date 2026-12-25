@@ -66,6 +66,7 @@ let exact_transcript_row_json line =
   | exception Yojson.Json_error detail -> Error detail
 
 let load_turn_transcript_result ~base_dir ~keeper_name ~turn_ref =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
   let path = chat_path ~base_dir ~keeper_name in
   let redaction = redaction_for ~base_dir ~keeper_name in

@@ -540,8 +540,9 @@ let record_batch recorder batch =
 
    Protected: a batch is off the queue while it is written, and an interrupt
    that dropped it would leave a hole in the journal under the events that
-   follow. The loop still ends. The one thing it waits for besides the disk is
-   room in the bus, and a reader either takes or says {!reader_gone}. *)
+   follow. The loop still ends. Besides the disk it waits for a worker of the
+   pool, which outlives every turn, and for room in the bus, and a reader
+   either takes or says {!reader_gone}. *)
 let settle_waiting t recorder =
   t.settling <- true;
   Fun.protect

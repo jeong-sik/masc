@@ -336,6 +336,10 @@ let scope review =
 let still_asked review answered =
   let turn = review.turn in
   let grant = { Law.granted_record = review.writers; granted_principal = turn.principal } in
+  (* Resolved before the record and the accounts are read: finding a Slack
+     message's thread reads the chat file and waits, and the accounts must be
+     current when the answer is given. *)
+  let target = Result.to_option (review.resolve ()) in
   let current = record turn in
   (* A revocation invalidates the question, even if the reviewer still manages this Keeper. *)
   let snapshot = lazy (facts turn) in
@@ -349,7 +353,7 @@ let still_asked review answered =
     else if not
               (Law.grant_applies Person.equal String.equal (Writer.managers facts)
                  (account_fact facts) grant current turn.principal
-               && Target.still_applies review.target (Result.to_option (review.resolve ())))
+               && Target.still_applies review.target target)
     then Registry.Obsolete
     else answered turn ~record:current ~facts
 ;;

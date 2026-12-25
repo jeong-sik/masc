@@ -25,10 +25,32 @@ let with_workspace f =
     (fun () -> f base_path)
 
 (* A bus records through a switch, so a test that opens one runs in one. *)
-let with_bus_workspace f =
+let with_bus_env f =
   with_workspace @@ fun base_path ->
-  Eio_main.run @@ fun _env ->
-  Eio.Switch.run @@ fun sw -> f ~sw ~base_path
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw -> f ~env ~sw ~base_path
+
+let with_bus_workspace f = with_bus_env (fun ~env:_ ~sw ~base_path -> f ~sw ~base_path)
+
+let journal_pool_jobs () =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+    String.ends_with ~suffix:"create_operation_event_bus.journal_batch"
+      (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+
+let with_bus_workspace_and_worker f =
+  with_bus_env @@ fun ~env ~sw ~base_path ->
+  Eio_guard.enable ();
+  Fun.protect ~finally:Eio_guard.disable @@ fun () ->
+  Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  let before = journal_pool_jobs () in
+  f ~sw ~base_path;
+  check bool "the worker wrote the journal" true (journal_pool_jobs () > before)
 
 let append_event journal ~seq ~ts event = Journal.append_batch journal [ { Journal.seq; ts; event } ]
 
@@ -1698,8 +1720,8 @@ let test_a_large_batch_leaves_a_reading_observer_connected () =
   check bool "the observer is still connected" true (Sse.exists session_id);
   check bool "it took a frame for every piece" true (!taken >= pieces)
 
-let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
-  with_bus_workspace @@ fun ~sw ~base_path ->
+let test_connector_bus_streams_live_observer_events_and_redacts_secrets with_bus () =
+  with_bus @@ fun ~sw ~base_path ->
   let keeper_name = "connector-live" in
   let secret = "connector-super-secret-token-999" in
   let secret_file =
@@ -1782,6 +1804,11 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
   check string "text delta is redacted" "answer [REDACTED]"
     (text_frame |> member "ag_ui_event" |> member "delta" |> to_string);
   check int "live sink receives the same 12 projected frames" 12 (List.length !sink_received);
+  List.iter (fun entry ->
+    check bool "a journal row never holds the secret" false
+      (Astring.String.is_infix ~affix:secret
+         (Yojson.Safe.to_string (Journal.journaled_event_to_json entry))))
+    (read_journal ~base_path ~keeper_name ~operation_id:op_str);
   (* Also verify Slack, Telegram, iMessage, and Keeper delegation emit live frames. *)
   List.iter (fun (label, channel) ->
     let id_str = "op-" ^ label in
@@ -2180,7 +2207,11 @@ let () =
         ; test_case "projection mode covers every continuation channel" `Quick
             test_projection_mode_covers_every_continuation_channel
         ; test_case "connector bus streams live observer events and redacts secrets" `Quick
-            test_connector_bus_streams_live_observer_events_and_redacts_secrets
+            (test_connector_bus_streams_live_observer_events_and_redacts_secrets
+               with_bus_workspace)
+        ; test_case "a worker masks and journals what the connector bus streams" `Quick
+            (test_connector_bus_streams_live_observer_events_and_redacts_secrets
+               with_bus_workspace_and_worker)
         ; test_case "a large batch leaves a reading observer connected" `Quick
             test_a_large_batch_leaves_a_reading_observer_connected
         ; test_case "connector bus projects batch members and settles interruption" `Quick

@@ -30,26 +30,34 @@ let between ~shown ~next =
          || Raw.has_links shown || Raw.has_links next);
   }
 
-let link_uri grid idx = Cell_grid.hyperlink_uri grid (Raw.link_id_at grid idx)
+(* Read once: through [Cell_grid.Raw] they would be loaded again for every
+   cell. *)
+let glyph_extra_flag = Raw.glyph_extra_flag
+let style_has_link_bit = Raw.style_has_link_bit
+
+let extra_text_differs t idx =
+  not (String.equal (Raw.extra_utf8_at t.shown idx) (Raw.extra_utf8_at t.next idx))
+
+let link_differs t idx =
+  let shown = Raw.link_id_at t.shown idx in
+  let next = Raw.link_id_at t.next idx in
+  shown <> next
+  || not
+       (Option.equal String.equal
+          (Cell_grid.hyperlink_uri t.shown shown)
+          (Cell_grid.hyperlink_uri t.next next))
 
 let[@inline] differs t idx =
   let glyph = Ba1.unsafe_get t.shown_glyphs idx in
   let style = Ba1.unsafe_get t.shown_styles idx in
   glyph <> Ba1.unsafe_get t.next_glyphs idx
   || style <> Ba1.unsafe_get t.next_styles idx
-  || glyph land Raw.glyph_extra_flag <> 0
-     && not
-          (String.equal
-             (Raw.extra_utf8_at t.shown idx)
-             (Raw.extra_utf8_at t.next idx))
-  || style land Raw.style_has_link_bit <> 0
-     && (Raw.link_id_at t.shown idx <> Raw.link_id_at t.next idx
-         || not
-              (Option.equal String.equal (link_uri t.shown idx)
-                 (link_uri t.next idx)))
+  || (not t.plain)
+     && ((glyph land glyph_extra_flag <> 0 && extra_text_differs t idx)
+         || (style land style_has_link_bit <> 0 && link_differs t idx))
 
-(* Four cells a step. On 10,000 equal cells this took 7 to 10 us, one cell a
-   step 11 to 13 us, and [next_with_text] 22 to 32 us (Apple M3 Max). *)
+(* Four cells a step. On 10,000 equal cells this took 7 to 10 us, and one cell
+   a step 11 to 13 us (Apple M3 Max). *)
 let rec next_plain (f_glyphs : Raw.int_buf) (b_glyphs : Raw.int_buf)
     (f_styles : Raw.int_buf) (b_styles : Raw.int_buf) idx n =
   if idx + 4 <= n then

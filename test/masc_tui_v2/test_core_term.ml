@@ -601,7 +601,7 @@ module Screen = struct
     | 'K', _ ->
         for x = t.x to t.cols - 1 do
           blank_other_half t x;
-          set t x { plain with bg = t.pen.bg }
+          set t x { plain with bg = t.pen.bg; link = t.pen.link }
         done
     | ('h' | 'l'), _ when String.starts_with ~prefix:"?" params -> ()
     | _ -> Alcotest.failf "unknown control %s%c" params final

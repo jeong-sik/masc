@@ -8,6 +8,7 @@ import { h } from '../lib/html'
 import { currentRoute, navigate, resetRouterForTests } from '../routes/router'
 import { makeSignedInSession } from '../test-support/auth-session'
 import { gqlKeeperAsk, gqlKeeperAsksListData, isKeeperAsksOpenRead } from '../test-support/gate-graphql'
+import { stillClock } from '../test-support/still-clock'
 import { FastApprovalStrip } from './fast-approval-strip'
 import {
   pendingApprovals,
@@ -540,6 +541,7 @@ describe('a question on the line under the top bar', () => {
     await show(ask())
     const panel = await openForm()
     await press(button('배포', panel))
+    const clock = stillClock()
     act(() => {
       pendingApprovals.value = [{
         approvalId: 'ap-1', keeper: 'librarian', toolCallId: 'tc-1', tool: 'bash', args: '{}', question: 'Run it?',
@@ -549,6 +551,7 @@ describe('a question on the line under the top bar', () => {
     })
     expect(line()?.textContent).toContain('bash')
     expect(form()).toBe(panel)
+    clock.pass(1_000)
 
     await key(panel, { key: 'y', code: 'KeyY' })
     expect(posted).toEqual([])

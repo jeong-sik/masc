@@ -97,6 +97,7 @@ import {
   isScheduledAutomationPageRead,
 } from '../test-support/gate-graphql'
 import { makePendingAsk } from '../test-support/pending-ask'
+import { stillClock } from '../test-support/still-clock'
 import { resetRelayEnvironmentForTest } from '../core/relay-environment'
 
 const AUTH_METHODS = { google: true, github: true, local_operator: false } as const
@@ -2171,11 +2172,14 @@ describe('Proposal A+ Shell components', () => {
       revision: 'rev-1',
     }
     pendingApprovals.value = [baseApproval]
+    const clock = stillClock()
 
     await act(async () => {
       render(h(FastApprovalStrip, {}), { container })
     })
     expect(container.querySelector('.tla')?.getAttribute('data-locked')).toBe('false')
+
+    clock.pass(1_000)
 
     // Failed decision surfaces error toast
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(

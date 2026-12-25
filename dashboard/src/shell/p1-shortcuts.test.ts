@@ -6,6 +6,7 @@ import { QuickPeekDrawer } from '../components/primitives/quick-peek-drawer'
 import { activeWorkspaceId, authSession, resetAuthStateForTests } from '../core/auth'
 import { makeSignedInSession, makeSignedOutSession } from '../test-support/auth-session'
 import { makePendingAsk } from '../test-support/pending-ask'
+import { stillClock } from '../test-support/still-clock'
 import { App, cycleWorkspaceSubtab, focusCurrentSearchInput } from '../app'
 import { resetRouterForTests, currentRoute } from '../routes/router'
 import { useKeyboardListNav } from '../lib/use-keyboard-list-nav'
@@ -83,6 +84,7 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
       },
     ]
 
+    const clock = stillClock()
     const view = render(html`
       <div>
         <input data-testid="composer" />
@@ -92,8 +94,9 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     await act(async () => {
       await Promise.resolve()
     })
+    clock.pass(1_000)
 
-    // Shift+Y works when not typing (matches uppercase <kbd>Y</kbd> and TUI).
+    // Shift+Y is Y.
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Y', code: 'KeyY', shiftKey: true, bubbles: true }))
       await Promise.resolve()
@@ -155,6 +158,7 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     ['Y', 'approve', { shiftKey: true }],
     ['N', 'deny', { altKey: true }],
   ])('answers one approval for one press of %s, however long the key is held', async (key, decision, modifier) => {
+    const clock = stillClock()
     const answered = threeWait()
     render(html`<${FastApprovalStrip} />`)
     const press = async (repeat: boolean) => {
@@ -165,9 +169,16 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
       })
       return left
     }
+    clock.pass(1_000)
+    await press(false)
+    // The next approval has the key now, and a press this soon was aimed at the one before it.
+    clock.pass(400)
     await press(false)
     const left: boolean[] = []
-    for (let i = 0; i < 3; i++) left.push(await press(true))
+    for (let i = 0; i < 3; i++) {
+      clock.pass(1_000)
+      left.push(await press(true))
+    }
     expect(answered).toEqual([`appr-1 ${decision}`])
     // The repeats are taken all the same, so that they type nothing into a field.
     expect(left).toEqual([false, false, false])
@@ -179,22 +190,42 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     ['승인 Y', 'approve'],
     ['거절 N', 'deny'],
   ])('answers one approval for one press of the button %s', async (name, decision) => {
+    const clock = stillClock()
     const answered = threeWait()
     const view = render(html`<${FastApprovalStrip} />`)
     const button = () => view.getByRole('button', { name })
-    const click = (detail: number) => act(async () => {
-      fireEvent.click(button(), { detail })
+    const click = () => act(async () => {
+      fireEvent.click(button())
       await Promise.resolve()
     })
-    await click(1)
+    clock.pass(1_000)
+    await click()
     // The next approval has the button by the second click of a double one.
-    await click(2)
+    clock.pass(400)
+    await click()
     expect(answered).toEqual([`appr-1 ${decision}`])
-    await click(1)
+    clock.pass(200)
+    await click()
     expect(answered).toEqual([`appr-1 ${decision}`, `appr-2 ${decision}`])
     // Enter clicks the button. The repeats of a held one would click it for the approvals behind.
     expect(fireEvent.keyDown(button(), { key: 'Enter' })).toBe(true)
     expect(fireEvent.keyDown(button(), { key: 'Enter', repeat: true })).toBe(false)
+  })
+
+  it('hears a Korean keyboard only with Shift, and no other letter that lies where Y does', async () => {
+    const clock = stillClock()
+    const answered = threeWait()
+    render(html`<${FastApprovalStrip} />`)
+    clock.pass(1_000)
+    const key = (init: KeyboardEventInit) => act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, ...init }))
+      await Promise.resolve()
+    })
+    await key({ key: 'ㅛ', code: 'KeyY' })
+    await key({ key: 'F', code: 'KeyY', shiftKey: true }) // Dvorak
+    expect(answered).toEqual([])
+    await key({ key: 'ㅛ', code: 'KeyY', shiftKey: true })
+    expect(answered).toEqual(['appr-1 approve'])
   })
 
   it('QuickPeekDrawer yields Escape to foreground aria-modal dialogs and CommandPalette closes via window Escape', async () => {
@@ -327,8 +358,10 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
 
     pendingApprovals.value = [wait, { ...wait, approvalId: 'apr-rbac-2', viewerCanAnswer: true }]
     authSession.value = makeSignedInSession({ role: 'worker', workspaceId: activeWorkspaceId.peek() })
+    const clock = stillClock()
     const owner = render(html`<${FastApprovalStrip} onNavigate=${vi.fn()} />`)
     expect(owner.container.querySelector(locked)).toBeNull()
+    clock.pass(1_000)
     await press('y')
     expect(submitMock).toHaveBeenCalledTimes(1)
     expect(submitMock.mock.calls[0]![0]).toMatchObject({ approvalId: 'apr-rbac-2' })

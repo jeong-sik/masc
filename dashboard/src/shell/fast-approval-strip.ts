@@ -7,6 +7,7 @@
  *   `(workspace_id, keeper, request_id, revision)` and auto-locking on revision or epoch drift.
  * - A question is answered here (`ask-strip.ts`). A phone answers it in the Inbox.
  * - Supports `[Y]` Approve, `[N]` Deny, `[Shift+J]` open the question or the Inbox (`Alt+Y` / `Alt+N` / `Alt+J` while typing).
+ *   A decision never lands on a request that has just taken the place of another.
  */
 
 import { html } from '../lib/html'
@@ -20,6 +21,7 @@ import {
 import { KeeperBadge } from '../components/keeper-badge'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../lib/copy'
 import { isDismissEscape, isEditableTarget, preventRepeatedEnter } from '../lib/keyboard'
+import { useSettled } from '../lib/settled-press'
 import {
   activeWorkspaceId,
   sessionEpoch,
@@ -119,6 +121,13 @@ export function FastApprovalStrip(): ReactElement | null {
       })
   }
 
+  // The next request takes the place of an answered one at once, and the first one comes under a resting hand.
+  const settled = useSettled(headApproval?.approvalId ?? '')
+  const decide = (approval: PendingApprovalItem, decision: 'approve' | 'deny') => {
+    if (settled()) submitDecision(approval, decision)
+    else pushShellToast('요청이 방금 바뀌어 누른 것을 받지 않았습니다. 확인하고 다시 누르세요.', 'warning')
+  }
+
   const empty = !headApproval && !headAsk && !headGate && !headGoalConfirm
 
   useEffect(() => {
@@ -133,7 +142,10 @@ export function FastApprovalStrip(): ReactElement | null {
         : event.code === 'KeyN' ? 'n'
         : event.code === 'KeyJ' ? 'j'
         : ''
-      const key = event.altKey && codeKey ? codeKey : event.key.toLowerCase()
+      // A Korean keyboard gives ㅛ for Y. With Shift it counts by its place, as Shift+J does. Alone it does not, so
+      // that Korean typed outside a field decides nothing.
+      const byPlace = event.altKey || (event.shiftKey && !/^[a-z]$/i.test(event.key))
+      const key = byPlace && codeKey ? codeKey : event.key.toLowerCase()
       const typing = isEditableTarget(event.target)
 
       // An Escape pressed in the side drawer closes the drawer.
@@ -170,13 +182,10 @@ export function FastApprovalStrip(): ReactElement | null {
         || submittingRef.current === headApproval.approvalId
       ) return
 
-      if (key === 'y') {
-        event.preventDefault()
-        submitDecision(headApproval, 'approve')
-      } else if (key === 'n') {
-        event.preventDefault()
-        submitDecision(headApproval, 'deny')
-      }
+      if (key !== 'y' && key !== 'n') return
+      event.preventDefault()
+      // A held key is one press.
+      if (!event.repeat) decide(headApproval, key === 'y' ? 'approve' : 'deny')
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -240,7 +249,7 @@ export function FastApprovalStrip(): ReactElement | null {
                       type="button"
                       className="btn-primary ap-fast-btn"
                       disabled=${lockState.locked || busy}
-                      onClick=${() => submitDecision(approval, 'approve')}
+                      onClick=${() => decide(approval, 'approve')}
                     >
                       승인${!mobile && html` <kbd className="ap-kbd">Y</kbd>`}
                     </button>
@@ -248,7 +257,7 @@ export function FastApprovalStrip(): ReactElement | null {
                       type="button"
                       className="btn-ghost ap-fast-btn ap-fast-deny"
                       disabled=${lockState.locked || busy}
-                      onClick=${() => submitDecision(approval, 'deny')}
+                      onClick=${() => decide(approval, 'deny')}
                     >
                       거절${!mobile && html` <kbd className="ap-kbd">N</kbd>`}
                     </button>

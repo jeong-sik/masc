@@ -124,12 +124,6 @@ let unattributed_reason_of_event = function
   | Candle_event.No_related_keepers _ -> Cur_no_related_keepers
   | Candle_event.Window_released -> Cur_window_released
 
-let unattributed_reason_of_goal_obs = function
-  | Candle_goal_observation.No_candidates -> Cur_no_candidates
-  | Candle_goal_observation.All_unrelated -> Cur_all_unrelated
-  | Candle_goal_observation.No_related_keepers -> Cur_no_related_keepers
-  | Candle_goal_observation.Window_released -> Cur_window_released
-
 type event_kind =
   | Cek_half_life_set
   | Cek_snapshot
@@ -246,8 +240,7 @@ type event_view =
   }
 
 type ledger_ready_view =
-  { lr_generated_at_unix : float
-  ; lr_ledger_state : ledger_state
+  { lr_ledger_state : ledger_state
   ; lr_total_events : int
   ; lr_balance_error : string option
   ; lr_policy : policy_view
@@ -703,8 +696,7 @@ let read_candle_ledger { cfg; ledger; now } ~limit ~keeper =
                    })
       in
       Ledger_ready
-        { lr_generated_at_unix = now
-        ; lr_ledger_state = ledger_state
+        { lr_ledger_state = ledger_state
         ; lr_total_events = List.length events
         ; lr_balance_error = balance_error
         ; lr_policy = policy
@@ -770,42 +762,6 @@ let goal_payout_state_name = function
   | Gps_payout_failed -> "PAYOUT_FAILED"
   | Gps_inconsistent -> "INCONSISTENT"
 
-type goal_snapshot_state =
-  | Gss_matching
-  | Gss_missing
-  | Gss_conflicting
-[@@deriving enumerate]
-
-let goal_snapshot_state_name = function
-  | Gss_matching -> "MATCHING"
-  | Gss_missing -> "MISSING"
-  | Gss_conflicting -> "CONFLICTING"
-
-let goal_snapshot_state_of = function
-  | Candle_goal_observation.Snapshot_matching -> Gss_matching
-  | Candle_goal_observation.Snapshot_missing -> Gss_missing
-  | Candle_goal_observation.Snapshot_conflicting -> Gss_conflicting
-
-type goal_candidate_stage =
-  | Gcs_candidates_unrecorded
-  | Gcs_candidates_consistent
-  | Gcs_candidates_inconsistent
-  | Gcs_candidates_unchecked
-[@@deriving enumerate]
-
-let goal_candidate_stage_name = function
-  | Gcs_candidates_unrecorded -> "CANDIDATES_UNRECORDED"
-  | Gcs_candidates_consistent -> "CANDIDATES_CONSISTENT"
-  | Gcs_candidates_inconsistent -> "CANDIDATES_INCONSISTENT"
-  | Gcs_candidates_unchecked -> "CANDIDATES_UNCHECKED"
-
-let goal_candidate_stage_of = function
-  | Candle_goal_observation.Candidates_unrecorded -> Gcs_candidates_unrecorded
-  | Candle_goal_observation.Candidates_consistent -> Gcs_candidates_consistent
-  | Candle_goal_observation.Candidates_inconsistent ->
-      Gcs_candidates_inconsistent
-  | Candle_goal_observation.Candidates_unchecked -> Gcs_candidates_unchecked
-
 type goal_hold_origin =
   | Gho_stored
   | Gho_derived_candidates
@@ -818,41 +774,6 @@ let goal_hold_origin_name = function
 let goal_hold_origin_of = function
   | Candle_goal_observation.Stored -> Gho_stored
   | Candle_goal_observation.Derived_candidates -> Gho_derived_candidates
-
-type goal_issue_obs_state =
-  | Gios_complete
-  | Gios_snapshot_independent
-  | Gios_unavailable
-[@@deriving enumerate]
-
-let goal_issue_obs_state_name = function
-  | Gios_complete -> "COMPLETE"
-  | Gios_snapshot_independent -> "SNAPSHOT_INDEPENDENT"
-  | Gios_unavailable -> "UNAVAILABLE"
-
-type goal_window_issue_kind =
-  | Gwik_same_second
-  | Gwik_task_missing
-  | Gwik_task_unobserved
-  | Gwik_unfenced_nonterminal
-  | Gwik_reversed_window
-[@@deriving enumerate]
-
-let goal_window_issue_kind_name = function
-  | Gwik_same_second -> "SAME_SECOND"
-  | Gwik_task_missing -> "TASK_MISSING"
-  | Gwik_task_unobserved -> "TASK_UNOBSERVED"
-  | Gwik_unfenced_nonterminal -> "UNFENCED_NONTERMINAL"
-  | Gwik_reversed_window -> "REVERSED_WINDOW"
-
-type goal_window_boundary =
-  | Gwb_goal_created
-  | Gwb_human_confirmed
-[@@deriving enumerate]
-
-let goal_window_boundary_name = function
-  | Gwb_goal_created -> "GOAL_CREATED"
-  | Gwb_human_confirmed -> "HUMAN_CONFIRMED"
 
 type goal_observed_view =
   { go_goal_id : string
@@ -1301,11 +1222,7 @@ let make_fields (type ctx)
   let ledger_ready_typ =
     Schema.obj "CandleLedgerReady"
       ~fields:
-        [ Schema.field "generatedAtUnix"
-            ~typ:(Schema.non_null Schema.float)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : ledger_ready_view) -> r.lr_generated_at_unix)
-        ; Schema.field "ledgerState"
+        [ Schema.field "ledgerState"
             ~typ:(Schema.non_null ledger_state_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (r : ledger_ready_view) -> r.lr_ledger_state)
@@ -1377,20 +1294,6 @@ let make_fields (type ctx)
            (fun v -> Schema.enum_value (goal_payout_state_name v) ~value:v)
            all_of_goal_payout_state)
   in
-  let goal_snapshot_state_typ =
-    Schema.enum "GoalCandleSnapshotState"
-      ~values:
-        (List.map
-           (fun v -> Schema.enum_value (goal_snapshot_state_name v) ~value:v)
-           all_of_goal_snapshot_state)
-  in
-  let goal_candidate_stage_typ =
-    Schema.enum "GoalCandleCandidateStage"
-      ~values:
-        (List.map
-           (fun v -> Schema.enum_value (goal_candidate_stage_name v) ~value:v)
-           all_of_goal_candidate_stage)
-  in
   let goal_hold_origin_typ =
     Schema.enum "GoalCandleHoldOrigin"
       ~values:
@@ -1398,130 +1301,9 @@ let make_fields (type ctx)
            (fun v -> Schema.enum_value (goal_hold_origin_name v) ~value:v)
            all_of_goal_hold_origin)
   in
-  let goal_issue_obs_state_typ =
-    Schema.enum "GoalCandleIssueObservationState"
-      ~values:
-        (List.map
-           (fun v -> Schema.enum_value (goal_issue_obs_state_name v) ~value:v)
-           all_of_goal_issue_obs_state)
-  in
-  let goal_window_issue_kind_typ =
-    Schema.enum "GoalCandleWindowIssueKind"
-      ~values:
-        (List.map
-           (fun v ->
-             Schema.enum_value (goal_window_issue_kind_name v) ~value:v)
-           all_of_goal_window_issue_kind)
-  in
-  let goal_window_boundary_typ =
-    Schema.enum "GoalCandleWindowBoundary"
-      ~values:
-        (List.map
-           (fun v -> Schema.enum_value (goal_window_boundary_name v) ~value:v)
-           all_of_goal_window_boundary)
-  in
   let goal_execution_state_typ =
     Schema.enum "GoalCandleExecutionState"
       ~values:[ Schema.enum_value "NOT_OBSERVED" ~value:() ]
-  in
-  let goal_window_issue_typ =
-    Schema.obj "GoalCandleWindowIssue"
-      ~fields:
-        [ Schema.field "kind"
-            ~typ:(Schema.non_null goal_window_issue_kind_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (issue : Candle_payout.window_issue) ->
-              match issue with
-              | Candle_payout.Same_second _ -> Gwik_same_second
-              | Candle_payout.Task_missing _ -> Gwik_task_missing
-              | Candle_payout.Task_unobserved _ -> Gwik_task_unobserved
-              | Candle_payout.Unfenced_nonterminal _ ->
-                  Gwik_unfenced_nonterminal
-              | Candle_payout.Reversed_window _ -> Gwik_reversed_window)
-        ; Schema.field "taskId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (issue : Candle_payout.window_issue) ->
-              match issue with
-              | Candle_payout.Same_second { task_id; _ }
-              | Candle_payout.Task_missing { task_id }
-              | Candle_payout.Task_unobserved { task_id }
-              | Candle_payout.Unfenced_nonterminal { task_id } -> Some task_id
-              | Candle_payout.Reversed_window _ -> None)
-        ; Schema.field "boundary"
-            ~typ:goal_window_boundary_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (issue : Candle_payout.window_issue) ->
-              match issue with
-              | Candle_payout.Same_second
-                  { boundary = Candle_payout.Goal_created; _ } ->
-                  Some Gwb_goal_created
-              | Candle_payout.Same_second
-                  { boundary = Candle_payout.Human_confirmed; _ } ->
-                  Some Gwb_human_confirmed
-              | Candle_payout.Task_missing _
-              | Candle_payout.Task_unobserved _
-              | Candle_payout.Unfenced_nonterminal _
-              | Candle_payout.Reversed_window _ -> None)
-        ; Schema.field "completedAt"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (issue : Candle_payout.window_issue) ->
-              match issue with
-              | Candle_payout.Same_second { completed_at; _ } ->
-                  Some (Candle_time.to_rfc3339 completed_at)
-              | Candle_payout.Task_missing _
-              | Candle_payout.Task_unobserved _
-              | Candle_payout.Unfenced_nonterminal _
-              | Candle_payout.Reversed_window _ -> None)
-        ; Schema.field "goalCreatedAt"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (issue : Candle_payout.window_issue) ->
-              match issue with
-              | Candle_payout.Reversed_window { goal_created_at; _ } ->
-                  Some (Candle_time.to_rfc3339 goal_created_at)
-              | Candle_payout.Same_second _
-              | Candle_payout.Task_missing _
-              | Candle_payout.Task_unobserved _
-              | Candle_payout.Unfenced_nonterminal _ -> None)
-        ; Schema.field "confirmedAt"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (issue : Candle_payout.window_issue) ->
-              match issue with
-              | Candle_payout.Reversed_window { confirmed_at; _ } ->
-                  Some (Candle_time.to_rfc3339 confirmed_at)
-              | Candle_payout.Same_second _
-              | Candle_payout.Task_missing _
-              | Candle_payout.Task_unobserved _
-              | Candle_payout.Unfenced_nonterminal _ -> None)
-        ]
-  in
-  let goal_issue_obs_typ =
-    Schema.obj "GoalCandleIssueObservation"
-      ~fields:
-        [ Schema.field "state"
-            ~typ:(Schema.non_null goal_issue_obs_state_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (obs : Candle_goal_observation.issue_observation) ->
-              match obs with
-              | Candle_goal_observation.Complete_issues _ -> Gios_complete
-              | Candle_goal_observation.Snapshot_independent_issues _ ->
-                  Gios_snapshot_independent
-              | Candle_goal_observation.Issues_unavailable -> Gios_unavailable)
-        ; Schema.field "entries"
-            ~typ:
-              (Schema.non_null
-                 (Schema.list (Schema.non_null goal_window_issue_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (obs : Candle_goal_observation.issue_observation) ->
-              match obs with
-              | Candle_goal_observation.Complete_issues entries
-              | Candle_goal_observation.Snapshot_independent_issues entries ->
-                  entries
-              | Candle_goal_observation.Issues_unavailable -> [])
-        ]
   in
   let goal_payout_typ =
     Schema.obj "GoalCandlePayout"
@@ -1565,32 +1347,6 @@ let make_fields (type ctx)
                   Some identity.verification_run_id
               | Candle_goal_observation.No_recorded_obligation
               | Candle_goal_observation.Inconsistent -> None)
-        ; Schema.field "snapshot"
-            ~typ:goal_snapshot_state_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : Candle_goal_observation.payout) ->
-              match p with
-              | Candle_goal_observation.Owed { snapshot; _ }
-              | Candle_goal_observation.Held { snapshot; _ } ->
-                  Some (goal_snapshot_state_of snapshot)
-              | Candle_goal_observation.No_recorded_obligation
-              | Candle_goal_observation.Paid _
-              | Candle_goal_observation.Unattributed _
-              | Candle_goal_observation.Payout_failed _
-              | Candle_goal_observation.Inconsistent -> None)
-        ; Schema.field "stage"
-            ~typ:goal_candidate_stage_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : Candle_goal_observation.payout) ->
-              match p with
-              | Candle_goal_observation.Owed { stage; _ } ->
-                  Some (goal_candidate_stage_of stage)
-              | Candle_goal_observation.No_recorded_obligation
-              | Candle_goal_observation.Held _
-              | Candle_goal_observation.Paid _
-              | Candle_goal_observation.Unattributed _
-              | Candle_goal_observation.Payout_failed _
-              | Candle_goal_observation.Inconsistent -> None)
         ; Schema.field "origin"
             ~typ:goal_hold_origin_typ
             ~args:Arg.[]
@@ -1603,76 +1359,6 @@ let make_fields (type ctx)
               | Candle_goal_observation.Paid _
               | Candle_goal_observation.Unattributed _
               | Candle_goal_observation.Payout_failed _
-              | Candle_goal_observation.Inconsistent -> None)
-        ; Schema.field "issues"
-            ~typ:goal_issue_obs_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : Candle_goal_observation.payout) ->
-              match p with
-              | Candle_goal_observation.Held { issues; _ } -> Some issues
-              | Candle_goal_observation.No_recorded_obligation
-              | Candle_goal_observation.Owed _
-              | Candle_goal_observation.Paid _
-              | Candle_goal_observation.Unattributed _
-              | Candle_goal_observation.Payout_failed _
-              | Candle_goal_observation.Inconsistent -> None)
-        ; Schema.field "recordedAt"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : Candle_goal_observation.payout) ->
-              match p with
-              | Candle_goal_observation.Paid { recorded_at; _ }
-              | Candle_goal_observation.Unattributed { recorded_at; _ } ->
-                  Some (Candle_time.to_rfc3339 recorded_at)
-              | Candle_goal_observation.No_recorded_obligation
-              | Candle_goal_observation.Owed _
-              | Candle_goal_observation.Held _
-              | Candle_goal_observation.Payout_failed _
-              | Candle_goal_observation.Inconsistent -> None)
-        ; Schema.field "allocations"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null allocation_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : Candle_goal_observation.payout) ->
-              match p with
-              | Candle_goal_observation.Paid { allocations; _ } ->
-                  List.map
-                    (fun (a : Candle_goal_observation.allocation) ->
-                      { al_keeper = a.keeper
-                      ; al_amount_milli = string_of_int a.amount_milli
-                      ; al_weight = a.weight
-                      })
-                    allocations
-              | Candle_goal_observation.No_recorded_obligation
-              | Candle_goal_observation.Owed _
-              | Candle_goal_observation.Held _
-              | Candle_goal_observation.Unattributed _
-              | Candle_goal_observation.Payout_failed _
-              | Candle_goal_observation.Inconsistent -> [])
-        ; Schema.field "unattributedReason"
-            ~typ:unattributed_reason_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : Candle_goal_observation.payout) ->
-              match p with
-              | Candle_goal_observation.Unattributed { reason; _ } ->
-                  Some (unattributed_reason_of_goal_obs reason)
-              | Candle_goal_observation.No_recorded_obligation
-              | Candle_goal_observation.Owed _
-              | Candle_goal_observation.Held _
-              | Candle_goal_observation.Paid _
-              | Candle_goal_observation.Payout_failed _
-              | Candle_goal_observation.Inconsistent -> None)
-        ; Schema.field "failureReason"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : Candle_goal_observation.payout) ->
-              match p with
-              | Candle_goal_observation.Payout_failed { reason; _ } ->
-                  Some (Candle_goal_observation.failure_reason_text reason)
-              | Candle_goal_observation.No_recorded_obligation
-              | Candle_goal_observation.Owed _
-              | Candle_goal_observation.Held _
-              | Candle_goal_observation.Paid _
-              | Candle_goal_observation.Unattributed _
               | Candle_goal_observation.Inconsistent -> None)
         ]
   in

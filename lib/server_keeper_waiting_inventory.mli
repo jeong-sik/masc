@@ -126,12 +126,10 @@ type waiting_row =
   }
 
 type keeper_turn_waiting =
-  { keeper_name : string
-  ; state : keeper_state
+  { state : keeper_state
   ; waiting_count : int
   ; state_holding_count : int
   ; sources : (string * int) list
-  ; since : float option
   ; due_at : float option
   ; waiting_heads : waiting_row list
   }
@@ -214,5 +212,5 @@ module For_testing : sig
 
   (** One Keeper's row of [keeper_turns_by_name]. *)
   val keeper_turn_waiting :
-    string -> busy:bool -> waiting_row list -> keeper_turn_waiting
+    busy:bool -> waiting_row list -> keeper_turn_waiting
 end

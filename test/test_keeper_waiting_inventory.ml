@@ -1773,7 +1773,10 @@ let test_turns_queue_rows_stay_with_their_keepers () =
   in
   save_text wal "truncated";
   let rows = read () in
-  let since rows name = (List.assoc name rows : W.keeper_turn_waiting).since in
+  let since rows name =
+    (List.assoc name rows : W.keeper_turn_waiting).waiting_heads
+    |> List.find_map (fun (head : W.waiting_row) -> head.since)
+  in
   check (list (option (float 0.0))) "the corrupt owner keeps its place"
     [ Some 33.0; None; Some 11.0 ] (List.map (since rows) names);
   let middle : W.keeper_turn_waiting = List.assoc "middle" rows in
@@ -1786,21 +1789,21 @@ let test_turns_queue_rows_stay_with_their_keepers () =
 
 let test_turns_waiting_keeps_one_head_per_source_and_producer () =
   let module W = Server_keeper_waiting_inventory in
-  let row ?(wake_producer = W.Keeper_owner_actor) ?(bearing = W.Holds_state) ~source ~waiting_on since =
+  let row ?(wake_producer = W.Keeper_owner_actor) ?(bearing = W.Holds_state) ~source waiting_on =
     { W.keeper_name = Some "alpha"; source; bearing; waiting_on
-    ; what = waiting_on ^ " what"; wake_producer; since = Some since; due_at = None
+    ; what = waiting_on ^ " what"; wake_producer; since = None; due_at = None
     ; next_action = W.Wait_until_due; detail = `Assoc [ "private", `String "detail-text" ] }
   in
   let rows =
-    [ row ~source:W.Event_queue_pending ~waiting_on:"e1" 3.0
-    ; row ~source:W.Event_queue_pending ~waiting_on:"e2" 1.0
-    ; row ~source:W.Event_queue_pending ~wake_producer:W.Keeper_delegate ~waiting_on:"d1" 5.0
-    ; row ~source:W.Schedule_waiting ~wake_producer:W.Schedule_runner ~bearing:W.Listed_only ~waiting_on:"s1" 4.0
-    ; row ~source:W.Event_queue_pending ~waiting_on:"e3" 2.0
-    ; row ~source:W.Schedule_waiting ~wake_producer:W.Schedule_runner ~waiting_on:"s2" 6.0
+    [ row ~source:W.Event_queue_pending "e1"
+    ; row ~source:W.Event_queue_pending "e2"
+    ; row ~source:W.Event_queue_pending ~wake_producer:W.Keeper_delegate "d1"
+    ; row ~source:W.Schedule_waiting ~wake_producer:W.Schedule_runner ~bearing:W.Listed_only "s1"
+    ; row ~source:W.Event_queue_pending "e3"
+    ; row ~source:W.Schedule_waiting ~wake_producer:W.Schedule_runner "s2"
     ]
   in
-  let waiting = W.For_testing.keeper_turn_waiting "alpha" ~busy:false rows in
+  let waiting = W.For_testing.keeper_turn_waiting ~busy:false rows in
   check (list string) "the first row of each source and producer, in inventory order"
     [ "e1"; "d1"; "s1" ]
     (List.map (fun (head : W.waiting_row) -> head.waiting_on) waiting.waiting_heads);
@@ -1808,8 +1811,7 @@ let test_turns_waiting_keeps_one_head_per_source_and_producer () =
   check int "an upcoming schedule stays out of the state-holding count" 5
     waiting.state_holding_count;
   check (list (pair string int)) "rows per source"
-    [ "event_queue_pending", 4; "schedule_waiting", 2 ] waiting.sources;
-  check (option (float 0.0)) "the earliest row starts the wait" (Some 1.0) waiting.since
+    [ "event_queue_pending", 4; "schedule_waiting", 2 ] waiting.sources
 ;;
 
 let test_health_partial_source_failure_and_exception_are_not_empty () =

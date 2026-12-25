@@ -267,21 +267,20 @@ let mcp_cases =
 let graphql_query =
   {|query Keepers {
   keepers(fresh: true) {
-    observerInstanceId count total limit truncated offset nextOffset
-    rosterRevision name projectionCacheBypassed
+    observerInstanceId total limit truncated offset nextOffset
+    rosterRevision name
     candle {
       __typename
       ... on KeeperCandleOff { status }
       ... on KeeperCandleDisabled { status reason }
       ... on KeeperCandleReady { status issuedMilli burnedMilli circulatingMilli }
     }
-    candleDecay { issuedMilli burnedMilli halfLifeHours keepers { keeper since amountMilli } }
-    members { observation {
+    members { name observation {
       __typename
       ... on KeeperRosterReady {
-        name runtimeClass group
+        group
         ownership { kind ownerAccountId }
-        meta { name traceId createdAt updatedAt sandboxProfile }
+        meta { sandboxProfile }
         status phase health paused nextAction
         lastFailure { cause atUnix }
         runtimeBlockerSummary runtimeBlockerSignature
@@ -293,9 +292,9 @@ let graphql_query =
         failingSince
         turnFailureStreak { count since }
         recentTurns { knownSince slots { startsAt ok rested failed scheduled reacted chat own unknown } }
-        keepaliveRunning activationMode runtimeId createdAt updatedAt
+        keepaliveRunning activationMode runtimeId
         context {
-          contextRatio contextTokens contextMax contextSource provenance
+          contextRatio contextTokens contextMax provenance
           estimatedContextRatio metricsUnavailableReason observedAt absoluteTurn
         }
         portrait {
@@ -306,7 +305,7 @@ let graphql_query =
         candleBalanceMilli candleAccountRevision
       }
       ... on KeeperRosterDeclared {
-        name runtimeClass group
+        group
         ownership { kind ownerAccountId }
         status phase keepaliveRunning
         attention { state summary }
@@ -319,12 +318,12 @@ let graphql_query =
         candleBalanceMilli candleAccountRevision
       }
       ... on KeeperRosterUnreadable {
-        name runtimeClass group
+        group
         ownership { kind ownerAccountId }
         keepaliveRunning
-        effectiveMetaError { keeper message terminalReason severity operatorActionRequired nextAction }
-        persistedMeta { name traceId createdAt updatedAt sandboxProfile }
-        persistedCreatedAt persistedUpdatedAt persistedActivationMode
+        effectiveMetaError { message }
+        persistedMeta { sandboxProfile }
+        persistedActivationMode
         portrait {
           __typename
           ... on KeeperPortraitReady { equipment { face neck head hand base back } }
@@ -410,10 +409,6 @@ let assoc_list key json =
   match Yojson.Safe.Util.member key json with
   | `List items -> items
   | other -> failf "%s is not a list: %s" key (Yojson.Safe.to_string other)
-
-(* What the GraphQL page observed of each listed Keeper. *)
-let observations page =
-  List.map (Yojson.Safe.Util.member "observation") (assoc_list "members" page)
 
 let row_named rows name =
   match List.filter (fun row -> Yojson.Safe.Util.(member "name" row) = `String name) rows with
@@ -501,33 +496,26 @@ let test_stored_name_differs () =
   let resp =
     Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~authz_state ~observer_instance_id:instance ~allow_mutations:false
-      ~query:{|{ keepers(fresh: true) { count members { observation { __typename
-        ... on KeeperRosterReady { name }
-        ... on KeeperRosterDeclared { name }
-        ... on KeeperRosterUnreadable {
-          name keepaliveRunning effectiveMetaError { message } persistedMeta { name } } } } } }|}
+      ~query:{|{ keepers(fresh: true) { members { name observation { __typename
+        ... on KeeperRosterUnreadable { keepaliveRunning effectiveMetaError { message } } } } } }|}
       ()
   in
   (match resp.status with
    | `OK -> ()
    | `Bad_request -> failf "graphql keepers answered 400: %s" resp.body);
   let page = Yojson.Safe.Util.(Yojson.Safe.from_string resp.body |> member "data" |> member "keepers") in
-  let members = observations page in
-  check int "GraphQL count is the member count"
-    (List.length members) Yojson.Safe.Util.(page |> member "count" |> to_int);
+  let members = assoc_list "members" page in
   check int "GraphQL has no member for the refused name" 0
     (List.length (rows_named members refused_name));
-  List.iter (fun ((listed, stored) as names) ->
+  List.iter (fun ((listed, _) as names) ->
     let open Yojson.Safe.Util in
-    let member_ = row_named members listed in
+    let row = row_named members listed |> member "observation" in
     check string ("GraphQL " ^ listed ^ " type") "KeeperRosterUnreadable"
-      (member_ |> member "__typename" |> to_string);
+      (row |> member "__typename" |> to_string);
     check string ("GraphQL " ^ listed ^ " message") (expected_message names)
-      (member_ |> member "effectiveMetaError" |> member "message" |> to_string);
+      (row |> member "effectiveMetaError" |> member "message" |> to_string);
     check bool ("GraphQL " ^ listed ^ " keepalive") false
-      (member_ |> member "keepaliveRunning" |> to_bool);
-    check string ("GraphQL " ^ listed ^ " stored meta") stored
-      (member_ |> member "persistedMeta" |> member "name" |> to_string))
+      (row |> member "keepaliveRunning" |> to_bool))
     differing_names;
   check int "only alpha answers under alpha" 1
     (List.length (List.filter (fun m -> Yojson.Safe.Util.member "name" m = `String "alpha") members))
@@ -535,8 +523,8 @@ let test_stored_name_differs () =
 (* --- A declaration file whose name is not a Keeper name ---------------- *)
 
 (* [Foo.toml] declares no Keeper: [Foo] is not a Keeper name, so nothing can
-   start it. Every surface lists the seeded Keepers alone, and each count is
-   its own rows. *)
+   start it. Every surface lists the seeded Keepers alone, and what it counts
+   is its own rows. *)
 let not_a_keeper_file = "Foo"
 let seeded_names = [ "alpha"; "beta"; "delta"; "gamma" ]
 
@@ -545,8 +533,12 @@ let row_names rows =
 
 let check_listed surface ~rows page =
   check (list string) (surface ^ " lists the Keepers alone") seeded_names (row_names rows);
-  check int (surface ^ " count") (List.length rows) Yojson.Safe.Util.(page |> member "count" |> to_int);
   check int (surface ^ " total") (List.length rows) Yojson.Safe.Util.(page |> member "total" |> to_int)
+
+let check_counted surface page =
+  let rows = assoc_list "keepers" page in
+  check_listed surface ~rows page;
+  check int (surface ^ " count") (List.length rows) Yojson.Safe.Util.(page |> member "count" |> to_int)
 
 let test_not_a_keeper_file_has_no_row () =
   with_workspace ~seed:(fun ~base_path ~config:_ -> seed_declaration ~base_path not_a_keeper_file)
@@ -554,8 +546,7 @@ let test_not_a_keeper_file_has_no_row () =
   let admin = Masc_test_rbac_fixture.admin_headers fx in
   let reply = request ~router ~headers:admin "/api/v1/gate/keepers?detailed=true&fresh=true" in
   check int "REST status" 200 reply.status;
-  let rest = Yojson.Safe.from_string reply.body in
-  check_listed "REST" ~rows:(assoc_list "keepers" rest) rest;
+  check_counted "REST" (Yojson.Safe.from_string reply.body);
   let ctx : _ Keeper_tool_surface.context =
     { config
     ; agent_name = "roster-wire-test"
@@ -570,8 +561,7 @@ let test_not_a_keeper_file_has_no_row () =
   (match Keeper_tool_surface.dispatch ctx ~name:"masc_keeper_list"
            ~args:(`Assoc [ "detailed", `Bool true; "fresh", `Bool true ]) with
    | Some result when Tool_result.is_success result ->
-     let listed = Yojson.Safe.from_string (Tool_result.message result) in
-     check_listed "MCP" ~rows:(assoc_list "keepers" listed) listed
+     check_counted "MCP" (Yojson.Safe.from_string (Tool_result.message result))
    | Some result -> failf "masc_keeper_list failed: %s" (Tool_result.message result)
    | None -> fail "masc_keeper_list is not a Keeper tool");
   let authz_state =
@@ -582,17 +572,13 @@ let test_not_a_keeper_file_has_no_row () =
   let resp =
     Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~authz_state ~observer_instance_id:instance ~allow_mutations:false
-      ~query:{|{ keepers(fresh: true) { count total members { observation { __typename
-        ... on KeeperRosterReady { name }
-        ... on KeeperRosterDeclared { name }
-        ... on KeeperRosterUnreadable { name } } } } }|}
-      ()
+      ~query:"{ keepers(fresh: true) { total members { name } } }" ()
   in
   (match resp.status with
    | `OK -> ()
    | `Bad_request -> failf "graphql keepers answered 400: %s" resp.body);
   let page = Yojson.Safe.Util.(Yojson.Safe.from_string resp.body |> member "data" |> member "keepers") in
-  check_listed "GraphQL" ~rows:(observations page) page
+  check_listed "GraphQL" ~rows:(assoc_list "members" page) page
 
 (* --- Readings that are not finite numbers ------------------------------ *)
 
@@ -673,19 +659,19 @@ let test_non_finite_pulse () =
   let resp =
     Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~authz_state ~observer_instance_id:instance ~allow_mutations:false
-      ~query:{|{ keepers(fresh: true) { members { observation { __typename
-        ... on KeeperRosterReady { name recentTurns { knownSince } } } } } }|}
+      ~query:{|{ keepers(fresh: true) { members { name observation { __typename
+        ... on KeeperRosterReady { recentTurns { knownSince } } } } } }|}
       ()
   in
   (match resp.status with
    | `OK -> ()
    | `Bad_request -> failf "graphql keepers answered 400: %s" resp.body);
-  let members =
-    Yojson.Safe.Util.(Yojson.Safe.from_string resp.body |> member "data" |> member "keepers")
-    |> observations
-  in
+  let page = Yojson.Safe.Util.(Yojson.Safe.from_string resp.body |> member "data" |> member "keepers") in
+  let beta = Yojson.Safe.Util.member "observation" (row_named (assoc_list "members" page) "beta") in
+  check string "GraphQL beta is ready" "KeeperRosterReady"
+    Yojson.Safe.Util.(beta |> member "__typename" |> to_string);
   check bool "GraphQL beta has no pulse" true
-    (Yojson.Safe.Util.member "recentTurns" (row_named members "beta") = `Null)
+    (Yojson.Safe.Util.member "recentTurns" beta = `Null)
 
 (* --- Branches the fresh reads miss -------------------------------------- *)
 
@@ -1033,9 +1019,8 @@ let keeper_id_of name =
   Graphql_node_ref.encode
     (Graphql_node_ref.Keeper (require_ok Fun.id (Keeper_id.Keeper_name.of_string name)))
 
-(* Each Keeper in [members] has the observation of its own name; [node(id:)]
-   gives each with the same values, and the three observations stay three
-   union members. *)
+(* [node(id:)] gives each Keeper in [members] with the same values, and the
+   three observations stay three union members. *)
 let test_keeper_node_reads_like_the_list () =
   with_workspace
     ~seed:(fun ~base_path ~config ->
@@ -1046,7 +1031,7 @@ let test_keeper_node_reads_like_the_list () =
   let page =
     data_member "keepers"
       (graphql_json ~config ~fx ~instance ~caller
-         ("{ keepers(fresh: true) { count members { " ^ keeper_selection ^ " } } }"))
+         ("{ keepers(fresh: true) { members { " ^ keeper_selection ^ " } } }"))
   in
   let members = assoc_list "members" page in
   let open Yojson.Safe.Util in
@@ -1079,10 +1064,6 @@ let test_keeper_node_reads_like_the_list () =
   check string "gamma is declared" "KeeperRosterDeclared" (typename_of (named "gamma"));
   check (option string) "a declared Keeper has no Uid" None
     (named "gamma" |> member "keeperId" |> to_string_option);
-  let names rows = List.map (fun row -> row |> member "name" |> to_string) rows in
-  check (list string) "each Keeper has the observation of its own name"
-    (names members) (names (observations page));
-  check int "count is the member count" (page |> member "count" |> to_int) (List.length members);
   let missing = node_json ~config ~fx ~instance ~caller (keeper_id_of "no-such-keeper") in
   check bool "a missing Keeper is null" true (data_member "node" missing = `Null);
   check bool "a missing Keeper has no error" true (member "errors" missing = `Null);
@@ -1204,19 +1185,15 @@ let test_keeper_node_permission_is_the_roster_root () =
 
 (* --- Keeper.activeTurn ---------------------------------------------------- *)
 
-let waiting_error_selection = "{ source waitingOn what wakeProducer nextAction }"
-
 let turn_selection =
   {|__typename
     ... on KeeperTurnReady {
       keeperName chatControlToken
       turn { lane turnRef startedAtUnix interruptToken ownerKey previewObservedThrough }
-      waiting { keeperName state waitingCount stateHoldingCount sources { source count }
-        since dueAt waitingHeads { source waitingOn what wakeProducer since dueAt nextAction } }
-      waitingErrors |} ^ waiting_error_selection ^ {| }
+      waiting { state waitingCount stateHoldingCount sources { source count }
+        dueAt waitingHeads { source what dueAt nextAction } } }
     ... on KeeperTurnUnavailable {
-      keeperName detail waiting { keeperName state waitingCount }
-      waitingErrors |} ^ waiting_error_selection ^ {| }
+      keeperName detail waiting { state waitingCount } }
     ... on KeeperTurnRefused { keeperName }|}
 
 let members_turn_query =
@@ -1300,9 +1277,7 @@ let test_active_turn_is_the_turns_entry () =
            check string (name ^ " outside the census is unavailable")
              "KeeperTurnUnavailable" (typename_of_turn turn);
            check bool (name ^ " outside the census has no waiting summary") true
-             (Yojson.Safe.Util.member "waiting" turn = `Null);
-           check bool (name ^ " outside the census is no waiting error") true
-             (Yojson.Safe.Util.member "waitingErrors" turn = `List []))
+             (Yojson.Safe.Util.member "waiting" turn = `Null))
     turns;
   let turn_of name = List.assoc name turns in
   check string "alpha has an owner" "KeeperTurnReady" (typename_of_turn (turn_of "alpha"));
@@ -1398,10 +1373,10 @@ let test_active_turn_refusal_and_failures () =
        members_turn_query);
   check int "a failed census is read once" 1 !calls
 
-(* A waiting read that failed is not an empty wait: an owner in place
-   ([alpha]) and none ([gamma]) both answer no summary and the errors
-   [keeperTurns] gives for the fleet. The turn itself is still read. *)
-let test_active_turn_says_why_waiting_is_missing () =
+(* A waiting read that failed leaves no summary for an owner in place
+   ([alpha]) and for none ([gamma]). The turn itself is still read, and
+   [keeperTurns] names the store. *)
+let test_active_turn_outlives_a_failed_waiting_read () =
   with_workspace ~seed:seed_node_cases @@ fun ~env:_ ~sw ~config ~fx ~instance ~router:_ ->
   with_pending_confirms (Error "confirm store offline") @@ fun () ->
   let caller = Masc_test_deps.operator_caller () in
@@ -1409,22 +1384,20 @@ let test_active_turn_says_why_waiting_is_missing () =
   let answer =
     graphql_json ~config ~fx ~instance ~caller
       ("{ keepers(fresh: true) { members { name activeTurn { " ^ turn_selection
-       ^ " } } } keeperTurns { waitingErrors " ^ waiting_error_selection ^ " } }")
+       ^ " } } } keeperTurns { waitingErrors { waitingOn } } }")
   in
   check (list string) "no field error" [] (error_messages answer);
   let open Yojson.Safe.Util in
-  let fleet_errors = data_member "keeperTurns" answer |> member "waitingErrors" in
   check (list string) "the fleet names the store it could not read"
     [ "operator_pending_confirm_store" ]
-    (fleet_errors |> to_list |> List.map (fun row -> row |> member "waitingOn" |> to_string));
+    (data_member "keeperTurns" answer |> member "waitingErrors" |> to_list
+     |> List.map (fun row -> row |> member "waitingOn" |> to_string));
   let turns = active_turns answer in
   List.iter
     (fun (name, typename) ->
        let turn = List.assoc name turns in
        check string (name ^ " answers for its owner") typename (typename_of_turn turn);
-       check bool (name ^ " has no waiting summary") true (member "waiting" turn = `Null);
-       check string (name ^ " says why") (Yojson.Safe.to_string fleet_errors)
-         (Yojson.Safe.to_string (member "waitingErrors" turn)))
+       check bool (name ^ " has no waiting summary") true (member "waiting" turn = `Null))
     [ "alpha", "KeeperTurnReady"; "gamma", "KeeperTurnUnavailable" ]
 
 (* The judge of the [/graphql] route refuses a Keeper no authorization record
@@ -1605,8 +1578,8 @@ let () =
           test_active_turn_is_the_turns_entry
       ; test_case "a refusal is a member, no judge or census is an error" `Quick
           test_active_turn_refusal_and_failures
-      ; test_case "a failed waiting read says why on every turn" `Quick
-          test_active_turn_says_why_waiting_is_missing
+      ; test_case "a failed waiting read leaves the turn" `Quick
+          test_active_turn_outlives_a_failed_waiting_read
       ; test_case "the route's judge refuses a Keeper nobody registered" `Quick
           test_active_turn_of_an_unregistered_keeper
       ; test_case "activeTurn is read for the request, not the cached page" `Quick

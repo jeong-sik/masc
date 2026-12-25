@@ -116,7 +116,6 @@ snapshot이 준비 결과와 맞으면 그대로 쓰고, 아니면 새로 준비
   - 직접 요청도 Task·Lane 안내·승인 관측·대화 suffix를 한 번 준비하고, 요청별 Tool 접근 권한에 따라 memory·wiki 안내만 다시 투영한다.
 - **실행 결속 준비 단계 관측과 종료 보고서 (`Keeper_turn_preview`, `Keeper_preparation_runtime_observation`)**:
   - 직접·자율 실행은 Task 입력을 읽기 직전에 실행 전용 preview writer(Owner interrupt token 및 원래 turn/execution reference 결속)를 생성하고, `Task`·`Skill`·`World`(`Lane`·`Memory`·`Wiki`)·`Context`·`Tool`·`Prompt` 준비 scope의 시작·종료·상태(`active`, `prepared`, `rejected`, `raised`, `cancelled`)와 단조 시계 소요 시간을 start-ordered 불변 Map에 기록한다.
-  - 실행 중에는 `Query.keeperTurns`(`preparationDetailsFor`)가 그 Keeper의 준비 단계 이력을 함께 돌려준다.
   - 실행이 반환·예외·취소로 끝나면 `with_turn`이 해당 writer의 준비 단계 기록을 runtime manifest(`Preparation_observed`)에 한 번 append하고, 직접 실행이 응답 생성 전에 실패한 경우에도 생성된 `Turn_ref`를 canonical failure의 `outcome_ref`에 남긴다.
   - 종료된 실행의 준비 이력은 `GET /api/v1/keepers/<name>/runtime-trace`의 저장 보고서에서 읽는다. Owner가 다음 작업으로 이동한 뒤에도 남는다.
 

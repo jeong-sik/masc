@@ -173,6 +173,9 @@ val error_of_order_refusal : order_refusal -> Runtime_toml.parse_error
 val error_of_account_fault : string * Runtime_account_fault.t -> Runtime_toml.parse_error
 (** The fault of the account of that provider id, at the key to repair. *)
 
+val lines_of_errors : Runtime_toml.parse_error list -> string
+(** A line for each, with the key to repair first. *)
+
 type load_failure =
   | File_unread of Runtime_toml.unread
   | Undeclared_bindings of (string * drop_reason) list

@@ -1121,6 +1121,8 @@ was edited by hand, or come to that under the catalog of a newer build. A server
 starts on one logs it, goes past it and lists it in `steps_passed_over` of `/health`. Of
 a step that another of its accounts answers, it goes past the one account. An order that
 has no other step refuses the file; a job or a media seat is unavailable by itself.
+`masc doctor`, `masc setup` and `masc runtime-verify` judge the file as such a server
+does, and say what it goes past.
 
 **At a call**
 

@@ -73,12 +73,14 @@ let check id condition message actions = { id; condition; message; actions }
 let directory_exists path =
   try Sys.is_directory path with Sys_error _ -> false
 
+(* The file is judged as a server that starts on it judges it, so a workspace
+   opens whenever its server runs. What that server goes past is said here. *)
 let model_checks config_path =
   if not (Sys.file_exists config_path) then
     None, None,
     [check Runtime_configuration Needs_setup "Choose a model connection."
        [Configure_models]]
-  else match Runtime_config_load.load_list ~config_path with
+  else match Runtime_config_load.load_as_server ~config_path with
   | Error failure ->
     (* Setup repairs none of these: it changes nothing in a file it cannot
        read, or whose default names no order. *)
@@ -86,29 +88,21 @@ let model_checks config_path =
     [check Runtime_configuration Invalid
        (Runtime_config_error.to_operator_text ~config_path failure)
        [Inspect_configuration; Configure_models]]
-  | Ok (runtimes, default, (_ : (string * string) list), _, lanes) ->
-    let loaded = check Runtime_configuration Satisfied "runtime.toml loads." [Configure_models] in
-    let selected = Runtime_verification.initial_runtime_id ~default_runtime_id:default.id ~lanes in
-    let runtime = Option.bind selected (fun id ->
-      List.find_opt (fun (runtime : Runtime_instance.t) -> String.equal runtime.id id) runtimes) in
-    match runtime with
-    | None ->
-      (* A loaded list has validated every lane candidate and the default
-         against its runtimes, so the default always resolves here. Reaching
-         this means the list and its validation disagree, which is a
-         runtime.toml fault the server shares. *)
-      selected, None,
-      [check Runtime_configuration Invalid
-         "runtime.toml loaded, but its default runtime does not resolve against it."
-         [Inspect_configuration; Configure_models]]
-    | Some runtime when not (Runtime_tool_support.declares_tools runtime) ->
-      selected, Some runtime.model.api_name,
-      [loaded; check Model_connection Needs_setup "The selected model has tool calling disabled."
-         [Configure_models]]
-    | Some runtime -> selected, Some runtime.model.api_name,
-      [loaded; check Model_connection Needs_verification
-         "A model is configured. Check its current sign-in, response and tool access."
-         [Configure_models]]
+  | Ok ({ loaded = { default_runtime = (runtime : Runtime_instance.t); _ }; _ } as start) ->
+    let loaded =
+      check Runtime_configuration Satisfied
+        (String.concat " "
+           ("runtime.toml loads." :: Option.to_list (Runtime_config_load.goes_past_text start)))
+        [Configure_models] in
+    let connection =
+      if Runtime_tool_support.declares_tools runtime then
+        check Model_connection Needs_verification
+          "A model is configured. Check its current sign-in, response and tool access."
+          [Configure_models]
+      else
+        check Model_connection Needs_setup "The selected model has tool calling disabled."
+          [Configure_models] in
+    Some runtime.id, Some runtime.model.api_name, [loaded; connection]
 
 (* The workspace's Keeper history is readable exactly when the server's boot
    reconcile admits it: every metadata file passes the same

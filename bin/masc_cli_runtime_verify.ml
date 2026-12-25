@@ -31,16 +31,23 @@ let run base_path runtime_id timeout_s =
     unavailable "invalid_timeout" "Verification timeout must be finite and positive."
   else
     let config_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
-    let loaded = Runtime_model_catalog_boot.load_standalone_list ~config_path in
-    match loaded with
+    match Runtime_model_catalog_boot.load_standalone_as_server ~config_path with
     | Error message ->
       unavailable
         ~detail:message
         "invalid_configuration"
         "The workspace runtime configuration could not be loaded."
-    | Ok (runtimes, _, _, _, _) ->
-      match List.find_opt (fun (runtime : Runtime_instance.t) -> runtime.id = runtime_id) runtimes with
-      | None -> unavailable "runtime_not_configured" "The requested runtime is not an enabled configured binding."
+    | Ok (start : Runtime_config_load.as_server) ->
+      match
+        List.find_opt
+          (fun (runtime : Runtime_instance.t) -> runtime.id = runtime_id)
+          start.loaded.runtimes
+      with
+      | None ->
+        unavailable
+          ?detail:(Runtime_config_load.goes_past_text start)
+          "runtime_not_configured"
+          "The requested runtime is not an enabled configured binding."
       | Some runtime ->
         (try
           match Masc_cli_models.ready_to_ask ~base_path with

@@ -738,16 +738,16 @@ let test_the_timeout_is_one_window_over_both_round_trips () =
       restarted_deadline_would_end_at_s
 ;;
 
-let test_default_lane_selects_initial_target () =
-  let select ?(default_runtime_id = "default.model") lanes =
-    Verify.initial_runtime_id ~default_runtime_id ~lanes
+let test_default_lane_names_its_targets () =
+  let targets ?(default_runtime_id = "default.model") lanes =
+    Verify.default_runtime_ids ~default_runtime_id ~lanes
   in
-  check (option string) "a bare default is its own target" (Some "default.model") (select []);
-  check (option string) "a declared lane shadows the default runtime ID"
-    (Some "chosen.model")
-    (select [ Runtime_lane.make ~id:"default.model" [ "chosen.model"; "fallback.model" ] ]);
-  check (option string) "empty lane cannot claim a target" None
-    (select ~default_runtime_id:"empty" [ Runtime_lane.make ~id:"empty" [] ])
+  check (list string) "a bare default is its own target" [ "default.model" ] (targets []);
+  check (list string) "a declared lane shadows the default runtime ID"
+    [ "chosen.model"; "fallback.model" ]
+    (targets [ Runtime_lane.make ~id:"default.model" [ "chosen.model"; "fallback.model" ] ]);
+  check (list string) "empty lane cannot claim a target" []
+    (targets ~default_runtime_id:"empty" [ Runtime_lane.make ~id:"empty" [] ])
 ;;
 
 (* Both entry points spawn the real transport runner. The child captures the
@@ -1569,7 +1569,7 @@ let () =
             `Quick test_claude_verification_names_a_refused_key
         ; test_case "a spent Claude Code window is a quota, a 429 alone a throttle" `Quick
             test_claude_verification_tells_a_spent_window_from_a_throttle
-        ; test_case "default lane selects initial target" `Quick test_default_lane_selects_initial_target
+        ; test_case "default lane names its targets" `Quick test_default_lane_names_its_targets
         ; test_case "reports accept only evidence the verifier produces" `Quick test_readiness_evidence
         ; test_case "report fields are exact and unambiguous" `Quick test_report_fields
         ; test_case "only the final response can identify the model" `Quick test_final_response_identity

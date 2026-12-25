@@ -497,16 +497,31 @@ let publish_read ~config_path read =
   Ok ()
 ;;
 
+let passed_over (state : loaded_state) =
+  Runtime_config_load.gone_past ~jobs:state.jobs state.order_refusals
+;;
+
+(* The process that comes up on the file says it. One that only reads the file
+   says it in its own words ({!Runtime_config_load.goes_past_text}). *)
+let come_up ~config_path read =
+  let+ () = publish_read ~config_path read in
+  List.iter
+    (fun refusal ->
+       let { path; message } : Runtime_toml.parse_error = error_of_order_refusal refusal in
+       Log.Server.warn "%s: %s. This server goes past it" path message)
+    (passed_over (Atomic.get loaded_state_ref))
+;;
+
 let init_default ~config_path =
   Runtime_config_load.load_file ~config_path ~purpose:Runtime_config_load.Strict |> publish_read ~config_path
 ;;
 
 let init_default_degraded_report ~config_path =
-  Runtime_config_load.load_file ~config_path ~purpose:Runtime_config_load.Boot |> publish_read ~config_path
+  Runtime_config_load.load_file ~config_path ~purpose:Runtime_config_load.Boot |> come_up ~config_path
 ;;
 
 let init_default_degraded_observation (observation : Runtime_config_projection.config_observation) =
-  Runtime_config_load.load_observation observation ~purpose:Runtime_config_load.Boot |> publish_read ~config_path:observation.path
+  Runtime_config_load.load_observation observation ~purpose:Runtime_config_load.Boot |> come_up ~config_path:observation.path
 ;;
 
 let binding_observations ~include_http runtimes =
@@ -594,10 +609,7 @@ let get_runtime_ids () = runtime_ids (get_runtimes ())
 let exact_slot_degradation () = (runtime_state ()).exact_slots
 let exact_slot_body_deadline_gaps () = (exact_slot_degradation ()).gaps
 
-let steps_passed_over () =
-  let state = runtime_state () in
-  Runtime_config_load.gone_past ~jobs:state.jobs state.order_refusals
-;;
+let steps_passed_over () = passed_over (runtime_state ())
 
 let accounts_passed_over () = (runtime_state ()).account_faults
 
@@ -606,7 +618,7 @@ let startup_report_to_yojson () =
   startup_degradation_to_yojson
     ~exact_slots:state.exact_slots
     ~exact_registry_stale:(exact_output_registry_stale ())
-    ~passed_over:(Runtime_config_load.gone_past ~jobs:state.jobs state.order_refusals)
+    ~passed_over:(passed_over state)
     ~accounts:state.account_faults
 ;;
 

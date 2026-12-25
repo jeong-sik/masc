@@ -880,7 +880,7 @@ let rec await_turn_terminal io ~terminal_tools_closed ~tools ~tool_call_count ~t
       ~seen_fallback
       ~seen_usage
       ~streamed_texts ~on_stream_event
-  (* Account-wide usage windows, for the operator projection only. An update
+  (* Account-wide usage windows. An update
      this client cannot read is logged and does not fail the turn. *)
   | Runtime_codex_wire.Notification { method_ = "account/rateLimits/updated"; params } ->
     (match Runtime_provider_usage_window.decode_codex_rate_limits_updated params with

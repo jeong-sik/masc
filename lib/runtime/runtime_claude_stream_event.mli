@@ -107,8 +107,8 @@ type stream_event =
           No progress-id prefix is parsed. *)
   | Native_task_observed of Runtime_claude_native_work.native_task_observation
   | Usage_windows_reported of Runtime_provider_usage_window.report
-      (** The windows a [rate_limit_event] reported, for the operator
-          projection only; nothing that routes or retries reads it. *)
+      (** The windows a [rate_limit_event] reported. {!Runtime_claude_code.run_turn}
+          records them for the account before the host hears of them. *)
   | Provider_retry_observed of Runtime_claude_api_retry.t
       (** A root API request retry in this exact session. Independent of native
           tool retries, fallback attempts and thinking. Malformed or other-session

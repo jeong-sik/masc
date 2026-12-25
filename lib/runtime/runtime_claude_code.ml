@@ -236,8 +236,8 @@ let rec await_terminal io ~mcp_session ~tools ~turn_tools ~assistant_usage
       ~input_observer ~partial_stream ~stream_started ~response_emitted
   | Runtime_claude_frame.Frame_rate_limit_event ->
     let* rate_limit = Runtime_claude_frame.parse_rate_limit ~expected_session_id fields in
-    (* The usage windows ride the same event. They are an observation for
-       operators: a shape this client cannot read is logged and the turn goes
+    (* The usage windows ride the same event. They are an observation of the
+       account: a shape this client cannot read is logged and the turn goes
        on, with [rate_limit] above still counted in [rate_limits]. *)
     (match Runtime_provider_usage_window.decode_claude_rate_limit_event json with
      | Ok { Runtime_provider_usage_window.windows = []; _ } -> ()
@@ -836,6 +836,26 @@ let purge_project ~mgr ~clock ~cwd ~account ~cli_path ~timeout_s ~project =
     Runtime_claude_project_purge.Project_not_purged (Runtime_official_cli_install.path_error_message error)
 ;;
 
+(* The windows belong to the account the turn runs on, whoever asked for the
+   turn. *)
+let recording_usage ~account on_stream_event =
+  let scope =
+    Runtime_account_access.claude_quota_scope
+      (Runtime_account_access.seal (Runtime_account_access.account account))
+  in
+  Some
+    (fun event ->
+      (match event with
+       | Runtime_claude_stream_event.Usage_windows_reported report ->
+         Runtime_provider_usage_window.record ~scope ~observed_at:(Time_compat.now ()) report
+       | Turn_started _ | Text_delta _ | Thinking_delta _ | Child_content_observed _
+       | Content_block_stopped _ | Dynamic_tool_started _ | Dynamic_tool_finished _
+       | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _
+       | Native_task_observed _ | Provider_retry_observed _ | Conversation_compacted
+       | Usage_reported _ | Turn_finished _ -> ());
+      Option.iter (fun observe -> observe event) on_stream_event)
+;;
+
 let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?reasoning_effort
     ?(session_mode = Runtime_claude_turn.Start_unsaved) ?admitted_subscription ?on_spawned
     ?(on_prompt_sent = fun () -> ()) ~mgr ~clock ~cwd
@@ -844,6 +864,7 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?reasoning_eff
     ?(on_turn_started = fun ~session_id:_ ~turn_id:_ -> Ok ())
     ?(on_terminal_received = fun () -> ()) ?on_stream_event ?on_input_observation ~account config
     ~prompt ~images =
+  let on_stream_event = recording_usage ~account on_stream_event in
   let result =
     (* The native tools of a turn reach what the user of
        the server process can read, and a multi-account process allows none

@@ -1454,9 +1454,9 @@ let test_nonterminal_notifications_do_not_preempt_completion () =
 ;;
 
 (* Shape from codex-cli 0.156.0's generated schema
-   (v2/AccountRateLimitsUpdatedNotification.json). A readable update reaches
-   the host as a usage report; one missing the required [usedPercent] is
-   logged; neither changes how the turn ends. *)
+   (v2/AccountRateLimitsUpdatedNotification.json). A readable update is
+   recorded for the account and reaches the host; one missing the required
+   [usedPercent] is logged; neither changes how the turn ends. *)
 let test_rate_limit_updates_are_reported_without_changing_the_turn () =
   let readable =
     {|{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","limitName":null,"primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790200000},"secondary":null,"credits":null,"planType":"pro","rateLimitReachedType":null}}}|}
@@ -1477,10 +1477,18 @@ let test_rate_limit_updates_are_reported_without_changing_the_turn () =
     ; item_completed; turn_completed
     ]
     (fun path ->
-       match run_fixture ~on_stream_event path with
+       let account_home = "/tmp/codex-account-usage" in
+       match run_fixture ~account_home ~on_stream_event path with
        | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok turn ->
          check string "turn completes" "MASC_SUBSCRIPTION_OK" turn.text;
+         (match
+            Runtime_provider_usage_window.state
+              ~scope:(Runtime_quota_window.scope_of_codex_home (Some account_home))
+          with
+          | Reported ({ window = { kind = Five_hour; _ }; _ }, []) -> ()
+          | Reported _ | Reported_no_windows _ | Not_reported_since_start ->
+            fail "the account has no usage of its own turn");
          (match !reports with
           | [ { Runtime_provider_usage_window.source = Codex_account_rate_limits_updated
               ; windows =

@@ -240,9 +240,9 @@ let test_non_overflow_terminal_reason_is_a_turn_failure () =
 
 (* The measured Claude Code 2.1.280 line
    (test/fixtures/claude-code-2.1.280-rate-limit-event.jsonl) with the fixture
-   session, followed by one whose window cannot be read. The readable one
-   reaches the host as a usage report; the unreadable one is logged, and
-   neither changes how the turn ends. *)
+   session, followed by one whose window cannot be read. The readable one is
+   recorded for the account and reaches the host; the unreadable one is logged,
+   and neither changes how the turn ends. *)
 let rate_limit_with_windows =
   {|{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1790187000,"rateLimitType":"five_hour","overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.67,"resetsAt":1790187000},"seven_day":{"utilization":0.44,"resetsAt":1790640000}}},"uuid":"30a86046-da90-41bd-a609-ef1641070ebd","session_id":"__SESSION__"}|}
 ;;
@@ -266,10 +266,20 @@ let test_usage_windows_are_reported_without_changing_the_turn () =
     ; Emit result
     ]
     (fun path ->
-       match run_fixture ~on_stream_event path with
+       let account_home = "/tmp/claude-account-usage" in
+       match run_fixture ~account_home ~on_stream_event path with
        | Error error -> fail (Runtime_claude_error.error_to_string error)
        | Ok turn ->
          check string "turn completes" "MASC_CLAUDE_OK" turn.text;
+         (match
+            Runtime_provider_usage_window.state
+              ~scope:
+                (Runtime_account_access.claude_quota_scope_of_location ~home:account_home
+                   ~key_file:None)
+          with
+          | Reported ({ window = { kind = Five_hour; _ }; _ }, _) -> ()
+          | Reported _ | Reported_no_windows _ | Not_reported_since_start ->
+            fail "the account has no usage of its own turn");
          (match !reports with
           | [ { Runtime_provider_usage_window.source = Claude_code_rate_limit_event
               ; windows =

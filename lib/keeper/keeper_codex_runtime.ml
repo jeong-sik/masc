@@ -371,7 +371,7 @@ let api_usage_of_token_usage (usage : Runtime_codex_turn.token_usage)
 
 (* Always installed: usage windows, usage counts, compactions and cancelled
    requests are recorded whether or not anyone streams or traces the turn. *)
-let codex_stream_callback ?on_client_event ?receipts ~keeper_name ~quota_scope ~raw_trace_run ~turn_count
+let codex_stream_callback ?on_client_event ?receipts ~keeper_name ~raw_trace_run ~turn_count
     ~on_usage_report ~position on_event =
   (* The thread's running count, reported under the app-server turn id (the
      identity the completion hook also writes for a Codex turn) and the
@@ -591,11 +591,7 @@ let codex_stream_callback ?on_client_event ?receipts ~keeper_name ~quota_scope ~
         Log.Keeper.info ~keeper_name
           "Codex MCP request cancelled: host input unavailable (server=%s); the user did not decline it"
           server_name
-      | Runtime_codex_turn.Usage_windows_reported report ->
-        (* A late report stays with the CLI home selected for this turn, even if the
-           provider row is rebound while the app-server is running. *)
-        Runtime_provider_usage_window.record ~scope:quota_scope
-          ~observed_at:(Time_compat.now ()) report
+      | Runtime_codex_turn.Usage_windows_reported _ -> ()
       | Runtime_codex_turn.Usage_reported { thread_id; turn_id; model; frame } ->
         report_usage ~thread_id ~turn_id ~model frame
       | Runtime_codex_turn.Compaction_observed ->
@@ -1729,7 +1725,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       Claim.run claim (fun () ->
         let observe_stream =
           codex_stream_callback ?receipts ?on_client_event
-          ~keeper_name ~quota_scope ~raw_trace_run ~turn_count
+          ~keeper_name ~raw_trace_run ~turn_count
           ~on_usage_report
           ~position:
             (match thread_mode with

@@ -917,6 +917,81 @@ let test_host_disk_rereads_infra_sandboxes () =
   Alcotest.(check bool) "and alpha's sandbox stays fresh" false
     (Observed.is_stale (Infra_store.keeper_sandbox_for ~keeper:"alpha" after_disk.infra))
 
+let test_the_copy_of_an_event_is_what_its_detail_shows () =
+  let m = Model.initial ~auth_session:Rbac.admin_session () in
+  let event : Infra_store.activity_row =
+    {
+      at_unix = 1.0;
+      kind = Infra_store.Activity_other;
+      keeper = Some "alpha";
+      summary = "asked with Bearer secret_tok_999";
+      detail = Some "and again Bearer secret_tok_999";
+    }
+  in
+  let m =
+    {
+      m with
+      nav = { m.nav with workspace = Nav.Infra };
+      infra =
+        Infra_store.empty
+        |> Infra_store.set_tab Nav.Infra_activity_logs
+        |> Infra_store.push_activity event;
+    }
+  in
+  let _, cmds = Update.execute_action ~now:t1 m Masc_tui_keymap.Keymap.Copy_selected in
+  let shown =
+    Timeline_text.rows ~width:80 ~fold:Model.Fold_expanded
+      (Infra_store.Entry_event event)
+    |> List.filter_map (function
+         | Timeline_text.Message text | Timeline_text.Detail text -> Some text
+         | Timeline_text.Field _ | Timeline_text.Blank | Timeline_text.Section _
+         | Timeline_text.Attribute _ | Timeline_text.Folded _ ->
+             None)
+  in
+  Alcotest.(check (list string)) "copied" [ String.concat "\n" shown ]
+    (List.filter_map
+       (function Cmd.Copy_clipboard text -> Some text | _ -> None)
+       (Cmd.flatten cmds));
+  Alcotest.(check bool) "the token is in neither" false
+    (List.exists (Text_util.contains_ci ~needle:"secret_tok_999") shown)
+
+(* A long secret takes many rows as sent and one word as drawn. The detail
+   scrolls over the rows it draws, so it ends where the same log would end had
+   the server hidden the secret itself. *)
+let test_a_hidden_secret_does_not_lengthen_the_detail () =
+  let m = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:30 () in
+  let log message : Wire_infra.system_log_entry =
+    { seq = 1
+    ; ts = "2026-12-26T00:00:00Z"
+    ; level = Wire_infra.Log_info
+    ; source = "keeper"
+    ; module_name = "http"
+    ; message
+    ; keeper = Some "alpha"
+    ; turn_id = None
+    ; category = None
+    ; details = `Null
+    }
+  in
+  let scrolls_to log =
+    Infra_scroll_limits.infra_detail_max_scroll
+      { m with
+        nav = { m.nav with workspace = Nav.Infra; pane_index = 1 }
+      ; infra =
+          Infra_store.empty
+          |> Infra_store.set_tab Nav.Infra_activity_logs
+          |> Infra_store.apply_log_snapshot [ log ]
+      }
+  in
+  let sent =
+    log
+      (Printf.sprintf "refused Bearer secret_%s %s" (String.make 4_000 'x')
+         (String.concat " " (List.init 600 (Printf.sprintf "word%d"))))
+  in
+  let hidden = log (Timeline_text.message (Infra_store.Entry_log sent)) in
+  Alcotest.(check bool) "the detail is longer than its pane" true (scrolls_to hidden > 0);
+  Alcotest.(check int) "it ends at the last drawn row" (scrolls_to hidden) (scrolls_to sent)
+
 let suites =
   [ ( "infra"
     , [ Alcotest.test_case "Sandbox fleet denial clears cached selection"
@@ -931,6 +1006,10 @@ let suites =
             `Quick test_infra_changes_follow_the_selected_repository
       ; Alcotest.test_case "a host disk change reads the Infra sandboxes again"
             `Quick test_host_disk_rereads_infra_sandboxes
+      ; Alcotest.test_case "the copy of an event is what its detail shows"
+            `Quick test_the_copy_of_an_event_is_what_its_detail_shows
+      ; Alcotest.test_case "a hidden secret does not lengthen the detail"
+            `Quick test_a_hidden_secret_does_not_lengthen_the_detail
       ; Alcotest.test_case
             "Infra_store @keeper activity log filter and off-tab sync" `Quick
             (fun () ->

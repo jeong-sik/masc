@@ -424,7 +424,8 @@ let draw_sandbox_inspector_body ~row ?(scroll = 0) ~(layout : Inspection.layout)
           in
           let ly = ref !y in
           List.iter
-            (function
+            (fun entry ->
+              match entry with
               | Infra_store.Entry_log e ->
                   if !ly < bottom then begin
                     let lvl_s, tone = Domain_helpers.log_level_badge e.level in
@@ -453,7 +454,7 @@ let draw_sandbox_inspector_body ~row ?(scroll = 0) ~(layout : Inspection.layout)
                     ignore
                       (H.put_clipped ~grid ~clip:box ~x:x_msg ~y:!ly ~max_w:msg_w
                          ~style:(H.text_style ~theme ~bg:log_bg_rgb ())
-                         (H.sanitize_single_line e.message));
+                         (Timeline_text.message entry));
                     incr ly
                   end
               | Infra_store.Entry_event ev ->
@@ -474,7 +475,7 @@ let draw_sandbox_inspector_body ~row ?(scroll = 0) ~(layout : Inspection.layout)
                       (H.put_clipped ~grid ~clip:box ~x:(box.x + 3 + aw) ~y:!ly
                          ~max_w:(Int.max 0 (Rect.right box - (box.x + 4 + aw)))
                          ~style:(H.secondary_style ~theme ~bg:log_bg_rgb ())
-                         (H.sanitize_single_line ev.summary));
+                         (Timeline_text.message entry));
                     incr ly
                   end)
             (List.drop skip combined |> List.take rem_rows)

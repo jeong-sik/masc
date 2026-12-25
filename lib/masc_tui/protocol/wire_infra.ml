@@ -1321,6 +1321,13 @@ type system_log_entry = {
   details : Yojson.Safe.t;
 }
 
+let equal_log_level a b =
+  match a, b with
+  | Log_debug, Log_debug | Log_info, Log_info | Log_warn, Log_warn
+  | Log_error, Log_error ->
+      true
+  | (Log_debug | Log_info | Log_warn | Log_error), _ -> false
+
 let log_level_of_string raw =
   match String.lowercase_ascii (String.trim raw) with
   | "debug" -> Some Log_debug

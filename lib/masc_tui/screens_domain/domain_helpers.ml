@@ -480,6 +480,11 @@ let format_local_datetime ~tz_offset_sec ts =
         let om = (abs_s mod 3600) / 60 in
         Printf.sprintf "%s %c%02d:%02d" base sign oh om
 
+let format_unix_at format at_unix =
+  if Float.is_finite at_unix && at_unix > 0.0 then
+    format (Wire_common.format_unix_rfc3339 at_unix)
+  else Glyph.to_utf8 Glyph.Missing_absent
+
 let short_hash = Text_util.short_hash
 
 let format_json_scalar = function
@@ -516,3 +521,11 @@ let log_level_badge = function
   | Wire_infra.Log_warn -> ("WRN", Theme.Status_attention)
   | Wire_infra.Log_info -> ("INF", Theme.Status_ok)
   | Wire_infra.Log_debug -> ("DBG", Theme.Status_historical)
+
+let event_tone ~usual = function
+  | Infra_store.Activity_stream_gap -> Theme.Status_attention
+  | Infra_store.Activity_tool_call
+  | Infra_store.Activity_turn_complete
+  | Infra_store.Activity_agent_core
+  | Infra_store.Activity_other ->
+      usual

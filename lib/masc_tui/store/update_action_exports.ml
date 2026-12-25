@@ -300,16 +300,9 @@ let copy_selected ~now (m : Model.t) =
                       Option.map
                         (fun (n : Wire_infra.workspace_tree_node) -> n.path)
                         (Infra_store.selected_code_tree_node m.infra)
-                | Nav.Infra_activity_logs -> (
-                    match Infra_store.selected_timeline_entry m.infra with
-                    | Some (Infra_store.Entry_log e) -> Some e.message
-                    | Some (Infra_store.Entry_event ev) -> (
-                        match ev.detail with
-                        | Some d when not (String.equal (String.trim d) "")
-                          ->
-                            Some (ev.summary ^ "\n" ^ d)
-                        | Some _ | None -> Some ev.summary)
-                    | None -> None))
+                | Nav.Infra_activity_logs ->
+                    Option.map Timeline_text.copied
+                      (Infra_store.selected_timeline_entry m.infra))
             | Nav.Keepers | Nav.Pulse -> (
                 match active_keeper_for_tab Nav.Keeper_identity m with
                 | Some name -> copy_identity_for ~name

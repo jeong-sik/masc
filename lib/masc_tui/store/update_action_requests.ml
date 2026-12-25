@@ -680,12 +680,16 @@ let entity_approve_or_assign ~now (m : Model.t) =
                  Nav.Infra_activity_logs ->
             if
               (not m.infra.acting_rail_open)
-              && Pane_layout.inner_body_width m < 104
+              && Pane_layout.inner_body_width m < Activity_log_layout.acting_min_width
             then
               ( Model.with_toast ~now ~level:Model.Toast_warning
                   (Say.make
-                     ~ko:"Acting 레일은 가로 104칸 이상에서 표시됩니다"
-                     ~en:"Acting rail requires viewport width >= 104 cols")
+                     ~ko:
+                       (Printf.sprintf "Acting 레일은 가로 %d칸 이상에서 표시됩니다"
+                          Activity_log_layout.acting_min_width)
+                     ~en:
+                       (Printf.sprintf "Acting rail requires viewport width >= %d cols"
+                          Activity_log_layout.acting_min_width))
                   m
               , [] )
             else

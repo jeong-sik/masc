@@ -189,93 +189,18 @@ let infra_detail_max_scroll (m : Model.t) =
       match Infra_store.selected_timeline_entry m.infra with
       | None -> 0
       | Some entry ->
-          let body_rect =
-            match
-              Masc_tui_ui.Layout.split_v br
-                [ Masc_tui_ui.Layout.Fixed 1; Masc_tui_ui.Layout.Flex 1 ]
-            with
-            | [ _; b ] -> b
-            | _ -> br
+          let panes = Activity_log_layout.panes ~bp br m in
+          let _, rows =
+            Activity_log_layout.detail_parts ~bp
+              (Surface_frame.ui_card_inner panes.detail)
           in
-          let _, right_rect =
-            if zoomed then (Rect.empty, body_rect)
-            else if m.infra.acting_rail_open && body_rect.w >= 104 then
-              let left_r, mid_r =
-                Sidebar_layout.activity_logs_three_pane_ratios ~total_w:body_rect.w m
-              in
-              match
-                Masc_tui_ui.Layout.split_h_bp bp body_rect
-                  [
-                    Masc_tui_ui.Layout.Ratio left_r;
-                    Masc_tui_ui.Layout.Ratio mid_r;
-                    Masc_tui_ui.Layout.Flex 1;
-                  ]
-              with
-              | [ l; r; _ ] -> (l, r)
-              | _ ->
-                  let left_ratio =
-                    Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w
-                      ~base:0.62 m
-                  in
-                  Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
-                    ~left_ratio ~top_ratio:0.56 bp body_rect
-            else
-              let left_ratio =
-                Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w
-                  ~base:0.62 m
-              in
-              Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
-                ~left_ratio ~top_ratio:0.56 bp body_rect
-          in
-          let inner = Surface_frame.ui_card_inner right_rect in
-          if Rect.is_empty inner then 0
+          if Rect.is_empty rows then 0
           else
-            let band_h = if inner.h >= 6 then 2 else 1 in
-            let content =
-              Rect.make ~x:inner.x ~y:(inner.y + band_h) ~w:inner.w
-                ~h:(max 0 (inner.h - band_h))
-              |> Surface_frame.ui_pad_content ~bp
-            in
-            if Rect.is_empty content then 0
-            else (
-              match entry with
-              | Infra_store.Entry_log e ->
-                  let msg_lines =
-                    Chat_tool_output.wrap_plain_lines
-                      ~width:(max 1 (content.w - 2))
-                      e.message
-                  in
-                  let tree_lines =
-                    Masc_tui_ui.Json_tree.flatten ~max_depth:5
-                      ~redact_secrets:true e.details
-                  in
-                  let vis_tree, hidden_tree =
-                    Inspector_lines.log_detail_visible_tree_lines ~fold:m.nav.detail_payload_fold
-                      tree_lines
-                  in
-                  let tree_rows =
-                    List.length vis_tree + if hidden_tree > 0 then 1 else 0
-                  in
-                  let total = List.length msg_lines + 2 + tree_rows in
-                  max 0 (total - max 1 content.h)
-              | Infra_store.Entry_event ev ->
-                  let detail_lines =
-                    match ev.detail with
-                    | Some d when not (String.equal (String.trim d) "") ->
-                        Chat_tool_output.wrap_plain_lines
-                          ~width:(max 1 (content.w - 2))
-                          d
-                    | Some _ | None -> []
-                  in
-                  let sum_lines =
-                    Chat_tool_output.wrap_plain_lines
-                      ~width:(max 1 (content.w - 2))
-                      ev.summary
-                  in
-                  let total =
-                    List.length sum_lines + 4 + List.length detail_lines
-                  in
-                  max 0 (total - max 1 content.h)))
+            Int.max 0
+              (List.length
+                 (Timeline_text.rows ~width:rows.w ~fold:m.nav.detail_payload_fold
+                    entry)
+              - rows.h))
 
 let incidents_detail_max_scroll (m : Model.t) =
   match Incidents.selected_entry m.incidents with

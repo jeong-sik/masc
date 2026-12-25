@@ -220,8 +220,19 @@ val draw_observed_placeholder :
 val format_age : now_unix:float -> float -> string
 val format_local_hhmmss : tz_offset_sec:int -> string -> string
 val format_local_datetime : tz_offset_sec:int -> string -> string
+val format_unix_at : (string -> string) -> float -> string
+(** A time of the server as one of the two above writes it, or the sign for
+    what is missing when no time was reported. *)
+
 val short_hash : ?len:int -> string -> string
 val json_kv_summary : Yojson.Safe.t -> (string * string) list
 val redact_secrets_in_text : string -> string
 
 val log_level_badge : Masc_tui_protocol.Wire_infra.log_level -> string * Masc_tui_core.Theme.status_token
+
+val event_tone :
+  usual:Theme.status_token ->
+  Masc_tui_store.Infra_store.activity_kind ->
+  Theme.status_token
+(** A lost part of the stream asks for attention; every other event has the
+    [usual] tone. *)

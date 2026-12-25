@@ -188,6 +188,24 @@ let test_an_alias_cannot_cancel_a_claimed_task () =
          (String_util.contains_substring message "keeper-bob-agent"))
   )
 
+(* A Keeper that asked for one status read "No active tasks (all
+   done/cancelled)." while other Tasks were open (#53076). *)
+let test_an_empty_status_filter_names_the_status () =
+  with_test_env (fun config ->
+    ignore (Masc_test_deps.add_task config ~title:"Open" ~priority:1 ~description:"");
+    (match Workspace.claim_task_r config ~agent_name:"alice" ~task_id:"task-001" () with
+     | Ok _ -> ()
+     | Error e -> Alcotest.failf "claim failed: %s" (Masc_domain.show_masc_error e));
+    List.iter
+      (fun status ->
+        let name = Masc_domain.Task_status_tag.to_string status in
+        let answer = Workspace.list_tasks ~status config in
+        Alcotest.(check bool) (name ^ ": the answer names the status") true
+          (String_util.contains_substring answer name);
+        Alcotest.(check bool) (name ^ ": it does not say that all Tasks are over") false
+          (String_util.contains_substring answer "all done/cancelled"))
+      Masc_domain.Task_status_tag.[ Todo; Awaiting_verification ])
+
 let suites =
   [ ( "task"
     , [ Alcotest.test_case "a claim names a stored Task and a usable agent" `Quick
@@ -198,6 +216,8 @@ let suites =
       ; Alcotest.test_case "a task is stored as given" `Quick
         test_a_task_is_stored_as_given
       ; Alcotest.test_case "task id uses archive max" `Quick test_add_task_uses_archive_max_id
+      ; Alcotest.test_case "an empty status filter names the status" `Quick
+        test_an_empty_status_filter_names_the_status
       ; Alcotest.test_case "default task done requires verification submission" `Quick
         test_default_task_done_requires_verification_submission
       ; Alcotest.test_case "an alias cannot start a Task claimed under the full name" `Quick test_an_alias_cannot_start_a_claimed_task

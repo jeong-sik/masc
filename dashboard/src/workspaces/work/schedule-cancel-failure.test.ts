@@ -26,7 +26,9 @@ describe('schedule cancellation failure', () => {
     expect(verify).toContain('queue-reader')
     expect(withdraw).toContain('queue-writer')
     expect(new Set([read, verify, withdraw]).size).toBe(3)
-    expect([read, verify, withdraw]).not.toContain('server refusal')
+    for (const s of [read, verify, withdraw]) {
+      expect(s).not.toContain('server refusal')
+    }
   })
 
   it('retains a legacy or incompatible refusal message', () => {

@@ -1,7 +1,7 @@
 type prompt_block =
   { block : Prompt_block_id.t
   ; bytes : int
-  ; digest : string
+  ; digest : Agent_core_sha256.t
   }
 
 type input_component_id =
@@ -187,7 +187,7 @@ let prompt_block_to_json (b : prompt_block) : Yojson.Safe.t =
   `Assoc
     [ ("block", `String (Prompt_block_id.to_string b.block))
     ; ("bytes", `Int b.bytes)
-    ; ("digest", `String b.digest)
+    ; ("digest", `String (Agent_core_sha256.to_hex b.digest))
     ]
 
 let input_component_id_to_string = function
@@ -370,13 +370,9 @@ let as_positive_int name json =
 
 let as_sha256_digest name json =
   let* value = as_string name json in
-  if String_util.is_lowercase_sha256_hex value
-  then Ok value
-  else
-    Error
-      (Printf.sprintf
-         "turn_record: field %S is not a lowercase sha256 digest"
-         name)
+  Agent_core_sha256.of_hex value
+  |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+    Printf.sprintf "turn_record: field %S is not a lowercase sha256 digest" name)
 
 let as_float name = function
   | `Float f -> Ok f
@@ -912,7 +908,7 @@ let diff_blocks ~(prev : t) ~(next : t) : block_diff =
     List.filter_map
       (fun (next_b : prompt_block) ->
         match find_block prev_blocks next_b.block with
-        | Some prev_b when not (String.equal prev_b.digest next_b.digest) ->
+        | Some prev_b when not (Agent_core_sha256.equal prev_b.digest next_b.digest) ->
             Some (prev_b, next_b)
         | Some _ | None -> None)
       next_blocks

@@ -163,7 +163,7 @@ let append_measured_turn_record ~config ~keeper ~trace_id ~absolute_turn ~ts =
     ; blocks =
         [ { Turn_record.block = Prompt_block_id.Keeper_instructions
           ; bytes = 4
-          ; digest = String.make 64 'a'
+          ; digest = Agent_core_sha256.digest_string "instructions"
           }
         ]
     ; input_components =

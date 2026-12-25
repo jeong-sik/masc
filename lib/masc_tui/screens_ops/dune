@@ -13,5 +13,6 @@
   masc_tui_screens_core
   masc.masc_types
   masc.secret_patterns
+  masc.agent_core.digest
   masc.agent_core.llm_provider
   yojson))

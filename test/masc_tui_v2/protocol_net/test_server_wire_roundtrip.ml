@@ -2514,7 +2514,7 @@ let turn_record ~keeper ?(absolute_turn = 7) ?(input_tokens = Some 40_000)
         {
           Turn_record.block = Prompt_block_id.Keeper_instructions;
           bytes = 4;
-          digest = String.make 64 'a';
+          digest = Agent_core_sha256.digest_string "instructions";
         };
       ];
     input_components =

@@ -63,7 +63,8 @@ let omit_list assembly partition =
       ~existing_extra_system_context:None ~blocks
   in
   let _, outside = Assembly.split_outside_context reduced in
-  outside, { Turn_record.block = Dynamic_context; bytes = String.length text; digest = sha text }
+  outside, { Turn_record.block = Dynamic_context; bytes = String.length text
+           ; digest = Agent_core_sha256.digest_string text }
 ;;
 
 let project ~assembly messages =

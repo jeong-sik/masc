@@ -164,22 +164,11 @@ let decode_memory_os_turn_snapshot json =
       read_errors;
     }
 
-let decode_prompt_block json =
-  let* block_str = required_nonblank_string json "block" in
-  let* block =
-    match Prompt_block_id.of_string block_str with
-    | Ok b -> Ok b
-    | Error err -> Error ("unknown prompt block id (" ^ block_str ^ "): " ^ err)
-  in
-  let* bytes = required_nonnegative_int_field json "bytes" in
-  let* digest = required_string_field json "digest" in
-  Ok ({ Turn_record.block; bytes; digest } : Turn_record.prompt_block)
-
 let decode_changed_pair json =
   let* prev_json = required_object_field json "prev" in
   let* next_json = required_object_field json "next" in
-  let* prev_b = decode_prompt_block prev_json in
-  let* next_b = decode_prompt_block next_json in
+  let* prev_b = Turn_record.prompt_block_of_json prev_json in
+  let* next_b = Turn_record.prompt_block_of_json next_json in
   Ok (prev_b, next_b)
 
 let decode_block_diff json =
@@ -189,8 +178,8 @@ let decode_block_diff json =
       let* added_raw = optional_list_field json "added" in
       let* removed_raw = optional_list_field json "removed" in
       let* changed_raw = optional_list_field json "changed" in
-      let* added = decode_list "added" decode_prompt_block added_raw in
-      let* removed = decode_list "removed" decode_prompt_block removed_raw in
+      let* added = decode_list "added" Turn_record.prompt_block_of_json added_raw in
+      let* removed = decode_list "removed" Turn_record.prompt_block_of_json removed_raw in
       let* changed = decode_list "changed" decode_changed_pair changed_raw in
       Ok (Some { added; removed; changed })
   | bad -> field_type_error "diff_vs_prev" "an object or null" bad

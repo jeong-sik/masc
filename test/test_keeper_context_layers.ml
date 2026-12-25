@@ -289,13 +289,13 @@ let test_fleet_context_in_selected_window () =
     (Fleet.matches_outside (Option.get proof) ~issued remaining);
   let original : Turn_record.prompt_block =
     { block = Dynamic_context; bytes = String.length issued
-    ; digest = Agent_core_sha256.(digest_string issued |> to_hex) }
+    ; digest = Agent_core_sha256.digest_string issued }
   in
   let blocks = Fleet.prompt_blocks (Option.get proof) [ original ] in
   check bool "only bytes of the pending section are attributed to this request" true
     (blocks =
        [ { original with bytes = String.length pending
-         ; digest = Agent_core_sha256.(digest_string pending |> to_hex) } ]);
+         ; digest = Agent_core_sha256.digest_string pending } ]);
   check bool "a narrower retry restores the list" true
     (fst (Fleet.project ~assembly [ fresh; host ]) = [ marked; host ]);
   let alone, only_fleet = fleet_fixture "[message a] fleet: same\n" in

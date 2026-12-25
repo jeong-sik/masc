@@ -15,10 +15,6 @@ let with_temp_workspace f =
     (fun () -> f (Masc.Workspace.default_config path))
 ;;
 
-let digest_of_label label =
-  Agent_core_sha256.digest_string label |> Agent_core_sha256.to_hex
-;;
-
 let sample_trace = "trace-1780648779957-00000"
 
 let sample_record
@@ -41,7 +37,7 @@ let sample_record
   ; blocks =
       [ { Turn_record.block = Prompt_block_id.Keeper_instructions
         ; bytes = 4
-        ; digest = digest_of_label "aaaa"
+        ; digest = Agent_core_sha256.digest_string "aaaa"
         }
       ]
   ; input_components = Some [ { component = Turn_record.Tool_schemas; bytes = 8192 } ]

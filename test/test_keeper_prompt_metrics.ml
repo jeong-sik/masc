@@ -260,7 +260,7 @@ let test_ctx_composition_splits_final_provider_input_bytes () =
   let prompt_block block text =
     { Turn_record.block
     ; bytes = String.length text
-    ; digest = Agent_core_sha256.(digest_string text |> to_hex)
+    ; digest = Agent_core_sha256.digest_string text
     }
   in
   let tool =
@@ -965,7 +965,7 @@ let test_split_outside_context_end_to_end_attribution () =
          (fun (block, text) ->
             { Turn_record.block
             ; bytes = String.length text
-            ; digest = Agent_core_sha256.(digest_string text |> to_hex)
+            ; digest = Agent_core_sha256.digest_string text
             })
          (Masc.Keeper_context_assembly.logical_blocks post_tool_assembly)
      in
@@ -1119,7 +1119,7 @@ let test_a_request_context_is_one_pool_job () =
     let digests (answer : KRP.request_context) =
       List.map
         (fun (block : Turn_record.prompt_block) ->
-           Prompt_block_id.to_string block.block, block.digest)
+           Prompt_block_id.to_string block.block, Agent_core_sha256.to_hex block.digest)
         answer.prompt_blocks
     in
     let digest_of id text =

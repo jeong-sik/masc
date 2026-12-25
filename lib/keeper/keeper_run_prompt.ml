@@ -227,7 +227,7 @@ let request_context ~checkpoint_owner ~(system : Keeper_turn_system.t) ~post_too
           (fun (block, text) ->
              { Turn_record.block
              ; bytes = String.length text
-             ; digest = Agent_core_sha256.(digest_string text |> to_hex)
+             ; digest = Agent_core_sha256.digest_string text
              })
           (keeper_instructions @ Keeper_context_assembly.logical_blocks assembly)
     ; captured =
@@ -309,31 +309,25 @@ let build_turn_context
       ~dynamic_context
       ~user_message
   in
+  let hash16 (segment : Keeper_agent_prompt_metrics.prompt_segment_metrics) =
+    match segment.fingerprint with
+    | Some fingerprint -> String.sub (Agent_core_sha256.to_hex fingerprint) 0 16
+    | None -> "empty"
+  in
   (* [substrate:system_prompt] observability *)
   (let segment = prompt_metrics.Keeper_agent_prompt_metrics.system_prompt_segment in
-   let hash16 =
-     match segment.Keeper_agent_prompt_metrics.fingerprint with
-     | Some hex when String.length hex >= 16 -> String.sub hex 0 16
-     | Some hex -> hex
-     | None -> "empty"
-   in
    Log.Keeper.routine
      "[substrate:system_prompt] agent=%s turn=%d length=%d hash=%s"
-     meta.name (start_turn_count + 1) segment.Keeper_agent_prompt_metrics.bytes hash16);
+     meta.name (start_turn_count + 1) segment.Keeper_agent_prompt_metrics.bytes
+     (hash16 segment));
   (* [substrate:task_assignment] observability *)
   (let user_seg = prompt_metrics.Keeper_agent_prompt_metrics.user_message_segment in
    let dyn_seg = prompt_metrics.Keeper_agent_prompt_metrics.dynamic_context_segment in
-   let pick_hash16 (segment : Keeper_agent_prompt_metrics.prompt_segment_metrics) =
-     match segment.Keeper_agent_prompt_metrics.fingerprint with
-     | Some hex when String.length hex >= 16 -> String.sub hex 0 16
-     | Some hex -> hex
-     | None -> "empty"
-   in
    Log.Keeper.routine
      "[substrate:task_assignment] agent=%s turn=%d user_length=%d \
       user_hash=%s dyn_length=%d dyn_hash=%s"
      meta.name (start_turn_count + 1) user_seg.Keeper_agent_prompt_metrics.bytes
-     (pick_hash16 user_seg) dyn_seg.Keeper_agent_prompt_metrics.bytes (pick_hash16 dyn_seg));
+     (hash16 user_seg) dyn_seg.Keeper_agent_prompt_metrics.bytes (hash16 dyn_seg));
   (* 6. Append user message and persist. *)
   (* The same speaker entry AGENT_CORE stamps on its own copy of this input,
      so no copy of the turn's input exists without it. *)

@@ -23,7 +23,7 @@
 type prompt_block =
   { block : Prompt_block_id.t
   ; bytes : int
-  ; digest : string (* sha256 hex of the raw block text *)
+  ; digest : Agent_core_sha256.t (* of the raw block text *)
   }
 
 type input_component_id =
@@ -339,6 +339,7 @@ val tool_surface_of_json :
     which is the single number the listing exists to report. *)
 
 val prompt_block_to_json : prompt_block -> Yojson.Safe.t
+val prompt_block_of_json : Yojson.Safe.t -> (prompt_block, string) result
 val input_component_id_to_string : input_component_id -> string
 val turn_kind_to_string : turn_kind -> string
 

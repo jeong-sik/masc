@@ -18,7 +18,7 @@ type turn_prompt =
     Bytes are stored rather than character counts because prompts are UTF-8. *)
 type prompt_segment_metrics =
   { bytes : int
-  ; fingerprint : string option
+  ; fingerprint : Agent_core_sha256.t option
   }
 
 (** Effective byte metrics for a keeper turn. *)

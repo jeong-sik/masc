@@ -7,6 +7,7 @@ open Masc_tui_store
 type context_row = Text of Style.t * string | Section of string
 
 let short_sha = Text_util.short_hash ~len:10
+let short_digest digest = short_sha (Agent_core_sha256.to_hex digest)
 
 let format_bytes n =
   Format_val.format_value Format_val.Bytes (float_of_int (Int.max 0 n))
@@ -941,14 +942,14 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                 push (Typography.status ~bg theme Theme.Status_ok)
                   (Printf.sprintf "  + %s  +%s  sha=%s"
                      (Prompt_block_id.to_string b.block)
-                     (format_bytes b.bytes) (short_sha b.digest)))
+                     (format_bytes b.bytes) (short_digest b.digest)))
               d.added;
             List.iter
               (fun (b : Turn_record.prompt_block) ->
                 push (Typography.status ~bg theme Theme.Status_critical)
                   (Printf.sprintf "  - %s  -%s  sha=%s"
                      (Prompt_block_id.to_string b.block)
-                     (format_bytes b.bytes) (short_sha b.digest)))
+                     (format_bytes b.bytes) (short_digest b.digest)))
               d.removed;
             List.iter
               (fun ((prev_b, next_b) :
@@ -960,7 +961,7 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                      (Prompt_block_id.to_string next_b.block)
                      (format_bytes prev_b.bytes)
                      (format_bytes next_b.bytes) sign delta
-                     (short_sha prev_b.digest) (short_sha next_b.digest)))
+                     (short_digest prev_b.digest) (short_digest next_b.digest)))
               d.changed
         | Some _ | None -> ()));
     (* 2. Memory OS Recall Snapshot from Turn Records *)
@@ -1461,7 +1462,7 @@ let draw_input_map_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                   in
                   let sha_s =
                     match sha_opt with
-                    | Some s -> short_sha s
+                    | Some digest -> short_digest digest
                     | None -> Glyph.to_utf8 Glyph.Missing_absent
                   in
                   make_row ~id:(Printf.sprintf "c%d" idx) ~comp:name ~prod
@@ -1478,7 +1479,7 @@ let draw_input_map_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                   in
                   make_row ~id:(Printf.sprintf "b%d" idx) ~comp:name
                     ~prod:"prompt_assembly" ~bytes:b.bytes
-                    ~sha:(short_sha b.digest) ~proof_lbl ~proof_tone)
+                    ~sha:(short_digest b.digest) ~proof_lbl ~proof_tone)
                 r.blocks
         in
         if rows = [] then

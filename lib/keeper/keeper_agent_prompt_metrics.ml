@@ -17,7 +17,7 @@ type turn_prompt =
     Bytes are stored rather than character counts because prompts are UTF-8. *)
 type prompt_segment_metrics =
   { bytes : int
-  ; fingerprint : string option
+  ; fingerprint : Agent_core_sha256.t option
   }
 
 (** Effective byte metrics for a keeper turn. *)
@@ -261,7 +261,7 @@ let prompt_segment_metrics_of_sanitized_text (text : string) : prompt_segment_me
     fingerprint =
       (if text = ""
        then None
-       else Some Agent_core_sha256.(digest_string text |> to_hex));
+       else Some (Agent_core_sha256.digest_string text));
   }
 
 let build_prompt_metrics_with_sanitizer ~sanitize
@@ -320,7 +320,8 @@ let prompt_segment_metrics_to_json (segment : prompt_segment_metrics) :
   `Assoc
     [
       ("bytes", `Int segment.bytes);
-      ("fingerprint", Json_util.string_opt_to_json segment.fingerprint);
+      ( "fingerprint"
+      , Json_util.string_opt_to_json (Option.map Agent_core_sha256.to_hex segment.fingerprint) );
     ]
 
 let prompt_metrics_to_json (metrics : prompt_metrics) : Yojson.Safe.t =
@@ -459,9 +460,7 @@ let build_ctx_segments
       ~bucket:Turn_record.Tool_schemas
       { bytes = tool_schema_bytes
       ; fingerprint =
-          Some
-            Agent_core_sha256.(
-              digest_string (String.concat "\n" tool_schema_json) |> to_hex)
+          Some (Agent_core_sha256.digest_string (String.concat "\n" tool_schema_json))
       };
   List.iter
     (fun (message : Agent_core.Types.message) ->

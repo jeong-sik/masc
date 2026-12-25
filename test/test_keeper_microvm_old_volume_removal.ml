@@ -201,20 +201,23 @@ let test_a_leftover_leaves_the_record () =
        Alcotest.check names "the one in use stays" [ second ] machine.volumes)
 ;;
 
+let left_here ~base_path machine =
+  let { Removal.sizes; records_not_read } =
+    ok
+      (Removal.left_volumes ~run:(run machine) ~timeout_sec:5.0 ~base_path
+         ~on_disk:(fun _ -> Ok 4096))
+  in
+  List.map fst sizes, List.map fst records_not_read
+;;
+
 let test_what_keepers_here_left () =
   with_machine
     ~volumes:(fun ~base_path ->
       [ work "alice"; build "alice"; own ~base_path "alice"; work "bob"; work "carol"; "not-masc" ])
     (fun ~base_path ~other:_ ~gone:_ machine ->
-       let left () =
-         let { Removal.sizes; records_not_read } =
-           ok
-             (Removal.left_volumes ~run:(run machine) ~timeout_sec:5.0 ~base_path
-                ~on_disk:(fun _ -> Ok 4096))
-         in
-         List.map fst sizes, List.map fst records_not_read
+       let is label expected =
+         Alcotest.(check (pair names names)) label expected (left_here ~base_path machine)
        in
-       let is label expected = Alcotest.(check (pair names names)) label expected (left ()) in
        is "Keepers without a record may start on theirs" ([], []);
        note ~base_path ~keeper_name:"alice" (own ~base_path "alice");
        note ~base_path ~keeper_name:"bob" (work "bob");
@@ -264,6 +267,11 @@ let test_a_leftover_made_elsewhere () =
        Masc.Keeper_fs.clear_dir_cache ();
        note ~base_path ~keeper_name:"alice" (own ~base_path "alice");
        machine.volumes <- [ first; own ~base_path "alice" ];
+       let left () = fst (left_here ~base_path machine) in
+       Alcotest.check names "the status counts it" [ first ] (left ());
+       Unix.mkdir other 0o700;
+       Alcotest.check names "a new workspace at that path may use it" [] (left ());
+       Unix.rmdir other;
        let delete () = delete ~base_path machine [ first ] in
        Alcotest.check outcomes "nothing is at the path it was made at" [ first, "held" ] (delete ());
        let say workspace =

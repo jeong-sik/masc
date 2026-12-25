@@ -236,7 +236,16 @@ let left_here ~base_path ~keeper_name ~record ~listed =
   List.filter_map
     (fun (volume, kind) ->
        match kind with
-       | Superseded | Partial_copy -> Some volume
+       | Superseded | Partial_copy ->
+         let another_folder =
+           match Record.path_of_volume ~base_path record ~volume with
+           | None -> false
+           | Some path ->
+             (match Record.at_path ~base_path path with
+              | Record.Another_folder -> true
+              | Record.No_folder | Record.This_folder | Record.Not_known _ -> false)
+         in
+         if another_folder then None else Some volume
        | Older_work | Older_build -> if left_older_name then Some volume else None)
     volumes
 ;;

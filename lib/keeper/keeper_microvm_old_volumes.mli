@@ -84,8 +84,10 @@ val left_here :
   record:Keeper_microvm_volume_record.t option ->
   listed:string list ->
   (string list, string) result
-(** Those of {!list} that this workspace's record says its Keeper left. Whether
-    another workspace still uses one is not known without reading it.
+(** Those of {!list} that this workspace's record says its Keeper left. One whose
+    name carries a path is not among them while another folder stands there,
+    which may use it. Whether another workspace still uses one of the older name
+    is not known without reading it.
 
     A volume of the older name is not among them while the record names no volume
     in use: the Keeper may still start on it, or ask about it. *)

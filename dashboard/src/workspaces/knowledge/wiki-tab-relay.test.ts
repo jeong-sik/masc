@@ -349,6 +349,70 @@ describe('WikiTab Relay index', () => {
     expect(container.textContent).not.toContain('wiki index unavailable')
   })
 
+  it('keeps the page being written and its cursor when the list comes, and when it can no longer be read', async () => {
+    const answers: ((body: unknown) => void)[] = []
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const call = parseGraphql(input, init)
+      if (call?.op === 'WikiTabIndexQuery') {
+        return new Promise<Response>((resolve) => { answers.push((body) => resolve(jsonResponse(body))) })
+      }
+      return Promise.resolve(jsonResponse({ data: {} }))
+    }) as typeof fetch
+
+    await mount()
+    act(() => container.querySelector<HTMLButtonElement>('button[data-opens-detail]')!.click())
+    await settle()
+    const body = container.querySelector<HTMLTextAreaElement>('textarea')!
+    act(() => body.focus())
+
+    answers[0]!({ data: { wikiIndex: indexPayload([wikiPage(1)], false) } })
+    await settle()
+    expect(rows(container)).toHaveLength(1)
+    expect(document.activeElement).toBe(body)
+
+    const source = container.querySelector<HTMLSelectElement>('select[aria-label="출처 필터"]')!
+    act(() => {
+      source.value = 'research'
+      source.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await settle()
+    answers[1]!({ errors: [{ message: 'wiki index unavailable' }] })
+    await settle()
+    expect(container.textContent).toContain('wiki index unavailable')
+    expect(rows(container)).toHaveLength(0)
+    expect(document.activeElement).toBe(body)
+  })
+
+  it('keeps the page that is open when the list is read again without it', async () => {
+    let listed = [1, 2, 3]
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const call = parseGraphql(input, init)
+      if (call?.op === 'WikiTabIndexQuery') {
+        return Promise.resolve(jsonResponse({ data: { wikiIndex: indexPayload(listed.map((number) => wikiPage(number)), true) } }))
+      }
+      if (call?.op === 'WikiPageDetailQuery') {
+        return Promise.resolve(jsonResponse({ data: { wikiPage: wikiDetail(String(call.variables.slug)) } }))
+      }
+      return Promise.resolve(jsonResponse({ data: {} }))
+    }) as typeof fetch
+    const pageSaved = await openWikiStream()
+    await mount()
+    expect(container.textContent).toContain('Body of page-001')
+    act(() => rows(container)[2]!.click())
+    await settle()
+    expect(container.textContent).toContain('Body of page-003')
+
+    // A newer page pushes the open one off the end of the list.
+    listed = [4, 1, 2]
+    pageSaved()
+    await vi.waitFor(async () => {
+      await settle(1)
+      expect(rows(container)[0]!.textContent).toContain('Page 004')
+    }, { timeout: 5_000 })
+    await settle()
+    expect(container.textContent).toContain('Body of page-003')
+  })
+
   it('coalesces repeated Wiki change frames into one mounted index revalidation', async () => {
     let indexCalls = 0
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {

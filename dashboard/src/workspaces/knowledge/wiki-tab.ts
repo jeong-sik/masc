@@ -38,7 +38,7 @@ import {
   sessionEpoch,
 } from '../../core/auth'
 import { markViewSynced } from '../../core/observer'
-import { RelayEnvironmentProvider, useMutation, type PreloadedQuery } from 'react-relay'
+import { RelayEnvironmentProvider, useMutation } from 'react-relay'
 import { readInlineData, type Disposable } from 'relay-runtime'
 import { apiErrorOf, getRelayEnvironment } from '../../core/relay-environment'
 import { observedFailed, type Observed } from '../../core/resource-cache'
@@ -172,39 +172,29 @@ interface WikiTabContentProps extends WorkspaceViewProps {
   readonly onFiltersChange: (filters: WikiPageFilters) => void
 }
 
-interface WikiTabContentBodyProps extends WikiTabContentProps {
-  readonly indexData: WikiPageListData | null
-}
-
 function WikiTabContent(props: WikiTabContentProps) {
-  const { queryRef } = props.index
   // Without the list a page can still be read, and a draft written.
-  const withoutList = (index: WikiRead<WikiTabIndexQuery>) => html`
-    <${WikiTabContentBody} ...${props} index=${index} indexData=${null} />
+  const withoutList = (error: Error) => html`
+    <${WikiTabContentBody}
+      ...${props}
+      index=${{ ...props.index, queryRef: null, state: { observation: observedFailed(apiErrorOf(error)) } }}
+    />
   `
-  if (!queryRef) return withoutList(props.index)
   return html`
-    <${ErrorBoundary}
-      resetKey=${queryRef}
-      label="Wiki 인덱스"
-      fallback=${(error: Error) => withoutList({ ...props.index, state: { observation: observedFailed(apiErrorOf(error)) } })}
-    >
-      <${WikiTabContentData} ...${props} queryRef=${queryRef} />
+    <${ErrorBoundary} resetKey=${props.index.queryRef} label="Wiki 인덱스" fallback=${withoutList}>
+      <${WikiTabContentBody} ...${props} />
     <//>
   `
 }
 
-function WikiTabContentData(props: WikiTabContentProps & { readonly queryRef: PreloadedQuery<WikiTabIndexQuery> }) {
-  const indexData = useWikiPageList(props.queryRef)
-  useLayoutEffect(() => {
-    props.drawn.current = indexData.pages.length
-  }, [indexData.pages.length, props.drawn])
-  return html`<${WikiTabContentBody} ...${props} indexData=${indexData} />`
-}
-
 const NO_PAGES: readonly WikiPageListNode[] = []
 
-function WikiTabContentBody(props: WikiTabContentBodyProps) {
+function WikiTabContentBody(props: WikiTabContentProps) {
+  const indexData = useWikiPageList(props.index.queryRef)
+  const drawnPages = indexData?.pages.length
+  useLayoutEffect(() => {
+    if (drawnPages !== undefined) props.drawn.current = drawnPages
+  }, [drawnPages, props.drawn])
   const session = authSession.value
   const epoch = sessionEpoch.value
   const canReadMember = canAccessMemberWorkspace(session)
@@ -219,7 +209,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
     hasNext,
     isLoadingNext,
     loadNextPage,
-  } = props.indexData ?? {
+  } = indexData ?? {
     wikiIndex: null,
     pages: NO_PAGES,
     hasNext: false,
@@ -379,13 +369,15 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
     return () => clearTimeout(timer)
   }, [editing, editorViewMode, editBody])
 
+  // The screen opens on the page changed last. From then on the reader opens and closes pages: a list that is read
+  // again, or narrowed, moves nobody.
+  const openedOnRef = useRef(false)
+  const changedLast = displayedPages[0]?.slug
   useEffect(() => {
-    setSelectedSlug((prev) => {
-      if (prev && (prev === props.entityId || draftsBySlugRef.current.has(prev)
-        || displayedPages.some((page) => page.slug === prev))) return prev
-      return displayedPages[0]?.slug ?? null
-    })
-  }, [displayedPages, props.entityId])
+    if (openedOnRef.current || changedLast === undefined) return
+    openedOnRef.current = true
+    setSelectedSlug((prev) => prev ?? changedLast)
+  }, [changedLast])
 
   const rereadIndex = props.index.reread
   const loadPickerPages = useCallback((reason: 'mount' | 'manual') => {
@@ -849,7 +841,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
         <${ReadState}
           reads=${[
             { label: 'Wiki 목록', ...props.index.state },
-            ...(props.indexData?.pageFailure ? [{ label: '다음 페이지', observation: observedFailed(props.indexData.pageFailure) }] : []),
+            ...(indexData?.pageFailure ? [{ label: '다음 페이지', observation: observedFailed(indexData.pageFailure) }] : []),
           ]}
           onReread=${rereadIndex}
         />
@@ -1070,7 +1062,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
                 </button>
               `}
               <${WikiEmbedPicker}
-                wikiPages=${embedPagesOf(props.indexData, props.index.state.observation)}
+                wikiPages=${embedPagesOf(indexData, props.index.state.observation)}
                 onLoadWikiPages=${loadPickerPages}
                 currentSlug=${creatingNew ? null : editSlug}
                 disabled=${saving}

@@ -1,10 +1,6 @@
-import { graphql } from 'relay-runtime'
+import { createOperationDescriptor, getRequest, graphql } from 'relay-runtime'
 import { startTransition, useMemo, useState } from 'react'
-import {
-  usePaginationFragment,
-  usePreloadedQuery,
-  type PreloadedQuery,
-} from 'react-relay'
+import { usePaginationFragment, useRelayEnvironment, type PreloadedQuery } from 'react-relay'
 import type { WikiPageListPaginationQuery } from '../../__generated__/WikiPageListPaginationQuery.graphql'
 import type { WikiPageList_query$data, WikiPageList_query$key } from '../../__generated__/WikiPageList_query.graphql'
 import type { WikiTabIndexQuery } from '../../__generated__/WikiTabIndexQuery.graphql'
@@ -123,8 +119,19 @@ export function wikiPageQueryVariables(filters: WikiPageFilters) {
   }
 }
 
-export function useWikiPageList(queryRef: PreloadedQuery<WikiTabIndexQuery>) {
-  const query = usePreloadedQuery<WikiTabIndexQuery>(wikiTabIndexQuery, queryRef)
+/**
+ * The list that `queryRef` holds in the store, and `null` while there is none.
+ *
+ * The screen reads it with or without a list, so it stays the same screen when one comes or goes: the pages a person
+ * has open, the cursor and an upload are kept. `usePreloadedQuery` reads the same store, but not without a query.
+ */
+export function useWikiPageList(queryRef: PreloadedQuery<WikiTabIndexQuery> | null) {
+  const environment = useRelayEnvironment()
+  const query = useMemo(() => {
+    if (queryRef === null) return null
+    const operation = createOperationDescriptor(getRequest(wikiTabIndexQuery), queryRef.variables)
+    return environment.lookup(operation.fragment).data as WikiTabIndexQuery['response']
+  }, [environment, queryRef])
   const {
     data,
     loadNext,
@@ -137,14 +144,15 @@ export function useWikiPageList(queryRef: PreloadedQuery<WikiTabIndexQuery>) {
   const [pageFailure, setPageFailure] = useState<{ readonly of: typeof queryRef; readonly error: ApiError } | null>(null)
   const pageRead = (error: Error | null) => setPageFailure(error && { of: queryRef, error: apiErrorOf(error) })
 
-  const pages = useMemo<readonly WikiPageListNode[]>(
-    () => data.wikiIndex.pages.edges.map((edge, index) => {
+  const edges = data?.wikiIndex.pages.edges
+  const pages = useMemo<readonly WikiPageListNode[] | undefined>(
+    () => edges?.map((edge, index) => {
       if (!edge.node || typeof edge.node.slug !== 'string') {
         throw new Error(`Wiki 인덱스 응답의 pages[${index}] 항목은 객체여야 합니다.`)
       }
       return edge.node
     }),
-    [data.wikiIndex.pages.edges],
+    [edges],
   )
   const loadNextPage = () => {
     setPageFailure(null)
@@ -152,6 +160,7 @@ export function useWikiPageList(queryRef: PreloadedQuery<WikiTabIndexQuery>) {
       loadNext(25, { onComplete: pageRead })
     })
   }
+  if (!data || !pages) return null
   return {
     wikiIndex: data.wikiIndex,
     pages,
@@ -163,4 +172,4 @@ export function useWikiPageList(queryRef: PreloadedQuery<WikiTabIndexQuery>) {
   }
 }
 
-export type WikiPageListData = ReturnType<typeof useWikiPageList>
+export type WikiPageListData = NonNullable<ReturnType<typeof useWikiPageList>>

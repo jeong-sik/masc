@@ -507,9 +507,7 @@ let suites =
                          Msg.Reply_gate_mutation
                            {
                              label = Say.make ~ko:"ok" ~en:"ok";
-                             refresh_gate = true;
-                             refresh_modes = false;
-                             refresh_late = false;
+                             reread = Msg.Gate_requests;
                              result = Ok ();
                            };
                      })

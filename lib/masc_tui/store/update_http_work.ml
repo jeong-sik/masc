@@ -745,27 +745,20 @@ let late_approval_attempts ~now
 
 let gate_mutation ~now
     ~(label : Say.t)
-    ~(refresh_gate : bool)
-    ~(refresh_modes : bool)
-    ~(refresh_late : bool)
+    ~(reread : Msg.gate_read)
     (result : (unit, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok () ->
-      let m = if refresh_gate then { m with work = Work_store.invalidate_gate m.work } else m in
-      let cmds =
-        (if refresh_gate then
-           [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_gate_pending } ]
-         else [])
-        @ (if refresh_modes then
-             [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_tool_approval_modes } ]
-           else [])
-        @
-        if refresh_late then
-          [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_late_approval_attempts } ]
-        else []
+      let m, req =
+        match reread with
+        | Gate_requests ->
+            ({ m with work = Work_store.invalidate_gate m.work }, Cmd.Get_gate_pending)
+        | Approval_modes -> (m, Cmd.Get_tool_approval_modes)
+        | Late_approvals -> (m, Cmd.Get_late_approval_attempts)
       in
-      (Model.with_toast ~now ~level:Model.Toast_success label m, cmds)
+      ( Model.with_toast ~now ~level:Model.Toast_success label m
+      , [ Cmd.Http_get { epoch = m.epoch; req } ] )
   | Error err ->
       let next, cmds =
         Update_incident.record_http_incident ~now ~source:Health.Source_client_http

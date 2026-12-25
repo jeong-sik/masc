@@ -143,14 +143,17 @@ let post_and_decode ~wait t ~path ~body ~decode =
   | Ok raw -> decode_raw_json ~is_graphql:(is_graphql_path path) t ~decode raw
 
 (* A refusal is an answer: its body says what was wrong. *)
-let post_with_refusals ~wait t ~path ~body ~decode ~decode_declined =
+let post_with_refusals ~wait t ~path ~body ~decode ~refusal =
   let ep = Executor_state.current_endpoint t in
   match post_raw_for ~wait t ~body:(Yojson.Safe.to_string body) ep ~path with
   | Ok raw -> decode_raw_json t ~decode raw
-  | Error (Http_client.Http_error { body = declined; _ } as err) -> (
-      match decode_raw_json t ~decode:decode_declined declined with
-      | Ok answer -> Ok answer
-      | Error _ -> Error (msg_error_of_http err))
+  | Error (Http_client.Http_error { status; body = declined; _ } as err) -> (
+      let answer =
+        Option.map (fun decode -> decode_raw_json t ~decode declined) (refusal status)
+      in
+      match answer with
+      | Some (Ok _ as answer) -> answer
+      | Some (Error _) | None -> Error (msg_error_of_http err))
   | Error
       (( Http_client.Transport _ | Http_client.Workspace_mismatch _
        | Http_client.Decode_error _ ) as err) ->

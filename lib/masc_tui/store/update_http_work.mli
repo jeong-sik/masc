@@ -170,9 +170,7 @@ val late_approval_attempts :
 val gate_mutation :
   now:Clock.Mono.t ->
   label:Say.t ->
-  refresh_gate:bool ->
-  refresh_modes:bool ->
-  refresh_late:bool ->
+  reread:Msg.gate_read ->
   (unit, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list

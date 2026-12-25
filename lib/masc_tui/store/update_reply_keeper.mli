@@ -20,7 +20,6 @@ val control :
   now:Clock.Mono.t ->
   keeper:string ->
   label:Say.t ->
-  refresh_roster:bool ->
   (unit, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 

@@ -97,7 +97,7 @@ let checkpoint_delete ~now ~keeper result (m : Model.t) =
       checkpoint_success ~now ~keeper ~inventory:res.inventory ~matches msg
         { m with keeper_context }
 
-let control ~now ~keeper ~label ~refresh_roster result (m : Model.t) =
+let control ~now ~keeper ~label result (m : Model.t) =
   (* The control reply names the Keeper and carries no action identifier.
      These three forms share it. Checkpoints have their own replies. *)
   let matches (modal : Model.inline_modal_state) =
@@ -118,13 +118,11 @@ let control ~now ~keeper ~label ~refresh_roster result (m : Model.t) =
       in
       let ks_cur = Keeper_context_store.get_keeper ~keeper keeper_context in
       let cmds =
-        (if refresh_roster then
-           [
-             Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_keepers_roster };
-             Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_dashboard_shell };
-           ]
-         else [])
-        @ [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_keeper_turns } ]
+        [
+          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_keepers_roster };
+          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_dashboard_shell };
+          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_keeper_turns };
+        ]
         @ (if ks_cur.checkpoints_auth_denied then []
            else
              [

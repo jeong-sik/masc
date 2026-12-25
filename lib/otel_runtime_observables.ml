@@ -20,9 +20,12 @@ let watched_stores ~masc_root =
        ])
 ;;
 
-(* A walk is bounded so one runtime store does not monopolize the I/O worker. *)
+(* The walk is one job for every store that is due, and asks the disk about
+   one entry at a time. The entries of a store are bounded, and between groups
+   of them the other reads on the same worker go on. *)
 let max_walk_depth = 32
 let max_walk_entries_per_store = 50_000
+let walk_entries_per_turn = 64
 let store_walk_small_interval_sec = 60.0
 let store_walk_medium_interval_sec = 300.0
 let store_walk_heavy_interval_sec = 900.0
@@ -61,6 +64,7 @@ let status_name = function
 let observe_directory root =
   let totals = ref { bytes = Z.zero; files = 0 } in
   let visited = ref 1 in
+  let turns = Eio_guard.create_yield_meter ~interval:walk_entries_per_turn () in
   let reasons = ref [] in
   let mark reason =
     if not (List.mem reason !reasons) then reasons := reason :: !reasons
@@ -81,6 +85,7 @@ let observe_directory root =
              | _ when !visited >= max_walk_entries_per_store -> mark Entry_limit; Ok ()
              | name ->
                incr visited;
+               Eio_guard.yield_step turns;
                visit ~depth (Filename.concat dir name);
                read_next ()
            in

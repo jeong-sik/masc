@@ -180,6 +180,22 @@ let settle_failed a ~operation_id ~policy ~preparation_wait failure =
     | Runner.Native_call_closed_without_disposition -> fail_running a ~operation_id failure
 ;;
 
+(* A stop can reach the child after its turn stored the answer and before the
+   runner returned. No fiber of the child is left here, so the transcript says
+   for good whether the request was answered. *)
+let answer_before_stop (a : Actor.t) = function
+  | Chat_operation.Interrupted_by_restart ->
+    Store.read a ~label:"read interrupted Keeper chat batch" Runner.settleable_batch
+    |> Result.map a.stored_answer
+  | Chat_operation.Turn_cancelled
+  | Chat_operation.Turn_exception
+  | Chat_operation.Store_unavailable
+  | Chat_operation.No_queued_operation
+  | Chat_operation.Invalid_input
+  | Chat_operation.Turn_invariant
+  | Chat_operation.Delivery_failed -> Ok None
+;;
+
 let settle_execution (a : Actor.t) claimed_operation_id execution ~ended =
   let preparation_wait = a.unpersisted_preparation_wait in
   a.unpersisted_preparation_wait <- None;
@@ -196,7 +212,11 @@ let settle_execution (a : Actor.t) claimed_operation_id execution ~ended =
     settle_unfailed a ~write:Keeper_chat_operation_settlement.hand_over_running
       ~operation_id ~policy ~outcome_ref
   | Some operation_id, Runner.Operation_failed failure ->
-    settle_failed a ~operation_id ~policy ~preparation_wait failure
+    Result.bind (answer_before_stop a failure.Chat_operation.kind) (function
+      | Some outcome_ref ->
+        settle_unfailed a ~write:Keeper_chat_operation_settlement.succeed_running
+          ~operation_id ~policy ~outcome_ref
+      | None -> settle_failed a ~operation_id ~policy ~preparation_wait failure)
 ;;
 
 (* Hands the batch, as its settlement committed it, to the runner. *)

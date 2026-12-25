@@ -133,7 +133,8 @@ let run_chat_child (a : Actor.t) runner ~interrupt_token ~observation =
         (* Only the server shutdown hook stops an Owner
            ([begin_stopping_all]), so both stop branches name the
            restart. A row whose process died without this commit
-           settles as the same kind at the next boot. *)
+           settles as the same kind at the next boot. Both look for
+           a stored answer first and succeed with it. *)
         if (Handle.projection a.owner).Keeper_owner_reducer.stopping
         then (
           close_chat_claim a;

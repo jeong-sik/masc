@@ -8010,7 +8010,7 @@ for line in sys.stdin:
         check int "the prior refusal does not suppress a later request"
           (prior + 2) (option_calls ());
         (* close_session sends session/close *)
-        (match Runtime_acp_session.close_session ~timeout_s:2.0 client ~session_id:loaded.session_id with
+        (match Runtime_acp_session.close_session client ~session_id:loaded.session_id with
          | Ok () -> ()
          | Error err -> failf "close_session failed: %s" (Runtime_acp_error.error_to_string err));
         let final_state = Yojson.Safe.from_file log_file in
@@ -9908,7 +9908,7 @@ let test_a_usage_update_after_the_prompt_response_stays_with_the_session () =
           let (_ : string) = new_session () in
           check held_testable "the late count stays with the session; a zero count is no count"
             (Some (681551, Some 1048576)) (held ());
-          (match Runtime_acp_session.close_session ~timeout_s:1.0 client ~session_id with
+          (match Runtime_acp_session.close_session client ~session_id with
            | Ok () -> ()
            | Error err -> failf "close_session failed: %s" (Runtime_acp_error.error_to_string err));
           check held_testable "a closed session has no count" None (held ())))))

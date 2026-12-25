@@ -370,7 +370,7 @@ let parse_after_sequence request =
    ([Keeper_chat_event_log.page_default_limit], [page_max_limit]), read here
    and by the TUI that pages at the ceiling. *)
 
-(* The wire's absence rule lives in [Keeper_chat_event_log.replay_position_of_wire]:
+(* This page's absence rule lives in [Keeper_chat_event_log.replay_position_of_wire]:
    no [since_seq] is the whole journal, [n >= 0] is the last seq already held. *)
 let parse_since_seq request =
   let rejected () =

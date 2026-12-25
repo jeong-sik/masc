@@ -207,20 +207,20 @@ val record_terminal_error :
 
 (** {1 Replay position} *)
 
-(** Where a client wants a journal read to start: the whole turn, or only the
-    entries after the seq it already holds. On the wire ([since_seq] on the
-    chat-stream POST body and the v2 events query) the field is absent for
-    the whole turn and a non-negative integer otherwise; a negative integer
-    is rejected at the boundary. Decoded once there, at the boundary, and
-    passed through replay as this type. *)
+(** Where a client wants a journal page to start: the whole turn, or only the
+    entries after the seq it already holds. On the wire ([since_seq] on the v2
+    events query) the field is absent for the whole turn and a non-negative
+    integer otherwise; a negative integer is rejected at the boundary. Decoded
+    once there, at the boundary, and passed to the page read as this type. The
+    chat stream's [since_seq] is another type, which includes the event it
+    names ({!Server_keeper_chat_replay.resume}). *)
 type replay_position =
   | Whole_turn
   | After_seq of int
 
 val replay_position_of_wire : int option -> replay_position option
 (** The request-side spelling: an absent field is [Whole_turn], [n >= 0] is
-    [After_seq n], a negative integer is [None]. The only place the wire's
-    absence rule is read. *)
+    [After_seq n], a negative integer is [None]. *)
 
 val replay_position_to_wire : replay_position -> int option
 (** Inverse of {!replay_position_of_wire}: the field to write, or nothing. *)

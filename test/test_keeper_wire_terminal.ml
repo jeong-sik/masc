@@ -731,6 +731,122 @@ let test_registry_shutdown_keeps_an_answer_being_handed_over () =
        Keeper_chat_store.Role.equal row.role Keeper_chat_store.Role.Request_failure)
      |> List.length)
 
+(* What a turn has stored when it answered and its runner has not returned: the
+   answer's row, which names the turn. *)
+let store_answer ~base_path ~keeper_name id =
+  let module Identity = Keeper_chat_delivery_identity in
+  let turn_ref = Ids.Turn_ref.make ~trace_id:("trace-" ^ keeper_name) ~absolute_turn:1 in
+  let request_id =
+    Identity.Request_id.of_string (Keeper_chat_operation.Operation_id.to_string id) |> Result.get_ok in
+  Keeper_chat_store.append_assistant_message_once ~base_dir:base_path ~keeper_name
+    ~delivery_key:(Identity.Operation request_id) ~content:"the answer" ~turn_ref ()
+  |> Result.get_ok |> ignore;
+  Ids.Turn_ref.to_string turn_ref
+
+let answer_workspace base_path names =
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:(Some "operator"));
+  List.iter (fun name ->
+    let meta = Masc_test_deps.meta_of_json_fixture
+      (`Assoc ["name", `String name; "trace_id", `String ("trace-" ^ name);
+               "activation_mode", `String "manual"]) |> Result.get_ok in
+    Keeper_meta_store.replace_snapshot config meta |> Result.get_ok) names;
+  config
+
+let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error)
+
+let with_operations config ~keeper_name f =
+  let path = Keeper_chat_operation_store.path_for_keeper
+    ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  let store = store_ok (Keeper_chat_operation_store.open_or_create ~path) in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store)) (fun () -> f store)
+
+let check_answered config ~base_path ~keeper_name id ~outcome_ref =
+  with_operations config ~keeper_name (fun store ->
+    match (Option.get (store_ok (Keeper_chat_operation_store.get store id))).state with
+    | Keeper_chat_operation.Succeeded { outcome_ref = recorded; _ } ->
+      check string "the operation names the turn that answered" outcome_ref recorded
+    | state -> fail ("an answered request was recorded as " ^ Keeper_chat_operation.state_to_string state));
+  check int "the conversation holds no failure for it" 0
+    (Keeper_chat_store.load ~base_dir:base_path ~keeper_name
+     |> List.filter (fun (row : Keeper_chat_store.chat_message) ->
+       Keeper_chat_store.Role.equal row.role Keeper_chat_store.Role.Request_failure)
+     |> List.length)
+
+(* Every Owner is told to stop after a turn stored its answer and before the
+   runner returned. The request is recorded as answered, and the Keeper that
+   asked has the answer once. *)
+let test_registry_shutdown_settles_a_stored_answer_as_succeeded () =
+  with_workspace @@ fun base_path ->
+  Eio_main.run @@ fun env ->
+  if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Eio.Switch.run @@ fun sw ->
+  let module Registry = Keeper_owner_registry in
+  let keeper_name = "shutdown-stored-answer" and asker = "shutdown-asker" in
+  let config = answer_workspace base_path [ keeper_name; asker ] in
+  let owner_ok = function Ok value -> value | Error error -> fail (Keeper_owner_error.error_to_string error) in
+  let id = op_id "op-shutdown-stored-answer" in
+  let stored, signal_stored = Eio.Promise.create () in
+  let execute ~sw:_ ~keeper_name ~claim =
+    ignore (Option.get (owner_ok (claim ())) : Keeper_chat_operation.t);
+    Eio.Promise.resolve signal_stored (store_answer ~base_path ~keeper_name id);
+    Eio.Fiber.await_cancel () in
+  Registry.install_from_store ~sw
+    ~operation_runner:(Some Keeper_operation_runner.{ready=(fun ~keeper_name:_ -> true); execute
+      ; on_execution_settled = Server_routes_http_keeper_stream.For_testing.on_operation_execution_settled ~base_path
+      ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ())
+      ; on_queued_operation_cancelled = Server_routes_http_keeper_stream.For_testing.on_queued_operation_cancelled ~base_path }) config
+  |> Result.map_error Registry.install_error_to_string |> Result.get_ok |> ignore;
+  let owner = Registry.get ~base_path ~keeper_name
+    |> Result.map_error Registry.lookup_error_to_string |> Result.get_ok in
+  let source = Keeper_chat_operation_payload.source_to_json
+    ~submitted_by:asker ~thread_id:("keeper:" ^ keeper_name)
+    ~continuation_channel:(Keeper_continuation_channel.keeper ~keeper_name:asker |> Result.get_ok)
+    ~surface:Surface_ref.Agent
+    ~channel:"agent" ~channel_user_id:"" ~channel_user_name:"" ~channel_workspace_id:""
+    ~conversation_id:None ~external_message_id:None ~workspace_id:None
+    ~extra_mentions:[] ~sender_keeper:(Keeper_identity.Keeper_id.of_string asker)
+    ~user_row_origin:Keeper_chat_store.Needs_append |> Result.get_ok in
+  Keeper_owner.submit_operation owner ~operation_id:id ~source
+    ~input:(`Assoc ["message", `String "answer me"])
+  |> owner_ok |> ignore;
+  let outcome_ref = Eio.Promise.await stored in
+  (match Registry.begin_stopping_all ~base_path with
+   | Ok [Ok (); Ok ()] -> ()
+   | Ok _ -> fail "shutdown did not join both Owners successfully"
+   | Error error -> fail (Registry.lookup_error_to_string error));
+  check_answered config ~base_path ~keeper_name id ~outcome_ref;
+  let answers =
+    Keeper_event_queue_persistence.load_result ~base_path ~keeper_name:asker |> Result.get_ok
+    |> Keeper_event_queue.to_list
+    |> List.filter_map (fun (stimulus : Keeper_event_queue.stimulus) ->
+      match stimulus.payload with
+      | Keeper_event_queue.Delegate_completed { dc_terminal; _ } -> Some dc_terminal
+      | _ -> None) in
+  check bool "the Keeper that asked has the answer once" true
+    (answers = [ Keeper_event_queue.Delegate_replied "the answer" ])
+
+(* The process ended there instead, with no time to settle anything. The next
+   start finds the answer. *)
+let test_a_start_settles_a_stored_answer_as_succeeded () =
+  with_workspace @@ fun base_path ->
+  Eio_main.run @@ fun env ->
+  if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let module Registry = Keeper_owner_registry in
+  let keeper_name = "start-stored-answer" in
+  let config = answer_workspace base_path [ keeper_name ] in
+  let id = op_id "op-start-stored-answer" in
+  with_operations config ~keeper_name (fun store ->
+    ignore (store_ok (Keeper_chat_operation_queue.submit store ~now:1. ~operation_id:id
+      ~source:(operation_source keeper_name) ~input:(`Assoc ["message", `String "answer me"])));
+    ignore (store_ok (Keeper_chat_operation_queue.claim_next store ~now:2.)));
+  let outcome_ref = store_answer ~base_path ~keeper_name id in
+  Eio.Switch.run (fun sw ->
+    Registry.install_from_store ~sw ~operation_runner:None config
+    |> Result.map_error Registry.install_error_to_string |> Result.get_ok |> ignore);
+  check_answered config ~base_path ~keeper_name id ~outcome_ref
+
 (* A stop that comes before the answer is handed over, or a write that failed,
    leaves nothing delivered: the wait ends as cancelled. *)
 let test_a_stop_without_a_delivered_answer_stays_cancelled () =
@@ -2323,6 +2439,10 @@ let () =
             test_registry_shutdown_projects_every_claimed_batch_member
         ; test_case "registry shutdown keeps an answer being handed over" `Quick
             test_registry_shutdown_keeps_an_answer_being_handed_over
+        ; test_case "registry shutdown settles a stored answer as succeeded" `Quick
+            test_registry_shutdown_settles_a_stored_answer_as_succeeded
+        ; test_case "a start settles a stored answer as succeeded" `Quick
+            test_a_start_settles_a_stored_answer_as_succeeded
         ; test_case "a stop without a delivered answer stays cancelled" `Quick
             test_a_stop_without_a_delivered_answer_stays_cancelled
         ; test_case "journal failure still sends the record's end" `Quick

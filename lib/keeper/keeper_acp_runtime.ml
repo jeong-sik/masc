@@ -292,7 +292,7 @@ let run_without_lifecycle
   in
   let* git_author_environment = Host.git_author_environment_of_name keeper_name in
   let clock = Eio.Stdenv.clock env in
-  let proc_mgr = Posix_spawn_process_mgr.foreground_mgr ~clock ~grace_seconds:5.0 in
+  let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
   let* ({ Claim.stored = stored_session; plan = claim_plan; _ } as found) =
     Claim.find ~base_path ~keeper_name ~client_kind:Acp ~runtime_id
   in

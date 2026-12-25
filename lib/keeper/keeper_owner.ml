@@ -130,6 +130,7 @@ let run_bulkhead t ~on_bulkhead_fault run =
 
 let start_with
       ~on_bulkhead_fault
+      ~stored_answer
       ~sw
       ~base_path
       ~store
@@ -149,7 +150,7 @@ let start_with
   let projection = Keeper_owner_reducer.projection state in
   let* opened =
     Keeper_owner_restart.open_store ~path:operation_store_path ~keeper_name ~base_path
-      ~meta:projection.meta ~operation_runner ~now
+      ~meta:projection.meta ~operation_runner ~stored_answer ~now
   in
   let t =
     Handle.create ~keeper_name ~base_path ~admission_root ~projection
@@ -159,7 +160,7 @@ let start_with
     run_bulkhead t ~on_bulkhead_fault (fun keeper_sw ->
       let actor =
         Keeper_owner_actor.create ~owner:t ~keeper_sw ~meta_store:store ~session_root ~now
-          ~operation_runner ~state ~operation_store:opened.store
+          ~operation_runner ~stored_answer ~state ~operation_store:opened.store
           ~pending_restart_calls:opened.pending_calls ~inherited_calls:opened.inherited_calls
       in
       Eio.Switch.on_release keeper_sw (fun () ->
@@ -171,7 +172,7 @@ let start_with
   Ok t
 ;;
 
-let start = start_with ~on_bulkhead_fault:None
+let start = start_with ~on_bulkhead_fault:None ~stored_answer:(fun _ -> None)
 
 let start_supervised ~on_bulkhead_fault =
   start_with ~on_bulkhead_fault:(Some on_bulkhead_fault)

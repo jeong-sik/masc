@@ -76,6 +76,9 @@ type t =
         (* Kept here for the rows that store recovery fails outside any
            child: their failure reaches the transcript, the journal and a
            waiting stream through the same hook as a child's. *)
+  ; stored_answer : Chat_operation.t list -> string option
+        (* From {!Keeper_owner.start_supervised}. Handed in, because telling the
+           Keeper that asked needs modules that depend on the Owner. *)
   ; mutable state : Keeper_owner_reducer.state
   ; mutable operation_store : Keeper_chat_operation_store.t
   ; mutable metadata_error : metadata_fault option
@@ -141,6 +144,7 @@ let create
       ~session_root
       ~now
       ~operation_runner
+      ~stored_answer
       ~state
       ~operation_store
       ~pending_restart_calls
@@ -152,6 +156,7 @@ let create
   ; session_root
   ; now
   ; operation_runner
+  ; stored_answer
   ; state
   ; operation_store
   ; metadata_error = None

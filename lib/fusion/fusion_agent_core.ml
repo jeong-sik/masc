@@ -217,14 +217,18 @@ let panel_failure_detail ~runtime_id (failure : Fusion_types.panel_failure) : st
   | Fusion_types.Unknown_route route ->
     Printf.sprintf "no order is called %S" route
 
+type web_tool =
+  | Web_search
+  | Web_fetch
+
 (** [Keeper_tool_descriptor]에서 날것의 web tool descriptor를 찾아
     [Agent_core.Tool.t]로 변환한다. 패널/심판이 web_search/web_fetch를
     호출할 수 있게 하는 목적으로만 쓰인다. *)
-let agent_core_tool_of_descriptor (d : Keeper_tool_descriptor.t) : (Agent_core.Tool.t, Tool_bridge.schema_error) result =
+let agent_core_tool_of_descriptor tool (d : Keeper_tool_descriptor.t) : (Agent_core.Tool.t, Tool_bridge.schema_error) result =
   let handler args =
     let start_time = Tool_timing.start () in
-    match d.Keeper_tool_descriptor.internal_name with
-    | "masc_web_search" ->
+    match tool with
+    | Web_search ->
       (* The descriptor offers [includeContent]; the other two entry points
          honour it through the same enrichment, so a panelist does too.
          A panelist does not carry who started its run, and the owner of
@@ -235,14 +239,8 @@ let agent_core_tool_of_descriptor (d : Keeper_tool_descriptor.t) : (Agent_core.T
           (Runtime_account_access.authorize_host_without_request
              Runtime_account_access.Web_search)
         ~tool_name:d.internal_name ~start_time args
-    | "masc_web_fetch" ->
+    | Web_fetch ->
       Tool_misc_web_fetch.handle ~tool_name:d.internal_name ~start_time args
-    | _ ->
-      Tool_result.make_err
-        ~tool_name:d.internal_name
-        ~class_:Tool_result.Runtime_failure
-        ~start_time
-        "fusion: unsupported web tool"
   in
   Tool_bridge.agent_core_tool_of_masc
     ~name:d.internal_name
@@ -252,15 +250,18 @@ let agent_core_tool_of_descriptor (d : Keeper_tool_descriptor.t) : (Agent_core.T
 
 let web_tool_bundle () : (Agent_core.Tool.t list, Tool_bridge.schema_error) result =
   let descriptors =
-    [ "masc_web_search"; "masc_web_fetch" ]
-    |> List.map Keeper_tool_descriptor.descriptors_for_internal
-    |> List.concat
+    [ Web_search, Tool_schemas_misc.web_search_schema
+    ; Web_fetch, Tool_schemas_misc.web_fetch_schema
+    ]
+    |> List.concat_map (fun (tool, (schema : Masc_domain.tool_schema)) ->
+      Keeper_tool_descriptor.descriptors_for_internal schema.name
+      |> List.map (fun descriptor -> tool, descriptor))
   in
   let rec convert = function
     | [] -> Ok []
-    | descriptor :: rest ->
-      Result.bind (agent_core_tool_of_descriptor descriptor) (fun tool ->
-        Result.map (fun tools -> tool :: tools) (convert rest))
+    | (tool, descriptor) :: rest ->
+      Result.bind (agent_core_tool_of_descriptor tool descriptor) (fun converted ->
+        Result.map (fun tools -> converted :: tools) (convert rest))
   in
   convert descriptors
 

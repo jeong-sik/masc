@@ -51,13 +51,11 @@ type opened =
   ; on_ledger : Keeper_acp_start_ledger.sent_start option
   }
 
-let close_timeout_s = 1.5
-
 let close (entry : Keeper_acp_host.pool_entry) session_id =
   if (Connection.capabilities entry.client).close_session && Connection.is_alive entry.client
   then
     ignore
-      (Runtime_acp_session.close_session ~timeout_s:close_timeout_s entry.client ~session_id
+      (Runtime_acp_session.close_session entry.client ~session_id
        : (unit, Runtime_acp_error.error) result)
 ;;
 

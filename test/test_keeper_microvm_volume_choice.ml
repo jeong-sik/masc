@@ -191,10 +191,16 @@ let test_after_a_keeper_was_removed () =
     check ~here ~record:(record ~leftovers:[ left own_here ] here)
       ~listed:[ own_here; numbered ~base_path:here 1 ] "a number that is taken is passed over"
       (Choice.Make (numbered ~base_path:here 2));
-    check ~here
-      ~record:(record ?used:(used (own ~base_path:gone)) ~removal:Record.Unfinished gone)
-      ~listed:[ own ~base_path:gone ] "the folder moved too: nothing is asked"
-      (Choice.Make own_here);
+    let moved keeper_created_at =
+      record ?used:(used ~keeper_created_at (own ~base_path:gone)) ~removal:Record.Unfinished gone
+    in
+    check ~here ~record:(moved earlier) ~listed:[ own ~base_path:gone ]
+      "the folder moved too: nothing is asked" (Choice.Make own_here);
+    check ~here ~record:(moved created_at) ~listed:[ own ~base_path:gone ]
+      "its removal stopped, and then the folder moved"
+      (Choice.Ask
+         (Choice.Moved
+            { volume = own ~base_path:gone; from = Record.workspace_of ~base_path:gone }));
     check ~here ~record:(record ?used:(used own_here) ~removal:Record.Unfinished here)
       ~listed:[ own_here ] "its removal stopped, and it is still here" (Choice.Use own_here);
     check ~here ~record:(record ?used:(used own_here) ~removal:Record.Unfinished here)

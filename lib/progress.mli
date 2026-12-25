@@ -1,55 +1,27 @@
-(** Progress Notifications — MCP 2025-11-25 MAY requirement.
+(** How far a long task has come, sent to SSE readers as JSON-RPC
+    [notifications/progress]. *)
 
-    Send real-time progress updates for long-running tasks.
-    Uses JSON-RPC 2.0 notifications/progress method. *)
+val set_sse_callback : (about:Sse_about.t -> Yojson.Safe.t -> unit) -> unit
+(** Where notifications go. Until it is set they go nowhere. *)
 
-(** {1 Types} *)
+val notify :
+  task_id:string ->
+  about:Sse_about.t option ->
+  progress:float ->
+  ?message:string ->
+  ?estimated_remaining:float ->
+  unit ->
+  unit
+(** [progress] runs from 0 to 1, and [estimated_remaining] is in seconds. Sends
+    nothing when [about] is [None]: the producer could not name what the task
+    is about and has logged that (RFC keeper-events-reach-their-readers D1). *)
 
-type progress = {
-  task_id : string;
-  progress : float;
-  message : string option;
-  estimated_remaining : float option;
-}
-
-(** {1 JSON serialization} *)
-
-val progress_to_jsonrpc : progress -> Yojson.Safe.t
-
-(** {1 Tracker}
-
-    Step-based progress tracking with automatic rate estimation. *)
+(** Counts the steps of one task. The caller holds it, and nothing else does:
+    a task that ends early just stops reporting. *)
 module Tracker : sig
-  type t = {
-    task_id : string;
-    about : Sse_about.t option;
-        (** What the task is about. [None]: its producer could not name it,
-            so no notification is sent. *)
-    mutable current : float;
-    total_steps : int;
-    mutable completed_steps : int;
-    start_time : float;
-  }
+  type t
 
-  val create : task_id:string -> about:Sse_about.t option -> ?total_steps:int -> unit -> t
+  val create : task_id:string -> about:Sse_about.t option -> total_steps:int -> t
   val step : t -> ?message:string -> unit -> unit
   val complete : t -> ?message:string -> unit -> unit
 end
-
-(** {1 State management} *)
-
-val set_sse_callback : (about:Sse_about.t -> Yojson.Safe.t -> unit) -> unit
-val notify :
-  task_id:string -> about:Sse_about.t option -> progress:float -> ?message:string ->
-  ?estimated_remaining:float -> unit -> unit
-(** Sends nothing when [about] is [None]: the producer could not name what the
-    task is about and has logged that (RFC keeper-events-reach-their-readers
-    D1). *)
-val start_tracking :
-  task_id:string -> about:Sse_about.t option -> ?total_steps:int -> unit -> Tracker.t
-val get_tracker : string -> Tracker.t option
-val stop_tracking : string -> unit
-
-(** {1 Testing} *)
-
-val reset_for_testing : unit -> unit

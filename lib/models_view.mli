@@ -17,8 +17,6 @@ type call =
     (** [None] for an account that is off, for one that cannot be called for
         this step, so that the server goes past it, and before the settings
         run. *)
-  ; last_answered_at : float option
-  ; failed_attempt : Runtime_candidate_backpressure.failed_attempt option
   }
 
 type step =
@@ -93,8 +91,7 @@ type job =
   }
 
 type answerer =
-  { service : Runtime_service.t
-  ; model : string
+  { model : string
   ; effort : Llm_provider.Reasoning_effort.t option
   ; account : string
   }

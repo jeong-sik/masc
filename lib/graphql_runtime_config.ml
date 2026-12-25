@@ -297,7 +297,6 @@ let runtime_failed_attempt_typ =
 let model_types =
   Graphql_models.types
     ~standing:runtime_standing_typ
-    ~failed_attempt:runtime_failed_attempt_typ
     ~request_value:Graphql_presets.model_request_value_typ
     ~job_lack:Graphql_presets.model_job_lack_typ
 

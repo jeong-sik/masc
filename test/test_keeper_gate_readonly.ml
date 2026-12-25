@@ -210,6 +210,14 @@ let test_write_shapes_require_observation () =
   requires_observation "diff -o writes" [ "diff"; "-o"; "out"; "a"; "b" ];
   requires_observation "rg --pre executes" [ "rg"; "--pre"; "cat"; "x" ];
   requires_observation "rg --pre-glob executes" [ "rg"; "--pre-glob"; "*.z"; "x" ];
+  (* What a shell's own printf reads as arithmetic, or as a name. *)
+  List.iter
+    (fun arguments ->
+      requires_observation (String.concat " " ("printf" :: arguments)) ("printf" :: arguments))
+    [ [ "%d"; "x" ]; [ "%5.2f"; "x" ]; [ "%*s"; "x"; "y" ]; [ "%.*s"; "x"; "y" ]; [ "%n"; "x" ]
+    ; [ "%1$d"; "x" ]; [ {|\u0025d|}; "x" ]; [ {|\045d|}; "x" ]; [ "%s %d"; "x"; "y" ]
+    ; [ "-v"; "x"; "%s"; "y" ]; [ "-vx"; "%s"; "y" ]; [ "%" ]; [ {|a\|} ]; []
+    ];
   requires_observation "date sets clock" [ "date"; "-s"; "2026-01-01" ];
   requires_observation "date --set sets clock" [ "date"; "--set=2026-01-01" ];
   requires_observation "hostname sets name" [ "hostname"; "evil.example" ];
@@ -609,6 +617,7 @@ let test_script_classification_unit () =
   script_requires_observation "an option that a bracket may name" "find . [-]delete";
   script_requires_observation "a file name behind >&" "cat a >&2026-12-25.md";
   script_requires_observation "a quoted assignment names a program" "'TERM=x/run' ls";
+  script_requires_observation "printf of a number" "printf '%d' 'x[$(touch y)]'";
   script_requires_observation "brace expansion" "cat {a,b}";
   script_requires_observation "variable" "echo $HOME";
   script_requires_observation "command substitution" "echo $(whoami)";

@@ -38,9 +38,13 @@ type wanted =
       }
 
 type request =
-  { expected_revision : string
+  { expected_revision : Runtime_config_projection.config_source_revision
   ; wanted : wanted
   }
+
+val expected_revision :
+  Yojson.Safe.t -> (Runtime_config_projection.config_source_revision, string) result
+(** The revision of runtime.toml that the request says it was made on. *)
 
 val request_of_body : string -> (request, string) result
 (** The keys of one account beside the revision, or [accounts] and [changes]. *)

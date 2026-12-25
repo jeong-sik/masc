@@ -3,7 +3,7 @@
 open Runtime_schema
 open Runtime_instance
 
-type config_source_revision = private Config_source_revision of string
+type config_source_revision = private Config_source_revision of Agent_core_sha256.t
 
 type config_commit_order = private Config_commit_order of int64
 
@@ -109,6 +109,12 @@ type keeper_removal =
   }
 
 val config_source_revision_to_string : config_source_revision -> string
+
+val config_source_revision_of_hex :
+  string -> (config_source_revision, Agent_core_sha256.hex_error) result
+(** Reads a revision as {!config_source_revision_to_string} writes it. *)
+
+val equal_config_source_revision : config_source_revision -> config_source_revision -> bool
 
 val config_commit_order_to_string : config_commit_order -> string
 

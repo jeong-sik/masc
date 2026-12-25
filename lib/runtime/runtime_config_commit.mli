@@ -62,16 +62,16 @@ val save_config_text_if_current :
   ?runtime_config_path:string ->
   ?key_files:Runtime_config_check.key_files ->
   expected_source_path:string ->
-  expected_source_revision:string ->
+  expected_source_revision:Runtime_config_projection.config_source_revision ->
   string ->
   (Runtime_config_projection.config_commit_receipt, Runtime_config_projection.config_edit_error) result
-(** Save an editor's complete source only if its observed path and lowercase
-    SHA-256 revision still identify the file. Read, comparison and commit share the config
+(** Save an editor's complete source only if its observed path and
+    revision still identify the file. Read, comparison and commit share the config
     write lock. A conflict returns the current immutable observation without
     writing the file or changing runtime/registry state. A matching revision
     uses {!save_config_text}'s validation, durability and application contract.
     [key_files] is {!Runtime_config_check.Are_here} when left out.
-    Invalid revisions and read/validation/write failures are [Config_edit_failed]. *)
+    Read, validation and write failures are [Config_edit_failed]. *)
 
 (** How a server makes the exact-output registry while none is published, as
     after a boot with a file it could build none from. Each says in [Error] why

@@ -27,7 +27,10 @@ let parse_runtime_config_raw_save_body body_str =
   let* source_text = runtime_config_source_text fields in
   (* Require one revision: duplicate revision fields cannot identify an editor base. *)
   let* revision = match List.filter (fun (key, _) -> String.equal key "expected_source_revision") fields with
-   | [_, `String revision] when String_util.is_lowercase_sha256_hex revision -> Ok revision
+   | [_, `String revision] ->
+     Runtime_config_projection.config_source_revision_of_hex revision
+     |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+       "expected_source_revision must be lowercase SHA-256 hex")
    | [] -> Error "expected_source_revision required"
    | [_] -> Error "expected_source_revision must be lowercase SHA-256 hex"
    | _ -> Error "expected_source_revision must occur exactly once" in

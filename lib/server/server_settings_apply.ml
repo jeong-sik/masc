@@ -112,8 +112,7 @@ let write_runtime { config; _ } { here; text; name = _ } =
          ~runtime_config_path:path
          ~key_files:Runtime_config_check.May_follow
          ~expected_source_path:path
-         ~expected_source_revision:
-           Runtime_config_projection.(config_source_revision_to_string (config_source_revision_of_text judged))
+         ~expected_source_revision:(Runtime_config_projection.config_source_revision_of_text judged)
          text
      with
      | Error (Runtime_config_projection.Config_source_conflict (_ : Runtime_config_projection.config_observation)) -> Conflict

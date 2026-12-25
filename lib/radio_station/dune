@@ -17,6 +17,7 @@
   masc.radio_catalog_laws
   masc.radio_schedule_laws
   masc.result_list
+  masc.toml_line_editor
   otoml
   unix
   uucp

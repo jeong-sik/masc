@@ -161,9 +161,19 @@ val programmes :
 (** A channel's programmes from their tables, the earliest first. The text is
     what an error calls the channel. *)
 
+val route_name : route -> string
+(** The name of its speech model, as the settings have it. *)
+
+val speech : (string * voice_engine) list -> string -> Otoml.t -> (speech, string) result
+(** The table of one speaker, with the station's own speech models. The text is what
+    an error calls the table. *)
+
 val with_channels : t -> channel list -> (t, string) result
 (** The station with these channels. Refused when two have the same id, or
     somebody would present two of them in the same hour. *)
+
+val most_bytes : int
+(** No [station.toml] is larger. *)
 
 val of_toml : string -> (t, string) result
 (** The settings in the text of a [station.toml]. The first thing wrong is

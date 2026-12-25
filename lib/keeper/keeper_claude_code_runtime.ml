@@ -180,7 +180,7 @@ let reported_cache_usage_of_turn_usage (usage : Runtime_claude_turn.turn_usage)
 
 (* [client_events] pairs the listener with the binding that ties a child or a
    task to the input behind it. *)
-let claude_stream_callback ?client_events ?receipts ~keeper_name ~quota_scope ~raw_trace_run ~turn_count
+let claude_stream_callback ?client_events ?receipts ~keeper_name ~raw_trace_run ~turn_count
     ~on_usage_report ~position ~on_compacted on_event =
   (* The result frame's uuid is the response identity the completion hook
      also writes for a Claude Code turn; the session is the conversation. *)
@@ -367,10 +367,7 @@ let claude_stream_callback ?client_events ?receipts ~keeper_name ~quota_scope ~r
                 emit (Agent_core.Types.ContentBlockStop { index }))
              (Hashtbl.find_opt native_tool_indexes identity))
         observation.identity
-    | Runtime_claude_stream_event.Usage_windows_reported report ->
-      (* A late usage report belongs to the credential selected at turn start. *)
-      Runtime_provider_usage_window.record ~scope:quota_scope
-        ~observed_at:(Time_compat.now ()) report
+    | Runtime_claude_stream_event.Usage_windows_reported _ -> ()
     | Runtime_claude_stream_event.Conversation_compacted -> on_compacted ()
     | Runtime_claude_stream_event.Provider_retry_observed retry ->
       tell (Keeper_client_event.Provider_retry retry)
@@ -1012,7 +1009,7 @@ let effect_evidence_of_error : Runtime_claude_error.error -> effect_evidence = f
   | Timeout _ -> Says_nothing
 ;;
 
-let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~input_write_started ~on_input_never_sent ~retained_results ~rollover ~required_native_posture ~official_client_continuation ~runtime_id ~autocompact_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
+let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~input_write_started ~on_input_never_sent ~retained_results ~rollover ~required_native_posture ~official_client_continuation ~runtime_id ~autocompact_window ~configured_reasoning_effort ~keeper_name ~keeper_turn_id
     ~pre_tool_rejects ~base_path ~goal ~goal_blocks ~system_prompt
     ~tools ~loading_plan ~initial_messages ~model_input_projection_for
     ~on_transmitted_model_input ~hooks ~context_injector
@@ -1585,7 +1582,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         in
         let observe_stream =
           claude_stream_callback ?client_events ?receipts
-            ~keeper_name ~quota_scope ~raw_trace_run ~turn_count
+            ~keeper_name ~raw_trace_run ~turn_count
             ~on_usage_report
             ~position:
               (match session_mode with
@@ -1682,7 +1679,6 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
     ~event_bus ~raw_trace ~on_event ~effect_cell ~(account : Runtime_claude_account.authorized_account)
     ~(config : Runtime_execution.claude_code) () =
   let first_message = Keeper_turn_history.front_first_message history_front in
-  let quota_scope = Runtime_account_access.claude_quota_scope config.account_home in
   let observed_capacity = ref Capacity.empty in
   let rollover =
     Keeper_rollover_anchor.start ~client:"Claude Code" ~base_path ~keeper_name ~history_front
@@ -1756,7 +1752,6 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
           ~required_native_posture
             ~runtime_id
             ~autocompact_window
-            ~quota_scope
             ~keeper_name
             ~keeper_turn_id
     ~pre_tool_rejects

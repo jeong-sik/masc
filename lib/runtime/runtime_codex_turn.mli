@@ -189,9 +189,9 @@ type stream_event =
       ; reason : elicitation_cancel_reason
       }
   | Usage_windows_reported of Runtime_provider_usage_window.report
-      (** The windows an [account/rateLimits/updated] notification reported,
-          for the operator projection only; nothing that routes or retries
-          reads it. *)
+      (** The windows an [account/rateLimits/updated] notification reported.
+          {!Runtime_codex_app_server.run_turn} records them for the account
+          before the host hears of them. *)
   | Usage_reported of
       { thread_id : string
       ; turn_id : string

@@ -24,7 +24,7 @@
   masc.lane_worker_manifest
   masc.lane_worker_reply
   masc.lane_worker_server
-  masc.masc_core
+  masc.line_program
   masc.sqlite_file
   masc.studio_arrangement_laws
   masc.tool_types

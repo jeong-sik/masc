@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; A JavaScript program of an add-on package that its worker runs beside
+;; itself: how it is found, started, spoken with a line at a time, and ended.
+
+(library
+ (name line_program)
+ (public_name masc.line_program)
+ (libraries eio eio.unix masc.masc_core))

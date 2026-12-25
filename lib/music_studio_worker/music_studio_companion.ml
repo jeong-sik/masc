@@ -3,21 +3,15 @@ module Reply = Music_studio_reply
 
 open Result.Syntax
 
-type program = {
-  send : string -> (unit, string) result;
-  next_line : unit -> (string, string) result;
-  stop : unit -> unit;
-}
-
 type t = {
-  connect : unit -> (program, string) result;  (* The one that runs, or a new one. *)
+  connect : unit -> (Line_program.t, string) result;  (* The one that runs, or a new one. *)
   close : unit -> unit;
 }
 
 let create ~find ~start =
   let running = ref None in
   let close () =
-    Option.iter (fun (_, program) -> program.stop ()) !running;
+    Option.iter (fun (_, program) -> program.Line_program.stop ()) !running;
     running := None in
   let connect () =
     let* place = find () in
@@ -45,7 +39,7 @@ let json line = match Yojson.Safe.from_string line with
   | value -> Ok value
   | exception Yojson.Json_error why -> Error why
 
-let answer program =
+let answer (program : Line_program.t) =
   let row () = Result.bind (program.next_line ()) json in
   let* head = row () in
   match head with
@@ -76,54 +70,13 @@ let ask companion question =
        prerr_endline ("Music Studio lost its companion: " ^ problem);
        Reply.No_word unavailable)
 
-type place = { node : string; program : string }
-
 let in_package folder =
-  let program = Filename.concat (Filename.concat folder "studio") "studio-action.mjs" in
-  let is_there = try Sys.is_regular_file program with Sys_error _ -> false in
-  match Executable_path.absolute_on_path "node" with
-  | _ when not is_there -> Error (program ^ " is missing: this masc was built without Music Studio")
-  | None -> Error "node is not on PATH"
-  | Some node -> Ok { node; program }
-
-let seconds_to_end = 3.
-
-let caught act = match act () with
-  | value -> Ok value
-  | exception (Eio.Io _ as problem) -> Error (Printexc.to_string problem)
-  | exception End_of_file -> Error "it ended"
-  (* How Eio says that the system cannot run the file. *)
-  | exception Failure why -> Error why
-  | exception Eio.Buf_read.Buffer_limit_exceeded -> Error "it sent a line that is too long"
+  Line_program.with_node ~built_without:"Music Studio"
+    (Filename.concat (Filename.concat folder "studio") "studio-action.mjs")
 
 let start ~sw env ~songs ~max_reply_bytes place =
-  let manager = Eio.Stdenv.process_mgr env in
   let sizes = Yojson.Safe.to_string (`Assoc [
       "rows_per_page", `Int Pages.rows_per_page; "notes_per_page", `Int Pages.notes_per_page;
       "name_characters", `Int Music_studio_request.longest_name; "max_reply_bytes", `Int max_reply_bytes ]) in
-  let its_input, questions = Eio.Process.pipe ~sw manager in
-  let answers, its_output = Eio.Process.pipe ~sw manager in
-  let ours () = Eio.Resource.close questions; Eio.Resource.close answers in
-  let started = caught (fun () ->
-      Eio.Process.spawn ~sw manager ~stdin:its_input ~stdout:its_output
-        [ place.node; place.program; songs; sizes ]) in
-  Eio.Resource.close its_input;
-  Eio.Resource.close its_output;
-  match started with
-  | Error problem -> ours (); Error problem
-  | Ok child ->
-    let lines = Eio.Buf_read.of_flow ~max_size:max_reply_bytes answers in
-    Ok {
-      send = (fun line -> caught (fun () -> Eio.Flow.copy_string (line ^ "\n") questions));
-      next_line = (fun () -> caught (fun () ->
-          let line = Eio.Buf_read.take_while (fun letter -> letter <> '\n') lines in
-          Eio.Buf_read.char '\n' lines;
-          line));
-      stop = (fun () ->
-          ours ();
-          match Eio.Time.with_timeout (Eio.Stdenv.clock env) seconds_to_end
-                  (fun () -> Ok (Eio.Process.await child)) with
-          | Ok (_ : Eio.Process.exit_status) -> ()
-          | Error `Timeout ->
-            Eio.Process.signal child Sys.sigkill;
-            ignore (Eio.Process.await child : Eio.Process.exit_status)) }
+  Line_program.start ~sw env ~longest_line:max_reply_bytes
+    [ place.Line_program.node; place.program; songs; sizes ]

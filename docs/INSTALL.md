@@ -929,18 +929,27 @@ first.
 To remove the data as well, you have to name **the workspace path you
 actually installed into**. The example below deletes `.masc` under that
 workspace. If you accepted the suggested workspace, that is `--base-path "$HOME/MASC"`.
-Do not pass the `.masc` directory itself as the base path.
 
 The same command also deletes what MASC keeps for that workspace in
 `~/.config/masc` (`$XDG_CONFIG_HOME/masc` when that is set): its entry as the
 default workspace, its install record and authorization store, and the folders
-of its Keepers' official clients. The names of these files come from the path
-of the workspace folder, so run the command while the folder still exists. If
-you have already deleted it, make an empty folder at the same path first.
+of its Keepers' official clients. Run it as the user, and with the
+`XDG_CONFIG_HOME`, that the server ran with. The names of these files come from
+the path of the workspace folder, so run the command while the folder still
+exists. If you have already deleted it, make an empty folder at the same path
+first.
 
-These stay: the files of other workspaces, an authorization store you placed
-yourself with `masc auth bootstrap --external-store`, and `.masc-owner` in the
-workspace folder, whose lock keeps a second server off a workspace in use.
+These stay:
+
+- The files of other workspaces.
+- An authorization store you placed yourself with
+  `masc auth bootstrap --external-store`.
+- `.masc-owner` in the workspace folder, whose lock keeps a second server off a
+  workspace in use.
+- The API keys you saved in setup, in `~/.config/masc/credentials`. The names
+  of these files do not say which workspace uses them. If you had no other
+  workspace, delete that folder yourself.
+- The work volumes of its microVM Keepers, in the container runtime.
 
 ```bash
 bash /tmp/masc-install.sh --uninstall --purge-data \
@@ -950,7 +959,11 @@ bash /tmp/masc-install.sh --uninstall --purge-data \
 
 A `.masc` or distribution-directory symlink that points elsewhere has only
 the link itself deleted. The data behind a linked `.masc` stays, and so do its
-install record, authorization store and client folders in `~/.config/masc`.
+install record, authorization store and client folders in `~/.config/masc`; the
+command names each of them. While they are there, no new workspace starts in
+that folder. If you do not need the data, run the same command once more after
+the link is gone. It then deletes them too, and MASC no longer starts on that
+data.
 
 ### Existing workspace needs attention
 

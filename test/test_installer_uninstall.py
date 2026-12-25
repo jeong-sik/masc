@@ -161,6 +161,20 @@ class Uninstall(unittest.TestCase):
         for path in others:
             self.assertTrue(path.exists(), path)
 
+    def test_purge_asks_the_systems_own_realpath(self):
+        # GNU's realpath keeps the letter case that was typed, and some people on
+        # macOS have it first in PATH. This one keeps all that was typed.
+        first_in_path = self.blocked / 'realpath'
+        first_in_path.write_text('#!/bin/sh\nprintf "%s\\n" "$1"\n')
+        first_in_path.chmod(0o755)
+        alias = self.root / 'workspace-link'
+        alias.symlink_to(self.base, target_is_directory=True)
+        purged = self.keep_outside(self.base)
+        result = self.run_installer('--uninstall', '--purge-data', '--base-path', str(alias))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for path in purged:
+            self.assertFalse(path.exists(), path)
+
     def test_purge_unlinks_symlink_without_following_it(self):
         linked = self.root / 'linked-workspace'
         linked.mkdir()
@@ -172,13 +186,17 @@ class Uninstall(unittest.TestCase):
         self.assertEqual((self.base / '.masc' / 'operator-data').read_text(), 'keep')
         for path in kept_with_the_data:
             self.assertTrue(path.exists(), path)
+            self.assertIn(str(path), result.stdout)
 
     def test_purge_removes_record_for_equivalent_workspace_paths(self):
         record = self.root / '.config/masc/default-base-path'
         record.parent.mkdir(parents=True)
         alias = self.root / 'workspace-link'
         alias.symlink_to(self.base, target_is_directory=True)
-        for spelling in (str(self.base) + '/', './workspace', str(alias)):
+        data_alias = self.root / 'data-link'
+        data_alias.symlink_to(self.base / '.masc', target_is_directory=True)
+        for spelling in (str(self.base) + '/', './workspace', str(alias), str(self.base / '.masc'),
+                         str(data_alias)):
             with self.subTest(spelling=spelling):
                 (self.base / '.masc').mkdir(exist_ok=True)
                 record.write_text(str(self.base.resolve()) + '\n')

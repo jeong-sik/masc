@@ -430,19 +430,27 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# The system's own `realpath` comes first: on macOS it answers the letter case
+# that is on the disk, as masc reads it, while a GNU one found in PATH and
+# bash's `pwd -P` keep what was typed.
+real_path() {
+  local realpath=/bin/realpath
+  [ -x "$realpath" ] || realpath=realpath
+  "$realpath" "$1" 2>/dev/null
+}
+
 # The SHA-256 of a folder's real path. masc names what it keeps for a workspace
 # outside that workspace after it: 16 digits in lib/auth/authz_install_record.ml,
-# all 64 in lib/keeper/keeper_native_cwd.ml. `realpath` answers the path masc
-# reads; bash's own `pwd -P` keeps the letter case that was typed. Fails rather
-# than print anything but a whole digest, so no name is built from a part.
+# all 64 in lib/keeper/keeper_native_cwd.ml. Fails rather than print anything but
+# a whole digest, so no name is built from a part.
 workspace_digest() {
   local canonical short digest
   [ -d "$1" ] || return 1
-  canonical=$(realpath "$1" 2>/dev/null) || return 1
+  canonical=$(real_path "$1") || return 1
   # macOS shows a folder of its data volume under a second, longer name. masc
   # goes by the short one (lib/config/workspace_root.ml).
   short="${canonical#/System/Volumes/Data}"
-  if [ "$short" != "$canonical" ] && [ "$short" -ef "$canonical" ] && [ "$(realpath "$short")" = "$short" ]; then
+  if [ "$short" != "$canonical" ] && [ "$short" -ef "$canonical" ] && [ "$(real_path "$short")" = "$short" ]; then
     canonical="$short"
   fi
   if command -v sha256sum >/dev/null 2>&1; then
@@ -463,7 +471,7 @@ uninstall_masc() {
   if [ "$PURGE_DATA" -eq 1 ] && [ "$BASE_PATH_EXPLICIT" -ne 1 ]; then
     die "--purge-data requires an explicit --base-path"
   fi
-  local uninstall_prefix="$PREFIX" uninstall_base="$BASE_PATH" target name record recorded_base config_dir digest
+  local uninstall_prefix="$PREFIX" uninstall_base="$BASE_PATH" target name record recorded_base config_dir digest real
   case "$uninstall_prefix" in '~') uninstall_prefix="$HOME" ;; '~/'*) uninstall_prefix="$HOME/${uninstall_prefix#\~/}" ;; esac
   case "$uninstall_base" in '~') uninstall_base="$HOME" ;; '~/'*) uninstall_base="$HOME/${uninstall_base#\~/}" ;; esac
   case "$uninstall_prefix" in /*) ;; *) uninstall_prefix="$PWD/$uninstall_prefix" ;; esac
@@ -503,6 +511,19 @@ uninstall_masc() {
   fi
   if [ "$PURGE_DATA" -eq 1 ]; then
     case "$uninstall_base" in /*) ;; *) uninstall_base="$PWD/$uninstall_base" ;; esac
+    # Given the `.masc` folder itself, or a link that leads to one, masc works in
+    # the folder that holds it (lib/config/workspace_root.ml). The purge names the
+    # same workspace.
+    while :; do
+      case "$uninstall_base" in
+        ?*/) uninstall_base="${uninstall_base%/}" ;;
+        ?*/.masc) uninstall_base="${uninstall_base%/.masc}" ;;
+        *)
+          real=$(real_path "$uninstall_base") || break
+          case "$real" in ?*/.masc) uninstall_base="$real" ;; *) break ;; esac
+          ;;
+      esac
+    done
     targets+=("$uninstall_base/.masc")
     # Like masc, read XDG_CONFIG_HOME only when it is an absolute path.
     case "${XDG_CONFIG_HOME:-}" in /*) config_dir="$XDG_CONFIG_HOME/masc" ;; *) config_dir="$HOME/.config/masc" ;; esac
@@ -526,18 +547,24 @@ uninstall_masc() {
     # one. Left behind, they would make a new workspace in this folder look like
     # such a copy, and it would never start. A linked `.masc` loses only the
     # link: its data stays, and so does what belongs to that data.
-    if [ ! -L "$uninstall_base/.masc" ]; then
-      if digest=$(workspace_digest "$uninstall_base"); then
-        for target in "$config_dir/authz-install-${digest:0:16}.json" \
-          "$config_dir/authz-stores/authz-hw-${digest:0:16}.jsonl" \
-          "$config_dir/authz-stores/authz-hw-${digest:0:16}.jsonl.lock" \
-          "$config_dir/official-clients/$digest"; do
-          if [ -e "$target" ] || [ -L "$target" ]; then targets+=("$target"); fi
-        done
-      else
-        warn "nothing in $config_dir is removed for $uninstall_base: masc names those files after the real path of the folder, and to work that out takes the folder, realpath, and sha256sum or shasum. If the folder is gone, make an empty one at the same path and run this command again"
-      fi
+    if digest=$(workspace_digest "$uninstall_base"); then
+      record="$config_dir/authz-install-${digest:0:16}.json"
+      [ -e "$record" ] || log "no install record of $uninstall_base in $config_dir; if its server ran as another user or with another XDG_CONFIG_HOME, run this command the same way"
+      for target in "$record" \
+        "$config_dir/authz-stores/authz-hw-${digest:0:16}.jsonl" \
+        "$config_dir/authz-stores/authz-hw-${digest:0:16}.jsonl.lock" \
+        "$config_dir/official-clients/$digest"; do
+        if [ ! -e "$target" ] && [ ! -L "$target" ]; then continue; fi
+        if [ -L "$uninstall_base/.masc" ]; then
+          log "left in place for the data behind the link $uninstall_base/.masc; the same command removes it once the link is gone: $target"
+        else
+          targets+=("$target")
+        fi
+      done
+    else
+      warn "the install record, authorization store and client folders of $uninstall_base stay in $config_dir: masc names them after the real path of the folder, and to work that out takes the folder, realpath, and sha256sum or shasum. If the folder is gone, make an empty one at the same path and run this command again"
     fi
+    [ ! -d "$config_dir/credentials" ] || log "API keys saved in setup stay in $config_dir/credentials; another workspace may use them"
   fi
   log "stop running MASC servers and TUI sessions before uninstalling; no processes will be killed"
   for target in "${targets[@]}"; do

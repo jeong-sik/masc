@@ -10,14 +10,10 @@ type package_id_error = Skill_reference.package_id_error =
   | Package_id_contains_nul
 
 type content_revision = Skill_reference.content_revision
-type config_source_revision = private string
-type config_revision = private string
-type catalog_revision = private string
-type snapshot_revision = private string
-
-type revision_error = Skill_reference.revision_error =
-  | Invalid_revision_length of { actual : int }
-  | Invalid_revision_character of { index : int; found : char }
+type config_source_revision = private Agent_core_sha256.t
+type config_revision = private Agent_core_sha256.t
+type catalog_revision = private Agent_core_sha256.t
+type snapshot_revision = private Agent_core_sha256.t
 
 type identity = Skill_reference.identity
 
@@ -128,7 +124,8 @@ type reference_resolution_error =
 
 val package_id_of_directory : string -> (package_id, package_id_error) result
 val package_id_to_string : package_id -> string
-val content_revision_of_string : string -> (content_revision, revision_error) result
+val content_revision_of_string :
+  string -> (content_revision, Agent_core_sha256.hex_error) result
 val make_identity :
   source_id:Skill_source_config.source_id ->
   package_id:package_id ->

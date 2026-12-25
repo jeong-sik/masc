@@ -8,10 +8,10 @@ type evidence_error = Workspace_skill_publish.evidence_error =
 
 let default_source_id = "project-agents"
 
-let revision_error_to_string : Skill_reference.revision_error -> string = function
-  | Invalid_revision_length { actual } ->
+let revision_error_to_string : Agent_core_sha256.hex_error -> string = function
+  | Hex_length actual ->
     Printf.sprintf "expected a 64-character revision, got %d characters" actual
-  | Invalid_revision_character { index; found } ->
+  | Hex_character { index; found } ->
     Printf.sprintf "revision character %d is %C, not lowercase hex" index found
 ;;
 

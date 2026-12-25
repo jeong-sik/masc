@@ -54,10 +54,6 @@ let test_content_revision_is_domain_separated_skill_digest () =
     "stable digest"
     (Reference.content_revision_to_string first)
     (Reference.content_revision_to_string first_again);
-  check int
-    "sha256 hex width"
-    64
-    (String.length (Reference.content_revision_to_string first));
   check bool
     "different bytes"
     true
@@ -134,7 +130,7 @@ let test_invalid_coordinates_are_typed () =
       ]
   in
   match Reference.of_yojson invalid_revision with
-  | Error (Reference.Invalid_content_revision (Invalid_revision_length _)) -> ()
+  | Error (Reference.Invalid_content_revision (Agent_core_sha256.Hex_length _)) -> ()
   | Error _ -> fail "invalid revision returned the wrong typed error"
   | Ok _ -> fail "invalid revision was accepted"
 ;;

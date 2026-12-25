@@ -1,18 +1,9 @@
 // Crosses designs by name. A foundation takes whole facets of others: their
 // colours, their type, their spacing. What is taken keeps its relations, so a
 // size that follows the text follows the text it now stands beside. No model is
-// asked, and what comes out is drawn and held to its promises like any other.
-import type { Definition, Facet, Foundation, Measure, Promise_ } from './foundation.ts'
-import { FACETS, needs } from './foundation.ts'
-
-/** The facet whose decisions a promise watches over. */
-const WATCHES = {
-  contrast: 'colour', area: 'colour', hues: 'colour',
-  weights: 'type', faces: 'type', lead: 'type',
-  sizes: 'scale', smallest: 'scale', line: 'scale',
-  edges: 'space', boxes: 'space', nest: 'space', screens: 'space',
-  radius: 'shape', shadows: 'shape', motion: 'motion',
-} as const satisfies Record<Measure, Facet>
+// asked. The promises stay those of the design that takes: it is still held to
+// all that it said, also where the other had said something else.
+import { type Definition, type Facet, FACETS, type Foundation, needs } from './foundation.ts'
 
 export interface Taken { readonly facet: Facet; readonly from: Foundation }
 export interface Crossed {
@@ -23,7 +14,6 @@ export interface Crossed {
 
 export function cross(name: string, base: Foundation, taken: readonly Taken[]): Crossed {
   const lines = new Map(base.definitions.map(d => [d.name, d])), stays: string[] = []
-  let promises: readonly Promise_[] = base.promises
   for (const { facet, from } of taken) {
     const theirs = new Map(from.definitions.map(d => [d.name, d])), wants = new Map(needs(from).map(n => [n.name, n.needs]))
     // A name that a taken line is made of comes along when there is none here.
@@ -32,12 +22,11 @@ export function cross(name: string, base: Foundation, taken: readonly Taken[]): 
       for (const wanted of wants.get(d.name) ?? []) { const more = theirs.get(wanted); if (more && !lines.has(wanted)) bring(more) }
     }
     for (const d of from.definitions) if (d.facet === facet) bring(d)
-    promises = [...promises.filter(p => WATCHES[p.measure] !== facet), ...from.promises.filter(p => WATCHES[p.measure] === facet)]
     const ours = new Map(needs(base).map(n => [n.name, n.needs]))
     const follows = (own: string): boolean => theirs.has(own) || (ours.get(own) ?? []).some(follows)
     for (const d of base.definitions) if (d.facet === facet && !follows(d.name)) stays.push(d.name)
   }
-  return { foundation: { name, about: base.about, definitions: [...lines.values()], promises }, stays }
+  return { foundation: { name, about: base.about, definitions: [...lines.values()], promises: base.promises }, stays }
 }
 
 const aligned = (rows: readonly (readonly [string, string, string | undefined])[], indent: string) => {

@@ -4,7 +4,8 @@
 import { fromHex, toHex, toRgb, distance } from './colour.ts'
 import type { Seen } from './eyes/look.ts'
 import type { Placed } from './eyes/nodes.ts'
-import { screenOf, type Span, type Values } from './foundation.ts'
+import type { Span } from './expression.ts'
+import { screenOf, type Values } from './values.ts'
 
 /** What a fluid value comes to at one width. */
 export function at({ narrow, wide }: Span, screen: Span, width: number): number {

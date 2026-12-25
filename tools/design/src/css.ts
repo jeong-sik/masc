@@ -1,6 +1,8 @@
 // The foundation as CSS custom properties. `title.size` is var(--title-size).
 import { type Colour, toHex, toRgb } from './colour.ts'
-import { type Foundation, screenOf, type Settled, type Span, type Value, type Values } from './foundation.ts'
+import type { Span, Value } from './expression.ts'
+import type { Foundation } from './foundation.ts'
+import { screenOf, type Settled, type Values } from './values.ts'
 
 const DIGITS = 4
 /** A number without the noise of arithmetic. */

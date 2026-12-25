@@ -18,30 +18,7 @@
 // what was drawn. Both can say why. This module reads the text and computes the
 // values; which order the names come in, and whether one is missing or runs in
 // a circle, is asked of `order`, so that the add-on decides it in one place.
-import { type Colour, clear, contrast, fromHex, mix } from './colour.ts'
-
-export type Unit = 'px' | 'em' | 'ms' | '%' | 'deg' | ''
-const UNITS: readonly Unit[] = ['px', 'em', 'ms', '%', 'deg', '']
-
-/** From the narrowest screen to the widest. Most values have one number twice. */
-export interface Span { readonly kind: 'number'; readonly unit: Unit; readonly narrow: number; readonly wide: number }
-export interface Paint { readonly kind: 'colour'; readonly colour: Colour }
-export interface Face { readonly kind: 'face'; readonly families: readonly string[] }
-export interface Curve { readonly kind: 'curve'; readonly points: readonly [number, number, number, number] }
-export interface Shadow { readonly kind: 'shadow'; readonly x: Span; readonly y: Span; readonly blur: Span; readonly colour: Colour }
-export type Value = Span | Paint | Face | Curve | Shadow
-export type Kind = Value['kind']
-
-type Expression =
-  | { readonly kind: 'value'; readonly value: Value }
-  | { readonly kind: 'name'; readonly name: string }
-  | { readonly kind: 'sum'; readonly op: '+' | '-' | '*' | '/'; readonly left: Expression; readonly right: Expression }
-  | { readonly kind: 'range'; readonly narrow: Expression; readonly wide: Expression }
-  | { readonly kind: 'call'; readonly name: keyof typeof CALLS; readonly inputs: readonly Expression[] }
-
-/** The functions whose inputs can be other names, and how many each takes. */
-const CALLS = { mix: 3, alpha: 2, over: 3, clear: 3, shadow: 4 } as const
-const isCall = (name: string): name is keyof typeof CALLS => Object.hasOwn(CALLS, name)
+import { type Expression, namesIn, readValue, Refusal, refuse, tokens, type Unit } from './expression.ts'
 
 /**
  * The parts that a design can take from another one. The sizes of words are
@@ -87,6 +64,29 @@ export interface Promise_ {
   readonly text: string
 }
 
+/** The facet whose decisions a promise watches over. */
+const WATCHES = {
+  contrast: 'colour', area: 'colour', hues: 'colour',
+  weights: 'type', faces: 'type', lead: 'type',
+  sizes: 'scale', smallest: 'scale', line: 'scale',
+  edges: 'space', boxes: 'space', nest: 'space', screens: 'space',
+  radius: 'shape', shadows: 'shape', motion: 'motion',
+} as const satisfies Record<Measure, Facet>
+
+/** Where a line stands: above the headings, under a facet, or among the promises that watch one. */
+export type Sort = 'top' | Facet | 'keep' | `keep ${Facet}`
+
+/** One line as it was written. A line that cannot be read says why, and keeps its place. */
+export interface Row {
+  readonly line: number
+  /** The name that it decides, or what a promise is about: `keep contrast(ink, paper)`. */
+  readonly key: string
+  readonly sort: Sort
+  readonly text: string
+  readonly made: Definition | Promise_ | undefined
+  readonly wrong: string | undefined
+}
+
 export interface Foundation {
   readonly name: string
   readonly about: string | undefined
@@ -97,156 +97,10 @@ export interface Foundation {
 export interface Problem { readonly line: number; readonly why: string }
 export type Read<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly problems: readonly Problem[] }
 
-class Refusal extends Error {}
-const refuse = (why: string): never => { throw new Refusal(why) }
-
-// -- Words of one line. --
-
-type Token =
-  | { readonly kind: 'number'; readonly value: number; readonly unit: Unit }
-  | { readonly kind: 'word'; readonly text: string }
-  | { readonly kind: 'text'; readonly text: string }
-  | { readonly kind: 'hex'; readonly text: string }
-  | { readonly kind: 'mark'; readonly text: string }
-
-const TOKEN = /\s*(?:(\.\.)|(#[0-9a-zA-Z]+)|(\d+(?:\.\d+)?|\.\d+)([a-zA-Z%]*)|([a-z][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)*)|"([^"]*)"|([-+*/(),|:]))/y
-
-function tokens(text: string): Token[] {
-  const found: Token[] = []
-  TOKEN.lastIndex = 0
-  while (TOKEN.lastIndex < text.trimEnd().length) {
-    const from = TOKEN.lastIndex
-    const m = TOKEN.exec(text)
-    if (!m) return refuse(`cannot read "${text.slice(from).trim().slice(0, 24)}"`)
-    const [, range, hex, number, unit = '', word, quoted, mark] = m
-    if (range) found.push({ kind: 'mark', text: '..' })
-    else if (hex) found.push({ kind: 'hex', text: hex })
-    else if (number !== undefined) {
-      const known = UNITS.find(u => u === unit)
-      if (known === undefined) return refuse(`"${unit}" is not a unit. Use one of ${UNITS.filter(Boolean).join(', ')}`)
-      found.push({ kind: 'number', value: Number(number), unit: known })
-    } else if (word) found.push({ kind: 'word', text: word })
-    else if (quoted !== undefined) found.push({ kind: 'text', text: quoted })
-    else if (mark) found.push({ kind: 'mark', text: mark })
-  }
-  return found
-}
-
-// -- One value. --
-
-const number = (value: number, unit: Unit = ''): Span => ({ kind: 'number', unit, narrow: value, wide: value })
-
-class Reader {
-  private at = 0
-  private readonly list: readonly Token[]
-  constructor(list: readonly Token[]) { this.list = list }
-
-  peek(): Token | undefined { return this.list[this.at] }
-  next(): Token { return this.list[this.at++] ?? refuse('the value ends too early') }
-  sees(mark: string): boolean { const t = this.peek(); return t?.kind === 'mark' && t.text === mark }
-  takes(mark: string): boolean { if (!this.sees(mark)) return false; this.at++; return true }
-  wants(mark: string): void { if (!this.takes(mark)) refuse(`expected "${mark}" here`) }
-  get done(): boolean { return this.at >= this.list.length }
-
-  range(): Expression {
-    const narrow = this.sum()
-    return this.takes('..') ? { kind: 'range', narrow, wide: this.sum() } : narrow
-  }
-
-  sum(): Expression {
-    let left = this.product()
-    for (;;) {
-      if (this.takes('+')) left = { kind: 'sum', op: '+', left, right: this.product() }
-      else if (this.takes('-')) left = { kind: 'sum', op: '-', left, right: this.product() }
-      else return left
-    }
-  }
-
-  product(): Expression {
-    let left = this.single()
-    for (;;) {
-      if (this.takes('*')) left = { kind: 'sum', op: '*', left, right: this.single() }
-      else if (this.takes('/')) left = { kind: 'sum', op: '/', left, right: this.single() }
-      else return left
-    }
-  }
-
-  single(): Expression {
-    if (this.takes('(')) { const inner = this.range(); this.wants(')'); return inner }
-    if (this.takes('-')) return { kind: 'sum', op: '-', left: { kind: 'value', value: number(0) }, right: this.single() }
-    const token = this.next()
-    switch (token.kind) {
-      case 'number': return { kind: 'value', value: number(token.value, token.unit) }
-      case 'hex': {
-        const colour = fromHex(token.text)
-        return colour ? { kind: 'value', value: { kind: 'colour', colour } } : refuse(`${token.text} is not a colour`)
-      }
-      case 'text': return this.face(token.text)
-      case 'word': return this.sees('(') ? this.call(token.text) : { kind: 'name', name: token.text }
-      case 'mark': return refuse(`there is no value before "${token.text}"`)
-    }
-  }
-
-  // Families are listed from the first choice to the last, the generic one bare.
-  private face(first: string): Expression {
-    const families = [first]
-    while (this.takes(',')) {
-      const token = this.next()
-      if (token.kind !== 'text' && token.kind !== 'word') return refuse('write a font family in quotes, or a generic one such as serif, sans-serif or monospace')
-      families.push(token.text)
-    }
-    return { kind: 'value', value: { kind: 'face', families } }
-  }
-
-  private plain(): number {
-    const minus = this.takes('-')
-    const token = this.next()
-    if (token.kind !== 'number') return refuse('expected a number')
-    const value = token.unit === '%' ? token.value / 100 : token.value
-    return minus ? -value : value
-  }
-
-  private call(name: string): Expression {
-    this.wants('(')
-    if (name === 'oklch') {
-      const [l, c, h] = [this.plain(), this.plain(), this.plain()]
-      const a = this.takes('/') ? this.plain() : 1
-      this.wants(')')
-      if (l < 0 || l > 1) return refuse('the lightness of oklch runs from 0 to 1')
-      if (c < 0) return refuse('the chroma of oklch is not below 0')
-      return { kind: 'value', value: { kind: 'colour', colour: { l, c, h: ((h % 360) + 360) % 360, a } } }
-    }
-    if (name === 'curve') {
-      const points: number[] = []
-      do points.push(this.plain()); while (this.takes(','))
-      this.wants(')')
-      const [a, b, c, d] = points
-      if (points.length !== 4 || a === undefined || b === undefined || c === undefined || d === undefined) return refuse('curve takes four numbers')
-      return { kind: 'value', value: { kind: 'curve', points: [a, b, c, d] } }
-    }
-    if (isCall(name)) {
-      const inputs: Expression[] = []
-      do inputs.push(this.sum()); while (this.takes(','))
-      this.wants(')')
-      return inputs.length === CALLS[name] ? { kind: 'call', name, inputs } : refuse(`${name} takes ${CALLS[name]} values`)
-    }
-    return refuse(`${name}() is not a function here. There are oklch, curve, ${Object.keys(CALLS).join(', ')}`)
-  }
-}
-
-const whole = (text: string): Expression => {
-  const reader = new Reader(tokens(text))
-  if (reader.done) return refuse('there is no value')
-  const value = reader.range()
-  return reader.done ? value : refuse('something is left over after the value')
-}
-
-// -- Lines. --
-
 const NAME = /^[a-z][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)*$/
 /** The one name that belongs to no facet: the screens that ranges run between. */
-const SCREEN = 'screen'
-const isFacet = (word: string): word is Facet => FACETS.some(f => f === word)
+export const SCREEN = 'screen'
+export const isFacet = (word: string): word is Facet => FACETS.some(f => f === word)
 const isMeasure = (word: string): word is Measure => Object.hasOwn(MEASURES, word)
 
 function splitReason(text: string): [string, string | undefined] {
@@ -262,7 +116,7 @@ function definition(name: string, rest: string, line: number, facet: Facet | und
   if (others.length > 1) return refuse('give one value for the dark')
   const dark = others[0]?.trim()
   if (dark !== undefined && !dark.startsWith('dark:')) return refuse('after "|" comes "dark: value"')
-  return { name, facet: name === SCREEN ? undefined : facet, line, value: whole(light), dark: dark === undefined ? undefined : whole(dark.slice('dark:'.length)), because, text }
+  return { name, facet: name === SCREEN ? undefined : facet, line, value: readValue(light), dark: dark === undefined ? undefined : readValue(dark.slice('dark:'.length)), because, text }
 }
 
 const finer = (...bounds: readonly number[]) => Math.max(...bounds.map(b => (String(b).split('.')[1] ?? '').length)) + 1
@@ -298,168 +152,78 @@ function promise(rest: string, line: number): Promise_ {
   }
 }
 
-/** Reads the whole text. Every line that is wrong is told, not the first alone. */
+/** What a promise is about. A foundation makes one promise about a thing. */
+const keyOf = ({ measure, of }: Pick<Promise_, 'measure' | 'of'>) => `keep ${measure}${of.length ? `(${of.join(', ')})` : ''}`
+const isPromise = (made: Definition | Promise_): made is Promise_ => 'measure' in made
+export const sortOf = (made: Definition | Promise_): Sort => (isPromise(made) ? `keep ${WATCHES[made.measure]}` : made.facet ?? 'top')
+
+const attempt = <T>(work: () => T): { readonly made: T; readonly wrong: undefined } | { readonly made: undefined; readonly wrong: string } => {
+  try { return { made: work(), wrong: undefined } }
+  catch (problem) { if (problem instanceof Refusal) return { made: undefined, wrong: problem.message }; throw problem }
+}
+
+/** One line that decides or promises something, under the heading that it stands. */
+export function readRow(text: string, line: number, facet: Facet | undefined): Row {
+  if (/^keep\s/.test(text)) {
+    const { made, wrong } = attempt(() => promise(text.slice('keep'.length).trim(), line))
+    return made ? { line, key: keyOf(made), sort: sortOf(made), text, made, wrong } : { line, key: text, sort: 'keep', text, made, wrong }
+  }
+  const at = text.indexOf('='), key = text.slice(0, at).trim()
+  const { made, wrong } = attempt(() => (at < 0 ? refuse('expected "name = value" or "keep promise"') : definition(key, text.slice(at + 1), line, facet)))
+  return { line, key: at < 0 || !NAME.test(key) ? text : key, sort: made ? sortOf(made) : facet ?? 'top', text, made, wrong }
+}
+
+/** The rows of a text, each with the line that it stands on. Headings and comments are not rows. */
+export function* rowsIn(source: string, headed?: (text: string, line: number) => boolean): Generator<Row> {
+  let facet: Facet | undefined
+  for (const [index, raw] of source.split(/\r?\n/).entries()) {
+    const text = raw.trim().replace(/\s+/g, ' ')
+    if (!text || text.startsWith('//') || headed?.(text, index + 1)) continue
+    if (isFacet(text)) facet = text
+    else yield readRow(text, index + 1, facet)
+  }
+}
+
+export interface Rows { readonly name: string; readonly about: string | undefined; readonly rows: readonly Row[] }
+
+/** Reads the whole text, line by line. Undefined when it does not begin as a foundation does. */
+export function readRows(source: string): Rows | undefined {
+  let name: string | undefined, about: string | undefined
+  const rows = [...rowsIn(source, text => {
+    const head = /^foundation\s+(\S+)(?:\s+"([^"]*)")?$/.exec(text)
+    if (!head || name !== undefined || !NAME.test(head[1]!)) return false
+    name = head[1]; about = head[2]
+    return true
+  })]
+  if (name === undefined) return undefined
+  const first = new Map<string, number>()
+  return { name, about, rows: rows.map(row => {
+    const earlier = first.get(row.key)
+    if (earlier !== undefined && !row.wrong) return { ...row, made: undefined, wrong: `${row.key} is already decided on line ${earlier}` }
+    first.set(row.key, row.line)
+    return row
+  }) }
+}
+
+/** A foundation without a line that is wrong, or every line that is. */
 export function readFoundation(source: string): Read<Foundation> {
-  const problems: Problem[] = [], definitions: Definition[] = [], promises: Promise_[] = []
-  let name: string | undefined, about: string | undefined, facet: Facet | undefined
-  source.split(/\r?\n/).forEach((raw, index) => {
-    const line = index + 1, text = raw.trim()
-    if (!text || text.startsWith('//')) return
-    try {
-      const head = /^foundation\s+(\S+)(?:\s+"([^"]*)")?$/.exec(text)
-      if (head) {
-        if (name !== undefined) refuse('the foundation is already named')
-        if (!NAME.test(head[1]!)) refuse(`"${head[1]}" is not a name for a foundation`)
-        name = head[1]; about = head[2]
-        return
-      }
-      if (isFacet(text)) { facet = text; return }
-      if (/^keep\s/.test(text)) { promises.push(promise(text.slice('keep'.length).trim(), line)); return }
-      const at = text.indexOf('=')
-      if (at < 0) refuse('expected "name = value" or "keep promise"')
-      const made = definition(text.slice(0, at).trim(), text.slice(at + 1), line, facet)
-      const earlier = definitions.find(d => d.name === made.name)
-      if (earlier) refuse(`${made.name} is already decided on line ${earlier.line}`)
-      definitions.push(made)
-    } catch (problem) {
-      if (!(problem instanceof Refusal)) throw problem
-      problems.push({ line, why: problem.message })
-    }
-  })
-  if (name === undefined) problems.unshift({ line: 1, why: 'begin with "foundation name"' })
-  return problems.length || name === undefined ? { ok: false, problems } : { ok: true, value: { name, about, definitions, promises } }
+  const read = readRows(source)
+  if (!read) return { ok: false, problems: [{ line: 1, why: 'begin with "foundation name"' }] }
+  const problems = read.rows.flatMap(({ line, wrong }) => (wrong === undefined ? [] : [{ line, why: wrong }]))
+  if (problems.length) return { ok: false, problems }
+  const made = read.rows.flatMap(({ made }) => made ?? [])
+  return { ok: true, value: { name: read.name, about: read.about, definitions: made.filter((m): m is Definition => !isPromise(m)), promises: made.filter(isPromise) } }
 }
 
 // -- What a name needs. --
 
-function namesIn(expression: Expression | undefined): string[] {
-  if (!expression) return []
-  switch (expression.kind) {
-    case 'value': return []
-    case 'name': return [expression.name]
-    case 'sum': return [...namesIn(expression.left), ...namesIn(expression.right)]
-    case 'range': return [...namesIn(expression.narrow), ...namesIn(expression.wide)]
-    case 'call': return expression.inputs.flatMap(namesIn)
-  }
-}
-
 export interface Need { readonly name: string; readonly needs: readonly string[] }
-
+/** The names that the value of one name is made of. */
+export const needsOf = (d: Definition): string[] => [...new Set([...namesIn(d.value), ...namesIn(d.dark)])]
 /** Every name with the names its value is made of, in the order written. */
-export const needs = ({ definitions }: Foundation): Need[] =>
-  definitions.map(d => ({ name: d.name, needs: [...new Set([...namesIn(d.value), ...namesIn(d.dark)])] }))
+export const needs = ({ definitions }: Foundation): Need[] => definitions.map(d => ({ name: d.name, needs: needsOf(d) }))
 
 export type Order =
   | { readonly kind: 'ordered'; readonly names: readonly string[] }
   | { readonly kind: 'missing'; readonly name: string; readonly wanted: string }
   | { readonly kind: 'circle'; readonly names: readonly string[] }
-
-// -- Values. --
-
-export interface Settled { readonly light: Value; readonly dark: Value | undefined }
-export type Values = ReadonlyMap<string, Settled>
-
-function combine(op: '+' | '-' | '*' | '/', a: Value, b: Value): Value {
-  if (a.kind !== 'number' || b.kind !== 'number') return refuse('only numbers can be calculated with')
-  const each = (f: (x: number, y: number) => number, unit: Unit): Span =>
-    ({ kind: 'number', unit, narrow: f(a.narrow, b.narrow), wide: f(a.wide, b.wide) })
-  switch (op) {
-    case '+': case '-': {
-      // Zero has every unit; it is also what a minus sign starts from.
-      const zero = (s: Span) => s.unit === '' && s.narrow === 0 && s.wide === 0
-      if (a.unit !== b.unit && !zero(a) && !zero(b)) return refuse(`cannot add or subtract ${a.unit || 'a plain number'} and ${b.unit || 'a plain number'}`)
-      return each(op === '+' ? (x, y) => x + y : (x, y) => x - y, zero(a) ? b.unit : a.unit)
-    }
-    case '*':
-      if (a.unit !== '' && b.unit !== '') return refuse('only one side of a product has a unit')
-      return each((x, y) => x * y, a.unit || b.unit)
-    case '/':
-      if (b.narrow === 0 || b.wide === 0) return refuse('cannot divide by 0')
-      if (b.unit !== '' && b.unit !== a.unit) return refuse('cannot divide by a value of another unit')
-      return each((x, y) => x / y, b.unit === '' ? a.unit : '')
-  }
-}
-
-const asShare = (value: Value): number => {
-  if (value.kind !== 'number' || value.narrow !== value.wide) return refuse('a share is one number')
-  return value.unit === '%' ? value.narrow / 100 : value.unit === '' ? value.narrow : refuse('a share is a plain number or a percentage')
-}
-const MOST_CONTRAST = 21
-const asRatio = (value: Value): number => {
-  if (value.kind !== 'number' || value.unit !== '' || value.narrow !== value.wide) return refuse('a contrast is one plain number, such as 4.5')
-  return value.narrow >= 1 && value.narrow <= MOST_CONTRAST ? value.narrow : refuse(`a contrast runs from 1 to ${MOST_CONTRAST}`)
-}
-const asColour = (value: Value): Colour => (value.kind === 'colour' ? value.colour : refuse('expected a colour here'))
-const asLength = (value: Value): Span => (value.kind === 'number' && (value.unit === 'px' || (value.narrow === 0 && value.wide === 0)) ? { ...value, unit: 'px' } : refuse('expected a length in px here'))
-
-function compute(expression: Expression, look: (name: string) => Value): Value {
-  switch (expression.kind) {
-    case 'value': return expression.value
-    case 'name': return look(expression.name)
-    case 'sum': return combine(expression.op, compute(expression.left, look), compute(expression.right, look))
-    case 'range': {
-      const narrow = compute(expression.narrow, look), wide = compute(expression.wide, look)
-      if (narrow.kind !== 'number' || wide.kind !== 'number') return refuse('both sides of ".." are numbers')
-      if (narrow.unit !== wide.unit) return refuse('the two sides of ".." have different units')
-      return { kind: 'number', unit: narrow.unit, narrow: narrow.narrow, wide: wide.wide }
-    }
-    case 'call': {
-      const [first, second, third, fourth] = expression.inputs.map(input => compute(input, look))
-      switch (expression.name) {
-        case 'mix': return { kind: 'colour', colour: mix(asColour(first!), asColour(second!), asShare(third!)) }
-        case 'alpha': return { kind: 'colour', colour: { ...asColour(first!), a: asShare(second!) } }
-        case 'over': {
-          const ground = asColour(first!), one = asColour(second!), other = asColour(third!)
-          return { kind: 'colour', colour: contrast(other, ground) > contrast(one, ground) ? other : one }
-        }
-        case 'clear': return { kind: 'colour', colour: clear(asColour(first!), asColour(second!), asRatio(third!)) }
-        case 'shadow': return { kind: 'shadow', x: asLength(first!), y: asLength(second!), blur: asLength(third!), colour: asColour(fourth!) }
-      }
-    }
-  }
-}
-
-/** Computes every value in this order, which names each one after what it needs. */
-export function settle(foundation: Foundation, names: readonly string[]): Read<Values> {
-  const values = new Map<string, Settled>(), problems: Problem[] = []
-  const written = new Map(foundation.definitions.map(d => [d.name, d]))
-  for (const name of names) {
-    const d = written.get(name)
-    if (!d) continue
-    const from = (scheme: 'light' | 'dark') => (wanted: string): Value => {
-      const settled = values.get(wanted)
-      return settled ? (scheme === 'dark' ? settled.dark : undefined) ?? settled.light : refuse(`needs ${wanted}, which has no value`)
-    }
-    try {
-      const light = compute(d.value, from('light'))
-      // A value made of names that change in the dark changes with them.
-      const follows = namesIn(d.value).some(n => values.get(n)?.dark)
-      const dark = d.dark ? compute(d.dark, from('dark')) : follows ? compute(d.value, from('dark')) : undefined
-      if (dark && dark.kind !== light.kind) refuse('the light and the dark value are of different kinds')
-      values.set(name, { light, dark })
-    } catch (problem) {
-      if (!(problem instanceof Refusal)) throw problem
-      problems.push({ line: d.line, why: `${name}: ${problem.message}` })
-    }
-  }
-  const screen = values.get(SCREEN)?.light
-  if (screen && (screen.kind !== 'number' || screen.unit !== 'px' || screen.narrow >= screen.wide)) {
-    problems.push({ line: written.get(SCREEN)!.line, why: 'screen runs from the narrowest screen to the widest, as in "390px..1440px"' })
-  }
-  for (const p of foundation.promises) {
-    for (const wanted of p.of) {
-      const value = values.get(wanted)
-      if (!value) problems.push({ line: p.line, why: `no line decides ${wanted}, which this promise names` })
-      else if (value.light.kind !== 'colour') problems.push({ line: p.line, why: `${wanted} is not a colour` })
-    }
-  }
-  return problems.length ? { ok: false, problems } : { ok: true, value: values }
-}
-
-/** The screens a range of values runs between when a foundation names none. */
-export const USUAL_SCREEN: Span = { kind: 'number', unit: 'px', narrow: 390, wide: 1440 }
-
-export function screenOf(values: Values): Span {
-  const named = values.get(SCREEN)?.light
-  return named?.kind === 'number' ? named : USUAL_SCREEN
-}

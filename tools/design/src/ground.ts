@@ -3,7 +3,7 @@
 // in the paper, ink and text that the foundation decided. It lies in a cascade
 // layer, so whatever the author writes wins over it.
 import { cssName } from './css.ts'
-import type { Values } from './foundation.ts'
+import type { Values } from './values.ts'
 
 /** The names that a foundation puts on the page itself, when it decides them. */
 const ON_THE_PAGE = {

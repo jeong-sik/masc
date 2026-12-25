@@ -12,7 +12,7 @@ import { startBrowser } from './src/eyes/browser.ts'
 import { cross, write } from './src/cross.ts'
 import { describe } from './src/css.ts'
 import { findBrowser } from './src/find-browser.ts'
-import { FACETS, type Foundation, needs, readFoundation, settle, type Values } from './src/foundation.ts'
+import { FACETS, type Foundation, needs, readFoundation } from './src/foundation.ts'
 import { openFonts } from './src/fonts.ts'
 import { nameOf, readFrame } from './src/frames.ts'
 import { orderOf } from './src/order.ts'
@@ -21,6 +21,7 @@ import { outline } from './src/outline.ts'
 import { openHand } from './src/studio.ts'
 import { tell } from './src/tell.ts'
 import type { Asset } from './src/compose.ts'
+import { settle, type Values } from './src/values.ts'
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,

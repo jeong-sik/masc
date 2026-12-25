@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { cross, write } from '../src/cross.ts'
-import { type Foundation, needs, readFoundation, settle } from '../src/foundation.ts'
+import { type Foundation, needs, readFoundation } from '../src/foundation.ts'
+import { settle } from '../src/values.ts'
 import { orderOf } from '../src/order.ts'
 
 const read = (source: string): Foundation => { const f = readFoundation(source); assert.ok(f.ok, JSON.stringify(f)); return f.value }
@@ -38,13 +39,13 @@ scale
 keep contrast(ink, paper) >= 9
 keep sizes <= 3`)
 
-test('a facet is taken whole, with the names its lines are made of and the promises that watch it', () => {
+test('a facet is taken whole, with the names its lines are made of, and the design keeps its own promises', () => {
   const { foundation: both, stays } = cross('both', clay, [{ facet: 'colour', from: night }]), values = valuesOf(both)
   assert.deepEqual(both.definitions.filter(d => d.facet === 'colour').map(d => d.name).sort(), ['char', 'ember', 'ink', 'paper', 'seal'])
   assert.deepEqual(values.get('text.size')!.light, { kind: 'number', unit: 'px', narrow: 16, wide: 16 })
   // The seal is a colour of its own, so nothing tells it to change.
   assert.deepEqual(stays, ['seal'])
-  assert.deepEqual(both.promises.map(p => p.text).sort(), ['contrast(ink, paper) >= 9', 'sizes <= 5'])
+  assert.deepEqual(both.promises.map(p => p.text).sort(), ['contrast(ink, paper) >= 7', 'sizes <= 5'])
 })
 
 test('what is not taken follows what is: a gap made from the text size follows the new text size', () => {

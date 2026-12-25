@@ -6,7 +6,7 @@ import { toCss } from './css.ts'
 import { toWoff2 } from './cut.ts'
 import { families } from './faces.ts'
 import type { FontStore, Lacking, Unfetched } from './fonts.ts'
-import type { Foundation, Values } from './foundation.ts'
+import type { Foundation } from './foundation.ts'
 import { fold } from './board.ts'
 import { ground } from './ground.ts'
 import { lettersOf } from './letters.ts'
@@ -14,6 +14,7 @@ import { unnamed } from './names.ts'
 import { type Held, hold } from './promises.ts'
 import { type Shape, shapeOf } from './shape.ts'
 import { type Stray, strays } from './stray.ts'
+import type { Values } from './values.ts'
 
 export interface Job {
   readonly html: string

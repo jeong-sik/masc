@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { contrast, fitsScreen, fromHex, toHex } from '../src/colour.ts'
 import { toCss } from '../src/css.ts'
-import { needs, type Order, readFoundation, settle } from '../src/foundation.ts'
+import { needs, type Order, readFoundation } from '../src/foundation.ts'
+import { settle } from '../src/values.ts'
 import { orderOf } from '../src/order.ts'
 
 const clay = `

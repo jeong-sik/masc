@@ -2,7 +2,7 @@
 // has none yet. The nearest name is told, so that the author can use it.
 import { distance, fromHex, toRgb, type Colour } from './colour.ts'
 import type { Written } from './eyes/styles.ts'
-import type { Values } from './foundation.ts'
+import type { Values } from './values.ts'
 
 export interface Stray extends Written {
   /** The name whose value lies nearest, and how near: 0 is the same. */

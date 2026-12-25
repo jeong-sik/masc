@@ -5,7 +5,8 @@ import { contrast, toRgb } from './colour.ts'
 import { measured } from './eyes/counts.ts'
 import type { Frame, Seen } from './eyes/look.ts'
 import { area } from './eyes/palette.ts'
-import type { Promise_, Settled, Values } from './foundation.ts'
+import type { Promise_ } from './foundation.ts'
+import type { Settled, Values } from './values.ts'
 
 /** What was measured at one frame, in steps of the last digit that the promise keeps. */
 export interface Reading { readonly frame: Frame; readonly steps: number }

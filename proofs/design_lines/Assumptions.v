@@ -25,8 +25,10 @@ Print Assumptions nothing_else_comes.
 Print Assumptions every_taken_line_comes.
 Print Assumptions what_a_brought_line_needs_comes_along.
 Print Assumptions nothing_is_lacking_when_neither_lacked_it.
+Print Assumptions what_stays_is_made_of_nothing_that_was_taken.
+Print Assumptions what_stays_keeps_its_value.
+Print Assumptions what_is_not_named_follows_the_other_design.
 Print Assumptions taking_again_changes_nothing.
-Print Assumptions what_stays_is_made_of_nothing_that_the_other_has.
 Print Assumptions after_taking_only_a_circle_can_be_wrong.
 Print Assumptions a_circle_goes_through_both.
 Print Assumptions every_change_is_told_once.

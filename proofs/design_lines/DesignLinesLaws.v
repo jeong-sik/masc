@@ -1134,13 +1134,15 @@ Definition unmoved (names : list name) (lines : list line) : list line :=
 
 (** The lines of [from] under the taken headings go into [onto], each in the place of the
     line with its name. What is new comes at the end, in the order that [from] has it. Then
-    the names under those headings that stay as they were. *)
+    the names under those headings that the other design left as they were: neither their own
+    line nor any line that they are made of was taken. *)
 Definition take (taken : heading -> bool) (onto from : list line) : list line * list name :=
   let there := arrived taken onto from in
-  let own := filter (fun it => negb (among (key it) (keys from))) onto in
-  (map (in_place_of (under taken from)) onto
+  let came := under taken from in
+  let own := filter (fun it => negb (among (key it) (keys came))) onto in
+  (map (in_place_of came) onto
      ++ filter (fun it => among (key it) there && negb (among (key it) (keys onto))) from,
-   keys (under taken (unmoved (keys from) own))).
+   keys (under taken (unmoved (keys came) own))).
 
 Lemma fewer_needs :
   forall (more fewer : line -> bool) lines, (forall it, fewer it = true -> more it = true) ->
@@ -1407,45 +1409,6 @@ Proof.
   intros A which all None. rewrite <- (filter_false all). apply filter_ext_in. exact None.
 Qed.
 
-Lemma lines_of_onto_alone :
-  forall taken onto from,
-    filter (fun it => negb (among (key it) (keys from))) (fst (take taken onto from))
-    = filter (fun it => negb (among (key it) (keys from))) onto.
-Proof.
-  intros taken onto from. cbn [take fst]. rewrite filter_app, (none_is_left _ _ (filter _ from)).
-  - rewrite app_nil_r. induction onto as [|old onto IH]; [reflexivity|]. cbn [map filter]. rewrite IH.
-    destruct (what_stands_in_its_place (under taken from) old) as [[I K]|[-> _]]; [|reflexivity].
-    rewrite K, (proj2 (among_says (key old) (keys from))); [reflexivity|].
-    rewrite <- K. exact (some_names _ _ _ (has_a_key _ _ I)).
-  - intros it I. apply filter_In in I. apply negb_false_iff. apply among_says. apply has_a_key. exact (proj1 I).
-Qed.
-
-(** Taking the same again changes nothing. *)
-Theorem taking_again_changes_nothing :
-  forall taken onto from, distinct onto -> distinct from ->
-    take taken (fst (take taken onto from)) from = take taken onto from.
-Proof.
-  intros taken onto from O F. pose proof (lines_of_onto_alone taken onto from) as Own.
-  pose proof (distinct_after_taking taken onto from O F) as After.
-  assert (Comes : incl (under taken from) (fst (take taken onto from))).
-  { intros it I. apply filter_In in I. exact (every_taken_line_comes _ _ _ _ O F (proj1 I) (proj2 I)). }
-  assert (Along : arrived taken (fst (take taken onto from)) from
-                  = keys (under taken from) ++ keys (fst (take taken onto from))).
-  { apply nothing_comes_along. intros one I K. apply in_flat_map in I. destruct I as (it & I & N).
-    apply in_or_app. right. pose proof (proj1 (filter_In _ _ _) I) as [J T].
-    exact (what_a_brought_line_needs_comes_along _ _ _ _ _ F (Comes it I) J (or_introl T) N K). }
-  remember (fst (take taken onto from)) as after eqn:E. unfold take at 1. rewrite Along, Own.
-  rewrite (none_is_left _ _ from), app_nil_r.
-  - replace (map (in_place_of (under taken from)) after) with after; [rewrite E; reflexivity|].
-    rewrite <- (map_id after) at 1. apply map_ext_in. intros it I.
-    destruct (what_stands_in_its_place (under taken from) it) as [[J K]|[-> _]]; [|reflexivity].
-    exact (one_line_a_name _ _ _ After I (Comes _ J) (eq_sym K)).
-  - intros it I. destruct (among (key it) (keys after)) eqn:K; [apply andb_false_r|].
-    apply andb_false_iff. left. apply not_among in K. apply not_among. intros J. apply K.
-    apply in_app_or in J. destruct J as [J|J]; [|exact J].
-    apply of_a_key in J. destruct J as (other & J & <-). apply has_a_key. exact (Comes _ J).
-Qed.
-
 (** ---- What stays as it was ---- *)
 
 (** What needs one of the names, and what needs a line of that kind. *)
@@ -1534,19 +1497,19 @@ Proof.
   - intros [I N]. split; [exact I|]. apply not_true_is_false. intros H. apply N. exact (proj1 (hangs_on_says _ _ _ I) H).
 Qed.
 
-(** The second part of the answer: names under the taken headings that [from] does not have
-    and that are made, through whatever they are made of, of no name that [from] has. *)
-Theorem what_stays_is_made_of_nothing_that_the_other_has :
+(** The second part of the answer: names under the taken headings whose line was not taken,
+    and that are made, through whatever they are made of, of no name whose line was. *)
+Theorem what_stays_is_made_of_nothing_that_was_taken :
   forall taken onto from one, distinct onto ->
     In one (snd (take taken onto from)) <->
-    exists it, In it onto /\ key it = one /\ taken (sort it) = true /\ ~ In one (keys from)
-      /\ forall other, leads_to onto one other -> ~ In other (keys from).
+    exists it, In it onto /\ key it = one /\ taken (sort it) = true /\ ~ In one (keys (under taken from))
+      /\ forall other, leads_to onto one other -> ~ In other (keys (under taken from)).
 Proof.
-  intros taken onto from one D. cbn [take snd].
-  set (own := filter (fun it => negb (among (key it) (keys from))) onto).
-  assert (Own : forall it, In it own <-> In it onto /\ ~ In (key it) (keys from)).
+  intros taken onto from one D. cbn [take snd]. generalize (keys (under taken from)) as came. intros came.
+  set (own := filter (fun it => negb (among (key it) (came))) onto).
+  assert (Own : forall it, In it own <-> In it onto /\ ~ In (key it) (came)).
   { intros it. unfold own. rewrite filter_In, negb_true_iff, not_among. reflexivity. }
-  assert (Reach : forall it, In it own -> (moves (keys from) own it <-> exists other, leads_to onto (key it) other /\ In other (keys from))).
+  assert (Reach : forall it, In it own -> (moves (came) own it <-> exists other, leads_to onto (key it) other /\ In other (came))).
   { intros it I. split.
     - intros M. clear I. induction M as [it first I Needs Named|it other I _ (last & L & K) Needs].
       + exists first. split; [|exact Named]. apply at_once. exists it. apply Own in I.
@@ -1558,7 +1521,7 @@ Proof.
       + pose proof (proj1 (proj1 (Own it) I)) as O. rewrite E in S. rewrite (one_line_a_name _ _ _ D J O S) in Needs.
         exact (with_a_name _ _ it other I Needs K).
       + pose proof (proj1 (proj1 (Own it) I)) as O. rewrite E in S. rewrite (one_line_a_name _ _ _ D J O S) in Needs.
-        destruct (among via (keys from)) eqn:A; [apply among_says in A; exact (with_a_name _ _ it via I Needs A)|].
+        destruct (among via (came)) eqn:A; [apply among_says in A; exact (with_a_name _ _ it via I Needs A)|].
         apply not_among in A. pose proof (it_has_a_line _ _ _ L) as V. apply of_a_key in V. destruct V as (next & V & <-).
         apply (with_a_line _ _ it next I); [|exact Needs]. apply (IH K next eq_refl). apply Own. split; [exact V | exact A]. }
   split.
@@ -1570,6 +1533,112 @@ Proof.
     assert (I : In it own) by (apply Own; split; [exact O | exact K]).
     apply unmoved_says. split; [exact I|]. intros M. apply (Reach it I) in M.
     destruct M as (other & L & J). exact (Free other L J).
+Qed.
+
+(** So it keeps its value: its own line and every line that it is made of stand in the result
+    as they were. *)
+Theorem what_stays_keeps_its_value :
+  forall taken onto from one it, distinct onto -> In one (snd (take taken onto from)) ->
+    In it onto -> key it = one \/ leads_to onto one (key it) -> In it (fst (take taken onto from)).
+Proof.
+  intros taken onto from one it D S I L. apply (what_stays_is_made_of_nothing_that_was_taken _ _ _ _ D) in S.
+  destruct S as (_ & _ & _ & _ & N & Free).
+  assert (K : ~ In (key it) (keys (under taken from))) by (destruct L as [->|L]; [exact N | exact (Free _ L)]).
+  cbn [take fst]. apply in_or_app. left. apply in_map_iff. exists it. split; [|exact I].
+  destruct (what_stands_in_its_place (under taken from) it) as [[J E]|[E _]]; [|exact E].
+  destruct K. rewrite <- E. apply has_a_key. exact J.
+Qed.
+
+(** And no other name under those headings does: the line of the other design is there now,
+    or the line of something that the name is made of. *)
+Theorem what_is_not_named_follows_the_other_design :
+  forall taken onto from it, distinct onto -> distinct from -> In it onto -> taken (sort it) = true ->
+    In (key it) (snd (take taken onto from))
+    \/ exists line, In line from /\ taken (sort line) = true /\ In line (fst (take taken onto from))
+         /\ (key line = key it \/ leads_to onto (key it) (key line)).
+Proof.
+  intros taken onto from it O F I T.
+  assert (Comes : forall one, In one (keys (under taken from)) -> one = key it \/ leads_to onto (key it) one ->
+            exists line, In line from /\ taken (sort line) = true /\ In line (fst (take taken onto from))
+              /\ (key line = key it \/ leads_to onto (key it) (key line))).
+  { intros one K L. apply of_a_key in K. destruct K as (line & K & <-). apply filter_In in K. destruct K as [K U].
+    exists line. split; [exact K|]. split; [exact U|]. split; [exact (every_taken_line_comes _ _ _ _ O F K U) | exact L]. }
+  destruct (among (key it) (keys (under taken from))) eqn:A; [right; apply (Comes (key it)); [apply among_says; exact A | left; reflexivity]|].
+  apply not_among in A.
+  set (came := keys (under taken from)) in *. set (own := filter (fun it => negb (among (key it) came)) onto).
+  assert (J : In it own) by (apply filter_In; split; [exact I | apply negb_true_iff; apply not_among; exact A]).
+  destruct (hangs_on (pushed (length came + length own) came own) it) eqn:H.
+  - right. apply (hangs_on_says _ _ _ J) in H.
+    assert (L : exists one, In one came /\ leads_to onto (key it) one).
+    { clear Comes I T A J. induction H as [it one K Needs Named|it other K _ (one & Named & L) Needs];
+        apply filter_In in K; destruct K as [K _].
+      - exists one. split; [exact Named|]. apply at_once. exists it. split; [exact K | split; [reflexivity | exact Needs]].
+      - exists one. split; [exact Named|]. apply (by_way_of _ _ (key other)); [|exact L].
+        exists it. split; [exact K | split; [reflexivity | exact Needs]]. }
+    destruct L as (one & Named & L). apply (Comes one Named). right. exact L.
+  - left. cbn [take snd]. fold came. fold own. apply has_a_key. apply filter_In. split; [|exact T].
+    unfold unmoved. cbv zeta. apply filter_In. split; [exact J | rewrite H; reflexivity].
+Qed.
+
+(** Lines that none of the others needs move nothing. *)
+Lemma lines_that_nobody_needs :
+  forall names lines more it, (forall one other, In one lines -> In other more -> ~ In (key other) (needs one)) ->
+    In it lines -> (moves names (lines ++ more) it <-> moves names lines it).
+Proof.
+  intros names lines more it None I. split; intros M.
+  - induction M as [it one _ Needs Named|it other _ M IH Needs]; [exact (with_a_name _ _ it one I Needs Named)|].
+    pose proof (what_moves_is_there _ _ _ M) as J. apply in_app_or in J.
+    destruct J as [J|J]; [exact (with_a_line _ _ it other I (IH J) Needs) | destruct (None it other I J Needs)].
+  - clear I. induction M as [it one I Needs Named|it other I _ IH Needs].
+    + exact (with_a_name _ _ it one (in_or_app _ _ _ (or_introl I)) Needs Named).
+    + exact (with_a_line _ _ it other (in_or_app _ _ _ (or_introl I)) IH Needs).
+Qed.
+
+(** Taking the same again changes nothing. *)
+Theorem taking_again_changes_nothing :
+  forall taken onto from, distinct onto -> distinct from -> complete onto ->
+    take taken (fst (take taken onto from)) from = take taken onto from.
+Proof.
+  intros taken onto from O F Whole. pose proof (distinct_after_taking taken onto from O F) as After.
+  assert (Comes : incl (under taken from) (fst (take taken onto from))).
+  { intros it I. apply filter_In in I. exact (every_taken_line_comes _ _ _ _ O F (proj1 I) (proj2 I)). }
+  assert (Along : arrived taken (fst (take taken onto from)) from
+                  = keys (under taken from) ++ keys (fst (take taken onto from))).
+  { apply nothing_comes_along. intros one I K. apply in_flat_map in I. destruct I as (it & I & N).
+    apply in_or_app. right. pose proof (proj1 (filter_In _ _ _) I) as [J T].
+    exact (what_a_brought_line_needs_comes_along _ _ _ _ _ F (Comes it I) J (or_introl T) N K). }
+  assert (Stay : snd (take taken (fst (take taken onto from)) from) = snd (take taken onto from)).
+  { cbn [take fst snd]. set (came := under taken from). rewrite filter_app.
+    replace (filter (fun it => negb (among (key it) (keys came))) (map (in_place_of came) onto))
+      with (filter (fun it => negb (among (key it) (keys came))) onto).
+    2: { clear O Whole After Comes Along. induction onto as [|old onto IH]; [reflexivity|]. cbn [map filter].
+         destruct (what_stands_in_its_place came old) as [[I K]|[-> _]]; [|rewrite IH; reflexivity].
+         rewrite K, (proj2 (among_says (key old) (keys came))); [exact IH|]. rewrite <- K. apply has_a_key. exact I. }
+    set (own := filter (fun it => negb (among (key it) (keys came))) onto).
+    set (more := filter (fun it => negb (among (key it) (keys came)))
+                   (filter (fun it => among (key it) (arrived taken onto from) && negb (among (key it) (keys onto))) from)).
+    assert (None : forall one other, In one own -> In other more -> ~ In (key other) (needs one)).
+    { intros one other I J N. apply filter_In in I. apply filter_In in J. destruct J as [J _]. apply filter_In in J.
+      destruct J as [_ J]. apply andb_true_iff in J. destruct J as [_ J]. apply negb_true_iff in J. apply not_among in J.
+      exact (J (Whole one (proj1 I) _ N)). }
+    unfold unmoved. cbv zeta. rewrite filter_app. unfold under at 1. rewrite filter_app.
+    rewrite (none_is_left _ _ (filter _ more)), app_nil_r.
+    - f_equal. unfold under. f_equal. apply filter_ext_in. intros it I. f_equal. apply eq_true_iff_eq.
+      rewrite (hangs_on_says _ own it I), (hangs_on_says _ (own ++ more) it (in_or_app _ _ _ (or_introl I))).
+      exact (lines_that_nobody_needs _ _ _ _ None I).
+    - intros it I. apply filter_In in I. destruct I as [I _]. apply filter_In in I. destruct I as [I N].
+      apply filter_In in I. destruct (taken (sort it)) eqn:T; [|reflexivity]. apply negb_true_iff in N. apply not_among in N.
+      destruct N. apply has_a_key. apply filter_In. split; [exact (proj1 I) | exact T]. }
+  rewrite (surjective_pairing (take taken (fst (take taken onto from)) from)), Stay, (surjective_pairing (take taken onto from)).
+  cbn [fst snd]. f_equal. clear Stay Whole.
+  remember (fst (take taken onto from)) as after eqn:E. cbn [take fst]. rewrite Along, (none_is_left _ _ from), app_nil_r.
+  - rewrite <- (map_id after) at 2. apply map_ext_in. intros it I.
+    destruct (what_stands_in_its_place (under taken from) it) as [[J K]|[-> _]]; [|reflexivity].
+    exact (one_line_a_name _ _ _ After (Comes _ J) I K).
+  - intros it I. destruct (among (key it) (keys after)) eqn:K; [apply andb_false_r|].
+    apply andb_false_iff. left. apply not_among in K. apply not_among. intros J. apply K.
+    apply in_app_or in J. destruct J as [J|J]; [|exact J].
+    apply of_a_key in J. destruct J as (other & J & <-). apply has_a_key. exact (Comes _ J).
 Qed.
 
 (** ---- What can go wrong after taking ---- *)
@@ -1691,7 +1760,9 @@ Qed.
 
 (** A line is something here that came out otherwise in a drawing: where an element stands,
     or which colour it has. It needs the names that it wears and the change that pushed it.
-    Of one thing there may be several lines. *)
+    Of one thing there may be several lines. A name whose value came out otherwise is such a
+    line too, and needs the names that it is made of: only the lines that are given lead from
+    an element back to the edit, so where one is left out, what hangs on it is unasked. *)
 Record telling := A_telling {
   (** What the author edited. *)
   asked : list line;

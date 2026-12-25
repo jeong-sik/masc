@@ -259,15 +259,15 @@ let unmoved same names lines =
 
 let take same taken onto from =
   let there = arrived same taken onto from in
+  let came = under taken from in
   let own =
-    Stdlib.List.filter (fun it -> negb (among same it.key (keys from))) onto
+    Stdlib.List.filter (fun it -> negb (among same it.key (keys came))) onto
   in
-  ((Stdlib.List.append
-     (Stdlib.List.map (in_place_of same (under taken from)) onto)
+  ((Stdlib.List.append (Stdlib.List.map (in_place_of same came) onto)
      (Stdlib.List.filter (fun it ->
        (&&) (among same it.key there) (negb (among same it.key (keys onto))))
        from)),
-  (keys (under taken (unmoved same (keys from) own))))
+  (keys (under taken (unmoved same (keys came) own))))
 
 type ('name, 'heading, 'words) telling = { asked : ('name, 'heading, 'words)
                                                    line list;

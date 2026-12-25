@@ -7,8 +7,9 @@ val sanitize_parts : string list -> string
 
     A word hidden this way can say that more is a secret, as in the words
     [--with-token], [Bearer], [x]: [x] is hidden too. After a header name that is
-    a word of its own ([--with-token], [Cookie:], [a=x]), or an [Authorization]
-    header that names its scheme only ([--with-token], [Authorization: Bearer],
-    [x]), the rest of the command is hidden, with any command joined to it:
-    nothing says where the value of the header ends. *)
+    a word of its own ([--with-token], [Cookie:], [a=x]), or a header whose value
+    goes on in the next word ([--with-token], [Authorization: Bearer], [x], or
+    [Cookie: a=x;], [b=y]; {!Secret_patterns.ends_in_an_unfinished_header}), the rest
+    of the command is hidden, with any command joined to it: nothing says where the
+    value of the header ends. *)
 val truncate_for_log : ?max_len:int -> string -> string

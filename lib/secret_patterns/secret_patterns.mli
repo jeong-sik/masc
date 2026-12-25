@@ -120,10 +120,12 @@ val find_header_name : string -> (int * int) option
     and where the value behind it starts. {!redact_text} masks that value up to the
     line end. *)
 
-val ends_in_a_scheme : string -> bool
-(** Whether the text ends in an [Authorization] or [Proxy-Authorization] header with
-    one word behind the colon, as in [Authorization: Bearer]: the credentials are
-    still to come. A header that holds a key with no scheme in front of it reads the
+val ends_in_an_unfinished_header : string -> bool
+(** Whether the text ends in a header whose value goes on behind it: an
+    [Authorization] or [Proxy-Authorization] header with one word behind the colon, any
+    header {!find_header_name} knows with only the name of a scheme there
+    ([X-Auth-Token: Bearer]), or one that ends in [;] or [,] ([Cookie: a=x;]). An
+    [Authorization] header that holds a key with no scheme in front of it reads the
     same way. *)
 
 val bearer_token_re : Re.re

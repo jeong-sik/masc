@@ -21,6 +21,7 @@ import {
   useRef,
   useState,
   type MouseEvent,
+  type ReactNode,
   type SyntheticEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
@@ -342,7 +343,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     if (section) setToggled((prev) => ({ ...prev, [`${id}/${section.id}`]: true }))
   }
 
-  const goToField = (key: string) => {
+  const focusInvalid = (key: string) => {
     const current = document.getElementById(fieldId(key))
     if (current) current.focus()
     else {
@@ -605,6 +606,29 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     return [{ id: HOME_ID, label: HOME_TITLE, href: `#${ROUTE.settings}` }, ...choices]
   }, [pages, staged])
 
+  const renderField = (field: ConfigField, reloadOnHeading: boolean): ReactNode => html`
+    <${SettingsFieldRow}
+      key=${field.full_key}
+      id=${fieldId(field.full_key)}
+      field=${field}
+      draft=${staged[field.full_key]?.draft}
+      showKey=${keyPathsVisible}
+      reloadOnHeading=${reloadOnHeading}
+      copied=${copiedKey === field.full_key}
+      saving=${busy === 'apply'}
+      fieldOf=${fieldOf}
+      rowOf=${(fullKey: string) => {
+        const other = fieldOf(fullKey)
+        return other === undefined ? null : renderField(other, reloadOnHeading)
+      }}
+      wakes=${effectiveSearchQuery === '' ? [...sleeping.values()].filter((key) => key === field.full_key).length : 0}
+      onCopyKey=${(fullKey: string) => void copyConfigKey(fullKey)}
+      onChange=${stageFieldChange}
+      onTypedNumber=${stageTypedNumber}
+      onRevert=${unstageField}
+    />
+  `
+
   const renderSection = (section: SettingsSection & { readonly key: string }) => {
     const open = isSectionOpen(section)
     const Chevron = open ? ChevronDown : ChevronRight
@@ -633,25 +657,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           ${open && sharedReload !== null && html`<${ReloadPill} scope=${sharedReload} />`}
         </div>
         ${open && section.note !== null && html`<div className="set-field-desc set-section-note"><${MarkdownContent} text=${section.note} /></div>`}
-        ${open && section.fields.map((field) => html`
-          <${SettingsFieldRow}
-            key=${field.full_key}
-            id=${fieldId(field.full_key)}
-            field=${field}
-            draft=${staged[field.full_key]?.draft}
-            showKey=${keyPathsVisible}
-            reloadOnHeading=${sharedReload !== null}
-            copied=${copiedKey === field.full_key}
-            saving=${busy === 'apply'}
-            fieldOf=${fieldOf}
-            onGoTo=${goToField}
-            wakes=${effectiveSearchQuery === '' ? [...sleeping.values()].filter((key) => key === field.full_key).length : 0}
-            onCopyKey=${(fullKey: string) => void copyConfigKey(fullKey)}
-            onChange=${stageFieldChange}
-            onTypedNumber=${stageTypedNumber}
-            onRevert=${unstageField}
-          />
-        `)}
+        ${open && section.fields.map((field) => renderField(field, sharedReload !== null))}
       </section>
     `
   }
@@ -778,7 +784,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         <div className="set-full set-invalid-fields">
           <span>숫자 입력을 확인하세요.</span>
           ${invalidFields.map((field) => html`
-            <button className="btn-ghost" key=${field.full_key} type="button" onClick=${() => goToField(field.full_key)}>
+            <button className="btn-ghost" key=${field.full_key} type="button" onClick=${() => focusInvalid(field.full_key)}>
               ${field.label || field.key} (${field.full_key}) 수정
             </button>
           `)}

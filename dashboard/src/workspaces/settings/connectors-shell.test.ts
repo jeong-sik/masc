@@ -548,8 +548,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(requestedUrls.some(isGateConnectorNamesRead)).toBe(false)
 
     const nav = within(view.getByRole('navigation', { name: '설정 메뉴' }))
-    expect(nav.getByRole('link', { name: '외부 연결' }).getAttribute('aria-current')).toBe('page')
-    expect(nav.getAllByRole('link').map((link) => link.textContent)).toEqual(['한눈에 보기', '외부 연결', 'Git 저장소', '공유 프롬프트'])
+    expect(nav.getByRole('link', { name: '메신저' }).getAttribute('aria-current')).toBe('page')
+    expect(nav.getAllByRole('link').map((link) => link.textContent)).toEqual(['한눈에 보기', '메신저', 'Git 저장소', '공유 프롬프트'])
 
     // A member changes no connection, so nothing here leads to the wizard.
     expect(view.queryByRole('link', { name: /기기 연결/ })).toBeNull()
@@ -605,7 +605,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(requestedUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(false)
 
     const current = within(view.getByRole('navigation', { name: '설정 메뉴' })).getByRole('link', { current: 'page' })
-    expect([current.textContent?.trim(), current.getAttribute('href')]).toEqual(['외부 연결', '#/settings/connectors'])
+    expect([current.textContent?.trim(), current.getAttribute('href')]).toEqual(['메신저', '#/settings/connectors'])
 
     // 4-messenger tab strip shows live metadata
     const tablist = within(view.getByRole('tablist', { name: '메신저 선택' }))
@@ -887,7 +887,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       expect(currentRoute.value.path).toBe(ROUTE.settingsConnectors)
       expect(view.getByTestId('settings-connectors-panel')).toBeTruthy()
     })
-    expect(document.activeElement).toBe(view.getByRole('heading', { level: 2, name: '외부 연결' }))
+    expect(document.activeElement).toBe(view.getByRole('heading', { level: 2, name: '메신저' }))
   })
 
   it('resolves Discord audit names only for the exact target and distinguishes an unbound padded ID', async () => {
@@ -1489,80 +1489,5 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(invalidateSpy).toHaveBeenCalledWith(['gate_connector'])
     expect(reads).toBe(previousReads)
     expect(shellToasts.peek()).toEqual(notices)
-  })
-
-  it('includes only operator and personally owned Keepers in MCP settings', async () => {
-    const admin = makeSignedInSession({ role: 'admin' })
-    authSession.value = admin
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (isGateConnectorsRead(url)) {
-        return jsonResponse(gqlGateConnectorsEnvelope(SAMPLE_CONNECTORS))
-      }
-      if (isKeepersRosterGqlUrl(url)) {
-        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [
-          { name: 'jeongsik-docs', owner_kind: 'operator' },
-          { name: 'sangsu', ownership: { kind: 'person', owner_account_id: admin.accountId } },
-          { name: 'shared-owner', ownership: { kind: 'person', owner_account_id: 'other' } },
-          { name: 'owner-unknown' },
-        ] }))
-      }
-      if (isGateConnectorNamesRead(url)) {
-        const req = parseGraphqlRequest(input, init)
-        return jsonResponse(
-          gqlGateConnectorNamesEnvelope({
-            connectorId: String(req?.vars.connector ?? 'slack'),
-            scope: String(req?.vars.scope ?? 'CHANNEL'),
-            mappings: [],
-          }),
-        )
-      }
-      if (url.startsWith('/graphql')) {
-        const parsed = new URL(url, 'http://localhost')
-        const query = parsed.searchParams.get('query') ?? String(init?.body ?? '')
-        if (query.includes('keeperIdentityConnections')) {
-          return jsonResponse({
-            data: {
-              keeperIdentityConnections: [
-                {
-                  keeper: 'jeongsik-docs',
-                  connections: [
-                    { providerId: 'googledrive', providerLabel: 'Google Drive', state: 'ON', detail: null },
-                    { providerId: 'googledocs', providerLabel: 'Google Docs', state: 'ON', detail: null },
-                    { providerId: 'gmail', providerLabel: 'Gmail', state: 'OFF', detail: null },
-                  ],
-                },
-                {
-                  keeper: 'sangsu',
-                  connections: [
-                    { providerId: 'googledrive', providerLabel: 'Google Drive', state: 'ON', detail: null },
-                    { providerId: 'github', providerLabel: 'GitHub', state: 'ON', detail: null },
-                  ],
-                },
-              ],
-            },
-          })
-        }
-        return jsonResponse({ data: {} })
-      }
-      return jsonResponse({ ok: true })
-    }) as typeof fetch
-
-    resetRouterForTests('/settings/connectors')
-    const view = render(
-      html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-    )
-    const summary = await view.findByTestId('connector-oauth-summary')
-    await waitFor(() => expect(summary.textContent).toContain('Google Workspace 3/9'))
-    expect(summary.textContent).toContain('Google Drive')
-    expect(summary.textContent).toContain('켜짐 2명')
-    const identityRead = vi.mocked(globalThis.fetch).mock.calls
-      .map(([request, init]) => parseGraphqlRequest(request, init))
-      .find(item => item?.op === 'KeeperIdentityConnectionsQuery')
-    expect(identityRead?.vars.keepers).toEqual(['jeongsik-docs', 'sangsu'])
-    expect(summary.textContent).toContain('Google Docs')
-    expect(summary.textContent).toContain('Gmail')
-    expect(summary.textContent).toContain('일시 중지 1')
-    expect(summary.textContent).toContain('GitHub')
   })
 })

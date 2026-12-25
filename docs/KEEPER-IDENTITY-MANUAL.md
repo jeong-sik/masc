@@ -482,7 +482,7 @@ a request.
 
 #### Check a connection without sending a message or running a tool
 
-Open **Settings → 외부 연결** (`#/settings/connectors`) and select a messenger.
+Open **Settings → 메신저** (`#/settings/connectors`) and select a messenger.
 The tiles show current status. Once the messenger has carried something,
 **최근 수신** and **최근 발신 확인** show the recorded inbound messages and
 confirmed outbound deliveries. Passive observations,
@@ -510,7 +510,7 @@ resume the original list.
 | Can the bot authenticate? | An administrator with write access can choose **봇 계정 점검** in Discord, Slack or Telegram. In Slack select the Keeper whose app to check first. Check the actual delivery history separately for a specific channel. |
 | Can the Mac prepare to read iMessage? | **DB 점검** prepares the incoming query without reading message contents or checking sending permissions. For an access failure check the database path and Full Disk Access for the app running MASC. |
 | Did a Webhook arrive? | Open **커넥터 타임라인** for its receipts, confirmed deliveries and problems. You can inspect them without replaying an event. |
-| Which MCP account responds? | In **MCP 서비스**, select a Keeper and search by service. Choose **계정별 점검** and press **목록 점검** on one account. The browser remembers an explicit Keeper filter per workspace and signed-in account. |
+| Which MCP account responds? | In the connector timeline's **서비스**, select a Keeper and search by service. Choose **계정별 점검** and press **목록 점검** on one account. The browser remembers an explicit Keeper filter per workspace and signed-in account. |
 
 Administrators with write access can check operator Keepers and their own
 Person Keepers. A Person Keeper shared by someone else for reading is excluded.
@@ -770,7 +770,7 @@ can supply extracted text. Binary document attachments use their own page viewer
 Displaying a result grants no permissions and connects no accounts.
 
 The Keeper saves a tool list when you attach the service. If the service
-changes its tools, compare the lists under **외부 연결**, then press **갱신**
+changes its tools, compare the lists under **서비스** in the connector timeline, then press **갱신**
 for the account you want to update.
 
 Tokens renew before they expire, by the margin the declaration names.

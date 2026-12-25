@@ -111,12 +111,14 @@ function fixture(options: {
   return { post, accounts, history }
 }
 
-function cards(refreshNonce = 0, preferred?: string) {
+function cards(preferred?: string) {
   return html`<${ConnectorOAuthSummary} keeperNames=${['haru', 'luna']} canAdmin=${true}
-    canManage=${canManageWorkspaceContent(authSession.value)} preferred=${preferred} refreshNonce=${refreshNonce} />`
+    canManage=${canManageWorkspaceContent(authSession.value)} preferred=${preferred} />`
 }
 
-describe('per-account diagnostics in Settings', () => {
+const refresh = async (view: ReturnType<typeof render>) => { fireEvent.click(await view.findByRole('button', { name: '새로고침' }, { timeout: 5000 })) }
+
+describe('per-account diagnostics of the MCP services', () => {
   const original = globalThis.fetch
   beforeEach(() => {
     window.localStorage.clear()
@@ -134,7 +136,7 @@ describe('per-account diagnostics in Settings', () => {
   })
 
   const open = async (preferred?: string) => {
-    const view = render(cards(0, preferred))
+    const view = render(cards(preferred))
     fireEvent.click(await view.findByRole('button', { name: 'Google Drive 계정별 점검' }))
     await view.findByRole('dialog', { name: 'Google Drive 연결 점검' })
     return view
@@ -239,10 +241,10 @@ describe('per-account diagnostics in Settings', () => {
   it('shows only the authorized subset and never falls back to another Keeper on loss of access', async () => {
     let visible = ['luna', 'haru']
     const { accounts, history } = fixture({ visible: () => visible })
-    const view = render(cards(0, 'luna'))
+    const view = render(cards('luna'))
     await view.findByText('Google Drive')
     visible = ['haru']
-    view.rerender(cards(1, 'luna'))
+    await refresh(view)
     const picker = await view.findByLabelText('MCP 서비스의 Keeper')
     expect(picker.textContent).not.toContain('luna')
     expect(picker.textContent).toContain('haru')
@@ -254,7 +256,7 @@ describe('per-account diagnostics in Settings', () => {
     expect(view.getByText('Google Drive')).toBeTruthy()
     expect(view.getAllByRole('link', { name: '활동 보기' })[0]!.getAttribute('href')).toContain('keeper=haru')
     visible = []
-    view.rerender(cards(2, 'luna'))
+    await refresh(view)
     await view.findByLabelText('MCP 서비스의 Keeper')
     expect(view.queryByText('Google Drive')).toBeNull()
     expect(view.queryByText('다시 불러오기')).toBeNull()
@@ -269,7 +271,7 @@ describe('per-account diagnostics in Settings', () => {
 
   it('remembers an explicit Keeper per workspace without opening another account for an off service', async () => {
     const { accounts } = fixture({ driveState: keeper => keeper === 'luna' ? 'OFF' : 'ON' })
-    const view = render(cards(0, 'haru'))
+    const view = render(cards('haru'))
     const picker = await view.findByLabelText('MCP 서비스의 Keeper')
     fireEvent.change(picker, { target: { value: 'luna' } })
     expect(view.queryByRole('button', { name: 'Google Drive 계정별 점검' })).toBeNull()
@@ -294,7 +296,7 @@ describe('per-account diagnostics in Settings', () => {
     if (cause === 'keeper') {
       fireEvent.change(view.getByLabelText('점검할 Keeper'), { target: { value: 'luna' } })
       await view.findByRole('button', { name: '기본 계정 목록 점검' })
-    } else if (cause === 'refresh') view.rerender(cards(1))
+    } else if (cause === 'refresh') await refresh(view)
     else {
       await act(async () => {
         if (cause === 'session') bumpSessionEpoch()

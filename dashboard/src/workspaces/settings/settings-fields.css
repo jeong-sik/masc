@@ -245,6 +245,7 @@
 
 .set-order-item {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
   min-width: 0;
@@ -253,13 +254,20 @@
   border-radius: var(--radius-sm);
 }
 
+/* The box a service needs stands on its row, under its name. */
+.set-order-item > .set-row {
+  flex: 1 0 100%;
+  padding: var(--sp-1) 0;
+  border-top: 0;
+}
+
 .set-order-place {
   color: var(--fg-3);
 }
 
 .set-order-words {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0 var(--sp-2);

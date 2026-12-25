@@ -24,6 +24,7 @@ import { nextAccount } from './keeper-model-words'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
 import { fetchKeeperToolCallsApi, type KeeperListing } from './keepers-api'
 import type { KeeperRosterItem } from './types'
+import { ConnectorOAuthSummary } from '../settings/connector-oauth-summary'
 
 const setup = createPreloadableLazy(() => import('./connector-setup').then(m => m.ConnectorSetup))
 
@@ -191,6 +192,11 @@ function timelineBody(props: ConnectedProps, target: ConnectorTimelineTarget | u
         controls=${html`<${ScopeSwitch} personal=${personal} accountLabel=${props.accountLabel} />
           <${AddConnection} personal=${personal} />
           <button type="button" className="btn-ghost btn-compact" onClick=${props.back}><${ArrowLeft} size=${14} aria-hidden="true" />Keeper 목록</button>`} />`
+    case 'services':
+      // An account of one's own keeps its services on its Keeper's page.
+      return personal ? malformed('서비스') : html`<${ConnectorOAuthSummary} key=${target.keeper ?? ''}
+        keeperNames=${props.readers} canAdmin=${canAccessAdmin(authSession.value)}
+        canManage=${canManageWorkspaceContent(authSession.value)} preferred=${target.keeper} />`
     case 'receipt':
       return isActivityId(target.id) ? html`<${ReceiptHistory} ...${props} key=${target.id} target=${target} />` : malformed('수발신 기록')
     case 'turn':
@@ -214,7 +220,10 @@ function ConnectedTimeline(props: ConnectedProps) {
   return html`
     <nav className="cf-tabs" aria-label="커넥터 타임라인 보기">
       <a href=${'#' + connectorTimelinePath(undefined, props.personal)} aria-current=${target ? undefined : 'page'}>피드</a>
-      <a href=${'#' + connectorTimelinePath(RECORDS, props.personal)} aria-current=${target ? 'page' : undefined}>기록</a>
+      <a href=${'#' + connectorTimelinePath(RECORDS, props.personal)} aria-current=${target && target.kind !== 'services' ? 'page' : undefined}>기록</a>
+      ${!props.personal && html`
+        <a href=${'#' + connectorTimelinePath({ kind: 'services' })} aria-current=${target?.kind === 'services' ? 'page' : undefined}>서비스</a>
+      `}
     </nav>
     ${timelineBody(props, target)}
     ${query.setup === 'add' && canManageWorkspaceContent(authSession.value) && html`

@@ -8,7 +8,7 @@ type FieldName = readonly [name: string, decides?: string, problem?: string]
  *  here keeps that name. A name stands alone, because the home and a search list it away from its section. The unit
  *  is next to the number, so a name leaves it out. */
 export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
-  // 외부 연결
+  // 메신저
   'slack.ping_interval_sec': ['Slack 연결을 확인하는 간격', '이 시간 동안 Slack에서 아무것도 오지 않으면 다시 연결합니다.'],
   'slack_socket.reconnect_first_wait_sec': ['Slack에 다시 연결하기 전 첫 대기', '다시 실패할 때마다 두 배로 늘어납니다.'],
   'slack_socket.reconnect_max_wait_sec': ['Slack에 다시 연결하기 전 가장 긴 대기', '실제 대기는 무작위로 이 값의 125%까지 늘어날 수 있습니다.'],
@@ -107,8 +107,8 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'memory_os.facts_max_bytes': ['기억을 정리하기 시작하는 크기', '넘으면 일부를 보관소로 옮깁니다.'],
   'memory_os.digest_max_bytes': ['턴마다 보내는 기억의 크기', '넘는 기억은 Keeper가 기억 검색으로 찾습니다.'],
   'memory_os.read_max_turns': ['기억을 뽑을 때 한 번에 읽는 턴 수', '남은 턴은 바로 이어서 읽습니다.'],
-  'typesafeai.enabled': ['TypeSafe AI 쓰기', '물으면 보기 가운데 하나를 고르고 얼마나 확실한지 알려 주는 외부 서비스입니다. 끄면 판단을 하나도 맡기지 않습니다.', '켜져 있지만 키가 없어서 아직 아무것도 맡기지 못합니다.'],
-  'typesafeai.destinations': ['키와 서버', 'TypeSafe AI에서 받은 키를 환경변수 `TYPESAFEAI_API_KEY`에 넣고 `masc restart`로 다시 시작합니다. 서버가 여럿이면 적은 차례대로 묻습니다.'],
+  'typesafeai.enabled': ['TypeSafe AI 쓰기', '물으면 보기 가운데 하나를 고르고 얼마나 확실한지 알려 주는 외부 서비스입니다. 끄면 판단을 하나도 맡기지 않습니다.', '키가 없어서 아직 아무것도 맡기지 못합니다. TypeSafe AI에서 받은 키를 환경변수 `TYPESAFEAI_API_KEY`에 넣고 `masc restart`로 다시 시작하세요.'],
+  'typesafeai.destinations': ['서버 주소와 키 이름', '서버마다 주소와, 키를 읽을 환경변수의 이름을 적습니다. 여럿이면 적은 차례대로 묻습니다.'],
   'typesafeai.board_attention': ['새 글을 볼 Keeper 고르기', '새 게시글과 댓글의 내용, Keeper의 관심사를 보내 서로 관련 있는지 묻습니다. 끄면 모델이 고릅니다.', '지금은 TypeSafe AI를 쓰지 못해 모델이 고릅니다.'],
   'typesafeai.board_attention_confidence_floor': ['고른 답을 그대로 쓰는 최소 확신', '0부터 1까지입니다. 이보다 자신 없는 답은 모델이 다시 판단합니다. 올릴수록 모델을 더 자주 부릅니다.'],
   'typesafeai.context_review': ['적어 둔 하던 일이 원래 부탁과 같은 뜻인지 묻기', '받은 부탁과 적어 둔 글을 TypeSafe AI로 보냅니다.', '지금은 TypeSafe AI를 쓰지 못해 묻지 않습니다.'],

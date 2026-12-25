@@ -1,5 +1,5 @@
 import { Check, Copy } from 'lucide-react'
-import { useState, type KeyboardEvent, type SyntheticEvent } from 'react'
+import { useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react'
 import type { ConfigFieldSpec as ConfigField } from '../../api/config-schema'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { configChoiceWord } from '../../lib/config-choice-words'
@@ -63,8 +63,8 @@ interface FieldRowProps {
   readonly saving: boolean
   /** Another setting of this page's schema, by its key. */
   readonly fieldOf: (fullKey: string) => ConfigField | undefined
-  /** Opens the section that holds another setting and puts the focus on it. */
-  readonly onGoTo: (fullKey: string) => void
+  /** Draws the row of another setting inside this one; null when the page has no such setting. */
+  readonly rowOf: (fullKey: string) => ReactNode
   /** How many settings the page leaves out until this one is on. */
   readonly wakes: number
   readonly onCopyKey: (fullKey: string) => void
@@ -83,7 +83,7 @@ export function revertButtonId(fieldId: string): string {
  *  means in a picture under the line once a person starts on it, and keeps the picture, so no control moves
  *  away from under a press. */
 export function SettingsFieldRow({
-  id, field, draft, showKey, reloadOnHeading, copied, saving, fieldOf, onGoTo, wakes, onCopyKey, onChange, onTypedNumber, onRevert,
+  id, field, draft, showKey, reloadOnHeading, copied, saving, fieldOf, rowOf, wakes, onCopyKey, onChange, onTypedNumber, onRevert,
 }: FieldRowProps) {
   const [pictured, setPictured] = useState(false)
   const title = field.label || field.key
@@ -209,7 +209,7 @@ export function SettingsFieldRow({
       case 'string':
         if (isSearchOrder) {
           return html`
-            <${SearchOrder} names=${isRemoved ? [] : searchOrderNames(display)} control=${control} disabled=${disabled} fieldOf=${fieldOf} onGoTo=${onGoTo}
+            <${SearchOrder} names=${isRemoved ? [] : searchOrderNames(display)} control=${control} disabled=${disabled} fieldOf=${fieldOf} rowOf=${rowOf}
               onOrder=${(names: readonly string[]) => {
                 if (names.length > 0) onChange(field, names.join(','))
                 else if (isOwnValue(field)) onChange(field, null, true)
@@ -311,7 +311,7 @@ export function SettingsFieldRow({
         ${field.description && html`
           <div className="set-field-desc" id=${`${id}-help`}><${MarkdownContent} text=${field.description} /></div>
         `}
-        ${problem && html`<p className="set-field-problem" id=${`${id}-problem`}>${problem}</p>`}
+        ${problem && html`<div className="set-field-problem" id=${`${id}-problem`}><${MarkdownContent} text=${problem} /></div>`}
         ${wakes > 0 && html`<p className="set-field-desc">켜면 설정 ${wakes}개가 더 나옵니다.</p>`}
       </div>
       <div className="set-field-controls">

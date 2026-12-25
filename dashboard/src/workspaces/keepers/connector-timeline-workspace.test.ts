@@ -564,6 +564,21 @@ describe('Keeper workspace connector timeline', () => {
     expect(within(selected()).getByRole('button', { name: '답변 보내기' }).hasAttribute('disabled')).toBe(false)
   })
 
+  it('tells of the services of the Keepers this account may read, and starts with the one the link names', async () => {
+    network({ extra: (url) => {
+      if (url.searchParams.get('operationName') !== 'KeeperIdentityConnectionsQuery') return undefined
+      const { keepers: asked } = JSON.parse(url.searchParams.get('variables')!) as { keepers: string[] }
+      return Response.json({ data: { keeperIdentityConnections: asked.map(keeper => ({ keeper, connections: [] })) } })
+    } })
+    resetRouterForTests(connectorTimelinePath({ kind: 'services', keeper: 'art' }))
+    const view = render(html`<${route} />`)
+    const picker = await view.findByRole('combobox', { name: 'MCP 서비스의 Keeper' }) as HTMLSelectElement
+    const listed = [...picker.options].map(option => option.value)
+    expect(listed).toContain('studio')
+    expect(listed).not.toContain('private')
+    expect(picker.value).toBe('art')
+  })
+
   it('opens the records of one Task from its exact link, and all of them once the Task is let go', async () => {
     network({ githubTask: 'team:42', extra: url => url.searchParams.get('operationName') === 'ConnectorQuestionsQuery'
       ? asksResponse({ ...ask, taskId: 'team:42' }, { ...ask, askId: 'second', taskId: 'team:420', context: '별개 요청' })

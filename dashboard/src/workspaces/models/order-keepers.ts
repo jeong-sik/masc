@@ -62,10 +62,12 @@ function KeeperPanel({ keeper, onNewOrder, onClose }: {
   `
 }
 
-export function OrderKeepers({ keepers, jobs, onNewOrder }: {
+export function OrderKeepers({ keepers, jobs, fusions, onNewOrder }: {
   readonly keepers: readonly ModelKeeper[]
   /** How many internal jobs go by the same order. Each says so itself, so they are only counted here. */
   readonly jobs: number
+  /** How many Fusion presets have a seat that goes by the order. The Fusion settings name them. */
+  readonly fusions: number
   /** Opens the form of a new order that is for one Keeper alone. */
   readonly onNewOrder: (keeper: string) => void
 }) {
@@ -84,7 +86,7 @@ export function OrderKeepers({ keepers, jobs, onNewOrder }: {
     if (!isOut) landed.value = { ...arrived, focus: false }
   }, [arrived, lands, isOut])
 
-  if (keepers.length + jobs === 0) return null
+  if (keepers.length + jobs + fusions === 0) return null
   // Read off what the server said: a Keeper on its way to this order has no next turn yet, and is not stuck for that.
   const unanswered = new Set(stored.keepers.filter((keeper) => (isHalted ? walksAnOrder(keeper) : isStuck(keeper))).map(({ name }) => name))
   const sorted = inShownOrder(keepers, arrived?.keeper, unanswered)
@@ -96,6 +98,7 @@ export function OrderKeepers({ keepers, jobs, onNewOrder }: {
       <span className="mdl-keepers-count tnum">${[
         ...(keepers.length > 0 ? [`Keeper ${keepers.length}`] : []),
         ...(jobs > 0 ? [say(`내부 작업 ${jobs}`, `Internal jobs ${jobs}`)] : []),
+        ...(fusions > 0 ? [`Fusion ${fusions}`] : []),
       ].join(' · ')}</span>
       ${listed.map((keeper) => html`
         <button

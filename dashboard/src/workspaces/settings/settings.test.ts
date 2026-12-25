@@ -763,8 +763,10 @@ describe('workspaces/settings', () => {
     expect(document.activeElement).toBe(buttons('exa')[0])
     // Its key is set, but no address is.
     expect([lacks('searxng'), lacks('exa')]).toEqual([false, true])
-    fireEvent.click(row().querySelector('[data-service="exa"] .set-order-words button')!)
-    expect(document.activeElement).toBe(container.querySelector('[data-field-key="web_search.exa_url"] input'))
+    // SearXNG goes by its address, so the box for it stands on its row and nowhere else.
+    const addresses = container.querySelectorAll<HTMLInputElement>('[data-field-key="web_search.searxng_url"] input')
+    expect(addresses).toHaveLength(1)
+    expect(row().querySelector('[data-service="searxng"]')!.contains(addresses[0]!)).toBe(true)
     fireEvent.click(buttons('exa')[0]!)
     expect(services()).toEqual(['searxng', 'exa', 'own-service'])
     expect(document.activeElement).toBe(buttons('exa')[0])
@@ -890,9 +892,9 @@ describe('workspaces/settings', () => {
     expect(container.querySelector('[data-testid="settings-save-bar"]')).toBeNull()
   })
 
-  it('leaves saving to the connections on their page until one of its fields is edited', async () => {
+  it('leaves saving to the messengers on their page until one of its fields is edited', async () => {
     const field = {
-      ...SAMPLE_SCHEMA.categories[0]!.fields[0]!, table: 'one_password', key: 'account', full_key: 'one_password.account',
+      ...SAMPLE_SCHEMA.categories[0]!.fields[0]!, table: 'slack', key: 'note', full_key: 'slack.note',
       type: 'string', enum_values: undefined, current_value: 'team', reload_scope: 'restart_required',
     }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => String(input).startsWith('/api/v1/config/schema')
@@ -905,7 +907,7 @@ describe('workspaces/settings', () => {
     render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     // The group is open because its value differs from the shipped one.
     const input = await vi.waitFor(() => {
-      const found = container.querySelector<HTMLInputElement>('[data-field-key="one_password.account"] input')
+      const found = container.querySelector<HTMLInputElement>('[data-field-key="slack.note"] input')
       expect(found).not.toBeNull()
       return found!
     }, { timeout: 3000 })

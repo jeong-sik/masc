@@ -254,7 +254,7 @@ describe('a roster row', () => {
     ])
     // No runtime has measured a context it never had, so the row carries no Ctx pill.
     expect(seen.get('a-declared')).toMatchObject({
-      line: '켜면 일을 맡길 수 있음', side: '시작 안 함', tone: 'idle',
+      line: '', side: '시작 안 함', tone: 'idle',
       lines: [['kp-roster-name'], ['kp-roster-state', 'kp-roster-sub']],
     })
     expect(seen.get('b-invalid')).toMatchObject({

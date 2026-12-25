@@ -2,7 +2,6 @@
 
 import { useState, type DragEvent } from 'react'
 import { html } from '../../lib/html'
-import { resolveCopy } from '../../lib/copy'
 import { Answers } from './answers'
 import { useAsking } from './asking'
 import { Chain } from './chain'
@@ -13,7 +12,7 @@ import { OrderKeepers, useMoveKeeper } from './order-keepers'
 import { OrderMenu, OrderRemoval, OrderRename } from './order-menu'
 import { CardNote } from './save-note'
 import { OrderWindow } from './window-choice'
-import { clockWords, fusionUses, say } from './words'
+import { clockWords, fusionPresets, say } from './words'
 
 /** What the server says of an order nobody can answer. Its steps, right above, say why. While it runs no settings, that is no account's doing. */
 function StuckLine({ order }: { readonly order: ModelOrder }) {
@@ -113,8 +112,7 @@ export function OrderCard({ order, onRenamed, onHold, onNewOrder }: {
       <${StuckLine} order=${order} />
       <${SpareLine} order=${order} />
       <${CardNote} spot=${`order ${order.name}`} />
-      <${OrderKeepers} keepers=${keepers} jobs=${followersOf(shown, order.name).length} onNewOrder=${onNewOrder} />
-      ${order.fusionSeats.length > 0 && html`<p className="mdl-hint">${resolveCopy(fusionUses(order, shown.orders))}</p>`}
+      <${OrderKeepers} keepers=${keepers} jobs=${followersOf(shown, order.name).length} fusions=${fusionPresets(order).length} onNewOrder=${onNewOrder} />
     </article>
   `
 }

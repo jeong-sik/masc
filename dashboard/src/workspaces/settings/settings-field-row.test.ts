@@ -34,7 +34,7 @@ it('reads why a setting does nothing with its control, until a person changes th
   const { container } = row({ problem })
   const control = container.querySelector('input')!
   const described = (control.getAttribute('aria-describedby') ?? '').split(' ').map((id) => container.querySelector(`[id="${id}"]`)?.textContent)
-  expect(described).toContain(problem)
+  expect(described).toEqual([expect.stringContaining(problem)])
   expect(control.value).toBe('')
   const changed = row({ problem }, { op: 'set', table: 'web_search', key: 'searxng_image', full_key: 'web_search.searxng_image', value: '1.1.1.1' })
   expect(changed.container.textContent).not.toContain(problem)

@@ -24,7 +24,7 @@ export const SLACK_GUEST_WORDS = Object.freeze({
   ownerForGood: '처음 등록한 MASC 계정과 Slack 계정이 이 Keeper의 주인으로 고정됩니다.',
   ownerMore: '두 가지 등록 방법의 차이',
   ownerCodeLead: '코드로 등록하면 서버 설정이 필요 없습니다. Slack으로 인증하려면 서버 관리자가 이 앱의 로그인 설정을 먼저 넣어야 합니다.',
-  ownerSignInSetup: `설정 → 외부 연결 → Slack의 「${SLACK_SIGN_IN_SETUP}」`,
+  ownerSignInSetup: `설정 → 메신저 → Slack의 「${SLACK_SIGN_IN_SETUP}」`,
   takeOwnerCode: '코드로 주인 등록',
   takingOwnerCode: '코드를 만드는 중…',
   ownerCode: '주인 등록 코드',

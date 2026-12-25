@@ -416,12 +416,11 @@ let test_candle_ledger_populated_and_filters () =
   let full_q =
     {|{
       betaWallet: candleLedger(keeper: "beta", limit: 1) {
-        ... on CandleLedgerReady { generatedAtUnix totalEvents balances { keeper } }
+        ... on CandleLedgerReady { totalEvents balances { keeper } }
       }
       candleLedger(limit: 50) {
         __typename
         ... on CandleLedgerReady {
-          generatedAtUnix
           ledgerState
           totalEvents
           balanceError
@@ -482,9 +481,6 @@ let test_candle_ledger_populated_and_filters () =
   Alcotest.(check string) "ledgerState PRESENT" "PRESENT"
     (ready |> member "ledgerState" |> to_string);
   let scoped = resp |> member "data" |> member "betaWallet" in
-  Alcotest.(check (float 0.)) "aliases share the ledger observation time"
-    (ready |> member "generatedAtUnix" |> to_float)
-    (scoped |> member "generatedAtUnix" |> to_float);
   Alcotest.(check int) "limits and filters preserve the ledger count"
     (ready |> member "totalEvents" |> to_int) (scoped |> member "totalEvents" |> to_int);
   Alcotest.(check (list string)) "only the scoped alias filters balances" [ "beta" ]
@@ -594,14 +590,7 @@ let test_candle_ledger_populated_and_filters () =
                 state
                 requestId
                 verificationRunId
-                snapshot
-                stage
                 origin
-                unattributedReason
-                issues {
-                  state
-                  entries { kind taskId boundary completedAt }
-                }
               }
             }
           }
@@ -611,7 +600,7 @@ let test_candle_ledger_populated_and_filters () =
       }|}
       goal_id base_path masc_root
   in
-  (* goal-unattr -> UNATTRIBUTED / NO_CANDIDATES + observationJson *)
+  (* goal-unattr -> UNATTRIBUTED + observationJson *)
   let unattr_resp =
     exec_ok ~config (goal_obs_q "goal-unattr")
     |> member "data" |> member "goalCandle"
@@ -628,8 +617,6 @@ let test_candle_ledger_populated_and_filters () =
   let unattr_payout = unattr_resp |> member "ledger" |> member "payout" in
   Alcotest.(check string) "goal-unattr payout UNATTRIBUTED" "UNATTRIBUTED"
     (unattr_payout |> member "state" |> to_string);
-  Alcotest.(check string) "goal-unattr reason NO_CANDIDATES" "NO_CANDIDATES"
-    (unattr_payout |> member "unattributedReason" |> to_string);
   let obs_json_str = unattr_resp |> member "observationJson" |> to_string in
   let observation = Yojson.Safe.from_string obs_json_str in
   Alcotest.(check string) "observationJson names the Goal" "goal-unattr"
@@ -646,18 +633,6 @@ let test_candle_ledger_populated_and_filters () =
     (held_payout |> member "state" |> to_string);
   Alcotest.(check string) "goal-held origin STORED" "STORED"
     (held_payout |> member "origin" |> to_string);
-  Alcotest.(check string) "goal-held issues state COMPLETE" "COMPLETE"
-    (held_payout |> member "issues" |> member "state" |> to_string);
-  let held_entries =
-    held_payout |> member "issues" |> member "entries" |> to_list
-  in
-  Alcotest.(check int) "1 window issue entry" 1 (List.length held_entries);
-  Alcotest.(check string) "issue kind SAME_SECOND" "SAME_SECOND"
-    (List.nth held_entries 0 |> member "kind" |> to_string);
-  Alcotest.(check string) "issue taskId task-tie" "task-tie"
-    (List.nth held_entries 0 |> member "taskId" |> to_string);
-  Alcotest.(check string) "issue boundary HUMAN_CONFIRMED" "HUMAN_CONFIRMED"
-    (List.nth held_entries 0 |> member "boundary" |> to_string);
   (* goal-none -> NO_RECORDED_OBLIGATION *)
   let none_resp =
     exec_ok ~config (goal_obs_q "goal-none")

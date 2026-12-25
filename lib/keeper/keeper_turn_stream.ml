@@ -40,14 +40,16 @@ let create ~base_path ~keeper_name ~source ~redaction ~generation ~stored_attach
 (* Side by side, two tool hooks can commit on different fibers. The bridge
    state and the events it gives go out together, so sequence numbers stay in
    file order. [Eio.Mutex.use_rw] would poison the lock when a callback raises,
-   and the turn's end still has to be published after that. The one thing
-   protected here that can wait for a reader is the bus, and a reader either
-   takes or says that it is gone. *)
+   and the turn's end still has to be published after that.
+
+   A report that has come is taken even when its fiber is stopped while it
+   waits for the lock: a stopped turn still writes the rows of the calls that
+   ran. The wait ends. The one thing in here that can wait for a reader is the
+   bus, and a reader either takes or says that it is gone. *)
 let serialized t f =
-  Eio.Mutex.lock t.mutex;
-  Fun.protect
-    ~finally:(fun () -> Eio.Mutex.unlock t.mutex)
-    (fun () -> Eio.Cancel.protect f)
+  Eio.Cancel.protect (fun () ->
+    Eio.Mutex.lock t.mutex;
+    Fun.protect ~finally:(fun () -> Eio.Mutex.unlock t.mutex) f)
 ;;
 
 let while_open t ~closed f = serialized t (fun () -> if t.closed then closed else f ())

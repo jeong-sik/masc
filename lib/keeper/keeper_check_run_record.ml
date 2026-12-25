@@ -2,13 +2,13 @@ type registration =
   { keeper : string
   ; group : Patchbay_first_class.slug
   ; check : Patchbay_first_class.slug
-  ; definition_sha256 : string
+  ; definition_sha256 : Agent_core_sha256.t
   ; runner : string
   ; place : Keeper_check_box_run.place
   ; timeout_sec : int
   ; task : string
   ; artifacts : string list
-  ; deliverable_sha256 : string
+  ; deliverable_sha256 : Agent_core_sha256.t
   ; channel : Keeper_continuation_channel.t
   }
 
@@ -108,9 +108,9 @@ let slug_field name fields =
 let sha256_field name fields =
   let open Result.Syntax in
   let* value = Json.string_field name fields in
-  if String_util.is_lowercase_sha256_hex value
-  then Ok value
-  else Error (Printf.sprintf "%S is not a lowercase SHA-256" name)
+  Agent_core_sha256.of_hex value
+  |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+    Printf.sprintf "%S is not a lowercase SHA-256" name)
 ;;
 
 let place_to_yojson (place : Keeper_check_box_run.place) =
@@ -157,20 +157,19 @@ let registration_to_yojson (r : registration) =
     [ "keeper", `String r.keeper
     ; "group", `String (Patchbay_first_class.slug_to_string r.group)
     ; "check", `String (Patchbay_first_class.slug_to_string r.check)
-    ; "definition_sha256", `String r.definition_sha256
+    ; "definition_sha256", `String (Agent_core_sha256.to_hex r.definition_sha256)
     ; "runner", `String r.runner
     ; "place", place_to_yojson r.place
     ; "timeout_sec", `Int r.timeout_sec
     ; "task", `String r.task
     ; "artifacts", `List (List.map (fun path -> `String path) r.artifacts)
-    ; "deliverable_sha256", `String r.deliverable_sha256
+    ; "deliverable_sha256", `String (Agent_core_sha256.to_hex r.deliverable_sha256)
     ; "channel", Keeper_continuation_channel.to_yojson r.channel
     ]
 ;;
 
 (* A row that does not read stops the sweep, so this refuses nothing
-   [Keeper_check_run_service] can write: its names are slugs and its digests
-   SHA-256. *)
+   [Keeper_check_run_service] can write: its names are slugs. *)
 let registration_of_yojson json =
   let open Result.Syntax in
   let* fields =

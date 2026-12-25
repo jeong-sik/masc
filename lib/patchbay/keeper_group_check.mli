@@ -19,8 +19,8 @@ type t = private {
           none, as a template ships it: a template cannot know the operator's
           boxes. Whether the name is declared, and whether a Keeper calls that
           box its own, are questions for the run, not for the file. *)
-  harness_sha256 : string option;
-      (** The harness bundle's 64 lowercase hex SHA-256. [None] when the file
+  harness_sha256 : Agent_core_sha256.t option;
+      (** The harness bundle's SHA-256. [None] when the file
           names none, as a template ships it: the definition then cannot run,
           and the run says so instead of filling the place with a blank. *)
   timeout_sec : int option;

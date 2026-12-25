@@ -15,12 +15,11 @@ let unset_to_string = function
 type runnable =
   { definition : Keeper_group_check.t
   ; runner : string
-  ; harness_sha256 : string
+  ; harness_sha256 : Agent_core_sha256.t
   ; timeout_sec : int
-  ; definition_sha256 : string
+  ; definition_sha256 : Agent_core_sha256.t
   }
 
-let sha256_hex bytes = Agent_core_sha256.(digest_string bytes |> to_hex)
 let strings values = `List (List.map (fun value -> `String value) values)
 
 (* The five fields in a fixed order, as one JSON array: each field is
@@ -34,13 +33,13 @@ let runnable (definition : Keeper_group_check.t) =
     let definition_sha256 =
       `List
         [ `String runner
-        ; `String harness_sha256
+        ; `String (Agent_core_sha256.to_hex harness_sha256)
         ; `Int timeout_sec
         ; strings definition.argv
         ; strings definition.steps
         ]
       |> Yojson.Safe.to_string
-      |> sha256_hex
+      |> Agent_core_sha256.digest_string
     in
     Ok { definition; runner; harness_sha256; timeout_sec; definition_sha256 }
 ;;
@@ -130,7 +129,7 @@ type request =
 
 type start_refusal =
   | Definition_unset of unset
-  | Harness_missing of string
+  | Harness_missing of Agent_core_sha256.t
   | Harness_unreadable of string
   | Box_refused of Keeper_check_box_run.refusal
   | Check_running of
@@ -142,8 +141,8 @@ type start_refusal =
 let start_refusal_to_string = function
   | Definition_unset unset -> unset_to_string unset
   | Harness_missing sha256 ->
-    Printf.sprintf "Harness_missing: no harness bundle %s in the config folder's %s" sha256
-      Keeper_check_harness_store.dirname
+    Printf.sprintf "Harness_missing: no harness bundle %s in the config folder's %s"
+      (Agent_core_sha256.to_hex sha256) Keeper_check_harness_store.dirname
   | Harness_unreadable detail -> "Harness_unreadable: " ^ detail
   | Box_refused refusal -> Keeper_check_box_run.refusal_to_string refusal
   | Check_running { run_id; keeper } ->
@@ -332,7 +331,7 @@ let start t ~sw (request : request) =
     ; timeout_sec = runnable.timeout_sec
     ; task = request.task
     ; artifacts = List.sort_uniq String.compare request.artifacts
-    ; deliverable_sha256 = sha256_hex request.deliverable
+    ; deliverable_sha256 = Agent_core_sha256.digest_string request.deliverable
     ; channel = request.channel
     }
   in

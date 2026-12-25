@@ -3,7 +3,7 @@ module Record = Keeper_check_run_record
 
 type t =
   { task : string
-  ; definition_sha256 : string
+  ; definition_sha256 : Agent_core_sha256.t
   ; artifacts : string list
   }
 
@@ -16,7 +16,7 @@ let of_registration (registration : Record.registration) =
 
 let equal a b =
   String.equal a.task b.task
-  && String.equal a.definition_sha256 b.definition_sha256
+  && Agent_core_sha256.equal a.definition_sha256 b.definition_sha256
   && List.equal String.equal a.artifacts b.artifacts
 ;;
 

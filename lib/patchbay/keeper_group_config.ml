@@ -451,7 +451,7 @@ let render_check (check : Keeper_group_check.t) =
   Printf.sprintf "\n[check.%s]\n%s%s%sargv = [%s]\nsteps = [%s]\n"
     (quote_toml_string (FC.slug_to_string check.name))
     (optional "runner" check.runner)
-    (optional "harness_sha256" check.harness_sha256)
+    (optional "harness_sha256" (Option.map Agent_core_sha256.to_hex check.harness_sha256))
     timeout
     (render_id_list check.argv)
     (render_id_list check.steps)

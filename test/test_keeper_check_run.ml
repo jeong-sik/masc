@@ -76,9 +76,13 @@ let definition ?(name = "page") ?(runner = Some "web-checker") ?harness_sha256
   let harness_sha256 =
     match harness_sha256 with
     | Some value -> value
-    | None -> Some (String.make 64 'a')
+    | None -> Some (Agent_core_sha256.digest_string "harness")
   in
-  match Keeper_group_check.make ~name ~runner ~harness_sha256 ~timeout_sec ~argv ~steps with
+  match
+    Keeper_group_check.make ~name ~runner
+      ~harness_sha256:(Option.map Agent_core_sha256.to_hex harness_sha256)
+      ~timeout_sec ~argv ~steps
+  with
   | Ok definition -> definition
   | Error error -> fail error
 ;;
@@ -102,11 +106,12 @@ let test_a_definition_runs_only_with_its_three_operator_fields () =
   check string "no time limit" (Service.unset_to_string Timeout_unset)
     (unset (definition ~timeout_sec:None [ "true" ]));
   let digest definition = (runnable_of definition).definition_sha256 in
-  check string "the name is not part of the digest"
-    (digest (definition ~name:"page" [ "sh"; "check.sh" ]))
-    (digest (definition ~name:"page-again" [ "sh"; "check.sh" ]));
+  check bool "the name is not part of the digest" true
+    (Agent_core_sha256.equal
+       (digest (definition ~name:"page" [ "sh"; "check.sh" ]))
+       (digest (definition ~name:"page-again" [ "sh"; "check.sh" ])));
   check bool "the command is" false
-    (String.equal
+    (Agent_core_sha256.equal
        (digest (definition [ "sh"; "check.sh" ]))
        (digest (definition [ "sh"; "check-v2.sh" ])))
 ;;
@@ -121,14 +126,14 @@ let registration ?(keeper = "keeper-a") () : Record.registration =
   { keeper
   ; group = slug "pages"
   ; check = slug "page"
-  ; definition_sha256 = String.make 64 'b'
+  ; definition_sha256 = Agent_core_sha256.digest_string "definition"
   ; runner = "web-checker"
   ; place =
       { host = "checker.example"; user = "masc"; port = 22; run_root = "/srv/masc/run" }
   ; timeout_sec = 10
   ; task = "task-1"
   ; artifacts = [ "index.html" ]
-  ; deliverable_sha256 = String.make 64 'c'
+  ; deliverable_sha256 = Agent_core_sha256.digest_string "deliverable"
   ; channel
   }
 ;;
@@ -447,7 +452,7 @@ let test_a_chain_is_a_task_a_definition_and_its_files () =
          (judge ~registration record (Printf.sprintf "run-other-%d" index) failure))
     [ "another Task", { base with task = "task-2" }, "failed render, first"
     ; ( "another definition"
-      , { base with definition_sha256 = String.make 64 'd' }
+      , { base with definition_sha256 = Agent_core_sha256.digest_string "another definition" }
       , "failed render, first" )
     ; ( "another set of files"
       , { base with artifacts = [ "a.css"; "index.html" ] }
@@ -456,7 +461,7 @@ let test_a_chain_is_a_task_a_definition_and_its_files () =
       , { base with keeper = "keeper-b"; group = slug "posts"; check = slug "page-again" }
       , "stopped, render after render" )
     ; ( "other bytes in the same files"
-      , { base with deliverable_sha256 = String.make 64 'e' }
+      , { base with deliverable_sha256 = Agent_core_sha256.digest_string "other bytes" }
       , "stopped, render after render" )
     ]
 ;;
@@ -677,12 +682,14 @@ let test_a_run_records_its_verdict () =
    | Some run ->
      check (list string) "the submitted paths, sorted, each once"
        [ "site/a.css"; "site/index.html" ] run.registration.artifacts;
-     check string "the deliverable's address"
-       (Agent_core_sha256.(digest_string "DELIVERABLE-BYTES" |> to_hex))
-       run.registration.deliverable_sha256;
-     check string "the definition's digest"
-       (runnable_of passed_request.definition).definition_sha256
-       run.registration.definition_sha256
+     check bool "the deliverable's address" true
+       (Agent_core_sha256.equal
+          (Agent_core_sha256.digest_string "DELIVERABLE-BYTES")
+          run.registration.deliverable_sha256);
+     check bool "the definition's digest" true
+       (Agent_core_sha256.equal
+          (runnable_of passed_request.definition).definition_sha256
+          run.registration.definition_sha256)
    | None -> fail "the run is not in the record");
   let failed =
     start service ~sw
@@ -1469,7 +1476,7 @@ let test_a_refused_start_writes_nothing () =
     match Service.start service ~sw request with
     | Ok (_ : Keeper_check_box_run.run_id) -> "started"
     | Error (Definition_unset unset) -> Service.unset_to_string unset
-    | Error (Harness_missing (_ : string)) -> "harness missing"
+    | Error (Harness_missing (_ : Agent_core_sha256.t)) -> "harness missing"
     | Error (Harness_unreadable detail) -> "harness unreadable: " ^ detail
     | Error (Box_refused refusal) -> Keeper_check_box_run.refusal_to_string refusal
     | Error (Check_running { run_id; keeper = (_ : string) }) -> "running: " ^ run_id
@@ -1481,9 +1488,11 @@ let test_a_refused_start_writes_nothing () =
   check string "a harness the config folder does not hold" "harness missing"
     (refused
        { base with
-         definition = definition ~harness_sha256:(Some (String.make 64 'd')) [ "true" ]
+         definition =
+           definition ~harness_sha256:(Some (Agent_core_sha256.digest_string "no bundle"))
+             [ "true" ]
        });
-  let altered = String.make 64 'e' in
+  let altered = Agent_core_sha256.digest_string "HARNESS-BYTES, before" in
   save
     (Keeper_check_harness_store.path
        ~config_root:(Config_dir_resolver.config_root_path_for_base_path ~base_path)

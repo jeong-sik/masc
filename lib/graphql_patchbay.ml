@@ -197,7 +197,8 @@ let make_fields (type ctx)
               ~doc:"The SHA-256 of a harness bundle in the config folder's check-harnesses. Null when the file names none, and then the check cannot run."
               ~typ:Schema.string
               ~args:Arg.[]
-              ~resolve:(fun _ (c : Keeper_group_check.t) -> c.harness_sha256)
+              ~resolve:(fun _ (c : Keeper_group_check.t) ->
+                Option.map Agent_core_sha256.to_hex c.harness_sha256)
           ; Schema.field "timeoutSec"
               ~doc:"Seconds after which masc cuts the run. Null when the file names none, and then the check cannot run."
               ~typ:Schema.int
@@ -1726,11 +1727,12 @@ let make_fields (type ctx)
             ~doc:"The digest a check's harnessSha256 names the bundle by."
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ ((sha256 : string), (_ : int)) -> sha256)
+            ~resolve:(fun _ ((sha256 : Agent_core_sha256.t), (_ : int)) ->
+              Agent_core_sha256.to_hex sha256)
         ; Schema.field "bytes"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ ((_ : string), (bytes : int)) -> bytes)
+            ~resolve:(fun _ ((_ : Agent_core_sha256.t), (bytes : int)) -> bytes)
         ]
   in
   let check_run_cancel_typ =

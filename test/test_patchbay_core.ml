@@ -170,7 +170,11 @@ let test_group_toml_check_tables () =
   in
   let view (c : Keeper_group_check.t) =
     ( Patchbay_first_class.slug_to_string c.name,
-      (c.runner, c.harness_sha256, c.timeout_sec, c.argv, c.steps) )
+      ( c.runner,
+        Option.map Agent_core_sha256.to_hex c.harness_sha256,
+        c.timeout_sec,
+        c.argv,
+        c.steps ) )
   in
   let checks_of toml =
     match Keeper_group_config.parse_toml ~id toml with

@@ -9265,7 +9265,11 @@ let test_check_harness_and_cancel_mutations () =
     upload ~caller:admin (Base64.encode_string bundle)
     |> gql_member "data" |> gql_member "uploadCheckHarness"
   in
-  let sha256 = gql_string (gql_member "sha256" uploaded) in
+  let sha256 =
+    match Agent_core_sha256.of_hex (gql_string (gql_member "sha256" uploaded)) with
+    | Ok digest -> digest
+    | Error error -> Alcotest.fail (Agent_core_sha256.hex_error_to_string error)
+  in
   Alcotest.(check int) "its size" (String.length bundle) (gql_int (gql_member "bytes" uploaded));
   (* A read refuses bytes that hash to another name, so reading the bundle
      back under the answered digest shows that the digest is its name. *)
@@ -9337,7 +9341,7 @@ let test_check_harness_and_cancel_mutations () =
   let page = "<h1>hi</h1>" in
   let deliverable_sha256 =
     match Masc.Keeper_check_deliverable.pack [ "index.html", page ] with
-    | Ok archive -> Agent_core_sha256.(digest_string archive |> to_hex)
+    | Ok archive -> Agent_core_sha256.digest_string archive
     | Error error -> Alcotest.fail (Masc.Keeper_check_deliverable.error_to_string error)
   in
   let register ~group started_at =
@@ -9347,7 +9351,7 @@ let test_check_harness_and_cancel_mutations () =
          { keeper = "keeper-a"
          ; group = slug group
          ; check = slug "page"
-         ; definition_sha256 = String.make 64 'b'
+         ; definition_sha256 = Agent_core_sha256.digest_string "definition"
          ; runner = "web-checker"
          ; place = { host = "checker.example"; user = "masc"; port = 22; run_root = "/srv/run" }
          ; timeout_sec = 10

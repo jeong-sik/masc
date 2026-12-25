@@ -34,9 +34,9 @@ val unset_to_string : unset -> string
 type runnable = private
   { definition : Keeper_group_check.t
   ; runner : string
-  ; harness_sha256 : string
+  ; harness_sha256 : Agent_core_sha256.t
   ; timeout_sec : int
-  ; definition_sha256 : string
+  ; definition_sha256 : Agent_core_sha256.t
       (** The digest of the five fields; the definition's name is not one of
           them. *)
   }
@@ -87,7 +87,7 @@ type request =
 
 type start_refusal =
   | Definition_unset of unset
-  | Harness_missing of string
+  | Harness_missing of Agent_core_sha256.t
       (** No harness bundle has this digest in {!Keeper_check_harness_store}. *)
   | Harness_unreadable of string
   | Box_refused of Keeper_check_box_run.refusal

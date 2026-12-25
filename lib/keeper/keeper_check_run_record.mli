@@ -15,7 +15,7 @@ type registration =
   { keeper : string  (** The Keeper that called the check. *)
   ; group : Patchbay_first_class.slug
   ; check : Patchbay_first_class.slug  (** The definition's name in the group. *)
-  ; definition_sha256 : string
+  ; definition_sha256 : Agent_core_sha256.t
       (** The digest of the definition's five fields; two names for the same
           five fields share it. *)
   ; runner : string
@@ -25,7 +25,8 @@ type registration =
   ; timeout_sec : int
   ; task : string
   ; artifacts : string list  (** The submitted paths, sorted, each once. *)
-  ; deliverable_sha256 : string  (** The content address of [deliverable.tar]. *)
+  ; deliverable_sha256 : Agent_core_sha256.t
+      (** The content address of [deliverable.tar]. *)
   ; channel : Keeper_continuation_channel.t
       (** Where the turn that called the check was; the wake at the run's end
           goes back there. *)

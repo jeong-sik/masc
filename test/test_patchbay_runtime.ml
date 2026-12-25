@@ -3029,14 +3029,14 @@ let test_a_deliberation_of_a_check_end_reads_its_run () =
        { keeper = "builder-a"
        ; group = slug "page-desk"
        ; check = slug "page"
-       ; definition_sha256 = String.make 64 'b'
+       ; definition_sha256 = Agent_core_sha256.digest_string "definition"
        ; runner = "web-checker"
        ; place =
            { host = "checker.example"; user = "masc"; port = 22; run_root = "/srv/run" }
        ; timeout_sec = 10
        ; task = task_id
        ; artifacts = [ "site/a.css"; "site/index.html" ]
-       ; deliverable_sha256 = String.make 64 'c'
+       ; deliverable_sha256 = Agent_core_sha256.digest_string "deliverable"
        ; channel =
            or_fail (Keeper_continuation_channel.dashboard ~thread_id:"thread-1")
        });

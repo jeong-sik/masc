@@ -30,7 +30,7 @@ let site =
 
 let address files =
   match Deliverable.pack files with
-  | Ok archive -> Agent_core_sha256.(digest_string archive |> to_hex)
+  | Ok archive -> Agent_core_sha256.digest_string archive
   | Error error -> fail (Deliverable.error_to_string error)
 ;;
 
@@ -44,7 +44,7 @@ let start ?(keeper = "keeper-a") ?(task = "task-1") record id files =
        { keeper
        ; group = slug "pages"
        ; check = slug "page"
-       ; definition_sha256 = String.make 64 'b'
+       ; definition_sha256 = Agent_core_sha256.digest_string "definition"
        ; runner = "web-checker"
        ; place =
            { host = "checker.example"; user = "masc"; port = 22; run_root = "/srv/masc/run" }
@@ -245,12 +245,13 @@ let test_the_copy_says_what_the_run_said () =
          (`Assoc
             [ "run_id", `String "run-1"
             ; "check", `String "page"
-            ; "definition_sha256", `String (String.make 64 'b')
+            ; ( "definition_sha256"
+              , `String (Agent_core_sha256.(digest_string "definition" |> to_hex)) )
             ; "group", `String "pages"
             ; "keeper", `String "keeper-b"
             ; "task", `String "task-9"
             ; "artifacts", `List [ `String "site/index.html" ]
-            ; "deliverable_sha256", `String (address files)
+            ; "deliverable_sha256", `String (Agent_core_sha256.to_hex (address files))
             ; "timeout_sec", `Int 10
             ; "started_at", `Float 1.
             ; "ended_at", `Float 2.

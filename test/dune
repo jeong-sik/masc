@@ -5614,6 +5614,7 @@
  (deps fixtures/patchbay-walks-written.toml)
  (libraries
   alcotest
+  masc.agent_core.digest
   yojson
   otoml
   masc.failure_progress_laws

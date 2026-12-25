@@ -3,7 +3,7 @@ module FC = Patchbay_first_class
 type t = {
   name : FC.slug;
   runner : string option;
-  harness_sha256 : string option;
+  harness_sha256 : Agent_core_sha256.t option;
   timeout_sec : int option;
   argv : string list;
   steps : string list;
@@ -19,14 +19,15 @@ let validate_runner ~table = function
       Error (Printf.sprintf "%s.runner must name an SSH endpoint, not a blank string" table)
   | Some _ as runner -> Ok runner
 
-let validate_harness ~table = function
+let harness_of_text ~table = function
   | None -> Ok None
-  | Some digest when String_util.is_lowercase_sha256_hex digest -> Ok (Some digest)
-  | Some digest ->
-      Error
-        (Printf.sprintf
-           "%s.harness_sha256 %S is not a SHA-256 (64 lowercase hex characters)"
-           table digest)
+  | Some text ->
+      Agent_core_sha256.of_hex text
+      |> Result.map Option.some
+      |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+             Printf.sprintf
+               "%s.harness_sha256 %S is not a SHA-256 (64 lowercase hex characters)"
+               table text)
 
 (* GraphQL [Int] is a signed 32-bit integer, and the dashboard reads the
    definition back through it: a larger limit would not survive the trip. *)
@@ -74,7 +75,7 @@ let make ~name ~runner ~harness_sha256 ~timeout_sec ~argv ~steps =
     |> Result.map_error (fun reason -> Printf.sprintf "%s: %s" table reason)
   in
   let* runner = validate_runner ~table runner in
-  let* harness_sha256 = validate_harness ~table harness_sha256 in
+  let* harness_sha256 = harness_of_text ~table harness_sha256 in
   let* timeout_sec = validate_timeout ~table timeout_sec in
   let* argv = validate_argv ~table argv in
   let* steps = validate_steps ~table steps in

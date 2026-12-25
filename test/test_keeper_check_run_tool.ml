@@ -75,7 +75,8 @@ let check_argv =
 let page_check ~harness_sha256 argv =
   match
     Keeper_group_check.make ~name:"page" ~runner:(Some "web-checker")
-      ~harness_sha256:(Some harness_sha256) ~timeout_sec:(Some 10) ~argv ~steps:[ "render" ]
+      ~harness_sha256:(Some (Agent_core_sha256.to_hex harness_sha256)) ~timeout_sec:(Some 10)
+      ~argv ~steps:[ "render" ]
   with
   | Ok definition -> definition
   | Error error -> fail error
@@ -229,9 +230,10 @@ let test_a_member_checks_its_files () =
   check (list string) "the run keeps the paths, sorted"
     (List.sort String.compare (List.map fst files))
     run.registration.artifacts;
-  check string "the run keeps the archive's address"
-    Agent_core_sha256.(digest_string (packed files) |> to_hex)
-    run.registration.deliverable_sha256;
+  check bool "the run keeps the archive's address" true
+    (Agent_core_sha256.equal
+       (Agent_core_sha256.digest_string (packed files))
+       run.registration.deliverable_sha256);
   check string "the starter reads how it ended" "ended"
     (string_member "state"
        (answer

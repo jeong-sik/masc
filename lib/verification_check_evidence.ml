@@ -123,7 +123,7 @@ let content_address files =
         copies
     in
     match Deliverable.pack contents with
-    | Ok archive -> Ok Agent_core_sha256.(digest_string archive |> to_hex)
+    | Ok archive -> Ok (Agent_core_sha256.digest_string archive)
     | Error
         ( Deliverable.No_files
         | Deliverable.Duplicate_path _
@@ -135,7 +135,7 @@ let content_address files =
 type kept =
   | Left_out  (** One of them is not submitted. *)
   | Kept of
-      { address : (string, no_address) result
+      { address : (Agent_core_sha256.t, no_address) result
       ; unchecked : string list  (** The other submitted files. *)
       }
 
@@ -160,7 +160,7 @@ let what_is_kept files artifacts =
 let compared kept (run : Record.run) =
   match kept with
   | Kept { address = Ok address; unchecked }
-    when String.equal address run.registration.deliverable_sha256 ->
+    when Agent_core_sha256.equal address run.registration.deliverable_sha256 ->
     (match unchecked with
      | [] -> Store.Same_as_checked
      | first :: rest -> Store.Partly_checked { unchecked = Store.Unchecked (first, rest) })
@@ -178,12 +178,12 @@ let recorded { run; completion } =
   let slug value = `String (Slug.slug_to_string value) in
   [ "run_id", `String run.run_id
   ; "check", slug registration.check
-  ; "definition_sha256", `String registration.definition_sha256
+  ; "definition_sha256", `String (Agent_core_sha256.to_hex registration.definition_sha256)
   ; "group", slug registration.group
   ; "keeper", `String registration.keeper
   ; "task", `String registration.task
   ; "artifacts", `List (List.map (fun path -> `String path) registration.artifacts)
-  ; "deliverable_sha256", `String registration.deliverable_sha256
+  ; "deliverable_sha256", `String (Agent_core_sha256.to_hex registration.deliverable_sha256)
   ; "timeout_sec", `Int registration.timeout_sec
   ; "started_at", `Float run.started_at
   ; "ended_at", `Float completion.ended_at

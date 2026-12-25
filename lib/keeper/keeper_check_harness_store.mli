@@ -10,7 +10,7 @@
 val dirname : string
 (** ["check-harnesses"], below the config root. *)
 
-val path : config_root:string -> sha256:string -> string
+val path : config_root:string -> sha256:Agent_core_sha256.t -> string
 
 type put_error =
   | Empty  (** No bytes. *)
@@ -18,16 +18,19 @@ type put_error =
 
 val put_error_to_string : put_error -> string
 
-val put : config_root:string -> string -> (string, put_error) result
+val put : config_root:string -> string -> (Agent_core_sha256.t, put_error) result
 (** Write the bytes under their digest and give the digest back. Writing
     bytes that are already there writes the same file again. *)
 
 type read_error =
   | Unreadable of string
-  | Digest_mismatch of { actual : string }
+  | Digest_mismatch of { actual : Agent_core_sha256.t }
       (** The file's bytes are not the ones its name says. *)
 
 val read_error_to_string : read_error -> string
 
-val read : config_root:string -> sha256:string -> (string option, read_error) result
+val read
+  :  config_root:string
+  -> sha256:Agent_core_sha256.t
+  -> (string option, read_error) result
 (** The bundle named [sha256]; [Ok None] when there is no such file. *)

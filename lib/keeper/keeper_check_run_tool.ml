@@ -244,7 +244,8 @@ let view (run : Record.run) =
     ; "group", `String (Slug.slug_to_string registration.group)
     ; "task", `String registration.task
     ; "artifacts", `List (List.map (fun path -> `String path) registration.artifacts)
-    ; "deliverable_sha256", `String registration.deliverable_sha256
+    ; ( "deliverable_sha256"
+      , `String (Agent_core_sha256.to_hex registration.deliverable_sha256) )
     ; "started_at", `Float run.started_at
     ; "timeout_sec", `Int registration.timeout_sec
     ]

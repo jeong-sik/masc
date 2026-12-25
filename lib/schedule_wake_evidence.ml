@@ -27,7 +27,6 @@ type disposition =
   | Terminal_cancelled_at of
       string
       * Keeper_event_queue_state.schedule_occurrence_source
-      * string
       * Keeper_event_queue_state.occurrence_terminal_evidence
   | Absent_at of string
 
@@ -97,8 +96,8 @@ let rec observe_occurrence ~check cache ~fresh ~after ~read_state ~base_path
              ("pending schedule occurrence lacks a full queue source: " ^ occurrence_id)))
       | Keeper_event_queue_state.Occurrence_completed evidence ->
         Ok (Terminal_completed_at (keeper_name, source, evidence))
-      | Keeper_event_queue_state.Occurrence_cancelled (reason, evidence) ->
-        Ok (Terminal_cancelled_at (keeper_name, source, reason, evidence))
+      | Keeper_event_queue_state.Occurrence_cancelled evidence ->
+        Ok (Terminal_cancelled_at (keeper_name, source, evidence))
       | Keeper_event_queue_state.Occurrence_transfer_projecting_to target ->
         (* The source outbox is the sole durable authority until projection
            retires it. Reading or activating the target here would turn a valid
@@ -135,7 +134,7 @@ let resolve_durable_occurrence ~check cache ~read_state ~base_path ~occurrence_i
 let owner = function
   | Pending_at { owner; _ }
   | Terminal_completed_at (owner, _, _)
-  | Terminal_cancelled_at (owner, _, _, _)
+  | Terminal_cancelled_at (owner, _, _)
   | Absent_at owner -> owner
   | Transfer_projecting_at (source, _, _) -> source
 ;;
@@ -195,7 +194,7 @@ let reaction_owner disposition_by_occurrence ~keeper_name ~stimulus_id =
         ( Pending_at { owner; _ }
         | Transfer_projecting_at (owner, _, _)
         | Terminal_completed_at (owner, _, _)
-        | Terminal_cancelled_at (owner, _, _, _) )) ->
+        | Terminal_cancelled_at (owner, _, _) )) ->
     owner
   | None | Some (Error _ | Ok (Absent_at _)) -> keeper_name
 ;;

@@ -453,8 +453,7 @@ let project_queue_status ~evidence_snapshot
                         terminal source evidence
                           Schedule_contract_values
                           .Queue_matched_terminal_completed
-                    | Ok (Evidence.Terminal_cancelled_at (_, source, _, evidence))
-                      ->
+                    | Ok (Evidence.Terminal_cancelled_at (_, source, evidence)) ->
                         terminal source evidence
                           Schedule_contract_values
                           .Queue_matched_terminal_cancelled

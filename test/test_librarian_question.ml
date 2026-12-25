@@ -292,7 +292,8 @@ let external_person_observation_keeps_its_scope () =
     | Error _ -> fail "the personal proposal did not round trip"
   in
   let plan =
-    Plan.of_answer ~shown:(Read question.shown) ~personal_sources:question.personal_sources
+    Plan.of_answer ~keeper:"keeper-a" ~shown:(Read question.shown)
+      ~personal_sources:question.personal_sources
       ~facts:[] ~removed_since:[] ~at:item.received_at ~trace_id:"trace-1" parsed
   in
   check int "both attested items write distinct facts" 2 (List.length plan.facts);
@@ -308,7 +309,8 @@ let external_person_observation_keeps_its_scope () =
     (plan.working_state = Kept
      && List.for_all (fun (_, _, fact) -> Option.is_none fact) plan.effects.not_applied);
   let withdrawn =
-    Plan.of_answer ~shown:(Read question.shown) ~personal_sources:question.personal_sources
+    Plan.of_answer ~keeper:"keeper-a" ~shown:(Read question.shown)
+      ~personal_sources:question.personal_sources
       ~facts:[] ~removed_since:(List.map (fun fact -> Types.memory_id fact, 17) plan.facts)
       ~at:item.received_at ~trace_id:"trace-1" parsed
   in
@@ -334,7 +336,8 @@ let external_person_observation_keeps_its_scope () =
             ; ordinary "independent" "u2"; select 1; select 2 ] }
   in
   let one =
-    Plan.of_answer ~shown:(Read question.shown) ~personal_sources:question.personal_sources
+    Plan.of_answer ~keeper:"keeper-a" ~shown:(Read question.shown)
+      ~personal_sources:question.personal_sources
       ~facts:[] ~removed_since:[ Types.memory_id first, 17 ]
       ~at:item.received_at ~trace_id:"trace-1" mixed
   in
@@ -349,7 +352,8 @@ let external_person_observation_keeps_its_scope () =
     (List.map Types.memory_id one.facts |> List.sort String.compare);
   let seen name : Answer.op = Seen { ref_ = "m1"; from_units = [ name ] } in
   let confirmed =
-    Plan.of_answer ~shown:(Read question.shown) ~personal_sources:question.personal_sources
+    Plan.of_answer ~keeper:"keeper-a" ~shown:(Read question.shown)
+      ~personal_sources:question.personal_sources
       ~facts:[ held ] ~removed_since:[ Types.memory_id first, 17 ]
       ~at:item.received_at ~trace_id:"trace-1"
       { parsed with ops = [ seen "u1"; seen "u2"; select 1; seen "u9" ] }
@@ -369,7 +373,8 @@ let external_person_observation_keeps_its_scope () =
       ; category = Preference; facets = [] }
   in
   let test_promotions =
-    Plan.of_answer ~shown:(Read question.shown) ~personal_sources:question.personal_sources
+    Plan.of_answer ~keeper:"keeper-a" ~shown:(Read question.shown)
+      ~personal_sources:question.personal_sources
       ~facts:[ held ] ~removed_since:[ Types.memory_id first, 17 ]
       ~at:item.received_at ~trace_id:"trace-1"
       { parsed with ops = List.init 5 promote @ [ select 1 ] }

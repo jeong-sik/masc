@@ -11,52 +11,6 @@ module Op_numbers = Map.Make (Int)
 module Offsets = Set.Make (Int)
 
 let max_promotions_per_answer = 4
-let max_promotion_claim_bytes = 512
-let max_promotion_scope_bytes = 64
-let max_promotion_facets = 8
-let max_promotion_facet_bytes = 48
-
-let has_control_char s =
-  let len = String.length s in
-  let rec loop i =
-    if i >= len
-    then false
-    else (
-      let code = Char.code (String.unsafe_get s i) in
-      if code < 32 || code = 127 then true else loop (i + 1))
-  in
-  loop 0
-;;
-
-let validate_and_redact_promotion ~redact (promo : Lifecycle.world_promotion) =
-  let scope = String.trim (Keeper_secret_redaction.redact_text redact promo.scope) in
-  let claim = String.trim (Keeper_secret_redaction.redact_text redact promo.claim) in
-  let facets =
-    List.map (fun f -> String.trim (Keeper_secret_redaction.redact_text redact f)) promo.facets
-  in
-  let scope_ok =
-    scope <> ""
-    && String.length scope <= max_promotion_scope_bytes
-    && not (has_control_char scope)
-  in
-  let claim_ok =
-    claim <> ""
-    && String.length claim <= max_promotion_claim_bytes
-    && not (String.contains claim '\000')
-  in
-  let facets_ok =
-    List.length facets <= max_promotion_facets
-    && List.for_all
-         (fun f ->
-            f <> ""
-            && String.length f <= max_promotion_facet_bytes
-            && not (has_control_char f))
-         facets
-  in
-  if scope_ok && claim_ok && facets_ok
-  then Ok { promo with scope; claim; facets }
-  else Error Effects.Promotion_refused
-;;
 
 type private_provenance =
   | Clean
@@ -228,7 +182,8 @@ let carried_after_refusal (why : Effects.why_not) (claim : Answer.new_fact optio
   match why with
   | Effects.Promotion_refused | Source_reserved_for_personal_memory -> None
   | Unknown_ref | Ref_used_twice | Source_outside_question | Removed_during_flight _
-  | Not_valid_alone | Not_valid_in_room | Successor_unsupported -> claim
+  | Not_valid_alone | Not_valid_in_room | Successor_unsupported
+  | Refused_by_world_memory _ | Too_many_promotions -> claim
 ;;
 
 (* Refs whose facts are mutated/removed or confirmed — cannot be targeted twice
@@ -250,8 +205,19 @@ let replaced ids ~by removal =
   List.filter_map (fun id -> if String.equal id by then None else Some (id, removal)) ids
 ;;
 
+(* World Memory judges what it stores. The Curator applies the promotions of
+   one commit as one batch, and one refused promotion fails the batch, so what
+   World Memory would refuse is left out here, alone. *)
+let promotion_content ~keeper ~redact ~scope ~claim ~facets =
+  let redacted text = String.trim (Keeper_secret_redaction.redact_text redact text) in
+  let* keeper = Keeper_id.Keeper_name.of_string keeper in
+  World_memory_write.content ~proposer:(Some keeper) ~redaction:redact ~scope:(redacted scope)
+    ~claim ~facets:(List.map redacted facets)
+;;
+
 let screen
       ~is_public_board_post
+      ~keeper
       ~redact
       ~by_id
       ~promotions_accepted
@@ -384,15 +350,24 @@ let screen
       Ok (Some (New_claim (memory_id_of_claim claim, synth_fact, offsets)), None)
     | Promote_to_world { scope; claim; category; facets; _ } ->
       if promotions_accepted >= max_promotions_per_answer
-      then Error Effects.Promotion_refused
+      then Error Effects.Too_many_promotions
       else if has_private_provenance ~is_public_board_post ~fact_by_id:by_id readonly_named
       then Error Effects.Promotion_refused
-      else (
-        let raw_promo : Lifecycle.world_promotion =
-          { source_fact_ids = readonly_named; claim; category; facets; scope; receipt = None }
+      else
+        let* content =
+          promotion_content ~keeper ~redact ~scope ~claim ~facets
+          |> Result.map_error (fun reason -> Effects.Refused_by_world_memory { reason })
         in
-        let* promo = validate_and_redact_promotion ~redact raw_promo in
-        Ok (None, Some promo))
+        let promotion : Lifecycle.world_promotion =
+          { source_fact_ids = readonly_named
+          ; claim = content.claim
+          ; category
+          ; facets = content.facets
+          ; scope = World_memory_types.scope_to_string content.scope
+          ; receipt = None
+          }
+        in
+        Ok (None, Some promotion)
     | Drop _ | Molt _ -> Ok (None, None)
   in
   let removes =
@@ -550,6 +525,7 @@ let of_answer
       ?(is_public_board_post = fun (_ : Board_types.Post_id.t) -> false)
       ?(redact = Keeper_secret_redaction.empty)
       ?(personal_sources = [])
+      ~keeper
       ~shown
       ~facts
       ~removed_since
@@ -565,7 +541,7 @@ let of_answer
     Settlement.prepare By_id.empty By_id.add By_id.find_opt memory_id removed_since
   in
   let inspect named_before promotions_accepted number op =
-    screen ~is_public_board_post ~redact ~by_id ~promotions_accepted ~shown ~current
+    screen ~is_public_board_post ~keeper ~redact ~by_id ~promotions_accepted ~shown ~current
       ~removed_since ~named_before ~personal_sources ~at ~trace_id number op
   in
   (* Personal observations cite only units. Resolve them once, independently

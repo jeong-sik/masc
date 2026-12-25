@@ -290,6 +290,8 @@ type why_kind =
   | Kind_not_valid_in_room
   | Kind_successor_unsupported
   | Kind_promotion_refused
+  | Kind_refused_by_world_memory
+  | Kind_too_many_promotions
 
 let why_kind_of : Effects.why_not -> why_kind = function
   | Unknown_ref -> Kind_unknown_ref
@@ -301,6 +303,8 @@ let why_kind_of : Effects.why_not -> why_kind = function
   | Not_valid_in_room -> Kind_not_valid_in_room
   | Successor_unsupported -> Kind_successor_unsupported
   | Promotion_refused -> Kind_promotion_refused
+  | Refused_by_world_memory { reason = (_ : string) } -> Kind_refused_by_world_memory
+  | Too_many_promotions -> Kind_too_many_promotions
 ;;
 
 (* The token a line carries is the one a metric label carries. *)
@@ -314,6 +318,9 @@ let why_kind_token = function
   | Kind_not_valid_in_room -> Effects.why_not_kind Not_valid_in_room
   | Kind_successor_unsupported -> Effects.why_not_kind Successor_unsupported
   | Kind_promotion_refused -> Effects.why_not_kind Promotion_refused
+  | Kind_refused_by_world_memory ->
+    Effects.why_not_kind (Refused_by_world_memory { reason = "" })
+  | Kind_too_many_promotions -> Effects.why_not_kind Too_many_promotions
 ;;
 
 let why_kinds =
@@ -326,6 +333,8 @@ let why_kinds =
   ; Kind_not_valid_in_room
   ; Kind_successor_unsupported
   ; Kind_promotion_refused
+  ; Kind_refused_by_world_memory
+  ; Kind_too_many_promotions
   ]
 ;;
 
@@ -523,9 +532,10 @@ let why_to_json (why : Effects.why_not) =
   let token = kind (why_kind_token (why_kind_of why)) in
   match why with
   | Removed_during_flight { seq } -> `Assoc [ token; f_seq, `Int seq ]
+  | Refused_by_world_memory { reason } -> `Assoc [ token; f_reason, `String reason ]
   | Unknown_ref | Ref_used_twice | Source_outside_question | Source_reserved_for_personal_memory
   | Not_valid_alone | Not_valid_in_room
-  | Successor_unsupported | Promotion_refused -> `Assoc [ token ]
+  | Successor_unsupported | Promotion_refused | Too_many_promotions -> `Assoc [ token ]
 ;;
 
 let effects_to_json (effects : Effects.t) =
@@ -936,6 +946,11 @@ let why_of_json json : (Effects.why_not, wire_error) result =
   | Kind_not_valid_in_room -> alone Effects.Not_valid_in_room
   | Kind_successor_unsupported -> alone Effects.Successor_unsupported
   | Kind_promotion_refused -> alone Effects.Promotion_refused
+  | Kind_too_many_promotions -> alone Effects.Too_many_promotions
+  | Kind_refused_by_world_memory ->
+    let* () = exact_field_names_result [ f_kind; f_reason ] fields in
+    let* reason = wire_string_field f_reason fields in
+    Ok (Effects.Refused_by_world_memory { reason })
   | Kind_removed_during_flight ->
     let* () = exact_field_names_result [ f_kind; f_seq ] fields in
     let* seq = count_field f_seq fields in

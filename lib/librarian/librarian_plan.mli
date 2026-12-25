@@ -18,7 +18,8 @@
       [source_fact_ids] and records a {!Librarian_lifecycle.world_promotion}
       in [effects.promotions] without removing local facts. If any supporting
       source leaves Memory in the same answer, the promotion is withdrawn as
-      [Successor_unsupported]. *)
+      [Successor_unsupported]. {!World_memory_write.content} judges its scope,
+      claim and facets, so World Memory takes what the effects hold. *)
 
 open Keeper_memory_os_types
 
@@ -57,13 +58,17 @@ type t =
   ; working_state : working_state
   }
 
-(** [removed_since] lists removals in commit order. Resolve references,
+(** [keeper] is the name of the Keeper whose Memory this is. It may promote
+    into its own private scope and into no other Keeper's.
+
+    [removed_since] lists removals in commit order. Resolve references,
     explicit premises and output ids against the latest removal of each
     id, even if a later direct write has restored it. *)
 val of_answer
   :  ?is_public_board_post:(Board_types.Post_id.t -> bool)
   -> ?redact:Keeper_secret_redaction.t
   -> ?personal_sources:personal_source list
+  -> keeper:string
   -> shown:shown
   -> facts:fact list
   -> removed_since:(string * int) list

@@ -1,6 +1,7 @@
 // The colours that a drawing is made of, by the area each one covers. The
 // pixels are read once, into bins; everything else is asked of the bins.
 import { type Colour, fromRgb, type Rgb, toHex, toOklab } from '../colour.ts'
+import type { Share } from '../share.ts'
 import type { Pixels } from './png.ts'
 
 type Lab = readonly [number, number, number]
@@ -48,8 +49,8 @@ export function patchesOf({ total, bins }: Tally, smallest: number): Patch[] {
     .map(({ rgb, count }) => { const colour = fromRgb(rgb); return { colour, hex: toHex(colour), share: count / total } })
 }
 
-/** The share of the picture that looks like this colour. */
-export function area({ total, bins }: Tally, wanted: Rgb): number {
+/** The pixels that look like this colour, of all. */
+export function area({ total, bins }: Tally, wanted: Rgb): Share {
   const lab = toOklab(wanted)
-  return bins.reduce((n, bin) => (apart(bin.lab, lab) < NEAR ? n + bin.count : n), 0) / total
+  return [bins.reduce((n, bin) => (apart(bin.lab, lab) < NEAR ? n + bin.count : n), 0), total]
 }

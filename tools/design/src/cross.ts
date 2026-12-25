@@ -3,29 +3,29 @@
 // size that follows the text follows the text it now stands beside. No model is
 // asked. The promises stay those of the design that takes: it is still held to
 // all that it said, also where the other had said something else.
-import { type Definition, type Facet, FACETS, type Foundation, needs } from './foundation.ts'
+import { type Definition, type Facet, FACETS, type Foundation, needsOf } from './foundation.ts'
 
 export interface Taken { readonly facet: Facet; readonly from: Foundation }
 export interface Crossed {
   readonly foundation: Foundation
-  /** Names that only the first design has and that are made of none it shares: they stay as they were. */
+  /** Names of the taken facets that keep their value: neither their own line nor any that they are made of was taken. */
   readonly stays: readonly string[]
 }
 
 export function cross(name: string, base: Foundation, taken: readonly Taken[]): Crossed {
-  const lines = new Map(base.definitions.map(d => [d.name, d])), stays: string[] = []
+  const lines = new Map(base.definitions.map(d => [d.name, d])), facets = new Set(taken.map(t => t.facet))
   for (const { facet, from } of taken) {
-    const theirs = new Map(from.definitions.map(d => [d.name, d])), wants = new Map(needs(from).map(n => [n.name, n.needs]))
+    const theirs = new Map(from.definitions.map(d => [d.name, d]))
     // A name that a taken line is made of comes along when there is none here.
     const bring = (d: Definition) => {
       lines.set(d.name, d)
-      for (const wanted of wants.get(d.name) ?? []) { const more = theirs.get(wanted); if (more && !lines.has(wanted)) bring(more) }
+      for (const wanted of needsOf(d)) { const more = theirs.get(wanted); if (more && !lines.has(wanted)) bring(more) }
     }
     for (const d of from.definitions) if (d.facet === facet) bring(d)
-    const ours = new Map(needs(base).map(n => [n.name, n.needs]))
-    const follows = (own: string): boolean => theirs.has(own) || (ours.get(own) ?? []).some(follows)
-    for (const d of base.definitions) if (d.facet === facet && !follows(d.name)) stays.push(d.name)
   }
+  const ours = new Map(base.definitions.map(d => [d.name, d]))
+  const keeps = (d: Definition): boolean => lines.get(d.name) === d && needsOf(d).every(n => { const own = ours.get(n); return !own || keeps(own) })
+  const stays = base.definitions.filter(d => d.facet && facets.has(d.facet) && keeps(d)).map(d => d.name)
   return { foundation: { name, about: base.about, definitions: [...lines.values()], promises: base.promises }, stays }
 }
 

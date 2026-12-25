@@ -87,7 +87,7 @@ else switch (verb) {
     const made = cross(values.name, await foundationAt(file), taken)
     valued(made.foundation)
     process.stdout.write(write(made.foundation))
-    if (made.stays.length) process.stderr.write(`these stay as they were, because they are made of nothing the two share: ${made.stays.join(', ')}\n`)
+    if (made.stays.length) process.stderr.write(`these keep their value, because neither they nor what they are made of was taken: ${made.stays.join(', ')}\n`)
     break
   }
   case 'read': say(readElement(await readFile(file, 'utf8'), more ?? '') ?? stop(`there is no element ${more}`)); break

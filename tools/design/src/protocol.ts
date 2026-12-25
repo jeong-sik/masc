@@ -4,11 +4,14 @@
 // every text that it needs by the SHA-256 of its bytes, so asking again after a
 // lost answer or a killed process is harmless.
 //
-// This side measures and never decides. It hands over whole numbers with their
-// bounds; whether a promise is kept, which order the names are computed in,
-// what a crossing takes and which number a draft gets is the add-on's to say.
+// This side measures and never decides. It hands over every number that it
+// found with the bound it is held to, also where all is well. Whether a promise
+// is kept, whether a drawing has a fault, what of a change nobody asked for,
+// which order the names are computed in, what a crossing takes and which number
+// a draft gets is the add-on's to say.
 import type { Sort } from './foundation.ts'
 import type { Loss } from './loss.ts'
+import type { Share } from './share.ts'
 
 export const PROTOCOL = 1
 
@@ -93,17 +96,18 @@ export interface DrawDraft {
   readonly brief: string
 }
 
-/** What a change did to the drawing, in the words that it was made with. */
+/** What came out otherwise in the second of two drawings, and what each change hangs on. */
 export interface Differ {
   readonly ask: 'differ'
+  /** The facts of the frames that both were drawn at, in the same order. */
   readonly before: readonly Sha[]
   readonly after: readonly Sha[]
   /** The marks of elements that are in both, as [before, after]. Left out when the sheet was typed anew. */
   readonly marks?: readonly (readonly [string, string])[]
-  /** Names whose lines were changed, and marks of elements that were edited, as they are called after the change. */
-  readonly named: readonly string[]
-  readonly edited: readonly string[]
 }
+
+/** What lies at a place of a drawing that somebody pointed at. */
+export interface Place { readonly ask: 'place'; readonly facts: Sha; readonly x: number; readonly y: number }
 
 /** What a page looks like while something happens to one of its elements. */
 export type State = 'hover' | 'focus' | 'pressed' | 'open' | 'checked' | 'disabled' | 'wrong'
@@ -150,7 +154,7 @@ export interface Lift {
   readonly lang: string
 }
 
-export type Question = Hello | ReadFoundation | ReadChanges | EditSheet | FetchFonts | DrawDraft | Differ | Look | Beside | Carry | Lift
+export type Question = Hello | ReadFoundation | ReadChanges | EditSheet | FetchFonts | DrawDraft | Differ | Place | Look | Beside | Carry | Lift
 export type Ask = Question['ask']
 
 // -- Answers. --
@@ -164,31 +168,61 @@ export interface Shown {
   readonly glance: Sha
   /** The drawing in words. */
   readonly outline: Sha
-  /** What `differ` compares. */
+  /** What `differ` compares and `place` looks into. */
   readonly facts: Sha
 }
 
+/** Something that was measured. Places with the same number and nothing to tell apart are one reading. */
+export interface Reading {
+  readonly value: Share
+  /**
+   * For whoever made the page, should the reading lie outside: `7.6% at 1440`,
+   * `390: contrast 3.48, needs 4.5: "매일 아침" #8a7a60 on #f3ead7 at e14`.
+   */
+  readonly say: string
+  /** Why its author wants it so. Such a reading breaks no promise, and is told on its own. */
+  readonly meant?: string
+}
+
+/** A promise, and all that was measured for it. */
 export interface Bound {
-  /** `area(accent) <= 5%` */
+  /** `area(accent) <= 5%`, or in words when it is one that every design makes. */
   readonly text: string
-  readonly sort: Sort
-  /** In whole steps, as the readings are. Left out where there is no bound on that side. */
-  readonly low?: number
-  readonly high?: number
-  /** One for each frame where the drawing has something to measure. */
-  readonly readings: readonly { readonly steps: number; /** "7.6% at 1440" */ readonly say: string }[]
+  /** Where its line stands in the foundation. `house`: every design promises it, and no line says so. */
+  readonly sort: Sort | 'house'
+  /** One of the two is there, or both. */
+  readonly low?: Share
+  readonly high?: Share
+  /** The worst first. Empty when the drawing has nothing to measure. */
+  readonly readings: readonly Reading[]
 }
 
 export interface Drawn {
   /** The page alone, with its fonts and pictures inside. */
   readonly page: Sha
   readonly frames: readonly Shown[]
+  /** The promises of the foundation in the order of their lines, then those that every design makes. */
   readonly bounds: readonly Bound[]
-  /** Lines for whoever made it: what is wrong, then what is worth knowing. */
-  readonly report: readonly string[]
-  readonly faults: number
+  /** What the draft refers to and is not there, a line each: a name without a value, a part, a picture. */
+  readonly lacking: readonly string[]
+  /** What is worth knowing and breaks nothing: fonts, values written out instead of named, what was not looked at. */
+  readonly notes: readonly string[]
   /** False when something that can come later was missing, such as a font. The add-on does not keep such an answer. */
   readonly whole: boolean
+}
+
+/** One thing that came out otherwise in a drawing, seen on its own. */
+export interface Changed {
+  /** `title.size` for a value, `e12 place` or `e12 colour` for an element, `e12 e14 left` for two that were in line. */
+  readonly key: string
+  /**
+   * What it hangs on: names whose values it uses, elements that were edited to
+   * make it so, and the keys of other changes that pushed it. A name whose value
+   * changed is a change of its own, so that this leads all the way back.
+   */
+  readonly because: readonly string[]
+  /** A whole line, frame included. */
+  readonly say: string
 }
 
 export interface Answers {
@@ -198,7 +232,9 @@ export interface Answers {
   readonly edit: { readonly sheet: string; readonly parts: readonly { readonly name: string; readonly text: string }[]; readonly marks: readonly (readonly [string, string])[]; readonly edited: readonly string[] }
   readonly fonts: { readonly missing: readonly { readonly family: string; readonly why: string }[] }
   readonly draw: Drawn
-  readonly differ: { readonly say: readonly string[] }
+  readonly differ: { readonly changes: readonly Changed[]; /** What is the same to the pixel, a line each. */ readonly same: readonly string[] }
+  /** Nothing is there on an empty ground. */
+  readonly place: { readonly mark?: string; readonly say: string }
   readonly look: { readonly picture: Sha; readonly width: number; readonly height: number; /** What is on the picture, a line each. */ readonly say: readonly string[] }
   readonly beside: { readonly picture: Sha; readonly width: number; readonly height: number }
   readonly carry: { readonly tar: Sha; readonly bytes: number; readonly files: readonly { readonly name: string; readonly bytes: number }[]; readonly lost: readonly Loss[] }

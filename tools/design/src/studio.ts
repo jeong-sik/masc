@@ -9,9 +9,11 @@ import type { FontStore, Lacking, Unfetched } from './fonts.ts'
 import type { Foundation } from './foundation.ts'
 import { fold } from './board.ts'
 import { ground } from './ground.ts'
+import { house } from './house.ts'
 import { lettersOf } from './letters.ts'
 import { unnamed } from './names.ts'
-import { type Held, hold } from './promises.ts'
+import { hold } from './promises.ts'
+import type { Bound } from './protocol.ts'
 import { type Shape, shapeOf } from './shape.ts'
 import { type Stray, strays } from './stray.ts'
 import type { Values } from './values.ts'
@@ -38,7 +40,8 @@ export interface Made {
   /** The page as it stands alone, with parts, fonts and pictures inside it. */
   readonly page: string
   readonly shown: readonly Shown[]
-  readonly held: readonly Held[]
+  /** What the foundation promises and what every drawing does, with all that was measured. */
+  readonly bounds: readonly Bound[]
   readonly fonts: readonly Font[]
   readonly unfetched: readonly Unfetched[]
   readonly lacking: readonly Lacking[]
@@ -123,7 +126,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
           stray: strays(await drawing.styles(), values),
           page: await drawing.run(whole, rules(cuts, true)),
           shown, parts, unfetched, lacking,
-          held: hold(job.foundation?.read.promises ?? [], values, shown.map(s => s.seen)),
+          bounds: [...hold(job.foundation?.read.promises ?? [], values, shown.map(s => s.seen)), ...house(shown.map(s => s.seen))],
           missing: assetsIn(written(job)).filter(name => !job.assets.has(name)),
           unnamed: unnamed([job.html, ...job.parts.map(p => p.html)].join('\n'), job.foundation?.read),
           refused: drawing.refused.filter(a => !FONT_SERVICE.test(a)),

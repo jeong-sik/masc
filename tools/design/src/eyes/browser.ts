@@ -12,10 +12,13 @@ interface Waiting { method: string; resolve: (result: Json) => void; reject: (wh
 
 export class BrowserGone extends Error {}
 
+/** A function that runs in the page. It is sent as text, and so are the functions in `uses`, which it calls there by their names. */
+export type Work<A extends readonly unknown[], R> = ((...input: A) => R | Promise<R>) & { readonly uses?: readonly ((...input: never) => unknown)[] }
+
 export interface Page {
   call(method: string, params?: Json): Promise<Json>
   /** Runs a self-contained function in the page and brings its result back. */
-  run<A extends readonly unknown[], R>(work: (...input: A) => R | Promise<R>, ...input: A): Promise<R>
+  run<A extends readonly unknown[], R>(work: Work<A, R>, ...input: A): Promise<R>
   once(method: string): Promise<Json>
   on(method: string, heard: (params: Json) => void): void
   close(): Promise<void>
@@ -104,7 +107,7 @@ export async function startBrowser(program: string): Promise<Browser> {
         call,
         async run(work, ...input) {
           const { result, exceptionDetails } = await call('Runtime.evaluate',
-            { expression: `(${String(work)})(...${JSON.stringify(input)})`, returnByValue: true, awaitPromise: true }) as
+            { expression: `(() => { ${(work.uses ?? []).map(String).join('\n')}\nreturn (${String(work)})(...${JSON.stringify(input)}) })()`, returnByValue: true, awaitPromise: true }) as
             { result?: { value?: never }; exceptionDetails?: { text: string; exception?: { description?: string } } }
           if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
           return result?.value as never

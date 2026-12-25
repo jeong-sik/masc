@@ -57,8 +57,6 @@ export interface Promise_ {
   readonly comparison: Comparison
   readonly low: number
   readonly high: number
-  /** How many digits after the point a reading keeps: one more than the bound is written with. */
-  readonly digits: number
   readonly unit: Unit
   readonly because: string | undefined
   readonly text: string
@@ -119,8 +117,6 @@ function definition(name: string, rest: string, line: number, facet: Facet | und
   return { name, facet: name === SCREEN ? undefined : facet, line, value: readValue(light), dark: dark === undefined ? undefined : readValue(dark.slice('dark:'.length)), because, text }
 }
 
-const finer = (...bounds: readonly number[]) => Math.max(...bounds.map(b => (String(b).split('.')[1] ?? '').length)) + 1
-
 const PROMISE = /^([a-z]+)\s*(?:\(([^)]*)\))?\s*(<=|>=|=|in)\s*(.+)$/
 
 function promise(rest: string, line: number): Promise_ {
@@ -141,12 +137,12 @@ function promise(rest: string, line: number): Promise_ {
   if (relation === 'in') {
     if (!high) return refuse('after "in" come two numbers, as in "30..42"')
     if (high.unit !== low.unit && low.unit !== '') return refuse('the two bounds have different units')
-    return { line, measure, of, comparison: '=', low: low.value, high: high.value, digits: finer(low.value, high.value), unit: high.unit, because, text }
+    return { line, measure, of, comparison: '=', low: low.value, high: high.value, unit: high.unit, because, text }
   }
   if (high) return refuse('use "in" for two bounds')
   const comparison = COMPARISONS.find(c => c === relation)!
   return {
-    line, measure, of, comparison, unit: low.unit, digits: finer(low.value), because, text,
+    line, measure, of, comparison, unit: low.unit, because, text,
     low: comparison === '<=' ? -Infinity : low.value,
     high: comparison === '>=' ? Infinity : low.value,
   }

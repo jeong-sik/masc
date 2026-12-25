@@ -1,15 +1,15 @@
 // Whether a promise is kept, for the command line. Inside masc the add-on
 // decides this, with code that is extracted from a proof.
-import { type Held, inSteps, type Reading } from './promises.ts'
+import type { Bound, Reading } from './protocol.ts'
+import { atMost } from './share.ts'
 
 export type Verdict =
   | { readonly kind: 'kept' }
-  | { readonly kind: 'broken'; readonly worst: Reading }
+  /** The readings that lie outside. */
+  | { readonly kind: 'broken'; readonly by: readonly Reading[] }
   | { readonly kind: 'unmeasured' }
 
-export function verdictOf({ promise, readings }: Held): Verdict {
-  const low = inSteps(promise, promise.low), high = inSteps(promise, promise.high)
-  const past = ({ steps }: Reading) => Math.max(low - steps, steps - high, 0)
-  const [worst] = readings.toSorted((a, b) => past(b) - past(a))
-  return !worst ? { kind: 'unmeasured' } : past(worst) > 0 ? { kind: 'broken', worst } : { kind: 'kept' }
+export function verdictOf({ low, high }: Pick<Bound, 'low' | 'high'>, readings: readonly Reading[]): Verdict {
+  const by = readings.filter(({ value }) => (low && !atMost(low, value)) || (high && !atMost(value, high)))
+  return !readings.length ? { kind: 'unmeasured' } : by.length ? { kind: 'broken', by } : { kind: 'kept' }
 }

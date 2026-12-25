@@ -2,9 +2,11 @@
 // picture, and the facts read from the page and from its pixels.
 import type { Browser, Page } from './browser.ts'
 import { type Counts, countsOf } from './counts.ts'
-import { check, type Fault, type Meant } from './checks.ts'
+import type { Measured } from './checks.ts'
 import { readCuts, type Used } from './cuts.ts'
+import { figured } from './figures.ts'
 import { bothShow, hideLetters, type Lettered, letters, showLetters } from './ink.ts'
+import { measure } from './measure.ts'
 import { type Placed, readNodes } from './nodes.ts'
 import { type Facts, readPage } from './page.ts'
 import { type Patch, patches, type Tally, tally } from './palette.ts'
@@ -34,9 +36,8 @@ export interface Seen {
   readonly tally: Tally
   readonly palette: readonly Patch[]
   readonly counts: Counts
-  readonly faults: readonly Fault[]
-  /** Rules that the author broke on purpose, and why. */
-  readonly meant: readonly Meant[]
+  /** Held against what every drawing promises. */
+  readonly measured: readonly Measured[]
 }
 
 export interface Region { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
@@ -129,7 +130,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       // Letters that fade in would otherwise be fading when the picture is taken.
       await page.run(settle)
       const lines = facts.lines.map(l => letters(l, shot, bare, HALF)), meetings = facts.meetings.filter(m => bothShow(m, shot, bare, HALF))
-      return { frame, whole, facts, lines, nodes, tally: counted, palette, counts: countsOf(facts, palette, whole.height / frame.height), ...check(facts, lines, meetings, frame) }
+      return { frame, whole, facts, lines, nodes, tally: counted, palette, counts: countsOf(facts, palette, whole.height / frame.height), measured: measure({ facts, lines, meetings, figures: figured(facts.figures, bare, HALF), frame }) }
     },
     picture: (region = whole, scale = 1) => shoot(region, scale, { format: 'webp', quality: QUALITY }),
     find: async selector => (await page.run(placed, selector)) ?? undefined,
@@ -139,13 +140,16 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       await page.call('CSS.enable')
       const { root } = await page.call('DOM.getDocument', { depth: 0 }) as { root: { nodeId: number } }
       const marks = await page.run(() => [...document.querySelectorAll('[data-eyes]')].map(e => [e.getAttribute('data-eyes')!, getComputedStyle(e).fontFamily.split(',')[0]!.replace(/["']/g, '').trim()] as const))
-      const drawn: Drawn[] = []
+      // A family can have one place for its Hangul and one for its other letters.
+      const drawn = new Map<string, Map<string, number>>()
       for (const [mark, asked] of marks) {
         const { nodeId } = await page.call('DOM.querySelector', { nodeId: root.nodeId, selector: `[data-eyes="${mark}"]` }) as { nodeId: number }
         const { fonts } = await page.call('CSS.getPlatformFontsForNode', { nodeId }) as { fonts: { familyName: string; glyphCount: number }[] }
-        drawn.push({ asked, drew: fonts.toSorted((a, b) => b.glyphCount - a.glyphCount).map(f => f.familyName) })
+        const drew = drawn.get(asked) ?? new Map<string, number>()
+        for (const { familyName, glyphCount } of fonts) drew.set(familyName, (drew.get(familyName) ?? 0) + glyphCount)
+        drawn.set(asked, drew)
       }
-      return drawn
+      return [...drawn].map(([asked, drew]) => ({ asked, drew: [...drew].sort((a, b) => b[1] - a[1]).map(([family]) => family) }))
     },
     close: () => page.close(),
   }

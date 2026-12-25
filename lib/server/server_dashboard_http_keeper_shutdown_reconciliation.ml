@@ -1,4 +1,3 @@
-module Http = Http_server_eio
 module Reconciliation = Keeper_shutdown_reconciliation
 module Store = Keeper_shutdown_store
 module Operation = Keeper_shutdown_types
@@ -71,13 +70,8 @@ let status_of_error = function
   | Admission_owned_by_other _ -> `Conflict
 ;;
 
-let respond request reqd ?(status = `OK) json =
-  Http.Response.json_value ~status ~request
-    ~extra_headers:[ "cache-control", "no-store" ] json reqd
-;;
-
 let respond_error request reqd error =
-  respond request reqd ~status:(status_of_error error)
+  Server_no_store.json request reqd ~status:(status_of_error error)
     (`Assoc [ "ok", `Bool false; "error", `String (Reconciliation.error_to_string error) ])
 ;;
 
@@ -106,7 +100,7 @@ let handle_absence_get state request reqd target =
     |> Result.join
   in
   match preview with
-  | Ok json -> respond request reqd json
+  | Ok json -> Server_no_store.json request reqd json
   | Error error -> respond_error request reqd error
 ;;
 
@@ -127,7 +121,7 @@ let handle_absence_post state ~actor request reqd target body =
       | Store.Absence_already_acknowledged operation -> "already_acknowledged", operation in
     Log.Keeper.info "keeper absent-owner acknowledgement keeper=%s operation=%s actor=%s status=%s"
       target.keeper_name target.operation_id actor status;
-    respond request reqd (`Assoc
+    Server_no_store.json request reqd (`Assoc
       [ "schema", `String "masc.keeper_shutdown.absence_acknowledgement.result.v1"
       ; "ok", `Bool true; "status", `String status; "operation", Store.to_json operation ])
 ;;
@@ -144,7 +138,7 @@ let retry_status_of_error = function
 ;;
 
 let respond_retry_error request reqd error =
-  respond request reqd ~status:(retry_status_of_error error)
+  Server_no_store.json request reqd ~status:(retry_status_of_error error)
     (`Assoc [ "ok", `Bool false; "error", `String (Retry.error_to_string error) ])
 ;;
 
@@ -166,7 +160,7 @@ let handle_retry_get state request reqd target =
         | Already_exists _ | Io_error _ | Decode_error _ | Invalid_operation _
         | Identity_mismatch _ | Revision_conflict _ | Supersession_phase_mismatch _
         | Supersession_intent_mismatch _ | Invalid_supersession_actor _ -> `Service_unavailable in
-      respond request reqd ~status (`Assoc
+      Server_no_store.json request reqd ~status (`Assoc
         [ "ok", `Bool false; "error", `String (Store.error_to_string error) ])
   | Error (( Retry.Invalid_request _ | Retry.Ineligible_operation
            | Retry.Owner_unavailable _ | Retry.Owner_observation_failed _
@@ -184,7 +178,7 @@ let handle_retry_get state request reqd target =
             true, Some preview.backlog_version, preview.receipted_task_ids, `Null
         | Ok _ -> false, None, [], `String "operation changed during eligibility observation"
         | Error error -> false, None, [], `String (Retry.error_to_string error) in
-      respond request reqd (`Assoc
+      Server_no_store.json request reqd (`Assoc
         [ "schema", `String "masc.keeper_shutdown.task_settlement_retry.preview.v1"
         ; "ok", `Bool true; "operation", Store.to_json operation
         ; "expected_revision", `Int operation.revision
@@ -246,7 +240,7 @@ let handle_retry_post state ~actor request reqd target body =
            | Retry.New_owned_tasks _ | Retry.Recorded_task_changed _ ) as error) ->
       respond_retry_error request reqd error
   | Ok (operation, scheduled, scheduling, audit) ->
-      respond request reqd ~status:(if scheduled then `Accepted else `OK) (`Assoc
+      Server_no_store.json request reqd ~status:(if scheduled then `Accepted else `OK) (`Assoc
         [ "schema", `String "masc.keeper_shutdown.task_settlement_retry.result.v1"
         ; "ok", `Bool true; "applied", `Bool true; "scheduled", `Bool scheduled
         ; "completed", `Bool false; "scheduling", scheduling; "audit", audit

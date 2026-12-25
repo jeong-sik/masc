@@ -92,7 +92,7 @@ let valid_url url =
    ({!pinned_resolution}). Both apply to the initial URL and to every
    redirect hop. *)
 let blocked_ip_reason ip =
-  Option.map Outbound_address.refusal_to_string (Outbound_address.ip_refusal ip)
+  Option.map Public_address.refusal_to_string (Public_address.ip_refusal ip)
 
 (* A host is fetchable as a canonical IP literal or as a DNS name, and
    nothing in between. curl also accepts what inet_aton does — a decimal,
@@ -890,9 +890,9 @@ let pinned_resolution url =
                     (Some
                        { Tool_local_runtime_http.host
                        ; port = Outbound_address.port_of_uri uri
-                       ; first_address = Outbound_address.ipaddr_of_eio first
+                       ; first_address = Public_address.of_eio first
                        ; other_addresses =
-                           List.map Outbound_address.ipaddr_of_eio rest
+                           List.map Public_address.of_eio rest
                        }))))
 
 let default_http_fetch ~timeout_sec ~headers ~max_response_bytes url =

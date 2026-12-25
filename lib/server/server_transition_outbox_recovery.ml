@@ -34,55 +34,25 @@ type t =
 let create ~base_path ~budget ?(on_page=log_page) () =
   {base_path;budget;on_page;cursor=Recovery.initial_sweep_cursor;active=false}
 
-type phase = Reserved | Started | Settled | Interrupted | Raised
-
-let observe ~base_path ~source ~reserved_ns phase =
-  let emit () =
-    try Log.Server.routine_lazy (fun () ->
-      let phase, identity = match phase with
-        | Reserved -> "reserved", Printf.sprintf " base_path=%S" base_path
-        | Started -> "started", "" | Settled -> "settled", ""
-        | Interrupted -> "interrupted", "" | Raised -> "raised", "" in
-      Printf.sprintf "transition_outbox_recovery source=%s reserved_ns=%Ld phase=%s at_ns=%Ld%s"
-        (source_label source) reserved_ns phase (Mtime_clock.elapsed_ns ()) identity)
-    with
-    | Eio.Cancel.Cancelled _ as exn -> raise exn
-    | _ -> () in
-  Eio.Cancel.protect emit
+let names =
+  { Server_reserved_worker.trace = "transition_outbox_recovery"
+  ; observer_failed = "transition outbox observer failed"
+  ; retained = "transition outbox recovery retained"
+  }
 
 let pulse ~sw supervisor source =
   Eio.Switch.check sw;
-  if not supervisor.active then (
+  if not supervisor.active then
     let cursor = supervisor.cursor in
-    let reserved_ns = Mtime_clock.elapsed_ns () in
-    let observe = observe ~base_path:supervisor.base_path ~source ~reserved_ns in
-    supervisor.active <- true;
-    let release () = supervisor.active <- false in
-    try
-      observe Reserved;
-      Eio.Switch.check sw;
-      Eio.Fiber.fork ~sw (fun () ->
-        Fun.protect ~finally:release (fun () ->
-          try
-            Eio.Fiber.yield ();
-            observe Started;
-            let page = Recovery.project_discovered_bounded
-                ~base_path:supervisor.base_path ~budget:supervisor.budget ~cursor in
-            (* The actual returned page owns cursor progress. A slow or failed
-               observer cannot replace it with the previous page's position. *)
-            supervisor.cursor <- page.next_cursor;
-            observe Settled;
-            (try supervisor.on_page ~source ~base_path:supervisor.base_path page with
-             | Eio.Cancel.Cancelled _ as exn -> raise exn
-             | exn -> Log.Server.warn "transition outbox observer failed source=%s: %s"
-                 (source_label source) (Printexc.to_string exn))
-          with
-          | Eio.Cancel.Cancelled _ as exn -> observe Interrupted; raise exn
-          | exn ->
-              observe Raised;
-              Log.Server.warn "transition outbox recovery retained source=%s: %s"
-                (source_label source) (Printexc.to_string exn)))
-    with exn ->
-      let bt = Printexc.get_raw_backtrace () in
-      release ();
-      Printexc.raise_with_backtrace exn bt)
+    Server_reserved_worker.start ~sw ~names ~subject:("source=" ^ source_label source)
+      ~base_path:supervisor.base_path
+      ~set_active:(fun active -> supervisor.active <- active)
+      ~work:(fun () ->
+        let page = Recovery.project_discovered_bounded
+            ~base_path:supervisor.base_path ~budget:supervisor.budget ~cursor in
+        (* The actual returned page owns cursor progress. A slow or failed
+           observer cannot replace it with the previous page's position. *)
+        supervisor.cursor <- page.next_cursor;
+        page)
+      ~record:ignore
+      ~observer:(supervisor.on_page ~source ~base_path:supervisor.base_path)

@@ -12,7 +12,7 @@ type answer_ref =
   }
 
 let answer_ref ~key ~digest =
-  if K.is_hex digest
+  if String_util.is_lowercase_sha256_hex digest
   then Ok { key; digest }
   else Error (Printf.sprintf "answer digest %S is not 64 lowercase hex" digest)
 

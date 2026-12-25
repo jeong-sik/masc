@@ -1,4 +1,3 @@
-module Http = Http_server_eio
 module Digest = Agent_core.Checkpoint_objects
 module Unwritable = Keeper_tool_memory_validation
 
@@ -299,12 +298,7 @@ let refusal_fields : Librarian_machine.act_refusal -> (string * Yojson.Safe.t) l
 ;;
 
 let respond request reqd ~status fields =
-  Http.Response.json_value
-    ~status
-    ~request
-    ~extra_headers:[ "cache-control", "no-store" ]
-    (`Assoc fields)
-    reqd
+  Server_no_store.json request reqd ~status (`Assoc fields)
 ;;
 
 let handle_post state ~actor request reqd keeper_name body =

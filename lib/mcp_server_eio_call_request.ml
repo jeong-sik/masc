@@ -21,25 +21,13 @@ type error =
   | Input_responses_must_be_object
   | Duplicate_input_responses
 
-type field =
-  | Absent
-  | Present of Yojson.Safe.t
-  | Duplicate
-
-let field name fields =
-  match List.filter_map (fun (key, value) -> if String.equal key name then Some value else None) fields with
-  | [] -> Absent
-  | [ value ] -> Present value
-  | _ :: _ :: _ -> Duplicate
-;;
-
 let decode = function
   | None -> Error Missing_params
   | Some (`Assoc fields) ->
-    (match field "name" fields with
-     | Absent -> Error Name_must_be_string
+    (match String_assoc.find "name" fields with
+     | String_assoc.Missing -> Error Name_must_be_string
      | Duplicate -> Error Duplicate_name
-     | Present (`String requested_name) ->
+     | One (`String requested_name) ->
        let canonical_name = String.trim requested_name in
        if String.equal canonical_name ""
        then Error Name_must_be_nonempty
@@ -47,11 +35,11 @@ let decode = function
        then Error Name_has_surrounding_whitespace
        else (
          let arguments =
-           match field "arguments" fields with
-           | Absent -> Ok (`Assoc [])
+           match String_assoc.find "arguments" fields with
+           | String_assoc.Missing -> Ok (`Assoc [])
            | Duplicate -> Error (Duplicate_arguments requested_name)
-           | Present (`Assoc _ as arguments) -> Ok arguments
-           | Present
+           | One (`Assoc _ as arguments) -> Ok arguments
+           | One
                (`Null
                | `Bool _
                | `Int _
@@ -62,11 +50,11 @@ let decode = function
                Error (Arguments_must_be_object requested_name)
          in
          let request_state =
-           match field "requestState" fields with
-           | Absent -> Ok None
+           match String_assoc.find "requestState" fields with
+           | String_assoc.Missing -> Ok None
            | Duplicate -> Error Duplicate_request_state
-           | Present (`String state) -> Ok (Some state)
-           | Present
+           | One (`String state) -> Ok (Some state)
+           | One
                (`Null
                | `Bool _
                | `Int _
@@ -77,11 +65,11 @@ let decode = function
                Error Request_state_must_be_string
          in
          let input_responses =
-           match field "inputResponses" fields with
-           | Absent -> Ok None
+           match String_assoc.find "inputResponses" fields with
+           | String_assoc.Missing -> Ok None
            | Duplicate -> Error Duplicate_input_responses
-           | Present ((`Assoc _) as responses) -> Ok (Some responses)
-           | Present
+           | One ((`Assoc _) as responses) -> Ok (Some responses)
+           | One
                (`Null
                | `Bool _
                | `Int _
@@ -97,7 +85,7 @@ let decode = function
          | Error error, _, _ -> Error error
          | _, Error error, _ -> Error error
          | _, _, Error error -> Error error)
-     | Present
+     | One
          (`Null
          | `Bool _
          | `Int _

@@ -3,11 +3,9 @@
     the principal from the same snapshot that authorized this Keeper. *)
 
 module Gate = Server_auth_gate_wrappers
-module H = Http_server_eio
 module Pending = Keeper_mcp_pending
 
-let reply request reqd status json =
-  H.Response.json_value ~request ~status ~extra_headers:["cache-control", "no-store"] json reqd
+let reply request reqd status json = Server_no_store.json request reqd ~status json
 
 let with_session reqd f =
   Gate.with_human_member reqd ~on_member:(fun caller _ ->
@@ -33,7 +31,7 @@ let answer state actor request reqd =
     let config = Mcp_server.workspace_config state in
     let invalid () =
       reply request reqd `Bad_request (Server_refusal.json "invalid connector input response") in
-    H.Request.read_body_async reqd (fun body ->
+    Http_server_eio.Request.read_body_async reqd (fun body ->
       match Server_json_object_body.fields body with
       | Error _ -> invalid ()
       | Ok fields ->

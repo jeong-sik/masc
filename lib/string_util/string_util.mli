@@ -144,6 +144,15 @@ val is_blank : string -> bool
 (** [is_blank s] is [String.trim s = ""] without building the trimmed copy:
     every byte is one of those [String.trim] removes. *)
 
+val require_non_blank : field:string -> string -> (unit, string) result
+(** [Error "<field> must not be empty or whitespace-only"] for a string that
+    {!is_blank}. *)
+
+val length_prefixed : string list -> string
+(** Every part after its byte length and [':'], one after another, so two
+    different lists never give the same string: the form a digest over several
+    fields is taken of. *)
+
 val collapse_whitespace : string -> string
 (** [collapse_whitespace s] is the words of [s] with one space between them:
     every run of the bytes [String.trim] removes becomes one space, and none

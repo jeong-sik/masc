@@ -4,8 +4,7 @@
     decomposition.  Single external entry: {!handle_read_resource_eio}.
 
     Internal: re-exports of
-    \[Mcp_transport_protocol.make_response\] /
-    \[Mcp_transport_protocol.make_error\] (used to construct
+    \[Mcp_transport_protocol.make_response\] (used to construct
     JSON-RPC envelopes inside the handler) and
     \[public_tool_help_schemas\] (delegate to {!Config.visible_tool_schemas})
     stay private — none have external callers. *)
@@ -119,7 +118,7 @@ val handle_read_resource_eio :
 
     Returns a JSON-RPC response envelope (jsonrpc / id / result or
     error fields).  Never raises — all error paths produce error
-    envelopes via {!Mcp_transport_protocol.make_error}. *)
+    envelopes via {!Mcp_error_code.response}. *)
 
 val wiki_resources : base_path:string -> Mcp_server.mcp_resource list
 (** One [masc://wiki/<topic>] resource per page in the wiki, in page-name

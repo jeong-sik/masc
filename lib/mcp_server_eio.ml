@@ -297,8 +297,7 @@ let run_stdio ~zone ?auth_token ~sw ~env state =
          | Ok request ->
            let id = Mcp_transport_protocol.get_id request in
            if Mcp_transport_protocol.is_valid_request_id id then
-             Some (Mcp_transport_protocol.make_error ~id
-               (Mcp_error_code.to_wire_code code) message)
+             Some (Mcp_error_code.response ~id code message)
            else None
          | Error _ -> None)
       | Json _ | Malformed _ -> None
@@ -324,7 +323,7 @@ let run_stdio ~zone ?auth_token ~sw ~env state =
           | Mcp_request_admission.Answer answer -> answer
           | Mcp_request_admission.Notification _ -> `Null
           | Mcp_request_admission.Request { id; _ } ->
-            Mcp_transport_protocol.make_error ~id (Mcp_error_code.to_wire_code code) message))
+            Mcp_error_code.response ~id code message))
   in
   Mcp_server_eio_protocol.run_stdio ~handle_request ~sw ~env state
 ;;

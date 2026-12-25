@@ -1,4 +1,4 @@
-(** Wire-shape assertions for [Mcp_error_code.error_body].
+(** Wire-shape assertions for [Mcp_error_code.response].
 
     The tests pin the standalone JSON-RPC error-body contract and the
     JSON-RPC 2.0 §5.1 [["id": null]] default. *)
@@ -16,8 +16,8 @@ let json_eq (a : Yojson.Safe.t) (b : Yojson.Safe.t) =
 let pp_json fmt j = Format.pp_print_string fmt (Yojson.Safe.to_string j)
 let json_testable : Yojson.Safe.t Alcotest.testable = testable pp_json json_eq
 
-let test_error_body_includes_id_null_by_default () =
-  let body = C.error_body ~code:C.Internal_error "boom" in
+let test_response_includes_id_null_by_default () =
+  let body = C.response C.Internal_error "boom" in
   let expected =
     `Assoc
       [
@@ -33,9 +33,9 @@ let test_error_body_includes_id_null_by_default () =
   in
   check json_testable "id:null present per JSON-RPC 2.0 §5.1" expected body
 
-let test_error_body_echoes_request_id () =
+let test_response_echoes_request_id () =
   let body =
-    C.error_body ~id:(`Int 42) ~code:C.Method_not_found "no such method"
+    C.response ~id:(`Int 42) C.Method_not_found "no such method"
   in
   let expected =
     `Assoc
@@ -52,10 +52,10 @@ let test_error_body_echoes_request_id () =
   in
   check json_testable "id echoes back when supplied" expected body
 
-let test_error_body_includes_data_when_supplied () =
+let test_response_includes_data_when_supplied () =
   let data = `Assoc [ ("provider", `String "anthropic"); ("budget_ms", `Int 30000) ] in
   let body =
-    C.error_body ~data ~code:C.Provider_timeout "upstream stalled"
+    C.response ~data C.Provider_timeout "upstream stalled"
   in
   let expected =
     `Assoc
@@ -80,9 +80,9 @@ let test_auth_failure_code_is_nested_in_jsonrpc_error_data () =
          (Masc_domain.Auth_error.InvalidToken "stored token is no longer valid"))
   in
   let body =
-    C.error_body
+    C.response
       ?data:(Server_mcp_transport_http_protocol.auth_failure_data failure)
-      ~code:C.Auth_error
+      C.Auth_error
       failure.message
   in
   let expected =
@@ -102,7 +102,7 @@ let test_auth_failure_code_is_nested_in_jsonrpc_error_data () =
 let test_wire_byte_change_documented () =
   (* PR-2 wire-byte change regression guard — outlives the legacy
      factories removed in PR-4. Pre-PR-2 bodies omitted "id";
-     [error_body] always emits "id":null per JSON-RPC 2.0 §5.1.
+     [response] always emits "id":null per JSON-RPC 2.0 §5.1.
      A revert would break clients that switch on the typed shape. *)
   let pr1_baseline_no_id =
     `Assoc
@@ -116,7 +116,7 @@ let test_wire_byte_change_documented () =
             ] );
       ]
   in
-  let pr2_with_id_null = C.error_body ~code:C.Auth_error "Unauthorized" in
+  let pr2_with_id_null = C.response C.Auth_error "Unauthorized" in
   let differ = Yojson.Safe.to_string pr1_baseline_no_id
             <> Yojson.Safe.to_string pr2_with_id_null in
   if not differ then
@@ -127,14 +127,14 @@ let test_wire_byte_change_documented () =
 let () =
   Alcotest.run "Error_body_wire_shape"
     [
-      ( "error_body wire shape",
+      ( "response wire shape",
         [
           test_case "id:null by default" `Quick
-            test_error_body_includes_id_null_by_default;
+            test_response_includes_id_null_by_default;
           test_case "id echoes when supplied" `Quick
-            test_error_body_echoes_request_id;
+            test_response_echoes_request_id;
           test_case "data field when supplied" `Quick
-            test_error_body_includes_data_when_supplied;
+            test_response_includes_data_when_supplied;
           test_case "typed auth code in error.data" `Quick
             test_auth_failure_code_is_nested_in_jsonrpc_error_data;
           test_case "PR-2 wire-byte change is intentional (regression guard)"

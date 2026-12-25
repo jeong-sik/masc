@@ -47,14 +47,7 @@ type trigger_policy_load_error = Connector_trigger_policy.load_error =
   | Runtime_toml_invalid of { path : string; detail : string }
   | Trigger_policy_invalid of { path : string; detail : string }
 
-let trigger_policy_load_error_to_string = function
-  | Runtime_toml_unreadable { path; detail } ->
-    Printf.sprintf "cannot read %s: %s" path detail
-  | Runtime_toml_invalid { path; detail } ->
-    Printf.sprintf "invalid TOML in %s: %s" path detail
-  | Trigger_policy_invalid { path; detail } ->
-    Printf.sprintf "invalid slack.trigger_policy in %s: %s" path detail
-;;
+let trigger_policy_load_error_to_string = Policy_load.load_error_to_string
 
 let load_trigger_policy_from_toml ~path = Policy_load.load_from_toml ~path
 
@@ -62,21 +55,13 @@ let load_trigger_policy_from_toml ~path = Policy_load.load_from_toml ~path
    this key. A missing file, a missing key and a blank value all mean unset. *)
 let resolved_trigger_policy () = Policy_load.resolve ()
 
-let resolved_trigger_policy_for_base_path ~base_path =
-  let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
-  match load_trigger_policy_from_toml ~path with
-  | Error _ as error -> error
-  | Ok (Trigger_policy_loaded policy) -> Ok policy
-  | Ok (Runtime_toml_missing | Trigger_policy_missing) -> Ok (default_trigger_policy ())
-;;
-
 let trigger_policy_sync_mu = Cross_context_mutex.create ()
 
 (* Read and put in force under one lock, so the caller that finishes last took
    the newest file. *)
 let take_saved_trigger_policy ~base_path =
   Cross_context_mutex.with_lock trigger_policy_sync_mu (fun () ->
-    resolved_trigger_policy_for_base_path ~base_path
+    Policy_load.resolve_for_base_path ~base_path
     |> Result.map (fun policy ->
       Connector_policy_in_force.set_slack policy;
       policy))

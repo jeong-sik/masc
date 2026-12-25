@@ -11,7 +11,7 @@ let respond_mcp_error ?(extra_headers = []) ?data ?id
   let origin = deps.get_origin request in
   let id_for_body = Option.value ~default:`Null id in
   let body =
-    Yojson.Safe.to_string (Mcp_error_code.error_body ~id:id_for_body ?data ~code msg)
+    Yojson.Safe.to_string (Mcp_error_code.response ~id:id_for_body ?data code msg)
   in
   let per_code_headers : (string * string) list =
     match code with
@@ -118,8 +118,8 @@ let respond_mcp_session_forbidden ?id
   in
   let body =
     Yojson.Safe.to_string
-      (Mcp_error_code.error_body ~id:id_for_body ?data
-         ~code:Mcp_error_code.Insufficient_scope failure.message)
+      (Mcp_error_code.response ~id:id_for_body ?data
+         Mcp_error_code.Insufficient_scope failure.message)
   in
   let headers =
     Httpun.Headers.of_list
@@ -166,7 +166,7 @@ let respond_sse_register_error ~(deps : Server_mcp_transport_http_types.deps)
     ~origin ~protocol_version reqd msg =
   let new_session_id = Mcp_session.generate () in
   let body =
-    Yojson.Safe.to_string (Mcp_error_code.error_body ~code:Mcp_error_code.Invalid_request msg)
+    Yojson.Safe.to_string (Mcp_error_code.response Mcp_error_code.Invalid_request msg)
   in
   let headers =
     Httpun.Headers.of_list

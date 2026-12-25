@@ -70,14 +70,6 @@ let validate_plain_ident ~context ?(forbid_slash = false) raw =
   else
     Ok raw
 
-let split_once ch s =
-  match String.index_opt s ch with
-  | None -> None
-  | Some idx ->
-      let left = String.sub s 0 idx in
-      let right = String.sub s (idx + 1) (String.length s - idx - 1) in
-      Some (left, right)
-
 (* Ports never contain dots. Resolve the direction at the final port
    boundary, even when the module ID itself contains [.out.] or [.in.]. *)
 let split_jack ~marker raw =
@@ -143,7 +135,7 @@ let schedule_component id =
 
 let parse_schedule_component component =
   let id =
-    match split_once '.' component with
+    match String.split_first ~sep:"." component with
     | Some ("", encoded) -> Uri.pct_decode encoded
     | Some _ | None -> component
   in
@@ -177,7 +169,7 @@ let schedule_id_of_module_addr = function
       None
 
 let parse_module_addr raw =
-  match split_once ':' raw with
+  match String.split_first ~sep:":" raw with
   | None ->
       Error
         (Printf.sprintf "module address '%s' must use '<kind>:<id>' syntax" raw)
@@ -203,7 +195,7 @@ let parse_module_addr raw =
         (Result.map (fun s -> Mod_board (Sub_board s)) (validate_slug sb))
   | Some ("schedule", sid) -> parse_schedule_component sid
   | Some ("addon", rest) -> (
-      match split_once '/' rest with
+      match String.split_first ~sep:"/" rest with
       | None ->
           Error
             (Printf.sprintf

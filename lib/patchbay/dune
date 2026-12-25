@@ -38,7 +38,8 @@
   ; What a patch may declare as a walk and wire to it.
   masc.patch_walk_laws
   masc.outside_text_laws
-  ; Which channels a cable takes, as the connector laws judge it.
+  ; Which channels a cable takes, as the connector laws judge it. A group file
+  ; and a patch file are parsed once per version of the file.
   masc.masc_core
   ; The names walk tools are declared with, shared with the walk store.
   masc.patch_walk_store

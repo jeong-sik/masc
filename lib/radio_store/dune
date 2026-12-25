@@ -19,7 +19,9 @@
  (libraries
   masc.addon_database
   masc.addon_records
+  masc.iana_zone
   masc.radio_audience_laws
+  masc.radio_briefs_laws
   masc.radio_catalog_laws
   masc.radio_news_laws
   masc.radio_panel_laws
@@ -33,6 +35,7 @@
   masc.result_list
   masc.sqlite_file
   otoml
+  ptime
   unix
   uucp
   yojson))

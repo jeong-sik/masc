@@ -1,0 +1,18 @@
+From MascRadioBriefs Require Import RadioBriefsLaws.
+
+Print Assumptions the_notes_are_the_newest_and_its_own.
+Print Assumptions another_programme_ends_the_notes.
+Print Assumptions a_withdrawal_stays.
+Print Assumptions prepared_means_notes.
+Print Assumptions the_team_reads_what_was_saved.
+Print Assumptions a_new_version_has_a_new_number.
+Print Assumptions unfinished_work_stays_one_commission.
+Print Assumptions finished_work_is_not_asked_for_again.
+Print Assumptions another_programme_ends_a_commission.
+Print Assumptions only_the_editor_keeps_it_open.
+Print Assumptions unfinished_work_needs_a_mark.
+Print Assumptions a_guest_waits_for_no_song.
+Print Assumptions a_passage_is_a_part.
+Print Assumptions the_same_work_keeps_its_edition.
+Print Assumptions a_later_editor_is_not_asked.
+Print Assumptions a_moved_programme_keeps_its_edition.

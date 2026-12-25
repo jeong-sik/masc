@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted decision laws for what a radio programme's team prepares
+;; (proofs/radio_briefs).
+
+(library
+ (name masc_radio_briefs_laws)
+ (public_name masc.radio_briefs_laws)
+ (wrapped false))

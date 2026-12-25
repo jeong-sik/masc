@@ -98,7 +98,10 @@ export const SETTINGS_PAGES = [
     title: { ko: '승인 · 시크릿 · 공개 범위', en: 'Approvals, secrets & who sees what' },
     about: { ko: '도구를 쓰기 전의 승인, 시크릿을 읽는 곳, Keeper 기록을 읽는 사람을 정합니다.', en: 'Set how approvals wait, where secrets are read from, and who reads Keeper records.' },
     sections: [
-      { id: 'approval', title: { ko: '도구를 쓰기 전의 승인', en: 'Approvals before a tool runs' }, holds: ['approval'] },
+      { id: 'approval', title: { ko: '도구를 쓰기 전의 승인', en: 'Approvals before a tool runs' }, note: {
+        ko: '사람이 승인할지 모델이 판단할지는 [승인 · 질문](#/work/inbox)의 「승인 방식」에서 고릅니다.',
+        en: 'Whether a person or a model approves is chosen under Approval methods on [Approvals](#/work/inbox).',
+      }, holds: ['approval'] },
       { id: 'readers', title: { ko: 'Keeper 기록을 읽는 사람', en: 'Who reads Keeper records' }, holds: ['keeper_readers'] },
       { id: 'hidden', title: { ko: '채팅과 도구 결과에서 가리는 것', en: 'What chat and tool results hide' }, holds: ['turn.redact_account_names'] },
       { id: 'one-password', title: { ko: '1Password에서 시크릿 읽기', en: 'Reading secrets from 1Password' }, holds: ['one_password'] },

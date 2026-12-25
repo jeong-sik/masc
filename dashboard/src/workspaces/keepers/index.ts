@@ -3,7 +3,7 @@
  *
  * Flattened 2-Pane Workspace:
  * - Left 260px virtualized Keeper Roster (`Companies | Attention | 24h Wall`, search,
- *   32px portrait + fixed kSigil, status dot, runtime, Ctx % pill, `+ Create Keeper`)
+ *   32px portrait + fixed kSigil, status dot, runtime, Ctx % pill, `+ Keeper 만들기`)
  * - Right Active Keeper Detail:
  *   - 48px `portrait.png` Hero with Candle Brass 14% halo + lifecycle controls
  *   - Entity Tabs: `Chat` (+ Opt-In Right Debug Companion `⌘.`), `Memory`,
@@ -836,7 +836,11 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                   <div className="kp-empty" role="status">
                     ${props.entityId
                       ? `Keeper 목록에서 ${props.entityId}를 찾을 수 없습니다.`
-                      : '표시할 Keeper를 선택하거나 "+ Create Keeper"로 새로 만드세요.'}
+                      : !canAccessAdmin(session)
+                        ? '목록에서 Keeper를 고르세요.'
+                        : roster.data.length === 0
+                          ? '「+ Keeper 만들기」를 눌러 첫 Keeper를 만드세요.'
+                          : '목록에서 Keeper를 고르거나 「+ Keeper 만들기」로 새로 만드세요.'}
                   </div>
                 `}
                 ${props.entityId && html`<a className="btn-ghost" href="#/keepers">목록으로 돌아가기</a>`}

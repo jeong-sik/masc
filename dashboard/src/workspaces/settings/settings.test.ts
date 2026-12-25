@@ -216,9 +216,6 @@ describe('workspaces/settings', () => {
     applyBtn.focus()
     applyBtn.click()
     await vi.waitFor(() => expect(selectEl.disabled).toBe(true))
-    const during = container.querySelector<HTMLButtonElement>('.set-head-actions .btn-ghost')!
-    expect(during.disabled).toBe(true)
-    during.click()
     const search = container.querySelector<HTMLInputElement>('.set-search')!
     fireEvent.input(search, { target: { value: '/export' } })
     const option = container.querySelector<HTMLButtonElement>('[role="option"][aria-selected="true"]')!
@@ -236,7 +233,9 @@ describe('workspaces/settings', () => {
     expect(rested.hasAttribute('data-edited')).toBe(false)
     expect([...rested.querySelectorAll('button')].map((button) => [button.textContent?.trim(), button.disabled])).toEqual([['저장', true]])
     finishReread()
-    await vi.waitFor(() => expect(during.disabled).toBe(false))
+    await vi.waitFor(() => {
+      expect(container.querySelector<HTMLSelectElement>('[data-field-key="server.log_level"] select')!.disabled).toBe(false)
+    })
 
     expect(patchBodies).toHaveLength(2)
     expect(patchBodies[1]!.dry_run).toBe(false)
@@ -247,10 +246,9 @@ describe('workspaces/settings', () => {
 
     expect(document.activeElement).toBe(container.querySelector('[data-testid="settings-apply-receipt"]'))
 
-    const exportBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('설정 내보내기'),
-    ) as HTMLButtonElement
-    exportBtn.click()
+    // Export opens from any page by its command.
+    fireEvent.input(search, { target: { value: '/export' } })
+    fireEvent.keyDown(search, { key: 'Enter' })
     await flushUi(30)
     expect(inspected).toHaveLength(1)
     expect(inspected[0]!.kind).toBe('settings_export')
@@ -1210,10 +1208,12 @@ describe('workspaces/settings', () => {
     await vi.waitFor(() => {
       expect(container.querySelector('[data-field-key="server.log_level"] select')).not.toBeNull()
     })
-    const exportBtns = [...container.querySelectorAll('button')].filter((b) =>
-      b.textContent?.includes('설정 내보내기'),
-    )
-    expect(exportBtns).toHaveLength(1)
+    const exportButtons = () => [...container.querySelectorAll('button')].filter((b) => b.textContent?.includes('설정 내보내기'))
+    // The file holds every page's settings, so one page of values does not offer it and the first screen does.
+    expect(exportButtons()).toHaveLength(0)
+    resetRouterForTests('/settings')
+    await vi.waitFor(() => expect(exportButtons()).toHaveLength(1))
+    resetRouterForTests('/settings?section=records')
 
     // 2. Worker makes zero config/schema or export fetches
     seenUrls.length = 0

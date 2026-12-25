@@ -162,9 +162,9 @@ export function SearchOrder({ names, control, disabled, fieldOf, rowOf, onOrder 
       aria-describedby=${[control['aria-describedby'], cannotSearch && lackId].filter(Boolean).join(' ') || undefined}>
       ${cannotSearch && html`<p className="set-order-lack" id=${lackId} data-testid="search-order-none">${names.length > 0
         ? '이 순서로는 웹을 찾지 못합니다. 목록의 서비스마다 키나 주소가 빠져 있습니다.'
-        : '목록이 비어 있으면 웹을 찾지 못합니다. 목록 없이 쓰는 서비스마다 키나 주소가 빠져 있습니다.'}</p>`}
+        : '지금은 웹을 찾지 못합니다. 키나 주소가 있는 서비스가 없습니다.'}</p>`}
       ${names.length === 0 && html`
-        <p className="set-field-desc">목록이 비어 있으면 키나 주소가 있는 서비스를 모두 씁니다. ${SERVICES.filter(({ listedOnly }) => listedOnly).map(({ label }) => label).join('와 ')}는 목록에 더해야 씁니다.</p>
+        <p className="set-field-desc">순서를 정하지 않으면 키나 주소가 있는 서비스를 모두 씁니다. ${SERVICES.filter(({ listedOnly }) => listedOnly).map(({ label }) => label).join('와 ')}는 더해야 씁니다.</p>
       `}
       ${names.length > 0 && html`
         <ol className="set-order-list" aria-labelledby=${control['aria-labelledby']}>
@@ -195,7 +195,7 @@ export function SearchOrder({ names, control, disabled, fieldOf, rowOf, onOrder 
         </ol>
       `}
       ${left.length > 0 && html`
-        <h4 id=${leftId} className="set-order-left">${names.length > 0 ? '쓰지 않는 서비스' : '서비스'}</h4>
+        <h4 id=${leftId} className="set-order-left">${names.length > 0 ? '쓰지 않는 서비스' : '더할 수 있는 서비스'}</h4>
         <ul className="set-order-list" aria-labelledby=${leftId}>
           ${left.map(({ name, label }) => html`
             <li key=${name} className="set-order-item" data-off=${name}>

@@ -68,7 +68,7 @@ describe('Keeper roster recovery in the visible pane', () => {
     const pane = view.container.querySelector<HTMLElement>(selector)!
     await advance(READ_LATE_AFTER_MS)
     const retry = within(pane).getByRole('button', { name: '목록 다시 불러오기' })
-    expect(view.queryByText('일치하는 Keeper 없음')).toBeNull()
+    expect(view.queryByText('아직 Keeper가 없습니다')).toBeNull()
     expect(view.getByRole('heading', { name: 'Keepers' })).toBeTruthy()
     expect(view.getAllByRole('button', { name: '목록 다시 불러오기' })).toHaveLength(1)
     retry.focus()

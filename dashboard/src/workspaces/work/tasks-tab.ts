@@ -1135,6 +1135,9 @@ export function TasksTab(props: TasksTabProps) {
           // a task the archive holds.
           const canWriteTask = canWriteTasks && !selectedTaskArchived
           const canAdminThisTask = canAdminTask && !selectedTaskArchived
+          // The server starts and releases a Task only for the account that
+          // holds it.
+          const heldByViewer = session.kind === 'signed_in' && selectedTask.assignee === session.accountId
           return html`
             <div className="wk-detail-pad">
               ${feedback && html`<div className=${`wk-notice wk-notice--${feedback.kind}`} role="alert">${feedback.message}</div>`}
@@ -1247,7 +1250,7 @@ export function TasksTab(props: TasksTabProps) {
                       Claim (담당 잡기)
                     </button>
                   `}
-                  ${canWriteTask && selectedTask.status === 'Claimed' && html`
+                  ${canWriteTask && heldByViewer && selectedTask.status === 'Claimed' && html`
                     <button type="button" className="btn-primary" disabled=${busyAction !== null} onClick=${() => void handleTaskTransition(selectedTask, 'start')}>
                       Start (진행 시작)
                     </button>
@@ -1255,7 +1258,7 @@ export function TasksTab(props: TasksTabProps) {
                       Release (담당 해제)
                     </button>
                   `}
-                  ${canWriteTask && selectedTask.status === 'InProgress' && html`
+                  ${canWriteTask && heldByViewer && selectedTask.status === 'InProgress' && html`
                     <button type="button" className="btn-ghost" disabled=${busyAction !== null} onClick=${() => void handleTaskTransition(selectedTask, 'release')}>
                       Release
                     </button>

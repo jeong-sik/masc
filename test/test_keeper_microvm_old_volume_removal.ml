@@ -305,6 +305,15 @@ let test_a_leftover_leaves_the_record () =
        Alcotest.check names "the one in use stays" [ second ] machine.volumes)
 ;;
 
+let left_here ~base_path machine =
+  let { Removal.sizes; records_not_read } =
+    ok
+      (Removal.left_volumes ~run:(run machine) ~timeout_sec:5.0 ~base_path
+         ~on_disk:(fun _ -> Ok 4096))
+  in
+  List.map fst sizes, List.map fst records_not_read
+;;
+
 let test_a_retained_source_is_not_old_while_copying () =
   with_machine ~volumes:(fun ~base_path:_ -> []) (fun ~base_path ~other:_ ~gone:_ machine ->
     let keeper_name = "alice" in
@@ -315,10 +324,10 @@ let test_a_retained_source_is_not_old_while_copying () =
     machine.volumes <- [ source ];
     note ~base_path ~keeper_name source;
     update (Record.removed ~base_path ~deleted:[] ~kept:[ source ] ~legacy_work ~legacy_present:false);
-    Alcotest.check names "retained by removal" [ source ] (choosable (read ~base_path machine));
+    Alcotest.check names "retained by removal" [ source ] (fst (left_here ~base_path machine));
     update (fun record ->
       Some (ok (Record.copying ~base_path ~created_at ~source ~copy ~given_up:false ~at:created_at record)));
-    Alcotest.check names "the source is in use" [] (choosable (read ~base_path machine));
+    Alcotest.check names "the source is in use" [] (fst (left_here ~base_path machine));
     Alcotest.check outcomes "no deletion before the helper starts" [ source, "not listed" ]
       (delete ~base_path machine [ source ]);
     Alcotest.check names "the source stays" [ source ] machine.volumes;
@@ -326,7 +335,7 @@ let test_a_retained_source_is_not_old_while_copying () =
     update (fun record ->
       Some (Record.copied ~base_path ~created_at ~copy ~legacy_work ~at:created_at record));
     Alcotest.check names "only the source is now old" [ source ]
-      (choosable (read ~base_path machine));
+      (fst (left_here ~base_path machine));
     Alcotest.check outcomes "the source can now be deleted" [ source, "deleted" ]
       (delete ~base_path machine [ source ]);
     Alcotest.check names "the checked copy stays" [ copy ] machine.volumes)
@@ -337,15 +346,9 @@ let test_what_keepers_here_left () =
     ~volumes:(fun ~base_path ->
       [ work "alice"; build "alice"; own ~base_path "alice"; work "bob"; work "carol"; "not-masc" ])
     (fun ~base_path ~other:_ ~gone:_ machine ->
-       let left () =
-         let { Removal.sizes; records_not_read } =
-           ok
-             (Removal.left_volumes ~run:(run machine) ~timeout_sec:5.0 ~base_path
-                ~on_disk:(fun _ -> Ok 4096))
-         in
-         List.map fst sizes, List.map fst records_not_read
+       let is label expected =
+         Alcotest.(check (pair names names)) label expected (left_here ~base_path machine)
        in
-       let is label expected = Alcotest.(check (pair names names)) label expected (left ()) in
        is "Keepers without a record may start on theirs" ([], []);
        note ~base_path ~keeper_name:"alice" (own ~base_path "alice");
        note ~base_path ~keeper_name:"bob" (work "bob");
@@ -395,6 +398,11 @@ let test_a_leftover_made_elsewhere () =
        Masc.Keeper_fs.clear_dir_cache ();
        note ~base_path ~keeper_name:"alice" (own ~base_path "alice");
        machine.volumes <- [ first; own ~base_path "alice" ];
+       let left () = fst (left_here ~base_path machine) in
+       Alcotest.check names "the status counts it" [ first ] (left ());
+       Unix.mkdir other 0o700;
+       Alcotest.check names "a new workspace at that path may use it" [] (left ());
+       Unix.rmdir other;
        let delete () = delete ~base_path machine [ first ] in
        Alcotest.check outcomes "nothing is at the path it was made at" [ first, "held" ] (delete ());
        let say workspace =

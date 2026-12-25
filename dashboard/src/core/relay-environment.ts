@@ -437,7 +437,7 @@ function abortedError(startEpoch: number): ApiError {
       kind: 'epoch_stale',
       status: null,
       code: 'epoch_stale',
-      message: '세션 또는 워크스페이스가 변경되어 요청을 중단했습니다.',
+      message: '세션 또는 작업 공간이 변경되어 요청을 중단했습니다.',
       retryable: false,
     }
   }

@@ -6,7 +6,7 @@ import type { Receipt } from './external-activity'
 import type { KeeperToolCallEntry } from './types'
 
 export const scopeGroups = {
-  tenant: '워크스페이스 · 서버',
+  tenant: '작업 공간 · 서버',
   account: '연결 계정',
   project: '프로젝트',
   installation: '웹훅 설치',

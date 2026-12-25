@@ -194,7 +194,7 @@ describe('personal memory section', () => {
       fireEvent.click(view.getByRole('button', { name: '철회' }))
       fireEvent.input(view.getByLabelText('개인 기억 철회 사유'), { target: { value: 'asked to forget' } })
       fireEvent.click(view.getByRole('button', { name: '철회 확정' }))
-      const verify = () => view.findByRole('button', { name: /저널 확인 후 개인 기억 다시 읽기/ })
+      const verify = () => view.findByRole('button', { name: /저널 확인 후 개인 기억 다시 불러오기/ })
       await verify()
       expect(reads).toBe(1)
       expect(view.queryByText(row.claim)).toBeNull()

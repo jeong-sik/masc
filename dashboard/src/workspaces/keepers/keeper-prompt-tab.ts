@@ -82,21 +82,21 @@ import {
 
 /** What each injection site carries (`Prompt_block_id`, `keeper_context_assembly.ml`). */
 const BLOCK_NAMES: Readonly<Record<PromptBlockId, { readonly label: string; readonly what: string }>> = {
-  keeper_instructions: { label: 'Keeper 지시문', what: '렌더한 Keeper 기본 지시문. System observation 을 붙이기 전입니다' },
+  keeper_instructions: { label: 'Keeper 지시문', what: '렌더한 Keeper 기본 지시문. System observation을 붙이기 전입니다' },
   dynamic_context: { label: '턴 맥락', what: '이어 받기 스냅샷, skill 경로, worktree, 턴 지시, 최근 실패 기억 같은 나머지 맥락' },
   active_goals: { label: '진행 중 Goal', what: 'Goal 스냅샷과 지금 기준·측정값' },
   direct_input_source: { label: '직접 작업 출처', what: '받아들인 직접 작업의 출처. 권한을 주지 않습니다' },
   completion_authority: { label: '완료 승인 기록', what: 'Task 승인·거절 사건과 그 연결 키' },
   goals_awaiting_proof: { label: '증명 기다리는 Goal', what: '검증자가 판정 중인(Verifying) Goal' },
-  constitution_amendments: { label: '세계 조항', what: 'System 을 렌더한 뒤 바뀐 조항, 또는 그 턴이 실은 지금 조항 전체' },
+  constitution_amendments: { label: '세계 조항', what: 'System을 렌더한 뒤 바뀐 조항, 또는 그 턴이 실은 지금 조항 전체' },
   temporal_summary: { label: '시간 요약', what: '공유 맥락의 시간 요약' },
-  memory_os_recall: { label: 'Memory 회상', what: 'Memory OS 가 이 턴에 꺼낸 사실' },
+  memory_os_recall: { label: 'Memory 회상', what: 'Memory OS가 이 턴에 꺼낸 사실' },
   librarian_working_context: { label: '사서 작업 맥락', what: '작은 작업 맥락 자료 색인' },
   recalled_memory: { label: '불러온 기억', what: '회상 판정이 가져온 기억 본문' },
   recalled_memory_status: { label: '회상 판정', what: '판정 결과, 그 턴, 가져온 id' },
-  operator_note: { label: '운영자 메모', what: '운영자가 이 Keeper 에게 남긴 메모' },
-  skill_compositions: { label: 'Skill 조합', what: '이 턴의 도구에 실린 조합 Skill 이름' },
-  arrived_stimuli: { label: '턴 중 도착', what: '턴이 시작된 뒤 큐에 들어온 항목. 도구 결과 뒤 라운드에만 실립니다' },
+  operator_note: { label: '운영자 메모', what: '운영자가 이 Keeper에게 남긴 메모' },
+  skill_compositions: { label: '스킬 조합', what: '이 턴의 도구에 실린 조합 스킬 이름' },
+  arrived_stimuli: { label: '턴 중 도착', what: '턴이 시작된 뒤 대기열에 들어온 항목. 도구 결과 뒤 라운드에만 실립니다' },
   meter: { label: '계기판', what: '이번 턴의 요청 순번, 직전 요청 크기, 토큰·비용, 경과 시간 한 줄' },
 }
 
@@ -758,7 +758,7 @@ function TurnRecordBlocks({
     <div className="kpt-stack-col" data-testid="keeper-prompt-record-blocks">
       <div className="kpt-filter-row">
         <span className="kpt-note">
-          프롬프트 캡처 이전 턴이라 블록 본문은 저장되지 않았고, Turn Record 에 남은 블록 크기·다이제스트 목록을 표시합니다.
+          프롬프트 캡처 이전 턴이라 블록 본문은 저장되지 않았고, Turn Record에 남은 블록 크기·다이제스트 목록을 표시합니다.
         </span>
         <button type="button" className="btn-ghost btn-sm" onClick=${onOpenSystem}>
           System prompt 보기 →
@@ -1012,7 +1012,7 @@ function PromptDiffView({
     return html`<div className="kp-empty">선택한 두 턴의 비교 데이터를 찾지 못했습니다.</div>`
   }
   if (diffObs.kind === 'failed') {
-    return html`<div className="ap-error" role="alert">턴 비교 Diff 를 읽지 못했습니다: ${diffObs.error.message}</div>`
+    return html`<div className="ap-error" role="alert">턴 비교 Diff를 읽지 못했습니다: ${diffObs.error.message}</div>`
   }
 
   const diff = diffObs.data
@@ -1151,12 +1151,12 @@ function ProviderSystemPromptFallback({
 
   switch (providerObs.kind) {
     case 'loading':
-      return html`<div className="kp-empty">Provider 요청에서 System prompt 를 불러오는 중…</div>`
+      return html`<div className="kp-empty">제공자 요청에서 System prompt를 불러오는 중…</div>`
     case 'absent':
     case 'unreported':
       return html`
         <div className="kp-empty" data-testid="keeper-prompt-system-fallback-absent">
-          이 턴의 프롬프트 캡처와 Provider 요청 기록이 모두 없어 System prompt 를 표시할 수 없습니다${providerObs.reason === undefined ? '.' : `: ${providerObs.reason}`}
+          이 턴의 프롬프트 캡처와 제공자 요청 기록이 모두 없어 System prompt를 표시할 수 없습니다${providerObs.reason === undefined ? '.' : `: ${providerObs.reason}`}
         </div>
       `
     case 'failed':
@@ -1167,12 +1167,12 @@ function ProviderSystemPromptFallback({
       }
       const state = entries.get(cacheKey)
       if (state === undefined || state.kind === 'loading') {
-        return html`<div className="kp-empty">Provider 요청에서 System prompt (#${sysPart.index}) 를 불러오는 중…</div>`
+        return html`<div className="kp-empty">제공자 요청에서 System prompt (#${sysPart.index})를 불러오는 중…</div>`
       }
       if (state.kind === 'failed') {
         return html`
           <div className="kpt-stack-col">
-            <div className="ap-error" role="alert">Provider 요청에서 System prompt 를 읽지 못했습니다: ${state.why}</div>
+            <div className="ap-error" role="alert">제공자 요청에서 System prompt를 읽지 못했습니다: ${state.why}</div>
             <div>
               <button
                 type="button"
@@ -1192,7 +1192,7 @@ function ProviderSystemPromptFallback({
             프롬프트 캡처 이전 턴이라 이 턴의 마지막 Provider 요청(#${sysPart.index} System prompt · ${sysPart.bytes.toLocaleString('en-US')} bytes)에서 복원해 표시합니다.
           </div>
           ${state.text === ''
-            ? html`<div className="kp-empty">이 턴의 system prompt 가 비어 있습니다.</div>`
+            ? html`<div className="kp-empty">이 턴의 system prompt가 비어 있습니다.</div>`
             : html`<pre className="mono kpt-pre" data-testid="keeper-prompt-system-fallback">${state.text}</pre>`}
         </div>
       `
@@ -1447,7 +1447,7 @@ export function KeeperPromptView({
           </div>
         `}
         ${showUnreported && html`
-          <div className="kp-empty">서버가 이 Keeper 의 프롬프트를 알려 주지 않았습니다${effectiveIndexObs.reason ? `: ${effectiveIndexObs.reason}` : '.'}</div>
+          <div className="kp-empty">서버가 이 Keeper의 프롬프트를 알려 주지 않았습니다${effectiveIndexObs.reason ? `: ${effectiveIndexObs.reason}` : '.'}</div>
         `}
 
         ${timeline.length > 0 && activeTurn !== null && html`
@@ -1484,7 +1484,7 @@ export function KeeperPromptView({
           `}
           ${activeTurn.indexEntry === null && html`
             <div className="kp-empty" data-testid="keeper-prompt-turn-uncaptured">
-              Turn #${activeTurn.absoluteTurn} 은 프롬프트 캡처가 저장되기 전 턴입니다. 컨텍스트 수치, Turn Record 블록 요약·다이제스트 차이, Provider 요청을 확인할 수 있습니다.
+              Turn #${activeTurn.absoluteTurn}은 프롬프트 캡처가 저장되기 전 턴입니다. 컨텍스트 수치, Turn Record 블록 요약·다이제스트 차이, 제공자 요청을 확인할 수 있습니다.
             </div>
           `}
 
@@ -1554,13 +1554,13 @@ export function KeeperPromptView({
                   data-testid="keeper-prompt-open-provider"
                   onClick=${() => setView('provider')}
                 >
-                  Provider 요청 메시지 보기 →
+                  제공자 요청 메시지 보기 →
                 </button>
               `}
             </div>
           `}
           ${view === 'system' && capture !== null && (capture.system_prompt === null
-            ? html`<div className="kp-empty">이 턴은 system prompt 를 남기지 않았습니다.</div>`
+            ? html`<div className="kp-empty">이 턴은 system prompt를 남기지 않았습니다.</div>`
             : html`<pre className="mono kpt-pre" data-testid="keeper-prompt-system">${capture.system_prompt}</pre>`)}
           ${view === 'system' && activeTurn.indexEntry === null && activeTurnRef !== null && html`
             <${ProviderSystemPromptFallback}
@@ -1602,7 +1602,7 @@ export function KeeperPromptTab({
         <section className="kp-scroll-pane" data-keeper-tab="prompt" aria-label=${resolveCopy(KEEPER_SEGMENT_COPY.prompt)}>
           <div className="kp-card" data-testid="keeper-prompt-owner-only" role="status">
             <h3>${resolveCopy(KEEPER_SEGMENT_COPY.prompt)}</h3>
-            <p>개인 Keeper 가 받은 프롬프트와 Provider 요청은 소유자 전용입니다.</p>
+            <p>개인 Keeper가 받은 프롬프트와 제공자 요청은 소유자 전용입니다.</p>
           </div>
         </section>
       `
@@ -1621,7 +1621,7 @@ export function KeeperPromptTab({
       <section className="kp-scroll-pane" data-keeper-tab="prompt" aria-label=${resolveCopy(KEEPER_SEGMENT_COPY.prompt)}>
         <div className="kp-card" data-testid="keeper-prompt-admin-locked" role="status">
           <h3>${resolveCopy(KEEPER_SEGMENT_COPY.prompt)}</h3>
-          <p>Keeper 가 받은 프롬프트와 Provider 요청은 관리자 세션에서 볼 수 있습니다.</p>
+          <p>Keeper가 받은 프롬프트와 제공자 요청은 관리자 세션에서 볼 수 있습니다.</p>
         </div>
       </section>
     `

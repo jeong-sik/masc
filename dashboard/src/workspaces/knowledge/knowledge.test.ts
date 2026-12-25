@@ -1456,7 +1456,7 @@ describe('workspaces/knowledge', () => {
 
     // First mutation sends the original CAS values and returns the latest page in the same response.
     const saveBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('CAS 저장'),
+      b.textContent?.trim() === '저장',
     ) as HTMLButtonElement
     saveBtn.click()
     await flushUi()
@@ -1468,7 +1468,7 @@ describe('workspaces/knowledge', () => {
     })
 
     // Conflict recovery UI shows diff between server v2 and local draft
-    expect(container.textContent).toContain('409 conflict_cas')
+    expect(container.querySelector('.kn-conflict-box')).not.toBeNull()
     expect(container.querySelector('.kn-diff-box')!.textContent).toContain('Server Updated Line 2')
     expect(container.querySelector('.kn-diff-box')!.textContent).toContain('My Local Line 2')
 
@@ -1762,7 +1762,7 @@ describe('workspaces/knowledge', () => {
     ) as HTMLButtonElement
     conflictsTab.click()
     await flushUi(2)
-    expect(container.textContent).toContain('읽기 전용 충돌 검사기')
+    expect(container.textContent).toContain('읽기 전용 충돌 비교')
     expect(container.textContent).toContain('Port is 8935')
     expect(container.textContent).toContain('Port is 8080')
 
@@ -2676,7 +2676,7 @@ describe('workspaces/knowledge', () => {
 
     // As it is first drawn, before anything is read: the artifact, on its way.
     expect(container.querySelector('.md-split')!.getAttribute('data-pane')).toBe('detail')
-    expect(container.querySelector('.md-detail')!.textContent).toContain('아티팩트 본문 불러오는 중…')
+    expect(container.querySelector('.md-detail')!.textContent).toContain('산출물 본문 불러오는 중…')
 
     await flushUi()
     expect(container.querySelector('.md-split')!.getAttribute('data-pane')).toBe('detail')
@@ -2834,7 +2834,7 @@ describe('workspaces/knowledge', () => {
 
       expect(container.querySelector('.md-split')!.getAttribute('data-pane')).toBe('detail')
       const absent = detail().querySelector('[data-testid="linked-item-absent"]')
-      expect(absent?.textContent?.replace(/\s+/g, ' ').trim()).toBe(`이 링크가 가리키는 아티팩트(${gone})가 목록에 없습니다.`)
+      expect(absent?.textContent?.replace(/\s+/g, ' ').trim()).toBe(`이 링크가 가리키는 산출물(${gone})가 목록에 없습니다.`)
       expect(detail().querySelector('[role="alert"]')).not.toBeNull()
       expect(detail().textContent).not.toContain('First report')
       expect(selectedRows()).toHaveLength(0)

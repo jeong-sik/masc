@@ -39,13 +39,13 @@ export function standingStateLabel(state: StandingState): string {
     case 'blocked_account':
       return '막힘 (계정)'
     case 'deferred':
-      return '뒤로 밀림'
+      return '휴식 중'
     case 'blocked':
       return '막힘'
     case 'verified':
       return '확인됨'
     case 'unverified':
-      return '성공 기록 없음'
+      return '미확인'
   }
 }
 
@@ -54,9 +54,9 @@ export function standingStateLabel(state: StandingState): string {
 export function standingCauseLabel(cause: StandingCause, state: StandingState): string {
   switch (cause) {
     case 'rate':
-      return '분당·동시성'
+      return '요청 속도 한도'
     case 'window':
-      return '사용 창'
+      return '사용량 한도'
     case 'payment':
       return '결제'
     case 'credential':
@@ -81,7 +81,7 @@ function untilByLabel(untilBy: 'provider' | 'masc'): string {
     case 'provider':
       return '제공자가 밝힌 시각'
     case 'masc':
-      return 'MASC 가 정한 시각'
+      return 'MASC가 정한 시각'
   }
 }
 
@@ -181,7 +181,7 @@ export function standingDetail(
       const parts = [cause ?? '원인 모름']
       if (standing.until !== null) {
         const by = standing.until_by === null ? '' : ` (${untilByLabel(standing.until_by)})`
-        parts.push(`${formatQuotaInstant(standing.until, nowUnix)} 까지 다른 계정 먼저${by}`)
+        parts.push(`${formatQuotaInstant(standing.until, nowUnix)}에 다시 사용 가능합니다${by}`)
       }
       return parts.join(' · ')
     }

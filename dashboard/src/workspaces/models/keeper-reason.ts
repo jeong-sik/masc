@@ -172,7 +172,7 @@ function doubtWords(outlook: Outlook | null): string | null {
       )
     case 'unknown':
       return say(
-        '이 화면이 상태를 모르는 계정이 있어서 답이 올지 알 수 없습니다. 화면을 새로 고치세요.',
+        '상태를 알 수 없는 계정이 있어 응답 여부를 확인할 수 없습니다. 화면을 새로고침하세요.',
         'This page does not know the state of an account, so whether there will be an answer cannot be told. Reload the page.',
       )
   }

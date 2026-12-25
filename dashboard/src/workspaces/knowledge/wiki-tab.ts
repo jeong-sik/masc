@@ -481,7 +481,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
     if (!canManageWorkspaceContent(authSession.peek())) return
     const { summary, source } = page.frontmatter
     if (summary === null || source === null) {
-      setSaveFeedback({ kind: 'err', message: '이 응답에는 summary 와 source 가 없어 편집할 수 없습니다.' })
+      setSaveFeedback({ kind: 'err', message: '이 응답에는 summary와 source가 없어 편집할 수 없습니다.' })
       return
     }
     const draft = createDraftFromPage(page, summary, source)
@@ -740,7 +740,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
           onChange=${(event: SyntheticEvent) => setLeftView((event.currentTarget as HTMLSelectElement).value as WikiLeftView)}>
           <option value="pages">문서 (${pageCount})</option>
           ${canReadDiagnostics && html`<option value="lint">Lint (${wikiIndex?.lint.totalFindings ?? '—'})</option>`}
-          ${canReadDiagnostics && html`<option value="log">Log</option>`}
+          ${canReadDiagnostics && html`<option value="log">변경 이력</option>`}
         </select>
         <div className="kn-actions">
           ${!editLocked && html`<button type="button" className=${createFace.className} aria-label=${newPageWaits ? `${createFace.ariaLabel} · 저장되지 않은 초안` : createFace.ariaLabel} data-unsaved=${newPageWaits ? 'true' : undefined} data-opens-detail onClick=${startNewPage}>${createFace.content}</button>`}
@@ -867,7 +867,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
               </h2>
               ${!creatingNew && expectedSha && html`
                 <div className="mono kn-sub-id">
-                  CAS Lock: rev ${expectedRev ?? '없음'} · sha256 ${expectedSha.slice(0, 12)}…
+                  리비전 잠금: rev ${expectedRev ?? '없음'} · sha256 ${expectedSha.slice(0, 12)}…
                 </div>
               `}
             </div>
@@ -878,7 +878,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
                 disabled=${saving || mediaComposer.uploading}
                 onClick=${() => void submitSave()}
               >
-                ${saving ? '저장 중…' : mediaComposer.uploading ? '업로드 완료 대기…' : 'CAS 저장'}
+                ${saving ? '저장 중…' : mediaComposer.uploading ? '업로드 완료 대기…' : '저장'}
               </button>
               <button
                 type="button"
@@ -896,9 +896,9 @@ function WikiTabContentBody(props: WikiTabContentProps) {
           `}
 
           ${casConflict && html`
-            <section className="kn-section kn-conflict-box" role="alert" aria-label="409 CAS 충돌 복구">
+            <section className="kn-section kn-conflict-box" role="alert" aria-label="동시 편집 충돌 복구 (409)">
               <div className="kn-section-head">
-                <strong className="kn-conflict-title">409 conflict_cas — 동시 편집 충돌 감지</strong>
+                <strong className="kn-conflict-title">동시 편집 충돌 감지 (409)</strong>
                 <span className="mono kn-sub-id">
                   서버 최신 rev ${casConflict.serverPage.frontmatter.revision} · ${casConflict.serverPage.sha256.slice(0, 10)}…
                 </span>

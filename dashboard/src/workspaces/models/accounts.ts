@@ -56,7 +56,7 @@ export function Accounts({ linked }: {
       </div>
       ${folded.length > 0 && html`
         <button type="button" className="mdl-fold" aria-expanded=${all ? 'true' : 'false'} onClick=${() => setAll(!all)}>
-          ${all ? say('쓰지 않는 서비스 접기', 'Hide the services nothing uses') : say(`쓰지 않는 서비스 ${folded.length}개 보기`, `Show ${counted(folded.length, 'service')} nothing uses`)}
+          ${all ? say('쓰지 않는 제공자 접기', 'Hide the services nothing uses') : say(`쓰지 않는 제공자 ${folded.length}개 보기`, `Show ${counted(folded.length, 'service')} nothing uses`)}
         </button>
       `}
     </section>

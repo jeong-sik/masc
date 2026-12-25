@@ -209,7 +209,7 @@ export function permissionWords(name: string): string {
 export function toolAnswerWords(check: ToolCheck): string {
   switch (check.answer) {
     case 'allowed':
-      return `사용 가능합니다. 필요한 권한은 ${check.permission ?? '-'} 입니다.`
+      return `사용 가능합니다. 필요한 권한은 ${check.permission ?? '-'}입니다.`
     case 'outside_role':
       return `사용할 수 없습니다. 현재 역할에 ${check.permission ?? '-'} 권한이 없습니다.`
     case 'outside_permission_set': {

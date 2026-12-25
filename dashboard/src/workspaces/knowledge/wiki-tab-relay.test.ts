@@ -736,7 +736,7 @@ describe('WikiTab Relay index', () => {
 
     await mount()
     const edit = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent?.includes('CAS 편집'))!
+      .find((button) => button.textContent?.trim() === '편집')!
     act(() => edit.click())
     await settle()
     const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')!
@@ -746,7 +746,7 @@ describe('WikiTab Relay index', () => {
     })
     await settle()
     const save = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent?.includes('CAS 저장'))!
+      .find((button) => button.textContent?.trim() === '저장')!
     act(() => save.click())
     await settle()
     expect(saveCalls).toBe(1)
@@ -797,7 +797,7 @@ describe('WikiTab Relay index', () => {
 
     await mount()
     const editButton = () => [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent?.includes('CAS 편집'))!
+      .find((button) => button.textContent?.trim() === '편집')!
     act(() => editButton().click())
     await settle()
     const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')!
@@ -807,7 +807,7 @@ describe('WikiTab Relay index', () => {
     })
     await settle()
     const save = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent?.includes('CAS 저장'))!
+      .find((button) => button.textContent?.trim() === '저장')!
     act(() => save.click())
     await settle()
 
@@ -897,7 +897,7 @@ describe('WikiTab Relay index', () => {
     })
     await settle()
     const save = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent?.includes('CAS 저장'))!
+      .find((button) => button.textContent?.trim() === '저장')!
     act(() => save.click())
     await settle()
     expect(container.querySelector('.kn-conflict-box')).not.toBeNull()
@@ -1001,7 +1001,7 @@ describe('WikiTab Relay index', () => {
     const detailReadsBeforeSave = detailCalls
     const searchReadsBeforeSave = searchCalls
     const edit = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent?.includes('CAS 편집'))!
+      .find((button) => button.textContent?.trim() === '편집')!
     act(() => edit.click())
     await settle()
     const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')!
@@ -1011,7 +1011,7 @@ describe('WikiTab Relay index', () => {
     })
     await settle()
     const save = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent?.includes('CAS 저장'))!
+      .find((button) => button.textContent?.trim() === '저장')!
     act(() => save.click())
     await settle()
 

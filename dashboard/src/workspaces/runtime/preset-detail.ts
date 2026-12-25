@@ -337,7 +337,7 @@ function Overrides({ preset, catalog }: { preset: PresetSnapshot; catalog: Promp
     </${Section}>
     ${catalog === null && html`
       <div role="status" data-testid="preset-clears-unknown" style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>
-        지금 쓰는 override 를 아직 읽지 못해서, 복원하면 어떤 override 가 지워지는지 알 수 없습니다.
+        지금 쓰는 override를 아직 읽지 못해서, 복원하면 어떤 override가 지워지는지 알 수 없습니다.
       </div>
     `}
     ${cleared.length > 0 && html`
@@ -372,19 +372,19 @@ function Body({ show, catalog }: { show: PresetShow; catalog: PromptCatalog | nu
       `)}
     </${Section}>
     <${Section} title="Runtime 배정" count=${preset.assignments.length}>
-      <div style=${noteStyle}>복원하면 runtime.toml 의 배정을 이 목록으로 맞춥니다. 여기 없는 Keeper 의 배정은 삭제합니다.</div>
+      <div style=${noteStyle}>복원하면 runtime.toml의 배정을 이 목록으로 맞춥니다. 여기 없는 Keeper의 배정은 삭제합니다.</div>
       <div style=${{ display: 'grid', gridTemplateColumns: 'minmax(8rem, max-content) 1fr', gap: 'var(--sp-0) var(--sp-3)', fontSize: 'var(--fs-12)' }}>
         ${preset.assignments.map(a => html`<${Fragment} key=${a.keeper}><span className="mono">${a.keeper}</span><span className="mono" style=${{ overflowWrap: 'anywhere' }}>${a.runtime}</span><//>`)}
       </div>
     </${Section}>
     <${Section} title="내부 작업" count=${preset.lanes.length}>
-      <div style=${noteStyle}>여기 없는 작업은 복원하면 설정을 지워 기본으로 돌아갑니다. Add-on 의 작업은 그대로 둡니다.</div>
+      <div style=${noteStyle}>여기 없는 작업은 복원하면 설정을 지워 기본으로 돌아갑니다. Add-on의 작업은 그대로 둡니다.</div>
       ${preset.lanes.map(l => html`
         <div key=${l.job} data-testid="preset-job" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-0)', fontSize: 'var(--fs-12)' }}>
           <div style=${{ display: 'flex', gap: 'var(--sp-1)', alignItems: 'center', flexWrap: 'wrap' }}>
             <span className="mono">${l.job}</span>
             <${Chip} tone=${l.enabled ? 'ok' : 'neutral'}>${l.enabled ? '켜짐' : '꺼짐'}</${Chip}>
-            ${l.max_output_tokens !== null && html`<${Chip} tone="neutral">답 길이 ${l.max_output_tokens} 토큰</${Chip}>`}
+            ${l.max_output_tokens !== null && html`<${Chip} tone="neutral">출력 길이 ${l.max_output_tokens} 토큰</${Chip}>`}
           </div>
           ${l.steps === null
             ? html`<div style=${noteStyle}>기본 순서를 따릅니다.</div>`
@@ -400,7 +400,7 @@ function Body({ show, catalog }: { show: PresetShow; catalog: PromptCatalog | nu
 }
 
 const LACK_WORDS: Record<NonNullable<JobBackToDefault['lacks']>, string> = {
-  OUTPUT_LIMIT: '답 길이 한도가 없어 돌지 않습니다.',
+  OUTPUT_LIMIT: '출력 길이 한도가 없어 돌지 않습니다.',
   MODEL: '따를 기본 순서가 없어 돌지 않습니다.',
   ABLE_ACCOUNT: '기본 순서에 이 일을 할 수 있는 계정이 없어 돌지 않습니다.',
 }
@@ -497,11 +497,11 @@ export function PresetDetail({ name, catalog, promptDrafts, canEdit, busy, onRes
           <div className="ap-inline-panel" data-testid="preset-restore-confirm" role="alert">
             <div style=${noteStyle}>
               지금 상태를 <span className="mono">${AUTOSAVE_PRESET}</span>에 저장하고(이전 <span className="mono">${AUTOSAVE_PRESET}</span>는 덮어씁니다) <span className="mono">${name}</span>을 적용합니다.
-              프롬프트 override, Runtime 배정, 내부 작업은 이 프리셋대로 맞추고, Keeper instructions 는 각 Keeper 를 다시 올릴 때 적용됩니다.
+              프롬프트 override, Runtime 배정, 내부 작업은 이 프리셋대로 맞추고, Keeper instructions는 각 Keeper를 다시 올릴 때 적용됩니다.
               ${show !== null && html`<${JobsBackToDefault} jobs=${show.jobs_back_to_default} />`}
-              ${isAutosave && html`<div>Keeper instructions 는 이 프리셋에 있는 것만 다시 씁니다. 마지막 복원이 새로 준 instructions 는 남습니다.</div>`}
+              ${isAutosave && html`<div>Keeper instructions는 이 프리셋에 있는 것만 다시 씁니다. 마지막 복원이 새로 준 instructions는 남습니다.</div>`}
               ${promptDrafts.length > 0 && html`
-                <div data-testid="preset-restore-drafts">「공유 프롬프트」 화면에서 저장하지 않은 초안 ${promptDrafts.length}개는 그대로 남습니다(<span className="mono">${promptDrafts.join(', ')}</span>). 복원한 뒤 그 초안을 저장하면 복원한 override 를 덮어씁니다.</div>
+                <div data-testid="preset-restore-drafts">「공유 프롬프트」 화면에서 저장하지 않은 초안 ${promptDrafts.length}개는 그대로 남습니다(<span className="mono">${promptDrafts.join(', ')}</span>). 복원한 뒤 그 초안을 저장하면 복원한 override를 덮어씁니다.</div>
               `}
             </div>
             <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>

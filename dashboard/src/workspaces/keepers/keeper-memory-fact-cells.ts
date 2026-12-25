@@ -114,7 +114,7 @@ export function FactLineageCell(props: {
       basisTone = 'ok'
       break
     case 'observed_board':
-      basisBadge = '보드'
+      basisBadge = 'Board'
       basisTone = 'ok'
       break
     case 'derived':

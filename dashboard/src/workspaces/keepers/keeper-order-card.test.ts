@@ -100,7 +100,7 @@ it('leads to the Models screen while there is no order, and offers to read again
   vi.stubGlobal('fetch', vi.fn(async () => json({ errors: [{ message: 'no settings' }] })))
   const failed = render(html`<${KeeperOrderCard} keeperName="planner" />`)
   expect((await failed.findByRole('alert')).textContent).toContain('no settings')
-  expect(failed.getByRole('button', { name: '다시 읽기' })).toBeTruthy()
+  expect(failed.getByRole('button', { name: '다시 불러오기' })).toBeTruthy()
 })
 
 it('says that the server refuses the settings above the way to a first order, and what answered last', async () => {

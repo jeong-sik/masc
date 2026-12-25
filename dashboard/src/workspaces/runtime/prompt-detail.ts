@@ -77,7 +77,7 @@ export function PromptDetail({ prompt: { entry, name, about, usedFrom }, canEdit
       `}
       ${entry.authoring_issues.map(issue => html`
         <div key=${`${issue.source_file}:${issue.value}`} role="alert" className="ap-error">
-          ${issue.source_file} 의 ${issue.field} 값 「${issue.value}」을 읽지 못했습니다.
+          ${issue.source_file}의 ${issue.field} 값 「${issue.value}」을 읽지 못했습니다.
         </div>
       `)}
 

@@ -182,7 +182,7 @@ describe('the item the Inbox shows', () => {
     tools = ['build', 'deploy']
     await reread()
     holdDecision()
-    fireEvent.change(within(document.body).getByLabelText('워크스페이스 Gate 모드'), { target: { value: 'auto_judge' } })
+    fireEvent.change(within(document.body).getByLabelText('작업 공간 Gate 모드'), { target: { value: 'auto_judge' } })
     await settle()
     expect(decided).toEqual([{ mode: 'auto_judge' }])
     expect(over()).not.toBeNull()

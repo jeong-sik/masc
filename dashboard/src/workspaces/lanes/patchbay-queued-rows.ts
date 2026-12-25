@@ -29,23 +29,23 @@ export function summarizeQueuedRows(waiting: readonly PatchbayCableWaiting[]): Q
  * The queue lets go of a row only when the turn that took it ends. So "in the queue" covers a row no turn has
  * taken and a row a running turn is reading, and the words here are true of both.
  */
-const UNTIL_TURN_ENDS = '턴이 끝나야 그 턴이 받은 사건이 큐에서 빠집니다.'
+const UNTIL_TURN_ENDS = '턴이 끝나야 그 턴이 받은 사건이 대기열에서 빠집니다.'
 
 export const QUEUED_ROWS_TEXT = {
-  inQueue: 'Keeper 큐에 남음',
+  inQueue: 'Keeper 대기열에 남음',
   untilTurnEnds: UNTIL_TURN_ENDS,
-  hint: `케이블이 전한 사건이 Keeper 큐에 남아 있습니다. ${UNTIL_TURN_ENDS}`,
+  hint: `케이블이 전한 사건이 Keeper 대기열에 남아 있습니다. ${UNTIL_TURN_ENDS}`,
 } as const
 
 /** `큐에 남은 사건 2건 · 3시간 전부터`, said beside the module that receives the rows. */
 export function queuedRowsText(summary: QueuedRowsSummary, nowSec: number): string {
   const since = formatRelativeTimeKo(summary.since, nowSec)
-  return `큐에 남은 사건 ${summary.count}건${since === null ? '' : ` · ${since}부터`}`
+  return `대기열에 남은 사건 ${summary.count}건${since === null ? '' : ` · ${since}부터`}`
 }
 
 /** The log shows only its newest lines; an older line of the cable can still have a row in a queue. */
 export function queuedBeyondLogText(count: number): string {
-  return `기록에 보이지 않는 사건 ${count}건도 Keeper 큐에 남아 있습니다.`
+  return `기록에 보이지 않는 사건 ${count}건도 Keeper 대기열에 남아 있습니다.`
 }
 
 /** Rows whose receiving module is not drawn on a stage of the flow row. */
@@ -55,5 +55,5 @@ export function queuedElsewhereText(word: string): string {
 
 /** Says whose queue could not be read, so a missing mark is not read as "taken". */
 export function unreadQueuesText(keeperNames: readonly string[]): string {
-  return `큐를 읽지 못한 Keeper 가 있어 큐에 남은 사건이 빠졌을 수 있습니다: ${keeperNames.join(', ')}`
+  return `대기열을 읽지 못한 Keeper가 있어 대기열에 남은 사건이 빠졌을 수 있습니다: ${keeperNames.join(', ')}`
 }

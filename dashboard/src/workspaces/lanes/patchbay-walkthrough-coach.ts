@@ -45,7 +45,7 @@ export function WalkthroughCoach(props: WalkthroughCoachProps) {
       data-testid="pb-walkthrough-coach"
       data-track-id=${track.id}
       data-done=${allDone ? 'true' : 'false'}
-      aria-label="패치베이 따라해보기 안내"
+      aria-label="Patchbay 따라해보기 안내"
     >
       <div className="pb-wt-top">
         <div className="pb-wt-head">

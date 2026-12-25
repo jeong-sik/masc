@@ -22,7 +22,7 @@ const SLACK_POLICY_META: Readonly<Record<SlackTriggerPolicyMode, PolicyScenarioM
   },
   mention_only: {
     tag: '미리보기 · @멘션만 응답',
-    foot: '이미 대화 중인 스레드라도 @keeper 를 직접 부르지 않으면 답장하지 않습니다.',
+    foot: '이미 대화 중인 스레드라도 @keeper를 직접 부르지 않으면 답장하지 않습니다.',
   },
   all: {
     tag: '미리보기 · 모든 글 응답',

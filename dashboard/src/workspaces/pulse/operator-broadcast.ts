@@ -165,7 +165,7 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
         panelClass="max-h-[90dvh] min-w-0 w-full max-w-lg overflow-auto break-keep [overflow-wrap:anywhere] rounded-[var(--r-2)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 shadow-[var(--shadow-3)]"
       >
         <h2 id=${titleId} className="text-base font-semibold">Keeper 방송</h2>
-        <p id=${descriptionId} className="mt-1 text-sm text-[var(--fg-2)]">이 작업공간의 Keeper에게 운영자 이름으로 보냅니다.</p>
+        <p id=${descriptionId} className="mt-1 text-sm text-[var(--fg-2)]">이 작업 공간의 Keeper에게 운영자 이름으로 보냅니다.</p>
         ${preview ? html`
           ${!result && html`<p className="mt-3">보낼 내용</p>`}
           <p ref=${previewText} tabIndex=${-1} className=${result

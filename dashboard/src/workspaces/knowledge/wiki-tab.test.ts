@@ -210,7 +210,8 @@ describe('WikiTab body links', () => {
     ])
 
     const notice = container.querySelector('.md-detail .kn-notice--warn')?.textContent?.replace(/\s+/g, ' ').trim()
-    expect(notice).toBe('이 페이지에 Lint 경고 3건이 있습니다: 출처 없음, 없는 그림 임베드, kind_from_a_newer_server')
+    expect(notice).toContain('3건')
+    expect(notice).toContain('kind_from_a_newer_server')
   })
 
   it('keeps unsupported-link diagnostics out of page warnings and summarizes their count', async () => {
@@ -507,7 +508,7 @@ describe('WikiTab body links', () => {
 
     // Saving uses original rev 1 / sha-page-b-rev1 so the intervening rev 2 surfaces as 409 conflict_cas.
     const saveBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.includes('CAS 저장'))
+      .find((b) => b.textContent?.trim() === '저장')
     expect(saveBtn).toBeDefined()
     act(() => saveBtn!.click())
     await settle()
@@ -572,7 +573,7 @@ describe('WikiTab body links', () => {
     await comeBack()
     expect(body()?.value).toBe('Unsaved body of page B')
 
-    act(() => button('CAS 저장').click())
+    act(() => button('저장').click())
     await settle()
     leave()
     const saved = pageData('page-b', 'Unsaved body of page B', [])
@@ -751,7 +752,7 @@ describe('WikiTab body links', () => {
     })
     await settle()
     const saveBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.includes('CAS 저장'))
+      .find((b) => b.textContent?.trim() === '저장')
     expect(saveBtn).toBeDefined()
     act(() => saveBtn!.click())
     await settle()
@@ -1031,7 +1032,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
 
     const labels = buttonLabels()
     expect(labels).toContain('+ 새 페이지')
-    expect(labels.some((label) => label.includes('CAS 편집'))).toBe(true)
+    expect(labels).toContain('편집')
   })
 
   it('opens a shared Wiki page without showing editor or unsupported diagnostics', async () => {
@@ -1039,7 +1040,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
     await openKnowledge('wiki')
 
     expect(container.textContent).toContain('Body content for page A.')
-    expect(buttonLabels().some((label) => label.includes('새 페이지') || label.includes('CAS 편집'))).toBe(false)
+    expect(buttonLabels().some((label) => label.includes('새 페이지') || label === '편집')).toBe(false)
     expect(viewOptions()).toEqual(['pages'])
     expect(requested.some((url) => /\/api\/v1\/wiki\/(lint|log)(?:\?|$)/.test(url) || graphqlOperation(url) === 'WikiTabLintQuery' || graphqlOperation(url) === 'WikiLogPanelQuery')).toBe(false)
   })

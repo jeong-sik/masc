@@ -17,8 +17,8 @@ function lackOf({ followsDefault, lacks }: ModelJob): Gap | null {
   switch (lacks) {
     case 'OUTPUT_LIMIT':
       return {
-        says: say('지금은 돌지 않습니다. 답 길이 한도를 적으면 돕니다.', 'It does not run now. It will once its answers have a limit.'),
-        act: { fills: 'length', words: { ko: '답 길이 정하기', en: 'Set the length' } },
+        says: say('지금은 돌지 않습니다. 출력 길이 한도를 적으면 돕니다.', 'It does not run now. It will once its output length has a limit.'),
+        act: { fills: 'length', words: { ko: '출력 길이 정하기', en: 'Set output length' } },
       }
     case 'MODEL':
       return {
@@ -39,7 +39,7 @@ function lackOf({ followsDefault, lacks }: ModelJob): Gap | null {
       const unnamed: '%future added value' = lacks
       void unnamed
       return {
-        says: say('이 화면이 모르는 까닭으로 돌지 않습니다. 화면을 새로 고치세요.', 'It does not run, for a reason this page does not know. Reload the page.'),
+        says: say('알 수 없는 원인으로 실행되지 않습니다. 화면을 새로고침하세요.', 'It does not run, for a reason this page does not know. Reload the page.'),
         act: null,
       }
     }

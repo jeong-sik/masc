@@ -122,7 +122,7 @@ export function KeeperSharePicker({ read, except, chosen, onChange }: KeeperShar
       <legend>같이 쓸 Keeper</legend>
       ${state.kind === 'failed' && html`
         <span className="kp-identity-account-problem" role="alert">Keeper 목록을 읽지 못했습니다 · ${state.problem}</span>
-        <button type="button" className="btn-ghost" onClick=${again}>목록 다시 읽기</button>
+        <button type="button" className="btn-ghost" onClick=${again}>목록 다시 불러오기</button>
       `}
       ${state.kind === 'reading' && html`<span className="kp-identity-account-hint" role="status">Keeper 목록을 읽는 중…</span>`}
       ${state.kind === 'read' && open.size === 0 && html`<span className="kp-identity-account-hint">더할 수 있는 Keeper가 없습니다.</span>`}

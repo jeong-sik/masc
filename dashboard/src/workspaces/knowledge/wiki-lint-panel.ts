@@ -140,7 +140,7 @@ export function WikiLintPanel(props: { readonly onSelectPage: (slug: string) => 
   const lint = useWikiRead<WikiTabLintQuery>(wikiTabLintQuery, NO_VARIABLES)
   return html`
     <div className="kn-detail-pad kn-scroll-pad">
-      <h3 className="kn-section-title">Wiki Lint Findings</h3>
+      <h3 className="kn-section-title">Wiki 린트 결과</h3>
       <${WikiAnswer}
         label="Lint 보고서"
         read=${lint}

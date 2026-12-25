@@ -58,7 +58,7 @@ export function causeOf({ cause }: Pick<FeedTurn, 'cause'>): Cause {
       }
     case 'KeeperTurnBoardCause':
       return {
-        kind: 'post', thread: 'post:' + cause.postId, words: '보드 글 · ' + (cause.post?.title ?? cause.postId),
+        kind: 'post', thread: 'post:' + cause.postId, words: 'Board 글 · ' + (cause.post?.title ?? cause.postId),
         path: entityPath(ROUTE.knowledgeBoard, cause.postId),
       }
     case 'KeeperTurnOtherCause': {

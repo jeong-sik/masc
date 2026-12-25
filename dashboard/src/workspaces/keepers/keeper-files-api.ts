@@ -75,7 +75,7 @@ export function decodeTreeLevel(raw: unknown): readonly FilesTreeNode[] {
 export function decodeFileRead(raw: unknown): FilesFileRead {
   const rec = expectWireRecord(raw, FILE_CONTEXT)
   if (rec['ok'] !== true) {
-    throw new Error(`${FILE_CONTEXT}: ok 가 true 가 아닌 답입니다.`)
+    throw new Error(`${FILE_CONTEXT}: ok가 true가 아닌 응답입니다.`)
   }
   return {
     content: expectRequiredStringField(rec, 'content', FILE_CONTEXT),
@@ -134,7 +134,7 @@ export function loadFile(
 function sandboxUnreadable(error: ApiError): string | null {
   if (error.code === SERVER_BOOTING_CODE) return error.message
   if (error.status === 503) {
-    return 'Keeper 의 sandbox 가 떠 있지 않거나 닿지 않습니다. Keeper 가 turn 을 돌면 다시 읽을 수 있습니다.'
+    return 'Keeper의 샌드박스가 떠 있지 않거나 닿지 않습니다. Keeper가 턴을 돌면 다시 읽을 수 있습니다.'
   }
   return null
 }
@@ -158,7 +158,7 @@ export function fileFailureText(error: ApiError): string {
 }
 
 /** The text a 404 leaves behind as `absent`, said for what was read. */
-export const TREE_ABSENT_TEXT = '이 Keeper 의 작업 폴더를 찾지 못했습니다.'
+export const TREE_ABSENT_TEXT = '이 Keeper의 작업 폴더를 찾지 못했습니다.'
 export const FILE_ABSENT_TEXT = '파일이 없습니다.'
 
 /* --- which files a language server answers about ----------------------- */

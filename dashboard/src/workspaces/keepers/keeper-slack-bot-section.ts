@@ -105,7 +105,7 @@ function SlackBotSectionBody({ keeperName, routeSection }: KeeperSlackBotSection
 
   const saved = () => {
     setFormOpen(false)
-    const text = `${keeperName} 전용 Slack 봇을 저장했습니다. Slack 이 두 토큰을 확인했고 연결을 시작했습니다.`
+    const text = `${keeperName} 전용 Slack 봇을 저장했습니다. Slack이 두 토큰을 확인했고 연결을 시작했습니다.`
     setFeedback({ kind: 'ok', text })
     pushShellToast(`${keeperName} 전용 Slack 봇을 저장하고 연결을 시작했습니다.`, 'success')
   }
@@ -186,7 +186,7 @@ function SlackBotSectionBody({ keeperName, routeSection }: KeeperSlackBotSection
 
       ${confirmingRemove && html`
         <div className="ap-inline-panel ap-inline-panel--err" data-testid="keeper-slack-bot-remove-confirm">
-          <span>제거하면 토큰 파일을 지우고 연결을 끊습니다. ${keeperName}는 Slack 에서 더 답하지 않습니다.</span>
+          <span>제거하면 토큰 파일을 지우고 연결을 끊습니다. ${keeperName}는 Slack에서 더 답하지 않습니다.</span>
           <div className="ap-acct-actions">
             <button type="button" className="btn-primary ap-danger-solid" data-action="confirm-remove"
               disabled=${removing} onClick=${() => { void remove() }}>

@@ -189,7 +189,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     fireEvent.click(view.getByRole('button', { name: '← 기억 목록으로' }))
     await vi.waitFor(() => expect(document.activeElement).toBe(toMap))
     expect(titles()[0]).toBe('Latest revision')
-    fireEvent.click(reading.getByRole('button', { name: '현재 참여 키퍼순' }))
+    fireEvent.click(reading.getByRole('button', { name: '현재 참여 Keeper순' }))
     expect(titles()).toEqual(['Active shared text', 'Active shared text'])
     expect(reading.getByText('현재 참여 2명 · alpha, beta')).toBeTruthy()
   })
@@ -694,7 +694,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     await vi.waitFor(() => expect(writersTab()).toBeDefined())
     writersTab()!.click()
 
-    const writers = () => container.querySelector('section[aria-label="Librarian Writers 상태 및 복구"]')
+    const writers = () => container.querySelector('section[aria-label="사서 기록기 상태 및 복구"]')
     await vi.waitFor(() => expect(writers()?.textContent).toContain('atlas'))
     expect(writers()?.textContent).toContain('조회 전용')
     expect([...writers()!.querySelectorAll('button')].some((button) => (
@@ -1489,18 +1489,18 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const diffTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
       .find((b) => b.textContent?.includes('바뀐 기억'))!
     diffTab.click()
-    await vi.waitFor(() => expect(container.querySelector('[aria-label="Temporal Memory Diff"]')).not.toBeNull())
+    await vi.waitFor(() => expect(container.querySelector('[aria-label="시간별 기억 변화"]')).not.toBeNull())
 
-    const updatedBtn = [...container.querySelectorAll<HTMLButtonElement>('[aria-label="Diff 유형"] button')]
-      .find((b) => b.textContent?.includes('Updated'))!
+    const updatedBtn = [...container.querySelectorAll<HTMLButtonElement>('[aria-label="변경 유형"] button')]
+      .find((b) => b.textContent?.includes('수정'))!
     updatedBtn.click()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="memory-diff-entry"]')).not.toBeNull())
 
     const entry = container.querySelector('[data-testid="memory-diff-entry"]')!
     expect(entry.textContent).toContain('Raw hex permitted')
     expect(entry.textContent).toContain('Use strict OKLCH tokens across Dashboard CSS')
-    expect(entry.textContent).toContain('Before')
-    expect(entry.textContent).toContain('After')
+    expect(entry.textContent).toContain('변경 전')
+    expect(entry.textContent).toContain('변경 후')
 
     container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-categories"]')!.click()
     await vi.waitFor(() => {

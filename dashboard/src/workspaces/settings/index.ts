@@ -937,7 +937,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
                 <div className="mono">${casConflict}</div>
               </div>
               <button type="button" className="btn-primary" onClick=${handleReloadAfterConflict}>
-                바뀐 파일 다시 읽기
+                바뀐 파일 다시 불러오기
               </button>
             </section>
           `}

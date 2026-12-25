@@ -114,7 +114,7 @@ function WiringOptions({ guided, children }: { readonly guided: boolean; readonl
     <details className="lw-advanced">
       <summary>고급 연결 · 실행 그룹과 입력 변경</summary>
       <div className="lw-stack">
-        <small>같은 그룹에 속한 플러그인은 허용된 결과를 주고받을 수 있습니다. 그룹을 옮기면 기존 연결이나 구독이 끊길 수 있습니다.</small>
+        <small>같은 그룹에 속한 Add-on은 허용된 결과를 주고받을 수 있습니다. 그룹을 옮기면 기존 연결이나 구독이 끊길 수 있습니다.</small>
         ${children}
       </div>
     </details>
@@ -291,10 +291,10 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       if (edited.error.stale) return
       if (edited.error.uneditableForm) {
         show(document)
-        setNotice({ tone: 'err', text: `enabled 를 대신 바꾸지 못했습니다(${edited.error.message}). 아래 글에서 직접 고쳐 주세요.` })
+        setNotice({ tone: 'err', text: `enabled를 대신 바꾸지 못했습니다(${edited.error.message}). 아래 글에서 직접 고쳐 주세요.` })
         return
       }
-      setNotice({ tone: 'err', text: `enabled 를 바꾸지 못했습니다: ${edited.error.message}` })
+      setNotice({ tone: 'err', text: `enabled를 바꾸지 못했습니다: ${edited.error.message}` })
       return
     }
     await save(document, edited.value)
@@ -310,10 +310,10 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       if (edited.error.stale) return
       if (edited.error.uneditableForm) {
         show(document)
-        setNotice({ tone: 'err', text: `run_id 를 대신 바꾸지 못했습니다(${edited.error.message}). 아래 글에서 직접 고쳐 주세요.` })
+        setNotice({ tone: 'err', text: `run_id를 대신 바꾸지 못했습니다(${edited.error.message}). 아래 글에서 직접 고쳐 주세요.` })
         return
       }
-      setNotice({ tone: 'err', text: `run_id 를 바꾸지 못했습니다: ${edited.error.message}` })
+      setNotice({ tone: 'err', text: `run_id를 바꾸지 못했습니다: ${edited.error.message}` })
       return
     }
     // A move the server refused keeps the name, to be sent again.
@@ -357,7 +357,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       // Record grants and non-lane_output sources are not scoped to the run's live output candidates.
       const runMoved = isLaneOutputChange(change) && document.runId !== shownRun
       if (entryMoved || runMoved) {
-        setNotice({ tone: 'err', text: `파일이 그사이 바뀌어서 ${subject} ${change.sourceId} 를 고치지 않았습니다. 바뀐 내용을 확인하고 다시 눌러 주세요.` })
+        setNotice({ tone: 'err', text: `파일이 그사이 바뀌어서 ${subject} ${change.sourceId}을(를) 고치지 않았습니다. 바뀐 내용을 확인하고 다시 눌러 주세요.` })
         return
       }
       const edited = await requestEditedText(document.sourceText, change)
@@ -387,7 +387,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const hasWebhooks = ports != null && ports.length > 0
   const showWebhooks = hasWebhooks || props.isWebhookPackage === true
   const guided = props.guided === true && !showWebhooks
-  const heading = showWebhooks ? 'Webhook 설정' : guided ? '플러그인 사용 설정' : '선언 파일'
+  const heading = showWebhooks ? 'Webhook 설정' : guided ? 'Add-on 사용 설정' : '선언 파일'
   const seenRevision = seen?.document.sourceRevision ?? null
   const effectiveInstallationId = props.installationId ?? seen?.document.installationId ?? null
 
@@ -415,8 +415,8 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
           setWebhookInventoryState('error')
           setWebhookInventoryError(
             res.value.complete
-              ? `선언 "${effectiveInstallationId}" 의 Webhook 상태를 서버 목록에서 찾지 못했습니다.`
-              : `일부 Add-on 선언 파일을 읽지 못해 "${effectiveInstallationId}" 의 Webhook 상태를 확인할 수 없습니다.`,
+              ? `선언 "${effectiveInstallationId}"의 Webhook 상태를 서버 목록에서 찾지 못했습니다.`
+              : `일부 Add-on 선언 파일을 읽지 못해 "${effectiveInstallationId}"의 Webhook 상태를 확인할 수 없습니다.`,
           )
           return
         }
@@ -522,7 +522,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
         <div className="rack-declaration-foot">
           <span className="mono">${read.fileName} · ${read.sourceRevision.slice(0, REVISION_SHOWN)}</span>
           <span style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-            <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => void openEditor()}>다시 읽기</button>
+            <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => void openEditor()}>다시 불러오기</button>
             <button type="button" className="btn-primary" disabled=${busy || !dirty} onClick=${() => void during(async () => { await save(read, draft) })}>저장</button>
           </span>
         </div>
@@ -545,19 +545,19 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       ${move !== null && html`
         <ul className="rack-declaration-move" data-testid="addon-declaration-move-effects">
           <li data-move="joins">${move.joins.length === 0
-            ? html`<span className="mono">${targetRun}</span> 는 이 모듈 혼자 있는 새 묶음이 됨`
-            : html`<span className="mono">${targetRun}</span> 에서 <span className="mono">${move.joins.join(' ')}</span> 와 같은 묶음이 됨`}</li>
-          ${move.restarts && html`<li data-move="restarts">worker 가 내려갔다가 새로 뜸</li>`}
-          ${move.inputsLost.length > 0 && html`<li data-move="inputs_lost"><span className="mono">${move.inputsLost.join(' ')}</span> 의 출력을 받는 연결이 끊김</li>`}
-          ${move.inputsGained.length > 0 && html`<li data-move="inputs_gained"><span className="mono">${move.inputsGained.join(' ')}</span> 의 출력을 받는 연결이 이어짐</li>`}
-          ${move.readersLost.length > 0 && html`<li data-move="readers_lost"><span className="mono">${move.readersLost.join(' ')}</span> 가 이 모듈의 출력을 받는 연결이 끊김</li>`}
-          ${move.readersGained.length > 0 && html`<li data-move="readers_gained"><span className="mono">${move.readersGained.join(' ')}</span> 가 이 모듈의 출력을 받는 연결이 이어짐</li>`}
+            ? html`<span className="mono">${targetRun}</span>은(는) 이 모듈 혼자 있는 새 묶음이 됨`
+            : html`<span className="mono">${targetRun}</span>에서 <span className="mono">${move.joins.join(' ')}</span>와 같은 묶음이 됨`}</li>
+          ${move.restarts && html`<li data-move="restarts">worker가 내려갔다가 새로 뜸</li>`}
+          ${move.inputsLost.length > 0 && html`<li data-move="inputs_lost"><span className="mono">${move.inputsLost.join(' ')}</span>의 출력을 받는 연결이 끊김</li>`}
+          ${move.inputsGained.length > 0 && html`<li data-move="inputs_gained"><span className="mono">${move.inputsGained.join(' ')}</span>의 출력을 받는 연결이 이어짐</li>`}
+          ${move.readersLost.length > 0 && html`<li data-move="readers_lost"><span className="mono">${move.readersLost.join(' ')}</span>이(가) 이 모듈의 출력을 받는 연결이 끊김</li>`}
+          ${move.readersGained.length > 0 && html`<li data-move="readers_gained"><span className="mono">${move.readersGained.join(' ')}</span>이(가) 이 모듈의 출력을 받는 연결이 이어짐</li>`}
           ${move.unknown.length > 0 && html`
-            <li data-move="unknown"><span className="mono">${move.unknown.join(' ')}</span> 와의 연결은 한쪽 묶음을 몰라 어떻게 되는지 말하지 못함</li>
+            <li data-move="unknown"><span className="mono">${move.unknown.join(' ')}</span>와의 연결은 한쪽 묶음을 몰라 어떻게 되는지 말하지 못함</li>
           `}
           ${props.run.subscribers.length > 0 && html`
             <li data-move="subscriptions_stay">
-              Keeper <span className="mono">${props.run.subscribers.join(' ')}</span> 의 구독은 떠나는 묶음을 가리킨 채 남음 · 옮긴 뒤 모듈 상세의 끊긴 구독에서 옮기거나 지울 수 있음
+              Keeper <span className="mono">${props.run.subscribers.join(' ')}</span>의 구독은 떠나는 묶음을 가리킨 채 남음 · 옮긴 뒤 모듈 상세의 끊긴 구독에서 옮기거나 지울 수 있음
             </li>
           `}
         </ul>

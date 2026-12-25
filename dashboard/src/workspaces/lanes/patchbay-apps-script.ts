@@ -14,12 +14,12 @@ const TOKEN_PLACEHOLDER = '<저장한-토큰>'
 // says nothing about which event, so each one takes a fresh UUID.
 export function buildAppsScriptExample(url: string, token?: string): string {
   return [
-    '// masc 로 보낼 주소와 토큰입니다. 토큰은 비밀번호처럼 다루세요.',
+    '// MASC로 보낼 주소와 토큰입니다. 토큰은 비밀번호처럼 다루세요.',
     `const MASC_URL = ${JSON.stringify(url)};`,
     `const MASC_TOKEN = ${JSON.stringify(token !== undefined && token !== '' ? token : TOKEN_PLACEHOLDER)};`,
     '',
     '// 새 메일을 찾을 때 지난번 확인 시각보다 이만큼 앞부터 다시 봅니다. 늦게 도착한 메일을 놓치지 않으려는 것이고,',
-    '// 두 번 본 메일은 masc 가 같은 id 로 알아보고 한 번만 받습니다.',
+    '// 두 번 본 메일은 MASC가 같은 ID로 알아보고 한 번만 받습니다.',
     'const MAIL_OVERLAP_MS = 10 * 60 * 1000;',
     '',
     'function sendToMasc(id, kind, detail) {',
@@ -36,7 +36,7 @@ export function buildAppsScriptExample(url: string, token?: string): string {
     '  });',
     '}',
     '',
-    '// 캘린더 일정이 생기거나 바뀌거나 지워지면 부릅니다. Google 은 어느 일정인지 알려주지 않습니다.',
+    '// 캘린더 일정이 생기거나 바뀌거나 지워지면 부릅니다. Google은 어느 일정인지 알려주지 않습니다.',
     'function onCalendarChanged(e) {',
     "  sendToMasc(Utilities.getUuid(), 'calendar_changed', {",
     '    calendar_id: e.calendarId,',

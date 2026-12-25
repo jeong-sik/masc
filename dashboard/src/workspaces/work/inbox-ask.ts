@@ -42,7 +42,7 @@ export function InboxAsk({ ask, headingRef, epoch, isOver, canAnswer, onSend, on
   return html`
     <div className="wk-section-head">
       <div className="wk-min-w-0">
-        <span className="wk-badge wk-badge--info">Keeper Ask</span>
+        <span className="wk-badge wk-badge--info">Keeper 질문</span>
         <h2 ref=${headingRef} tabIndex=${-1} className="wk-heading" title=${ask.askId}>${ask.questions[0]?.header || '질문 응답'}</h2>
       </div>
       <${KeeperBadge} id=${ask.keeper} variant="persona" portrait=${true} />
@@ -67,7 +67,7 @@ export function InboxAsk({ ask, headingRef, epoch, isOver, canAnswer, onSend, on
       onRefresh=${onRefresh}
     >
       <button type="button" className="btn-primary" disabled=${isLocked || isUnread} onKeyDown=${preventRepeatedEnter} onClick=${send}>
-        답변 제출 (Submit Answer)
+        답변 제출
       </button>
     <//>`}
   `

@@ -21,7 +21,7 @@ import { TaskHistorySection } from './task-history-section'
 // Here are the answers without a history, and reads that fail.
 
 const TASK = 'task-7'
-const REREAD = '처음부터 다시 읽기'
+const REREAD = '처음부터 다시 불러오기'
 const MORE = '이전 이력 더 불러오기'
 const NO_HISTORY = '기록된 이력이 없습니다.'
 

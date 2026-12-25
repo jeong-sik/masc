@@ -402,19 +402,25 @@ let test_resumed_provider_retains_later_stream_progress () =
 
 (* The mock clock moves on whenever every fiber waits, so minutes pass at once.
    The watchdog dates progress with [Time_compat.now], which reads it too. *)
-let watched ~probe attempt =
+let on_mock_clock test =
   Eio_mock.Backend.run_full (fun env ->
     let clock = env#clock in
     Time_compat.set_clock (clock :> float Eio.Time.clock_ty Eio.Resource.t);
-    Fun.protect ~finally:Time_compat.clear_clock (fun () ->
-      Keeper_provider_stall.run_unless_stalled
-        ~clock
-        ~threshold_sec
-        ~probe
-        ~lease_phase:(Atomic.make (Keeper_provider_stall.Provider_active_since 0.0))
-        ~permit_wait:(Atomic.make no_wait)
-        (fun () -> attempt clock)))
+    Fun.protect ~finally:Time_compat.clear_clock (fun () -> test clock))
 ;;
+
+let race ~probe attempt clock =
+  Keeper_provider_stall.run_unless_stalled
+    ~clock
+    ~threshold_sec
+    ~probe
+    ~lease_phase:(Atomic.make (Keeper_provider_stall.Provider_active_since 0.0))
+    ~permit_wait:(Atomic.make no_wait)
+    (fun () -> attempt clock)
+;;
+
+let watched ~probe attempt = on_mock_clock (race ~probe attempt)
+let no_progress () = None
 
 let test_a_silent_attempt_is_cancelled () =
   let cancelled = ref false in
@@ -424,7 +430,7 @@ let test_a_silent_attempt_is_cancelled () =
       cancelled := true;
       raise ended
   in
-  (match watched ~probe:(fun () -> None) silent with
+  (match watched ~probe:no_progress silent with
    | Keeper_provider_stall.Stalled { at = _ } -> ()
    | Keeper_provider_stall.Finished _ -> fail "a silent attempt cannot finish");
   check bool "the attempt was told to stop" true !cancelled
@@ -441,6 +447,37 @@ let test_a_working_attempt_outlives_the_threshold () =
   match watched ~probe:working slow with
   | Keeper_provider_stall.Finished answer -> check string "its answer" "answer" answer
   | Keeper_provider_stall.Stalled { at = _ } -> fail "a working attempt was cut"
+;;
+
+(* The clock wakes both sides at the instant a silent attempt is cut. *)
+let test_an_answer_as_the_watchdog_fires_is_the_answer () =
+  let cut_at =
+    on_mock_clock (fun clock ->
+      let (_ : unit Keeper_provider_stall.watched) =
+        race ~probe:no_progress (fun _ -> Eio.Fiber.await_cancel ()) clock
+      in
+      Eio.Time.now clock)
+  in
+  let just_in_time clock =
+    Eio.Time.sleep_until clock cut_at;
+    "answer"
+  in
+  match watched ~probe:no_progress just_in_time with
+  | Keeper_provider_stall.Finished answer -> check string "its answer" "answer" answer
+  | Keeper_provider_stall.Stalled { at = _ } -> fail "an answer that arrived was dropped"
+;;
+
+let test_a_stopped_turn_is_not_a_stall () =
+  let returned = ref false in
+  on_mock_clock (fun clock ->
+    Eio.Fiber.first
+      (fun () ->
+         let (_ : unit Keeper_provider_stall.watched) =
+           race ~probe:no_progress (fun _ -> Eio.Fiber.await_cancel ()) clock
+         in
+         returned := true)
+      (fun () -> Eio.Time.sleep clock (threshold_sec /. 2.0)));
+  check bool "the race gives no verdict" false !returned
 ;;
 
 let () =
@@ -495,6 +532,9 @@ let () =
             test_a_silent_attempt_is_cancelled
         ; test_case "a working attempt outlives the threshold" `Quick
             test_a_working_attempt_outlives_the_threshold
+        ; test_case "an answer as the watchdog fires is the answer" `Quick
+            test_an_answer_as_the_watchdog_fires_is_the_answer
+        ; test_case "a stopped turn is not a stall" `Quick test_a_stopped_turn_is_not_a_stall
         ] )
     ; ( "wall_clock_timeout_integration"
       , [ test_case "carries the Wall_clock phase" `Quick

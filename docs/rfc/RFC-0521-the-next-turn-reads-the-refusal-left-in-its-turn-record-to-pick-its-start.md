@@ -98,7 +98,7 @@ masc 는 이 400 을 `Unknown_invalid_request` 로 읽는다. 문장을 읽어 �
 - 이번 턴의 시작은 턴마다 한 번 턴 로그에서 읽어 ctx 에 둔다(`this_turn_start`, `turn_starts`). 조립 함수도 이미 받는다(`compose_carried_model_input` 의 `?this_turn_start`). 마커 선(`finished_turn_atoms`)은 이 값을 읽지 않는다.
 - 범위를 이번 턴의 시작이나 경계에서 열면 첫 atom 은 user 메시지다. 그때는 생략 안내문(preamble)이 붙지 않는다(`Runtime_model_input_tail_window.assemble_with_preamble`). 안내문은 첫 atom 이 assistant·tool·system 일 때 붙는다.
 - `reserved_bytes` 는 도구 스키마와 system prompt 의 바이트다(`declared_request_reserve_bytes`). 로그와 manifest 에만 쓰인다. 주석은 「창에서 먼저 뺀다」고 적는다. 실제로는 아무것도 빼지 않는다.
-- 실린 범위 로그 줄(`model input carried range`)은 시도마다 첫 조립에서 한 번만 찍힌다. run 중간 요청의 크기는 같은 run 안에서 줄인 걸음(`in_run_narrower`)의 로그 말고는 어느 줄에도 없다.
+- 실린 범위 로그 줄(`model input carried range`)은 시도마다 첫 조립에서 한 번만 찍힌다. run 중간 요청의 크기는 같은 run 안에서 줄인 걸음(`Keeper_in_run_candidates`)의 로그 말고는 어느 줄에도 없다.
 
 ### 1.4 거절 사다리
 
@@ -113,7 +113,7 @@ masc 는 이 400 을 `Unknown_invalid_request` 로 읽는다. 문장을 읽어 �
 
 - `is_size_refusal` 은 `ContextOverflow` 와 `Request_body_refused_by_provider` 에만 참이다. `Unknown_invalid_request` 갈래의 주석은 두 가지를 적는다. 짧은 범위로 다시 보내 받아들여지면, 크기가 문제가 아니었는데도 잘린 앞머리가 이후 모든 턴에 남는다. 문장만 있는 크기 거절도 여기 오며, 그 크기에는 parse 경계의 typed 사유가 필요하다.
 - 규칙 1 은 경계에서 다시 보낸 요청이 크기 밖의 이유로 거절되면 앞머리를 되돌린다. 주석은 그 이유를 「크기와 무관한 거절로 맥락을 자른다」로 적는다(`turn_boundary_resend_sequence`).
-- 모든 걸음은 run 이 durable checkpoint 단계에 닿기 전에만 돈다(`same_run_retry_allowed`). 그 뒤의 요청은 보내기 전에 창에 맞지 않는다고 판정될 때만 같은 run 안에서 줄여 다시 조립한다(`in_run_narrower`, `Agent_core.Agent.model_input_candidates`). 공급자가 보낸 요청을 거절하면 그 run 에서는 어느 걸음도 돌지 않는다.
+- 모든 걸음은 run 이 durable checkpoint 단계에 닿기 전에만 돈다(`same_run_retry_allowed`). 그 뒤의 요청은 보내기 전에 창에 맞지 않는다고 판정될 때만 같은 run 안에서 줄여 다시 조립한다(`Keeper_in_run_candidates`, `Agent_core.Agent.model_input_candidates`). 공급자가 보낸 요청을 거절하면 그 run 에서는 어느 걸음도 돌지 않는다.
 - carrier 걸음(#49634)도 문장만 있는 400 에는 닿지 않는다. RFC-retained-results-carrier-shrinks-to-an-address 가 그렇게 적는다.
 
 ### 1.5 #52053 에 대 보면
@@ -273,7 +273,7 @@ C 의 걸음 가운데 같은 시작점에서 바꿔 보내는 것은 후보 0 �
 - 분류는 `range_refusal_of_error` 한 함수가 한다. catch-all 없이 모든 생성자를 적는다.
 - `boundary_resend_on` 은 이 함수의 `Option.is_some` 으로 바꾼다. 같은 분류를 두 곳에 적지 않는다.
 - 후보의 시도가 이 세 거절 가운데 하나로 끝나면, 그 후보가 마지막으로 조립한 요청의 범위(`state.last_request`)를 `on_refused_model_input` 으로 넘긴다. 사다리를 다 걸은 뒤의 마지막 요청이다. 조립한 요청이 없으면 아무것도 적지 않는다.
-- `state.last_request` 는 보낼 때가 아니라 조립할 때 채워진다(`bounded_model_input_projection`). 그래서 `Require_exact_fit` 레인이 보내기 전에 낸 `ContextOverflow` 도 그 범위로 적힌다(§1.2). 그 요청은 나가지 않았다. 두 경우는 `Agent_core.Error` 값으로 갈리지 않는다. 기록이 말하는 사실은 「이 런타임이 이 범위를 받지 않았다」이다. 공급자가 판정했는지, agent_core 가 공급자 셈으로 판정했는지는 가르지 않는다. 어느 쪽이든 같은 범위는 같은 답을 받는다.
+- `state.last_request` 는 보낼 때가 아니라 조립할 때 채워진다(`Keeper_request_composition`). 그래서 `Require_exact_fit` 레인이 보내기 전에 낸 `ContextOverflow` 도 그 범위로 적힌다(§1.2). 그 요청은 나가지 않았다. 두 경우는 `Agent_core.Error` 값으로 갈리지 않는다. 기록이 말하는 사실은 「이 런타임이 이 범위를 받지 않았다」이다. 공급자가 판정했는지, agent_core 가 공급자 셈으로 판정했는지는 가르지 않는다. 어느 쪽이든 같은 범위는 같은 답을 받는다.
 - 규칙 1 이 경계 재전송 뒤 크기 밖 거절로 앞머리를 되돌린 경우에도, 적히는 범위는 마지막으로 보낸 경계 범위다. 이 충돌은 §3.1 C 의 단점에 적었고, §7 의 1 (나)에서 함께 정한다.
 - 기록 칸은 턴마다 하나다. 후보가 여럿인 레인에서 둘 이상이 거절하면 마지막 후보의 거절만 남는다. 이 RFC 는 그 모양을 바꾸지 않는다. 비용은 §3.3, 바꿀지는 §7 의 11 이다.
 - Agent Core 갈래가 `on_refused_model_input` 을 받는다. 기록을 쓰는 길은 지금 것을 그대로 쓴다.
@@ -353,7 +353,7 @@ Agent Core 후보는 시도마다 한 번 `Keeper_carried_front.read_seed` 의 `
 
 - 값은 `error_origin` 후보가 마지막으로 조립한 요청의 `transmitted_bytes` 다. 실린 범위 줄과 같은 이름이고, 같은 함수로 센다. 실린 메시지의 `measure_message_bytes` 합이고, system prompt 와 도구는 뺀다.
 - 조립한 요청이 없으면 `not_composed` 다.
-- 이유: #52053 의 실패 줄은 `system_and_user_bytes=246013` 만 보였다. 실린 범위는 3,216,821 바이트였다. 진단은 246 KB 를 요청 크기로 읽고 출발했다. 실린 범위 줄은 시도의 첫 요청에서만 찍힌다. run 중간 요청의 크기는 `in_run_narrower` 로그 말고는 없다.
+- 이유: #52053 의 실패 줄은 `system_and_user_bytes=246013` 만 보였다. 실린 범위는 3,216,821 바이트였다. 진단은 246 KB 를 요청 크기로 읽고 출발했다. 실린 범위 줄은 시도의 첫 요청에서만 찍힌다. run 중간 요청의 크기는 `Keeper_in_run_candidates` 로그 말고는 없다.
 - `system_and_user_bytes` 는 그대로 둔다. 매 턴 붙는 부분의 크기를 말한다. 다른 질문에 답하는 값이다.
 - 공급자 토큰 셈이 아니다. 실린 범위 줄은 첫 요청에서만 찍히므로, 시험은 로그 줄이 아니라 마지막 조립의 `composed.transmitted_bytes` 와 비교한다(§5 O-2).
 - 값을 실패 줄까지 옮기는 길은 L1 에서 정한다. 지금 `attempt_state.last_request` 에는 바이트가 없다. `sent_request` 에 `transmitted_bytes` 를 더하는 안이 가장 짧다.

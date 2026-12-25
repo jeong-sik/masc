@@ -828,28 +828,24 @@ let compose_librarian_range ~keeper_name ~runtime_id ~compose librarian_front =
         | Error error -> leave_out (Does_not_fit error)))
 ;;
 
-type argument_binding =
-  | Arguments_unbound
-  | Arguments_bound of Keeper_model_input_demotion.completed_arguments option
-
 type argument_source =
   { base_path : string
   ; keeper_name : string
-  ; raw_seed : Agent_core.Types.message list
-  ; replay_prefix : Keeper_replay_prefix.projection
   ; completed_before : int
   ; addresses : Keeper_model_input_demotion.address_memo
-  ; mutable binding : argument_binding
+  ; arguments : Keeper_finished_arguments.t
   }
 
 let create_argument_source ~base_path ~keeper_name ~seed ~replay_prefix ~turn_start =
   match seed,turn_start with
-  | Some raw_seed,Keeper_carried_front.Turn_boundary {end_atom}
+  | Some seed,Keeper_carried_front.Turn_boundary {end_atom}
     when base_path<>"" && end_atom>0 ->
-    Some {base_path;keeper_name;raw_seed;
-          replay_prefix=Keeper_replay_prefix.history_only replay_prefix;completed_before=end_atom;
+    Some {base_path;keeper_name;completed_before=end_atom;
           addresses=Keeper_model_input_demotion.create_address_memo ();
-          binding=Arguments_unbound}
+          arguments=
+            Keeper_finished_arguments.create ~keeper_name
+              ~whole_when_unbound:"tool arguments and results" ~seed ~completed_before:end_atom
+              ~replay_prefix:(Keeper_replay_prefix.history_only replay_prefix)}
   | None,(Keeper_carried_front.Turn_boundary _ | Turn_boundary_unknown _)
   | Some _,(Keeper_carried_front.Turn_boundary _ | Turn_boundary_unknown _) -> None
 ;;
@@ -876,21 +872,7 @@ let plan_arguments argument_projection ~measure_message_bytes messages =
     match Keeper_replay_prefix.split ~prefix:history_prefix messages with
     | Error _ -> no_plan ()
     | Ok history ->
-      let arguments = match source.binding with
-        | Arguments_bound arguments -> arguments
-        | Arguments_unbound ->
-          let arguments = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-            Keeper_model_input_demotion.bind_completed_arguments
-              ~completed_before:source.completed_before ~seed:source.raw_seed
-              ~replay_prefix:source.replay_prefix history) in
-          let arguments = match arguments with
-            | Ok arguments -> Some arguments
-            | Error _ ->
-              Log.Keeper.warn ~keeper_name:source.keeper_name
-                "official input kept original arguments and results: completed raw source did not bind";
-              None in
-          source.binding <- Arguments_bound arguments;
-          arguments in
+      let arguments = Keeper_finished_arguments.for_request source.arguments history in
       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
         let completed_arguments = Option.map
           (Keeper_model_input_demotion.prepend_argument_messages ~prefix:history_prefix) arguments in

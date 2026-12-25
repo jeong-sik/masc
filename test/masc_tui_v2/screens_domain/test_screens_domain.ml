@@ -3334,8 +3334,8 @@ let test_sandbox_d5_progressive_disclosure () =
   in
   Alcotest.(check (list (option (pair string bool)))) "old volumes, and what was not read"
     [ None;
-      Some ("Old volumes not used here 3 · 2.0 GiB · size unknown 1", false);
-      Some ("Old volumes not used here 0 · Keepers whose record was not read 1", true);
+      Some ("Unused old volumes 3 · 2.0 GiB · size unknown 1", false);
+      Some ("Records not read 1 · Unused old volumes 0", true);
       Some ("Old volumes not read · no answer", true) ]
     [ counted 0 0 0 0; counted 3 (2 * 1024 * 1024 * 1024) 1 0; counted 0 0 0 1;
       left_volumes [ "error", `String "no answer" ] ];

@@ -210,7 +210,10 @@ let evaluate ~stateless ~supports_form_elicitation ~authorization ~owner ~tool_n
         | None ->
             Refuse
               {
-                message = "unknown or already-consumed elicitation request";
+                message =
+                  "no question is waiting for this credential's answer; the call was not executed. \
+                   It was answered already, the server restarted, or you signed in again. \
+                   Call the tool again without requestState to be asked again.";
                 decision = None;
               }
         | Some pending ->

@@ -362,14 +362,9 @@ let test_a_board_row_does_not_hold_a_persons_patch_back () =
     }
   in
   let opens_a_turn rows =
-    let payloads =
-      List.map (fun (stimulus : Keeper_event_queue.stimulus) -> stimulus.payload) rows
-    in
     Result.is_ok
-      (Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:"intake-sources"
-         ~turn_kind:Turn_record.Autonomous
-         ~wake_reason:(Some (Keeper_registry.Woken payloads))
-         ~person_caller:None
+      (Keeper_turn_opening.owner ~keeper_name:"intake-sources"
+         (Keeper_turn_opening.Woken rows)
          ~chat_writer:(lazy Slack_turn_admission_laws.Not_slack))
   in
   let rows_of intake =

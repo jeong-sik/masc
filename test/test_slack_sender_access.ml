@@ -551,18 +551,21 @@ let files_follow_the_original_writer () =
 ;;
 
 
+(* A message no dashboard person sent. *)
+let chat_message =
+  Keeper_turn_opening.Message { person_caller = None; dashboard_sender = None }
+;;
+
 (* The owner check of a queued Slack message's turn, which carries no
    dashboard person, or of the turn [woken_by] rows of the queue. *)
 let turn_owner ?route ?woken_by keeper =
-  let turn_kind, wake_reason =
+  let opening =
     match woken_by with
-    | None -> Turn_record.Direct, Keeper_registry.Chat_request
-    | Some rows -> Turn_record.Autonomous, Keeper_registry.Woken rows
+    | None -> chat_message
+    | Some rows -> Keeper_turn_opening.Woken rows
   in
   match
-    Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:keeper
-      ~turn_kind ~wake_reason:(Some wake_reason)
-      ~person_caller:None
+    Keeper_turn_opening.owner ~keeper_name:keeper opening
       ~chat_writer:(lazy (Keeper_chat_writer.of_route ~keeper_name:keeper route))
   with
   | Ok (Keeper_walk_owner.Person_keeper_turn { owner; _ }) ->
@@ -791,9 +794,8 @@ let an_operator_keeper_refuses_a_turn_it_cannot_place () =
     ignore (t : F.t);
     let judged writer =
       match
-        Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:operator_keeper
-          ~turn_kind:Turn_record.Direct ~wake_reason:(Some Keeper_registry.Chat_request)
-          ~person_caller:None ~chat_writer:(Lazy.from_val writer)
+        Keeper_turn_opening.owner ~keeper_name:operator_keeper chat_message
+          ~chat_writer:(Lazy.from_val writer)
       with
       | Ok (Keeper_walk_owner.Fleet_keeper_turn _) -> "fleet"
       | Ok (_ : Keeper_walk_owner.walk_owner) -> "another walk"
@@ -810,9 +812,7 @@ let an_operator_keeper_refuses_a_turn_it_cannot_place () =
     check string "no chat writer" "fleet" (judged Slack_turn_admission_laws.Not_slack);
     check bool "an Autonomous turn reads no writer" true
       (match
-         Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:operator_keeper
-           ~turn_kind:Turn_record.Autonomous ~wake_reason:(Some Keeper_registry.Proactive_tick)
-           ~person_caller:None
+         Keeper_turn_opening.owner ~keeper_name:operator_keeper Keeper_turn_opening.Cadence
            ~chat_writer:(lazy (fail "an Autonomous turn forced the chat writer"))
        with
        | Ok (Keeper_walk_owner.Fleet_keeper_turn _) -> true
@@ -1246,7 +1246,13 @@ let a_wake_with_a_slack_route_opens_the_operator_keeper_s_turn () =
   with_installation (fun t ->
     let woken route =
       turn_owner operator_keeper ~route
-        ~woken_by:[ Keeper_event_queue.Connector_attention { event_id = "event-1"; channel = route } ]
+        ~woken_by:
+          [ { Keeper_event_queue.post_id = "event-1"
+            ; urgency = Keeper_event_queue.Normal
+            ; arrived_at = 1.0
+            ; payload = Keeper_event_queue.Connector_attention { event_id = "event-1"; channel = route }
+            }
+          ]
     in
     let unaddressed = room_route t operator_keeper "U0ADMIN1" in
     check string "a message that did not address the Keeper" "fleet" (woken unaddressed);
@@ -1774,8 +1780,7 @@ let the_speaker_decides_the_principal () =
 let turn_principal ?resumes ?dashboard_sender ~route ~input_speaker keeper =
   let chat_writer = lazy (Keeper_chat_writer.of_route ~keeper_name:keeper (Some route)) in
   match
-    Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:keeper ~turn_kind:Turn_record.Direct
-      ~wake_reason:(Some Keeper_registry.Chat_request) ~person_caller:None ~chat_writer
+    Keeper_turn_opening.owner ~keeper_name:keeper chat_message ~chat_writer
   with
   | Error (_ : Agent_core.Error.t) -> "refused"
   | Ok walk_owner ->

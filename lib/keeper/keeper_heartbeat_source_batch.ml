@@ -64,11 +64,12 @@ let for_turn ?(on_verification_pending = ignore) ~channel batch =
   { batch; channel; on_verification_pending }
 let verification_pending input = input.on_verification_pending ()
 let sources input = input.batch
-let wake input =
-  match input.batch.admitted, input.channel with
-  | _ :: _, _ ->
-    Keeper_registry.Woken
-      (List.map (fun (source : Keeper_event_queue.stimulus) -> source.payload)
-         (stimuli input.batch))
-  | [], Keeper_world_observation.Reactive -> Keeper_registry.Woken []
-  | [], Keeper_world_observation.Scheduled_autonomous -> Keeper_registry.Proactive_tick
+let opening input =
+  match stimuli input.batch, input.channel with
+  | [], Keeper_world_observation.Scheduled_autonomous -> Keeper_turn_opening.Cadence
+  | stimuli, (Keeper_world_observation.Reactive | Keeper_world_observation.Scheduled_autonomous) ->
+    Keeper_turn_opening.Woken stimuli
+;;
+
+let wake input = Keeper_turn_opening.wake_reason (opening input)
+

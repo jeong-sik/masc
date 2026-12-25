@@ -372,8 +372,9 @@ let test_fleet_prompt_already_has_a_writer () =
           ~turn_ctx_cell:(Keeper_tool_call_log.create_turn_ctx_cell ()) ~max_context:4096
           ~build_turn_prompt:(fun ~base_system_prompt:_ ~messages:_ ->
             raise (Saw_prompt (List.map fst (Writers.statuses writers))))
-          ~user_message:"continue" ~input_speaker:(Keeper_input_speaker.Person Keeper_input_speaker.Owner)
-          ~woken_by:[] ~turn_kind:Turn_record.Direct ~skill_snapshot:snapshot
+          ~user_message:"continue" ~speaker:(Keeper_turn_principal.Spoke (Person Owner))
+          ~opening:(Keeper_turn_opening.Message { person_caller = None; dashboard_sender = None })
+          ~skill_snapshot:snapshot
           ~tool_authority:(Keeper_turn_tool_authority.capture ~config ~keeper_name:name ~snapshot)
           ~runtime_id:"unconfigured-test-runtime" ()
       with

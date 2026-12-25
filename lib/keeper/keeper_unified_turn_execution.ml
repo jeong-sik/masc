@@ -122,14 +122,11 @@ type ctx =
   ; build_turn_prompt :
       base_system_prompt:string -> messages:Agent_core.Types.message list ->
       Keeper_agent_run.turn_prompt
-  ; wake : Keeper_registry.wake_reason
+  ; opening : Keeper_turn_opening.t
   ; continuation_channel : Keeper_continuation_channel.t option
       (* Reply route for a continuation-bearing wake, handed to tool setup so
          surface posts know the admitted external destination. *)
   ; approval_admission : Keeper_approval_origin.admission
-  ; woken_by : Keeper_event_queue.stimulus list
-      (* The event queue entries this turn was admitted with. The turn log's
-         [Opened] names them. *)
   ; hitl_resolutions : Keeper_hitl_resolution_batch.t option
       (* Typed decision for the originating Keeper's exact external-effect
          Gate. It is never converted to a generic AGENT_CORE approval. *)
@@ -302,10 +299,10 @@ let run (ctx : ctx)
                  ~max_context:execution.max_context
                  ~build_turn_prompt
                  ~user_message
-                 ~input_speaker:(Keeper_unified_prompt.autonomous_input_speaker observation)
-                 ~woken_by:ctx.woken_by
-                 ~wake_reason:ctx.wake
-                 ~turn_kind:Turn_record.Autonomous
+                 ~speaker:
+                   (Keeper_turn_principal.Spoke
+                      (Keeper_unified_prompt.autonomous_input_speaker observation))
+                 ~opening:ctx.opening
                  ~skill_snapshot
                  ~tool_authority
                  ~runtime_id:execution.runtime_id

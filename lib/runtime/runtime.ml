@@ -762,7 +762,7 @@ type spill =
   | Operator_keeper_spill
 [@@deriving eq]
 
-(* The same admission [Keeper_agent_run.resolve_turn_walk_owner] reads: a
+(* The same admission [Keeper_turn_opening.owner] reads: a
    registered operator Keeper's turns walk as operator turns, so they are the
    turns that go on into the spare lane. *)
 let spill_of_keeper ~keeper_name =

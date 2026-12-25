@@ -66,6 +66,15 @@ type turn_speaker =
   | Spoke of Keeper_input_speaker.t
   | Resumes of Keeper_input_speaker.t
 
+let input_speaker = function
+  | Spoke speaker -> speaker
+  | Resumes _ -> Keeper_input_speaker.Host_prompt Keeper_input_speaker.Official_client_resume
+;;
+
+let asked_by = function
+  | Spoke speaker | Resumes speaker -> speaker
+;;
+
 let of_turn ~walk_owner ~turn_speaker ~dashboard_sender ~chat_writer =
   let dashboard_sender = dashboard_sender_now dashboard_sender in
   let principal_of_speaker input_speaker =

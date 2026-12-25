@@ -98,11 +98,12 @@ end
      @param build_turn_prompt Callback: receives the base keeper system prompt
             and checkpoint message history, returns the final turn system prompt
     @param user_message The user's message to the keeper
-    @param input_speaker Who said [user_message]. Stamped on
-           the User message this turn creates, where it is created; the
+    @param speaker Who said [user_message], or whose turn it resumes. Stamped
+           on the User message this turn creates, where it is created; the
            Librarian reads it from the checkpoint. Required so no entry point
            can leave its input unattributed.
-    @param turn_kind Producer-owned lane identity for the durable turn record
+    @param opening What opened the turn. It gives the turn's owner, its lane
+           in the turn record and the rows the turn log's [Opened] names.
     @param user_blocks Optional structured user-authored AGENT_CORE content blocks for
            the current turn. [user_message] remains the display/history
            fallback and must not contain raw media payloads.
@@ -118,9 +119,6 @@ end
     @param trajectory_acc Optional trajectory accumulator for recording
     @param shared_context Optional shared AGENT_CORE context for cross-turn state
     @param event_bus Optional MASC event bus
-    @param woken_by The event queue entries this turn was admitted with, in
-           the queue's order. The turn log's [Opened] names them. Empty for a
-           direct request and for a cadence tick.
     @param event_scope Producer scope shared with a turn subscriber. Omission
       creates a fresh scope for this execution.
     @param observation_token Captured registry observation ownership. Omission
@@ -144,18 +142,8 @@ val run_turn
   -> build_turn_prompt:
        (base_system_prompt:string -> messages:Agent_core.Types.message list -> turn_prompt)
   -> user_message:string
-  -> input_speaker:Keeper_input_speaker.t
-  -> woken_by:Keeper_event_queue.stimulus list
-  -> ?wake_reason:Keeper_registry.wake_reason
-  -> ?person_caller:Keeper_chat_operation_payload.person_caller
-  -> ?dashboard_sender:Authz_types.User_id.t
-     (** The person the route verified as the writer of the operation's
-         dashboard message ({!Keeper_chat_operation_payload.decoded_source}).
-         A turn no dashboard message opened has none. *)
-  -> ?resumes:Keeper_input_speaker.t
-     (** The speaker of the turn an official-client resume continues. The
-         resume works for that turn's principal ({!Keeper_turn_principal}). *)
-  -> turn_kind:Turn_record.turn_kind
+  -> speaker:Keeper_turn_principal.turn_speaker
+  -> opening:Keeper_turn_opening.t
   -> approval_admission:Keeper_approval_origin.admission
      (** Host-owned direct operation or exact admitted-source context. It is
          not inferred from rendered prompts and does not change exact-grant
@@ -244,16 +232,3 @@ val run_turn
 val capture_skill_snapshot : base_path:string -> Skill_catalog_snapshot.t
 (** Capture one immutable Skill revision outside provider retry/failover loops.
     Every attempt of the same logical turn must receive the same value. *)
-
-val resolve_turn_walk_owner
-  :  keeper_name:string
-  -> turn_kind:Turn_record.turn_kind
-  -> wake_reason:Keeper_registry.wake_reason option
-  -> person_caller:Keeper_chat_operation_payload.person_caller option
-  -> chat_writer:Keeper_chat_writer.t Lazy.t
-  -> (Keeper_walk_owner.walk_owner, Agent_core.Error.t) result
-(** Resolves the typed turn walk owner and channel in single-user or
-    multi-account mode. Disallowed channels and missing/mismatched person
-    callers fail closed without constructing a fleet walk owner. A direct
-    turn with no dashboard person is judged from [chat_writer]
-    ({!Slack_turn_admission_laws}); it is forced only then. *)

@@ -35,8 +35,8 @@ let check_verification_verdict_precondition (m : Model.t)
                  ~en:"Verification request is already rejected")
         | Wire_verification.Review_superseded ->
             Error
-              (Say.make ~ko:"최신 제출로 대체(superseded)된 검증 요청입니다"
-                 ~en:"Verification request was superseded by a newer submission")
+              (Say.make ~ko:"판정 전에 바뀐 검증 요청입니다"
+                 ~en:"Verification request changed before its verdict")
         | Wire_verification.Review_failed
         | Wire_verification.Review_cancelled
         | Wire_verification.Review_unobserved

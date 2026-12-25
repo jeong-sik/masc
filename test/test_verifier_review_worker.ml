@@ -1188,10 +1188,20 @@ let test_judged_boot_respects_terminal_operator () =
       | Done done_ -> {current with task_status=Done {done_ with assignee=""}}
       | Cancelled cancelled -> {current with task_status=Cancelled {cancelled with cancelled_by=""}}
       | _ -> Alcotest.fail "operator terminal fixture is not terminal" in
-    (match Publication.terminal_authority_of_conflict ~task_id
+    (match Publication.superseding_state ~task_id ~verification_id
        (`Assoc ["conflicting_task",Masc_domain.task_to_yojson malformed]) with
      | Error _ -> () | Ok _ -> Alcotest.fail "blank terminal identity became quiet authority");
     Alcotest.(check int) "terminal boot never invokes another reviewer" 1 !calls)) [`Done;`Cancelled]
+
+let test_a_task_that_still_awaits_is_not_superseded () = with_observed_host
+  (fun ~config:_ ~store:_ ~clock:_ ~sw:_ ~task ~first:_ ~authority:_ ~calls:_ ->
+    let edited_by_hand={task with Masc_domain.task_status=(match task.Masc_domain.task_status with
+      | AwaitingVerification awaiting -> AwaitingVerification {awaiting with assignee="somebody-else"}
+      | _ -> Alcotest.fail "the reviewed fixture does not await its verification")} in
+    match Publication.superseding_state ~task_id ~verification_id
+       (`Assoc ["conflicting_task",Masc_domain.task_to_yojson edited_by_hand]) with
+    | Error _ -> ()
+    | Ok _ -> Alcotest.fail "a Task that still awaits this verification asks nobody to look")
 
 let test_actual_before_apply_authority_race () =
   List.iter (fun terminal -> with_observed_host (fun ~config ~store ~clock ~sw:_ ~task ~first ~authority ~calls ->
@@ -1218,11 +1228,8 @@ let test_actual_before_apply_authority_race () =
       | _ -> Alcotest.fail "actual before/apply race did not retain its authoritative conflict" in
     Alcotest.(check int) "one real apply; refusal never reapplies" 1 !applies;
     Alcotest.(check int) "one before-read and one refusal read" 2 !reads;
-    (match terminal,Publication.terminal_authority_of_conflict ~task_id observed with
-     | (`Done | `Cancelled),Ok authority ->
-       expect_superseded ~authority (Error told)
-     | `Rejected,Error detail -> Alcotest.(check string) "a rejected Task has no terminal authority" detail told
-     | _ -> Alcotest.fail "nonterminal refusal was confused with quiet terminal authority");
+    expect_superseded ~authority:(get (Publication.superseding_state ~task_id ~verification_id observed))
+      (Error told);
     let reopened=Masc.Lane_addon_store.create ~root:(Masc.Lane_addon_store.root store) in
     Alcotest.(check string) "a reopened original tells the same end without another look" told
       (commit reopened
@@ -1870,6 +1877,8 @@ let () =
     Alcotest.test_case "pre-admission configuration repair reuses original" `Quick test_pre_admission_configuration_reenters_same_original;
     Alcotest.test_case "calibration uses the original on re-admission" `Quick test_calibration_uses_original_on_readmission;
     Alcotest.test_case "Judged boot preserves terminal operator authority" `Quick test_judged_boot_respects_terminal_operator;
+    Alcotest.test_case "a Task that still awaits this verification is not superseded" `Quick
+      test_a_task_that_still_awaits_is_not_superseded;
     Alcotest.test_case "actual typed refusal race never reapplies" `Quick test_actual_before_apply_authority_race;
     Alcotest.test_case "atomic judgment observation survives unconfirmed publication" `Quick test_atomic_judgment_observation_unconfirmed;
     Alcotest.test_case "terminal publication cancellation recovers without Task or retained projection" `Quick test_terminal_publication_cancel_then_boot_without_task;

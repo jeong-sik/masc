@@ -5,8 +5,14 @@ val authority : Masc_domain.completion_authority
 (** The one typed system completion authority consumed by the lane and its
     observation validators. *)
 
-val terminal_authority_of_conflict :
-  task_id:string -> Yojson.Safe.t -> (string, string) result
+val superseding_state :
+  task_id:string -> verification_id:string -> Yojson.Safe.t -> (string, string) result
+(** The state of the Task that a retained commit conflict holds, for the record
+    of the verdict that it did not take: closed, back with a worker, free, or
+    submitted again. The review has nothing left to do there.
+    [Error] when the conflict cannot be read, and when the Task still awaits
+    this very verification with another submission: no verdict comes to that
+    Task until a person looks at it. *)
 
 val execution_receipt :
   original:Verifier_review_original.t -> result:Task.Anti_rationalization.review_result ->

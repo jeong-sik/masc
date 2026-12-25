@@ -56,7 +56,7 @@ describe('lib/review-observation', () => {
     expect(reviewObservationLabel({ kind: 'unobserved', detail: null })).toBe('검토 기록 없음')
     expect(reviewObservationLabel({ kind: 'approved', detail: 'meets the contract' })).toBe('승인됨')
     expect(reviewObservationLabel({ kind: 'rejected', detail: 'no regression test' })).toBe('반려됨')
-    expect(reviewObservationLabel({ kind: 'superseded', detail: null })).toBe('다른 판정이 먼저 닫음')
+    expect(reviewObservationLabel({ kind: 'superseded', detail: null })).toBe('판정 전에 바뀜')
   })
 
   it('names each stop by what happened, with one label per cause', () => {

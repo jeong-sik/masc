@@ -41,7 +41,7 @@ const TASK_OUTCOMES: Readonly<Record<VerificationRunStatusLabel, JobRunOutcome>>
   execution_repair_required: outcome('warn', '사람이 고쳐야 함', 'Needs a person'),
   not_reviewed: outcome('stopped', '검증하지 않음', 'Not checked'),
   review_cancelled: outcome('stopped', '취소됨', 'Cancelled'),
-  superseded_by: outcome('stopped', '새 검증으로 바뀜', 'Replaced by a newer one'),
+  superseded_by: outcome('stopped', '판정 전에 바뀜', 'Changed before verdict'),
   commit_failed: outcome('bad', '결과를 저장하지 못함', 'Result not saved'),
   raised: outcome('bad', '오류로 멈춤', 'Stopped by an error'),
 }

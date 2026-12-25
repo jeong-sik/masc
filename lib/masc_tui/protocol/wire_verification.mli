@@ -59,7 +59,8 @@ val verification_outcome : verification_request -> verification_outcome
 (** Only an observed reviewer decision can pass or reject a request.
     [Verification_without_verdict] is a review that stopped before a decision
     was committed. [Verification_superseded] is not one of those: the reviewer
-    reached a verdict after another authority had already closed the Task. *)
+    reached a verdict after the Task had been closed, sent back, released or
+    submitted again. *)
 
 val other_evidence_error : verification_request -> string option
 (** Aggregate read warning not already described by the submission gap. *)

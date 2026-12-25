@@ -10,7 +10,7 @@ import { asNonEmptyString } from './json-coerce'
 // reads it here, so one request is named the same way wherever it appears.
 //
 // `detail` is the server's own text on the state: the reason of a verdict,
-// why a review stopped, the authority that closed a superseded one. It is
+// why a review stopped, what the Task had become for a superseded one. It is
 // null where the server wrote none.
 //
 // The observation describes the review, not the Task. Whether the server will
@@ -46,7 +46,7 @@ export type ReviewObservation =
   | { readonly kind: 'execution_pending'; readonly detail: string | null }
   | { readonly kind: 'approved'; readonly detail: string | null }
   | { readonly kind: 'rejected'; readonly detail: string | null }
-  /** Another authority closed the Task before this review's verdict arrived. */
+  /** The Task was closed, sent back or submitted again before this review's verdict arrived. */
   | { readonly kind: 'superseded'; readonly detail: string | null }
   | { readonly kind: 'stopped'; readonly cause: ReviewStopCause; readonly detail: string | null }
   /** A state this build does not know. Kept as sent, not folded into a known one. */
@@ -110,7 +110,7 @@ export function reviewObservationLabel(observation: ReviewObservation): string |
     case 'rejected':
       return '반려됨'
     case 'superseded':
-      return '다른 판정이 먼저 닫음'
+      return '판정 전에 바뀜'
     case 'stopped':
       return stopCauseLabel(observation.cause)
     case 'unrecognized':

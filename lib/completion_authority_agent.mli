@@ -237,8 +237,8 @@ module For_testing : sig
     | Execution_repair_required of { detail : string }
     | Raised of { detail : string }
 
-  (** How one review attempt ended. [Superseded_by] records the observed
-      terminal authority without scheduling a retry or publishing a stall.
+  (** How one review attempt ended. [Superseded_by] records the state in which
+      the Task was found, without scheduling a retry or publishing a stall.
       [Stalled] names why no verdict was
       committed: the run row is recorded, the caller schedules the retry the
       cause asks for, and then writes the WARN from the scheduler's answer. *)

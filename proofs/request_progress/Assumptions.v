@@ -25,3 +25,8 @@ Print Assumptions a_pass_that_cannot_look_writes_nothing.
 Print Assumptions the_rule_before_grew_with_every_pass.
 Print Assumptions a_change_is_made_at_most_once.
 Print Assumptions Composition.a_task_takes_a_judgment_at_most_once.
+Print Assumptions Composition.a_closed_judgment_is_not_awaited_by_its_task.
+Print Assumptions Composition.a_taken_verdict_is_seen_at_its_task.
+Print Assumptions Composition.a_goal_takes_a_judgment_at_most_once.
+Print Assumptions Composition.a_closed_judgment_is_not_awaited_by_its_goal.
+Print Assumptions Composition.a_taken_proof_is_seen_at_its_goal.

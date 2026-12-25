@@ -32,7 +32,7 @@ let task_status = function
       Say.make ~ko:"사람이 고쳐야 함" ~en:"Needs a person"
   | Task_review_raised -> Say.make ~ko:"오류로 멈춤" ~en:"Stopped by an error"
   | Task_review_cancelled -> Say.make ~ko:"취소됨" ~en:"Cancelled"
-  | Task_review_superseded -> Say.make ~ko:"새 검증으로 바뀜" ~en:"Replaced by a newer one"
+  | Task_review_superseded -> Say.make ~ko:"판정 전에 바뀜" ~en:"Changed before verdict"
 
 let goal_status = function
   | Goal_review_running -> Say.make ~ko:"하는 중" ~en:"Running"

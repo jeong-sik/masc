@@ -6057,7 +6057,7 @@ enum PersonalKeeperReaders {
 union PlanningResult = GoalStoreUnavailable | PlanningSnapshot
 
 type PlanningSnapshot {
-  goals: [Goal!]!
+  goals(phase: GoalPhaseKind): [Goal!]!
   taskBacklog: TaskBacklogCounts!
 }
 

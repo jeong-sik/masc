@@ -35,7 +35,7 @@ const gateEntry = (key: string, sinceMs: number | null): InboxEntry => ({
 })
 
 const goalEntry = (key: string): InboxEntry => ({
-  kind: 'goal_confirmation', key, waitingSinceMs: null, goal: { id: key } as AwaitingGoal,
+  kind: 'goal_confirmation', key, waitingSinceMs: null, goal: { goalId: key } as AwaitingGoal,
 })
 
 describe('workspaces/work inbox queue', () => {
@@ -61,14 +61,17 @@ describe('workspaces/work inbox queue', () => {
   })
 
   it('counts a Goal from when it was proven', () => {
-    const goal = { id: 'goal-two-hours', provenAt: new Date(NOW_MS - 120 * MINUTE_MS).toISOString() } as AwaitingGoal
+    const provenAt = (at: string | null) => ({ completion: { timing: { provenAt: at } } })
+    const goal = {
+      goalId: 'goal-two-hours', verification: provenAt(new Date(NOW_MS - 120 * MINUTE_MS).toISOString()),
+    } as AwaitingGoal
     const ordered = orderByWait([
       askEntry('ask-one-hour', NOW_MS - 60 * MINUTE_MS),
-      { kind: 'goal_confirmation', key: goal.id, waitingSinceMs: waitingSinceProven(goal), goal },
+      { kind: 'goal_confirmation', key: goal.goalId, waitingSinceMs: waitingSinceProven(goal), goal },
     ])
 
     expect(ordered.map((entry) => entry.key)).toEqual(['goal-two-hours', 'ask-one-hour'])
-    expect(waitingSinceProven({ provenAt: null })).toBeNull()
+    expect(waitingSinceProven({ verification: provenAt(null) })).toBeNull()
   })
 
   it('keeps an entry with no time after the timed ones, in the place it had', () => {

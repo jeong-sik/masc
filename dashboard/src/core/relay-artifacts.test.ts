@@ -5,7 +5,7 @@ import rosterQuery, {
   type KeeperRosterRelayQuery,
 } from '../__generated__/KeeperRosterRelayQuery.graphql'
 import { fetchConfiguredKeeperGroups } from '../api/dashboard-shell-groups'
-import { GoalSourceUnavailableError } from '../api/dashboard-goals'
+import { GoalSourceUnavailableError, relayGoalStoreUnavailableError } from '../api/dashboard-goals'
 import { bumpSessionEpoch, resetAuthStateForTests } from './auth'
 import {
   GRAPHQL_GET_URL_LIMIT,
@@ -16,18 +16,10 @@ import {
   resetRelayEnvironmentForTest,
 } from './relay-environment'
 import { transformRelayGraphql } from '../../dev/relay-plugin'
-import {
-  mapRelayCriterionVerdict,
-  mapRelayGoalStoreUnavailable,
-  relayGoalStoreUnavailableError,
-} from '../workspaces/work/planning-relay'
+import { mapRelayCriterionVerdict } from '../workspaces/work/planning-relay'
 import { mapRelayAgentStatus } from '../workspaces/runtime/runtime-relay'
-import testAwaitingGoalFragment, {
-  type ShellAwaitingGoal_goal$key,
-} from '../__generated__/ShellAwaitingGoal_goal.graphql'
-import testPlanningQuery, {
-  type ShellPlanningAwaitingGoalsQuery,
-} from '../__generated__/ShellPlanningAwaitingGoalsQuery.graphql'
+import testGoalFragment, { type TaskSourcesGoal_goal$key } from '../__generated__/TaskSourcesGoal_goal.graphql'
+import testPlanningQuery, { type TaskSourcesPlanningQuery } from '../__generated__/TaskSourcesPlanningQuery.graphql'
 import { routed } from '../test-support/routed-screen'
 import { parseGraphqlRequest } from '../test-support/graphql-request'
 
@@ -70,9 +62,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
               id: 'R29hbDpnb2FsLTE=',
               goalId: 'goal-1',
               title: 'Verify Relay GET 304',
-              updatedAt: '2026-12-07T07:00:00Z',
               phase: { kind: 'AWAITING_CONFIRMATION' },
-              pushedToOperator: false,
             },
           ],
         },
@@ -94,7 +84,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
       return jsonResponse(payload, 200, { ETag: 'W/"relay-etag-1"' })
     })
 
-    const first = await fetchRelayQuery<ShellPlanningAwaitingGoalsQuery>(
+    const first = await fetchRelayQuery<TaskSourcesPlanningQuery>(
       testPlanningQuery,
       {},
       { fetchImpl: fetchMock as typeof fetch },
@@ -103,16 +93,12 @@ describe('Relay schema, artifacts, and transport contract', () => {
     if (!first.ok) return
     expect(first.value.planning.__typename).toBe('PlanningSnapshot')
     if (first.value.planning.__typename === 'PlanningSnapshot') {
-      const goal = readInlineData<ShellAwaitingGoal_goal$key>(
-        testAwaitingGoalFragment,
-        first.value.planning.goals[0]!,
-      )
+      const goal = readInlineData<TaskSourcesGoal_goal$key>(testGoalFragment, first.value.planning.goals[0]!)
       expect(goal.goalId).toBe('goal-1')
       expect(goal.phase.kind).toBe('AWAITING_CONFIRMATION')
-      expect(goal.pushedToOperator).toBe(false)
     }
 
-    const second = await fetchRelayQuery<ShellPlanningAwaitingGoalsQuery>(
+    const second = await fetchRelayQuery<TaskSourcesPlanningQuery>(
       testPlanningQuery,
       {},
       { fetchImpl: fetchMock as typeof fetch },
@@ -183,7 +169,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
       }),
     )
 
-    const res = await fetchRelayQuery<ShellPlanningAwaitingGoalsQuery>(
+    const res = await fetchRelayQuery<TaskSourcesPlanningQuery>(
       testPlanningQuery,
       {},
       { fetchImpl: fetchMock as typeof fetch },
@@ -192,8 +178,9 @@ describe('Relay schema, artifacts, and transport contract', () => {
     if (!res.ok) return
     expect(res.value.planning.__typename).toBe('GoalStoreUnavailable')
     if (res.value.planning.__typename === 'GoalStoreUnavailable') {
-      const mapped = mapRelayGoalStoreUnavailable(res.value.planning)
-      expect(mapped).toEqual({
+      const errObj = relayGoalStoreUnavailableError(res.value.planning)
+      expect(errObj).toBeInstanceOf(GoalSourceUnavailableError)
+      expect(errObj.unavailable).toEqual({
         kind: 'unavailable',
         reason: 'not_json',
         field: null,
@@ -201,8 +188,6 @@ describe('Relay schema, artifacts, and transport contract', () => {
         mirror: { status: 'mirror_absent', goalCount: null },
         resetStep: 'reset_goal_store',
       })
-      const errObj = relayGoalStoreUnavailableError(res.value.planning)
-      expect(errObj).toBeInstanceOf(GoalSourceUnavailableError)
       expect(errObj.message).toContain('/srv/masc/.masc/goals.json')
     }
   })
@@ -273,7 +258,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
 
   it('rejects malformed array data envelopes as decode errors and preserves HTTP 400 GraphQL messages', async () => {
     const arrayDataFetch = vi.fn(async () => jsonResponse({ data: [] }))
-    const badRes = await fetchRelayQuery<ShellPlanningAwaitingGoalsQuery>(
+    const badRes = await fetchRelayQuery<TaskSourcesPlanningQuery>(
       testPlanningQuery,
       {},
       { fetchImpl: arrayDataFetch as typeof fetch },
@@ -287,7 +272,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
     const badReqFetch = vi.fn(async () =>
       jsonResponse({ errors: [{ message: 'Unknown field "bogus" on type Goal' }] }, 400),
     )
-    const err400 = await fetchRelayQuery<ShellPlanningAwaitingGoalsQuery>(
+    const err400 = await fetchRelayQuery<TaskSourcesPlanningQuery>(
       testPlanningQuery,
       {},
       { fetchImpl: badReqFetch as typeof fetch },
@@ -322,7 +307,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
         text: `${testPlanningQuery.params.text ?? ''} ${'"x" '.repeat(2_000)}`,
       },
     }
-    const res = await fetchRelayQuery<ShellPlanningAwaitingGoalsQuery>(
+    const res = await fetchRelayQuery<TaskSourcesPlanningQuery>(
       oversizedArtifact,
       {},
       { fetchImpl: fetchMock as typeof fetch },
@@ -464,7 +449,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
       })
     })
 
-    const res = await fetchRelayQuery<ShellPlanningAwaitingGoalsQuery>(
+    const res = await fetchRelayQuery<TaskSourcesPlanningQuery>(
       testPlanningQuery,
       {},
       { fetchImpl: fetchMock as typeof fetch },
@@ -522,7 +507,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
       })
     })
 
-    const res = await fetchRelayQuery<ShellPlanningAwaitingGoalsQuery>(
+    const res = await fetchRelayQuery<TaskSourcesPlanningQuery>(
       testPlanningQuery,
       {},
       { fetchImpl: fetchMock as typeof fetch },

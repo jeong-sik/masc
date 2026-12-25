@@ -2,7 +2,7 @@ import { QUIET_LOOP, quietPulseResponse } from '../../test-support/pulse-graphql
 import { pulseKeeperRows } from '../../test-support/keeper-rows'
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { makePendingAsk } from '../../test-support/pending-ask'
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { describe, expect, it, vi, beforeEach, afterEach, onTestFinished } from 'vitest'
 import {
   isKeepersRosterGqlUrl,
   makeKeepersRosterGqlEnvelope,
@@ -23,8 +23,9 @@ import { ok } from '../../lib/result'
 import { taskLoopReadOf } from './pulse-task-loop-reads'
 import * as observer from '../../core/observer'
 import { resetObserverStateForTests } from '../../core/observer'
-import { resetAuthStateForTests, authSession } from '../../core/auth'
+import { resetAuthStateForTests, authSession, bumpSessionEpoch } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
+import { gqlAwaitingGoal, readAwaitingGoals } from '../../test-support/awaiting-goals'
 import {
   keeperToolApprovalsData,
   type KeeperToolApprovalWaitFields,
@@ -54,7 +55,6 @@ import {
   pendingApprovals,
   pendingAsks,
   pendingGateApprovals,
-  pendingGoalConfirmations,
   pendingVerifications,
   resetShellStateForTests,
   type HitlSourceStatusMap,
@@ -1333,12 +1333,9 @@ describe('PulseWorkspace DOM Integration', () => {
       // Auto Judge is deciding this one: nobody is asked.
       heldGate('gate-judging', 'judging', nowSec - 9000),
     ]
-    pendingGoalConfirmations.value = [{
-      goalId: 'goal-1',
-      title: 'Ship the release',
-      updatedAt: isoAt(nowSec - 3600),
-      workspaceId: 'default', pushedToOperator: null,
-    }]
+    // The Goals are in the store of this session, which would answer the next test too.
+    onTestFinished(() => { bumpSessionEpoch() })
+    await readAwaitingGoals(gqlAwaitingGoal('goal-1', { title: 'Ship the release', updatedAt: isoAt(nowSec - 3600) }))
     pendingVerifications.value = [
       submitted('stopped', { kind: 'stopped', cause: 'not_reviewed', detail: 'no evaluator runtime' }, (nowSec - 600) * 1000),
       // Under review: on the quick peek, not here.
@@ -1704,7 +1701,7 @@ describe('PulseWorkspace DOM Integration', () => {
       [...view.container.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent ?? '').join('\n')
     const shellReads = [
       'KeeperToolApprovalsQuery', 'KeeperAsksOpenQuery', '/api/v1/lane-addons/asks', 'DashboardGateQueueQuery',
-      'ShellPlanningAwaitingGoalsQuery', 'ShellVerificationRequestsQuery',
+      'InboxGoalsQuery', 'ShellVerificationRequestsQuery',
     ]
     const asked = (): readonly number[] =>
       shellReads.map((name) => fetchMock.mock.calls.filter(([input]) => String(input).includes(name)).length)

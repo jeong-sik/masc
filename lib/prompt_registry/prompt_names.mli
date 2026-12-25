@@ -466,6 +466,7 @@ val keeper_tool_filesystem_path_required : string
 val keeper_tool_filesystem_patch_requires_old_string : string
 val keeper_tool_filesystem_patch_target_missing : string
 val keeper_tool_filesystem_patch_source_changed : string
+val keeper_tool_filesystem_withdrawn_before_write : string
 
 (** keeper.gate_cable.* — why a patch's tool cable did not let a call run.
     Variables: [patch] everywhere, [cable] or [judge] for who decided, and
@@ -474,6 +475,7 @@ val keeper_tool_filesystem_patch_source_changed : string
 val keeper_gate_cable_changed : string
 val keeper_gate_cable_closed : string
 val keeper_gate_cable_stopped : string
+val keeper_gate_cable_unjudged_call_withdrawn : string
 val keeper_gate_cable_unjudged_every_model_resting : string
 val keeper_gate_cable_unjudged_no_verdict : string
 val keeper_gate_cable_unjudged_nobody_to_ask : string

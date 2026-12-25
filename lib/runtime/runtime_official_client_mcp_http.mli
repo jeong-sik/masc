@@ -23,7 +23,8 @@ type tool_response =
     the handler returns; previously reserved handlers still drain.
     [delivery_observer ()] is asked for the observer once, after [stop] has
     closed admission and before the response is written, so asking may wait.
-    The observer runs only after the full HTTP response write succeeds. *)
+    The observer runs only after the full HTTP response write succeeds, and not
+    for a call that its client withdrew while it ran. *)
 
 val server_name : t -> string
 (** The server name the bridge was started with. *)
@@ -55,7 +56,10 @@ val start :
     Protocol validation and schedule reservation keep request admission order,
     while no dispatch mutex is held over a tool handler or predecessor wait.
     Cancelling a queued Serial call preserves its predecessors for followers;
-    it never releases their effect boundary early. *)
+    it never releases their effect boundary early.
+    A call that its client withdraws with [notifications/cancelled] while it is
+    queued does not start. One that has started runs to its end, and
+    {!Runtime_tool_withdrawal.wait} tells it. *)
 
 type endpoint =
   { url : string

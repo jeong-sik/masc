@@ -40,6 +40,7 @@ type t =
   | Patch_requires_old_string
   | Patch_target_missing
   | Patch_source_changed
+  | Withdrawn_before_write
 
 let key = function
   | Offset_not_1_based _ -> Prompt_names.keeper_tool_filesystem_offset_not_1_based
@@ -71,6 +72,7 @@ let key = function
     Prompt_names.keeper_tool_filesystem_patch_requires_old_string
   | Patch_target_missing -> Prompt_names.keeper_tool_filesystem_patch_target_missing
   | Patch_source_changed -> Prompt_names.keeper_tool_filesystem_patch_source_changed
+  | Withdrawn_before_write -> Prompt_names.keeper_tool_filesystem_withdrawn_before_write
 ;;
 
 let coordinate_name = function
@@ -113,7 +115,8 @@ let vars = function
   | Path_required
   | Patch_requires_old_string
   | Patch_target_missing
-  | Patch_source_changed -> []
+  | Patch_source_changed
+  | Withdrawn_before_write -> []
 ;;
 
 (* Bare data, never prose written here: the model still gets the payload the
@@ -144,7 +147,8 @@ let fallback guidance =
   | Path_required
   | Patch_requires_old_string
   | Patch_target_missing
-  | Patch_source_changed -> key guidance
+  | Patch_source_changed
+  | Withdrawn_before_write -> key guidance
 ;;
 
 let text guidance =

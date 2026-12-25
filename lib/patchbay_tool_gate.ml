@@ -9,10 +9,14 @@ let closed ~base_path ~keeper_name ({ patch; cable; _ } : Patchbay_tool_path.t) 
 let judge ~base_path ~keeper_name ~patch_id ~judge ~call_id ~turn ~call =
   Patchbay_judgment.ask ~base_path ~keeper_name ~patch_id ~judge ~call_id ~turn ~call ()
 
-let silence_ko = function
-  | Patchbay_judges.Nobody_to_ask -> "물을 수 있는 모델 없음"
-  | Patchbay_judges.Every_model_resting -> "모델의 계정이 모두 한도에 닿음"
-  | Patchbay_judges.No_verdict -> "읽을 수 있는 판정 없음"
+(* The client can take its call back after the verdict too, so that one does not
+   say that there was none. *)
+let unjudged_ko = function
+  | Patchbay_judges.Nobody_to_ask -> "심판의 판정 없음: 물을 수 있는 모델 없음"
+  | Patchbay_judges.Every_model_resting ->
+      "심판의 판정 없음: 모델의 계정이 모두 한도에 닿음"
+  | Patchbay_judges.No_verdict -> "심판의 판정 없음: 읽을 수 있는 판정 없음"
+  | Patchbay_judges.Call_withdrawn -> "부른 쪽이 기다리다 거둬들임"
 
 (* A call that runs is named by its id. The judge's own words are left out: the
    whole workspace reads this record. *)
@@ -30,7 +34,7 @@ let outcome ~call_id (ended : Keeper_gate_cable.ended) : Passage.outcome =
       Passage.Refused
         { detail = "심판이 멈춤: " ^ Patchbay_event_words.walk_block_reason_ko reason }
   | Laws.Call_stops (Laws.Stop_unjudged silence) ->
-      Passage.Refused { detail = "심판의 판정 없음: " ^ silence_ko silence }
+      Passage.Refused { detail = unjudged_ko silence }
   | Laws.Call_stops Laws.Stop_path_changed ->
       Passage.Refused { detail = "판정하는 사이 케이블이나 심판이 바뀜" }
   | Laws.Call_stops Laws.Stop_path_unread ->

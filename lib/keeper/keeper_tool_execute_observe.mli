@@ -49,13 +49,17 @@ val dispatch_authorized
        (unit
         -> ( Masc_exec.Exec_dispatch.dispatch_result
            , Keeper_tooling.Execute_shell_ir.dispatch_error )
-           result)
+           result
+           option)
   -> ( Masc_exec.Exec_dispatch.dispatch_result
      , Keeper_tooling.Execute_shell_ir.dispatch_error )
      result
+     option
 (** Return an already executed boxed result and emit its captured streams,
     or perform a dispatch authorised by another source. There is no missing
-    boxed-result fallback: the authorization carries that result. *)
+    boxed-result fallback: the authorization carries that result. [dispatch]
+    answers [None] for a call that was withdrawn before it started. A boxed call
+    has run, so its result is returned even if the call was withdrawn since. *)
 
 val outcome : t -> Keeper_gate.observation option
 (** What {!observe} answered the gate, [None] until the gate asked. A caller

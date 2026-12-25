@@ -68,7 +68,8 @@ let run ~base_path ~container ~missing_container ~receipt_path ~workdir =
       | Gate.Refused _ | Gate.Unavailable _ -> fail (label ^ ": Gate unavailable") in
     let result = match Stage.dispatch_authorized ~source ~on_output_chunk:(fun _ -> ())
       ~dispatch:(fun () -> fail "observed result was replayed") with
-      | Ok result -> result | Error _ -> fail "execution failed before payload" in
+      | Some (Ok result) -> result
+      | Some (Error _) | None -> fail "execution failed before payload" in
     check int (label ^ ": one payload dispatch") 1 !dispatches;
     check int (label ^ ": one actual receipt") 1 (List.length !receipts);
     (match !receipts with

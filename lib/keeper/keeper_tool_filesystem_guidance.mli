@@ -36,6 +36,7 @@ type t =
   | Patch_requires_old_string
   | Patch_target_missing
   | Patch_source_changed
+  | Withdrawn_before_write
 
 (** Render the arm's managed template; on render failure log and return the
     bare data (never inline prose). *)

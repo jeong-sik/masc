@@ -9,6 +9,24 @@ type tool_result =
   ; content_blocks : Llm_provider.Types.content_block list option
   }
 
+type not_started =
+  | Turn_closed
+  | Withdrawn
+
+let not_started_result why =
+  let reason =
+    match why with
+    | Turn_closed -> "turn_closed"
+    | Withdrawn -> "withdrawn"
+  in
+  { success = false
+  ; content =
+      Yojson.Safe.to_string
+        (`Assoc [ "execution", `String "not_started"; "reason", `String reason ])
+  ; content_blocks = None
+  }
+;;
+
 type request =
   | Initialize
   | Initialized_notification
@@ -27,6 +45,7 @@ type tool_call =
   { name : string
   ; call_id : string
   ; arguments : Yojson.Safe.t
+  ; withdrawal : Runtime_tool_withdrawal.t
   ; answer : tool_result option -> dispatch
   }
 
@@ -46,6 +65,7 @@ type session_snapshot =
 
 type session =
   { state : session_snapshot Atomic.t
+  ; calls : (Mcp_transport_protocol.request_id * Runtime_tool_withdrawal.t) list Atomic.t
   }
 
 type message =
@@ -62,6 +82,7 @@ let create_session () =
   { state =
       Atomic.make
         { phase = Awaiting_initialize; negotiated_protocol_version = None }
+  ; calls = Atomic.make []
   }
 ;;
 
@@ -218,9 +239,41 @@ let tool_result_json ~id (result : tool_result) =
         @ if is_error then [ "isError", `Bool true ] else []))
 ;;
 
-let tools_call ~id ~params =
+(* The calls that ended since the last one leave the list here, so it holds no
+   history. *)
+let rec admit_call session request_id withdrawal =
+  let calls = Atomic.get session.calls in
+  let live =
+    List.filter (fun (_, call) -> Runtime_tool_withdrawal.can_be_withdrawn call) calls
+  in
+  if not (Atomic.compare_and_set session.calls calls ((request_id, withdrawal) :: live))
+  then admit_call session request_id withdrawal
+;;
+
+(* MCP 2025-11-25, Cancellation: a client that stops waiting for a request names
+   it here. A notification that names no request, or one that has been answered,
+   is ignored. *)
+let withdraw_call session params =
+  let named =
+    match params with
+    | `Assoc fields ->
+      Option.bind (List.assoc_opt "requestId" fields) (fun id ->
+        Result.to_option (Mcp_transport_protocol.request_id_of_yojson id))
+    | _ -> None
+  in
+  Option.iter
+    (fun named ->
+       List.iter
+         (fun (request_id, call) ->
+            if Mcp_transport_protocol.request_id_equal request_id named
+            then Runtime_tool_withdrawal.withdraw call)
+         (Atomic.get session.calls))
+    named
+;;
+
+let tools_call session ~id ~params =
   let stage = "MCP tools/call" in
-  let* _request_id, id, call_id = request_id stage id in
+  let* request_id, id, call_id = request_id stage id in
   let* fields = assoc_at stage params in
   let* name = required_string stage "name" fields in
   let* arguments =
@@ -246,7 +299,9 @@ let tools_call ~id ~params =
       ; tool_called = true
       }
   in
-  Ok (Tool_call { name; call_id; arguments; answer })
+  let withdrawal = Runtime_tool_withdrawal.create () in
+  admit_call session request_id withdrawal;
+  Ok (Tool_call { name; call_id; arguments; withdrawal; answer })
 ;;
 
 (* TEL-OK: pure fail-closed protocol decoder; the runtime caller owns terminal
@@ -342,6 +397,7 @@ let receive_message ~session ~server_name ~tool_specs message_json =
     | "tools/call", Some request_id ->
       let* () = require_phase session ~stage:"MCP tools/call" Ready in
       tools_call
+        session
         ~id:(Mcp_transport_protocol.request_id_to_yojson request_id)
         ~params:message.params
     | "notifications/initialized", None ->
@@ -370,6 +426,11 @@ let receive_message ~session ~server_name ~tool_specs message_json =
            ; response = None
            ; tool_called = false
            })
+    | "notifications/cancelled", None ->
+      withdraw_call session message.params;
+      Ok
+        (Answered
+           { request = Other_notification; response = None; tool_called = false })
     (* A notification carries no id, so there is nothing to answer and JSON-RPC
        forbids answering it. Returning a transport error here ended the session
        instead: agy sends [notifications/roots/list_changed] immediately after
@@ -408,6 +469,9 @@ let handle_message ~session ~server_name ~tool_specs ~call_tool message_json =
   let* received = receive_message ~session ~server_name ~tool_specs message_json in
   match received with
   | Answered dispatch -> Ok dispatch
-  | Tool_call { name; call_id; arguments; answer } ->
-    Ok (answer (call_tool ~name ~call_id ~arguments))
+  | Tool_call { name; call_id; arguments; withdrawal; answer } ->
+    Ok
+      (answer
+         (Runtime_tool_withdrawal.during withdrawal (fun () ->
+            call_tool ~name ~call_id ~arguments)))
 ;;

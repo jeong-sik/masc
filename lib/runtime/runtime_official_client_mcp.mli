@@ -16,9 +16,16 @@ type tool_result =
   ; content_blocks : Llm_provider.Types.content_block list option
   }
 
+type not_started =
+  | Turn_closed
+  | Withdrawn  (** The client no longer waits for the call. *)
+
+val not_started_result : not_started -> tool_result
+(** What a call gets for an answer when this host did not start it. *)
+
 (** The message that was just answered, as this module decoded it.
-    [Other_notification] is a notification it ignores; [Unsupported_request]
-    is a request it answered with -32601. *)
+    [Other_notification] is any other notification, which has no answer;
+    [Unsupported_request] is a request it answered with -32601. *)
 type request =
   | Initialize
   | Initialized_notification
@@ -34,11 +41,14 @@ type dispatch =
   }
 
 (** One decoded [tools/call]. [answer] builds the reply from the tool's result;
-    [None] is a tool this server does not have. *)
+    [None] is a tool this server does not have. The client withdraws the call
+    with [notifications/cancelled] in the same session, or in a way that its own
+    transport has. *)
 type tool_call =
   { name : string
   ; call_id : string
   ; arguments : Yojson.Safe.t
+  ; withdrawal : Runtime_tool_withdrawal.t
   ; answer : tool_result option -> dispatch
   }
 
@@ -80,7 +90,8 @@ val receive_message :
   (received, error) result
 (** Decode one message and answer everything but a [tools/call]. Whether, when
     and on which fiber a [tools/call] runs is the caller's decision: nothing
-    here waits for a tool. *)
+    here waits for a tool. The caller runs it inside of
+    {!Runtime_tool_withdrawal.during}. *)
 
 val handle_message :
   session:session ->

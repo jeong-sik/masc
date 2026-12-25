@@ -29,6 +29,8 @@ let unjudged_prompt = function
   | Patchbay_judges.Every_model_resting ->
     Prompt_names.keeper_gate_cable_unjudged_every_model_resting
   | Patchbay_judges.No_verdict -> Prompt_names.keeper_gate_cable_unjudged_no_verdict
+  | Patchbay_judges.Call_withdrawn ->
+    Prompt_names.keeper_gate_cable_unjudged_call_withdrawn
 ;;
 
 let message (refusal : Keeper_gate.refusal) =

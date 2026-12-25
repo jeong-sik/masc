@@ -145,15 +145,31 @@ let ask_judge (request : Keeper_gate_types.request) ~call_id ~patch_id ~judge =
       request.operation;
     Laws.Said_nothing Patchbay_judges.Nobody_to_ask
   | Some host ->
-    let turn, call = evidence request in
-    host.judge
-      ~base_path:request.base_path
-      ~keeper_name:request.keeper_name
-      ~patch_id
-      ~judge
-      ~call_id
-      ~turn
-      ~call
+    (match
+       Runtime_tool_withdrawal.wait (fun () ->
+         let turn, call = evidence request in
+         host.judge
+           ~base_path:request.base_path
+           ~keeper_name:request.keeper_name
+           ~patch_id
+           ~judge
+           ~call_id
+           ~turn
+           ~call)
+     with
+     | Some judgment -> judgment
+     | None -> Laws.Said_nothing Patchbay_judges.Call_withdrawn)
+;;
+
+(* The patches are read again after the wait for the judge, and the client can
+   take its call back meanwhile. *)
+let unless_withdrawn (ended : ended) : ended =
+  match ended with
+  | Laws.Asks_person _ | Laws.Waits_already _ | Laws.Call_stops _ -> ended
+  | Laws.Runs_judged ->
+    (match Runtime_tool_withdrawal.start (fun () -> ended) with
+     | Some ended -> ended
+     | None -> Laws.Call_stops (Laws.Stop_unjudged Patchbay_judges.Call_withdrawn))
 ;;
 
 let decide ~permitted ~waiting (request : Keeper_gate_types.request) =
@@ -180,6 +196,7 @@ let decide ~permitted ~waiting (request : Keeper_gate_types.request) =
   | Laws.Waits_unread question -> Waits_unread question
   | Laws.Cable_answers
       ({ Laws.tc_id = { patch_id; cable_id; ends = _ } as cable; tc_judge; _ }, ended) ->
+    let ended = unless_withdrawn ended in
     Option.iter
       (fun host ->
          host.record

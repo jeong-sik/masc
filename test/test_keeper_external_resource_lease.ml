@@ -2,6 +2,9 @@ open Alcotest
 
 module Lease = Masc.Keeper_external_resource_lease
 
+(* No client takes these calls back. *)
+let with_lease resource f = Option.get (Lease.with_lease resource f)
+
 let eio_test name fn =
   test_case name `Quick (fun () ->
     Eio_main.run @@ fun _env ->
@@ -14,13 +17,13 @@ let test_same_resource_serializes sw =
   let second_attempting, resolve_second_attempting = Eio.Promise.create () in
   let second_entered, resolve_second_entered = Eio.Promise.create () in
   Eio.Fiber.fork ~sw (fun () ->
-    Lease.with_lease (Lease.File_path "/tmp/shared") (fun () ->
+    with_lease (Lease.File_path "/tmp/shared") (fun () ->
       Eio.Promise.resolve resolve_first_entered ();
       Eio.Promise.await release_first));
   Eio.Promise.await first_entered;
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Promise.resolve resolve_second_attempting ();
-    Lease.with_lease (Lease.File_path "/tmp/shared") (fun () ->
+    with_lease (Lease.File_path "/tmp/shared") (fun () ->
       Eio.Promise.resolve resolve_second_entered ()));
   Eio.Promise.await second_attempting;
   Eio.Fiber.yield ();
@@ -37,12 +40,12 @@ let test_distinct_resources_overlap sw =
   let release_first, resolve_release_first = Eio.Promise.create () in
   let second_entered, resolve_second_entered = Eio.Promise.create () in
   Eio.Fiber.fork ~sw (fun () ->
-    Lease.with_lease (Lease.Host_cwd "/tmp/repo-a") (fun () ->
+    with_lease (Lease.Host_cwd "/tmp/repo-a") (fun () ->
       Eio.Promise.resolve resolve_first_entered ();
       Eio.Promise.await release_first));
   Eio.Promise.await first_entered;
   Eio.Fiber.fork ~sw (fun () ->
-    Lease.with_lease (Lease.Host_cwd "/tmp/repo-b") (fun () ->
+    with_lease (Lease.Host_cwd "/tmp/repo-b") (fun () ->
       Eio.Promise.resolve resolve_second_entered ()));
   Eio.Promise.await second_entered;
   Eio.Promise.resolve resolve_release_first ()
@@ -53,12 +56,12 @@ let test_resource_kinds_do_not_alias sw =
   let release_first, resolve_release_first = Eio.Promise.create () in
   let second_entered, resolve_second_entered = Eio.Promise.create () in
   Eio.Fiber.fork ~sw (fun () ->
-    Lease.with_lease (Lease.File_path "/tmp/same-bytes") (fun () ->
+    with_lease (Lease.File_path "/tmp/same-bytes") (fun () ->
       Eio.Promise.resolve resolve_first_entered ();
       Eio.Promise.await release_first));
   Eio.Promise.await first_entered;
   Eio.Fiber.fork ~sw (fun () ->
-    Lease.with_lease (Lease.Host_cwd "/tmp/same-bytes") (fun () ->
+    with_lease (Lease.Host_cwd "/tmp/same-bytes") (fun () ->
       Eio.Promise.resolve resolve_second_entered ()));
   Eio.Promise.await second_entered;
   Eio.Promise.resolve resolve_release_first ()
@@ -70,7 +73,7 @@ let test_cancelled_holder_releases _sw =
   (match
      Eio.Switch.run (fun child_sw ->
        Eio.Fiber.fork ~sw:child_sw (fun () ->
-         Lease.with_lease (Lease.File_path "/tmp/cancelled") (fun () ->
+         with_lease (Lease.File_path "/tmp/cancelled") (fun () ->
            Eio.Promise.resolve resolve_entered ();
            Eio.Promise.await never));
        Eio.Promise.await entered;
@@ -79,7 +82,7 @@ let test_cancelled_holder_releases _sw =
    | () -> fail "child switch unexpectedly completed"
    | exception Exit -> ());
   let reacquired = ref false in
-  Lease.with_lease (Lease.File_path "/tmp/cancelled") (fun () ->
+  with_lease (Lease.File_path "/tmp/cancelled") (fun () ->
     reacquired := true);
   check bool "cancelled holder released lease" true !reacquired
 ;;
@@ -92,7 +95,7 @@ let test_cancelled_holder_unblocks_waiter sw =
   (match
      Eio.Switch.run (fun holder_sw ->
        Eio.Fiber.fork ~sw:holder_sw (fun () ->
-         Lease.with_lease (Lease.File_path "/tmp/cancelled-with-waiter") (fun () ->
+         with_lease (Lease.File_path "/tmp/cancelled-with-waiter") (fun () ->
            Eio.Promise.resolve resolve_holder_entered ();
            Eio.Promise.await never));
        Eio.Promise.await holder_entered;
@@ -100,7 +103,7 @@ let test_cancelled_holder_unblocks_waiter sw =
          Eio.Promise.resolve resolve_waiter_attempting ();
          let result =
            try
-             Lease.with_lease
+             with_lease
                (Lease.File_path "/tmp/cancelled-with-waiter")
                (fun () -> Ok ())
            with
@@ -123,6 +126,33 @@ let test_cancelled_holder_unblocks_waiter sw =
     failf "waiting holder failed after cancellation: %s" (Printexc.to_string exn)
 ;;
 
+(* The client may have made the same call again by the time the resource is free. *)
+let test_withdrawn_waiter_does_not_start sw =
+  let resource = Lease.Host_cwd "/tmp/withdrawn" in
+  let entered, resolve_entered = Eio.Promise.create () in
+  let release, resolve_release = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+    with_lease resource (fun () ->
+      Eio.Promise.resolve resolve_entered ();
+      Eio.Promise.await release));
+  Eio.Promise.await entered;
+  let call = Runtime_tool_withdrawal.create () in
+  let answer =
+    Eio.Fiber.fork_promise ~sw (fun () ->
+      Runtime_tool_withdrawal.during call (fun () ->
+        Lease.with_lease resource (fun () -> "it ran")))
+  in
+  Eio.Fiber.yield ();
+  Runtime_tool_withdrawal.withdraw call;
+  Eio.Promise.resolve resolve_release ();
+  check (option string) "it does not start" None (Eio.Promise.await_exn answer);
+  check
+    (option string)
+    "the same call made again does"
+    (Some "it ran")
+    (Lease.with_lease resource (fun () -> "it ran"))
+;;
+
 let () =
   run
     "keeper_external_resource_lease"
@@ -134,6 +164,9 @@ let () =
         ; eio_test
             "cancellation unblocks an existing waiter"
             test_cancelled_holder_unblocks_waiter
+        ; eio_test
+            "a waiter whose client withdrew it does not start"
+            test_withdrawn_waiter_does_not_start
         ] )
     ]
 ;;

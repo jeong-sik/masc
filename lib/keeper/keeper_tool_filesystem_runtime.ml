@@ -437,14 +437,16 @@ let handle_file_write_content_with_outcome
            (Keeper_external_resource_lease.File_path target)
            run
        with
-       | Ok attempt -> file_write_attempt_to_execution ~config attempt
+       | None ->
+         Keeper_tool_filesystem_remote_write.withdrawn ~path:(visible_path confined)
+       | Some (Ok attempt) -> file_write_attempt_to_execution ~config attempt
        (* An untyped string from the write: the sandbox isolation invariant,
           the parent chain, file permissions, the effect projection. It also
           carries refusals the caller could correct (a directory at the
           target, a non-regular append or patch target, a file in the parent
           path), which have no type to tell them apart yet; none reached the
           September 2026 ledger. Runtime_failure until they are typed. *)
-       | Error msg ->
+       | Some (Error msg) ->
          Keeper_tool_execution.failure
            ~class_:Tool_result.Runtime_failure
            (error_json ~fields:[ "path", `String (visible_path confined) ] msg))
@@ -575,14 +577,16 @@ let handle_file_write_content_with_outcome
            (Keeper_external_resource_lease.File_path target)
            run
        with
-       | Ok attempt -> file_write_attempt_to_execution ~config attempt
+       | None ->
+         Keeper_tool_filesystem_remote_write.withdrawn ~path:(visible_path confined)
+       | Some (Ok attempt) -> file_write_attempt_to_execution ~config attempt
        (* An untyped string from the write: the sandbox isolation invariant,
           the parent chain, file permissions, the effect projection. It also
           carries refusals the caller could correct (a directory at the
           target, a non-regular append or patch target, a file in the parent
           path), which have no type to tell them apart yet; none reached the
           September 2026 ledger. Runtime_failure until they are typed. *)
-       | Error msg ->
+       | Some (Error msg) ->
          Keeper_tool_execution.failure
            ~class_:Tool_result.Runtime_failure
            (error_json ~fields:[ "path", `String (visible_path confined) ] msg))
@@ -939,9 +943,11 @@ let handle_file_write_content_with_outcome
                    (Keeper_external_resource_lease.File_path target)
                    run
                with
-               | Ok attempt -> file_write_attempt_to_execution ~config attempt
+               | None ->
+                 Keeper_tool_filesystem_remote_write.withdrawn ~path:(visible_path confined)
+               | Some (Ok attempt) -> file_write_attempt_to_execution ~config attempt
                (* Untyped, as for the atomic and append writes above. *)
-               | Error msg ->
+               | Some (Error msg) ->
                  Keeper_tool_execution.failure
                    ~class_:Tool_result.Runtime_failure
                    (error_json ~fields:[ "path", `String (visible_path confined) ] msg))))

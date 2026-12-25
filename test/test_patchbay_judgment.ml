@@ -224,6 +224,7 @@ let judgment_text : Judgment.judgment -> string = function
   | Laws.Said_nothing Judges.Nobody_to_ask -> "nobody to ask"
   | Laws.Said_nothing Judges.Every_model_resting -> "every model rests"
   | Laws.Said_nothing Judges.No_verdict -> "no verdict"
+  | Laws.Said_nothing Judges.Call_withdrawn -> "the call was withdrawn"
 ;;
 
 let check_judgment label expected found =

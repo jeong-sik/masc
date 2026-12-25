@@ -564,6 +564,9 @@ This call did not run. Cable {{cable}} of patch {{patch}} takes it, and that cab
 ### gate_cable.stopped (vars: patch, judge, reason, note)
 This call did not run. Judge {{judge}} of patch {{patch}} read it and stopped it ({{reason}}): {{note}}
 
+### gate_cable.unjudged.call_withdrawn (vars: patch, judge)
+This call did not run. It was withdrawn before the decision of judge {{judge}} of patch {{patch}} was final. If the same call was not made since, it can be made again.
+
 ### gate_cable.unjudged.every_model_resting (vars: patch, judge)
 This call did not run. Judge {{judge}} of patch {{patch}} gave no verdict: the accounts of all its models are at a limit now. The same call can be judged later.
 
@@ -928,6 +931,9 @@ patch target file does not exist. Check the path; to create a new file, call Wri
 
 ### tool_filesystem.patch_source_changed
 Nothing was written. The file changed after this edit was made from it. Read it again and make the edit on what it holds now.
+
+### tool_filesystem.withdrawn_before_write
+Nothing was written. This call was withdrawn before it started. If the same call was not made since, it can be made again.
 
 ### world.recent_work (vars: evidence)
 ### Recent Work Context

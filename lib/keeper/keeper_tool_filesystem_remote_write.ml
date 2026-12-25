@@ -263,6 +263,19 @@ let approval_input_drifted ~target =
        "The current write no longer matches the approved endpoint effect.")
 ;;
 
+let withdrawn ~path =
+  Keeper_tool_execution.failure ~class_:Tool_result.Dependency_unavailable
+    ~effect_disposition:Tool_result.Proven_pre_effect
+    (error_json ~fields:[ "path", `String path ]
+       (Keeper_tool_filesystem_guidance.text
+          Keeper_tool_filesystem_guidance.Withdrawn_before_write))
+;;
+
+let or_withdrawn ~target = function
+  | Some execution -> execution
+  | None -> withdrawn ~path:target
+;;
+
 let handle_content_with_endpoint
       ~declared_root_writes
       ~content_source
@@ -516,7 +529,8 @@ let handle_content_with_endpoint
                      (Keeper_tool_filesystem_guidance.text
                         Keeper_tool_filesystem_guidance.Gate_record_unavailable)))
          in
-         Keeper_external_resource_lease.with_lease
+         or_withdrawn ~target
+         @@ Keeper_external_resource_lease.with_lease
            (Keeper_external_resource_lease.File_path target)
            (fun () ->
              match mode with
@@ -605,7 +619,9 @@ let handle_content_with_endpoint
                   | Ok current ->
                     let while_unchanged write =
                       match read_source () with
-                      | Ok now when String.equal now current -> write ()
+                      | Ok now when String.equal now current ->
+                        (* The client can take its call back during this read. *)
+                        or_withdrawn ~target (Runtime_tool_withdrawal.start write)
                       | Ok (_ : string) ->
                         failure ~class_:Tool_result.Workflow_rejection
                           (Keeper_tool_filesystem_guidance.patch_source_changed_text ())

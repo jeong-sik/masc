@@ -15,5 +15,6 @@ let with_lease resource f =
     (fun () ->
        (* The mutex protects admission, not mutable in-memory state. A cancelled
           external operation must unlock without poisoning future holders. *)
-       Eio.Mutex.use_ro (Keeper_fs.path_lock_mutex lock) f)
+       Eio.Mutex.use_ro (Keeper_fs.path_lock_mutex lock) (fun () ->
+         Runtime_tool_withdrawal.start f))
 ;;

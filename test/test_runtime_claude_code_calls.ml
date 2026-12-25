@@ -321,6 +321,27 @@ let test_a_withdrawn_running_call_is_not_marked_delivered () =
          check int "it counts as a call of the turn" 1 turn.dynamic_tool_calls)
 ;;
 
+(* A call that has started can still wait for something before its effect, such
+   as a judge. The wait ends with the withdrawal. One that did not end would
+   fail the handler, so the case ends in any event. *)
+let test_a_withdrawn_running_call_stops_waiting () =
+  let stopped_waiting = ref false in
+  let tool =
+    probe_with Agent_core.Tool_contract.Serial (fun _ ->
+      let never, (_ : unit Eio.Promise.u) = Eio.Promise.create () in
+      stopped_waiting
+      := Option.is_none
+           (Runtime_tool_withdrawal.wait (fun () -> await_while_the_host_reads never));
+      probe_result)
+  in
+  with_fixture ~before_initialize_response:mcp_handshake
+    [ Emit first_call; Emit (control_cancel_request "request-1"); Emit assistant; Emit result ]
+    (fun path ->
+       match run_fixture ~dynamic_tools:[ tool ] path with
+       | Error error -> fail (Runtime_claude_error.error_to_string error)
+       | Ok _ -> check bool "the wait ended" true !stopped_waiting)
+;;
+
 let test_a_withdrawn_waiting_call_does_not_start () =
   let withdrawal_read, on_stream_event = when_the_assistant_frame_is_read () in
   let started = ref [] in
@@ -339,6 +360,42 @@ let test_a_withdrawn_waiting_call_does_not_start () =
        | Ok turn ->
          check (list string) "only the call the client still waits for ran" [ "call-1" ] !started;
          check int "and only it is counted" 1 turn.dynamic_tool_calls)
+;;
+
+(* The other way to take a call back is the notification of MCP. It comes in a
+   control request of its own, and the one that carried the call still waits for
+   an answer. *)
+let mcp_cancel ~request_id call_id =
+  Printf.sprintf
+    {|{"type":"control_request","request_id":"%s","request":{"subtype":"mcp_message","server_name":"masc","message":{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"%s"}}}}|}
+    request_id
+    call_id
+;;
+
+let test_calls_cancelled_over_mcp_are_answered () =
+  let cancels_read, on_stream_event = when_the_assistant_frame_is_read () in
+  let started = ref [] and delivered = ref 0 in
+  let tool =
+    probe_with Agent_core.Tool_contract.Serial (fun call_id ->
+      started := call_id :: !started;
+      await_while_the_host_reads cancels_read;
+      { probe_result with on_response_sent = Some (fun () -> incr delivered) })
+  in
+  with_fixture ~before_initialize_response:mcp_handshake
+    [ Emit first_call; Emit second_call
+    ; Emit (mcp_cancel ~request_id:"cancel-1" "call-1")
+    ; Emit (mcp_cancel ~request_id:"cancel-2" "call-2")
+    ; Emit assistant
+    ; Expect_answer_to "cancel-1"; Expect_answer_to "cancel-2"
+    ; Expect_answer_to "request-1"; Expect_answer_to "request-2"
+    ; Emit result ]
+    (fun path ->
+       match run_fixture ~dynamic_tools:[ tool ] ~on_stream_event path with
+       | Error error -> fail (Runtime_claude_error.error_to_string error)
+       | Ok turn ->
+         check (list string) "the call that waited did not start" [ "call-1" ] !started;
+         check int "the result of the other is not marked delivered" 0 !delivered;
+         check int "and only that one is counted" 1 turn.dynamic_tool_calls)
 ;;
 
 let test_no_call_starts_after_the_host_stops_the_turn () =
@@ -700,8 +757,12 @@ let suites =
             test_calls_sent_together_run_together
       ; test_case "a withdrawn running call is not marked delivered" `Quick
             test_a_withdrawn_running_call_is_not_marked_delivered
+      ; test_case "a withdrawn running call stops waiting" `Quick
+            test_a_withdrawn_running_call_stops_waiting
       ; test_case "a withdrawn waiting call does not start" `Quick
             test_a_withdrawn_waiting_call_does_not_start
+      ; test_case "calls cancelled over MCP are answered" `Quick
+            test_calls_cancelled_over_mcp_are_answered
       ; test_case "no call starts after the host stops the turn" `Quick
             test_no_call_starts_after_the_host_stops_the_turn
       ; test_case "a client exit waits for a running call" `Quick

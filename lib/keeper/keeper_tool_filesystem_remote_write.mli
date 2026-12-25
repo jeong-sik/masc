@@ -75,6 +75,10 @@ val handle_with_endpoint :
     Internal leases, audit records and Gate decisions retain their resolved
     target independently of this success-response projection. *)
 
+val withdrawn : path:string -> Keeper_tool_execution.t
+(** What a write answers in either lane when its client withdrew it while it
+    waited for the file. Nothing was written. *)
+
 type content_mode =
   | Replace_whole
   | Replace_source of { source_bytes : int }

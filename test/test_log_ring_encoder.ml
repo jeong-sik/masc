@@ -13,9 +13,9 @@
 let entry_of ?(seq = 0) ?(ts = "2026-05-14T00:00:00Z") ?(level = Log.Info)
     ?(source = Log.Structured) ?(module_name = "Test") ?keeper_name ?turn_id
     ?(message = "hello") ?(details = `Null) ?(category = None)
-    ?(diagnostic_kind = None) ?(diagnostic_recorded = true) () : Log.Ring.entry =
+    ?(diagnostic_kind = None) () : Log.Ring.entry =
   { Log.Ring.seq; ts; level; source; module_name; keeper_name; turn_id;
-    message; details; category; diagnostic_kind; diagnostic_recorded }
+    message; details; category; diagnostic_kind }
 
 let assoc_field name = function
   | `Assoc fields -> List.assoc_opt name fields
@@ -212,8 +212,6 @@ let test_round_trip_diagnostic_kind () =
   let decoded_none = Log.Ring.entry_of_json none_json in
   Alcotest.(check bool) "null diagnostic_kind decodes as None" true
     (decoded_none.diagnostic_kind = None);
-  Alcotest.(check bool) "encoded None round-trips with diagnostic_recorded=true" true
-    decoded_none.diagnostic_recorded;
   (* Pre-upgrade JSONL row with absent diagnostic_kind key *)
   let pre_upgrade =
     `Assoc [
@@ -228,8 +226,6 @@ let test_round_trip_diagnostic_kind () =
   let decoded_pre_upgrade = Log.Ring.entry_of_json pre_upgrade in
   Alcotest.(check bool) "absent diagnostic_kind decodes as None" true
     (decoded_pre_upgrade.diagnostic_kind = None);
-  Alcotest.(check bool) "absent diagnostic_kind sets diagnostic_recorded=false" false
-    decoded_pre_upgrade.diagnostic_recorded;
   let null_diag =
     `Assoc [
       ("seq", `Int 1);
@@ -244,8 +240,6 @@ let test_round_trip_diagnostic_kind () =
   let decoded_null = Log.Ring.entry_of_json null_diag in
   Alcotest.(check bool) "explicit null diagnostic_kind decodes as None" true
     (decoded_null.diagnostic_kind = None);
-  Alcotest.(check bool) "explicit null diagnostic_kind sets diagnostic_recorded=true" true
-    decoded_null.diagnostic_recorded;
   List.iter
     (fun (label, kind, expected_json) ->
        let original = entry_of ~diagnostic_kind:(Some kind) () in
@@ -255,9 +249,7 @@ let test_round_trip_diagnostic_kind () =
          (Option.map Yojson.Safe.to_string (assoc_field "diagnostic_kind" wire));
        let decoded = Log.Ring.entry_of_json wire in
        Alcotest.(check bool) (label ^ " round-trip") true
-         (decoded.diagnostic_kind = Some kind);
-       Alcotest.(check bool) (label ^ " diagnostic_recorded") true
-         decoded.diagnostic_recorded)
+         (decoded.diagnostic_kind = Some kind))
     [ ( "external_signal Sigterm"
       , Log.External_signal Log.Sigterm
       , {|{"kind":"external_signal","signal":"SIGTERM"}|} )
@@ -282,9 +274,7 @@ let test_round_trip_diagnostic_kind () =
   in
   let decoded_reversed = Log.Ring.entry_of_json reversed_order in
   Alcotest.(check bool) "reversed key order decodes External_signal" true
-    (decoded_reversed.diagnostic_kind = Some (Log.External_signal Log.Sigint));
-  Alcotest.(check bool) "reversed key order sets diagnostic_recorded=true" true
-    decoded_reversed.diagnostic_recorded
+    (decoded_reversed.diagnostic_kind = Some (Log.External_signal Log.Sigint))
 
 let test_decode_rejects_malformed_diagnostic_kind () =
   let base_with diag =

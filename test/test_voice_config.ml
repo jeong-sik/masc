@@ -237,6 +237,28 @@ let test_config_path_survives_deleted_cwd_without_base () =
          true
          (Filename.basename path = "voice_config.json"))
 
+(* `masc voice-verify` runs without a workspace too. It used to take the voice
+   file of the Git repository around the folder it runs in. *)
+let test_config_path_without_base_stays_in_the_current_folder () =
+  with_temp_dir "voice-config-repository-" @@ fun repository ->
+  List.iter
+    (fun (name, contents) ->
+       let path = Filename.concat repository name in
+       mkdir_p (Filename.dirname path);
+       write_file path contents)
+    [ ".git/HEAD", "ref: refs/heads/main\n"; ".masc/voice_config.json", "{}" ];
+  let folder = Filename.concat repository "folder" in
+  Unix.mkdir folder 0o755;
+  let saved_cwd = Sys.getcwd () in
+  Adopted_workspace.with_adopted None @@ fun () ->
+  Fun.protect
+    ~finally:(fun () -> Sys.chdir saved_cwd)
+    (fun () ->
+       Sys.chdir folder;
+       check string "voice file"
+         (Filename.concat (Unix.realpath folder) ".masc/voice_config.json")
+         (Vc.config_path ()))
+
 (* A voice id is provider vocabulary: an ElevenLabs voice_id is 20-64
    alphanumerics, an OpenAI voice is a name like "alloy". The fallback chain
    used to resolve the voice once and hand it to whichever endpoint it landed
@@ -1097,6 +1119,8 @@ let () =
             "config path survives deleted cwd without base"
             `Quick
             test_config_path_survives_deleted_cwd_without_base;
+          test_case "without a workspace the voice file is the current folder's"
+            `Quick test_config_path_without_base_stays_in_the_current_folder;
         ] );
       ( "per_endpoint_voice"
       , [ test_case

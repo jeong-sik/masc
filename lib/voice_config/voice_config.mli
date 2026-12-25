@@ -224,10 +224,9 @@ val voice_config_file_in : string -> string
     voice section over this active source when that section is absent. *)
 
 val config_path : unit -> string
-(** [config_path ()] returns the resolved config file path —
-    first existing candidate from
-    [base_path_voice_config_path_opt] / repo path / fallback,
-    or the last fallback when none exist (for error messages). *)
+(** The standalone voice file of the workspace the process works in, or of the
+    current directory when there is none. No folder above that one is looked
+    at, as in [Workspace_root]. The file need not be there. *)
 
 (** {1 Loading} *)
 

@@ -14,5 +14,4 @@
   masc.fs_compat
   masc.masc_core
   masc.tool_types
-  masc.host_config
-  masc.masc_workspace))
+  masc.host_config))

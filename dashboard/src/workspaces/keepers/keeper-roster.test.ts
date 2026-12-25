@@ -77,7 +77,7 @@ describe('a roster row', () => {
           ? [...(turnLine.querySelector('.kp-roster-tool')?.children ?? [])].map((part) => part.textContent)
           : null,
         words: turnLine?.querySelector('.kp-roster-words')?.textContent ?? null,
-        lines: [...row.querySelectorAll('.kp-roster-line')].map((line) => [...line.children].map((part) => part.className.split(' ')[0])),
+        context: row.querySelector('[data-ctx="true"]')?.textContent ?? null,
         side: row.querySelector('.kp-roster-side')?.textContent ?? null,
         tone: row.querySelector('.kp-status-dot')?.getAttribute('data-tone') ?? null,
       }]
@@ -85,14 +85,6 @@ describe('a roster row', () => {
     view.unmount()
     return seen
   }
-
-  it('puts the name beside the context pill and the state beside the small label', () => {
-    const seen = rows([keeper('a-idle'), keeper('b-turn', { active_turn: turn([tool('Execute', 'executing')]) })])
-    // The state stands in its own box, where a turn's elapsed time goes before it.
-    const twoLines = [['kp-roster-name', 'kp-pill'], ['kp-roster-state', 'kp-roster-sub']]
-    expect(seen.get('a-idle')?.lines).toEqual(twoLines)
-    expect(seen.get('b-turn')?.lines).toEqual(twoLines)
-  })
 
   it('says only what waits of a Keeper that is in no turn, and no order before the model settings are read', () => {
     const seen = rows([
@@ -272,17 +264,14 @@ describe('a roster row', () => {
         declaration: { requirements: ['declaration_invalid', 'runtime_check_required', 'sandbox_check_required'] },
       }),
     ])
-    // No runtime has measured a context it never had, so the row carries no Ctx pill.
-    expect(seen.get('a-declared')).toMatchObject({
-      line: '', side: '시작 안 함', tone: 'idle',
-      lines: [['kp-roster-name'], ['kp-roster-state', 'kp-roster-sub']],
-    })
+    // No runtime has measured a context it never had, so the row says nothing of one.
+    expect(seen.get('a-declared')).toMatchObject({ line: '', side: '시작 안 함', tone: 'idle', context: null })
     expect(seen.get('b-invalid')).toMatchObject({
       line: '설정 파일을 고쳐야 켤 수 있음', side: '시작 안 함', tone: 'bad',
     })
   })
 
-  it("colors a row's Ctx pill by how full the context is and leaves it plain with no reading", () => {
+  it("colors a row's context by how full it is, draws none that was not read, and always says how full in words", () => {
     const view = render(html`<${KeeperRoster}
       roster=${observedValue([
         keeper('a-room', { context_ratio: 0.64 }),
@@ -294,6 +283,8 @@ describe('a roster row', () => {
     />`)
     const tone = (name: string) => view.container.querySelector(`[data-keeper="${name}"] [data-ctx="true"]`)?.getAttribute('data-tone') ?? null
     expect([tone('a-room'), tone('b-filling'), tone('c-full'), tone('d-unread')]).toEqual(['ok', 'warn', 'bad', null])
+    expect(view.container.querySelector('[data-keeper="a-room"]')?.textContent).toContain('64%')
+    expect(view.container.querySelector('[data-keeper="d-unread"] .kp-roster-ctx')).toBeNull()
   })
 
   it('lays what a turn sent since the snapshot over its own row and over no other', () => {

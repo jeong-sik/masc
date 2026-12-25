@@ -593,19 +593,22 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   }
 
   const mobile = isMobileViewport.value
+  // The count is unknown until the first read lands, and after a failed one.
+  const count = (keepersLoading && keepers.length === 0) || keepersError ? null : keepers.length
+  // The first Keeper is asked for in words, as in the operator's list.
+  const isFirst = count === 0 && !mobile
   const createButton = html`
     <button
       type="button"
-      className=${mobile ? 'btn-ghost btn-icon' : 'btn-primary'}
-      aria-label=${mobile ? 'Keeper 만들기' : undefined}
+      className=${isFirst ? 'btn-primary' : 'btn-ghost btn-icon'}
+      aria-label=${isFirst ? undefined : 'Keeper 만들기'}
+      title=${isFirst || mobile ? undefined : 'Keeper 만들기'}
       data-testid="ma-create-keeper-btn"
       onClick=${() => setCreateOpen(true)}
     >
-      ${mobile ? html`<${ShellIcon} name="plus" size=${22} />` : '+ Create Keeper'}
+      ${isFirst ? '+ Create Keeper' : html`<${ShellIcon} name="plus" size=${mobile ? 22 : 18} />`}
     </button>
   `
-  // The count is unknown until the first read lands, and after a failed one.
-  const count = (keepersLoading && keepers.length === 0) || keepersError ? null : keepers.length
   const handleSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (!isDismissEscape(e)) return
     if (query !== '') {
@@ -621,19 +624,6 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       ${filteredKeepers.length} / ${count}
     </div>
   `
-  const search = (placeholder: string) => html`
-    <input
-      type="search"
-      className="kp-input"
-      data-shortcut-search="true"
-      placeholder=${placeholder}
-      aria-label="개인 Keeper 검색"
-      value=${query}
-      onInput=${(e: SyntheticEvent) => setQuery((e.currentTarget as HTMLInputElement).value)}
-      onKeyDown=${handleSearchKeyDown}
-    />
-  `
-
   return html`
     <div
       ref=${props.workspaceRef}
@@ -647,32 +637,27 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       <aside ref=${rosterRef} className="kp-roster" aria-label="개인 Keeper 목록" tabIndex="-1">
         <div className="kp-roster-head">
           ${props.scopeSlot}
-          ${mobile ? html`
-            <h2 className="sr-only">Personal Keepers${count !== null && ` (${count})`}</h2>
-            <div className="kp-roster-find">
-              ${search(count !== null ? `개인 Keeper ${count}개 검색` : '개인 Keeper 검색')}
-              ${createButton}
-            </div>
-            ${matchCount}
-          ` : html`
-            <div className="kp-roster-top">
-              <h2 className="kp-roster-title">
-                <span className="kp-roster-title-text" title=${`Personal Keepers (${keepers.length})`}>
-                  Personal (<span className="tnum">${keepers.length}</span>)
-                </span>
-              </h2>
-              ${createButton}
-            </div>
-
-            <button type="button" className="btn-ghost btn-compact"
-              onClick=${() => props.onNavigate(KEEPER_TIMELINE.personal)}>${resolveCopy(NAV_ACCESS_COPY.connectorTimeline)}</button>
-            <div className="kp-roster-note" data-testid="ma-roster-role">
-              <span className="kp-pill" data-tone="info">${session.role}</span>
-            </div>
-
-            ${search(resolveCopy({ ko: '개인 Keeper, 모델 검색…', en: 'Search Keepers and models…' }))}
-            ${matchCount}
-          `}
+          <h2 className="sr-only">Personal Keepers${count !== null && ` (${count})`}</h2>
+          <div className="kp-roster-find">
+            <input
+              type="search"
+              className="kp-input"
+              data-shortcut-search="true"
+              placeholder=${count !== null ? `개인 Keeper ${count}개 검색` : '개인 Keeper 검색'}
+              aria-label="개인 Keeper 검색"
+              value=${query}
+              onInput=${(e: SyntheticEvent) => setQuery((e.currentTarget as HTMLInputElement).value)}
+              onKeyDown=${handleSearchKeyDown}
+            />
+            ${!mobile && html`
+              <button type="button" className="btn-ghost btn-icon"
+                aria-label=${resolveCopy(NAV_ACCESS_COPY.connectorTimeline)}
+                title=${resolveCopy(NAV_ACCESS_COPY.connectorTimeline)}
+                onClick=${() => props.onNavigate(KEEPER_TIMELINE.personal)}><${ShellIcon} name="timeline" size=${16} /></button>
+            `}
+            ${createButton}
+          </div>
+          ${matchCount}
         </div>
 
         ${keepersLoading && keepers.length === 0

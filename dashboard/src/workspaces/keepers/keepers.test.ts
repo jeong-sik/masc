@@ -1720,7 +1720,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return Response.json({ operations: [], messages: [], rows: [], keepers: [] })
     }))
     const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" entityId=${keeper.name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    const opener = view.getByRole('button', { name: '+ Keeper 만들기' })
+    const opener = view.getByRole('button', { name: 'Keeper 만들기' })
     opener.focus()
     fireEvent.click(opener)
     const dialog = await view.findByRole('dialog', { name: '새 Keeper 만들기' })
@@ -6759,11 +6759,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     openKeeperSettings('code-reviewer-sister')
     cfg.unmount()
 
-    // 2. KeeperRoster hides the + Keeper 만들기 button for non-admin worker
+    // 2. KeeperRoster hides the button that makes a Keeper from a worker
     const rosterView = render(
       html`<${KeeperRoster} roster=${observedValue([makeRosterKeeper()])} turnsObservation=${null} selectedKeeper="code-reviewer-sister" onSelectKeeper=${vi.fn()} onCreatedKeeper=${vi.fn()} />`,
     )
-    expect(rosterView.queryByRole('button', { name: /\+ Keeper 만들기|새 키퍼/ })).toBeNull()
+    expect(rosterView.queryByRole('button', { name: /Keeper 만들기/ })).toBeNull()
     rosterView.unmount()
 
     // 3. KeeperDebugCompanion skips /api/v1/config/schema on Config Diff tab and renders admin-locked state

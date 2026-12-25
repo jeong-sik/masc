@@ -65,7 +65,7 @@ let item view choice (item : Models_items.item) =
     let words =
       match window with
       | Some window -> Models_words.tokens window
-      | None -> say view ~ko:"컨텍스트 미확인" ~en:"context unknown"
+      | None -> say view ~ko:"미확인" ~en:"unknown"
     in
     [ T.text Faint words; T.gap 1 ]
   in
@@ -314,6 +314,12 @@ let question view choice line ({ window; tools; images } : Models_choice.questio
   in
   ask_window @ tools @ images
 
+(* What stands on the two sides of a model in the list. *)
+let columns view =
+  T.line
+    ~right:[ T.text Faint (say view ~ko:"컨텍스트" ~en:"Context"); T.gap 1 ]
+    [ T.gap margin; T.text Faint (say view ~ko:"모델" ~en:"Model") ]
+
 let window view (choice : Models_choice.t) : Window.t =
   let head = [ Window.title view (title view choice) ] in
   let line = Models_choice.current view.settings choice in
@@ -372,9 +378,12 @@ let window view (choice : Models_choice.t) : Window.t =
                   view choice line;
               ]
       in
+      let items = Models_choice.items view.settings choice in
+      let is_model = function Models_items.Line _ -> true | More _ -> false in
+      let columns = if List.exists is_model items then [ columns view ] else [] in
       {
-        head = head @ [ search ];
-        items = List.map (item view choice) (Models_choice.items view.settings choice);
+        head = (head @ [ search ]) @ columns;
+        items = List.map (item view choice) items;
         cursor = choice.cursor;
         foot = Window.sentences view ~most:reach_lines unfit @ under_the_list;
       }

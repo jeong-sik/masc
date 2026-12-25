@@ -12,7 +12,7 @@ import { ShellIcon } from '../../shell/icons'
 import { Chain, StepRefusal } from './chain'
 import type { Edit } from './edit'
 import { InlineField } from './inline-field'
-import { isAway, isUndone, isVacant, JobGap, stuckWords, waitsForAnOrder } from './job-gap'
+import { isAway, isUndone, isUnfilled, isVacant, JobGap, stuckWords, waitsForAnOrder } from './job-gap'
 import { setJob, setSeat, type JobSetting } from './job-edits'
 import { callAt, ownSteps, seatName, type ModelJob, type ModelMediaSeat, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
@@ -236,7 +236,7 @@ export function Jobs({ linked }: {
       return {
         spot,
         name: resolveCopy(seatKindWords(media.seat).name),
-        asks: stored.media.some((entry) => entry.seat === media.seat && isAway(entry)) || (name !== null && noteSpot === `seat ${name}`),
+        asks: stored.media.some((entry) => entry.seat === media.seat && (isAway(entry) || isUnfilled(stored, entry))) || (name !== null && noteSpot === `seat ${name}`),
         draw: (isFolded) => html`<${SeatRow} key=${spot} media=${media} isFolded=${isFolded} />`,
       }
     }),
@@ -249,7 +249,7 @@ export function Jobs({ linked }: {
   return html`
     <section className="mdl-jobs" aria-labelledby="mdl-jobs-title">
       <header className="mdl-section-head">
-        <h2 id="mdl-jobs-title">${say('내부 작업', 'Internal jobs')}</h2>
+        <h2 id="mdl-jobs-title" tabIndex=${-1}>${say('내부 작업', 'Internal jobs')}</h2>
         <p className="mdl-hint">${say('MASC가 뒤에서 하는 일입니다. 모델을 따로 정할 수 있습니다.', 'What MASC does behind the scenes. Each job can have a model of its own.')}</p>
       </header>
       ${idle.length > 0 && html`<p className="mdl-hint">${say(

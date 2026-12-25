@@ -325,6 +325,16 @@ let test_a_job_somebody_does_is_folded () =
       seat_in_sight Reads_images ~answered:false; seat_in_sight Makes_images ~answered:false;
       seat_in_sight Reads_images ~answered:true; seat_in_sight Makes_images ~answered:true;
     ];
+  let unasked picked =
+    let media = [ { seat = Reads_images; step = None; answers_now = None; picked } ] in
+    List.mem (Models_rows.Empty_seat Reads_images)
+      (Models_store.rows (opened { Fixture.settings with media }))
+  in
+  Alcotest.(check (list bool)) "nor the one that reads them when MASC finds no model for it"
+    [ true; false ]
+    [
+      unasked None; unasked (Some { model = "glm-5.4"; effort = None; account = "z-ai" });
+    ];
   let said seat = List.length (Models_headline.everybody (with_seat seat ~answered:false)) in
   Alcotest.(check int) "another model makes the images meanwhile, and nobody else reads them"
     (said Makes_images + 1) (said Reads_images)

@@ -55,6 +55,10 @@ export const isAway = ({ step, answersNow }: ModelMediaSeat): boolean => Boolean
 /** Whether nobody fills a seat now. Only the chosen model reads images; while the one that makes them is away, MASC looks for another. */
 export const isVacant = (media: ModelMediaSeat): boolean => media.seat === 'READS_IMAGES' && isAway(media)
 
+/** Whether MASC has no model to read images with where a person chose none. Before the first order there is none for anything. */
+export const isUnfilled = ({ running, orders }: ModelSettings, { seat, step, picked }: ModelMediaSeat): boolean =>
+  seat === 'READS_IMAGES' && !step && !picked && running && orders.length > 0
+
 /** Before the first order nothing is to be done about a job without a model: the order brings it one. */
 export const waitsForAnOrder = ({ orders }: ModelSettings, { enabled, steps }: ModelJob): boolean =>
   orders.length === 0 && enabled && steps.length === 0

@@ -113,6 +113,8 @@ When a restack starts two runs for one merge commit, the first runs those
 suites. The second shows `targeted-ocaml` skipped, and the summary of its
 `select-ocaml-suites` job links the first run.
 A suite is selected when its own source changed or when it uses a changed module.
+Its sources are its driver and the modules of the same Dune stanza that the driver
+reaches, so a suite split into modules is selected as one file would be.
 A constructor with the module's name is no use of it, and a change under
 `test/deps`, the fixtures suites share, selects no suite by itself: `type-check`
 compiles every suite that uses them.
@@ -123,7 +125,7 @@ failing Codex suite left `/tmp/.git`, and unrelated suites that share `/tmp`
 then failed. Without the pinned codex-cli on PATH `test_codex_read_boundary`
 skips its cases.
 The full path always builds the Keeper sandbox image. A targeted run builds it
-only when a selected suite's source names `live_sandbox_image_tag` or
+only when one of a selected suite's sources names `live_sandbox_image_tag` or
 `MASC_TEST_ALLOW_REAL_DOCKER` (`scripts/ci/targeted_suites.py needs-sandbox`).
 
 Full type checking, release

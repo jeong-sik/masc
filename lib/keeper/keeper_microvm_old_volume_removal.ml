@@ -15,6 +15,7 @@ type listed =
 type listing =
   { volumes : listed list
   ; unreadable_records : (string * string) list
+  ; still_marked_gone : (string * string) list
   }
 
 (* The name in a volume of an older name, and which of the two it is. *)
@@ -42,19 +43,25 @@ let recorded_keepers ~base_path =
 ;;
 
 (* A path the operator said was gone may have a folder again. That is written, or
-   the volume would be free once more when the folder's disk is detached. *)
+   the volume would be free once more when the folder's disk is detached. Returned
+   with the record: why it could not be written. *)
 let load_seen ~base_path ~keeper_name =
   match Record.load ~base_path ~keeper_name with
-  | Error _ as unread -> unread
+  | Error _ as unread -> unread, None
   | Ok record ->
     let seen = Record.origin_seen ~base_path record in
-    if seen <> record
-    then (
-      match Record.update ~base_path ~keeper_name (Record.origin_seen ~base_path) with
-      | Ok () -> ()
-      | Error detail ->
-        Log.Keeper.warn ~keeper_name "a workspace that is there again was not recorded: %s" detail);
-    Ok seen
+    let not_written =
+      if seen = record
+      then None
+      else (
+        match Record.update ~base_path ~keeper_name (Record.origin_seen ~base_path) with
+        | Ok () -> None
+        | Error detail ->
+          Log.Keeper.warn ~keeper_name "a workspace that is there again was not recorded: %s"
+            detail;
+          Some detail)
+    in
+    Ok seen, not_written
 ;;
 
 let standing_of_other ~base_path ~keeper_name ~volume path =
@@ -92,24 +99,29 @@ let read ~run ~timeout_sec ~base_path ~image ~keeper_here =
     List.fold_right
       (fun keeper_name rest ->
          let* rest = rest in
-         let record = load_seen ~base_path ~keeper_name in
+         let record, not_written = load_seen ~base_path ~keeper_name in
          let+ old =
            of_keeper ~run ~timeout_sec ~base_path ~image ~keeper_here ~listed ~record keeper_name
          in
-         (keeper_name, record, old) :: rest)
+         (keeper_name, record, not_written, old) :: rest)
       (List.sort_uniq String.compare (recorded @ older))
       (Ok [])
   in
   { volumes =
       List.concat_map
-        (fun (keeper_name, _, old) -> List.map (fun old -> { keeper_name; old }) old)
+        (fun (keeper_name, _, _, old) -> List.map (fun old -> { keeper_name; old }) old)
         rows
   ; unreadable_records =
       List.filter_map
-        (fun (keeper_name, record, _) ->
+        (fun (keeper_name, record, _, _) ->
            match record with
            | Ok _ -> None
            | Error detail -> Some (keeper_name, detail))
+        rows
+  ; still_marked_gone =
+      List.filter_map
+        (fun (keeper_name, _, not_written, _) ->
+           Option.map (fun detail -> keeper_name, detail) not_written)
         rows
   }
 ;;
@@ -143,7 +155,8 @@ let find ~run ~timeout_sec ~base_path ~image ~keeper_here volume =
   | None -> Ok None
   | Some keeper_name ->
     let* listed = Probe.list_apple_volumes ~run ~timeout_sec in
-    let record = load_seen ~base_path ~keeper_name in
+    (* While the folder is there the volume is held, whether or not that was written. *)
+    let record, (_ : string option) = load_seen ~base_path ~keeper_name in
     let+ old =
       of_keeper ~run ~timeout_sec ~base_path ~image ~keeper_here ~listed ~record keeper_name
     in

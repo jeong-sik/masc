@@ -104,8 +104,8 @@ export function MembersTab(): ReactElement {
       setError(membersRes.error.message)
     }
     if (setsRes.ok) {
-      const liveIds = new Set(setsRes.value.map((ps) => ps.id))
-      setPermissionSets(setsRes.value)
+      const liveIds = new Set(setsRes.value.sets.map((ps) => ps.id))
+      setPermissionSets(setsRes.value.sets)
       setSelectedSetByUser((prev) => {
         let changed = false
         const next: Record<string, string> = {}

@@ -561,54 +561,6 @@ export function removeAllowlist(id: string, fetchImpl?: typeof fetch): Promise<R
 
 // ── Permission Sets & Member Attachments (Admin-only, RFC #57350 L2/L6) ─
 
-/** Canonical `Masc_domain.permission_to_string` labels in `all_of_permission` order. */
-export const ALL_PERMISSION_NAMES = [
-  'CanInit',
-  'CanReset',
-  'CanReadState',
-  'CanAddTask',
-  'CanClaimTask',
-  'CanCompleteTask',
-  'CanBroadcast',
-  'CanVote',
-  'CanAdmin',
-  'CanPlayMachine',
-] as const
-
-export type PermissionName = (typeof ALL_PERMISSION_NAMES)[number]
-
-/** Permissions held by the Member (`Worker`) role (`Types_auth.permissions_for_role`). */
-export const MEMBER_PERMISSION_NAMES: readonly PermissionName[] = [
-  'CanReadState',
-  'CanAddTask',
-  'CanClaimTask',
-  'CanCompleteTask',
-  'CanBroadcast',
-  'CanVote',
-  'CanPlayMachine',
-]
-
-/** Canonical `Authz_types.Effect.to_string` labels in strictly ascending byte order. */
-export const ALL_EFFECT_NAMES = [
-  'admin_disable_block',
-  'invoke_model',
-  'manage_machine_shared',
-  'manage_operator_keeper',
-  'manage_own_grant',
-  'manage_own_keeper',
-  'manage_own_provider',
-  'manage_own_runtime',
-  'read_audit_metadata',
-  'read_state',
-  'use_tool',
-] as const
-
-const PERMISSION_ORDER: ReadonlyMap<string, number> = new Map(
-  ALL_PERMISSION_NAMES.map((name, index) => [name, index]),
-)
-
-const KNOWN_EFFECTS: ReadonlySet<string> = new Set(ALL_EFFECT_NAMES)
-
 export const SAFE_AUTHZ_ID_RE = /^[A-Za-z0-9._:-]{1,255}$/
 
 export interface PermissionSetScope {
@@ -626,6 +578,15 @@ export interface PermissionSetRecord {
   readonly revisedAtMs: number
 }
 
+/** `GET /api/v1/auth/permission-sets`: the sets, and the names a set can be made of. */
+export interface PermissionSetList {
+  readonly sets: readonly PermissionSetRecord[]
+  /** Every permission the Member role holds. */
+  readonly memberPermissions: readonly string[]
+  /** Every effect a scope can name. */
+  readonly effects: readonly string[]
+}
+
 export interface PermissionSetDraft {
   readonly name: string
   readonly permissions: readonly string[]
@@ -635,7 +596,7 @@ export interface PermissionSetDraft {
 
 export interface PermissionSetWirePayload {
   readonly name: string
-  readonly permissions: readonly PermissionName[]
+  readonly permissions: readonly string[]
   readonly scope: {
     readonly runtimes: PatReach
     readonly allowed_effects: PatReach
@@ -658,21 +619,13 @@ function sortUniqueAscii(items: readonly string[]): readonly string[] {
  * Validates and canonicalizes a draft into the exact key order expected by
  * `lib/auth/login_permission_set_routes.mli`:
  * `{"name": ..., "permissions": [...], "scope": {"runtimes": ..., "allowed_effects": ...}}`.
- * Per RFC §8 Q4, `channels` is never emitted.
+ * Per RFC §8 Q4, `channels` is never emitted. The server orders the permissions
+ * and refuses a permission or effect it does not know.
  */
 export function serializePermissionSetDraft(draft: PermissionSetDraft): PermissionSetWirePayload {
   const name = draft.name.trim()
   if (name.length === 0) throw new Error('권한 묶음 이름을 입력해 주세요.')
   if (hasAsciiControlChar(name)) throw new Error('권한 묶음 이름에는 제어 문자를 넣을 수 없습니다.')
-
-  const seenPerms = new Set<PermissionName>()
-  for (const raw of draft.permissions) {
-    if (!PERMISSION_ORDER.has(raw)) throw new Error(`알 수 없는 권한 이름입니다: ${raw}`)
-    seenPerms.add(raw as PermissionName)
-  }
-  const permissions = [...seenPerms].sort(
-    (a, b) => (PERMISSION_ORDER.get(a) ?? 0) - (PERMISSION_ORDER.get(b) ?? 0),
-  )
 
   let runtimes: PatReach
   if (draft.runtimes === 'all') {
@@ -687,24 +640,12 @@ export function serializePermissionSetDraft(draft: PermissionSetDraft): Permissi
     runtimes = sortUniqueAscii(cleaned)
   }
 
-  let allowedEffects: PatReach
-  if (draft.allowedEffects === 'all') {
-    allowedEffects = 'all'
-  } else {
-    for (const effect of draft.allowedEffects) {
-      if (!KNOWN_EFFECTS.has(effect)) {
-        throw new Error(`알 수 없는 Effect입니다: ${effect}`)
-      }
-    }
-    allowedEffects = sortUniqueAscii(draft.allowedEffects)
-  }
-
   return {
     name,
-    permissions,
+    permissions: [...new Set(draft.permissions)],
     scope: {
       runtimes,
-      allowed_effects: allowedEffects,
+      allowed_effects: draft.allowedEffects === 'all' ? 'all' : sortUniqueAscii(draft.allowedEffects),
     },
   }
 }
@@ -720,7 +661,7 @@ function decodeStringList(raw: unknown, what: string): readonly string[] {
   return out
 }
 
-export function decodePermissionSetsList(raw: unknown): readonly PermissionSetRecord[] {
+export function decodePermissionSetsList(raw: unknown): PermissionSetList {
   if (!isRecord(raw) || !Array.isArray(raw.permission_sets)) {
     throw new Error('Invalid permission sets payload')
   }
@@ -755,7 +696,11 @@ export function decodePermissionSetsList(raw: unknown): readonly PermissionSetRe
       revisedAtMs,
     })
   }
-  return out
+  return {
+    sets: out,
+    memberPermissions: decodeStringList(raw.member_permissions, 'member_permissions'),
+    effects: decodeStringList(raw.effects, 'effects'),
+  }
 }
 
 export function decodeCreatedPermissionSet(raw: unknown): string {
@@ -768,8 +713,8 @@ export function decodeCreatedPermissionSet(raw: unknown): string {
 export function listPermissionSets(
   fetchImpl?: typeof fetch,
   signal?: AbortSignal,
-): Promise<Result<readonly PermissionSetRecord[], ApiError>> {
-  return apiGet<readonly PermissionSetRecord[]>('/api/v1/auth/permission-sets', {
+): Promise<Result<PermissionSetList, ApiError>> {
+  return apiGet<PermissionSetList>('/api/v1/auth/permission-sets', {
     fetchImpl,
     signal,
     decode: decodePermissionSetsList,

@@ -275,6 +275,23 @@ let entry sets (permission_set_id, (set : Pss.permission_set)) =
         ])
 ;;
 
+(* The names an Admin picks from. They come from the types, so a screen needs
+   no list of its own to fall behind. *)
+let member_permissions : Yojson.Safe.t =
+  `List
+    (List.map
+       (fun permission -> `String (Masc_domain.permission_to_string permission))
+       (Masc_domain.permissions_for_role Masc_domain.Worker))
+;;
+
+let effects : Yojson.Safe.t =
+  let module Effect = Authz_types.Effect in
+  `List
+    (List.map
+       (fun effect_ -> `String (Effect.to_string effect_))
+       (Effect.Set.elements (Effect.Set.of_list Effect.all)))
+;;
+
 let list (t : R.t) request =
   match R.admin_reading t request with
   | Error answer -> answer
@@ -288,7 +305,13 @@ let list (t : R.t) request =
     in
     (match entries [] (Pss.bindings sets) with
      | Error text -> refused R.Internal_error_500 ("a permission set is not shown: " ^ text)
-     | Ok entries -> R.json R.Ok_200 [ "permission_sets", `List entries ])
+     | Ok entries ->
+       R.json
+         R.Ok_200
+         [ "permission_sets", `List entries
+         ; "member_permissions", member_permissions
+         ; "effects", effects
+         ])
 ;;
 
 let create (t : R.t) request ~body =

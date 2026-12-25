@@ -209,6 +209,7 @@ module Effect = struct
     | Manage_machine_shared
     | Admin_disable_block
     | Read_audit_metadata
+  [@@deriving enumerate]
 
   let to_string = function
     | Read_state -> "read_state"

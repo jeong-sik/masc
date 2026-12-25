@@ -33,21 +33,15 @@ import {
 } from './account-keyboard'
 import { permissionWords } from './member-access'
 import {
-  ALL_EFFECT_NAMES,
-  ALL_PERMISSION_NAMES,
-  MEMBER_PERMISSION_NAMES,
   createPermissionSet,
   deletePermissionSet,
   listPermissionSets,
   revisePermissionSet,
   serializePermissionSetDraft,
   type PatReach,
+  type PermissionSetList,
   type PermissionSetRecord,
 } from './wire'
-
-const ADMIN_ONLY_PERMISSIONS: readonly string[] = ALL_PERMISSION_NAMES.filter(
-  (name) => !MEMBER_PERMISSION_NAMES.includes(name),
-)
 
 const EFFECT_WORDS: Readonly<Record<string, string>> = Object.freeze({
   admin_disable_block: '관리자 차단/비활성화',
@@ -75,19 +69,20 @@ interface EditorState {
   readonly effects: ReadonlySet<string>
 }
 
-function emptyEditor(): EditorState {
+/** A new set starts with everything a Member has. */
+function emptyEditor(list: PermissionSetList): EditorState {
   return {
     editingId: null,
     name: '',
-    permissions: new Set(MEMBER_PERMISSION_NAMES),
+    permissions: new Set(list.memberPermissions),
     runtimeMode: 'all',
     runtimeIdsText: '',
     effectMode: 'all',
-    effects: new Set(ALL_EFFECT_NAMES),
+    effects: new Set(list.effects),
   }
 }
 
-function editorFromRecord(record: PermissionSetRecord): EditorState {
+function editorFromRecord(record: PermissionSetRecord, list: PermissionSetList): EditorState {
   return {
     editingId: record.id,
     name: record.name,
@@ -95,7 +90,7 @@ function editorFromRecord(record: PermissionSetRecord): EditorState {
     runtimeMode: record.scope.runtimes === 'all' ? 'all' : 'only',
     runtimeIdsText: record.scope.runtimes === 'all' ? '' : record.scope.runtimes.join(', '),
     effectMode: record.scope.allowedEffects === 'all' ? 'all' : 'only',
-    effects: new Set(record.scope.allowedEffects === 'all' ? ALL_EFFECT_NAMES : record.scope.allowedEffects),
+    effects: new Set(record.scope.allowedEffects === 'all' ? list.effects : record.scope.allowedEffects),
   }
 }
 
@@ -112,17 +107,252 @@ function formatReach(reach: PatReach, allLabel: string): string {
   return reach.join(', ')
 }
 
+type EditorChange = (prev: EditorState) => EditorState
+
+interface PermissionSetFormProps {
+  readonly list: PermissionSetList
+  readonly editor: EditorState
+  readonly error: string | null
+  readonly saving: boolean
+  readonly onChange: (change: EditorChange) => void
+  /** Fills the form in, so what was wrong with it no longer is. */
+  readonly onPreset: (change: EditorChange) => void
+  readonly onReset: () => void
+  readonly onSubmit: (event: SyntheticEvent) => Promise<void>
+}
+
+function PermissionSetForm({
+  list, editor, error, saving, onChange, onPreset, onReset, onSubmit,
+}: PermissionSetFormProps): ReactElement {
+  const togglePermission = (name: string) => {
+    onChange((prev) => {
+      const next = new Set(prev.permissions)
+      if (next.has(name)) next.delete(name)
+      else next.add(name)
+      return { ...prev, permissions: next }
+    })
+  }
+
+  const toggleEffect = (name: string) => {
+    onChange((prev) => {
+      const next = new Set(prev.effects)
+      if (next.has(name)) next.delete(name)
+      else next.add(name)
+      return { ...prev, effects: next }
+    })
+  }
+
+  const applyPresetReadOnly = () => {
+    onPreset((prev) => ({
+      ...prev,
+      permissions: new Set(['CanReadState']),
+      effectMode: 'only',
+      effects: new Set(['read_state']),
+    }))
+  }
+
+  const applyPresetMemberDefault = () => {
+    onPreset((prev) => ({
+      ...prev,
+      permissions: new Set(list.memberPermissions),
+      runtimeMode: 'all',
+      runtimeIdsText: '',
+      effectMode: 'all',
+      effects: new Set(list.effects),
+    }))
+  }
+
+  const existingAdminPerms = [...editor.permissions].filter((name) => !list.memberPermissions.includes(name))
+
+  return html`
+    <form
+      className="ap-inline-panel ap-inline-panel--col"
+      data-testid="permission-set-form"
+      style=${{ marginBottom: 'var(--sp-4)' }}
+      onSubmit=${(e: SyntheticEvent) => { void onSubmit(e) }}
+    >
+      <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
+        <strong>
+          ${editor.editingId === null
+            ? '새 권한 묶음 만들기'
+            : html`묶음 수정: <code className="mono">${editor.editingId}</code>`}
+        </strong>
+        <div className="ap-acct-actions">
+          <button type="button" className="btn-ghost" data-action="preset-read-only" onClick=${applyPresetReadOnly}>
+            프리셋: 읽기만
+          </button>
+          <button type="button" className="btn-ghost" data-action="preset-member-default" onClick=${applyPresetMemberDefault}>
+            프리셋: 구성원 기본
+          </button>
+        </div>
+      </div>
+
+      ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
+
+      <label className="ap-field">
+        <span>묶음 이름</span>
+        <input
+          type="text"
+          className="ap-input"
+          data-field="permission-set-name"
+          required
+          placeholder="예: 읽기만, Claude 계정만"
+          value=${editor.name}
+          onInput=${(e: SyntheticEvent) => {
+            const name = (e.currentTarget as HTMLInputElement).value
+            onChange((prev) => ({ ...prev, name }))
+          }}
+        />
+      </label>
+
+      <fieldset style=${{ border: 'none', padding: 0, margin: 0 }}>
+        <legend style=${{ fontWeight: 500, marginBottom: 'var(--sp-1)' }}>허용할 구성원 권한 (교집합)</legend>
+        <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
+          ${list.memberPermissions.map((perm) => html`
+            <label key=${perm} className="ap-touch-label" style=${{ gap: 'var(--sp-1)' }}>
+              <input
+                type="checkbox"
+                data-permission=${perm}
+                checked=${editor.permissions.has(perm)}
+                onChange=${() => togglePermission(perm)}
+              />
+              <span>${permissionWords(perm)}</span>
+              <code className="mono ap-muted">${perm}</code>
+            </label>
+          `)}
+        </div>
+        ${existingAdminPerms.length > 0 && html`
+          <div style=${{ marginTop: 'var(--sp-2)' }}>
+            <span className="ap-muted">이 묶음에 남아 있는 관리자 전용 권한 (구성원에게만 교집합으로 쓰여 실제 부여되지 않음):</span>
+            <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)', marginTop: 'var(--sp-1)' }}>
+              ${existingAdminPerms.map((perm) => html`
+                <label key=${perm} className="ap-touch-label" style=${{ gap: 'var(--sp-1)' }}>
+                  <input
+                    type="checkbox"
+                    data-permission=${perm}
+                    checked=${editor.permissions.has(perm)}
+                    onChange=${() => togglePermission(perm)}
+                  />
+                  <span>${permissionWords(perm)}</span>
+                  <code className="mono ap-muted">${perm}</code>
+                </label>
+              `)}
+            </div>
+          </div>
+        `}
+      </fieldset>
+
+      <fieldset style=${{ border: 'none', padding: 0, margin: 0 }}>
+        <legend style=${{ fontWeight: 500, marginBottom: 'var(--sp-1)' }}>모델 범위</legend>
+        <div style=${{ display: 'flex', gap: 'var(--sp-3)', marginBottom: 'var(--sp-1)' }}>
+          <label className="ap-touch-label" style=${{ gap: 'var(--sp-1)' }}>
+            <input
+              type="radio"
+              name="ps-runtime-mode"
+              value="all"
+              checked=${editor.runtimeMode === 'all'}
+              onChange=${() => onChange((prev) => ({ ...prev, runtimeMode: 'all' }))}
+            />
+            <span>모든 모델</span>
+          </label>
+          <label className="ap-touch-label" style=${{ gap: 'var(--sp-1)' }}>
+            <input
+              type="radio"
+              name="ps-runtime-mode"
+              value="only"
+              checked=${editor.runtimeMode === 'only'}
+              onChange=${() => onChange((prev) => ({ ...prev, runtimeMode: 'only' }))}
+            />
+            <span>지정한 모델 ID만</span>
+          </label>
+        </div>
+        ${editor.runtimeMode === 'only' && html`
+          <input
+            type="text"
+            className="ap-input mono"
+            data-field="permission-set-runtimes"
+            placeholder="쉼표 또는 공백으로 구분 (예: rt-claude-1, rt-codex-2)"
+            value=${editor.runtimeIdsText}
+            onInput=${(e: SyntheticEvent) => {
+              const runtimeIdsText = (e.currentTarget as HTMLInputElement).value
+              onChange((prev) => ({ ...prev, runtimeIdsText }))
+            }}
+          />
+        `}
+      </fieldset>
+
+      <fieldset style=${{ border: 'none', padding: 0, margin: 0 }}>
+        <legend style=${{ fontWeight: 500, marginBottom: 'var(--sp-1)' }}>허용 Effect 범위</legend>
+        <div style=${{ display: 'flex', gap: 'var(--sp-3)', marginBottom: 'var(--sp-1)' }}>
+          <label className="ap-touch-label" style=${{ gap: 'var(--sp-1)' }}>
+            <input
+              type="radio"
+              name="ps-effect-mode"
+              value="all"
+              checked=${editor.effectMode === 'all'}
+              onChange=${() => onChange((prev) => ({ ...prev, effectMode: 'all' }))}
+            />
+            <span>모든 Effect</span>
+          </label>
+          <label className="ap-touch-label" style=${{ gap: 'var(--sp-1)' }}>
+            <input
+              type="radio"
+              name="ps-effect-mode"
+              value="only"
+              checked=${editor.effectMode === 'only'}
+              onChange=${() => onChange((prev) => ({ ...prev, effectMode: 'only' }))}
+            />
+            <span>선택한 Effect만</span>
+          </label>
+        </div>
+        ${editor.effectMode === 'only' && html`
+          <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
+            ${list.effects.map((effect) => html`
+              <label key=${effect} className="ap-touch-label" style=${{ gap: 'var(--sp-1)' }}>
+                <input
+                  type="checkbox"
+                  data-effect=${effect}
+                  checked=${editor.effects.has(effect)}
+                  onChange=${() => toggleEffect(effect)}
+                />
+                <span>${EFFECT_WORDS[effect] ?? effect}</span>
+                <code className="mono ap-muted">${effect}</code>
+              </label>
+            `)}
+          </div>
+        `}
+      </fieldset>
+
+      <div className="ap-acct-actions">
+        <button type="submit" className="btn-primary" disabled=${saving} data-action="save-permission-set">
+          ${saving ? '저장 중…' : editor.editingId === null ? '묶음 만들기' : '수정 저장'}
+        </button>
+        ${editor.editingId !== null && html`
+          <button
+            type="button"
+            className="btn-ghost"
+            disabled=${saving}
+            onClick=${onReset}
+          >
+            취소
+          </button>
+        `}
+      </div>
+    </form>
+  `
+}
+
 export function PermissionSetsTab(): ReactElement {
   const epoch = sessionEpoch.value
-  const [sets, setSets] = useState<readonly PermissionSetRecord[]>([])
+  const [list, setList] = useState<PermissionSetList | null>(null)
   const [loading, setLoading] = useState(true)
-  const [loadedOnce, setLoadedOnce] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set())
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
-  const [editor, setEditor] = useState<EditorState>(() => emptyEditor())
+  /** null is a new set nobody has changed yet. */
+  const [edited, setEdited] = useState<EditorState | null>(null)
   const [query, setQuery] = useState('')
   const mountedRef = useRef(true)
   const loadAbortRef = useRef<AbortController | null>(null)
@@ -139,8 +369,7 @@ export function PermissionSetsTab(): ReactElement {
     const res = await listPermissionSets(undefined, ctrl.signal)
     if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
     if (res.ok) {
-      setSets(res.value)
-      setLoadedOnce(true)
+      setList(res.value)
     } else if (res.error.kind !== 'epoch_stale' && res.error.kind !== 'aborted') {
       setError(res.error.message)
     }
@@ -149,14 +378,13 @@ export function PermissionSetsTab(): ReactElement {
 
   useEffect(() => {
     mountedRef.current = true
-    setSets([])
-    setLoadedOnce(false)
+    setList(null)
     setError(null)
     setFormError(null)
     setSaving(false)
     setBusyIds(new Set())
     setConfirmDeleteId(null)
-    setEditor(emptyEditor())
+    setEdited(null)
     void reload()
     return () => {
       mountedRef.current = false
@@ -164,49 +392,27 @@ export function PermissionSetsTab(): ReactElement {
     }
   }, [reload, epoch])
 
-  const togglePermission = (name: string) => {
-    setEditor((prev) => {
-      const next = new Set(prev.permissions)
-      if (next.has(name)) next.delete(name)
-      else next.add(name)
-      return { ...prev, permissions: next }
-    })
+  const sets = list?.sets ?? []
+  const editor = edited ?? (list === null ? null : emptyEditor(list))
+
+  const changeEditor = (change: EditorChange) => {
+    if (list === null) return
+    setEdited((prev) => change(prev ?? emptyEditor(list)))
   }
 
-  const toggleEffect = (name: string) => {
-    setEditor((prev) => {
-      const next = new Set(prev.effects)
-      if (next.has(name)) next.delete(name)
-      else next.add(name)
-      return { ...prev, effects: next }
-    })
-  }
-
-  const applyPresetReadOnly = () => {
+  const applyPreset = (change: EditorChange) => {
     setFormError(null)
-    setEditor((prev) => ({
-      ...prev,
-      permissions: new Set(['CanReadState']),
-      effectMode: 'only',
-      effects: new Set(['read_state']),
-    }))
+    changeEditor(change)
   }
 
-  const applyPresetMemberDefault = () => {
+  const resetEditor = () => {
+    setEdited(null)
     setFormError(null)
-    setEditor((prev) => ({
-      ...prev,
-      permissions: new Set(MEMBER_PERMISSION_NAMES),
-      runtimeMode: 'all',
-      runtimeIdsText: '',
-      effectMode: 'all',
-      effects: new Set(ALL_EFFECT_NAMES),
-    }))
   }
 
   const handleSubmit = async (event: SyntheticEvent) => {
     event.preventDefault()
-    if (saving) return
+    if (saving || editor === null) return
     const draft = {
       name: editor.name,
       permissions: [...editor.permissions],
@@ -239,7 +445,7 @@ export function PermissionSetsTab(): ReactElement {
           : `권한 묶음 수정: ${draft.name.trim()}`,
         'success',
       )
-      setEditor(emptyEditor())
+      setEdited(null)
       await reload()
     } finally {
       if (mountedRef.current) setSaving(false)
@@ -263,10 +469,7 @@ export function PermissionSetsTab(): ReactElement {
       }
       pushShellToast(`권한 묶음 삭제: ${record.name}`, 'success')
       setConfirmDeleteId(null)
-      if (editor.editingId === record.id) {
-        setEditor(emptyEditor())
-        setFormError(null)
-      }
+      if (edited?.editingId === record.id) resetEditor()
       await reload()
     } finally {
       if (mountedRef.current) {
@@ -280,7 +483,6 @@ export function PermissionSetsTab(): ReactElement {
     }
   }
 
-  const existingAdminPerms = ADMIN_ONLY_PERMISSIONS.filter((name) => editor.permissions.has(name))
   const filteredSets = sets.filter((record) => matchesAccountQuery(query, [
     record.name,
     record.id,
@@ -316,12 +518,12 @@ export function PermissionSetsTab(): ReactElement {
           </p>
         </div>
         <div className="ap-acct-actions">
-          ${editor.editingId !== null && html`
+          ${editor !== null && editor.editingId !== null && html`
             <button
               type="button"
               className="btn-ghost"
               data-action="reset-permission-set-form"
-              onClick=${() => { setEditor(emptyEditor()); setFormError(null) }}
+              onClick=${resetEditor}
             >
               새 묶음 만들기
             </button>
@@ -332,180 +534,18 @@ export function PermissionSetsTab(): ReactElement {
 
       ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
 
-      <form
-        className="ap-inline-panel ap-inline-panel--col"
-        data-testid="permission-set-form"
-        style=${{ marginBottom: 'var(--sp-4)' }}
-        onSubmit=${(e: SyntheticEvent) => { void handleSubmit(e) }}
-      >
-        <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
-          <strong>
-            ${editor.editingId === null
-              ? '새 권한 묶음 만들기'
-              : html`묶음 수정: <code className="mono">${editor.editingId}</code>`}
-          </strong>
-          <div className="ap-acct-actions">
-            <button type="button" className="btn-ghost" data-action="preset-read-only" onClick=${applyPresetReadOnly}>
-              프리셋: 읽기만
-            </button>
-            <button type="button" className="btn-ghost" data-action="preset-member-default" onClick=${applyPresetMemberDefault}>
-              프리셋: 구성원 기본
-            </button>
-          </div>
-        </div>
-
-        ${formError && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${formError}</div>`}
-
-        <label className="ap-field">
-          <span>묶음 이름</span>
-          <input
-            type="text"
-            className="ap-input"
-            data-field="permission-set-name"
-            required
-            placeholder="예: 읽기만, Claude 계정만"
-            value=${editor.name}
-            onInput=${(e: SyntheticEvent) => {
-              const name = (e.currentTarget as HTMLInputElement).value
-              setEditor((prev) => ({ ...prev, name }))
-            }}
-          />
-        </label>
-
-        <fieldset style=${{ border: 'none', padding: 0, margin: 0 }}>
-          <legend style=${{ fontWeight: 500, marginBottom: 'var(--sp-1)' }}>허용할 구성원 권한 (교집합)</legend>
-          <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
-            ${MEMBER_PERMISSION_NAMES.map((perm) => html`
-              <label key=${perm} className="ap-touch-label" style=${{ gap: 'var(--sp-1)' }}>
-                <input
-                  type="checkbox"
-                  data-permission=${perm}
-                  checked=${editor.permissions.has(perm)}
-                  onChange=${() => togglePermission(perm)}
-                />
-                <span>${permissionWords(perm)}</span>
-                <code className="mono ap-muted">${perm}</code>
-              </label>
-            `)}
-          </div>
-          ${existingAdminPerms.length > 0 && html`
-            <div style=${{ marginTop: 'var(--sp-2)' }}>
-              <span className="ap-muted">이 묶음에 남아 있는 관리자 전용 권한 (구성원에게만 교집합으로 쓰여 실제 부여되지 않음):</span>
-              <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)', marginTop: 'var(--sp-1)' }}>
-                ${existingAdminPerms.map((perm) => html`
-                  <label key=${perm} className="ap-touch-label" style=${{ gap: 'var(--sp-1)' }}>
-                    <input
-                      type="checkbox"
-                      data-permission=${perm}
-                      checked=${editor.permissions.has(perm)}
-                      onChange=${() => togglePermission(perm)}
-                    />
-                    <span>${permissionWords(perm)}</span>
-                    <code className="mono ap-muted">${perm}</code>
-                  </label>
-                `)}
-              </div>
-            </div>
-          `}
-        </fieldset>
-
-        <fieldset style=${{ border: 'none', padding: 0, margin: 0 }}>
-          <legend style=${{ fontWeight: 500, marginBottom: 'var(--sp-1)' }}>모델 범위</legend>
-          <div style=${{ display: 'flex', gap: 'var(--sp-3)', marginBottom: 'var(--sp-1)' }}>
-            <label className="ap-touch-label" style=${{ gap: 'var(--sp-1)' }}>
-              <input
-                type="radio"
-                name="ps-runtime-mode"
-                value="all"
-                checked=${editor.runtimeMode === 'all'}
-                onChange=${() => setEditor((prev) => ({ ...prev, runtimeMode: 'all' }))}
-              />
-              <span>모든 모델</span>
-            </label>
-            <label className="ap-touch-label" style=${{ gap: 'var(--sp-1)' }}>
-              <input
-                type="radio"
-                name="ps-runtime-mode"
-                value="only"
-                checked=${editor.runtimeMode === 'only'}
-                onChange=${() => setEditor((prev) => ({ ...prev, runtimeMode: 'only' }))}
-              />
-              <span>지정한 모델 ID만</span>
-            </label>
-          </div>
-          ${editor.runtimeMode === 'only' && html`
-            <input
-              type="text"
-              className="ap-input mono"
-              data-field="permission-set-runtimes"
-              placeholder="쉼표 또는 공백으로 구분 (예: rt-claude-1, rt-codex-2)"
-              value=${editor.runtimeIdsText}
-              onInput=${(e: SyntheticEvent) => {
-                const runtimeIdsText = (e.currentTarget as HTMLInputElement).value
-                setEditor((prev) => ({ ...prev, runtimeIdsText }))
-              }}
-            />
-          `}
-        </fieldset>
-
-        <fieldset style=${{ border: 'none', padding: 0, margin: 0 }}>
-          <legend style=${{ fontWeight: 500, marginBottom: 'var(--sp-1)' }}>허용 Effect 범위</legend>
-          <div style=${{ display: 'flex', gap: 'var(--sp-3)', marginBottom: 'var(--sp-1)' }}>
-            <label className="ap-touch-label" style=${{ gap: 'var(--sp-1)' }}>
-              <input
-                type="radio"
-                name="ps-effect-mode"
-                value="all"
-                checked=${editor.effectMode === 'all'}
-                onChange=${() => setEditor((prev) => ({ ...prev, effectMode: 'all' }))}
-              />
-              <span>모든 Effect</span>
-            </label>
-            <label className="ap-touch-label" style=${{ gap: 'var(--sp-1)' }}>
-              <input
-                type="radio"
-                name="ps-effect-mode"
-                value="only"
-                checked=${editor.effectMode === 'only'}
-                onChange=${() => setEditor((prev) => ({ ...prev, effectMode: 'only' }))}
-              />
-              <span>선택한 Effect만</span>
-            </label>
-          </div>
-          ${editor.effectMode === 'only' && html`
-            <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
-              ${ALL_EFFECT_NAMES.map((effect) => html`
-                <label key=${effect} className="ap-touch-label" style=${{ gap: 'var(--sp-1)' }}>
-                  <input
-                    type="checkbox"
-                    data-effect=${effect}
-                    checked=${editor.effects.has(effect)}
-                    onChange=${() => toggleEffect(effect)}
-                  />
-                  <span>${EFFECT_WORDS[effect] ?? effect}</span>
-                  <code className="mono ap-muted">${effect}</code>
-                </label>
-              `)}
-            </div>
-          `}
-        </fieldset>
-
-        <div className="ap-acct-actions">
-          <button type="submit" className="btn-primary" disabled=${saving} data-action="save-permission-set">
-            ${saving ? '저장 중…' : editor.editingId === null ? '묶음 만들기' : '수정 저장'}
-          </button>
-          ${editor.editingId !== null && html`
-            <button
-              type="button"
-              className="btn-ghost"
-              disabled=${saving}
-              onClick=${() => { setEditor(emptyEditor()); setFormError(null) }}
-            >
-              취소
-            </button>
-          `}
-        </div>
-      </form>
+      ${list !== null && editor !== null && html`
+        <${PermissionSetForm}
+          list=${list}
+          editor=${editor}
+          error=${formError}
+          saving=${saving}
+          onChange=${changeEditor}
+          onPreset=${applyPreset}
+          onReset=${resetEditor}
+          onSubmit=${handleSubmit}
+        />
+      `}
 
       ${!loading && sets.length > 0 && html`
         <${AccountFilterBar}
@@ -523,8 +563,8 @@ export function PermissionSetsTab(): ReactElement {
 
       ${loading
         ? html`<p className="ap-muted">권한 묶음 목록을 불러오는 중…</p>`
-        : sets.length === 0
-          ? (error || !loadedOnce ? null : html`<p className="ap-muted">생성된 권한 묶음이 없습니다.</p>`)
+        : list === null || sets.length === 0
+          ? (error || list === null ? null : html`<p className="ap-muted">생성된 권한 묶음이 없습니다.</p>`)
           : filteredSets.length === 0
             ? html`<p className="ap-muted">검색 조건에 맞는 권한 묶음이 없습니다.</p>`
             : html`
@@ -571,7 +611,7 @@ export function PermissionSetsTab(): ReactElement {
                             className="btn-ghost"
                             disabled=${busy}
                             data-action="edit-permission-set"
-                            onClick=${() => { setEditor(editorFromRecord(record)); setFormError(null); setConfirmDeleteId(null) }}
+                            onClick=${() => { setEdited(editorFromRecord(record, list)); setFormError(null); setConfirmDeleteId(null) }}
                           >
                             수정
                           </button>

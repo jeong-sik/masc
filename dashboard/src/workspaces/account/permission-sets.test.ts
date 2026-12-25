@@ -23,6 +23,12 @@ function jsonResp(body: unknown, status = 200): Response {
   })
 }
 
+/** What the server says a set can be made of, beside the sets. */
+const OFFERED = {
+  member_permissions: ['CanReadState', 'CanVote'],
+  effects: ['invoke_model', 'read_state'],
+}
+
 function emptyResp(status = 204): Response {
   return new Response(null, { status })
 }
@@ -53,7 +59,7 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
     expect(resolved.access).toBe('admin')
   })
 
-  it('canonicalizes permission sets with exact key order, PascalCase permissions, sorted scope, and no channels', () => {
+  it('sends a set with exact key order, no repeats, sorted scope, and no channels', () => {
     const payload = serializePermissionSetDraft({
       name: '  읽기만  ',
       permissions: ['CanVote', 'CanReadState', 'CanVote', 'CanAddTask'],
@@ -66,7 +72,7 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
     expect('channels' in payload.scope).toBe(false)
     expect(payload).toEqual({
       name: '읽기만',
-      permissions: ['CanReadState', 'CanAddTask', 'CanVote'],
+      permissions: ['CanVote', 'CanReadState', 'CanAddTask'],
       scope: {
         runtimes: ['rt-a', 'rt-b'],
         allowed_effects: ['invoke_model', 'read_state', 'use_tool'],
@@ -85,20 +91,6 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
       permissions: [],
       runtimes: 'all',
       allowedEffects: 'all',
-    })).toThrow()
-
-    expect(() => serializePermissionSetDraft({
-      name: 'bad-perm',
-      permissions: ['can_read_state'],
-      runtimes: 'all',
-      allowedEffects: 'all',
-    })).toThrow()
-
-    expect(() => serializePermissionSetDraft({
-      name: 'bad-effect',
-      permissions: ['CanReadState'],
-      runtimes: 'all',
-      allowedEffects: ['unknown_effect'],
     })).toThrow()
 
     expect(() => serializePermissionSetDraft({
@@ -126,6 +118,7 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
 
   it('decodes permission sets strictly and rejects channels or duplicates', () => {
     const decoded = decodePermissionSetsList({
+      ...OFFERED,
       permission_sets: [
         {
           permission_set_id: 'ps-1',
@@ -138,11 +131,15 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
         },
       ],
     })
-    expect(decoded).toHaveLength(1)
-    expect(decoded[0]?.scope.allowedEffects).toEqual(['read_state'])
+    expect(decoded.sets).toHaveLength(1)
+    expect(decoded.sets[0]?.scope.allowedEffects).toEqual(['read_state'])
+    expect(decoded.memberPermissions).toEqual(OFFERED.member_permissions)
+    expect(decoded.effects).toEqual(OFFERED.effects)
+    expect(() => decodePermissionSetsList({ permission_sets: [] })).toThrow(/member_permissions/)
     expect(decodeCreatedPermissionSet({ permission_set_id: 'ps-2' })).toBe('ps-2')
 
     expect(() => decodePermissionSetsList({
+      ...OFFERED,
       permission_sets: [
         {
           permission_set_id: 'ps-1',
@@ -157,6 +154,7 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
     })).toThrow(/channels/i)
 
     expect(() => decodePermissionSetsList({
+      ...OFFERED,
       permission_sets: [
         {
           permission_set_id: 'dup',
@@ -217,7 +215,7 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
       const body = typeof init?.body === 'string' ? init.body : null
       sent.push({ method, url, body })
       if (method === 'GET' && url === '/api/v1/auth/permission-sets') {
-        return jsonResp({ permission_sets: sets })
+        return jsonResp({ ...OFFERED, permission_sets: sets })
       }
       if (method === 'POST' && url === '/api/v1/auth/permission-sets') {
         const parsed = JSON.parse(body ?? '{}') as {
@@ -304,6 +302,43 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
     })
   })
 
+  it('offers the permissions and effects the server names, one this screen has no word for included', async () => {
+    const sent: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        sent.push(String(init.body))
+        return jsonResp({ permission_set_id: 'ps-new' })
+      }
+      return jsonResp({
+        permission_sets: [],
+        member_permissions: ['CanReadState', 'CanFromANewerServer'],
+        effects: ['effect_from_a_newer_server', 'read_state'],
+      })
+    }))
+    act(() => { render(h(PermissionSetsTab, {}), { container }) })
+    await waitFor(() => expect(container.querySelector('[data-testid="permission-set-form"]')).not.toBeNull())
+
+    fireEvent.click(container.querySelector('[data-permission="CanReadState"]')!)
+    fireEvent.click(container.querySelector('input[name="ps-effect-mode"][value="only"]')!)
+    fireEvent.click(container.querySelector('[data-effect="read_state"]')!)
+    fireEvent.input(container.querySelector('[data-field="permission-set-name"]')!, { target: { value: '새 권한만' } })
+    fireEvent.submit(container.querySelector('[data-testid="permission-set-form"]')!)
+
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(JSON.parse(sent[0]!)).toEqual({
+      name: '새 권한만',
+      permissions: ['CanFromANewerServer'],
+      scope: { runtimes: 'all', allowed_effects: ['effect_from_a_newer_server'] },
+    })
+  })
+
+  it('draws no form to fill in while it could not read what a set can be made of', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResp({ error: 'the log is unreadable' }, 503)))
+    act(() => { render(h(PermissionSetsTab, {}), { container }) })
+    await waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull())
+    expect(container.querySelector('[data-testid="permission-set-form"]')).toBeNull()
+  })
+
   it('shows attached/dormant badges on member rows and attaches/detaches sets (hiding controls for Players)', async () => {
     let holdersReadOnly = ['member-attached', 'admin-dormant']
     const sent: Array<{ method: string; url: string; body: string | null }> = []
@@ -324,6 +359,7 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
       }
       if (method === 'GET' && url === '/api/v1/auth/permission-sets') {
         return jsonResp({
+          ...OFFERED,
           permission_sets: [
             {
               permission_set_id: 'ps-ro',

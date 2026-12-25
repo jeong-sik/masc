@@ -471,6 +471,9 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
           ~handoff_error_to_string:Server_startup_takeover.base_path_lock_rejection_to_string
           error);
      exit 1);
+  (* In the process that serves, and still before any thread: only threads
+     started after this get the priority. *)
+  let thread_priority = Server_thread_priority.raise_all () in
   (match prepare_identity () with
    | Ok () -> ()
    | Error (message, code) ->
@@ -531,6 +534,7 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
      blocking call after #46467 (#46410). *)
   Log.Ring.start_writer ();
   Log.Ring.cleanup_old_files log_dir;
+  Server_thread_priority.log_outcome thread_priority;
   (* The account mode is judged here, once per boot.
      The lease is held, the log sinks are up, and nothing that belongs to one
      kind of server has run. [Authz_boot_mode_read.boot] is to be called

@@ -32,6 +32,7 @@
   masc.toml_line_editor
   masc_front_door
   masc.server_lifecycle
+  masc.server_thread_priority
   masc.keeper_sandbox_image
   masc.auth
   masc.dashboard_link
@@ -89,6 +90,7 @@
   masc.runtime
   masc.crypto_rng
   masc.server
+  masc.server_thread_priority
   masc.auth
   masc.config
   masc.host_config

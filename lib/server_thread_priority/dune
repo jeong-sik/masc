@@ -1,0 +1,7 @@
+(include_subdirs no)
+
+(library
+ (name server_thread_priority)
+ (public_name masc.server_thread_priority)
+ (libraries masc_log unix)
+ (foreign_stubs (language c) (names server_thread_priority_stubs)))

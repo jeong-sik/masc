@@ -38,6 +38,8 @@ let run_cmd cli_base_path =
   in
   Workspace_root.adopt workspace;
   Adopted_workspace.adopt base_path;
+  (* Before any thread: only threads started after this get the priority. *)
+  Server_thread_priority.log_outcome (Server_thread_priority.raise_all ());
   Eio_main.run @@ fun env ->
   Crypto_rng.ensure_default ();
   Eio_guard.enable ();

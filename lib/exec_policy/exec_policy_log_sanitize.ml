@@ -40,7 +40,8 @@ let sanitize_parts parts =
          redact ~prev_sensitive:false ~opener (word :: acc) rest
        | Some opener when hides_the_rest opener ->
          String.concat " " (List.rev ("[REDACTED]" :: acc))
-       | Some opener when is_hidden_after opener word -> hide ~opener:None
+       | Some opener when is_hidden_after opener word ->
+         hide ~opener:(if opens_a_secret () then Some (String.trim word) else None)
        | (Some _ | None) when prev_sensitive && word <> "" ->
          (* A line end behind [Bearer] would cut it off from the next word. *)
          hide ~opener:(if opens_a_secret () then Some (String.trim word) else None)

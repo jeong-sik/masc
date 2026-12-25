@@ -79,6 +79,12 @@ let a_hidden_word_still_hides_what_it_opens () =
   check "a URL in the next word stays"
     "tool --token [REDACTED] https://[REDACTED]@host.example/path run1"
     [ "tool"; "--token"; "v1"; "https" ^ "://user:v2@host.example/path"; "run1" ];
+  List.iter
+    (fun (flag, bearer) ->
+       check "a word that [Bearer] hides still hides what it opens"
+         ("tool " ^ flag ^ " [REDACTED] [REDACTED] [REDACTED] run1")
+         [ "tool"; flag; bearer; "fake1 Bearer"; "abc123def456"; "run1" ])
+    [ "--with-token", "Bearer"; "--with-token", "Bearer\n"; "--password", "Bearer " ];
   check "a flag after [Bearer] hides its own value"
     "tool --with-token [REDACTED] --password [REDACTED] run1"
     [ "tool"; "--with-token"; "Bearer"; "--password"; "abc123"; "run1" ]

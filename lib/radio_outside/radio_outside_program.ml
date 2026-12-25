@@ -19,4 +19,7 @@ let run env path arguments ~seconds =
   | (`Exited _ | `Signaled _), _ -> failed "failed"
   | exception Eio.Time.Timeout -> failed "took too long"
   | exception Eio.Buf_read.Buffer_limit_exceeded -> failed "wrote too much"
-  | exception (Eio.Io _ as error) -> failed ("did not run: " ^ Printexc.to_string error)
+  (* Eio says [Failure] when the file is there but does not execute, and passes on
+     the [Unix_error] of a pipe or a fork that the system refused. *)
+  | exception ((Eio.Io _ | Failure _ | Unix.Unix_error _) as error) ->
+    failed ("did not run: " ^ Printexc.to_string error)

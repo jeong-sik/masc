@@ -9,4 +9,4 @@
 (library
  (name radio_outside)
  (public_name masc.radio_outside)
- (libraries eio eio.unix masc.http_client masc.radio_reports masc.radio_search))
+ (libraries unix eio eio.unix masc.http_client masc.radio_reports masc.radio_search))

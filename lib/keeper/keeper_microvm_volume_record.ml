@@ -105,7 +105,8 @@ let leftover_kind_of_fields fields =
   | One (`String "removed_keeper_legacy"), Missing -> Ok Removed_keeper_legacy
   | One (`String other), Missing ->
     Error (Printf.sprintf "leftover kind %S is not known" other)
-  | (Missing | One _ | Duplicate), _ -> Error "a leftover's kind is not known"
+  | (Missing | One _ | Duplicate), (Missing | One _ | Duplicate) ->
+    Error "a leftover's kind is not known"
 ;;
 
 let to_json record =
@@ -389,10 +390,13 @@ let in_use ~base_path ~created_at ~volume ~legacy_work record =
   (* What was answered about a volume holds while the Keeper stays on it. *)
   let chosen, shared_with =
     match record with
-    | Some { used = Some previous; removal = Settled; chosen; shared_with; _ }
-      when String.equal previous.volume volume
-           && String.equal previous.keeper_created_at created_at -> chosen, shared_with
-    | Some _ | None -> None, []
+    | None | Some { used = None; _ } | Some { removal = Unfinished; _ } -> None, []
+    | Some { used = Some previous; removal = Settled; chosen; shared_with; _ } ->
+      if
+        String.equal previous.volume volume
+        && String.equal previous.keeper_created_at created_at
+      then chosen, shared_with
+      else None, []
   in
   let leftovers =
     match record with

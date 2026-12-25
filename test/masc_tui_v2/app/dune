@@ -6,6 +6,7 @@
    test_app
    test_app_cli_args
    test_app_commands
+   test_app_dictation
    test_app_fixture
    test_app_local_programs
    test_app_music_launch

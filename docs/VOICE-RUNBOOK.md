@@ -512,9 +512,11 @@ One section in `runtime.toml`, read by `Voice_config`:
 ### `[voice.stt] send_on_stop`
 
 Whether ending a capture also sends what was heard, instead of leaving it in
-the draft for the operator to press Enter on. Off by default: the draft is
-also where a spoken half-sentence waits for typing, so sending without a
-confirmation step is something to ask for.
+the draft for the operator to press Enter on. It goes to the Keeper whose chat
+was open when the recording started, together with what was typed in that
+draft, as Enter does. Off by default: the draft is also where a spoken
+half-sentence waits for typing, so sending without a confirmation step is
+something to ask for.
 
 A configuring surface can set it, which is the point of it living here:
 

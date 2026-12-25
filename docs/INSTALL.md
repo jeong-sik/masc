@@ -491,8 +491,8 @@ Press `?` to view the dynamic keymap help:
 | `Esc` | blur composer / step back (never quits; press `Ctrl+B` or `V` to cancel active transcription) |
 
 Transcribed speech lands in the focused composer draft so you can review or edit
-it before pressing `Enter` to send (`[voice.stt] send_on_stop` is not currently
-wired to auto-submit in TUI v2.6).
+it before pressing `Enter` to send. With `[voice.stt] send_on_stop = true` it is
+sent when the recording ends.
 
 The Keeper answers in text. It speaks only when it calls its voice tool, and the clip
 is then attached to the chat line: the dashboard shows it as a player that you

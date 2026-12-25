@@ -364,39 +364,96 @@ let apply_server_health ~now (m : Model.t)
                 in
                 (next, cmds @ transition_cmds)))
 
+let sends_on_stop (m : Model.t) =
+  match Observed.to_option m.config.preferences with
+  | Some { Wire_config.send_on_stop = Some true; _ } -> true
+  | Some _ | None -> false
+
+(* Enter on [keeper]'s draft. Another Keeper's chat on screen stays there and
+   keeps its place and its open menu. *)
+let submit_draft_of ~now ~keeper (m : Model.t) =
+  match m.drafts.active_keeper with
+  | Some shown when not (String.equal shown keeper) ->
+      let sent, cmds =
+        execute_action ~now
+          { m with drafts = Drafts.set_active_keeper keeper m.drafts }
+          Keymap.Submit_followup
+      in
+      ( {
+          sent with
+          drafts =
+            {
+              (Drafts.set_active_keeper shown sent.drafts) with
+              popup_choice = m.drafts.popup_choice;
+              popup_dismissed = m.drafts.popup_dismissed;
+            };
+          fleet =
+            { sent.fleet with chat_scroll_offset = m.fleet.chat_scroll_offset };
+        }
+      , cmds )
+  | Some _ | None -> execute_action ~now m Keymap.Submit_followup
+
 let apply_voice_event ~now (m : Model.t) = function
+  (* Reported before the runner took a cancel, so about a recording that is
+     over. A key is applied ahead of the events that already wait, and a new
+     recording can be on screen by now. *)
+  | ( Msg.Voice_started | Msg.Voice_level _ | Msg.Voice_transcribing
+    | Msg.Voice_transcript _ | Msg.Voice_failed _ )
+    when m.drafts.voice_cancels_unanswered > 0 ->
+      (m, [])
   | Msg.Voice_started ->
       ({ m with drafts = Drafts.voice_start_recording ~now m.drafts }, [])
   | Msg.Voice_level lvl ->
       ({ m with drafts = Drafts.voice_push_level lvl m.drafts }, [])
   | Msg.Voice_transcribing ->
       ({ m with drafts = Drafts.voice_set_transcribing m.drafts }, [])
-  | Msg.Voice_idle -> ({ m with drafts = Drafts.voice_set_off m.drafts }, [])
-  | Msg.Voice_transcript text ->
-      let can_focus_composer =
-        Option.is_none m.nav.overlay
-        && (not m.nav.filter_focused)
-        && (not (Sidebar_layout.sidebar_has_focus m))
-        && (not (Pane_focus.is_keeper_config_active m && Config_store.is_editing_field m.config))
-        && (not (Pane_focus.personal_memory_confirming m))
-        && (not (Pane_focus.models_types_text m))
-        && (not (Model.is_too_small_viewport m.viewport))
-        && not (Model.equal_breakpoint m.breakpoint Model.Micro)
-      in
-      let drafts =
-        let d0 = Drafts.voice_apply_transcript text m.drafts in
-        if can_focus_composer then Drafts.set_focus true d0 else d0
-      in
-      let next =
-        if can_focus_composer || String.equal (String.trim text) "" then
-          { m with drafts }
-        else
-          Model.with_toast ~now ~level:Model.Toast_info
-            (Say.make ~ko:"음성 입력이 컴포저 초안에 추가됨"
-               ~en:"Voice transcript appended to composer draft")
-            { m with drafts }
-      in
-      (next, [])
+  | Msg.Voice_idle ->
+      ({ m with drafts = Drafts.voice_cancel_answered m.drafts }, [])
+  | Msg.Voice_transcript text -> (
+      match m.drafts.voice_target_keeper with
+      | Some keeper
+        when sends_on_stop m && not (String.equal (String.trim text) "") ->
+          submit_draft_of ~now ~keeper
+            { m with drafts = Drafts.voice_apply_transcript text m.drafts }
+      | Some _ | None ->
+          let keeper = Drafts.voice_target m.drafts in
+          let into_composer =
+            String.equal keeper (Drafts.target_keeper_key m.drafts)
+          in
+          let can_focus_composer =
+            into_composer
+            && Option.is_none m.nav.overlay
+            && (not m.nav.filter_focused)
+            && (not (Sidebar_layout.sidebar_has_focus m))
+            && (not (Pane_focus.is_keeper_config_active m && Config_store.is_editing_field m.config))
+            && (not (Pane_focus.personal_memory_confirming m))
+            && (not (Pane_focus.models_types_text m))
+            && (not (Model.is_too_small_viewport m.viewport))
+            && not (Model.equal_breakpoint m.breakpoint Model.Micro)
+          in
+          let drafts =
+            let d0 = Drafts.voice_apply_transcript text m.drafts in
+            if can_focus_composer then Drafts.set_focus true d0 else d0
+          in
+          let next =
+            if can_focus_composer || String.equal (String.trim text) "" then
+              { m with drafts }
+            else
+              let notice =
+                if into_composer then
+                  Say.make ~ko:"음성 입력이 컴포저 초안에 추가됨"
+                    ~en:"Voice transcript appended to composer draft"
+                else
+                  Say.make
+                    ~ko:(Printf.sprintf "음성 입력이 %s 초안에 추가됨" keeper)
+                    ~en:
+                      (Printf.sprintf "Voice transcript appended to %s's draft"
+                         keeper)
+              in
+              Model.with_toast ~now ~level:Model.Toast_info notice
+                { m with drafts }
+          in
+          (next, []))
   | Msg.Voice_capabilities caps ->
       ({ m with drafts = Drafts.set_voice_capabilities caps m.drafts }, [])
   | Msg.Voice_failed reason ->

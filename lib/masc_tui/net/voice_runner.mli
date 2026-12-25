@@ -19,6 +19,9 @@ type command =
   | Start_ptt of { device : string option }
   | Stop_ptt
   | Cancel_ptt
+      (** Always answered by [Phase_changed Voice_idle], also when the words
+          were reported just before. What comes ahead of the answer is about a
+          recording that is over. *)
   | Probe_capabilities
 
 type capabilities = {
@@ -76,6 +79,9 @@ type event =
   | Phase_changed of phase
   | Level_meter of float
   | Transcript_ready of string
+      (** Ends the recording. No [Phase_changed Voice_idle] comes with it: a
+          receiver that lets go of the recording there would not know whose
+          words these are. *)
   | Capabilities of capabilities
   | Voice_error of string
 

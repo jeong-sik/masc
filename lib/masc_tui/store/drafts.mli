@@ -101,6 +101,9 @@ type t = {
   next_request_seq : int;
   voice : voice_phase;
   voice_target_keeper : string option;
+  voice_cancels_unanswered : int;
+      (** Until the runner answers a cancel, what it reports is about a
+          recording that is over. *)
   voice_caps : voice_capabilities option;
   btw : btw_status;
   popup_choice : (popup_context * string) option;
@@ -283,11 +286,16 @@ val note_batch_execution :
   request_id:string -> Keeper_chat_operation.Operation_id.t -> t -> t
 
 val is_voice_active : t -> bool
+
+val voice_target : t -> string
+(** The Keeper whose draft takes the words. *)
+
 val voice_start_recording : now:Clock.Mono.t -> t -> t
 val voice_push_level : float -> t -> t
 val voice_tick_elapsed : now:Clock.Mono.t -> t -> t
 val voice_set_transcribing : t -> t
-val voice_set_off : t -> t
+val voice_cancel : t -> t
+val voice_cancel_answered : t -> t
 val voice_set_error : string -> t -> t
 val voice_apply_transcript : string -> t -> t
 val set_voice_capabilities : voice_capabilities -> t -> t

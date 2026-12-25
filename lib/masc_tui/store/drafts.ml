@@ -93,6 +93,7 @@ type t = {
   next_request_seq : int;
   voice : voice_phase;
   voice_target_keeper : string option;
+  voice_cancels_unanswered : int;
   voice_caps : voice_capabilities option;
   btw : btw_status;
   popup_choice : (popup_context * string) option;
@@ -121,6 +122,7 @@ let empty =
     next_request_seq = 1;
     voice = Voice_off;
     voice_target_keeper = None;
+    voice_cancels_unanswered = 0;
     voice_caps = None;
     btw = Btw_idle;
     popup_choice = None;
@@ -763,11 +765,18 @@ let is_voice_active t =
   | Voice_off | Voice_error _ -> false
   | Voice_recording _ | Voice_transcribing -> true
 
+(* A recording keeps the Keeper it was started for. The runner reports each
+   phase after the key that asked for it, when another chat may be open. *)
+let voice_target t =
+  match t.voice_target_keeper with
+  | Some keeper -> keeper
+  | None -> target_keeper_key t
+
 let voice_start_recording ~now t =
   {
     t with
     voice = Voice_recording { started_at = now; levels = []; elapsed_s = 0.0 };
-    voice_target_keeper = Some (target_keeper_key t);
+    voice_target_keeper = Some (voice_target t);
   }
 
 let voice_push_level level t =
@@ -788,25 +797,29 @@ let voice_tick_elapsed ~now t =
   | Voice_off | Voice_transcribing | Voice_error _ -> t
 
 let voice_set_transcribing t =
-  let voice_target_keeper =
-    match t.voice_target_keeper with
-    | Some _ as target -> target
-    | None -> Some (target_keeper_key t)
-  in
-  { t with voice = Voice_transcribing; voice_target_keeper }
+  {
+    t with
+    voice = Voice_transcribing;
+    voice_target_keeper = Some (voice_target t);
+  }
 
-let voice_set_off t = { t with voice = Voice_off; voice_target_keeper = None }
+let voice_cancel t =
+  {
+    t with
+    voice = Voice_off;
+    voice_target_keeper = None;
+    voice_cancels_unanswered = t.voice_cancels_unanswered + 1;
+  }
+
+let voice_cancel_answered t =
+  { t with voice_cancels_unanswered = t.voice_cancels_unanswered - 1 }
 
 let voice_set_error msg t =
   { t with voice = Voice_error msg; voice_target_keeper = None }
 
 let voice_apply_transcript text t =
   let trimmed = String.trim text in
-  let target =
-    match t.voice_target_keeper with
-    | Some keeper -> keeper
-    | None -> target_keeper_key t
-  in
+  let target = voice_target t in
   let t' = { t with voice = Voice_off; voice_target_keeper = None } in
   if String.equal trimmed "" then t'
   else

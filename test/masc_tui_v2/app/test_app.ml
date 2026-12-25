@@ -9,4 +9,5 @@ let () =
        ; Test_app_reads.suites
        ; Test_app_streams.suites
        ; Test_app_process.suites
+       ; Test_app_dictation.suites
        ])

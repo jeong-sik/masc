@@ -524,21 +524,16 @@ let rec literal_prefix_of_args = function
 
 (* A redirect is observation when nothing lands on a file: an fd joined to
    another fd (2>&1), a file read as stdin, or bytes discarded into the
-   sink. A write or append to any other target is a filesystem effect. A
-   descriptor of more than one digit stays unproven. *)
-let is_one_digit fd = fd >= 0 && fd <= 9
-
+   sink. A write or append to any other target is a filesystem effect. *)
 let redirect_is_observation = function
-  | Masc_exec.Redirect_scope.Fd_to_fd { src; dst = _ } -> is_one_digit src
-  | Masc_exec.Redirect_scope.File { fd; mode = Masc_exec.Redirect_scope.Read; _ } ->
-    is_one_digit fd
+  | Masc_exec.Redirect_scope.Fd_to_fd _ -> true
+  | Masc_exec.Redirect_scope.File { mode = Masc_exec.Redirect_scope.Read; _ } -> true
   | Masc_exec.Redirect_scope.File
-      { fd
-      ; mode = Masc_exec.Redirect_scope.Write | Masc_exec.Redirect_scope.Append
+      { mode = Masc_exec.Redirect_scope.Write | Masc_exec.Redirect_scope.Append
       ; target
+      ; _
       } ->
-    is_one_digit fd
-    && Masc_exec.Path_scope.is_discard_sink (Masc_exec.Redirect_scope.target_as_written target)
+    Masc_exec.Path_scope.is_discard_sink (Masc_exec.Redirect_scope.target_as_written target)
   | Masc_exec.Redirect_scope.Literal _ -> false
 ;;
 

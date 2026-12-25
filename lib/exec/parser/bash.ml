@@ -68,6 +68,18 @@ let arg_as_assignment (arg : Shell_ir.arg) :
        [arg] constructor has to decide here. *)
     None
 
+(* [X+=1] and [a[0]=1] assign in some shells, and the word behind them is the
+   program; to dash they are the program themselves. The subscript goes on up
+   to its bracket, so [a[ 0]=1] is one word to bash and ksh. *)
+let rec assigns_in_some_shells = function
+  | Shell_ir.Lit (text, { Shell_ir.quoted = false }) ->
+    String.contains text '='
+    || (match String.index_opt text '[' with
+        | Some at -> at > 0
+        | None -> false)
+  | Shell_ir.Lit (_, { Shell_ir.quoted = true }) | Shell_ir.Var _ | Shell_ir.Subst _ -> false
+  | Shell_ir.Concat pieces -> List.exists assigns_in_some_shells pieces
+
 let split_env_prefix (args : Shell_ir.arg list) =
   let rec loop env = function
     | [] ->
@@ -88,7 +100,9 @@ type stage_error =
   | Stage_outside_subset of Parsed.reason_too_complex
 
 (* [eval]/[source]/[.] are not programs; they are the running shell
-   re-parsing text.  The execution surface for a script is [<shell> -c
+   re-parsing text.  [alias] makes a later word stand for such a text, and
+   dash, ksh and bash called as [sh] read it in the word's place.  The
+   execution surface for a script is [<shell> -c
    <script>], where these genuinely re-parse, so the IR — which has no
    re-parse step — refuses them by name.  This refusal predates the opening
    of [$(...)]: a substitution that reaches one must meet the same closed
@@ -98,7 +112,7 @@ type stage_error =
    [Exec_program.of_string]: the typed argv lane spawns argv directly (no
    shell), where [eval] already fails as ENOENT and needs no refusal of
    its own. *)
-let shell_builtins = [ "eval"; "source"; "." ]
+let shell_builtins = [ "eval"; "source"; "."; "alias" ]
 
 let raw_to_simple
       ((args, redirects) : Shell_ir.arg list * Redirect_scope.t list)
@@ -118,6 +132,8 @@ let raw_to_simple
     | Some bin_str -> (
       if List.mem bin_str shell_builtins
       then Error (Stage_outside_subset (`Shell_builtin bin_str))
+      else if assigns_in_some_shells bin_arg
+      then Error (Stage_outside_subset (`Unknown_construct bin_str))
       else
       match Exec_program.of_string bin_str with
       | Error (`Unknown _) ->
@@ -206,19 +222,22 @@ type word_behind =
 let parse ~(then_word : word_behind option) (source : string)
   : Shell_ir.t Parsed.t
   =
-  (* One invocation owns the counter. Recursive source parses capture the
-     same counter, so substitutions spend their parent's remaining budget,
-     and nesting depth is capped to prevent O(D^2) copies / stack overflow. *)
+  (* One invocation owns the counter. A substitution is read on in the same
+     [lexbuf] by a parser of its own, which spends its parent's remaining
+     budget. Its last token is the [)], and Menhir asks for no token behind
+     that one. The nesting depth is capped to keep the stack bounded. *)
   let token_count = ref 0 in
-  let rec parse_source ~depth ~(then_word : word_behind option) (source : string)
+  let rec read place ~depth ~(then_word : word_behind option) lexbuf
     : Shell_ir.t Parsed.t
     =
     if depth > max_subst_depth
     then Parsed.Parse_aborted `Depth_limit
     else (
-      let lexbuf = Lexing.from_string source in
       let lex =
-        Bash_lexer.token token_count (parse_source ~depth:(depth + 1) ~then_word:None)
+        Bash_lexer.token
+          place
+          token_count
+          (read Bash_lexer.Substitution ~depth:(depth + 1) ~then_word:None)
       in
       (* The word stands where the end of [source] was. The lexer answers
          [EOF] again on its next call, which then ends the command. *)
@@ -238,8 +257,16 @@ let parse ~(then_word : word_behind option) (source : string)
              pending := None;
              word
            | None -> eof)
-        | ( Bash_subset.WORD _
-          | Bash_subset.MIXED_WORD _
+        | Bash_subset.WORD (_, word) as token ->
+          (match place, word with
+           (* A [case] holds a [)] behind each pattern, so the first one is not
+              the end of the substitution. *)
+           | Bash_lexer.Substitution, Shell_ir.Lit ("case", { Shell_ir.quoted = false }) ->
+             Bash_lexer.excluded `Control_flow
+           | ( (Bash_lexer.Substitution | Bash_lexer.Line)
+             , (Shell_ir.Lit _ | Shell_ir.Var _ | Shell_ir.Subst _ | Shell_ir.Concat _) ) ->
+             token)
+        | ( Bash_subset.MIXED_WORD _
           | Bash_subset.UNKNOWN_WORD
           | Bash_subset.HEREDOC_LITERAL _
           | Bash_subset.FD_REDIRECT _
@@ -262,11 +289,11 @@ let parse ~(then_word : word_behind option) (source : string)
         refusal
       | Bash_subset.Error -> Parsed.Parse_error (make_parse_error lexbuf)
       (* [int_of_string] on a descriptor the rule matched but no machine has, as
-         in [99999999999999999999>out]. The token is well formed and unusable,
+         in [>&99999999999999999999]. The token is well formed and unusable,
          which is what a parse error says. *)
       | Failure _ -> Parsed.Parse_error (make_parse_error lexbuf))
   in
-  parse_source ~depth:0 ~then_word source
+  read Bash_lexer.Line ~depth:0 ~then_word (Lexing.from_string source)
 
 let parse_string source = parse ~then_word:None source
 let parse_string_then_word source word = parse ~then_word:(Some word) source

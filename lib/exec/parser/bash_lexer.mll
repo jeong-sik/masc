@@ -35,6 +35,24 @@
     if !token_count > token_limit then raise Token_limit_exceeded
   ;;
 
+  (* Where a text is read: on the line, or behind a [$(], where the [)] that
+     closes it is its end. *)
+  type place =
+    | Line
+    | Substitution
+
+  (* Inside a [$( )], bash also ends a heredoc at a line that goes on behind
+     the tag and holds a [)]. The other shells read that line as text. *)
+  let ends_a_heredoc_in_bash place tag line =
+    match place with
+    | Line -> false
+    | Substitution ->
+      String.starts_with ~prefix:tag line
+      && String.contains_from line (String.length tag) ')'
+  ;;
+
+  let descriptor digit = Char.code digit - Char.code '0'
+
   (* Carries an inner refusal out of [subst_piece] unchanged: the same
      rules, the same reasons.
      Never [Parsed _] — that arm returns the child IR directly. *)
@@ -81,6 +99,9 @@
 (* WORD class: printable ASCII minus shell metacharacters that the
    parser must see structurally. *)
 let digit = ['0'-'9']
+
+(* The descriptor behind [>&]. In front of a redirect one digit is one: to
+   dash and ksh two are a word, as in [echo 12>out]. *)
 let fd = digit+
 
 let word_char = [^ ' ' '\t' '\n' '\r' '|' '<' '>' '&' ';' '(' ')'
@@ -125,14 +146,14 @@ let sq_body = [^ '\'' '\n']*
 let dq_char = [^ '"' '\n' '\\' '$' '`'] | "\\|"
 let dq_body = dq_char*
 
-rule token token_count parse_subst = parse
-  | [' ' '\t']+    { token token_count parse_subst lexbuf }
+rule token place token_count parse_subst = parse
+  | [' ' '\t']+    { token place token_count parse_subst lexbuf }
   (* A [#] where a word would start opens a comment up to the end of the
      line. Inside a word it is a letter, and [word_tail] reads it. *)
-  | '#' [^ '\n']*  { token token_count parse_subst lexbuf }
+  | '#' [^ '\n']*  { token place token_count parse_subst lexbuf }
   (* The shell takes a backslash and the newline behind it out of the text
      before it looks for words. *)
-  | '\\' '\n'      { Lexing.new_line lexbuf; token token_count parse_subst lexbuf }
+  | '\\' '\n'      { Lexing.new_line lexbuf; token place token_count parse_subst lexbuf }
   (* A newline separates commands the way [;] does (bash's own reading).
      Swallowing it as whitespace glued the next line's words into the
      previous command's argv — silent wrong argv, not a refusal.  The
@@ -146,24 +167,24 @@ rule token token_count parse_subst = parse
   | "||"           { incr_tokens token_count; OR_IF }
   | ';'            { incr_tokens token_count; SEMICOLON }
   | '|'            { incr_tokens token_count; PIPE }
-  | (fd as src) ">&" (fd as dst)
-                    { incr_tokens token_count; FD_REDIRECT (int_of_string src, int_of_string dst) }
+  | (digit as src) ">&" (fd as dst)
+                    { incr_tokens token_count; FD_REDIRECT (descriptor src, int_of_string dst) }
   | ">&" (fd as dst)
                     { incr_tokens token_count; FD_REDIRECT (1, int_of_string dst) }
-  | (fd as src) "<&" (fd as dst)
-                    { incr_tokens token_count; FD_REDIRECT (int_of_string src, int_of_string dst) }
+  | (digit as src) "<&" (fd as dst)
+                    { incr_tokens token_count; FD_REDIRECT (descriptor src, int_of_string dst) }
   | "<&" (fd as dst)
                     { incr_tokens token_count; FD_REDIRECT (0, int_of_string dst) }
-  | (fd as fd) ">>"
-                    { incr_tokens token_count; FILE_REDIRECT_OP (int_of_string fd, Masc_exec.Redirect_scope.Append) }
+  | (digit as fd) ">>"
+                    { incr_tokens token_count; FILE_REDIRECT_OP (descriptor fd, Masc_exec.Redirect_scope.Append) }
   | ">>"
                     { incr_tokens token_count; FILE_REDIRECT_OP (1, Masc_exec.Redirect_scope.Append) }
-  | (fd as fd) ">"
-                    { incr_tokens token_count; FILE_REDIRECT_OP (int_of_string fd, Masc_exec.Redirect_scope.Write) }
+  | (digit as fd) ">"
+                    { incr_tokens token_count; FILE_REDIRECT_OP (descriptor fd, Masc_exec.Redirect_scope.Write) }
   | ">"
                     { incr_tokens token_count; FILE_REDIRECT_OP (1, Masc_exec.Redirect_scope.Write) }
-  | (fd as fd) "<"
-                    { incr_tokens token_count; FILE_REDIRECT_OP (int_of_string fd, Masc_exec.Redirect_scope.Read) }
+  | (digit as fd) "<"
+                    { incr_tokens token_count; FILE_REDIRECT_OP (descriptor fd, Masc_exec.Redirect_scope.Read) }
   | "<"
                     { incr_tokens token_count; FILE_REDIRECT_OP (0, Masc_exec.Redirect_scope.Read) }
 
@@ -200,12 +221,12 @@ rule token token_count parse_subst = parse
   | "<<" '\'' (heredoc_tag as tag) '\'' [' ' '\t']* '\n' {
       incr_tokens token_count;
       Lexing.new_line lexbuf;
-      heredoc_body token_count tag (Buffer.create 256) lexbuf
+      heredoc_body place token_count tag (Buffer.create 256) lexbuf
     }
   | "<<" '"' (heredoc_tag as tag) '"' [' ' '\t']* '\n' {
       incr_tokens token_count;
       Lexing.new_line lexbuf;
-      heredoc_body token_count tag (Buffer.create 256) lexbuf
+      heredoc_body place token_count tag (Buffer.create 256) lexbuf
     }
   | "<<"            { excluded `Heredoc }
   | "<("            { excluded `Proc_subst }
@@ -215,16 +236,23 @@ rule token token_count parse_subst = parse
      both, and [>&] with no descriptor behind it closes one ([>&-]) or opens
      a file ([>&out]). Digits that go on are the start of such a name and no
      descriptor: [>&1x] opens the file [1x] in bash and zsh, and is an error
-     to dash and ksh. *)
+     to dash and ksh. In front of a redirect, shells take more than one digit
+     apart, and all of them join a digit to the redirect on the next line. *)
   | "&>>"           { excluded `Redirect }
   | "&>"            { excluded `Redirect }
   | ">|"            { excluded `Redirect }
   | "<>"            { excluded `Redirect }
-  | fd? (">&" | "<&") (fd word_goes_on)?
+  | digit? (">&" | "<&") (fd word_goes_on)?
+                    { excluded `Redirect }
+  | digit (digit | '\\' '\n')+ ['<' '>']
                     { excluded `Redirect }
   | '&'             { excluded `Background }
   | '('             { excluded `Subshell }
-  | ')'             { excluded `Subshell }
+  | ')'             {
+      match place with
+      | Line -> excluded `Subshell
+      | Substitution -> EOF
+    }
   | '{'             { excluded `Glob_brace }
   | '}'             { excluded `Glob_brace }
   | '\'' (sq_body as s) '\'' { incr_tokens token_count; word_tail token_count parse_subst [ Shell_ir.Lit (s, quoted) ] lexbuf }
@@ -237,7 +265,11 @@ rule token token_count parse_subst = parse
   | word as w      { incr_tokens token_count; word_tail token_count parse_subst [ Shell_ir.Lit (w, unquoted) ] lexbuf }
   (* A backslash quotes the one character behind it. *)
   | '\\' (_ as c)  { incr_tokens token_count; word_tail token_count parse_subst [ Shell_ir.Lit (String.make 1 c, quoted) ] lexbuf }
-  | eof            { EOF }
+  | eof            {
+      match place with
+      | Line -> EOF
+      | Substitution -> raise (Failure "unterminated $( )")
+    }
   (* No rule matched. This is not [`Unknown_construct]: the rules above each
      name a shell feature the tool does not implement, and what arrives here
      is text that is not a command line -- [echo 'unterminated] reaches it on
@@ -330,128 +362,43 @@ and dq_pieces token_count parse_subst rev_pieces = parse
   | eof  { raise (Failure "unterminated double quote") }
   | _ as c { raise (Failure (Printf.sprintf "unexpected char %c in double quotes" c)) }
 
-(* One [$( )] piece: balanced-scan the body, re-parse it through the callback
-   (which shares the token budget and never resets it), and hand the child
-   IR up as a [Subst].  An inner refusal rides out unchanged — the same
-   rules, the same reasons.
-   The re-parse target is the source the user wrote, never execution
-   output. *)
+(* One [$( )] piece. [parse_subst] reads on in the same text up to the [)] that
+   closes it, with these rules, so a comment, a quote or a heredoc in there is
+   what it is everywhere. It shares the token budget. A refusal in there is the
+   answer for the whole line.
+
+   bash 3.2, the [/bin/sh] of macOS, looks for that [)] before it reads the
+   text, and takes one in a heredoc, or in a comment between double quotes,
+   for the end. What it runs behind such a [)] is not in the IR. *)
 and subst_piece token_count parse_subst = parse
   | "" {
       incr_tokens token_count;
-      let body = subst_body 1 (Buffer.create 256) lexbuf in
-      match parse_subst body with
+      match parse_subst lexbuf with
       | Parsed.Parsed ir -> Shell_ir.Subst ir
       | (Parsed.Parse_error _ | Parsed.Parse_aborted _ | Parsed.Too_complex _)
         as refusal -> raise (Subst_inner_refusal refusal)
     }
-
-(* Balanced scan from just after a [$(] to the paren that closes it,
-   quote-aware.  [depth] counts unclosed parens, the opening [$(]
-   included; the closing [)] of the outermost substitution is consumed but
-   not copied, so [subst_piece]'s caller sees exactly the body.  A nested
-   [$(] counts like any [(] — the [$] is inert for balance — so [$(( )]
-   stays balanced without a rule of its own and the inner parse refuses it
-   as [`Arith_expansion].  Quoted regions and backticks are copied verbatim
-   by the sub-rules so a [)] inside one cannot miscount.
-
-   Known limitation (plan risk 4): plain paren counting mis-cuts a [case]
-   item's [)], as in [$(case x in a) f;; esac)].  The mis-cut is
-   fail-closed — the remainder reaches [;;] (Parse_error) or [)]
-   ([`Subshell]) — and the corpus shapes are simple commands; a
-   [case]-in-substitution is new scope, not silent wrong output. *)
-and subst_body depth buf = parse
-  | "$(" { Buffer.add_string buf "$("; subst_body (depth + 1) buf lexbuf }
-  | '(' { Buffer.add_char buf '('; subst_body (depth + 1) buf lexbuf }
-  | ')' {
-      if depth = 1
-      then Buffer.contents buf  (* closer of the opening [$(]: consumed, not copied *)
-      else (Buffer.add_char buf ')'; subst_body (depth - 1) buf lexbuf)
-    }
-  | '\'' { Buffer.add_char buf '\''; subst_sq buf lexbuf; subst_body depth buf lexbuf }
-  | '"' { Buffer.add_char buf '"'; subst_dq buf lexbuf; subst_body depth buf lexbuf }
-  | '`' { Buffer.add_char buf '`'; subst_backtick buf lexbuf; subst_body depth buf lexbuf }
-  | '\\' '\n' {
-      Lexing.new_line lexbuf;
-      Buffer.add_string buf "\\\n";
-      subst_body depth buf lexbuf
-    }
-  | '\\' (_ as c) {
-      Buffer.add_char buf '\\';
-      Buffer.add_char buf c;
-      subst_body depth buf lexbuf
-    }
-  | '\n' { Lexing.new_line lexbuf; Buffer.add_char buf '\n'; subst_body depth buf lexbuf }
-  | eof { raise (Failure "unterminated $( )") }
-  | _ as c { Buffer.add_char buf c; subst_body depth buf lexbuf }
-
-(* Single-quoted region inside a substitution body: literal, no escapes —
-   bash has no way to embed a quote in one, so the first ['] closes it. *)
-and subst_sq buf = parse
-  | '\'' { Buffer.add_char buf '\'' }
-  | '\n' { Lexing.new_line lexbuf; Buffer.add_char buf '\n'; subst_sq buf lexbuf }
-  | eof { raise (Failure "unterminated single quote inside $( )") }
-  | _ as c { Buffer.add_char buf c; subst_sq buf lexbuf }
-
-(* Double-quoted region inside a substitution body.  A nested [$(] must
-   still count toward the balance — its body may itself hold quotes — so
-   it is scanned by [subst_body] and its closing [)] re-added here. *)
-and subst_dq buf = parse
-  | '"' { Buffer.add_char buf '"' }
-  | "$(" {
-      Buffer.add_string buf "$(";
-      ignore (subst_body 1 buf lexbuf);
-      Buffer.add_char buf ')';
-      subst_dq buf lexbuf
-    }
-  | '`' { Buffer.add_char buf '`'; subst_backtick buf lexbuf; subst_dq buf lexbuf }
-  | '\\' '\n' {
-      Lexing.new_line lexbuf;
-      Buffer.add_string buf "\\\n";
-      subst_dq buf lexbuf
-    }
-  | '\\' (_ as c) {
-      Buffer.add_char buf '\\';
-      Buffer.add_char buf c;
-      subst_dq buf lexbuf
-    }
-  | '\n' { Lexing.new_line lexbuf; Buffer.add_char buf '\n'; subst_dq buf lexbuf }
-  | eof { raise (Failure "unterminated double quote inside $( )") }
-  | _ as c { Buffer.add_char buf c; subst_dq buf lexbuf }
-
-(* Backtick region inside a substitution body: copied verbatim to its
-   closing backtick; the inner parse then refuses it by name
-   ([`Cmd_subst]). *)
-and subst_backtick buf = parse
-  | '`' { Buffer.add_char buf '`' }
-  | '\\' (_ as c) {
-      Buffer.add_char buf '\\';
-      Buffer.add_char buf c;
-      subst_backtick buf lexbuf
-    }
-  | '\n' { Lexing.new_line lexbuf; Buffer.add_char buf '\n'; subst_backtick buf lexbuf }
-  | eof { raise (Failure "unterminated backtick inside $( )") }
-  | _ as c { Buffer.add_char buf c; subst_backtick buf lexbuf }
 
 (* Body lines of the heredoc opened in [token], collected literally.
    The terminator line is matched without its newline, so the line end
    that closes the whole command surfaces as an ordinary NEWLINE token
    and the next line starts a fresh command instead of joining this
    argv. *)
-and heredoc_body token_count tag buf = parse
+and heredoc_body place token_count tag buf = parse
   | [^ '\n']* as line {
       incr_tokens token_count;
       if String.equal line tag then HEREDOC_LITERAL (Buffer.contents buf)
+      else if ends_a_heredoc_in_bash place tag line then excluded `Heredoc
       else begin
         Buffer.add_string buf line;
-        heredoc_line_end token_count tag buf lexbuf
+        heredoc_line_end place token_count tag buf lexbuf
       end
     }
 
-and heredoc_line_end token_count tag buf = parse
+and heredoc_line_end place token_count tag buf = parse
   | '\n' {
       Lexing.new_line lexbuf;
       Buffer.add_char buf '\n';
-      heredoc_body token_count tag buf lexbuf
+      heredoc_body place token_count tag buf lexbuf
     }
   | eof { raise (Failure "unterminated heredoc") }

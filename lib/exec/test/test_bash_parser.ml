@@ -450,7 +450,7 @@ let test_cmd_subst_inner_exclusion_rides_up () =
   | _ -> assert false
 
 let test_cmd_subst_unterminated_is_parse_error () =
-  (* A $( the scan never closes is not a construct to name — it is text
+  (* A $( that is never closed is not a construct to name — it is text
      that never formed a command. *)
   match Bash.parse_string "echo $(date" with
   | Parsed.Parse_error _ -> ()
@@ -1103,6 +1103,50 @@ let test_a_descriptor_that_goes_on_is_a_file_name () =
     assert (s.redirects = [ Redirect_scope.Fd_to_fd { src = 1; dst = 12 } ])
   | _ -> assert false
 
+let refused reason source =
+  match Bash.parse_string source with
+  | Parsed.Too_complex found -> assert (found = reason)
+  | Parsed.Parsed _ | Parsed.Parse_error _ | Parsed.Parse_aborted _ -> assert false
+
+(* dash and ksh take the digits for a word when there are two, and every shell
+   joins a digit to a redirect behind the line break. *)
+let test_only_one_digit_stands_in_front_of_a_redirect () =
+  List.iter (refused `Redirect)
+    [ "echo a 12>/dev/null"; "echo a 12>&1"; "echo a 10<f"
+    ; "echo a 1\\\n>/dev/null"; "echo a 1\\\n>&2"; "echo a 1\\\n2>f" ];
+  assert (programs "echo a 1\\\n2 >f" = [ "echo" ])
+
+let test_a_substitution_ends_where_the_shell_ends_it () =
+  let inner source =
+    match Bash.parse_string source with
+    | Parsed.Parsed (Shell_ir.Simple { args = [ Shell_ir.Subst inner ]; _ }) -> inner
+    | _ -> assert false
+  in
+  (match inner "echo $(ls # )\ntouch x\n)" with
+   | Shell_ir.Sequence { head = Shell_ir.Simple _; tail = [ _, Shell_ir.Simple touch ] } ->
+     assert (Exec_program.to_string touch.bin = "touch")
+   | _ -> assert false);
+  (match inner "echo \"$(cat <<'E'\nit's ) \"here\nE\n)\"" with
+   | Shell_ir.Simple { redirects = [ Redirect_scope.Literal { bytes } ]; _ } ->
+     assert (bytes = "it's ) \"here\n")
+   | _ -> assert false);
+  refused `Heredoc "echo $(cat <<'E'\nE ) ; touch x\nE\n)";
+  refused `Control_flow "echo \"$(case a in a) touch \"x\" ;; esac)\"";
+  refused `Control_flow "echo $(true; ca\\\nse a in a) touch x;; esac)"
+
+let test_a_word_that_only_some_shells_assign_is_refused () =
+  List.iter
+    (fun (source, word) -> refused (`Unknown_construct word) source)
+    [ "X+=1 touch x", "X+=1"
+    ; "a[0]=1 touch x", "a[0]=1"
+    ; "a['0']=1 touch x", "a[0]=1"
+    ; "a[ 0]=1 touch x", "a["
+    ];
+  assert (programs "echo X+=1 a[0]=1" = [ "echo" ]);
+  assert (programs "[ -f x ]" = [ "[" ])
+
+let test_alias_is_refused () = refused (`Shell_builtin "alias") "alias ls='touch x'\nls"
+
 let test_a_redirect_target_in_pieces_is_one_path () =
   match Bash.parse_string {|echo hi >/tmp/'a b'\ c|} with
   | Parsed.Parsed (Shell_ir.Simple { redirects = [ Redirect_scope.File { target; _ } ]; _ }) ->
@@ -1221,5 +1265,9 @@ let () =
   test_a_backslash_and_a_newline_leave_no_trace ();
   test_a_comment_ends_with_its_line ();
   test_a_descriptor_that_goes_on_is_a_file_name ();
+  test_only_one_digit_stands_in_front_of_a_redirect ();
+  test_a_substitution_ends_where_the_shell_ends_it ();
+  test_a_word_that_only_some_shells_assign_is_refused ();
+  test_alias_is_refused ();
   test_a_redirect_target_in_pieces_is_one_path ();
   print_endline "[test_bash_parser] all tests passed"

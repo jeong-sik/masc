@@ -104,6 +104,106 @@ let a_hidden_word_still_hides_what_it_opens () =
     [ "tool"; "--with-token"; "Bearer"; "--password"; "abc123"; "run1" ]
 ;;
 
+let a_secret_split_over_words_is_hidden () =
+  let check name expected words =
+    Alcotest.(check string) name expected (Exec_policy_log_sanitize.sanitize_parts words)
+  in
+  let dashes = "-----" in
+  let first = dashes ^ "BEGIN" and last = "KEY" ^ dashes in
+  let key = [ first; "RSA"; "PRIVATE"; last; "fake1"; "fake2" ] in
+  let footer = [ dashes ^ "END"; "RSA"; "PRIVATE"; last ] in
+  check "a key is hidden up to its END line"
+    "tool --with-token [REDACTED] run1"
+    ([ "tool"; "--with-token" ] @ key @ footer @ [ "run1" ]);
+  check "a flag behind the key hides its own value"
+    "tool --with-token [REDACTED] --password [REDACTED] run1"
+    ([ "tool"; "--with-token" ] @ key @ footer @ [ "--password"; "fake3"; "run1" ]);
+  check "a key with no END line hides the rest"
+    "tool --db-password [REDACTED]"
+    ([ "tool"; "--db-password" ] @ key @ [ "run1" ]);
+  check "a BEGIN line in one word opens the key too"
+    "tool --with-token [REDACTED] run1"
+    ([ "tool"; "--with-token"; dashes ^ "BEGIN PRIVATE " ^ last; "fake1" ]
+     @ footer
+     @ [ "run1" ]);
+  check "a public key opens nothing"
+    "tool --with-token [REDACTED] PUBLIC KEY----- run1"
+    [ "tool"; "--with-token"; first; "PUBLIC"; last; "run1" ];
+  List.iter
+    (fun words ->
+       check
+         ("a header with its colon apart: " ^ String.concat "|" words)
+         "tool --with-token [REDACTED]"
+         ([ "tool"; "--with-token" ] @ words @ [ "run1" ]))
+    [ [ "Cookie"; ":"; "a=fake1" ]
+    ; [ "X-Api-Key"; ":fake1" ]
+    ; [ "Authorization"; ""; ":"; "Basic"; "fake1" ]
+    ];
+  check "a header name that no colon follows opens nothing"
+    "tool --with-token [REDACTED] run1"
+    [ "tool"; "--with-token"; "Cookie"; "run1" ];
+  List.iter
+    (fun scheme ->
+       check
+         ("a header that names its scheme only: " ^ scheme)
+         "tool --with-token [REDACTED] [REDACTED]"
+         [ "tool"; "--with-token"; "X-Auth-Token: " ^ scheme; "fake1"; "run1" ])
+    [ "Negotiate"; "NTLM"; "SCRAM-SHA-256" ];
+  check "a split header that is no value of a flag leaves the rest"
+    "tool Cookie : a=fake1 run1"
+    [ "tool"; "Cookie"; ":"; "a=fake1"; "run1" ];
+  check "a split BEGIN line that is no value of a flag leaves the rest"
+    "tool -----BEGIN RSA PRIVATE KEY----- fake1 fake2 run1"
+    ([ "tool" ] @ key @ [ "run1" ]);
+  check "a split BEGIN line behind the value of a flag leaves the rest"
+    "tool --with-token [REDACTED] -----BEGIN RSA PRIVATE KEY----- fake1 fake2 run1"
+    ([ "tool"; "--with-token"; "fake3" ] @ key @ [ "run1" ]);
+  check "a colon behind another value opens nothing"
+    "tool --with-token [REDACTED] : run1"
+    [ "tool"; "--with-token"; "fake1"; ":"; "run1" ]
+;;
+
+let check_behind_a_flag name ~expected words =
+  Alcotest.(check string)
+    name
+    ("tool --with-token " ^ expected)
+    (Exec_policy_log_sanitize.sanitize_parts ("tool" :: "--with-token" :: words))
+;;
+
+let a_header_that_goes_on_in_the_next_word_is_hidden () =
+  List.iter
+    (fun words ->
+       check_behind_a_flag (String.concat "|" words) ~expected:"[REDACTED]"
+         (words @ [ "run1" ]))
+    [ [ "Cookie: a=fake1"; "; b=fake2" ]
+    ; [ "Cookie: a=fake1"; ";"; "b=fake2" ]
+    ; [ "Cookie: a=fake1"; ""; ";b=fake2" ]
+    ; [ "X-Auth-Token: fake1"; ", fake2" ]
+    ];
+  check_behind_a_flag "a plain word behind a whole header stays"
+    ~expected:"[REDACTED] run1" [ "Cookie: a=fake1"; "run1" ];
+  check_behind_a_flag "a value that is no header opens nothing"
+    ~expected:"[REDACTED] ;run1" [ "fake1"; ";run1" ]
+;;
+
+let an_aws_signature_split_over_words_is_hidden () =
+  let header = "Authorization: AWS4-HMAC-SHA256 Credential=fake1" in
+  check_behind_a_flag "the signature is hidden"
+    ~expected:"[REDACTED]" [ header; "SignedHeaders=host"; "Signature=fake2"; "run1" ];
+  check_behind_a_flag "a plain word behind the header stays"
+    ~expected:"[REDACTED] run1" [ header; "run1" ];
+  check_behind_a_flag "the same word behind another header stays"
+    ~expected:"[REDACTED] Signature=run1" [ "Cookie: a=fake1"; "Signature=run1" ]
+;;
+
+let a_line_end_behind_a_header_does_not_end_it () =
+  List.iter
+    (fun header ->
+       check_behind_a_flag (String.escaped header) ~expected:"[REDACTED] [REDACTED]"
+         [ header; "b=fake2"; "run1" ])
+    [ "Cookie: a=fake1;\n"; "Cookie: a=fake1; \r\n"; "X-Auth-Token: Bearer\n" ]
+;;
+
 let equals_form_secret_flags_redact () =
   (* The IR path hands [--secret=abc] over as one literal word, so the
      whole-word flag check never sees it: the assignment markers must. *)
@@ -249,6 +349,14 @@ let () =
             named_secret_flags_mask_the_next_word
         ; Alcotest.test_case "a hidden word still hides what it opens" `Quick
             a_hidden_word_still_hides_what_it_opens
+        ; Alcotest.test_case "a secret split over words is hidden" `Quick
+            a_secret_split_over_words_is_hidden
+        ; Alcotest.test_case "a header that goes on in the next word is hidden" `Quick
+            a_header_that_goes_on_in_the_next_word_is_hidden
+        ; Alcotest.test_case "an AWS signature split over words is hidden" `Quick
+            an_aws_signature_split_over_words_is_hidden
+        ; Alcotest.test_case "a line end behind a header does not end it" `Quick
+            a_line_end_behind_a_header_does_not_end_it
         ; Alcotest.test_case "equals-form secret flags redact" `Quick
             equals_form_secret_flags_redact
         ; Alcotest.test_case "AWS assignments redact through typed commands" `Quick

@@ -11,5 +11,11 @@ val sanitize_parts : string list -> string
     goes on in the next word ([--with-token], [Authorization: Bearer], [x], or
     [Cookie: a=x;], [b=y]; {!Secret_patterns.ends_in_an_unfinished_header}), the rest
     of the command is hidden, with any command joined to it: nothing says where the
-    value of the header ends. *)
+    value of the header ends.
+
+    The value of a flag can also be the first word of a secret that is split over
+    words. A private key whose [BEGIN] line is split is hidden up to its [END] line, or
+    to the end of the command when it has none. A header whose colon is not in the word
+    of its name, or whose value goes on in the next word ([Cookie: a=x], [; b=y]), hides
+    the rest of the command. *)
 val truncate_for_log : ?max_len:int -> string -> string

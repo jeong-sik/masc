@@ -652,8 +652,14 @@ let sensitive_header_re = Re.compile sensitive_header
    11.4); any other header needs the name of a known scheme there. A [;] or [,] says
    that another cookie or parameter follows. *)
 let unfinished_header_re =
-  let at_end = Re.seq [ horizontal_space; Re.eos ] in
-  let scheme = [ "basic"; "bearer"; "digest"; "token"; "aws4-hmac-sha256" ] in
+  let at_end = Re.seq [ Re.rep Re.space; Re.eos ] in
+  let scheme =
+    (* The registered ones of RFC 9110, section 16.4.1, and others in common use. *)
+    [ "basic"; "bearer"; "concealed"; "digest"; "dpop"; "gnap"; "hoba"; "mutual"
+    ; "negotiate"; "oauth"; "privatetoken"; "scram-sha-1"; "scram-sha-256"; "vapid"
+    ; "apikey"; "aws4-hmac-sha256"; "hawk"; "ntlm"; "token"
+    ]
+  in
   Re.compile
     (Re.alt
        [ Re.seq
@@ -677,6 +683,86 @@ let unfinished_header_re =
 
 let ends_in_an_unfinished_header text =
   Re.execp unfinished_header_re (with_ascii_words text)
+
+(* The words behind the first [covered] bytes of [words], each with the space in front
+   of it. A word that is covered in part counts as covered. *)
+let rec words_behind covered = function
+  | [] -> []
+  | words when covered <= 0 -> words
+  | word :: rest -> words_behind (covered - 1 - String.length word) rest
+
+let words_behind_a_split_key word rest =
+  let match_from_word re text =
+    match Re.exec_opt re text with
+    | Some found when Re.Group.start found 0 < String.length word ->
+        Some (Re.Group.stop found 0)
+    | Some _ | None -> None
+  in
+  let has_dashes word = contains_substring ~haystack:word ~needle:"-----" in
+  (* No word inside a [BEGIN] line holds the five dashes, so the line is looked for
+     up to the next word that does and not in the whole command. *)
+  let rec up_to_dashes acc = function
+    | [] -> List.rev acc
+    | word :: _ when has_dashes word -> List.rev (word :: acc)
+    | word :: rest -> up_to_dashes (word :: acc) rest
+  in
+  if not (has_dashes word)
+  then None
+  else
+    match match_from_word pem_begin_re (String.concat " " (word :: up_to_dashes [] rest)) with
+    | None -> None
+    | Some _ ->
+        (match match_from_word pem_private_key_re (String.concat " " (word :: rest)) with
+         | Some stop when stop > String.length word ->
+             Some (words_behind (stop - String.length word) rest)
+         | Some _ | None -> None)
+
+let rec words_behind_a_split_header word = function
+  | "" :: rest -> words_behind_a_split_header word rest
+  | next :: _
+    when String.starts_with ~prefix:":" (String.trim next)
+         && Option.is_none (find_header_name word) ->
+      (match find_header_name (word ^ " " ^ next) with
+       | Some (start, _) when start < String.length word -> Some []
+       | Some _ | None -> None)
+  | _ :: _ | [] -> None
+
+(* The next word goes on with a header that already holds a value when it starts
+   with the [;] or [,] that parts two cookies or parameters. The parameters of an AWS
+   signature are known by name, so they need no comma. Any other word can be a plain
+   one of the command and stays. *)
+let next_parameter_re =
+  Re.compile (Re.seq [ Re.bos; Re.rep Re.space; Re.set ";," ])
+
+let aws_signature_header_re =
+  Re.compile
+    (Re.seq [ sensitive_header_name; Re.no_case (Re.str "aws4-hmac-sha256"); Re.eow ])
+
+let aws_signature_parameter_re =
+  Re.compile
+    (Re.seq
+       [ Re.bos
+       ; Re.rep Re.space
+       ; Re.no_case (Re.alt (List.map Re.str [ "credential"; "signedheaders"; "signature" ]))
+       ; Re.char '='
+       ])
+
+let words_behind_a_header_that_goes_on word rest =
+  let text = with_ascii_words word in
+  match List.find_opt (fun next -> String.trim next <> "") rest with
+  | Some next
+    when (Re.execp sensitive_header_re text && Re.execp next_parameter_re next)
+         || (Re.execp aws_signature_header_re text
+             && Re.execp aws_signature_parameter_re next) -> Some []
+  | Some _ | None -> None
+
+let words_behind_a_split_secret word rest =
+  List.find_map
+    (fun behind -> behind word rest)
+    [ words_behind_a_split_key
+    ; words_behind_a_split_header
+    ; words_behind_a_header_that_goes_on
+    ]
 
 (* What any pass of [redact_pieces] masks: an unterminated PEM block is masked
    too, so its header alone decides. A text this scan does not match leaves

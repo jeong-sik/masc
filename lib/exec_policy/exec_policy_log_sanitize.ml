@@ -31,33 +31,45 @@ let sanitize_parts parts =
            rest
        | Some _ | None ->
          let is_a_value = prev_sensitive && word <> "" in
-         let part =
+         let behind_a_split_secret =
            if is_a_value
-           then "[REDACTED]"
-           else
-             word
-             |> Url_userinfo.redact_text
-             |> Secret_patterns.redact_inline_secret_assignment
-             |> Secret_patterns.redact_text
-             (* A word can be a whole command: the script of [sh -c]. *)
-             |> Command_secret_mask.redact_command
-         in
-         let opener =
-           (* A word that holds its secret, as [Cookie: x] does, opens nothing. Where the
-              name of the header stays in view, the log hides what is behind it. *)
-           if (not (String.equal part word))
-              && (String.equal (Secret_patterns.redact_text word) word
-                  || (is_a_value && Secret_patterns.ends_in_an_unfinished_header word))
-           then Some word
+           then Secret_patterns.words_behind_a_split_secret word rest
            else None
          in
-         (* Asked of the word as it came: in [--with-token --password x] the second
-            flag is hidden as a value, and [x] is still one. *)
-         redact
-           ~prev_sensitive:(Command_secret_mask.is_secret_flag word)
-           ~opener
-           (part :: acc)
-           rest)
+         (match behind_a_split_secret with
+          | Some rest ->
+            redact ~prev_sensitive:false ~opener:None ("[REDACTED]" :: acc) rest
+          | None ->
+            let part =
+              if is_a_value
+              then "[REDACTED]"
+              else
+                word
+                |> Url_userinfo.redact_text
+                |> Secret_patterns.redact_inline_secret_assignment
+                |> Secret_patterns.redact_text
+                (* A word can be a whole command: the script of [sh -c]. *)
+                |> Command_secret_mask.redact_command
+            in
+            let opener =
+              (* A word that holds its secret, as [Cookie: x] does, opens nothing. Where the
+                 name of the header stays in view, the log hides what is behind it. *)
+              if (not (String.equal part word))
+                 && (String.equal (Secret_patterns.redact_text word) word
+                     || (is_a_value && Secret_patterns.ends_in_an_unfinished_header word))
+              then
+                (* A header holds one line, so a line end behind it would cut it off
+                   from the next word. *)
+                Some (String.trim word)
+              else None
+            in
+            (* Asked of the word as it came: in [--with-token --password x] the second
+               flag is hidden as a value, and [x] is still one. *)
+            redact
+              ~prev_sensitive:(Command_secret_mask.is_secret_flag word)
+              ~opener
+              (part :: acc)
+              rest))
   in
   redact ~prev_sensitive:false ~opener:None [] parts
 ;;

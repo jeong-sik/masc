@@ -128,6 +128,15 @@ val ends_in_an_unfinished_header : string -> bool
     [Authorization] header that holds a key with no scheme in front of it reads the
     same way. *)
 
+val words_behind_a_split_secret : string -> string list -> string list option
+(** [words_behind_a_split_secret word rest] is for a word of a command that is hidden as
+    a value, with the words behind it. [Some words] when a secret that starts in [word]
+    goes on in [rest], and [words] are the ones behind that secret: the words behind the
+    [END] line of a private key, or none when the key has no such line; and none behind
+    a header whose colon is not in the word of its name ([Cookie], [:], [a=x]), or
+    whose value goes on in the next word ([Cookie: a=x], [; b=y], or an AWS signature
+    with [Signature=y] there), for nothing says where its value ends. [None] when no such secret starts in [word]. *)
+
 val bearer_token_re : Re.re
 (** [Bearer <token>], on the reading of {!with_ascii_words}. The token holds at
     least one digit, so [Bearer token] in a sentence is no match. Group 1 is the

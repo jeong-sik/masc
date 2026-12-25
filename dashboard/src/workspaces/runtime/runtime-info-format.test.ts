@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { enrichQuotaScopes } from './quota-scope-view'
 import { openAccountDrawer } from './quotas-account-drawer'
+import { OWN_LIMIT_WORDS, type OwnLimit } from './own-limit-words'
 import { formatPastInstant } from './quotas-freshness'
 import { NowAccountStandings } from './quotas-now-accounts'
 import {
@@ -18,6 +19,7 @@ import {
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 import type {
   ProviderUsageScope,
+  ProviderUsageWindow,
   RuntimeAssignment,
   RuntimeAttemptFailure,
   RuntimeCredentialState,
@@ -276,10 +278,32 @@ describe('runtime info clarity surfaces', () => {
     })
     const view = render(onInspect.mock.calls[0]![0].render!())
     return {
+      text: view.container.textContent,
       account: view.getByTestId('quota-detail-standing').textContent,
       runtimes: view.getByTestId('quota-detail-runtimes').textContent,
     }
   }
+
+  it('names a limit in the drawer as the list does, and tells two of one kind apart', () => {
+    const limited = (limit_id: string | null, limit: OwnLimit, label: string): ProviderUsageWindow => ({
+      limit_id,
+      window: { kind: 'own_limit', limit, label },
+      utilization: { unit: 'percent', value: 12 },
+      resets_at: NOW + 600,
+      observed_at: NOW - 60,
+      source: 'fixture',
+      role: 'gates_model_calls',
+    })
+    const { text } = drawerOf(
+      { windows: [limited(null, 'CURRENT', 'window'), limited('a', 'MONTH', 'monthly'), limited('b', 'MONTH', 'monthly')] },
+      [makeRuntime({})],
+    )
+    expect(text).toContain(OWN_LIMIT_WORDS.CURRENT.ko)
+    expect(text).toContain(`${OWN_LIMIT_WORDS.MONTH.ko} (a)`)
+    expect(text).toContain(`${OWN_LIMIT_WORDS.MONTH.ko} (b)`)
+    expect(text).not.toContain('window')
+    expect(text).not.toContain('monthly')
+  })
 
   it('says in the drawer when a refusing account and its runtime were last refused', () => {
     const refusing = standingOf('blocked_account', 'payment')

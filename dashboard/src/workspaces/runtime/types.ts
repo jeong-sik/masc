@@ -1110,16 +1110,6 @@ export function formatResetCountdown(resetsAtUnix: number | null | undefined, no
   return `${mins}m`
 }
 
-export function windowKindLabel(kind: ProviderUsageWindowKind): string {
-  switch (kind.kind) {
-    case 'five_hour': return '5h'
-    case 'seven_day': return '7d'
-    case 'duration_minutes': return `${kind.minutes}m`
-    case 'own_limit':
-    case 'provider_label': return kind.label
-  }
-}
-
 export function snapshotUnavailableReason(obs: Observed<unknown>): string | null {
   if (obs.kind === 'failed') return obs.error.message
   if (obs.kind === 'absent' || obs.kind === 'unreported') return obs.reason ?? '응답을 확인할 수 없습니다.'

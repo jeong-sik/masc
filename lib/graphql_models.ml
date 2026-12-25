@@ -63,6 +63,7 @@ type usage_window =
   | Whole_plan
   | Current
   | Key_credit
+  | Key_spend
   | Session
   | Included_credit
   | Purchased_credit
@@ -80,6 +81,7 @@ let own_limit : Usage.own_limit -> usage_window = function
   | Whole_plan -> Whole_plan
   | Current -> Current
   | Key_credit -> Key_credit
+  | Key_spend -> Key_spend
   | Session -> Session
   | Included_credit -> Included_credit
   | Purchased_credit -> Purchased_credit
@@ -107,6 +109,7 @@ let usage_window_name : usage_window -> string = function
   | Whole_plan -> "WHOLE_PLAN"
   | Current -> "CURRENT"
   | Key_credit -> "KEY_CREDIT"
+  | Key_spend -> "KEY_SPEND"
   | Session -> "SESSION"
   | Included_credit -> "INCLUDED_CREDIT"
   | Purchased_credit -> "PURCHASED_CREDIT"

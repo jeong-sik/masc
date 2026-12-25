@@ -96,6 +96,7 @@ type own_limit = [
   | Whole_plan <json name="WHOLE_PLAN">
   | Current <json name="CURRENT">
   | Key_credit <json name="KEY_CREDIT">
+  | Key_spend <json name="KEY_SPEND">
   | Session <json name="SESSION">
   | Included_credit <json name="INCLUDED_CREDIT">
   | Purchased_credit <json name="PURCHASED_CREDIT">

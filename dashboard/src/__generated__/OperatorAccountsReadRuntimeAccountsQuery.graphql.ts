@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<f06923e112525e2eab5406a330a65017>>
+ * @generated SignedSource<<95acdcdc7dc06fd3fd53de38897e1681>>
  * @relayHash d22f3012bfce20ab7ec5c4324084b7cf
  * @lightSyntaxTransform
  */
@@ -16,7 +16,7 @@ export type RuntimeStandingCause = "CONNECTION" | "CREDENTIAL" | "KEY_MISSING" |
 export type RuntimeStandingState = "BLOCKED" | "BLOCKED_ACCOUNT" | "DEFERRED" | "UNVERIFIED" | "VERIFIED" | "%future added value";
 export type RuntimeStandingUntilBy = "MASC" | "PROVIDER" | "%future added value";
 export type UsageCreditMark = "RETRACTED" | "UNLIMITED" | "%future added value";
-export type UsageOwnLimit = "BALANCE" | "CURRENT" | "EXTRA_CREDIT" | "FIVE_HOUR_EXTRA" | "FREE_REQUESTS" | "INCLUDED_CREDIT" | "KEY_CREDIT" | "MONTH" | "PURCHASED_CREDIT" | "SESSION" | "SEVEN_DAY_EXTRA" | "TOOL_CALLS" | "WHOLE_PLAN" | "%future added value";
+export type UsageOwnLimit = "BALANCE" | "CURRENT" | "EXTRA_CREDIT" | "FIVE_HOUR_EXTRA" | "FREE_REQUESTS" | "INCLUDED_CREDIT" | "KEY_CREDIT" | "KEY_SPEND" | "MONTH" | "PURCHASED_CREDIT" | "SESSION" | "SEVEN_DAY_EXTRA" | "TOOL_CALLS" | "WHOLE_PLAN" | "%future added value";
 export type UsageSource = "ANTIGRAVITY_USAGE_READ" | "CLAUDE_CODE_RATE_LIMIT_EVENT" | "CODEX_ACCOUNT_RATE_LIMITS_READ" | "CODEX_ACCOUNT_RATE_LIMITS_UPDATED" | "DEEPSEEK_BALANCE_READ" | "KIMI_CODING_USAGES_READ" | "MUSE_USAGE_READ" | "OLLAMA_BALANCE_READ" | "OPENCODE_GO_USAGE_READ" | "OPENROUTER_CREDITS_READ" | "OPENROUTER_KEY_READ" | "ZAI_QUOTA_LIMIT_READ" | "%future added value";
 export type UsageWindowName = "FIVE_HOUR" | "SEVEN_DAY" | "%future added value";
 export type UsageWindowRole = "COUNTS_OTHER_USE" | "DISPLAY_ONLY_CREDIT" | "GATES_MODEL_CALLS" | "UNCLASSIFIED_LIMIT" | "%future added value";

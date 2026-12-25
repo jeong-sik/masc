@@ -13,6 +13,7 @@ let own_limit_short_label : Runtime_accounts_graphql_t.own_limit -> string = fun
   | Whole_plan -> "plan"
   | Current -> "now"
   | Key_credit -> "key"
+  | Key_spend -> "spent"
   | Session -> "sess"
   | Included_credit -> "incl"
   | Purchased_credit -> "paid"

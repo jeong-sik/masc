@@ -27,6 +27,7 @@ let length : usage_window -> Say.t option = function
   | Whole_plan -> Some (Say.make ~ko:"구독 전체" ~en:"Whole plan")
   | Current -> Some (Say.make ~ko:"현재 구간" ~en:"Current window")
   | Key_credit -> Some (Say.make ~ko:"키 한도" ~en:"Key limit")
+  | Key_spend -> Some (Say.make ~ko:"키 누적 사용액" ~en:"Key spend so far")
   | Session -> Some (Say.make ~ko:"세션 한도" ~en:"Session limit")
   | Included_credit -> Some (Say.make ~ko:"포함된 크레딧" ~en:"Included credit")
   | Purchased_credit -> Some (Say.make ~ko:"구매한 크레딧" ~en:"Purchased credit")

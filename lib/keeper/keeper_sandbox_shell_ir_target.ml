@@ -129,12 +129,11 @@ let docker_runners ?capture_dir ~runtime ~timeout_sec ~cwd () =
 
 (* A microvm guest's tree is on the work volume, so a stage
    travels the remote lane: the framed request reaches the guest's shim over
-   [container exec], and the remote runner translates the host cwd into the
-   guest's spelling. The endpoint is acquired per call, which is what boots
-   the guest on first use and re-boots one that went away; a boot that fails
-   is the stage's failure, as a Docker container that will not start is. No
-   pipeline runner, as for an OpenSSH endpoint: the shim runs one command
-   per connection. *)
+   [container exec], in the folder [command_folder] named for the guest. The
+   endpoint is acquired per call, which is what boots the guest on first use
+   and re-boots one that went away; a boot that fails is the stage's failure,
+   as a Docker container that will not start is. No pipeline runner, as for an
+   OpenSSH endpoint: the shim runs one command per connection. *)
 let microvm_runner ?on_receipt ~runtime ~timeout_sec () =
   fun ~on_stdout_chunk ~on_stderr_chunk ~stdin_content ~argv ~env ~cwd ->
     match Keeper_sandbox_remote_lane.microvm_endpoint ~timeout_sec runtime with

@@ -105,6 +105,24 @@ let is_numbered_work_volume_name = is_ordinal_work_volume_name ~infix:"new"
 let copy_work_volume_name = ordinal_work_volume_name ~infix:"copy"
 let is_copy_work_volume_name = is_ordinal_work_volume_name ~infix:"copy"
 
+let is_recorded_only_work_volume_name ~base_path ~keeper_name name =
+  is_numbered_work_volume_name ~base_path ~keeper_name name
+  || is_copy_work_volume_name ~base_path ~keeper_name name
+;;
+
+let volume_workspace_hash name =
+  let prefix = "masc-keeper-ws-" in
+  let from = String.length prefix in
+  if
+    String.starts_with ~prefix name
+    && String.length name > from + workspace_volume_hash_length
+    && Char.equal name.[from + workspace_volume_hash_length] '-'
+  then (
+    let hash = String.sub name from workspace_volume_hash_length in
+    if valid_workspace_volume_hash hash then Some hash else None)
+  else None
+;;
+
 let work_volume_mount_args ~volume_name =
   [ "--volume"; volume_name ^ ":" ^ work_volume_guest_root ]
 ;;

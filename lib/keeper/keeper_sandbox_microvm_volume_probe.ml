@@ -62,6 +62,18 @@ let apple_volume_list_argv () =
   command_argv_for Backend.Apple_container @ [ "volume"; "list"; "--format"; "json" ]
 ;;
 
+let list_apple_volumes ~run ~timeout_sec =
+  match run ~timeout_sec (apple_volume_list_argv ()) with
+  | Unix.WEXITED 0, stdout, _ ->
+    (match Yojson.Safe.from_string stdout with
+     | exception Yojson.Json_error detail -> Error ("invalid volume listing JSON: " ^ detail)
+     | json -> volume_names_of_json json)
+  | ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status), stdout, stderr ->
+    Error
+      (Printf.sprintf "container volume list: %s: %s" (Process_exit_text.label status)
+         (output_for_log ~stdout ~stderr))
+;;
+
 type volume_probe_outcome =
   | Volume_present
   | Volume_absent

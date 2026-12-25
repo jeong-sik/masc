@@ -180,6 +180,11 @@ let snapshot config =
   Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_operation.Inspect (`Assoc [])
   |> Result.map_error Lane_addon_operation.error_to_string |> unwrap
 
+let reconcile config directory =
+  Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap;
+  Lane_addon_snapshot.configuration_json (Lane_addon_instance.manager config)
+    ~access:Lane_addon_sources.Operator_configuration
+
 let host_requests config =
   match snapshot config
     |> member "instances" |> Yojson.Safe.Util.to_list
@@ -637,8 +642,7 @@ let test_category_edit_preserves_original_export_and_worker () =
         | Error _ -> fail "category edit revoked the original tool handler" in
       admit (); call ();
       write (Filename.concat root ".masc/package.toml") (categorized "memory_judgment");
-      let observed = Lane_addon_configuration_pass.reconcile_configuration ~config
-        ~directory:(Lane_addon_declaration_files.configuration_directory config) |> unwrap in
+      let observed = reconcile config (Lane_addon_declaration_files.configuration_directory config) in
       let declared = observed |> member "declarations" |> Yojson.Safe.Util.to_list in
       (match declared with
        | [declaration] -> check string "reconciliation publishes the current declared category"
@@ -659,8 +663,7 @@ let test_category_edit_preserves_original_export_and_worker () =
        | Ok _ | Error (Lane_addon_exports.Outcome_unknown _ | Lane_addon_exports.Host_refusal _) ->
            fail "category changed reserved-name authority");
       write (Filename.concat root ".masc/package.toml") (categorized "unsupported");
-      let invalid = Lane_addon_configuration_pass.reconcile_configuration ~config
-        ~directory:(Lane_addon_declaration_files.configuration_directory config) |> unwrap in
+      let invalid = reconcile config (Lane_addon_declaration_files.configuration_directory config) in
       check bool "invalid category remains a configuration issue" true
         (Yojson.Safe.Util.to_list (member "issues" invalid)<>[]);
       check int "invalid current declaration does not borrow worker metadata" 0
@@ -698,8 +701,8 @@ let test_schema_key_order_edit_preserves_original_export_and_worker () =
         | Error _ -> fail "schema key order revoked the original tool handler" in
       admit (); call ();
       write (Filename.concat root ".masc/schemas/author.json") reordered_author_schema;
-      let (_ : Yojson.Safe.t) = Lane_addon_configuration_pass.reconcile_configuration ~config
-        ~directory:(Lane_addon_declaration_files.configuration_directory config) |> unwrap in
+      Lane_addon_configuration_pass.reconcile_configuration ~config
+        ~directory:(Lane_addon_declaration_files.configuration_directory config) |> unwrap;
       let after = Lane_addon_config.load_file ~packages:(carried_packages config) ~workspace:config.Workspace.base_path ~path:source |> unwrap in
       check string "key order keeps the configuration authority" before.revision after.revision;
       let schema_text (declaration : Lane_addon_config.declaration) =
@@ -2328,7 +2331,7 @@ let test_private_state_cannot_become_shared () =
     ~declaration:("operator_authority=true\n" ^ declaration) (fun clock config _ _ root ->
       await clock (fun () -> cycles config >= 1);
       let directory = Filename.concat root ".masc/config/lane-addons" in
-      let reconcile () = Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap in
+      let reconcile () = reconcile config directory in
       let original = List.hd (Lane_addon_inventory.live_instances ~config) in
       write (Filename.concat root ".masc/package.toml") (persistent manifest);
       let check_refused () =
@@ -2412,7 +2415,7 @@ manifest_path="../../package.toml"
 [binding]
 sources=[{kind="lane_output",source_id="a",installation_id="editor",selection="latest_completed"},{kind="lane_output",source_id="b",installation_id="listener",selection="latest_completed"}]
 |};
-    let report = Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap in
+    let report = reconcile config directory in
     check bool "combining Keeper inputs does not hide their owners" true
       (member "issues" report |> Yojson.Safe.Util.to_list |> List.exists (fun issue ->
         member "message" issue = `String "shared storage conflicts with a Keeper-owned binding"));

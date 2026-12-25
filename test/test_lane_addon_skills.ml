@@ -127,7 +127,9 @@ let dispatch fixture operation fields =
   |> Result.map_error Lane_addon_operation.error_to_string |> unwrap
 let inspect fixture = dispatch fixture Lane_addon_operation.Inspect []
 let reconcile fixture =
-  Lane_addon_configuration_pass.reconcile_configuration ~config:fixture.config ~directory:fixture.declarations |> unwrap
+  Lane_addon_configuration_pass.reconcile_configuration ~config:fixture.config ~directory:fixture.declarations |> unwrap;
+  Lane_addon_snapshot.configuration_json (Lane_addon_instance.manager fixture.config)
+    ~access:Lane_addon_sources.Operator_configuration
 let snapshot fixture =
   match Service.current ~workspace:fixture.workspace with
   | Some snapshot -> snapshot

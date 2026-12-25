@@ -256,7 +256,10 @@ let declared_instance config id =
     | owner -> text "id" owner = id)
 let starts state = List.filter_map (function Started id -> Some id | _ -> None) !(state.events)
 let stops state = List.filter_map (function Stopped id -> Some id | _ -> None) !(state.events)
-let reconcile config directory = unwrap (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory)
+let reconcile config directory =
+  unwrap (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory);
+  Lane_addon_snapshot.configuration_json (Lane_addon_instance.manager config)
+    ~access:Lane_addon_sources.Operator_configuration
 let application config id =
   let declaration = inspect config |> member "configuration" |> values "declarations"
     |> List.find (fun item -> text "id" item = id) in
@@ -1772,6 +1775,35 @@ let test_live_inspection_leaves_out_retained_instances () =
     check (list string) "the live inspection lists only what runs" [id] (ids Lane_addon_operation.Inspect_live);
     detach clock config id)
 
+(* A pass works from one reading of the records while cleanups and workers go
+   on ending beside it. *)
+let test_a_pass_sees_what_ended_after_its_reading () =
+  with_fixture (fun env _ config directory packages _ ->
+    let clock = Eio.Stdenv.clock env in
+    let manifest = package packages "ready" in
+    write (Filename.concat directory "observer.toml") (declaration ~id:"observer" ~manifest ());
+    ignore (reconcile config directory);
+    let id = declared_instance config "observer" |> text "instance_id" in
+    await_ready clock config id;
+    let m = Lane_addon_instance.manager config in
+    let cleaned, untouched = match fixture_records () with
+      | cleaned :: untouched :: _ -> Yojson.Safe.Util.(to_assoc cleaned, to_assoc untouched)
+      | [] | [_] -> fail "the fixture holds at least two records" in
+    let cleaned_id = text "instance_id" (`Assoc cleaned) in
+    Hashtbl.replace m.Lane_addon_instance.recovering cleaned_id (Lane_addon_instance.Cleaning cleaned);
+    let _superseded, records = unwrap (Lane_addon_pass_records.read m ~folders:[]) in
+    let ended = Lane_addon_pass_records.cleanup_ended m records in
+    let of_observer () = Lane_addon_pass_records.of_declaration m records "observer"
+      |> List.map (fun (_, fields) -> text "instance_id" (`Assoc fields)) in
+    check bool "a cleanup that still runs has not ended" false (ended cleaned);
+    check (list string) "a running worker is no past record" [] (of_observer ());
+    Hashtbl.remove m.Lane_addon_instance.recovering cleaned_id;
+    check bool "a cleanup that ended after the reading has" true (ended cleaned);
+    check bool "a record nobody cleaned keeps its state" false (ended untouched);
+    detach clock config id;
+    await clock (fun () -> Lane_addon_inventory.live_instances ~config = []);
+    check (list string) "a worker that ended after the reading is a past record" [id] (of_observer ()))
+
 let test_unreadable_records_hold_only_the_declaration_they_name () =
   with_fixture (fun env _ config directory packages state ->
     let clock = Eio.Stdenv.clock env in
@@ -2663,6 +2695,8 @@ let () = run "Lane Add-on TOML reconciliation" ["declarative optional extension"
     test_unparsable_file_holds_every_declaration_but_not_inspect;
   test_case "a live inspection leaves out retained instances" `Quick
     test_live_inspection_leaves_out_retained_instances;
+  test_case "a pass sees what ended after its reading" `Quick
+    test_a_pass_sees_what_ended_after_its_reading;
   test_case "a binding store that cannot be listed stops reconciliation" `Quick
     test_unlistable_binding_store_stops_reconciliation;
   test_case "binding inventory issues carry failure-kind tags" `Quick

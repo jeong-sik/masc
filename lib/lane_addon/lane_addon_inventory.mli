@@ -4,6 +4,17 @@
     only on administrator paths, never as a worker-supplied identity. *)
 val storage_installations : config:Workspace.config -> Keeper_storage.lane list
 
+module String_set : Set.S with type elt = string and type t = Set.Make (String).t
+
+type held = {
+  running : String_set.t;  (** The instances this process runs. *)
+  recovering : String_set.t;  (** Those whose cleanup it is running. *)
+}
+
+val held : Lane_addon_instance.manager -> held
+(** As they are at this moment, on the owner domain. A reading is taken first:
+    what it is then laid against holds every instance that started before it. *)
+
 type inventory_presence = Live | Retained
 
 type inventory_instance = {
@@ -41,8 +52,10 @@ val read_retained_binding :
   Lane_addon_instance.manager -> instance_id:string ->
   (Lane_addon_retained_binding.retained_reading, string) result
 
+val is_running : held -> Lane_addon_retained_binding.retained_binding -> bool
+
 val without_live :
-  Lane_addon_instance.manager -> Lane_addon_retained_binding.retained_reading ->
+  held:held -> Lane_addon_retained_binding.retained_reading ->
   Lane_addon_retained_binding.retained_reading
 
 val historical :

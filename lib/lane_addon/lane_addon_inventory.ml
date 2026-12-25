@@ -1,6 +1,14 @@
 open Lane_addon_types
 module Lifecycle = Lane_addon_lifecycle
+module String_set = Set.Make (String)
 open Result.Syntax
+
+(* Taken on the owner domain, after a reading, so that the reading can be laid
+   against it on another thread. *)
+type held = { running : String_set.t; recovering : String_set.t }
+let held m =
+  let ids table = String_set.of_seq (Hashtbl.to_seq_keys table) in
+  { running = ids m.Lane_addon_instance.entries; recovering = ids m.Lane_addon_instance.recovering }
 
 type inventory_presence = Live | Retained
 type inventory_instance = {
@@ -65,15 +73,15 @@ let read_retained_binding m ~instance_id =
   let* stored = Lane_addon_instance.offload (fun () ->
     Lane_addon_store.read_binding m.Lane_addon_instance.store ~instance_id |> Result.map judge_stored) in
   Ok (retained_reading m stored)
-let is_live m (binding : Lane_addon_retained_binding.retained_binding) =
+let is_running held (binding : Lane_addon_retained_binding.retained_binding) =
   match List.assoc_opt "instance_id" binding.Lane_addon_retained_binding.binding_fields with
-  | Some (`String id) -> Hashtbl.mem m.Lane_addon_instance.entries id
+  | Some (`String id) -> String_set.mem id held.running
   | _ -> false
-let without_live m reading =
-  { reading with Lane_addon_retained_binding.readable = List.filter (fun binding -> not (is_live m binding)) reading.Lane_addon_retained_binding.readable }
+let without_live ~held reading =
+  { reading with Lane_addon_retained_binding.readable = List.filter (fun binding -> not (is_running held binding)) reading.Lane_addon_retained_binding.readable }
 let historical m =
   let* reading = read_retained_bindings m in
-  Ok (without_live m reading)
+  Ok (without_live ~held:(held m) reading)
 (* The record decoder the inventory applies to one retained binding file.
    [recovering] names the instances this process is still cleaning up; it only
    changes the projected phase, never whether a record is read, so it is asked

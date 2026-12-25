@@ -811,7 +811,9 @@ let fetch_failure_class : fetch_failure -> Tool_result.tool_failure_class =
   | No_http_status -> Tool_result.Runtime_failure
   | Invalid_redirect _ -> Tool_result.Workflow_rejection
   | Redirect_limit_exceeded -> Tool_result.Runtime_failure
-  | Unsupported_content_type _ -> Tool_result.Runtime_failure
+  (* The address answered, and what it holds is not text. Another address or
+     another tool can succeed. *)
+  | Unsupported_content_type _ -> Tool_result.Workflow_rejection
   (* A name that resolves where the boundary forbids is the same caller-input
      violation as that address written as a literal. A name that does not
      resolve is what curl's own lookup reported as exit 6. *)
@@ -1004,11 +1006,13 @@ let fetch_impl ~base_path ~url ~timeout_sec ~extract_mode ~max_chars ~fetched_at
 
 (* Typed result.
    Failure-class assignments live with construction:
-   - [Workflow_rejection]: caller-input violation (invalid URL).
+   - [Workflow_rejection]: caller-input violation (invalid URL), or a URL
+                           whose content is not text.
    - [Dependency_unavailable]: transport failure or an upstream HTTP response
                            without the requested representation. The class
                            does not establish that retry will succeed.
-   - [Runtime_failure]: missing status or an unsupported response format.
+   - [Runtime_failure]: missing status, too many redirects, or no network
+                        context to resolve the host.
 
    Note: no substring classifier downstream. Each [fetch_failure]
    variant carries its own [fetch_failure_class], assigned at the

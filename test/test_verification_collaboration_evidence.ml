@@ -522,7 +522,7 @@ let offers surface name =
 let test_withheld_artifact_is_read_from_the_record () = with_fixture (fun config ->
   let open Yojson.Safe.Util in
   let cap = Store.verification_evidence_max_bytes in
-  let head = "OMITTED_HEAD_4b1d" and tail = "OMITTED_TAIL_7e2c" in
+  let head = "OMITTED_HEAD_4b1d\n" and tail = "\nOMITTED_TAIL_7e2c" in
   let body =
     head ^ String.make (cap - String.length head - String.length tail) 'z' ^ tail in
   let reference = "artifact:evidence/complete.txt" in
@@ -539,6 +539,11 @@ let test_withheld_artifact_is_read_from_the_record () = with_fixture (fun config
     [ artifact "artifact:small.txt" "SMALL_BODY_9a0f"
     ; artifact reference body
     ; stored
+    ; Store.Evidence_artifact_binary
+        { reference = "artifact:shot.png"; bytes = 8; sha256 = String.make 64 '2'
+        ; format = Option.get (Store.binary_format_of_string "png"); body = None }
+    ; Store.Evidence_artifact_unreadable
+        { reference = "artifact:gone.txt"; reason = Store.Evidence_missing }
     ; Store.Evidence_note "run attached" ] in
   (* The transport decides what a request carries, and no second rule does.
      Here the stored body and the complete artifact past the aggregate cap
@@ -568,64 +573,79 @@ let test_withheld_artifact_is_read_from_the_record () = with_fixture (fun config
     check bool "artifact page stays within bridge budget" true
       (String.length content <= Tool_bridge.default_externalize_threshold_bytes);
     Yojson.Safe.from_string content in
-  let first = bridge (artifact_args reference) in
-  check string "large artifact advertises lossless continuation" "source_json_page"
-    (first |> member "representation" |> to_string);
-  let digest = first |> member "source_sha256" |> to_string in
-  let cursor_args cursor = `Assoc ["reference", `String reference; "cursor", cursor] in
-  let rec collect offset page parts =
-    check int "pages are contiguous bytes" offset (page |> member "byte_offset" |> to_int);
-    check string "all pages bind one captured artifact" digest (page |> member "source_sha256" |> to_string);
-    let content = page |> member "content" |> to_string in
-    let offset = offset + String.length content in
-    match member "next_cursor" page with
-    | `Null ->
-      check int "complete byte count" offset (page |> member "total_bytes" |> to_int);
-      Yojson.Safe.from_string (String.concat "" (List.rev (content :: parts)))
-    | cursor -> collect offset (bridge (cursor_args cursor)) (content :: parts) in
-  let source = collect 0 first [] in
-  let source_fields = match source with
-    | `Assoc fields -> fields | _ -> fail "the artifact source is not an object" in
-  check (list string) "the source names the artifact and its captured content"
-    [ "bytes"; "content"; "reference"; "source" ]
-    (List.sort String.compare (List.map fst source_fields));
-  check string "the record yields the whole withheld content" body (member "content" source |> to_string);
-  check int "the size is the captured size" cap (member "bytes" source |> to_int);
-  let whole = read surface name (artifact_args "artifact:small.txt") in
-  check string "an artifact inside the cap is served whole" "SMALL_BODY_9a0f"
-    (member "content" whole |> to_string);
-  (* One cursor belongs to one observation of one artifact. *)
-  let large_cursor = `Assoc ["source_sha256", `String digest; "byte_offset", `Int 10] in
-  denied surface name
-    (`Assoc ["reference", `String "artifact:small.txt"; "cursor", large_cursor])
+  let named extra = `Assoc (("reference", `String reference) :: extra) in
+  let digest = bridge (named []) |> member "sha256" |> to_string in
+  let rec collect offset parts =
+    let page = bridge (named ["offset", `Int offset]) in
+    check int "a page starts where it was asked to" offset (page |> member "offset" |> to_int);
+    check string "every page names the captured text" digest (page |> member "sha256" |> to_string);
+    let parts = (page |> member "content" |> to_string) :: parts in
+    if page |> member "eof" |> to_bool then List.rev parts
+    else collect (page |> member "next_offset" |> to_int) parts in
+  let pages = collect 0 [] in
+  check bool "the text takes more than one page" true (List.length pages > 1);
+  check string "the record yields the whole withheld content" body (String.concat "" pages);
+  let hit = bridge (named ["contains", `String "OMITTED_TAIL"]) in
+  check string "a search finds the last line at its offset"
+    (Printf.sprintf "%d\tOMITTED_TAIL_7e2c" (cap - String.length tail + 1))
+    (hit |> member "content" |> to_string);
+  (* The store has never seen these bytes, so the digest names the record. *)
+  check string "the digest reads the record too" (List.hd pages)
+    (bridge (`Assoc ["sha256", `String digest]) |> member "content" |> to_string);
+  (* The digest is the text's other name, and the record is read as the store
+     is: a Keeper that reads the same bytes from the store gets the same
+     answer to every request, and a request that fails is the same kind of
+     failure to both. *)
+  let stored_sha256 =
+    (Tool_blob_store.put_durable
+       (Tool_blob_store.create ~base_path:config.Workspace.base_path)
+       ~bytes:body ~mime:"text/plain").Tool_output.sha256 in
+  check string "the digest is the content's own" stored_sha256 digest;
+  List.iter (fun extra ->
+    let by_sha256 = `Assoc (("sha256", `String digest) :: extra) in
+    let keeper =
+      Keeper_artifact_read.handle ~base_path:config.Workspace.base_path ~args:by_sha256 in
+    let keeper_failure = match keeper.disposition with
+      | Tool_result.Failed class_ -> Some class_
+      | Tool_result.Completed () | Tool_result.Deferred () -> None in
+    let label = Yojson.Safe.to_string (`Assoc extra) in
+    List.iter (fun args ->
+      let review = call surface name args in
+      check string ("same answer " ^ label) keeper.raw_output (Tool_result.message review);
+      check bool ("same kind of failure " ^ label) true
+        (Tool_result.failure_class review = keeper_failure))
+      [named extra; by_sha256])
+    [ []
+    ; ["offset", `Int 40; "max_bytes", `Int 12]
+    ; ["offset", `Int cap]
+    ; ["offset", `Int (cap + 1)]
+    ; ["contains", `String "omitted"; "ignore_case", `Bool true]
+    ; ["contains", `String "OMITTED"; "max_matches", `Int 1]
+    ; ["contains", `String "OMITTED"; "offset", `Int (cap + 1)] ];
+  (* The record holds only the address of a text stored whole. Both of its
+     names reach the store's reader, which answers that this fixture stored no
+     bytes there. *)
+  List.iter (fun args ->
+    match call surface name args with
+    | Tool_result.Failed _ as result ->
+      check bool "a text stored whole is read from the store" true
+        (String_util.contains_substring (Tool_result.message result) "artifact_not_found")
+    | result -> failf "a text stored whole reached a different reader: %s" (Tool_result.message result))
+    [artifact_args "artifact:oversize.txt"; `Assoc ["sha256", `String (String.make 64 '0')]];
+  (* The submission names these two and holds no text of them. The evidence
+     list shows the binary's digest, so a call can use that name too. *)
+  denied surface name (artifact_args "artifact:shot.png") "verification_source_unavailable";
+  denied surface name (`Assoc ["sha256", `String (String.make 64 '2')])
     "verification_source_unavailable";
-  let continued = read surface name (cursor_args large_cursor) in
-  check int "the same cursor resumes its own artifact at its byte offset" 10
-    (member "byte_offset" continued |> to_int);
-  denied surface name (artifact_args "artifact:oversize.txt") "verification_source_unavailable";
+  denied surface name (artifact_args "artifact:gone.txt") "verification_source_unavailable";
   denied surface name (artifact_args "artifact:missing.txt") "verification_source_access_denied";
   denied surface name (artifact_args "note:run attached") "verification_source_access_denied";
-  (* A stored text is read only by a sha256 the submission recorded or a
-     fetch of this review answered with. The fixture's body is admitted and
-     reaches the blob store reader, which answers that no bytes are stored
-     under it. A hash named nowhere is refused before that reader. *)
+  (* A hash of no text of this review is refused before any reader. *)
   denied surface name (`Assoc ["sha256", `String (String.make 64 '1')])
     "verification_source_access_denied";
-  (match call surface name (`Assoc ["sha256", `String (String.make 64 '0')]) with
-   | Tool_result.Failed _ as result ->
-     check bool "a recorded body reaches the blob store reader" true
-       (String_util.contains_substring (Tool_result.message result) "artifact_not_found")
-   | result ->
-     failf "a recorded body reached a different reader: %s" (Tool_result.message result));
-  invalid_input surface name (`Assoc ["reference", `String ""]);
-  (* The submitted form continues with cursor. The Keeper reader's paging
-     members belong to the sha256 form. *)
-  invalid_input surface name
-    (`Assoc ["reference", `String "artifact:small.txt"; "offset", `Int 0]);
-  (* The two forms do not mix, even when each member is well formed. *)
-  invalid_input surface name
-    (`Assoc [ "sha256", `String (String.make 64 '0')
-            ; "cursor", `Assoc ["source_sha256", `String (String.make 64 '0'); "byte_offset", `Int 10] ]))
+  (* A call gives one name. *)
+  invalid_input surface name (`Assoc []);
+  invalid_input surface name (named ["sha256", `String digest]))
 
 (* The reader is offered with every surface, because a web fetch can store a
    long page at any time. A carried artifact is read from the record too: the

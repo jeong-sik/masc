@@ -160,6 +160,17 @@ val handle_with_page :
     was produced. A produced page is not evidence of provider delivery or
     semantic understanding; callers must keep those observations separate. *)
 
+val handle_held :
+  held:(string -> string option) ->
+  base_path:string ->
+  args:Yojson.Safe.t ->
+  Keeper_tool_execution.t
+(** {!handle} for a caller that holds texts of its own, such as a review whose
+    submission recorded them. [held sha256] is the text with that digest, and
+    [None] sends the read to the store. A held text is paged, searched and
+    filtered under the same limits as a stored one, and is not written to the
+    store. The caller owns the digest: this function does not compute it. *)
+
 module For_testing : sig
   val request_of_json : Yojson.Safe.t -> (request, invalid_request) result
   val operation_of_json : Yojson.Safe.t -> (operation, invalid_request) result

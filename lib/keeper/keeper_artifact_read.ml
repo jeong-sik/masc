@@ -586,8 +586,17 @@ let read_stored_page ?envelope ~base_path (request : request) =
      | Ok page -> Ok page)
 ;;
 
-let read_page ~base_path (request : request) =
-  match read_stored_page ~base_path request with
+(* A caller may hold a text itself, keyed by its digest: a review holds the
+   texts its submission recorded. [held] answers with such a text, and [None]
+   sends the read to the store. Both are read under the same limits, so an
+   answer does not show which one it came from. *)
+let read_page ~held ~base_path (request : request) =
+  match
+    match held request.sha256 with
+    | Some text ->
+      page request text |> Result.map_error (fun message -> Page_not_representable message)
+    | None -> read_stored_page ~base_path request
+  with
   | Error (Unreadable error) ->
     storage_failure
       ~class_:(Keeper_blob_lookup_failure.failure_class_of_blob_store_error error)
@@ -597,13 +606,21 @@ let read_page ~base_path (request : request) =
   | Ok page -> Keeper_tool_execution.success_data (page_to_json page), Some page
 ;;
 
-let search_artifact ~base_path (search : search) =
+let search_artifact ~held ~base_path (search : search) =
   let store = Tool_blob_store.create ~base_path in
   let read ~offset ~max_bytes =
-    match Tool_blob_store.fetch_range store ~sha256:search.sha256 ~offset ~max_bytes with
-    | Ok (Some { content; total_bytes }) -> Ok (content, total_bytes)
-    | Ok None -> Error Artifact_missing
-    | Error error -> Error (Storage_failed error)
+    match held search.sha256 with
+    | Some text ->
+      (* A start past the end reads nothing, as it does in the store: the scan
+         compares it with the total and refuses it. *)
+      let total_bytes = String.length text in
+      let start = min offset total_bytes in
+      Ok (String.sub text start (min max_bytes (total_bytes - start)), total_bytes)
+    | None ->
+      (match Tool_blob_store.fetch_range store ~sha256:search.sha256 ~offset ~max_bytes with
+       | Ok (Some { content; total_bytes }) -> Ok (content, total_bytes)
+       | Ok None -> Error Artifact_missing
+       | Error error -> Error (Storage_failed error))
   in
   let spec : Keeper_artifact_search.spec =
     { needle = search.needle
@@ -669,15 +686,18 @@ let filter_refusal : Keeper_artifact_filter.refusal -> Keeper_tool_execution.t =
        halt."
 ;;
 
-let filter_artifact ~base_path ({ sha256; program } : filter) =
+let filter_artifact ~held ~base_path ({ sha256; program } : filter) =
   Keeper_artifact_filter.with_slot (fun () ->
     match
-      (* The whole result is read and hashed: a host thread's work. *)
-      Systhread_host.run ~label:"artifact-filter-read" (fun () ->
-        Tool_blob_store.fetch_bounded
-          (Tool_blob_store.create ~base_path)
-          ~sha256
-          ~max_bytes:(Env_config_keeper.KeeperResultFilter.memory_bytes ()))
+      match held sha256 with
+      | Some text -> Ok (Some text)
+      | None ->
+        (* The whole result is read and hashed: a host thread's work. *)
+        Systhread_host.run ~label:"artifact-filter-read" (fun () ->
+          Tool_blob_store.fetch_bounded
+            (Tool_blob_store.create ~base_path)
+            ~sha256
+            ~max_bytes:(Env_config_keeper.KeeperResultFilter.memory_bytes ()))
     with
     | Ok None -> artifact_missing artifact_missing_message
     | Error (Tool_blob_store.Too_large _) -> filter_refusal Memory_exceeded
@@ -701,9 +721,7 @@ let filter_artifact ~base_path ({ sha256; program } : filter) =
          filter_refused
            ~class_:Tool_result.Runtime_failure
            "filter_unavailable"
-           (reason
-            ^ ". Pass the sha256 to Execute as stdin_result instead, or read it \
-               with contains or offset.")
+           (reason ^ ". Read it with contains or offset instead.")
        | Error (Program_failed reason) ->
          filter_refused
            ~class_:Tool_result.Runtime_failure
@@ -725,15 +743,21 @@ let filter_artifact ~base_path ({ sha256; program } : filter) =
          else Keeper_tool_execution.success_data json))
 ;;
 
-let handle_with_page ~base_path ~args =
+let answer ~held ~base_path ~args =
   match operation_of_json args with
   | Error invalid -> invalid_input (invalid_request_to_string invalid), None
-  | Ok (Read_page request) -> read_page ~base_path request
-  | Ok (Search_text search) -> search_artifact ~base_path search, None
-  | Ok (Filter_whole filter) -> filter_artifact ~base_path filter, None
+  | Ok (Read_page request) -> read_page ~held ~base_path request
+  | Ok (Search_text search) -> search_artifact ~held ~base_path search, None
+  | Ok (Filter_whole filter) -> filter_artifact ~held ~base_path filter, None
+;;
+
+let handle_with_page ~base_path ~args = answer ~held:(fun _ -> None) ~base_path ~args
 ;;
 
 let handle ~base_path ~args = fst (handle_with_page ~base_path ~args)
+;;
+
+let handle_held ~held ~base_path ~args = fst (answer ~held ~base_path ~args)
 ;;
 
 module For_testing = struct

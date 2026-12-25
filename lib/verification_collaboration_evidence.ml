@@ -289,34 +289,3 @@ let read_task ~submitted_evidence ~args = protect (fun () ->
        | Ok _ | Error _ -> Error (Storage_failed "submitted Task identity does not match reference"))
     | _ -> Error (Storage_failed "invalid submitted Task snapshot") in
   page_source ~args ~select:None source)
-
-(* A text artifact in this submission, read from the captured content. The
-   producer's current file is not read: it may have changed since submission.
-   An inline artifact is paged from the record. A text too large for the
-   inline cap was stored whole in the blob store; it is read through the same
-   tool by its content address, so a call that names its reference is told
-   that address. *)
-let read_artifact ~submitted_evidence ~args = protect (fun () ->
-  let* reference = required_id args "reference" in
-  match List.find_opt (function
-    | Store.Evidence_artifact { reference = submitted; _ }
-    | Store.Evidence_artifact_body { reference = submitted; _ } -> String.equal submitted reference
-    | Store.Evidence_invalid_reference | Store.Evidence_note _ | Store.Evidence_artifact_unreadable _
-    | Store.Evidence_check _
-    | Store.Evidence_artifact_binary _ | Store.Evidence_collaboration _ -> false) submitted_evidence with
-  | Some (Store.Evidence_artifact { content; bytes }) ->
-    page_source ~args ~select:None (`Assoc
-      [ "source", `String "artifact"
-      ; "reference", `String reference
-      ; "bytes", `Int bytes
-      ; "content", `String content ])
-  | Some (Store.Evidence_artifact_body { blob; _ }) ->
-    Error (Source_unavailable
-      (Printf.sprintf
-         "this artifact was stored whole under sha256 %s; read it with this tool by that sha256"
-         blob.Tool_output.sha256))
-  | Some (Store.Evidence_invalid_reference | Store.Evidence_note _ | Store.Evidence_artifact_unreadable _
-         | Store.Evidence_check _
-         | Store.Evidence_artifact_binary _ | Store.Evidence_collaboration _)
-  | None ->
-    Error (Access_denied "artifact was not captured in this verification submission"))

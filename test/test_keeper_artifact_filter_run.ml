@@ -56,6 +56,24 @@ exec /usr/bin/tail -c +5|}
          check string "how it was read" "json-lines" (field "read_as" json)))
 ;;
 
+(* A caller that holds the text answers for its digest. The store has nothing
+   under it, so a read that asked the store would fail. *)
+let test_a_text_the_caller_holds_is_filtered () =
+  with_runtime (fun () ->
+    with_program {|echo "answer text"
+exec /usr/bin/tail -c +5|} (fun () ->
+      let sha256 = String.make 64 'a' in
+      let held asked = if String.equal asked sha256 then Some "kept by the caller" else None in
+      let execution =
+        R.handle_held
+          ~held
+          ~base_path:(Filename.temp_dir "artifact-filter-held" "")
+          ~args:(`Assoc [ "sha256", `String sha256; "filter", `String "length" ])
+      in
+      check string "the answer" "lengthkept by the caller"
+        (field "content" (Yojson.Safe.from_string execution.raw_output))))
+;;
+
 let test_a_refusal_and_a_fault_are_told_apart () =
   with_runtime (fun () ->
     with_program "/bin/cat > /dev/null; echo 'refused failed'; printf 'cannot index'" (fun () ->
@@ -71,6 +89,8 @@ let () =
     [ ( "filter"
       , [ test_case "the program gets the filter and the whole result" `Quick
             test_the_program_gets_the_filter_and_the_whole_result
+        ; test_case "a text the caller holds is filtered" `Quick
+            test_a_text_the_caller_holds_is_filtered
         ; test_case "a refusal and a fault are told apart" `Quick
             test_a_refusal_and_a_fault_are_told_apart
         ] )

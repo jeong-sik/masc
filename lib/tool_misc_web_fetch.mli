@@ -81,12 +81,14 @@ val handle : ?base_path:string -> tool_name:string -> start_time:Tool_timing.sta
 
     Failure classes:
     - [Workflow_rejection]: invalid or rejected URL — caller-input
-      violation (blocked destinations included).
+      violation (blocked destinations included) — or a URL whose content is
+      not text.
     - [Dependency_unavailable]: transport failure or upstream HTTP non-2xx.
       HTTP failures retain [upstream_http_status] in metadata and provide
       status-specific guidance. This does not establish retryability or
       authorize access to the resource. HTTP failures are not cached.
-    - [Runtime_failure]: missing status or an unsupported response format. *)
+    - [Runtime_failure]: missing status, too many redirects, or no network
+      context to resolve the host. *)
 
 type fetch_response =
   { http_status : int option

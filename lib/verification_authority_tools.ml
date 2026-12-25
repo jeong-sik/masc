@@ -42,10 +42,36 @@ let source_tools submitted_evidence =
   Board_source
   :: (if has_task_source then [Task_source] else [])
 
+(* One text artifact of the submission. The record itself holds a text up to
+   the inline cap, and [held] is that text. A larger one is in the blob store
+   and [held] is [None]. The bytes give it one address either way, so a call
+   names the same text by its reference or by its sha256. *)
+type submitted_text =
+  { reference : string
+  ; sha256 : string
+  ; held : string option
+  }
+
+let submitted_text : Workspace_verification_store.submitted_evidence_item -> submitted_text option =
+  function
+  | Evidence_artifact { reference; content; bytes = _ } ->
+    Some
+      { reference
+      ; sha256 = Agent_core_sha256.(digest_string content |> to_hex)
+      ; held = Some content
+      }
+  | Evidence_artifact_body { reference; blob } ->
+    Some { reference; sha256 = blob.Tool_output.sha256; held = None }
+  | Evidence_collaboration _ | Evidence_check _ | Evidence_note _
+  | Evidence_invalid_reference
+  | Evidence_artifact_unreadable _ | Evidence_artifact_binary _ -> None
+;;
+
 type t =
   { read_authority : Keeper_sandbox_remote_lane.read_authority option
   ; config : Workspace.config
   ; submitted_evidence : Workspace_verification_store.submitted_evidence_item list
+  ; submitted_texts : submitted_text list
   ; producer_scope : producer_scope
   ; tools : (tool * Keeper_tool_descriptor.t) list
   ; stored_pages : string list Atomic.t
@@ -63,12 +89,12 @@ let exact_task_source_schema =
       "minItems", `Int 1; "maxItems", `Int 1]];
     "required", `List [`String "task_ids"]; "additionalProperties", `Bool false]
 
-(* A Keeper's keeper_artifact_read pages and searches a stored blob by sha256.
-   This reader takes that same request for the full text a masc_web_fetch of
-   the review stored, and a reference for a text artifact frozen in the
-   submission. The stored-page properties are the Keeper reader's own, so
-   their bounds do not drift. A flat schema cannot require one of the two
-   forms; the read refuses a call that names neither or both. *)
+(* A Keeper's keeper_artifact_read pages, searches and filters a stored text
+   by sha256. A review's reader takes that same request, and also lets a call
+   name a text artifact of the submission by its reference. The other
+   properties are the Keeper reader's own, so their bounds do not drift. A flat
+   schema cannot require one of the two names; the read refuses a call that
+   gives neither or both. *)
 let submitted_artifact_property =
   ( "reference"
   , `Assoc
@@ -76,14 +102,16 @@ let submitted_artifact_property =
       ; ( "description"
         , `String
             "Exact reference of one submitted text artifact, spelled as the \
-             evidence list spells it (for example artifact:evidence/run.log)." )
+             evidence list spells it (for example artifact:evidence/run.log). \
+             Pass it instead of sha256." )
       ] )
 ;;
 
-let stored_page_sha256_description =
-  "sha256 of a stored text: the full_text_sha256 a masc_web_fetch result of \
-   this review named, or the sha256 of an artifact this submission stored \
-   whole. No other stored content is readable."
+let text_sha256_description =
+  "sha256 of a text of this review, instead of reference: the \
+   full_text_sha256 a masc_web_fetch result named, the sha256 a text artifact \
+   of the evidence list names, or the sha256 this tool answered with. No other \
+   stored content is readable."
 ;;
 
 (* The Keeper description speaks of blob markers a review never sees. *)
@@ -100,24 +128,24 @@ let artifact_reader_schema (keeper : Keeper_tool_descriptor.t) =
     | `Assoc fields -> Ok fields
     | _ -> Error "keeper_artifact_read input is not an object schema"
   in
-  let* stored_page_properties =
+  let* properties =
     match List.assoc_opt "properties" fields with
     | Some (`Assoc properties) -> Ok properties
     | _ -> Error "keeper_artifact_read declares no object properties"
   in
-  let stored_page_properties =
+  let properties =
     List.map
       (fun (name, property) ->
          name,
          if String.equal name "sha256"
-         then with_description stored_page_sha256_description property
+         then with_description text_sha256_description property
          else property)
-      stored_page_properties
+      properties
   in
   Ok
     (`Assoc
        [ "type", `String "object"
-       ; "properties", `Assoc (stored_page_properties @ [ submitted_artifact_property ])
+       ; "properties", `Assoc (properties @ [ submitted_artifact_property ])
        ; "additionalProperties", `Bool false
        ])
 ;;
@@ -200,11 +228,8 @@ let descriptor_of_tool tool =
        Result.map (fun input_schema -> tool, { descriptor with input_schema })
          (source_pagination_schema exact_task_source_schema)
      | Artifact_source ->
-       (match artifact_reader_schema descriptor with
-        | Error message -> Error message
-        | Ok schema ->
-          Result.map (fun input_schema -> tool, { descriptor with input_schema })
-            (source_pagination_schema schema))
+       Result.map (fun input_schema -> tool, { descriptor with input_schema })
+         (artifact_reader_schema descriptor)
      | Read_file | Search_files ->
        Ok
          ( tool
@@ -262,7 +287,9 @@ let surface ~config ~submitted_evidence producer_scope =
     | Keeper_producer {meta; _} ->
       Keeper_sandbox_remote_lane.capture_read_authority ~config ~meta () in
   Ok { read_authority; config; producer_scope; tools
-     ; submitted_evidence; stored_pages = Atomic.make [] }
+     ; submitted_evidence
+     ; submitted_texts = List.filter_map submitted_text submitted_evidence
+     ; stored_pages = Atomic.make [] }
 ;;
 
 let create ~config ~producer ~submitted_evidence =
@@ -315,7 +342,9 @@ let create_goal_proof ~(config : Workspace.config) ~submitted_evidence =
       (Filename.concat project_root Playground_paths.all_playgrounds_prefix)
   in
   Ok { read_authority=None; config; producer_scope = Workspace_producer ownership_root; tools
-     ; submitted_evidence; stored_pages = Atomic.make [] }
+     ; submitted_evidence
+     ; submitted_texts = List.filter_map submitted_text submitted_evidence
+     ; stored_pages = Atomic.make [] }
 ;;
 
 (* The listing answers one question for the evaluator: where do the paths the
@@ -542,7 +571,7 @@ let schema_of_tool (tool, (descriptor : Keeper_tool_descriptor.t)) : Types_core.
        | Task_source ->
          "Read exactly one Task frozen by an explicit task:<id> reference in this verification submission. Supply task_ids with that one id. Includes the canonical Task state, completion timestamp and notes plus primary backlog revision; no live listing, recovery snapshot or other Task is read. A Done row is committed state, not complete approval history or external acceptance. Large sources return source_json_page fragments; follow next_cursor to null and concatenate the exact JSON. Read-only."
        | Artifact_source ->
-         "Read one text artifact frozen in this verification submission by its exact reference, or page and search a stored text by sha256: the full text of a long masc_web_fetch result of this review (the full_text_sha256 its [TRUNCATED ...] marker names) or an artifact this submission stored whole (the sha256 its evidence line names). No other stored content is readable. A submitted artifact serves the content captured at submission, never the producer's current file. Large sources return source_json_page content fragments under the bridge byte budget; follow next_cursor to null and concatenate content to recover the exact text. Read-only."
+         "Read one text of this review. Name it by reference, the exact reference of a text artifact in the evidence list, or by sha256: the full text of a long masc_web_fetch result of this review (the full_text_sha256 its [TRUNCATED ...] marker names), or a text artifact of this submission (the sha256 its evidence line names, or the one this tool answered with). No other stored content is readable. Both names take the same reads. contains returns the lines that hold an exact text. filter runs a jq program over the whole text. With neither, one page comes back; if eof is false, call again with offset = next_offset. A submitted artifact serves the content captured at submission, never the producer's current file. Read-only."
        | Search_files | Web_fetch -> descriptor.description)
   ; input_schema = descriptor.input_schema
   }
@@ -591,25 +620,28 @@ let log_call t ~name ~argument ~outcome =
        (lookup_outcome_label outcome))
 ;;
 
+type run_error =
+  | Tool_failed of
+      { class_ : Tool_result.tool_failure_class
+      ; detail : string
+      }
+  | Collaboration_error of Verification_collaboration_evidence.error
+
 (* [Keeper_tool_execution.t] carries the runtime's own disposition. A failed
    call has to reach the model as [Error]: handing back [raw_output] on both
    paths would let a build that never ran read like one that produced no
-   findings. *)
+   findings. The class goes with it, because it is what tells the model whether
+   to correct the call, look elsewhere or report a broken runtime, and only the
+   tool knows which. A review has no turn that a deferred effect could resume,
+   so a deferral is the runtime's failure here. *)
 let result_of_execution (execution : Keeper_tool_execution.t) =
   match execution.disposition with
   | Tool_result.Completed () -> Ok execution.raw_output
-  | Tool_result.Failed _ | Tool_result.Deferred () -> Error execution.raw_output
+  | Tool_result.Failed class_ ->
+    Error (Tool_failed { class_; detail = execution.raw_output })
+  | Tool_result.Deferred () ->
+    Error (Tool_failed { class_ = Tool_result.Runtime_failure; detail = execution.raw_output })
 ;;
-
-(* The producer's meta binds the jail. [turn_sandbox_factory] is a keeper-turn
-   construct and the judge has no turn of its own, so it passes [None] — the
-   one caller outside a turn. That names what the judge lacks, not what it may
-   read: a Docker producer's tree is a shared mount the read backend reaches
-   through its own container, and a microvm producer's guest is named by the
-   keeper and the base path, so the backend attaches to a running one. Neither
-   route lets the judge start anything or touch the host outside the
-   playground, which is the property [None] is protecting. *)
-type run_error = Runtime_error of string | Collaboration_error of Verification_collaboration_evidence.error
 
 (* The sha256 a masc_web_fetch result names for the full text it stored. A long
    page comes back as a window around a marker, and a cached answer carries the
@@ -636,71 +668,107 @@ let remember_stored_page stored_pages sha256 =
   loop ()
 ;;
 
-(* The content addresses this submission recorded for text it stored whole.
-   They are readable like the hashes this surface's own fetch answered with:
-   both name bytes the review was handed, not a hash quoted at it. *)
-let submitted_body_sha256 submitted_evidence =
-  List.filter_map
-    (function
-      | (Workspace_verification_store.Evidence_artifact_body { blob; _ }
-         : Workspace_verification_store.submitted_evidence_item) ->
-        Some blob.Tool_output.sha256
-      | Workspace_verification_store.Evidence_collaboration _
-      | Workspace_verification_store.Evidence_check _
-      | Workspace_verification_store.Evidence_note _
-      | Workspace_verification_store.Evidence_artifact _
-      | Workspace_verification_store.Evidence_invalid_reference
-      | Workspace_verification_store.Evidence_artifact_unreadable _
-      | Workspace_verification_store.Evidence_artifact_binary _ -> None)
-    submitted_evidence
+(* What one call names a text by. *)
+type text_name =
+  | Reference of string
+  | Sha256 of string
+
+(* Why this review has no text under the name a call gave. *)
+let no_text_under ~submitted_evidence name =
+  let unavailable detail = Some (Verification_collaboration_evidence.Source_unavailable detail) in
+  let submitted_without_text (item : Workspace_verification_store.submitted_evidence_item) =
+    match item, name with
+    | Evidence_artifact_binary { reference = named; format; _ }, Reference asked
+    | Evidence_artifact_binary { sha256 = named; format; _ }, Sha256 asked
+      when String.equal named asked ->
+      unavailable
+        (Printf.sprintf "this artifact is binary (%s), and this tool reads text"
+           (Workspace_verification_store.binary_format_to_string format))
+    | Evidence_artifact_unreadable { reference; reason }, Reference asked
+      when String.equal reference asked ->
+      unavailable
+        (Printf.sprintf
+           "this artifact could not be read when it was submitted (%s), so the \
+            submission holds no text of it"
+           (Workspace_verification_store.evidence_read_failure_code reason))
+    | ( ( Evidence_artifact _ | Evidence_artifact_body _ | Evidence_artifact_binary _
+        | Evidence_artifact_unreadable _ | Evidence_collaboration _ | Evidence_check _
+        | Evidence_note _ | Evidence_invalid_reference )
+      , (Reference _ | Sha256 _) ) -> None
+  in
+  match List.find_map submitted_without_text submitted_evidence, name with
+  | Some error, (Reference _ | Sha256 _) -> error
+  | None, Reference _ ->
+    Verification_collaboration_evidence.Access_denied
+      "no text artifact of this submission has that reference"
+  | None, Sha256 _ ->
+    Verification_collaboration_evidence.Access_denied
+      "no text of this review has that sha256. Read a text by the reference the \
+       evidence list gives it, or by the full_text_sha256 a masc_web_fetch of \
+       this review returned. A hash quoted in a note or a post is not enough"
 ;;
 
-(* What one call of the artifact reader asks for. The schema lists the members
-   of both forms and cannot require either, so the call says which it is. The
-   submitted form has two members of its own; every other member belongs to
-   the stored form, whose request the Keeper reader parses. *)
-type artifact_read =
-  | Submitted_artifact
-  | Stored_page of { sha256 : string }
-
-let submitted_form_members = [ "reference"; "cursor" ]
-
-let neither_form =
-  "pass reference for a submitted text artifact, or sha256 for a stored text: \
-   the full text a masc_web_fetch of this review stored, or an artifact this \
-   submission stored whole"
+(* What a review may read from the workspace's blob store. Two kinds of sha256
+   are admitted: one this surface's own masc_web_fetch answered with, and one of
+   a text the submission holds. Both name bytes the review was handed. A sha256
+   merely quoted in a note, a prompt or a Board post names no readable text
+   here: the blob store also holds every Keeper's stored tool results, and a
+   verdict's reason travels back to the producer. The record itself is written
+   by the server's submit path only: a producer names references and never
+   writes record bytes. *)
+let is_text_of_review t sha256 =
+  List.mem sha256 (Atomic.get t.stored_pages)
+  || List.exists (fun text -> String.equal text.sha256 sha256) t.submitted_texts
 ;;
 
-let artifact_read_of_args = function
+(* The Keeper reader's request for the text one call names. A call gives one
+   name, and the rest of the request is that reader's to parse, so a text is
+   paged, searched and filtered the same way under either name. *)
+let request_by_sha256 t args =
+  let open Result.Syntax in
+  let invalid message = Error (Verification_collaboration_evidence.Invalid_request message) in
+  let no_text name = Error (no_text_under ~submitted_evidence:t.submitted_evidence name) in
+  match args with
   | `Assoc fields ->
-    let names = List.map fst fields in
-    if List.mem "sha256" names then
-      if List.exists (fun name -> List.mem name submitted_form_members) names
-      then
-        Error
-          "pass either reference (a submitted text artifact) or sha256 (a stored \
-           text), not both"
-      else
-        (match List.assoc_opt "sha256" fields with
-         | Some (`String sha256) -> Ok (Stored_page { sha256 })
-         | _ -> Error "sha256 is a string")
-    else
-      (match List.assoc_opt "reference" fields with
-       | Some (`String _) when List.for_all (fun name -> List.mem name submitted_form_members) names ->
-         Ok Submitted_artifact
-       | Some (`String _) ->
-         Error
-           "a submitted artifact continues with cursor. offset, max_bytes, \
-            contains and filter read a stored result and need its sha256"
-       | Some _ -> Error "reference is a string"
-       | None -> Error neither_form)
-  | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) ->
-    Error "the read is an object naming reference or sha256"
+    let* sha256 =
+      match List.assoc_opt "reference" fields, List.assoc_opt "sha256" fields with
+      | Some (`String reference), None ->
+        (match List.find_opt (fun text -> String.equal text.reference reference) t.submitted_texts with
+         | Some text -> Ok text.sha256
+         | None -> no_text (Reference reference))
+      | None, Some (`String sha256) ->
+        if is_text_of_review t sha256 then Ok sha256 else no_text (Sha256 sha256)
+      | Some _, Some _ -> invalid "pass reference or sha256, not both"
+      | Some _, None -> invalid "reference is a string"
+      | None, Some _ -> invalid "sha256 is a string"
+      | None, None ->
+        invalid
+          "pass reference for a text artifact of the evidence list, or sha256 \
+           for the full text a masc_web_fetch of this review stored"
+    in
+    Ok
+      (`Assoc
+         (("sha256", `String sha256)
+          :: List.filter (fun (name, _) -> not (List.mem name [ "reference"; "sha256" ])) fields))
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    invalid "the read is an object naming reference or sha256"
 ;;
 
+let held_text t sha256 =
+  Option.bind
+    (List.find_opt (fun text -> String.equal text.sha256 sha256) t.submitted_texts)
+    (fun text -> text.held)
+;;
+
+(* The producer's meta binds the jail. [turn_sandbox_factory] is a keeper-turn
+   construct and the judge has no turn of its own, so it passes [None] — the
+   one caller outside a turn. That names what the judge lacks, not what it may
+   read: a Docker producer's tree is a shared mount the read backend reaches
+   through its own container, and a microvm producer's guest is named by the
+   keeper and the base path, so the backend attaches to a running one. Neither
+   route lets the judge start anything or touch the host outside the
+   playground, which is the property [None] is protecting. *)
 let run t tool ~args =
-  let execution_result execution =
-    result_of_execution execution |> Result.map_error (fun detail -> Runtime_error detail) in
   let collaboration_read read =
     read ~submitted_evidence:t.submitted_evidence ~args
     |> Result.map Yojson.Safe.to_string
@@ -722,23 +790,29 @@ let run t tool ~args =
      | Some read_authority -> Keeper_tool_filesystem_runtime.handle_read_file_with_authority
          ~fits_ceiling ~read_authority ~turn_sandbox_factory:None ~config:t.config
          ~meta:producer_meta ~args)
-    |> execution_result
+    |> result_of_execution
   | Keeper_producer {meta=producer_meta; _}, Search_files ->
     (match t.read_authority with
      | None -> Keeper_workspace_ops.handle_tool_search_files_with_outcome
          ~turn_sandbox_factory:None ~config:t.config ~meta:producer_meta ~args
      | Some read_authority -> Keeper_workspace_ops.handle_tool_search_files_with_authority
          ~read_authority ~turn_sandbox_factory:None ~config:t.config ~meta:producer_meta ~args)
-    |> execution_result
+    |> result_of_execution
   | Recorded_only, (Read_file | Search_files) ->
-    Error (Runtime_error "no live producer tree was granted")
+    Error
+      (Tool_failed
+         { class_ = Tool_result.Runtime_failure; detail = "no live producer tree was granted" })
   | Workspace_producer ownership_root, Read_file ->
     Keeper_tool_filesystem_runtime.handle_owned_read_file_with_outcome
       ~ownership_root
       ~args
-    |> execution_result
+    |> result_of_execution
   | Workspace_producer _, Search_files ->
-    Error (Runtime_error "workspace producers do not expose tool_search_files")
+    Error
+      (Tool_failed
+         { class_ = Tool_result.Runtime_failure
+         ; detail = "workspace producers do not expose tool_search_files"
+         })
   (* Evidence notes carry URLs (a PR, a CI run) the judge must be able to
      dereference itself — a producer's claim about a URL is not inspection
      (masc#28989: three genuinely-completed submissions rejected because the
@@ -753,32 +827,14 @@ let run t tool ~args =
   | (Keeper_producer _ | Workspace_producer _ | Recorded_only), Task_source ->
     collaboration_read Verification_collaboration_evidence.read_task
   | (Keeper_producer _ | Workspace_producer _ | Recorded_only), Artifact_source ->
-    (* What a review may read from the workspace's blob
-       store. Two kinds of sha256 are admitted: one this surface's own
-       masc_web_fetch answered with, and one the submission's record holds for
-       a text it stored whole. Both name bytes the review was handed. A sha256
-       merely quoted in a note, a prompt or a Board post names no readable
-       text here: the blob store also holds every Keeper's stored tool
-       results, and a verdict's reason travels back to the producer. The
-       record itself is written by the server's submit path only: a producer
-       names references and never writes record bytes. *)
-    (match artifact_read_of_args args with
-     | Error message ->
-       Error (Collaboration_error (Verification_collaboration_evidence.Invalid_request message))
-     | Ok Submitted_artifact ->
-       collaboration_read Verification_collaboration_evidence.read_artifact
-     | Ok (Stored_page { sha256 })
-       when List.mem sha256 (Atomic.get t.stored_pages @ submitted_body_sha256 t.submitted_evidence) ->
-       Keeper_artifact_read.handle ~base_path:t.config.Workspace.base_path ~args
-       |> execution_result
-     | Ok (Stored_page _) ->
-       Error
-         (Collaboration_error
-            (Verification_collaboration_evidence.Access_denied
-               "no stored text of this review has that sha256. A stored text is \
-                read by the full_text_sha256 a masc_web_fetch of this review \
-                returned, or by the sha256 an evidence item of this submission \
-                names; a hash quoted in a note or a post is not one")))
+    (match request_by_sha256 t args with
+     | Error error -> Error (Collaboration_error error)
+     | Ok args ->
+       Keeper_artifact_read.handle_held
+         ~held:(held_text t)
+         ~base_path:t.config.Workspace.base_path
+         ~args
+       |> result_of_execution)
   | (Keeper_producer _ | Workspace_producer _ | Recorded_only), Web_fetch ->
     let result =
       Tool_misc_web_fetch.handle
@@ -792,7 +848,7 @@ let run t tool ~args =
      | None -> ());
     result
     |> Keeper_tool_execution.of_tool_result
-    |> execution_result
+    |> result_of_execution
 ;;
 
 
@@ -928,10 +984,27 @@ let media_result t tool ~name ~args ~start_time =
 
 let dispatch t ~name ~args =
   let start_time = Tool_timing.start () in
+  let not_text ~class_ bytes =
+    Error
+      (Tool_failed
+         { class_
+         ; detail =
+             Yojson.Safe.to_string
+               (`Assoc
+                  [ "code", `String "lookup_output_invalid_utf8"
+                  ; "tool", `String name
+                  ; "output_bytes", `Int (String.length bytes)
+                  ; "output_sha256",
+                    `String Agent_core_sha256.(digest_string bytes |> to_hex)
+                  ; "error",
+                    `String "The lookup returned non-UTF-8 bytes, not readable text. No text content was delivered. Binary file bytes are not a visual inspection."
+                  ])
+         })
+  in
   let text_result = function
     | Ok text -> Tool_result.ok ~tool_name:name ~start_time text
-    | Error (Runtime_error detail) -> Tool_result.error ~failure_class:Tool_result.Runtime_failure
-        ~tool_name:name ~start_time detail
+    | Error (Tool_failed { class_; detail }) ->
+      Tool_result.error ~failure_class:class_ ~tool_name:name ~start_time detail
     | Error (Collaboration_error error) ->
       let failure_class = match error with
         | Verification_collaboration_evidence.Invalid_request _ | Source_unavailable _ -> Tool_result.Workflow_rejection
@@ -972,21 +1045,12 @@ let dispatch t ~name ~args =
          | Some result -> result
          | None -> text_result (
          match run t tool ~args:prepared_args with
-         | (Ok text | Error (Runtime_error text)) as result when String_util.is_valid_utf8 text ->
-           result
+         | (Ok text | Error (Tool_failed { detail = text; _ })) as result
+           when String_util.is_valid_utf8 text -> result
          | Error (Collaboration_error _) as result -> result
-         | Ok bytes | Error (Runtime_error bytes) ->
-           Error (Runtime_error
-             (Yojson.Safe.to_string
-                (`Assoc
-                   [ "code", `String "lookup_output_invalid_utf8"
-                   ; "tool", `String name
-                   ; "output_bytes", `Int (String.length bytes)
-                   ; "output_sha256",
-                     `String Agent_core_sha256.(digest_string bytes |> to_hex)
-                   ; "error",
-                     `String "The lookup returned non-UTF-8 bytes, not readable text. No text content was delivered. Binary file bytes are not a visual inspection."
-                   ]))))
+         (* The read worked and what the call named holds no text. *)
+         | Ok bytes -> not_text ~class_:Tool_result.Workflow_rejection bytes
+         | Error (Tool_failed { class_; detail }) -> not_text ~class_ detail)
        in
        log_call
          t

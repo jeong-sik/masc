@@ -69,7 +69,12 @@ val workspace_of : base_path:string -> string
 val path : base_path:string -> keeper_name:string -> string
 
 val load : base_path:string -> keeper_name:string -> (t option, string) result
-(** [Ok None] only when the file is missing. *)
+(** [Ok None] only when the file is missing.
+
+    The first version of the record starts a Keeper on another volume than its
+    copy and drops the fields it does not know. After such a version ran, the
+    Keeper is back on the volume it had here, and the one used meanwhile is a
+    leftover. *)
 
 val update :
   base_path:string -> keeper_name:string -> (t option -> t option) -> (unit, string) result
@@ -80,6 +85,9 @@ val of_this_folder : base_path:string -> t option -> t option
 (** [None] for a record that came with a copy of another folder: its path is
     not this one, and another folder still stands there. A moved folder keeps
     its record. *)
+
+val names : t option -> volume:string -> bool
+(** Whether the record knows of [volume], whatever it says about it. *)
 
 val left_by_removed_keeper : t option -> volume:string -> bool
 

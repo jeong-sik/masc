@@ -780,7 +780,7 @@ let occurrence_summary (occurrence : State.schedule_occurrence) =
     | State.Occurrence_transfer_projecting_to target -> "transfer-projecting:" ^ target
     | State.Occurrence_transferred_to target -> "transferred:" ^ target
     | State.Occurrence_completed e -> "completed:" ^ evidence e
-    | State.Occurrence_cancelled (reason, e) -> "cancelled:" ^ reason ^ ":" ^ evidence e
+    | State.Occurrence_cancelled e -> "cancelled:" ^ evidence e
   in
   String.concat "|" [ occurrence.occurrence_id; source; state ]
 ;;
@@ -828,7 +828,7 @@ let test_schedule_occurrences_reports_only_schedule_sources () =
   Alcotest.(check (list string))
     "outbox cancellation awaits projection"
     [ "occurrence-completed|full|pending"
-    ; "occurrence-cancelled|full|cancelled:superseded:pending-projection"
+    ; "occurrence-cancelled|full|cancelled:pending-projection"
     ]
     (schedule_occurrence_summaries staged_cancel);
   let projected_cancel =
@@ -841,7 +841,7 @@ let test_schedule_occurrences_reports_only_schedule_sources () =
   Alcotest.(check (list string))
     "projected current receipt is recorded"
     [ "occurrence-completed|full|pending"
-    ; "occurrence-cancelled|full|cancelled:superseded:recorded"
+    ; "occurrence-cancelled|full|cancelled:recorded"
     ]
     (schedule_occurrence_summaries projected_cancel);
   let completed_selection =
@@ -873,7 +873,7 @@ let test_schedule_occurrences_reports_only_schedule_sources () =
   Alcotest.(check (list string))
     "displaced receipt becomes a compact witness; other kinds stay invisible"
     [ "occurrence-completed|full|completed:recorded"
-    ; "occurrence-cancelled|compact|cancelled:projected cancellation:recorded"
+    ; "occurrence-cancelled|compact|cancelled:recorded"
     ]
     (schedule_occurrence_summaries projected_complete);
   Alcotest.(check (list string))

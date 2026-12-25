@@ -441,7 +441,7 @@ type schedule_occurrence_state =
       (** Transfer committed here; the target Keeper has not received it yet. *)
   | Occurrence_transferred_to of string
   | Occurrence_completed of occurrence_terminal_evidence
-  | Occurrence_cancelled of string * occurrence_terminal_evidence
+  | Occurrence_cancelled of occurrence_terminal_evidence
 
 type schedule_occurrence_source =
   | Full_source of Keeper_event_queue.stimulus

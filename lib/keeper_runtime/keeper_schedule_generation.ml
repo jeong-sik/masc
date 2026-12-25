@@ -108,8 +108,8 @@ let walk ~state compatible rows receipt =
        | None -> Error "schedule occurrence receipt is not a scheduled source"
        | Some archived ->
          (* A failed append can leave the previous receipt in both stores.
-            Compare the complete disposition, then prefer its full queue
-            representation (which still includes the cancellation reason). *)
+            Compare the complete disposition, then prefer its queue
+            representation (which can still hold the whole source). *)
          if List.exists (fun (row : State.schedule_occurrence) ->
               Int64.equal row.occurrence_incarnation archived.occurrence_incarnation) rows
             && in_queue state witness
@@ -186,9 +186,9 @@ let retired_duplicate ~resolve ~source ~incarnation rows archived =
     (match resolve prior archived with
      | Ok (Some (past : State.schedule_occurrence)) ->
        let recorded = match past.occurrence_state with
-         | Occurrence_cancelled (_, Terminal_evidence_recorded)
+         | Occurrence_cancelled Terminal_evidence_recorded
          | Occurrence_completed Terminal_evidence_recorded -> true
-         | Occurrence_cancelled (_, Terminal_evidence_pending _)
+         | Occurrence_cancelled (Terminal_evidence_pending _)
          | Occurrence_completed (Terminal_evidence_pending _)
          | Occurrence_pending | Occurrence_transferred_to _
          | Occurrence_transfer_projecting_to _ -> false in

@@ -22,7 +22,6 @@ type disposition =
   | Terminal_cancelled_at of
       string
       * Keeper_event_queue_state.schedule_occurrence_source
-      * string
       * Keeper_event_queue_state.occurrence_terminal_evidence
   | Absent_at of string
 

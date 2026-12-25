@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import traceback
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -251,6 +252,12 @@ def picture(tools: Tools) -> None:
         raise RuntimeError("the picture is drawn in the font of the dashboard: --fonts")
     with fresh(tools, "picture", worlds.IN_THE_PICTURE) as running:
         meet_the_accounts(running, PAST_EVERY_ACCOUNT)
+        until = time.monotonic() + 60
+        while not any(account["name"] == "claude-a" and account["usage"] for service in settings(running.server)["services"]
+                      for account in service["accounts"]):
+            if time.monotonic() > until:
+                raise RuntimeError("nobody has read how much of Claude A is used")
+            time.sleep(0.5)
         for language in ("en", "ko"):
             hand = browser.perform(running.server, "picture", {}, running.world.root / f"models-{language}.png",
                                    language=language, scale=2, fonts=tools.fonts)

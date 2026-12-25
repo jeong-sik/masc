@@ -19,6 +19,7 @@
  (libraries
   masc.addon_database
   masc.addon_records
+  masc.radio_audience_laws
   masc.radio_catalog_laws
   masc.radio_news_laws
   masc.radio_panel_laws

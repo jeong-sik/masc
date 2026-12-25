@@ -20,3 +20,4 @@ module Story = Radio_store_story
 module Wire = Radio_store_wire
 module Copy = Radio_store_copy
 module Script = Radio_store_script
+module Audience = Radio_store_audience

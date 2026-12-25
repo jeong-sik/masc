@@ -100,6 +100,13 @@ def without_an_area(page: Page) -> None:
     page.stations = [station for station in page.stations if station not in gone]
 
 
+def few_elsewhere(page: Page) -> None:
+    """The closing names two places outside the areas, when there are two."""
+    areas = [station for area in weather_kma.AREAS for station in area]
+    others = page.rng.sample([station for station in page.stations if station not in areas], page.rng.randint(0, 3))
+    page.stations = areas + others
+
+
 def other_names(page: Page, change: Callable[[int, str], str]) -> None:
     """Some rows are not of a place at this hour."""
     odd = set(page.rng.sample(page.stations, 12))
@@ -109,6 +116,8 @@ def other_names(page: Page, change: Callable[[int, str], str]) -> None:
 
 SPOILED: tuple[Callable[[Page], None], ...] = (
     without_an_area,
+    few_elsewhere,
+    few_elsewhere,
     lambda page: page.columns.remove(page.rng.choice(("이름", "현재 일기", "현재 기온", "습도 %"))),
     lambda page: page.columns.append(page.rng.choice(("현재 일기", "현재 기온", "습도 %"))),
     lambda page: page.headings.append(page.headings[0]),
@@ -126,6 +135,8 @@ SPOILED: tuple[Callable[[Page], None], ...] = (
     lambda page: other_names(page, lambda station, name: page.name(station, name, page="city-obs.php")),
     lambda page: other_names(page, lambda station, name: page.name(station, name, again="&stn=108")),
     lambda page: other_names(page, lambda station, name: name),
+    lambda page: other_names(page, lambda station, name: '<a href="#top"></a>' + page.name(station, name)),
+    lambda page: other_names(page, lambda station, name: page.name(station, name) + '<a href="#top"></a>'),
     lambda page: other_names(page, lambda station, name: page.name(station, name) + "</td><td>"),
 )
 
@@ -150,7 +161,7 @@ def roads(rng: random.Random) -> Request:
     now = datetime(2026, 12, rng.randint(1, 31), rng.choice((0, 9, 12, rng.randint(0, 23))),
                    rng.choice((0, rng.randint(0, 59))), rng.randint(0, 59), tzinfo=weather_kma.KST).timestamp()
     now += rng.choice((0.0, 0.25, 0.75))
-    off = rng.choice((0, 5, 59)) if rng.random() < 0.9 else rng.choice((-12, -11, -10, 60, 61, 4000))
+    off = rng.choice((0, 5, 59)) if rng.random() < 0.8 else rng.choice((-12, -11, -10, 60, 60, 61, 4000))
     date = format_datetime(datetime.fromtimestamp(int(now) - off, tz=UTC), usegmt=True)
     row = speed(rng, 1) | speed(rng, 2)
     answer: object = {"rows": [row], "note": None}
@@ -158,7 +169,7 @@ def roads(rng: random.Random) -> Request:
     if rng.random() < 0.4:
         match rng.randrange(8):
             case 0:
-                row.update(rng.choice(({"val1": "0.0"}, {"val2": "100"}, {"val1": 25.3}, {"val2": ""}, {"val1": "2.55"},
+                row.update(rng.choice(({"val1": "0.0"}, {"val2": "0"}, {"val2": "100"}, {"val1": 25.3}, {"val2": ""}, {"val1": "2.55"},
                                        {"trfClsCd1": "4"}, {"trfClsCd2": 1}, {"val2": "-3.0"})))
             case 1:
                 del row[rng.choice(sorted(row))]
@@ -167,9 +178,9 @@ def roads(rng: random.Random) -> Request:
             case 3:
                 age = rng.choice(("61", "", "-1", "1.5", "0060", "060"))
             case 4:
-                date = rng.choice(("", "yesterday", "Fri, 32 Dec 2026 00:31:23 GMT", "Fri, 25 Dez 2026 00:31:23 GMT"))
+                date = rng.choice(("", "yesterday", date.replace("GMT", "KST"), "Fri, 32 Dec 2026 00:31:23 GMT", "Fri, 25 Dez 2026 00:31:23 GMT"))
             case 5:
-                return ["traffic", json.dumps(answer)[:-1] + ', "rows": []}' if isinstance(answer, dict) else "", date, age, now]
+                return ["traffic", '{"rows": [], ' + json.dumps(answer)[1:], date, age, now]
             case 6:
                 return ["traffic", json.dumps(answer)[:-rng.randint(1, 9)], date, age, now]
             case _:

@@ -91,7 +91,8 @@ let inspect config = Runtime.dispatch ~config ~operation:Lane_addon_operation.In
 let reconcile config directory =
   Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> runtime_result;
   Lane_addon_snapshot.configuration_json (Lane_addon_instance.manager config)
-    ~access:Lane_addon_sources.Operator_configuration
+    ~reader:{ Lane_addon_visibility.access = Lane_addon_sources.Operator_configuration;
+      keeper_caller = Keeper_access.Unresolved_turn }
 let live config = inspect config |> list "instances" |> List.filter (fun item -> text "kind" (member "phase" item) <> "detached")
 let one_live config = match live config with [entry] -> entry | _ -> fail "expected one active installation"
 let await clock predicate =

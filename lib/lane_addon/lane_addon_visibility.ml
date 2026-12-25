@@ -69,6 +69,23 @@ let require_visibility_for_caller ~access ~keeper_caller ~scope visibility =
      | Shared -> Ok ()
      | Operator_only -> judge_operator_only_visibility ~access ~caller:keeper_caller ~scope
      | Keeper_only keeper -> judge_keeper_visibility ~caller:keeper_caller ~scope ~keeper)
+type reader = { access : Lane_addon_sources.access; keeper_caller : Keeper_access.caller }
+let reads { access; keeper_caller } visibility =
+  match access with
+  | Lane_addon_sources.Operator_configuration -> true
+  | Keeper _ | Unauthenticated ->
+    (match keeper_caller with
+     (* No Keeper bears a person's name, so comparing names would leave out
+        the installations of the Keepers they own. *)
+     | Keeper_access.Caller { Auth_gate.principal = Authz_types.Principal.Human _; _ }
+     | Keeper_access.Slack_linked_person _ ->
+       Result.is_ok
+         (require_visibility_for_caller ~access ~keeper_caller
+            ~scope:Keeper_access_scope.Private_read visibility)
+     | Keeper_access.Caller { Auth_gate.principal = Authz_types.Principal.Service _; _ }
+     | Keeper_access.Person_keeper_turn _
+     | Keeper_access.Operator_keeper_turn
+     | Keeper_access.Unresolved_turn -> can_read access visibility)
 let visibility_covers consumer producer = match consumer, producer with
   | Operator_only, _ | _, Shared -> true
   | Keeper_only a, Keeper_only b -> String.equal a b

@@ -17,6 +17,19 @@ val require_visibility_for_caller :
   access:Lane_addon_sources.access -> keeper_caller:Keeper_access.caller ->
   scope:Keeper_access_scope.t -> visibility -> (unit, Lane_addon_operation.error) result
 
+(** Who reads a listing: the Lane authority the request came with, and who
+    asks. *)
+type reader = { access : Lane_addon_sources.access; keeper_caller : Keeper_access.caller }
+
+val reads : reader -> visibility -> bool
+(** Whether a listing shows [reader] an installation.
+    - The operator's configuration: every one.
+    - A person: what {!require_visibility_for_caller} lets them read by id,
+      the installations of the Keepers they own among them.
+    - A Keeper's turn, and a service credential that acts as the Keeper whose
+      name it bears: what is shared and what is that Keeper's own
+      ({!can_read}). *)
+
 val visibility_covers : visibility -> visibility -> bool
 
 val storage_input_allowed : shared_storage:bool -> visibility -> bool

@@ -79,7 +79,7 @@ val inventory_at_root : root:string -> inventory
 val inventory_issue_message : inventory_issue -> string
 
 val configuration_application :
-  Lane_addon_instance.manager -> access:Lane_addon_sources.access ->
+  Lane_addon_instance.manager -> reader:Lane_addon_visibility.reader ->
   reading:Lane_addon_instance.configuration_reading -> inventory:inventory option ->
   Lane_addon_config.declaration -> Lane_addon_application.t
 

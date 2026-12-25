@@ -1,8 +1,10 @@
 open Lane_addon_types
 open Result.Syntax
 
-(* Whether this caller reads a declaration: the operator reads every one,
-   another caller the ones whose desired visibility admits it. *)
+(* Whether this access is offered what a declaration's installation serves,
+   its tools and its browser: the operator every one, another access the ones
+   whose desired visibility admits it. A listing asks
+   [Lane_addon_visibility.reads], which knows a person. *)
 let reads_declaration m ~access id =
   (match access with
    | Lane_addon_sources.Operator_configuration -> true

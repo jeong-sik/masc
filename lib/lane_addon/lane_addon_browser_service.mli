@@ -29,8 +29,8 @@ type browser_unapplied = { unapplied_id : string; unapplied_issues : string list
 val browser_unapplied_reading :
   config:Workspace.config -> access:Lane_addon_sources.access -> browser_unapplied list
 (** The enabled browser declarations that hold no installation and have an
-    issue recorded under their own id, among the declarations [access] reads
-    by the rule Inspect lists declarations by. It is a read of its own, as
+    issue recorded under their own id, among the declarations whose browser is
+    offered to [access]. It is a read of its own, as
     old as the last configuration pass, and is not taken together with
     {!browser_service_reading}.
 

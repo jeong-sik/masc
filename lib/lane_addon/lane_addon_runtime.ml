@@ -81,6 +81,7 @@ let attach_visibility_multi_account m ~access ~keeper_caller binding =
     Ok (merge current restriction)) (Ok Lane_addon_visibility.Shared) sources
 
 let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~keeper_caller ?judged_keeper ~config ~operation json = Eio_context.run_on_owner_domain (fun () ->
+  let reader = { Lane_addon_visibility.access; keeper_caller } in
   let* args = Lane_addon_operation.request_result (Lane_addon_json.object_ json) in
   let allowed = match operation with
     | Lane_addon_operation.Attach -> ["manifest_path"; "run_id"; "binding"; "expected_execution_revision"]
@@ -131,16 +132,16 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
   match operation with
   | Lane_addon_operation.Act -> unattributed (Lane_addon_action_dispatch.enqueue_action ?caller m args)
   | Lane_addon_operation.Action_status -> Result.map (fun receipt -> receipt, named) (Lane_addon_action_dispatch.action_status m args)
-  | Lane_addon_operation.List_live -> Ok (Lane_addon_snapshot.live_listing m ~access)
+  | Lane_addon_operation.List_live -> Ok (Lane_addon_snapshot.live_listing m ~reader)
   | Lane_addon_operation.Inspect ->
       let* shown = match List.assoc_opt "instance_id" args with
         | None -> Ok Lane_addon_snapshot.Every_instance
         | Some _ ->
             Lane_addon_operation.request_result (Lane_addon_json.text args "instance_id")
             |> Result.map (fun instance_id -> Lane_addon_snapshot.One_instance instance_id) in
-      Lane_addon_operation.runtime_result (Lane_addon_snapshot.snapshot m ~access shown)
-  | Lane_addon_operation.Inspect_live -> Lane_addon_operation.runtime_result (Lane_addon_snapshot.snapshot m ~access Lane_addon_snapshot.Live_only)
-  | Lane_addon_operation.Slice -> Lane_addon_snapshot.slice m ~access args
+      Lane_addon_operation.runtime_result (Lane_addon_snapshot.snapshot m ~reader shown)
+  | Lane_addon_operation.Inspect_live -> Lane_addon_operation.runtime_result (Lane_addon_snapshot.snapshot m ~reader Lane_addon_snapshot.Live_only)
+  | Lane_addon_operation.Slice -> Lane_addon_snapshot.slice m ~reader args
   (* The answer names retained records by digest and holds none of their text. *)
   | Lane_addon_operation.Evidence -> unattributed (
       let* broadcast = match List.assoc_opt "broadcast" args with

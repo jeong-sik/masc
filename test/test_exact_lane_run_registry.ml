@@ -729,8 +729,12 @@ let test_invalid_measured_duration_cannot_mutate_a_run () =
    second is the shape the previous version wrote (the input value inside the
    row), and changing the decoder means changing both fixtures and
    [storage_filename] in one commit. *)
+let registration_row_with_digest =
+  Printf.sprintf
+    {|{"event":"register","id":"exact-board-attention-pin","started_at":30.0,"registration":{"lane":"board_attention_exact","actor":"keeper-a","input":{"kind":"file","bytes":20,"sha256":"%s"}}}|}
+
 let current_registration_row =
-  {|{"event":"register","id":"exact-board-attention-pin","started_at":30.0,"registration":{"lane":"board_attention_exact","actor":"keeper-a","input":{"kind":"file","bytes":20,"sha256":"4f8c3b7d2a1e9f6c5b0a8d7e6f5c4b3a2918273645546372819a0b1c2d3e4f50"}}}|}
+  registration_row_with_digest "4f8c3b7d2a1e9f6c5b0a8d7e6f5c4b3a2918273645546372819a0b1c2d3e4f50"
 
 let inline_input_registration_row =
   {|{"event":"register","id":"exact-board-attention-pin","started_at":30.0,"registration":{"lane":"board_attention_exact","actor":"keeper-a","input":{"kind":"exact","payload":{"candidate_id":"c"}}}}|}
@@ -752,7 +756,13 @@ let test_store_version_pins_the_registration_shape () =
   check (pair int int) "a registration row of this version is read and accepted"
     (1, 0) (malformed_lines current_registration_row);
   check (pair int int) "an input value inside the row is rejected, not read"
-    (1, 1) (malformed_lines inline_input_registration_row)
+    (1, 1) (malformed_lines inline_input_registration_row);
+  (* The digest names the payload file that the start-up sweep keeps. *)
+  check (pair int int) "a row whose payload digest is damaged is rejected, not read"
+    (1, 1)
+    (malformed_lines
+       (registration_row_with_digest
+          "4F8c3b7d2a1e9f6c5b0a8d7e6f5c4b3a2918273645546372819a0b1c2d3e4f50"))
 ;;
 
 (* The retained-run bound exists to serve the lane run screens, which page

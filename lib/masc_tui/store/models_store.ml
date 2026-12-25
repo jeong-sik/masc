@@ -71,7 +71,7 @@ let model_in settings : Models_panel.t -> (string * string) option = function
       Option.map
         (fun line -> ((Models_items.service_of line).name, Models_items.model_of line))
         (Models_choice.current settings choice)
-  | Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Get_in _ | Joining _ | Check _
+  | Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Connect _ | Get_in _ | Joining _ | Check _
   | Disconnect _ | Remove_login _ ->
       None
 
@@ -126,7 +126,7 @@ let line_refused (settings : Wire_models.t) (action : Models_save.action) ~on re
 let fills : Models_panel.t -> Models_request.t list = function
   | Connect (Reading _) -> [ Connections ]
   | Connect (Unread _ | Open _)
-  | Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Get_in _ | Joining _ | Check _
+  | Model _ | Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Get_in _ | Joining _ | Check _
   | Disconnect _ | Remove_login _ ->
       []
 

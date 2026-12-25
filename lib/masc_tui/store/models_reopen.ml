@@ -7,7 +7,7 @@ let to_correct (remedies : Models_refusal.remedy list) : Models_panel.t -> Model
   function
   | Model choice when has Say_window -> Model (Models_choice.ask choice)
   | Connect connect when has Give_key -> Connect (Models_connect.on_field Key connect)
-  | ( Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Get_in _ | Joining _
+  | ( Model _ | Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Connect _ | Get_in _ | Joining _
     | Check _ | Disconnect _ | Remove_login _ ) as panel ->
       panel
 
@@ -33,7 +33,7 @@ let after ~is_of_now refusals (panel : Models_panel.t) =
       let cost = if is_of_now then cost else Not_asked in
       Asking (Disconnect { account; cost })
   | Disconnect _, None
-  | ( ( Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Get_in _ | Joining _
+  | ( ( Model _ | Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Connect _ | Get_in _ | Joining _
       | Check _ | Remove_login _ )
     , (Some _ | None) ) ->
       As_it_was (to_correct remedies panel)

@@ -161,6 +161,49 @@ let orders view (finder : Models_panel.orders_for Models_panel.finder) =
     foot;
   }
 
+(* {1 A line of the screen} *)
+
+let most_known = 3
+
+let find view (finder : Models_find.t) =
+  let lines = Models_find.lines view.settings ~query:finder.query in
+  let resolve = Say.resolve view.lang in
+  let names =
+    column ~least:12 ~most:36
+      (List.map (fun (line : Models_find.line) -> resolve line.name) lines)
+  in
+  let item ({ name; kind; _ } : Models_find.line) =
+    T.line
+      [ T.gap margin; T.cell Plain names (resolve name); T.gap 2; T.text Faint (resolve kind) ]
+  in
+  let foot =
+    match lines, Models_find.current view.settings finder with
+    | [], _ ->
+        [
+          T.line
+            [
+              T.gap margin; T.text Resting (say view ~ko:"일치하는 줄이 없습니다." ~en:"No line matches.");
+            ];
+        ]
+    | _ :: _, None -> []
+    | _ :: _, Some { row; _ } ->
+        Models_about.line ~clock:view.clock view.settings row
+        |> List.map (fun says : Models_sentence.t -> { urgent = false; says })
+        |> sentences view ~most:most_known
+  in
+  {
+    head =
+      [
+        title view (Say.make ~ko:"검색" ~en:"Find");
+        written view
+          ~hint:(say view ~ko:"순서, 모델, 계정, 내부 작업의 이름" ~en:"Order, model, account or internal job")
+          finder.query;
+      ];
+    items = List.map item lines;
+    cursor = Models_pick.index Models_find.row finder.chosen lines;
+    foot;
+  }
+
 (* {1 A menu and a value} *)
 
 let menu view row chosen =
@@ -203,6 +246,7 @@ let window view store : Models_panel.t -> Screen_models_window.t = function
   | Model choice -> Screen_models_choice.window view choice
   | Keepers finder -> keepers view finder
   | Orders finder -> orders view finder
+  | Find finder -> find view finder
   | Menu { row; chosen } -> menu view row chosen
   | Value { value = which; text; opened_with = _ } -> value view which text
   | Connect connect -> Screen_models_connect.connect view connect

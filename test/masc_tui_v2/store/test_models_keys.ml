@@ -552,6 +552,22 @@ let test_down_reaches_every_line () =
   let first, _ = press [ plain Home ] middle in
   Alcotest.(check int) "and Home to the first" 0 first.place.index
 
+let test_a_line_is_found_by_its_name () =
+  let found words =
+    let store, _ = press (letters ("/" ^ words) @ [ enter ]) (opened Fixture.settings) in
+    store.place
+  in
+  let stands says expected (place : Models_place.t) =
+    Alcotest.(check bool) says true (place.row = Some expected)
+  in
+  let job = found "tool approval" in
+  stands "a job that is folded away" (Job "hitl_auto_judge") job;
+  Alcotest.(check bool) "which opens the fold" true job.folds.quiet;
+  stands "an account goes before the models of its service"
+    (Account { service = "claude-code"; account = "claude-team-b" })
+    (found "claude b");
+  stands "an order before the models in it" (Order "reviewers") (found "reviewers")
+
 let test_one_key_goes_to_what_needs_a_person () =
   let settings = Fixture.settings in
   let asking (row : Models_rows.t option) =
@@ -715,6 +731,7 @@ let () =
         [
           case "a change that was not saved" test_a_change_that_was_not_saved_waits_for_one_key;
           case "every line" test_down_reaches_every_line;
+          case "a line by its name" test_a_line_is_found_by_its_name;
           case "what needs a person" test_one_key_goes_to_what_needs_a_person;
           case "the last step, taken out twice" test_the_last_step_taken_out_twice;
           case "a step somebody else took out" test_a_step_somebody_else_took_out;

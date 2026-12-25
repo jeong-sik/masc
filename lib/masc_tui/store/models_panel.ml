@@ -17,6 +17,7 @@ type t =
   | Model of Models_choice.t
   | Keepers of keepers_of finder
   | Orders of orders_for finder
+  | Find of Models_find.t
   | Menu of { row : Models_rows.t; chosen : does option }
   | Value of { value : Models_value.t; text : string; opened_with : string }
   | Connect of Models_connect.t
@@ -31,27 +32,27 @@ type t =
     }
 
 let takes_text = function
-  | Model _ | Keepers _ | Orders _ | Value _ -> true
+  | Model _ | Keepers _ | Orders _ | Find _ | Value _ -> true
   | Connect connect -> Models_connect.takes_text connect
   | Get_in { entry; _ } -> Models_entry.takes_text entry
   | Menu _ | Joining _ | Check _ | Disconnect _ | Remove_login _ -> false
 
 let awaits_login = function
   | Get_in { entry; _ } -> Models_entry.awaits_login entry
-  | Model _ | Keepers _ | Orders _ | Value _ | Connect _ | Menu _ | Joining _ | Check _
+  | Model _ | Keepers _ | Orders _ | Find _ | Value _ | Connect _ | Menu _ | Joining _ | Check _
   | Disconnect _ | Remove_login _ ->
       false
 
 let joining = function
   | Joining joining -> Some joining
-  | Model _ | Keepers _ | Orders _ | Value _ | Connect _ | Menu _ | Get_in _ | Check _
+  | Model _ | Keepers _ | Orders _ | Find _ | Value _ | Connect _ | Menu _ | Get_in _ | Check _
   | Disconnect _ | Remove_login _ ->
       None
 
 let unread ~why = function
   | Connect (Reading _) -> Connect (Unread why)
   | ( Connect (Unread _ | Open _)
-    | Model _ | Keepers _ | Orders _ | Value _ | Menu _ | Get_in _ | Joining _ | Check _
+    | Model _ | Keepers _ | Orders _ | Find _ | Value _ | Menu _ | Get_in _ | Joining _ | Check _
     | Disconnect _ | Remove_login _ ) as panel ->
       panel
 
@@ -147,7 +148,7 @@ let follow ~(before : Wire_models.t) ~(after : Wire_models.t) panel =
   | Disconnect { account; cost = _ } when not (String.equal before.revision after.revision) ->
       Disconnect { account; cost = Not_asked }
   | Orders { subject = Users_go _; _ }
-  | Menu _ | Value _ | Connect _ | Get_in _ | Joining _ | Check _ | Disconnect _
+  | Find _ | Menu _ | Value _ | Connect _ | Get_in _ | Joining _ | Check _ | Disconnect _
   | Remove_login _ ->
       panel
 

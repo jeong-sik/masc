@@ -36,7 +36,7 @@ let connections result : step =
           ( Connect (Unread _ | Open _)
           | Get_in
               { entry = { into = New _ | Again _; way = Key _ | Command _ | Login _ }; _ }
-          | Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Joining _ | Check _
+          | Model _ | Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Joining _ | Check _
           | Disconnect _ | Remove_login _ )
       | None )
     , (Ok _ | Error _)
@@ -53,7 +53,7 @@ let window ~attempt (t : Models_store.t) =
       Some (into, login, behind)
   | Some
       ( Get_in { entry = { way = Login _ | Key _ | Command _; _ }; _ }
-      | Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Joining _ | Check _
+      | Model _ | Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Connect _ | Joining _ | Check _
       | Disconnect _ | Remove_login _ )
   | None ->
       None
@@ -173,7 +173,7 @@ let login_removed ~attempt ~service result : step =
       (Models_store.show (Connect (Reading None)) t, [ Models_request.Connections ])
   | Some
       ( Remove_login _
-      | Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Get_in _ | Joining _
+      | Model _ | Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Connect _ | Get_in _ | Joining _
       | Check _ | Disconnect _ )
   | None ->
       (t, [])
@@ -193,7 +193,7 @@ let waits ~attempt (t : Models_store.t) =
       Some (account, entry, behind)
   | Some
       ( Get_in { entry = { into = Again _ | New _; way = Key _ | Command _ | Login _ }; _ }
-      | Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Joining _ | Check _
+      | Model _ | Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Connect _ | Joining _ | Check _
       | Disconnect _ | Remove_login _ )
   | None ->
       None
@@ -223,7 +223,7 @@ let check ~attempt heard : step =
   | Some (Check check) when Int.equal check.attempt attempt ->
       change (Check (heard check)) t
   | Some
-      ( Check _ | Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Get_in _
+      ( Check _ | Model _ | Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Connect _ | Get_in _
       | Joining _ | Disconnect _ | Remove_login _ )
   | None ->
       (t, [])
@@ -259,7 +259,7 @@ let listed ~account (result : (Wire_model_listing.answer, Say.t) result) : step 
       change (Model (Models_choice.heard settings ~account result choice)) t
   | Some (Model _), None
   | ( ( Some
-          ( Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Get_in _ | Joining _
+          ( Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Connect _ | Get_in _ | Joining _
           | Check _ | Disconnect _ | Remove_login _ )
       | None )
     , (Some _ | None) ) ->
@@ -291,6 +291,6 @@ let lost ~reason t =
       | Get_in { entry = { way = Key _ | Command _; into = Again _ | New _ }; _ }
       | Check { progress = Over | Broken _; _ }
       | Remove_login { attempt = None; _ }
-      | Keepers _ | Orders _ | Menu _ | Value _ | Joining _ | Disconnect _ )
+      | Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Joining _ | Disconnect _ )
   | None ->
       t

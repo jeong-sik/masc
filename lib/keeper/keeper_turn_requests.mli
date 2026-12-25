@@ -14,15 +14,9 @@ val create :
   accumulator:Keeper_run_tools_hook_accumulator.hook_accumulator ->
   built_tools:Agent_core.Tool.t list ->
   agent_cell:Agent_core.Agent.t option ref ->
-  stage_skill_delivery:
-    (runtime_id:string ->
-     agent_core_turn:int ->
-     Agent_core.Types.message list ->
-     unit) ->
   t
 (** [built_tools] is every tool the turn was built with, and [agent_cell] the
-    running agent, which can have loaded more. [stage_skill_delivery] hears the
-    conversation of each request that masc sends itself. *)
+    running agent, which can have loaded more. *)
 
 (** {1 While the turn runs} *)
 

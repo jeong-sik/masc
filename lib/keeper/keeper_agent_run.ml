@@ -33,23 +33,6 @@ let progress_keeper_tool_names_for_contract =
   Contract_helpers.progress_keeper_tool_names_for_contract
 ;;
 
-(* AGENT_CORE raw-trace sink for keeper turns: parsed Run_started / Assistant_block /
-   Tool_execution / Run_finished records written to a fresh per-turn JSONL
-   under [Keeper_types_support.keeper_raw_trace_dir]. Passing the sink into
-   [Keeper_turn_driver.run_named] is what populates
-   [run_result.trace_ref]/[run_validation] for unified observation consumers.
-
-   Failure isolation: the trace store is observability state and must never
-   gate keeper liveness. A fresh file per turn keeps [Raw_trace.create]
-   (AGENT_CORE [create -> scan_next_seq -> read_all]) from parsing any previous
-   turn's data, so a corrupt or oversized historical trace cannot wedge
-   dispatch — and if sink creation still fails, the turn dispatches
-   untraced with the typed [Sink_degraded] record emitted as a warn log
-   plus the [Keeper_metrics.RawTraceSinkDegraded] counter. *)
-type raw_trace_sink_outcome =
-  | Sink_ready of Agent_core.Raw_trace.t
-  | Sink_degraded of Agent_core.Error.t
-
 (** Official tools stop the host loop only on an explicit terminal effect,
     which the host derives itself. Repetition observation failures stop the
     turn here; receipts alone never do. *)
@@ -58,103 +41,6 @@ let official_client_tool_boundary ~repetition_execution ~tool_name:_ =
   | Some error ->
     Error (Agent_core.Error.Internal (Keeper_repetition_snapshot.error_to_string error))
   | None -> Ok None
-;;
-
-let keeper_raw_trace_sink
-      ~(config : Workspace.config)
-      ~(meta : Keeper_meta_contract.keeper_meta)
-  : raw_trace_sink_outcome
-  =
-  (* Path derivation ensures [.masc/keepers/<name>/raw-traces/]; any
-     filesystem refusal (unwritable parent, blocked path) must land in
-     [Sink_degraded], not escape into the turn. *)
-  let path_result =
-    try Ok (Keeper_types_support.keeper_raw_trace_turn_path config meta.name)
-    with
-    | Eio.Cancel.Cancelled _ as exn -> raise exn
-    | exn -> Error (Agent_core.Error.Internal (Printexc.to_string exn))
-  in
-  match path_result with
-  | Error err -> Sink_degraded err
-  | Ok path ->
-    (match
-       Agent_core.Raw_trace.create
-         ~session_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-         ~offload:
-           { Agent_core.Offload.offload =
-               (fun work -> Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ work)
-           }
-         ~path
-         ()
-     with
-     | Ok sink -> Sink_ready sink
-     | Error err -> Sink_degraded err)
-;;
-
-(* Dispatch adapter: a degraded sink means the turn runs untraced
-   ([trace_ref]/[run_validation] stay [None] for that turn), never that
-   the turn fails pre-dispatch. The degrade is typed and observable:
-   warn log + [RawTraceSinkDegraded] counter labelled by keeper. *)
-let raw_trace_for_dispatch
-      ~(config : Workspace.config)
-      ~(meta : Keeper_meta_contract.keeper_meta)
-  : Agent_core.Raw_trace.t option
-  =
-  match keeper_raw_trace_sink ~config ~meta with
-  | Sink_ready sink -> Some sink
-  | Sink_degraded err ->
-    Otel_metric_store.inc_counter
-      Keeper_metrics.(to_string RawTraceSinkDegraded)
-      ~labels:[ "keeper", meta.name ]
-      ();
-    Log.Keeper.warn ~keeper_name:meta.name
-      "raw-trace sink degraded; dispatching turn untraced: %s"
-      (Agent_core.Error.to_string err);
-    None
-;;
-
-let prune_raw_traces_after_turn_record
-      ~(config : Workspace.config)
-      ~(meta : Keeper_meta_contract.keeper_meta)
-      (raw_trace : Agent_core.Raw_trace.t option)
-  =
-  match raw_trace with
-  | None -> ()
-  | Some _ ->
-    (match Keeper_raw_trace_retention.prune ~config ~keeper_name:meta.name () with
-     | Error error ->
-       Otel_metric_store.inc_counter
-         Keeper_metrics.(to_string RawTraceRetentionSkipped)
-         ~labels:
-           [ "keeper", meta.name
-           ; "reason", Keeper_raw_trace_retention.error_kind error
-           ]
-         ();
-       Log.Keeper.warn ~keeper_name:meta.name
-         "raw-trace retention skipped after TurnRecord commit without gating the turn: %s"
-         (Keeper_raw_trace_retention.error_to_string error)
-     | Ok { removed; deletion_failures; _ } ->
-       if removed > 0
-       then
-         Otel_metric_store.inc_counter
-           Keeper_metrics.(to_string RawTraceRetentionDeleted)
-           ~labels:[ "keeper", meta.name ]
-           ~delta:(float_of_int removed)
-           ();
-       (match deletion_failures with
-        | [] -> ()
-        | first :: rest ->
-          let failure_count = 1 + List.length rest in
-          Otel_metric_store.inc_counter
-            Keeper_metrics.(to_string RawTraceRetentionUnlinkFailed)
-            ~labels:[ "keeper", meta.name ]
-            ~delta:(float_of_int failure_count)
-            ();
-          Log.Keeper.warn ~keeper_name:meta.name
-            "raw-trace retention completed with %d unlink failure(s); first=%s: %s"
-            failure_count
-            first.path
-            first.detail))
 ;;
 
 (* An open tool cycle at dispatch is not corruption. Checkpoint persistence
@@ -250,51 +136,6 @@ let dispatch_after_provider_transcript_admission ~messages ~checkpoint ~dispatch
         checkpoint
     in
     dispatch ~checkpoint admitted
-;;
-
-(* [run_ref.agent_name] is the AGENT_CORE runtime identity, not the Keeper identity.
-   The writer binds the reference to this turn's session; the autonomous-turn
-   reader validates the recorded AGENT_CORE identity and session against every raw
-   trace row before projecting the run. *)
-let turn_record_raw_trace_run_ref
-      ~expected_session_id
-      (run_ref : Agent_core.Raw_trace.run_ref)
-  : (Turn_record.raw_trace_run_ref, string) result
-  =
-  match run_ref.session_id with
-  | None -> Error "missing session identity"
-  | Some session_id when not (String.equal session_id expected_session_id) ->
-    Error "session identity does not match the keeper trace"
-  | Some session_id ->
-    Ok
-      { worker_run_id = run_ref.worker_run_id
-      ; path = run_ref.path
-      ; start_seq = run_ref.start_seq
-      ; end_seq = run_ref.end_seq
-      ; agent_name = run_ref.agent_name
-      ; session_id
-      }
-;;
-
-(* Retention deletes every trace no TurnRecord names, so this
-   reference is what keeps a turn's trace on disk. [run_result] carries one
-   only when the turn succeeded: a failed turn still writes and closes its run
-   — [finish_raw_error] calls [Raw_trace.finish_run] — but the failure travels
-   up as [Error] with no result to read the reference from, so the record
-   named nothing and the next prune removed the one trace a failure
-   investigation needs.
-
-   The sink answers the same question for either outcome. A keeper sink is one
-   file per turn, so [Raw_trace.last_run] names a run of this turn: the last
-   one it closed. After a failover that is the last attempt that closed, and a
-   tool result outside its lines reads as missing, not as another run's. It
-   stays [None] when the turn failed before [start_run]; that file holds no run
-   and deleting it is correct. The turn's own reference
-   still wins when present, which leaves the succeeding path unchanged. *)
-let raw_trace_reference_for_turn ~turn_trace_ref ~sink =
-  match turn_trace_ref with
-  | Some _ as reference -> reference
-  | None -> Option.bind sink Agent_core.Raw_trace.last_run
 ;;
 
 let terminal_effect_boundary_decision = Keeper_tool_terminal_boundary.decision
@@ -397,6 +238,16 @@ let finalize_turn_surface ~response_text ~stop_reason terminal_effect_state =
     Ok (Keeper_turn_outcome.of_result_surface ~response_text stop_reason, None)
 ;;
 
+(* The request that wrote the reply a turn shows. A run that did not complete
+   has none to name. *)
+let request_of_reply ~lane_attempt (result : run_result) : Requests.visible_reply option =
+  match result.stop_reason with
+  | Runtime_agent.Completed { provider_turn_ordinal } ->
+    Some
+      { runtime_id = result.runtime_id; lane_attempt; provider_turn = provider_turn_ordinal }
+  | Yielded_to_durable_stimulus _ | Rolled_over _ | InputRequired _ -> None
+;;
+
 module For_testing = struct
   let finalize_turn_surface = finalize_turn_surface
   let tool_boundary_state = tool_boundary_state
@@ -404,13 +255,8 @@ module For_testing = struct
   let registry_progress_on_event = Turn_helpers.registry_progress_on_event
   let progress_keeper_tool_names_for_contract =
     Contract_helpers.progress_keeper_tool_names_for_contract
-  let keeper_raw_trace_sink = keeper_raw_trace_sink
-  let raw_trace_for_dispatch = raw_trace_for_dispatch
-  let prune_raw_traces_after_turn_record = prune_raw_traces_after_turn_record
   let dispatch_after_provider_transcript_admission =
     dispatch_after_provider_transcript_admission
-  let turn_record_raw_trace_run_ref = turn_record_raw_trace_run_ref
-  let raw_trace_reference_for_turn = raw_trace_reference_for_turn
   let live_stream_consumer_for_turn = live_stream_consumer_for_turn
 end
 
@@ -1476,13 +1322,12 @@ let run_turn
       Requests.create ~config ~keeper_name:meta.name ~trace_id:meta.runtime.trace_id
         ~keeper_turn_id:manifest_keeper_turn_id ~accumulator:acc ~built_tools
         ~agent_cell:agent_ref
-        ~stage_skill_delivery:s.Keeper_run_tools_hooks.stage_skill_delivery_on_wire
     in
     (* 8. Run Agent *)
     let live_stream_consumer =
       live_stream_consumer_for_turn ~turn_kind ~on_event
     in
-    let record_turn_progress, on_yield, on_resume, on_event =
+    let on_yield, on_resume, on_event =
       Turn_helpers.turn_progress_callbacks
         ~preview
         ~observation_token
@@ -1490,189 +1335,24 @@ let run_turn
         ~keeper_name:meta.name
         ~downstream:on_event
     in
-    (* The turn record, assembled in one place for both ways a turn ends. A
-       turn that returns passes what it settled and measured. A turn cut by an
-       exception passes only what it observed before the cut
-       ([write_cut_turn_record] below). What both carry -- above all the
-       accepted start, [response_observed_model_input], which the next turn
-       reads after a restart or a lane switch (RFC-librarian-lifecycle §4.10
-       rule 2) -- is read here from [requests]. *)
-    let usage_unavailable : Turn_record.usage =
-      { input_tokens = None
-      ; output_tokens = None
-      ; cache_creation_input_tokens = None
-      ; cache_read_input_tokens = None
-      ; scope = Runtime_usage_scope.Usage_scope_unavailable
-      ; input_provenance = None
-      }
-    in
-    (* [take_execution_ids] empties the accumulator's committed inline ids,
-       so the first take is kept: a cut that lands after the returning path
-       took them still writes the same list. *)
-    let turn_record_execution_ids_taken = ref None in
-    let turn_record_execution_ids () =
-      match !turn_record_execution_ids_taken with
-      | Some taken -> taken
-      | None ->
-        let trajectory_execution_ids =
-          match trajectory_acc with
-          | None -> []
-          | Some tacc ->
-            (* entries are prepended on record; rev restores call order *)
-            List.rev
-              (List.filter_map
-                 (fun (e : Trajectory.tool_call_entry) ->
-                    Option.map Ids.Execution_id.of_string e.execution_id)
-                 tacc.Trajectory.entries)
-        in
-        let taken =
-          Keeper_run_tools_hook_accumulator.take_execution_ids acc
-            ~trajectory_execution_ids
-        in
-        turn_record_execution_ids_taken := Some taken;
-        taken
-    in
-    let write_turn_record
-          ~runtime_profile
-          ~selected_model
-          ~finish_reason
-          ~context_window
-          ?provider_context_window
-          ~request_latency_ms
-          ~ttfrc_ms
-          ~raw_trace_run_ref
-          ~usage
-          ~turn_output_tokens
-          ~execution_ids
-          ~blocks
-          ~input_components
-          ~tool_surface_ref
-          ()
-      =
-      let tctx =
-        Keeper_tool_call_log_context.get_turn_context_record
-          ~cell:turn_ctx_cell ()
-      in
-      (* Ground ctx-window/cost in real runtime facts so the
-         dashboard stops fabricating 200K / Claude $3·$15. [context_window]
-         is the keeper-resolved effective budget ([max_context]); pricing
-         comes from the runtime binding retained in the Runtime singleton
-         ([Runtime.pricing_of_runtime_id] projects binding.price_input/output
-         — both option, None when the operator left runtime.toml unset, in
-         which case the dashboard renders absence rather than a default). *)
-      let (price_input_per_million, price_output_per_million) =
-        Runtime.pricing_of_runtime_id runtime_profile
-      in
-      Keeper_turn_record_writer.write
-        ~config
-        ~keeper_name:meta.name
-        ~agent_name:meta.name
-        ~turn_kind
-        ~trace_id
-        ~absolute_turn:manifest_keeper_turn_id
-        ~runtime_profile
-        ~selected_model
-        ~finish_reason
-        ~context_window
-        ?provider_context_window
-        ~price_input_per_million
-        ~price_output_per_million
-        ~request_latency_ms
-        ~ttfrc_ms
-        ~request_wire_observation:(Requests.wire_observation requests)
-        ~model_input_window:(Requests.model_input_window requests)
-        ~response_observed_model_input:(Requests.answered_start requests)
-        ~refused_model_input:(Requests.refused_start requests)
-        ~raw_trace_run_ref
-        ~request_observations:(Requests.journal requests)
-        ~sampling:
-          { temperature =
-              Some
-                (Runtime_inference.resolve_temperature
-                   ~runtime_id:runtime_profile
-                   ~fallback:(fun () -> temperature))
-          ; top_p = Runtime.top_p_of_runtime_id runtime_profile
-          ; max_tokens = None
-          ; enable_thinking = tctx.thinking_enabled
-          }
-        ~usage
-        ~turn_output_tokens
-        ~execution_ids
-        ~blocks
-        ~input_components
-        ~tool_surface_ref
-        ()
-    in
-    (* The run a turn record names, whichever way the turn ended. Retention
-       keeps only the traces a record names, and a tool result's original is
-       read from the named run. *)
-    let named_raw_trace_run_ref ~turn_trace_ref ~sink =
-      match raw_trace_reference_for_turn ~turn_trace_ref ~sink with
-      | None -> None
-      | Some run_ref ->
-        (match turn_record_raw_trace_run_ref ~expected_session_id:trace_id run_ref with
-         | Ok exact_ref -> Some exact_ref
-         | Error detail ->
-           Log.Keeper.warn ~keeper_name:meta.name
-             "raw-trace run reference omitted from turn record: worker_run_id=%s: %s"
-             run_ref.worker_run_id detail;
-           None)
-    in
-    (* A turn cut by an exception -- an operator interrupt, a restart's stop,
-       any other cancellation -- never reaches the write the returning path
-       makes, yet the provider may already have accepted its request. Its
-       record keeps what the turn observed and writes the absences the error
-       path writes: no stop reason, usage, latency or context window. It names
-       the requested lane, so it names no model: after a failover the model
-       another lane served would not match it. It names the run its sink last
-       closed, as the error path does: AGENT_CORE closes a run under
-       [Eio.Cancel.protect] before the exception leaves it, so the tool results
-       the cut turn already received stay readable and retention keeps them. A
-       turn cut before its first run started names none; one cut between
-       failover attempts names the attempt that closed last. No tool surface and no
-       input components: they cost a blob write and a CPU pass a cut turn does
-       not wait for. How the turn ended is the turn log's to say
-       ([Keeper_turn_log_turn.around]); the record names no outcome. *)
-    let write_cut_turn_record ~sink =
-      write_turn_record
-        ~runtime_profile:runtime_id_string
-        ~selected_model:None
-        ~finish_reason:None
-        ~context_window:
-          (Keeper_turn_record_writer.context_window_of_turn
-             ~turn_budget:max_context `Errored)
-        ~request_latency_ms:None
-        ~ttfrc_ms:None
-        ~raw_trace_run_ref:(named_raw_trace_run_ref ~turn_trace_ref:None ~sink)
-        ~usage:usage_unavailable
-        ~turn_output_tokens:None
-        ~execution_ids:(turn_record_execution_ids ())
-        ~blocks:(Requests.prompt_blocks requests)
-        ~input_components:None
-        ~tool_surface_ref:None
-        ()
-    in
-    (* Set once the returning path has written its record, so a later
-       exception in the turn's tail does not write a second one. *)
-    let turn_record_written = ref false in
-    (* The dispatch's sink, for the cut path: it is made inside the guarded
-       section, so the handler cannot name it. *)
-    let dispatch_raw_trace = ref None in
     ignore (Keeper_alerting_path.ensure_sandbox_bundle ~config ~meta);
     let keeper_visible_sandbox_root = ctx.workspace_root in
     (* Tool/path confinement stays owned by MASC dispatch. Each filesystem and
        shell operation resolves its concrete target through
        [Keeper_alerting_path] and [Keeper_sandbox_containment]; AGENT_CORE receives no
-       ambient path capability.
-
-       Every way out of the dispatch and the tail below leaves one turn
-       record. The returning path writes its own; an exception that leaves
-       before that write -- the dispatch cut, or the tail cut before the
-       record was written -- writes the cut turn's record on its way out. *)
-    (match
+       ambient path capability. *)
+    let raw_trace =
+      Keeper_turn_raw_trace.create ~config ~keeper_name:meta.name
+        ~trace_id:meta.runtime.trace_id
+    in
+    let turn_record =
+      Keeper_turn_record.create ~config ~keeper_name:meta.name ~turn_kind ~trace_id
+        ~absolute_turn:manifest_keeper_turn_id
+        ~requested_runtime_id:runtime_id_string ~turn_budget:max_context ~temperature
+        ~turn_ctx_cell ~trajectory:trajectory_acc ~accumulator:acc ~requests ~raw_trace
+    in
+    Keeper_turn_record.leave_one turn_record (fun () ->
        (* Section 3: Dispatch — call Keeper_turn_driver.run_named / Agent.run. *)
-       let raw_trace = raw_trace_for_dispatch ~config ~meta in
-       dispatch_raw_trace := raw_trace;
        let turn_result =
          let on_official_client_tool_boundary ~tool_name =
            official_client_tool_boundary ~repetition_execution ~tool_name
@@ -1731,7 +1411,7 @@ let run_turn
             the round-trip through its own history. *)
          let pre_tool_rejects = ref [] in
          let hooks = Keeper_turn_checkpoint.observe_stop_reason checkpoints hooks in
-         let call_run_named ~raw_trace ~initial_messages () =
+         let call_run_named ~initial_messages () =
                 let dispatch_input ~dispatch = match native_resume with
                   | Some resumed ->
                     (* Core's journal owns completion of an interrupted tool
@@ -1771,7 +1451,7 @@ let run_turn
                       ~keeper_turn_ref:turn_ref
                       ~input_source:(Keeper_request_source.Keeper_history
                         { trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id })
-                      ~raw_trace
+                      ~raw_trace:(Keeper_turn_raw_trace.sink raw_trace)
                       ~system_prompt:turn_system_prompt
                       ~masc_tools:(Keeper_meta_contract.masc_tools meta)
                       ~tools:built_tools
@@ -1815,7 +1495,7 @@ let run_turn
                       ~live_stream_consumer
                       ~caller_lane:
                         (caller_lane_of_speaker (Option.value resumes ~default:input_speaker))
-                      ?on_event
+                      ~on_event
                       ~on_yield
                       ~on_resume
                       ~agent_ref
@@ -1955,13 +1635,10 @@ let run_turn
                         s.Keeper_run_tools_hooks.observe_official_client_usage_report
                       ())
          in
-         (* Trace-store failure isolation: [raw_trace_for_dispatch]
-                 degrades to [None] (turn runs untraced, typed record
-                 emitted) — sink trouble never fails the turn pre-dispatch. *)
          (match
               let run =
                 Keeper_turn_checkpoint.with_dispatch checkpoints (fun () ->
-                  call_run_named ~raw_trace ~initial_messages:history_messages ())
+                  call_run_named ~initial_messages:history_messages ())
               in
               (* The run of this turn has returned, so nothing it began is
                  still open. A stream block whose end never came, such as a
@@ -2180,11 +1857,6 @@ let run_turn
          | Ok result -> result.runtime_id
          | Error _ -> runtime_id_string
        in
-       let settled_context_window =
-         Keeper_turn_record_writer.context_window_of_turn
-           ~turn_budget:max_context
-           (match turn_result with Ok _ -> `Produced_result | Error _ -> `Errored)
-       in
        let receipt_result =
          Keeper_agent_run_receipt.finalize ~finish
            ~execution_scope:(Option.map Keeper_repetition_scope.Execution.scope repetition_execution)
@@ -2213,225 +1885,33 @@ let run_turn
            ~settled_start
            ()
        in
-       (* TurnRecord — same per-keeper-turn cadence as the
-          receipt above. Trajectory IDs cover direct calls; committed inline
-          child rows contribute their own canonical IDs from this run's scoped
-          collector. Sampling reads the last agent-core turn's effective values
-          from the turn context cell. *)
-       let reply_capture =
-        let execution_ids = turn_record_execution_ids () in
-        let usage : Turn_record.usage =
-          match turn_result with
-          | Ok
-              { runtime_observation =
-                  Some { request_context = Some (context : Runtime_observation.request_context); _ }
-              ; _
-              } ->
-            (* A runtime that reports its newest request apart from the
-               turn's spend records that request here: this record's readers
-               ask what one request carried. Its output is there when the
-               runtime reports that request's final count; the turn's output
-               goes to [turn_output_tokens] below, under its own scope. After
-               a compaction Codex reports an estimate of the whole new
-               history instead, and [input_provenance] says so: the number
-               stays but no longer claims a request was dispatched at that
-               size. *)
-            { input_tokens = Some context.input_tokens
-            ; output_tokens = context.output_tokens
-            ; cache_creation_input_tokens =
-                Option.bind context.cache (fun cache -> cache.cache_creation_input_tokens)
-            ; cache_read_input_tokens =
-                Option.bind context.cache (fun cache -> cache.cache_read_input_tokens)
-            ; scope = Runtime_usage_scope.Per_request
-            ; input_provenance = Some context.provenance
-            }
-          | Ok result when result.usage_reported ->
-            (* Cache counts travel with the turn rather than being dropped: a large
-               input_tokens on a cache-heavy turn and one on a genuinely large prompt
-               read identically without them, and the ctx-fill denominator below is the
-               conversation ceiling, so the difference is what an operator acts on. *)
-            Turn_record.usage_of_reported_counts
-              ~scope:result.usage_scope
-              ~usage:result.usage
-              ~telemetry:result.inference_telemetry
-          | Ok _ | Error _ -> usage_unavailable
-        in
-        (* The turn's output rides apart from [usage] only when [usage] is
-           the newest request's: then the spend is a client-turn total and
-           its output is the turn's, not that request's. *)
-        let turn_output_tokens =
-          match turn_result with
-          | Ok
-              ({ runtime_observation = Some { request_context = Some _; _ }
-               ; usage_reported = true
-               ; usage_scope = Runtime_usage_scope.Turn_total
-               ; _
-               } as result) ->
-            Some result.usage.output_tokens
-          | Ok
-              { usage_scope =
-                  ( Runtime_usage_scope.Per_request
-                  | Runtime_usage_scope.Turn_total
-                  | Runtime_usage_scope.Conversation_cumulative
-                  | Runtime_usage_scope.Usage_scope_unavailable )
-              ; _
-              }
-          | Error (Agent_core.Error.Api _) | Error (Agent_core.Error.Provider _)
-          | Error (Agent_core.Error.Agent _) | Error (Agent_core.Error.Mcp _)
-          | Error (Agent_core.Error.Config _) | Error (Agent_core.Error.Serialization _)
-          | Error (Agent_core.Error.Io _) | Error (Agent_core.Error.Orchestration _)
-          | Error (Agent_core.Error.Media _)
-          | Error (Agent_core.Error.Internal _) | Error (Agent_core.Error.Internal_carried _) -> None
-        in
-        let request_latency_ms : int option =
-          (* Wall-clock duration of the provider call in
-             milliseconds, sourced from AGENT_CORE
-             [inference_telemetry.request_latency_ms]. The AGENT_CORE transport
-             layer ([complete_common.patch_telemetry] non-streaming,
-             [complete_stream] streaming) synthesizes it whenever a response
-             is produced. Both [inference_telemetry] and the field itself are
-             [option] (the transport layer may not synthesize a latency for
-             every code path), so [Option.bind] flattens the two layers
-             rather than nesting option-of-option; on the error path the
-             dashboard renders absence for the generation phase rather than a
-             fabricated duration. *)
-          match turn_result with
-          | Ok result ->
-              Option.bind result.inference_telemetry (fun t ->
-                t.request_latency_ms)
-          | Error _ -> None
-        in
-        let ttfrc_ms : float option =
-          (* Time-to-first-response-chunk (wall-clock, ms),
-             sourced from AGENT_CORE [inference_telemetry.ttfrc_ms]. The streaming
-             transport ([complete_stream]) fills it for every provider on the
-             first SSE chunk, so it is populated across the streaming keeper
-             fleet; non-streaming turns and the error path leave it [None].
-             Both [inference_telemetry] and the field are [option], so
-             [Option.bind] flattens (same pattern as [request_latency_ms]
-             above). The decode (post-first-chunk) duration is NOT derived
-             from request_latency_ms - ttfrc_ms. *)
-          match turn_result with
-          | Ok result ->
-              Option.bind result.inference_telemetry (fun t -> t.ttfrc_ms)
-          | Error _ -> None
-        in
-        (* Views derive, no view-side repair: ground the
-           inspector's [selected_model] and [finish_reason] in the same refs
-           the execution receipt already records this turn. [selected_model]
-           is the successful attempt's observed model; [finish_reason] is
-           the keeper stop reason serialized through the receipt SSOT
-           ([Keeper_execution_receipt.stop_reason_to_string]). Both are
-           [None] on the error path (receipt refs unset), never a
-           fabricated value. *)
-        let tool_surface_ref = Requests.save_tool_surface requests in
-        let input_components = Requests.input_components requests in
-        let blocks = Requests.prompt_blocks requests in
-        let raw_trace_run_ref =
-          let turn_trace_ref =
-            match turn_result with
-            | Ok { trace_ref; _ } -> trace_ref
-            | Error _ -> None
-          in
-          named_raw_trace_run_ref ~turn_trace_ref ~sink:raw_trace
-        in
-        let provider_context =
-          match turn_result with
-          | Ok result -> result.runtime_observation
-          | Error _ -> None
-        in
-        let visible_reply : Requests.visible_reply option =
-          match receipt_result.Keeper_agent_result.result with
-          | Error _ -> None
-          | Ok { turn_outcome; _ }
-            when not (Keeper_turn_outcome.equal turn_outcome Keeper_turn_outcome.Visible_reply) ->
-            None
-          | Ok { runtime_id; stop_reason; _ } ->
-            (match stop_reason with
-             | Runtime_agent.Completed { provider_turn_ordinal } ->
-               Some
-                 { runtime_id
-                 ; lane_attempt = !receipt_lane_attempt_index_ref
-                 ; provider_turn = provider_turn_ordinal
-                 }
-             | Yielded_to_durable_stimulus _ | Rolled_over _ | InputRequired _ -> None)
-        in
-        let availability = Requests.save_input requests visible_reply in
-        write_turn_record
-          ~runtime_profile:settled_runtime_id
-          ~selected_model:!receipt_model_used_ref
-          ~finish_reason:
-            (Option.map
-               Keeper_execution_receipt.stop_reason_to_string
-               !receipt_stop_reason_ref)
-          ~context_window:settled_context_window
-          ?provider_context_window:
-            (Option.bind provider_context
-               (fun observation -> observation.reported_context_window))
-          ~request_latency_ms
-          ~ttfrc_ms
-          ~raw_trace_run_ref
-          ~usage
-          ~turn_output_tokens
-          ~execution_ids
-          ~blocks
-          ~input_components
-          ~tool_surface_ref
-          ();
-        turn_record_written := true;
-        prune_raw_traces_after_turn_record ~config ~meta raw_trace;
-        Keeper_agent_run_receipt.retire_delivered ~keeper_name:meta.name
-          ~turn_result ~settled:receipt_result.Keeper_agent_result.result
-          acc.Keeper_run_tools_hook_accumulator.delivered_source_invalidations;
-        (* Project the same record onto the ambient
-           turn span. Both turn drivers (unified "invoke_agent <keeper>"
-           and direct "keeper_turn") keep their span open across this
-           tail on the same fiber, so one add_attrs covers both. The
-           OTel value type has no array — blocks serialize through the
-           Turn_record codec (single encoding SSOT), execution ids join
-           with commas. *)
-        Otel_spans.add_attrs
-          ~attrs:
-            [ ( Otel_genai.Attr_key.masc_turn_blocks
-              , `String
-                  (Yojson.Safe.to_string
-                     (`List
-                        (List.map Turn_record.prompt_block_to_json blocks))) )
-            ; ( Otel_genai.Attr_key.masc_turn_profile
-              , `String settled_runtime_id )
-            ; ( Otel_genai.Attr_key.masc_turn_execution_ids
-              , `String
-                  (String.concat ","
-                     (List.map Ids.Execution_id.to_string execution_ids)) )
-            ]
-          ();
-        match receipt_result.Keeper_agent_result.result with
-        | Ok { turn_outcome = Visible_reply; _ } ->
-          Some { Keeper_reply_capture.turn_ref; availability }
-        | Ok { turn_outcome =
-                 (Terminal_effect_settled | Continuation_checkpoint
-                 | Input_restart | Awaiting_gate_approval
-                 | No_visible_reply); _ }
-        | Error _ -> None
+       let settled = receipt_result.Keeper_agent_result.result in
+       let shown_reply =
+         match settled with
+         | Ok ({ turn_outcome = Visible_reply; _ } as result) -> Some result
+         | Ok { turn_outcome =
+                  (Terminal_effect_settled | Continuation_checkpoint
+                  | Input_restart | Awaiting_gate_approval
+                  | No_visible_reply); _ }
+         | Error _ -> None
        in
-       { receipt_result with reply_capture }
-     with
-     | settlement -> settlement
-     | exception exn ->
-       let backtrace = Printexc.get_raw_backtrace () in
-       (* Protected: a cancelled fiber cannot write a file, and this record is
-          what the cut keeps. Nothing raised here replaces [exn]: a failed
-          write is logged, and the turn's own exception -- its cancellation
-          included -- is raised again below. *)
-       if not !turn_record_written then
-         Eio.Cancel.protect (fun () ->
-           match write_cut_turn_record ~sink:!dispatch_raw_trace with
-           | () -> ()
-           | exception write_exn ->
-             Log.Keeper.warn ~keeper_name:meta.name
-               "turn record of a cut turn not written: trace=%s turn=%d err=%s"
-               trace_id manifest_keeper_turn_id (Printexc.to_string write_exn));
-       Printexc.raise_with_backtrace exn backtrace)
+       let availability =
+         Requests.save_input requests
+           (Option.bind shown_reply
+              (request_of_reply ~lane_attempt:!receipt_lane_attempt_index_ref))
+       in
+       Keeper_turn_record.write turn_record ~result:turn_result
+         ~selected_model:!receipt_model_used_ref ~stop_reason:!receipt_stop_reason_ref;
+       Keeper_turn_raw_trace.prune raw_trace;
+       Keeper_agent_run_receipt.retire_delivered ~keeper_name:meta.name
+         ~turn_result ~settled
+         acc.Keeper_run_tools_hook_accumulator.delivered_source_invalidations;
+       let reply_capture =
+         Option.map
+           (fun (_ : run_result) -> { Keeper_reply_capture.turn_ref; availability })
+           shown_reply
+       in
+       { receipt_result with reply_capture })
 with
 | exn when Keeper_registry_types.is_operator_interrupt exn ->
   (* Every delivery shape — bare at the [Switch.run] boundary,

@@ -113,45 +113,38 @@ let run_ref ~path ~worker_run_id ~start_seq =
 ;;
 
 let write_turn_record ?(execution_ids = []) config ~absolute_turn ~turn_kind ~raw_trace_run_ref =
-  Keeper_turn_record_writer.write ~request_observations:[]
-    ~model_input_window:None
-    ~response_observed_model_input:None ~refused_model_input:None
-    ~config
-    ~keeper_name
-    ~agent_name
-    ~turn_kind
-    ~trace_id
-    ~absolute_turn
-    ~runtime_profile:"test-runtime"
-    ~selected_model:(Some "public-model")
-    ~finish_reason:(Some "completed")
-    ~context_window:None
-    ~price_input_per_million:None
-    ~price_output_per_million:None
-    ~request_latency_ms:None
-    ~ttfrc_ms:None
-    ~request_wire_observation:None
-    ~raw_trace_run_ref
-    ~sampling:
-      { temperature = None
-      ; top_p = None
-      ; max_tokens = None
-      ; enable_thinking = None
-      }
-    ~turn_output_tokens:None
-    ~usage:
-      { input_tokens = None
-      ; output_tokens = None
-      ; cache_creation_input_tokens = None
-      ; cache_read_input_tokens = None
-      ; scope = Runtime_usage_scope.Usage_scope_unavailable
-      ; input_provenance = None
-      }
-    ~execution_ids
-    ~blocks:[]
-    ~input_components:None
-    ~tool_surface_ref:None
-    ()
+  Keeper_turn_record_writer.write ~config
+    { execution_ids
+    ; keeper = keeper_name
+    ; agent_name
+    ; turn_kind
+    ; trace_id
+    ; absolute_turn
+    ; turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn
+    ; blocks = []
+    ; input_components = None
+    ; runtime_profile = "test-runtime"
+    ; selected_model = Some "public-model"
+    ; finish_reason = Some "completed"
+    ; tool_surface_ref = None
+    ; context_window = None
+    ; provider_context_window = None
+    ; price_input_per_million = None
+    ; price_output_per_million = None
+    ; request_latency_ms = None
+    ; ttfrc_ms = None
+    ; request_wire_observation = None
+    ; model_input_window = None
+    ; response_observed_model_input = None
+    ; refused_model_input = None
+    ; raw_trace_run_ref
+    ; request_observations = []
+    ; sampling =
+        { temperature = None; top_p = None; max_tokens = None; enable_thinking = None }
+    ; usage = Turn_record.usage_unavailable
+    ; turn_output_tokens = None
+    ; ts = Time_compat.now ()
+    }
 ;;
 
 let keeper_chat_appended_for expected_name frame =
@@ -536,8 +529,8 @@ let agent_core_run_ref ~agent_name ~session_id : Agent_core.Raw_trace.run_ref =
 let test_runtime_identity_is_recorded_not_compared () =
   let runtime_agent_name = "agent_core-ollama_cloud.deepseek-v4-flash" in
   match
-    Keeper_agent_run.For_testing.turn_record_raw_trace_run_ref
-      ~expected_session_id:trace_id
+    Keeper_turn_raw_trace.reference
+      ~session_id:trace_id
       (agent_core_run_ref ~agent_name:runtime_agent_name ~session_id:(Some trace_id))
   with
   | Error detail -> Alcotest.failf "runtime identity was compared, not recorded: %s" detail
@@ -550,8 +543,8 @@ let test_runtime_identity_is_recorded_not_compared () =
 
 let test_keeper_agent_identity_is_also_accepted () =
   match
-    Keeper_agent_run.For_testing.turn_record_raw_trace_run_ref
-      ~expected_session_id:trace_id
+    Keeper_turn_raw_trace.reference
+      ~session_id:trace_id
       (agent_core_run_ref ~agent_name ~session_id:(Some trace_id))
   with
   | Error detail -> Alcotest.failf "expected the reference to be recorded: %s" detail
@@ -561,8 +554,8 @@ let test_keeper_agent_identity_is_also_accepted () =
 
 let test_session_identity_mismatch_is_rejected () =
   match
-    Keeper_agent_run.For_testing.turn_record_raw_trace_run_ref
-      ~expected_session_id:trace_id
+    Keeper_turn_raw_trace.reference
+      ~session_id:trace_id
       (agent_core_run_ref ~agent_name ~session_id:(Some "trace-other-9999"))
   with
   | Ok _ -> Alcotest.fail "a foreign session identity was recorded"
@@ -571,8 +564,8 @@ let test_session_identity_mismatch_is_rejected () =
 
 let test_absent_session_identity_is_rejected () =
   match
-    Keeper_agent_run.For_testing.turn_record_raw_trace_run_ref
-      ~expected_session_id:trace_id
+    Keeper_turn_raw_trace.reference
+      ~session_id:trace_id
       (agent_core_run_ref ~agent_name ~session_id:None)
   with
   | Ok _ -> Alcotest.fail "a reference without session identity was recorded"

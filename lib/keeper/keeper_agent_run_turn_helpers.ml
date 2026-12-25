@@ -269,7 +269,8 @@ let turn_progress_callbacks ~preview ~observation_token ~config ~keeper_name ~do
     record_turn_progress "slot_resume";
     Log.Misc.debug "keeper %s: slot resumed (next LLM turn)" keeper_name
   in
-  let on_event = Some (fun event ->
+  let on_event event =
     Keeper_turn_preview.note_stream ~writer:preview ~now:(Time_compat.now ()) event;
-    registry_progress_on_event ~record_turn_progress downstream event) in
-  (record_turn_progress, on_yield, on_resume, on_event)
+    registry_progress_on_event ~record_turn_progress downstream event
+  in
+  on_yield, on_resume, on_event

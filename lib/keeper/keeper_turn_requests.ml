@@ -16,11 +16,6 @@ type t =
   ; accumulator : Keeper_run_tools_hook_accumulator.hook_accumulator
   ; built_tools : Agent_core.Tool.t list
   ; agent_cell : Agent_core.Agent.t option ref
-  ; stage_skill_delivery :
-      runtime_id:string ->
-      agent_core_turn:int ->
-      Agent_core.Types.message list ->
-      unit
   ; (* One runtime's requests. *)
     mutable runtime_attempt : Keeper_turn_driver.runtime_attempt option
   ; mutable evidence : Evidence.t
@@ -52,7 +47,6 @@ let create
       ~accumulator
       ~built_tools
       ~agent_cell
-      ~stage_skill_delivery
   =
   { config
   ; keeper_name
@@ -61,7 +55,6 @@ let create
   ; accumulator
   ; built_tools
   ; agent_cell
-  ; stage_skill_delivery
   ; runtime_attempt = None
   ; evidence = Evidence.empty
   ; reply = None
@@ -268,13 +261,6 @@ let compare_with_previous t ~runtime_id ~tools =
 ;;
 
 let note_sent t ~runtime_id ~body_bytes ~serialized ~projected_messages =
-  (match Evidence.projection t.evidence with
-   | Evidence.Projected (Ok conversation) ->
-     t.stage_skill_delivery
-       ~runtime_id
-       ~agent_core_turn:t.accumulator.current_turn
-       conversation
-   | Evidence.Projected (Error _) | Evidence.Unprojected -> ());
   Keeper_request_wire_observation.record ~keeper_name:t.keeper_name ~runtime_id ~body_bytes;
   let tools =
     Keeper_agent_tool_surface.on_the_wire ~agent_cell:t.agent_cell ~built:t.built_tools

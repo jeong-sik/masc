@@ -73,6 +73,9 @@ type usage =
           a reader reports that doubt instead of guessing either way. *)
   }
 
+val usage_unavailable : usage
+(** Nothing was reported. *)
+
 val usage_of_reported_counts
   :  scope:Runtime_usage_scope.t
   -> usage:Llm_provider.Types.api_usage

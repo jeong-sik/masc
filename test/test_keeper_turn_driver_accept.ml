@@ -1535,13 +1535,10 @@ let test_reasoning_refreshes_live_registry_and_preserves_terminal_policy () =
     with_live_progress_observation
     @@ fun ~clock ~base_path ~keeper_name ~observation_token ~config ->
     let module Acc = Agent_core.Llm_provider.Complete_stream_acc in
-    let _, _, _, on_event =
+    let _, _, on_event =
       Masc.Keeper_agent_run_turn_helpers.turn_progress_callbacks
         ~preview:None ~observation_token:(Some observation_token)
         ~config ~keeper_name ~downstream:None in
-    let on_event = match on_event with
-      | Some on_event -> on_event
-      | None -> Alcotest.fail "the live turn has no progress callback" in
     let stream = Acc.create_stream_acc () in
     let send event = match Acc.resolve_event stream event with
       | Stream_event_accepted event -> on_event event
@@ -1616,12 +1613,11 @@ let test_carriers_and_stale_owners_do_not_refresh_live_progress () =
   let module Registry = Masc.Keeper_registry in
   let forwarded = ref 0 in
   let callback observation_token =
-    let _, _, _, on_event =
+    let _, _, on_event =
       Masc.Keeper_agent_run_turn_helpers.turn_progress_callbacks
         ~preview:None ~observation_token ~config ~keeper_name
         ~downstream:(Some (fun _ -> incr forwarded)) in
-    match on_event with Some on_event -> on_event
-    | None -> Alcotest.fail "the live turn has no progress callback" in
+    on_event in
   let old_owner = callback (Some observation_token) in
   let started_at = Time_compat.now () in
   let stalled = live_progress_stalled ~base_path ~keeper_name
@@ -1658,7 +1654,7 @@ let test_keeper_tool_slot_callbacks_are_always_wired () =
   (* The lease callbacks are plain functions: the type admits no turn
      without them, so the remaining check is that calling them is safe on a
      keeper the registry does not hold. *)
-  let _, on_yield, on_resume, _ =
+  let on_yield, on_resume, _ =
     Masc.Keeper_agent_run_turn_helpers.turn_progress_callbacks
       ~preview:None
       ~observation_token:None

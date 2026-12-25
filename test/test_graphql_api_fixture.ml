@@ -117,7 +117,7 @@ let measurement_goal config ~id ~condition =
   | Ok (goal, _, _) -> goal
   | Error err -> Alcotest.fail (Goal_store.write_error_to_string err)
 
-let make_test_task ?(description = "") ?(priority = 2) ?contract ?handoff_context
+let make_test_task ?(description = "") ?(priority = 2) ?handoff_context
     ~id ~title ~created_at task_status : Masc_domain.task =
   {
     id;
@@ -129,7 +129,7 @@ let make_test_task ?(description = "") ?(priority = 2) ?contract ?handoff_contex
     created_at;
     created_by = None;
     predecessor_task_id = None;
-    contract;
+    contract = None;
     execution_links = Masc_domain.no_execution_links;
     handoff_context;
     cycle_count = 0;

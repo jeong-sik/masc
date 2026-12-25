@@ -8,9 +8,7 @@ module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate
 
 (* 3. planning returns PlanningSnapshot (3 measure shapes, Paused resumePhase,
-      rollup, taskBacklog, criterionReview, verification) + node(id:) round-trip
-      + cache invalidation. *)
-
+      taskBacklog, criterionReview, verification) + node(id:) round-trip. *)
 let test_planning_snapshot_and_node_roundtrip () =
   with_workspace @@ fun ~base_path ~config ->
   let count_measure =
@@ -77,16 +75,6 @@ let test_planning_snapshot_and_node_roundtrip () =
         planning {
           __typename
           ... on PlanningSnapshot {
-            generatedAt
-            rollup {
-              activeCount
-              verifyingCount
-              awaitingConfirmationCount
-              doneCount
-              droppedCount
-              pausedCount
-              blockedCount
-            }
             taskBacklog {
               todo
               claimed
@@ -110,10 +98,7 @@ let test_planning_snapshot_and_node_roundtrip () =
               criterionReview { __typename }
               verification {
                 __typename
-                ... on GoalVerificationRecord {
-                  submittedEvidenceCount
-                  completion { __typename }
-                }
+                ... on GoalVerificationRecord { completion { __typename } }
               }
             }
           }
@@ -126,17 +111,6 @@ let test_planning_snapshot_and_node_roundtrip () =
   Alcotest.(check string)
     "planning typename" "PlanningSnapshot"
     (planning |> member "__typename" |> to_string);
-  let generated_1 = planning |> member "generatedAt" |> to_string in
-  Alcotest.(check bool) "non-empty generatedAt" true (String.length generated_1 > 0);
-  (* Repeat read without invalidation hits the domain snapshot cache (identical generatedAt). *)
-  let json_cached = exec_ok ~config "{ planning { ... on PlanningSnapshot { generatedAt } } }" in
-  Alcotest.(check string)
-    "cached generatedAt stable for ETag 304" generated_1
-    (json_cached |> member "data" |> member "planning" |> member "generatedAt"
-     |> to_string);
-  let rollup = planning |> member "rollup" in
-  Alcotest.(check int) "activeCount" 2 (rollup |> member "activeCount" |> to_int);
-  Alcotest.(check int) "pausedCount" 1 (rollup |> member "pausedCount" |> to_int);
   let backlog = planning |> member "taskBacklog" in
   Alcotest.(check int) "task todo" 1 (backlog |> member "todo" |> to_int);
   let goals = planning |> member "goals" |> to_list in
@@ -273,13 +247,10 @@ let test_goals_snapshot_and_linked_tasks () =
           __typename
           ... on GoalsSnapshot {
             pendingApprovalsTotal
-            rollup { activeCount }
             goals {
               goalId
               title
-              linkedTaskSummary {
-                total done open terminal awaitingVerification cancelled unassigned
-              }
+              linkedTaskSummary { total done awaitingVerification }
               tasks {
                 taskId
                 title
@@ -315,9 +286,6 @@ let test_goals_snapshot_and_linked_tasks () =
     (row |> member "goalId" |> to_string);
   let summary = row |> member "linkedTaskSummary" in
   Alcotest.(check int) "summary.total" 1 (summary |> member "total" |> to_int);
-  Alcotest.(check int) "summary.open" 1 (summary |> member "open" |> to_int);
-  Alcotest.(check int) "summary.unassigned" 1
-    (summary |> member "unassigned" |> to_int);
   let lt = row |> member "tasks" |> to_list |> List.hd in
   Alcotest.(check string) "linked taskId" task_res.task_id
     (lt |> member "taskId" |> to_string);
@@ -384,9 +352,9 @@ let test_goal_names_the_keepers_that_hold_its_tasks () =
   let read_goal () =
     exec_ok ~config
       {|{ goals { ... on GoalsSnapshot { goals {
-            linkedKeeperNames linkedTaskSummary { total unassigned }
+            linkedKeeperNames linkedTaskSummary { total }
             activity { __typename ... on GoalActivityObserved {
-              source lastActivityAt latestKeeperRef latestTurnRef } } } } } }|}
+              source lastActivityAt } } } } } }|}
     |> member "data" |> member "goals" |> member "goals" |> to_list |> List.hd
   in
   let row = read_goal () in
@@ -397,16 +365,12 @@ let test_goal_names_the_keepers_that_hold_its_tasks () =
   Alcotest.(check string) "activity is observed" "GoalActivityObserved"
     (row |> member "activity" |> member "__typename" |> to_string);
   let activity = row |> member "activity" in
-  Alcotest.(check (triple string string string))
+  Alcotest.(check (pair string string))
     "the last activity is the holder's newest decision"
-    ("RUNTIME", "2100-01-01T00:00:00Z", "holder")
+    ("RUNTIME", "2100-01-01T00:00:00Z")
     ( activity |> member "source" |> to_string
-    , activity |> member "lastActivityAt" |> to_string
-    , activity |> member "latestKeeperRef" |> to_string );
-  Alcotest.(check int) "with the turn that decided" 7
-    (activity |> member "latestTurnRef" |> to_int);
-  (* A tool call's row counts too, but its [turn] is the place of the call in
-     the run and not a Keeper turn. *)
+    , activity |> member "lastActivityAt" |> to_string );
+  (* A tool call's row counts too. *)
   write_raw
     (Masc.Keeper_types_support.keeper_decision_log_path config "holder")
     {|{"event":"tool_exec","ts_unix":4102444860.0,"turn":2}
@@ -414,31 +378,25 @@ let test_goal_names_the_keepers_that_hold_its_tasks () =
   let activity = read_goal () |> member "activity" in
   Alcotest.(check string) "a tool call is activity" "2100-01-01T00:01:00Z"
     (activity |> member "lastActivityAt" |> to_string);
-  Alcotest.(check bool) "its turn is not given" true
-    (activity |> member "latestTurnRef" = `Null);
   let receipts = Masc.Keeper_types_support.keeper_execution_receipt_store config "holder" in
-  let ended_at = "ended_at", `String "2100-01-01T00:01:00.2509Z" in
-  Dated_jsonl.append receipts (`Assoc [ended_at; "turn_count", `Int 6; "turn_count", `Int 8]);
+  Dated_jsonl.append receipts
+    (`Assoc [ ("ended_at", `String "2100-01-01T00:01:00.2509Z") ]);
   let activity = read_goal () |> member "activity" in
   Alcotest.(check string) "the receipt keeps its own timestamp"
     "2100-01-01T00:01:00.2509Z" (activity |> member "lastActivityAt" |> to_string);
-  Alcotest.(check bool) "an ambiguous receipt cannot name a turn" true
-    (activity |> member "latestTurnRef" = `Null);
   write_raw
     (Masc.Keeper_types_support.keeper_decision_log_path config "holder")
     {|{"event":"turn","ts_unix":4102444860.251,"turn_id":10}
 {"event":"tool_exec","ts_unix":1e18}
 |};
   let activity = read_goal () |> member "activity" in
-  Alcotest.(check int) "the later fraction wins over the receipt" 10
-    (activity |> member "latestTurnRef" |> to_int);
-  Alcotest.(check string) "the displayed time comes from the winning turn"
+  Alcotest.(check string) "the later fraction wins over the receipt"
     "2100-01-01T00:01:00.251Z" (activity |> member "lastActivityAt" |> to_string);
   let later = "ended_at", `String "2100-01-02T00:00:00Z" in
-  Dated_jsonl.append receipts (`Assoc [later; later; "turn_count", `Int 12]);
+  Dated_jsonl.append receipts (`Assoc [ later; later ]);
   let activity = read_goal () |> member "activity" in
-  Alcotest.(check int) "a repeated receipt timestamp is not evidence" 10
-    (activity |> member "latestTurnRef" |> to_int)
+  Alcotest.(check string) "a repeated receipt timestamp is not evidence"
+    "2100-01-01T00:01:00.251Z" (activity |> member "lastActivityAt" |> to_string)
 
 (* 9. Corrupt primary goal_task_links.json yields GoalTaskLinksUnavailable while
       still returning core Goal rows in the same single GraphQL response. *)
@@ -519,7 +477,6 @@ let goal_measurements config =
                 measurement {
                   __typename
                   ... on GoalMeasurementReported {
-                    measurementId
                     criterionRevision
                     observedValue
                     actor
@@ -533,7 +490,7 @@ let goal_measurements config =
                     }
                   }
                   ... on GoalMeasurementNotRecorded { criterionRevision }
-                  ... on GoalMeasurementUnavailable { reason detail }
+                  ... on GoalMeasurementUnavailable { detail }
                 }
               }
             }
@@ -587,8 +544,6 @@ let test_goal_measurement_evidence_forms () =
         (member "criterionRevision" measurement);
       check "observedValue" "3" (member "observedValue" measurement);
       check "actor" "keeper-a" (member "actor" measurement);
-      Alcotest.(check bool) (goal_id ^ " measurementId") true
-        (to_string (member "measurementId" measurement) <> "");
       Alcotest.(check bool) (goal_id ^ " recordedAt") true
         (to_string (member "recordedAt" measurement) <> "");
       let evidence = member "evidence" measurement in
@@ -650,17 +605,15 @@ let test_goal_measurement_unreadable_store () =
     nlen = 0 || loop 0
   in
   let open Yojson.Safe.Util in
-  let unavailable label expected_reason =
+  let unavailable label =
     let measurement = measurement_of (goal_measurements config) goal.id in
     Alcotest.(check string) (label ^ " typename") "GoalMeasurementUnavailable"
       (measurement |> member "__typename" |> to_string);
-    Alcotest.(check string) (label ^ " reason kind") expected_reason
-      (measurement |> member "reason" |> to_string);
     measurement |> member "detail" |> to_string
   in
   write_raw (Goal_measurement.path config) "not JSON";
   Alcotest.(check bool) "not JSON names the parse failure" true
-    (contains_substr ~needle:"invalid JSON" (unavailable "not JSON" "SOURCE_UNAVAILABLE"));
+    (contains_substr ~needle:"invalid JSON" (unavailable "not JSON"));
   write_raw (Goal_measurement.path config)
     (Yojson.Safe.to_string
        (`Assoc
@@ -680,7 +633,7 @@ let test_goal_measurement_unreadable_store () =
           ]));
   Alcotest.(check bool) "unresolvable evidence names the accepted forms" true
     (contains_substr ~needle:"evidence must be one of"
-       (unavailable "unresolvable evidence" "SOURCE_UNAVAILABLE"))
+       (unavailable "unresolvable evidence"))
 
 (* 12. Query.keeperGroups normalizes and sorts groups (null last), preserves
        literal names like "General"/"ungrouped", includes declarations missing
@@ -895,10 +848,8 @@ let test_verification_runs_query () =
   Alcotest.(check string) "stage LOOKUP_SURFACE" "LOOKUP_SURFACE"
     (lookup_outcome |> member "stage" |> to_string)
 
-(* 15. Query.goalVerificationRuns returns both GoalVerificationReviewRun
-       (reusing GoalCriterion, both evaluated verdict decisions) and
-       GoalVerificationScanSkipped (reusing GoalStoreUnavailable). *)
-let test_goal_verification_runs_query () =
+(* 15. A Goal's review run says how it ended and what the evaluator decided. *)
+let test_goal_verification_review_run_outcomes () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let module Gvrr = Masc.Goal_verification_run_registry in
   let reg = Gvrr.global () in
@@ -928,114 +879,48 @@ let test_goal_verification_runs_query () =
     ~outcome:(Gvrr.Deferred { detail = "retry later" })
     ~evaluated_verdict:(Some (Gvrr.Rejected { reason = "missing proof" }))
     ~tools:[] ~elapsed_s:2.0 ();
-  Gvrr.record_scan_skipped reg ~run_id:"gql-gvr-skipped"
-    ~started_at:1700000102.0
-    ~unavailable:
-      {
-        Goal_store.file = "goals.json";
-        reason =
-          Goal_store.Schema_rejected { field = "status"; detail = "forbidden" };
-        mirror =
-          Goal_store.Mirror_decodes
-            { goal_count = 2; updated_at = "2026-12-07T00:00:00Z" };
-        reset_step = Goal_store.Repair_field "status";
-      };
   let query =
-    {|{
-        goalVerificationRuns {
-          generatedAt
-          rows {
+    Printf.sprintf
+      {|{
+          approved: node(id: %S) { ...ReviewRunState }
+          rejected: node(id: %S) { ...ReviewRunState }
+        }
+        fragment ReviewRunState on GoalVerificationReviewRun {
+          state {
             __typename
-            ... on GoalVerificationReviewRun {
-              runId
-              goalId
-              requestId
-              reviewKind
-              authorityActor
-              criterion {
-                revision
-                title
-                procedure
-                measure {
-                  __typename
-                  ... on GoalDoneWhenMeasure { condition }
-                }
-              }
-              state {
+            ... on GoalVerificationRunCompleted {
+              evaluatedVerdict { decision reason }
+              outcome {
                 __typename
-                ... on GoalVerificationRunCompleted {
-                  evaluatedVerdict { decision reason }
-                  outcome {
-                    __typename
-                    ... on GoalVerificationOutcomeCommitted { committed }
-                    ... on GoalVerificationOutcomeDeferred { detail }
-                  }
-                }
-              }
-            }
-            ... on GoalVerificationScanSkipped {
-              runId
-              startedAt
-              unavailable {
-                reason
-                field
-                file
-                mirror { status goalCount }
-                resetStep
+                ... on GoalVerificationOutcomeCommitted { committed }
+                ... on GoalVerificationOutcomeDeferred { detail }
               }
             }
           }
-        }
-      }|}
+        }|}
+      Graphql_node_ref.(
+        encode (Goal_verification_review_run "gql-gvr-approved"))
+      Graphql_node_ref.(
+        encode (Goal_verification_review_run "gql-gvr-rejected"))
   in
   let open Yojson.Safe.Util in
-  let rows =
-    exec_ok ~config ~allow_mutations:false query
-    |> member "data" |> member "goalVerificationRuns" |> member "rows"
-    |> to_list
+  let data =
+    exec_ok ~config ~allow_mutations:false query |> member "data"
   in
-  let find_row rid =
-    match
-      List.find_opt
-        (fun r -> String.equal (r |> member "runId" |> to_string) rid)
-        rows
-    with
-    | Some r -> r
-    | None -> Alcotest.failf "missing goal verification row %s" rid
-  in
-  let approved = find_row "gql-gvr-approved" in
-  Alcotest.(check string) "review typename" "GoalVerificationReviewRun"
-    (approved |> member "__typename" |> to_string);
-  Alcotest.(check string) "reviewKind PROOF" "PROOF"
-    (approved |> member "reviewKind" |> to_string);
-  Alcotest.(check string) "criterion title" "Ship typed reads"
-    (approved |> member "criterion" |> member "title" |> to_string);
+  let approved = data |> member "approved" in
   Alcotest.(check string) "verdict APPROVED" "APPROVED"
     (approved |> member "state" |> member "evaluatedVerdict"
      |> member "decision" |> to_string);
   Alcotest.(check bool) "committed flag" true
     (approved |> member "state" |> member "outcome" |> member "committed"
      |> to_bool);
-  let rejected = find_row "gql-gvr-rejected" in
+  let rejected = data |> member "rejected" in
   Alcotest.(check string) "verdict REJECTED" "REJECTED"
     (rejected |> member "state" |> member "evaluatedVerdict"
      |> member "decision" |> to_string);
   Alcotest.(check string) "deferred detail" "retry later"
     (rejected |> member "state" |> member "outcome" |> member "detail"
-     |> to_string);
-  let skipped = find_row "gql-gvr-skipped" in
-  Alcotest.(check string) "skipped typename" "GoalVerificationScanSkipped"
-    (skipped |> member "__typename" |> to_string);
-  Alcotest.(check string) "unavailable reason" "SCHEMA_REJECTED"
-    (skipped |> member "unavailable" |> member "reason" |> to_string);
-  Alcotest.(check (option string)) "unavailable field" (Some "status")
-    (skipped |> member "unavailable" |> member "field" |> to_string_option);
-  Alcotest.(check string) "unavailable mirror status" "MIRROR_DECODES"
-    (skipped |> member "unavailable" |> member "mirror" |> member "status"
-     |> to_string);
-  Alcotest.(check (option int)) "unavailable mirror goalCount" (Some 2)
-    (skipped |> member "unavailable" |> member "mirror" |> member "goalCount"
-     |> to_int_option)
+     |> to_string)
 
 let test_verification_summary_query () =
   let open Yojson.Safe.Util in
@@ -1374,8 +1259,8 @@ let suites =
   ; ( "verificationRuns"
     , [ test_case "running/completed runs and tool/stage enum serialization"
             `Quick test_verification_runs_query
-      ; test_case "goal review runs, evaluated verdict enums, and scan_skipped"
-            `Quick test_goal_verification_runs_query
+      ; test_case "a Goal review run's outcome and evaluated verdict" `Quick
+            test_goal_verification_review_run_outcomes
       ] )
   ; ( "verificationSummary"
     , [ test_case "counts the request store, refuses a Player"

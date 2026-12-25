@@ -140,7 +140,7 @@ function pickedWords(stored: ModelSettings, { seat: kind, step }: ModelMediaSeat
   if (kind !== 'MAKES_IMAGES' || !isAway(saved)) return null
   return named
     ? say(`지금 대신 부르는 모델은 ${named.model.ko}, ${named.account.ko}입니다.`, `For now ${named.model.en}, ${named.account.en}, is called instead.`)
-    : say('지금은 대신 부를 수 있는 모델도 없습니다.', 'No other model can be called instead right now.')
+    : say('지금은 대신 부르는 모델이 없습니다.', 'No other model is called instead right now.')
 }
 
 function SeatRow({ media, isFolded }: { readonly media: ModelMediaSeat; readonly isFolded: boolean }) {

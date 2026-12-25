@@ -321,8 +321,7 @@ let picked settings ({ seat; step; picked; answers_now = _ } as media : media) =
       Some (named ~ko:"대신 호출하는 모델" ~en:"Called instead" pick)
   | Makes_images, Some _, None when runs && Models_rows.is_away media ->
       Some
-        (Say.make ~ko:"대신 호출할 수 있는 모델이 없습니다."
-           ~en:"No other model can be called instead.")
+        (Say.make ~ko:"대신 호출하는 모델이 없습니다." ~en:"No other model is called instead.")
   | (Reads_images | Makes_images), (None | Some _), (None | Some _) -> None
 
 let empty_seat settings seat =

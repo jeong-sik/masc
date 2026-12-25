@@ -254,7 +254,7 @@ it('names what makes images while the chosen model is away, and says whether a j
     open()
     const said = document.querySelector('.mdl-jobs')?.textContent ?? ''
     cleanup()
-    return [said.includes('luna'), said.includes('대신 부를 수 있는 모델도 없습니다'), said.includes('멈춘 작업은 없습니다')]
+    return [said.includes('luna'), said.includes('대신 부르는 모델이 없습니다'), said.includes('멈춘 작업은 없습니다')]
   }
   expect(seen({ model: 'luna', effort: null, account: 'a' })).toEqual([true, false, true])
   expect(seen(null)).toEqual([false, true, false])

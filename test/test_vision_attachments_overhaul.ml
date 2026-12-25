@@ -1873,10 +1873,10 @@ supports-image-output = true
   with_temp_dir "gen-review-" @@ fun base_dir ->
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
-  let run ?fetch_remote_url ~generate_endpoint ~args () =
+  let run ?(candidates = [ t1; t2 ]) ?fetch_remote_url ~generate_endpoint ~args () =
     Keeper_generate_image.handle_with_outcome
       ~base_path:base_dir
-      ~candidates:[ t1; t2 ]
+      ~candidates
       ~generate_endpoint
       ?fetch_remote_url
       ~sw
@@ -1887,11 +1887,12 @@ supports-image-output = true
       ()
   in
   (* 1. A refusal before any work fails over from t1 to t2, and the result reports ignored_options *)
-  let goes_on_after code =
+  let goes_on_after ?candidates code =
     let said what = Printf.sprintf "HTTP %d: %s" code what in
     let calls = ref 0 in
     let exec =
       run
+        ?candidates
         ~generate_endpoint:(fun ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _req ->
           incr calls;
           if !calls = 1
@@ -1921,7 +1922,11 @@ supports-image-output = true
       (match exec.disposition with Tool_result.Completed _ -> true | _ -> false);
     let body = Yojson.Safe.from_string exec.raw_output in
     check bool (said "ignored_options surfaced in result JSON") true
-      (json_member "ignored_options" body = `List [ `String "aspect_ratio" ])
+      (json_member "ignored_options" body = `List [ `String "aspect_ratio" ]);
+    check int (said "the Keeper is told who refused") 1
+      (match json_member "refused" body with
+       | `List refused -> List.length refused
+       | _ -> 0)
   in
   let module Window = Runtime_quota_window in
   let payment_refused () =
@@ -1969,7 +1974,20 @@ supports-image-output = true
     in
     check bool "the first candidate makes it" true
       (match paid.disposition with Tool_result.Completed _ -> true | _ -> false);
-    check bool "an answer clears the refusal" false (payment_refused ()));
+    check bool "an answer clears the refusal" false (payment_refused ());
+    let sibling =
+      Runtime_agent.Derived_sibling_images_endpoint
+        { source_runtime = rt1
+        ; model_id = "gpt-image-2"
+        ; provider_id = "openai"
+        ; request_path = "/images/generations"
+        ; dialect = Llm_provider.Capabilities.Openai_images_v1
+        ; label = "openai.gpt-image-2"
+        }
+    in
+    goes_on_after ~candidates:[ sibling; t2 ] 402;
+    check bool "a borrowed account is not said to refuse its own model" false
+      (payment_refused ()));
 
   (* 2. Terminal 400 does NOT fail over and preserves bounded refusal body *)
   let calls_400 = ref 0 in

@@ -238,7 +238,7 @@ let route_of_masc_internal (internal : Keeper_internal_error.masc_internal_error
   | Keeper_internal_error.Runtime_connection_closed _ ->
     observe_retry Server_error
   (* The admission check refuses the history before provider dispatch
-     ([Keeper_agent_run.provider_transcript_admission]): no request carried
+     ([Keeper_transcript_admission.admit]): no request carried
      the turn's input. *)
   | Keeper_internal_error.Incomplete_tool_transcript _ ->
     exhaust Transcript_refused

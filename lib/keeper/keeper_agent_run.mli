@@ -58,13 +58,6 @@ module For_testing : sig
     -> tool_calls:tool_call_detail list
     -> string list
 
-  val dispatch_after_provider_transcript_admission
-    :  messages:Agent_core.Types.message list
-    -> checkpoint:Agent_core.Checkpoint.t option
-    -> dispatch:
-         (checkpoint:Agent_core.Checkpoint.t option -> Agent_core.Types.message list -> ('a, Agent_core.Error.t) result)
-    -> ('a, Agent_core.Error.t) result
-
   val live_stream_consumer_for_turn
     :  turn_kind:Turn_record.turn_kind
     -> on_event:'a option

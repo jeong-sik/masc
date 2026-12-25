@@ -28,7 +28,7 @@ type models_edit_error =
 val edit_models :
   ?replace_file:(string -> string -> (unit, Fs_compat.atomic_replace_failure) result) ->
   ?runtime_config_path:string ->
-  expected_source_revision:string ->
+  expected_source_revision:Runtime_config_projection.config_source_revision ->
   Runtime_models_edit.change list ->
   (models_edit, models_edit_error) result
 (** Make every change or none, and commit the text as {!Runtime_config_commit.save_config_text}
@@ -39,7 +39,7 @@ val edit_models :
 
 val connect_accounts :
   ?runtime_config_path:string ->
-  expected_source_revision:string ->
+  expected_source_revision:Runtime_config_projection.config_source_revision ->
   (Runtime_schema.config ->
   (Runtime_models_edit.connection, Runtime_models_edit.refusal list) result)
   list ->

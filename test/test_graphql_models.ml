@@ -1466,7 +1466,7 @@ let test_one_save_repairs_the_default_of_the_shipped_file () =
        (match
           Runtime_models_commit.edit_models
             ~runtime_config_path:config_path
-            ~expected_source_revision:(revision text)
+            ~expected_source_revision:(Runtime_config_projection.config_source_revision_of_text text)
             changes
         with
         | Ok (_ : Runtime_models_commit.models_edit) -> ()

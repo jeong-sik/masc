@@ -275,10 +275,6 @@ let save_config_text_if_current
     content
   =
   let failed detail = Config_edit_failed detail in
-  let* () =
-    if String_util.is_lowercase_sha256_hex expected_source_revision then Ok ()
-    else Error (failed "expected_source_revision must be lowercase SHA-256 hex")
-  in
   let* () = if expected_source_path <> "" && not (String.contains expected_source_path '\000') then Ok ()
     else Error (failed "expected_source_path must be a nonempty path without NUL") in
   let* path = Runtime_config_file.runtime_config_path_result ?runtime_config_path () |> Result.map_error failed in
@@ -288,8 +284,7 @@ let save_config_text_if_current
         let* current_text = Runtime_config_file.load_file_result path |> Result.map_error failed in
         let current = config_observation ~path current_text in
         if not (String.equal expected_source_path current.path)
-           || not (String.equal expected_source_revision
-                  (config_source_revision_to_string current.source_revision))
+           || not (equal_config_source_revision expected_source_revision current.source_revision)
         then Error (Config_source_conflict current)
         else
           let* () =

@@ -36,8 +36,12 @@ let add_routes router =
                (match List.assoc_opt "provider_id" fields, List.assoc_opt "secret" fields,
                       List.assoc_opt "source_revision" fields, Runtime_config_file.config_path () with
                 | Some (`String provider_id), Some (`String secret),
-                  Some (`String expected_source_revision), Some runtime_config_path ->
-                  (match Runtime_setup_credentials.save ~secret () with
+                  Some (`String source_revision), Some runtime_config_path ->
+                  (match Runtime_config_projection.config_source_revision_of_hex source_revision with
+                   | Error error ->
+                     reject ("source_revision: " ^ Agent_core_sha256.hex_error_to_string error)
+                   | Ok expected_source_revision ->
+                  match Runtime_setup_credentials.save ~secret () with
                    | Error error -> reject (Runtime_setup_credentials.error_message error)
                    | Ok pending -> Eio.Switch.run (fun sw ->
                      Eio.Switch.on_release sw (fun () -> Runtime_setup_credentials.remove_uncommitted pending);

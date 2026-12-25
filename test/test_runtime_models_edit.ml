@@ -388,10 +388,6 @@ let with_file text use =
        use ~path ~write ~read)
 ;;
 
-let revision text =
-  Runtime_config_projection.(config_source_revision_to_string (config_source_revision_of_text text))
-;;
-
 let failure = function
   | Runtime_models_commit.Models_refused refusals -> refusals_text refusals
   | Models_edit_failed detail -> detail
@@ -399,7 +395,8 @@ let failure = function
 ;;
 
 let save ~path ~on changes =
-  Runtime_models_commit.edit_models ~runtime_config_path:path ~expected_source_revision:(revision on) changes
+  Runtime_models_commit.edit_models ~runtime_config_path:path
+    ~expected_source_revision:(Runtime_config_projection.config_source_revision_of_text on) changes
 ;;
 
 let saved ~path ~read label changes =
@@ -1613,10 +1610,12 @@ let test_a_save_is_on_the_revision_it_was_made_on () =
         check bool "no comment is lost" false comments_lost;
         check (list string) "a process that runs no internal job has none to report" [] unapplied;
         check
-          string
+          bool
           "the receipt names the text on disk"
-          (revision (read ()))
-          (Runtime_config_projection.config_source_revision_to_string receipt.observation.source_revision);
+          true
+          (Runtime_config_projection.equal_config_source_revision
+             (Runtime_config_projection.config_source_revision_of_text (read ()))
+             receipt.observation.source_revision);
         check (option int) "the cap is in the file" (Some 300000) (loaded (read ())).orders.context_cap;
         Option.get undo
       | Error error -> failf "the change was refused: %s" (failure error)

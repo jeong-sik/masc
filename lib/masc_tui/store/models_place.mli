@@ -29,6 +29,10 @@ val move : Wire_models.t -> int -> t -> t
 val jump : Wire_models.t -> int -> t -> t
 (** To the first line so many parts of the screen on, going around. *)
 
+val next : Wire_models.t -> Models_rows.spot list -> t -> t
+(** To the first of these below the line that is chosen, going around. One that is
+    folded away is unfolded. Stays where it is when there are none. *)
+
 val near : Wire_models.t -> t -> Models_rows.t option
 (** The line that is chosen, or the one that took the place of a line that is
     gone. *)

@@ -126,6 +126,7 @@ val near : t -> Models_rows.t option
 val stand_on : Models_rows.spot -> t -> t
 val move : int -> t -> t
 val jump : int -> t -> t
+val next : Models_rows.spot list -> t -> t
 val fold : Models_rows.folds -> t -> t
 
 val show : Models_panel.t -> t -> t

@@ -1674,7 +1674,6 @@ let wait_for_post : post_request -> post_wait = function
   | Post_board_pin _
   | Post_board_delete _
   | Post_verification_verdict _
-  | Post_models { changes = Edit _ | Undo _; _ }
   | Post_model_account_key _
   | Post_model_login _
   | Post_model_login_removal _
@@ -1739,6 +1738,7 @@ let wait_for_post : post_request -> post_wait = function
      OAuth/GitHub/repo/browser CLI or external-service calls *)
   | Post_sandbox_probe _
   | Post_config_patch _
+  | Post_models { changes = Edit _ | Undo _; _ }
   | Post_memory_act _
   | Post_memory_scene _
   | Post_keeper_personal_memory_retraction _

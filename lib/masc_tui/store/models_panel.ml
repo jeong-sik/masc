@@ -157,6 +157,7 @@ let order_menu (settings : Wire_models.t) order =
   in
   List.concat
     [
+      [ value settings ~ko:"컨텍스트 상한" ~en:"Context limit" (Context_of_order order) ];
       (if everybody_is_here || settings.keepers = [] then []
        else
          [
@@ -178,7 +179,6 @@ let order_menu (settings : Wire_models.t) order =
            item ~ko:"예비 순서로 지정" ~en:"Set as spare order"
              (Save (Set (Set_spare { order = Some order }))));
         item ~ko:"이름 변경" ~en:"Rename" (Write (Name_of_order order));
-        value settings ~ko:"컨텍스트 상한" ~en:"Context limit" (Context_of_order order);
         item ~ko:"삭제" ~en:"Delete" (Remove order);
       ];
     ]

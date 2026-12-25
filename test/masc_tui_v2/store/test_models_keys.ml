@@ -442,7 +442,7 @@ let test_a_question_is_about_the_line_it_was_asked_of () =
 
 let test_a_menu_item_that_is_gone () =
   let settings = Fixture.settings in
-  let store, _ = press [ enter; down ] (on_order "reviewers" settings) in
+  let store, _ = press [ enter; down; down ] (on_order "reviewers" settings) in
   Alcotest.(check bool) "the person is about to make it the default" true
     (open_now store
     = Menu

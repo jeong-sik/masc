@@ -96,8 +96,8 @@ let field_hint { way; _ } =
       Some (Say.make ~ko:"코드를 여기에 붙여 넣으세요" ~en:"Paste the code here")
   | Login { failed = None; id = Some _; code = None; address = None; _ } ->
       Some
-        (Say.make ~ko:"아래에서 요청하는 값을 여기에 입력하세요"
-           ~en:"Enter the value requested below")
+        (Say.make ~ko:"아래에서 값을 물으면 여기에 입력하세요"
+           ~en:"If a value is asked for below, enter it here")
   | Key { attempt = Some _; _ } | Command _ | Login { failed = Some _; _ }
   | Login { failed = None; id = None; _ }
   | Login { failed = None; id = Some _; code = Some _; _ } ->

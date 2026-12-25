@@ -5,7 +5,7 @@ type refused = {
   on : string;
 }
 
-type not_connected = Refused of refused | Not_saved of Say.t option | No_answer of Say.t
+type not_connected = Refused of refused | Not_saved of Say.t option | No_answer
 type t = Change of refused | Account of not_connected
 
 let not_connected : Models_save.why -> not_connected = function
@@ -21,8 +21,8 @@ let newly (before : Models_save.t) (after : Models_save.t) =
   in
   match after.progress with
   | Quiet | Sending _ | Rereading _ | Settling _ -> None
-  | Unanswered { sent = { action = Connect _ as action; _ }; reason; since = _ } ->
-      Some (action, Account (No_answer reason))
+  | Unanswered { sent = { action = Connect _ as action; _ }; since = _ } ->
+      Some (action, Account No_answer)
   | Unanswered { sent = { action = Change _ | Take_back | Read_file; _ }; _ } -> None
   | Stopped { action; why } -> (
       match action, why with
@@ -35,4 +35,4 @@ let newly (before : Models_save.t) (after : Models_save.t) =
 
 let refused = function
   | Change refused | Account (Refused refused) -> Some refused
-  | Account (Not_saved _ | No_answer _) -> None
+  | Account (Not_saved _ | No_answer) -> None

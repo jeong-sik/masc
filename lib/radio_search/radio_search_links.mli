@@ -20,6 +20,17 @@ type services = {
   videos : (string -> answer) option;  (** A search on YouTube. *)
 }
 
+val only : Radio_station.Track.t -> answer -> answer
+(** Only that song of the answer. A service may also give one that it takes for
+    the same. *)
+
+val first : ('place -> answer) -> 'place list -> answer
+(** The answer of the first place that has a song. When none has one, [Ok []] if
+    any of them answered, and otherwise [Error]. *)
+
+val anywhere : (string -> shop) -> country:string -> (shop -> answer) -> answer
+(** {!first} in this country, in Korea and in America. *)
+
 (** {1 For one listener} *)
 
 val on_apple :

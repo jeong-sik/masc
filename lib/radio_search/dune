@@ -3,17 +3,23 @@
 ;; Finding a song for a radio station: what Apple Music, Spotify, YouTube and
 ;; SoundCloud answer, in which order the found songs are shown, and which of them
 ;; are the same recording (radio RFC #60381 layer 3). proofs/radio_catalog says
-;; the order, and proofs/radio_recording what the same recording is. addons/radio
+;; the order, proofs/radio_recording what the same recording is, and
+;; proofs/radio_asks how long an answer and a login are remembered. addons/radio
 ;; does the same in Python until the core moves.
 
 (library
  (name radio_search)
  (public_name masc.radio_search)
  (libraries
+  base64
   masc.addon_records
+  masc.otoml_strings
+  masc.radio_asks_laws
   masc.radio_catalog_laws
   masc.radio_recording
   masc.radio_station
   masc.radio_store
   masc.result_list
+  otoml
+  uri
   yojson))

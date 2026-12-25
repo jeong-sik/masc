@@ -1,0 +1,13 @@
+From MascRadioAsks Require Import RadioAsksLaws.
+
+Print Assumptions an_answer_is_to_the_same_question_and_not_too_old.
+Print Assumptions the_last_answer_is_the_one_that_is_recalled.
+Print Assumptions no_other_answer_is_changed.
+Print Assumptions while_there_is_a_place_no_answer_goes.
+Print Assumptions no_more_answers_than_places.
+Print Assumptions a_token_is_used_only_for_its_login_and_in_its_time.
+Print Assumptions a_login_that_was_turned_away_waits.
+Print Assumptions another_login_is_asked_for_at_once.
+Print Assumptions a_token_that_was_not_taken_is_not_used_again.
+Print Assumptions a_token_is_given_up_before_its_end.
+Print Assumptions a_service_is_not_asked_all_the_time.

@@ -6,6 +6,12 @@
     checkpoint, answer a size refusal with a shorter request, and pass the
     running turn to another model of the same account. *)
 
+(** What a request sends where nothing speaks for its own model. *)
+type undeclared =
+  { temperature : float option  (** Neither the runtime nor the model's card. *)
+  ; thinking : bool option  (** Not the runtime's row. *)
+  }
+
 (** What every candidate of the turn is asked. *)
 type turn =
   { request : Keeper_attempt_context.turn
@@ -15,9 +21,7 @@ type turn =
   ; candidates : Keeper_lane_walk.runtime_attempt_candidate list
   ; attempted : string list ref
         (** The runtimes the walk has called ({!Keeper_model_retry.create}). *)
-  ; temperature : float option
-        (** For a runtime that states none and whose model no card speaks for. *)
-  ; enable_thinking : bool option  (** For a runtime whose row states none. *)
+  ; undeclared : undeclared
   ; continue_from_checkpoint : bool
         (** The checkpoint already holds this turn's input. *)
   ; checkpoint_sink : Agent_core.Agent.checkpoint_sink option

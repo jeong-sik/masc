@@ -9,6 +9,12 @@ module Web = Radio_outside.Web
 let ( let* ) = Result.bind
 let words = Reports.words
 
+(* Each byte as the letter with its number, because not every answer is UTF-8. *)
+let bytes body =
+  let letters = Buffer.create (2 * String.length body) in
+  String.iter (fun byte -> Buffer.add_utf_8_uchar letters (Uchar.of_char byte)) body;
+  words (Buffer.contents letters)
+
 (* [here] takes the place of "https:/" in an address. To find out what happens when
    nobody answers, the test waits less long than the station. *)
 let instead ~here ~patience (send : Web.send) ~seconds ~most (request : Radio_search.Services.request) =
@@ -32,7 +38,7 @@ let answer send = function
     let* headers = Masc_result_list.map header headers in
     let form = match form with `String form -> Some form | _ -> None in
     let* reply = Web.search send { url; headers; form } in
-    Ok (`List [ `Int reply.status; words reply.body ])
+    Ok (`List [ `Int reply.status; bytes reply.body ])
   | _ -> Error "not a question"
 
 let reply = function

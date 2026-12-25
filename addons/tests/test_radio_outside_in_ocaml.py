@@ -313,10 +313,11 @@ def said_by_ocaml(folder: Path, server: Everybody, made: list[Step]) -> list[obj
 
 def usable(step: Step, answer: object) -> object:
     match step.question, answer:
-        case ["search", *_], [200, str() as body]:
-            # Radio_search reads the answer, which has a test of its own.
+        case ["search", *_], [200, str() as letters]:
+            # Each letter is a byte. Radio_search reads the answer, which has a test of its own.
+            # It takes no answer that is not UTF-8. addons/radio replaces the bytes that are not.
             with contextlib.suppress(ValueError):
-                return json.loads(body)
+                return json.loads(letters.encode("latin-1").decode(errors="replace"))
             return None
         case ["search", *_], _:
             return None

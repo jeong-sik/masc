@@ -32,20 +32,9 @@ let test_no_rotation_under_threshold () =
   Fun.protect ~finally:(fun () -> cleanup dir) (fun () ->
     let path = Filename.concat dir "test.metrics.jsonl" in
     write_bytes path 100;
-    Keeper_types_support.maybe_rotate_file path;
-    check bool "original exists" true (Sys.file_exists path);
+    Keeper_types_support.append_jsonl_line path `Null;
+    check bool "the row joins the file" true (file_size path > 100);
     check bool "no .1 file" false (Sys.file_exists (path ^ ".1")))
-
-let test_rotation_at_threshold () =
-  let dir = tmpdir () in
-  Fun.protect ~finally:(fun () -> cleanup dir) (fun () ->
-    let path = Filename.concat dir "test.metrics.jsonl" in
-    (* Write just at the default 10MB threshold *)
-    write_bytes path 10_485_760;
-    Keeper_types_support.maybe_rotate_file path;
-    check bool "original removed (renamed)" false (Sys.file_exists path);
-    check bool ".1 exists" true (Sys.file_exists (path ^ ".1"));
-    check int ".1 has original size" 10_485_760 (file_size (path ^ ".1")))
 
 let test_rotation_shifts_existing () =
   let dir = tmpdir () in
@@ -55,7 +44,7 @@ let test_rotation_shifts_existing () =
     write_bytes (path ^ ".1") 50;
     (* Write large current file *)
     write_bytes path 10_485_760;
-    Keeper_types_support.maybe_rotate_file path;
+    Keeper_types_support.append_jsonl_line path `Null;
     check bool ".1 is the new rotation" true (Sys.file_exists (path ^ ".1"));
     check int ".1 is the big file" 10_485_760 (file_size (path ^ ".1")))
 
@@ -63,9 +52,9 @@ let test_nonexistent_file () =
   let dir = tmpdir () in
   Fun.protect ~finally:(fun () -> cleanup dir) (fun () ->
     let path = Filename.concat dir "nonexistent.jsonl" in
-    (* Should not raise *)
-    Keeper_types_support.maybe_rotate_file path;
-    check bool "no file created" false (Sys.file_exists path))
+    Keeper_types_support.append_jsonl_line path `Null;
+    check string "the row makes the file" "null\n" (Fs_compat.load_file path);
+    check bool "no .1 file" false (Sys.file_exists (path ^ ".1")))
 
 let test_append_with_rotation () =
   let dir = tmpdir () in
@@ -173,6 +162,45 @@ let test_disabled_rotation_preserves_backups () =
   check string "disabled rotation still appends, on a new line"
     (String.make 17 'x' ^ "\nnull\n") (Fs_compat.load_file path)
 
+(* Rows that reach a full file together, as those of tools a Keeper runs side
+   by side do. Which writer goes first differs from one round to the next, so
+   there are several. *)
+let rows_that_meet_a_full_file ~path ~append =
+  let rounds = 20 in
+  let writers = 8 in
+  (* Longer than the rows of one round, which a second rotation would split. *)
+  let max_bytes = 1_024 in
+  with_rotation ~max_bytes ~retained:1 @@ fun () ->
+  for round = 1 to rounds do
+    let full = Printf.sprintf "%d %s\n" round (String.make max_bytes 'x') in
+    Fs_compat.save_file path full;
+    Eio.Fiber.all
+      (List.init writers (fun writer () -> append (`Assoc [ "writer", `Int writer ])));
+    check string (Printf.sprintf "round %d: the full file is the backup" round) full
+      (Fs_compat.load_file (path ^ ".1"));
+    check (list string) (Printf.sprintf "round %d: every row is in the new file" round)
+      (List.init writers (Printf.sprintf {|{"writer":%d}|}))
+      (Fs_compat.load_file path
+       |> String.split_on_char '\n'
+       |> List.filter (fun line -> not (String.equal line ""))
+       |> List.sort String.compare)
+  done
+
+let test_manifest_rows_that_meet_a_full_file () =
+  let dir = tmpdir () in
+  Fun.protect ~finally:(fun () -> cleanup dir) @@ fun () ->
+  let path = Filename.concat dir "manifest.jsonl" in
+  rows_that_meet_a_full_file ~path ~append:(Keeper_types_support.append_jsonl_line path)
+
+let test_decision_rows_that_meet_a_full_file () =
+  let dir = tmpdir () in
+  Fun.protect ~finally:(fun () -> cleanup dir) @@ fun () ->
+  let config = Masc.Workspace.default_config dir in
+  let path = Keeper_types_support.keeper_decision_log_path config "keeper" in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  rows_that_meet_a_full_file ~path
+    ~append:(Keeper_types_support.append_decision_record config "keeper")
+
 let with_fs_mode use_eio f () =
   let previous = Fs_compat.get_fs_opt () in
   Fun.protect ~finally:(fun () ->
@@ -185,9 +213,8 @@ let with_fs_mode use_eio f () =
 let () =
   let cases =
     [ "no rotation under threshold", test_no_rotation_under_threshold
-    ; "rotation at threshold", test_rotation_at_threshold
     ; "rotation shifts existing backups", test_rotation_shifts_existing
-    ; "nonexistent file safe", test_nonexistent_file
+    ; "a first row makes no backup", test_nonexistent_file
     ; "append triggers rotation", test_append_with_rotation
     ; "zero retention removes backups", test_zero_retention_discards_backups
     ; "reduced retention prunes and shifts", test_reduced_retention_prunes_and_shifts
@@ -196,7 +223,12 @@ let () =
     ; "directories refuse cleanup", test_retention_refuses_directory_collision 0
     ; "directories refuse shifting", test_retention_refuses_directory_collision 2
     ; "zero size disables cleanup", test_disabled_rotation_preserves_backups ] in
+  let side_by_side =
+    [ "manifest rows that meet a full file", test_manifest_rows_that_meet_a_full_file
+    ; "decision rows that meet a full file", test_decision_rows_that_meet_a_full_file ] in
   run "Keeper metrics rotation"
-    (List.map (fun (label, use_eio) -> label,
+    (List.map (fun (label, use_eio, cases) -> label,
       List.map (fun (name, f) -> test_case name `Quick (with_fs_mode use_eio f)) cases)
-      ["stdlib filesystem", false; "Eio filesystem", true])
+      [ "stdlib filesystem", false, cases
+      ; "Eio filesystem", true, cases
+      ; "writers side by side", true, side_by_side ])

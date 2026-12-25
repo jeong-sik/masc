@@ -62,6 +62,22 @@ let load_file_cases =
   ]
 ;;
 
+(* A file that is not there is an answer and not an error, through Eio as
+   outside it. *)
+let test_rename_and_unlink_tell_a_missing_file () =
+  with_tmp_dir @@ fun base ->
+  let src = Filename.concat base "src" in
+  let dst = Filename.concat base "dst" in
+  check bool "nothing to rename" false (Fs_compat.rename_if_exists ~src ~dst);
+  check bool "nothing to unlink" false (Fs_compat.unlink_if_exists src);
+  Fs_compat.save_file src "content";
+  check bool "renamed" true (Fs_compat.rename_if_exists ~src ~dst);
+  check bool "the old name is free" false (Sys.file_exists src);
+  check string "the file has its new name" "content" (Fs_compat.load_file dst);
+  check bool "unlinked" true (Fs_compat.unlink_if_exists dst);
+  check bool "the file is gone" false (Sys.file_exists dst)
+;;
+
 let test_optional_read_absence_and_content () =
   with_tmp_dir @@ fun base ->
   let path = Filename.concat base "snapshot" in
@@ -1643,6 +1659,18 @@ let () =
       , List.map (fun (name, test) ->
           test_case name `Quick (with_optional_read_fs (Some (Eio.Stdenv.fs env)) test))
           load_file_cases )
+    ; ( "rename and unlink"
+      , [ test_case
+            "a missing file is told, fallback"
+            `Quick
+            (with_optional_read_fs None test_rename_and_unlink_tell_a_missing_file)
+        ; test_case
+            "a missing file is told, Eio"
+            `Quick
+            (with_optional_read_fs
+               (Some (Eio.Stdenv.fs env))
+               test_rename_and_unlink_tell_a_missing_file)
+        ] )
     ; ( "optional read cancellation"
       , [ test_case "caller cancellation joins the owned reader" `Quick
             (test_optional_read_cancellation_joins_reader ~fs:(Eio.Stdenv.fs env)) ] )

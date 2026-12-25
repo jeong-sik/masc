@@ -127,19 +127,20 @@ val is_internal_history_source : history_source -> bool
     directory ({!append_jsonl_line}, {!append_decision_record}). *)
 val keeper_decision_log_path : Workspace.config -> string -> string
 
-(** Rotate [path] when it reaches the configured size threshold.
+(** Append [json] as a single UTF-8-repaired JSONL line to [path]. The
+    directory of [path] is made when it is not there, by the write
+    ({!Fs_compat.append_jsonl_rows}); a caller does not make it first.
+
+    A file that has reached the configured size threshold is rotated first.
     Keeps at most [Env_config.KeeperMetrics.max_rotated_files] numbered
     backups (.1, .2, ...). Zero retention discards the old current file and
     backups. Decreasing retention prunes excess backups on the next rotation.
     Only canonical positive decimal backup suffixes belong to this writer;
     unrelated names are preserved. Directories are never recursively removed.
-    A nonpositive size threshold disables rotation and retention cleanup. *)
-val maybe_rotate_file : string -> unit
+    A nonpositive size threshold disables rotation and retention cleanup.
 
-(** Append [json] as a single UTF-8-repaired JSONL line to [path],
-    rotating first if needed. The directory of [path] is made when it is not
-    there, by the write ({!Fs_compat.append_jsonl_rows}); a caller does not
-    make it first.
+    Callers that append to one path at the same time take turns, so a full
+    file is rotated once and its rows stay in the backup.
 
     @raise Fs_compat.Append_io_error when the JSONL write fails.
     @raise Unix.Unix_error when the directory cannot be made. *)
@@ -147,4 +148,5 @@ val append_jsonl_line : string -> Yojson.Safe.t -> unit
 
 val append_decision_record : Workspace.config -> string -> Yojson.Safe.t -> unit
 (** Append a row to the Keeper's [decisions.jsonl] ({!keeper_decision_log_path})
-    and announce [runtime_metrics]. Raises as {!append_jsonl_line} does. *)
+    and announce [runtime_metrics]. Rotates, takes turns and raises as
+    {!append_jsonl_line} does. *)

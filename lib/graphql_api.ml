@@ -757,9 +757,9 @@ let execution =
                 Error (Gql_field_error.Failed ("invalid preset name: " ^ raw_name))
               else
                 let base_path = live.Graphql_request_context.workspace_config.base_path in
-                (* Reads preset files (cached by stat version), compares saved
-                   settings against durable workspace files, and resolves prompt
-                   file locations, so it runs on the I/O pool. *)
+                (* Reads preset files (cached by stat version) and compares
+                   saved settings against durable workspace files, so it runs on
+                   the I/O pool. *)
                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                     match Prompt_preset.load_detail ~base_path name with
                     | Prompt_preset.Preset_invalid_name invalid ->
@@ -782,18 +782,6 @@ let execution =
                           Prompt_preset.jobs_back_to_default ~base_path snapshot
                           |> Result.to_option
                         in
-                        let pdf_prompt_files =
-                          List.map
-                            (fun (entry : Prompt_override_persistence.entry) ->
-                              let resolved =
-                                Prompt_registry.resolve_prompt entry.key
-                              in
-                              { Graphql_presets.ppf_key = entry.key
-                              ; ppf_path = resolved.Prompt_registry.file_path
-                              ; ppf_source = resolved.Prompt_registry.source
-                              })
-                            snapshot.prompt_overrides
-                        in
                         let pdf_default_prompts =
                           Prompt_preset.compare_defaults snapshot
                         in
@@ -803,7 +791,6 @@ let execution =
                              ; pdf_directory
                              ; pdf_saved_settings
                              ; pdf_jobs_back_to_default
-                             ; pdf_prompt_files
                              ; pdf_default_prompts
                              })))
     ; Graphql_mounted_fields.world_memory_and_skills_fields.skills_field

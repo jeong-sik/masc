@@ -131,6 +131,7 @@
   keeper_sandbox_microvm_volume_probe
   keeper_sandbox_microvm_volume_claim_scripts
   keeper_sandbox_microvm_volume_claims
+  keeper_sandbox_microvm_volume_copy
   keeper_sandbox_microvm_work_root
   keeper_sandbox_microvm_inspect
   keeper_sandbox_microvm_inventory

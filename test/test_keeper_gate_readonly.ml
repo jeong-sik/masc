@@ -13,7 +13,7 @@ let is_static = function
 ;;
 
 let observation_only_request ~operation ~sandbox_profile ~input =
-  Readonly.classify_request ~operation ~sandbox_profile ~input |> is_static
+  Readonly.classify_request ~shell_ir:None ~operation ~sandbox_profile ~input |> is_static
 ;;
 
 let classification =
@@ -29,10 +29,14 @@ let classification =
    [sandbox_profile] on the request is the only sandbox input. The
    [?profile]/[?target] labels exist so tests can pin that indifference by
    emitting contradictory labels. *)
-let gate_input ?(profile = "docker") ?(target = "docker:masc-keeper-sandbox:local") argv =
+let execute_input
+      ?(profile = "docker")
+      ?(target = "docker:masc-keeper-sandbox:local")
+      arguments
+  =
   Keeper_tool_execute_runtime.execute_gate_input
     ~stdin:None
-    ~input:(`Assoc [ "argv", `List (List.map (fun s -> `String s) argv) ])
+    ~input:arguments
     ~cwd:"/home/keeper/playground"
     ~sandbox_profile:profile
     ~sandbox_target:target
@@ -40,15 +44,44 @@ let gate_input ?(profile = "docker") ?(target = "docker:masc-keeper-sandbox:loca
     ~network_mode:Keeper_types_profile_sandbox.Network_none
 ;;
 
-let command_gate_input ?(profile = "docker") ?(target = "docker:masc-keeper-sandbox:local") script =
-  Keeper_tool_execute_runtime.execute_gate_input
-    ~stdin:None
-    ~input:(`Assoc [ "command", `String script ])
-    ~cwd:"/home/keeper/playground"
-    ~sandbox_profile:profile
-    ~sandbox_target:target
-    ~ssh_endpoint:None
-    ~network_mode:Keeper_types_profile_sandbox.Network_none
+let gate_input ?profile ?target argv =
+  execute_input ?profile ?target (`Assoc [ "argv", `List (List.map (fun s -> `String s) argv) ])
+;;
+
+let command_gate_input ?profile ?target script =
+  execute_input ?profile ?target (`Assoc [ "command", `String script ])
+;;
+
+(* The parsed command Execute hands the Gate beside the approval input, made
+   of the same arguments by the same two steps. *)
+let parsed_command input =
+  match Keeper_tool_execute_runtime.replay_args_of_gate_input input with
+  | Error detail -> fail detail
+  | Ok arguments ->
+    (match Keeper_tool_execute_typed_input.of_json arguments with
+     | Error detail -> failf "Execute refused the arguments: %s" detail
+     | Ok typed ->
+       (match Keeper_tool_execute_typed_input.to_shell_ir typed with
+        | Ok shell_ir -> shell_ir
+        | Error error ->
+          failf "Execute refused the command: %a"
+            Keeper_tool_execute_typed_input.pp_validation_error error))
+;;
+
+let classify_execute ?(operation = "tool_execute") ~sandbox_profile input =
+  Readonly.classify_request
+    ~shell_ir:(Some (parsed_command input))
+    ~operation
+    ~sandbox_profile
+    ~input
+;;
+
+let decide_execute ?observe ~keeper_always_allow (request : Keeper_gate.request) =
+  Keeper_gate.decide
+    ?observe
+    ~shell_ir:(parsed_command request.input)
+    ~keeper_always_allow
+    request
 ;;
 
 let test_network_none_does_not_allow_mounted_writes () =
@@ -60,8 +93,8 @@ let test_network_none_does_not_allow_mounted_writes () =
       ~sandbox_profile:"docker" ~sandbox_target:"docker:fixture" ~ssh_endpoint:None ~network_mode
   in
   List.iter (fun mode ->
-    match Readonly.classify_request ~operation:"tool_execute"
-      ~sandbox_profile:(Some Keeper_types_profile_sandbox.Docker) ~input:(input mode) with
+    match classify_execute
+      ~sandbox_profile:(Some Keeper_types_profile_sandbox.Docker) (input mode) with
     | Readonly.Static_observation -> fail "network mode must not authorize a mounted write"
     | Readonly.Needs_observation _ | Readonly.Needs_judgment _ -> ())
     [ Keeper_types_profile_sandbox.Network_none; Network_inherit; Network_policy ]
@@ -271,14 +304,11 @@ let test_write_shapes_require_observation () =
 
 
 let executes ~operation ~sandbox_profile argv =
-  observation_only_request ~operation ~sandbox_profile ~input:(gate_input argv)
+  classify_execute ~operation ~sandbox_profile (gate_input argv) |> is_static
 ;;
 
 let executes_script ~operation ~sandbox_profile script =
-  observation_only_request
-    ~operation
-    ~sandbox_profile
-    ~input:(command_gate_input script)
+  classify_execute ~operation ~sandbox_profile (command_gate_input script) |> is_static
 ;;
 
 let command_gate_request ?profile ?target ~sandbox_profile base_path script =
@@ -375,15 +405,13 @@ let test_git_reasons_survive_the_request_projection () =
   List.iter
     (fun input ->
       check classification "argv/command/shell costume retain the Git reason"
-        diff (Readonly.classify_request ~operation:"tool_execute"
-                ~sandbox_profile:microvm ~input))
+        diff (classify_execute ~sandbox_profile:microvm input))
     [ gate_input [ "git"; "diff"; "--output=changes.patch" ]
     ; command_gate_input script
     ; gate_input [ "sh"; "-c"; script ]
     ];
   check classification "unsupported profile does not erase the command reason"
-    diff (Readonly.classify_request ~operation:"tool_execute"
-            ~sandbox_profile:remote_ssh ~input:(command_gate_input script));
+    diff (classify_execute ~sandbox_profile:remote_ssh (command_gate_input script));
   check classification "configuration reason survives Shell IR"
     (Readonly.Needs_observation Git_configuration_override)
     (Readonly.classify_script "git -c core.fsmonitor=helper status && pwd");
@@ -472,35 +500,28 @@ let test_gate_shape_gates () =
   check bool
     "wire labels are not consulted: typed Micro_vm with nonsense labels still passes"
     true
-    (observation_only_request
-       ~operation:"tool_execute"
+    (classify_execute
        ~sandbox_profile:microvm
-       ~input:(gate_input ~profile:"local" ~target:"local" [ "ls" ]));
+       (gate_input ~profile:"local" ~target:"local" [ "ls" ])
+     |> is_static);
   check bool
     "wire labels are not consulted: microvm labels without a typed profile never match"
     false
-    (observation_only_request
-       ~operation:"tool_execute"
+    (classify_execute
        ~sandbox_profile:None
-       ~input:(gate_input ~profile:"microvm" ~target:"microvm:masc-keeper-sandbox:local" [ "ls" ]));
+       (gate_input ~profile:"microvm" ~target:"microvm:masc-keeper-sandbox:local" [ "ls" ])
+     |> is_static);
   check bool
     "non-tool_execute never matches"
     false
-    (observation_only_request ~operation:"slack_post" ~sandbox_profile:docker ~input:(gate_input [ "ls" ]));
+    (executes ~operation:"slack_post" ~sandbox_profile:docker [ "ls" ]);
   check bool
-    "missing argv never matches"
+    "a request without a parsed command never matches"
     false
     (observation_only_request
        ~operation:"tool_execute"
        ~sandbox_profile:docker
-       ~input:(`Assoc [ "input", `Assoc [] ]));
-  check bool
-    "non-string argv entry never matches"
-    false
-    (observation_only_request
-       ~operation:"tool_execute"
-       ~sandbox_profile:docker
-       ~input:(`Assoc [ "input", `Assoc [ "argv", `List [ `String "ls"; `Int 3 ] ] ]))
+       ~input:(gate_input [ "ls" ]))
 ;;
 
 (* ── Gate-path integration: the fast-path must allow without deferring,
@@ -768,6 +789,13 @@ let test_observation_scripts_pass_the_table () =
         (executes ~operation:"tool_execute" ~sandbox_profile:microvm argv))
     [ [ "bash"; "-lc"; "ls -la repos" ]; [ "sh"; "-i"; "-c"; "ls -la repos" ]; [ "zsh"; "-c"; "ls -la repos" ] ];
   check bool
+    "the shell a command field names counts: zsh runs one too"
+    false
+    (classify_execute
+       ~sandbox_profile:microvm
+       (execute_input (`Assoc [ "command", `String "ls -la repos"; "shell", `String "zsh" ]))
+     |> is_static);
+  check bool
     "argv costume of a write still faces the judge"
     false
     (executes ~operation:"tool_execute" ~sandbox_profile:microvm [ "bash"; "-c"; "ls && rm -rf repos" ]);
@@ -803,7 +831,7 @@ let test_observation_scripts_pass_the_table () =
   check bool
     "empty script never matches"
     false
-    (executes_script ~operation:"tool_execute" ~sandbox_profile:docker "  ");
+    (Readonly.classify_script "  " |> is_static);
   check bool
     "inert env prefix keeps an observation script judgment-free"
     true
@@ -819,7 +847,7 @@ let test_observation_scripts_pass_the_table () =
 let test_auto_judge_allows_script_observation_without_queueing () =
   with_auto_judge @@ fun base_path ->
   match
-    Keeper_gate.decide
+    decide_execute
       ~keeper_always_allow:false
       (command_gate_request ~sandbox_profile:docker base_path "ls -la /home/keeper/playground")
   with
@@ -841,7 +869,7 @@ let test_auto_judge_allows_script_observation_without_queueing () =
 let test_auto_judge_allows_observation_without_queueing () =
   with_auto_judge @@ fun base_path ->
   match
-    Keeper_gate.decide
+    decide_execute
       ~keeper_always_allow:false
       (gate_request ~sandbox_profile:docker base_path [ "ls"; "-la" ])
   with
@@ -867,7 +895,7 @@ let test_auto_judge_allows_observation_without_queueing () =
 let test_auto_judge_allows_microvm_observation_without_queueing () =
   with_auto_judge @@ fun base_path ->
   match
-    Keeper_gate.decide
+    decide_execute
       ~keeper_always_allow:false
       (gate_request
          ~profile:"local"
@@ -912,7 +940,7 @@ let test_auto_judge_allows_a_clean_observe_run () =
   with_auto_judge @@ fun base_path ->
   let asked = ref 0 in
   match
-    Keeper_gate.decide
+    decide_execute
       ~keeper_always_allow:false
       ~observe:(fun () ->
         incr asked;
@@ -946,7 +974,7 @@ let test_git_observation_returns_without_judge_queueing () =
       let asked = ref 0 in
       let stdout = "the box's Git output\n" in
       let decision =
-        Keeper_gate.decide
+        decide_execute
           ~keeper_always_allow:false
           ~observe:(fun () ->
             incr asked;
@@ -977,7 +1005,7 @@ let test_git_read_forms_at_the_gate () =
   let ran_in_box argv =
     let asked = ref 0 in
     let decision =
-      Keeper_gate.decide
+      decide_execute
         ~keeper_always_allow:false
         ~observe:(fun () ->
           incr asked;
@@ -1063,7 +1091,7 @@ let test_option_sensitive_commands_use_execution_evidence () =
       let observations = ref 0 in
       let expected = { Masc_exec.Exec_dispatch.status = Unix.WEXITED exit;
         stdout = "captured output"; stderr = "captured stderr"; output_files = None } in
-      let decision = Keeper_gate.decide ~keeper_always_allow:false
+      let decision = decide_execute ~keeper_always_allow:false
         ~observe:(fun () -> incr observations;
           Keeper_gate.Observed_result { run = Keeper_types_profile_sandbox.Observe; result = expected })
         (gate_request ~sandbox_profile:microvm base_path argv) in
@@ -1084,12 +1112,12 @@ let test_effect_capable_commands_need_prior_judgment () =
     List.iter (fun input ->
       List.iter (fun sandbox_profile ->
         check classification "all request shapes retain prior judgment"
-          expected (Readonly.classify_request ~operation:"tool_execute" ~sandbox_profile ~input))
+          expected (classify_execute ~sandbox_profile input))
         [ docker; microvm; remote_ssh ])
       [ gate_input argv; command_gate_input script; gate_input [ "sh"; "-c"; script ] ];
     with_auto_judge @@ fun base_path ->
     let observed = ref 0 in
-    let decision = Keeper_gate.decide ~keeper_always_allow:false
+    let decision = decide_execute ~keeper_always_allow:false
       ~observe:(fun () -> incr observed; Keeper_gate.Observation_unavailable "no_box")
       (gate_request ~sandbox_profile:microvm base_path argv) in
     deferred_to_the_judge "the command waits for judgment" decision;
@@ -1137,7 +1165,7 @@ let test_git_without_a_box_uses_the_configured_judge () =
   with_auto_judge @@ fun base_path ->
   let asked = ref 0 in
   let decision =
-    Keeper_gate.decide
+    decide_execute
       ~keeper_always_allow:false
       ~observe:(fun () ->
         incr asked;
@@ -1155,7 +1183,7 @@ let test_git_refusal_reaches_the_judge_with_the_original_status () =
   let asked = ref 0 in
   let stderr = "Git helper could not write its output\n" in
   let decision =
-    Keeper_gate.decide
+    decide_execute
       ~keeper_always_allow:false
       ~observe:(fun () ->
         incr asked;
@@ -1192,7 +1220,7 @@ let test_git_refusal_reaches_the_judge_with_the_original_status () =
 let test_a_partly_refused_observe_run_keeps_the_judge_without_an_observation () =
   with_auto_judge @@ fun base_path ->
   let decision =
-    Keeper_gate.decide
+    decide_execute
       ~keeper_always_allow:false
       ~observe:(fun () ->
         Keeper_gate.Observed_partly_refused
@@ -1215,7 +1243,7 @@ let test_auto_judge_defers_a_refused_observe_run () =
   with_auto_judge @@ fun base_path ->
   let stderr = "" in
   let decision =
-    Keeper_gate.decide
+    decide_execute
       ~keeper_always_allow:false
       ~observe:(fun () ->
         Keeper_gate.Observed_refused
@@ -1249,7 +1277,7 @@ let test_auto_judge_defers_a_refused_observe_run () =
    this stage: the judge, never an unboxed run. *)
 let test_auto_judge_defers_when_no_box_can_be_built () =
   with_auto_judge @@ fun base_path ->
-  Keeper_gate.decide
+  decide_execute
     ~keeper_always_allow:false
     ~observe:(fun () ->
       Keeper_gate.Observation_unavailable
@@ -1264,7 +1292,7 @@ let test_the_box_is_asked_only_after_the_tables_decline () =
   with_auto_judge @@ fun base_path ->
   let never () = fail "the box was asked for a request the tables already answered" in
   (match
-     Keeper_gate.decide
+     decide_execute
        ~keeper_always_allow:false
        ~observe:never
        (gate_request ~sandbox_profile:microvm base_path [ "ls"; "-la" ])
@@ -1275,7 +1303,7 @@ let test_the_box_is_asked_only_after_the_tables_decline () =
    | Keeper_gate.Deferred _ -> fail "table observation was deferred"
    | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> fail "table observation made the queue unavailable");
   match
-    Keeper_gate.decide ~keeper_always_allow:true ~observe:never (boxed_request base_path)
+    decide_execute ~keeper_always_allow:true ~observe:never (boxed_request base_path)
   with
   | Keeper_gate.Allow { source = Keeper_always_allow; _ } -> ()
   | Keeper_gate.Allow { source; _ } ->
@@ -1290,7 +1318,7 @@ let test_the_box_is_asked_only_after_the_tables_decline () =
 let test_auto_judge_defers_remote_ssh_observation_to_the_judge () =
   with_auto_judge @@ fun base_path ->
   match
-    Keeper_gate.decide
+    decide_execute
       ~keeper_always_allow:false
       (gate_request ~sandbox_profile:remote_ssh base_path [ "ls"; "-la" ])
   with
@@ -1327,7 +1355,7 @@ let test_auto_judge_allows_web_fetch_without_queueing () =
 let test_auto_judge_still_defers_writes_to_the_judge () =
   with_auto_judge @@ fun base_path ->
   match
-    Keeper_gate.decide
+    decide_execute
       ~keeper_always_allow:false
       (gate_request ~sandbox_profile:docker base_path [ "rm"; "-rf"; "out" ])
   with
@@ -1355,7 +1383,7 @@ let test_interactive_execute_keeps_durable_mode_authority () =
        ~tool_name:"Execute" ~input with
      | Keeper_tool_approval_policy.Run -> ()
      | Keeper_tool_approval_policy.Ask _ -> fail "duplicate interactive authority held Execute");
-    Keeper_gate.decide ~keeper_always_allow:false
+    decide_execute ~keeper_always_allow:false
       (gate_request ~sandbox_profile:docker base_path argv)
   in
   (match invoke [ "ls" ] with
@@ -1379,7 +1407,7 @@ let test_manual_mode_still_asks_the_human () =
   let config = Workspace.default_config base_path in
   select_workspace config Keeper_gate_mode.Manual;
   match
-    Keeper_gate.decide
+    decide_execute
       ~keeper_always_allow:false
       (gate_request ~sandbox_profile:docker base_path [ "ls" ])
   with

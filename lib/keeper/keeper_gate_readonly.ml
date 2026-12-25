@@ -677,10 +677,9 @@ let classify_costume { Keeper_tooling.Shell_costume.script; startup_file; shell 
   else script
 ;;
 
-(* Classify an already-lowered [Masc_exec.Shell_ir.t] directly without
-   re-parsing the JSON [gate_input] envelope. When the IR is a simple command
-   wearing a shell costume ([sh -c script]), unwrap and classify the script
-   just as [classify_command] does for raw [argv] / [command] JSON. *)
+(* The parsed command is what the dispatcher runs. A simple command wearing a
+   shell costume ([sh -c script], a [command] field) is classified as the
+   script it is. *)
 let classify_command_ir = function
   | Ir.Simple simple as ir ->
     (match
@@ -698,42 +697,6 @@ let classify_command_ir = function
         | None -> classify_ir ir)
      | None -> classify_ir ir)
   | (Ir.Pipeline _ | Ir.Sequence _) as ir -> classify_ir ir
-;;
-
-(* Mirrors [Keeper_tool_execute_runtime.execute_gate_input]: the command
-   lives under the nested [input] as [argv] or [command]. An argv whose
-   program is a shell with [-c] is a command line in an argv costume
-   ([Keeper_tooling.Shell_costume]) and is classified as the line it is,
-   because that is what the dispatcher runs. The sandbox labels at the top
-   level of the envelope, including network mode, are not independent proof of
-   isolation. They are available to the judge and exact approval matching, while
-   mounted filesystem effects still require their normal evaluation. The sandbox decision
-   reads the typed [sandbox_profile] the request carries, never these
-   strings. *)
-let classify_command input =
-  match input with
-  | `Assoc fields ->
-    (match List.assoc_opt "input" fields with
-     | Some (`Assoc inner) ->
-       (match List.assoc_opt "argv" inner with
-        | Some (`List items) ->
-          let strings =
-            List.filter_map
-              (function `String value when value <> "" -> Some value | _ -> None)
-              items
-          in
-          if List.length strings <> List.length items
-          then Needs_observation Unproven_request
-          else
-            (match Keeper_tooling.Shell_costume.of_argv strings with
-             | Some costume -> classify_costume costume
-             | None -> classify_argv strings)
-        | _ ->
-          (match List.assoc_opt "command" inner with
-           | Some (`String command) -> classify_script command
-           | _ -> Needs_observation Unproven_request))
-     | _ -> Needs_observation Unproven_request)
-  | _ -> Needs_observation Unproven_request
 ;;
 
 (* ── network_read ────────────────────────────────────────────────────── *)
@@ -771,14 +734,18 @@ let network_capability_of_gate_input input =
 
 (* A missing/remote profile cannot turn a static command into an unboxed
    observation request. A command-specific reason still survives that
-   profile check, so execution records can say why Git needed the box. *)
-let classify_request_with_shell_ir ~shell_ir ~operation ~sandbox_profile ~input =
+   profile check, so execution records can say why Git needed the box.
+
+   The sandbox labels in [input], including the network mode, are for the
+   judge and for matching an approval. They prove no isolation, and mounted
+   files are written whatever they say, so they are not read here. *)
+let classify_request ~shell_ir ~operation ~sandbox_profile ~input =
   match Keeper_gate_types.replayable_operation operation with
   | Some Keeper_gate_types.Replay_execute ->
     let command_classification =
       match shell_ir with
       | Some ir -> classify_command_ir ir
-      | None -> classify_command input
+      | None -> Needs_observation Unproven_request
     in
     (match command_classification with
      | (Needs_observation _ | Needs_judgment _) as classification -> classification
@@ -803,8 +770,4 @@ let classify_request_with_shell_ir ~shell_ir ~operation ~sandbox_profile ~input 
       | Replay_media_read
       | Replay_code_query )
   | None -> Needs_observation Unproven_request
-;;
-
-let classify_request ~operation ~sandbox_profile ~input =
-  classify_request_with_shell_ir ~shell_ir:None ~operation ~sandbox_profile ~input
 ;;

@@ -1,4 +1,5 @@
 """Exercise the real login helper with isolated synthetic native clients."""
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -146,6 +147,27 @@ class LoginTransportTests(unittest.TestCase):
         transport.send(kind='key', key='eof')
         self.assertEqual(transport.complete()['code'], 0)
         self.assertIn('accepted', transport.output())
+
+    def test_echo_goes_off_without_dropping_unread_output(self):
+        spec = importlib.util.spec_from_file_location('account_login_transport', HELPER)
+        helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(helper)
+        master, slave = os.openpty()
+        self.addCleanup(os.close, slave)
+        self.addCleanup(os.close, master)
+        os.write(slave, b'Paste the code')
+        helper.suppress_echo(slave)
+        self.assertTrue(select.select([master], [], [], 1)[0], 'The output is gone')
+        self.assertEqual(os.read(master, 64), b'Paste the code')
+
+    def test_unread_terminal_output_cannot_block_cancel(self):
+        transport = self.transport(
+            "import os\nprint(os.getpid(), flush=True)\nwhile True:\n os.write(1, b'x' * 4096)\n", 'pty')
+        transport.until(lambda _: '\n' in transport.output())
+        pid = int(transport.output().split()[0])
+        transport.send(kind='cancel')
+        transport.complete('cancelled', timeout=3)
+        self.assert_dead(pid)
 
     def test_pty_reply_bytes_do_not_acknowledge_operator_input(self):
         transport = self.transport(

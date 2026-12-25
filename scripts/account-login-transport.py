@@ -11,7 +11,6 @@ import errno
 import fcntl
 import json
 import os
-import pty
 import select
 import signal
 import struct
@@ -28,10 +27,36 @@ def emit(event, **fields):
     print(json.dumps(dict(event=event, **fields)), flush=True)
 
 
-def suppress_echo(fd):
-    attributes = termios.tcgetattr(fd)
-    attributes[3] &= ~(termios.ECHO | termios.ECHONL)
-    termios.tcsetattr(fd, termios.TCSANOW, attributes)
+def suppress_echo(slave):
+    """Only through the slave: set through the master, macOS drops the output nobody
+    has read yet."""
+    attributes = termios.tcgetattr(slave)
+    echo = termios.ECHO | termios.ECHONL
+    if attributes[3] & echo:
+        attributes[3] &= ~echo
+        termios.tcsetattr(slave, termios.TCSANOW, attributes)
+
+
+def take_terminal():
+    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+
+def has_ended(pid):
+    """Whether the child has ended. It is not reaped, so its PID stays reserved."""
+    if sys.platform != 'darwin':
+        return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+    # On macOS os.waitid came with Python 3.13, and Apple's own Python is 3.9.
+    # A process that has ended can no longer be watched there.
+    queue = select.kqueue()
+    try:
+        watch = select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT)
+        told = queue.control([watch], 1, 0)
+    finally:
+        queue.close()
+    for event in told:
+        if event.flags & select.KQ_EV_ERROR and event.data != errno.ESRCH:
+            raise OSError(event.data, os.strerror(event.data))
+    return bool(told)
 
 
 def kill_group(pid):
@@ -41,17 +66,15 @@ def kill_group(pid):
         pass
     except PermissionError:
         # Darwin reports EPERM for a group containing only its reserved zombie
-        # leader. Keep failures against a still-running leader visible. WNOWAIT
-        # retains the PID reservation until the caller reaps it below.
-        observed = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-        if sys.platform != 'darwin' or observed is None:
+        # leader. Keep failures against a still-running leader visible.
+        if sys.platform != 'darwin' or not has_ended(pid):
             raise
 
 
 def run(argv, size):
     terminal = size is not None
     child = None
-    pid = None
+    master = slave = None
     input_fd = None
     outputs = {}
     interrupted = False
@@ -60,7 +83,7 @@ def run(argv, size):
     input_eof = False
     input_written = 0
     input_ready_at = deque()
-    status = None
+    ended = False
 
     def interrupt(_signum, _frame):
         nonlocal interrupted
@@ -70,44 +93,39 @@ def run(argv, size):
                 for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
         if terminal:
-            pid, master = pty.fork()
-            if pid == 0:
-                try:
-                    # Configure the slave before the client can print a prompt
-                    # or receive a code. Disable newline echo independently.
-                    # The size is the screen the caller reads the output into.
-                    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack('HHHH', *size, 0, 0))
-                    suppress_echo(0)
-                    os.execvpe(argv[0], argv, os.environ)
-                except OSError:
-                    os._exit(127)
+            # Configure the slave before the client can print a prompt or receive
+            # a code. The size is the screen the caller reads the output into.
+            master, slave = os.openpty()
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', *size, 0, 0))
+            suppress_echo(slave)
+            child = subprocess.Popen(argv, stdin=slave, stdout=slave, stderr=slave,
+                                     start_new_session=True, preexec_fn=take_terminal)
             input_fd = master
-            suppress_echo(master)
             outputs[master] = ('terminal', codecs.getincrementaldecoder('utf-8')('replace'))
         else:
             child = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, start_new_session=True)
-            pid = child.pid
             input_fd = child.stdin.fileno()
             outputs = {stream.fileno(): (name, codecs.getincrementaldecoder('utf-8')('replace'))
                        for name, stream in (('stdout', child.stdout), ('stderr', child.stderr))}
         os.set_blocking(input_fd, False)
         while not interrupted:
-            # WNOWAIT reserves the leader's PID until its complete group is gone.
+            # The leader's PID stays reserved until its complete group is gone.
             # This detects a leader exiting while a descendant still holds pipes.
-            if status is None:
-                observed = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-                if observed is not None:
-                    status = observed.si_status if observed.si_code == os.CLD_EXITED else -observed.si_status
-                    kill_group(pid)
-            if status is not None and not outputs:
+            if not ended and has_ended(child.pid):
+                ended = True
+                kill_group(child.pid)
+            if ended and not outputs:
                 break
-            if status is not None:
+            if ended:
                 queued_input.clear()
                 input_ready_at.clear()
             # Transport responsiveness, not an authentication/session deadline.
             writable_input = [input_fd] if input_fd is not None and queued_input else []
             readable, writable, _ = select.select([0, *outputs], writable_input, [], 0.1)
+            # The slave is held open here, so its output has no end of file.
+            if ended and terminal and master not in readable:
+                break
             for fd in readable:
                 if fd == 0:
                     data = os.read(0, 65536)
@@ -122,7 +140,7 @@ def run(argv, size):
                             interrupted = True
                             queued_input.clear()
                             break
-                        if status is not None:
+                        if ended:
                             continue
                         operator_input = True
                         if set(command) == {'kind', 'text'} and command['kind'] == 'text' and isinstance(command['text'], str):
@@ -167,12 +185,18 @@ def run(argv, size):
             if input_fd in writable and queued_input:
                 try:
                     if terminal:
-                        suppress_echo(input_fd)
+                        suppress_echo(slave)
                     written = os.write(input_fd, queued_input)
                     del queued_input[:written]
                     input_written += written
                 except BlockingIOError:
                     pass
+                except termios.error:
+                    # The terminal goes with the client that has just ended.
+                    if not has_ended(child.pid):
+                        raise
+                    queued_input.clear()
+                    input_ready_at.clear()
                 except OSError as error:
                     if error.errno not in (errno.EPIPE, errno.EIO):
                         raise
@@ -186,22 +210,24 @@ def run(argv, size):
             while input_ready_at and input_ready_at[0] <= input_written:
                 input_ready_at.popleft()
                 emit('input_ready')
-        if interrupted:
-            emit('cancelled')
-        else:
-            emit('exited', code=status)
     finally:
-        if pid is not None and pid > 0:
-            kill_group(pid)
-            if child is not None:
-                child.wait()
-                for stream in (child.stdin, child.stdout, child.stderr):
+        if child is not None:
+            kill_group(child.pid)
+        # The master first: closing the slave waits for output that is not read.
+        for fd in (master, slave):
+            if fd is not None:
+                os.close(fd)
+        if child is not None:
+            code = child.wait()
+            for stream in (child.stdin, child.stdout, child.stderr):
+                if stream is not None:
                     stream.close()
-            else:
-                os.waitpid(pid, 0)
-                os.close(input_fd)
         for sig, handler in previous.items():
             signal.signal(sig, handler)
+    if interrupted:
+        emit('cancelled')
+    else:
+        emit('exited', code=code)
 
 
 if __name__ == '__main__':
@@ -218,7 +244,7 @@ if __name__ == '__main__':
         if not command:
             raise ValueError('invalid invocation')
         run(command, size)
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, termios.error, ValueError, TypeError, KeyError):
         # No traceback, argv, input, or provider diagnostics in server logs.
         emit('transport_error')
         sys.exit(1)

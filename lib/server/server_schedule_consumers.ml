@@ -395,7 +395,7 @@ let accept_keeper_wake_with_source
       (Already_pending owner)
   | Ok (Schedule_wake_evidence.Terminal_completed_at (owner, durable_stimulus, evidence)) ->
     accept_terminal ~owner ~durable_stimulus ~evidence Already_acked
-  | Ok (Schedule_wake_evidence.Terminal_cancelled_at (owner, durable_stimulus, _, evidence)) ->
+  | Ok (Schedule_wake_evidence.Terminal_cancelled_at (owner, durable_stimulus, evidence)) ->
     accept_terminal ~owner ~durable_stimulus ~evidence Already_cancelled
   | Ok (Schedule_wake_evidence.Absent_at owner) when not (String.equal owner keeper_name) ->
     retryable_dispatch_failure

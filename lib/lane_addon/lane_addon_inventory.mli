@@ -43,7 +43,11 @@ type inventory_issue = {
   issue_reason : Lane_addon_retained_binding.retained_fault_reason;
 }
 
-type inventory = { instances : inventory_instance list; issues : inventory_issue list }
+type inventory = {
+  instances : inventory_instance list;
+      (** What this process runs, and the saved records that are not detached. *)
+  issues : inventory_issue list;
+}
 
 val read_retained_bindings :
   Lane_addon_instance.manager -> (Lane_addon_retained_binding.retained_reading, string) result
@@ -57,9 +61,6 @@ val is_running : held -> Lane_addon_retained_binding.retained_binding -> bool
 val without_live :
   held:held -> Lane_addon_retained_binding.retained_reading ->
   Lane_addon_retained_binding.retained_reading
-
-val historical :
-  Lane_addon_instance.manager -> (Lane_addon_retained_binding.retained_reading, string) result
 
 val inventory_at_root : root:string -> inventory
 

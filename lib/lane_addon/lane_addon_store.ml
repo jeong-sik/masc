@@ -1476,12 +1476,15 @@ let confirm_bindings_directory t =
   protect (fun () ->
     sync_existing_parent ~sync_parent:sync_parent_directory (Filename.concat t.root bindings_directory);
     Ok ())
+let binding_names directory = protect (fun () ->
+  match Fs_compat.exact_path_kind directory with
+  | Fs_compat.Exact_missing -> Ok []
+  | Fs_compat.Exact_unknown | Fs_compat.Exact_kind _ -> Ok (Fs_compat.read_dir directory |> List.sort String.compare))
+let list_bindings t =
+  Result.map (fun (_ : string list) -> ()) (binding_names (Filename.concat t.root bindings_directory))
 let read_bindings t =
   let directory = Filename.concat t.root bindings_directory in
-  let* names = protect (fun () ->
-    match Fs_compat.exact_path_kind directory with
-    | Fs_compat.Exact_missing -> Ok []
-    | Fs_compat.Exact_unknown | Fs_compat.Exact_kind _ -> Ok (Fs_compat.read_dir directory |> List.sort String.compare)) in
+  let* names = binding_names directory in
   let reading = List.fold_left (fun reading name ->
     if not (Filename.check_suffix name ".json") then reading
     else match read_binding_file (Filename.concat directory name) with

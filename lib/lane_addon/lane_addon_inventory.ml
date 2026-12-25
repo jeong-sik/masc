@@ -79,9 +79,6 @@ let is_running held (binding : Lane_addon_retained_binding.retained_binding) =
   | _ -> false
 let without_live ~held reading =
   { reading with Lane_addon_retained_binding.readable = List.filter (fun binding -> not (is_running held binding)) reading.Lane_addon_retained_binding.readable }
-let historical m =
-  let* reading = read_retained_bindings m in
-  Ok (without_live ~held:(held m) reading)
 (* The record decoder the inventory applies to one retained binding file.
    [recovering] names the instances this process is still cleaning up; it only
    changes the projected phase, never whether a record is read, so it is asked
@@ -141,9 +138,10 @@ let live_instances ~config = Eio_context.run_on_owner_domain (fun () ->
   | None -> []
   | Some m -> List.map live_instance (Lane_addon_instance.entries m))
 (* The stored records are decoded on the thread that read them, as
-   [read_retained_bindings] judges them. What this process holds, its live
-   workers and its cleanups, is then laid over the decoded records on the
-   owner domain. *)
+   [read_retained_bindings] judges them, and the detached ones, nearly all of
+   them, are left there: no declaration waits on a stopped worker
+   ([Lane_addon_application.observe]). What this process holds, its live
+   workers and its cleanups, is then laid over the rest on the owner domain. *)
 let inventory_at_root ~root =
   let decode path json =
     Result.map_error (fun reason ->
@@ -155,11 +153,13 @@ let inventory_at_root ~root =
       (retained_inventory_instance path json) in
   let stored, decoded = Lane_addon_instance.offload (fun () ->
     let stored = Lane_addon_store.binding_inventory ~root in
-    stored, List.map (fun (path,json) ->
+    stored, List.filter_map (fun (path,json) ->
       let named = match json with
         | `Assoc fields -> Result.to_option (Lane_addon_json.text fields "instance_id")
         | _ -> None in
-      named, decode (Some path) json) stored.records) in
+      match decode (Some path) json with
+      | Ok instance when (instance ~recovering:(Fun.const false)).phase = Detached -> None
+      | (Ok _ | Error _) as record -> Some (named, record)) stored.records) in
   let manager = Hashtbl.find_opt Lane_addon_instance.managers root in
   let live = match manager with
     | None -> []

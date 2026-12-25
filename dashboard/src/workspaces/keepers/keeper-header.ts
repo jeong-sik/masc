@@ -15,7 +15,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { useFocusScope } from '../../../design-system/headless-react/use-focus-scope'
+import { useFocusScope } from '../../lib/use-focus-scope'
 import {
   activeWorkspaceId,
   authSession,

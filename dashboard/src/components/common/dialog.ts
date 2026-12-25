@@ -4,7 +4,7 @@ import {
   createContext, useContext, useEffect, useEffectEvent, useRef, useState,
   type ReactNode, type RefObject, type SyntheticEvent,
 } from 'react'
-import { useFocusScope } from '../../../design-system/headless-react/use-focus-scope'
+import { useFocusScope } from '../../lib/use-focus-scope'
 
 interface DialogOverlayProps {
   labelledBy: string

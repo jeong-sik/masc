@@ -9,7 +9,7 @@ import {
   type SyntheticEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react'
-import { useFocusScope } from '../../../design-system/headless-react/use-focus-scope'
+import { useFocusScope } from '../../lib/use-focus-scope'
 import {
   fetchConfigSchemaApi,
   patchOpForField,

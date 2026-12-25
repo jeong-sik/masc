@@ -59,13 +59,11 @@
 dashboard/design-system/
 ├─ README.md                 ← this overview
 ├─ SPEC.md                   ← canonical specification (tokens, themes, ARIA, Pattern Atlas, copy glossary)
-├─ tokens/
-│  ├─ source.ts              ← SSOT: raw + semantic + themes
-│  ├─ build.ts               ← codegen driver (`pnpm --dir dashboard tokens:build`)
-│  ├─ source.test.ts         ← token names are valid and unique
-│  └─ build/tokens.json      ← generated DTCG 2025.10 artifact
-├─ headless-core/            ← framework-agnostic FocusScope, KeyboardShortcutManager, LayeredOverlay
-└─ headless-react/           ← React hook adapters (`useFocusScope`, `useKeyboardShortcut`, `useLayeredOverlay`)
+└─ tokens/
+   ├─ source.ts              ← SSOT: raw + semantic + themes
+   ├─ build.ts               ← codegen driver (`pnpm --dir dashboard tokens:build`)
+   ├─ source.test.ts         ← token names are valid and unique
+   └─ build/tokens.json      ← generated DTCG 2025.10 artifact
 ```
 
 Consuming generated CSS artifact:

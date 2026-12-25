@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 //
-// Tests for headless-react/useFocusScope. Verifies the React-side
+// Tests for useFocusScope. Verifies the React-side
 // lifecycle wiring (mount → activate, unmount → deactivate, active
 // toggle → re-activate) on top of the unit-tested FocusScope core.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render } from '@testing-library/react'
-import { html } from '../../src/lib/html'
+import { html } from './html'
 import { useRef, useEffect } from 'react'
 import { useFocusScope } from './use-focus-scope'
 

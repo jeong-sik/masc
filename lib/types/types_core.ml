@@ -808,72 +808,69 @@ let task_compact_to_yojson t =
   | _ -> `Assoc base
 
 let task_of_yojson json =
-  let req key = Json_util.get_string_with_default json ~key ~default:"" in
-  let opt key = Json_util.get_string json key in
-  let member key = Json_util.assoc_member_opt key json in
-  let m key = Option.value ~default:`Null (Json_util.assoc_member_opt key json) in
-  try
-    let id = req (row_key Id) in
-    let title = req (row_key Title) in
-    let description = opt (row_key Description) |> Option.value ~default:"" in
-    let priority = Json_util.get_int json (row_key Priority) |> Option.value ~default:3 in
-    let files = Json_util.get_string_list json (row_key Files) in
-    let created_at = req (row_key Created_at) in
-    let created_by = opt (row_key Created_by) in
-    (* The predecessor link is optional. *)
-    let predecessor_task_id = opt (row_key Predecessor_task_id) in
-    let contract_result =
-      match member (row_key Contract) with
-      | None | Some `Null -> Ok None
-      | Some contract_json ->
-        Result.map Option.some (task_contract_of_yojson contract_json)
-    in
-    let execution_links_result =
-      match member (row_key Execution_links) with
-      | None -> Ok no_execution_links
-      | Some links_json -> task_execution_links_of_yojson links_json
-    in
-    (* A present value the decoder refuses stays on the task as
-       [Handoff_unreadable], so the next backlog write keeps it (#38219). *)
-    let handoff_context = match m (row_key Handoff_context) with
-      | `Null -> None
-      | handoff_json -> Some (stored_handoff_context_of_yojson handoff_json)
-    in
-    let cycle_count = Json_util.get_int json (row_key Cycle_count) |> Option.value ~default:0 in
-    (* A Task without the key has no such rejection; a value that does not
-       read refuses the Task, so no chain is read short. *)
-    let flaw_rejections_result =
-      match member (row_key Flaw_rejections) with
-      | None -> Ok []
-      | Some rows_json -> Flaw_rejection.list_of_yojson rows_json
-    in
-    match
-      contract_result, execution_links_result, flaw_rejections_result,
-      task_status_of_yojson json
-    with
-    | Ok contract, Ok execution_links, Ok flaw_rejections, Ok task_status ->
-        Ok
-            {
-              id;
-              title;
-              description;
-              task_status;
-              priority;
-              files;
-              created_at;
-              created_by;
-              predecessor_task_id;
-              contract;
-              execution_links;
-              handoff_context;
-              cycle_count;
-              flaw_rejections;
-            }
-    | Error error, _, _, _ -> Error ("task.contract corrupt: " ^ error)
-    | _, Error error, _, _ -> Error ("task.execution_links corrupt: " ^ error)
-    | _, _, Error error, _ -> Error ("task.flaw_rejections corrupt: " ^ error)
-    | _, _, _, Error error -> Error error
-  with e -> Error (Printexc.to_string e)
+  let open Result.Syntax in
+  let read decode key =
+    decode json (row_key key)
+    |> Result.map_error (fun detail -> "task: " ^ detail)
+  in
+  let corrupt key = Result.map_error (Printf.sprintf "task.%s corrupt: %s" (row_key key)) in
+  let member key = Json_util.assoc_member_opt (row_key key) json in
+  let* id = read Json_decode_fields.required_string_field Id in
+  let* title = read Json_decode_fields.required_string_field Title in
+  let* description = read Json_decode_fields.required_string_field Description in
+  let* priority = read Json_decode_fields.required_int_field Priority in
+  let* files = read Json_decode_fields.require_string_list Files in
+  let* created_at = read Json_decode_fields.required_string_field Created_at in
+  let* created_by = read Json_decode_fields.optional_string_field Created_by in
+  let* predecessor_task_id =
+    read Json_decode_fields.optional_string_field Predecessor_task_id
+  in
+  let* contract =
+    match member Contract with
+    | None | Some `Null -> Ok None
+    | Some contract_json ->
+      task_contract_of_yojson contract_json |> Result.map Option.some |> corrupt Contract
+  in
+  let* execution_links =
+    match member Execution_links with
+    | None -> Ok no_execution_links
+    | Some links_json -> task_execution_links_of_yojson links_json |> corrupt Execution_links
+  in
+  (* A present value the decoder refuses stays on the task as
+     [Handoff_unreadable], so the next backlog write keeps it (#38219). *)
+  let handoff_context =
+    match member Handoff_context with
+    | None | Some `Null -> None
+    | Some handoff_json -> Some (stored_handoff_context_of_yojson handoff_json)
+  in
+  (* The encoder leaves a zero count out. *)
+  let* cycle_count =
+    read Json_decode_fields.optional_int_field Cycle_count
+    |> Result.map (Option.value ~default:0)
+  in
+  (* A Task without the key has no such rejection; a value that does not
+     read refuses the Task, so no chain is read short. *)
+  let* flaw_rejections =
+    match member Flaw_rejections with
+    | None -> Ok []
+    | Some rows_json -> Flaw_rejection.list_of_yojson rows_json |> corrupt Flaw_rejections
+  in
+  let+ task_status = task_status_of_yojson json in
+  { id
+  ; title
+  ; description
+  ; task_status
+  ; priority
+  ; files
+  ; created_at
+  ; created_by
+  ; predecessor_task_id
+  ; contract
+  ; execution_links
+  ; handoff_context
+  ; cycle_count
+  ; flaw_rejections
+  }
 
 (** Message - broadcast or direct *)
 type message_mention_delivery =

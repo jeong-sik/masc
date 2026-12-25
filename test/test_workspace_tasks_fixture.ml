@@ -152,6 +152,16 @@ let archive_rows config =
   | _ -> Alcotest.fail "the archive is not an object"
 ;;
 
+(* The ids in the archive, in the order of its rows. No archive holds none. *)
+let archive_ids config =
+  match Workspace_utils_ops.read_json_doc config (archive_file config) with
+  | Ok None -> []
+  | Ok (Some json) ->
+    Yojson.Safe.Util.(
+      json |> member "tasks" |> to_list |> List.map (fun row -> row |> member "id" |> to_string))
+  | Error error -> Alcotest.fail (Workspace_utils_ops.json_doc_error_to_string error)
+;;
+
 (* The single archive row with [id], decoded as the Task it has to be. *)
 let archived_task config id =
   match

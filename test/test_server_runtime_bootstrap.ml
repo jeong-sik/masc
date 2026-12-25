@@ -5521,19 +5521,26 @@ let test_periodic_task_gc_archives_only_stale_terminal_tasks () =
     let backlog_ids =
       List.map (fun (t : Types.task) -> t.id) (Workspace.read_backlog config).tasks
     in
-    let archive_ids = Workspace.read_archive_task_ids config in
+    let archive_ids =
+      Yojson.Safe.Util.(
+        Workspace_utils_ops.read_json config
+          (Workspace_utils_paths_backend.archive_path config)
+        |> member "tasks"
+        |> to_list
+        |> List.map (fun row -> row |> member "id" |> to_string))
+    in
     Alcotest.(check bool) "stale done task left the live backlog"
       false (List.mem "task-701" backlog_ids);
     Alcotest.(check bool) "stale done task reached the archive"
-      true (List.mem 701 archive_ids);
+      true (List.mem "task-701" archive_ids);
     Alcotest.(check bool) "recent completion stays in the live backlog"
       true (List.mem "task-702" backlog_ids);
     Alcotest.(check bool) "recent completion is not archived"
-      false (List.mem 702 archive_ids);
+      false (List.mem "task-702" archive_ids);
     Alcotest.(check bool) "old non-terminal task stays in the live backlog"
       true (List.mem "task-703" backlog_ids);
     Alcotest.(check bool) "old non-terminal task is never archived"
-      false (List.mem 703 archive_ids);
+      false (List.mem "task-703" archive_ids);
     Alcotest.(check bool) "old message survives the task-only pass"
       true (Sys.file_exists sentinel))
 ;;

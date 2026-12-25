@@ -201,9 +201,12 @@ let test_claim_task_r_refuses_finished_work () =
          List.iter
            (fun agent_name ->
               match Workspace.claim_task_r config ~agent_name ~task_id:"task-001" () with
-              | Error _ ->
+              | Error (Masc_domain.Task (Masc_domain.Task_error.InvalidState _)) ->
                 Alcotest.(check bool) (agent_name ^ ": the status is kept") true
                   ((task_by_id config "task-001").task_status = task_status)
+              | Error error ->
+                Alcotest.failf "%s was refused for another reason: %s" agent_name
+                  (Masc_domain.show_masc_error error)
               | Ok _ -> Alcotest.failf "%s claimed finished work" agent_name)
            [ "bob"; "alice" ])
       [ done_status "alice"

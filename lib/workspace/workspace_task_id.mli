@@ -6,21 +6,10 @@
 
 open Masc_domain
 
-(** Parse a [task-N] identifier into its integer suffix after trimming
-    surrounding whitespace. A padded stored id still reserves its number.
-    Returns [None] when the string does not match the [task-N] form
-    (missing prefix, empty suffix, or non-integer suffix). *)
-val task_id_to_int : string -> int option
-
 (** Keep only candidates with one canonical row in this snapshot. A repeated
     ID or a padded alias excludes that ID regardless of owner or status.
     No storage read. The result is in ascending ID order. *)
 val unique_task_ids_in : candidates:string list -> task list -> string list
-
-(** Read every task id stored in [tasks-archive.json] under the
-    config's base path.  Returns an empty list when the archive
-    file does not exist. *)
-val read_archive_task_ids : Workspace_utils_backend_setup.config -> int list
 
 val read_archived_task_r :
   Workspace_utils_backend_setup.config -> task_id:string ->
@@ -58,14 +47,6 @@ val read_archived_task_status_r :
 val append_archive_tasks :
   Workspace_utils_backend_setup.config -> task list -> (unit, string) result
 
-(** Non-terminal tasks currently sitting in [tasks-archive.json] — obligations a
-    buggy GC pass stranded. An [AwaitingVerification] obligation must remain in
-    the live backlog for an authority verdict. Read-only; pair with {!drop_archive_tasks}
-    after the live backlog has been rewritten so a crash between the two cannot
-    lose the task.  Unparseable entries are skipped. *)
-val read_orphaned_nonterminal_tasks :
-  Workspace_utils_backend_setup.config -> task list
-
 type archive_gc_inputs =
   { orphan_candidates : task list
   ; live_task_ids : Workspace_backlog.Task_id_set.t
@@ -79,8 +60,8 @@ type archive_gc_inputs =
     Repeated or invalid ids, deletion receipts and approvals awaiting
     delivery prevent a stale obligation from becoming active again.
     [withheld_open_ids] keeps every possible message reference on disputed
-    open rows. A single canonical copy in each store is normal during
-    crash recovery. *)
+    open rows and on rows that do not read as a Task. A single canonical copy
+    in each store is normal during crash recovery. *)
 val read_archive_for_gc :
   Workspace_utils_backend_setup.config -> backlog:backlog ->
   (archive_gc_inputs, string) result

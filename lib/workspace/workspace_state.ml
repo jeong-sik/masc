@@ -9,7 +9,7 @@
     Extracted owner modules:
     - Workspace_bootstrap: default_workspace_state, reconcile_message_seq
     - Workspace_identity: generate_session_id, get_hostname, get_tty, resolve_agent_name
-    - Workspace_task_id: task_id_to_int, archive management, next_task_number
+    - Workspace_task_id: archive management, next_task_number
     - Workspace_backlog: read_backlog, write_backlog
     - Workspace_broadcast: broadcast, emit_message_activity *)
 

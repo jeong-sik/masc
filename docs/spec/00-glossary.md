@@ -3204,7 +3204,7 @@ status: reference
   백로그 활성 Task, 삭제 영수증(`task_deletion_receipts`), 아카이브, 이벤트 원장 4개 소스의
   최댓값에 1을 더해 이전 생애주기와의 ID 충돌(aliasing)을 방지한다.
   아카이브 변경 트랜잭션인 추가(`append_archive_tasks`의 읽기·병합·쓰기) 및 삭제(`drop_archive_tasks`)는
-  `with_file_lock` 잠금 아래에서 수행되어 병행 변경 시 손실을 막으며(단순 조회인 `read_archive_entries`
+  `with_file_lock` 잠금 아래에서 수행되어 병행 변경 시 손실을 막으며(단순 조회인 `read_archive_entries_r`
   및 Candle 정산 조회는 잠금 없이 읽음), 아카이브 항목 삭제(`drop_archive_tasks`) 시 `id` 필드가 없는
   항목은 조용히 버리지 않고 보존한다.
   → [Workspace_task_id](../../lib/workspace/workspace_task_id.mli) ·
@@ -3221,7 +3221,7 @@ status: reference
   생애주기를 보존하기 위해 아카이브 대상에서 원천 배제된다 — 특히 판정을 기다리는 의무인
   `AwaitingVerification`은 완료 권위(Completion Authority)가 실시간으로 판정을 내려야 하므로
   백로그에 반드시 남아야 한다. 아카이브 내에 비종결 Task가 잔류하는 비정상 격리가 발견되면
-  백로그에 먼저 복원한 후 아카이브에서 제거하는 자가 치유(self-healing, `read_orphaned_nonterminal_tasks`
+  백로그에 먼저 복원한 후 아카이브에서 제거하는 자가 치유(self-healing, `read_archive_for_gc`
   및 `drop_archive_tasks`)를 함께 수행하여 비종결 Task의 영구 유실을 방지한다.
   → [Workspace_gc](../../lib/workspace/workspace_gc.mli) ·
   [Workspace_task_id](../../lib/workspace/workspace_task_id.mli)

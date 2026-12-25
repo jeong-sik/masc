@@ -23,7 +23,6 @@ type t = private
   ; requires_api_key : bool
   ; auth : auth
   ; default_model : string option
-    (** Explicit total deadline for one discovery HTTP request. *)
   ; max_context : int option
   ; capabilities : capabilities option
     (** [None] is an explicitly models-only provider: inspect the selected exact

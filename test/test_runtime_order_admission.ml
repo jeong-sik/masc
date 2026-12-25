@@ -114,6 +114,12 @@ provider_name = "cloud"
 max_context_tokens = 131072
 
 [[models]]
+model_id = "seeing"
+provider_name = "cloud"
+supports_image_input = true
+max_context_tokens = 131072
+
+[[models]]
 model_id = "unthinking"
 provider_name = "cloud"
 supports_reasoning = false
@@ -1020,6 +1026,58 @@ let test_a_save_answers_for_the_accounts_it_calls () =
       (config [ hosted_by_both; short ] ^ miswritten ^ native))
 ;;
 
+(* A seat calls the first of its accounts that is on, and a job those that take
+   jobs. The others answer nothing there, and what is wrong with them stops no
+   change. *)
+let test_a_place_answers_for_the_accounts_it_calls () =
+  let seat accounts =
+    Printf.sprintf
+      "\n[runtime.media]\n\
+       vision_reader = { service = \"cloud\", model = \"seeing\", accounts = [%s] }\n"
+      accounts
+  in
+  with_file (fun ~path ~write ->
+    write (config [ short ] ^ miswritten ^ native ^ seat {|"cloud", "cloud-two"|});
+    (match Runtime.init_default_degraded_report ~config_path:path with
+     | Error error -> failf "a seat kept the server down: %s" error
+     | Ok () ->
+       (match Runtime.steps_passed_over () with
+        | [ Runtime_config_error.Step_refused
+              { place = Runtime_schema.Seat Reads_images
+              ; fault = Account_unbuildable { account; reason = _ }
+              ; index = _
+              ; step = _
+              }
+          ] -> check string "the seat has nobody without it" "cloud" account
+        | refusals ->
+          failf
+            "the seat was taken for one that answers: %s"
+            (Runtime_config_error.lines_of_errors
+               (List.map Runtime_config_error.error_of_order_refusal refusals))));
+    let saved label ~accounts place =
+      let on_disk = config [ short ] ^ accounts in
+      write on_disk;
+      match Runtime_config_commit.validate_config_text ~runtime_config_path:path (on_disk ^ place) with
+      | Ok () -> ()
+      | Error detail -> failf "%s: %s" label detail
+    in
+    saved
+      "a seat whose first account answers"
+      ~accounts:(miswritten ^ native)
+      (seat {|"cloud-two", "cloud"|});
+    saved
+      "a job, beside an account that takes none"
+      ~accounts:
+        (miswritten
+         ^ account
+             "cloud-two"
+             "ollama-http"
+             "https://cloud.invalid"
+             ~lines:"catalog-provider = \"cloud\"\nexact-body-timeout-s = 600.0\n"
+         ^ "[runtime.services.cloud]\naccounts = [\"cloud-two\", \"cloud\"]\n")
+      (Printf.sprintf "\n[runtime.exact_output_lanes.librarian_exact]\nsteps = [{ %s }]\n" hosted))
+;;
+
 (* An account at Vertex that goes by a name of its own runs the models the
    catalog lists for Google's API. *)
 let vertex =
@@ -1499,6 +1557,9 @@ let () =
         ; case
             "a save answers for the accounts it calls"
             test_a_save_answers_for_the_accounts_it_calls
+        ; case
+            "a place answers for the accounts it calls"
+            test_a_place_answers_for_the_accounts_it_calls
         ; case
             "a step that did not run keeps no change out"
             test_a_step_that_did_not_run_keeps_no_change_out

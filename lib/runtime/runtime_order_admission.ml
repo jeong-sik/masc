@@ -129,7 +129,9 @@ type judged =
   { place : step_place
   ; index : int
   ; step : order_step
-  ; asked_for : string list  (** The runtimes the step makes. *)
+  ; asked_for : string list
+    (** The runtimes the verdict is about: those of every account of the step
+        where the step itself is at fault, and otherwise those its place calls. *)
   ; unmade : unmade list  (** The accounts that cannot be called for it. *)
   ; verdict : verdict
   }
@@ -162,23 +164,45 @@ let faults_at_account config provider call step =
   step_faults ~snapshot config ~knows:(knows ~snapshot config) ~unmade:[] [ provider, call ] step
 ;;
 
+(* The accounts of a step that its place calls: an order walks them all, a job
+   those that take jobs, and a seat the first that is on. One that the place
+   does not call is no fault of it, and answers nothing there. *)
+let calls_from (config : config) place calls =
+  let among runtime_ids =
+    List.filter (fun (call : step_call) -> List.mem call.runtime_id runtime_ids) calls
+  in
+  match place with
+  | Order (_ : string) -> calls
+  | Seat seat -> among (Option.to_list (runtime_of_seat config.media seat))
+  | Job owner ->
+    among
+      (List.concat_map
+         (fun (job : exact_output_lane_decl) ->
+            if equal_exact_lane_owner job.owner owner then job.slot_ids else [])
+         config.exact_output_lane_decls)
+;;
+
 let judged_steps ~snapshot ~dropped (config : config) (runtimes : Runtime_instance.t list) =
   let knows = knows ~snapshot config in
+  let runtime_ids = List.map (fun (call : step_call) -> call.runtime_id) in
+  let made_of calls =
+    let runtime_ids = runtime_ids calls in
+    List.filter (fun (runtime : Runtime_instance.t) -> List.mem runtime.id runtime_ids) runtimes
+  in
+  let call_of (runtime : Runtime_instance.t) =
+    runtime.provider, Validation.call_of_runtime runtime
+  in
   let of_step place index ({ step; calls; start = _ } : answered_step) =
-    let asked_for = List.map (fun (call : step_call) -> call.runtime_id) calls in
-    let unmade = List.filter_map (unmade_of ~dropped) calls in
-    let made =
-      List.filter (fun (runtime : Runtime_instance.t) -> List.mem runtime.id asked_for) runtimes
+    let called = calls_from config place calls in
+    let unmade = List.filter_map (unmade_of ~dropped) called in
+    let faults =
+      step_faults ~snapshot config ~knows ~unmade (List.map call_of (made_of calls)) step
     in
-    let calls =
-      List.map
-        (fun (runtime : Runtime_instance.t) -> runtime.provider, Validation.call_of_runtime runtime)
-        made
-    in
+    let asked_for = runtime_ids (if List.is_empty faults then called else calls) in
     let verdict =
-      match step_faults ~snapshot config ~knows ~unmade calls step, made, unmade with
+      match faults, made_of called, unmade with
       | [], [], [] -> Silent
-      | [], _ :: _, _ ->
+      | [], (_ :: _ as made), _ ->
         (match List.find_map (Runtime_step_fitness.unfit place) made with
          | Some unfit -> Unfit unfit
          | None -> Answers)

@@ -743,6 +743,76 @@ let test_an_owner_mention_cable_names_its_channels () =
   | Error other -> Alcotest.fail (save_error_text other)
   | Ok () -> Alcotest.fail "a person's Keeper took the cable"
 
+(* The patch of the tests below: a judge, and cables from a Keeper's tool calls
+   into their run. *)
+let calls_head = "[patch]\nname = \"calls\"\n"
+let of_an_operator = "operator_authority = true\n"
+let judged_by_check = "judge = \"check\"\n"
+let call_judge = "[[judges]]\nid = \"check\"\ninstructions = \"Read the call.\"\n"
+
+let call_cable ?(id = "calls") ?(from = "keeper:imp.out.tool_input")
+    ?(to_ = "keeper:imp.in.tool_run") lines =
+  Printf.sprintf "[[cables]]\nid = %S\nfrom = %S\nto = %S\n%s" id from to_ lines
+
+let read_calls ?(id = "calls") text =
+  must_parse_patch ~id (calls_head ^ of_an_operator ^ text)
+
+let calls_refused label text =
+  Alcotest.(check bool) label true
+    (Result.is_error (Patchbay_toml.parse_toml ~id:"calls" (calls_head ^ text)))
+
+(* A cable from out.tool_input always says who judges the calls, and no other
+   cable does (RFC a-patch-chooses-what-sits-in-an-agent-core-hook §2.3). *)
+let test_a_tool_input_cable_names_its_judge () =
+  let doc = read_calls (call_judge ^ call_cable judged_by_check) in
+  Alcotest.(check (list (option string)))
+    "the cable names its judge" [ Some "check" ]
+    (List.map
+       (fun (cable : Patchbay_signal.cable) ->
+         Option.map Patchbay_first_class.slug_to_string
+           (Patchbay_first_class.tool_judge cable.from_jack))
+       doc.cables);
+  Alcotest.(check bool) "the judge is written back" true
+    (must_parse_patch ~id:"calls" (Patchbay_toml.to_toml_string doc) = doc);
+  let unnamed = read_calls (call_cable "judge = \"\"\n") in
+  Alcotest.(check bool) "a cable that names no judge reads back as it is" true
+    (must_parse_patch ~id:"calls" (Patchbay_toml.to_toml_string unnamed) = unnamed);
+  calls_refused "a cable that does not say who judges"
+    (of_an_operator ^ call_judge ^ call_cable "");
+  calls_refused "a judge that is not an id"
+    (of_an_operator ^ call_cable "judge = \"Check\"\n");
+  calls_refused "a walk as the reader of a tool call"
+    (of_an_operator ^ call_cable "review = \"check\"\n");
+  calls_refused "two readers"
+    (of_an_operator ^ call_judge ^ call_cable (judged_by_check ^ "review = \"check\"\n"));
+  calls_refused "a judge on a guest's answer"
+    (of_an_operator ^ call_judge
+    ^ call_cable ~from:"keeper:imp.out.connector_answer"
+        ~to_:"keeper:imp.in.connector_reply" judged_by_check);
+  calls_refused "a judge on another cable"
+    (of_an_operator ^ call_judge
+    ^ call_cable ~from:"keeper:imp.out.turn_closed" ~to_:"keeper:imp.in.inbox"
+        judged_by_check);
+  calls_refused "a patch without operator authority"
+    (call_cable "judge = \"\"\n")
+
+(* No Gate follows the cable yet, so no save writes one that would do nothing. *)
+let test_a_tool_cable_nothing_follows_is_not_saved () =
+  let doc = read_calls (call_judge ^ call_cable judged_by_check) in
+  with_temp_dir (fun config_root ->
+      match
+        Patchbay_toml.save_atomic ~receiver ~config_root
+          ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator"))
+          ~existing:None
+          ~group_members:(fun (_ : Patchbay_first_class.slug) -> [])
+          ~is_operator_keeper:(String.equal "imp")
+          doc
+      with
+      | Error (Patchbay_toml.Save_unproduced_cables [ { cable_id; from_jack = _ } ]) ->
+          Alcotest.(check string) "the save names the cable" "calls" cable_id
+      | Error other -> Alcotest.fail (save_error_text other)
+      | Ok () -> Alcotest.fail "a cable nothing follows was saved")
+
 (* A cable from out.connector_answer says who reviews the answer, by a walk id or
    "" for no one, and no other cable does. The patch writes back what it read. *)
 let test_a_guest_answer_cable_names_its_reviewer () =
@@ -1301,7 +1371,12 @@ let test_a_cable_as_the_walk_law_reads_it () =
     (Patch_walk_laws.To_connector_reply imp_guests)
     (read ~from_owner:keeper_imp
        ~from_port:(Patchbay_first_class.Out_connector_answer { review = Some guest })
-       ~to_target:keeper_imp ~to_port:Patchbay_first_class.In_connector_reply)
+       ~to_target:keeper_imp ~to_port:Patchbay_first_class.In_connector_reply);
+  expect "a tool call is no walk's and no guest's"
+    Patch_walk_laws.From_other Patch_walk_laws.To_other
+    (read ~from_owner:keeper_imp
+       ~from_port:(Patchbay_first_class.Out_tool_input { judge = Some guest })
+       ~to_target:keeper_imp ~to_port:Patchbay_first_class.In_tool_run)
 
 (* Two patches declare a walk of the same name, and each sends its answer to
    its own Keeper. An answer the first patch's walk made goes through the
@@ -1406,6 +1481,10 @@ let suites =
             test_saving_holds_the_guest_path_to_its_laws
       ; Alcotest.test_case "a guest answer cable names its reviewer" `Quick
             test_a_guest_answer_cable_names_its_reviewer
+      ; Alcotest.test_case "a tool-input cable names its judge" `Quick
+            test_a_tool_input_cable_names_its_judge
+      ; Alcotest.test_case "a tool cable nothing follows is not saved" `Quick
+            test_a_tool_cable_nothing_follows_is_not_saved
       ; Alcotest.test_case "a patch with walks is an Operator's" `Quick
             test_a_patch_with_walks_is_an_operators
       ; Alcotest.test_case "approval diagnostics follow the current posture" `Quick

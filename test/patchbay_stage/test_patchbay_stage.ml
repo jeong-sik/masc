@@ -1029,6 +1029,10 @@ let test_walk_jacks () =
   Alcotest.(check bool)
     "in.run requires operator authority" true
     (FC.requires_operator_authority_in_port FC.In_walk_run);
+  Alcotest.(check (pair bool bool))
+    "both ends of a tool cable require operator authority" (true, true)
+    ( FC.requires_operator_authority_out_port (FC.Out_tool_input { judge = None }),
+      FC.requires_operator_authority_in_port FC.In_tool_run );
   (match
      FC.validate_cable_payload_refs (out_exn "keeper:k.out.turn_closed") run
    with

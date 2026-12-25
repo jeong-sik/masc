@@ -264,6 +264,10 @@ type out_port =
      its cable names lives here, so no other cable has a place to name one
      (RFC connector-requests-and-human-approval §3.6, §3.10). *)
   | Out_connector_answer of { review : slug option }
+  (* A tool call of the Keeper at the Gate, before it runs. Its cable names the
+     judge that reads it (RFC
+     a-patch-chooses-what-sits-in-an-agent-core-hook §2.3). *)
+  | Out_tool_input of { judge : slug option }
   | Out_approval_requested
   | Out_approval_approved
   | Out_approval_rejected
@@ -314,6 +318,7 @@ let out_port_to_string = function
   | Out_connector_message -> "connector_message"
   | Out_owner_mention -> "owner_mention"
   | Out_connector_answer _ -> "connector_answer"
+  | Out_tool_input _ -> "tool_input"
   | Out_approval_requested -> "approval_requested"
   | Out_approval_approved -> "approval_approved"
   | Out_approval_rejected -> "approval_rejected"
@@ -451,10 +456,11 @@ let produced_ref_kinds = function
   | Out_walk_answered -> [ Walk_result_ref ]
   | Out_walk_blocked | Out_walk_failed -> []
   (* A connector message and a turn's answer to a channel are no stored revision
-     a pointer could name. The host follows their cables itself, once for
-     each message and answer, and no cable delivers them (RFC
+     a pointer could name, and neither is a tool call that has not run. The host
+     follows their cables itself, once for each, and no cable delivers them (RFC
      connector-requests-and-human-approval §3.1). *)
-  | Out_connector_message | Out_owner_mention | Out_connector_answer _ -> []
+  | Out_connector_message | Out_owner_mention | Out_connector_answer _
+  | Out_tool_input _ -> []
   (* Every end points at its run in the record of check runs. A deliberation
      reads the run there. *)
   | Out_check_passed | Out_check_failed | Out_check_stopped
@@ -486,6 +492,7 @@ type in_port =
   | In_walk_run
   | In_connector_turn
   | In_connector_reply
+  | In_tool_run
 [@@deriving eq, ord]
 
 let in_port_to_string = function
@@ -501,6 +508,7 @@ let in_port_to_string = function
   | In_walk_run -> "run"
   | In_connector_turn -> "connector_turn"
   | In_connector_reply -> "connector_reply"
+  | In_tool_run -> "tool_run"
 
 type port_authority =
   | Any_patch
@@ -510,8 +518,11 @@ type port_authority =
 let port_authority = function
   (* A walk runs a Keeper's persona and runtime on the event, as an add-on
      action or a deliberation acts on it (RFC
-     a-patch-cable-runs-a-named-keeper-walk §3.10). *)
-  | In_addon_act _ | In_fusion_deliberate | In_walk_run -> Operator_patch
+     a-patch-cable-runs-a-named-keeper-walk §3.10). A cable into a call's run
+     lets a judge answer where the operator's Gate would (RFC
+     a-patch-chooses-what-sits-in-an-agent-core-hook §2.3). *)
+  | In_addon_act _ | In_fusion_deliberate | In_walk_run | In_tool_run ->
+      Operator_patch
   (* A connector turn lets a person outside masc open the Keeper's turn, and a
      connector reply speaks for the Keeper to that person. Whose Keeper it is
      decides both (RFC connector-requests-and-human-approval
@@ -531,11 +542,6 @@ let requires_operator_authority_in_port port =
   | Operator_patch -> true
   | Vouching_patch | Any_patch -> false
 
-(* A colleague's post wakes the Keeper, and an observed post wakes an
-   operator's Keeper only (RFC a-cable-brings-the-posts-that-call-the-owner
-   D3). *)
-let requires_operator_authority_out_port port = equal_out_port port Out_owner_mention
-
 let required_refs_of_in_port = function
   | In_group_route_owner -> Req_all_of [ Task_ref ]
   (* A walk reads the record its event points at, as a deliberation does. *)
@@ -548,7 +554,8 @@ let required_refs_of_in_port = function
   | In_addon_act _
   | In_utility_trigger
   | In_connector_turn
-  | In_connector_reply ->
+  | In_connector_reply
+  | In_tool_run ->
       Req_any
 
 type wake_mode =
@@ -621,9 +628,11 @@ let parse_out_port_for_owner owner port_raw =
         | "turn_closed" -> Ok Out_turn_closed
         | "connector_message" -> Ok Out_connector_message
         | "owner_mention" -> Ok Out_owner_mention
-        (* A cable's [review] line names the reviewer; the address names
-           none ({!with_connector_review}). *)
+        (* A cable's [review] line names the reviewer and its [judge] line the
+           judge; the address names none ({!with_connector_review},
+           {!with_tool_judge}). *)
         | "connector_answer" -> Ok (Out_connector_answer { review = None })
+        | "tool_input" -> Ok (Out_tool_input { judge = None })
         | "approval_requested" -> Ok Out_approval_requested
         | "approval_approved" -> Ok Out_approval_approved
         | "approval_rejected" -> Ok Out_approval_rejected
@@ -756,6 +765,12 @@ let parse_out_port_for_owner owner port_raw =
                  "walk only exposes out.answered, out.blocked and out.failed, got out.%s"
                  other))
 
+let keeper_in_ports got =
+  Printf.sprintf
+    "keeper only exposes in.inbox, in.connector_turn, in.connector_reply and \
+     in.tool_run, got in.%s"
+    got
+
 let parse_in_port_for_target target port_raw =
   if String_util.is_blank port_raw then
     Error "input port must not be blank"
@@ -768,12 +783,8 @@ let parse_in_port_for_target target port_raw =
         | "inbox" -> Ok In_keeper_inbox
         | "connector_turn" -> Ok In_connector_turn
         | "connector_reply" -> Ok In_connector_reply
-        | other ->
-            Error
-              (Printf.sprintf
-                 "keeper only exposes in.inbox, in.connector_turn and \
-                  in.connector_reply, got in.%s"
-                 other))
+        | "tool_run" -> Ok In_tool_run
+        | other -> Error (keeper_in_ports other))
     | Mod_group _ -> (
         match port_raw with
         | "dispatch_one" -> Ok In_group_dispatch_one
@@ -964,6 +975,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_connector_message
         | Out_owner_mention
         | Out_connector_answer _
+        | Out_tool_input _
         | Out_approval_requested
         | Out_approval_approved
         | Out_approval_rejected
@@ -1057,6 +1069,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_connector_message
         | Out_owner_mention
         | Out_connector_answer _
+        | Out_tool_input _
         | Out_walk_failed ->
             incompat j.owner (Printf.sprintf "group does not expose out.%s" port_s))
     | Mod_goal _ -> (
@@ -1104,6 +1117,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_connector_message
         | Out_owner_mention
         | Out_connector_answer _
+        | Out_tool_input _
         | Out_walk_failed
         | Out_check_passed
         | Out_check_failed
@@ -1155,6 +1169,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_connector_message
         | Out_owner_mention
         | Out_connector_answer _
+        | Out_tool_input _
         | Out_walk_failed
         | Out_check_passed
         | Out_check_failed
@@ -1205,6 +1220,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_connector_message
         | Out_owner_mention
         | Out_connector_answer _
+        | Out_tool_input _
         | Out_walk_failed
         | Out_check_passed
         | Out_check_failed
@@ -1254,6 +1270,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_connector_message
         | Out_owner_mention
         | Out_connector_answer _
+        | Out_tool_input _
         | Out_walk_failed
         | Out_check_passed
         | Out_check_failed
@@ -1305,6 +1322,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_connector_message
         | Out_owner_mention
         | Out_connector_answer _
+        | Out_tool_input _
         | Out_walk_failed
         | Out_check_passed
         | Out_check_failed
@@ -1354,6 +1372,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_connector_message
         | Out_owner_mention
         | Out_connector_answer _
+        | Out_tool_input _
         | Out_walk_failed
         | Out_check_passed
         | Out_check_failed
@@ -1422,6 +1441,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_connector_message
         | Out_owner_mention
         | Out_connector_answer _
+        | Out_tool_input _
         | Out_walk_failed
         | Out_check_passed
         | Out_check_failed
@@ -1469,6 +1489,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_connector_message
         | Out_owner_mention
         | Out_connector_answer _
+        | Out_tool_input _
         | Out_walk_failed
         | Out_check_passed
         | Out_check_failed
@@ -1522,6 +1543,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
             | Out_connector_message
             | Out_owner_mention
             | Out_connector_answer _
+            | Out_tool_input _
             | Out_walk_failed
             | Out_check_passed
             | Out_check_failed
@@ -1576,6 +1598,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
                 | Out_connector_message
                 | Out_owner_mention
                 | Out_connector_answer _
+                | Out_tool_input _
                 | Out_walk_failed
                 | Out_check_passed
                 | Out_check_failed
@@ -1638,6 +1661,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
                 | Out_connector_message
                 | Out_owner_mention
                 | Out_connector_answer _
+                | Out_tool_input _
                 | Out_walk_failed
                 | Out_check_passed
                 | Out_check_failed
@@ -1655,6 +1679,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_connector_message
         | Out_owner_mention
         | Out_connector_answer _
+        | Out_tool_input _
         | Out_approval_requested
         | Out_approval_approved
         | Out_approval_rejected
@@ -1711,7 +1736,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
     match j.target with
     | Mod_keeper _ -> (
         match j.port with
-        | In_keeper_inbox | In_connector_turn | In_connector_reply -> []
+        | In_keeper_inbox | In_connector_turn | In_connector_reply | In_tool_run -> []
         | In_group_dispatch_one
         | In_group_route_owner
         | In_group_broadcast
@@ -1721,11 +1746,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
         | In_addon_act _
         | In_utility_trigger
         | In_walk_run ->
-            incompat j.target
-              (Printf.sprintf
-                 "keeper only exposes in.inbox, in.connector_turn and \
-                  in.connector_reply, got in.%s"
-                 port_s))
+            incompat j.target (keeper_in_ports port_s))
     | Mod_group _ -> (
         match j.port with
         | In_group_dispatch_one | In_group_route_owner | In_group_broadcast ->
@@ -1738,6 +1759,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
         | In_addon_act _
         | In_utility_trigger
         | In_connector_reply
+        | In_tool_run
         | In_connector_turn
         | In_walk_run ->
             incompat j.target
@@ -1754,6 +1776,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
         | In_addon_act _
         | In_utility_trigger
         | In_connector_reply
+        | In_tool_run
         | In_connector_turn
         | In_walk_run ->
             incompat j.target
@@ -1772,6 +1795,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
         | In_fusion_deliberate
         | In_utility_trigger
         | In_connector_reply
+        | In_tool_run
         | In_connector_turn
         | In_walk_run ->
             incompat j.target
@@ -1792,6 +1816,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
             | In_addon_refresh
             | In_addon_act _
             | In_connector_reply
+            | In_tool_run
             | In_connector_turn
             | In_walk_run ->
                 incompat j.target
@@ -1811,6 +1836,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
                 | In_addon_refresh
                 | In_addon_act _
                 | In_connector_reply
+                | In_tool_run
                 | In_connector_turn
                 | In_walk_run ->
                     incompat j.target
@@ -1830,7 +1856,8 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
         | In_addon_act _
         | In_utility_trigger
         | In_connector_turn
-        | In_connector_reply ->
+        | In_connector_reply
+        | In_tool_run ->
             incompat j.target
               (Printf.sprintf "walk only exposes in.run, got in.%s" port_s))
         @ undeclared_walk walks wid
@@ -1885,15 +1912,17 @@ let allows_steer (source : out_jack) (destination : in_jack) =
   | Out_walk_answered | Out_walk_blocked | Out_walk_failed
   | Out_check_passed | Out_check_failed | Out_check_stopped
   | Out_check_invalid | Out_connector_message | Out_owner_mention
-  | Out_connector_answer _ -> false
+  | Out_connector_answer _ | Out_tool_input _ -> false
 
-type connector_source =
+type path_source =
   | Connector_message_source
   | Connector_answer_source of slug option
+  | Tool_input_source of slug option
 
-let connector_source_of_port = function
+let path_source_of_port = function
   | Out_connector_message -> Some Connector_message_source
   | Out_connector_answer { review } -> Some (Connector_answer_source review)
+  | Out_tool_input { judge } -> Some (Tool_input_source judge)
   | Out_all | Out_turn_closed | Out_approval_requested
   | Out_approval_approved | Out_approval_rejected | Out_task_submitted
   | Out_task_created | Out_task_claimed | Out_task_started | Out_task_done
@@ -1911,35 +1940,74 @@ let connector_source_of_port = function
       None
 
 let port_as_written port =
-  match connector_source_of_port port with
-  | Some (Connector_answer_source (_ : slug option)) -> Out_connector_answer { review = None }
+  match path_source_of_port port with
+  | Some (Connector_answer_source (_ : slug option)) ->
+      Out_connector_answer { review = None }
+  | Some (Tool_input_source (_ : slug option)) -> Out_tool_input { judge = None }
   | Some Connector_message_source | None -> port
 
 let connector_review (source : out_jack) =
-  match connector_source_of_port source.port with
+  match path_source_of_port source.port with
   | Some (Connector_answer_source review) -> review
-  | Some Connector_message_source | None -> None
+  | Some (Connector_message_source | Tool_input_source (_ : slug option)) | None -> None
 
-let is_connector_source port = Option.is_some (connector_source_of_port port)
+let tool_judge (source : out_jack) =
+  match path_source_of_port source.port with
+  | Some (Tool_input_source judge) -> judge
+  | Some (Connector_message_source | Connector_answer_source (_ : slug option))
+  | None ->
+      None
+
+let is_connector_source port =
+  match path_source_of_port port with
+  | Some (Connector_message_source | Connector_answer_source (_ : slug option)) -> true
+  | Some (Tool_input_source (_ : slug option)) | None -> false
+
+let is_tool_source port =
+  match path_source_of_port port with
+  | Some (Tool_input_source (_ : slug option)) -> true
+  | Some (Connector_message_source | Connector_answer_source (_ : slug option))
+  | None ->
+      false
 
 let is_connector_target = function
   | In_connector_turn | In_connector_reply -> true
   | In_keeper_inbox | In_group_dispatch_one | In_group_route_owner
   | In_group_broadcast | In_group_quorum _ | In_fusion_deliberate
-  | In_addon_refresh | In_addon_act _ | In_utility_trigger | In_walk_run ->
+  | In_addon_refresh | In_addon_act _ | In_utility_trigger | In_walk_run
+  | In_tool_run ->
       false
 
+(* A colleague's post wakes the Keeper, and an observed post wakes an
+   operator's Keeper only (RFC a-cable-brings-the-posts-that-call-the-owner
+   D3). A tool call is read by a judge, and judges are an operator's. *)
+let requires_operator_authority_out_port port =
+  equal_out_port port Out_owner_mention || is_tool_source port
+
 let with_connector_review (source : out_jack) (review : slug) =
-  match connector_source_of_port source.port with
+  match path_source_of_port source.port with
   | Some (Connector_answer_source None) ->
       Ok { source with port = Out_connector_answer { review = Some review } }
   | Some (Connector_answer_source (Some named)) ->
       Error (Printf.sprintf "the cable already names the reviewer '%s'" named)
-  | Some Connector_message_source | None ->
+  | Some (Connector_message_source | Tool_input_source (_ : slug option)) | None ->
       Error
         (Printf.sprintf
            "review names a walk only on a cable from out.connector_answer, not \
             out.%s"
+           (out_port_to_string source.port))
+
+let with_tool_judge (source : out_jack) (judge : slug) =
+  match path_source_of_port source.port with
+  | Some (Tool_input_source None) ->
+      Ok { source with port = Out_tool_input { judge = Some judge } }
+  | Some (Tool_input_source (Some named)) ->
+      Error (Printf.sprintf "the cable already names the judge '%s'" named)
+  | Some (Connector_message_source | Connector_answer_source (_ : slug option))
+  | None ->
+      Error
+        (Printf.sprintf
+           "judge names a judge only on a cable from out.tool_input, not out.%s"
            (out_port_to_string source.port))
 
 let validate_cable_payload_refs (from_jack : out_jack) (to_jack : in_jack) =
@@ -1956,11 +2024,11 @@ let validate_cable_payload_refs (from_jack : out_jack) (to_jack : in_jack) =
         { module_addr = module_addr_to_string from_jack.owner;
           detail = "connect out.owner_mention to the inbox of the same Keeper" })
   else if
-    (* No event of the engine runs down a connector path's cable, so no payload
-       reaches its end. The host follows the cable itself, and the connector path
-       laws judge where it may go (RFC
+    (* No event of the engine runs down the cable of a connector path or of a
+       tool call, so no payload reaches its end. The host follows the cable
+       itself, and the wiring laws judge where it may go (RFC
        connector-requests-and-human-approval §3.1, §3.2). *)
-    is_connector_source from_jack.port
+    Option.is_some (path_source_of_port from_jack.port)
   then Ok ()
   else
   let produced = produced_ref_kinds from_jack.port in

@@ -395,7 +395,7 @@ let out_port_matches_fact port fact =
         FC.is_connector_source port || FC.equal_out_port port FC.Out_owner_mention)
       ports
   in
-  (* The reviewer a connector answer's cable names is no part of its jack. *)
+  (* The reviewer or the judge that a cable names is no part of its jack. *)
   List.exists (FC.equal_out_port (FC.port_as_written port)) ports
   || (FC.equal_out_port port FC.Out_all && not on_connector_jack)
 

@@ -49,6 +49,10 @@ type source =
   | Owner_mention
       (** [out.owner_mention]: the host follows its cable itself for each post
           that calls the Keeper's owner. *)
+  | Tool_input
+      (** [out.tool_input]: the Gate follows its cable itself for each tool call
+          that reaches it (RFC a-patch-chooses-what-sits-in-an-agent-core-hook
+          §2.3). *)
   | Utility_output  (** What a utility passes on: [out.fire], a branch. *)
   | Addon_output of string  (** The add-on's observer, for this output. *)
   | Addon_action of string

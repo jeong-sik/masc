@@ -358,7 +358,8 @@ let routes_by_owner (patches : Patchbay_toml.patch_doc list) =
           | Patchbay_first_class.In_utility_trigger
           | Patchbay_first_class.In_walk_run
           | Patchbay_first_class.In_connector_turn
-          | Patchbay_first_class.In_connector_reply ->
+          | Patchbay_first_class.In_connector_reply
+          | Patchbay_first_class.In_tool_run ->
               false)
         patch.cables)
     patches

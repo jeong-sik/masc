@@ -365,6 +365,8 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
       [ ("channel posts that call a Keeper's owner, which the host follows", jack (FC.Mod_keeper "k") FC.Out_owner_mention, Rings) ]
   | FC.Out_connector_answer _ ->
       [ ("a Keeper's answers to its guests, which the host follows", jack (FC.Mod_keeper "k") (FC.Out_connector_answer { review = None }), Rings) ]
+  | FC.Out_tool_input _ ->
+      [ ("a Keeper's tool calls, which the Gate does not send on yet", jack (FC.Mod_keeper "k") (FC.Out_tool_input { judge = None }), Silent) ]
 
 (* One constructor per out port, without its argument. A new port stops
    [kind_of_port] from compiling until it has a kind, then [sample_of_kind]
@@ -418,6 +420,7 @@ type kind =
   | K_connector_message
   | K_owner_mention
   | K_connector_answer
+  | K_tool_input
 [@@deriving enumerate]
 
 let kind_of_port : FC.out_port -> kind = function
@@ -468,6 +471,7 @@ let kind_of_port : FC.out_port -> kind = function
   | FC.Out_connector_message -> K_connector_message
   | FC.Out_owner_mention -> K_owner_mention
   | FC.Out_connector_answer _ -> K_connector_answer
+  | FC.Out_tool_input _ -> K_tool_input
 
 let sample_of_kind : kind -> FC.out_port = function
   | K_all -> FC.Out_all
@@ -517,6 +521,7 @@ let sample_of_kind : kind -> FC.out_port = function
   | K_connector_message -> FC.Out_connector_message
   | K_owner_mention -> FC.Out_owner_mention
   | K_connector_answer -> FC.Out_connector_answer { review = None }
+  | K_tool_input -> FC.Out_tool_input { judge = None }
 
 let ports = List.map sample_of_kind all_of_kind
 

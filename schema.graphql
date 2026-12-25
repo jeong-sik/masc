@@ -5715,6 +5715,7 @@ type PatchbayCable {
   excludeActor: Boolean!
   gate: String
   review: String
+  judge: String
   lastSubjectKey: String
   lastFiredAt: Float
   passage: PatchbayCablePassage
@@ -6048,6 +6049,7 @@ enum PatchbayInPort {
   WALK_RUN
   CONNECTOR_TURN
   CONNECTOR_REPLY
+  TOOL_RUN
 }
 
 type PatchbayJudge {
@@ -6175,6 +6177,7 @@ enum PatchbayOutPort {
   CONNECTOR_MESSAGE
   OWNER_MENTION
   CONNECTOR_ANSWER
+  TOOL_INPUT
 }
 
 type PatchbayOutsideTextRule {

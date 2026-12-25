@@ -85,6 +85,13 @@ type out_port =
           follows its cable to {!In_connector_reply}, through the [review] walk
           when the cable names one (§3.5, §3.6). Only this source has a
           place for a reviewer. *)
+  | Out_tool_input of { judge : slug option }
+      (** A tool call of this Keeper that reached the Gate, before it runs. The
+          host follows its cable to {!In_tool_run} through the [judge], for the
+          kinds of call that the cable's filter names. The wiring laws refuse a
+          cable without a judge (RFC
+          a-patch-chooses-what-sits-in-an-agent-core-hook §2.3). Only this
+          source has a place for a judge. *)
   | Out_approval_requested
   | Out_approval_approved
   | Out_approval_rejected
@@ -197,6 +204,9 @@ type in_port =
           §3.3). *)
   | In_connector_reply
       (** An answer that reaches it goes to the originating conversation (§3.7). *)
+  | In_tool_run
+      (** A tool call that reaches it runs (RFC
+          a-patch-chooses-what-sits-in-an-agent-core-hook §2.3). *)
 
 val in_port_to_string : in_port -> string
 val equal_in_port : in_port -> in_port -> bool
@@ -216,7 +226,8 @@ val requires_operator_authority_in_port : in_port -> bool
 (** The port takes an {!Operator_patch} and no other. *)
 
 val requires_operator_authority_out_port : out_port -> bool
-(** [out.owner_mention]: a cable from it is an operator's to declare. *)
+(** [out.owner_mention] or [out.tool_input]: a cable from it is an operator's to
+    declare. *)
 
 val required_refs_of_in_port : in_port -> ref_requirement
 
@@ -286,26 +297,37 @@ val requires_keeper_inbox : out_jack -> bool
 (** Both schedule outputs require a direct Keeper inbox. The running schedule
     supplies the recipient name when it emits an occurrence. *)
 
-(** The jack of a connector path a source is (RFC
-    connector-requests-and-human-approval §3.1). *)
-type connector_source =
+(** A source whose cable the host follows itself, along one path of one Keeper: a
+    jack of a connector path (RFC connector-requests-and-human-approval §3.1) or
+    the input of a tool call. *)
+type path_source =
   | Connector_message_source  (** [out.connector_message]: a channel message arrived. *)
   | Connector_answer_source of slug option
       (** [out.connector_answer], with the reviewer its cable names. *)
+  | Tool_input_source of slug option
+      (** [out.tool_input], with the judge its cable names. *)
 
-val connector_source_of_port : out_port -> connector_source option
-(** [None] for a source outside a connector path. *)
+val path_source_of_port : out_port -> path_source option
+(** [None] for every other source. *)
 
 val port_as_written : out_port -> out_port
-(** [port] as {!out_jack_to_string} writes it. An [out.connector_answer] cable's
-    reviewer is written on the cable, not in the jack, so it is dropped. *)
+(** [port] as {!out_jack_to_string} writes it. The reviewer of an
+    [out.connector_answer] cable and the judge of an [out.tool_input] cable are
+    written on the cable, not in the jack, so they are dropped. *)
 
 val connector_review : out_jack -> slug option
 (** The reviewer an [out.connector_answer] cable names. [None] for an answer cable
     without one and for every other source. *)
 
+val tool_judge : out_jack -> slug option
+(** The judge an [out.tool_input] cable names. [None] for one without a judge
+    and for every other source. *)
+
 val is_connector_source : out_port -> bool
 (** [out.connector_message] or [out.connector_answer]: a jack of a connector path. *)
+
+val is_tool_source : out_port -> bool
+(** [out.tool_input]. *)
 
 val is_connector_target : in_port -> bool
 (** [in.connector_turn] or [in.connector_reply]: a jack of a connector path. *)
@@ -315,6 +337,11 @@ val with_connector_review : out_jack -> slug -> (out_jack, string) result
     [out.connector_answer] has a place for one (RFC
     connector-requests-and-human-approval §3.6); any other source,
     or one that already names a reviewer, is an error. *)
+
+val with_tool_judge : out_jack -> slug -> (out_jack, string) result
+(** [source] with the judge a cable's [judge] line names. Only [out.tool_input]
+    has a place for one; any other source, or one that already names a judge, is
+    an error. *)
 
 val validate_cable_payload_refs :
   out_jack -> in_jack -> (unit, jack_error) result

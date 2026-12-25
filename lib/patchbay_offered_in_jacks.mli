@@ -48,6 +48,7 @@ type in_port_kind =
   | Kind_walk_run
   | Kind_connector_turn
   | Kind_connector_reply
+  | Kind_tool_run
 
 val all_of_in_port_kind : in_port_kind list
 (** Every kind, derived from the type ([ppx_enumerate]). The list has no

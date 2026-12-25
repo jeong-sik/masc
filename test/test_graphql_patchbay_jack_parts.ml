@@ -96,6 +96,7 @@ let out_rows =
     out_row "keeper:alice.out.connector_message" keeper "CONNECTOR_MESSAGE";
     out_row "keeper:alice.out.owner_mention" keeper "OWNER_MENTION";
     out_row "keeper:alice.out.connector_answer" keeper "CONNECTOR_ANSWER";
+    out_row "keeper:alice.out.tool_input" keeper "TOOL_INPUT";
   ]
 
 type in_row = {
@@ -124,6 +125,7 @@ let in_rows =
     in_row "walk:imp-guest.in.run" imp_guest "WALK_RUN";
     in_row "keeper:alice.in.connector_turn" keeper "CONNECTOR_TURN";
     in_row "keeper:alice.in.connector_reply" keeper "CONNECTOR_REPLY";
+    in_row "keeper:alice.in.tool_run" keeper "TOOL_RUN";
   ]
 
 let parse_out raw =

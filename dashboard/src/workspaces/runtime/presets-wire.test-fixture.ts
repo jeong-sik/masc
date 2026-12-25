@@ -66,7 +66,6 @@ export const show = (name: string, extra: Record<string, unknown> = {}) => ({
     { job: 'librarian_memory', on_now: true, lacks: 'OUTPUT_LIMIT' },
     { job: 'verifier_exact', on_now: true, lacks: 'ABLE_ACCOUNT' },
   ],
-  prompt_files: [],
   default_prompts: { status: 'unknown', changes: [] },
   ...extra,
 })

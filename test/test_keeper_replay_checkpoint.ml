@@ -821,16 +821,6 @@ let direct_persistence ~history_messages ~response_text messages =
 
 let history_seed = [ message Agent_core.Types.User [ Agent_core.Types.Text "seed" ] ]
 
-let test_response_text_is_captured_when_not_suppressed () =
-  Alcotest.(check (option string))
-    "final text is captured without an external effect"
-    (Some "I will inspect the queue next.")
-    (Finalize.consume_replay_response
-       ~suppress_visible_response:false
-       ~response_text:"I will inspect the queue next."
-       ~consume:(fun ~response_text -> response_text))
-;;
-
 let test_non_marker_user_turn_is_untouched () =
   let open Agent_core.Types in
   let suffix =
@@ -1330,10 +1320,6 @@ let () =
             "media-degraded projection persists canonical checkpoint"
             `Quick
             test_media_degraded_projection_persists_canonical_checkpoint
-        ; Alcotest.test_case
-            "response text is captured when not suppressed"
-            `Quick
-            test_response_text_is_captured_when_not_suppressed
         ; Alcotest.test_case
             "non-marker user turn is untouched"
             `Quick

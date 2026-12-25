@@ -1,4 +1,4 @@
-(** Canonical replay checkpoint projection and response-capture policy. *)
+(** Canonical replay checkpoint projection. *)
 
 type replay_suffix_prune_reason =
   | Canonical_success_replay
@@ -8,63 +8,6 @@ let replay_suffix_prune_reason_to_string = function
   | Canonical_success_replay -> "canonical_success_replay"
   | Suppressed_terminal_effect_response ->
     "suppressed_terminal_effect_response"
-;;
-
-let replay_response_text_for_persistence ~suppress_visible_response ~response_text =
-  if suppress_visible_response || String.trim response_text = ""
-  then None
-  else Some response_text
-;;
-
-let consume_replay_response
-    ~suppress_visible_response
-    ~response_text
-    ~consume =
-  replay_response_text_for_persistence
-    ~suppress_visible_response
-    ~response_text
-  |> Option.map (fun response_text -> consume ~response_text)
-;;
-
-type wire_capture_response_suppression_reason =
-  | Control_checkpoint
-  (* The turn's effect already reached the reader — an approved connector post
-     that a Gate replay settled before the model spoke. Anything the model then
-     says is a second message about work already delivered. [Control_checkpoint]
-     cannot cover this: it reads [stop_reason], and a turn that answers in plain
-     text without calling a tool stops at [Completed] like any other. *)
-  | Terminal_effect_settled
-
-let wire_capture_response_suppression_reasons
-      ~control_checkpoint
-      ~terminal_effect_settled
-  =
-  List.filter_map
-    (fun (applies, reason) -> if applies then Some reason else None)
-    [ control_checkpoint, Control_checkpoint
-    ; terminal_effect_settled, Terminal_effect_settled
-    ]
-;;
-
-let wire_capture_response_suppression_reason_label = function
-  | Control_checkpoint -> "control_checkpoint"
-  | Terminal_effect_settled -> "terminal_effect_settled"
-;;
-
-let emit_wire_capture_response_suppressed_metric ~keeper_name reason =
-  Otel_metric_store.inc_counter
-    Keeper_metrics.(to_string WireCaptureResponseSuppressed)
-    ~labels:
-      [ ("keeper", keeper_name)
-      ; ("reason", wire_capture_response_suppression_reason_label reason)
-      ]
-    ()
-;;
-
-let emit_wire_capture_response_suppressed_metrics ~keeper_name reasons =
-  List.iter
-    (emit_wire_capture_response_suppressed_metric ~keeper_name)
-    reasons
 ;;
 
 (* A trailing Assistant with no visible text and no effect: blank text,

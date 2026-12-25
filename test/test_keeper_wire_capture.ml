@@ -709,33 +709,6 @@ let response_capture_matches_replayed_history_text () =
       false
       (contains ~needle:raw_response content))
 
-let capture_response_uses_finalized_replay_text () =
-  let captured = ref [] in
-  let consume ~suppress_visible_response ~response_text =
-    Masc.Keeper_replay_checkpoint.consume_replay_response
-      ~suppress_visible_response
-      ~response_text
-      ~consume:(fun ~response_text ->
-        captured := response_text :: !captured;
-        response_text)
-  in
-  Alcotest.(check (option string))
-    "visible response reaches the consumer"
-    (Some "visible")
-    (consume ~suppress_visible_response:false ~response_text:"visible");
-  Alcotest.(check (option string))
-    "suppressed response does not reach the consumer"
-    None
-    (consume ~suppress_visible_response:true ~response_text:"suppressed");
-  Alcotest.(check (option string))
-    "blank response does not reach the consumer"
-    None
-    (consume ~suppress_visible_response:false ~response_text:"  ");
-  Alcotest.(check (list string))
-    "consumer observes only the persistable response"
-    [ "visible" ]
-    (List.rev !captured)
-
 (* The digest joins manifest and capture records. Check the byte contract
    against an independent implementation, including empty and multipart texts. *)
 let digest_histories () =
@@ -976,11 +949,6 @@ let () =
             response_trace_id_emitted;
           Alcotest.test_case "captured response matches replayed history text"
             `Quick response_capture_matches_replayed_history_text;
-        ] );
-      ( "run_turn_ordering",
-        [
-          Alcotest.test_case "capture_response uses normalized response text"
-            `Quick capture_response_uses_finalized_replay_text;
         ] );
       ( "rejected_reasoning"
       , [ Alcotest.test_case "writes the guard window with its periodic reading" `Quick

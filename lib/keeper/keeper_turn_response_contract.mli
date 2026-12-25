@@ -1,9 +1,7 @@
-(** Pure response normalization for one Keeper turn. Turn orchestration
-    supplies the runtime result; this module neither reads history nor
-    performs dispatch or persistence. *)
+(** The text a finished run shows. *)
 
 val normalize_response_text_for_finalization
-  :  run_result:Runtime_agent.run_result
+  :  stop_reason:Runtime_agent.stop_reason
   -> text:string
   -> string
 (** Preserves response whitespace. A typed control stop or a blank text

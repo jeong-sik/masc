@@ -30,6 +30,11 @@ exception Stop_without_grace
     ends with it as stopped by a restart. Fail a switch with it only for work
     that shutdown abandons. *)
 
+val ends_without_grace : exn -> bool
+(** Whether the exception is {!Stop_without_grace}, directly or inside the
+    wrappers named there. For a child whose switch outlives the work: its
+    reaper never sees why the work ended, so the owner has to ask. *)
+
 val mgr : Eio_unix.Process.mgr_ty Eio.Resource.t
 
 val original_start : _ Eio.Process.t -> string option

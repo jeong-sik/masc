@@ -74,6 +74,7 @@ type t =
   ; mutable stderr_secrets : string list
   ; clock : float Eio.Time.clock_ty Eio.Resource.t
   ; signal_term : unit -> unit
+  ; signal_kill : unit -> unit
   ; signal_close : unit -> unit
   ; await_reaped : unit -> Runtime_acp_host_folders.close_outcome
   ; to_stdin : Process_eio.stdin_writer
@@ -143,6 +144,10 @@ val close : t -> unit
 val close_awaiting_reap : t -> Runtime_acp_host_folders.close_outcome
 (** {!close}, and how the host ended. A later call waits for the same child
     again. *)
+
+val kill : t -> unit
+(** SIGKILL to the host and its process group, without waiting. The close that
+    follows gives no TERM grace and only reaps. *)
 
 val default_reap_grace_seconds : float
 

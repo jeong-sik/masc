@@ -2435,7 +2435,6 @@ type HarnessVerdictRow {
 type Keeper implements Node {
   id: ID!
   name: String!
-  keeperId: String
   observation: KeeperRosterRow!
   activeTurn: KeeperTurnEntry
 }
@@ -2927,7 +2926,6 @@ type KeeperGatewaySpendWindow {
 
 type KeeperGroup implements Node {
   id: ID!
-  groupId: String!
   name: String
   keepers: [String!]!
 }

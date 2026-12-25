@@ -3620,7 +3620,7 @@
 (test
  (name test_vision_artifact_reference)
  (modules test_vision_artifact_reference)
- (libraries alcotest masc.multimodal masc.fs_compat unix))
+ (libraries alcotest masc.multimodal masc.agent_core.digest masc.fs_compat unix))
 
 (test
  (name test_vision_kept_maintenance)

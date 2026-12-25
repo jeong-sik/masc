@@ -20,10 +20,8 @@ let write ~dir ~rel content =
   close_out oc
 ;;
 
-(* A syntactically valid-looking 64-hex handle; this module never validates
-   handle shape (that is Vision_artifact_store's job), so a fixed literal is
-   enough to exercise the substring scan. *)
-let handle = String.make 64 'a'
+let handle = Agent_core_sha256.digest_string "an image"
+let handle_text = Agent_core_sha256.to_hex handle
 
 (* The places the tests below write mentions to. *)
 let consumer_paths ~masc_dir = List.map (Filename.concat masc_dir) [ "gate"; "keepers"; "messages" ]
@@ -46,17 +44,17 @@ let test_no_mention_is_unreferenced () =
 
 let test_mention_in_messages_is_referenced () =
   let masc_dir = fresh_dir () in
-  write ~dir:masc_dir ~rel:"messages/turn1.json" (Printf.sprintf {|{"artifact": "%s"}|} handle);
+  write ~dir:masc_dir ~rel:"messages/turn1.json" (Printf.sprintf {|{"artifact": "%s"}|} handle_text);
   check (result bool string) "mentioned under messages/" (Ok true) (referenced ~masc_dir)
 ;;
 
 let test_keeper_state_sibling_is_referenced () =
   let masc_dir = fresh_dir () in
-  write ~dir:masc_dir ~rel:(Filename.concat "keepers/some-keeper.vision" handle) "raw-bytes";
+  write ~dir:masc_dir ~rel:(Filename.concat "keepers/some-keeper.vision" handle_text) "raw-bytes";
   write
     ~dir:masc_dir
     ~rel:(Filename.concat "keepers/some-keeper" "checkpoint.json")
-    (Printf.sprintf {|{"pending_artifact": "%s"}|} handle);
+    (Printf.sprintf {|{"pending_artifact": "%s"}|} handle_text);
   check
     (result bool string)
     "a sibling keeper-state file mentioning the handle is a real reference"
@@ -74,7 +72,7 @@ let test_symlinked_tree_blocks_eviction () =
      a caller that treats any [Error] as "do not evict" stays safe. *)
   let masc_dir = fresh_dir () in
   let real_target = fresh_dir () in
-  write ~dir:real_target ~rel:"note.txt" (Printf.sprintf "artifact=%s" handle);
+  write ~dir:real_target ~rel:"note.txt" (Printf.sprintf "artifact=%s" handle_text);
   Unix.symlink real_target (Filename.concat masc_dir "gate");
   match Multimodal.Vision_artifact_reference.is_referenced ~consumer_paths:(consumer_paths ~masc_dir) ~handle with
   | Ok false -> failwith "a symlink hiding the sole reference must not read as unreferenced"

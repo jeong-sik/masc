@@ -26,19 +26,19 @@
 
 open Result.Syntax
 
-module Handle_set = Set.Make (String)
-module String_map = Map.Make (String)
+module Handle_set = Set.Make (Agent_core_sha256)
+module Handle_map = Map.Make (Agent_core_sha256)
 
 type error =
   | Invalid_store_root of { dir : string; detail : string }
   | Reference_scan_failed of
-      { handle : string
+      { handle : Agent_core_sha256.t
       ; detail : string
       }
   | Snapshot_read_failed of { detail : string }
   | Snapshot_write_failed of { detail : string }
   | Delete_failed of
-      { handle : string
+      { handle : Agent_core_sha256.t
       ; detail : string
       }
 
@@ -46,13 +46,13 @@ let error_to_string = function
   | Invalid_store_root { dir; detail } ->
     Printf.sprintf "kept vision store root rejected at %s: %s" dir detail
   | Reference_scan_failed { handle; detail } ->
-    Printf.sprintf "reference scan failed for handle %s: %s" handle detail
+    Printf.sprintf "reference scan failed for handle %s: %s" (Agent_core_sha256.to_hex handle) detail
   | Snapshot_read_failed { detail } ->
     Printf.sprintf "candidate snapshot read failed: %s" detail
   | Snapshot_write_failed { detail } ->
     Printf.sprintf "candidate snapshot write failed: %s" detail
   | Delete_failed { handle; detail } ->
-    Printf.sprintf "delete failed for handle %s: %s" handle detail
+    Printf.sprintf "delete failed for handle %s: %s" (Agent_core_sha256.to_hex handle) detail
 ;;
 
 let candidate_snapshot_filename = "kept-candidates.json"
@@ -87,9 +87,9 @@ let kept_entries ~dir =
       (fun acc name ->
          (* A kept entry is named by its sha256. Anything else at the root is
             not this store's file and the sweep leaves it alone. *)
-         if not (String_util.is_lowercase_sha256_hex name)
-         then acc
-         else
+         match Agent_core_sha256.of_hex name with
+         | Error (_ : Agent_core_sha256.hex_error) -> acc
+         | Ok handle ->
            let path = Filename.concat dir name in
            match Unix.lstat path with
            | exception Unix.Unix_error (Unix.ENOENT, _, _) -> acc
@@ -97,7 +97,7 @@ let kept_entries ~dir =
              raise
                (Sweep_stop
                   (Reference_scan_failed
-                     { handle = name
+                     { handle
                      ; detail =
                          Printf.sprintf
                            "%s(%s): %s"
@@ -107,12 +107,12 @@ let kept_entries ~dir =
                      }))
            | stat ->
              (match stat.Unix.st_kind with
-              | Unix.S_REG -> (name, Int64.of_int stat.Unix.st_size) :: acc
+              | Unix.S_REG -> (handle, Int64.of_int stat.Unix.st_size) :: acc
               | Unix.S_LNK ->
                 raise
                   (Sweep_stop
                      (Reference_scan_failed
-                        { handle = name
+                        { handle
                         ; detail =
                             Printf.sprintf
                               "symlink at kept root: %s"
@@ -123,18 +123,21 @@ let kept_entries ~dir =
       []
       names
   in
-  List.sort (fun (a, _) (b, _) -> String.compare a b) items
+  List.sort (fun (a, _) (b, _) -> Agent_core_sha256.compare a b) items
 ;;
 
 let decode_snapshot raw =
   match Yojson.Safe.from_string raw with
   | exception Yojson.Json_error detail -> Error ("snapshot is not JSON: " ^ detail)
   | `List values ->
+    let refused = Error "snapshot carries a non-handle entry" in
     let rec collect acc = function
       | [] -> Ok acc
-      | `String handle :: rest when String_util.is_lowercase_sha256_hex handle ->
-        collect (Handle_set.add handle acc) rest
-      | _ :: _ -> Error "snapshot carries a non-handle entry"
+      | `String text :: rest ->
+        (match Agent_core_sha256.of_hex text with
+         | Ok handle -> collect (Handle_set.add handle acc) rest
+         | Error (_ : Agent_core_sha256.hex_error) -> refused)
+      | _ :: _ -> refused
     in
     collect Handle_set.empty values
   | _ -> Error "snapshot is not a JSON array"
@@ -159,7 +162,8 @@ let load_previous_candidates ~dir =
 let save_candidates ~dir handles =
   let payload =
     `List
-      (Handle_set.elements handles |> List.map (fun handle -> `String handle))
+      (Handle_set.elements handles
+       |> List.map (fun handle -> `String (Agent_core_sha256.to_hex handle)))
     |> Yojson.Safe.to_string
   in
   let path = candidate_snapshot_path ~dir in
@@ -189,7 +193,7 @@ let delete_candidates ~dir candidates sizes =
   let rec loop deleted reclaimed = function
     | [] -> Ok (deleted, reclaimed)
     | handle :: rest -> (
-      let path = Filename.concat dir handle in
+      let path = Filename.concat dir (Agent_core_sha256.to_hex handle) in
       match
         try
           Unix.unlink path;
@@ -203,7 +207,7 @@ let delete_candidates ~dir candidates sizes =
       | Error detail -> Error (Delete_failed { handle; detail })
       | Ok () ->
         let size =
-          match String_map.find_opt handle sizes with
+          match Handle_map.find_opt handle sizes with
           | Some bytes -> bytes
           | None -> 0L
         in
@@ -244,8 +248,8 @@ let run ~consumer_paths ~dir =
       let entries = kept_entries ~dir in
       let sizes =
         List.fold_left
-          (fun acc (handle, size) -> String_map.add handle size acc)
-          String_map.empty
+          (fun acc (handle, size) -> Handle_map.add handle size acc)
+          Handle_map.empty
           entries
       in
       let scanned = List.length entries in

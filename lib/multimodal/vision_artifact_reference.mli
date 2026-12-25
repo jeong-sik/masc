@@ -32,7 +32,7 @@ type error =
 
 val error_to_string : error -> string
 
-val is_referenced : consumer_paths:string list -> handle:string -> (bool, error) result
+val is_referenced : consumer_paths:string list -> handle:Agent_core_sha256.t -> (bool, error) result
 (** [is_referenced ~consumer_paths ~handle] walks every file or tree in
     [consumer_paths] and reports whether [handle] appears as a substring of
     any regular file's content. A path that does not exist holds no

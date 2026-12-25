@@ -19,11 +19,6 @@ exception Error_exn of error
 
 let unix_reason fn arg code = Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)
 
-(* An empty handle names nothing, so no file mentions it. *)
-let mentions ~handle content =
-  (not (String.equal handle "")) && String_util.contains_substring content handle
-;;
-
 let read_whole_file path =
   let ic = open_in_bin path in
   Fun.protect
@@ -40,7 +35,7 @@ let read_whole_file path =
    verify, so it must not fall through as "no reference here". A device,
    socket or fifo is not a place a handle mention could live and is skipped
    without raising: unlike a symlink it names no other content to miss. *)
-let rec walk_tree ~handle path =
+let rec walk_tree ~mention path =
   match Unix.lstat path with
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
   | exception Unix.Unix_error (err, fn, arg) ->
@@ -49,19 +44,19 @@ let rec walk_tree ~handle path =
     (match stat.Unix.st_kind with
      | Unix.S_REG ->
        (match read_whole_file path with
-        | content -> if mentions ~handle content then raise Found
+        | content -> if String_util.contains_substring content mention then raise Found
         | exception Sys_error reason -> raise (Error_exn (Durable_source_read_failed { path; reason })))
      | Unix.S_DIR ->
        (match Sys.readdir path with
         | exception Sys_error reason -> raise (Error_exn (Durable_source_read_failed { path; reason }))
-        | entries -> Array.iter (fun name -> walk_tree ~handle (Filename.concat path name)) entries)
+        | entries -> Array.iter (fun name -> walk_tree ~mention (Filename.concat path name)) entries)
      | Unix.S_LNK -> raise (Error_exn (Symlink_encountered { path }))
      | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> ())
 ;;
 
 let is_referenced ~consumer_paths ~handle =
   try
-    List.iter (walk_tree ~handle) consumer_paths;
+    List.iter (walk_tree ~mention:(Agent_core_sha256.to_hex handle)) consumer_paths;
     Ok false
   with
   | Found -> Ok true

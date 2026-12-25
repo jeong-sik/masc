@@ -21,13 +21,13 @@
 type error =
   | Invalid_store_root of { dir : string; detail : string }
   | Reference_scan_failed of
-      { handle : string
+      { handle : Agent_core_sha256.t
       ; detail : string
       }
   | Snapshot_read_failed of { detail : string }
   | Snapshot_write_failed of { detail : string }
   | Delete_failed of
-      { handle : string
+      { handle : Agent_core_sha256.t
       ; detail : string
       }
 (** Everything that can stop a sweep. No constructor means "delete this

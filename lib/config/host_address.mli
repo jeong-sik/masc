@@ -48,6 +48,15 @@ val url_host_to_string : url_host -> string
     (RFC 3986 section 3.2.2), so [::1] is ["[::1]"] and a port can follow it.
     An IPv4 address and a name are written as they are. *)
 
+val url_host_is_loopback : url_host -> bool
+(** {!is_loopback_host} of a host that is already read. *)
+
+val dialed_host : url_host -> url_host
+(** The host a client on this machine dials, given the one the server was told
+    to listen on. A wildcard accepts at every address of its family and names
+    none, so it is dialed at the loopback address of that family: 0.0.0.0 at
+    127.0.0.1, and :: at ::1. Every other host is dialed as it is. *)
+
 val http_origin : address:Ipaddr.t -> port:int -> string
 (** ["http://<host>:<port>"] for a listener address, with the host spelled by
     {!url_host_to_string}: [http://127.0.0.1:8935], [http://[::1]:8935]. *)

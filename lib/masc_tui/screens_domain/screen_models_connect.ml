@@ -170,7 +170,13 @@ let get_in view (entry : Models_entry.t) =
     | None -> []
     | Some address ->
         let what = resolve view (Models_entry_words.page entry) in
-        [ T.line [ T.gap margin; T.text Soft (what ^ ":"); T.gap 1; T.link Accent address ] ]
+        [
+          T.line
+            [
+              T.gap margin; T.text Soft (what ^ ":"); T.gap 1;
+              T.link Accent (address :> string);
+            ];
+        ]
   in
   let field =
     match Models_entry_words.field_hint entry, entry.way with

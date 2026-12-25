@@ -22,6 +22,7 @@
   decompress.gz
   masc_tui_core
   masc_tui_protocol
+  masc.config
   masc.http_client
   masc.keeper_chat_operations
   masc_tui_net

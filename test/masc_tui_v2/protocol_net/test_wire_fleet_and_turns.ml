@@ -589,7 +589,7 @@ let test_keeper_lifecycle_wire_codecs () =
        (Wire_keeper_lifecycle.decode_keeper_lifecycle_reply
           (parse_json {|{"action":"boot","name":"alpha"}|})));
   (* HTTP 202 Accepted is classified as Ok body (never dropped as HTTP error) *)
-  let ep = Http_client.make_endpoint ~host:"127.0.0.1" ~port:8935 () in
+  let ep = Http_client.make_endpoint ~host:Host_address.(url_host_of_string loopback_peer) ~port:8935 () in
   let body_202 =
     {|{"ok":false,"action":"resume","name":"alpha","committed":true,"error":"lane offline"}|}
   in

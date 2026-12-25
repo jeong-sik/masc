@@ -1,4 +1,5 @@
 open Masc_tui_core
+open Masc_tui_net
 open Masc_tui_app
 open Test_app_fixture
 
@@ -194,6 +195,9 @@ let test_cli_rejects_invalid_inputs () =
       [ "--lang"; "fr" ];
       [ "--url"; "ftp://127.0.0.1:8935" ];
       [ "--url"; "http://127.0.0.1:8935/extra/path" ];
+      [ "--url"; "http://127.0.0.1:0" ];
+      [ "--host"; "localhost:9000" ];
+      [ "--host"; "http://localhost" ];
       [ "--unknown-flag" ];
     ]
   in
@@ -204,7 +208,56 @@ let test_cli_rejects_invalid_inputs () =
       | Cli_args.Run _ | Cli_args.Info _ ->
           Alcotest.fail
             ("expected Parse_error for: " ^ String.concat " " argv))
-    bad_cases
+    bad_cases;
+  List.iter
+    (fun raw ->
+      let env = function "MASC_HOST" -> Some raw | _ -> None in
+      match Cli_args.parse ~env ~cwd:"/tmp/cwd" [] with
+      | Cli_args.Parse_error _ -> ()
+      | Cli_args.Run _ | Cli_args.Info _ ->
+          Alcotest.fail ("expected Parse_error for MASC_HOST=" ^ raw))
+    [ "localhost:9000"; "http://localhost" ]
+
+(* [--host] and [MASC_HOST] say what a server listens on. The server answers no
+   request sent to a wildcard, so the client calls it on this computer. *)
+let test_cli_calls_a_server_where_it_answers () =
+  let from_flag host =
+    Cli_args.parse ~env:empty_env ~cwd:"/tmp/cwd" [ "--port"; "9123"; "--host"; host ]
+  in
+  let from_env host =
+    let env = function "MASC_HOST" -> Some host | _ -> None in
+    Cli_args.parse ~env ~cwd:"/tmp/cwd" [ "--port"; "9123" ]
+  in
+  List.iter
+    (fun (host, listens_on, url, is_here) ->
+      List.iter
+        (fun (door, parse) ->
+          let says what = Printf.sprintf "%s %s: %s" door host what in
+          match parse host with
+          | Cli_args.Info _ | Cli_args.Parse_error _ ->
+              Alcotest.fail (says "expected valid Run config")
+          | Cli_args.Run cfg ->
+              Alcotest.(check string) (says "a server started here listens on it")
+                listens_on cfg.host;
+              Alcotest.(check string) (says "requests go where it answers") url
+                (Http_client.build_url
+                   (Local_operator_login.endpoint_of_cli
+                      ~credential:Http_client.No_credential cfg)
+                   ~path:"/health");
+              Alcotest.(check bool) (says "the local sign-in is for this computer")
+                is_here
+                (Local_operator_login.allow_local_credential_discovery cfg))
+        [ ("--host", from_flag); ("MASC_HOST", from_env) ])
+    [
+      ("0.0.0.0", "0.0.0.0", "http://127.0.0.1:9123/health", true);
+      ("::", "::", "http://[::1]:9123/health", true);
+      ("::1", "::1", "http://[::1]:9123/health", true);
+      ("[::1]", "::1", "http://[::1]:9123/health", true);
+      ("LOCALHOST", "localhost", "http://localhost:9123/health", true);
+      ("127.0.0.2", "127.0.0.2", "http://127.0.0.2:9123/health", true);
+      ("192.168.1.20", "192.168.1.20", "http://192.168.1.20:9123/health", false);
+      ("masc.example", "masc.example", "http://masc.example:9123/health", false);
+    ]
 
 let test_cli_non_tty_detection () =
   (match
@@ -248,6 +301,8 @@ let suites =
             test_cli_workspace_ignores_the_environment
       ; Alcotest.test_case "invalid ports, themes, langs, URLs rejected"
             `Quick test_cli_rejects_invalid_inputs
+      ; Alcotest.test_case "requests go where the named server answers" `Quick
+            test_cli_calls_a_server_where_it_answers
       ; Alcotest.test_case "non-TTY exit code 2 detection" `Quick
             test_cli_non_tty_detection
       ] )

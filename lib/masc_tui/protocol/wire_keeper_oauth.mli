@@ -88,7 +88,7 @@ type oauth_login_result =
   | Oauth_login_exchange of {
       provider : string;
       provider_label : string;
-      authorize_url : string;
+      authorize_url : Masc_tui_core.External_url.t;
       attempt_id : string;
       expires_in : float option;
           (** Length of the consent window in seconds. *)

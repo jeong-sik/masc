@@ -1260,6 +1260,20 @@ let test_journeys_tab_multipane_dives_safety () =
              true
          | _ -> false)
        cmds_ir_empty);
+  let opens_or_says url =
+    let infra =
+      Infra_store.apply_repositories ~observed_at:t0 [ { repo_no_keeper with url } ]
+        m_ir0.infra
+    in
+    let m, cmds = step { m_ir0 with infra } (char_key "o") in
+    ( has_cmd (function Cmd.Open_external_url _ -> true | _ -> false) cmds
+    , Option.is_some m.toast )
+  in
+  Alcotest.(check (pair bool bool)) "R9 'o' opens a repository on the web" (true, false)
+    (opens_or_says "https://example.invalid/owner/repo.git");
+  Alcotest.(check (pair bool bool)) "R9 'o' says that an SSH remote cannot be opened"
+    (false, true)
+    (opens_or_says "git@example.invalid:owner/repo.git");
 
   (* R10: Cross-dive isolation on 'o' (Open_external) & 'y' (Copy_selected) + Wiki slug parity *)
   record_case ();
@@ -1269,7 +1283,7 @@ let test_journeys_tab_multipane_dives_safety () =
     false
     (has_cmd
        (function
-         | Cmd.Open_external_url url -> Text_util.contains_ci ~needle:"masc" url
+         | Cmd.Open_external_url url -> Text_util.contains_ci ~needle:"masc" (url :> string)
          | _ -> false)
        cmds_o);
   let _, cmds_y = step m_dive_bleed (char_key "y") in

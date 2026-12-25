@@ -107,7 +107,7 @@ type next =
   | Joins of Models_save.joining
   | Enters of Models_entry.t
   | Signs_in of Models_entry.fresh
-  | Not_here of { label : string; page : string option }
+  | Not_here of { label : string; page : External_url.t option }
   | Only_one of string
   | Misdirected of { service : Connections.service; account : string }
   | Already_here

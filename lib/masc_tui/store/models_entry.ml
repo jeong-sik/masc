@@ -13,7 +13,7 @@ type into = New of fresh | Again of string
 type login = {
   attempt : int;
   id : string option;
-  address : string option;
+  address : External_url.t option;
   code : string option;
   written : string;
   text : string;
@@ -21,7 +21,7 @@ type login = {
 }
 
 type way =
-  | Key of { text : string; page : string option; attempt : int option }
+  | Key of { text : string; page : External_url.t option; attempt : int option }
   | Command of string
   | Login of login
 

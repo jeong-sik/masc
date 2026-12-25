@@ -1098,7 +1098,7 @@ let test_uncached_knowledge_jumps () =
     (List.exists
        (function
          | Cmd.Open_external_url u ->
-             String.equal u ("https://example.com/" ^ far.id)
+             String.equal (u :> string) ("https://example.com/" ^ far.id)
          | _ -> false)
        (Cmd.flatten open_url_cmds));
   (* [M] media viewer inspects the uncached target post + thread comment images,

@@ -1661,6 +1661,19 @@ let test_wave3_live_wire_codecs () =
   in
   Alcotest.(check string) "oauth attempt kind" "awaiting_consent" ost.kind;
   Alcotest.(check (option (float 0.))) "seconds of consent left" (Some 590.0) ost.expires_in;
+  let login_starts authorize_url =
+    Result.is_ok
+      (Wire_keeper_oauth.decode_oauth_login_result
+         (`Assoc
+           [
+             ("provider", `String "linear");
+             ("authorize_url", `String authorize_url);
+             ("attempt_id", `String "one");
+           ]))
+  in
+  Alcotest.(check (list bool)) "a login starts only at an address a browser opens"
+    [ true; false ]
+    (List.map login_starts [ "https://auth.example.org/approve"; "linear://approve" ]);
   let ghi =
     expect_ok "decode_github_identity (live host_process_credential_only)"
       (Wire_keeper_oauth.decode_github_identity

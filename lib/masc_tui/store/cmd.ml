@@ -720,7 +720,7 @@ type t =
     }
   | Stop_media_playback
   | Open_memory_postcard of { keeper : string; memory_id : string }
-  | Open_external_url of string
+  | Open_external_url of External_url.t
   | Open_editor_escape_hatch of editor_target
   | Open_terminal_program of terminal_program
   | Start_local_server

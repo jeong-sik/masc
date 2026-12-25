@@ -79,7 +79,7 @@ type next =
   | Joins of Models_save.joining  (** Nothing more has to be known. *)
   | Enters of Models_entry.t
   | Signs_in of Models_entry.fresh
-  | Not_here of { label : string; page : string option }
+  | Not_here of { label : string; page : External_url.t option }
       (** The client is not on this computer. [page] says how to install it. *)
   | Only_one of string
       (** The client of this service keeps one login, and an account is on
@@ -127,7 +127,8 @@ val address_of : own -> address
 val own_joining : own -> Models_save.joining option
 (** [None] until there is an address to connect. *)
 
-val key_page : Wire_models.t -> Wire_model_connections.t -> string -> string option
+val key_page :
+  Wire_models.t -> Wire_model_connections.t -> string -> External_url.t option
 (** Where the keys of this account are made. [None] for a server a person
     connected by its address, which is not listed. *)
 

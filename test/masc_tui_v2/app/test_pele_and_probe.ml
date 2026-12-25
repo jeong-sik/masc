@@ -106,7 +106,7 @@ let test_document_preview_transfer_budget () =
           Eio_main.run @@ fun _ ->
           Eio.Switch.run @@ fun sw ->
           let doc = Document.create () in
-          let endpoint = Masc_tui_net.Http_client.make_endpoint ~host:"localhost" ~port:1 () in
+          let endpoint = Masc_tui_net.Http_client.make_endpoint ~host:(Host_address.Host_name "localhost") ~port:1 () in
           let prepare () =
             let ready, signal = Eio.Promise.create () in
             let { Document.placements; _ } =
@@ -146,7 +146,7 @@ let test_retained_preview_recovers () =
   let module Grid = Masc_tui_term.Cell_grid in
   let module Http = Masc_tui_net.Http_client in
   let module Mono = Masc_tui_core.Clock.Mono in
-  let endpoint = Http.make_endpoint ~host:"localhost" ~port:1 () in
+  let endpoint = Http.make_endpoint ~host:(Host_address.Host_name "localhost") ~port:1 () in
   let media char = "/api/v1/media/" ^ String.make 64 char in
   let recovering = media 'a' and available = media 'b' and missing = media 'c' in
   let png = Result.get_ok (Rgb_png.encode_rgba ~width:1 ~height:1 ~rgba:"\000\000\000\255") in
@@ -299,7 +299,7 @@ let test_unavailable_chart_carries_the_pele_reason () =
           Eio_main.run @@ fun env ->
           Eio.Switch.run @@ fun sw ->
           let doc = Document.create () in
-          let endpoint = Masc_tui_net.Http_client.make_endpoint ~host:"localhost" ~port:1 () in
+          let endpoint = Masc_tui_net.Http_client.make_endpoint ~host:(Host_address.Host_name "localhost") ~port:1 () in
           let prepare on_ready =
             Document.prepare doc ~sw ~now:(Masc_tui_core.Clock.Mono.now ()) ~base_path
               ~probe ~theme:Masc_tui_core.Theme.default ~endpoint

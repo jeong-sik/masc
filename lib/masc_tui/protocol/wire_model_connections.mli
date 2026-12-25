@@ -41,8 +41,9 @@ type service = {
   installed : bool option;  (** [None] when it needs no client here. *)
   misdirected_accounts : string list;
       (** Those that are on and whose own command finds no program. *)
-  page : string option;
-      (** How to install the client, or where a key is made. *)
+  page : Masc_tui_core.External_url.t option;
+      (** How to install the client, or where a key is made, when a browser can go
+          there. *)
   connected : int;
   takes_another : bool;
   suggested : suggestion option;

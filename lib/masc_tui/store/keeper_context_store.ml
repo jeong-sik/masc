@@ -54,7 +54,7 @@ type logs_subview =
 
 type github_login_session = {
   running : bool;
-  device_url : string option;
+  device_url : External_url.t option;
   device_code : string option;
   output_lines : string list;
   error : string option;
@@ -2682,16 +2682,12 @@ let mark_github_denied ~at ~keeper ~reason t =
       })
     t
 
+(* The address ends where its line does. The next line can come in the same
+   piece. *)
 let extract_device_url text =
-  let tokens = String.split_on_char ' ' text in
-  List.find_opt
-    (fun tok ->
-      String.starts_with ~prefix:"https://" tok
-      || String.starts_with ~prefix:"http://" tok)
-    tokens
-  |> Option.map (fun s ->
-         String.trim
-           (String.map (function '\r' | '\n' -> ' ' | c -> c) s))
+  String.map (function '\n' | '\r' | '\t' -> ' ' | c -> c) text
+  |> String.split_on_char ' '
+  |> List.find_map External_url.of_string
 
 let is_device_code_token tok =
   let s =

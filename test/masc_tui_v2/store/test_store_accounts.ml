@@ -169,7 +169,8 @@ let test_oauth_read_lifecycle () =
   let start attempt_id m =
     fst (reply ~at:now m (Msg.Reply_oauth_login { keeper; result =
       Ok (Wire_keeper_oauth.Oauth_login_exchange { provider; provider_label = "Linear";
-        authorize_url = "https://auth.example.org/approve"; attempt_id; expires_in = Some 5. }) }))
+        authorize_url = Option.get (External_url.of_string "https://auth.example.org/approve");
+        attempt_id; expires_in = Some 5. }) }))
   in
   let answer ?(id = "one") ~at m result =
     reply ~at m (Msg.Reply_oauth_attempt_status { keeper; provider; attempt_id = id; result })
@@ -296,18 +297,20 @@ let test_oauth_auto_open_input_and_event_reads () =
            epoch = m0.epoch;
            attempt = m0.runtime.setup_login_attempt;
            text = "Visit https://auth.example.com/device Code: WXYZ-4321";
-           auth_url = Some "https://auth.example.com/device";
+           auth_url = External_url.of_string "https://auth.example.com/device";
            device_code = Some "WXYZ-4321";
          })
   in
   Alcotest.(check (option string)) "setup_login_auth_url recorded"
-    (Some "https://auth.example.com/device") m1.runtime.setup_login_auth_url;
+    (Some "https://auth.example.com/device")
+    (m1.runtime.setup_login_auth_url :> string option);
   Alcotest.(check (option string)) "setup_login_device_code recorded"
     (Some "WXYZ-4321") m1.runtime.setup_login_device_code;
   Alcotest.(check bool) "first Setup_login_output emits Open_external_url" true
     (List.exists
        (function
-         | Cmd.Open_external_url "https://auth.example.com/device" -> true
+         | Cmd.Open_external_url url ->
+             String.equal (url :> string) "https://auth.example.com/device"
          | _ -> false)
        (Cmd.flatten out1_cmds));
   let _, out2_cmds =
@@ -317,7 +320,7 @@ let test_oauth_auto_open_input_and_event_reads () =
            epoch = m1.epoch;
            attempt = m1.runtime.setup_login_attempt;
            text = "Repeated https://auth.example.com/other";
-           auth_url = Some "https://auth.example.com/other";
+           auth_url = External_url.of_string "https://auth.example.com/other";
            device_code = None;
          })
   in
@@ -522,7 +525,9 @@ let test_oauth_auto_open_input_and_event_reads () =
                           provider = "github";
                           provider_label = "GitHub";
                           authorize_url =
-                            "https://github.com/login/oauth/authorize?state=s1";
+                            Option.get
+                              (External_url.of_string
+                                 "https://github.com/login/oauth/authorize?state=s1");
                           attempt_id = "att-7";
                           expires_in = Some 600.0;
                         });
@@ -533,9 +538,9 @@ let test_oauth_auto_open_input_and_event_reads () =
     true
     (List.exists
        (function
-         | Cmd.Open_external_url
-             "https://github.com/login/oauth/authorize?state=s1" ->
-             true
+         | Cmd.Open_external_url url ->
+             String.equal (url :> string)
+               "https://github.com/login/oauth/authorize?state=s1"
          | _ -> false)
        (Cmd.flatten oauth_cmds));
   Alcotest.(check int) "the answer reads the attempt once" 1 (reads oauth_cmds);
@@ -712,7 +717,8 @@ let test_oauth_auto_open_input_and_event_reads () =
   in
   Alcotest.(check (option int64)) "a 404 gives the login up at once" None
     (Keeper_context_store.next_oauth_read_deadline_ns m_err404.keeper_context);
-  (* 5. Github_login_chunk auto-opens first device_url once *)
+  (* 5. Github_login_chunk auto-opens first device_url once. The next line of gh can
+     come in the same chunk. *)
   let m_gh1, gh1_cmds =
     Update.step ~now:t0 m0
       (Msg.Github_login_chunk
@@ -720,14 +726,15 @@ let test_oauth_auto_open_input_and_event_reads () =
            epoch = m0.epoch;
            keeper = "keeper-a";
            text =
-             "First copy your one-time code: ABCD-5678\nOpen https://github.com/login/device";
+             "First copy your one-time code: ABCD-5678\nOpen https://github.com/login/device\nWaiting for approval";
          })
   in
   Alcotest.(check bool) "first Github_login_chunk with device URL emits Open_external_url"
     true
     (List.exists
        (function
-         | Cmd.Open_external_url "https://github.com/login/device" -> true
+         | Cmd.Open_external_url url ->
+             String.equal (url :> string) "https://github.com/login/device"
          | _ -> false)
        (Cmd.flatten gh1_cmds));
   let _, gh2_cmds =

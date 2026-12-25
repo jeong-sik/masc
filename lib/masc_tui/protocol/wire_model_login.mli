@@ -18,8 +18,9 @@ type told =
   | Wrote of { is_screen : bool; text : string }
       (** [is_screen] when it is everything the client shows now, and not only
           what it wrote last. *)
-  | Page of { address : string option; code : string option }
-      (** Where to sign in, and what the page there asks for. *)
+  | Page of { address : Masc_tui_core.External_url.t option; code : string option }
+      (** Where to sign in, when a browser can go there, and what the page there asks
+          for. *)
   | Input_taken
   | Signed_in of { login : string }
   | Not_signed_in of string  (** Why, in the words of the server. *)

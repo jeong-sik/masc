@@ -10,6 +10,7 @@
   masc.mcp_transport_protocol
   masc.http_client
   masc.build_commit
+  masc.config
   masc.graphql_hive_usage
   masc.sse_event
   masc.sse_wire

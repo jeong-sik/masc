@@ -395,7 +395,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                 | Some code -> " · code=" ^ code
                 | None -> (
                     match model.runtime.setup_login_auth_url with
-                    | Some url -> " · " ^ url
+                    | Some url -> " · " ^ (url :> string)
                     | None -> "")
               in
               let line =

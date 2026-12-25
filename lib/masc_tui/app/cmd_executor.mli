@@ -30,7 +30,7 @@ val execute : Executor_state.t -> Cmd.t -> unit
     {!Cmd.Edit_runtime_toml} opens the connected server's TOML source and
     saves through its revision-checked runtime config route.
     {!Cmd.Edit_keeper_toml} only launches [$EDITOR] and writes local TOML when
-    {!Local_operator_login.is_local_host} holds for [cli.host] or an owned local server is running.
+    the server is on a loopback host or an owned local server is running.
     Remote [--url] sessions refuse local TOML edits and emit an error
     {!Msg.Reply_action_ack}; {!Cmd.Edit_wiki_page} always uses HTTP GET/PUT
     with CAS and works on both local and remote servers. *)

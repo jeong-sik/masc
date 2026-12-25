@@ -116,7 +116,7 @@ type oauth_login_result =
   | Oauth_login_exchange of {
       provider : string;
       provider_label : string;
-      authorize_url : string;
+      authorize_url : Masc_tui_core.External_url.t;
       attempt_id : string;
       expires_in : float option;
     }
@@ -346,7 +346,12 @@ let decode_oauth_login_result json =
     | Ok None | Error _ -> provider
   in
   match optional_nonblank_string body "authorize_url" with
-  | Ok (Some authorize_url) ->
+  | Ok (Some address) ->
+      let* authorize_url =
+        Masc_tui_core.External_url.of_string address
+        |> Option.to_result
+             ~none:"field \"authorize_url\" must be an http(s) address"
+      in
       let* attempt_id = required_nonblank_string body "attempt_id" in
       let* expires_in = optional_finite_float body "expires_in" in
       Ok

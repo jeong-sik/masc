@@ -1,4 +1,5 @@
 open Json_decode_fields
+open Masc_tui_core
 
 type into =
   | New_account of string
@@ -9,7 +10,7 @@ type start = { into : into; rows : int; columns : int }
 type told =
   | Begun of { login : string }
   | Wrote of { is_screen : bool; text : string }
-  | Page of { address : string option; code : string option }
+  | Page of { address : External_url.t option; code : string option }
   | Input_taken
   | Signed_in of { login : string }
   | Not_signed_in of string
@@ -54,11 +55,11 @@ let decode ~event json =
   | "screen" -> wrote ~is_screen:true
   | "auth_url" ->
       let* address = required_nonempty_string_field json "url" in
-      Ok (Page { address = Some address; code = None })
+      Ok (Page { address = External_url.of_string address; code = None })
   | "device_code" ->
       let* code = required_nonempty_string_field json "code" in
       let* address = optional_string_field json "verification_uri" in
-      Ok (Page { address; code = Some code })
+      Ok (Page { address = Option.bind address External_url.of_string; code = Some code })
   | "input_ready" -> Ok Input_taken
   | "complete" -> login (fun login -> Signed_in { login })
   | "error" ->

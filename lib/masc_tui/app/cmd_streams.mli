@@ -33,7 +33,10 @@ val run_chat_stream_result :
 
 val run_setup_login_stream :
   ?on_output:
-    (text:string -> auth_url:string option -> device_code:string option -> unit) ->
+    (text:string ->
+    auth_url:Masc_tui_core.External_url.t option ->
+    device_code:string option ->
+    unit) ->
   ?on_input_ready:(login_id:string option -> unit) ->
   on_interrupted:(login_id:string -> Msg.http_error -> unit) ->
   publish:

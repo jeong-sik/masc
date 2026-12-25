@@ -1333,7 +1333,7 @@ let own_login ~login_id status : Wire_setup_login.setup_login_receipt =
   }
 
 let test_own_login_in_account_overlay () =
-  let page = "https://fixture.invalid/login" in
+  let page = Option.get (External_url.of_string "https://fixture.invalid/login") in
   let opened, _ =
     Update.step ~now:t0
       (Model.initial ~auth_session:Rbac.worker_session ())
@@ -1369,7 +1369,7 @@ let test_own_login_in_account_overlay () =
     (routes (press "x"));
   Alcotest.(check bool) "[o] opens the login page again" true
     (has_cmd
-       (function Cmd.Open_external_url url -> String.equal url page | _ -> false)
+       (function Cmd.Open_external_url url -> url = page | _ -> false)
        (press "o"));
   let cancel_reply ~login_id result =
     Update.step ~now:t0 running
@@ -1469,7 +1469,7 @@ let test_setup_login_reply_for_a_left_login_is_ignored () =
            epoch = m2.epoch;
            attempt = earlier;
            text = "earlier output";
-           auth_url = Some "https://fixture.invalid/earlier";
+           auth_url = External_url.of_string "https://fixture.invalid/earlier";
            device_code = Some "fixture-code";
          })
   in

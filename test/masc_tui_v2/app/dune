@@ -15,6 +15,7 @@
    test_app_streams)
  (libraries
   tui_sandbox_fixture
+  masc.config
   masc_tui_core
   masc_tui_term
   masc_tui_keymap
@@ -37,6 +38,7 @@
  (name test_pele_and_probe)
  (modules test_pele_and_probe)
  (libraries
+  masc.config
   masc_tui_core
   masc_tui_net
   masc_tui_term
@@ -84,6 +86,7 @@
  (name test_vision_attachments)
  (modules test_vision_attachments)
  (libraries
+  masc.config
   masc.sse_wire
   masc_tui_core
   masc_tui_term

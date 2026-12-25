@@ -129,7 +129,7 @@ let execute_local_terminal_program t program =
 let open_music_lane t ~selected program =
   let epoch = Atomic.get t.Executor_state.stream_epoch in
   let report detail = music_launch_error t ~epoch (Msg.Transport (Health.Other_io detail)) in
-  if not (Local_operator_login.is_local_host t.Executor_state.cli.host) then
+  if not (Host_address.url_host_is_loopback (Executor_state.current_endpoint t).host) then
     report "For a remote Music Studio Lane, open Lanes → Add-ons → Music Studio in its Dashboard"
   else if not (Atomic.get t.Executor_state.editor_active) then begin
     let generation = Atomic.fetch_and_add t.Executor_state.wiki_editor_gen 1 + 1 in
@@ -167,7 +167,8 @@ let execute_terminal_program t program =
       open_music_lane t ~selected:None program
 
 let can_edit_local_toml t =
-  Local_operator_login.is_local_host t.Executor_state.cli.host || Option.is_some (Atomic.get t.Executor_state.owned_server)
+  Host_address.url_host_is_loopback (Executor_state.current_endpoint t).host
+  || Option.is_some (Atomic.get t.Executor_state.owned_server)
 
 let remote_editor_blocked_message =
   "Remote server attached: edit config via Settings (HTTP /api/v1/config/patch), local $EDITOR blocked"
@@ -180,9 +181,7 @@ let runtime_editor_notice t ~epoch ?(ack_scope = Msg.Ack_toast_only) label resul
 let same_runtime_editor_workspace (previous : Http_client.endpoint)
     (current : Http_client.endpoint) =
   previous = current
-  || (String.equal previous.scheme current.scheme
-      && String.equal previous.host current.host
-      && Int.equal previous.port current.port
+  || (String.equal (Http_client.build_origin previous) (Http_client.build_origin current)
       && Http_client.equal_credential previous.credential current.credential
       && match previous.guard.expected_workspace, current.guard.expected_workspace with
          | Some a, Some b -> String.equal a b

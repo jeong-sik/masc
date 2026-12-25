@@ -101,7 +101,7 @@ let test_sse_hub_and_http_client () =
     [ 408; 429; 500; 502; 503; 504 ];
   (* Http_client header name & value CTL/NUL sanitization *)
   let ep =
-    Http_client.make_endpoint ~host:"127.0.0.1" ~port:8935
+    Http_client.make_endpoint ~host:Host_address.(url_host_of_string loopback_peer) ~port:8935
       ~bearer_token:"tok\x00-secret\x7f"
       ~guard:
         {
@@ -565,7 +565,7 @@ let test_revalidated_get () =
       serve ~before_reply:(fun () -> Eio.Promise.resolve mark_timed_retry (); delay ())
         (None, modified, old, "no-cache", "late"));
     let io = Io_domain.start ~sw ~env in
-    let ep = Http_client.make_endpoint ~host:"127.0.0.1" ~port () in
+    let ep = Http_client.make_endpoint ~host:Host_address.(url_host_of_string loopback_peer) ~port () in
     let slot = Http_client.revalidation_slot () in
     let get ?(slot = slot) ?(timeout_sec = 3.) () =
       Http_client.get_revalidated ~io ~clock:env#clock ~timeout_sec ~slot ep ~path:"/tasks" in
@@ -816,7 +816,7 @@ let test_get_raw_etag_and_gzip () =
       ; expected_workspace = Some "ws-2" }
     in
     let ep_a =
-      Http_client.make_endpoint ~host:"127.0.0.1" ~port
+      Http_client.make_endpoint ~host:Host_address.(url_host_of_string loopback_peer) ~port
         ~bearer_token:"tok-a" ~guard:guard_ws1 ()
     in
     let ep_ws2 = Http_client.with_guard ep_a guard_ws2 in
@@ -1130,7 +1130,7 @@ let test_timeout_diagnostics_and_sanitization () =
         in
         accept_loop ());
     let io = Io_domain.start ~sw ~env in
-    let ep = Http_client.make_endpoint ~host:"127.0.0.1" ~port () in
+    let ep = Http_client.make_endpoint ~host:Host_address.(url_host_of_string loopback_peer) ~port () in
     (match
        Http_client.get_raw ~io ~clock ~timeout_sec:0.08 ep
          ~path:"/api/v1/dashboard/tools?token=secret#frag"

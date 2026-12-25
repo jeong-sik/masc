@@ -280,7 +280,7 @@ let login (entry : Models_entry.t) ~behind : Models_entry.login -> Models_bindin
               on ~key:Tab "Tab" ~ko:"페이지 다시 열기" ~en:"Open the page again"
                 (asks (Open_page page));
               on ~key:Back_tab "Shift+Tab" ~ko:"주소 복사" ~en:"Copy its address"
-                (asks (Copy page));
+                (asks (Copy (page :> string)));
             ]
       in
       let sends =

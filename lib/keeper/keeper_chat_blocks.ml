@@ -311,17 +311,10 @@ let path_extension pathname =
     String.lowercase_ascii ext
 ;;
 
-(* [Uri.of_string], [Uri.path], [Uri.host] and [path_extension] are total —
-   Uri parses arbitrary strings without raising — so the previous [try]
-   wrappers around these helpers guarded nothing they could name. *)
-let is_image_url url =
-  let uri = Uri.of_string url in
-  let path = Uri.path uri in
-  List.mem (path_extension path) image_extensions
-;;
+let is_image_address uri = List.mem (path_extension (Uri.path uri)) image_extensions
 
-let hostname_title url =
-  let uri = Uri.of_string url in
+(* [uri] is what [url] spells. *)
+let hostname_title ~url uri =
   let host = Option.value (Uri.host uri) ~default:url in
   let host =
     if String.length host > 4 && String.starts_with ~prefix:"www." host
@@ -335,10 +328,14 @@ let standalone_url_re =
   Re.Pcre.re ~flags:[ `CASELESS ] "^https?://\\S+$" |> Re.compile |> Re.execp
 ;;
 
-let is_http_url url =
-  match Uri.scheme (Uri.of_string url) with
-  | Some "http" | Some "https" -> true
-  | _ -> false
+(* The http or https address [url] spells. *)
+let http_address url =
+  match Url_text.read url with
+  | None -> None
+  | Some uri ->
+    (match Uri.scheme uri with
+     | Some ("http" | "https") -> Some uri
+     | Some _ | None -> None)
 ;;
 
 type dropped_http_url_reason =
@@ -358,7 +355,9 @@ let redacted_http_url_opt ?on_drop url =
     Option.iter (fun f -> f reason) on_drop;
     None
   in
-  let parsed = Uri.of_string url in
+  match Url_text.read url with
+  | None -> drop Invalid_authority
+  | Some parsed ->
   match Uri.scheme parsed with
   | Some ("http" | "https") ->
     (match Uri.host parsed, Uri.userinfo parsed with
@@ -521,18 +520,14 @@ let line_to_block line : chat_block option =
   let trimmed = String.trim line in
   if trimmed = ""
   then None
-  else if standalone_url_re trimmed && is_http_url trimmed
-  then (
-    if is_image_url trimmed
-    then Some (Image { src = trimmed; cap = None; mime_type = None })
-    else
-      Some
-        (Link
-           { url = trimmed
-           ; title = hostname_title trimmed
-           ; meta = hostname_title trimmed
-           }))
-  else Some (Text { html = escape_html line })
+  else
+    match if standalone_url_re trimmed then http_address trimmed else None with
+    | Some uri when is_image_address uri ->
+      Some (Image { src = trimmed; cap = None; mime_type = None })
+    | Some uri ->
+      let title = hostname_title ~url:trimmed uri in
+      Some (Link { url = trimmed; title; meta = title })
+    | None -> Some (Text { html = escape_html line })
 ;;
 
 let push_text_fragment acc fragment =
@@ -867,7 +862,7 @@ let render_spans text spans =
            let acc = push_text_fragment acc (String.sub text cursor (first - cursor)) in
            let acc =
              match replacement with
-             | Inline_image { alt; url } when is_http_url url ->
+             | Inline_image { alt; url } when Option.is_some (http_address url) ->
                let cap = if String.trim alt = "" then None else Some alt in
                Image { src = url; cap; mime_type = None } :: acc
              | Table_rows (Some table) -> Table table :: acc

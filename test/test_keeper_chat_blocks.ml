@@ -506,10 +506,26 @@ let test_redacted_http_url_opt_reports_drop_reason () =
     [ B.Missing_scheme ]
     !drops
 
-(* Regression: the try/with wrappers around the Uri helpers were
-   removed because Uri.of_string is total. These pin that garbage input still
-   flows through the option-based checks as ordinary values — no exception
-   escapes, nothing is silently classified as valid. *)
+(* The uri library raises on a host that starts with more digits than an int
+   holds. A reply is split into blocks while it is stored, so that raise lost
+   the whole reply. *)
+let test_unreadable_link_stays_text () =
+  let unreadable = "https://99999999999999999999.example.com/a.png" in
+  let text html = `Assoc [ ("t", `String "p"); ("html", `String html) ] in
+  Alcotest.(check (list yojson_testable))
+    "a line holding only the link, and a picture at the link"
+    [ text "done"; text unreadable; text ("![a](" ^ unreadable ^ ")") ]
+    (blocks_to_json_list
+       (B.parse_text_to_blocks ("done\n\n" ^ unreadable ^ "\n\n![a](" ^ unreadable ^ ")")));
+  let drops = ref [] in
+  Alcotest.(check (option string))
+    "the link is dropped, not raised" None
+    (B.redacted_http_url_opt ~on_drop:(fun reason -> drops := reason :: !drops) unreadable);
+  Alcotest.(check (list dropped_reason_testable))
+    "its host is the reason" [ B.Invalid_authority ] !drops
+
+(* Garbage flows through the option-based checks as an ordinary value: nothing
+   is silently classified as valid. *)
 let test_url_helpers_are_total_on_garbage () =
   let garbage = "\x00 not a uri \xff%%%" in
   let drops = ref [] in
@@ -1097,6 +1113,8 @@ let () =
             test_query_string_stripped_for_extension_check;
           Alcotest.test_case "redacted_http_url_opt reports drop reason" `Quick
             test_redacted_http_url_opt_reports_drop_reason;
+          Alcotest.test_case "a link that cannot be read stays text" `Quick
+            test_unreadable_link_stays_text;
           Alcotest.test_case "url helpers are total on garbage input" `Quick
             test_url_helpers_are_total_on_garbage;
         ] );

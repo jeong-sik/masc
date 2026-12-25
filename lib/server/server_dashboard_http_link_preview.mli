@@ -16,7 +16,7 @@
 
     Internal helpers stay private at this boundary
     ([is_http_scheme], [image_extensions],
-    [meta_content], [title_tag], [resolve_relative_url],
+    [meta_content], [title_tag], [resolve_url],
     [cache_payload] type + [cache_*] helpers,
     [list_header_ci], [is_success_status] /
     [is_redirect_status], [https_connector_result],

@@ -81,7 +81,9 @@ let normalize_request_url raw =
   let trimmed = String.trim raw in
   if trimmed = "" then Error "url is empty"
   else
-    let uri = Uri.of_string trimmed in
+    match Url_text.read trimmed with
+    | None -> Error "the URL cannot be read"
+    | Some uri ->
     if not (is_http_scheme (Uri.scheme uri)) then
       Error "only http/https URLs are allowed"
     else if Uri.userinfo uri <> None then
@@ -129,17 +131,16 @@ let title_tag nodes =
   in
   Option.bind title normalize_text
 
-let resolve_relative_url ~base_url value =
-  let base_uri = Uri.of_string base_url in
-  Uri.resolve "" base_uri (Uri.of_string value) |> Uri.to_string
+let resolve_url ~base_url value =
+  Option.map (Uri.resolve "" (Uri.of_string base_url)) (Url_text.read value)
 
 let resolve_http_url ~base_url value =
-  let base_uri = Uri.of_string base_url in
-  let resolved = Uri.resolve "" base_uri (Uri.of_string value) in
-  if is_http_scheme (Uri.scheme resolved) && Option.is_some (Uri.host resolved)
-     && Uri.userinfo resolved = None
-  then Some (Uri.to_string resolved)
-  else None
+  match resolve_url ~base_url value with
+  | Some resolved
+    when is_http_scheme (Uri.scheme resolved) && Option.is_some (Uri.host resolved)
+         && Uri.userinfo resolved = None ->
+      Some (Uri.to_string resolved)
+  | Some _ | None -> None
 
 let default_favicon_url url =
   let uri = Uri.of_string url in
@@ -240,10 +241,12 @@ let rec fetch_response_following_redirects ~clock ~net ~url ~max_body_bytes ~acc
   | Ok response when is_redirect_status response.status && remaining_redirects > 0
     ->
       (match list_header_ci response.headers "location" with
-       | Some location when Option.is_some (String_util.trim_nonempty location) ->
-           let next_url = resolve_relative_url ~base_url:url location in
-           fetch_response_following_redirects ~clock ~net ~url:next_url ~max_body_bytes ~accept
-             ~remaining_redirects:(remaining_redirects - 1)
+       | Some location when Option.is_some (String_util.trim_nonempty location) -> (
+           match resolve_url ~base_url:url location with
+           | None -> Error "the redirect location cannot be read"
+           | Some next_url ->
+               fetch_response_following_redirects ~clock ~net ~url:(Uri.to_string next_url)
+                 ~max_body_bytes ~accept ~remaining_redirects:(remaining_redirects - 1))
        | _ -> Ok (url, response))
   | Ok response -> Ok (url, response)
 

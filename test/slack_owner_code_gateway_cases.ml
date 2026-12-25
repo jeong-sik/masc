@@ -322,7 +322,7 @@ let a_code_shown_in_a_channel_is_ended () =
     (Rig.receipt_label
        (rig.submit (Rig.message ~user_id:"U0ADMIN1" ~text:code ~ts:"1710000000.000418" ())));
   rig.drain ();
-  check (list string) "told that it ended, not to send it on" ended !(rig.ephemerals);
+  check_single_ephemeral "told that it ended, not to send it on" rig;
   check bool "it did end" false (still_live code)
 ;;
 

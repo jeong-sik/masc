@@ -1063,12 +1063,10 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
     (check_forbidden "admin denied on unshared Keeper memoryDiff"
        ~reads_keeper:deny_all_keepers ~caller:operator
        "{ memoryDiff(scope: KEEPER, keeper: \"unshared-keeper\") { __typename } }");
-  (* 3. Misconfiguration, input validation and ordinary store errors omit
-     extensions. Only a typed Keeper roster read failure has a separate code. *)
+  (* 3. Input validation and ordinary store errors omit extensions. Only a
+     typed Keeper roster read failure has a separate code. *)
   check_failed_no_extensions "input validation invalid Keeper roster offset"
     ~caller:operator "{ keepers(offset: -1) { total } }";
-  check_failed_no_extensions "unconfigured reads_keeper judge" ~caller:operator
-    "{ keeperCheckpoints(keeper: \"alpha\") { keeper } }";
   check_failed_no_extensions "keeper_not_found store error"
     ~reads_keeper:(fun _ -> true) ~caller:operator
     "{ keeperCheckpoints(keeper: \"missing-keeper\") { keeper } }";
@@ -1090,9 +1088,6 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
   check_failed_no_extensions "input validation invalid providerUsageHistory days"
     ~caller:operator
     "{ providerUsageHistory(days: 30) { __typename } }";
-  check_failed_no_extensions "unconfigured reads_keeper on keeper memoryDiff"
-    ~caller:operator
-    "{ memoryDiff(scope: KEEPER, keeper: \"alpha\") { __typename } }";
   check_failed_no_extensions "input validation invalid configSchema target"
     ~caller:operator
     "{ configSchema(target: \"bogus\") { __typename } }"

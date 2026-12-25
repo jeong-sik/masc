@@ -1333,9 +1333,8 @@ let test_active_turn_is_the_turns_entry () =
     turns
 
 (* A Keeper [reads_keeper] refuses answers [KeeperTurnRefused] with its name
-   alone and no error, and its turn is not read. No judge, or a census that
-   cannot be read, is a field error on each [activeTurn], and the Keepers
-   are still listed. *)
+   alone and no error, and its turn is not read. A census that cannot be read
+   is a field error on each [activeTurn], and the Keepers are still listed. *)
 let test_active_turn_refusal_and_failures () =
   with_workspace ~seed:seed_node_cases @@ fun ~env:_ ~sw ~config ~fx ~instance ~router:_ ->
   let caller = Masc_test_deps.operator_caller () in
@@ -1601,7 +1600,7 @@ let () =
     ; "active turn",
       [ test_case "activeTurn is the keeperTurns entry, read once per page" `Quick
           test_active_turn_is_the_turns_entry
-      ; test_case "a refusal is a member, no judge or census is an error" `Quick
+      ; test_case "a refusal is a member, an unreadable census is an error" `Quick
           test_active_turn_refusal_and_failures
       ; test_case "a failed waiting read says why on every turn" `Quick
           test_active_turn_says_why_waiting_is_missing

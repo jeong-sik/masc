@@ -78,7 +78,6 @@ type failure_site =
   | Stream_dispatch
   | Stream_streaming_call
   | Stream_turn_body
-  | Stream_submit
 
 type cause =
   | Core of Keeper_request_failure_core.t
@@ -555,7 +554,6 @@ let failure_site_clause = function
   | Stream_dispatch -> "The keeper message dispatch"
   | Stream_streaming_call -> "The streaming turn dispatch"
   | Stream_turn_body -> "The queued turn"
-  | Stream_submit -> "Submitting the queued turn"
 ;;
 
 let summary_of_cause = function
@@ -849,14 +847,12 @@ let failure_site_to_string = function
   | Stream_dispatch -> "stream_dispatch"
   | Stream_streaming_call -> "stream_streaming_call"
   | Stream_turn_body -> "stream_turn_body"
-  | Stream_submit -> "stream_submit"
 ;;
 
 let failure_site_of_string = function
   | "stream_dispatch" -> Some Stream_dispatch
   | "stream_streaming_call" -> Some Stream_streaming_call
   | "stream_turn_body" -> Some Stream_turn_body
-  | "stream_submit" -> Some Stream_submit
   | _ -> None
 ;;
 

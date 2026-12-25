@@ -23,7 +23,6 @@ type t =
   | IdleSeconds
   | InFlightElapsedSeconds
   | SinceLastProgressSeconds
-  | StreamProjectionEventCutoff
   | MetricEmitDropped
   | TurnStarts
   | TurnReattempts
@@ -204,8 +203,6 @@ let to_string = function
   | IdleSeconds -> "masc_keeper_idle_seconds"
   | InFlightElapsedSeconds -> "masc_keeper_in_flight_elapsed_seconds"
   | SinceLastProgressSeconds -> "masc_keeper_since_last_progress_seconds"
-  | StreamProjectionEventCutoff ->
-    "masc_keeper_stream_projection_event_cutoff_total"
   | MetricEmitDropped -> "masc_keeper_metric_emit_dropped_total"
   | TurnStarts -> "masc_keeper_turn_starts_total"
   | TurnReattempts -> "masc_keeper_turn_reattempts_total"
@@ -386,7 +383,7 @@ let collection = function
     External_observable
   | Turns | InputTokens | OutputTokens | CacheCreationTokens | CacheReadTokens | UsageAnomalies
   | TotalCostUsd | TurnScheduled | TurnCompleted | FailureRoute | IdleSeconds
-  | InFlightElapsedSeconds | SinceLastProgressSeconds | StreamProjectionEventCutoff
+  | InFlightElapsedSeconds | SinceLastProgressSeconds
   | MetricEmitDropped | TurnStarts | TurnReattempts | TurnRegressions
   | TurnLatencyBucket | TurnLatencyByModelBucket | SupervisorSweepStarts
   | SupervisorLastSweepUnixtime | OperatorClear | ToolUnderusedAllowedCount | PathRejection

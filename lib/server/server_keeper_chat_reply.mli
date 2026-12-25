@@ -82,7 +82,6 @@ val projection_failure_issue : canonical_reply_payload -> Connector_laws.issue
 type keeper_stream_terminal_status =
   | Stream_done of canonical_reply_payload
   | Stream_error of Keeper_chat_notice.t
-  | Stream_rejected of Keeper_chat_notice.t
 
 type keeper_request_terminal_status =
   | Request_stream of keeper_stream_terminal_status

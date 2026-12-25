@@ -24,7 +24,6 @@ type turn_submission =
   | Owner_operation of
       { operation_id : Keeper_owner.Chat_operation.Operation_id.t
       ; admission_token : Keeper_turn_dispatch_authority.token
-      ; execution_sw : Eio.Switch.t
       ; surface : Surface_ref.t
       ; speaker : Keeper_chat_store.speaker
       ; conversation_id : string option
@@ -52,17 +51,32 @@ type turn_submission =
               this judgment. *)
       }
 
+val process_single_turn :
+  on_turn_ref:(Ids.Turn_ref.t -> unit) option ->
+  batch_binding:(Keeper_chat_operation.Operation_id.t * Keeper_chat_operation.Operation_id.t) option ->
+  user_row_origin:Keeper_chat_store.user_row_origin ->
+  submission:turn_submission ->
+  state:Mcp_server.server_state ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  thread_id:string ->
+  continuation_channel:Keeper_continuation_channel.t ->
+  payload:Server_keeper_chat_request.keeper_chat_stream_request ->
+  run_id:string ->
+  message_id:string ->
+  agent_name:string ->
+  events:Keeper_chat_events.t ->
+  queued_turn_outcome option * Keeper_chat_notice.t option
+(** Execute one already-claimed Owner operation and publish its live turn
+    events. The operation owns transcript provenance, admission, cancellation,
+    and terminal settlement; this function never creates another durable
+    request identity. A reader that leaves changes nothing here: it says so to
+    [events]. [user_row_origin] decides whether the operation appends the user
+    row or observes an upstream append. [on_turn_ref] hears which turn answers,
+    once that is known.
 
-type keeper_stream_bridge_state = Keeper_chat_agent_core_stream_bridge.state
-(** Per-stream AGENT_CORE event bridge state. Abstract outside tests so callers cannot
-    construct synthetic stream correlation state. *)
-
-type translated_keeper_stream_event =
-  Keeper_chat_agent_core_stream_bridge.translated_event = {
-  bridge_state : keeper_stream_bridge_state;
-  chat_events : Keeper_chat_events.keeper_chat_event list;
-}
-(** Result of translating one typed AGENT_CORE stream event into keeper chat events. *)
+    Returns how the turn was delivered and, when it failed, the notice its
+    reader got. With no visible blocks, the operation records a typed terminal
+    failure rather than inventing assistant prose. *)
 
 val queued_turn_failure_kind_to_string : queued_turn_failure_kind -> string
 
@@ -76,12 +90,8 @@ val empty_reply_delivery_plan : has_visible_blocks:bool -> has_tool_calls:bool -
 
 val control_turn_delivery : turn_outcome:Masc.Keeper_turn_outcome.t -> spoken:string option -> [> `Assistant_row of string | `Tool_calls_only ]
 
-val publish_stream_events : redact_text:(string -> string) -> base_dir:string -> publish:(Masc.Keeper_chat_events.keeper_chat_event -> unit) -> Masc.Keeper_chat_agent_core_stream_bridge.state -> (int * Agent_core.Types.sse_event) list -> Masc.Keeper_chat_agent_core_stream_bridge.state
-
 val canonical_user_attachment_ids : Server_keeper_chat_request.keeper_chat_stream_request -> string list
 
 val tool_result_attachment_ids : dated_store_root:Dated_jsonl.Store.root -> keeper_name:string -> execution_id:Ids.Execution_id.t -> string list
 
 val publish_turn_failure : Masc.Keeper_chat_events.t -> issue:Masc.Keeper_chat_notice.t -> message:string -> 'a -> 'a * Masc.Keeper_chat_notice.t option
-
-val process_single_turn_with_outcome_ref : on_turn_ref:(Ids.Turn_ref.t -> unit) option -> batch_binding:(Keeper_chat_operation.Operation_id.t * Keeper_chat_operation.Operation_id.t) option -> user_row_origin:Masc.Keeper_chat_store.user_row_origin -> submission:turn_submission -> state:Masc.Mcp_server.server_state -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> thread_id:string -> continuation_channel:Keeper_continuation_channel.t -> closed:bool ref -> client_disconnects:(Eio.Switch.t * 'a Eio.Stream.t) option -> payload:Server_keeper_chat_request.keeper_chat_stream_request -> run_id:string -> message_id:string -> agent_name:string -> events:Masc.Keeper_chat_events.t -> queued_turn_outcome option * Masc.Keeper_chat_notice.t option

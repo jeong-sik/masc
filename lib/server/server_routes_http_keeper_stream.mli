@@ -307,17 +307,6 @@ module For_testing : sig
   (** Hands [event] to every live sink registered for the operation, as a
       running turn does. *)
 
-  val publish_stream_events :
-    redact_text:(string -> string) ->
-    base_dir:string ->
-    publish:(Keeper_chat_events.keeper_chat_event -> unit) ->
-    Server_keeper_chat_turn.keeper_stream_bridge_state ->
-    (int * Agent_core.Types.sse_event) list ->
-    Server_keeper_chat_turn.keeper_stream_bridge_state
-  (** What a chat request does with the events its
-      {!Keeper_stream_text_redaction.Scoped} redactor released: translate each
-      under its stream scope and publish the chat events in order. *)
-
   val tool_result_attachment_ids :
     dated_store_root:Dated_jsonl.Store.root ->
     keeper_name:string ->

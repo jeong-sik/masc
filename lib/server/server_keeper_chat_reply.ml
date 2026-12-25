@@ -532,7 +532,6 @@ let projection_failure_issue (reply : canonical_reply_payload) =
 type keeper_stream_terminal_status =
   | Stream_done of canonical_reply_payload
   | Stream_error of Keeper_chat_notice.t
-  | Stream_rejected of Keeper_chat_notice.t
 
 type keeper_request_terminal_status =
   | Request_stream of keeper_stream_terminal_status
@@ -540,7 +539,6 @@ type keeper_request_terminal_status =
 let keeper_stream_terminal_status_to_string = function
   | Stream_done _ -> "done"
   | Stream_error _ -> "error"
-  | Stream_rejected _ -> "rejected"
 ;;
 
 let keeper_request_terminal_status_to_string = function
@@ -549,5 +547,5 @@ let keeper_request_terminal_status_to_string = function
 
 let keeper_request_terminal_status_is_routine = function
   | Request_stream (Stream_done _) -> true
-  | Request_stream (Stream_error _ | Stream_rejected _) -> false
+  | Request_stream (Stream_error _) -> false
 ;;

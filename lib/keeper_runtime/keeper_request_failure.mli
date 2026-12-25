@@ -50,7 +50,6 @@ type failure_site =
   | Stream_dispatch
   | Stream_streaming_call
   | Stream_turn_body
-  | Stream_submit
 
 module Failure_kind : sig
   type t =

@@ -14,7 +14,6 @@ type t =
   | IdleSeconds
   | InFlightElapsedSeconds
   | SinceLastProgressSeconds
-  | StreamProjectionEventCutoff
   | MetricEmitDropped
   | TurnStarts (* counter: turn starts, by keeper *)
   | TurnReattempts (* counter: turn starts that reuse the previous start's turn id, by keeper *)

@@ -317,7 +317,6 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
                 ~continuation_channel:operation_payload.Server_keeper_chat_operation_input.source.continuation_channel
                 ~first_seq ~journals ()
             in
-            let closed = ref false in
             let handover = Server_keeper_chat_handover.create () in
             (* One adapter owns the turn. Buffer only its typed upload
                receipts and publish them with the frozen owner and segment. *)
@@ -651,7 +650,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
             in
             let recorded_turn_ref = ref None in
             let run_turn () =
-              Server_keeper_chat_turn.process_single_turn_with_outcome_ref
+              Server_keeper_chat_turn.process_single_turn
                 ~on_turn_ref:(Some (fun tr -> recorded_turn_ref := Some tr))
                 ~batch_binding:(Option.map (fun (member : Keeper_chat_operation.batch_membership) ->
                   operation.operation_id, member.execution_id) operation.batch_membership)
@@ -662,7 +661,6 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
                   (Server_keeper_chat_turn.Owner_operation
                      { operation_id = operation.operation_id
                      ; admission_token
-                     ; execution_sw = sw
                      ; surface = operation_payload.Server_keeper_chat_operation_input.source.surface
                      ; speaker =
                          Server_keeper_chat_request.chat_speaker_of_request
@@ -684,8 +682,6 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
                 ~clock
                 ~thread_id:operation_payload.Server_keeper_chat_operation_input.source.thread_id
                 ~continuation_channel:operation_payload.Server_keeper_chat_operation_input.source.continuation_channel
-                ~closed
-                ~client_disconnects:None
                 ~payload
                 ~run_id:(Keeper_chat_operation_batch.run_id operation.operation_id)
                 ~message_id:("keeper-operation-message-" ^ operation_id)

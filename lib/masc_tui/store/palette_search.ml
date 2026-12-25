@@ -548,6 +548,7 @@ let discord_sources_in_history ~keeper (m : Model.t) =
     | Wire_chat_history.Role_user
     | Wire_chat_history.Role_assistant
     | Wire_chat_history.Role_system
+    | Wire_chat_history.Role_approval _
     | Wire_chat_history.Role_tool
     | Wire_chat_history.Role_request_failure -> None
     | Wire_chat_history.Role_peer

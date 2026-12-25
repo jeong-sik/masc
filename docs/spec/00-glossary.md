@@ -3048,7 +3048,10 @@ status: reference
   `Approval_replay_failed` · `Approval_replay_indeterminate`),
   이어가던 턴의 결과(`Approval_continuation_recorded` · `Approval_continuation_failed`).
   단계 하나가 채팅 저널의 행 하나로 남고, wire 라벨은 `approval_lifecycle_phase_to_label` 한 곳이
-  정한다. 모르는 라벨은 `None` 이고 읽는 쪽은 그 행을 해독 불가로 센다.
+  정한다. 모르는 라벨은 `None` 이고 서버는 그 행을 해독 불가로 센다. TUI 는 모르는 `role` 을
+  만났을 때처럼 그 쪽 전체를 읽지 못한다.
+  해소 행은 누가 정했는지(`decided_by`: 자동 심판 · 사람 · 허용 규칙)도 적는다. 승인 저장소에서
+  그 결정을 찾지 못하면 비운다.
   HITL 계약 라이브러리(`lib/keeper_contract`)가 이 어휘를 소유하고, 채팅 저장소
   (`Keeper_chat_store`)는 이 단계를 담은 행을 저장하고 읽기만 한다. 어느 사건이 어느 단계를
   적는지는 `Keeper_approval_queue` 가 정한다. 이 문서는 그 전이표를 옮겨 적지 않는다.

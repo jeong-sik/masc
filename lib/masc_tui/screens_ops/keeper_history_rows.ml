@@ -354,6 +354,7 @@ let build_history_rows ~(layout : history_layout)
           | Wire_chat_history.Role_tool -> ([], msg.retained_images)
           | Wire_chat_history.Role_user | Wire_chat_history.Role_peer _
           | Wire_chat_history.Role_assistant | Wire_chat_history.Role_system
+          | Wire_chat_history.Role_approval _
           | Wire_chat_history.Role_request_failure ->
               Chat_media.document_embeds_for_message ~lang
                 ~height:layout.retained_image_height
@@ -517,6 +518,16 @@ let build_history_rows ~(layout : history_layout)
               @ Keeper_transcript_rows.markdown_rows ?rail_rgb:body_rail ~theme ~width ~prefix
                   ~cont_prefix:cont ~prefix_fg:theme.status_ok ~bg_rgb:base_bg
                   ~embeds:doc_embeds msg.content
+          | Wire_chat_history.Role_approval step ->
+              [
+                Keeper_transcript_rows.single_span_row ~rail_rgb:theme.border_subtle
+                  ~prefix:(Glyph.to_utf8 Glyph.Separator_dot ^ " ")
+                  ~prefix_fg:theme.text_muted
+                  ~text:(Say.resolve lang (Approval_step_words.line step))
+                  ~text_fg:theme.text_secondary ~right_meta:hhmm
+                  ~right_meta_fg:theme.text_muted ~right_meta_attrs:Attr.italic
+                  ~bg_rgb:base_bg ();
+              ]
           | Wire_chat_history.Role_system ->
               let src_line =
                 Keeper_transcript_rows.single_span_row ~rail_rgb:theme.status_active

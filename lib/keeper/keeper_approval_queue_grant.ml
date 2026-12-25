@@ -148,6 +148,14 @@ let asked_in ~base_path ~id =
     | Some (_ : pending_approval) | None -> None)
 ;;
 
+let decided_by ~base_path ~id =
+  with_pending_store_lock (fun () ->
+    match SMap.find_opt id (Atomic.get deliveries) with
+    | Some delivery when String.equal delivery.entry.audit_base_path base_path ->
+      Some delivery.source
+    | Some (_ : persisted_delivery) | None -> None)
+;;
+
 let approved_resolution_delivery ~base_path ~id =
   with_pending_store_lock (fun () ->
     approved_delivery_unlocked ~base_path ~id

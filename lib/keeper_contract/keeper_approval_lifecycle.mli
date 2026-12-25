@@ -40,3 +40,13 @@ val approval_lifecycle_phase_of_label : string -> approval_lifecycle_phase optio
 (** The phase a persisted label names. [None] for a label this vocabulary
     does not hold: a reader treats such a row as undecodable rather than as a
     phase it can draw. *)
+
+(** Who decided an approval: a standing permission, the Auto Judge, or a
+    person. *)
+type decision_source =
+  | Always_allowed
+  | Auto_judge
+  | Human_operator
+
+val decision_source_to_string : decision_source -> string
+val decision_source_of_string : string -> decision_source option

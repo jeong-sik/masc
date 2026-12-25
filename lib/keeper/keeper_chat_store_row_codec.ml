@@ -60,6 +60,7 @@ let parse_approval_lifecycle ~path = function
     let tool_name = ref None in
     let artifact_ref_json = ref None in
     let call_summary = ref None in
+    let decided_by = ref None in
     List.iter
       (fun (key, value) ->
          match key with
@@ -69,6 +70,7 @@ let parse_approval_lifecycle ~path = function
          | "artifact_ref" ->
            if Option.is_none !artifact_ref_json then artifact_ref_json := Some value
          | "call_summary" -> if Option.is_none !call_summary then call_summary := Some value
+         | "decided_by" -> if Option.is_none !decided_by then decided_by := Some value
          | _ -> ())
       fields;
     (match nonblank_string_of_json !approval_id, nonblank_string_of_json !phase with
@@ -88,9 +90,17 @@ let parse_approval_lifecycle ~path = function
                  Error "approval lifecycle artifact_ref is not a normalized reference"
                | Tool_output.Invalid_normalized_artifact_ref { detail } -> Error detail)
           in
-          (match artifact_ref with
-           | Error detail -> invalid detail
-           | Ok artifact_ref ->
+          let decided_by =
+            match nonblank_string_of_json !decided_by with
+            | None -> Ok None
+            | Some label ->
+              (match decision_source_of_string label with
+               | Some source -> Ok (Some source)
+               | None -> Error (Printf.sprintf "unknown approval decision source %S" label))
+          in
+          (match artifact_ref, decided_by with
+           | Error detail, (Ok _ | Error _) | Ok _, Error detail -> invalid detail
+           | Ok artifact_ref, Ok decided_by ->
              let phase_requires_artifact =
                match phase with
                | Approval_requested
@@ -112,6 +122,7 @@ let parse_approval_lifecycle ~path = function
                  ; phase
                  ; artifact_ref
                  ; call_summary = nonblank_string_of_json !call_summary
+                 ; decided_by
                  }))
      | None, _ | _, None ->
        invalid "approval lifecycle is missing approval_id or phase")

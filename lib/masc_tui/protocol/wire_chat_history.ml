@@ -47,6 +47,13 @@ type chat_peer =
   | Peer_agent_session of string
   | Peer_unresolved of string option
 
+type approval_step = {
+  tool_name : string option;
+  phase : Keeper_approval_lifecycle.approval_lifecycle_phase;
+  decided_by : Keeper_approval_lifecycle.decision_source option;
+  call_summary : string option;
+}
+
 type chat_role =
   | Role_user
   | Role_peer of {
@@ -55,6 +62,7 @@ type chat_role =
     }
   | Role_assistant
   | Role_system
+  | Role_approval of approval_step
   | Role_tool
   | Role_request_failure
 
@@ -216,13 +224,32 @@ let decode_user_role json =
     (Some _ | None) ->
       peer_role (Peer_unresolved speaker_id)
 
+(* The server writes one [system] row for each step of an approval. Its text is
+   empty and the step is in [approval_lifecycle]. *)
+let decode_system_role json =
+  let* step = optional_object_field json "approval_lifecycle" in
+  match step with
+  | None -> Ok Role_system
+  | Some step ->
+      let* phase =
+        decode_enum ~field:"phase"
+          Keeper_approval_lifecycle.approval_lifecycle_phase_of_label step
+      in
+      let* decided_by =
+        decode_optional_enum ~field:"decided_by"
+          Keeper_approval_lifecycle.decision_source_of_string step
+      in
+      let* tool_name = optional_nonblank_string step "tool_name" in
+      let* call_summary = optional_nonblank_string step "call_summary" in
+      Ok (Role_approval { tool_name; phase; decided_by; call_summary })
+
 let decode_chat_role json =
   let* raw = required_string_field json "role" in
   match raw with
   | "operator" -> Ok Role_user
   | "user" -> decode_user_role json
   | "assistant" | "keeper" -> Ok Role_assistant
-  | "system" -> Ok Role_system
+  | "system" -> decode_system_role json
   | "tool" -> Ok Role_tool
   | "request_failure" -> Ok Role_request_failure
   | other -> Error (Printf.sprintf "unknown role value %S" other)
@@ -541,6 +568,7 @@ let reconcile_history_trace_tools (messages : chat_message list) : chat_message 
         | Role_peer _
         | Role_assistant
         | Role_system
+        | Role_approval _
         | Role_request_failure )
         , (Some _ | None) ->
           ());
@@ -607,7 +635,8 @@ let reconcile_history_trace_tools (messages : chat_message list) : chat_message 
                 { msg with tool_call_name; tool_call_id; content; tool_meta }
           in
           { enriched with trace_tools = filter_trace_steps enriched.trace_tools }
-      | Role_user | Role_peer _ | Role_assistant | Role_system | Role_request_failure ->
+      | Role_user | Role_peer _ | Role_assistant | Role_system | Role_approval _
+      | Role_request_failure ->
           { msg with trace_tools = filter_trace_steps msg.trace_tools })
     messages
 

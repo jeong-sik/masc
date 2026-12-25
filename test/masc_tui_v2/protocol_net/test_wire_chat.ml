@@ -796,6 +796,32 @@ let test_agui_chat_stream_and_history_provenance () =
     (f_msg.role = Wire_chat_history.Role_request_failure);
   Alcotest.(check (option string)) "failure operation_id" (Some "tui-99-1") (Wire_chat_history.terminal_operation f_msg);
   Alcotest.(check (option string)) "failure_kind" (Some "turn_exception") f_msg.failure_kind;
+  (* A system row that holds a step of an approval has no text of its own. *)
+  let system_row lifecycle =
+    `List
+      [ `Assoc
+          ([ "id", `String "step"; "role", `String "system"; "content", `String ""
+           ; "ts", `Float 1795252000.0 ]
+           @ lifecycle) ]
+    |> Wire_chat_history.decode_chat_history
+    |> Result.map (List.map (fun (row : Wire_chat_history.chat_message) -> row.role))
+  in
+  let step phase =
+    [ ( "approval_lifecycle"
+      , `Assoc
+          [ "approval_id", `String "appr-1"; "phase", `String phase
+          ; "tool_name", `String "masc_exec"; "decided_by", `String "auto_judge" ] ) ]
+  in
+  Alcotest.(check bool) "a step of an approval is not a broadcast" true
+    (expect_ok "approval step" (system_row (step "resolved_approved"))
+     = [ Wire_chat_history.Role_approval
+           { tool_name = Some "masc_exec"
+           ; phase = Keeper_approval_lifecycle.Approval_resolved_approved
+           ; decided_by = Some Keeper_approval_lifecycle.Auto_judge
+           ; call_summary = None } ]);
+  Alcotest.(check bool) "a system row without a step stays one" true
+    (expect_ok "system row" (system_row []) = [ Wire_chat_history.Role_system ]);
+  ignore (expect_err "a step this reader does not know" (system_row (step "unheard_of")) : string);
   (* Persisted blocks thinking & trace extraction (visible, redacted, partial, fail-closed) *)
   let thinking_page =
     expect_ok "history page with thinking and trace blocks"

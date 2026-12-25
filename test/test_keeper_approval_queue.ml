@@ -2101,7 +2101,11 @@ let test_resolution_is_durable_and_origin_scoped () =
           Alcotest.(check string) "approved status carries approval id" id
             lifecycle.approval_id;
           Alcotest.(check bool) "approval is not yet effect-applied" true
-            (lifecycle.phase = Keeper_approval_lifecycle.Approval_resolved_approved)
+            (lifecycle.phase = Keeper_approval_lifecycle.Approval_resolved_approved);
+          Alcotest.(check bool) "nobody has decided a parked call" true
+            (requested.decided_by = None);
+          Alcotest.(check bool) "the row names who decided" true
+            (lifecycle.decided_by = Some Rule_types.Human_operator)
         | rows ->
           Alcotest.failf
             "expected a request row and an approval status row, got %d"
@@ -6950,6 +6954,7 @@ let test_canonical_replay_repairs_stale_chat_receipt_once () =
          ; phase = Keeper_approval_lifecycle.Approval_replay_failed
          ; artifact_ref = Some stale_ref
          ; call_summary = None
+         ; decided_by = None
          }
        in
        (match

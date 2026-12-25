@@ -42,6 +42,16 @@ type chat_peer =
       (** No [speaker_authority], or neither name nor id: the [speaker_id]
           when the server sent one. *)
 
+(** One step an approval has passed. *)
+type approval_step = {
+  tool_name : string option;
+  phase : Keeper_approval_lifecycle.approval_lifecycle_phase;
+  decided_by : Keeper_approval_lifecycle.decision_source option;
+      (** On a decision, who made it. [None] when the server did not know. *)
+  call_summary : string option;
+      (** What the call does, in the tool's own line. *)
+}
+
 type chat_role =
   | Role_user
       (** The operator wrote it: role ["operator"], or ["user"] with
@@ -56,6 +66,9 @@ type chat_role =
           it. *)
   | Role_assistant
   | Role_system
+  | Role_approval of approval_step
+      (** A ["system"] row with [approval_lifecycle]. Its [content] is empty:
+          the reader words the step. *)
   | Role_tool
   | Role_request_failure
 

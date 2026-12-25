@@ -1526,6 +1526,7 @@ let test_window_keeps_tool_lines_of_retained_turns () =
         ; phase = Keeper_approval_lifecycle.Approval_resolved_approved
         ; artifact_ref = None
         ; call_summary = None
+        ; decided_by = None
         }
       in
       (match K.append_approval_lifecycle_once ~base_dir ~keeper_name ~lifecycle with
@@ -4573,6 +4574,7 @@ let test_approval_lifecycle_rows_are_typed_idempotent_system_receipts () =
         ; phase = Keeper_approval_lifecycle.Approval_resolved_approved
         ; artifact_ref = None
         ; call_summary = None
+        ; decided_by = None
         }
       in
       (match K.append_approval_lifecycle_once ~base_dir ~keeper_name ~lifecycle:resolved with
@@ -4609,6 +4611,7 @@ let test_approval_lifecycle_rows_are_typed_idempotent_system_receipts () =
         ; phase = Keeper_approval_lifecycle.Approval_replay_applied
         ; artifact_ref = Some artifact_ref
         ; call_summary = None
+        ; decided_by = None
         }
       in
       (match K.append_approval_lifecycle_once ~base_dir ~keeper_name ~lifecycle:replay with
@@ -4620,6 +4623,7 @@ let test_approval_lifecycle_rows_are_typed_idempotent_system_receipts () =
         ; phase = Keeper_approval_lifecycle.Approval_continuation_recorded
         ; artifact_ref = None
         ; call_summary = None
+        ; decided_by = None
         }
       in
       (match
@@ -4675,6 +4679,7 @@ let test_approval_lifecycle_redacts_and_compares_artifact_preview () =
         ; phase = Keeper_approval_lifecycle.Approval_replay_applied
         ; artifact_ref = Some artifact_ref
         ; call_summary = Some ("git log -- " ^ secret)
+        ; decided_by = None
         }
       in
       (match K.append_approval_lifecycle_once ~base_dir ~keeper_name ~lifecycle with
@@ -4717,7 +4722,8 @@ let test_the_approval_row_masks_the_secrets_of_its_command () =
       in
       let approval_id = "appr_command_secret" in
       let row phase call_summary : K.approval_lifecycle =
-        { approval_id; tool_name = Some "Execute"; phase; artifact_ref = None; call_summary }
+        { approval_id; tool_name = Some "Execute"; phase; artifact_ref = None; call_summary
+        ; decided_by = None }
       in
       let append lifecycle =
         match K.append_approval_lifecycle_once ~base_dir ~keeper_name ~lifecycle with
@@ -4764,6 +4770,7 @@ let test_approval_replay_reconciliation_appends_one_typed_correction () =
         ; phase = Keeper_approval_lifecycle.Approval_replay_failed
         ; artifact_ref = Some (artifact_ref 'd' 955)
         ; call_summary = None
+        ; decided_by = None
         }
       in
       let canonical : K.approval_lifecycle =
@@ -4893,6 +4900,7 @@ let test_all_replay_terminal_phases_roundtrip () =
             ; phase
             ; artifact_ref = Some artifact_ref
             ; call_summary = None
+            ; decided_by = None
             }
           in
           match K.append_approval_lifecycle_once ~base_dir ~keeper_name ~lifecycle with

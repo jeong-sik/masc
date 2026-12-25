@@ -223,7 +223,7 @@ end
 
 type decision = Decision.t
 
-type decision_source =
+type decision_source = Keeper_approval_lifecycle.decision_source =
   | Always_allowed
   | Auto_judge
   | Human_operator

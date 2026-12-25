@@ -2159,14 +2159,24 @@ let render_micro_cockpit grid ~cache ~(body : Rect.t) ~(theme : Theme.t)
                          Glyph.to_utf8 Glyph.Prompt_caret
                      | Wire_chat_history.Role_assistant -> Glyph.to_utf8 Glyph.Live_healthy
                      | Wire_chat_history.Role_tool -> Glyph.to_utf8 Glyph.Tool_square
-                     | Wire_chat_history.Role_system -> Glyph.to_utf8 Glyph.Separator_dot
+                     | Wire_chat_history.Role_system | Wire_chat_history.Role_approval _ ->
+                         Glyph.to_utf8 Glyph.Separator_dot
                      | Wire_chat_history.Role_request_failure ->
                          Glyph.to_utf8 Glyph.Live_failing
+                   in
+                   let said =
+                     match last.role with
+                     | Wire_chat_history.Role_approval step ->
+                         Say.resolve lang (Approval_step_words.line step)
+                     | Wire_chat_history.Role_user | Wire_chat_history.Role_peer _
+                     | Wire_chat_history.Role_assistant | Wire_chat_history.Role_tool
+                     | Wire_chat_history.Role_system
+                     | Wire_chat_history.Role_request_failure -> last.content
                    in
                    let one_line =
                      String.map
                        (function '\n' | '\r' -> ' ' | c -> c)
-                       last.content
+                       said
                    in
                    put_line sec (Printf.sprintf "  %s %s" prefix one_line)
                | [] -> ())

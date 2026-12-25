@@ -69,6 +69,7 @@ type approval_lifecycle =
   ; phase : approval_lifecycle_phase
   ; artifact_ref : Tool_output.artifact_ref option
   ; call_summary : string option
+  ; decided_by : decision_source option
   }
 
 type append_once_result =

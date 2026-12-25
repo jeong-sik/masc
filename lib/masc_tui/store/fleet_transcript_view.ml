@@ -124,6 +124,7 @@ let cut_reply_rows ~keeper t =
             | Wire_chat_history.Role_peer _
             | Wire_chat_history.Role_assistant
             | Wire_chat_history.Role_system
+            | Wire_chat_history.Role_approval _
             | Wire_chat_history.Role_tool
             | Wire_chat_history.Role_request_failure )
           , (Some _ | None) ) ->
@@ -142,6 +143,7 @@ let cut_reply_rows ~keeper t =
             | Wire_chat_history.Role_peer _
             | Wire_chat_history.Role_assistant
             | Wire_chat_history.Role_system
+            | Wire_chat_history.Role_approval _
             | Wire_chat_history.Role_tool
             | Wire_chat_history.Role_request_failure )
           , (Some _ | None) ) ->

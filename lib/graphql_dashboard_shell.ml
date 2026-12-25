@@ -48,24 +48,23 @@ let window_end shell = shell.now +. clock_skew_allowance_s
 
 type status =
   { project : string
-  ; tempo_interval_s : float
   ; version : string
   }
 
 let read_status shell =
   { project = (Workspace.read_state shell.config).project
-  ; tempo_interval_s = (Tempo.get_tempo ()).current_interval_s
   ; version = (Build_identity.current ()).release_version
   }
 
 (* ── paths ──────────────────────────────────────────────────── *)
 
+(* The base path and the [.masc] directory. A request that names the workspace
+   it expects is compared with this pair. *)
 let read_paths shell =
-  Server_base_path_diagnostics.detect
-    ?input_base_path:(Server_startup_state.input_base_path ())
+  Server_base_path_diagnostics.served_paths
+    ~cwd:(Config_dir_resolver.current_working_dir ())
     ~effective_base_path:shell.config.base_path
     ~effective_masc_root:(Workspace.masc_dir shell.config)
-    ()
 
 (* ── tasks ──────────────────────────────────────────────────── *)
 
@@ -222,43 +221,17 @@ let field name typ read =
 let required name typ read = field name (Schema.non_null typ) read
 
 let status_typ () =
-  let required name typ (read : shell * status -> _) = required name typ read in
   Schema.obj "DashboardShellStatus"
     ~fields:
-      [ required "basePath" Schema.string (fun (shell, _) -> shell.config.base_path)
-      ; required "workspaceRoot" Schema.string (fun (shell, _) -> shell.config.base_path)
-      ; required "workspacePath" Schema.string (fun (shell, _) ->
-          shell.config.workspace_path)
-      ; required "workspaceDiffers" Schema.bool (fun (shell, _) ->
-          not (String.equal shell.config.workspace_path shell.config.base_path))
-      ; required "project" Schema.string (fun (_, status) -> status.project)
-      ; field "tempoIntervalS" Schema.float (fun (_, status) ->
-          Some status.tempo_interval_s)
-      ; field "version" Schema.string (fun (_, status) -> Some status.version)
+      [ required "project" Schema.string (fun (status : status) -> status.project)
+      ; field "version" Schema.string (fun (status : status) -> Some status.version)
       ]
 
 let paths_typ () =
-  let field name typ (read : Server_base_path_diagnostics.t -> _) = field name typ read in
-  let required name typ read = field name (Schema.non_null typ) read in
   Schema.obj "DashboardShellPaths"
     ~fields:
-      [ required "processCwd" Schema.string (fun paths -> paths.process_cwd)
-      ; required "effectiveBasePath" Schema.string (fun paths ->
-          paths.effective_base_path)
-      ; required "effectiveMascRoot" Schema.string (fun paths ->
-          paths.effective_masc_root)
-      ; required "currentTaskPath" Schema.string (fun paths -> paths.current_task_path)
-      ; required "currentTaskShape" Schema.string (fun paths -> paths.current_task_shape)
-      ; field "currentTaskError" Schema.string (fun paths -> paths.current_task_error)
-      ; field "inputBasePath" Schema.string (fun paths -> paths.input_base_path)
-      ; field "resolutionSource" Schema.string (fun paths -> paths.resolution_source)
-      ; required "effectiveHasMascDir" Schema.bool (fun paths ->
-          paths.effective_has_masc_dir)
-      ; required "rootsDiverge" Schema.bool (fun paths -> paths.roots_diverge)
-      ; required "startupRejected" Schema.bool (fun paths -> paths.startup_rejected)
-      ; required "startupAbortEligible" Schema.bool (fun paths ->
-          paths.startup_abort_eligible)
-      ; field "warning" Schema.string (fun paths -> paths.warning)
+      [ required "effectiveBasePath" Schema.string (fun (base_path, _) -> base_path)
+      ; required "effectiveMascRoot" Schema.string (fun (_, masc_root) -> masc_root)
       ]
 
 let counts_typ () =
@@ -325,7 +298,7 @@ let shell_typ () =
     ~fields:
       [ required "generatedAt" Schema.string (fun shell ->
           Masc_domain.iso8601_of_unix_seconds shell.now)
-      ; member "status" (status_typ ()) (fun shell -> shell, read_status shell)
+      ; member "status" (status_typ ()) read_status
       ; member "paths" (paths_typ ()) read_paths
       ; member "counts" (counts_typ ()) read_counts
       ; member "scorecard24h" (scorecard_typ ()) read_scorecard

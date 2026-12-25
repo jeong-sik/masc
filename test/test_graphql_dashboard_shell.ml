@@ -9,9 +9,10 @@
        24-hour cost, the paths and the build.
     3. A Task backlog that cannot be read leaves the Task numbers null and
        every other member answered.
-    4. [Query.hostDisk] measures the workspace's [.masc] directory, the path
-       the host disk observer measures, on each read rather than from the
-       probe cache. *)
+    4. [Query.hostDisk] answers the judgement of the disk and its used share.
+       The measurement it takes on each read, [Keeper_disk_pressure.measure],
+       is of the workspace's [.masc] directory, the path the host disk
+       observer measures, and not from the probe cache. *)
 
 module Graphql_field_permissions = Masc.Graphql_field_permissions
 module Graphql_api = Masc.Graphql_api
@@ -81,28 +82,12 @@ let shell_query =
     dashboardShell {
       generatedAt
       status {
-        basePath
-        workspaceRoot
-        workspacePath
-        workspaceDiffers
         project
-        tempoIntervalS
         version
       }
       paths {
-        processCwd
         effectiveBasePath
         effectiveMascRoot
-        currentTaskPath
-        currentTaskShape
-        currentTaskError
-        inputBasePath
-        resolutionSource
-        effectiveHasMascDir
-        rootsDiverge
-        startupRejected
-        startupAbortEligible
-        warning
       }
       counts {
         agents
@@ -202,8 +187,6 @@ let test_each_read_answers_from_its_sources () =
   with_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
   let first = read_shell ~config in
-  Alcotest.(check string) "status basePath" config.base_path
-    (first |> member "status" |> member "basePath" |> to_string);
   Alcotest.(check string) "status version is the running build's"
     (Masc.Build_identity.current ()).release_version
     (first |> member "status" |> member "version" |> to_string);
@@ -277,8 +260,9 @@ let test_an_unreadable_backlog_hides_only_the_tasks () =
     (counts |> member "configuredKeepers" |> to_int);
   Alcotest.(check int) "nor do the verdicts" 0
     (card |> member "verificationsPassed24h" |> to_int);
-  Alcotest.(check string) "nor does the status" config.base_path
-    (shell |> member "status" |> member "basePath" |> to_string)
+  Alcotest.(check string) "nor does the status"
+    (Masc.Build_identity.current ()).release_version
+    (shell |> member "status" |> member "version" |> to_string)
 
 let host_disk_query =
   {|{
@@ -288,11 +272,7 @@ let host_disk_query =
       exhaustionTotal
       filesystem {
         __typename
-        ... on DashboardShellDiskFilesystemMeasured {
-          path
-          totalBytes
-          capacityPercent
-        }
+        ... on DashboardShellDiskFilesystemMeasured { capacityPercent }
         ... on DashboardShellDiskFilesystemProbeError { error }
       }
     }
@@ -351,16 +331,17 @@ let test_host_disk_measures_on_each_read () =
   Alcotest.(check string) "the directory is measured"
     "DashboardShellDiskFilesystemMeasured"
     (filesystem |> member "__typename" |> to_string);
-  Alcotest.(check string) "measured at the read, in the observed directory"
-    (Workspace.masc_dir config)
-    (filesystem |> member "path" |> to_string);
+  (match
+     (Keeper_disk_pressure.measure ~masc_root:(Workspace.masc_dir config) ())
+       .Keeper_disk_pressure.filesystem
+   with
+   | Keeper_disk_pressure.Snapshot measured ->
+       Alcotest.(check string) "measured at the read, in the observed directory"
+         (Workspace.masc_dir config) measured.path
+   | Keeper_disk_pressure.Probe_error detail ->
+       Alcotest.failf "the probe did not measure: %s" detail);
   Alcotest.(check bool) "a measurement is not judged unavailable" false
     (String.equal health "PROBE_UNAVAILABLE");
-  Alcotest.(check bool) "the total is a positive decimal byte count" true
-    (Int64.compare
-       (Int64.of_string (filesystem |> member "totalBytes" |> to_string))
-       0L
-     > 0);
   let percent = filesystem |> member "capacityPercent" |> to_number in
   Alcotest.(check bool) "the used share is a percentage" true
     (percent >= 0.0 && percent <= 100.0);

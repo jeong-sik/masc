@@ -54,15 +54,19 @@ type oauth_switch =
   | Switch_unreadable of string
       (** The server could not read its switch file, and refuses a change
           until it can. *)
+  | Switch_not_connected
+      (** The Keeper holds no account of the service, so there is nothing to
+          turn. *)
   | Switch_unreported
-      (** The row has no switch: the Keeper holds no account of the service,
-          or the service's declaration does not read. *)
+      (** The row says nothing of a switch: the service's declaration does
+          not read. *)
 
 type oauth_attached_provider = {
   provider : string;
   provider_label : string;
-  attached : bool;
-      (** Whether the [default] account is attached; [tools] are its. *)
+  attached : bool option;
+      (** Whether the [default] account is attached; [tools] are its. [None]
+          when the server could not read that, and [problem] says why. *)
   accounts : oauth_attached_accounts;
       (** Every account holding a catalog, [default] first. A row of a
           service that keeps one login lists none. *)

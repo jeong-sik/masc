@@ -624,25 +624,25 @@ let entity_approve_or_assign ~now (m : Model.t) =
                 | Error why ->
                     (Model.with_toast ~now ~level:Model.Toast_warning why m, [])
                 | Ok next_enabled ->
-                ( Model.with_toast ~now ~level:Model.Toast_info
-                    (Say.make
-                       ~ko:
-                         (Printf.sprintf "OAuth 도구 전환: %s -> %s" provider
-                            (if next_enabled then "활성" else "비활성"))
-                       ~en:
-                         (Printf.sprintf "Toggling OAuth tools %s -> %s"
-                            provider
-                            (if next_enabled then "enabled" else "disabled")))
-                    m
-                , [
-                    Cmd.Http_post
-                      {
-                        epoch = m.epoch;
-                        req =
-                          Cmd.Post_oauth_identity_switch
-                            { keeper; provider; enabled = next_enabled };
-                      };
-                  ] )))
+                    ( Model.with_toast ~now ~level:Model.Toast_info
+                        (Say.make
+                           ~ko:
+                             (Printf.sprintf "OAuth 도구 전환: %s -> %s" provider
+                                (if next_enabled then "활성" else "비활성"))
+                           ~en:
+                             (Printf.sprintf "Toggling OAuth tools %s -> %s"
+                                provider
+                                (if next_enabled then "enabled" else "disabled")))
+                        m
+                    , [
+                        Cmd.Http_post
+                          {
+                            epoch = m.epoch;
+                            req =
+                              Cmd.Post_oauth_identity_switch
+                                { keeper; provider; enabled = next_enabled };
+                          };
+                      ] )))
         | Some Keeper_identity_rows.Identity_github | None -> (m, []))
     | None ->
     match Model.active_inspector m with

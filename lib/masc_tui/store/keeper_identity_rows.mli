@@ -14,7 +14,9 @@ type identity_service_accounts =
 type identity_attachment =
   | Attached
   | Unattached
-  | Attachment_unread  (** The Keeper's own services were not read. *)
+  | Attachment_unread
+      (** The Keeper's services were not read, or the server could not read
+          this one. *)
 
 (** A row of a Keeper's identity tab. A service held under an account other
     than [default], or with an account whose catalog does not read, has a row

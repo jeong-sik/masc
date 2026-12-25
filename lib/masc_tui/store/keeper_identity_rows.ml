@@ -19,7 +19,9 @@ type identity_service_accounts =
 type identity_attachment =
   | Attached
   | Unattached
-  | Attachment_unread  (** The Keeper's own services were not read. *)
+  | Attachment_unread
+      (** The Keeper's services were not read, or the server could not read
+          this one. *)
 
 type keeper_identity_entry =
   | Identity_oauth of {
@@ -46,6 +48,17 @@ let turned_switch ~provider = function
            ~en:
              (Printf.sprintf "The server could not read the %s switch, so it was not changed: %s"
                 provider problem))
+  | Wire_keeper_oauth.Switch_not_connected ->
+      Error
+        (Say.make
+           ~ko:
+             (Printf.sprintf "이 Keeper 는 %s 에 연결되어 있지 않아서 켜고 끌 것이 없어요. [l] 로 연결해요"
+                provider)
+           ~en:
+             (Printf.sprintf
+                "This Keeper is not connected to %s, so there is nothing to turn on or off. [l] \
+                 connects it"
+                provider))
   | Wire_keeper_oauth.Switch_unreported ->
       Error
         (Say.make
@@ -92,7 +105,11 @@ let keeper_identity_entries (m : Model.t) ~name : keeper_identity_entry list =
       (fun account -> acc := Identity_oauth_account { provider; account; switch } :: !acc)
       apart
   in
-  let attachment_of attached = if attached then Attached else Unattached in
+  let attachment_of = function
+    | Some true -> Attached
+    | Some false -> Unattached
+    | None -> Attachment_unread
+  in
   (match Observed.to_option m.keeper_context.oauth_providers with
   | Some snap ->
       List.iter
@@ -201,7 +218,8 @@ let keeper_identity_lines ~width ~name (m : Model.t) : Detail_text.styled_line l
             | Wire_keeper_oauth.Switch_on -> "enabled"
             | Wire_keeper_oauth.Switch_off -> "disabled"
             | Wire_keeper_oauth.Switch_unreadable _ -> "⚠ switch unreadable"
-            | Wire_keeper_oauth.Switch_unreported -> "-"
+            | Wire_keeper_oauth.Switch_not_connected | Wire_keeper_oauth.Switch_unreported ->
+                "-"
           in
           push ~tone
             (Printf.sprintf "%s [OAuth] %s (%s) · %s · %s" mark label provider st
@@ -282,7 +300,7 @@ let keeper_identity_lines ~width ~name (m : Model.t) : Detail_text.styled_line l
           | Wire_keeper_oauth.Switch_unreadable problem ->
               push_problem ~label:(p.provider ^ " switch") problem
           | Wire_keeper_oauth.Switch_on | Wire_keeper_oauth.Switch_off
-          | Wire_keeper_oauth.Switch_unreported -> ());
+          | Wire_keeper_oauth.Switch_not_connected | Wire_keeper_oauth.Switch_unreported -> ());
           (match p.accounts with
           | Wire_keeper_oauth.Accounts_unlisted pr ->
               push_problem ~label:(p.provider ^ " accounts") pr

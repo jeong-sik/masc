@@ -1601,7 +1601,18 @@ let test_wave3_live_wire_codecs () =
     && switch_of [ ("enabled", `Bool false) ] = [ Wire_keeper_oauth.Switch_off ]
     && switch_of [ ("switch_problem", `String "not a list") ]
        = [ Wire_keeper_oauth.Switch_unreadable "not a list" ]
+    && switch_of [ ("attached", `Bool false) ] = [ Wire_keeper_oauth.Switch_not_connected ]
     && switch_of [] = [ Wire_keeper_oauth.Switch_unreported ]);
+  let unread =
+    expect_ok "decode_oauth_attached_tools (a service that does not read)"
+      (Wire_keeper_oauth.decode_oauth_attached_tools
+         (parse_json {|{ "keeper": "alpha", "providers": [{ "provider": "slack", "problem": "the declaration does not read" }] }|}))
+  in
+  Alcotest.(check (list (option bool))) "a service that does not read is not unattached"
+    [ None ]
+    (List.map
+       (fun (p : Wire_keeper_oauth.oauth_attached_provider) -> p.attached)
+       unread.providers);
   let oa_accounts =
     expect_ok "decode_oauth_attached_tools (accounts)"
       (Wire_keeper_oauth.decode_oauth_attached_tools

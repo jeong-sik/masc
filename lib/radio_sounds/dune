@@ -1,12 +1,14 @@
 (include_subdirs no)
 
 ;; The sound files of a radio station: what its presenters say, one MP3 file each,
-;; and the songs in its music folder (radio RFC #60381 layer 3). Every file is
-;; opened without following a link. addons/radio/audio_files.py does the same in
-;; Python until the core moves.
+;; the songs in its music folder, and the openings and signals it made for itself
+;; (radio RFC #60381 layer 3). Every file is opened without following a link.
+;; addons/radio/audio_files.py and programme_music.py do the same in Python until
+;; the core moves.
 
 (library
  (name radio_sounds)
  (public_name masc.radio_sounds)
- (libraries unix masc.addon_records masc.fs_compat masc.radio_catalog_laws masc.radio_recording
-  masc.radio_search masc.radio_station masc.radio_store))
+ (libraries digestif otoml unix yojson masc.addon_records masc.fs_compat masc.otoml_strings
+  masc.radio_catalog_laws masc.radio_recording masc.radio_search masc.radio_station masc.radio_store
+  masc.radio_themes_laws masc.result_list))

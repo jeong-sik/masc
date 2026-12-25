@@ -98,6 +98,12 @@ let jobs report places =
 
 let milliseconds seconds = int_of_float (Float.max 0. seconds *. 1000.)
 
+(* News can come in the moment in which the time is up. Then it counts, or it would be lost. *)
+let within clock seconds wait =
+  Eio.Fiber.first ~combine:(fun first later -> if Option.is_some first then first else later)
+    (fun () -> Some (wait ()))
+    (fun () -> Eio.Time.sleep clock seconds; None)
+
 (* Says when to publish, and is done with the program or with those who want it. *)
 let follow env ({ python; script; model } : Radio_voices.Machine.preset) ~ffmpeg ~folder ~words pace ~round ~seconds
     ~wanted ~warn share =
@@ -117,11 +123,11 @@ let follow env ({ python; script; model } : Radio_voices.Machine.preset) ~ffmpeg
       if not (wanted ()) then Ok ()
       else
         let patience = if shared then pace.again else Float.min pace.again (Float.max 0. (pace.first -. waited ())) in
-        match Eio.Time.with_timeout clock patience (fun () -> Ok (Eio.Stream.take news)) with
-        | Ok (Over (Ok ())) -> Ok ()
-        | Ok (Over (Error why)) -> warn why; Ok ()
-        | Ok (Written name) -> consider ~shared ~more:(if String.trim name = everybody then more else more + 1)
-        | Error `Timeout -> consider ~shared ~more
+        match within clock patience (fun () -> Eio.Stream.take news) with
+        | Some (Over (Ok ())) -> Ok ()
+        | Some (Over (Error why)) -> warn why; Ok ()
+        | Some (Written name) -> consider ~shared ~more:(if String.trim name = everybody then more else more + 1)
+        | None -> consider ~shared ~more
     and consider ~shared ~more =
       if Laws.shares round (milliseconds pace.first) shared (milliseconds (waited ())) more then
         let* () = share () in
@@ -161,15 +167,20 @@ let record env reading limits ~endings pace report ~now ~wanted ~warn ~publish =
           | None -> None, [] in
         let+ clip = clip closing in
         if wanted () then publish { report; clip; lead; intro; endings } in
-    let left = Float.of_int report.observed +. hour -. now () in
-    match endings, voices.ffmpeg with
-    | Some program, Some ffmpeg when left > 0. ->
+    let with_endings program ~ffmpeg ~seconds =
       Radio_voices.Master.in_a_folder (fun folder ->
         let written () =
           Fs_compat.Systhread_host.run ~label:"radio-weather-endings" (fun () -> written folder ~intro places) in
         let share () = share written in
         let* () =
           follow env program ~ffmpeg ~folder ~words:(jobs report places) pace ~round:(List.length report.cities)
-            ~seconds:left ~wanted ~warn share in
-        share ())
-    | (Some _ | None), (Some _ | None) -> share (Fun.const None)
+            ~seconds ~wanted ~warn share in
+        share ()) in
+    let for_the_country () = share (Fun.const None) in
+    let left = Float.of_int report.observed +. hour -. now () in
+    match endings, voices.ffmpeg with
+    | Some program, Some ffmpeg when left > 0. ->
+      (match with_endings program ~ffmpeg ~seconds:left with
+       | Ok () -> Ok ()
+       | Error why -> warn why; for_the_country ())
+    | (Some _ | None), (Some _ | None) -> for_the_country ()

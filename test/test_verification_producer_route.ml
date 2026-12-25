@@ -423,7 +423,7 @@ let commit_reached = with_task (fun config -> with_deletion @@ fun () ->
   let id, reported = Fun.protect
     ~finally:(fun () ->
       Workspace_backlog.install_committed_observer (fun ~base_path:_ -> ()))
-    (fun () -> submit config true) in
+    (fun () -> submit ~file:binary_file config true) in
   (match reported with
    | Error error -> failed error
    | Ok _ -> fail "the observer's failure was not reported");
@@ -431,7 +431,21 @@ let commit_reached = with_task (fun config -> with_deletion @@ fun () ->
    | [{D.task_status = D.AwaitingVerification {verification_id; _}; _}] ->
      check string "the Task awaits this request" id verification_id
    | _ -> fail "the move was not committed");
-  check_host config id)
+  check (list string) "its file stays" [id] (filed config))
+;;
+
+(* The request that a refused submission would have replaced keeps its file. *)
+let refused_beside_an_open_request = with_task (fun config -> with_deletion @@ fun () ->
+  write_host config;
+  let earlier, accepted = submit ~file:binary_file config true in
+  ignore (require accepted);
+  let later, refused = submit ~file:binary_file config true
+      ~while_read:(fun () -> failwith "the producer's machine went away") in
+  (match refused with
+   | Error error -> failed error
+   | Ok _ -> fail "the submission was accepted");
+  no_request config later;
+  check (list string) "the open request keeps its file" [earlier] (filed config))
 ;;
 
 let replaced_with_its_files = with_task (fun config -> with_deletion @@ fun () ->
@@ -457,6 +471,7 @@ let () = run "verification_producer_route" [
     "what is stored", [
       test_case "goes when the commit is not reached" `Quick commit_not_reached;
       test_case "stays once the Task awaits it" `Quick commit_reached;
+      test_case "stays when a later submission is refused" `Quick refused_beside_an_open_request;
       test_case "goes with a replaced request" `Quick replaced_with_its_files
     ];
     "submit", [

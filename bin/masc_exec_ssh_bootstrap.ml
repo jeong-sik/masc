@@ -922,10 +922,11 @@ let run base_path endpoint_name shim_path replace_host_key tenant corporation
     let* () = install_shim ssh ~privilege endpoint shim_path in
     (* --probe reports protocol support. A framed request also checks that the
        selected shim can load its config and reach the matching endpoint root. *)
-    let* () =
+    let* provisioned_tenant =
       match privilege with
       | Remote_user_is_root | Remote_user_uses_sudo ->
-        Keeper_sandbox_remote.check_endpoint_preflight ssh
+        let* () = Keeper_sandbox_remote.check_endpoint_preflight ssh in
+        Ok None
       | Remote_user_tenant_space { scope = Host_global; _ } ->
         Error "tenant installation resolved a host-global layout"
       | Remote_user_tenant_space { scope = Tenant_user_space { tenant_id; remote_home }; _ } ->
@@ -937,7 +938,8 @@ let run base_path endpoint_name shim_path replace_host_key tenant corporation
           Keeper_sandbox_ssh.create ~base_path ~keeper_name:"bootstrap"
             ~endpoint:{ endpoint with tenant = Some configured } ()
         in
-        Keeper_sandbox_remote.check_endpoint_preflight runtime
+        let* () = Keeper_sandbox_remote.check_endpoint_preflight runtime in
+        Ok (Some configured)
     in
     let* () =
       List.fold_left
@@ -957,6 +959,16 @@ let run base_path endpoint_name shim_path replace_host_key tenant corporation
       "SSH endpoint %s provisioned. shim=%s keepers=%d%s\n%!"
       endpoint.name shim_path (List.length keepers)
       (match tenancy with None -> "" | Some { tenant_id; _ } -> " tenant=" ^ tenant_id);
+    (* The server goes by what the endpoint declares, so the shim and the folders
+       of a tenant that only the options name are not in use yet. *)
+    (match endpoint.tenant, provisioned_tenant with
+     | None, Some tenant ->
+       Printf.printf
+         "The server does not use this tenant yet: [exec.ssh.endpoints.%s] in runtime.toml \
+          declares none. Add these lines to that table:\n%s%!"
+         endpoint.name
+         (Exec_ssh_endpoint.toml_lines_of_tenant tenant)
+     | None, None | Some _, _ -> ());
     Ok ()
   in
   match result with
@@ -986,7 +998,7 @@ let replace_host_key =
 
 let tenant =
   let doc =
-    "Optional operator/tenant slug for multi-tenant shared SSH hosts. Installs the shim and 0600 config under the remote user's $HOME without requiring root or sudo."
+    "Optional operator/tenant slug for multi-tenant shared SSH hosts. Installs the shim and 0600 config under the remote user's $HOME without requiring root or sudo. The server uses them once the endpoint declares the tenant in runtime.toml. For an endpoint that declares none, the lines to add are printed at the end."
   in
   Arg.(value & opt (some string) None & info [ "tenant" ] ~docv:"TENANT" ~doc)
 ;;

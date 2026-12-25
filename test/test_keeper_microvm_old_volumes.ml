@@ -233,6 +233,7 @@ let test_a_moved_folder () =
       Some (Record.partial_copy_left ~base_path:root_here ~copy:half record));
     Unix.rename root_here there;
     Masc.Keeper_fs.clear_dir_cache ();
+    note ~here:there (own ~base_path:there);
     let check label text =
       check ~here:there ~listed:[ half ] ~record:(load ~here:there) label
         [ "partial copy " ^ half ^ ": " ^ text ]

@@ -746,9 +746,11 @@ let test_git_reads_use_the_box_without_a_judge_or_replay () =
       with_execution_workspace @@ fun base_path ->
       prepare_git_scenario base_path;
       let result = require_boxed_git ~run:observe_run ~argv base_path in
-      check string "the tracked change is returned" "tracked.txt\n" result.stdout)
+      check string "the tracked file is named" "tracked.txt\n" result.stdout)
     [ [ "git"; "diff"; "--name-only" ]
     ; [ "sh"; "-c"; "git diff --name-only" ]
+    ; [ "git"; "ls-files" ]
+    ; [ "sh"; "-c"; "git ls-files" ]
     ]
 ;;
 

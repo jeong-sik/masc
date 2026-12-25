@@ -11,7 +11,7 @@
 
 import { EFFECT_REVIEW, EFFECT_REVIEW_STEP, keeperOperatorAction } from '../../api/keeper-diagnostics'
 import type { Observed } from '../../core/resource-cache'
-import type { KeeperDeclaration, KeeperPreparationRequirement, KeeperRosterItem } from './types'
+import type { KeeperDeclaration, KeeperRosterItem } from './types'
 import { resolveCopy } from '../../lib/copy'
 import { isPersonKeeper } from './keeper-access'
 import { KEEPER_ACTION } from './keeper-action-words'
@@ -80,13 +80,6 @@ const ACTION_REASONS = [
 ] as const
 type ActionReason = (typeof ACTION_REASONS)[number]
 
-/** Checked first: the requirement that blocks the others. */
-const REQUIREMENT_ORDER: readonly KeeperPreparationRequirement[] = [
-  'declaration_invalid',
-  'runtime_check_required',
-  'sandbox_check_required',
-]
-
 const READ_ERROR_STEP = `아래 ${DEBUG_FOLD_LABEL}에서 최근 오류를 읽어 주세요.`
 const PAUSED_SAYS = '일시정지돼 있습니다.'
 const STATE_UNREAD_SAYS = '지금 상태를 읽지 못했습니다.'
@@ -125,19 +118,12 @@ function firstBootStep(button: KeeperRestartButton): string | null {
   }
 }
 
-function requirementStep(requirement: KeeperPreparationRequirement): string {
-  switch (requirement) {
-    case 'declaration_invalid': return '설정 선언을 고쳐 주세요.'
-    case 'runtime_check_required': return '모델 연결을 먼저 확인해 주세요.'
-    case 'sandbox_check_required': return '샌드박스를 먼저 확인해 주세요.'
-  }
-}
-
+/** The server lists the model and the sandbox as unchecked for every Keeper that never started, whatever their state,
+ *  so only a declaration that does not read stands in the way of the start button. */
 function notStarted(declaration: KeeperDeclaration, button: KeeperRestartButton): KeeperStatusSentence {
-  const blocking = REQUIREMENT_ORDER.find((requirement) => declaration.requirements.includes(requirement))
-  return blocking === undefined
-    ? sentence('warn', '설정에만 있고 아직 한 번도 켜지 않았습니다.', firstBootStep(button))
-    : sentence('warn', '설정에만 있고 아직 켤 준비가 안 됐습니다.', requirementStep(blocking))
+  return declaration.requirements.includes('declaration_invalid')
+    ? sentence('warn', '설정 파일에 틀린 곳이 있어 켤 수 없습니다.', 'Keeper 설정 파일을 고쳐 주세요.')
+    : sentence('warn', '아직 한 번도 켜지 않았습니다.', firstBootStep(button))
 }
 
 function actionRequired(reason: ActionReason | null, isPersonal: boolean): KeeperStatusSentence {

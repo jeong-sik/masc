@@ -151,6 +151,8 @@ export interface ConfigFieldSpec {
   readonly writable: boolean
   readonly description: string
   readonly label?: string
+  /** Why the setting does nothing as it stands, though the file holds no wrong value. */
+  readonly problem?: string
   readonly entity: ConfigEntityMeta | null
 }
 
@@ -358,6 +360,7 @@ function decodeFields(raw: unknown): ConfigFieldSpec[] {
       writable: field.writable === true,
       description: typeof field.description === 'string' ? field.description : '',
       label: typeof field.label === 'string' ? field.label : undefined,
+      problem: typeof field.problem === 'string' ? field.problem : undefined,
       entity: decodeEntityMeta(field.full_key, field.entity, field.entity_title),
     })
   }

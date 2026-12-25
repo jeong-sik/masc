@@ -81,6 +81,7 @@ type setting =
   ; value_range : value_range
   ; value_meaning : (string -> (unit, string) result) option
   ; applies : applies
+  ; unset_problem : unit -> string option
   ; default : default
   ; consumers : string list
   ; category : category
@@ -150,6 +151,7 @@ let row
     ?(range = Unbounded)
     ?meaning
     ?(applies = After_restart)
+    ?(unset_problem = fun () -> None)
     ~effective
     ~env_name
     ~exposure
@@ -166,6 +168,7 @@ let row
   ; value_range = range
   ; value_meaning = meaning
   ; applies
+  ; unset_problem
   ; default
   ; consumers
   ; category
@@ -177,6 +180,7 @@ let setting
     ?range
     ?meaning
     ?applies
+    ?unset_problem
     ~effective
     ~env_name
     ~exposure
@@ -186,7 +190,7 @@ let setting
     ~category
     description
   =
-  row ?range ?meaning ?applies ~effective ~env_name ~exposure ~value_kind
+  row ?range ?meaning ?applies ?unset_problem ~effective ~env_name ~exposure ~value_kind
     ~default:(Shown default) ~consumers ~category description
 ;;
 
@@ -1921,8 +1925,9 @@ let all =
         (Reader
            (fun () ->
               (match Env_config_sandbox.Runtime.microvm_dns_effective () with
-              | Ok shown -> shown
+              | Ok address -> display_string_option (Option.map Ipaddr.to_string address)
               | Error detail -> raise (Env_config_core.Config_error detail))))
+      ~unset_problem:Env_config_sandbox.Runtime.microvm_dns_host_problem
       ~env_name:"MASC_KEEPER_MICROVM_DNS"
       ~exposure:(Toml_only "sandbox.microvm_dns")
       ~value_kind:String

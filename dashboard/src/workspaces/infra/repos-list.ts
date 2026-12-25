@@ -249,6 +249,7 @@ export function RepoAddForm(props: { readonly onAdded: (name: string) => void })
       ${field('Git URL 또는 로컬 경로', 'https://github.com/owner/repo.git', url, setUrl, true)}
       ${field('기본 브랜치', 'main', branch, setBranch, false)}
       <button type="submit" className="btn-primary" disabled=${busy}>${busy ? '등록 중…' : '등록'}</button>
+      <p className="rp-plain rp-form-wide">등록하면 서버가 저장소를 받아 두고, 새 커밋도 주기적으로 가져옵니다.</p>
       ${error !== null && html`<div className="rp-notice rp-form-wide" data-tone="bad" role="alert">${error}</div>`}
     </form>
   `

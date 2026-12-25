@@ -222,10 +222,10 @@ export function ConnectorPolicyEditor({
       onSubmit=${(ev: SyntheticEvent) => void handleSave(ev)}
     >
       <div className="conn-block-title">
-        <h3>언제 답하나</h3>
+        <h3>${connector === 'slack' ? '언제 답하나 · 모든 Slack 봇' : '언제 답하나'}</h3>
         ${canAdmin && html`
           <div className="conn-row-actions">
-            <span className="conn-muted">${connector === 'slack' ? '저장하면 모든 Slack 봇에 바로 적용됩니다.' : '저장하면 바로 적용됩니다.'}</span>
+            <span className="conn-muted">저장하면 바로 적용됩니다.</span>
             <button
               type="submit"
               className="btn-primary btn-sm"

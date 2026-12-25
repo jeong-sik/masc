@@ -150,9 +150,9 @@ describe('Runtime → Prompts', () => {
       await flushUi()
     }
     mount()
-    await vi.waitFor(() => expect(groups()).toEqual([
-      ['모든 Keeper가 받는 글', '이 세계의 가치관', 'Keeper 공통 지침'], ['판정', '승인 요청 판정'], ['keeper', 'keeper.new_one'],
-    ]))
+    // The prompt a person edits most is first, and one this screen has no name for is last.
+    await vi.waitFor(() => expect(listKeys()).toEqual(['keeper', 'keeper.worldview', 'judge.effect', 'keeper.new_one']))
+    expect(groups().map((group) => group.length - 1)).toEqual([2, 1, 1])
     await search('판정')
     expect(listKeys()).toEqual(['judge.effect'])
     await search('worldview')
@@ -164,7 +164,7 @@ describe('Runtime → Prompts', () => {
 
     // The English screen keeps the server's own names.
     act(() => setUiLang('en'))
-    expect(groups()[0]).toEqual(['Every Keeper', 'keeper.worldview', 'keeper'])
+    expect(groups()[0]).toEqual(['Every Keeper', 'keeper', 'keeper.worldview'])
     act(() => setUiLang(null))
   })
 

@@ -75,7 +75,6 @@ import { keeperHealthLabel, NOT_STARTED_LABEL } from './keeper-health'
 import { COMMON_COPY } from '../../lib/copy'
 import type {
   KeeperDeclaration,
-  KeeperPreparationRequirement,
   KeeperRosterItem,
   RosterMode,
 } from './types'
@@ -118,15 +117,10 @@ const ROSTER_MARK_SLOTS = 4
  */
 const ROSTER_ADDON_SLOTS = 1
 
-// A Keeper declared in config that has never started (#55725).
-const PREPARATION_WORDS: Readonly<Record<KeeperPreparationRequirement, string>> = {
-  declaration_invalid: '선언 수정 필요',
-  runtime_check_required: '모델 연결 확인 필요',
-  sandbox_check_required: '샌드박스 확인 필요',
-}
-
+/** What stands before the first start of a Keeper that is only declared in config (#55725). The server lists the model
+ *  and the sandbox for every such Keeper, so only a declaration that does not read tells one from another. */
 function preparationWords(declaration: KeeperDeclaration): string {
-  return declaration.requirements.map((requirement) => PREPARATION_WORDS[requirement]).join(' · ')
+  return declaration.requirements.includes('declaration_invalid') ? '설정 파일을 고쳐야 켤 수 있음' : '켜면 일을 맡길 수 있음'
 }
 
 function waitingWords(k: KeeperRosterItem): string | null {

@@ -18,6 +18,8 @@ interface SearchService {
   readonly needs: readonly string[]
   /** Other spellings the server reads as this service. */
   readonly aliases?: readonly string[]
+  /** Searched only when the list names it: an empty list leaves it out. */
+  readonly listedOnly?: true
 }
 
 /** The names `lib/config/web_search_provider.ml` reads. A name in the file that is not here stays as it is written. */
@@ -26,12 +28,12 @@ const SERVICES: readonly SearchService[] = [
   { name: 'brave', label: 'Brave', needs: ['BRAVE_SEARCH_API_KEY', 'web_search.brave_url'] },
   {
     name: 'brave_llm_context', label: 'Brave LLM Context', needs: ['BRAVE_SEARCH_API_KEY', 'web_search.brave_url'],
-    aliases: ['brave-llm-context'],
+    aliases: ['brave-llm-context'], listedOnly: true,
   },
   { name: 'tavily', label: 'Tavily', needs: ['TAVILY_API_KEY', 'web_search.tavily_url'] },
   { name: 'exa', label: 'Exa', needs: ['EXA_API_KEY', 'web_search.exa_url'] },
   { name: 'ollama', label: 'Ollama', needs: ['OLLAMA_API_KEY', 'web_search.ollama_url'] },
-  { name: 'zai', label: 'Z.ai', needs: ['ZAI_API_KEY', 'web_search.zai_url'], aliases: ['z.ai'] },
+  { name: 'zai', label: 'Z.ai', needs: ['ZAI_API_KEY', 'web_search.zai_url'], aliases: ['z.ai'], listedOnly: true },
 ]
 
 const serviceOf = (name: string) => SERVICES.find((service) => service.name === name)
@@ -94,9 +96,16 @@ export function SearchOrder({ names, control, disabled, fieldOf, onOrder }: {
     onOrder(moved)
   }
   const left = SERVICES.filter(({ name }) => !names.includes(name))
+  const tried = names.length > 0 ? names : SERVICES.filter(({ listedOnly }) => !listedOnly).map(({ name }) => name)
+  const cannotSearch = tried.every((name) => lackOf(name, fieldOf) !== null)
+  const lackId = `${control.id}-lack`
 
   return html`
     <div className="set-order" ref=${root}>
+      ${cannotSearch && html`<p className="set-order-lack" id=${lackId} data-testid="search-order-none">이 순서로는 웹을 찾을 수 없습니다. 아래 「키와 주소」에서 이 목록에 있는 서비스의 키나 주소를 넣으세요. 다른 서비스는 목록에 먼저 더해야 합니다.</p>`}
+      ${names.length === 0 && !cannotSearch && html`
+        <p className="set-field-desc">목록이 비어 있어 키나 주소가 있는 서비스를 모두 씁니다. ${SERVICES.filter(({ listedOnly }) => listedOnly).map(({ label }) => label).join('와 ')}는 목록에 더해야 씁니다.</p>
+      `}
       ${names.length > 0 && html`
         <ol className="set-order-list" aria-labelledby=${control['aria-labelledby']}>
           ${names.map((name, index) => {
@@ -129,7 +138,9 @@ export function SearchOrder({ names, control, disabled, fieldOf, onOrder }: {
           })}
         </ol>
       `}
-      <select className="ap-select" ...${control} disabled=${disabled || left.length === 0} value=""
+      <select className="ap-select" ...${control}
+        aria-describedby=${[control['aria-describedby'], cannotSearch && lackId].filter(Boolean).join(' ') || undefined}
+        disabled=${disabled || left.length === 0} value=""
         onChange=${(e: SyntheticEvent) => {
           const { value } = e.currentTarget as HTMLSelectElement
           if (value === '') return

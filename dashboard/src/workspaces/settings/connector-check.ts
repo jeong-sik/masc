@@ -79,11 +79,7 @@ function SlackConnectorCheck({ row, keeper, ready, revision }: {
     return (options.find(item => item.app.phase === 'open' && item.app.connected) ?? options[0])?.key ?? ''
   })
   const chosen = options.find(item => item.key === selected)?.app
-  if (options.length === 0) {
-    return html`<div className="conn-check" data-testid="connector-check">
-      <div className="conn-check-note"><span>Keeper 전용 봇을 등록하면 그 봇의 계정을 점검할 수 있습니다.</span></div>
-    </div>`
-  }
+  if (options.length === 0) return null
   return html`<div className="conn-check" data-testid="connector-check">
     <div className="conn-check-note">
       ${options.length > 1 || chosen === undefined ? html`

@@ -33,7 +33,7 @@ interface Status {
 export function slackConnectionSummary(row: GateConnectorRow, keeperApps: readonly SlackAppRow[]): Status {
   if (isConnectorDisabled(row)) return { label: '꺼짐', tone: 'warn' }
   if (configInvalidReason(row) !== null) return { label: '설정 오류', tone: 'warn' }
-  if (keeperApps.length === 0) return { label: '미설정', tone: null }
+  if (keeperApps.length === 0) return { label: '봇 없음', tone: null }
   if (keeperApps.some(app => app.phase === 'open' && app.connected)) return { label: '연결됨', tone: 'ok' }
   if (row.status === 'stale') return { label: '응답 지연', tone: 'warn' }
   if (keeperApps.some(app => app.phase === 'open')) return { label: '재연결 중', tone: 'warn' }

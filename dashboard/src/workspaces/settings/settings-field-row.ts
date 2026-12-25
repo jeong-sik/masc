@@ -83,6 +83,8 @@ export function SettingsFieldRow({
   const isModified = draft !== undefined
   const isRemoved = draft?.op === 'remove'
   const invalidNumber = draft?.op === 'invalid_number'
+  // It is about the saved value, so it goes once a person changes that.
+  const problem = isModified ? undefined : field.problem
   const kind = field.kind
   const isSearchOrder = field.full_key === SEARCH_ORDER_KEY
   const errId = invalidNumber ? `${id}-error` : undefined
@@ -97,7 +99,7 @@ export function SettingsFieldRow({
     id,
     'aria-labelledby': keyShown ? `${id}-label ${id}-key` : `${id}-label`,
     'aria-invalid': invalidNumber || undefined,
-    'aria-describedby': [unitId, errId, field.description && `${id}-help`].filter(Boolean).join(' ') || undefined,
+    'aria-describedby': [unitId, errId, field.description && `${id}-help`, problem && `${id}-problem`].filter(Boolean).join(' ') || undefined,
   }
   const display = draft === undefined
     ? shownValue(field)
@@ -260,7 +262,7 @@ export function SettingsFieldRow({
     <div className="set-field-readonly">
       ${field.env === null
         ? html`<a href=${`#${RUNTIME_TOML_PATH}`}>「설정 파일」에서 고치기</a>`
-        : html`<span>${changeValueText(field, field.current_value)}</span><span>환경변수 <code>${field.env.name}</code>에 넣습니다.</span>`}
+        : html`<span>${changeValueText(field, field.current_value)}</span><span>환경변수 <code>${field.env.name}</code></span>`}
     </div>
   `
 
@@ -300,6 +302,7 @@ export function SettingsFieldRow({
         ${field.description && html`
           <div className="set-field-desc" id=${`${id}-help`}><${MarkdownContent} text=${field.description} /></div>
         `}
+        ${problem && html`<p className="set-field-problem" id=${`${id}-problem`}>${problem}</p>`}
       </div>
       <div className="set-field-controls">
         ${isRemoved && html`

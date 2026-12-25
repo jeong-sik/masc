@@ -237,11 +237,17 @@ module Runtime = struct
   let microvm_dns_effective_from ~configured ~host =
     match configured_nameserver configured with
     | Error detail -> Error detail
-    | Ok (Some address) -> Ok (Ipaddr.to_string address)
+    | Ok (Some address) -> Ok (Some address)
+    | Ok None -> Ok (Result.to_option (host_nameserver_for_guest host))
+  ;;
+
+  let microvm_dns_host_problem_from ~configured ~host =
+    match configured_nameserver configured with
+    | Error _ | Ok (Some _) -> None
     | Ok None ->
       (match host_nameserver_for_guest host with
-       | Ok address -> Ok (Ipaddr.to_string address)
-       | Error detail -> Ok ("unusable: " ^ detail))
+       | Ok _ -> None
+       | Error detail -> Some detail)
   ;;
 
   let microvm_dns () =
@@ -252,6 +258,12 @@ module Runtime = struct
 
   let microvm_dns_effective () =
     microvm_dns_effective_from
+      ~configured:(get_string ~default:"" microvm_dns_env)
+      ~host:(host_nameserver ())
+  ;;
+
+  let microvm_dns_host_problem () =
+    microvm_dns_host_problem_from
       ~configured:(get_string ~default:"" microvm_dns_env)
       ~host:(host_nameserver ())
   ;;

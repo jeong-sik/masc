@@ -23,6 +23,9 @@ import { type ConnectorSectionProps } from './connectors-shared'
 
 export { isSlackDisabled, slackConfigInvalidReason }
 
+/** When a bot answers while nobody has chosen a rule. */
+const DEFAULT_POLICY = 'mention_or_thread'
+
 export function SlackConnectorSection({
   row,
   canAdmin,
@@ -66,6 +69,8 @@ export function SlackConnectorSection({
   // A form that was opened stays while the bots are listed, also when no Keeper is left to pick:
   // a save the server refused can have written the app, and the form says why it was refused.
   const showForm = canAdmin && everyAppListed && (formOpen || (firstBot && canAddBot))
+
+  const policy = row.gateway?.trigger_policy ?? DEFAULT_POLICY
 
   const connectionStatus = slackConnectionSummary(row, keeperApps)
   let dedicatedCountBadge: string | null = null
@@ -228,6 +233,9 @@ export function SlackConnectorSection({
             <span>${SLACK_SIGN_IN_SETUP}</span>
           </summary>
           <div className="ap-disclosure-body">
+            <p className="kp-wrap-text">
+              주인은 Slack에서 그 Keeper에게 일을 시키는 사람입니다. 이 설정이 없어도 Keeper 화면에서 만든 코드로 등록할 수 있습니다.
+            </p>
             <ol className="conn-step-list">
               <li className="kp-wrap-text">
                 Slack 앱의 <strong>Redirect URLs</strong>에 이 주소를 넣으세요. HTTPS 포트가 443이 아니면 포트도 붙입니다.
@@ -243,14 +251,16 @@ export function SlackConnectorSection({
         </details>
       </div>
 
-      <!-- Step 2: Live trigger policy editor -->
-      <${ConnectorPolicyEditor}
-        connector="slack"
-        currentPolicy=${row.gateway?.trigger_policy ?? 'mention_or_thread'}
-        canAdmin=${canAdmin}
-        refreshNonce=${refreshNonce}
-        onSaved=${onMutated}
-      />
+      <!-- Step 2: Live trigger policy editor, once there is a bot it applies to or a rule somebody chose -->
+      ${(!(everyAppListed && firstBot) || policy !== DEFAULT_POLICY) && html`
+        <${ConnectorPolicyEditor}
+          connector="slack"
+          currentPolicy=${policy}
+          canAdmin=${canAdmin}
+          refreshNonce=${refreshNonce}
+          onSaved=${onMutated}
+        />
+      `}
     </div>
   `
 }

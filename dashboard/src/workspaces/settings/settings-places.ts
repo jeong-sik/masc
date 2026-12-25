@@ -9,6 +9,7 @@ export interface SettingsSection {
   readonly id: string
   readonly title: string
   readonly closed: boolean
+  readonly note: string | null
   readonly fields: readonly ConfigFieldSpec[]
 }
 
@@ -72,6 +73,7 @@ interface Bucket {
   readonly id: string
   readonly title: string
   readonly closed: boolean
+  readonly note: string | null
   readonly order: number
   readonly fields: { readonly place: number; readonly field: ConfigFieldSpec }[]
 }
@@ -98,7 +100,7 @@ export function placeSettings(categories: readonly ConfigCategorySpec[], lang: U
         const title = field.table === ''
           ? resolveCopy(NO_TABLE_TITLE, lang)
           : `${field.entity?.title ?? field.table}${below < 0 || !field.entity ? '' : ` · ${field.table.slice(below + 1).replaceAll('"', '')}`}`
-        put({ page, id: field.table, title, closed: true, order: Number.MAX_SAFE_INTEGER }, 0, field)
+        put({ page, id: field.table, title, closed: true, note: null, order: Number.MAX_SAFE_INTEGER }, 0, field)
         continue
       }
       const { page, section, place } = found.holder
@@ -106,8 +108,8 @@ export function placeSettings(categories: readonly ConfigCategorySpec[], lang: U
       const order = SETTINGS_PAGES.find((spec) => spec.id === page)!.sections.findIndex((spec) => spec.id === section.id)
       const named = found.key !== field.full_key && found.key !== field.table
       put(named
-        ? { page, id: field.table, title: `${title} · ${field.table.slice(found.key.length + 1).replaceAll('"', '')}`, closed: true, order }
-        : { page, id: section.id, title, closed: section.closed ?? false, order }, place, field)
+        ? { page, id: field.table, title: `${title} · ${field.table.slice(found.key.length + 1).replaceAll('"', '')}`, closed: true, note: null, order }
+        : { page, id: section.id, title, closed: section.closed ?? false, note: section.note ? resolveCopy(section.note, lang) : null, order }, place, field)
     }
   }
   return SETTINGS_PAGES.map((spec) => {
@@ -118,6 +120,7 @@ export function placeSettings(categories: readonly ConfigCategorySpec[], lang: U
         id: bucket.id,
         title: bucket.title,
         closed: bucket.closed,
+        note: bucket.note,
         fields: [...bucket.fields].sort((a, b) => a.place - b.place).map(({ field }) => field),
       }))
     return {

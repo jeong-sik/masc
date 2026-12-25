@@ -47,7 +47,8 @@ export function changeValueText(field: ConfigField, value: unknown): string {
   if (value === null || value === undefined || value === '') return EMPTY_TEXT
   if (typeof value === 'boolean') return value ? '켜짐' : '꺼짐'
   if (typeof value === 'number' && (field.kind.type === 'integer' || field.kind.type === 'float')) {
-    return formatNumberInUnit(value, field.kind.unit)
+    const word = configChoiceWord(field.full_key, String(value))
+    return word === String(value) ? formatNumberInUnit(value, field.kind.unit) : word
   }
   if (Array.isArray(value)) return value.length === 0 ? EMPTY_TEXT : value.join(', ')
   if (typeof value === 'object') return JSON.stringify(value)

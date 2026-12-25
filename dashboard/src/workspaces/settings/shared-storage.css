@@ -63,6 +63,10 @@
   white-space: pre-wrap;
 }
 
+.storage-members .storage-note {
+  margin-inline-start: var(--sp-1);
+}
+
 .storage-members {
   margin-top: var(--sp-3);
   padding: var(--sp-2) 0 0;

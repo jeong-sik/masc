@@ -144,7 +144,7 @@ function FolderCard({ folder, controls }: { readonly folder: SharedFolder; reado
       `}
       ${!fixed && html`
         <div className="storage-row storage-members">
-          <strong>${folder.grants.length ? `할당된 Keeper ${folder.grants.length}명` : '할당된 Keeper 없음'}</strong>
+          <span><strong>${folder.grants.length ? `할당된 Keeper ${folder.grants.length}명` : '할당된 Keeper 없음'}</strong> <span className="storage-note">할당하면 다음 턴부터 씁니다.</span></span>
           ${controls.allowed && folder.directoryVerified && !controls.target && !controls.removing && html`
             <button type="button" className="btn-primary" disabled=${controls.blocked}
               onClick=${() => controls.select({ kind: 'add', subject: 'Keeper' })}>Keeper 할당</button>

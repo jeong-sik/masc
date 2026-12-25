@@ -94,6 +94,10 @@ type setting =
             refuses. The row's reader decides by the same function, so
             validating the file's text and reading the value agree. *)
   ; applies : applies
+  ; unset_problem : unit -> string option
+        (** Why leaving the row out does not work on this host: what the reader
+            falls back to cannot be used. [effective] shows the row as unset
+            then. [None] while the row holds a value. *)
   ; default : default
   ; consumers : string list
   ; category : category

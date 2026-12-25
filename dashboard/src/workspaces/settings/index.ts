@@ -9,6 +9,7 @@
  */
 
 import { ChevronDown, ChevronRight } from 'lucide-react'
+import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { html } from '../../lib/html'
 import { readFailureMessage } from '../../lib/read-failure'
 import {
@@ -608,6 +609,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           </h3>
           ${open && sharedReload !== null && html`<${ReloadPill} scope=${sharedReload} />`}
         </div>
+        ${open && section.note !== null && html`<div className="set-field-desc set-section-note"><${MarkdownContent} text=${section.note} /></div>`}
         ${open && section.fields.map((field) => html`
           <${SettingsFieldRow}
             key=${field.full_key}
@@ -789,10 +791,10 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
                 className="btn-ghost btn-sm set-key-path-toggle"
                 aria-pressed=${showKeyPaths ? 'true' : 'false'}
                 data-testid="settings-toggle-key-paths"
-                title="각 설정이 runtime.toml에서 쓰는 키를 함께 보여 줍니다."
+                title="각 설정이 runtime.toml에 적히는 이름을 함께 보여 줍니다."
                 onClick=${() => setShowKeyPaths((v) => !v)}
               >
-                파일 속 이름 보기
+                설정 파일의 키 이름 보기
               </button>
               <${RefreshButton} targetLabel="설정" onRefresh=${() => loadSchema('manual')} />
             </div>

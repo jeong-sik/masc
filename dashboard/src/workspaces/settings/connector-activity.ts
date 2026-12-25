@@ -134,7 +134,8 @@ export function ConnectorActivity({ id, activity, personal, canManage }: {
         aria-label=${providers[id] + ' 수발신 타임라인'}>타임라인 <${ExternalLink} size=${13} aria-hidden="true" /></a>
       ${webhook && canManage && html`<a href=${'#' + patchbayTriggersPath()}>Webhook 추가</a>`}
     </div>
-    ${recent ? html`<dl className="conn-records">
+    ${recent && !Object.values(recent).some(Boolean) ? html`<p className="conn-activity-pending">아직 기록이 없습니다.</p>`
+      : recent ? html`<dl className="conn-records">
         ${(Object.keys(slots) as (keyof typeof slots)[]).map(slot => slot === 'ambient' && !recent.ambient ? null
           : html`<${RecordSlot} key=${slot} slot=${slot} row=${recent[slot]} personal=${personal} />`)}
       </dl>`

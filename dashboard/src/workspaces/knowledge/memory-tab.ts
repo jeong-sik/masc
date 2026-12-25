@@ -1671,7 +1671,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
               className="ap-input"
               data-shortcut-search="true"
               aria-label="Claim 검색"
-              placeholder="Claim / 카테고리 / ID 검색…"
+              placeholder="기억 / 카테고리 / ID 검색…"
               value=${claimQuery}
               onInput=${(e: SyntheticEvent) => setClaimQuery((e.currentTarget as HTMLInputElement).value)}
               onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {

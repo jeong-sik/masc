@@ -413,7 +413,7 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
               caption="Keeper Personal Memory Facts"
             />
           `
-        : html`<div className="kp-empty">Memory 스냅샷 없음 (present: false)</div>`)}
+        : html`<div className="kp-empty">개인 기억이 없습니다</div>`)}
       ${!recovery && read.received && postcardId && !facts.some(fact => fact.memory_id === postcardId) && html`
         <p role="status">이 엽서에 연결된 기억을 현재 목록에서 찾을 수 없습니다.</p>
       `}

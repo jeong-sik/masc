@@ -814,7 +814,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
           `}
         </div>
         ${facts && (facts.ordinary.state === 'absent'
-            ? html`<div className="kp-empty" data-branch="absent">스냅샷 없음 (present: false)</div>`
+            ? html`<div className="kp-empty" data-branch="absent">일반 기억이 없습니다</div>`
             : facts.ordinary.state === 'read_error'
               ? html`<div className="ap-error" data-branch="read_error" role="alert">일반 기억 읽기 오류: ${facts.ordinary.read_error}</div>`
               : html`
@@ -855,7 +855,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
           `}
         </div>
         ${sourceBound && (sourceBound.state === 'absent'
-            ? html`<div className="kp-empty" data-branch="absent">파일에 묶인 기억의 스냅샷 없음 (present: false)</div>`
+            ? html`<div className="kp-empty" data-branch="absent">파일에 묶인 기억이 없습니다</div>`
             : sourceBound.state === 'read_error'
               ? html`<div className="ap-error" data-branch="read_error" role="alert">파일에 묶인 기억 읽기 오류: ${sourceBound.read_error}</div>`
               : html`

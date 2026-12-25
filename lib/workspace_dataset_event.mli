@@ -109,9 +109,9 @@ type dataset =
           screen, or an installation that offers the screen came, went or
           failed. No frame bytes travel in this event. *)
   | Memory_health of { keeper : string }
-      (** An input of what [Query.keeperMemoryHealth] answers for [keeper] was
-          written. A reader reads that Keeper alone; one that left answers
-          [null]. *)
+      (** An input of [keeper]'s memory health ([Query.keeperMemoryHealth]) or
+          of its Memory writer's row changed
+          ({!Server_memory_health_broadcast}). Readers read the health again. *)
   | World_memory
       (** The workspace memory inventory's durable ledger, briefing or
           constituent Keeper memory changed. Readers revalidate the inventory

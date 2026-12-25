@@ -114,7 +114,7 @@ let remove_login state ~actor client ~account_id =
 let entry_json (entry : Homes.entry) =
   let account =
     match Runtime_account_email.read_home entry.client ~account_home:entry.home with
-    | Ok { email; plan = _; login = _ } ->
+    | Ok { email; login = _ } ->
       [ "state", `String "read"; "email", `String (Runtime_account_email.to_string email) ]
     | Error (_ : Runtime_account_email.missing) -> [ "state", `String "not_read" ]
   in

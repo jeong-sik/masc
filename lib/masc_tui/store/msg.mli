@@ -330,7 +330,7 @@ type http_reply =
       result : (Wire_keeper_memory.keeper_memory_activity, http_error) result;
     }
   | Reply_keeper_memory_health of
-      (Wire_keeper_memory_health.keeper_memory_health_fleet, http_error) result
+      (Wire_keeper_memory_health.keeper_memory_health_row list, http_error) result
   | Reply_memory_act of {
       keeper : string;
       result : (Wire_world_memory.memory_act_answer, http_error) result;

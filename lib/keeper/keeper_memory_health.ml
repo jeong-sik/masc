@@ -1,5 +1,4 @@
 module Snapshot = Keeper_memory_health_snapshot
-module Writer = Keeper_memory_writer_health
 
 type cached_keeper_health = {
   mutex : Mutex.t;
@@ -153,85 +152,45 @@ let register_row_roots ~config ~keepers_dir =
 
 type row =
   { health : Snapshot.keeper_health
-  ; writer : Writer.keeper_writer
+  ; age_bins : Keeper_memory_age_bins.t option
+  ; facts_by_hour : Keeper_memory_journal_outcome.facts_at_hour list
   }
 
-type 'rows reading =
-  { generated_at : float
-  ; rows : 'rows
+(* A cached health outlives the hour it was read in, so what depends on the
+   clock is counted for each answer. *)
+let row_at ~now (health : Snapshot.keeper_health) =
+  { health
+  ; age_bins = Snapshot.age_bins ~now health
+  ; facts_by_hour = Keeper_memory_journal_outcome.within ~now health.facts_by_hour
   }
+;;
 
 (* The rows of the Keepers [select] keeps from those the fleet has. One
    binding and one clock reading serve the whole answer. *)
 let read ~base_path ~select =
   let config = Workspace.default_config base_path in
-  let binding = Keeper_memory_writers.binding ~base_path in
-  let keepers_dir = binding.keepers_dir in
-  let generated_at = Time_compat.now () in
+  let keepers_dir = (Keeper_memory_writers.binding ~base_path).keepers_dir in
+  let now = Time_compat.now () in
   register_row_roots ~config ~keepers_dir;
-  let healths =
-    Snapshot.health_keeper_ids ~keepers_dir
-    |> List.filter select
-    |> List.map (cached_keeper_health ~config ~keepers_dir)
-  in
-  let writer = Writer.keeper_writer ~config binding in
-  { generated_at
-  ; rows =
-      List.map
-        (fun (health : Snapshot.keeper_health) -> { health; writer = writer health.keeper_id })
-        healths
-  }
+  Snapshot.health_keeper_ids ~keepers_dir
+  |> List.filter select
+  |> List.map (fun keeper_id ->
+    row_at ~now (cached_keeper_health ~config ~keepers_dir keeper_id))
 ;;
 
-let stored_bytes { health; writer = (_ : Writer.keeper_writer) } =
-  health.snapshot_bytes + health.source_snapshot_bytes
+let stored_bytes (row : row) =
+  row.health.snapshot_bytes + row.health.source_snapshot_bytes
 ;;
 
 let read_fleet ~base_path =
-  let reading = read ~base_path ~select:(Fun.const true) in
-  { reading with
-    rows =
-      List.sort
-        (fun left right -> Int.compare (stored_bytes right) (stored_bytes left))
-        reading.rows
-  }
+  read ~base_path ~select:(Fun.const true)
+  |> List.sort (fun left right -> Int.compare (stored_bytes right) (stored_bytes left))
 ;;
 
 (* The name is matched against the Keepers the fleet would list, so it never
    names a file on its own. *)
 let read_row ~base_path ~keeper =
-  let { generated_at; rows } = read ~base_path ~select:(String.equal keeper) in
-  { generated_at; rows = List.nth_opt rows 0 }
-;;
-
-let totals rows =
-  Keeper_memory_health_totals.of_rows
-    (List.map (fun { health; writer = (_ : Writer.keeper_writer) } -> Snapshot.totals_row health) rows)
-;;
-
-let row_json ~now { health; writer } =
-  Snapshot.keeper_health_entry_to_json ~now ~writer:(Writer.keeper_writer_to_json writer) health
-;;
-
-let fleet_to_json { generated_at; rows } =
-  let totals = totals rows in
-  `Assoc
-    [ "schema", `String Snapshot.schema
-    ; "generated_at", `Float generated_at
-    ; "keepers", `List (List.map (row_json ~now:generated_at) rows)
-    ; "totals", Keeper_memory_health_totals.totals_to_json totals
-    ; "alert_summary", Keeper_memory_health_totals.alert_summary_to_json totals
-    ]
-;;
-
-(* A Keeper without a row answers [null] under the same schema as a row,
-   instead of leaving it to a status a proxy could also send. *)
-let row_to_json { generated_at; rows = row } =
-  `Assoc
-    [ "schema", `String Snapshot.schema
-    ; "generated_at", `Float generated_at
-    ; "keeper", Option.fold ~none:`Null ~some:(row_json ~now:generated_at) row
-    ]
+  List.nth_opt (read ~base_path ~select:(String.equal keeper)) 0
 ;;
 
 module For_testing = struct

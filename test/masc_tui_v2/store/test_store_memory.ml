@@ -99,8 +99,8 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     (has_path "/api/v1/memory/diff?scope=keeper&keeper=alpha&window=24h" paths1);
   Alcotest.(check bool) "fetches alpha memory-os-internals" true
     (has_path "/api/v1/keepers/alpha/memory-os-internals" paths1);
-  Alcotest.(check bool) "fetches fleet keeper-memory-health" true
-    (has_path "/api/v1/dashboard/keeper-memory-health" paths1);
+  Alcotest.(check bool) "fetches the fleet's memory health" true
+    (has_path (Wire_keeper_memory_health.keeper_memory_health_path ()) paths1);
   (* Move Up back to World Memory (idx 0) resets memory_diff_keeper to None *)
   let m_world, cmds_w = Update.step ~now:t0 m1 (Msg.Key_event (char_key "k")) in
   Alcotest.(check (option string)) "Up back to idx 0 restores World scope" None
@@ -494,7 +494,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   Alcotest.(check bool) "journal append refetches facts" true
     (has_path "/api/v1/keepers/alpha/memory-facts" sse_paths);
   Alcotest.(check bool) "journal append refetches health" true
-    (has_path "/api/v1/dashboard/keeper-memory-health" sse_paths);
+    (has_path (Wire_keeper_memory_health.keeper_memory_health_path ()) sse_paths);
 
   (* 5. Keepers Focus Mode Keeper_memory: Enter opens reading without opening an inspector; Esc closes reading first *)
   let m_dive =

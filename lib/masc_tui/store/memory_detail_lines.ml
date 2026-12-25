@@ -21,10 +21,10 @@ let knowledge_memory_subview_lines ~width (k : Knowledge_state.t) :
       | Observed.Failed { reason; _ } ->
           push ~tone:Detail_text.Line_error ("  [error] " ^ reason)
       | Observed.Loading _ | Observed.Unreported | Observed.Absent ->
-          push "  (loading /api/v1/dashboard/keeper-memory-health...)"
-      | Observed.Value { data = fl; _ } ->
+          push "  (loading keeper memory health...)"
+      | Observed.Value { data = fleet; _ } ->
           let total_facts, total_invalidations, total_alerts, warn_alerts, error_alerts =
-            Wire_keeper_memory_health.memory_health_fleet_totals fl
+            Wire_keeper_memory_health.memory_health_fleet_totals fleet
           in
           push
             (Printf.sprintf
@@ -47,9 +47,11 @@ let knowledge_memory_subview_lines ~width (k : Knowledge_state.t) :
                        (Printf.sprintf "    [%s/%s] %s"
                           (Wire_keeper_memory_health.memory_health_alert_severity_to_string
                              al.severity)
-                          al.code al.message)))
+                          (Wire_keeper_memory_health.memory_health_alert_code_to_string
+                             al.code)
+                          al.message)))
                 row.alerts)
-            fl.keepers);
+            fleet);
       push ~tone:Detail_text.Line_section "Workspace Memory Ledger";
       (match k.workspace_memory_ledger with
       | Observed.Failed { reason; _ } ->
@@ -138,7 +140,13 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_state.t) :
   | Knowledge_state.Kmem_health ->
       push ~tone:Detail_text.Line_section ("Memory Health: " ^ name);
       (match Knowledge_memory_store.memory_health_for_keeper ~keeper:name k with
-      | None -> push "  (no health observation for this keeper yet)"
+      | None -> (
+          match k.memory_health_keeper with
+          | Observed.Failed { reason; _ } ->
+              push ~tone:Detail_text.Line_error ("  [auth/error] " ^ reason)
+          | Observed.Loading _ | Observed.Unreported | Observed.Absent
+          | Observed.Value _ ->
+              push "  (no health observation for this keeper yet)")
       | Some row ->
           push
             (Printf.sprintf
@@ -171,7 +179,9 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_state.t) :
                      (Printf.sprintf "    [%s/%s] %s: %s"
                         (Wire_keeper_memory_health.memory_health_alert_severity_to_string
                            al.severity)
-                        al.code al.label al.message)))
+                        (Wire_keeper_memory_health.memory_health_alert_code_to_string
+                           al.code)
+                        al.label al.message)))
               row.alerts));
       (match Knowledge_memory_store.memory_os_internals_for ~keeper:name k with
       | Observed.Value { data = internals; _ } when String.equal internals.keeper name ->

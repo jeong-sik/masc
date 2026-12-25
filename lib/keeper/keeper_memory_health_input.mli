@@ -1,4 +1,5 @@
-(** Says that a file one Keeper's memory health row reads was written.
+(** Says that a file was written that one Keeper's memory health row or its
+    Memory writer's row ({!Keeper_memory_writer_health}) reads.
 
     The stores that keep those files call {!written} once a write succeeded:
     the memory journal for the lines written outside a publication (an

@@ -300,7 +300,6 @@ type KeeperRosterPage {
 - 문자열 필드가 간선의 이름을 차지하고 있으면 §3.6 의 세 단계다. 1 에서 같은 값의 `keeperName` 을 더하고, 2 에서 읽는 곳을 옮기고, 3 에서 `keeper` 를 간선으로 뒤집는다. 12-09 RFC 의 「먼저 `keeperName` 으로」를 모든 필드에 넓힌 것이다.
   - 예: `KeeperToolApproval.keeper`(`schema.graphql:3977`), `KeeperAsk.keeper`(`:2548`), `PatchbayCheckRun.keeper`, `PatchbayWalk.keeper`, `PresetAssignment.keeper`, `WorldMemoryWriter.keeper`, Task 상태 넷의 `assignee`(문자열은 `assigneeName`). 전체 목록은 아래 층 2 의 표다.
   - 복수형도 같다. `KeeperGroup.keepers: [String!]!` 같은 필드는 `keeperNames` 를 더한 뒤 `keepers: [Keeper!]` 로 뒤집는다.
-  - `KeeperMemoryHealth.keeper` 와 `KeeperMemoryHealth.keepers` 는 이미 Keeper 가 아닌 객체(`KeeperMemoryHealthRow`, `schema.graphql:3336-3337`)다. 층 2 의 표가 이 둘을 다른 이름으로 옮길지 정한다.
 
 층 2 의 첫 PR 이 115개를 이 두 갈래와 「빼는 필드」로 나눈 표를 PR 본문에 적는다. 표에는 이름을 비워야 하는 필드인지도 적는다. 간선은 Dashboard 가 읽는 것부터 묶어서 단다.
 

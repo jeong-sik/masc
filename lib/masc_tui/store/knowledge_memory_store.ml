@@ -290,7 +290,7 @@ let apply_keeper_memory_facts ~observed_at ?keeper
        (keeper_memory_facts_for ~keeper:keeper_key t))
     t
 let apply_keeper_memory_health ~observed_at
-    (fleet : Wire_keeper_memory_health.keeper_memory_health_fleet) t =
+    (fleet : Wire_keeper_memory_health.keeper_memory_health_row list) t =
   {
     t with
     Knowledge_state.keeper_memory_health =
@@ -463,7 +463,7 @@ let health_row_for_keeper ~keeper t =
       List.find_opt
         (fun (row : Wire_keeper_memory_health.keeper_memory_health_row) ->
           String.equal row.keeper_id keeper)
-        fleet.keepers
+        fleet
 
 let filtered_memory_activity_events ~keeper t =
   match Observed.to_option (keeper_memory_activity_for ~keeper t) with
@@ -1043,11 +1043,11 @@ let memory_health_for_keeper ~keeper t =
   | Some (k, Some row) when String.equal k keeper -> Some row
   | Some (_, None) | Some _ | None -> (
       match Observed.to_option t.Knowledge_state.keeper_memory_health with
-      | Some fl ->
+      | Some fleet ->
           List.find_opt
             (fun (r : Wire_keeper_memory_health.keeper_memory_health_row) ->
               String.equal r.keeper_id keeper)
-            fl.keepers
+            fleet
       | None -> None)
 
 let memory_facts_for_keeper ~keeper t =

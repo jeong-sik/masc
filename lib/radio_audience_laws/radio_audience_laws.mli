@@ -1,0 +1,45 @@
+
+val negb : bool -> bool
+
+val length : 'a1 list -> int
+
+module Nat :
+ sig
+ end
+
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
+val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
+
+type 'state tab = { tb_key : string; tb_heard : int; tb_state : 'state }
+
+val own : string -> 'a1 tab -> bool
+
+val still_here : int -> int -> 'a1 tab list -> 'a1 tab list
+
+val without : string -> 'a1 tab list -> 'a1 tab list
+
+val full : int -> string -> 'a1 tab list -> bool
+
+val heard : string -> int -> 'a1 -> 'a1 tab
+
+val takes :
+  int -> string -> int -> 'a1 option -> 'a1 tab list -> 'a1 tab list option
+
+val counted : ('a1 -> bool) -> 'a1 tab list -> int
+
+val begins : int -> int -> int -> int
+
+val ends : int -> int -> int -> int
+
+val within : int -> int -> int -> int -> int
+
+val lowest : int option -> int -> int
+
+val highest : int option -> int -> int
+
+val added : int option -> int -> int
+
+val counts_from : int -> int -> int option -> int
+
+val due : int -> int -> bool

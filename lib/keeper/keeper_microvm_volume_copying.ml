@@ -1,0 +1,167 @@
+module Microvm = Keeper_sandbox_microvm
+module Names = Keeper_sandbox_microvm_work_volume
+module Probe = Keeper_sandbox_microvm_volume_probe
+module Helper = Keeper_sandbox_microvm_volume_copy
+module Record = Keeper_microvm_volume_record
+
+type run = timeout_sec:float -> string list -> Unix.process_status * string * string
+
+let available_bytes path =
+  match Keeper_disk_pressure.probe_directory path with
+  | Keeper_disk_pressure.Snapshot snapshot ->
+    Ok snapshot.Keeper_disk_pressure.available_bytes
+  | Keeper_disk_pressure.Probe_error detail -> Error detail
+;;
+
+let failure what (status, stdout, stderr) =
+  Printf.sprintf "%s: %s: %s" what (Process_exit_text.label status)
+    (Keeper_sandbox_microvm_base.output_for_log ~stdout ~stderr)
+;;
+
+let output what = function
+  | Unix.WEXITED 0, stdout, _ -> Ok stdout
+  | ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _, _) as result ->
+    Error (failure what result)
+;;
+
+type original =
+  { capacity : int  (** The size the volume was made with. *)
+  ; on_disk : int  (** What its image takes now; the image is sparse. *)
+  ; folder : string
+  }
+
+let capacity_of_inspect = function
+  | `List [ `Assoc fields ] ->
+    (match String_assoc.unique "configuration" fields with
+     | Some (`Assoc configuration) ->
+       (match String_assoc.unique "sizeInBytes" configuration with
+        | Some (`Int bytes) when bytes > 0 -> Ok bytes
+        | Some _ | None -> Error "volume inspect gave no size")
+     | Some _ | None -> Error "volume inspect gave no configuration")
+  | _ -> Error "volume inspect did not return one volume"
+;;
+
+let read_original ~run ~timeout_sec ~source =
+  let open Result.Syntax in
+  let* stdout =
+    output "container volume inspect" (run ~timeout_sec (Names.apple_volume_inspect_argv ~volume_name:source))
+  in
+  let* json =
+    match Yojson.Safe.from_string stdout with
+    | json -> Ok json
+    | exception Yojson.Json_error detail -> Error ("container volume inspect: " ^ detail)
+  in
+  let* image =
+    Keeper_volume_filesystem.image_of_inspect json
+    |> Result.map_error Keeper_volume_filesystem.inspect_failure_to_string
+  in
+  let* capacity = capacity_of_inspect json in
+  let path = image.Keeper_volume_filesystem.source in
+  let* stdout = output "du" (run ~timeout_sec [ "du"; "-k"; path ]) in
+  match Option.bind (List.nth_opt (String.split_on_char '\t' stdout) 0) int_of_string_opt with
+  | Some kibibytes when kibibytes >= 0 ->
+    Ok { capacity; on_disk = kibibytes * 1024; folder = Filename.dirname path }
+  | Some _ | None -> Error (Printf.sprintf "du did not say how much %s takes" path)
+;;
+
+let free_copy_name ~base_path ~keeper_name ~listed =
+  let open Result.Syntax in
+  let rec from number =
+    let* copy = Names.copy_work_volume_name ~base_path ~keeper_name ~number in
+    if List.exists (String.equal copy) listed then from (number + 1) else Ok copy
+  in
+  from 1
+;;
+
+let check condition detail = if condition then Ok () else Error (detail ())
+
+let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name ~created_at ~now
+      ~source ~image =
+  let open Result.Syntax in
+  let list () = Probe.list_apple_volumes ~run ~timeout_sec in
+  let done_ =
+    let* legacy_work = Names.work_volume_name ~keeper_name in
+    let* record = Record.load ~base_path ~keeper_name in
+    let* listed = list () in
+    let* () =
+      check (List.mem source listed) (fun () -> Printf.sprintf "volume %s is not there" source)
+    in
+    (* One that this folder's record does not name by its present path belongs
+       to the path the folder had before, where another workspace may be. *)
+    let unfinished, given_up =
+      match Record.of_this_folder ~base_path record with
+      | Some { Record.copying_to = Some copy; _ } ->
+        if Names.is_copy_work_volume_name ~base_path ~keeper_name copy
+        then Some copy, false
+        else None, true
+      | Some { Record.copying_to = None; _ } | None -> None, false
+    in
+    let is_unfinished volume = Option.equal String.equal unfinished (Some volume) in
+    let* copy =
+      free_copy_name ~base_path ~keeper_name
+        ~listed:(List.filter (fun volume -> not (is_unfinished volume)) listed)
+    in
+    let* recorded = Record.copying ~base_path ~created_at ~source ~copy ~given_up record in
+    (* A helper of an earlier try outlives the server that started it, and
+       writes only to the unfinished copy. That it is gone is read from the
+       listing below. *)
+    let (_ : Unix.process_status * string * string) =
+      run ~timeout_sec
+        (Microvm.delete_force_argv_for Keeper_microvm_backend.Apple_container
+           ~container_name:(Helper.helper_name ~base_path ~keeper_name))
+    in
+    let* users =
+      Keeper_sandbox_microvm_volume_claims.apple_work_volume_users ~run ~timeout_sec ~base_path
+        ~keeper_name ~volume_name:source
+    in
+    let* () =
+      check (List.is_empty users) (fun () ->
+        Printf.sprintf "volume %s may be in use by: %s" source (String.concat ", " users))
+    in
+    let* () =
+      if List.exists is_unfinished listed
+      then
+        Microvm.remove_apple_volumes_by_names ~run ~timeout_sec
+          ~volume_names:(Option.to_list unfinished)
+      else Ok ()
+    in
+    let* original = read_original ~run ~timeout_sec ~source in
+    let* available = available_bytes original.folder in
+    let* () =
+      check (available >= original.on_disk) (fun () ->
+        Printf.sprintf "copying volume %s takes %d bytes, and the disk has %d left" source
+          original.on_disk available)
+    in
+    let* () = Record.update ~base_path ~keeper_name (fun _ -> Some recorded) in
+    (* Whether the volume was made is read from the listing: a command that ran
+       out of time may still have made it. *)
+    let created =
+      run ~timeout_sec
+        (Names.apple_volume_create_argv ~volume_name:copy ~size:(string_of_int original.capacity))
+    in
+    let* listed = list () in
+    let* () =
+      check (List.mem copy listed) (fun () -> failure "container volume create" created)
+    in
+    let ran = run_helper (Helper.apple_volume_copy_argv ~base_path ~keeper_name ~source ~copy ~image) in
+    let* stdout = output "the copy helper" ran in
+    let* () =
+      check (Helper.copy_finished ~copy ~stdout) (fun () ->
+        failure "the copy helper did not say that it finished" ran)
+    in
+    let* record = Record.load ~base_path ~keeper_name in
+    let* () =
+      check
+        (match record with
+         | Some { Record.copying_to; _ } -> Option.equal String.equal copying_to (Some copy)
+         | None -> false)
+        (fun () -> "the record changed while the volume was copied")
+    in
+    let+ () =
+      Record.update ~base_path ~keeper_name (fun record ->
+        Some (Record.copied ~base_path ~created_at ~copy ~legacy_work ~at:(now ()) record))
+    in
+    copy
+  in
+  Result.map_error (fun detail -> "microvm_volume_copy_failed: " ^ detail) done_
+;;

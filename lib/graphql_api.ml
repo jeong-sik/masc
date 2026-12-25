@@ -252,7 +252,9 @@ let execution =
         ; keeper_tool_approvals_query_field
         ; keeper_tool_approval_modes_query_field
         ])
-    ~read_first_fields:[ Graphql_mounted_fields.models_metrics_query_field ]
+    ~read_first_fields:
+      (Graphql_mounted_fields.models_metrics_query_field
+       :: Graphql_mounted_fields.sandboxes_query_fields)
     ([ Schema.io_field "node"
         ~typ:Graphql_nodes.node_typ
         ~args:Arg.[ Arg.arg "id" ~typ:(Arg.non_null Arg.guid) ]

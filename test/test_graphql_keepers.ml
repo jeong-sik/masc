@@ -1398,6 +1398,43 @@ let test_screens_execute_on_the_pool () =
     (List.map (fun answer -> answer, 1) expected)
     (answers ())
 
+(* A fleet read may start a probe on the server's switch, which belongs to the
+   request's domain. The request reads the fleet there, once, and the pool job
+   builds every sandbox answer from that read. *)
+let test_the_sandbox_fleet_is_read_before_the_pool_job () =
+  with_workspace_env @@ fun ~env ~base_path:_ ~config ->
+  let read_on = Atomic.make [] in
+  let rec note domain =
+    let seen = Atomic.get read_on in
+    if not (Atomic.compare_and_set read_on seen (domain :: seen)) then note domain
+  in
+  Graphql_sandboxes.For_testing.with_server_fleet_reader
+    (Some
+       (fun ~base_path:_ ->
+         note (Domain.self ());
+         Graphql_sandboxes.Server_unavailable "probe store down"))
+  @@ fun () ->
+  let run () =
+    Atomic.set read_on [];
+    let jobs = graphql_pool_jobs () in
+    let json =
+      exec_ok ~config
+        {|{ sandboxes { __typename ... on SandboxFleetUnavailable { message } }
+            again: sandboxes { __typename } }|}
+    in
+    Alcotest.(check (list string)) "no GraphQL errors" [] (error_messages json);
+    Alcotest.(check bool) "the fleet is read once, on the caller's domain" true
+      (Atomic.get read_on = [ Domain.self () ]);
+    Yojson.Safe.to_string json, graphql_pool_jobs () - jobs
+  in
+  let expected, _ = run () in
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  Alcotest.(check (pair string int)) "one pool job gives the same answer"
+    (expected, 1) (run ())
+
 let narrowed_caller ~role permissions =
   { (Masc_test_deps.operator_caller ()) with
     Auth_gate.role
@@ -1744,6 +1781,8 @@ let () =
             `Quick test_keeper_queries_execute_on_the_pool
         ; Alcotest.test_case "modelsMetrics is read before its pool job"
             `Quick test_models_metrics_are_read_before_the_pool_job
+        ; Alcotest.test_case "the sandbox fleet is read before its pool job"
+            `Quick test_the_sandbox_fleet_is_read_before_the_pool_job
         ; Alcotest.test_case "the other pool roots execute on the pool"
             `Quick test_other_roots_execute_on_the_pool
         ; Alcotest.test_case "Task holders and Goal.linkedKeepers are Keepers"

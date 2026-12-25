@@ -120,8 +120,8 @@ let visited there areas =
 (** val elsewhere : int list -> int list list -> int list **)
 
 let elsewhere there areas =
-  filter (fun place ->
-    negb (existsb (fun area -> known area place) areas)) there
+  filter (fun place -> negb (existsb (fun area -> known area place) areas))
+    there
 
 (** val turned : int -> int list -> int list **)
 

@@ -350,7 +350,8 @@ let test_ledger_refusal_preserves_index problem () =
     |> Result.map (fun w -> List.length w.Keeper_tool_call_index.entries)
   in
   let addressed () =
-    Keeper_tool_call_index.addressed_rows ~store ~codebase:"project" ~limit:10 ~offset:0 ()
+    Keeper_tool_call_index.addressed_rows ~store ~codebase:"project" ~keeper_names:[ "alpha" ]
+      ~limit:10 ~offset:0
   in
   Alcotest.(check int) "warm the index" 1 (require_ok "warm" (window ()));
   let db = Keeper_tool_call_index.database_path ~ledger_dir in

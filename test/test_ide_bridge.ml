@@ -18,8 +18,9 @@ let write ?(keeper = "actual-keeper") ?(observation = observation ()) execution 
   Calls.log_call ~keeper_name:keeper ~tool_name:"Edit" ~input:(`Assoc [])
     ~output_text:"actual saved result" ~duration_ms:2. ~wire_outcome:Tool_result.Ok
     ~execution_id:execution ~tool_observation:observation ()
-let events ?keeper_name ~base ~codebase ~limit ~offset () =
-  Calls.read_addressed ~base_path:base ~codebase ?keeper_name ~limit ~offset ()
+let keepers = [ "actual-keeper"; "different" ]
+let events ?(keeper_names = keepers) ~base ~codebase ~limit ~offset () =
+  Calls.read_addressed ~base_path:base ~codebase ~keeper_names ~limit ~offset
   |> get |> Ide_bridge.events_of_rows |> get
 let id row = Yojson.Safe.Util.(row |> member "event_id" |> to_string)
 let all ~base ~codebase =
@@ -51,7 +52,7 @@ let test_filter_before_page_and_immutable_attribution () =
   with_store (fun base ->
     let retained = Ids.Execution_id.generate () in write retained;
     List.iter (fun _ -> write ~keeper:"different" ~observation:(observation ~codebase:"github.com_changed_origin" ()) (Ids.Execution_id.generate ())) (List.init 250 Fun.id);
-    let rows = events ~base ~codebase:"github.com_owner_repo" ~keeper_name:"actual-keeper" ~limit:1 ~offset:0 () in
+    let rows = events ~base ~codebase:"github.com_owner_repo" ~keeper_names:[ "actual-keeper" ] ~limit:1 ~offset:0 () in
     check (list string) "no recent-tail cap before canonical scope filters"
       [Ids.Execution_id.to_string retained] (List.map id rows);
     check int "complete other scope" 250 (List.length (all ~base ~codebase:"github.com_changed_origin"));
@@ -60,7 +61,7 @@ let test_filter_before_page_and_immutable_attribution () =
 let test_ambiguous_identity_is_unavailable () =
   with_store (fun base ->
     let execution = Ids.Execution_id.generate () in write execution; write execution;
-    match Calls.read_addressed ~base_path:base ~codebase:"github.com_owner_repo" ~limit:10 ~offset:0 () with
+    match Calls.read_addressed ~base_path:base ~codebase:"github.com_owner_repo" ~keeper_names:keepers ~limit:10 ~offset:0 with
     | Error _ -> () | Ok _ -> fail "duplicate canonical execution was rendered as successful activity")
 let test_ambiguity_includes_unaddressed_and_legacy_rows () =
   List.iter (fun variant -> with_store (fun base ->
@@ -74,7 +75,7 @@ let test_ambiguity_includes_unaddressed_and_legacy_rows () =
      | `Legacy -> Calls.log_call ~keeper_name:"actual-keeper" ~tool_name:"Edit"
          ~input:(`Assoc []) ~output_text:"legacy duplicate" ~duration_ms:1.
          ~wire_outcome:Tool_result.Ok ~execution_id:execution ~on_committed:ignore ());
-    match Calls.read_addressed ~base_path:base ~codebase:"github.com_owner_repo" ~limit:10 ~offset:0 () with
+    match Calls.read_addressed ~base_path:base ~codebase:"github.com_owner_repo" ~keeper_names:keepers ~limit:10 ~offset:0 with
     | Error _ -> () | Ok _ -> fail "another canonical copy was excluded from identity integrity"))
     [`Pathless; `Unaddressed; `Legacy]
 let test_identity_witness_tracks_rewrite_and_rebuild () =
@@ -93,7 +94,7 @@ let test_identity_witness_tracks_rewrite_and_rebuild () =
     check int "replacing indexed locations never counts a row twice" 1
       (List.length (events ~base ~codebase:"github.com_owner_repo" ~limit:10 ~offset:0 ()));
     write ~observation:{(observation ()) with attribution=Agent_observation.Pathless} execution;
-    (match Calls.read_addressed ~base_path:base ~codebase:"github.com_owner_repo" ~limit:10 ~offset:0 () with
+    (match Calls.read_addressed ~base_path:base ~codebase:"github.com_owner_repo" ~keeper_names:keepers ~limit:10 ~offset:0 with
      | Error _ -> () | Ok _ -> fail "appended duplicate did not update witness");
     Out_channel.with_open_text path (fun output -> output_string output (original ^ "\n"));
     check int "rewrite removes the retired duplicate witness" 1
@@ -111,7 +112,7 @@ let test_invalid_metadata_is_unavailable () =
       | `Assoc fields -> `Assoc (("tool_observation", `Assoc []) :: List.remove_assoc "tool_observation" fields)
       | _ -> fail "canonical writer produced no object" in
     let channel = open_out path in output_string channel (Yojson.Safe.to_string broken ^ "\n"); close_out channel;
-    match Calls.read_addressed ~base_path:base ~codebase:"github.com_owner_repo" ~limit:10 ~offset:0 () with
+    match Calls.read_addressed ~base_path:base ~codebase:"github.com_owner_repo" ~keeper_names:keepers ~limit:10 ~offset:0 with
     | Error _ -> () | Ok _ -> fail "malformed immutable observation was silently omitted")
 let test_observed_row_without_primary_identity_is_unavailable () =
   List.iter (fun missing ->
@@ -123,7 +124,7 @@ let test_observed_row_without_primary_identity_is_unavailable () =
         | `Assoc fields -> `Assoc (List.remove_assoc missing fields)
         | _ -> fail "canonical writer produced no object" in
       Out_channel.with_open_text path (fun output -> output_string output (Yojson.Safe.to_string broken ^ "\n"));
-      match Calls.read_addressed ~base_path:base ~codebase:"github.com_owner_repo" ~limit:10 ~offset:0 () with
+      match Calls.read_addressed ~base_path:base ~codebase:"github.com_owner_repo" ~keeper_names:keepers ~limit:10 ~offset:0 with
       | Error _ -> () | Ok _ -> failf "observed row without %s was silently omitted" missing))
     ["keeper"; "ts"; "execution_id"]
 let () = run "canonical IDE facts"

@@ -361,9 +361,87 @@ let test_read_events_accepts_unknown_codebase_as_empty () =
     check_status "GET events with an unknown codebase returns 200" 200 response)
 ;;
 
+(* The Keepers of a workspace are the ones with a saved snapshot. The zone says
+   whose each of them is. *)
+let save_keeper state name =
+  match
+    Result.bind
+      (Masc_test_deps.meta_of_json_fixture
+         (`Assoc [ "name", `String name; "trace_id", `String ("trace-" ^ name) ]))
+      (Masc.Keeper_meta_store.replace_snapshot (Masc.Mcp_server.workspace_config state))
+  with
+  | Ok () -> ()
+  | Error detail -> failf "Keeper %s was not saved: %s" name detail
+;;
+
+let create_person_keeper fx state ~owner name =
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner ~keeper_id:name ~engine_name:name;
+  save_keeper state name
+;;
+
+(* Three owners' Keepers write into one codebase, and the rows a member may not
+   read are the newest. *)
+let test_events_hold_only_the_keepers_the_caller_reads () =
+  with_ide_server (fun ~base_path ~state ~router ~fx ->
+    Masc.Keeper_tool_call_log.reset_for_testing ();
+    Fun.protect ~finally:Masc.Keeper_tool_call_log.reset_for_testing (fun () ->
+      Masc.Keeper_tool_call_log.init ~base_path ();
+      create_person_keeper fx state ~owner:fx.worker_user_id "members-keeper";
+      create_person_keeper fx state ~owner:fx.admin_user_id "admins-own-keeper";
+      Masc_test_rbac_fixture.register_operator_keeper fx "operator-keeper";
+      save_keeper state "operator-keeper";
+      let address =
+        Agent_observation.Code_address.v ~codebase:"github.com_shared_repo" ~path:"lib/a.ml"
+        |> Result.get_ok
+      in
+      let call_of keeper_name =
+        let execution_id = Ids.Execution_id.generate () in
+        Masc.Keeper_tool_call_log.log_call ~keeper_name ~tool_name:"Edit" ~input:(`Assoc [])
+          ~output_text:("saved by " ^ keeper_name) ~duration_ms:1.
+          ~wire_outcome:Tool_result.Ok ~execution_id
+          ~tool_observation:
+            Tool_observation.
+              { attribution = File (Addressed { address; checkout = Some base_path })
+              ; turn_ref = Ids.Turn_ref.make ~trace_id:keeper_name ~absolute_turn:1
+              ; declared_progress = Some Progress
+              }
+          ();
+        Ids.Execution_id.to_string execution_id
+      in
+      let members_first = call_of "members-keeper" in
+      let members_second = call_of "members-keeper" in
+      let admins_own = call_of "admins-own-keeper" in
+      let operators = call_of "operator-keeper" in
+      let read headers query =
+        let response =
+          dispatch router
+            (http_request ~meth:`GET ~headers
+               ~path:("/api/v1/ide/events?codebase=github.com_shared_repo&" ^ query) ())
+        in
+        check_status "GET events answers" 200 response;
+        let data = response_body response |> Yojson.Safe.from_string |> Json.member "data" in
+        ( Json.(member "events" data |> to_list |> List.map (fun row -> member "event_id" row |> to_string))
+        , Json.(member "count" data |> to_int) )
+      in
+      let answer = pair (list string) int in
+      let member = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+      check answer "a member reads the calls of the member's own Keeper"
+        ([ members_second; members_first ], 2) (read member "limit=10");
+      check answer "a hidden row takes no place on the page" ([ members_second ], 1)
+        (read member "limit=1");
+      check answer "a hidden row does not move the next page" ([ members_first ], 1)
+        (read member "limit=1&offset=1");
+      check answer "a hidden Keeper answers like one with no calls" ([], 0)
+        (read member "keeper_id=operator-keeper");
+      check answer "an Admin session reads Operator Keepers and the Admin's own, not a member's"
+        ([ operators; admins_own ], 2)
+        (read (Masc_test_rbac_fixture.admin_headers fx) "limit=10")))
+;;
+
 let test_events_read_committed_canonical_fact_after_reopen () =
-  with_ide_server (fun ~base_path ~state:_ ~router ~fx ->
+  with_ide_server (fun ~base_path ~state ~router ~fx ->
     let reader = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+    create_person_keeper fx state ~owner:fx.worker_user_id "actual-http-keeper";
     Masc.Keeper_tool_call_log.reset_for_testing ();
     Fun.protect ~finally:Masc.Keeper_tool_call_log.reset_for_testing (fun () ->
       Masc.Keeper_tool_call_log.init ~base_path ();
@@ -851,6 +929,8 @@ let () =
             "GET events accepts an unknown codebase as empty"
             `Quick
             test_read_events_accepts_unknown_codebase_as_empty
+        ; test_case "events hold only the Keepers the caller reads" `Quick
+            test_events_hold_only_the_keepers_the_caller_reads
         ; test_case "canonical events survive source reopen without duplicate writer" `Quick
             test_events_read_committed_canonical_fact_after_reopen
         ; test_case "invalid canonical observation is explicit and private" `Quick

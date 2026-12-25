@@ -1671,7 +1671,7 @@ let fold_by_execution_ids ~store ~keeper_name ~execution_ids ~init ~f =
     folded
 ;;
 
-let addressed_rows ~store ~codebase ?keeper_name ~limit ~offset () =
+let addressed_rows ~store ~codebase ~keeper_names ~limit ~offset =
   if limit <= 0 || offset < 0 then Error "invalid addressed-row pagination"
   else with_index ~store ~read:(fun ~files index ->
     let* invalid = single_int index.db ~operation:"check observation integrity"
@@ -1681,22 +1681,18 @@ let addressed_rows ~store ~codebase ?keeper_name ~limit ~offset () =
     if invalid <> 0 then raise (Ledger_unavailable "canonical tool observation metadata is invalid")
     else if ambiguous <> 0 then raise (Ledger_unavailable "canonical tool observation execution identity is ambiguous")
     else
+      (* The Keepers are part of the query, so a row of another Keeper neither
+         shortens a page nor shifts the next one. *)
       let sql =
         "SELECT ledger_path, ledger_offset, ledger_length, keeper_name, ts, execution_id \
-         FROM rows WHERE codebase = ?"
-        ^ (match keeper_name with None -> "" | Some _ -> " AND keeper_name = ?")
-        ^ " ORDER BY ts DESC, ledger_path DESC, ledger_offset DESC LIMIT ? OFFSET ?" in
+         FROM rows WHERE codebase = ? AND keeper_name IN (SELECT value FROM json_each(?)) \
+         ORDER BY ts DESC, ledger_path DESC, ledger_offset DESC LIMIT ? OFFSET ?" in
+      let names = Yojson.Safe.to_string (Json_encode.string_list keeper_names) in
       let* locations = with_stmt index.db ~operation:"select addressed observations" sql (fun stmt ->
         let* () = bind_text index.db ~operation:"bind observation query" stmt 1 codebase in
-        let* next_idx =
-          match keeper_name with
-          | None -> Ok 2
-          | Some name ->
-            let* () = bind_text index.db ~operation:"bind observation query" stmt 2 name in
-            Ok 3
-        in
-        let* () = bind_int index.db ~operation:"bind observation query" stmt next_idx limit in
-        let* () = bind_int index.db ~operation:"bind observation query" stmt (next_idx + 1) offset in
+        let* () = bind_text index.db ~operation:"bind observation query" stmt 2 names in
+        let* () = bind_int index.db ~operation:"bind observation query" stmt 3 limit in
+        let* () = bind_int index.db ~operation:"bind observation query" stmt 4 offset in
         Result.map List.rev (collect_locations ~require_execution:true index stmt)) in
       let* rows = rows_of_locations ~files locations in
       let* () = List.fold_left (fun acc row ->

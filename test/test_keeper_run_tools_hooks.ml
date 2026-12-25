@@ -2469,7 +2469,8 @@ let test_canonical_fact_precedes_stalled_observer () =
           post second (event "second");
           check int "one attribution per physical execution" 2 !attributions;
           let rows = Masc.Keeper_tool_call_log.read_addressed ~base_path ~codebase:"github.com_original_repo"
-              ~limit:10 ~offset:0 () |> Result.get_ok in
+              ~keeper_names:[ "stalled-observer"; "unrelated-producer" ]
+              ~limit:10 ~offset:0 |> Result.get_ok in
           let events = Ide_bridge.events_of_rows rows |> Result.get_ok in
           check int "both facts readable while first observer remains suspended" 2 (List.length events);
           check int "each fact has its own actual canonical execution" 2

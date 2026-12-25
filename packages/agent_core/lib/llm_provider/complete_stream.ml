@@ -371,7 +371,7 @@ let deliver call progress acc wire frame =
          | Types.Stream_event_accepted event -> show event
          | Types.Stream_event_suppressed -> ()
          | Types.Stream_event_rejected failure ->
-           show (if Wire.is_failure event then event else Wire.event_of_failure failure)));
+           show (if Wire.is_failure event then event else Complete_stream_error.event_of_failure failure)));
   Option.iter call.on_telemetry (Wire.telemetry frame)
 ;;
 
@@ -413,7 +413,7 @@ let read_frames call progress acc wire { first_event_s; body_s } reader =
       ?idle_timeout:call.idle_timeout_s
       ?first_event_timeout:first_event_s
       ?body_timeout:body_s
-      ~max_event_bytes:(Completion_attempt.max_response_bytes call.config)
+      ~max_event_bytes:(max_response_bytes call.config)
       ~reader
       ~on_bodiless_body:(fun body ->
         (* A 200 accepted as SSE whose body is a bare JSON error object, not an
@@ -435,7 +435,7 @@ let assembled call progress acc ~wire_format =
   | Error failure ->
     (* A failure no event carried: the stream ended before its message did. *)
     if not (Complete_stream_acc.stream_failed acc)
-    then call.on_event (Wire.event_of_failure failure);
+    then call.on_event (Complete_stream_error.event_of_failure failure);
     let { Complete_stream_error.error; diagnostic } =
       Complete_stream_error.project_stream_error ~wire_format failure
     in
@@ -526,21 +526,13 @@ let completed call progress wire ~latency response =
     latency_ms
 ;;
 
-let status_of_refusal = function
-  | Http_error.HttpError { code; _ } -> Some code
-  | Http_error.NetworkError _
-  | Http_error.Connect_failed _
-  | Http_error.TimeoutError _
-  | Http_error.AcceptRejected _
-  | Http_error.ProviderTerminal _
-  | Http_error.ProviderFailure _ -> None
-;;
-
-(* One attempt, and the one after it when a 401 is answered with a new
-   credential. Only the attempt that decides the call observes the request
+(* One attempt, and the ones after it for as long as a refusal may be followed
+   by another. Only the attempt that decides the call observes the request
    bytes, the HTTP status and a summary of an exchange that never streamed. *)
-let rec send call attempt (request : serialized_http_request) =
+let rec send call attempt =
   let { config; provider; messages; _ } = call in
+  let request = Completion_attempt.request attempt in
+  let answered answer = Completion_outcome.after_serialization ~request answer in
   let observe_wire =
     Completion_attempt.wire_observation
       ~stream:true
@@ -553,7 +545,7 @@ let rec send call attempt (request : serialized_http_request) =
   if Completion_attempt.is_last attempt then observe_wire ();
   let latency =
     match call.latency_counter with
-    | Some counter when attempt.Completion_attempt.first -> counter
+    | Some counter when Completion_attempt.is_first attempt -> counter
     | Some _ | None -> start_latency_counter ?clock:call.clock ()
   in
   let progress =
@@ -568,14 +560,15 @@ let rec send call attempt (request : serialized_http_request) =
   match remaining_budgets call with
   | Error { knob; budget_s } ->
     observe_wire ();
-    Error
-      (Progress.timed_out
-         progress
-         ~knob
-         (Printf.sprintf
-            "%s deadline exceeded after %.3fs"
-            (Http_stream_reader.timeout_knob_to_param knob)
-            budget_s))
+    answered
+      (Error
+         (Progress.timed_out
+            progress
+            ~knob
+            (Printf.sprintf
+               "%s deadline exceeded after %.3fs"
+               (Http_stream_reader.timeout_knob_to_param knob)
+               budget_s)))
   | Ok budgets ->
     let url = Complete_sampling.request_url ~config ~stream:true in
     let headers = Completion_attempt.request_headers call.credential ~body:request.body in
@@ -603,7 +596,7 @@ let rec send call attempt (request : serialized_http_request) =
           ?clock:call.clock
           ?connect_timeout_s:config.connect_timeout_s
           ?first_event_timeout_s:
-            (Completion_attempt.shorter budgets.first_event_s budgets.body_s)
+            (Deadline_window.shorter budgets.first_event_s budgets.body_s)
           ~on_response_status:(fun status ->
             if Completion_attempt.may_send_again attempt ~status
             then undecided_status := Some status
@@ -634,13 +627,13 @@ let rec send call attempt (request : serialized_http_request) =
        Printexc.raise_with_backtrace exn backtrace
      | Ok (Ok response) ->
        observe_wire ();
-       Ok (completed call progress wire ~latency response)
+       answered (Ok (completed call progress wire ~latency response))
      | Ok (Error error) ->
        observe_wire ();
        (* Downstream classification ([Retry.classify_error]) reads the status
           alone, so the codec reads the refusal here, while the provider
           identity is still known. *)
-       Error (provider_refusal ~http_codec:request.http_codec error)
+       answered (Error (provider_refusal ~http_codec:request.http_codec error))
      | Error error ->
        (* No body was read: a status other than 2xx, or the transport failed. *)
        let refusal = provider_refusal ~http_codec:request.http_codec error in
@@ -649,22 +642,14 @@ let rec send call attempt (request : serialized_http_request) =
          Option.iter call.on_status !undecided_status;
          Progress.finish progress (Telemetry_event.Terminal_error label)
        in
-       (match
-          Option.bind (status_of_refusal refusal) (fun status ->
-            Completion_attempt.after_unauthorized attempt call.credential ~status)
-        with
-        | Some (Ok next) -> send call next request
-        | Some (Error error) ->
+       (match Completion_attempt.after_refusal attempt call.credential refusal with
+        | Send_again next -> send call next
+        | Credential_unreadable error ->
           decided "auth_refresh_failed";
-          Error error
-        | None ->
-          (* A refused cached prefix is followed by the plain request, whose
-             summary is the one of the call. *)
-          if not
-               (attempt.cached_prefix
-                && Gemini_context_cache.is_cached_content_error refusal)
-          then decided "transport_error";
-          Error refusal))
+          answered (Error error)
+        | Decided ->
+          decided "transport_error";
+          answered (Error refusal)))
 ;;
 
 let complete_stream_http
@@ -768,23 +753,22 @@ let complete_stream_http
                  observe_wire_chunk)
          }
        in
-       Completion_attempt.in_order
-         ~net
-         ?clock
-         ?connection_cache
-         ~stream:true
-         ~remaining:(fun () ->
-           match remaining_budgets call with
-           | Ok { first_event_s; body_s } ->
-             Ok (Completion_attempt.shorter first_event_s body_s)
-           | Error { knob = _; budget_s = _ } -> Error `Spent)
-         ~error_of:(function
-           | Ok _ -> None
-           | Error error -> Some error)
-         ~refused:Result.error
-         ~messages
-         ~tools
-         credential
-         request
-         (send call))
+       (match
+          Completion_attempt.first
+            ~net
+            ?clock
+            ?connection_cache
+            ~stream:true
+            ~remaining:(fun () ->
+              match remaining_budgets call with
+              | Ok { first_event_s; body_s } ->
+                Ok (Deadline_window.shorter first_event_s body_s)
+              | Error { knob = _; budget_s = _ } -> Error `Spent)
+            ~messages
+            ~tools
+            credential
+            request
+        with
+        | Error error -> Completion_outcome.after_serialization ~request (Error error)
+        | Ok attempt -> send call attempt))
 ;;

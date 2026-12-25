@@ -46,19 +46,6 @@ let wire_observation ~stream ~capture_id ~request_wire_observer ~config ~message
         (Complete_common.serialization_observation ~capture_id ~config ~stream request))
 ;;
 
-let max_response_bytes (config : Provider_config.t) =
-  let caps, _ = Provider_config.resolve_request_capabilities config in
-  if Option.is_some config.output_media || Capabilities.supports_image_output caps
-  then Api_common.max_image_response_body
-  else Api_common.max_response_body
-;;
-
-let content_inline_reasoning config =
-  match Provider_config.capabilities_for_config_model config with
-  | Some caps -> caps.Capabilities.content_inline_reasoning
-  | None -> Capabilities.No_content_inline_reasoning
-;;
-
 type credential =
   { config : Provider_config.t
   ; mutable auth_headers : (string * string) list
@@ -90,43 +77,72 @@ let request_headers { config; auth_headers } ~body =
   declared @ auth_headers
 ;;
 
+(* The request that names an explicit cached prefix, and what to do without it. *)
+type cached_prefix =
+  { handle : Gemini_context_cache.handle
+  ; plain : Complete_common.serialized_http_request
+  }
+
 type t =
-  { cached_prefix : bool
+  { request : Complete_common.serialized_http_request
+  ; cached_prefix : cached_prefix option
   ; may_renew : bool
   ; first : bool
   }
 
+let request attempt = attempt.request
+let is_first attempt = attempt.first
+
 let may_send_again attempt ~status =
-  (attempt.cached_prefix && not (Http_client.is_success_status status))
+  (Option.is_some attempt.cached_prefix && not (Http_client.is_success_status status))
   || (attempt.may_renew && status = unauthorized)
 ;;
 
-let is_last attempt = (not attempt.cached_prefix) && not attempt.may_renew
+let is_last attempt = Option.is_none attempt.cached_prefix && not attempt.may_renew
 
-let after_unauthorized attempt credential ~status =
-  let config = credential.config in
-  if attempt.may_renew
-     && status = unauthorized
-     && Provider_config.invalidate_credential config
-  then
-    Some
-      (Result.map
-         (fun () ->
-            Diag.warn
-              "completion_attempt"
-              "HTTP 401 from %s (model=%s); invalidated cached refreshable credential and \
-               retrying once"
-              (Provider_registry.provider_name_of_config config)
-              config.model_id;
-            { attempt with may_renew = false; first = false })
-         (read_again credential))
-  else None
+type next =
+  | Decided
+  | Send_again of t
+  | Credential_unreadable of Http_error.http_error
+
+let is_unauthorized = function
+  | Http_error.HttpError { code; _ } -> code = unauthorized
+  | Http_error.NetworkError _
+  | Http_error.Connect_failed _
+  | Http_error.TimeoutError _
+  | Http_error.AcceptRejected _
+  | Http_error.ProviderTerminal _
+  | Http_error.ProviderFailure _ -> false
 ;;
 
-let shorter a b =
-  match a, b with
-  | Some a, Some b -> Some (Float.min a b)
-  | (Some _ as bound), None | None, bound -> bound
+let after_refusal attempt credential refusal =
+  let config = credential.config in
+  if attempt.may_renew
+     && is_unauthorized refusal
+     && Provider_config.invalidate_credential config
+  then (
+    match read_again credential with
+    | Error error -> Credential_unreadable error
+    | Ok () ->
+      Diag.warn
+        "completion_attempt"
+        "HTTP 401 from %s (model=%s); invalidated cached refreshable credential and \
+         retrying once"
+        (Provider_registry.provider_name_of_config config)
+        config.model_id;
+      Send_again { attempt with may_renew = false; first = false })
+  else (
+    match attempt.cached_prefix with
+    | Some { handle; plain } when Gemini_context_cache.is_cached_content_error refusal ->
+      Gemini_context_cache.invalidate ~key:handle.key;
+      Diag.warn
+        "gemini_context_cache"
+        "stale cachedContent %s rejected for model=%s; retrying with implicit caching"
+        handle.resource_name
+        config.model_id;
+      Send_again
+        { request = plain; cached_prefix = None; may_renew = false; first = false }
+    | Some _ | None -> Decided)
 ;;
 
 (* The cached prefix this call may name, created now when there is none yet. *)
@@ -155,11 +171,14 @@ let explicit_cache
       (match remaining () with
        | Error `Spent -> None
        | Ok remaining_s ->
+         let timeout_s =
+           Option.bind clock (fun _ ->
+             Deadline_window.shorter config.connect_timeout_s remaining_s)
+         in
          Gemini_context_cache.resolve_or_create
            ~net
            ?clock
-           ?timeout_s:
-             (Option.bind clock (fun _ -> shorter config.connect_timeout_s remaining_s))
+           ?timeout_s
            ?connection_cache
            ~on_auth_invalidated
            ~config
@@ -174,28 +193,25 @@ let explicit_cache
   | Anthropic_messages | Openai_chat | Openai_responses | Ollama_chat | Glm_chat -> None
 ;;
 
-let in_order
+let first
       ~net
       ?clock
       ?connection_cache
       ~stream
       ~remaining
-      ~error_of
-      ~refused
       ~messages
       ~tools
       credential
       request
-      send
   =
   let config = credential.config in
   let plain =
-    { cached_prefix = false
+    { request
+    ; cached_prefix = None
     ; may_renew = Provider_config.can_invalidate_credential config
     ; first = true
     }
   in
-  let answered request answer = Completion_outcome.after_serialization ~request answer in
   let auth_invalidated = ref false in
   match
     explicit_cache
@@ -212,12 +228,8 @@ let in_order
   | None when !auth_invalidated ->
     (* Creating the cached prefix already met the 401 and dropped the
        credential: the one renewal of this call is spent here. *)
-    answered
-      request
-      (match read_again credential with
-       | Ok () -> send { plain with may_renew = false } request
-       | Error error -> refused error)
-  | None -> answered request (send plain request)
+    Result.map (fun () -> { plain with may_renew = false }) (read_again credential)
+  | None -> Ok plain
   | Some handle ->
     (match
        Complete_common.serialize_gemini_cached_http_request
@@ -227,19 +239,7 @@ let in_order
          ~messages
          ~tools
      with
-     | Error _ -> answered request (send plain request)
-     | Ok cached_request ->
-       let answer = send { plain with cached_prefix = true } cached_request in
-       (match error_of answer with
-        | Some error when Gemini_context_cache.is_cached_content_error error ->
-          Gemini_context_cache.invalidate ~key:handle.key;
-          Diag.warn
-            "gemini_context_cache"
-            "stale cachedContent %s rejected for model=%s; retrying with implicit caching"
-            handle.resource_name
-            config.model_id;
-          answered
-            request
-            (send { cached_prefix = false; may_renew = false; first = false } request)
-        | Some _ | None -> answered cached_request answer))
+     | Error _ -> Ok plain
+     | Ok cached ->
+       Ok { plain with request = cached; cached_prefix = Some { handle; plain = request } })
 ;;

@@ -16,6 +16,19 @@ type projection =
   ; diagnostic : refused_frame option
   }
 
+let event_of_failure : Types.stream_error -> Types.sse_event = function
+  | Stream_provider_error { message; error_type; provider_status; report; raw } ->
+    SSEError { message; error_type; provider_status; report; raw }
+  | Stream_parse_failed { reason; raw } -> SSEParseFailed { reason; raw }
+  | Stream_ndjson_parse_failed { reason; raw } -> NDJSONParseFailed { reason; raw }
+  | Stream_incomplete { reason } -> StreamIncomplete { reason }
+  | Stream_unknown_event { event_type; raw } -> SSEUnknownEventType { event_type; raw }
+  | Stream_unsupported_part { provider_kind; part; raw } ->
+    SSEUnsupportedPart { provider_kind; part; raw }
+  | Stream_unsupported_response { provider_kind; response; raw } ->
+    SSEUnsupportedResponse { provider_kind; response; raw }
+;;
+
 let without_diagnostic error = { error; diagnostic = None }
 
 let malformed_projection ~wire_format ~reason ~raw =

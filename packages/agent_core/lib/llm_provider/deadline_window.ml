@@ -16,5 +16,13 @@ let remaining = function
   | Unbounded -> `Unbounded
   | Bounded { clock; timeout_s; deadline_at } ->
     let remaining_s = deadline_at -. Eio.Time.now clock in
-    if Float.compare remaining_s 0.0 <= 0 then `Spent timeout_s else `Remaining remaining_s
+    if Float.compare remaining_s 0.0 <= 0
+    then `Spent timeout_s
+    else `Remaining (Float.min remaining_s timeout_s)
+;;
+
+let shorter a b =
+  match a, b with
+  | Some a, Some b -> Some (Float.min a b)
+  | (Some _ as bound), None | None, bound -> bound
 ;;

@@ -60,7 +60,7 @@ let create ~config ~codec ~provider ~model ~generation =
   ; streaming_reasoning = (Reasoning_dialect.for_provider_config config).streaming
   ; blocks =
       lazy
-        (let inline = Completion_attempt.content_inline_reasoning config in
+        (let inline = Complete_common.content_inline_reasoning config in
          Streaming.create_openai_stream_state
            ~provider
            ~model
@@ -275,19 +275,6 @@ let role_of_event : Types.sse_event -> role = function
 ;;
 
 let is_failure event = role_of_event event = Failure
-
-let event_of_failure : Types.stream_error -> Types.sse_event = function
-  | Stream_provider_error { message; error_type; provider_status; report; raw } ->
-    SSEError { message; error_type; provider_status; report; raw }
-  | Stream_parse_failed { reason; raw } -> SSEParseFailed { reason; raw }
-  | Stream_ndjson_parse_failed { reason; raw } -> NDJSONParseFailed { reason; raw }
-  | Stream_incomplete { reason } -> StreamIncomplete { reason }
-  | Stream_unknown_event { event_type; raw } -> SSEUnknownEventType { event_type; raw }
-  | Stream_unsupported_part { provider_kind; part; raw } ->
-    SSEUnsupportedPart { provider_kind; part; raw }
-  | Stream_unsupported_response { provider_kind; response; raw } ->
-    SSEUnsupportedResponse { provider_kind; response; raw }
-;;
 
 let deliver t frame show =
   let with_usage () = Usage.iter_events t.codec t.usage show frame.events in

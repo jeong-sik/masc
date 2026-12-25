@@ -3,8 +3,8 @@
     A call makes at most three requests: the one that names the cached Gemini
     prefix, the same one again under a new credential when the provider answers
     401, and the plain one when it no longer knows the prefix
-    ({!Completion_attempt.in_order}). Each is read by {!Complete_stream_wire}
-    and followed by {!Complete_stream_progress}. *)
+    ({!Completion_attempt.after_refusal}). Each is read by
+    {!Complete_stream_wire} and followed by {!Complete_stream_progress}. *)
 
 val emit_stream_event : (Types.sse_event -> unit) -> Types.sse_event -> unit
 (** Hands the event to the consumer. An exception of the consumer is logged

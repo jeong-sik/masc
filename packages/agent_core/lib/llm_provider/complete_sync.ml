@@ -700,11 +700,13 @@ let shown_refusal call ~url (refusal : Http_error.http_error) =
   | ProviderFailure _ -> refusal
 ;;
 
-(* One attempt, and the one after it when a 401 is answered with a new
-   credential. Only the attempt that decides the call observes the request
+(* One attempt, and the ones after it for as long as a refusal may be followed
+   by another. Only the attempt that decides the call observes the request
    bytes and the HTTP status. *)
-let rec send call attempt (request : serialized_http_request) =
+let rec send call attempt =
   let { config; provider; messages; _ } = call in
+  let request = Completion_attempt.request attempt in
+  let answered answer = Completion_outcome.after_serialization ~request answer in
   let url = request_url ~config ~stream:false in
   let request_bytes = String.length request.body in
   let headers =
@@ -716,7 +718,7 @@ let rec send call attempt (request : serialized_http_request) =
      | None -> ("connection", "close") :: headers)
   in
   match Http_client.prepare_sync_request ~url ~headers ~body:request.body with
-  | Error error -> Error error, None
+  | Error error -> answered (Error error, None)
   | Ok prepared ->
     let observe_wire =
       Completion_attempt.wire_observation
@@ -758,12 +760,12 @@ let rec send call attempt (request : serialized_http_request) =
           ?cache:call.connection_cache
           ?clock:call.clock
           ?connect_timeout_s:config.connect_timeout_s
-          ~max_response_bytes:(Completion_attempt.max_response_bytes config)
+          ~max_response_bytes:(max_response_bytes config)
           ~net:call.net
           prepared
           ())
     in
-    let done_ result = result, latency_ms_int latency in
+    let done_ result = answered (result, latency_ms_int latency) in
     (* On expiry the error names the body deadline as its phase, so retry layers
        treat it as retryable and an operator sees which budget ran out. *)
     (match run_with_body_window call.body_window exchange with
@@ -787,7 +789,7 @@ let rec send call attempt (request : serialized_http_request) =
             parse_sync_response
               ?generation_dispatch:generation
               ~http_status:status
-              ~content_inline_reasoning:(Completion_attempt.content_inline_reasoning config)
+              ~content_inline_reasoning:(content_inline_reasoning config)
               ~http_codec:request.http_codec
               ~provider_kind:config.kind
               body
@@ -795,35 +797,29 @@ let rec send call attempt (request : serialized_http_request) =
           decided status;
           done_ answer
         | Sync_response { status; body; content_type; retry_after_header; _ } ->
-          (match Completion_attempt.after_unauthorized attempt call.credential ~status with
-           | Some (Ok next) -> send call next request
-           | Some (Error error) ->
+          (* The codec reads the refusal while the provider identity is still
+             known, as the streaming path does: GLM sends a spent usage window as
+             a 429 that the status alone reads as a rate limit. *)
+          let refusal =
+            provider_refusal
+              ~http_codec:request.http_codec
+              (Http_error.HttpError
+                 { code = status
+                 ; body =
+                     Http_error.refusal_body_of_response
+                       ~content_type
+                       (Http_error.Received body)
+                 ; retry_after_header
+                 })
+          in
+          (match Completion_attempt.after_refusal attempt call.credential refusal with
+           | Send_again next -> send call next
+           | Credential_unreadable error ->
              decided status;
              done_ (Error error)
-           | None ->
-             (* The codec reads the refusal while the provider identity is still
-                known, as the streaming path does: GLM sends a spent usage
-                window as a 429 that the status alone reads as a rate limit. *)
-             let refusal =
-               provider_refusal
-                 ~http_codec:request.http_codec
-                 (Http_error.HttpError
-                    { code = status
-                    ; body =
-                        Http_error.refusal_body_of_response
-                          ~content_type
-                          (Http_error.Received body)
-                    ; retry_after_header
-                    })
-             in
-             (* A refused cached prefix is followed by the plain request, whose
-                status is the one of the call. *)
-             if not
-                  (attempt.cached_prefix
-                   && Gemini_context_cache.is_cached_content_error refusal)
-             then (
-               decided status;
-               log_refusal call ~code:status ~request_bytes body);
+           | Decided ->
+             decided status;
+             log_refusal call ~code:status ~request_bytes body;
              done_ (Error (shown_refusal call ~url refusal)))))
 ;;
 
@@ -886,23 +882,23 @@ let complete_http
                  on_http_status)
          }
        in
-       Completion_attempt.in_order
-         ~net
-         ?clock
-         ?connection_cache
-         ~stream:false
-         ~remaining:(fun () ->
-           match Deadline_window.remaining call.body_window with
-           | `Unbounded -> Ok None
-           | `Remaining seconds -> Ok (Some seconds)
-           | `Spent _ -> Error `Spent)
-         ~error_of:(function
-           | Ok _, _ -> None
-           | Error error, _ -> Some error)
-         ~refused:(fun error -> Error error, None)
-         ~messages
-         ~tools
-         credential
-         request
-         (send call))
+       (match
+          Completion_attempt.first
+            ~net
+            ?clock
+            ?connection_cache
+            ~stream:false
+            ~remaining:(fun () ->
+              match Deadline_window.remaining call.body_window with
+              | `Unbounded -> Ok None
+              | `Remaining seconds -> Ok (Some seconds)
+              | `Spent _ -> Error `Spent)
+            ~messages
+            ~tools
+            credential
+            request
+        with
+        | Error error ->
+          Completion_outcome.after_serialization ~request (Error error, None)
+        | Ok attempt -> send call attempt))
 ;;

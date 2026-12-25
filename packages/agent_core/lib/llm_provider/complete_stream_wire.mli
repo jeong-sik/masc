@@ -38,10 +38,8 @@ val deliver : t -> frame -> (Types.sse_event -> unit) -> unit
     message start that repeats an earlier one is passed on without its usage
     being counted again, and one that contradicts it is a parse failure. *)
 
-(** {1 Failures} *)
-
 val is_failure : Types.sse_event -> bool
-val event_of_failure : Types.stream_error -> Types.sse_event
+(** The provider's stream itself says that it failed. *)
 
 (** {1 Readings} *)
 

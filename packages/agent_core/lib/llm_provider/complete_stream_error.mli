@@ -1,3 +1,6 @@
+(** The event that tells a stream's consumer of this failure. *)
+val event_of_failure : Types.stream_error -> Types.sse_event
+
 (** Terminal telemetry label for a stream that ended with this failure, given
     the [http_error] the stream returns for it. A provider's error envelope and
     a capability AGENT_CORE does not project are not wire failures: the response

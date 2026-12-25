@@ -70,6 +70,17 @@ val emit_token_usage_metrics
   -> Types.api_response
   -> unit
 
+val max_response_bytes : Provider_config.t -> int
+(** The image limit when the model can answer with an image, the text limit
+    otherwise. *)
+
+val content_inline_reasoning
+  :  Provider_config.t
+  -> Capabilities.content_inline_reasoning
+(** Whether the model also puts reasoning in its content channel. Read through
+    the provider-qualified lookup: a capability declared only on a provider row
+    is invisible to a bare model-id lookup. *)
+
 (** {1 Request admission} *)
 
 type thinking_control_request_rejection =

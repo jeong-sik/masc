@@ -156,26 +156,21 @@ it.each<[string, readonly string[] | null, string | null, readonly string[] | un
   ])
 })
 
-it('names the effort of a step that the model chosen for it does not take', () => {
-  const offers = [makeOffer('plain', { efforts: [] }), makeOffer('soft', { efforts: ['low'] }), makeOffer('strong', { efforts: ['low', 'high'] })]
+it('names what a step had set of how hard to think, when the model chosen for it does not take that', () => {
+  const offers = [
+    makeOffer('plain', { efforts: [] }), makeOffer('soft', { efforts: ['low'] }), makeOffer('strong', { efforts: ['low', 'high'] }),
+    makeOffer('switch', { efforts: [], thinkingSwitch: true }),
+  ]
   const settings = makeExample({ services: [makeService('router', [makeAccount('r', 0)], { offers })] })
-  const was = draftOf(settings, opus)
-  const lost = (model: string, over: Partial<StepDraft> = {}) =>
-    mannerLost(settings, was, { ...withModel(settings, was, { service: 'router', model }), ...over })?.en ?? null
-  expect([lost('plain'), lost('soft'), lost('strong')]).toEqual(['high', 'high', null])
-  expect(lost('soft', { effort: 'low' })).toBeNull()
-  expect(mannerLost(settings, was, { ...was, effort: null })).toBeNull()
-})
-
-it('names thinking that was on, and an effort that goes while thinking stays', () => {
-  const offers = [makeOffer('plain', { efforts: [] }), makeOffer('switch', { efforts: [], thinkingSwitch: true })]
-  const settings = makeExample({ services: [makeService('router', [makeAccount('r', 0)], { offers })] })
-  const lost = (step: Partial<ModelStep>, model: string) => {
-    const was = draftOf(settings, makeStep('router', 'was', step))
-    return mannerLost(settings, was, withModel(settings, was, { service: 'router', model }))?.en ?? null
-  }
-  expect([lost({ thinking: true }, 'plain'), lost({ thinking: true }, 'switch')]).toEqual(['thinking on', null])
-  expect([lost({ effort: 'high', thinking: true }, 'plain'), lost({ effort: 'high', thinking: true }, 'switch')]).toEqual(['high', 'high'])
+  const lost = (effort: string | null, thinking: boolean | null) => ['plain', 'soft', 'strong', 'switch'].map((model) => {
+    const was = { ...draftOf(settings, opus), effort, thinking }
+    return mannerLost(was, withModel(settings, was, { service: 'router', model }))?.en ?? null
+  })
+  expect(lost('high', null)).toEqual(['high', 'high', null, 'high'])
+  expect(lost('high', true)).toEqual(['high', 'high', null, 'high'])
+  expect(lost(null, true)).toEqual(['thinking on', 'thinking on', 'thinking on', null])
+  expect(lost(null, false)).toEqual(['thinking off', 'thinking off', 'thinking off', null])
+  expect(lost(null, null)).toEqual([null, null, null, null])
 })
 
 it('leaves the efforts out when only the context of a model is changed that has a switch and no efforts', () => {

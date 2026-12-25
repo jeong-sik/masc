@@ -50,6 +50,12 @@ export interface StepDraft extends ModelRef {
   readonly described: Described | null
 }
 
+/** How hard a step thinks. */
+export type Manner = Pick<StepDraft, 'effort' | 'thinking'>
+
+export const mannerOf = (draft: Manner | undefined): Manner => ({ effort: draft?.effort ?? null, thinking: draft?.thinking ?? null })
+export const isSameManner = (one: Manner, other: Manner): boolean => one.effort === other.effort && one.thinking === other.thinking
+
 function toSay(offer: ModelOffer | undefined, listed: ListedModel | null = null): Described | null {
   if (typeof offer?.window === 'number') return null
   return { window: listed?.window ?? null, tools: listed?.takesTools ?? null }
@@ -101,15 +107,11 @@ export function withModel(settings: ModelSettings, before: StepDraft | null, ref
   }
 }
 
-/**
- * What the model that takes the place of a step's own does not take of how hard the step thinks. `null` when it takes
- * that, or something else was chosen since.
- */
-export function mannerLost(settings: ModelSettings, was: StepDraft, draft: StepDraft): BilingualCopy | null {
-  const kept = withModel(settings, was, draft)
-  if ((was.service === draft.service && was.model === draft.model) || draft.effort !== kept.effort || draft.thinking !== kept.thinking) return null
-  if (was.effort !== null) return kept.effort !== null ? null : modelManner({ effort: was.effort, thinking: kept.thinking === null ? was.thinking : null })
-  return was.thinking === kept.thinking ? null : modelManner(was) ?? THINKING_ON
+/** What was asked of how hard to think and is not in the draft, because its model does not take it. A kept effort says that it thinks. */
+export function mannerLost(asked: Manner, { effort, thinking }: Manner): BilingualCopy | null {
+  if (asked.effort !== effort) return modelManner({ effort: asked.effort })
+  if (asked.thinking === thinking || (asked.thinking && effort !== null)) return null
+  return asked.thinking ? THINKING_ON : modelManner({ thinking: asked.thinking })
 }
 
 /**

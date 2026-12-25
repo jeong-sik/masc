@@ -278,12 +278,12 @@ let effort_goes settings (choice : Models_choice.t) line =
              Say.make
                ~ko:
                  (Printf.sprintf
-                    "이 모델은 지금 단계의 추론 강도(%s)를 지원하지 않습니다. 그 설정은 삭제됩니다."
+                    "이 모델은 지금 단계의 추론 설정(%s)을 지원하지 않습니다. 그 설정은 삭제됩니다."
                     manner.ko)
                ~en:
                  (Printf.sprintf
-                    "This model does not support the reasoning effort of this step (%s). That \
-                     setting will be cleared."
+                    "This model does not support the reasoning setting of this step (%s). It \
+                     will be cleared."
                     manner.en))
       |> Option.to_list
   | Everywhere _, _ :: _ | (Add _ | First_of _ | Describe _), _ -> []

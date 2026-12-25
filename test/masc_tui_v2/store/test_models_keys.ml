@@ -159,6 +159,66 @@ let test_a_name_can_end_like_an_effort () =
        ])
     requests
 
+(* Two services whose own names hold the letters of an effort. *)
+let with_efforts_in_their_names =
+  let glm =
+    List.find (fun (s : service) -> String.equal s.name "glm-coding") Fixture.settings.services
+  in
+  let service name label model efforts : service =
+    let account (a : account) = { a with name = name ^ "-home" } in
+    let offer (o : offer) =
+      { o with model; efforts = Some efforts; thinking_switch = false }
+    in
+    {
+      glm with
+      name;
+      label;
+      accounts = List.map account glm.accounts;
+      offers = List.map offer (List.take 1 glm.offers);
+    }
+  in
+  let services =
+    Fixture.settings.services
+    @ [
+        service "minimax" "MiniMax" "minimax-m3.1-flash" [ Effort_high; Effort_max ];
+        service "siliconflow" "SiliconFlow" "zai-org/glm-5.4" [ Effort_low; Effort_high ];
+      ]
+  in
+  { Fixture.settings with services }
+
+let test_the_name_of_a_service_is_no_effort () =
+  let settings = with_efforts_in_their_names in
+  let added text = snd (press (letters ("+" ^ text) @ [ enter ]) (on_order "main" settings)) in
+  let put_in spec =
+    Set_order { order = "main"; steps = specs settings "main" @ [ spec ]; max_context = None }
+  in
+  Alcotest.check sent "the max of MiniMax"
+    (writes [ put_in (plain_spec ~effort:Effort_max "minimax" "minimax-m3.1-flash") ])
+    (added "minimax-m3.1-flash max");
+  Alcotest.check sent "the low of SiliconFlow"
+    (writes [ put_in (plain_spec ~effort:Effort_low "siliconflow" "zai-org/glm-5.4") ])
+    (added "glm-5.4 low");
+  Alcotest.check sent "a model nobody lists"
+    (writes
+       [
+         Setting
+           (Describe_model
+              {
+                service = "minimax"; model = "minimax-m9"; max_context = 300_000;
+                tools_support = Some true; efforts = Some all_efforts; images_support = None;
+              });
+         put_in (plain_spec ~effort:Effort_max "minimax" "minimax-m9");
+       ])
+    (added "minimax minimax-m9 max 300k")
+
+let test_a_version_is_no_size () =
+  let _, requests =
+    press (letters "n" @ [ enter ] @ letters "sol 2507" @ [ enter ]) (opened Fixture.settings)
+  in
+  let saves : Models_request.t -> bool = function Settings (Write _) -> true | _ -> false in
+  Alcotest.(check bool) "nothing is saved with a limit of 2507" false
+    (List.exists saves requests)
+
 let test_what_a_model_does_not_take_is_not_left_out () =
   let refused text =
     let store, requests =
@@ -168,7 +228,9 @@ let test_what_a_model_does_not_take_is_not_left_out () =
     Alcotest.(check bool) "and the list stays open" true (Option.is_some store.panel)
   in
   refused "astra xhigh";
-  refused "astra 100k"
+  refused "astra 100k";
+  (* glm-5.4-preview would take it. *)
+  refused "glm-5.4 high"
 
 let test_a_job_leaves_the_default_order () =
   let settings = Fixture.settings and job = "workspace_memory_curator" in
@@ -576,6 +638,8 @@ let () =
           case "a model with its effort and context" test_a_model_with_its_effort_and_context;
           case "a model nobody lists" test_a_model_nobody_lists_and_its_service;
           case "a name that ends like an effort" test_a_name_can_end_like_an_effort;
+          case "a service named like an effort" test_the_name_of_a_service_is_no_effort;
+          case "a version after the name" test_a_version_is_no_size;
           case "what a model does not take" test_what_a_model_does_not_take_is_not_left_out;
           case "a job" test_a_job_leaves_the_default_order;
           case "a job without a limit" test_a_job_is_first_told_how_long_its_answers_may_be;

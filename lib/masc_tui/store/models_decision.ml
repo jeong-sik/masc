@@ -67,13 +67,7 @@ let new_name (settings : Wire_models.t) named line =
   | Some name -> name
   | None when settings.orders = [] -> Models_edit.first_order
   | None ->
-      let model = model_of line in
-      (* What follows the maker: [kimi-k3] of [moonshotai/kimi-k3]. *)
-      let name =
-        match String.rindex_opt model '/' with
-        | None -> model
-        | Some slash -> String.sub model (slash + 1) (String.length model - slash - 1)
-      in
+      let name = without_maker (model_of line) in
       let rec free nth =
         let numbered = Printf.sprintf "%s-%d" name nth in
         if is_taken numbered then free (nth + 1) else numbered

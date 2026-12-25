@@ -16,6 +16,9 @@ type line =
 val service_of : line -> service
 val model_of : line -> string
 
+val without_maker : string -> string
+(** What follows the maker: [kimi-k3] of [moonshotai/kimi-k3]. *)
+
 type listing =
   | Asked
   | Answered of Wire_model_listing.model list

@@ -61,7 +61,8 @@ val unfit : Wire_models.t -> t -> unfit list
 
 val passed_over : Wire_models.t -> t -> line option
 (** A model the words name, which does not take the effort or the size typed after
-    them. It is not among the {!items}. *)
+    them. It is not among the {!items}. One that was named in full goes first, and
+    then no model with a longer name is among them either. *)
 
 val typed : t -> line -> Models_typed.t
 (** How the text reads for the line. *)

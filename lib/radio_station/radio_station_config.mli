@@ -161,6 +161,12 @@ val programmes :
 val route_name : route -> string
 (** The name of its speech model, as the settings have it. *)
 
+val route_voice : route -> string option
+(** The name of its voice, when the settings give one. *)
+
+val route : (string * voice_engine) list -> string -> Otoml.t -> (route, string) result
+(** A speech model by its name, or a table with the name and a voice. *)
+
 val speech : (string * voice_engine) list -> string -> Otoml.t -> (speech, string) result
 (** The table of one speaker, with the station's own speech models. The text is what
     an error calls the table. *)

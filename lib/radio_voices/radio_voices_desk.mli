@@ -1,0 +1,40 @@
+(** The tool [radio_voices]: the operator sees on a page who speaks with which
+    voices, changes that, and hears a voice before anybody else does. *)
+
+type t
+
+val create :
+  Eio_unix.Stdenv.base ->
+  sw:Eio.Switch.t ->
+  Radio_voices_reading.voices ->
+  live:Radio_voices_laws.choice option ->
+  station:string ->
+  on_air:(Radio_station.Config.t -> (Radio_station.Config.t, string) result) ->
+  most_bytes:int ->
+  t
+(** [station] is the path of [station.toml], and [on_air] adds the channels that
+    were opened since. [live] is the voice of presenters without one of their own.
+    No answer to [status] or [save] is larger than [most_bytes], and a recording
+    must fit too. Lines are read in [sw]. *)
+
+type request
+
+val request : Yojson.Safe.t -> (request, string) result
+(** An [action] with its fields:
+    - [status];
+    - [save]: the [revision] that the page shows, a [speaker] and their [profile],
+      which has the keys of a speaker's table in [station.toml];
+    - [preview]: a [revision], a [speaker], a [route] (one entry of [models]) and
+      a [text], and if wanted [allow_paid] and [backchannel];
+    - [preview_result]: a [preview_id]. *)
+
+val reads_only : request -> bool
+
+val answer : t -> Addon_records.Writes.t -> request -> (Yojson.Safe.t, string) result
+(** Numbers of the voice service and its key are in no answer.
+
+    Nothing is saved or read aloud when [station.toml] or the numbers are not
+    those of the [revision]. A preview asks one voice only, and one that can cost
+    money only with [allow_paid]. It is in no folder of the station and nobody
+    else can hear it. The page asks for it with [preview_result] until its state
+    is no longer [pending]. It is gone after five minutes. *)

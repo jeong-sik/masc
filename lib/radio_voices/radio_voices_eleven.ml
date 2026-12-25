@@ -34,6 +34,8 @@ let key t =
   | Ok (Some _ | None) -> Error (Laws.N_line, "there is no key for ElevenLabs")
   | Error reason -> Error (Laws.N_line, reason)
 
+let has_key t = Result.is_ok (key t)
+
 let settings : Yojson.Safe.t =
   `Assoc
     [ "stability", `Float 0.48; "similarity_boost", `Float 0.78; "style", `Float 0.2; "use_speaker_boost", `Bool true ]

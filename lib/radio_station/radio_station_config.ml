@@ -275,6 +275,11 @@ let route_name = function
   | Supertonic _ -> supertonic
   | Local { model; _ } -> model
 
+let route_voice = function
+  | Runtime -> None
+  | Eleven_flash voice | Eleven_turbo voice | Supertonic voice -> voice
+  | Local { voice; _ } -> Some voice
+
 let voice_engine place value =
   let* entry = table place value in
   let* () = only [ "label"; "voices"; "version"; "timeout_seconds" ] entry in

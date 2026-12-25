@@ -11,9 +11,10 @@
   radio_listener_requests radio_news_requests radio_script_requests radio_report_requests
   radio_audience_requests radio_find_requests radio_link_requests
   radio_ask_requests radio_outside_requests radio_edit_requests
-  radio_brief_requests radio_sound_requests radio_call_requests radio_voice_requests)
+  radio_brief_requests radio_sound_requests radio_call_requests radio_voice_requests
+  radio_desk_requests)
  (libraries eio eio_main otoml yojson masc.addon_database masc.addon_records masc.fs_compat masc.http_client
-  masc.iana_zone masc.otoml_strings masc.radio_briefs_laws masc.radio_calls masc.radio_calls_laws
+  masc.iana_zone masc.lane_action_laws masc.otoml_strings masc.radio_briefs_laws masc.radio_calls masc.radio_calls_laws
   masc.radio_catalog_laws masc.radio_news_laws masc.radio_outside
   masc.radio_panel_laws masc.radio_recording masc.radio_reports masc.radio_requests_laws masc.radio_schedule_laws
   masc.radio_scripts_laws masc.radio_search masc.radio_shifts_laws masc.radio_signals_laws masc.radio_sounds

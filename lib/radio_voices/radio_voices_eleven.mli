@@ -10,6 +10,8 @@ type t = {
 
 val address : string
 
+val has_key : t -> bool
+
 type patience = {
   whole : float;  (** Seconds for a whole recording. *)
   first : float;  (** Seconds until its first sound, or without anything new, while a listener waits. *)

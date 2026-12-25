@@ -130,7 +130,8 @@ let outcome : Reading.outcome -> Yojson.Safe.t = function
   | Withdrawn -> `String "withdrawn"
   | Unvoiced -> `String "unvoiced"
 
-let read_aloud env settings lines =
+(* Everybody whom the settings name. The service says these frames in a conversation. *)
+let voices settings frames : (Reading.voices, string) result =
   let* folder = text "folder" settings in
   let* log = text "log" settings in
   let* names = maybe "names" settings in
@@ -142,16 +143,19 @@ let read_aloud env settings lines =
   let* masc = maybe "masc" settings in
   let* python = maybe "python" settings in
   let* say = maybe "say" settings in
-  let* ffmpeg = maybe "ffmpeg" settings in
-  let frames = ref `Null in
-  let voices : Reading.voices = {
-    folder; names; say; ffmpeg;
+  let+ ffmpeg = maybe "ffmpeg" settings in
+  { Reading.folder; say; ffmpeg;
+    numbers = (fun () -> Option.fold ~none:(Ok []) ~some:Reading.numbers names);
     eleven = {
       address; key_file; model = "eleven_multilingual_v2"; connect = connection log frames;
       dialogue_address = Radio_voices.Dialogue.address };
     masc = Option.map (fun program : Radio_voices.Machine.masc -> { program; workspace; port = 8935 }) masc;
-    preset = Option.map (fun python : Radio_voices.Machine.preset -> { python; script; model }) python } in
-  let reading = Reading.create env voices in
+    preset = Option.map (fun python : Radio_voices.Machine.preset -> { python; script; model }) python }
+
+let read_aloud env settings lines =
+  let frames = ref `Null in
+  let* log = text "log" settings in
+  let* reading = Result.map (Reading.create env) (voices settings frames) in
   let read value =
     let* line = line value in
     let* plan = plan line value in

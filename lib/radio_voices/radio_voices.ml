@@ -1,3 +1,4 @@
+module Desk = Radio_voices_desk
 module Dialogue = Radio_voices_dialogue
 module Eleven = Radio_voices_eleven
 module Machine = Radio_voices_machine

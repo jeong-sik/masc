@@ -488,6 +488,12 @@ let fake_shim_probe =
     ; boot_id = None
     }
 
+(* The shell line by which a fake shim answers its probe. No command is sent to
+   a shim that did not. *)
+let answer_probe =
+  Printf.sprintf "case \"$*\" in *--probe*) printf '%%s' %s; exit 0 ;; esac\n"
+    (Filename.quote fake_shim_probe)
+
 let fake_shim_trailer =
   Exec_ssh_protocol.render_trailer
     { v = Exec_ssh_protocol.newest
@@ -777,10 +783,14 @@ let test_attached_guest_endpoint_refuses_docker () =
 let fake_ssh_read_status_script code =
   Printf.sprintf
     {|#!/bin/sh
+case "$*" in
+  *--probe*) printf '%%s' '%s'; exit 0 ;;
+esac
 cat >/dev/null 2>/dev/null &
 printf '%%s' '%s' >&2
 exit 0
 |}
+    fake_shim_probe
     (Exec_ssh_protocol.render_trailer
        { v = Exec_ssh_protocol.newest
        ; exit = Some code
@@ -859,7 +869,7 @@ remote_endpoint = "fixture"
        asked for, one line per call. A test can then count the reads of one
        file. *)
     let reads_log = Filename.concat base "ssh-reads.log" in
-    let script = "#!/bin/sh\nlen=$(dd bs=1 count=8 2>/dev/null | od -An -tu1 | awk 'NR==1 {print $5*16777216 + $6*65536 + $7*256 + $8; exit}')\nframe=$(dd bs=1 count=$len 2>/dev/null)\ncommand=$(printf '%s' \"$frame\" | sed -E 's/^.*\"argv\":\\[\"[^\"]*\",\"[^\"]*\",\"([^\"]*)\".*$/\\1/' | base64 -d 2>/dev/null)\ncase \"$command\" in *'exec cat'*) echo whole;; *'head -c'*) echo prefix;; *) echo \"other:$(printf '%s' \"$command\" | head -c 80)\";; esac >> "
+    let script = "#!/bin/sh\n" ^ answer_probe ^ "len=$(dd bs=1 count=8 2>/dev/null | od -An -tu1 | awk 'NR==1 {print $5*16777216 + $6*65536 + $7*256 + $8; exit}')\nframe=$(dd bs=1 count=$len 2>/dev/null)\ncommand=$(printf '%s' \"$frame\" | sed -E 's/^.*\"argv\":\\[\"[^\"]*\",\"[^\"]*\",\"([^\"]*)\".*$/\\1/' | base64 -d 2>/dev/null)\ncase \"$command\" in *'exec cat'*) echo whole;; *'head -c'*) echo prefix;; *) echo \"other:$(printf '%s' \"$command\" | head -c 80)\";; esac >> "
         ^ Filename.quote reads_log ^ "\ncat >/dev/null 2>/dev/null &\ncat "
         ^ Filename.quote endpoint_file ^ "\nprintf '%s' "
         ^ Filename.quote trailer ^ " >&2\nexit 0\n" in
@@ -2296,7 +2306,8 @@ let test_raw_prefix_keeps_remote_bytes_that_spell_the_workspace_root () =
   with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" @@ fun () ->
   let bytes = "\137PNG /srv/masc/playground/remote-reader\n" in
   let script =
-    Printf.sprintf "#!/bin/sh\ncat >/dev/null 2>/dev/null &\nprintf '%%b' %s\nprintf '%%s' %s >&2\nexit 0\n"
+    Printf.sprintf "#!/bin/sh\n%scat >/dev/null 2>/dev/null &\nprintf '%%b' %s\nprintf '%%s' %s >&2\nexit 0\n"
+      answer_probe
       (Filename.quote "\\0211PNG /srv/masc/playground/remote-reader\\n")
       (Filename.quote
          (Exec_ssh_protocol.render_trailer

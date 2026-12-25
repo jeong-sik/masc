@@ -66,8 +66,9 @@ let stub_main () =
     (frame_path ^ ".argv")
     (fun channel ->
        Out_channel.output_string channel (String.concat " " (Array.to_list Sys.argv) ^ "\n"));
-  (* An OpenSSH endpoint probes the shim before its first request. *)
-  if Array.exists (String.equal "masc-exec-shim --probe") Sys.argv
+  (* The shim is probed before its first request: over OpenSSH as one remote
+     command line, in a container as an argument of its own. *)
+  if Array.exists (function "masc-exec-shim --probe" | "--probe" -> true | _ -> false) Sys.argv
   then (
     write_all Unix.stdout
       (Exec_ssh_protocol.render_probe

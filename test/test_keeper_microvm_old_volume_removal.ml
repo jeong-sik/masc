@@ -3,6 +3,7 @@
 
 module Removal = Masc.Keeper_microvm_old_volume_removal
 module Old = Masc.Keeper_microvm_old_volumes
+module Answer = Masc.Keeper_microvm_old_volume_answer
 module Record = Masc.Keeper_microvm_volume_record
 module Scripts = Masc.Keeper_sandbox_microvm_volume_claim_scripts
 module Microvm = Masc.Keeper_sandbox_microvm
@@ -247,6 +248,72 @@ let test_a_record_that_cannot_be_read () =
          (delete ~base_path machine [ work "alice" ]))
 ;;
 
+let test_what_the_tool_is_asked () =
+  let asked fields =
+    match Answer.request_of_args (`Assoc fields) with
+    | Ok Answer.Report -> "report"
+    | Ok (Answer.Delete volumes) -> "delete " ^ String.concat " " volumes
+    | Ok (Answer.Workspace_gone { volume; workspace }) -> workspace ^ " left " ^ volume
+    | Error _ -> "refused"
+  in
+  let volume = "volume", `String "v" in
+  let gone = "gone_workspace", `String "/gone" in
+  let delete names = "delete", strings names in
+  List.iter
+    (fun (expected, fields) ->
+       Alcotest.(check string) (Yojson.Safe.to_string (`Assoc fields)) expected (asked fields))
+    [ "report", []
+    ; "report", [ "image", `String "base" ]
+    ; "delete a b", [ delete [ "a"; "b"; "a" ] ]
+    ; "/gone left v", [ volume; gone ]
+    ; "refused", [ delete [] ]
+    ; "refused", [ "delete", `String "a" ]
+    ; "refused", [ volume ]
+    ; "refused", [ gone ]
+    ; "refused", [ "volume", `String " "; gone ]
+    ; "refused", [ delete [ "a" ]; volume; gone ]
+    ; "refused", [ delete [ "a" ]; volume ]
+    ]
+;;
+
+let test_what_the_tool_answers () =
+  with_machine
+    ~volumes:(fun ~base_path:_ -> [ work "alice"; work "bob" ])
+    (fun ~base_path ~other:_ ~gone machine ->
+       machine.claimed <- [ base_path; gone ];
+       machine.left <- [ base_path ];
+       let member = Yojson.Safe.Util.member in
+       let on_disk volume = if volume = work "alice" then Ok 4096 else Error "no answer" in
+       let rows =
+         Answer.listing_to_json ~on_disk (read ~base_path machine)
+         |> member "volumes"
+         |> Yojson.Safe.Util.to_list
+       in
+       let row keeper_name =
+         List.find (fun row -> member "keeper" row = `String keeper_name) rows
+       in
+       let json = Alcotest.testable Yojson.Safe.pp Yojson.Safe.equal in
+       let is label expected field row = Alcotest.check json label expected (member field row) in
+       is "its size" (`Int 4096) "size_bytes" (row "alice");
+       is "a size that is not known" `Null "size_bytes" (row "bob");
+       is "it may not go" (`Bool false) "can_delete" (row "alice");
+       is "who is named on it"
+         (`List
+             (List.sort compare [ base_path, "left"; gone, "folder_missing" ]
+              |> List.map (fun (path, standing) ->
+                `Assoc [ "path", `String path; "standing", `String standing ])))
+         "workspaces" (row "alice");
+       (match member "obstacles" (row "alice") with
+        | `List [ held ] -> is "what holds it" (`String "held_by") "kind" held
+        | _ -> Alcotest.fail "one obstacle was expected");
+       machine.left <- [ base_path; gone ];
+       (match
+          Answer.listing_to_json ~on_disk (read ~base_path machine) |> member "volumes"
+        with
+        | `List (first :: _) -> is "nothing holds it" (`Bool true) "can_delete" first
+        | _ -> Alcotest.fail "volumes were expected"))
+;;
+
 let () =
   Alcotest.run "keeper_microvm_old_volume_removal"
     [ ( "removal"
@@ -260,6 +327,10 @@ let () =
             test_what_another_workspace_says
         ; Alcotest.test_case "a record that cannot be read" `Quick
             test_a_record_that_cannot_be_read
+        ] )
+    ; ( "tool"
+      , [ Alcotest.test_case "what it is asked" `Quick test_what_the_tool_is_asked
+        ; Alcotest.test_case "what it answers" `Quick test_what_the_tool_answers
         ] )
     ]
 ;;

@@ -127,6 +127,7 @@
   keeper_sandbox_microvm_work_volume
   keeper_sandbox_microvm_shim
   keeper_microvm_volume_record
+  keeper_microvm_old_volume_answer
   keeper_microvm_old_volume_removal
   keeper_microvm_old_volumes
   keeper_microvm_volume_choice

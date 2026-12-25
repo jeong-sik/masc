@@ -1,0 +1,38 @@
+name = "masc_sandbox_old_volumes"
+domain = "operation"
+description = """
+List the Apple container volumes that Keepers of this workspace no longer start \
+on, with their size, the workspaces named on them and what keeps each from being \
+deleted. With delete, delete the named ones; each is judged again right before. \
+With gone_workspace and volume, record that a workspace whose folder is missing \
+does not come back, so that it no longer keeps that volume. Without these, only \
+report."""
+defer_loading = true
+
+[[params]]
+name = "delete"
+type = "array"
+items = { type = "string" }
+min_items = 1
+description = """
+Names of the volumes to delete, as a report listed them. The files on them are \
+gone for good."""
+
+[[params]]
+name = "volume"
+type = "string"
+description = "With gone_workspace, the volume that names it."
+
+[[params]]
+name = "gone_workspace"
+type = "string"
+description = """
+The path of a workspace the report shows as folder_missing. A disk that is not \
+attached looks the same, so say this only for one that is gone for good."""
+
+[[params]]
+name = "image"
+type = "string"
+description = """
+Sandbox image name or repository:tag for the helper that reads what is written \
+on a volume. Default: base."""

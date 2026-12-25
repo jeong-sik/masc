@@ -314,7 +314,8 @@ let misc (descriptor : Keeper_tool_descriptor.t) input =
        ask queue otherwise ({!Mcp_tool_runtime_ask}): the handler resolves
        where. *)
     | Misc.Misc_ask -> Known { effect_kind = At_handler; writers = nothing }
-    | Misc.Misc_sandbox_volume_gc | Misc.Misc_sandbox_volume_choose_again ->
+    | Misc.Misc_sandbox_volume_gc | Misc.Misc_sandbox_volume_choose_again
+    | Misc.Misc_sandbox_old_volumes ->
       known L.Runs_code nothing
     | Misc.Misc_candle_gift -> known L.Hands_off nothing
     | Misc.Misc_web_fetch -> web_fetch

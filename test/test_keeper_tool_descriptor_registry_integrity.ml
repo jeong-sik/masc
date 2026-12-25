@@ -377,6 +377,7 @@ let test_registered_cluster_model_projections_are_explicit () =
          keepers' disks, and only the operator reads the report first. *)
       "masc_sandbox_volume_gc"
     ; "masc_sandbox_volume_choose_again"
+    ; "masc_sandbox_old_volumes"
     ];
   List.iter
     (fun (name, projected_by) ->

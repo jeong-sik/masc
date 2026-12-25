@@ -70,7 +70,6 @@ type WikiIndex {
         sort: WikiPageSort, tag: String, source: WikiSource): WikiPageConnection!
   tags: [WikiTagCount!]!
   sources: [WikiSourceCount!]!
-  unreadablePages: [WikiUnreadablePage!]!
   lint: WikiLint!
 }
 

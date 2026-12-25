@@ -66,6 +66,8 @@ let for_request ~checkpoint_owner ~enabled ~tool_choice ~schema_names ~agent_cel
   match enabled, tool_choice with
   | false, _ | true, Some Agent_core.Types.None_ -> []
   | true, (None | Some (Agent_core.Types.Auto | Any | Tool _)) ->
+    let schema_names = Set_util.StringSet.of_list schema_names in
     (for_attempt ~checkpoint_owner ~agent_cell ~built).tools
-    |> List.filter (fun (tool : Agent_core.Tool.t) -> List.mem tool.schema.name schema_names)
+    |> List.filter (fun (tool : Agent_core.Tool.t) ->
+      Set_util.StringSet.mem tool.schema.name schema_names)
 ;;

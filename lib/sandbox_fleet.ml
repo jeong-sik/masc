@@ -295,17 +295,11 @@ let build ~base_path ~probe ~endpoints ?apple_inventory ?tool_series ?(volume_gc
                 Keeper_sandbox_ssh.openssh_configuration ~base_path ~endpoint:ep
                   ()
               in
-              let ep_report =
-                Keeper_sandbox_remote.report_openssh
-                  ~scope:Keeper_sandbox_remote.Endpoint_dispatch ~base_path
-                  openssh
-              in
               let keeper_sessions =
                 List.map
                   (fun k ->
                     let k_report =
-                      Keeper_sandbox_remote.report_openssh
-                        ~scope:(Keeper_sandbox_remote.Keeper_dispatch k)
+                      Keeper_sandbox_remote.report_openssh ~keeper_name:k
                         ~base_path openssh
                     in
                     { sks_keeper = k
@@ -327,8 +321,9 @@ let build ~base_path ~probe ~endpoints ?apple_inventory ?tool_series ?(volume_gc
               ; sp_max_sessions = ep.max_concurrent_sessions
               ; sp_active_sessions = None
               ; sp_reachability = reachability
-              ; sp_shim_probe = shim_probe_of_remote ep_report.probe
-              ; sp_last_dispatch = dispatch_of_remote ep_report.last_dispatch
+              ; sp_shim_probe =
+                  shim_probe_of_remote
+                    (Keeper_sandbox_remote.openssh_probe ~base_path openssh)
               ; sp_accounts =
                   [ { sa_unix_user = ep.user
                     ; sa_active_sessions = None

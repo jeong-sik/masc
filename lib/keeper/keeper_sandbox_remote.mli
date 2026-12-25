@@ -310,21 +310,21 @@ val outdated_shim_repair : t -> string
     For Docker the server knows only the path it execs in the container, and
     the sentence says no more than that. *)
 
-type dispatch_scope = Endpoint_dispatch | Keeper_dispatch of string
-
-val report_openssh : scope:dispatch_scope -> base_path:string -> openssh -> lane_report
+val report_openssh : keeper_name:string -> base_path:string -> openssh -> lane_report
 (** Read observations bound to this complete endpoint declaration and resolved
     transport configuration without creating a runner,
     cache entry, or remote probe. A changed host, root, credential path, policy
     or transport does not inherit the previous declaration's observations.
-    The probe describes the shared endpoint. [Keeper_dispatch name] returns
-    that Keeper's last dispatch on the endpoint, or [None] if it has not
-    dispatched there in this process. [Endpoint_dispatch] returns the latest
-    dispatch from any Keeper sharing the endpoint.
+    The probe describes the shared endpoint. The last dispatch is the named
+    Keeper's own on the endpoint, or [None] if it has not dispatched there in
+    this process.
     File contents replaced at an unchanged credential path are not identified
     by this observation key. Each transport invocation nevertheless opens a
     new connection and authenticates against the current dedicated key and
     pinned hosts file; cached observations never authorize a connection. *)
+
+val openssh_probe : base_path:string -> openssh -> probe_report
+(** The probe {!report_openssh} reads, for a reader that names no Keeper. *)
 
 val report : t -> lane_report
 (** The endpoint's shared probe and this runner's Keeper-specific last dispatch. *)
@@ -539,7 +539,7 @@ val runner :
     remote payload timeout.
 
     [on_receipt] receives only this runner call's response evidence. The caller
-    owns its collection; endpoint-wide [last_dispatch] is never consulted.
+    owns its collection; a report's [last_dispatch] is never consulted.
     Final control frames are retained independently of the bounded payload
     stderr preview, so a large Observe receipt is not parsed from clipped text.
 

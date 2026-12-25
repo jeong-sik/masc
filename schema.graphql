@@ -7595,7 +7595,6 @@ type SandboxSshPool {
   activeSessions: Int
   reachability: SandboxSshReachability!
   shimProbe: SandboxShimProbeReport!
-  lastDispatch: SandboxDispatchRecord
   accounts: [SandboxSshAccount!]!
   keeperSessions: [SandboxSshKeeperSession!]!
   toolMetrics24h: SandboxToolMetrics24h!

@@ -632,9 +632,6 @@ let sample_server_snapshot =
         Spr_answered
           { protocol_major = 2; release = Some "v1.2.3"; capabilities = [ "exec"; "stream" ]
           ; observed_at_unix = 1700000110.; boot_change = Bc_unchanged }
-    ; sp_last_dispatch =
-        Some (Dr_payload_finished
-                { at_unix = 1700000115.; process_status = Proc_exited; code = Some 0 })
     ; sp_accounts =
         [ { sa_unix_user = "masc"; sa_active_sessions = None; sa_max_sessions = 4
           ; sa_keepers = [ session.sks_keeper ] } ]
@@ -824,7 +821,6 @@ let test_server_reader_hook_states_and_selection () =
                 privateHome
                 reachability { __typename ... on SandboxSshReachable { rttMs } }
                 shimProbe { __typename ... on SandboxShimProbeAnswered { protocolMajor release capabilities bootChange } }
-                lastDispatch { __typename ... on SandboxPayloadFinished { processStatus code } }
               }
             }
           }

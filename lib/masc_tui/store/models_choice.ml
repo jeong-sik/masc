@@ -193,13 +193,13 @@ let keeps_manner t line was =
 let manner_lost t line =
   match t.purpose, manner t line with
   | Change { was; _ }, (None | Some Up_to_service) ->
-      let taken = manners t line in
-      if List.mem (among taken (manner_of was)) taken then None
-      else
-        (match Models_words.manner ~effort:was.effort ~thinking:was.thinking, was.thinking with
-         | (Some _ as manner), (Some _ | None) -> manner
-         | None, Some true -> Some (Say.make ~ko:"사고 켬" ~en:"thinking on")
-         | None, (Some false | None) -> None)
+      let taken = manners t line and asked = manner_of was in
+      if List.mem (among taken asked) taken then None
+      else (
+        match asked with
+        | Thinks true -> Some (Say.make ~ko:"사고 켬" ~en:"thinking on")
+        | As_each_step_says | Up_to_service | Reasons _ | Thinks false ->
+            Models_words.manner ~effort:was.effort ~thinking:was.thinking)
   | Change _, Some (As_each_step_says | Reasons _ | Thinks _)
   | (Add _ | First_of _ | Everywhere _ | Describe _), _ ->
       None

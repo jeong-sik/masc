@@ -44,14 +44,13 @@ export const EFFORT_NOT_TAKEN: BilingualCopy = {
 }
 export const CANNOT_JUDGE: BilingualCopy = { ko: '이 모델은 이 일을 할 수 없습니다.', en: 'This model cannot do this job.' }
 
+export const THINKING_ON: BilingualCopy = { ko: '생각 켬', en: 'thinking on' }
+
 /** What is said after a model's name: how hard it thinks, when the step sets that. */
 export function modelManner({ effort, thinking }: { readonly effort?: string | null; readonly thinking?: boolean | null }): BilingualCopy | null {
   if (effort === NO_EFFORT || thinking === false) return { ko: '생각 끔', en: 'thinking off' }
   return typeof effort === 'string' ? same(effort) : null
 }
-
-/** Said where a step loses it. Next to a model's name it goes without saying. */
-export const THINKING_ON: BilingualCopy = { ko: '생각 켬', en: 'thinking on' }
 
 export function modelWords(step: { readonly model: string; readonly effort?: string | null; readonly thinking?: boolean | null }): BilingualCopy {
   const manner = modelManner(step)
@@ -60,7 +59,7 @@ export function modelWords(step: { readonly model: string; readonly effort?: str
 
 /** Said of what a step had set, when the model chosen for it does not take that. */
 export const mannerLostWords = ({ ko, en }: BilingualCopy): string =>
-  say(`이 모델은 지금 칸의 추론 강도(${ko})를 받지 않습니다. 그 설정은 빠집니다.`, `This model does not take the effort of this step (${en}). It is left out.`)
+  say(`이 모델은 지금 칸의 추론 설정(${ko})을 받지 않습니다. 그 설정은 빠집니다.`, `This model does not take the reasoning setting of this step (${en}). It is left out.`)
 
 /** What a step sends along with each call belongs to its service, so it is left behind when the step goes to another one. */
 export function leftBehindWords(values: ModelStep['request']): string {

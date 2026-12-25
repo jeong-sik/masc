@@ -149,6 +149,7 @@ it('keeps the effort a person chose through a model that does not take it', asyn
   await pickModel('strong')
   await chooseEffort('low')
   await pickModel('plain')
+  expect(within(editor()).getByText(/그 설정은 빠집니다/).textContent).toContain('(low)')
   await pickModel('strong')
   server.saves(at('r2'))
   await saveForm()

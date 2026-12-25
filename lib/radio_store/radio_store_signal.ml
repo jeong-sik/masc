@@ -98,7 +98,7 @@ let payload_at row column =
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     Error "the payload of a signal is no JSON object"
 
-let digest values = Result.map_error Json.describe (Json.digest (`List values))
+let digest = Json.digest_of_values
 
 let id ~binding kind ~key =
   digest [ `String "radio-sig-v2"; `String binding; `String (kind_to_string kind); `String key ]

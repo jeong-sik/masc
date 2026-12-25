@@ -1,0 +1,12 @@
+(include_subdirs no)
+
+;; What a radio station's presenters say, read aloud and kept as MP3 files (radio
+;; RFC #60381 layer 3): the voice service, MASC's own voices, a preset voice on this
+;; machine and the voice of the system. masc.radio_voices_laws decides who reads.
+;; addons/radio/voice.py does the same in Python until the core moves.
+
+(library
+ (name radio_voices)
+ (public_name masc.radio_voices)
+ (libraries base64 eio eio.unix unix yojson masc.addon_records masc.fs_compat masc.http_client masc.radio_outside
+  masc.radio_sounds masc.radio_station masc.radio_voices_laws masc.result_list))

@@ -1,0 +1,9 @@
+From MascRadioVoices Require Import RadioVoicesLaws.
+
+Print Assumptions nobody_reads_a_line_that_was_withdrawn.
+Print Assumptions the_order_is_kept_and_only_resting_ones_are_passed.
+Print Assumptions a_wanted_line_is_silent_only_when_everybody_rests.
+Print Assumptions a_line_and_this_machine_give_nobody_a_rest.
+Print Assumptions no_service_can_ask_for_an_endless_rest.
+Print Assumptions the_voice_of_the_system_is_the_last_resort.
+Print Assumptions a_preset_station_asks_nobody_else.

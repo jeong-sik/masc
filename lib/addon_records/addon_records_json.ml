@@ -182,6 +182,8 @@ let digest value =
   Result.map (fun text -> Digestif.SHA256.(digest_string text |> to_hex))
     (dumps ~sort_keys:true ~separators:Compact ~allow_nan:false value)
 
+let digest_of_values values = Result.map_error describe (digest (`List values))
+
 let repr_string text =
   let quote = if String.contains text '\'' && not (String.contains text '"') then '"' else '\'' in
   let buffer = Buffer.create (String.length text + 2) in

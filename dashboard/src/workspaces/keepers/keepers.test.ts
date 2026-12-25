@@ -4613,7 +4613,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(stats.textContent).toContain('retained-stat')
       expect(calls.textContent).toContain('retained-call')
     } else {
-      expect(stats.textContent).not.toContain('0회')
+      expect(stats.textContent).not.toContain('0 calls')
       expect(stats.textContent).not.toContain('24시간 동안 부른 도구가 없습니다')
       expect(calls.textContent).not.toContain('도구 호출 내역 (0)')
       expect(calls.textContent).not.toContain('도구 호출 기록 없음')
@@ -4634,7 +4634,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await view.findByText('도구 호출 기록 없음')
     const stats = view.getByRole('region', { name: '도구 호출 통계' })
     expect(stats.textContent).toContain('refresh interrupted')
-    expect(stats.textContent).not.toContain('0회')
+    expect(stats.textContent).not.toContain('0 calls')
     expect(stats.textContent).not.toContain('24시간 동안 부른 도구가 없습니다')
   })
 

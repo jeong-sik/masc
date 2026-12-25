@@ -18,6 +18,7 @@ type keeper_row =
   ; total_input_tokens : int option
   ; total_output_tokens : int option
   ; total_tokens : int option
+  ; cache_hit_pct : float option
   ; tokens_samples : sample_counts
   ; p50_latency_ms : float option
   ; p95_latency_ms : float option

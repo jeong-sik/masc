@@ -28,6 +28,8 @@ type machine =
   ; mutable left : string list
   ; mutable free : int
   ; mutable jobs : (unit -> unit) list  (** Copies that were started. *)
+  ; mutable marker_unreadable : bool
+  ; mutable stops : bool  (** The server stops while the helper copies. *)
   }
 
 let strings values = `List (List.map (fun value -> `String value) values)
@@ -61,6 +63,7 @@ let run machine ~timeout_sec:_ argv =
     machine.volumes <- List.filter (fun volume -> volume <> name) machine.volumes;
     Unix.WEXITED 0, "", ""
   | [ "container"; "delete"; "--force"; _ ] -> Unix.WEXITED 1, "", ""
+  | "container" :: "run" :: _ when machine.marker_unreadable -> Unix.WEXITED 1, "", "busy"
   | "container" :: "run" :: _ ->
     json
       (`Assoc
@@ -79,7 +82,8 @@ let run machine ~timeout_sec:_ argv =
   | argv -> Alcotest.failf "unexpected command: %s" (String.concat " " argv)
 ;;
 
-let run_helper argv =
+let run_helper machine argv =
+  if machine.stops then raise (Eio.Cancel.Cancelled Exit);
   let target =
     List.find_map
       (fun arg ->
@@ -95,7 +99,7 @@ let run_helper argv =
 let boot machine =
   Asking.for_boot
     { Asking.run = run machine
-    ; run_helper
+    ; run_helper = run_helper machine
     ; available_bytes = (fun _ -> Ok machine.free)
     ; in_background =
         (fun job ->
@@ -115,7 +119,15 @@ let with_machine ?(volumes = [ legacy ]) ?(claimed = [ "/ws/other" ]) check =
     ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        check
-         { base_path; volumes; claimed; left = []; free = kibibytes_on_disk * 1024; jobs = [] })
+         { base_path
+         ; volumes
+         ; claimed
+         ; left = []
+         ; free = kibibytes_on_disk * 1024
+         ; jobs = []
+         ; marker_unreadable = false
+         ; stops = false
+         })
 ;;
 
 let refused label ~prefix = function
@@ -270,11 +282,56 @@ let unfinished machine =
   let recorded =
     ok
       (Record.copying ~base_path ~created_at ~source:legacy ~copy ~given_up:false
+         ~at:created_at
          (ok (Record.load ~base_path ~keeper_name)))
   in
   ok (Record.update ~base_path ~keeper_name (fun _ -> Some recorded));
   machine.volumes <- copy :: machine.volumes;
   copy
+;;
+
+let test_a_failure_is_told_when_the_marker_cannot_be_read () =
+  with_machine (fun machine ->
+    machine.free <- 0;
+    waits "shared" machine;
+    answer machine "copy";
+    refused "the copy starts" ~prefix:"microvm_volume_copying" (boot machine);
+    machine.marker_unreadable <- true;
+    run_jobs machine;
+    Alcotest.(check bool) "the question says what went wrong" true
+      (Astring.String.is_infix ~affix:"microvm_volume_copy_failed" (context machine));
+    let asked = (open_ask machine).Ask.ask_id in
+    machine.marker_unreadable <- false;
+    waits "until it is answered" machine;
+    Alcotest.(check string) "and it is the same question" asked (open_ask machine).Ask.ask_id)
+;;
+
+let test_a_copy_that_stops_again_waits_for_the_operator () =
+  with_machine ~claimed:[] (fun machine ->
+    ignore (unfinished machine : string);
+    waits "the copy did not finish" machine;
+    let asked = (open_ask machine).Ask.ask_id in
+    answer machine "copy";
+    refused "it starts over" ~prefix:"microvm_volume_copying" (boot machine);
+    machine.stops <- true;
+    (match run_jobs machine with
+     | exception Eio.Cancel.Cancelled _ -> ()
+     | () -> Alcotest.fail "the server did not stop");
+    waits "after the restart" machine;
+    Alcotest.(check int) "no copy starts by itself" 0 (List.length machine.jobs);
+    Alcotest.(check bool) "a new question" false (asked = (open_ask machine).Ask.ask_id))
+;;
+
+let test_a_removed_keeper_is_not_asked_for () =
+  with_machine (fun machine ->
+    waits "shared" machine;
+    answer machine "copy";
+    refused "the copy starts" ~prefix:"microvm_volume_copying" (boot machine);
+    ok (Record.note_keeper_removed ~base_path:machine.base_path ~keeper_name);
+    run_jobs machine;
+    Alcotest.(check int) "nothing is asked" 0
+      (Store.open_ask_count ~base_path:machine.base_path ~keeper_name);
+    Alcotest.(check (list string)) "and nothing is copied" [ legacy ] machine.volumes)
 ;;
 
 let test_an_unfinished_copy_goes_when_the_operator_says_so () =
@@ -349,6 +406,12 @@ let () =
         ; Alcotest.test_case "a copy runs once, beside the turns" `Quick
             test_a_copy_runs_once_beside_the_turns
         ; Alcotest.test_case "a failed copy asks again" `Quick test_a_failed_copy_asks_again
+        ; Alcotest.test_case "a failure is told when the marker cannot be read" `Quick
+            test_a_failure_is_told_when_the_marker_cannot_be_read
+        ; Alcotest.test_case "a copy that stops again waits for the operator" `Quick
+            test_a_copy_that_stops_again_waits_for_the_operator
+        ; Alcotest.test_case "a removed Keeper is not asked for" `Quick
+            test_a_removed_keeper_is_not_asked_for
         ; Alcotest.test_case "what is not a choice is asked again" `Quick
             test_what_is_not_a_choice_is_asked_again
         ; Alcotest.test_case "an unfinished copy goes when the operator says so" `Quick

@@ -10,19 +10,6 @@ module Keeper_sandbox_image_resolver = Masc.Keeper_sandbox_image_resolver
    to new content, so a tag already in the store refuses the build instead of
    being rebuilt in place. *)
 
-let rec sandbox_image_remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter
-      (fun entry -> sandbox_image_remove_tree (Filename.concat path entry))
-      (Sys.readdir path);
-    Unix.rmdir path
-  | { Unix.st_kind =
-        ( Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK )
-    ; _
-    } -> Sys.remove path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-
 let sandbox_image_report_build ~cli ~tag status =
   match status with
   | Unix.WEXITED 0 ->
@@ -48,7 +35,7 @@ let sandbox_image_build_in_a_directory_exit ~command ~tag ~labels ~recipe =
     Sys.remove context;
     Unix.mkdir context 0o700;
     let cleanup () =
-      try sandbox_image_remove_tree context
+      try Fs_compat.remove_tree context
       with Unix.Unix_error _ | Sys_error _ -> ()
     in
     Fun.protect ~finally:cleanup (fun () ->

@@ -203,8 +203,35 @@ let refused_line ~base_path refusal =
     (Auth_credential_base.auth_config_file base_path)
 ;;
 
-let messages (input : B.input) = function
-  | Refuse (first, rest) -> B.refusal_to_string first, List.map B.refusal_to_string rest
+(* The judgment knows no paths, and a rewound base path is put right by hand. *)
+let rewound_files ~base_path ~config_dir =
+  match I.locate ~config_dir ~base_path with
+  | Error error -> [ I.locate_error_to_string error ]
+  | Ok located ->
+    (match I.read located with
+     | Error error -> [ I.read_error_to_string error ]
+     | Ok None -> []
+     | Ok (Some store) ->
+       [ Printf.sprintf
+           "the external store is %s: restore it and the folders auth and accounts in %s from \
+            backups of the same moment, or delete the store file to set up the accounts of this \
+            workspace again"
+           (store : I.Store_path.t :> string)
+           (Common.masc_dir_from_base_path ~base_path)
+       ])
+;;
+
+let messages ~base_path ~config_dir (input : B.input) = function
+  | Refuse (first, rest) ->
+    let files =
+      match first with
+      | B.Rewound_before_bootstrap -> rewound_files ~base_path ~config_dir
+      | B.Authorization_log_unreadable _
+      | B.Accounts_turned_off
+      | B.External_store_unreadable _
+      | B.Config_unreadable _ -> []
+    in
+    B.refusal_to_string first, List.map B.refusal_to_string rest @ files
   | Authorization_uncertain ->
     ( "the authorization log made Multi_account and the external store does not confirm it \
        (AuthorizationUncertain); no server serves the workspace until the two agree, and this \
@@ -261,7 +288,8 @@ let boot ~base_path ~config_dir =
       ( "the account mode was judged Multi_account, and the boot read no external store to \
          serve it over"
       , [] )
-  | Stop stop, (Store_unreadable _ | No_store | Store_read _) -> Error (messages input stop)
+  | Stop stop, (Store_unreadable _ | No_store | Store_read _) ->
+    Error (messages ~base_path ~config_dir input stop)
 ;;
 
 let tool ~base_path ~config_dir =

@@ -80,7 +80,7 @@ let asked ~base_path ~config_dir =
     (match input.B.log_mode with
      | B.Made_off (_ : Authz_state.t) -> Error Turned_off
      | B.No_mode_event | B.Made_multi_account | B.Log_unreadable _ ->
-       let first, rest = M.messages input stop in
+       let first, rest = M.messages ~base_path ~config_dir input stop in
        Error (Boot_stops (first, rest)))
 ;;
 
@@ -186,7 +186,7 @@ let active ~base_path ~config_dir =
     (match input.B.log_mode with
      | B.Made_off (_ : Authz_state.t) -> Error Accounts_turned_off
      | B.No_mode_event | B.Made_multi_account | B.Log_unreadable _ ->
-       let first, rest = M.messages input stop in
+       let first, rest = M.messages ~base_path ~config_dir input stop in
        Error (Not_served_as_active (first, rest)))
 ;;
 

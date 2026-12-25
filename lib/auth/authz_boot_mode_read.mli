@@ -64,8 +64,15 @@ val refused_line : base_path:string -> Authz_boot_mode.refusal -> string
 
 (** One line per reason, the first apart, so a stop always has a reason. An
     {!Authorization_uncertain} stop also says what the high-water mark
-    found. *)
-val messages : Authz_boot_mode.input -> stop -> string * string list
+    found. A person puts right by hand a base path that was rewound to before
+    its bootstrap, so that stop also names the external store and what to
+    restore with it. *)
+val messages
+  :  base_path:string
+  -> config_dir:string option
+  -> Authz_boot_mode.input
+  -> stop
+  -> string * string list
 
 (** A base path that {!boot} judged an active multi-account installation. Only
     {!boot} makes one, so a server that skips the judgment does not open the

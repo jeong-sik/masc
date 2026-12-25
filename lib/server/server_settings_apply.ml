@@ -214,7 +214,7 @@ let write_patch { config; agent; _ } { name; here; text } =
     | Patch_store.Save_jack_refused reason
     | Patch_store.Save_authority_denied reason -> Error (Refused reason)
     | Patch_store.Save_walk_law_failure refusals ->
-      Error (Refused (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals)))
+      Error (Refused (String.concat "; " (List.map Patchbay_wiring.refusal_to_string refusals)))
     | Patch_store.Save_storage_failure failure ->
       let reason =
         Patch_store.storage_failure_reason ~via:"settings import" ~caller ~outcome:`Saved failure

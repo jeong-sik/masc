@@ -125,7 +125,7 @@ let save ~config ~caller (patch : T.patch_doc) =
   | Store.Save_walk_law_failure refusals ->
     refuse
       Routes.Patch_not_saved
-      (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
+      (String.concat "; " (List.map Patchbay_wiring.refusal_to_string refusals))
   | Store.Save_storage_failure failure ->
     refuse
       Routes.Patch_not_saved

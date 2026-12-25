@@ -164,7 +164,7 @@ let test_every_template_saves_as_a_patch () =
               Alcotest.failf "%s does not save: %s" template.id detail
           | Error (Patchbay_toml.Save_walk_refused refusals) ->
               Alcotest.failf "unexpected walk refusal: %s"
-                (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
+                (String.concat "; " (List.map Patchbay_wiring.refusal_to_string refusals))
           | Error (Patchbay_toml.Save_unproduced_cables errs) ->
               Alcotest.failf "%s has unproduced cables: %s" template.id
                 (errs

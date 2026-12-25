@@ -159,16 +159,6 @@ val check :
     patch id with its walks and cables. A walk's host is an operator when
     [is_operator_keeper] holds for its [keeper]. *)
 
-val check_written :
-  (string * walk list * Patchbay_signal.cable list) list -> refusal list
-(** {!check} with each host taken as an operator Keeper: the laws a patch
-    file breaks by what is written in it. A patch that breaks one on its own
-    is out before the others are checked together, so it takes no Keeper's
-    guests from a sound patch. Whether a walk's host is an
-    operator Keeper is not written there, and a Keeper can stop being one
-    while the file stays as it is. A save decides it for the patch it writes
-    ({!check}), and each run of the walk decides it again. *)
-
 (** What a refusal is about: a walk of a patch, or the cables a patch plugs
     into the connector jacks of a Keeper. *)
 type refused = Refused_walk of law_walk | Refused_connector_cable of connector_keeper

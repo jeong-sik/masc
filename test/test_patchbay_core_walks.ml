@@ -387,7 +387,13 @@ let test_saving_runs_the_walk_laws () =
             ~is_operator_keeper:(String.equal "imp") doc
         with
         | Ok () -> []
-        | Error (Patchbay_toml.Save_walk_refused refusals) -> refusals
+        | Error (Patchbay_toml.Save_walk_refused refusals) ->
+            List.map
+              (function
+                | Patchbay_wiring.Walk_law refusal -> refusal
+                | Patchbay_wiring.Tool_cable_law _ as refusal ->
+                    Alcotest.failf "%s: %s" id (Patchbay_wiring.refusal_to_string refusal))
+              refusals
         | Error other ->
             Alcotest.failf "%s: expected a save or a walk refusal, got %s" id
               (save_error_text other)
@@ -505,7 +511,7 @@ let test_saving_holds_the_guest_path_to_its_laws () =
     | Ok () -> []
     | Error (Patchbay_toml.Save_walk_refused refusals) ->
         List.sort String.compare
-          (List.map Patchbay_walks.refusal_to_string refusals)
+          (List.map Patchbay_wiring.refusal_to_string refusals)
     | Error other ->
         Alcotest.failf "%s: expected a save or a walk refusal, got %s" id
           (save_error_text other)
@@ -795,6 +801,75 @@ let test_a_tool_input_cable_names_its_judge () =
         judged_by_check);
   calls_refused "a patch without operator authority"
     (call_cable "judge = \"\"\n")
+
+(* The laws keep a call, its run and its judge together: the same Keeper at both
+   ends, a judge that the cable's own patch declares, and one judge for a
+   Keeper's calls. *)
+let test_a_tool_cable_keeps_its_laws () =
+  let named ?(patch_id = "calls") keeper = { Patchbay_tool_cables.keeper; patch_id } in
+  let expect label refusals docs =
+    Alcotest.(check bool) label true
+      (Patchbay_tool_cables.check
+         (List.map
+            (fun (doc : Patchbay_toml.patch_doc) -> (doc.id, doc.judges, doc.cables))
+            docs)
+      = refusals)
+  in
+  let sound = read_calls (call_judge ^ call_cable judged_by_check) in
+  expect "a judged call to its own Keeper's run" [] [ sound ];
+  expect "a call nobody judges"
+    [ Tool_cable_laws.Tool_input_unjudged (named "imp") ]
+    [ read_calls (call_judge ^ call_cable "judge = \"\"\n") ];
+  expect "a judge the patch does not declare"
+    [ Tool_cable_laws.Tool_judge_unknown (named "imp", ("calls", walk_slug "check")) ]
+    [ read_calls (call_cable judged_by_check) ];
+  expect "a call to another Keeper's run"
+    [ Tool_cable_laws.Tool_input_elsewhere (named "imp");
+      Tool_cable_laws.Tool_run_other_input (named "pat") ]
+    [ read_calls (call_judge ^ call_cable ~to_:"keeper:pat.in.tool_run" judged_by_check) ];
+  expect "a call into a mailbox"
+    [ Tool_cable_laws.Tool_input_elsewhere (named "imp") ]
+    [ read_calls (call_judge ^ call_cable ~to_:"keeper:imp.in.inbox" judged_by_check) ];
+  expect "something other than a call into the run"
+    [ Tool_cable_laws.Tool_run_other_input (named "imp") ]
+    [ read_calls (call_cable ~from:"keeper:imp.out.turn_closed" "") ];
+  expect "two judgments of one call"
+    [ Tool_cable_laws.Tool_input_twice (named "imp") ]
+    [ read_calls
+        (call_judge ^ call_cable judged_by_check ^ call_cable ~id:"again" judged_by_check) ];
+  let other = read_calls ~id:"other" (call_judge ^ call_cable judged_by_check) in
+  expect "a second patch that judges the same Keeper's calls"
+    [ Tool_cable_laws.Tool_input_twice (named ~patch_id:"other" "imp") ]
+    [ sound; other ];
+  expect "a judge that only another patch declares"
+    [ Tool_cable_laws.Tool_judge_unknown
+        (named ~patch_id:"other" "pat", ("other", walk_slug "check")) ]
+    [ sound;
+      read_calls ~id:"other"
+        (call_cable ~from:"keeper:pat.out.tool_input" ~to_:"keeper:pat.in.tool_run"
+           judged_by_check) ]
+
+(* A file put in the folder by hand is held to the same laws. One that breaks a
+   law on its own is set aside, and the patch that judges the same Keeper's calls
+   soundly stays. *)
+let test_scanning_holds_a_tool_cable_to_its_laws () =
+  with_temp_dir (fun config_root ->
+      Fs_compat.mkdir_p (Patchbay_toml.patches_dir ~config_root);
+      let write id text =
+        Out_channel.with_open_bin (Patchbay_toml.patch_file_path ~config_root ~id)
+          (fun file -> output_string file (calls_head ^ of_an_operator ^ text))
+      in
+      write "broken" (call_cable "judge = \"\"\n");
+      write "sound" (call_judge ^ call_cable judged_by_check);
+      let scan = Patchbay_toml.scan_dir ~config_root in
+      Alcotest.(check (list string)) "the sound patch stays" [ "sound" ]
+        (List.map (fun (doc : Patchbay_toml.patch_doc) -> doc.id) scan.active_patches);
+      Alcotest.(check (list (pair string bool))) "the broken one is set aside"
+        [ ("broken", true) ]
+        (List.map
+           (fun (row : Patchbay_toml.refused_patch) ->
+             (row.id_or_file, row.reason = Patchbay_toml.Refused_walk_law))
+           scan.refused_patches))
 
 (* No Gate follows the cable yet, so no save writes one that would do nothing. *)
 let test_a_tool_cable_nothing_follows_is_not_saved () =
@@ -1277,7 +1352,7 @@ let test_a_patch_with_walks_is_an_operators () =
                (List.map Patchbay_toml.unproduced_cable_to_string errs))
       | Error (Patchbay_toml.Save_walk_refused refusals) ->
           Alcotest.failf "a Keeper's walk came back as a walk refusal: %s"
-            (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
+            (String.concat "; " (List.map Patchbay_wiring.refusal_to_string refusals))
       | Error (Patchbay_toml.Save_storage_failed { detail; step = _ }) ->
           Alcotest.failf "a Keeper's walk came back as a storage failure: %s"
             detail
@@ -1483,6 +1558,10 @@ let suites =
             test_a_guest_answer_cable_names_its_reviewer
       ; Alcotest.test_case "a tool-input cable names its judge" `Quick
             test_a_tool_input_cable_names_its_judge
+      ; Alcotest.test_case "a tool cable keeps its laws" `Quick
+            test_a_tool_cable_keeps_its_laws
+      ; Alcotest.test_case "a scan holds a tool cable to its laws" `Quick
+            test_scanning_holds_a_tool_cable_to_its_laws
       ; Alcotest.test_case "a tool cable nothing follows is not saved" `Quick
             test_a_tool_cable_nothing_follows_is_not_saved
       ; Alcotest.test_case "a patch with walks is an Operator's" `Quick

@@ -245,7 +245,7 @@ type refused_reason =
   | Refused_invalid_schema
   | Refused_invalid_graph
   | Refused_walk_law
-      (** {!Patchbay_walks.check_written} refuses a walk or a connector cable of the
+      (** {!Patchbay_wiring.check_written} refuses a walk or a cable of the
           patch. *)
   | Refused_duplicate_id
       (** Two add-on declaration files name the same installation id
@@ -316,12 +316,12 @@ val scan_dir : config_root:string -> scan_result
     cycle's patch IDs and witness path; unaffected and disabled patches stay in
     [active_patches].
 
-    The [enabled] patches that are left are then held to the walk laws a
+    The [enabled] patches that are left are then held to the wiring laws a
     file can break by what is written in it
-    ({!Patchbay_walks.check_written}): a file put in the folder by hand never
-    went through {!save_atomic}. A patch with a walk or a connector cable those
-    laws refuse is quarantined with [Refused_walk_law] and the refusals, cables that touch
-    no walk included. *)
+    ({!Patchbay_wiring.check_written}): a file put in the folder by hand never
+    went through {!save_atomic}. A patch with a walk or a cable those laws refuse
+    is quarantined with [Refused_walk_law] and the refusals, and so are its
+    cables that break no law. *)
 
 (** A cable whose source jack has no runtime producer or engine source. *)
 type unproduced_cable = {
@@ -351,10 +351,10 @@ type save_error =
           a cross-patch cycle or a self-running loop. *)
   | Save_unproduced_cables of unproduced_cable list
       (** One or more cables start from an out jack that no producer rings. *)
-  | Save_walk_refused of Patchbay_walks.refusal list
-      (** The walk laws refuse one or more walks or cables of the patch
-          ({!Patchbay_walks.check}). Each refusal names a walk of this
-          patch, or the Keeper of one of its connector cables. *)
+  | Save_walk_refused of Patchbay_wiring.refusal list
+      (** The wiring laws refuse one or more walks or cables of the patch
+          ({!Patchbay_wiring.check}). Each refusal names a walk of this
+          patch, or the Keeper of one of its connector or tool cables. *)
   | Save_storage_failed of { step : storage_step; detail : string }
       (** The disk. [detail] is the system error and names host paths, some
           of them escaped by [Printexc]; only the operator may read it. *)
@@ -401,10 +401,10 @@ val save_atomic :
     delivery to each. The error names the loop's cables in order.
 
     Last, an enabled patch is refused with [Save_walk_refused] when
-    {!Patchbay_walks.check}, run over the patch alone, as {!scan_dir} reads it
-    first, or over the patch and the same enabled peers, refuses a walk or a
-    connector cable of the patch. A peer {!scan_dir} refuses
-    counts here too: once it is mended, two patches would answer one Keeper's
-    guests. [is_operator_keeper k] holds when [k] is a
-    registered Operator Keeper; a walk that borrows any other Keeper is
-    refused. *)
+    {!Patchbay_wiring.check} refuses a walk or a cable of it, first in the patch
+    alone and then beside the enabled peers. A peer that breaks a law by what is
+    written in it ({!Patchbay_wiring.check_written}) is left out, as {!scan_dir}
+    leaves it out. A peer that {!scan_dir} refuses for anything else counts: once
+    it is mended, two patches would answer one Keeper's guests or judge its tool
+    calls. [is_operator_keeper k] holds when [k] is a registered Operator Keeper;
+    a walk that borrows any other Keeper is refused. *)

@@ -279,7 +279,7 @@ let check_patch context ~here ~id patch =
   | Patch_store.Save_jack_refused reason
   | Patch_store.Save_authority_denied reason -> Error reason
   | Patch_store.Save_walk_law_failure refusals ->
-    Error (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
+    Error (String.concat "; " (List.map Patchbay_wiring.refusal_to_string refusals))
   | Patch_store.Save_already_exists (_ : string)
   | Patch_store.Save_revision_conflict (_ : string) -> Error "it was saved here a moment ago"
   | Patch_store.Save_storage_failure failure ->

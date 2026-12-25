@@ -656,7 +656,7 @@ let test_save_atomic_refuses_unproduced_cables () =
     match result with
     | Error (Patchbay_toml.Save_walk_refused refusals) ->
         Alcotest.failf "unexpected walk refusal: %s"
-          (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
+          (String.concat "; " (List.map Patchbay_wiring.refusal_to_string refusals))
     | Error (Patchbay_toml.Save_unproduced_cables errs) ->
         let actual =
           List.map
@@ -702,7 +702,7 @@ let test_save_atomic_refuses_unproduced_cables () =
       | Error (Patchbay_toml.Save_rejected _) -> ()
       | Error (Patchbay_toml.Save_walk_refused refusals) ->
           Alcotest.failf "unexpected walk refusal: %s"
-            (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
+            (String.concat "; " (List.map Patchbay_wiring.refusal_to_string refusals))
       | Error (Patchbay_toml.Save_unproduced_cables errs) ->
           Alcotest.failf
             "authority refusal should precede unproduced-cable check, got: %s"
@@ -924,7 +924,7 @@ let test_save_atomic_sees_enabled_peers_in_quarantine () =
             (names "'p1'" msg && names "'p4'" msg)
       | Error (Patchbay_toml.Save_walk_refused refusals) ->
           Alcotest.failf "unexpected walk refusal: %s"
-            (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
+            (String.concat "; " (List.map Patchbay_wiring.refusal_to_string refusals))
       | Error (Patchbay_toml.Save_unproduced_cables errs) ->
           Alcotest.failf "p4's cycle came back as unproduced cables: %s"
             (errs
@@ -963,7 +963,7 @@ let test_save_atomic_sees_enabled_peers_in_quarantine () =
             "an enabled patch off the p1-p2 cycle was refused: %s" msg
       | Error (Patchbay_toml.Save_walk_refused refusals) ->
           Alcotest.failf "unexpected walk refusal: %s"
-            (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
+            (String.concat "; " (List.map Patchbay_wiring.refusal_to_string refusals))
       | Error (Patchbay_toml.Save_unproduced_cables errs) ->
           Alcotest.failf
             "an enabled patch off the p1-p2 cycle came back as unproduced \

@@ -128,7 +128,7 @@ let save_over ~base_path ~trusted who ~patch_id ~toml ~replaces =
   | Store.Save_walk_law_failure refusals ->
     error
       R.Bad_request_400
-      (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
+      (String.concat "; " (List.map Patchbay_wiring.refusal_to_string refusals))
   | Store.Save_authority_denied reason -> error R.Forbidden_403 reason
   | Store.Save_already_exists taken_id ->
     error R.Conflict_409 (Printf.sprintf "patch '%s' is already stored" taken_id)

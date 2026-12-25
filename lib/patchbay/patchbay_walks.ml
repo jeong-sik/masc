@@ -327,6 +327,7 @@ let law_source ~patch_id (jack : FC.out_jack) : (law_walk, connector_keeper) Law
           (* The reviewer is a walk of this patch, as every walk address is. *)
           Laws.From_connector_answer
             (guests, Option.map (fun walk_id -> (patch_id, walk_id)) review)
+      (* {!Patchbay_tool_cables} reads a tool cable. *)
       | Some (FC.Tool_input_source (_ : FC.slug option)) | None -> Laws.From_other)
   | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
   | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
@@ -399,19 +400,6 @@ let check ~is_operator_keeper patches =
       patches
   in
   Laws.check equal_law_walk equal_connector_keeper decls cables
-
-(* Whether a host is an operator Keeper is not written in a patch file. *)
-let check_written patches =
-  let check = check ~is_operator_keeper:(fun (_ : string) -> true) in
-  let broken, sound =
-    List.partition_map
-      (fun patch ->
-        match check [ patch ] with
-        | [] -> Either.Right patch
-        | _ :: _ as refusals -> Either.Left refusals)
-      patches
-  in
-  List.concat broken @ check sound
 
 (* What a refusal is about. *)
 type refused = Refused_walk of law_walk | Refused_connector_cable of connector_keeper

@@ -362,7 +362,7 @@ type save_outcome =
   | Saved of Patchbay_toml.patch_doc
   | Save_validation_failure of string
   | Save_jack_refused of string
-  | Save_walk_law_failure of Patchbay_walks.refusal list
+  | Save_walk_law_failure of Patchbay_wiring.refusal list
   | Save_authority_denied of string
   | Save_already_exists of string
   | Save_revision_conflict of string

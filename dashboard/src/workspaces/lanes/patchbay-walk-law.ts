@@ -27,14 +27,20 @@ const WALK_LAW_TEXT = {
   CONNECTOR_MESSAGE_TWICE: '이 Keeper의 채널 메시지에 연결된 케이블이 여러 개입니다. 켜진 패치에서 하나만 남겨 주세요.',
   CONNECTOR_ANSWER_TWICE: '이 Keeper의 채널 답변에 연결된 케이블이 여러 개입니다. 켜진 패치에서 하나만 남겨 주세요.',
   CONNECTOR_PATH_UNPAIRED: '같은 Keeper의 두 경로를 함께 연결하세요. 채널 메시지 → 채널 턴, 채널 답변 → 채널로 답장.',
+  TOOL_INPUT_ELSEWHERE: '도구 호출은 같은 Keeper의 도구 실행에 연결하세요.',
+  TOOL_RUN_OTHER_INPUT: '도구 실행은 같은 Keeper의 도구 호출만 받습니다.',
+  TOOL_INPUT_UNJUDGED: '도구 호출 케이블에 심판을 골라 주세요.',
+  TOOL_JUDGE_UNKNOWN: '도구 호출 케이블에 적힌 심판이 이 패치에 없습니다.',
+  TOOL_INPUT_TWICE: '이 Keeper의 도구 호출에 연결된 케이블이 여러 개입니다. 켜진 패치에서 하나만 남겨 주세요.',
 } as const satisfies Record<Exclude<PatchbayWalkLaw, '%future added value'>, string>
 
 export type WalkLaw = keyof typeof WALK_LAW_TEXT
 
-/** What a refusal is about: a walk of the patch, or the cables the patch plugs into a Keeper's connector jacks. */
+/** What a refusal is about: a walk of the patch, or the cables the patch plugs into a Keeper's connector or tool
+ *  jacks. */
 export type WalkRefusalAbout =
   | { readonly kind: 'walk'; readonly walk: string }
-  | { readonly kind: 'connector_cables'; readonly keeper: string }
+  | { readonly kind: 'keeper_cables'; readonly keeper: string }
 
 export interface WalkRefusal {
   readonly law: WalkLaw
@@ -56,7 +62,7 @@ export function decodeWalkRefusal(raw: {
   const walk = raw.walk ?? null
   const keeper = raw.keeper ?? null
   if (walk !== null && keeper === null) return ok({ law: raw.law, about: { kind: 'walk', walk } })
-  if (keeper !== null && walk === null) return ok({ law: raw.law, about: { kind: 'connector_cables', keeper } })
+  if (keeper !== null && walk === null) return ok({ law: raw.law, about: { kind: 'keeper_cables', keeper } })
   return err(`PatchbayWalkRefusal ${raw.law} names ${walk === null ? 'neither a walk nor a Keeper' : 'both a walk and a Keeper'}`)
 }
 

@@ -1392,7 +1392,7 @@ describe('PatchbayRack DOM integration', () => {
         // A walk declared twice breaks the host law once for each declaration: one sentence.
         { law: 'HOST_NOT_OPERATOR', about: { kind: 'walk', walk: 'imp-guest' } },
         { law: 'HOST_NOT_OPERATOR', about: { kind: 'walk', walk: 'imp-guest' } },
-        { law: 'CONNECTOR_REPLY_OTHER_INPUT', about: { kind: 'connector_cables', keeper: 'imp' } },
+        { law: 'CONNECTOR_REPLY_OTHER_INPUT', about: { kind: 'keeper_cables', keeper: 'imp' } },
       ],
     }))
     const rack = await mountConnectorPatch({}, { savePatch, snapshot: { walkVocabulary } })
@@ -9149,7 +9149,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
       kind: 'walk_refused',
       refusals: [
         { law: 'REVIEW_MISSING', about: { kind: 'walk', walk: 'imp-guest' } },
-        { law: 'CONNECTOR_MESSAGE_TWICE', about: { kind: 'connector_cables', keeper: 'imp' } },
+        { law: 'CONNECTOR_MESSAGE_TWICE', about: { kind: 'keeper_cables', keeper: 'imp' } },
       ],
     }))
 

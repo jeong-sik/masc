@@ -193,25 +193,44 @@ let world_endpoint () =
   check int "undated cannot contribute a complete total" 0 (flow_count Net_total input)
 ;;
 
-let coverage () =
-  let row keeper_id facts age_bins : Wire_keeper_memory_health.keeper_memory_health_row =
-    { keeper_id; revision = 1; facts; observed_facts = facts
-    ; derived_facts = 0; support_invalidations = 0; snapshot_bytes = 40; added = 0; removed = 0
-    ; snapshot_present = true; age_bins; facts_by_hour = []
-    ; librarian_failures = 0; vision_ingest_errors = 0; read_error = None
-    ; source_facts = 0; source_invalidations = 0; source_read_error = None; alerts = [] }
+let health_row keeper_id facts age_bins : Wire_keeper_memory_health.keeper_memory_health_row =
+  { keeper_id; revision = 1; facts; observed_facts = facts
+  ; derived_facts = 0; support_invalidations = 0; snapshot_bytes = 40; added = 0; removed = 0
+  ; snapshot_present = true; age_bins; facts_by_hour = []
+  ; librarian_failures = 0; vision_ingest_errors = 0; read_error = None
+  ; source_facts = 0; source_invalidations = 0; source_read_error = None; alerts = [] }
+;;
+
+(* A notice reads the list of every Keeper again. The pane of one Keeper shows
+   that Keeper's row of it, not the older one the pane had asked for. *)
+let pane_follows_the_list () =
+  let opened =
+    Knowledge_memory_store.apply_memory_health_keeper ~observed_at:Clock.Mono.zero
+      ~keeper:"alpha" (Some (health_row "alpha" 2 None)) Knowledge_state.empty
   in
+  let facts_after rows =
+    Knowledge_memory_store.apply_keeper_memory_health ~observed_at:Clock.Mono.zero rows opened
+    |> Knowledge_memory_store.memory_health_for_keeper ~keeper:"alpha"
+    |> Option.map (fun (row : Wire_keeper_memory_health.keeper_memory_health_row) -> row.facts)
+  in
+  check (option int) "the newer row" (Some 3)
+    (facts_after [health_row "beta" 9 None; health_row "alpha" 3 None]);
+  check (option int) "a list without the Keeper" (Some 2)
+    (facts_after [health_row "beta" 9 None])
+;;
+
+let coverage () =
   let bins n = Some (Keeper_memory_age_bins.of_first_seen ~now:100. (List.init n (fun _ -> 0.))) in
-  let good = row "alpha" 2 (bins 2) in
-  let empty = { (row "empty" 0 None) with snapshot_present = false } in
+  let good = health_row "alpha" 2 (bins 2) in
+  let empty = { (health_row "empty" 0 None) with snapshot_present = false } in
   let totals second =
     Memory_age_summary.fleet [good; empty; second]
     |> Option.map (fun (bins, (observed, derived)) -> Keeper_memory_age_bins.total bins, observed, derived)
   in
   let summary = option (triple int int int) in
-  check summary "complete" (Some (5, 5, 0)) (totals (row "beta" 3 (bins 3)));
-  check summary "unreported dates" None (totals (row "beta" 3 None));
-  check summary "partial counts" None (totals (row "beta" 3 (bins 2)));
+  check summary "complete" (Some (5, 5, 0)) (totals (health_row "beta" 3 (bins 3)));
+  check summary "unreported dates" None (totals (health_row "beta" 3 None));
+  check summary "partial counts" None (totals (health_row "beta" 3 (bins 2)));
   check summary "unknown store" None (totals {empty with read_error = Some "unavailable"})
 ;;
 
@@ -224,5 +243,6 @@ let () =
              ; test_case "Keeper range evidence" `Quick endpoint
              ; test_case "World range evidence" `Quick world_endpoint
              ; test_case "count support loss once" `Quick removals
-             ; test_case "age coverage" `Quick coverage]]
+             ; test_case "age coverage" `Quick coverage]
+    ; "health", [test_case "a Keeper's pane follows the list" `Quick pane_follows_the_list]]
 ;;

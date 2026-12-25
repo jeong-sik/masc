@@ -43,10 +43,7 @@ let init () =
        the live invoke_agent (keeper-turn) trace. Measured on a post-deploy
        production trace (commit c36e0d1, masc service): 2260 of 2283 spans
        (99%) were encode-proto noise. These carry no application signal. *)
-    Opentelemetry_client.Self_trace.set_enabled false;
-    (* ambient-context-eio storage is set automatically when the library is linked.
-       Eio fiber-local context propagation works via Ambient_context_eio.storage. *)
-    ignore (Ambient_context_eio.storage : Ambient_context.Storage.t)
+    Opentelemetry_client.Self_trace.set_enabled false
   end
 
 (** Setup OTLP exporter — registers the cohttp-eio backend that ships spans,

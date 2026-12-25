@@ -7,9 +7,10 @@
 val load : unit -> unit
 (** Load the collector address when export is enabled
     ({!Env_config_runtime.Otel.endpoint}), and [OTEL_SERVICE_NAME]
-    (["masc"] when unset). The server calls it right after it applies
-    runtime.toml, so the workspace's [otel] keys are read. Raises
-    {!Env_config_core.Config_error} for a refused value. *)
+    (["masc"] when unset), and from then on keep one open span per fiber. The
+    server calls it right after it applies runtime.toml, so the workspace's
+    [otel] keys are read. Raises {!Env_config_core.Config_error} for a refused
+    value. *)
 
 val enabled : unit -> bool
 (** [false] until {!load}. When off, all span operations are no-ops. *)

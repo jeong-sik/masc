@@ -141,7 +141,7 @@ OPERATOR = closed({"tool": STR, "arguments": OBJ}, ("tool", "arguments"))
 
 # Strictly pure read-only tools (zero database writes or side effects).
 # radio_search and radio_media are excluded because search/register mutate persistent catalogs.
-READ_TOOLS = {"radio_studio_cue", "radio_scripts", "radio_status", "radio_requests", "radio_inbox", 
+READ_TOOLS = {"radio_studio_cue", "radio_scripts", "radio_status", "radio_requests", "radio_inbox",
               "radio_listeners"}
 LISTENER_HOURS_DEFAULT = 24
 LISTENER_HOURS_MAX = 168

@@ -2172,7 +2172,7 @@ id = "cinema" """))
         for i in range(25):
             self.store.enqueue_signal(binding="panel-guest-c", kind=deferred[i % len(deferred)], payload={},
                                       dedup_key=f"panel-{i}", now=self.now)
-        allowed = {SignalKind.SHIFT_INVITE, SignalKind.HUMAN_REQUEST, SignalKind.EXTERNAL_AGENT_REQUEST}
+        allowed = {SignalKind.SHIFT_INVITE, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED}
         for kind in allowed:
             self.store.enqueue_signal(binding="cue", kind=kind, payload={}, dedup_key=kind.value, now=self.now + 1)
         for mode in (PlaybackMode.OFF, PlaybackMode.REHEARSAL):
@@ -2183,7 +2183,7 @@ id = "cinema" """))
 
     async def test_signal_batch_and_retry_share_the_station_clock(self):
         import worker
-        self.store.enqueue_signal(binding="cue", kind=SignalKind.HUMAN_REQUEST, payload={},
+        self.store.enqueue_signal(binding="cue", kind=SignalKind.SCRIPT_CHANGES, payload={"channel": "main"},
                                   dedup_key="retry", now=self.now)
         with patch("worker.time") as wall, patch("worker.deliver", side_effect=OSError("retry")):
             wall.time.return_value = self.now + 300
@@ -3080,7 +3080,7 @@ models = ["runtime", "eleven_flash_v2_5"]
 
         with patch("worker.deliver", deliver):
             try:
-                self.store.enqueue_signal(binding="desk-editor", kind=SignalKind.HUMAN_REPLY,
+                self.store.enqueue_signal(binding="desk-editor", kind=SignalKind.SCRIPT_CHANGES,
                                           payload={"channel": "main"}, dedup_key="desk", now=self.now)
                 self.assertEqual(await pump(), 1)
                 await self._question_during_music()
@@ -3088,7 +3088,7 @@ models = ["runtime", "eleven_flash_v2_5"]
                 await asyncio.wait_for(invited.wait(), 3)
                 self.assertEqual(self.store.current_segment("main")["kind"], "track")
                 self.assertEqual(await pump(), 0)
-                self.assertEqual(calls.count(("desk-editor", SignalKind.HUMAN_REPLY)), 1)
+                self.assertEqual(calls.count(("desk-editor", SignalKind.SCRIPT_CHANGES)), 1)
                 self.assertEqual([b for b, k in calls if k == SignalKind.PANEL_ASK], ["panel-guest-c"])
             finally:
                 release.set()
@@ -10224,8 +10224,8 @@ class McpFramingAndBackpressureTests(unittest.IsolatedAsyncioTestCase):
             root = Path(tmp)
             (root / ".masc").mkdir(mode=0o700)
             store = RadioStore(root / "state")
-            waiting = store.enqueue_signal(binding="mic-host-a", kind=SignalKind.HUMAN_REPLY,
-                                           payload={"request_id": "r1"}, dedup_key="r1")
+            waiting = store.enqueue_signal(binding="mic-host-a", kind=SignalKind.SCRIPT_CHANGES,
+                                           payload={"channel": "main"}, dedup_key="r1")
             store.close()
             host, answers, called = asyncio.StreamReader(), asyncio.Queue(), asyncio.Queue()
 

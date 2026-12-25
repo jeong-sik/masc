@@ -31,7 +31,7 @@ let offered ~base_path ~keeper_name ~current ~listed record =
     | None -> []
     | Some { Record.leftovers; _ } ->
       List.filter_map
-        (fun { Record.left_volume; kind } ->
+        (fun { Record.left_volume; kind; _ } ->
            match kind with
            | Record.Superseded | Record.Removed_keeper_legacy -> Some left_volume
            | Record.Partial_copy -> None)

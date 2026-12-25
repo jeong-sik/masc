@@ -16,12 +16,12 @@ items = { type = "string" }
 min_items = 1
 description = """
 Names of the volumes to delete, as a report listed them. The files on them are \
-gone for good."""
+gone for good. Name the older build volume together with its work volume."""
 
 [[params]]
 name = "volume"
 type = "string"
-description = "With gone_workspace, the volume that names it."
+description = "With gone_workspace, the volume the report shows it for."
 
 [[params]]
 name = "gone_workspace"

@@ -179,7 +179,7 @@ let test_an_unfinished_copy_or_a_new_volume () =
     let making = record ?used:(used ~state:Record.Making own) here in
     check ~here ~record:making ~listed:[] "making an empty volume goes on" (Choice.Make own);
     check ~here ~record:making ~listed:[ own ] "it was made" (Choice.Use own);
-    let left kind left_volume = { Record.left_volume; kind } in
+    let left kind left_volume = { Record.left_volume; kind; origin_gone = false } in
     check ~here
       ~record:(record ?used:(used own) ~leftovers:[ left Record.Partial_copy copy ] here)
       ~listed:[ own; copy ] "half a copy left behind stops nothing" (Choice.Use own))
@@ -188,7 +188,7 @@ let test_an_unfinished_copy_or_a_new_volume () =
 let test_after_a_keeper_was_removed () =
   with_folders (fun ~here ~other:_ ~gone ->
     let own_here = own ~base_path:here in
-    let left left_volume = { Record.left_volume; kind = Record.Superseded } in
+    let left left_volume = { Record.left_volume; kind = Record.Superseded; origin_gone = false } in
     check ~here ~record:(record ~leftovers:[ left own_here ] here) ~listed:[ own_here; legacy ]
       "its volume is left" (Choice.Make (numbered ~base_path:here 1));
     check ~here ~record:(record ~leftovers:[ left own_here ] here)
@@ -259,7 +259,7 @@ let test_the_record_file () =
       (load () = Ok (Some { (record ?used:(used "v") here) with Record.workspace = here }));
     let full =
       { (record ?used:(used ~state:Record.Making "v") ~copying_to:"c" ~shared_with:[ "/other" ]
-           ~leftovers:[ { Record.left_volume = "p"; kind = Record.Partial_copy } ] here)
+           ~leftovers:[ { Record.left_volume = "p"; kind = Record.Partial_copy; origin_gone = false } ] here)
         with
         Record.chosen = Some { Record.answer = Record.Keep; at = created_at }
       ; copy_while_working = true
@@ -342,7 +342,9 @@ let test_a_version_without_copies_ran_in_between () =
     Alcotest.(check bool) "and is still a partial one after another Keeper was made" true
       (match load ~here with
        | Some { Record.leftovers; _ } ->
-         List.mem { Record.left_volume = copy; kind = Record.Partial_copy } leftovers
+         List.mem
+           { Record.left_volume = copy; kind = Record.Partial_copy; origin_gone = false }
+           leftovers
        | None -> false);
     ok (Record.update ~base_path:here ~keeper_name (fun _ -> None));
     Alcotest.(check bool) "nothing stays of a record that is deleted" true

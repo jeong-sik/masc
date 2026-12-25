@@ -53,6 +53,10 @@ type leftover_kind =
 type leftover =
   { left_volume : string
   ; kind : leftover_kind
+  ; origin_gone : bool
+      (** The operator said that no workspace comes back to the path the volume
+          was made at. Without it a path with no folder may be a disk that is not
+          attached. *)
   }
 
 type t =
@@ -241,6 +245,9 @@ val switching :
 
 val deleted : volume:string -> t option -> t option
 (** [volume], a leftover, is not on disk any more. *)
+
+val origin_gone : volume:string -> t option -> t option
+(** {!leftover.origin_gone} for [volume], a leftover. *)
 
 val left : volume:string -> t option -> t option
 (** [volume] now says itself that this workspace no longer uses it. *)

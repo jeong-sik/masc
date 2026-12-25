@@ -60,7 +60,9 @@ let held_by (path, standing) =
   | Old.Uses_it -> path ^ " uses it"
   | Old.Not_answered -> path ^ " has not said that it left"
   | Old.Folder_missing ->
-    path ^ " has no folder now; if it is gone for good, name it in gone_workspace"
+    path
+    ^ " has no folder now, which a disk that is not attached looks like too; if it is gone \
+       for good, name it in gone_workspace"
   | Old.Left -> path ^ " left"
 ;;
 
@@ -68,6 +70,13 @@ let obstacle_to_json obstacle =
   let kind, detail =
     match (obstacle : Old.obstacle) with
     | Old.In_use_here -> "in_use_here", "the Keeper of this workspace uses it"
+    | Old.Keeper_may_start_on_it ->
+      ( "keeper_may_start_on_it"
+      , "this workspace has a Keeper of that name with no volume recorded, and it may start \
+         on this one; it is recorded once the Keeper's sandbox starts" )
+    | Old.Build_volume_beside build ->
+      ( "build_volume_beside"
+      , "its build volume " ^ build ^ " is still there; name both to delete them" )
     | Old.Containers names ->
       "containers", "these containers may use it: " ^ String.concat ", " names
     | Old.Held_by workspaces -> "held_by", String.concat "; " (List.map held_by workspaces)
@@ -107,6 +116,7 @@ let volume_to_json ~on_disk { Removal.keeper_name; old } =
 
 let before_deleting =
   [ "A workspace that is not written on a volume may still use it."
+  ; "One that went back to an older version of masc may use a volume it left."
   ; "After a volume is deleted, going back to an older version of masc does not bring its \
      files back."
   ]

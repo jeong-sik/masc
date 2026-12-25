@@ -52,10 +52,11 @@ let standing_of_other ~base_path ~keeper_name ~volume path =
      | Ok (Some _ | None) | Error _ -> Old.Not_answered)
 ;;
 
-let of_keeper ~run ~timeout_sec ~base_path ~image ~listed ~record keeper_name =
+let of_keeper ~run ~timeout_sec ~base_path ~image ~keeper_here ~listed ~record keeper_name =
   let open Result.Syntax in
   let* older_work = Microvm.work_volume_name ~keeper_name in
   Old.list ~base_path ~keeper_name ~record ~listed
+    ~keeper_here:(fun () -> keeper_here keeper_name)
     ~users:(fun volume_name ->
       Claims.apple_work_volume_users ~run ~timeout_sec ~base_path ~keeper_name ~volume_name)
     ~claims:(fun volume_name ->
@@ -66,7 +67,7 @@ let of_keeper ~run ~timeout_sec ~base_path ~image ~listed ~record keeper_name =
     ~standing_of_other:(standing_of_other ~base_path ~keeper_name ~volume:older_work)
 ;;
 
-let read ~run ~timeout_sec ~base_path ~image =
+let read ~run ~timeout_sec ~base_path ~image ~keeper_here =
   let open Result.Syntax in
   let* listed = Probe.list_apple_volumes ~run ~timeout_sec in
   let* recorded = recorded_keepers ~base_path in
@@ -76,7 +77,9 @@ let read ~run ~timeout_sec ~base_path ~image =
       (fun keeper_name rest ->
          let* rest = rest in
          let record = Record.load ~base_path ~keeper_name in
-         let+ old = of_keeper ~run ~timeout_sec ~base_path ~image ~listed ~record keeper_name in
+         let+ old =
+           of_keeper ~run ~timeout_sec ~base_path ~image ~keeper_here ~listed ~record keeper_name
+         in
          (keeper_name, record, old) :: rest)
       (List.sort_uniq String.compare (recorded @ older))
       (Ok [])
@@ -116,7 +119,8 @@ let keeper_of ~base_path volume =
       recorded
 ;;
 
-let find ~run ~timeout_sec ~base_path ~image volume =
+(* The volume, and every other one that its Keeper left. *)
+let find ~run ~timeout_sec ~base_path ~image ~keeper_here volume =
   let open Result.Syntax in
   let* keeper_name = keeper_of ~base_path volume in
   match keeper_name with
@@ -124,26 +128,52 @@ let find ~run ~timeout_sec ~base_path ~image volume =
   | Some keeper_name ->
     let* listed = Probe.list_apple_volumes ~run ~timeout_sec in
     let record = Record.load ~base_path ~keeper_name in
-    let+ old = of_keeper ~run ~timeout_sec ~base_path ~image ~listed ~record keeper_name in
-    List.find_opt (fun row -> String.equal row.Old.volume volume) old
-    |> Option.map (fun old -> { keeper_name; old })
+    let+ old =
+      of_keeper ~run ~timeout_sec ~base_path ~image ~keeper_here ~listed ~record keeper_name
+    in
+    let named, others = List.partition (fun row -> String.equal row.Old.volume volume) old in
+    (match named with
+     | [] -> None
+     | old :: _ -> Some ({ keeper_name; old }, others))
 ;;
 
-let delete_one ~run ~timeout_sec ~base_path ~image volume =
-  match find ~run ~timeout_sec ~base_path ~image volume with
+let build_volume_beside old others =
+  match old.Old.kind with
+  | Old.Older_build | Old.Superseded | Old.Partial_copy -> []
+  | Old.Older_work ->
+    List.filter_map
+      (fun row ->
+         match row.Old.kind with
+         | Old.Older_build -> Some (Old.Build_volume_beside row.Old.volume)
+         | Old.Older_work | Old.Superseded | Old.Partial_copy -> None)
+      others
+;;
+
+let delete_one ~run ~timeout_sec ~base_path ~image ~keeper_here volume =
+  match find ~run ~timeout_sec ~base_path ~image ~keeper_here volume with
   | Error detail -> Failed detail
   | Ok None -> Not_listed
-  | Ok (Some { old = { Old.obstacles = _ :: _ as obstacles; _ }; _ }) -> Held obstacles
-  | Ok (Some { keeper_name; old = { Old.obstacles = []; _ } }) ->
-    let open Result.Syntax in
-    let deleted =
-      let* () = Microvm.remove_apple_volumes_by_names ~run ~timeout_sec ~volume_names:[ volume ] in
-      Record.update ~base_path ~keeper_name (Record.deleted ~volume)
-      |> Result.map_error (Printf.sprintf "volume %s is deleted, and still recorded: %s" volume)
-    in
-    (match deleted with
-     | Ok () -> Deleted
-     | Error detail -> Failed detail)
+  | Ok (Some ({ keeper_name; old }, others)) ->
+    (match old.Old.obstacles @ build_volume_beside old others with
+     | _ :: _ as obstacles -> Held obstacles
+     | [] ->
+       let open Result.Syntax in
+       let deleted =
+         let* () = Microvm.remove_apple_volumes_by_names ~run ~timeout_sec ~volume_names:[ volume ] in
+         Record.update ~base_path ~keeper_name (Record.deleted ~volume)
+         |> Result.map_error (Printf.sprintf "volume %s is deleted, and still recorded: %s" volume)
+       in
+       (match deleted with
+        | Ok () -> Deleted
+        | Error detail -> Failed detail))
+;;
+
+(* The caller of the tool may be gone before the last volume is. *)
+let log_outcome volume = function
+  | Deleted -> Log.Keeper.info "the operator deleted old volume %s" volume
+  | Held _ -> Log.Keeper.info "old volume %s was not deleted: something holds it" volume
+  | Not_listed -> Log.Keeper.info "old volume %s was not deleted: it is not listed" volume
+  | Failed detail -> Log.Keeper.warn "old volume %s was not deleted: %s" volume detail
 ;;
 
 let is_older_build volume =
@@ -152,28 +182,41 @@ let is_older_build volume =
   | Some (_, Keeper_volume_gc.Work_role) | None -> false
 ;;
 
-let delete ~run ~timeout_sec ~base_path ~image ~volumes =
+let delete ~run ~timeout_sec ~base_path ~image ~keeper_here ~volumes =
   let builds, others = List.partition is_older_build (List.sort_uniq String.compare volumes) in
   List.map
-    (fun volume -> volume, delete_one ~run ~timeout_sec ~base_path ~image volume)
+    (fun volume ->
+       let outcome = delete_one ~run ~timeout_sec ~base_path ~image ~keeper_here volume in
+       log_outcome volume outcome;
+       volume, outcome)
     (builds @ others)
 ;;
 
-let workspace_is_gone ~run ~timeout_sec ~base_path ~image ~volume ~workspace ~at =
+let workspace_is_gone
+      ~run ~timeout_sec ~base_path ~image ~keeper_here ~volume ~workspace ~at
+  =
   let open Result.Syntax in
-  let* found = find ~run ~timeout_sec ~base_path ~image volume in
+  let* found = find ~run ~timeout_sec ~base_path ~image ~keeper_here volume in
   match found with
-  | Some
-      { keeper_name; old = { Old.kind = Old.Older_work; workspaces; _ } } ->
+  | None -> Error (Printf.sprintf "volume %s is not an old volume of a Keeper here" volume)
+  | Some ({ keeper_name; old = { Old.kind; workspaces; _ } }, _) ->
+    let say_it =
+      match kind with
+      | Old.Older_work ->
+        Ok
+          (fun () ->
+            Claims.leave_apple_volume ~run ~timeout_sec ~keeper_name ~volume_name:volume ~image
+              ~claimant:workspace ~reason:"workspace_gone" ~at)
+      | Old.Superseded | Old.Partial_copy ->
+        Ok (fun () -> Record.update ~base_path ~keeper_name (Record.origin_gone ~volume))
+      | Old.Older_build ->
+        Error (Printf.sprintf "volume %s follows its work volume; say it of that one" volume)
+    in
+    let* say_it = say_it in
     (match List.assoc_opt workspace workspaces with
-     | Some Old.Folder_missing ->
-       Claims.leave_apple_volume ~run ~timeout_sec ~keeper_name ~volume_name:volume ~image
-         ~claimant:workspace ~reason:"workspace_gone" ~at
+     | Some Old.Folder_missing -> say_it ()
      | Some Old.Left -> Ok ()
      | Some (Old.Uses_it | Old.Not_answered) ->
        Error (Printf.sprintf "a folder is at %s, or the path could not be looked at" workspace)
      | None -> Error (Printf.sprintf "%s was not read on volume %s" workspace volume))
-  | Some { old = { Old.kind = Old.Older_build | Old.Superseded | Old.Partial_copy; _ }; _ } ->
-    Error (Printf.sprintf "volume %s does not name workspaces" volume)
-  | None -> Error (Printf.sprintf "volume %s is not an old volume of a Keeper here" volume)
 ;;

@@ -35,6 +35,7 @@ type leftover_kind =
 type leftover =
   { left_volume : string
   ; kind : leftover_kind
+  ; origin_gone : bool
   }
 
 type t =
@@ -128,8 +129,10 @@ let to_json record =
         ; "state", `String (state_to_string state)
         ]
   in
-  let leftover { left_volume; kind } =
-    `Assoc (("volume", `String left_volume) :: leftover_kind_to_fields kind)
+  let leftover { left_volume; kind; origin_gone } =
+    `Assoc
+      ((("volume", `String left_volume) :: leftover_kind_to_fields kind)
+       @ if origin_gone then [ "origin_gone", `Bool true ] else [])
   in
   let copying_to =
     match record.copying_to with
@@ -202,9 +205,9 @@ let copying_to_of_json = function
   | _ -> Error "copying_to is not a string or null"
 ;;
 
-let copy_while_working_of_json = function
+let bool_of_json key = function
   | `Bool value -> Ok value
-  | _ -> Error "copy_while_working is not a boolean"
+  | _ -> Error (key ^ " is not a boolean")
 ;;
 
 let chosen_of_fields fields =
@@ -250,7 +253,10 @@ let leftover_of_json =
   | `Assoc fields ->
     let* left_volume = string_field "volume" fields in
     let* kind = leftover_kind_of_fields fields in
-    Ok { left_volume; kind }
+    let* origin_gone =
+      later_field "origin_gone" ~absent:false ~of_json:(bool_of_json "origin_gone") fields
+    in
+    Ok { left_volume; kind; origin_gone }
   | _ -> Error "a leftover is not an object"
 ;;
 
@@ -268,7 +274,8 @@ let of_json =
       later_field "copying_to" ~absent:None ~of_json:copying_to_of_json fields
     in
     let* copy_while_working =
-      later_field "copy_while_working" ~absent:false ~of_json:copy_while_working_of_json fields
+      later_field "copy_while_working" ~absent:false
+        ~of_json:(bool_of_json "copy_while_working") fields
     in
     let* leaving = later_field "leaving" ~absent:None ~of_json:leaving_of_json fields in
     let* chosen = later_field "chosen" ~absent:None ~of_json:chosen_of_json fields in
@@ -368,7 +375,7 @@ let path_of_volume ~base_path record ~volume =
 let without volume = List.filter (fun row -> not (String.equal row.left_volume volume))
 
 let with_leftover leftovers ~volume ~kind =
-  without volume leftovers @ [ { left_volume = volume; kind } ]
+  without volume leftovers @ [ { left_volume = volume; kind; origin_gone = false } ]
 ;;
 
 let names record ~volume =
@@ -401,7 +408,7 @@ let written_by_first_version = function
 let after_first_version ~legacy_work ~kept written =
   let used_row = function
     | Some { volume; _ } when not (String.equal volume legacy_work) ->
-      [ { left_volume = volume; kind = Superseded } ]
+      [ { left_volume = volume; kind = Superseded; origin_gone = false } ]
     | Some _ | None -> []
   in
   let adding record rows =
@@ -424,7 +431,9 @@ let after_first_version ~legacy_work ~kept written =
   else (
     let copying =
       Option.to_list
-        (Option.map (fun volume -> { left_volume = volume; kind = Partial_copy }) kept.copying_to)
+        (Option.map
+           (fun volume -> { left_volume = volume; kind = Partial_copy; origin_gone = false })
+           kept.copying_to)
     in
     (* It writes a partial copy back as one that was used. *)
     let is_partial volume =
@@ -523,7 +532,7 @@ let left_by_removed_keeper record ~volume =
   | None -> false
   | Some { leftovers; _ } ->
     List.exists
-      (fun { left_volume; kind } ->
+      (fun { left_volume; kind; _ } ->
          match kind with
          | Removed_keeper_legacy -> String.equal left_volume volume
          | Superseded | Partial_copy -> false)
@@ -560,7 +569,7 @@ let partial_copies = function
   | Some { copying_to; leftovers; _ } ->
     let left =
       List.filter_map
-        (fun { left_volume; kind } ->
+        (fun { left_volume; kind; _ } ->
            match kind with
            | Partial_copy -> Some left_volume
            | Superseded | Removed_keeper_legacy -> None)
@@ -776,6 +785,17 @@ let switching ~base_path ~created_at ~source ~volume ~legacy_work ~at record =
 
 let deleted ~volume =
   Option.map (fun record -> { record with leftovers = without volume record.leftovers })
+;;
+
+let origin_gone ~volume =
+  Option.map (fun record ->
+    { record with
+      leftovers =
+        List.map
+          (fun row ->
+             if String.equal row.left_volume volume then { row with origin_gone = true } else row)
+          record.leftovers
+    })
 ;;
 
 let left ~volume =

@@ -26,6 +26,7 @@ type machine =
   ; mutable keeps : string list  (** Volumes whose deletion fails. *)
   ; mutable deleted : string list
   ; mutable read_on : string list
+  ; mutable keepers : string list  (** Those this workspace has. *)
   }
 
 let strings values = `List (List.map (fun value -> `String value) values)
@@ -101,15 +102,21 @@ let with_machine ~volumes check =
          ; keeps = []
          ; deleted = []
          ; read_on = []
+         ; keepers = []
          })
 ;;
 
+let keeper_here machine keeper_name = Ok (List.mem keeper_name machine.keepers)
+
 let read ~base_path machine =
-  ok (Removal.read ~run:(run machine) ~timeout_sec:5.0 ~base_path ~image:"image")
+  ok
+    (Removal.read ~run:(run machine) ~timeout_sec:5.0 ~base_path ~image:"image"
+       ~keeper_here:(keeper_here machine))
 ;;
 
 let delete ~base_path machine volumes =
-  Removal.delete ~run:(run machine) ~timeout_sec:5.0 ~base_path ~image:"image" ~volumes
+  Removal.delete ~run:(run machine) ~timeout_sec:5.0 ~base_path ~image:"image"
+    ~keeper_here:(keeper_here machine) ~volumes
   |> List.map (fun (volume, outcome) ->
     ( volume
     , match outcome with
@@ -142,6 +149,8 @@ let test_only_what_is_named_is_deleted () =
        Alcotest.check names "all three may go" [ work "alice"; build "alice"; work "bob" ]
          (choosable (read ~base_path machine));
        Alcotest.check names "reading deletes nothing" [] machine.deleted;
+       Alcotest.check outcomes "the build volume would be left alone" [ work "alice", "held" ]
+         (delete ~base_path machine [ work "alice" ]);
        Alcotest.check outcomes "the named ones, the build volume first"
          [ build "alice", "deleted"; work "alice", "deleted"; "not-masc", "not listed" ]
          (delete ~base_path machine [ work "alice"; "not-masc"; build "alice" ]);
@@ -200,7 +209,7 @@ let test_a_workspace_that_is_gone () =
        machine.left <- [ base_path ];
        let say workspace =
          Removal.workspace_is_gone ~run:(run machine) ~timeout_sec:5.0 ~base_path ~image:"image"
-           ~volume:(work "alice") ~workspace ~at:created_at
+           ~keeper_here:(keeper_here machine) ~volume:(work "alice") ~workspace ~at:created_at
        in
        Alcotest.(check bool) "not one whose folder is there" true (Result.is_error (say other));
        Alcotest.(check bool) "nor one the volume does not name" true
@@ -209,6 +218,47 @@ let test_a_workspace_that_is_gone () =
        ok (say gone);
        Alcotest.check names "written on the volume" [ gone; base_path ] machine.left;
        Alcotest.check outcomes "the other one still holds it" [ work "alice", "held" ]
+         (delete ~base_path machine [ work "alice" ]))
+;;
+
+(* The folder moved here from [gone], where its disk may only be missing. *)
+let test_a_leftover_made_elsewhere () =
+  with_machine
+    ~volumes:(fun ~base_path:_ -> [])
+    (fun ~base_path ~other ~gone machine ->
+       let first = own ~base_path:other "alice" in
+       note ~base_path:other ~keeper_name:"alice" first;
+       Unix.rename other gone;
+       Unix.rmdir base_path;
+       Unix.rename gone base_path;
+       Masc.Keeper_fs.clear_dir_cache ();
+       note ~base_path ~keeper_name:"alice" (own ~base_path "alice");
+       machine.volumes <- [ first; own ~base_path "alice" ];
+       let delete () = delete ~base_path machine [ first ] in
+       Alcotest.check outcomes "nothing is at the path it was made at" [ first, "held" ] (delete ());
+       let say workspace =
+         Removal.workspace_is_gone ~run:(run machine) ~timeout_sec:5.0 ~base_path ~image:"image"
+           ~keeper_here:(keeper_here machine) ~volume:first ~workspace ~at:created_at
+       in
+       Alcotest.(check bool) "another path does not free it" true (Result.is_error (say gone));
+       ok (say other);
+       Alcotest.check outcomes "the operator says that path is gone" [ first, "deleted" ]
+         (delete ());
+       Alcotest.check names "the one in use stays" [ own ~base_path "alice" ] machine.volumes)
+;;
+
+let test_a_keeper_here_may_start_on_it () =
+  with_machine
+    ~volumes:(fun ~base_path:_ -> [ work "alice" ])
+    (fun ~base_path ~other ~gone:_ machine ->
+       machine.claimed <- [ other ];
+       machine.left <- [ other ];
+       machine.keepers <- [ "alice" ];
+       Alcotest.check outcomes "this workspace has a Keeper that did not start yet"
+         [ work "alice", "held" ]
+         (delete ~base_path machine [ work "alice" ]);
+       machine.keepers <- [];
+       Alcotest.check outcomes "it has none" [ work "alice", "deleted" ]
          (delete ~base_path machine [ work "alice" ]))
 ;;
 
@@ -323,6 +373,9 @@ let () =
         ; Alcotest.test_case "a leftover leaves the record" `Quick
             test_a_leftover_leaves_the_record
         ; Alcotest.test_case "a workspace that is gone" `Quick test_a_workspace_that_is_gone
+        ; Alcotest.test_case "a leftover made elsewhere" `Quick test_a_leftover_made_elsewhere
+        ; Alcotest.test_case "a Keeper here may start on it" `Quick
+            test_a_keeper_here_may_start_on_it
         ; Alcotest.test_case "what another workspace says" `Quick
             test_what_another_workspace_says
         ; Alcotest.test_case "a record that cannot be read" `Quick

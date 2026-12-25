@@ -547,6 +547,26 @@ let validate_turn ?(dynamic_tools = []) ~thread ~cwd config ~prompt ~images =
   |> Result.map (fun _ -> ())
 ;;
 
+(* The windows belong to the account the turn runs on, whoever asked for the
+   turn. *)
+let recording_usage ~account on_stream_event =
+  let scope =
+    Runtime_quota_window.scope_of_codex_home
+      (Some (Runtime_official_account.home (Runtime_account_access.account account)))
+  in
+  Some
+    (fun event ->
+      (match event with
+       | Runtime_codex_turn.Usage_windows_reported report ->
+         Runtime_provider_usage_window.record ~scope ~observed_at:(Time_compat.now ()) report
+       | Turn_started _ | Text_delta _ | Thinking_delta _ | Text_completed _
+       | Thinking_completed _ | Media_output _ | Dynamic_tool_started _
+       | Dynamic_tool_finished _ | Tool_delivery_closed _ | Native_tool_started _
+       | Native_tool_finished _ | Native_tool_progress _ | Compaction_observed
+       | Elicitation_cancelled _ | Usage_reported _ | Turn_finished _ -> ());
+      Option.iter (fun observe -> observe event) on_stream_event)
+;;
+
 let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undelivered_tool_result = fun _ -> Error "No durable owner is configured for the undelivered tool result") ?(on_tool_response_confirmed = fun ~call_id:_ -> ()) ?reasoning_effort ~thread ~mgr ~clock ~cwd
     ?(history = [])
     ?(developer_context = [])
@@ -559,6 +579,7 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
     ?(on_turn_starting = fun ~thread_id:_ -> Ok ())
     ?(on_turn_started = fun ~thread_id:_ ~turn_id:_ -> Ok ()) ?on_stream_event
     ~account config ~prompt ~images =
+  let on_stream_event = recording_usage ~account on_stream_event in
   (* A complete [turn/start] write already makes a later timeout ambiguous:
      the upstream may accept and execute it without returning an acknowledgement.
      The legacy [turn_accepted] flag is this conservative dispatch fence, not

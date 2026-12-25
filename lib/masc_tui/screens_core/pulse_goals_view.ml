@@ -142,7 +142,7 @@ let render_goals_and_scorecard_panel grid ~cache ~(rect : Rect.t)
             (Say.make ~ko:("상위: " ^ top_c) ~en:("Top: " ^ top_c))
       in
       let vel_line =
-        match Pulse_hero_view.latest_velocity_pair model with
+        match Pulse_hero_cells.latest_velocity model with
         | Some (u, d) ->
             Printf.sprintf "%s %s %s %s"
               (Glyph.to_utf8 Glyph.Delta_up)

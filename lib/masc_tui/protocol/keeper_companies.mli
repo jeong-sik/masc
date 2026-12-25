@@ -46,7 +46,3 @@ val group_by_company :
     enriched with infra mix, 24h turn counts, 24h USD cost rollup, and
     aggregated 24h sparkline. Named groups sort alphabetically with ["Other"]
     last. *)
-
-val count_companies : Wire_keepers_roster.keeper_summary list -> int
-(** Count distinct company groups produced by {!group_by_company} without
-    sorting members or aggregating sparklines/costs. *)

@@ -19,11 +19,6 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         ~rows:(Cell_grid.rows grid)
     in
     let groups = Pulse_companies_view.company_groups_for_pulse model in
-    let sc = Pulse_scorecard.effective_scorecard model in
-    let hero =
-      Pulse_scorecard.pulse_hero_metrics_with ~company_count:(List.length groups)
-        ~scorecard:sc model
-    in
     let live_failing_keepers = Pulse_companies_view.live_failing_keepers_of_groups groups in
     let resting_keepers = Pulse_companies_view.resting_keepers_of_groups ~fleet:model.fleet groups in
     let gap_x = Layout.card_gap_x bp in
@@ -42,7 +37,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
       | Layout.Compact | Layout.Micro -> Int.min 3 work_r.h
     in
     let hero_r, below_hero = Rect.split_v work_r ~top_h:hero_h in
-    Pulse_hero_view.render_kpi_hero_band grid ~rect:hero_r ~theme ~model ~groups ~hero ~sc ~bp;
+    Pulse_hero_view.render_kpi_hero_band grid ~rect:hero_r ~theme ~model ~groups ~bp;
     let show_rt_strip =
       Pulse_runtime_view.has_pulse_runtime_strip model
       &&

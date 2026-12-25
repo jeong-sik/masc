@@ -388,8 +388,6 @@ let filtered_keepers t =
         matched
   | Nav.Fleet_personal -> matched
 
-let company_count t = Keeper_companies.count_companies (filter_matched_keepers t)
-
 let sandbox_profile_of ~keeper t =
   Fleet_state.String_map.find_opt keeper t.Fleet_state.sandbox_profiles
 

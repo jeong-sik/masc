@@ -74,19 +74,6 @@ let build_company_resolver (keepers : Wire_keepers_roster.keeper_summary list) =
             | Some _ | None -> "Other")
         | _, _ -> "Other")
 
-let count_companies (keepers : Wire_keepers_roster.keeper_summary list) =
-  match keepers with
-  | [] -> 0
-  | _ ->
-      let resolve_company = build_company_resolver keepers in
-      let seen : (string, unit) Hashtbl.t = Hashtbl.create 16 in
-      List.iter
-        (fun (k : Wire_keepers_roster.keeper_summary) ->
-          let comp = resolve_company k in
-          if not (Hashtbl.mem seen comp) then Hashtbl.add seen comp ())
-        keepers;
-      Hashtbl.length seen
-
 let group_by_company ?(attention = []) ?(sandbox_profiles = [])
     ?(keeper_costs_24h = []) ?now_unix ?(turn_pulses = []) keepers =
   let resolve_company = build_company_resolver keepers in

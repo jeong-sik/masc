@@ -103,6 +103,7 @@ type misc_operation =
   | Misc_gc
   | Misc_sandbox_volume_gc
   | Misc_sandbox_volume_choose_again
+  | Misc_sandbox_old_volumes
   | Misc_keeper_waiting_inventory
   | Misc_tool_help
   | Misc_web_fetch

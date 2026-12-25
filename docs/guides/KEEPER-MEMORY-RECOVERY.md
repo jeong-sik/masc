@@ -22,8 +22,8 @@ Keeper마다 Memory writer(`Librarian_writer`)가 하나 있다. 상태 이름�
 
 ## 관측 범위와 배포
 
-Memory writer의 상태와 `available_acts`는 `/health?full=1`의 `librarian` 섹션과
-GraphQL `worldMemory`의 `writers`에 나온다. Keeper별 Memory의 크기, 읽기 실패,
+Memory writer의 상태와 할 수 있는 조치는 `/health?full=1`의 `librarian` 섹션(`available_acts`)과
+GraphQL `worldMemory`의 `writers`(`availableActs`)에 나온다. Keeper별 Memory의 크기, 읽기 실패,
 경보는 GraphQL `keeperMemoryHealth`와 `keeperMemoryHealthFleet`으로 읽는다. 읽을 권한이
 있는 Keeper만 나온다. 서버·TUI·dashboard는 같은 버전으로 배포한다. 다른 모양의 응답을
 읽는 호환 경로는 없다.
@@ -153,12 +153,13 @@ JSON의 해당 필드가 `null`이 된다. 회상 문맥에는 `recorded=unavail
 
 건강 상태의 시간별 추세에서는 날짜를 표시할 수 없는 행의 증감량도 반영한다.
 그 행 자체는 그래프의 기준 시각이나 최근 성공 시각으로 쓰지 않는다. 삽입
-시각을 분류할 수 없는 사실이 하나라도 있으면 `age_bins`는 `null`이다.
+시각을 분류할 수 없는 사실이 하나라도 있으면 `ageBins`는 `null`이다.
 스냅샷에 있는 사실 수와 각 사실의 원본 시각은 유지한다.
 
 ## 건강 상태에서 시간별 기억 수 확인
 
-`facts_by_hour`에는 한 시간 동안 마지막으로 확인한 일반 기억 수가 들어간다.
+GraphQL `keeperMemoryHealth`의 `factsByHour`에는 한 시간 동안 마지막으로 확인한
+일반 기억 수가 들어간다.
 개인 기억을 포함해 파일 전체를 복원해야 할 때도 공개 집계에는 일반 기억만
 센다. 수량 0은 확인된 빈 상태다. 특정 시간대가 빠졌다면 그 시간에 쓰기가
 없었거나 수량과 시각을 함께 확인하지 못한 것이다.

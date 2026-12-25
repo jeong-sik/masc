@@ -43,9 +43,6 @@ type external_signal =
   | Sigterm
   | Sigint
 
-val external_signal_to_string : external_signal -> string
-(** Canonical wire name: ["SIGTERM"] or ["SIGINT"]. *)
-
 val external_signal_of_string_opt : string -> external_signal option
 (** Parse a canonical wire signal name (["SIGTERM"] or ["SIGINT"]) without a
     fallback. Returns [None] for any other input. *)

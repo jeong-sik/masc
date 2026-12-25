@@ -180,13 +180,161 @@ class Uninstall(unittest.TestCase):
         linked.mkdir()
         (linked / '.masc').symlink_to(self.base / '.masc', target_is_directory=True)
         kept_with_the_data = self.keep_outside(linked)
+        dry = self.run_installer('--uninstall', '--purge-data', '--base-path', str(linked), '--dry-run')
+        self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+        self.assertTrue(os.path.lexists(linked / '.masc'))
+        self.assertIn('can no longer start on the remaining data behind the link', dry.stdout)
+        for path in kept_with_the_data:
+            self.assertTrue(path.exists(), path)
+            self.assertIn(str(path), dry.stdout)
         result = self.run_installer('--uninstall', '--purge-data', '--base-path', str(linked))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(os.path.lexists(linked / '.masc'))
         self.assertEqual((self.base / '.masc' / 'operator-data').read_text(), 'keep')
+        self.assertIn('can no longer start on the remaining data behind the link', result.stdout)
         for path in kept_with_the_data:
             self.assertTrue(path.exists(), path)
             self.assertIn(str(path), result.stdout)
+        second = self.run_installer('--uninstall', '--purge-data', '--base-path', str(linked))
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertEqual((self.base / '.masc' / 'operator-data').read_text(), 'keep')
+        self.assertNotIn('can no longer start on the remaining data behind the link', second.stdout)
+        for path in kept_with_the_data:
+            self.assertFalse(path.exists(), path)
+
+    def test_purge_rejects_newline_in_base_path(self):
+        self.install_layout()
+        neighbor = self.root / 'neighbor'
+        (neighbor / '.masc').mkdir(parents=True)
+        (neighbor / '.masc' / 'operator-data').write_text('keep')
+        neighbor_kept = self.keep_outside(neighbor)
+        trailing = Path(str(neighbor) + '\n')
+        (trailing / '.masc').mkdir(parents=True)
+        embedded = self.root / 'line1\nline2'
+        (embedded / '.masc').mkdir(parents=True)
+        for bad, extra in ((str(trailing), ()), (str(trailing), ('--dry-run',)),
+                           (str(embedded), ()), ('\n' + str(neighbor), ())):
+            with self.subTest(bad=bad, extra=extra):
+                result = self.run_installer('--uninstall', '--purge-data', '--base-path', bad, *extra)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('newline', result.stderr)
+        self.assertTrue(os.path.lexists(self.prefix / 'masc'))
+        self.assertEqual((neighbor / '.masc' / 'operator-data').read_text(), 'keep')
+        self.assertTrue((trailing / '.masc').is_dir())
+        self.assertTrue((embedded / '.masc').is_dir())
+        for path in neighbor_kept:
+            self.assertTrue(path.exists(), path)
+        # Even a symlink without a newline in its own name pointing to a
+        # trailing-newline directory must never collapse onto neighbor's config.
+        alias_to_trailing = self.root / 'alias-to-trailing'
+        alias_to_trailing.symlink_to(trailing, target_is_directory=True)
+        via_link = self.run_installer(
+            '--uninstall', '--purge-data', '--base-path', str(alias_to_trailing))
+        self.assertEqual(via_link.returncode, 0, via_link.stdout + via_link.stderr)
+        self.assertEqual((neighbor / '.masc' / 'operator-data').read_text(), 'keep')
+        for path in neighbor_kept:
+            self.assertTrue(path.exists(), path)
+
+    def test_purge_rejects_dotdot_across_symlink_and_allows_matching_dotdot(self):
+        self.install_layout()
+        lex_dir = self.root / 'a'
+        real_dir = self.root / 'real'
+        (lex_dir / '.masc').mkdir(parents=True)
+        (lex_dir / '.masc' / 'operator-data').write_text('keep-a')
+        (real_dir / '.masc').mkdir(parents=True)
+        (real_dir / '.masc' / 'operator-data').write_text('keep-real')
+        (real_dir / 'sub').mkdir()
+        (lex_dir / 'link').symlink_to(real_dir / 'sub', target_is_directory=True)
+        lex_kept = self.keep_outside(lex_dir)
+        real_kept = self.keep_outside(real_dir)
+        linked_ws = self.root / 'linked-dotdot'
+        linked_ws.mkdir()
+        (linked_ws / '.masc').symlink_to(real_dir / '.masc', target_is_directory=True)
+        for bad, extra in (
+            (str(lex_dir / 'link' / '..'), ()),
+            (str(lex_dir / 'link' / '..'), ('--dry-run',)),
+            (str(lex_dir / 'link' / '..' / '.masc'), ()),
+            (str(linked_ws / '.masc' / '..'), ()),
+            (str(lex_dir / 'missing' / '..'), ()),
+        ):
+            with self.subTest(bad=bad, extra=extra):
+                result = self.run_installer('--uninstall', '--purge-data', '--base-path', bad, *extra)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('real workspace path', result.stderr)
+        # Even after .masc is already absent on both sides, link/../.masc must still refuse.
+        shutil.rmtree(lex_dir / '.masc')
+        shutil.rmtree(real_dir / '.masc')
+        absent_refused = self.run_installer(
+            '--uninstall', '--purge-data', '--base-path', str(lex_dir / 'link' / '..' / '.masc'))
+        self.assertNotEqual(absent_refused.returncode, 0)
+        self.assertIn('real workspace path', absent_refused.stderr)
+        self.assertTrue(os.path.lexists(self.prefix / 'masc'))
+        for path in (*lex_kept, *real_kept):
+            self.assertTrue(path.exists(), path)
+        # Legitimate `..` across real directories (including macOS /var -> /private/var)
+        # resolves identically lexically and physically and is allowed.
+        sibling = self.root / 'sibling'
+        sibling.mkdir()
+        base_kept = self.keep_outside(self.base)
+        ok_path = str(sibling) + '/../workspace'
+        ok = self.run_installer('--uninstall', '--purge-data', '--base-path', ok_path)
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        self.assertFalse((self.base / '.masc').exists())
+        for path in base_kept:
+            self.assertFalse(path.exists(), path)
+        # A directory whose name merely contains `..` (not a `..` segment) is allowed.
+        dotted = self.root / 'ws..v2'
+        (dotted / '.masc').mkdir(parents=True)
+        dotted_kept = self.keep_outside(dotted)
+        dotted_ok = self.run_installer('--uninstall', '--purge-data', '--base-path', str(dotted))
+        self.assertEqual(dotted_ok.returncode, 0, dotted_ok.stdout + dotted_ok.stderr)
+        self.assertFalse((dotted / '.masc').exists())
+        for path in dotted_kept:
+            self.assertFalse(path.exists(), path)
+        # Real workspace/.masc/.. (where .masc is a real directory) resolves
+        # identically lexically and physically and is allowed.
+        real_dotmasc = self.root / 'real-dotmasc'
+        (real_dotmasc / '.masc').mkdir(parents=True)
+        real_dotmasc_kept = self.keep_outside(real_dotmasc)
+        dotmasc_ok = self.run_installer(
+            '--uninstall', '--purge-data', '--base-path', str(real_dotmasc / '.masc' / '..'))
+        self.assertEqual(dotmasc_ok.returncode, 0, dotmasc_ok.stdout + dotmasc_ok.stderr)
+        self.assertFalse((real_dotmasc / '.masc').exists())
+        for path in real_dotmasc_kept:
+            self.assertFalse(path.exists(), path)
+        # On macOS, /tmp -> /private/tmp and /System/Volumes/Data with real-dir `..` still match,
+        # whereas /tmp/.. crosses the /tmp -> /private/tmp symlink and must be refused.
+        if Path('/private/tmp').is_dir() and Path('/tmp').is_symlink():
+            tmp_up = self.run_installer('--uninstall', '--purge-data', '--base-path', '/tmp/..', '--dry-run')
+            self.assertNotEqual(tmp_up.returncode, 0)
+            self.assertIn('real workspace path', tmp_up.stderr)
+            with tempfile.TemporaryDirectory(prefix='masc-tmp-dotdot-', dir='/tmp') as tmp_root:
+                tmp_ws = Path(tmp_root) / 'ws'
+                tmp_sub = Path(tmp_root) / 'sub'
+                (tmp_ws / '.masc').mkdir(parents=True)
+                tmp_sub.mkdir()
+                tmp_kept = self.keep_outside(tmp_ws)
+                tmp_ok = self.run_installer('--uninstall', '--purge-data', '--base-path',
+                                            str(tmp_sub) + '/../ws')
+                self.assertEqual(tmp_ok.returncode, 0, tmp_ok.stdout + tmp_ok.stderr)
+                self.assertFalse((tmp_ws / '.masc').exists())
+                for path in tmp_kept:
+                    self.assertFalse(path.exists(), path)
+        data_vol = Path('/System/Volumes/Data')
+        if data_vol.is_dir():
+            dv_ws = self.root / 'dv-ws'
+            dv_sub = self.root / 'dv-sub'
+            (dv_ws / '.masc').mkdir(parents=True)
+            dv_sub.mkdir()
+            dv_long_sub = Path(str(data_vol) + os.path.realpath(dv_sub))
+            if dv_long_sub.is_dir():
+                dv_kept = self.keep_outside(dv_ws)
+                dv_ok = self.run_installer('--uninstall', '--purge-data', '--base-path',
+                                           str(dv_long_sub) + '/../dv-ws')
+                self.assertEqual(dv_ok.returncode, 0, dv_ok.stdout + dv_ok.stderr)
+                self.assertFalse((dv_ws / '.masc').exists())
+                for path in dv_kept:
+                    self.assertFalse(path.exists(), path)
 
     def test_purge_removes_record_for_equivalent_workspace_paths(self):
         record = self.root / '.config/masc/default-base-path'

@@ -21,8 +21,9 @@ type t = {
   ran : record list;
       (** The records of the instances this process ran at the reading. They
           are in none of the lists above. *)
-  cleaned : Lane_addon_inventory.String_set.t;
-      (** The instances whose cleanup this process was running at the reading. *)
+  beside : Lane_addon_inventory.String_set.t;
+      (** The instances this process ran when the reading began, and those
+          whose cleanup it was running when the reading began or ended. *)
 }
 
 val none : t
@@ -39,8 +40,8 @@ val of_declaration : Lane_addon_instance.manager -> t -> string -> record list
     run now. One that ran at the reading and has ended since is among them: who
     may read what it leaves is in its record, though its state is an old one. *)
 
-val cleanup_ended : Lane_addon_instance.manager -> t -> (string * Yojson.Safe.t) list -> bool
-(** Whether the cleanup of this record was running at the reading and is over
-    now. The record then holds a state from before the cleanup ended, and
+val ended_beside : Lane_addon_instance.manager -> t -> (string * Yojson.Safe.t) list -> bool
+(** Whether the worker or the cleanup of this record ended while the store was
+    read or since. The record may then hold a state from before that end, and
     cleaning it up again would write that state over the outcome. The next
     pass reads the outcome. *)

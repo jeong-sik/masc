@@ -129,7 +129,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
           let path = Option.fold ~none:directory ~some:(fun o -> o.Lane_addon_retained_binding.source_path) e.Lane_addon_instance.configuration in
           add_issue path message in
     let retire_past sw (owner, fields) =
-      if record_waiting fields || Lane_addon_pass_records.cleanup_ended m records fields then () else
+      if record_waiting fields || Lane_addon_pass_records.ended_beside m records fields then () else
       match Lane_addon_retained_cleanup.historical_detach ~sw m fields with
       | Ok _ -> () | Error message -> add_issue ~id:owner.Lane_addon_retained_binding.id owner.Lane_addon_retained_binding.source_path message in
     (* Containers a dead server left behind are found by their labels, not by

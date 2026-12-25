@@ -11,18 +11,18 @@ type t = {
   unfinished : record list;
   past : record list String_map.t;
   ran : record list;
-  cleaned : String_set.t;
+  beside : String_set.t;
 }
 
 let none = { removal = Lane_addon_superseded_removal.no_removal; faults = []; runtimes = [];
-  unfinished = []; past = String_map.empty; ran = []; cleaned = String_set.empty }
+  unfinished = []; past = String_map.empty; ran = []; beside = String_set.empty }
 
 let runtime_of_record (_, fields) =
   Option.bind (List.assoc_opt "package" fields) (fun json ->
     (let* package = Lane_addon_json.object_ json in Lane_addon_retained_binding.retained_runtime package)
     |> Result.to_option |> Option.join)
 
-let of_reading ~now ~(held : Lane_addon_inventory.held) ~folders (reading : Lane_addon_retained_binding.retained_reading) =
+let of_reading ~now ~(before : Lane_addon_inventory.held) ~(held : Lane_addon_inventory.held) ~folders (reading : Lane_addon_retained_binding.retained_reading) =
   let superseded = Lane_addon_superseded_removal.superseded_count ~now ~held reading in
   let ran, past = List.partition (Lane_addon_inventory.is_running held) reading.readable in
   let owned = List.filter_map (fun (binding : Lane_addon_retained_binding.retained_binding) ->
@@ -36,12 +36,13 @@ let of_reading ~now ~(held : Lane_addon_inventory.held) ~folders (reading : Lane
     past = List.fold_left (fun by_id (((owner : Lane_addon_retained_binding.configuration_owner), _) as record) ->
       String_map.add_to_list owner.id record by_id) String_map.empty (List.rev past);
     ran = owned ran;
-    cleaned = held.recovering }
+    beside = List.fold_left String_set.union before.running [before.recovering; held.recovering] }
 
 let read m ~folders =
+  let before = Lane_addon_inventory.held m in
   let* reading = Lane_addon_inventory.read_retained_bindings m in
   let held = Lane_addon_inventory.held m and now = Time_compat.now () in
-  Ok (Lane_addon_instance.offload (fun () -> of_reading ~now ~held ~folders reading))
+  Ok (Lane_addon_instance.offload (fun () -> of_reading ~now ~before ~held ~folders reading))
 
 let of_declaration m t id =
   let ended fields = match Lane_addon_json.text fields "instance_id" with
@@ -51,7 +52,8 @@ let of_declaration m t id =
   @ List.filter (fun ((owner : Lane_addon_retained_binding.configuration_owner), fields) ->
       String.equal owner.id id && ended fields) t.ran
 
-let cleanup_ended m t fields =
+let ended_beside m t fields =
   match Lane_addon_json.text fields "instance_id" with
-  | Ok id -> String_set.mem id t.cleaned && not (Hashtbl.mem m.Lane_addon_instance.recovering id)
+  | Ok id -> String_set.mem id t.beside
+      && not (Hashtbl.mem m.Lane_addon_instance.entries id || Hashtbl.mem m.Lane_addon_instance.recovering id)
   | Error _ -> false

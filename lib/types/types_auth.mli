@@ -197,12 +197,13 @@ val permission_of_string : string -> permission option
     including a different letter case. *)
 
 val permissions_for_role : agent_role -> permission list
-(** [Worker] permissions exclude [CanInit] / [CanReset] / [CanAdmin].
+(** Every permission {!has_permission} gives the role, in declaration order.
+    [Worker] permissions exclude [CanInit] / [CanReset] / [CanAdmin].
     [Admin] adds those three to the [Worker] set. Both
     hold [CanPlayMachine]. [Player] holds only [CanPlayMachine]. *)
 
 val has_permission : agent_role -> permission -> bool
-(** [has_permission role p] is [List.mem p (permissions_for_role role)]. *)
+(** Whether [role] holds [p]. The one place that says so. *)
 
 (** {1 Rate-limit role multipliers} *)
 

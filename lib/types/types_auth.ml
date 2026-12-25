@@ -309,36 +309,10 @@ let permission_of_string raw =
     (fun permission -> String.equal (permission_to_string permission) raw)
     all_of_permission
 
-(** Get permissions for a role *)
-let permissions_for_role = function
-  | Worker -> [
-      CanReadState;
-      CanAddTask; CanClaimTask; CanCompleteTask;
-      CanBroadcast;
-      CanVote;
-      CanPlayMachine;
-    ]
-  | Admin -> [
-      CanInit; CanReset;
-      CanReadState;
-      CanAddTask; CanClaimTask; CanCompleteTask;
-      CanBroadcast;
-      CanVote; CanAdmin;
-      CanPlayMachine;
-    ]
-  | Player -> [ CanPlayMachine ]
-
-(* Direct (role, permission) variant match — O(1), no per-call list
-   allocation.  Hot path: the dispatcher's permission check runs this on
-   every protected operation.
-   The previous [List.mem permission (permissions_for_role role)] form
-   built a fresh 12-element (Worker) / 15-element (Admin) list each
-   call.
-
-   Parallel to [permissions_for_role]: both forms are compiler-checked
-   exhaustive against the [permission] variant, so adding a new
-   constructor breaks both at compile time rather than letting one
-   silently fall through to a default. *)
+(* What each role may do. The dispatcher runs this on every protected
+   operation, so it matches the two variants and allocates nothing. No case is
+   a wildcard over permissions but Admin's, so a new constructor does not
+   compile until each other role is given an answer. *)
 let has_permission role permission =
   match role, permission with
   | Admin, _ -> true
@@ -348,6 +322,8 @@ let has_permission role permission =
   | Player, CanPlayMachine -> true
   | Player, ( CanInit | CanReset | CanReadState | CanAddTask | CanClaimTask
             | CanCompleteTask | CanBroadcast | CanVote | CanAdmin ) -> false
+
+let permissions_for_role role = List.filter (has_permission role) all_of_permission
 
 (* ============================================ *)
 (* Rate limit role integration                  *)

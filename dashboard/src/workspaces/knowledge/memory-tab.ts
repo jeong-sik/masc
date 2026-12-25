@@ -140,8 +140,6 @@ function rememberRelationRevision(event: WorldMemoryChronicleEvent): WorldMemory
 
 const EMPTY_WORLD_EDGES: readonly WorldMemoryEdge[] = []
 
-const DIFF_WORDS = { added: '추가', updated: '수정', retracted: '철회' } as const
-
 const MEMORY_FLOW_SERIES: readonly UPlotSeriesSpec[] = [
   { label: '추가 ▲', colorToken: '--ok-fg', width: 1.75, fillAlpha: 0.14 },
   { label: '철회 ▼', colorToken: '--err-fg', width: 1.75, fillAlpha: 0.12 },
@@ -668,7 +666,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
   useShortcutSearchTarget(memoryRootRef)
   const visibleSection = world === null ? 'diff' : section
   const sectionTabs = useManualTabs(visibleSection)
-  const [diffSubTab, setDiffSubTab] = useState<keyof typeof DIFF_WORDS>('added')
+  const [diffSubTab, setDiffSubTab] = useState<'added' | 'updated' | 'retracted'>('added')
   const [brushRange, setBrushRange] = useState<UPlotBrushRange | null>(null)
   const [graphScope, setGraphScope] = useState(emptyWorldMemoryScope)
   const [keeperComparison, setKeeperComparison] = useState<WorldMemoryKeeperComparisonState | null>(null)
@@ -1245,7 +1243,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const claimColumns = useMemo<readonly DataTableColumn<WorldClaimRow>[]>(() => [
     {
       id: 'claim',
-      header: '기억',
+      header: 'Claim',
       sortable: true,
       sortValue: (r) => r.claim,
       cell: (r) => html`
@@ -1285,8 +1283,8 @@ export function MemoryTab(props: WorkspaceViewProps) {
       id: 'sourceBound',
       header: '근거 유형',
       cell: (r) => r.hasSourceBound
-        ? html`<span className="kn-badge kn-badge--ok">파일에 묶임</span>`
-        : html`<span className="kn-badge kn-badge--idle">일반</span>`,
+        ? html`<span className="kn-badge kn-badge--ok">Source-Bound</span>`
+        : html`<span className="kn-badge kn-badge--idle">Ordinary</span>`,
     },
     {
       id: 'keepers',
@@ -1573,7 +1571,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
         <div className="ov-kpis wm-totals">
           ${world && html`
             <div className="ov-kpi">
-              <div className="ov-kpi-k">기억</div>
+              <div className="ov-kpi-k">Claims</div>
               <div className="ov-kpi-v">${world.ledgerState === 'missing' ? '없음' : String(world.claimsCount)}</div>
             </div>
             <div className="ov-kpi">
@@ -1588,7 +1586,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
             </div>
           </div>
           <div className="ov-kpi">
-            <div className="ov-kpi-k">꺼내 쓴 정도 (자주/가끔/드물게/안 씀)</div>
+            <div className="ov-kpi-k">꺼내 쓴 정도 (최근·자주/가끔/뜸하게/안 씀)</div>
             <div className="ov-kpi-v kn-kpi-compact">
               ${formatObserved(diffObs, ({ retrievalHeat }) => retrievalHeat
                 ? `${retrievalHeat.hot}/${retrievalHeat.warm}/${retrievalHeat.cold}/${retrievalHeat.neverRetrieved}`
@@ -1646,7 +1644,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
         <div className="kn-chips" ...${sectionTabs.list} aria-label="공유 기억 상세 섹션">
           ${world && html`
             <button type="button" ...${sectionTabs.tab('claims')} className="btn-ghost btn-sm" onClick=${() => setSection('claims')}>
-              기억 <span className="kn-count">${world.claims.length}</span>
+              Claims <span className="kn-count">${world.claims.length}</span>
             </button>
             <button type="button" ...${sectionTabs.tab('posts')} className="btn-ghost btn-sm" onClick=${() => setSection('posts')}>
               같은 Board 글
@@ -1659,7 +1657,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
             바뀐 기억 (${activeWin})
           </button>
           ${world && html`<button type="button" ...${sectionTabs.tab('writers')} className="btn-ghost btn-sm" onClick=${() => setSection('writers')}>
-            Librarian 상태 <span className="kn-count">${world.writers.length}</span>
+            Librarian Writers <span className="kn-count">${world.writers.length}</span>
           </button>`}
         </div>
 
@@ -1671,7 +1669,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
               className="ap-input"
               data-shortcut-search="true"
               aria-label="Claim 검색"
-              placeholder="기억 / 카테고리 / ID 검색…"
+              placeholder="Claim / 카테고리 / ID 검색…"
               value=${claimQuery}
               onInput=${(e: SyntheticEvent) => setClaimQuery((e.currentTarget as HTMLInputElement).value)}
               onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -1695,7 +1693,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
             columns=${claimColumns}
             getRowId=${(r: WorldClaimRow) => r.claimId}
             maxHeight="min(60svh, 34rem)"
-            caption="공유 기억 목록"
+            caption="공유 기억 Claims 목록"
             emptyLabel=${claimQuery.trim() !== '' ? '조건에 맞는 기억이 없습니다.' : '기록된 기억이 없습니다.'}
           />
         `}
@@ -1703,7 +1701,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
         ${world && visibleSection === 'posts' && html`<${BoardPostMemories} />`}
 
         ${world && visibleSection === 'conflicts' && html`
-          <div className="kn-stack-2" role="region" aria-label="충돌 비교">
+          <div className="kn-stack-2" role="region" aria-label="Side-by-Side Active Conflicts Inspector">
             <div className="kn-notice kn-notice--info" role="note">
               읽기 전용 충돌 검사기 (Read-Only): 현재 서버에는 공유 기억 충돌 해소 쓰기 API가 노출되어 있지 않습니다. 허위 해소 버튼을 제공하지 않으며, 각 Keeper의 원천 사실과 경합 주장을 나란히 비교할 수 있습니다.
             </div>
@@ -1737,22 +1735,22 @@ export function MemoryTab(props: WorkspaceViewProps) {
         `}
 
         ${visibleSection === 'diff' && html`
-          <section className="kn-section" aria-label="바뀐 기억">
+          <section className="kn-section" aria-label="Temporal Memory Diff">
             <div className="kn-toolbar">
-              <div className="kn-chips" role="group" aria-label="바뀐 종류">
+              <div className="kn-chips" role="group" aria-label="Diff 유형">
                 <button type="button" className="btn-ghost btn-sm" aria-pressed=${diffSubTab === 'added'} onClick=${() => setDiffSubTab('added')}>
-                  ${DIFF_WORDS.added} <span className="kn-count">${diffData ? diffData.counts.added : '—'}</span>
+                  Added <span className="kn-count">${diffData ? diffData.counts.added : '—'}</span>
                 </button>
                 <button type="button" className="btn-ghost btn-sm" aria-pressed=${diffSubTab === 'updated'} onClick=${() => setDiffSubTab('updated')}>
-                  ${DIFF_WORDS.updated} <span className="kn-count">${diffData ? diffData.counts.updated : '—'}</span>
+                  Updated <span className="kn-count">${diffData ? diffData.counts.updated : '—'}</span>
                 </button>
                 <button type="button" className="btn-ghost btn-sm" aria-pressed=${diffSubTab === 'retracted'} onClick=${() => setDiffSubTab('retracted')}>
-                  ${DIFF_WORDS.retracted} <span className="kn-count">${diffData ? diffData.counts.retracted : '—'}</span>
+                  Retracted <span className="kn-count">${diffData ? diffData.counts.retracted : '—'}</span>
                 </button>
               </div>
               ${diffData && (diffData.counts.incompleteBatches > 0 || diffData.counts.abortedBatches > 0) && html`
                 <span className="kn-badge kn-badge--warn">
-                  끝나지 않은 묶음 ${diffData.counts.incompleteBatches} · 멈춘 묶음 ${diffData.counts.abortedBatches}
+                  Incomplete: ${diffData.counts.incompleteBatches} · Aborted: ${diffData.counts.abortedBatches}
                 </span>
               `}
             </div>
@@ -1763,7 +1761,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
               </div>
             `}
             ${diffData !== null && (activeDiffEntries.length === 0
-              ? html`<span className="dtable-absent">${activeWin} 동안 ${DIFF_WORDS[diffSubTab]}된 기억이 없습니다.</span>`
+              ? html`<span className="dtable-absent">${activeWin} 기간 내 ${diffSubTab} 항목이 없습니다.</span>`
               : activeDiffEntries.map((item) => html`
                   <details key=${item.key} className="ap-disclosure" data-testid="memory-diff-entry">
                     <summary className="ap-disclosure-trigger">
@@ -1771,7 +1769,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
                       <span className="kn-chips">
                         ${item.authorKeeper && html`<${KeeperBadge} id=${item.authorKeeper} />`}
                         ${item.seq !== null && html`<span className="mono kn-sub-id">#${item.seq}</span>`}
-                        <span className="mono kn-sub-id">전/후</span>
+                        <span className="mono kn-sub-id">Before/After</span>
                       </span>
                     </summary>
                     <div className="ap-disclosure-body mg-diff-card">
@@ -1782,13 +1780,13 @@ export function MemoryTab(props: WorkspaceViewProps) {
                       <div className="mg-diff-grid">
                         ${item.beforeText && html`
                           <div className="mg-diff-pane mg-diff-pane--before">
-                            <span className="mg-diff-label">전</span>
+                            <span className="mg-diff-label">Before</span>
                             <p className="mg-diff-text">${item.beforeText}</p>
                           </div>
                         `}
                         ${item.afterText && html`
                           <div className="mg-diff-pane mg-diff-pane--after">
-                            <span className="mg-diff-label">후</span>
+                            <span className="mg-diff-label">After</span>
                             <p className="mg-diff-text">${item.afterText}</p>
                           </div>
                         `}
@@ -1806,15 +1804,15 @@ export function MemoryTab(props: WorkspaceViewProps) {
         `}
 
         ${world && visibleSection === 'writers' && html`
-          <section className="kn-section" aria-label="Librarian 상태 및 복구">
+          <section className="kn-section" aria-label="Librarian Writers 상태 및 복구">
             <div className="kn-section-head">
-              <h3 className="kn-section-title">Librarian 상태 · 메모리 복구</h3>
+              <h3 className="kn-section-title">Librarian Writer 상태 · 메모리 복구</h3>
               <div className="kn-chips">
                 <span className=${`kn-badge ${world.writersMode === 'running' ? 'kn-badge--ok' : 'kn-badge--idle'}`}>
                   ${world.writersMode === 'running' ? '도는 중' : '이 서버에서 돌지 않음'}
                 </span>
-                <span className="kn-badge kn-badge--err">오류 ${world.writersErrorCount}</span>
-                <span className="kn-badge kn-badge--warn">경고 ${world.writersWarnCount}</span>
+                <span className="kn-badge kn-badge--err">Errors: ${world.writersErrorCount}</span>
+                <span className="kn-badge kn-badge--warn">Warns: ${world.writersWarnCount}</span>
               </div>
             </div>
 

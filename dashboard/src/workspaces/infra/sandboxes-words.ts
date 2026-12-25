@@ -69,11 +69,6 @@ const PROBE_WORDS: Record<ProbeKind, Wording> = {
   error: { text: '측정 실패', tone: 'bad' },
 }
 
-/** The word for a probe kind as the wire spells it; the kind itself where it has none. */
-export function probeKindWord(kind: string): string {
-  return Object.hasOwn(PROBE_WORDS, kind) ? PROBE_WORDS[kind as ProbeKind].text : kind
-}
-
 export function probeWord(probe: ProbeState): Word {
   return wordOf(probe.kind, PROBE_WORDS, `측정 상태 ${NOT_REPORTED}`)
 }

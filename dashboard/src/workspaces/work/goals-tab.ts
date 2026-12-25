@@ -1278,10 +1278,10 @@ export function GoalsTab(props: GoalsTabProps) {
           <section className="wk-section" aria-label="측정 절차 및 기준 심사">
             <div className="wk-section-head">
               <h3 className="wk-section-title">측정 절차 및 기준 심사</h3>
-              ${selectedGoal.criterionVerdict.kind === 'viable' && html`<span className="wk-badge wk-badge--ok">기준 적합</span>`}
-              ${selectedGoal.criterionVerdict.kind === 'needs_revision' && html`<span className="wk-badge wk-badge--err">기준 수정 필요</span>`}
-              ${selectedGoal.criterionVerdict.kind === 'pending' && html`<span className="wk-badge wk-badge--idle" title=${selectedGoal.criterionVerdict.state}>심사 대기</span>`}
-              ${selectedGoal.criterionVerdict.kind === 'unavailable' && html`<span className="wk-badge wk-badge--warn">심사 확인 불가</span>`}
+              ${selectedGoal.criterionVerdict.kind === 'viable' && html`<span className="wk-badge wk-badge--ok">Viable</span>`}
+              ${selectedGoal.criterionVerdict.kind === 'needs_revision' && html`<span className="wk-badge wk-badge--err">Needs Revision</span>`}
+              ${selectedGoal.criterionVerdict.kind === 'pending' && html`<span className="wk-badge wk-badge--idle">${selectedGoal.criterionVerdict.state}</span>`}
+              ${selectedGoal.criterionVerdict.kind === 'unavailable' && html`<span className="wk-badge wk-badge--warn">Unavailable</span>`}
               <button
                 type="button"
                 className="btn-ghost"
@@ -1340,7 +1340,7 @@ export function GoalsTab(props: GoalsTabProps) {
           ${!sharedReadOnly && selectedGoal.phase === 'Awaiting_confirmation' && html`
             <section className="wk-section" aria-label="목표 최종 완료 확인">
               <div className="wk-section-head">
-                <h3 className="wk-section-title">목표 최종 완료 확인</h3>
+                <h3 className="wk-section-title">Goal Completion Confirmation</h3>
                 <div className="wk-pane-status-slot">
                   ${renderSyncPill(confirmationSyncPill)}
                 </div>
@@ -1481,7 +1481,7 @@ export function GoalsTab(props: GoalsTabProps) {
 
           <section className="wk-section" aria-label="연결 Task 검증 판정">
             <div className="wk-section-head">
-              <h3 className="wk-section-title">연결 Task 검증 판정 <span className="wk-chip-count">(${relatedVerificationsKnown ? relatedVerifications.length : '—'})</span></h3>
+              <h3 className="wk-section-title">Verification Verdicts <span className="wk-chip-count">(${relatedVerificationsKnown ? relatedVerifications.length : '—'})</span></h3>
               <div className="wk-pane-status-slot">
                 ${renderSyncPill(verifSyncPill)}
               </div>

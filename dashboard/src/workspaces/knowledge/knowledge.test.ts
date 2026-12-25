@@ -1695,7 +1695,7 @@ describe('workspaces/knowledge', () => {
     refresh.click()
     await vi.waitFor(() => expect(container.textContent).toContain('공유 기억 조회 실패'))
     expect(container.textContent).toContain('+1 / ~0 / -0')
-    expect(container.querySelector('[aria-label="바뀐 기억"]')?.textContent).toContain('fact_id')
+    expect(container.querySelector('[aria-label="Temporal Memory Diff"]')?.textContent).toContain('fact_id')
     worldAvailable = true
     refresh.click()
     await vi.waitFor(() => expect(container.textContent).toContain('main is squash-only'))
@@ -1712,7 +1712,7 @@ describe('workspaces/knowledge', () => {
 
     // Librarian Writers tab: 1-click resume & adopt fire exact POST /api/v1/keepers/sangsu/memory/act
     const writersTab = [...container.querySelectorAll('button[role="tab"]')].find((b) =>
-      b.textContent?.includes('Librarian 상태'),
+      b.textContent?.includes('Librarian Writers'),
     ) as HTMLButtonElement
     writersTab.click()
     await flushUi(2)
@@ -2436,7 +2436,7 @@ describe('workspaces/knowledge', () => {
       return links!
     })
     expect(linksDisclosure?.open).toBe(false)
-    expect(linksDisclosure?.querySelector('summary')?.textContent).toContain('들어오는 링크 1 · 나가는 링크 1')
+    expect(linksDisclosure?.querySelector('summary')?.textContent).toContain('Backlinks 1 · Outgoing 1')
 
     // Memory tab collapses Temporal Diff raw JSON
     render(null, { container })

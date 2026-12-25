@@ -149,7 +149,7 @@ describe('KeeperSandboxTerminal', () => {
     await waitFor(() => {
       expect(view.getByTestId('kst-empty-state').textContent).toContain('실행 중인 명령이 없습니다.')
     })
-    expect(view.getByTestId('kst-empty-state').textContent).toContain('도구 호출 내역')
+    expect(view.getByTestId('kst-empty-state').textContent).toContain('도구 호출')
 
     const firstSignal = capturedSignal
     bumpSessionEpoch()

@@ -288,7 +288,7 @@ describe('Wiki detail, search, Log and embed Relay reads', () => {
     })
     await settle()
     expect(calls.some((call) => call.op === 'WikiLogPanelQuery')).toBe(true)
-    expect(container.textContent).toContain('Wiki가 바뀐 기록')
+    expect(container.textContent).toContain('Wiki Revision Log')
     expect(container.textContent).toContain('page-a')
   })
 

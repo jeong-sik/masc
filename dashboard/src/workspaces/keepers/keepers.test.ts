@@ -3478,7 +3478,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.click(mem.getByRole('button', { name: '자세히 보기' }))
     await waitFor(() => {
       expect(mem.container.querySelector('[data-branch="read_error"]')?.textContent).toContain('corrupted ordinary snapshot')
-      expect(mem.container.querySelector('[data-branch="absent"]')?.textContent).toContain('파일에 묶인 기억이 없습니다')
+      expect(mem.container.querySelector('[data-branch="absent"]')?.textContent).toContain('present: false')
       expect(mem.container.textContent).toContain('archived 45 · observations 12 · archived through epoch 2 · covers t45')
     })
     mem.unmount()
@@ -4243,7 +4243,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const ws = render(html`<${KeeperWorkSandboxTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await waitFor(() => {
       expect(ws.container.textContent).toContain('Audit sandbox')
-      expect(ws.container.textContent).toContain('microVM')
+      expect(ws.container.textContent).toContain('microvm')
       expect(ws.getByRole('region', { name: /이 Keeper의 도구 호출/ }).textContent).toContain('0건')
       expect(ws.container.textContent).toContain('rg')
     })
@@ -4340,7 +4340,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.click(view.getByRole('button', { name: '샌드박스 다시 읽기' }))
     await view.findByText('현재 조회에서 샌드박스 텔레메트리 행을 찾지 못했습니다.')
     fireEvent.click(view.getByRole('button', { name: '샌드박스 다시 읽기' }))
-    await view.findByText('microVM')
+    await view.findByText('microvm')
     expect(sandboxReads).toBe(4)
     expect(mockFetch.mock.calls.filter(([url]) => graphqlOperation(String(url)) === 'KeeperLinkedTasksApiQuery')).toHaveLength(1)
 
@@ -4406,15 +4406,15 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       ),
     )
     expect(region.textContent?.includes('작업공간 전체 25건 중 1건 조회')).toBe(partial)
-    expect(region.textContent).not.toContain('연결된 작업 (25)')
+    expect(region.textContent).not.toContain('Linked Tasks (25)')
     if (matching) {
       expect(view.getByText('Retained review')).toBeTruthy()
     } else if (partial) {
-      expect(region.textContent).not.toContain('연결된 작업 (0)')
+      expect(region.textContent).not.toContain('Linked Tasks (0)')
       expect(region.textContent).not.toContain('조회된 담당 작업 없음')
       expect(region.textContent).toContain('이 조회 결과에서 담당 작업을 찾지 못했습니다.')
     } else {
-      expect(region.textContent).toContain('연결된 작업 (0)')
+      expect(region.textContent).toContain('Linked Tasks (0)')
       expect(region.textContent).toContain('조회된 담당 작업 없음')
     }
     view.unmount()
@@ -4452,7 +4452,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const view = render(html`<${KeeperWorkSandboxTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const region = view.getByRole('region', { name: '연결된 작업' })
     await waitFor(() => expect(region.textContent).toContain('Claimed by hermes'))
-    expect(region.textContent).toContain('연결된 작업 (2)')
+    expect(region.textContent).toContain('Linked Tasks (2)')
     expect(region.textContent).toContain('Awaiting proof')
     expect(region.textContent).not.toContain('Unassigned todo')
     expect(region.textContent).not.toContain('Done by other')
@@ -4613,7 +4613,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(stats.textContent).toContain('retained-stat')
       expect(calls.textContent).toContain('retained-call')
     } else {
-      expect(stats.textContent).not.toContain('0번')
+      expect(stats.textContent).not.toContain('0회')
       expect(stats.textContent).not.toContain('24시간 동안 부른 도구가 없습니다')
       expect(calls.textContent).not.toContain('도구 호출 내역 (0)')
       expect(calls.textContent).not.toContain('도구 호출 기록 없음')
@@ -4634,7 +4634,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await view.findByText('도구 호출 기록 없음')
     const stats = view.getByRole('region', { name: '도구 호출 통계' })
     expect(stats.textContent).toContain('refresh interrupted')
-    expect(stats.textContent).not.toContain('0번')
+    expect(stats.textContent).not.toContain('0회')
     expect(stats.textContent).not.toContain('24시간 동안 부른 도구가 없습니다')
   })
 
@@ -4648,7 +4648,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     const view = render(html`<${KeeperWorkSandboxTab} keeperName="hermes" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await view.findByRole('heading', { name: '도구 호출 내역 (1)' })
-    expect(view.getByRole('heading', { name: '도구 호출 통계 (24시간 · 1번)' })).toBeTruthy()
+    expect(view.getByRole('heading', { name: 'Tool Stats (24h · 1 calls)' })).toBeTruthy()
     expect(view.container.textContent).not.toContain('recovered append error')
   })
 
@@ -4754,15 +4754,15 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
     const view = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} />`)
     fireEvent.click(view.getByRole('button', { name: '자세히 보기' }))
-    const facts = within(await view.findByRole('region', { name: '일반 기억' }))
+    const facts = within(await view.findByRole('region', { name: 'Ordinary Memory Facts' }))
     await facts.findByText('Keeper fact body')
-    expect(view.getByRole('heading', { name: '기억이 바뀐 기록 (—)' })).toBeTruthy()
+    expect(view.getByRole('heading', { name: 'Memory Journal (—)' })).toBeTruthy()
     expect(view.queryByText('메모리 저널 기록 없음')).toBeNull()
     await act(async () => { resolveJournal(json({ error: 'Journal unavailable' }, 503)) })
     expect((await view.findByRole('alert')).textContent).toContain('Journal unavailable')
     expect(facts.getByText('Keeper fact body')).toBeTruthy()
     fireEvent.click(view.getByRole('button', { name: '메모리 저널 다시 읽기' }))
-    await view.findByRole('heading', { name: '기억이 바뀐 기록 (0)' })
+    await view.findByRole('heading', { name: 'Memory Journal (0)' })
     expect(factReads).toBe(1)
 
     fireEvent.click(view.getByRole('button', { name: '철회 선택' }))

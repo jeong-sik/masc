@@ -308,7 +308,7 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
     },
     {
       id: 'claim',
-      header: '기억',
+      header: 'Claim',
       cell: (r) => html`<span className="kp-wrap-text">${r.claim}</span>`,
     },
     {
@@ -374,7 +374,7 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
       <div className="kp-card-head">
         <h3>개인 기억</h3>
         ${read.received && data?.present && html`
-          <span className="kp-pill" data-tone="info">rev ${data.revision} · ${data.facts.length}개</span>
+          <span className="kp-pill" data-tone="info">rev ${data.revision} · ${data.facts.length}건</span>
         `}
         ${!recovery && html`<${RefreshButton} targetLabel="개인 기억" onRefresh=${refreshList} />`}
       </div>

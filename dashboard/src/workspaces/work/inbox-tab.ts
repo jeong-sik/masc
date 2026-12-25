@@ -1928,7 +1928,7 @@ export function InboxTab(props: WorkspaceViewProps) {
               <div className="ap-disclosure-body">
                 <div className="wk-kv-grid">
                   <div className="wk-kv">
-                    <span className="wk-kv-k">판정 결과</span>
+                    <span className="wk-kv-k">Auto Judge</span>
                     <span className="wk-kv-v mono">${gateDispositionText(selectedEntry.item.disposition)}</span>
                   </div>
                   <div className="wk-kv">
@@ -2007,7 +2007,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                       disabled=${actionDisabled}
                       onClick=${() => void handleGateRetryAutoJudge(selectedEntry.item)}
                     >
-                      다시 판정
+                      Auto-Judge 재시도
                     </button>
                   `}
               <//>
@@ -2044,7 +2044,7 @@ export function InboxTab(props: WorkspaceViewProps) {
           ${selectedEntry.kind === 'goal_confirmation' && html`
             <div className="wk-section-head">
               <div className="wk-min-w-0">
-                <span className="wk-badge wk-badge--warn">목표 완료 확인</span>
+                <span className="wk-badge wk-badge--warn">Goal Confirmation</span>
                 <h2 className="wk-heading">${selectedEntry.goal.title}</h2>
               </div>
               <div className="wk-pane-status-slot" data-testid="goal-conf-evidence-slot">

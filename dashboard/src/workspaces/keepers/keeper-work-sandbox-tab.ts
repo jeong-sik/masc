@@ -46,9 +46,7 @@ import { fetchKeeperToolCallsApi, fetchKeeperToolStatsApi } from './keeper-turn-
 import type { KeeperOwnership, KeeperRetainedProjection, KeeperToolCallEntry, KeeperToolSource } from './types'
 import { ROUTE, keeperPath } from '../../routes/paths'
 import { openScreenLabel } from '../../routes/screen-name'
-import { configChoiceWord } from '../../lib/config-choice-words'
 import { isImeComposing } from '../../lib/keyboard'
-import { probeKindWord } from '../infra/sandboxes-words'
 
 export interface KeeperWorkSandboxTabProps {
   readonly keeperName: string
@@ -136,10 +134,10 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
     <div className="kp-scroll-pane" data-keeper-tab="work-sandbox">
       <${KeeperForks} keeper=${keeperName} ownership=${ownership} />
       <div className="kp-grid-2">
-        <!-- Tasks this Keeper holds -->
+        <!-- Linked Tasks -->
         <section className="kp-card" aria-label="연결된 작업">
           <div className="kp-card-head">
-            <h3>연결된 작업 (${observedCount(tasksRead.received, tasks?.tasks.length, limited)})</h3>
+            <h3>Linked Tasks (${observedCount(tasksRead.received, tasks?.tasks.length, limited)})</h3>
             ${canReadMember && html`
               <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workTasks)}>
                 ${openScreenLabel(ROUTE.workTasks)} →
@@ -215,12 +213,12 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
                   : sandbox ? html`
                       <div className="kp-grid-2">
                         <div className="kp-kv-box">
-                          <span className="kp-kv-k">실행 환경</span>
-                          <span className="kp-kv-v">${configChoiceWord('keeper.sandbox_profile', sandbox.backend)}</span>
+                          <span className="kp-kv-k">Backend</span>
+                          <span className="kp-kv-v">${sandbox.backend}</span>
                         </div>
                         <div className="kp-kv-box">
-                          <span className="kp-kv-k">측정</span>
-                          <span className="kp-kv-v">${probeKindWord(sandbox.probe_kind)}</span>
+                          <span className="kp-kv-k">Probe State</span>
+                          <span className="kp-kv-v">${sandbox.probe_kind}</span>
                         </div>
                       </div>
                       <${SandboxToolUsage} observation=${sandbox.toolMetrics} />
@@ -404,7 +402,7 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
       <!-- Tool Stats 24h Summary -->
       <section className="kp-card" aria-label="도구 호출 통계">
         <div className="kp-card-head">
-          <h3>도구 호출 통계 (24시간 · ${observedCount(statsRead.received, toolStats?.total_entries, statsLimited)}번)</h3>
+          <h3>Tool Stats (24h · ${observedCount(statsRead.received, toolStats?.total_entries, statsLimited)} calls)</h3>
         </div>
         <${KeeperReadNotice} label="도구 호출 통계" read=${statsRead} />
         <${RetainedNotice} observation=${toolStats?.retained} />
@@ -415,7 +413,7 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
                 ${toolStats.tools.slice(0, 8).map((st) => html`
                   <div key=${st.name} className="kp-kv-box">
                     <span className="kp-kv-k kst-tool-stat-key" title=${st.name}>${st.name}</span>
-                    <span className="kp-kv-v">${st.call_count}번</span>
+                    <span className="kp-kv-v">${st.call_count}회</span>
                     <span className="kp-roster-sub">
                       성공 ${st.success_count} · 실패 ${st.failure_count} · p95 ${Math.round(st.p95_duration_ms)}ms
                     </span>

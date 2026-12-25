@@ -99,7 +99,7 @@ function WikiLintAnswer(props: {
   return html`
     <div className="kn-detail-pad kn-scroll-pad">
       <div className="kn-section-head">
-        <h3 className="kn-section-title">Wiki Lint 결과</h3>
+        <h3 className="kn-section-title">Wiki Lint Findings</h3>
       </div>
       <div className="kn-chips">
         ${Object.entries(counts).map(([kind, count]) => html`
@@ -186,7 +186,7 @@ export function WikiLintPanel(props: { readonly onSelectPage: (slug: string) => 
   return html`
     <div className="kn-detail-pad kn-scroll-pad">
       <div className="kn-section-head">
-        <h3 className="kn-section-title">Wiki Lint 결과</h3>
+        <h3 className="kn-section-title">Wiki Lint Findings</h3>
         <button type="button" className="btn-ghost" onClick=${() => { void refresh() }}>다시 검사</button>
       </div>
       ${refreshError && html`<div className="kn-notice kn-notice--err" role="alert">Lint 보고서 조회 실패: ${refreshError}</div>`}

@@ -66,7 +66,7 @@ import {
   unansweredRejectionCount,
 } from './pulse-unanswered-rejections'
 import { KeeperForksFleetStrip } from '../keepers/keeper-forks-fleet-strip'
-import { keeperHealthLabel, keeperPhaseLabel } from '../keepers/keeper-health'
+import { keeperPhaseLabel } from '../keepers/keeper-health'
 import { PulseTaskLoopCard } from './pulse-task-loop'
 import { PulseFailedTurnsPanel } from './pulse-failed-turns'
 import { readTaskLoopAfterChange, refreshTaskLoop } from './pulse-task-loop-reads'
@@ -188,15 +188,15 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
           <span className="pulse-kv-v">${row.name}</span>
         </div>
         <div className="pulse-kv">
-          <span className="pulse-kv-k">상태 · 단계</span>
-          <span className="pulse-kv-v">${keeperHealthLabel(row.health)} · ${keeperPhaseLabel(row.phase)}</span>
+          <span className="pulse-kv-k">health / phase</span>
+          <span className="pulse-kv-v">${row.health} / ${row.phase}</span>
         </div>
         <div className="pulse-kv">
-          <span className="pulse-kv-k">서버가 적은 상태</span>
+          <span className="pulse-kv-k">status</span>
           <span className="pulse-kv-v">${row.status}</span>
         </div>
         <div className="pulse-kv">
-          <span className="pulse-kv-k">모델 순서</span>
+          <span className="pulse-kv-k">order / model</span>
           <span className="pulse-kv-v">${row.runtime_id ?? '미확인'}</span>
         </div>
       </div>
@@ -1191,15 +1191,15 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                     : html`
                       <div className="pulse-kv-grid">
                         <div className="pulse-kv">
-                          <span className="pulse-kv-k">기억</span>
+                          <span className="pulse-kv-k">Claims</span>
                           <span className="pulse-kv-v">${formatCompactCount(worldMemory.claims_count).short}</span>
                         </div>
                         <div className="pulse-kv">
-                          <span className="pulse-kv-k">충돌</span>
+                          <span className="pulse-kv-k">Conflicts</span>
                           <span className="pulse-kv-v">${worldMemory.conflicts_count}</span>
                         </div>
                         <div className="pulse-kv">
-                          <span className="pulse-kv-k">Wiki 문서</span>
+                          <span className="pulse-kv-k">Wiki Pages</span>
                           <span className="pulse-kv-v">
                             ${worldMemory.wiki_count !== null ? worldMemory.wiki_count : '없음'}
                           </span>

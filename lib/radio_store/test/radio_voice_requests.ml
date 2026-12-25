@@ -216,7 +216,10 @@ let act db = function
     Ok (`String (Eio_main.run (fun env -> cut_short env ~folder ~log ~ffmpeg)))
   | `List [ `String "tones"; `String folder; `String ffmpeg; `String question; `List lengths ] ->
     Eio_main.run (fun env ->
-      Ok (`List [ reply (chime env ~folder ~ffmpeg question); reply (handover env ~folder ~ffmpeg lengths) ]))
+      (* The parts of a list are not made in their order. *)
+      let chime = chime env ~folder ~ffmpeg question in
+      let handover = handover env ~folder ~ffmpeg lengths in
+      Ok (`List [ reply chime; reply handover ]))
   | `List [ `String "is a handover"; `String folder; `String name ] ->
     let+ file = Option.to_result ~none:"no such name" (Voice.of_string name) in
     `Bool (Tones.is_handover ~folder file)

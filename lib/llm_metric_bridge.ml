@@ -3,7 +3,6 @@ module Duration = Metrics.Duration
 
 let http_status_metric = Otel_metric_store.metric_llm_provider_http_status
 
-let model_labels ~model_id = [ ("model", model_id) ]
 let provider_model_labels ~provider ~model_id = [ ("provider", provider); ("model", model_id) ]
 
 let genai_operation_name = "chat"

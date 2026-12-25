@@ -484,15 +484,6 @@ let test_openai_with_tools () =
   Alcotest.(check int) "1 tool" 1 (List.length tools)
 ;;
 
-let openai_responses_config () =
-  PC.make
-    ~kind:OpenAI_compat
-    ~model_id:"gpt-5.5"
-    ~base_url:"https://api.openai.com/v1"
-    ~request_path:"/v1/responses"
-    ()
-;;
-
 let test_openai_stream_flag () =
   let config = PC.make ~kind:OpenAI_compat ~model_id:"m" ~base_url:"" () in
   let body = BO.build_request ~stream:true ~config ~messages:[ user_msg "hi" ] () in

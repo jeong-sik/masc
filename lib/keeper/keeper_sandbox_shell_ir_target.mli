@@ -71,6 +71,21 @@ val profile_contract_mismatch
 (** A typed pre-effect rejection for a caller meta that disagrees with the
     turn factory. *)
 
+val command_folder
+  :  base_path:string
+  -> keeper_name:string
+  -> target:Masc_exec.Sandbox_target.t
+  -> string
+  -> (string, Keeper_remote_path.jail_refusal) result
+(** The name that [cwd], a folder as this host names it, has on the machine
+    [target] runs commands on: below the target's own [workspace_root] on an
+    SSH endpoint and in a microVM guest, and unchanged for every other target.
+
+    The path check reads a relative path from the command's folder and compares
+    it with the roots of that machine. Given this host's name instead, it read
+    ["../x"] from a checkout as a path of this host, which no root of the
+    endpoint holds, and refused the Keeper its own folder. *)
+
 (** Build the Shell IR target from the factory's immutable runtime binding.
     A Docker guest runs stages by [docker exec] into its mounted tree; a
     microvm guest runs them over the remote lane into the tree on its work

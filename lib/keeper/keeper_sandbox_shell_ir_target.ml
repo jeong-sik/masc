@@ -56,6 +56,19 @@ let profile_contract_mismatch ~expected ~actual =
        actual_label)
 ;;
 
+let command_folder ~base_path ~keeper_name ~(target : Masc_exec.Sandbox_target.t) cwd =
+  let below ~lane remote_workspace_root =
+    Keeper_remote_path.host_to_remote ~lane ~base_path ~remote_workspace_root
+      ~keeper:keeper_name cwd
+  in
+  match target with
+  | Masc_exec.Sandbox_target.Ssh { endpoint; _ } ->
+    below ~lane:Keeper_remote_path.Ssh_endpoint endpoint.workspace_root
+  | Micro_vm { workspace_root; _ } ->
+    below ~lane:Keeper_remote_path.Microvm_guest workspace_root
+  | Host | Docker _ | Delegated _ -> Ok cwd
+;;
+
 (* The Docker guest mounts the keeper's tree, so a stage runs by [docker exec]
    with the host cwd mapped to its guest spelling. Both runners start the
    container on first use rather than at target construction. *)

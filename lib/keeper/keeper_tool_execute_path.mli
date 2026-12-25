@@ -34,6 +34,9 @@ val resolve_tool_execute_cwd_typed :
   args:Yojson.Safe.t ->
   (string, execute_cwd_resolution_error) result
 
+val cwd_outside_sandbox_code : string
+(** The code of a refused cwd that leads outside the Keeper's sandbox. *)
+
 val execute_cwd_resolution_error_code : execute_cwd_resolution_error -> string
 val execute_cwd_resolution_error_class : execute_cwd_resolution_error -> Tool_result.tool_failure_class
 val execute_cwd_resolution_error_public_message : execute_cwd_resolution_error -> string

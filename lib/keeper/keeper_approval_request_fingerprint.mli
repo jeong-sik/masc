@@ -3,9 +3,13 @@
 val canonical_request_json : Yojson.Safe.t -> Yojson.Safe.t
 (** The stable field order used for both review display and fingerprinting. *)
 
-val request_fingerprint : Yojson.Safe.t -> string
+val request_digest : Yojson.Safe.t -> Agent_core_sha256.t
 (** SHA-256 of JSON with recursively sorted object fields. Array order and
     scalar values remain unchanged. *)
+
+val request_fingerprint : Yojson.Safe.t -> string
+(** {!request_digest} as text, the form in which the approval queue, its rules
+    and the late approvals keep it. *)
 
 type exact_request
 (** A complete captured Gate identity. This is data, not an approval or an
@@ -32,7 +36,7 @@ val base_path : exact_request -> string
 val keeper_name : exact_request -> string
 val operation : exact_request -> string
 val input : exact_request -> Yojson.Safe.t
-val input_hash : exact_request -> string
+val input_hash : exact_request -> Agent_core_sha256.t
 val origin : exact_request -> Keeper_approval_origin.t
 val task_id : exact_request -> string option
 val goal_id : exact_request -> string option

@@ -3314,7 +3314,7 @@ let check_exact_state label expected request =
   let observed = exact_found request in
   Alcotest.(check bool) label true (observed.exact_state = expected);
   Alcotest.(check string) "original complete input hash is preserved"
-    (Exact_request.input_hash request) observed.exact_request.input_hash
+    (Agent_core_sha256.to_hex (Exact_request.input_hash request)) observed.exact_request.input_hash
 ;;
 
 let test_exact_lookup_preserves_all_states_and_known_identity () =
@@ -3444,7 +3444,7 @@ let test_exact_scalar_identity_survives_real_submit_and_original_store () =
     let entry = pending_entry_exn approval_id in
     let request = exact_request_of_entry entry in
     Alcotest.(check string) "exact capture uses the real submitted hash"
-      entry.input_hash (Exact_request.input_hash request);
+      entry.input_hash (Agent_core_sha256.to_hex (Exact_request.input_hash request));
     let matches ~input ~input_hash =
       Exact_request.matches_entry request ~base_path:entry.audit_base_path
         ~keeper_name:entry.keeper_name ~operation:entry.tool_name ~input ~input_hash
@@ -3477,15 +3477,18 @@ let test_exact_scalar_identity_survives_real_submit_and_original_store () =
     Alcotest.(check bool) "original store preserves Float 1.0" true
       (Yojson.Safe.equal input (Exact_request.input restored));
     Alcotest.(check string) "persisted wait keeps the actual submission hash"
-      entry.input_hash (Original_approval.wait_input_hash waiting);
+      entry.input_hash (Agent_core_sha256.to_hex (Original_approval.wait_input_hash waiting));
     ignore (reinstall_exn ~base_path);
     let reloaded_entry = pending_entry_exn approval_id in
     Alcotest.(check bool) "queue reinstall preserves Float 1.0" true
       (Yojson.Safe.equal input reloaded_entry.input);
     Alcotest.(check string) "queue reinstall preserves submitted fingerprint"
       entry.input_hash reloaded_entry.input_hash;
+    let reloaded_hash = match Agent_core_sha256.of_hex reloaded_entry.input_hash with
+      | Ok hash -> hash
+      | Error error -> Alcotest.fail (Agent_core_sha256.hex_error_to_string error) in
     let actual_wait = match Original_approval.wait restored_intent ~approval_id
-        ~input_hash:reloaded_entry.input_hash with
+        ~input_hash:reloaded_hash with
       | Ok wait -> wait | Error detail -> Alcotest.fail detail in
     Alcotest.(check bool) "real reloaded queue hash recreates the persisted wait" true
       (Original_approval.equal_wait waiting actual_wait);

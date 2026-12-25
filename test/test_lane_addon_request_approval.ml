@@ -32,6 +32,9 @@ let matches ?(base_path="/workspace") ?(keeper_name="fixture") ?(operation="medi
     ~input_hash
     ~origin ~task_id ~goal_id ~continuation_channel
 
+(* The queue keeps an input hash as text. *)
+let input_hash_text request = Agent_core_sha256.to_hex (Fingerprint.input_hash request)
+
 let object_fields = function
   | `Assoc fields -> fields
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> fail "fixture expected an object"
@@ -49,7 +52,7 @@ let test_canonical_input_and_legacy_hash () =
   check bool "exact identity preserves the queue's float/integer distinction" false
     (Fingerprint.equal_exact_request request integer_request);
   check string "captured hash equals the actual submitted input hash"
-    (Fingerprint.request_fingerprint input) (Fingerprint.input_hash request);
+    (Fingerprint.request_fingerprint input) (input_hash_text request);
   check bool "object member order remains immaterial" true
     (Fingerprint.equal_exact_request request
       (exact ~input:(`Assoc ["source", `String "original-source"; "count", `Float 1.]) ()));
@@ -65,7 +68,7 @@ let test_canonical_input_and_legacy_hash () =
     check bool "nested scalars survive the outer canonical envelope" true
       (Fingerprint.equal_exact_request original restored);
     check string "restored hash still describes submitted scalars"
-      (Fingerprint.request_fingerprint input) (Fingerprint.input_hash restored))
+      (Fingerprint.request_fingerprint input) (input_hash_text restored))
     [`List [`Float (-0.); `Float 1.; `Int 1; `Intlit "9223372036854775808"];
      `Assoc ["nested", `List [`Float 1.; `Assoc ["count", `Int 1]]]];
   check string "workspace alias uses canonical workspace identity" "/workspace"
@@ -93,12 +96,12 @@ let test_matcher_keeps_logical_origin_and_complete_input () =
      "operation", matches ~operation:"another" request;
      "complete input despite equal supplied hash",
        matches ~input:(`Assoc ["different",`Bool true])
-         ~input_hash:(Fingerprint.input_hash request) request;
+         ~input_hash:(input_hash_text request) request;
      "integer cannot borrow float identity even with the supplied float hash",
        matches ~input:(Fingerprint.input integer_request)
-         ~input_hash:(Fingerprint.input_hash request) request;
+         ~input_hash:(input_hash_text request) request;
      "malformed input", matches ~input:(`Assoc ["x",`Float infinity])
-       ~input_hash:(Fingerprint.input_hash request) request;
+       ~input_hash:(input_hash_text request) request;
      "logical origin", matches ~origin:Keeper_approval_origin.unavailable request;
      "task", matches ~task_id:None request;
      "goal", matches ~goal_id:None request;
@@ -156,14 +159,15 @@ let test_intent_and_exact_wait_link () =
   check bool "exact Gate identity retained" true (Fingerprint.equal_exact_request request (Approval.request restored));
   let other = get (Approval.intent ~request_id:"original-b" ~request_digest ~request) in
   check bool "another original gets another intent identity" false
-    (String.equal (Approval.intent_digest intent) (Approval.intent_digest other));
+    (Agent_core_sha256.equal (Approval.intent_digest intent) (Approval.intent_digest other));
   let wait = get (Approval.wait intent ~approval_id:"approval-1" ~input_hash:(Fingerprint.input_hash request)) in
   let wait = get (Approval.wait_of_json (Approval.wait_to_json wait)) in
   check bool "exact waiting link" true (Approval.wait_matches_intent intent wait);
   check bool "same Gate hash cannot borrow another original's link" false (Approval.wait_matches_intent other wait);
   check string "actual approval identity retained" "approval-1" (Approval.approval_id wait);
-  check string "wait hash" (Fingerprint.input_hash request) (Approval.wait_input_hash wait);
-  rejects "wrong waiting input hash" (Approval.wait intent ~approval_id:"approval-1" ~input_hash:digest_b);
+  check string "wait hash" (input_hash_text request) (Agent_core_sha256.to_hex (Approval.wait_input_hash wait));
+  rejects "wrong waiting input hash" (Approval.wait intent ~approval_id:"approval-1"
+    ~input_hash:(Agent_core_sha256.digest_string "another input"));
   rejects "blank approval identity" (Approval.wait intent ~approval_id:" " ~input_hash:(Fingerprint.input_hash request));
   let intent_json = Approval.intent_to_json intent in
   List.iter (fun (key,value) -> rejects ("intent tamper " ^ key)
@@ -173,7 +177,8 @@ let test_intent_and_exact_wait_link () =
      "exact_request",Fingerprint.exact_request_to_json (exact ~origin:(origin 2) ());
      "intent_digest",`String digest_b];
   let wrong_link = get (Approval.wait_of_json
-    (replace "intent_digest" (`String (Approval.intent_digest other)) (Approval.wait_to_json wait))) in
+    (replace "intent_digest" (`String (Agent_core_sha256.to_hex (Approval.intent_digest other)))
+      (Approval.wait_to_json wait))) in
   check bool "well-formed wait still requires its retained intent" false (Approval.wait_matches_intent intent wrong_link);
   rejects "duplicate wait fields" (Approval.wait_of_json
     (`Assoc (("approval_id",`String "approval-2")::object_fields (Approval.wait_to_json wait))));

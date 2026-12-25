@@ -755,11 +755,11 @@ let test_approval_order_and_rebinding_refuse () =
   refuse intended (Progress.Approval_wait_retained other_wait);
   let wrong_hash = Store.digest "a different approval input" in
   Alcotest.(check bool) "fixture changes only the wait input hash" false
-    (String.equal wrong_hash (Approval.wait_input_hash wait));
+    (String.equal wrong_hash (Agent_core_sha256.to_hex (Approval.wait_input_hash wait)));
   let mismatched = get (Approval.wait_of_json
     (replace "input_hash" (`String wrong_hash) (Approval.wait_to_json wait))) in
-  Alcotest.(check string) "a well-formed unbound wait keeps the original intent digest"
-    (Approval.intent_digest intent) (Approval.wait_intent_digest mismatched);
+  Alcotest.(check bool) "a well-formed unbound wait keeps the original intent digest" true
+    (Agent_core_sha256.equal (Approval.intent_digest intent) (Approval.wait_intent_digest mismatched));
   refuse intended (Progress.Approval_wait_retained mismatched);
   refuse linked (Progress.Approval_wait_retained wait);
   refuse linked (Progress.Approval_wait_retained (approval_wait intent "approval-two"));

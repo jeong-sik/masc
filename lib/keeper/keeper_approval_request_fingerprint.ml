@@ -8,10 +8,11 @@ let rec canonical_request_json = function
   | other -> other
 ;;
 
-let request_fingerprint (input : Yojson.Safe.t) =
-  let canonical_json = canonical_request_json input |> Yojson.Safe.to_string in
-  Agent_core_sha256.(digest_string canonical_json |> to_hex)
+let request_digest (input : Yojson.Safe.t) =
+  Agent_core_sha256.digest_string (Yojson.Safe.to_string (canonical_request_json input))
 ;;
+
+let request_fingerprint input = Agent_core_sha256.to_hex (request_digest input)
 
 let ( let* ) = Result.bind
 
@@ -55,7 +56,7 @@ type exact_request =
   ; keeper_name : string
   ; operation : string
   ; input : Exact_input.t
-  ; input_hash : string
+  ; input_hash : Agent_core_sha256.t
   ; origin : Keeper_approval_origin.t
   ; task_id : string option
   ; goal_id : string option
@@ -98,11 +99,12 @@ let exact_request ~base_path ~keeper_name ~operation ~input ~origin ~task_id ~go
   let* continuation_channel = exact_nested ~encode:Keeper_continuation_channel.to_yojson
     Keeper_continuation_channel.of_yojson channel_json in
   let* input = Exact_input.capture input in
-  let input_hash = request_fingerprint (Exact_input.value input) in
+  let input_hash = request_digest (Exact_input.value input) in
   let* json = Lane_addon_json.canonical (`Assoc
     ["schema", `String exact_schema; "base_path", `String base_path;
      "keeper_name", `String keeper_name; "operation", `String operation;
-     "input_json", Exact_input.to_json input; "input_hash", `String input_hash;
+     "input_json", Exact_input.to_json input;
+     "input_hash", `String (Agent_core_sha256.to_hex input_hash);
      "origin", origin_json;
      "task_id", optional_text task_id; "goal_id", optional_text goal_id;
      "continuation_channel", channel_json]) in
@@ -152,8 +154,9 @@ let exact_request_of_json json =
   let* keeper_name = text values "keeper_name" in
   let* operation = text values "operation" in
   let* recorded_hash = text values "input_hash" in
-  let* () = if String_util.is_lowercase_sha256_hex recorded_hash then Ok ()
-    else Error "exact request input_hash must be a lowercase SHA-256" in
+  let* recorded_hash = Agent_core_sha256.of_hex recorded_hash
+    |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+      "exact request input_hash must be a lowercase SHA-256") in
   let* origin = exact_nested ~encode:Keeper_approval_origin.to_yojson Keeper_approval_origin.of_yojson
     (List.assoc "origin" values) in
   let* task_id = nullable_text values "task_id" in
@@ -163,7 +166,7 @@ let exact_request_of_json json =
   let* input = Exact_input.of_json (List.assoc "input_json" values) in
   let* request = exact_request ~base_path ~keeper_name ~operation
     ~input:(Exact_input.value input) ~origin ~task_id ~goal_id ~continuation_channel in
-  if String.equal request.input_hash recorded_hash && Yojson.Safe.equal request.json json
+  if Agent_core_sha256.equal request.input_hash recorded_hash && Yojson.Safe.equal request.json json
   then Ok request else Error "exact request input hash or canonical identity mismatch"
 
 let matches_entry (request : exact_request) ~base_path ~keeper_name ~operation ~input ~input_hash
@@ -171,7 +174,7 @@ let matches_entry (request : exact_request) ~base_path ~keeper_name ~operation ~
   String.equal request.base_path base_path
   && String.equal request.keeper_name keeper_name
   && String.equal request.operation operation
-  && String.equal request.input_hash input_hash
+  && String.equal (Agent_core_sha256.to_hex request.input_hash) input_hash
   && Keeper_approval_origin.same_logical_source request.origin origin
   && request.task_id = task_id
   && request.goal_id = goal_id

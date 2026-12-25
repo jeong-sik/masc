@@ -15,19 +15,19 @@ val intent :
 val original_request_id : intent -> string
 val original_request_digest : intent -> Agent_core_sha256.t
 val request : intent -> Keeper_approval_request_fingerprint.exact_request
-val intent_digest : intent -> string
+val intent_digest : intent -> Agent_core_sha256.t
 val equal_intent : intent -> intent -> bool
 val intent_to_json : intent -> Yojson.Safe.t
 val intent_of_json : Yojson.Safe.t -> (intent, string) result
 (** Reject missing/extra/duplicate fields and malformed nested values or hashes;
     recompute the complete intent digest. Decoding supplies no live approval. *)
 
-val wait : intent -> approval_id:string -> input_hash:string -> (wait, string) result
+val wait : intent -> approval_id:string -> input_hash:Agent_core_sha256.t -> (wait, string) result
 (** Link the actual observed approval ID to this intent. The supplied input
     hash must equal its exact request hash. This records a wait, never Allow. *)
 val approval_id : wait -> string
-val wait_input_hash : wait -> string
-val wait_intent_digest : wait -> string
+val wait_input_hash : wait -> Agent_core_sha256.t
+val wait_intent_digest : wait -> Agent_core_sha256.t
 val wait_matches_intent : intent -> wait -> bool
 val equal_wait : wait -> wait -> bool
 val wait_to_json : wait -> Yojson.Safe.t

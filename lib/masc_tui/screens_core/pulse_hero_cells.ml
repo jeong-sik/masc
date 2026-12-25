@@ -66,8 +66,8 @@ let keepers t =
     ^ Render_util.int_s t.hero.total_keepers
   else unread t fleet.keepers
 
-(* Where the Keepers run, or how many companies they are when none has a
-   sandbox. *)
+(* Where the Keepers run, or how many companies they are when no sandbox is
+   known. *)
 let infra t =
   match (t.hero.microvm_count, t.hero.ssh_count, t.hero.docker_count) with
   | 0, 0, 0 ->

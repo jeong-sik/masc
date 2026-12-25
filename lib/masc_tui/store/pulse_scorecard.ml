@@ -118,24 +118,18 @@ let effective_scorecard m : Wire_dashboard_shell.daily_scorecard =
     cost_24h_usd = or_observed base.cost_24h_usd spend_from_rt;
   }
 
-(* The server still sends a snapshot when it could not place every Keeper: one
-   on an SSH endpoint it does not know, or one whose settings it could not
-   read, is in none of the three counts. *)
-let leaves_a_keeper_out (sb : Wire_infra.sandboxes_snapshot) =
-  sb.ssh_unbound_keepers_count > 0
-  || List.exists
-       (fun (reason : Wire_infra.unobserved_reason) ->
-         String.starts_with ~prefix:"keeper:" reason.scope)
-       sb.unobserved_reasons
-
-(* Three zeros mean that no Keeper has a sandbox only when none is left out.
-   Otherwise the profiles in the roster say more. *)
+(* Keepers by where they run. Every Keeper has to name a sandbox, so a list
+   that counts none has read no Keeper's settings. The roster still knows the
+   sandbox a Keeper had last. *)
 let sandbox_counts m =
   match Infra_store.sandbox_snapshot m.Model.infra with
-  | Some sb
-    when sb.microvm_declared + sb.ssh_keepers_count + sb.docker_keepers_count > 0
-         || not (leaves_a_keeper_out sb) ->
-      (sb.microvm_declared, sb.ssh_keepers_count, sb.docker_keepers_count)
+  | Some { microvm_declared; ssh_keepers_count; ssh_unbound_keepers_count;
+           docker_keepers_count; _ }
+    when microvm_declared + ssh_keepers_count + ssh_unbound_keepers_count
+         + docker_keepers_count > 0 ->
+      ( microvm_declared,
+        ssh_keepers_count + ssh_unbound_keepers_count,
+        docker_keepers_count )
   | Some _ | None -> Fleet_roster.fleet_infra_counts m.Model.fleet
 
 let pulse_hero_metrics m =

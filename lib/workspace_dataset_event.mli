@@ -25,7 +25,7 @@ type browser_scope = {
   view : browser_view;
 }
 
-type browser_observation = { scope : browser_scope; revision : string }
+type browser_observation = { scope : browser_scope; revision : Agent_core_sha256.t }
 
 val browser_scope_fields : browser_scope -> (string * Yojson.Safe.t) list
 (** The target identity shared by the event and the observer subscription.

@@ -29,7 +29,8 @@ let test_scope_round_trip_and_strict_identity () =
        | Ok (Dataset.Browser_observation observed) ->
            check bool "the exact source/client/tab/view scope survives" true
              (observed.scope = scope);
-           check string "the revision remains a freshness hint" revision_a observed.revision
+           check string "the revision remains a freshness hint" revision_a
+             (Agent_core_sha256.to_hex observed.revision)
        | Ok _ | Error _ -> fail "a browser observation was not decoded");
       match Spectator.scope_of_request_target
               ("/mcp?sse_kind=observer&" ^ Dataset.browser_scope_query scope) with
@@ -86,22 +87,19 @@ let text ?(elapsed_ms = 1.) ?(body = "first") () =
     ; "page", `Assoc [ "tabId", `Int 2; "text", `String body ]
     ; "elapsed_ms", `Float elapsed_ms ]
 
-let test_changed_observations_only_and_no_image_bytes () =
+let test_changed_observations_only () =
   let watcher = Spectator.watch (viewport client_a) in
   let first =
     match Spectator.observe watcher (screenshot ~elapsed_ms:17. ()) with
     | Ok (Some observation) -> observation
     | Ok None | Error _ -> fail "the first complete browser observation was not announced"
   in
-  check int "only a bounded revision is retained" 64 (String.length first.revision);
-  check bool "image bytes are not the event" false
-    (String.equal first.revision "UE5H");
   (match Spectator.observe watcher (screenshot ~elapsed_ms:999. ()) with
    | Ok None -> ()
    | Ok (Some _) | Error _ -> fail "elapsed capture time caused a redundant read");
   (match Spectator.observe watcher (screenshot ~elapsed_ms:1000. ~bytes:"QUJD" ()) with
    | Ok (Some changed) -> check bool "new pixels have a new revision" false
-       (String.equal changed.revision first.revision)
+       (Agent_core_sha256.equal changed.revision first.revision)
    | Ok None | Error _ -> fail "changed pixels did not produce a notification");
   let reader = Spectator.watch { (viewport client_a) with view = Dataset.Read } in
   (match Spectator.observe reader (text ~elapsed_ms:4. ()) with
@@ -165,8 +163,7 @@ let () =
       [ test_case "round trip and strict identity" `Quick test_scope_round_trip_and_strict_identity
       ; test_case "requests preserve the target" `Quick test_requests_keep_the_original_browser_target ]
     ; "change detection",
-      [ test_case "changed observations only, without image bytes" `Quick
-          test_changed_observations_only_and_no_image_bytes
+      [ test_case "changed observations only" `Quick test_changed_observations_only
       ; test_case "revision rejects another target or scene" `Quick
           test_revision_rejects_another_target_or_scene ]
     ; "lifecycle", [ test_case "observer closure stops sampling" `Quick test_sampling_stops_with_the_observer ] ]

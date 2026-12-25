@@ -90,7 +90,7 @@ let scene_identity (scope : Event.browser_scope) fields =
       if actual_view = Some (string expected_view) && actual_scope = Some expected_scope then Ok ()
       else Error "browser observation belongs to another scene view or scope"
 
-type watcher = { scope : Event.browser_scope; mutable previous : string option }
+type watcher = { scope : Event.browser_scope; mutable previous : Agent_core_sha256.t option }
 
 let watch scope = { scope; previous = None }
 
@@ -107,11 +107,9 @@ let observe watcher payload =
       let* () = tab_identity watcher.scope fields in
       let* () = scene_identity watcher.scope fields in
       let stable = `Assoc (List.remove_assoc "elapsed_ms" fields) in
-      let revision =
-        Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string stable)))
-      in
+      let revision = Agent_core_sha256.digest_string (Yojson.Safe.to_string stable) in
       (match watcher.previous with
-       | Some previous when String.equal previous revision -> Ok None
+       | Some previous when Agent_core_sha256.equal previous revision -> Ok None
        | Some _ | None ->
            watcher.previous <- Some revision;
            Ok (Some { Event.scope = watcher.scope; revision }))

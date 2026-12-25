@@ -12,7 +12,7 @@ type browser_scope = {
   view : browser_view;
 }
 
-type browser_observation = { scope : browser_scope; revision : string }
+type browser_observation = { scope : browser_scope; revision : Agent_core_sha256.t }
 
 type dataset =
   | Repositories
@@ -187,15 +187,12 @@ let browser_observation_of_fields fields =
   in
   let* scope = browser_scope_of_fields fields in
   let* revision =
-    match List.assoc_opt "revision" fields with
-    | Some (`String revision)
-      when String.length revision = 64
-           && String.for_all
-                (fun char ->
-                  (Char.compare char '0' >= 0 && Char.compare char '9' <= 0)
-                  || (Char.compare char 'a' >= 0 && Char.compare char 'f' <= 0))
-                revision -> Ok revision
-    | Some _ | None -> Error (event_type ^ " browser_observation names no revision")
+    let read =
+      match List.assoc_opt "revision" fields with
+      | Some (`String hex) -> Result.to_option (Agent_core_sha256.of_hex hex)
+      | Some _ | None -> None
+    in
+    Option.to_result read ~none:(event_type ^ " browser_observation names no revision")
   in
   Ok { scope; revision }
 
@@ -208,7 +205,8 @@ let keeper_field = function
       [ "machine", `String (Machine_lane.to_wire machine) ]
   | Lane_addons { instance_id } -> [ "instance_id", `String instance_id ]
   | Browser_observation { scope; revision } ->
-      browser_scope_fields scope @ [ "revision", `String revision ]
+      browser_scope_fields scope
+      @ [ "revision", `String (Agent_core_sha256.to_hex revision) ]
   | Memory_health { keeper }
   | Keeper_metrics { keeper } | Keeper_oauth_attempts { keeper } ->
     [ "keeper", `String keeper ]

@@ -6123,7 +6123,6 @@ type PresetDetailFound {
   directory: String!
   savedSettings: PresetSavedSettings!
   jobsBackToDefault: [PresetJobBackToDefault!]
-  promptFiles: [PresetPromptFile!]!
   defaultPrompts: PresetDefaultPrompts!
 }
 
@@ -6168,17 +6167,10 @@ type PresetManifest {
   laneCount: Int!
 }
 
-type PresetPromptFile {
-  key: String!
-  path: String
-  source: PromptSource!
-}
-
 type PresetPromptOverride {
   key: String!
   value: String!
   bytes: Int!
-  authoredAgainst: String!
   templateVariables: [String!]!
 }
 

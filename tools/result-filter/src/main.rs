@@ -6,8 +6,8 @@
 //! line that says what happened, and then the bytes of the answer, if any.
 //!
 //!   answer json | answer json-lines | answer text    how the bytes were read
-//!   refused not-compiled | refused failed            the reason follows
-//!   refused answer-bytes | refused memory-bytes | refused fuel | refused stopped
+//!   refused not-compiled | refused failed | refused answer-bytes    the reason follows
+//!   refused memory-bytes | refused fuel | refused stopped
 //!
 //! It exits 0 with either line. Any other exit is a fault of this program.
 
@@ -111,7 +111,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             Ok((2, bytes)) => ("answer text", bytes),
             Ok((3, bytes)) => ("refused not-compiled", bytes),
             Ok((4, bytes)) => ("refused failed", bytes),
-            Ok((5, _)) => ("refused answer-bytes", Vec::new()),
+            Ok((5, bytes)) => ("refused answer-bytes", bytes),
             Ok((kind, _)) => return Err(format!("the module answered an unknown kind {kind}").into()),
             Err(_) if store.data().refused => ("refused memory-bytes", Vec::new()),
             Err(error) => match error.downcast_ref::<Trap>() {

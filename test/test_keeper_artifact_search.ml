@@ -413,7 +413,7 @@ let test_filter_program_replies () =
     | Ok (F.Answer { input; content }) -> F.input_to_string input ^ ":" ^ content
     | Ok (F.Refused (F.Not_compiled reason)) -> "not compiled:" ^ reason
     | Ok (F.Refused (F.Failed reason)) -> "failed:" ^ reason
-    | Ok (F.Refused F.Answer_too_long) -> "answer"
+    | Ok (F.Refused (F.Answer_too_long reason)) -> "answer:" ^ reason
     | Ok (F.Refused F.Memory_exceeded) -> "memory"
     | Ok (F.Refused F.Fuel_exceeded) -> "fuel"
     | Ok (F.Refused F.Stopped) -> "stopped"
@@ -427,7 +427,7 @@ let test_filter_program_replies () =
     ; "answer text\na", "text:a"
     ; "refused not-compiled\nmapp/1", "not compiled:mapp/1"
     ; "refused failed\nwhy", "failed:why"
-    ; "refused answer-bytes\n", "answer"
+    ; "refused answer-bytes\nwhy", "answer:why"
     ; "refused memory-bytes\n", "memory"
     ; "refused fuel\n", "fuel"
     ; "refused stopped\n", "stopped"

@@ -656,17 +656,18 @@ let filter_refused ?(class_ = Tool_result.Policy_rejection) error message =
        (`Assoc [ "ok", `Bool false; "error", `String error; "message", `String message ]))
 ;;
 
-let answer_too_long =
+let answer_too_long why =
   Printf.sprintf
-    "The answer is over the %d bytes one result can hold. Make the filter answer \
-     less: count, group, or take a slice."
+    "The answer is over the %d bytes one result can hold: %s. Make the filter \
+     answer less: count, group, or take a slice such as .[:20]."
     Common.max_tool_result_wire_bytes
+    why
 ;;
 
 let filter_refusal : Keeper_artifact_filter.refusal -> Keeper_tool_execution.t = function
   | Not_compiled reason -> filter_refused "filter_not_compiled" reason
   | Failed reason -> filter_refused "filter_failed" reason
-  | Answer_too_long -> filter_refused "filter_answer_too_long" answer_too_long
+  | Answer_too_long why -> filter_refused "filter_answer_too_long" (answer_too_long why)
   | Memory_exceeded ->
     filter_refused
       "filter_memory_exceeded"
@@ -738,8 +739,11 @@ let filter_artifact ~held ~base_path ({ sha256; program } : filter) =
              ; "content", `String answer
              ]
          in
-         if String.length (Yojson.Safe.to_string json) > Common.max_tool_result_wire_bytes
-         then filter_refusal Answer_too_long
+         let wire_bytes = String.length (Yojson.Safe.to_string json) in
+         if wire_bytes > Common.max_tool_result_wire_bytes
+         then
+           filter_refusal
+             (Answer_too_long (Printf.sprintf "it is %d bytes written as JSON" wire_bytes))
          else Keeper_tool_execution.success_data json))
 ;;
 

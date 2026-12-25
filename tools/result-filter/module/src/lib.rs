@@ -11,6 +11,9 @@ use jaq_json::{read, Val};
 /// instead of trapping.
 const HOSTED: [&str; 4] = ["now", "env", "localtime", "strflocaltime"];
 
+/// Filters of jq that the crates below do not define.
+const JQ_DEFS: &str = include_str!("defs.jq");
+
 /// First number of an answer. The host reads the same numbers.
 #[repr(u32)]
 enum Kind {
@@ -40,8 +43,26 @@ fn place(rest: &str) -> String {
     }
 }
 
+/// An error can hold the whole value it is about, and says what went wrong with
+/// it at the end.
+fn shortened(text: &str) -> String {
+    const SIDE: usize = 200;
+    let all: Vec<char> = text.chars().collect();
+    if all.len() <= 2 * SIDE {
+        return text.into();
+    }
+    let part = |chars: &[char]| chars.iter().collect::<String>();
+    format!("{} ... {}", part(&all[..SIDE]), part(&all[all.len() - SIDE..]))
+}
+
 fn load_error(error: load::Error<&str>) -> String {
-    let lexed = |(expect, at): lex::Error<&str>| format!("expected {} at {}", expect.as_str(), place(at));
+    let lexed = |(expect, at): lex::Error<&str>| {
+        let hint = match expect {
+            lex::Expect::Escape => r#"; the filter must hold two backslashes for one in a string, as in test("\\d+")"#,
+            _ => "",
+        };
+        format!("expected {} at {}{hint}", expect.as_str(), place(at))
+    };
     let parsed = |(expect, at): load::parse::Error<&str>| format!("expected {} at {}", expect.as_str(), place(at));
     let all: Vec<String> = match error {
         load::Error::Io(all) => all.into_iter().map(|(path, why)| format!("{path}: {why}")).collect(),
@@ -59,7 +80,8 @@ fn compile_error((name, what): compile::Error<&str>) -> String {
 }
 
 fn answer(program: &str, input: &[u8], limit: usize) -> (Kind, Vec<u8>) {
-    let defs = jaq_core::defs().chain(jaq_std::defs()).chain(jaq_json::defs());
+    let own = load::parse(JQ_DEFS, |parser| parser.defs()).expect("defs.jq parses");
+    let defs = jaq_core::defs().chain(jaq_std::defs()).chain(jaq_json::defs()).chain(own);
     let funs = jaq_core::funs().chain(jaq_std::funs()).chain(jaq_json::funs());
     let funs = funs.filter(|fun| !HOSTED.contains(&fun.0));
     let arena = Arena::default();
@@ -88,7 +110,7 @@ fn answer(program: &str, input: &[u8], limit: usize) -> (Kind, Vec<u8>) {
             Ok(Val::TStr(text)) => out.extend_from_slice(&text),
             Ok(value) => out.extend_from_slice(value.to_string().as_bytes()),
             Err(error) => {
-                let mut why: String = error.to_string().chars().take(400).collect();
+                let mut why = shortened(&error.to_string());
                 if matches!(kind, Kind::Text) {
                     why += " (the stored result is not valid JSON, so the filter got it as one string)";
                 }
@@ -96,7 +118,11 @@ fn answer(program: &str, input: &[u8], limit: usize) -> (Kind, Vec<u8>) {
             }
         }
         if out.len() > limit {
-            return (Kind::TooLong, Vec::new());
+            let why = match index {
+                0 => format!("its first value alone is {} bytes", out.len()),
+                values => format!("at most its first {values} values fit"),
+            };
+            return (Kind::TooLong, why.into_bytes());
         }
     }
     if std::str::from_utf8(&out).is_err() {

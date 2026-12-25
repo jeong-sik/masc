@@ -19,11 +19,12 @@ type input =
 
 val input_to_string : input -> string
 
-(** Why the filter gave no answer. A part of an answer is never returned. *)
+(** Why the filter gave no answer. A part of an answer is never returned. The
+    text of [Answer_too_long] says by how much, as a clause. *)
 type refusal =
   | Not_compiled of string
   | Failed of string
-  | Answer_too_long
+  | Answer_too_long of string
   | Memory_exceeded
   | Fuel_exceeded
   | Stopped

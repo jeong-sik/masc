@@ -121,11 +121,16 @@ class Services:
         if kind < 0.05:
             return None
         if kind < 0.17:
-            return self.rng.choice(((204, ""), (302, ""), (401, "{}"), (401, "{}"), (429, "{}"), (500, "sorry")))
+            return self.rng.choice(((204, ""), (302, ""), (401, "{}"), (401, "{}"), (429, "{}"), (500, "sorry"),
+                                    (206, self.whole(url))))
         if kind < 0.20:
             # Only the OCaml station asks yt-dlp of a video that YouTube describes without a title.
             return 200, self.rng.choice(("<html>", "") if "youtube" in url else ("<html>", "", "[]", "null"))
-        return 200, json.dumps(self.answer(urlsplit(url).hostname, urlsplit(url).path, parse_qs(urlsplit(url).query)))
+        return 200, self.whole(url)
+
+    def whole(self, url: str) -> str:
+        parts = urlsplit(url)
+        return json.dumps(self.answer(parts.hostname, parts.path, parse_qs(parts.query)))
 
     def answer(self, host: str | None, path: str, query: dict[str, list[str]]) -> object:
         match host, path.split("/")[1:]:
@@ -134,7 +139,9 @@ class Services:
                 token = self.rng.choice((f"token-{self.given}",) * 9 + ("", None))
                 return {"access_token": token, "expires_in": self.rng.choice(LASTING)}
             case "api.music.apple.com", [_, _, country, "songs", song]:
-                return links.written(("apple", "song", country, song), self.linked(f"apple:{song}"))
+                # Now and then Apple Music tells of another song first.
+                other = [links.palette("apple:1220001002", 217)] if self.rng.random() < 0.3 else []
+                return links.written(("apple", "song", country, song), other + self.linked(f"apple:{song}"))
             case "api.music.apple.com", [_, _, country, "songs"]:
                 return self.said("apple", "coded", country.upper(), query["filter[isrc]"][0])
             case "api.music.apple.com", [_, _, country, "search"]:
@@ -215,24 +222,48 @@ class Step:
     videos: str | None
 
 
-async def said_by_python(station: Station, songs: dict[str, dict], step: Step) -> list[str]:
+async def for_catalog(station: Station, service: str, kind: str, country: str, what: str) -> list[dict]:
+    match service, kind:
+        case "apple_music", "named":
+            return station._search_apple_catalog_sync(what, 5, country, exact_storefront=True) or []
+        case "apple_music", _:
+            return station._lookup_apple_by_isrc_checked_sync(what, country, exact_storefront=True) or []
+        case "spotify", "named":
+            return station._search_spotify_api_sync(what, 5, country)
+        case "spotify", "coded":
+            return station._lookup_spotify_by_isrc_sync(what, country)
+        case "spotify", _:
+            song = station._verify_spotify_api_sync(what)
+            return [song] if song else []
+        case _:
+            return (await station._fetch_youtube_candidates(what, 5, mixed=True)).rows
+
+
+async def said_by_python(station: Station, songs: dict[str, dict], step: Step) -> list[list[object]]:
+    """The songs that the Python station finds, and whether a service said how long each is."""
+    def measured(song: dict) -> list[object]:
+        return [song["id"], song["id"] not in station._unmeasured_ids]
+
     match step.question:
         case ["named", str() as service, str() as country, int() as most, str() as name]:
             found = await station.search(name, source=service, limit=most, country=country)
-            return [song["id"] for song in found]
+            return [measured(song) for song in found]
+        case ["for the catalog", *question]:
+            found = await for_catalog(station, *map(str, question))
+            return [[song["id"], song.get("duration_measured", True)] for song in found]
         case ["linked", str() as country, str() as link]:
-            return [song["id"] for song in await station.search(link, country=country)]
+            return [measured(song) for song in await station.search(link, country=country)]
         case ["on apple", str() as country, list() as without, str() as song]:
             left_out = str(without[0]).removeprefix("apple:") if without else None
             found = await station.resolve_apple_song_for_storefront_async(
                 songs[song], country=country, exclude_song_id=left_out)
-            return [f"apple:{found['apple_song']}"] if found else []
+            return [[f"apple:{found['apple_song']}", True]] if found else []
         case question:
             raise AssertionError(question)
 
 
 async def afternoon(folder: Path, services: Services, songs: list[records.Request],
-                    steps: list[Step]) -> list[tuple[list[str], list[object], list[Reply]]]:
+                    steps: list[Step]) -> list[tuple[list[list[object]], list[object], list[Reply]]]:
     """What the Python station finds, asks and hears in each step."""
     store, clock = RadioStore(folder / "python"), Clock()
     for request in songs:
@@ -240,7 +271,7 @@ async def afternoon(folder: Path, services: Services, songs: list[records.Reques
     station = Station(folder, store, clock)
     # A search may write another name into the catalog. The OCaml station here keeps the first one.
     known = {song["id"]: song for song in store.list_tracks(limit=1000)}
-    done: list[tuple[list[str], list[object], list[Reply]]] = []
+    done: list[tuple[list[list[object]], list[object], list[Reply]]] = []
     try:
         with (mock.patch.object(search, "time", clock),
               # Songs that the catalog has already would keep a search from asking a service.
@@ -275,6 +306,20 @@ def said_by_ocaml(folder: Path, songs: list[records.Request], steps: list[Step],
             for found, requests in answers]
 
 
+def comparable(step: Step, found: list[list[object]]) -> list[list[object]]:
+    match step.question:
+        case ["named", _, _, int() as most, _]:
+            # A search shows no more songs than were wanted.
+            return found[:most]
+        case ["linked", _, str() as link] if "soundcloud" in link:
+            # SoundCloud never says how long a song is. The Python station forgets that.
+            return [[song, True] for song, _ in found]
+        case ["on apple", *_]:
+            return [[song, True] for song, _ in found]
+        case _:
+            return found
+
+
 def private(folder: Path, name: str, text: str, mode: int = 0o600) -> Path:
     file = folder / name
     file.write_text(text)
@@ -282,9 +327,78 @@ def private(folder: Path, name: str, text: str, mode: int = 0o600) -> Path:
     return file
 
 
+class Told(Services):
+    """Services that reply what is written, one after another."""
+
+    def __init__(self, rng: random.Random, world: links.World, *, told: list[Reply]) -> None:
+        super().__init__(rng, world)
+        self.told = told
+
+    def reply(self, url: str) -> Reply:
+        return self.told.pop(0)
+
+
+@dataclass(frozen=True, slots=True)
+class Moment:
+    """A question so many seconds after the one before, and the replies to what is asked for it."""
+
+    after: float
+    question: list[object]
+    replies: tuple[Reply, ...]
+    login: int = 0
+
+
+def token(seconds: object, name: str = "token") -> Reply:
+    return 200, json.dumps({"access_token": name, "expires_in": seconds})
+
+
+def on_spotify(name: str) -> list[object]:
+    return ["named", "spotify", "KR", 5, name]
+
+
+HERE: list[object] = ["on apple", "KR", [], links.VIDEO]
+NOTHING, REFUSED = (200, "{}"), (401, "{}")
+SOLD = 200, json.dumps(links.written(("apple", "named", "KR", ""), [links.palette(links.ON_APPLE, 217, links.CODE)]))
+FOUND = 200, json.dumps(links.written(("spotify", "named", "", ""), [links.palette(links.ON_SPOTIFY, 217)]))
+# How long something is remembered, to the second.
+SCENES = {
+    "a login that was turned away waits a minute": (
+        Moment(0, on_spotify("a"), (REFUSED,)), Moment(59, on_spotify("b"), ()),
+        Moment(1, on_spotify("c"), (token(3600), NOTHING))),
+    "another login does not wait": (
+        Moment(0, on_spotify("a"), (REFUSED,)), Moment(1, on_spotify("b"), (token(3600), NOTHING), login=1),
+        Moment(1, on_spotify("c"), (token(3600), NOTHING))),
+    "a token is given up half a minute before its end": (
+        Moment(0, on_spotify("a"), (token(100), NOTHING)), Moment(69, on_spotify("b"), (NOTHING,)),
+        Moment(1, on_spotify("c"), (token(100), NOTHING))),
+    "a token is used for a minute, however short it lasts": (
+        Moment(0, on_spotify("a"), (token(10), NOTHING)), Moment(59, on_spotify("b"), (NOTHING,)),
+        Moment(1, on_spotify("c"), (token(10), NOTHING))),
+    "a token is never used for a whole hour": (
+        Moment(0, on_spotify("a"), (token(9_000), NOTHING)), Moment(3_499, on_spotify("b"), (NOTHING,)),
+        Moment(1, on_spotify("c"), (token(9_000), NOTHING))),
+    "a token that was refused is not used again": (
+        Moment(0, on_spotify("a"), (token(3600), REFUSED)), Moment(0, on_spotify("b"), (token(3600, "new"), NOTHING))),
+    "songs that were found are remembered for ten minutes": (
+        Moment(0, on_spotify("a"), (token(3600), FOUND)), Moment(599, on_spotify(" A "), ()),
+        Moment(1, on_spotify("a"), (FOUND,))),
+    "a song that a shop does not have is looked for again after 15 minutes": (
+        Moment(0, HERE, (NOTHING, NOTHING)), Moment(899, HERE, ()),
+        Moment(1, HERE, (NOTHING, NOTHING))),
+    "a song that a shop has is looked for again after an hour": (
+        Moment(0, HERE, (SOLD,)), Moment(3_599, HERE, ()), Moment(1, HERE, (SOLD,))),
+}
+
+
 def step(rng: random.Random, world: links.World, names: list[str], songs: list[str]) -> list[object]:
     country = rng.choice(links.COUNTRIES)
-    match rng.randint(0, 9):
+    match rng.randint(0, 11):
+        case 10 | 11:
+            service, kind = rng.choice((("apple_music", "named"), ("apple_music", "coded"), ("spotify", "named"),
+                                        ("spotify", "coded"), ("spotify", "song"), ("youtube", "named")))
+            what = {"named": rng.choice(names), "coded": rng.choice(links.CODES),
+                    "song": f"spotify:track:{finds.letters(rng, 22)}"}[kind]
+            return ["for the catalog", service, kind, country, what]
         case 0 | 1 | 2 | 3:
             service = rng.choice(("apple_music", "spotify", "spotify", "youtube"))
             return ["named", service, country, rng.choice((1, 5, 5, 5, 5, 12)), rng.choice(names)]
@@ -351,19 +465,34 @@ class AsksInOcaml(unittest.TestCase):
             expected = asyncio.run(afternoon(folder, Services(rng, world), songs, steps))
             said = said_by_ocaml(folder, songs, steps, [replies for _, _, replies in expected])
             for place, (one, wanted, theirs) in enumerate(zip(steps, expected, said, strict=True)):
-                found, requests, _ = wanted
-                answer, sent = theirs
+                (found, requests, _), (answer, sent) = wanted, theirs
                 with self.subTest(folder=number, step=place, question=one.question):
                     self.assertEqual(sent, requests)
                     # The Python station does not tell no answer from no song.
-                    songs_found = answer if isinstance(answer, list) else []
-                    self.assertEqual(songs_found[:len(found)] if one.question[0] == "named" else songs_found, found)
-                    self.assertEqual(bool(songs_found), bool(found))
+                    self.assertEqual(comparable(one, answer if isinstance(answer, list) else []), found)
                 kind, known = str(one.question[0]), isinstance(answer, list)
                 done[f"{kind}: {'found' if found else 'nothing' if known else 'no answer'}"] += 1
                 done[f"{kind}: {'asked' if requests else 'remembered' if known else 'not asked'}"] += 1
         self.assertGreater(min(done.values()), 8, done)
-        self.assertEqual(len(done), 16, done)
+        self.assertEqual(len(done), 21, done)
+
+    def test_what_an_afternoon_seldom_has(self) -> None:
+        for number, (name, moments) in enumerate(SCENES.items()):
+            folder = self.folder(f"scene-{number}")
+            apple = private(folder, "apple", SIGNED)
+            spotify = [private(folder, f"{name}.toml", SPOTIFY.format(name, name)) for name in TOKENS]
+            at, steps = START, []
+            for moment in moments:
+                at += moment.after
+                steps.append(Step(at, apple, spotify[moment.login], moment.question, None))
+            told = [reply for moment in moments for reply in moment.replies]
+            expected = asyncio.run(afternoon(folder, Told(random.Random(0), links.Told({}), told=told),
+                                             [links.a_video()], steps))
+            said = said_by_ocaml(folder, [links.a_video()], steps, [replies for _, _, replies in expected])
+            for moment, (_, requests, replies), (_, sent) in zip(moments, expected, said, strict=True):
+                with self.subTest(name, moment=moment):
+                    self.assertEqual(replies, list(moment.replies))
+                    self.assertEqual(sent, requests)
 
     def test_only_a_private_file_with_one_login_counts(self) -> None:
         folder = self.folder("logins")

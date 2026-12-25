@@ -2,6 +2,7 @@
    asks. What the services reply comes with the request. *)
 
 module Answers = Radio_search.Answers
+module Links = Radio_search.Links
 module Logins = Radio_search.Logins
 module Services = Radio_search.Services
 module Track = Radio_station.Track
@@ -44,8 +45,28 @@ let start () =
       ~spotify:(fun () -> login (Logins.spotify ~file:scene.spotify)) in
   scene, services
 
-let names songs = `List (List.map (fun (found : Answers.t) -> words (Track.to_string found.song.place.id)) songs)
-let one found = names (Option.to_list found)
+let shown songs =
+  `List (List.map (fun (found : Answers.t) ->
+    `List [ words (Track.to_string found.song.place.id); `Bool found.measured ]) songs)
+
+let one found = shown (Option.to_list found)
+
+(* What is asked for the catalog. The code or the id of an answer is compared by the
+   one that asks. *)
+let for_catalog services ~service ~kind ~country what =
+  let services = Services.for_catalog services ~country in
+  let of_shop (shop : Links.shop) = match kind with
+    | "named" -> shop.named what
+    | "coded" ->
+      let* code = Option.to_result ~none:"not a code" (Radio_recording.isrc_of_string what) in
+      let has_code (found : Answers.t) = found.song.about.de_isrc = Some code in
+      Result.map (List.filter has_code) (shop.coded code)
+    | _ -> Result.bind (Track.of_string what) shop.song in
+  let answer = match service with
+    | "apple_music" -> Option.map (fun apple -> of_shop (apple country)) services.apple
+    | "spotify" -> Option.map of_shop services.spotify
+    | _ -> Option.map (fun find -> find what) services.videos in
+  Option.value answer ~default:(Error "the station has no login")
 
 let answer db services = function
   | `List [ `String "named"; `String service; `String country; `Int most; `String name ] ->
@@ -53,7 +74,9 @@ let answer db services = function
       | "apple_music" -> Services.named_on_apple services ~country ~most name
       | "spotify" -> Services.named_on_spotify services ~country ~most name
       | _ -> Services.named_on_youtube services ~most name in
-    Ok (names songs)
+    Ok (shown songs)
+  | `List [ `String "for the catalog"; `String service; `String kind; `String country; `String what ] ->
+    Result.map shown (for_catalog services ~service ~kind ~country what)
   | `List [ `String "linked"; `String country; `String link ] ->
     let* place = Option.to_result ~none:"not a link" (Track.of_link link) in
     Result.map one (Services.linked services ~country place)

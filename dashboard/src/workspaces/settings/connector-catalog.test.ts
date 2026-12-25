@@ -314,7 +314,12 @@ describe('per-account diagnostics of the MCP services', () => {
 
   it('keeps the last list when a later read fails, and says so until one succeeds', async () => {
     let down = false
-    fixture({ services: async () => down ? Response.json({ error: 'down for repair' }, { status: 503 }) : undefined })
+    let answer!: () => void
+    let wait: Promise<void> | undefined
+    const { services } = fixture({ services: async () => {
+      await wait
+      return down ? Response.json({ error: 'down for repair' }, { status: 503 }) : undefined
+    } })
     const view = render(cards())
     await view.findByText('Google Drive')
     down = true
@@ -322,7 +327,14 @@ describe('per-account diagnostics of the MCP services', () => {
     await view.findByText(/down for repair/)
     expect(view.getByText('Google Drive')).toBeTruthy()
     down = false
+    wait = new Promise<void>(resolve => { answer = resolve })
+    const before = services.mock.calls.length
     fireEvent.click(view.getByRole('button', { name: '다시 불러오기' }))
+    await waitFor(() => expect(services).toHaveBeenCalledTimes(before + 1))
+    // The failure stays beside the kept list until the answer, so the button itself says that it was pressed.
+    expect(view.getByRole('button', { name: /^다시 불러오기/ }).getAttribute('aria-busy')).toBe('true')
+    expect(view.getByText('Google Drive')).toBeTruthy()
+    await act(async () => { answer() })
     await waitFor(() => expect(view.queryByText(/down for repair/)).toBeNull())
     expect(view.getByText('Google Drive')).toBeTruthy()
   })

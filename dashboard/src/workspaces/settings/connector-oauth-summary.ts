@@ -187,7 +187,7 @@ export function ConnectorOAuthSummary({
       ${failure && html`
         <div className="conn-oauth-fallback" role="status">
           <span>${read.kind === 'value' ? RETAINED_VALUE_NOTE : '등록된 서비스를 불러오지 못했습니다'}: ${readFailureMessage(failure)}</span>
-          <button type="button" className="btn-ghost" onClick=${() => void refresh()}>다시 불러오기</button>
+          <${RefreshButton} label="다시 불러오기" onRefresh=${refresh} />
         </div>
       `}
 

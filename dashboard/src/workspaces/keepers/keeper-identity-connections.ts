@@ -17,8 +17,8 @@
  * The server announces nothing for a switch, a refresh, a disconnect, or an attachment made without a
  * login attempt (GitHub through the CLI), so one of those made in another browser shows at the next read.
  *
- * A refresh that fails for a reason that may pass keeps the marks of the last read; the roster says the
- * refresh failed and offers to read again.
+ * A refresh that fails for a reason that may pass keeps the marks of the last read; the roster and the list of
+ * services say the refresh failed and offer to read again.
  */
 
 import { useEffect } from 'react'
@@ -211,7 +211,7 @@ export function identityConnectionsFailure(read: Observed<KeeperIdentityConnecti
  *
  * A read that failed is not read again by itself: a value kept through a failed refresh is stale too,
  * and following it would ask a failing server without end. The next change this session makes reads
- * again, and the roster offers a manual read.
+ * again, and the roster and the list of services offer a manual read.
  */
 export function useKeeperIdentityConnections(enabled: boolean): void {
   const epoch = sessionEpoch.value

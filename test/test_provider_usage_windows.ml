@@ -2580,7 +2580,6 @@ command = "/usr/bin/true"
 protocol = "acp"
 driver = "muse_code"
 command = "/usr/bin/true"
-credentials = { type = "file", path = %S }
 
 [runtime.services.antigravity.models.claude-opus-5-5-high]
 max-context = 128000
@@ -2600,7 +2599,7 @@ max-context = 128000
 [runtime.services.muse_code.models.claude-opus-5-5-high]
 max-context = 128000
 |}
-    oauth_file other_file oauth_file
+    oauth_file other_file
 ;;
 
 let require_runtime id =
@@ -2645,16 +2644,16 @@ let test_acp_model_admission () =
   refused "other member of the same group" sonnet reset (check_model sonnet);
   permitted "Gemini still has room" (check_model gemini);
   permitted "different account" (check_model "usage_other.claude-opus-5-5-high");
-  let muse = "usage_muse.claude-opus-5-5-high" in
-  check bool "the other driver sees the same usage scope" true
-    (Runtime_quota_window.scope_equal scope (scope_of muse));
-  permitted "different host" (check_model muse);
-  let unsigned = "usage_unsigned.claude-opus-5-5-high" in
-  let report =
-    decode_ok (Usage.decode_antigravity_usage (Yojson.Safe.from_string antigravity_usage_response))
+  let permitted_on_a_spent_report name id =
+    let report =
+      decode_ok
+        (Usage.decode_antigravity_usage (Yojson.Safe.from_string antigravity_usage_response))
+    in
+    Usage.record ~scope:(scope_of id) ~observed_at:now report;
+    permitted name (check_model id)
   in
-  Usage.record ~scope:(scope_of unsigned) ~observed_at:now report;
-  permitted "no declared account" (check_model unsigned);
+  permitted_on_a_spent_report "different host" "usage_muse.claude-opus-5-5-high";
+  permitted_on_a_spent_report "no declared account" "usage_unsigned.claude-opus-5-5-high";
   permitted "unknown model" (check_model "usage_pool.claude-opus-5-5-high-future");
   permitted "unknown CLI default" (check_model "usage_pool.default");
   permitted "at the reported reset" (check_model ~at:reset claude);

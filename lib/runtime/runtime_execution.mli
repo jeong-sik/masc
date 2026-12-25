@@ -41,6 +41,9 @@ type acp_client =
   ; mode : string option
   ; contributor_mode : Runtime_acp_driver.contributor_mode
   ; oauth_source : string option
+      (** The login file that an Antigravity account names. The other clients
+          run on their own login, and an account of theirs that declares
+          credentials gives no execution. *)
   }
 
 type t =

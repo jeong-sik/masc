@@ -152,7 +152,7 @@ login on a separate machine does not select that account.
 |---|---|---|
 | Claude Code | `claude-code` | `account-home` selects `CLAUDE_CONFIG_DIR` |
 | Codex | `codex-app-server` | `account-home` selects `CODEX_HOME` |
-| ACP (`agy`, `kimi`, `vibe-acp`, `muse acp`, `grok agent stdio`) | `acp` | Driver-native login (e.g. host keyring / CLI config) or optional file credential (`oauth_source` for Antigravity) |
+| ACP (`agy`, `kimi`, `vibe-acp`, `muse acp`, `grok agent stdio`) | `acp` | Driver-native login (e.g. host keyring / CLI config); an Antigravity account can name its OAuth file instead |
 
 `masc setup` and the **Models** screen connect the official clients. An
 `account-home` that the file declares stays as it is. For Claude Code and Codex, a

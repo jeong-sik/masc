@@ -190,9 +190,9 @@ the tool results it saved in its own folder. Keepers get MASC's skill catalog th
 `keeper_skill` at every posture. `driver` is required; `account-home` is refused. Use
 `strip-env` when a host API-key variable must be removed so the client uses its
 subscription login (for example, `strip-env = ["MISTRAL_API_KEY"]` on `vibe-acp`
-so it uses the host OS keyring). `credentials` may be omitted or a `file`
-credential naming an absolute path (`oauth_source` for Antigravity); `env` and
-`inline` credentials are refused.
+so it uses the host OS keyring). `credentials` belong to an `antigravity`
+account only, as a `file` that names the absolute path of its OAuth file. The
+other clients use their own login on this computer, so a table there is refused.
 
 `muse_code` differs from the other drivers in four ways (muse 1.4.25):
 
@@ -558,8 +558,9 @@ Which account takes one (`lib/runtime/runtime_credential_selection.ml`,
 - **`claude-code`** needs none, since the client keeps its own login. A `file`
   credential makes it run on that API key instead; `env` and `inline` are refused.
 - **`codex-app-server`** must not declare one: the client keeps its own login.
-- **`acp`** takes none, or a `file` with an absolute path, which is how an Antigravity
-  account names the OAuth file of its login; `env` and `inline` are refused.
+- **`acp`** must not declare one: the client keeps its own login. Only an Antigravity
+  account can, as a `file` with an absolute path that names the OAuth file of its login;
+  `env` and `inline` are refused there too.
 
 How each is read:
 
@@ -1115,7 +1116,8 @@ finds no file writes the one MASC ships with and starts on that.
 | a call to a catalogued account with a `kind` | the catalog row owns that fact |
 | a call to an `ollama-http`, `gemini-http` or `vertex-gemini` account with a `kind` | the protocol already fixes the dialect |
 | a call to a `messages-http` account with neither a catalog row nor a `kind` | nothing says which dialect it speaks |
-| a call to a `codex-app-server` or `vertex-gemini` account with `credentials`, or to a `claude-code` or `acp` account with `env`/`inline` ones | the client or Google's default credentials own the login (§2) |
+| a call to a `codex-app-server` or `vertex-gemini` account, or to an `acp` account of another client than Antigravity, with `credentials` | the client or Google's default credentials own the login (§2) |
+| a call to a `claude-code` or Antigravity account with `env`/`inline` credentials | the client keeps its own login, or takes a file (§2) |
 
 What the file had before the change does not stop it. Such a step can be in a file that
 was edited by hand, or come to that under the catalog of a newer build. A server that

@@ -306,6 +306,20 @@ let test_strict_request_codec () =
    | Ok _ -> Alcotest.fail "source-terminal request accepted a mismatched receipt")
 ;;
 
+(* A receipt is read back with broken bytes replaced, so this one would not
+   answer for its own id. The resume is refused before the receipt is saved. *)
+let test_resume_id_that_its_receipt_would_change () =
+  let module Resume = Keeper_paused_work_resume_transaction in
+  with_source_terminal_lane (fun config keeper_name _request ->
+    match
+      Operator.execute config ~keeper_name
+        (Operator.Resume_owner { operator_operation_id = "resume-\255" })
+    with
+    | Error (Operator.Resume_rejected { Resume.cause = Resume.Invalid_request _; _ }) -> ()
+    | Error error -> Alcotest.fail (Operator.error_to_string error)
+    | Ok _ -> Alcotest.fail "a resume that its receipt cannot answer for was accepted")
+;;
+
 let test_source_terminal_outcome_is_ack_boundary () =
   with_source_terminal_lane (fun config keeper_name request ->
     let outcome =
@@ -603,7 +617,10 @@ let () =
   Alcotest.run
     "keeper paused-work operator"
     [ ( "codec"
-      , [ Alcotest.test_case "strict four-way request codec" `Quick test_strict_request_codec ] )
+      , [ Alcotest.test_case "strict four-way request codec" `Quick test_strict_request_codec
+        ; Alcotest.test_case "a resume id that its receipt would change" `Quick
+            test_resume_id_that_its_receipt_would_change
+        ] )
     ; ( "source terminal"
       , [ Alcotest.test_case
             "outcome is ACK boundary"

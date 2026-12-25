@@ -81,8 +81,11 @@ val project_owner_result :
 
     Accepted transfers first converge the exact target projection; only then
     does the canonical reaction-ledger projector retire the source outbox.
-    Durable I/O runs outside the claim-table mutex and without cancellation
-    masking, and requires the startup executor pool; it is never run inline.
+    The calling fiber waits for the fences and for the schedule ledger lock.
+    Durable I/O under them runs outside the claim-table mutex and without
+    cancellation masking, and requires the startup executor pool; it is never
+    run inline. A job on that pool waits for none of these locks, whose
+    holders may need the pool.
     [Transition_converged] does not identify which process performed the
     physical append or retirement. *)
 

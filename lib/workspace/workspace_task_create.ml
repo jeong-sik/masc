@@ -122,13 +122,41 @@ type 'a unannounced =
   { value : 'a
   ; created_by : string option
   ; created : (string * string option) list (* Task id, Goal id *)
+  ; notice : string option (* the broadcast; none for a creation of no Task *)
   }
 
-(* An observer may read the backlog or the Goals, or take its own locks, so it
-   hears of a new Task only after every lock the creation held is released.
-   The Task is committed by then: an observer that raises is logged and the
-   creation still succeeds. *)
-let announce_created config { value; created_by; created } =
+let creator_name created_by = Option.value ~default:"system" created_by
+
+(* A broadcast that names a Keeper waits for that Keeper's intake, and the
+   holder of an intake may wait for the backlog lock. An observer may read the
+   backlog or the Goals, or take its own locks. So both hear of a new Task only
+   after every lock the creation held is released. The Task is committed by
+   then: a broadcast that is not stored and an observer that raises are logged,
+   and the creation still succeeds. *)
+let announce_created config { value; created_by; created; notice } =
+  let notice_failed detail =
+    Log.Workspace.error
+      "task creation committed but its broadcast was not persisted actor=%s task_ids=%s detail=%s"
+      (creator_name created_by)
+      (String.concat ", " (List.map fst created))
+      detail
+  in
+  Option.iter
+    (fun content ->
+       (* As the commit does, it ends although the caller is cancelled. *)
+       protect_task_create_settlement (fun () ->
+         match
+           broadcast
+             ~audience:System_record
+             config
+             ~from_agent:(creator_name created_by)
+             ~content
+         with
+         | Ok _ -> ()
+         | Error error -> notice_failed (broadcast_error_to_string error)
+         | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+         | exception exn -> notice_failed (Printexc.to_string exn)))
+    notice;
   List.iter
     (fun (task_id, goal_id) ->
        try
@@ -165,7 +193,7 @@ let add_task_unannounced_with_result
   =
   ensure_initialized config;
   let lock_path = backlog_lock_path config in
-  let actor = Option.value ~default:"system" created_by in
+  let actor = creator_name created_by in
   let goal_id = String_util.option_trim goal_id in
   let predecessor_task_id = String_util.option_trim predecessor_task_id in
   try
@@ -259,18 +287,13 @@ let add_task_unannounced_with_result
                          ; ( "predecessor_task_id"
                            , Json_encode.string_opt predecessor_task_id )
                          ]);
-                 let _ =
-                   broadcast ~audience:System_record
-                     config
-                     ~from_agent:actor
-                     ~content:(Printf.sprintf "New quest: %s" title)
-                 in
                  let summary = Printf.sprintf "Added %s: %s" task_id title in
                  Ok
                    { value =
                        { task_id; summary; title; priority; description; goal_id }
                    ; created_by
                    ; created = [ task_id, goal_id ]
+                   ; notice = Some (Printf.sprintf "New quest: %s" title)
                    })))
     with
     | Ok result -> result
@@ -321,7 +344,7 @@ let batch_add_tasks_unannounced_with_result ?created_by config tasks =
       tasks
   in
   let lock_path = backlog_lock_path config in
-  let actor = Option.value ~default:"system" created_by in
+  let actor = creator_name created_by in
   try
     match
       with_file_lock_r config lock_path (fun () ->
@@ -330,7 +353,7 @@ let batch_add_tasks_unannounced_with_result ?created_by config tasks =
           Error (Batch_backlog_read_failed (Backlog_unreadable detail))
         | Ok _ when tasks = [] ->
           Ok { value = { task_ids = []; summary = "Added 0 tasks"; count = 0 }
-             ; created_by; created = [] }
+             ; created_by; created = []; notice = None }
         | Ok backlog ->
           let open Result.Syntax in
           let* first =
@@ -402,32 +425,15 @@ let batch_add_tasks_unannounced_with_result ?created_by config tasks =
                            ; "created_by", created_by_json
                            ]))
                 added_tasks_with_goal_ids;
-              let summary =
-                String.concat
-                  ", "
-                  (List.map (fun (t : Masc_domain.task) -> t.id) added_tasks)
-              in
-              let msg =
-                Printf.sprintf
-                  "New batch of %d quests added: %s"
-                  (List.length added_tasks)
-                  summary
-              in
-              (match broadcast ~audience:System_record config ~from_agent:actor ~content:msg with
-               | Ok _ -> ()
-               | Error error ->
-                 Log.Workspace.error
-                   "batch task creation committed but broadcast was not persisted actor=%s task_ids=%s detail=%s"
-                   actor
-                   summary
-                   (broadcast_error_to_string error));
               let count = List.length added_tasks in
               let task_ids = List.map (fun (task : Masc_domain.task) -> task.id) added_tasks in
-              let summary = Printf.sprintf "Added %d tasks: %s" count summary in
+              let listed = String.concat ", " task_ids in
+              let summary = Printf.sprintf "Added %d tasks: %s" count listed in
               Ok
                 { value = { task_ids; summary; count }
                 ; created_by
                 ; created
+                ; notice = Some (Printf.sprintf "New batch of %d quests added: %s" count listed)
                 }))
     with
     | Ok result -> result

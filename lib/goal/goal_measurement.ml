@@ -54,22 +54,19 @@ let filename = Snapshot.filename
 let path = Snapshot.path
 
 let load config =
-  match Goal_store.load_source config with
-  | Unavailable why -> Error (Goal_store.unavailable_to_string why)
-  | Uninitialized -> Snapshot.load config
-  | Available state when not (Snapshot.has_pending state) -> Snapshot.load config
-  | Available _ ->
-      (* A concurrent drain can write the snapshot and clear the outbox between
-         two reads. Sample both under the writer's lock while a measurement is
-         pending. Once acknowledged, the snapshot alone is current. *)
-      match Workspace_utils.with_file_lock_r config (Goal_store.goals_path config) (fun () ->
+  (* Read without the Goal lock: a job of the shared pool asks for this, and the
+     holder of that lock may need the pool to go on. The Goal store is read
+     first and the snapshot after it. A drain writes a measurement into the
+     snapshot before it takes it out of the outbox, so one that this state no
+     longer holds is in the snapshot read next. A Goal measured again between
+     the two reads may show as it stood before, until the next read. *)
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    match Goal_store.load_source config with
+    | Unavailable why -> Error (Goal_store.unavailable_to_string why)
+    | Available state when Snapshot.has_pending state ->
         let* rows = Snapshot.load config in
-        match Goal_store.load_source config with
-        | Uninitialized -> Ok rows
-        | Unavailable why -> Error (Goal_store.unavailable_to_string why)
-        | Available state -> Snapshot.with_pending state rows) with
-      | Ok result -> result
-      | Error error -> Error (Masc_domain.masc_error_to_string error)
+        Snapshot.with_pending state rows
+    | Available _ | Uninitialized -> Snapshot.load config)
 
 let latest rows (goal : Goal_store.goal) =
   List.find_opt

@@ -815,9 +815,10 @@ let test_creation_checks_goal_phase_at_link_write () =
     Goal_phase.all
 ;;
 
-(* Observers hear of a Task created under a Goal after the creation has
-   released the Goal lock and the backlog lock, with the Goal it is linked
-   to. *)
+(* The broadcast of a creation goes out, and observers hear of each Task with
+   the Goal it is linked to, after the creation has released the Goal lock and
+   the backlog lock. A title can name a Keeper, and delivery to that Keeper may
+   wait for somebody who needs one of those locks. *)
 let test_creation_is_announced_after_its_locks () =
   with_test_env (fun config ->
     make_goal config ~id:"goal-a";
@@ -834,21 +835,32 @@ let test_creation_is_announced_after_its_locks () =
       [ "Goal lock", Goal_store.goals_path config
       ; "backlog lock", Workspace_backlog.backlog_lock_path config ];
     let heard = ref [] in
+    let hear event =
+      heard :=
+        Printf.sprintf "%s goal-lock=%s backlog-lock=%s" event
+          (lock_free (Goal_store.goals_path config))
+          (lock_free (Workspace_backlog.backlog_lock_path config))
+        :: !heard
+    in
     let saved = Atomic.get Workspace_hooks.observe_task_created_fn in
+    let saved_mention =
+      Workspace_broadcast.For_testing.replace_on_broadcast_mention
+        (fun (delivery : Workspace_broadcast.broadcast_delivery) ->
+          hear ("broadcast to " ^ Option.value ~default:"nobody" delivery.mention);
+          Workspace_broadcast.Accepted)
+    in
     Fun.protect
-      ~finally:(fun () -> Atomic.set Workspace_hooks.observe_task_created_fn saved)
+      ~finally:(fun () ->
+        Workspace_broadcast.set_on_broadcast_mention saved_mention;
+        Atomic.set Workspace_hooks.observe_task_created_fn saved)
       (fun () ->
         Atomic.set Workspace_hooks.observe_task_created_fn
           (fun _config ~created_by:_ ~task_id ~goal_id ->
-            heard :=
-              Printf.sprintf "%s goal=%s goal-lock=%s backlog-lock=%s" task_id
-                (Option.value ~default:"none" goal_id)
-                (lock_free (Goal_store.goals_path config))
-                (lock_free (Workspace_backlog.backlog_lock_path config))
-              :: !heard);
+            hear
+              (Printf.sprintf "%s goal=%s" task_id (Option.value ~default:"none" goal_id)));
         let single =
           match Goal_assignment.add_task_with_result ~goal_id:"goal-a" config
-                  ~title:"single" ~priority:3 ~description:"" with
+                  ~title:"single for @reader" ~priority:3 ~description:"" with
           | Ok created -> created.task_id
           | Error error -> failf "single: %s" (Workspace_task.add_task_error_to_string error)
         in
@@ -865,9 +877,53 @@ let test_creation_is_announced_after_its_locks () =
         match batch with
         | [linked; loose] ->
           check (list string) "each Task is announced once, after both locks"
-            [ heard_as single "goal-a"; heard_as linked "goal-a"; heard_as loose "none" ]
+            [ "broadcast to reader goal-lock=free backlog-lock=free"
+            ; heard_as single "goal-a"
+            ; "broadcast to nobody goal-lock=free backlog-lock=free"
+            ; heard_as linked "goal-a"
+            ; heard_as loose "none"
+            ]
             (List.rev !heard)
         | [] | [_] | _ :: _ :: _ :: _ -> fail "batch did not return two Tasks"))
+;;
+
+(* The Task is saved before anybody hears of it. A caller that is told the
+   creation failed creates it again. *)
+let test_a_saved_task_is_created_although_its_broadcast_fails () =
+  with_test_env (fun config ->
+    let saved =
+      Workspace_broadcast.For_testing.replace_write_json_commit
+        (fun _config _path _json -> raise (Sys_error "the message store is gone"))
+    in
+    let single, batch =
+      Fun.protect
+        ~finally:(fun () ->
+          let (_ : Workspace_utils_backend_setup.config -> string -> Yojson.Safe.t ->
+              (Workspace_utils.write_json_commit, string) result) =
+            Workspace_broadcast.For_testing.replace_write_json_commit saved
+          in
+          ())
+        (fun () ->
+          let single =
+            Workspace_task.add_task_with_result config ~title:"single" ~priority:3
+              ~description:""
+          in
+          let batch =
+            Workspace_task.batch_add_tasks_with_contracts_result config
+              ["first",3,"",None,None; "second",3,"",None,None]
+          in
+          single, batch)
+    in
+    let created =
+      match single, batch with
+      | Ok single, Ok batch -> single.task_id :: batch.task_ids
+      | Error error, _ -> failf "single: %s" (Workspace_task.add_task_error_to_string error)
+      | _, Error error -> failf "batch: %s" (Workspace_task.batch_add_tasks_error_to_string error)
+    in
+    check (list string) "the caller is told of every saved Task"
+      (Workspace.get_tasks_safe config |> List.map (fun (t : task) -> t.id)
+       |> List.sort String.compare)
+      (List.sort String.compare created))
 ;;
 
 let test_creation_tools_store_the_requested_priority () =
@@ -1026,6 +1082,8 @@ let () =
         ; test_case "ambiguous Goal prevents single and batch creation" `Quick test_creation_rejects_ambiguous_goal_rows
         ; test_case "current Goal phase gates single and batch creation" `Quick test_creation_checks_goal_phase_at_link_write
         ; test_case "Task creation tools store integer priority consistently" `Quick test_creation_tools_store_the_requested_priority
+        ; test_case "a saved Task is created although its broadcast fails" `Quick
+            test_a_saved_task_is_created_although_its_broadcast_fails
         ; test_case "a Task created under a Goal is announced after its locks" `Quick
             test_creation_is_announced_after_its_locks
         ; test_case "Task creation tools reject closed Goals" `Quick test_creation_tools_reject_closed_goal_without_writes

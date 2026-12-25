@@ -1,0 +1,10 @@
+;; Pure Rocq-extracted rules for the lines of a foundation in the design studio:
+;; the order in which names get their values, how lines are changed, what comes
+;; along with a facet of another design, and which changes of a drawing hang on
+;; what was edited (proofs/design_lines/DesignLinesLaws.v).
+(include_subdirs no)
+
+(library
+ (name masc_design_lines_laws)
+ (public_name masc.design_lines_laws)
+ (wrapped false))

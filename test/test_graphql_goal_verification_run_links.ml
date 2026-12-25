@@ -7,7 +7,6 @@
 module Graphql_planning = Masc.Graphql_planning
 module Graphql_harness_health = Masc.Graphql_harness_health
 module Graphql_response_cache = Masc.Graphql_response_cache
-module Graphql_api = Masc.Graphql_api
 module Graphql_node_ref = Masc.Graphql_node_ref
 module Workspace = Masc.Workspace
 module Gvrr = Masc.Goal_verification_run_registry
@@ -51,7 +50,7 @@ let ok_or_fail label = function
    operator reads unless a case names another caller. *)
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ()) query =
   let response =
-    Graphql_api.handle_query ~config ~caller ~allow_mutations:false ~query ()
+    Masc_test_graphql.handle_query ~config ~caller ~allow_mutations:false ~query ()
   in
   (match response.status with
    | `OK -> ()

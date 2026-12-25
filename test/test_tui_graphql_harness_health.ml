@@ -3,11 +3,10 @@
 
     Exercises the exact query generated from
     [lib/masc_tui/protocol/harness_health_graphql.atd] against live
-    [Masc.Graphql_api.handle_query] and decodes the server's JSON responses
+    [Masc_test_graphql.handle_query] and decodes the server's JSON responses
     through [Masc_tui_protocol.Wire_verification.decode_harness_health]. *)
 
 module Graphql_harness_health = Masc.Graphql_harness_health
-module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Wire_verification = Masc_tui_protocol.Wire_verification
 module Hh_query = Masc_tui_protocol.Harness_health_graphql_query
@@ -92,7 +91,7 @@ let test_generated_path_and_omitted_fields () =
 let test_live_harness_health_roundtrip () =
   with_workspace @@ fun ~base_path ~config ->
   let empty_resp =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~allow_mutations:false ~query:Hh_query.query ()
   in
   let empty =
@@ -182,7 +181,7 @@ let test_live_harness_health_roundtrip () =
   List.iter
     (fun (label, query_text) ->
       let resp =
-        Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+        Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
           ~allow_mutations:false ~query:query_text ()
       in
       (match resp.status with

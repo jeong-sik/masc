@@ -4,7 +4,6 @@ module Graphql_field_permissions = Masc.Graphql_field_permissions
 
 module Graphql_mounted_fields = Masc.Graphql_mounted_fields
 
-module Graphql_api = Masc.Graphql_api
 
 (* Query.patchbayDock: one drop on the editor's unsaved document. *)
 let test_patchbay_dock () =
@@ -641,7 +640,7 @@ let test_patchbay_ai_cover_generation () =
       Error (Printf.sprintf "quota_exhausted at %s/cache" base_path))
     (fun () ->
       let resp =
-        Graphql_api.handle_query ~config ~caller:admin ~allow_mutations:true
+        Masc_test_graphql.handle_query ~config ~caller:admin ~allow_mutations:true
           ~variables_json:(`Assoc [ ("title", `String "Campaign") ])
           ~query:gen_mutation ()
       in

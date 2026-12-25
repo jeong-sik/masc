@@ -52,7 +52,7 @@ let with_workspace f =
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
     ?authz_state ?variables_json query =
   let resp =
-    Graphql_api.handle_query ~config ~caller ?authz_state ?variables_json
+    Masc_test_graphql.handle_query ~config ~caller ?authz_state ?variables_json
       ~allow_mutations:false ~query ()
   in
   (match resp.status with
@@ -200,18 +200,6 @@ let test_permissions_and_keeper_access_policy () =
     (error_messages
        (exec_ok ~config ~caller:admin_session ~authz_state
           "{ sandboxes { __typename } }"));
-  (* Query.keeperSandbox fails closed when authz_state is absent. *)
-  let no_authz =
-    exec_ok ~config ~caller:admin_session
-      "{ keeperSandbox(keeper: \"op-keeper\") { __typename } }"
-  in
-  Alcotest.(check (list string))
-    "Query.keeperSandbox fails closed when authz_state is None"
-    [ "Keeper authorization state is not configured" ]
-    (error_messages no_authz);
-  Alcotest.(check bool)
-    "missing authz_state omits FORBIDDEN extension" true
-    (Yojson.Safe.Util.member "extensions" (only_error no_authz) = `Null);
   (* Invalid keeper name returns KeeperSandboxInvalidName. *)
   let open Yojson.Safe.Util in
   let invalid_resp =

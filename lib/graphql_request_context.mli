@@ -70,63 +70,55 @@ type backing_cache_stamp =
 
 val next_backing_entry_id : unit -> int
 
-type live_ctx = {
-  workspace_config : Workspace_utils.config;
-  candle_request : Graphql_candle.request;
-  caller : Auth_gate.authenticated;
+(* What the entry point of a request gives it besides the workspace and the
+   caller. Every reader and judge answers for that caller. *)
+type sources = {
   (* The cost window over the workspace's Keepers, for a window the caller
-     named in minutes. [None] when the entry point did not supply one; a field
-     that reads it then fails instead of answering no Keepers. The reader
-     refuses a window outside its range. *)
-  keeper_costs :
-    (window_minutes:int -> (Keeper_cost_view.t, string) result) option;
+     named in minutes. The reader refuses a window outside its range. *)
+  keeper_costs : window_minutes:int -> (Keeper_cost_view.t, string) result;
   (* The runtime reachability probe the server's probe loop last found, and how
-     a read stands against it. [None] when the entry point did not supply one;
-     a field that reads it then fails instead of answering no runtimes. [force]
-     asks the loop for a new probe and still answers the value it has. *)
-  runtime_probe : (force:bool -> Runtime_probe_view.envelope) option;
+     a read stands against it. [force] asks the loop for a new probe and still
+     answers the value it has. *)
+  runtime_probe : force:bool -> Runtime_probe_view.envelope;
   (* The tool-call series for the last [since_hours] hours in buckets of
      [width], optionally shifted to [utc_offset_min] and filtered to
-     [tool_name]. [None] when the entry point did not supply one; a field that
-     reads it then fails instead of answering an empty series. *)
+     [tool_name]. *)
   tool_series :
-    (since_hours:float ->
-     width:Tool_metrics_series.width ->
-     ?utc_offset_min:int ->
-     ?tool_name:string ->
-     unit ->
-     (Tool_metrics_series.t, string) result)
-    option;
+    since_hours:float ->
+    width:Tool_metrics_series.width ->
+    ?utc_offset_min:int ->
+    ?tool_name:string ->
+    unit ->
+    (Tool_metrics_series.t, string) result;
   (* The per-model inference metrics for the last [window_minutes] minutes in
-     buckets of [bucket_minutes], refused when either is out of bounds. [None]
-     when the entry point did not supply one; a field that reads it then fails
-     instead of answering no models. *)
+     buckets of [bucket_minutes], refused when either is out of bounds. *)
   models_metrics :
-    (window_minutes:int ->
-     bucket_minutes:int ->
-     (Model_inference_metrics.aggregate, string) result)
-    option;
-  (* Whether the caller may read one Keeper's private records. [None] when the
-     entry point did not supply a judge; a field that lists per-Keeper rows
-     then fails instead of listing every Keeper's. *)
-  reads_keeper : (string -> bool) option;
+    window_minutes:int ->
+    bucket_minutes:int ->
+    (Model_inference_metrics.aggregate, string) result;
+  (* Whether the caller may read one Keeper's private records. *)
+  reads_keeper : string -> bool;
   (* The Keeper census with waiting summaries that [Query.keeperTurns] and
      [Keeper.activeTurn] read. *)
   keeper_turn_census :
     Workspace.config ->
     (Server_keeper_waiting_inventory.turns_waiting, string) result;
-  (* The Board reader of the caller: which posts the caller may read. [None]
-     when the entry point did not supply one; a field that reads the Board
-     then fails instead of reading it as anyone. *)
-  board_reader : Masc_board_handlers.Board_access.reader option;
-  (* Whether the caller may read one stored attachment. [None] when the entry
-     point did not supply a judge; reading an attachment then fails. *)
-  reads_attachment : (Attachment_store.t -> Attachment_store.meta -> bool) option;
-  (* The authorization state the request was judged against. [None] when the
-     entry point did not supply it; a field that reads a person's own records
-     from it then fails instead of reading no records. *)
-  authz_state : Authz_state.t option;
+  (* The Board reader of the caller: which posts the caller may read. *)
+  board_reader : Masc_board_handlers.Board_access.reader;
+  (* Whether the caller may read one stored attachment. *)
+  reads_attachment : Attachment_store.t -> Attachment_store.meta -> bool;
+  (* The authorization state the request was judged against. *)
+  authz_state : Authz_state.t;
+  (* The captured workspace scope instance
+     ([Server_observer_scope.instance_id]). *)
   observer_instance_id : string;
+}
+
+type live_ctx = {
+  workspace_config : Workspace_utils.config;
+  candle_request : Graphql_candle.request;
+  caller : Auth_gate.authenticated;
+  sources : sources;
   sandbox_request : Graphql_sandboxes.fleet_request;
   criterion_review_lookup : (Goal_store.goal -> Graphql_goal_ledgers.criterion_review_view) Lazy.t;
   verification_lookup :
@@ -163,16 +155,7 @@ type ctx =
   | Live of live_ctx
 
 val make_live_ctx :
-  config:Workspace_utils.config -> caller:Auth_gate.authenticated ->
-  ?keeper_costs:(window_minutes:int -> (Keeper_cost_view.t, string) result) ->
-  ?runtime_probe:(force:bool -> Runtime_probe_view.envelope) ->
-  ?tool_series:(since_hours:float -> width:Tool_metrics_series.width -> ?utc_offset_min:int -> ?tool_name:string -> unit -> (Tool_metrics_series.t, string) result) ->
-  ?models_metrics:(window_minutes:int -> bucket_minutes:int -> (Model_inference_metrics.aggregate, string) result) ->
-  ?reads_keeper:(string -> bool) ->
-  ?keeper_turn_census:(Workspace.config -> (Server_keeper_waiting_inventory.turns_waiting, string) result) ->
-  ?board_reader:Masc_board_handlers.Board_access.reader ->
-  ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
-  ?authz_state:Authz_state.t -> ?observer_instance_id:string -> unit -> ctx
+  config:Workspace_utils.config -> caller:Auth_gate.authenticated -> sources:sources -> ctx
 
 val consume_entity_edge_budget : live_ctx -> int -> (unit, Gql_field_error.t) result
 

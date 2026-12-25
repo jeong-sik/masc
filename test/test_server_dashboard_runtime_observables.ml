@@ -11,7 +11,6 @@
 open Alcotest
 module Obs = Masc.Otel_runtime_observables
 module Graphql_mounted_fields = Masc.Graphql_mounted_fields
-module Graphql_api = Masc.Graphql_api
 
 (* The operator caller {!Masc_test_deps.operator_caller} builds. This suite
    does not link masc_test_deps, whose start publishes a test access. *)
@@ -63,7 +62,7 @@ let runtime_observables_query =
 let fetch_runtime_observables ~root =
   let config = Masc.Workspace.default_config root in
   let resp =
-    Graphql_api.handle_query ~config ~caller:(operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(operator_caller ())
       ~allow_mutations:false ~query:runtime_observables_query ()
   in
   (match resp.status with

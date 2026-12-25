@@ -59,7 +59,7 @@ let with_workspace f =
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
     ?variables_json query =
   let resp =
-    Graphql_api.handle_query ~config ~caller ?variables_json
+    Masc_test_graphql.handle_query ~config ~caller ?variables_json
       ~allow_mutations:false ~query ()
   in
   (match resp.status with

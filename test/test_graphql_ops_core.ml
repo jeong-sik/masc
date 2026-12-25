@@ -72,7 +72,7 @@ let make_player_caller () =
 let exec_api ~config ?(caller = Masc_test_deps.operator_caller ())
     ?reads_keeper query =
   let resp =
-    Graphql_api.handle_query ~config ~caller ?reads_keeper
+    Masc_test_graphql.handle_query ~config ~caller ?reads_keeper
       ~allow_mutations:false ~query ()
   in
   (match resp.status with

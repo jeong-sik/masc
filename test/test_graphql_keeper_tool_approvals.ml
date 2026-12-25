@@ -1,8 +1,7 @@
 (** [Query.keeperToolApprovals] and the [KeeperToolApproval] node list the open
     tool-approval waits of this workspace that the caller may read, one
-    judgement per Keeper, and fail when the entry point supplied no judge. The
-    last case drives [GET /graphql] through the read gate, so the judge the
-    route builds is the one under test. *)
+    judgement per Keeper. The last case drives [GET /graphql] through the read
+    gate, so the judge the route builds is the one under test. *)
 
 open Masc
 
@@ -79,11 +78,11 @@ let with_workspace f =
       ignore (Workspace.init config ~agent_name:None);
       f ~config ~clock:(Eio.Stdenv.clock env))
 
-let run_query ~config ?reads_keeper query =
+let run_query ~config ~reads_keeper query =
   let response =
-    Graphql_api.handle_query ~config
+    Masc_test_graphql.handle_query ~config
       ~caller:(Masc_test_deps.operator_caller ())
-      ?reads_keeper ~query ()
+      ~reads_keeper ~query ()
   in
   Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
   Yojson.Safe.from_string response.body
@@ -93,14 +92,6 @@ let errors_of json =
   | `List errors -> errors
   | `Null -> []
   | _ -> Alcotest.fail "errors is not a list"
-
-let names_missing_judge json =
-  List.exists
-    (fun error ->
-      match Yojson.Safe.Util.member "message" error with
-      | `String message -> String.equal message "Keeper read judge is not configured"
-      | _ -> false)
-    (errors_of json)
 
 let list_query =
   "{ keeperToolApprovals { id approvalId keeperName tool question because askedAt \
@@ -168,16 +159,6 @@ let test_list_follows_the_callers_keeper_read_right () =
   Alcotest.(check int) "a caller who reads no Keeper sees none" 0
     (List.length none_rows)
 
-let test_list_fails_without_a_keeper_judge () =
-  with_workspace @@ fun ~config ~clock ->
-  with_open_waits ~clock [ in_workspace config mine ] @@ fun () ->
-  let json = run_query ~config list_query in
-  Alcotest.(check bool)
-    "no judge: the read fails with the missing judge named, not a listing" true
-    (names_missing_judge json);
-  Alcotest.(check int) "no judge: no rows come back" 0
-    (List.length (rows_of json))
-
 let node_query id =
   Printf.sprintf
     "{ node(id: %S) { __typename ... on KeeperToolApproval { approvalId \
@@ -208,11 +189,7 @@ let test_node_refetch_follows_the_same_right () =
     (List.length (errors_of unreadable));
   Alcotest.(check bool)
     "a wait of a Keeper the caller cannot read refetches as null" true
-    (node unreadable = `Null);
-  let no_judge = run_query ~config (node_query (id_of mine)) in
-  Alcotest.(check bool)
-    "no judge: the refetch fails with the missing judge named" true
-    (names_missing_judge no_judge)
+    (node unreadable = `Null)
 
 (* A wait registered under another workspace's base path is not this
    workspace's wait, even when the caller may read its Keeper. *)
@@ -435,8 +412,6 @@ let () =
     [ ( "keeperToolApprovals"
       , [ Alcotest.test_case "list follows the caller's Keeper read right"
             `Quick test_list_follows_the_callers_keeper_read_right
-        ; Alcotest.test_case "list fails without a Keeper judge" `Quick
-            test_list_fails_without_a_keeper_judge
         ; Alcotest.test_case "node refetch follows the same right" `Quick
             test_node_refetch_follows_the_same_right
         ; Alcotest.test_case "a wait of another workspace is not listed" `Quick

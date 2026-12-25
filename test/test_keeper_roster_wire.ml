@@ -369,7 +369,7 @@ let test_wire_bytes () =
     | Error _ -> fail "Authz_zone.read failed"
   in
   let resp =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~authz_state ~observer_instance_id:instance ~allow_mutations:false
       ~query:graphql_query ()
   in
@@ -499,7 +499,7 @@ let test_stored_name_differs () =
     | Error _ -> fail "Authz_zone.read failed"
   in
   let resp =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~authz_state ~observer_instance_id:instance ~allow_mutations:false
       ~query:{|{ keepers(fresh: true) { count members { observation { __typename
         ... on KeeperRosterReady { name }
@@ -580,7 +580,7 @@ let test_not_a_keeper_file_has_no_row () =
     | Error _ -> fail "Authz_zone.read failed"
   in
   let resp =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~authz_state ~observer_instance_id:instance ~allow_mutations:false
       ~query:{|{ keepers(fresh: true) { count total members { observation { __typename
         ... on KeeperRosterReady { name }
@@ -671,7 +671,7 @@ let test_non_finite_pulse () =
     | Error _ -> fail "Authz_zone.read failed"
   in
   let resp =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~authz_state ~observer_instance_id:instance ~allow_mutations:false
       ~query:{|{ keepers(fresh: true) { members { observation { __typename
         ... on KeeperRosterReady { name recentTurns { knownSince } } } } } }|}
@@ -879,7 +879,7 @@ let test_filled_ready_row_bytes () =
     | Error _ -> fail "Authz_zone.read failed"
   in
   let resp =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~authz_state ~observer_instance_id:instance ~allow_mutations:false ~query:graphql_query ()
   in
   (match resp.status with
@@ -931,7 +931,7 @@ large = 4000
 epic = 5000
 |}
 
-let graphql_json ~config ~fx ~instance ~caller ?(reads_keeper = Some (Fun.const true))
+let graphql_json ~config ~fx ~instance ~caller ?(reads_keeper = Fun.const true)
     ?keeper_turn_census ?variables_json query =
   let authz_state =
     match Authz_zone.read fx.Masc_test_rbac_fixture.zone with
@@ -939,8 +939,8 @@ let graphql_json ~config ~fx ~instance ~caller ?(reads_keeper = Some (Fun.const 
     | Error _ -> fail "Authz_zone.read failed"
   in
   let resp =
-    Graphql_api.handle_query ~config ~caller ~authz_state ~observer_instance_id:instance
-      ?reads_keeper ?keeper_turn_census ~allow_mutations:false ?variables_json ~query ()
+    Masc_test_graphql.handle_query ~config ~caller ~authz_state ~observer_instance_id:instance
+      ~reads_keeper ?keeper_turn_census ~allow_mutations:false ?variables_json ~query ()
   in
   match resp.status with
   | `OK -> Yojson.Safe.from_string resp.body
@@ -1347,7 +1347,7 @@ let test_active_turn_refusal_and_failures () =
   in
   let not_alpha name = not (String.equal name "alpha") in
   let page =
-    graphql_json ~config ~fx ~instance ~caller ~reads_keeper:(Some not_alpha)
+    graphql_json ~config ~fx ~instance ~caller ~reads_keeper:not_alpha
       ~keeper_turn_census members_turn_query
   in
   check (list string) "a refusal is no error" [] (error_messages page);
@@ -1362,7 +1362,7 @@ let test_active_turn_refusal_and_failures () =
            (not (String.equal (typename_of_turn turn) "KeeperTurnRefused")))
     turns;
   let node =
-    graphql_json ~config ~fx ~instance ~caller ~reads_keeper:(Some not_alpha)
+    graphql_json ~config ~fx ~instance ~caller ~reads_keeper:not_alpha
       ~variables_json:(`Assoc [ "id", `String (keeper_id_of "alpha") ])
       node_turn_query
   in
@@ -1371,7 +1371,7 @@ let test_active_turn_refusal_and_failures () =
     (Yojson.Safe.to_string (Yojson.Safe.Util.member "activeTurn" (data_member "node" node)));
   calls := 0;
   let all_refused =
-    graphql_json ~config ~fx ~instance ~caller ~reads_keeper:(Some (Fun.const false))
+    graphql_json ~config ~fx ~instance ~caller ~reads_keeper:(Fun.const false)
       ~keeper_turn_census members_turn_query
   in
   List.iter
@@ -1389,8 +1389,6 @@ let test_active_turn_refusal_and_failures () =
     check (list string) (label ^ ": one error for each Keeper")
       (List.map (fun _ -> expected) turns) (error_messages page)
   in
-  check_field_errors "no judge" ~expected:"Keeper read policy is not configured"
-    (graphql_json ~config ~fx ~instance ~caller ~reads_keeper:None members_turn_query);
   calls := 0;
   let failing_census (_ : Workspace.config) = incr calls; Error "census offline" in
   check_field_errors "unreadable census" ~expected:"keeper name census failed: census offline"
@@ -1448,7 +1446,7 @@ let test_active_turn_of_an_unregistered_keeper () =
     let reads_keeper keeper =
       Server_auth_context.can_read_keeper_private ~state caller ~keeper in
     let page =
-      graphql_json ~config ~fx ~instance ~caller ~reads_keeper:(Some reads_keeper)
+      graphql_json ~config ~fx ~instance ~caller ~reads_keeper
         members_turn_query
     in
     check (list string) "no field error" [] (error_messages page);

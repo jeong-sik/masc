@@ -14,7 +14,6 @@
        probe cache. *)
 
 module Graphql_field_permissions = Masc.Graphql_field_permissions
-module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate
 
@@ -68,7 +67,7 @@ let with_workspace ?(before_config = fun ~base_path:_ -> ()) f =
 
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ()) query =
   let response =
-    Graphql_api.handle_query ~config ~caller ~allow_mutations:false ~query ()
+    Masc_test_graphql.handle_query ~config ~caller ~allow_mutations:false ~query ()
   in
   (match response.status with
    | `OK -> ()

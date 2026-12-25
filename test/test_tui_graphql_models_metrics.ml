@@ -2,14 +2,13 @@
 
     Runs the query generated from
     [lib/masc_tui/protocol/models_metrics_graphql/models_metrics_graphql.atd]
-    against the live [Masc.Graphql_api.handle_query] and decodes the server's
+    against the live [Masc_test_graphql.handle_query] and decodes the server's
     answer through [Masc_tui_protocol.Wire_model_metrics.decode_models_metrics_query].
     A field the ATD selects that the schema does not have fails the live case.
     The same aggregate also goes through the REST serializer and the REST
     decoder, which the model-metrics stream still uses; both must give the same
     snapshot, so the chart draws the same values from either read. *)
 
-module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module M = Model_inference_metrics
 module Wire_model_metrics = Masc_tui_protocol.Wire_model_metrics
@@ -149,7 +148,7 @@ let ask ~window_minutes ~bucket_minutes =
     Ok aggregate
   in
   let resp =
-    Graphql_api.handle_query ~config
+    Masc_test_graphql.handle_query ~config
       ~caller:(Masc_test_deps.operator_caller ())
       ~models_metrics:reader ~allow_mutations:false
       ~variables_json:
@@ -318,7 +317,7 @@ let test_unreadable_answers_are_errors () =
    | Error msg -> Alcotest.failf "the baseline answer must decode: %s" msg);
   is_error "GraphQL errors"
     (Yojson.Safe.from_string
-       {|{"errors":[{"message":"Models metrics reader is not configured"}],"data":null}|});
+       {|{"errors":[{"message":"the records could not be read"}],"data":null}|});
   is_error "no modelsMetrics" (Yojson.Safe.from_string {|{"data":{}}|});
   is_error "a blank model id" (answer (model ~model_id:{|"  "|} ()));
   is_error "a negative entry count" (answer (model ~entry_count:"-1" ()));

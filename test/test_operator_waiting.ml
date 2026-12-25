@@ -257,7 +257,7 @@ let test_the_dashboard_rows_say_which_waits_are_pushed () =
       | Error (_ : Authz_zone.uncertain) -> fail "the fixture's zone cannot be read")
   in
   let response =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ()) ~authz_state
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ()) ~authz_state
       ~reads_keeper:(Fun.const true)
       ~query:
         "{ keeperAsks(includeResolved: false) { ... on KeeperAsksList { asks { askId \

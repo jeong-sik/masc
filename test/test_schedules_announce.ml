@@ -79,7 +79,7 @@ let await_heard clock stream ~read heard ~what =
 (* The fleet schedule page, asked as an operator. *)
 let schedule_page config =
   let response =
-    Masc.Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~query:
         {|{ scheduledAutomation {
               ... on ScheduledAutomationPage { runnerStatus requests { scheduleId } }

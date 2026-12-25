@@ -10,7 +10,7 @@ val make_field :
 
 type authorized =
   { config : Workspace.config
-  ; reads_keeper : (string -> bool) option
+  ; reads_keeper : string -> bool
   ; actor : string
   }
 
@@ -19,4 +19,4 @@ val make_grant_fields :
   ('ctx, unit) Gql_field_error.Schema.field list * ('ctx, unit) Gql_field_error.Schema.field list
 (** Candidate, Add-on, and preset queries plus grant, preset-registration,
     S3/R2 registration/probe, and removal mutations. All require administrator
-    access. Keeper operations also require a read judge. *)
+    access. Keeper operations also ask [reads_keeper]. *)

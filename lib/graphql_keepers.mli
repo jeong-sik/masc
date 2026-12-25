@@ -8,8 +8,8 @@
 type authorized =
   { config : Workspace.config
   ; caller : Auth_gate.authenticated
-  ; reads_keeper : (string -> bool) option
-  ; authz_state : Authz_state.t option
+  ; reads_keeper : string -> bool
+  ; authz_state : Authz_state.t
   ; observer_instance_id : string
   ; read_turn_census :
       Workspace.config ->
@@ -61,9 +61,9 @@ val make_fields :
       ({!Keeper_access.is_admin_session}). If the roster tool reports a
       runtime failure, [extensions.code] is [KEEPER_ROSTER_UNAVAILABLE].
     - [Query.keeperTurns] exposes live Owner turn and waiting rows filtered
-      through [reads_keeper]; it fails closed when [reads_keeper] is [None] or the Keeper name census fails.
+      through [reads_keeper]; it fails when the Keeper name census fails.
     - [Keeper.activeTurn] answers one Keeper's [KeeperTurnEntry]: the entry
       [Query.keeperTurns] gives it when [reads_keeper] admits the Keeper,
-      [KeeperTurnRefused] when it does not, and a field error when
-      [reads_keeper] is [None] or the census fails. The census is read at
+      [KeeperTurnRefused] when it does not, and a field error when the
+      census fails. The census is read at
       most once per page or {!keeper_reader}, only when [activeTurn] is selected. *)

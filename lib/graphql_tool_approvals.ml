@@ -165,58 +165,31 @@ let late_approval_as_unavailable =
   Schema.add_type keeper_late_approval_result_typ
     keeper_late_approval_unavailable_typ
 
-(* The open waits whose Keeper [reads_keeper] lets the caller read, oldest
-   first. *)
-let readable_keeper_tool_approvals (live : Graphql_request_context.live_ctx) reads_keeper =
+(* The open waits the caller may read, oldest first. Each row is judged by the
+   caller's per-Keeper read right. *)
+let visible_keeper_tool_approvals (live : Graphql_request_context.live_ctx) =
   List.filter
     (fun (p : Keeper_tool_approval_registry.pending) ->
-      reads_keeper p.keeper_name)
+      live.sources.reads_keeper p.keeper_name)
     (Keeper_tool_approval_registry.pending
-       ~base_path:live.Graphql_request_context.workspace_config.base_path
+       ~base_path:live.workspace_config.base_path
        (Keeper_tool_approval_registry.shared ()))
-
-(* The request with the judge the approval reads use: the read context
-   [load_keeper_tool_approval_node] gets. *)
-let keeper_tool_approval_reader (live : Graphql_request_context.live_ctx) =
-  match live.Graphql_request_context.reads_keeper with
-  | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
-  | Some reads_keeper -> Ok (live, reads_keeper)
-
-(* The open waits the caller may read, oldest first. Each row is judged by the
-   caller's per-Keeper read right. An entry point that supplied no judge fails
-   the read: listing every Keeper's waits because nobody could judge them would
-   show a person another person's Keeper. *)
-let visible_keeper_tool_approvals (live : Graphql_request_context.live_ctx) =
-  Result.map
-    (fun (live, reads_keeper) -> readable_keeper_tool_approvals live reads_keeper)
-    (keeper_tool_approval_reader live)
-
-(* The [KeeperToolApproval] type check: the [keeperToolApprovals] row, then the
-   judge that root reads with. *)
-let authorize_keeper_tool_approval_node ctx =
-  Result.bind
-    (Graphql_field_permissions.authorize_node_type ctx Graphql_node_ref.Keeper_tool_approval_node)
-    keeper_tool_approval_reader
 
 (* A wait the judge does not let the caller read is left out of the root's
    list, so it is [Hidden] here. *)
-let load_keeper_tool_approval_node (live, reads_keeper) approval_id =
+let load_keeper_tool_approval_node live approval_id =
   match
     List.find_opt
       (fun (p : Keeper_tool_approval_registry.pending) ->
         String.equal p.approval_id approval_id)
-      (readable_keeper_tool_approvals live reads_keeper)
+      (visible_keeper_tool_approvals live)
   with
   | Some pending -> Graphql_node_ref.Found pending
   | None -> Graphql_node_ref.Hidden
 
 let keeper_tool_approval_node =
-  {
-    Graphql_nodes.typ = keeper_tool_approval_typ;
-    as_node = Schema.add_type Graphql_nodes.node_typ keeper_tool_approval_typ;
-    authorize = authorize_keeper_tool_approval_node;
-    load = load_keeper_tool_approval_node;
-  }
+  Graphql_nodes.make_node_entry Graphql_node_ref.Keeper_tool_approval_node
+    ~load:load_keeper_tool_approval_node keeper_tool_approval_typ
 
 (* The per-Keeper approval stance. A Keeper no one has moved off [Auto] is not
    listed; [defaultMode] is the stance such a Keeper has. *)
@@ -280,22 +253,16 @@ let keeper_tool_approval_modes_typ =
       ]
 
 (* The overrides the caller may read, in the order they were set. Each row is
-   judged by the caller's per-Keeper read right; an entry point that supplied no
-   judge fails the read, as [visible_keeper_tool_approvals] does. *)
+   judged by the caller's per-Keeper read right. *)
 let visible_keeper_tool_approval_modes (live : Graphql_request_context.live_ctx) =
-  match live.Graphql_request_context.reads_keeper with
-  | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
-  | Some reads_keeper ->
-      let store = Keeper_tool_approval_mode.shared () in
-      Ok
-        {
-          approval_modes_overrides =
-            List.filter
-              (fun (keeper_name, _) -> reads_keeper keeper_name)
-              (Keeper_tool_approval_mode.overrides store);
-          approval_modes_restore_error =
-            Keeper_tool_approval_mode.last_restore_error store;
-        }
+  let store = Keeper_tool_approval_mode.shared () in
+  {
+    approval_modes_overrides =
+      List.filter
+        (fun (keeper_name, _) -> live.sources.reads_keeper keeper_name)
+        (Keeper_tool_approval_mode.overrides store);
+    approval_modes_restore_error = Keeper_tool_approval_mode.last_restore_error store;
+  }
 
 (* The Gate's tool-rejection counts and approval queue summary over a window.
    A queue whose store cannot be read is its own union member: reporting it as

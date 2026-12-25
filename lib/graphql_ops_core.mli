@@ -11,7 +11,7 @@
 type authorized =
   { config : Workspace.config
   ; operator_id : string
-  ; reads_keeper : (string -> bool) option
+  ; reads_keeper : string -> bool
   }
 
 val make_fields :
@@ -28,5 +28,5 @@ val make_fields :
     - [CanReadState] for [memoryDiff] and [taskInspection]
     - [CanAdmin] for [goalConfirmation] and [configSchema]
     and supply the caller's principal actor as [operator_id]. For
-    [memoryDiff(scope: KEEPER, ...)], [reads_keeper] is checked and fails
-    closed when absent or denied. *)
+    [memoryDiff(scope: KEEPER, ...)], [reads_keeper] decides whether
+    the Keeper's memory is read. *)

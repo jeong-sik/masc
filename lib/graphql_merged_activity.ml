@@ -21,8 +21,8 @@ let fork_report_view = function
 type authorized =
   { config : Workspace.config
   ; caller : Auth_gate.authenticated
-  ; reads_keeper : (string -> bool) option
-  ; authz_state : Authz_state.t option
+  ; reads_keeper : string -> bool
+  ; authz_state : Authz_state.t
   }
 
 type source_count_view =
@@ -127,64 +127,41 @@ let can_admin_session (caller : Auth_gate.authenticated) =
     , (Authz_types.Pat_binding.Not_pat | Authz_types.Pat_binding.Pat _) ) ->
       false
 
-let require_keeper_scope ~(auth : authorized) ~keeper_filter =
-  match auth.reads_keeper with
-  | None ->
-      Error (Gql_field_error.Failed "Keeper read judge is not configured")
-  | Some judge -> (
-      match keeper_filter with
-      | None -> Ok (judge, None)
-      | Some name ->
-          Graphql_keeper_access.readable ~reads_keeper:judge name
-          |> Result.map (fun () -> judge, Some name))
+let require_readable (auth : authorized) = function
+  | None -> Ok ()
+  | Some keeper -> Graphql_keeper_access.readable ~reads_keeper:auth.reads_keeper keeper
 
-let readable_keeper_names ~(config : Workspace.config) ~reads_keeper
-    ~keeper_filter =
+let readable_keeper_names (auth : authorized) ~keeper_filter =
   match keeper_filter with
   | Some name -> Ok [ name ]
-  | None -> (
-      match Keeper_meta_store.keeper_names_result config with
-      | Error detail -> Error detail
-      | Ok names -> Ok (List.filter reads_keeper names))
+  | None ->
+      Keeper_meta_store.keeper_names_result auth.config
+      |> Result.map (List.filter auth.reads_keeper)
 
-let can_operate_keeper_forks ~state ~(caller : Auth_gate.authenticated) keeper =
-  Keeper_access.check ~state
-    ~caller:(Keeper_access.Caller caller)
+let can_operate_keeper_forks (auth : authorized) keeper =
+  Keeper_access.check ~state:auth.authz_state
+    ~caller:(Keeper_access.Caller auth.caller)
     ~scope:Keeper_access_scope.Operator_admin ~keeper
 
 let external_activity_readers ~(auth : authorized) ~keeper_names =
-  let keeper_owners =
-    match auth.authz_state with
-    | None -> ([], [ "external_activity:authz_state_unavailable" ])
-    | Some state ->
-        let owners =
-          keeper_names
-          |> List.filter (fun keeper ->
-                 Keeper_access.check ~state
-                   ~caller:(Keeper_access.Caller auth.caller)
-                   ~scope:Keeper_access_scope.Private_read ~keeper)
-          |> List.filter_map (fun name ->
-                 Keeper_connection_subject.subject_in ~state name
-                 |> Option.map (fun principal ->
-                        External_activity.Keeper { name; principal }))
-        in
-        (owners, [])
+  let owners =
+    keeper_names
+    |> List.filter (fun keeper ->
+           Keeper_access.check ~state:auth.authz_state
+             ~caller:(Keeper_access.Caller auth.caller)
+             ~scope:Keeper_access_scope.Private_read ~keeper)
+    |> List.filter_map (fun name ->
+           Keeper_connection_subject.subject_in ~state:auth.authz_state name
+           |> Option.map (fun principal ->
+                  External_activity.Keeper { name; principal }))
   in
-  let owners, notes = keeper_owners in
-  if can_admin_session auth.caller then
-    (External_activity.Installation :: owners, notes)
-  else (owners, notes)
+  if can_admin_session auth.caller then External_activity.Installation :: owners
+  else owners
 
-let webhook_receipt_readers auth =
-  match require_keeper_scope ~auth ~keeper_filter:None with
-  | Error _ as error -> error
-  | Ok (reads_keeper, keeper_filter) ->
-      if Option.is_none auth.authz_state then
-        Error (Gql_field_error.Failed "Webhook receipt authority unavailable")
-      else
-        match readable_keeper_names ~config:auth.config ~reads_keeper ~keeper_filter with
-        | Error _ -> Error (Gql_field_error.Failed "Webhook receipt authority unavailable")
-        | Ok keeper_names -> Ok (fst (external_activity_readers ~auth ~keeper_names))
+let webhook_receipt_readers (auth : authorized) =
+  match readable_keeper_names auth ~keeper_filter:None with
+  | Error _ -> Error (Gql_field_error.Failed "Webhook receipt authority unavailable")
+  | Ok keeper_names -> Ok (external_activity_readers ~auth ~keeper_names)
 
 (* ------------------------------------------------------------------------- *)
 (* Source mappers (content-free, closed variants)                            *)
@@ -390,19 +367,10 @@ let read_keeper_forks_summary ~(config : Workspace.config) ~keeper ~view ~limit 
 let read_keeper_forks_fleet ~(auth : authorized) ~keeper ~view ~limit_per_keeper
     : (fleet_forks_view, Gql_field_error.t) result =
   let keeper_filter = Option.bind keeper String_util.trim_nonempty in
-  let* reads_keeper, keeper_filter =
-    require_keeper_scope ~auth ~keeper_filter
-  in
-  let* state =
-    match auth.authz_state with
-    | None ->
-        Error (Gql_field_error.Failed "Authorization state is unavailable")
-    | Some state -> Ok state
-  in
+  let* () = require_readable auth keeper_filter in
   let* () =
     match keeper_filter with
-    | Some name
-      when not (can_operate_keeper_forks ~state ~caller:auth.caller name) ->
+    | Some name when not (can_operate_keeper_forks auth name) ->
         Error
           (Gql_field_error.Forbidden
              "caller requires Operator_admin scope for Keeper forks")
@@ -418,15 +386,11 @@ let read_keeper_forks_fleet ~(auth : authorized) ~keeper ~view ~limit_per_keeper
   let result =
     Domain_pool_ref.submit_io_or_inline
       ~name:"Graphql_merged_activity.keeperForksFleet" (fun () ->
-        match
-          readable_keeper_names ~config:auth.config ~reads_keeper ~keeper_filter
-        with
+        match readable_keeper_names auth ~keeper_filter with
         | Error detail -> Error detail
         | Ok names ->
             let allowed_names, denied_names =
-              List.partition
-                (can_operate_keeper_forks ~state ~caller:auth.caller)
-                names
+              List.partition (can_operate_keeper_forks auth) names
             in
             let summaries, degraded =
               List.fold_left
@@ -515,9 +479,7 @@ let read_merged_activity ~(auth : authorized) ~first ~after ~sources ~keeper
   let wants s = List.exists (fun x -> x = s) requested in
   let keeper_filter = Option.bind keeper String_util.trim_nonempty in
   let search_filter = Option.bind search String_util.trim_nonempty in
-  let* reads_keeper, keeper_filter =
-    require_keeper_scope ~auth ~keeper_filter
-  in
+  let* () = require_readable auth keeper_filter in
   let collected =
     Domain_pool_ref.submit_io_or_inline
       ~name:"Graphql_merged_activity.mergedActivityConnection" (fun () ->
@@ -526,10 +488,7 @@ let read_merged_activity ~(auth : authorized) ~first ~after ~sources ~keeper
         let entries = ref [] in
         let add_entries xs = entries := xs @ !entries in
         let keeper_names =
-          match
-            readable_keeper_names ~config:auth.config ~reads_keeper
-              ~keeper_filter
-          with
+          match readable_keeper_names auth ~keeper_filter with
           | Ok names -> names
           | Error detail ->
               add_degraded ("keepers:" ^ detail);
@@ -540,12 +499,8 @@ let read_merged_activity ~(auth : authorized) ~first ~after ~sources ~keeper
         in
         let need_hitl = wants Mas_hitl in
         let readers =
-          if need_traffic || need_hitl then (
-            let rs, notes =
-              external_activity_readers ~auth ~keeper_names
-            in
-            List.iter add_degraded notes;
-            rs)
+          if need_traffic || need_hitl then
+            external_activity_readers ~auth ~keeper_names
           else []
         in
         let base_path = auth.config.base_path in
@@ -584,32 +539,27 @@ let read_merged_activity ~(auth : authorized) ~first ~after ~sources ~keeper
               |> List.filter_map settlement_entry_of_json
               |> add_entries);
         if wants Mas_fork_walk then (
-          match auth.authz_state with
-          | None -> add_degraded "fork_walk:authz_state_unavailable"
-          | Some state ->
-              let allowed_names, denied_names =
-                List.partition
-                  (can_operate_keeper_forks ~state ~caller:auth.caller)
-                  keeper_names
-              in
-              (match denied_names with
-               | [] -> ()
-               | _ :: _ -> add_degraded "fork_walk:admin_required");
-              let fork_truncated = ref false in
-              List.iter
-                (fun name ->
-                  match
-                    read_keeper_forks_summary ~config:auth.config ~keeper:name
-                      ~view:Keeper_fork_report.Recent ~limit:20
-                  with
-                  | Error reason -> add_degraded ("fork_walk:" ^ reason)
-                  | Ok (summary, truncated) ->
-                      if truncated then fork_truncated := true;
-                      summary.kfs_rows
-                      |> List.map (fork_entry_of_row ~keeper:name)
-                      |> add_entries)
-                allowed_names;
-              if !fork_truncated then add_degraded "fork_walk:window_truncated");
+          let allowed_names, denied_names =
+            List.partition (can_operate_keeper_forks auth) keeper_names
+          in
+          (match denied_names with
+           | [] -> ()
+           | _ :: _ -> add_degraded "fork_walk:admin_required");
+          let fork_truncated = ref false in
+          List.iter
+            (fun name ->
+              match
+                read_keeper_forks_summary ~config:auth.config ~keeper:name
+                  ~view:Keeper_fork_report.Recent ~limit:20
+              with
+              | Error reason -> add_degraded ("fork_walk:" ^ reason)
+              | Ok (summary, truncated) ->
+                  if truncated then fork_truncated := true;
+                  summary.kfs_rows
+                  |> List.map (fork_entry_of_row ~keeper:name)
+                  |> add_entries)
+            allowed_names;
+          if !fork_truncated then add_degraded "fork_walk:window_truncated");
         let filtered =
           !entries
           |> List.filter (matches_filters ~keeper_filter ~search_filter)

@@ -77,7 +77,7 @@ let with_field f =
       ignore (Masc.Workspace.init config ~agent_name:None);
       let ask ?reads_keeper () =
         let response =
-          Masc.Graphql_api.handle_query ~config
+          Masc_test_graphql.handle_query ~config
             ~caller:(Masc_test_deps.operator_caller ())
             ?reads_keeper ~query:field_query ()
         in

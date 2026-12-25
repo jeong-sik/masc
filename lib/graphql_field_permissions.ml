@@ -220,16 +220,12 @@ let authorize_entry (ctx : Graphql_request_context.ctx) ~parent ~field =
    ([/api/v1/keepers/tool-approval] and [/ask-answer]) ask [Private_mutate] of
    the Keeper and, of a PAT, the scope to change a Keeper. A row says yes exactly
    when its POST would be let through: an Admin for an Operator Keeper, only the
-   owner for a Person's Keeper. A request without an authorization state answers
-   no. *)
+   owner for a Person's Keeper. *)
 let caller_answers_keeper (live : Graphql_request_context.live_ctx) keeper =
-  match live.Graphql_request_context.authz_state with
-  | None -> false
-  | Some state ->
-      Result.is_ok
-        (Keeper_access.judge ~state
-           ~caller:(Keeper_access.Caller live.Graphql_request_context.caller)
-           ~scope:Keeper_access_scope.Private_mutate ~keeper)
+  Result.is_ok
+    (Keeper_access.judge ~state:live.Graphql_request_context.sources.authz_state
+       ~caller:(Keeper_access.Caller live.Graphql_request_context.caller)
+       ~scope:Keeper_access_scope.Private_mutate ~keeper)
 
 (* The root field whose check each Node type takes (RFC every-entity-is-a-node
    §3.1 point 2). [node(id:)] and every edge to the type ask a caller what this

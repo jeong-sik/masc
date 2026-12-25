@@ -2,10 +2,9 @@
 
     Exercises the exact query generated from
     [lib/masc_tui/protocol/mcp_clients_graphql.atd] against live
-    [Masc.Graphql_api.handle_query] and decodes the server's JSON response
+    [Masc_test_graphql.handle_query] and decodes the server's JSON response
     through [Masc_tui_protocol.Wire_mcp_clients.decode_mcp_clients]. *)
 
-module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Wire_mcp_clients = Masc_tui_protocol.Wire_mcp_clients
 module Mcp_query = Masc_tui_protocol.Mcp_clients_graphql_query
@@ -135,7 +134,7 @@ let test_live_graphql_roundtrip_via_atdgen () =
   Workspace.write_state config
     { ws_state with Masc_domain.active_agents = [ "alpha-state" ] };
   let resp =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~allow_mutations:false ~query:Mcp_query.compact_query ()
   in
   (match resp.status with

@@ -417,7 +417,7 @@ let test_pre_execution_validation_and_mutation_gate () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let assert_bad_request label ?(allow_mutations = true) query =
     let resp =
-      Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ()) ~allow_mutations
+      Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ()) ~allow_mutations
         ~query ()
     in
     match resp.status with
@@ -452,7 +452,7 @@ let test_pre_execution_validation_and_mutation_gate () =
             Alcotest.failf "fragment-nested query should validate: %s" err));
   (* POST JSON body with non-object variables is rejected with Bad_request. *)
   let bad_vars =
-    Graphql_api.handle_request ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_request ~config ~caller:(Masc_test_deps.operator_caller ())
       ~find_document:(fun id -> Alcotest.failf "this request names no document id: %s" id)
       {|{"query":"{ __typename }","variables":[1,2,3]}|}
   in
@@ -596,7 +596,7 @@ let test_http_envelope_validated_doc_cache_and_workspace_memory_invalidation () 
   with_workspace (fun ~base_path ~config ->
     let caller = Masc_test_deps.operator_caller () in
     let ok_res =
-      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+      Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
         ~query:"{ __typename }" ()
     in
     Alcotest.(check bool) "ok_res status OK" true (ok_res.http_status = `OK);
@@ -607,7 +607,7 @@ let test_http_envelope_validated_doc_cache_and_workspace_memory_invalidation () 
      | Graphql_api.Response_error_body _ | Graphql_api.Response_preencoded _ ->
          Alcotest.fail "expected Response_json");
     let bad_res =
-      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+      Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
         ~query:"{ nonexistentField }" ()
     in
     Alcotest.(check bool) "bad_res status Bad_request" true (bad_res.http_status = `Bad_request);
@@ -618,12 +618,12 @@ let test_http_envelope_validated_doc_cache_and_workspace_memory_invalidation () 
       "mutation { deletePatch(id: \"nonexistent\") { __typename } }"
     in
     let post_mut =
-      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:true
+      Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:true
         ~query:mut_query ()
     in
     Alcotest.(check bool) "POST mutation executes" true (post_mut.http_status = `OK);
     let get_mut =
-      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+      Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
         ~query:mut_query ()
     in
     Alcotest.(check bool) "GET mutation still refused" true (get_mut.http_status = `Bad_request);
@@ -638,7 +638,7 @@ let test_http_envelope_validated_doc_cache_and_workspace_memory_invalidation () 
        WorkspaceMemoryContextDiscovered { keepers { keeperId } } } } }"
     in
     let r1 =
-      Graphql_api.handle_query ~config ~caller ~allow_mutations:false
+      Masc_test_graphql.handle_query ~config ~caller ~allow_mutations:false
         ~query:ctx_q ()
     in
     Alcotest.(check bool) "workspaceMemoryContext initial OK" true (r1.status = `OK);
@@ -654,13 +654,13 @@ let test_http_envelope_validated_doc_cache_and_workspace_memory_invalidation () 
     (* Mutate keepers dir on disk; cached hit still returns the pre-mutation snapshot. *)
     write_raw (Filename.concat keepers_dir "alpha.toml") "";
     let r2 =
-      Graphql_api.handle_query ~config ~caller ~allow_mutations:false
+      Masc_test_graphql.handle_query ~config ~caller ~allow_mutations:false
         ~query:ctx_q ()
     in
     Alcotest.(check string) "workspaceMemoryContext cached hit" r1.body r2.body;
     Graphql_workspace_memory.invalidate_workspace_memory_cache ~base_path ();
     let r3 =
-      Graphql_api.handle_query ~config ~caller ~allow_mutations:false
+      Masc_test_graphql.handle_query ~config ~caller ~allow_mutations:false
         ~query:ctx_q ()
     in
     Alcotest.(check bool) "workspaceMemoryContext post-invalidation OK" true
@@ -733,14 +733,14 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
     in
     let hits0 = Graphql_response_cache.For_testing.response_cache_hit_count () in
     let ctx1 =
-      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+      Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
         ~query:ctx_q ()
       |> expect_preencoded "workspaceMemoryContext fill"
     in
     Alcotest.(check int) "fill does not count as hit" hits0
       (Graphql_response_cache.For_testing.response_cache_hit_count ());
     let ctx2 =
-      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+      Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
         ~query:ctx_q ()
       |> expect_preencoded "workspaceMemoryContext hit"
     in
@@ -749,7 +749,7 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
     Alcotest.(check string) "cached body identical" ctx1.body ctx2.body;
     Alcotest.(check string) "cached etag identical" ctx1.etag ctx2.etag;
     let denied_ctx =
-      Graphql_api.handle_query_http ~config ~caller:denied_caller
+      Masc_test_graphql.handle_query_http ~config ~caller:denied_caller
         ~allow_mutations:false ~query:ctx_q ()
     in
     Alcotest.(check bool) "denied caller gets GraphQL errors" true
@@ -760,7 +760,7 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
     write_raw (Filename.concat keepers_dir "beta.toml") "";
     Graphql_workspace_memory.invalidate_workspace_memory_cache ~base_path ();
     let ctx3 =
-      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+      Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
         ~query:ctx_q ()
       |> expect_preencoded "workspaceMemoryContext post-invalidation"
     in
@@ -778,12 +778,12 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
     let ledger_q = "{ workspaceMemoryLedger { status ledgerSha256 } }" in
     let hits_l0 = Graphql_response_cache.For_testing.response_cache_hit_count () in
     let l1 =
-      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+      Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
         ~query:ledger_q ()
       |> expect_preencoded "workspaceMemoryLedger fill"
     in
     let l2 =
-      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+      Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
         ~query:ledger_q ()
       |> expect_preencoded "workspaceMemoryLedger hit"
     in
@@ -791,7 +791,7 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
       (Graphql_response_cache.For_testing.response_cache_hit_count ());
     Alcotest.(check string) "ledger body identical" l1.body l2.body;
     let denied_ledger =
-      Graphql_api.handle_query_http ~config ~caller:denied_caller
+      Masc_test_graphql.handle_query_http ~config ~caller:denied_caller
         ~allow_mutations:false ~query:ledger_q ()
     in
     Alcotest.(check bool) "denied ledger caller gets errors" true
@@ -808,12 +808,12 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
     let vars_bad = `Assoc [ ("since", `String "not-a-date") ] in
     let hits_h0 = Graphql_response_cache.For_testing.response_cache_hit_count () in
     let h1 =
-      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+      Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
         ~variables_json:vars_jan ~query:hh_q ()
       |> expect_preencoded "harnessHealth jan fill"
     in
     let h2 =
-      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+      Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
         ~variables_json:vars_jan ~query:hh_q ()
       |> expect_preencoded "harnessHealth jan hit"
     in
@@ -821,26 +821,26 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
       (Graphql_response_cache.For_testing.response_cache_hit_count ());
     Alcotest.(check string) "harnessHealth jan body identical" h1.body h2.body;
     ignore
-      (Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+      (Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
          ~variables_json:vars_feb ~query:hh_q ()
        |> expect_preencoded "harnessHealth feb fill");
     Alcotest.(check int) "harnessHealth feb misses jan entry" (hits_h0 + 1)
       (Graphql_response_cache.For_testing.response_cache_hit_count ());
     ignore
-      (Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+      (Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
          ~variables_json:vars_feb ~query:hh_q ()
        |> expect_preencoded "harnessHealth feb hit");
     Alcotest.(check int) "harnessHealth feb second call hits" (hits_h0 + 2)
       (Graphql_response_cache.For_testing.response_cache_hit_count ());
     let h_err =
-      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+      Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
         ~variables_json:vars_bad ~query:hh_q ()
     in
     Alcotest.(check bool) "invalid harnessHealth date has_errors" true
       h_err.has_errors;
     ignore (expect_json_payload "invalid harnessHealth date" h_err);
     let h_err2 =
-      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+      Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
         ~variables_json:vars_bad ~query:hh_q ()
     in
     Alcotest.(check bool) "repeated invalid harnessHealth date still errors"
@@ -850,7 +850,7 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
       (hits_h0 + 2) (Graphql_response_cache.For_testing.response_cache_hit_count ());
     Graphql_harness_health.invalidate_harness_health_cache ~base_path ();
     ignore
-      (Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+      (Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
          ~variables_json:vars_jan ~query:hh_q ()
        |> expect_preencoded "harnessHealth jan post-invalidation");
     Alcotest.(check int) "harnessHealth invalidation forces miss" (hits_h0 + 2)
@@ -864,12 +864,12 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
     in
     let hits_p0 = Graphql_response_cache.For_testing.response_cache_hit_count () in
     let p1 =
-      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+      Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
         ~query:pure_planning_q ()
       |> expect_preencoded "pure planning fill"
     in
     let p2 =
-      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+      Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
         ~query:pure_planning_q ()
       |> expect_preencoded "pure planning hit"
     in
@@ -877,7 +877,7 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
       (Graphql_response_cache.For_testing.response_cache_hit_count ());
     Alcotest.(check string) "pure planning body identical" p1.body p2.body;
     let denied_planning =
-      Graphql_api.handle_query_http ~config ~caller:denied_caller
+      Masc_test_graphql.handle_query_http ~config ~caller:denied_caller
         ~allow_mutations:false ~query:pure_planning_q ()
     in
     Alcotest.(check bool) "denied planning caller gets errors" true
@@ -889,12 +889,12 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
        criterionReview { __typename } } } } }"
     in
     let imp1 =
-      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+      Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
         ~query:impure_planning_q ()
     in
     ignore (expect_json_payload "impure planning first" imp1);
     let imp2 =
-      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+      Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
         ~query:impure_planning_q ()
     in
     ignore (expect_json_payload "impure planning second" imp2);
@@ -904,12 +904,12 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
     write_raw (Goal_store.goals_path config) "{not valid json";
     Graphql_planning.invalidate_planning_cache ~base_path ();
     let unavail1 =
-      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+      Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
         ~query:pure_planning_q ()
     in
     ignore (expect_json_payload "corrupt planning first" unavail1);
     let unavail2 =
-      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+      Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false
         ~query:pure_planning_q ()
     in
     ignore (expect_json_payload "corrupt planning second" unavail2);
@@ -933,7 +933,7 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
   in
   let check_forbidden label ?allow_mutations ?reads_keeper ~caller query =
     let resp =
-      Graphql_api.handle_query ~config ~caller ?allow_mutations ?reads_keeper
+      Masc_test_graphql.handle_query ~config ~caller ?allow_mutations ?reads_keeper
         ~query ()
     in
     Alcotest.(check bool) (label ^ " stays HTTP 200") true (resp.status = `OK);
@@ -949,7 +949,7 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
   in
   let check_failed_no_extensions label ?reads_keeper ~caller query =
     let resp =
-      Graphql_api.handle_query ~config ~caller ?reads_keeper ~query ()
+      Masc_test_graphql.handle_query ~config ~caller ?reads_keeper ~query ()
     in
     Alcotest.(check bool) (label ^ " stays HTTP 200") true (resp.status = `OK);
     let err = first_error (Yojson.Safe.from_string resp.body) in
@@ -991,7 +991,7 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
      Warm the response cache with an authorized caller on planning first so we
      also prove the response-cache fast path never bypasses FORBIDDEN. *)
   let warm_planning =
-    Graphql_api.handle_query ~config ~caller:operator ~allow_mutations:false
+    Masc_test_graphql.handle_query ~config ~caller:operator ~allow_mutations:false
       ~query:"{ planning { __typename } }" ()
   in
   Alcotest.(check bool) "warm planning succeeds" true (warm_planning.status = `OK);

@@ -18,7 +18,7 @@ val create_request : base_path:string -> fleet_request
 type authorized =
   { fleet : fleet_request
   ; caller : Auth_gate.authenticated
-  ; authz_state : Authz_state.t option
+  ; authz_state : Authz_state.t
   }
 
 type server_fleet_observation =
@@ -45,8 +45,7 @@ val make_fields :
       telemetry to [CanReadState] callers
       that pass {!Keeper_access.check} at scope
       {!Keeper_access_scope.Sandbox_or_stop} and
-      {!Keeper_access.pat_allows_keeper_mutation}; fails closed when
-      [authz_state] is [None]. *)
+      {!Keeper_access.pat_allows_keeper_mutation}. *)
 
 module For_testing : sig
   val clear_caches : unit -> unit

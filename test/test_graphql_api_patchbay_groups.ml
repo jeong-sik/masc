@@ -2,7 +2,6 @@ open Test_graphql_api_fixture
 
 module Graphql_field_permissions = Masc.Graphql_field_permissions
 
-module Graphql_api = Masc.Graphql_api
 
 module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate
@@ -920,7 +919,7 @@ let test_patchbay_rbac_and_get_mutation_rejection () =
     "read-only narrowed worker denied Mutation.deletePatch" true
     (List.length (gql_list (gql_member "errors" denied_write)) >= 1);
   let get_mut =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~allow_mutations:false
       ~query:{|mutation { savePatch(id: "x", toml: "") { __typename } }|} ()
   in
@@ -928,7 +927,7 @@ let test_patchbay_rbac_and_get_mutation_rejection () =
     "GET rejects Mutation.savePatch with Bad_request" true
     (get_mut.status = `Bad_request);
   let unknown_mut =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~allow_mutations:true
       ~query:"mutation { bogusMutation { __typename } }" ()
   in
@@ -1000,7 +999,7 @@ let test_patchbay_configured_keepers_and_set_keeper_group () =
     "worker denied setKeeperGroup" true
     (List.length (gql_list (gql_member "errors" denied)) >= 1);
   let get_rej =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~allow_mutations:false
       ~query:
         {|mutation { setKeeperGroup(keeperName: "dev-one", groupId: "builders") { __typename } }|}

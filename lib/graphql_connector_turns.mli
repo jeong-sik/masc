@@ -8,7 +8,7 @@
 
 type authorized =
   { config : Workspace.config
-  ; reads_keeper : (string -> bool) option
+  ; reads_keeper : string -> bool
   }
 
 type 'ctx bundle =
@@ -23,8 +23,8 @@ val load_turn :
   Keeper_connector_turns.turn Graphql_node_ref.loaded
 (** The finished turn of this id, whether or not it used a connected service.
     [Hidden] when the Keeper's log has not closed such a turn, [Forbidden]
-    when the reader may not read the Keeper, [Failed] when [reads_keeper] is
-    [None] or a record of the turn could not be read. *)
+    when the reader may not read the Keeper, [Failed] when a record of the turn
+    could not be read. *)
 
 val make_bundle :
   page_info_typ:

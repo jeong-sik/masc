@@ -112,7 +112,7 @@ let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
     ?models_metrics ?reads_keeper ?keeper_turn_census ?authz_state
     ?observer_instance_id ?variables_json query =
   let resp =
-    Graphql_api.handle_query ~config ~caller ?models_metrics ?reads_keeper
+    Masc_test_graphql.handle_query ~config ~caller ?models_metrics ?reads_keeper
       ?keeper_turn_census
       ?authz_state
       ?observer_instance_id ?variables_json ~allow_mutations:false ~query ()
@@ -312,8 +312,7 @@ let test_field_permissions_and_denied_callers () =
     (error_messages
        (exec_ok ~config ~caller:broadcast_only_worker "{ keepers { total } }"));
   (* Query.keeperTurns requires CanReadState: broadcast-only narrowed workers
-     and Players are refused; read-only callers are admitted when reads_keeper
-     is supplied. *)
+     and Players are refused; read-only callers are admitted. *)
   List.iter
     (fun (label, caller) ->
       check_forbidden (label ^ " denied Query.keeperTurns")
@@ -325,16 +324,7 @@ let test_field_permissions_and_denied_callers () =
       "read-only worker allowed Query.keeperTurns" []
       (error_messages
          (exec_ok ~config ~caller:read_only_worker ~reads_keeper:(fun _ -> true)
-            "{ keeperTurns { observerInstanceId } }")));
-  let no_policy =
-    exec_ok ~config "{ keeperTurns { observerInstanceId } }"
-  in
-  Alcotest.(check (list string))
-    "Query.keeperTurns fails closed when reads_keeper is absent"
-    [ "Keeper read policy is not configured" ]
-    (error_messages no_policy);
-  Alcotest.(check bool) "a missing policy omits permission extensions" true
-    (Yojson.Safe.Util.member "extensions" (only_error no_policy) = `Null)
+            "{ keeperTurns { observerInstanceId } }")))
 
 (* [node(id:)] for a Keeper reads the same roster, so it fails as
    [Query.keepers] does: same message, same [KEEPER_ROSTER_UNAVAILABLE] code,

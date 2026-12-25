@@ -2,7 +2,7 @@
 
     Runs the query generated from
     [lib/masc_tui/protocol/provider_accounts_graphql/provider_accounts_graphql.atd]
-    against the live [Masc.Graphql_api.handle_query] and decodes the server's
+    against the live [Masc_test_graphql.handle_query] and decodes the server's
     answer through
     [Masc_tui_protocol.Wire_account.decode_provider_accounts_snapshot]. A field
     the ATD selects that the schema does not have fails the first case. An enum
@@ -66,7 +66,7 @@ let test_live_roundtrip_via_atdgen () =
     }
   in
   let resp =
-    Graphql_api.handle_query ~config ~caller
+    Masc_test_graphql.handle_query ~config ~caller
       ~authz_state:(Authz_zone.snapshot fx.zone).Authz_zone.state
       ~allow_mutations:false ~query:Accounts_query.compact_query ()
   in

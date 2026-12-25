@@ -1,4 +1,4 @@
-; The four Web Push GraphQL fields, called through Graphql_api.handle_query.
+; The four Web Push GraphQL fields, called through Masc_test_graphql.handle_query.
 
 (test
  (name test_graphql_web_push)

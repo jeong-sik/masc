@@ -7,7 +7,6 @@
     succession chain projection. *)
 
 module Graphql_field_permissions = Masc.Graphql_field_permissions
-module Graphql_api = Masc.Graphql_api
 module Graphql_node_ref = Masc.Graphql_node_ref
 module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate
@@ -118,7 +117,7 @@ let with_board_workspace f =
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
     ?board_reader ?reads_attachment ?reads_keeper query =
   let response =
-    Graphql_api.handle_query ~config ~caller ?board_reader ?reads_attachment
+    Masc_test_graphql.handle_query ~config ~caller ?board_reader ?reads_attachment
       ?reads_keeper ~query ()
   in
   (match response.status with
@@ -718,10 +717,6 @@ let test_attachment_node_is_the_posts_attachment () =
   refused "the judge refuses"
     [ "ephemeral attachment belongs to another keeper" ]
     (read ~allow:false meta.id);
-  refused "no judge"
-    [ "Attachment access is not configured" ]
-    (read_node ~config ~caller:worker ~board_reader:(member_reader "bob")
-       ~on:"Attachment" ~fields:"id" (Graphql_node_ref.Attachment meta.id));
   let sidecar =
     let store = Attachment_store.create ~base_path in
     let rec find dir =

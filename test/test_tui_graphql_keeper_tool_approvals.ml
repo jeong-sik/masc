@@ -2,10 +2,9 @@
 
     Exercises the exact query generated from
     [lib/masc_tui/protocol/keeper_tool_approvals_graphql.atd] against live
-    [Masc.Graphql_api.handle_query] and decodes the server's JSON response
+    [Masc_test_graphql.handle_query] and decodes the server's JSON response
     through [Masc_tui_protocol.Wire_approvals.decode_tool_approvals]. *)
 
-module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Registry = Masc.Keeper_tool_approval_registry
 module Wire_approvals = Masc_tui_protocol.Wire_approvals
@@ -152,7 +151,7 @@ let with_workspace f =
 
 let run_generated_query ~config ?reads_keeper () =
   let resp =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~allow_mutations:false ?reads_keeper ~query:Approvals_query.compact_query ()
   in
   (match resp.status with

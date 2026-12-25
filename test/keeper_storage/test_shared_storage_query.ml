@@ -18,7 +18,7 @@ let with_workspace f () =
     let query =
       "{ sharedStorage { name path directoryVerified grants { keeperName access identity } } }"
     in
-    let response = Masc.Graphql_api.handle_query ~config ~caller ?reads_keeper ~query () in
+    let response = Masc_test_graphql.handle_query ~config ~caller ?reads_keeper ~query () in
     Yojson.Safe.from_string response.body
   in
   f ~base_path query
@@ -115,7 +115,7 @@ let test_failure ~base_path (query : query) =
 let run ~base_path ?(caller = Masc_test_deps.operator_caller ())
     ?(reads_keeper = Fun.const true) ?(allow_mutations = true) ?variables_json query =
   let config = Masc.Workspace.default_config base_path in
-  let response = Masc.Graphql_api.handle_query ~config ~caller ~reads_keeper
+  let response = Masc_test_graphql.handle_query ~config ~caller ~reads_keeper
       ~allow_mutations ?variables_json ~query () in
   Yojson.Safe.from_string response.body
 ;;

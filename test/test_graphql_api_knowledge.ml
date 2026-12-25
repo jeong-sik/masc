@@ -1,7 +1,6 @@
 open Test_graphql_api_fixture
 
 module Graphql_response_cache = Masc.Graphql_response_cache
-module Graphql_api = Masc.Graphql_api
 module Graphql_node_ref = Masc.Graphql_node_ref
 module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate
@@ -83,7 +82,7 @@ let test_world_memory_query () =
   in
   let run_wm () =
     let resp =
-      Graphql_api.handle_query ~config
+      Masc_test_graphql.handle_query ~config
         ~caller:(Masc_test_deps.operator_caller ())
         ~reads_keeper:(fun _ -> true)
         ~allow_mutations:false ~query ()
@@ -1303,7 +1302,7 @@ let test_wiki_save_mutation () =
     (denied |> member "errors" |> to_list |> List.exists (fun error ->
        error |> member "extensions" |> member "code" |> to_string = "FORBIDDEN"));
   let get_refusal =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~allow_mutations:false ~variables_json:(`Assoc [ "input", input "get-refusal" ])
       ~query:operation ()
   in

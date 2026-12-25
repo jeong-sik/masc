@@ -63,9 +63,9 @@ let narrowed_no_read_caller () : Auth_gate.authenticated =
 
 (* A case that tests who reads names its caller; the rest run as the operator. *)
 let exec_raw ~config ?(caller = Masc_test_deps.operator_caller ()) ?reads_keeper ?authz_state query =
-  let response = Graphql_api.handle_query ~config ~caller ?reads_keeper ?authz_state ~query () in
-  Alcotest.(check bool) "HTTP 200" true (response.Graphql_api.status = `OK);
-  Yojson.Safe.from_string response.Graphql_api.body
+  let response = Masc_test_graphql.handle_query ~config ~caller ?reads_keeper ?authz_state ~query () in
+  Alcotest.(check bool) "HTTP 200" true (response.Masc_test_graphql.status = `OK);
+  Yojson.Safe.from_string response.Masc_test_graphql.body
 ;;
 
 let errors_of json =

@@ -56,10 +56,8 @@ function ActivityDetail({ fieldsJson }: Pick<Entry, 'fieldsJson'>) {
 }
 
 function describeDegradedSource(raw: string): string {
-  if (raw === 'fork_walk:authz_state_unavailable') return '권한 상태를 확인할 수 없어 Fork·Walk를 뺐습니다'
   if (raw === 'fork_walk:admin_required') return 'Fork·Walk는 운영자만 볼 수 있습니다'
   if (raw === 'external_activity:unavailable') return '커넥터·웹훅 기록을 읽지 못했습니다'
-  if (raw === 'external_activity:authz_state_unavailable') return '권한 상태를 확인할 수 없어 커넥터 기록을 뺐습니다'
   if (raw === 'external_activity:window_truncated') return '커넥터·웹훅은 최근 100건까지 보입니다'
   if (raw === 'hitl_settlements:unavailable') return '승인 기록을 읽지 못했습니다'
   if (raw === 'hitl_settlements:window_truncated') return '승인은 최근 100건까지 보입니다'

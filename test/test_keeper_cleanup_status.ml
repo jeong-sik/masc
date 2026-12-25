@@ -235,7 +235,7 @@ let test_the_query_answers_the_published_value () =
   Eio.Switch.on_release sw (fun () -> Status.Published.change (fun (_ : Status.t) -> Status.empty));
   let config = Workspace.default_config (Filename.temp_dir "keeper-cleanup-query" "") in
   let answer =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~allow_mutations:false
       ~query:
         {|{ keeperCleanup {

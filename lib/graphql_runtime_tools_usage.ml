@@ -391,7 +391,7 @@ type request =
 type authorized =
   { request : request
   ; caller : Auth_gate.authenticated
-  ; authz_state : Authz_state.t option
+  ; authz_state : Authz_state.t
   }
 
 (* GraphQL resolves aliases separately. Share a reading within one operation
@@ -422,19 +422,15 @@ let create_request config =
   in
   { catalog; surface = memoize surface; history = memoize history }
 
-let check_keeper_surface_access ~(auth : authorized) ~keeper_name =
-  match auth.authz_state with
-  | None -> Error (Graphql_keeper_access.refused Keeper_access.Denied_access)
-  | Some state ->
-      Graphql_keeper_access.permitted ~state ~caller:auth.caller
-        ~scope:Keeper_access_scope.Sandbox_or_stop keeper_name
-
 let read_dashboard_tools ~(auth : authorized) ~keeper =
   let* surface =
     match keeper with
     | None -> Ok None
     | Some keeper_name ->
-        let* () = check_keeper_surface_access ~auth ~keeper_name in
+        let* () =
+          Graphql_keeper_access.permitted ~state:auth.authz_state ~caller:auth.caller
+            ~scope:Keeper_access_scope.Sandbox_or_stop keeper_name
+        in
         Ok (Some (auth.request.surface keeper_name))
   in
   Ok ({ catalog = Eio.Lazy.force auth.request.catalog; surface } : dashboard_tools)

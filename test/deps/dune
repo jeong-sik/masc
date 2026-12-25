@@ -51,6 +51,19 @@
   ptime
   unix))
 
+; One GraphQL request, with what its test leaves out filled in. It links no
+; masc_test_host_access, so a test that publishes no access can use it.
+(library
+ (name masc_test_graphql)
+ (modules masc_test_graphql)
+ (libraries
+  masc
+  masc.attachment_store
+  masc.auth
+  masc.board_handlers
+  masc.tool_metrics_store
+  yojson))
+
 (library
  (name masc_test_deps)
  (modules masc_test_deps)
@@ -60,6 +73,7 @@
  (libraries
   ; Linked, not re-exported: every test executable publishes the access.
   masc_test_host_access
+  (re_export masc_test_graphql)
   (re_export masc_test_rbac_fixture)
   (re_export masc.agent_core)
   (re_export masc.agent_core.base)

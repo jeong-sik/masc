@@ -7,11 +7,6 @@ module Tool_quality = Dashboard_http_tool_quality
 
 type response_status = [ `OK | `Bad_request ]
 
-type response = {
-  status : response_status;
-  body : string;
-}
-
 type http_payload =
   | Response_json of Yojson.Basic.t
   | Response_error_body of string
@@ -219,7 +214,7 @@ let keeper_tool_approvals_query_field =
           ~field:"keeperToolApprovals"
       with
       | Error msg -> Error msg
-      | Ok live -> Graphql_tool_approvals.visible_keeper_tool_approvals live)
+      | Ok live -> Ok (Graphql_tool_approvals.visible_keeper_tool_approvals live))
 
 let keeper_tool_approval_modes_query_field =
   Schema.io_field "keeperToolApprovalModes"
@@ -231,7 +226,7 @@ let keeper_tool_approval_modes_query_field =
           ~field:"keeperToolApprovalModes"
       with
       | Error msg -> Error msg
-      | Ok live -> Graphql_tool_approvals.visible_keeper_tool_approval_modes live)
+      | Ok live -> Ok (Graphql_tool_approvals.visible_keeper_tool_approval_modes live))
 
 let execution =
   Graphql_execution.create ~introspection:Graphql_request_context.Introspection_only
@@ -691,15 +686,13 @@ let execution =
               (* The Keepers of the person the caller is, read from the
                  authorization state of the request. The gate has refused a
                  service already; the match names it all the same. *)
-              (match live.Graphql_request_context.authz_state, live.Graphql_request_context.caller.Auth_gate.principal with
-               | None, (Authz_types.Principal.Human _ | Authz_types.Principal.Service _) ->
-                   Error
-                     (Gql_field_error.Failed
-                        "Query.personalKeepers needs the authorization state, which this entry point did not supply")
-               | Some _, Authz_types.Principal.Service _ ->
+              (match live.Graphql_request_context.caller.Auth_gate.principal with
+               | Authz_types.Principal.Service _ ->
                    Error (Gql_field_error.Forbidden "only a person owns Keepers")
-               | Some state, Authz_types.Principal.Human user_id ->
-                   Ok (Personal_keepers_view.load state user_id)))
+               | Authz_types.Principal.Human user_id ->
+                   Ok
+                     (Personal_keepers_view.load
+                        live.Graphql_request_context.sources.authz_state user_id)))
     ; Schema.io_field "providerAccounts"
         ~typ:(Schema.non_null Graphql_accounts.provider_accounts_typ)
         ~args:Arg.[]
@@ -712,25 +705,15 @@ let execution =
               (* The accounts and Runtimes of the person the caller is. The
                  gate has refused a service already; the match names it all
                  the same. *)
-              (match live.Graphql_request_context.authz_state, live.Graphql_request_context.caller.Auth_gate.principal with
-               | None, (Authz_types.Principal.Human _ | Authz_types.Principal.Service _) ->
-                   Error
-                     (Gql_field_error.Failed
-                        "Query.providerAccounts needs the authorization state, which this entry point did not supply")
-               | Some _, Authz_types.Principal.Service _ ->
-                   Error
-                     (Gql_field_error.Forbidden
-                        "only a person owns provider accounts")
-               | Some state, Authz_types.Principal.Human user_id ->
-                   (match
-                      Provider_accounts_view.load_of_person
-                        ~base_path:live.Graphql_request_context.workspace_config.base_path state user_id
-                    with
-                    | Ok view -> Ok view
-                    | Error error ->
-                        Error
-                          (Gql_field_error.Failed
-                             (Provider_accounts_view.error_message error)))))
+              (match live.Graphql_request_context.caller.Auth_gate.principal with
+               | Authz_types.Principal.Service _ ->
+                   Error (Gql_field_error.Forbidden "only a person owns provider accounts")
+               | Authz_types.Principal.Human user_id ->
+                   Provider_accounts_view.load_of_person
+                     ~base_path:live.Graphql_request_context.workspace_config.base_path
+                     live.Graphql_request_context.sources.authz_state user_id
+                   |> Result.map_error (fun error ->
+                          Gql_field_error.Failed (Provider_accounts_view.error_message error))))
     ; Schema.io_field "runtimeAccounts"
         ~typ:(Schema.non_null (Schema.list (Schema.non_null Graphql_accounts.runtime_account_typ)))
         ~args:Arg.[]
@@ -1499,13 +1482,8 @@ let execution =
           with
           | Error msg -> Error msg
           | Ok live ->
-              (match live.Graphql_request_context.keeper_costs with
-               | None ->
-                   Error
-                     (Gql_field_error.Failed
-                        "Keeper costs reader is not configured")
-               | Some read ->
-                   read ~window_minutes |> Result.map_error Gql_field_error.failed))
+              live.Graphql_request_context.sources.keeper_costs ~window_minutes
+              |> Result.map_error Gql_field_error.failed)
     ; Schema.io_field "keeperGatewaySpend"
         ~typ:(Schema.non_null Graphql_keeper_costs.keeper_gateway_spend_window_typ)
         ~args:Arg.[ Arg.arg "days" ~typ:(Arg.non_null Arg.int) ]
@@ -1541,13 +1519,9 @@ let execution =
           with
           | Error msg -> Error msg
           | Ok live ->
-              (match live.Graphql_request_context.runtime_probe with
-               | None ->
-                   Error
-                     (Gql_field_error.Failed
-                        "Runtime probe reader is not configured")
-               | Some read ->
-                   Ok (read ~force:(Option.value force ~default:false))))
+              Ok
+                (live.Graphql_request_context.sources.runtime_probe
+                   ~force:(Option.value force ~default:false)))
     ; Schema.io_field "toolSeries"
         ~typ:(Schema.non_null Graphql_mounted_fields.tool_series_types.series)
         ~args:
@@ -1563,19 +1537,13 @@ let execution =
           with
           | Error msg -> Error msg
           | Ok live ->
-              (match live.Graphql_request_context.tool_series with
-               | None ->
-                   Error
-                     (Gql_field_error.Failed
-                        "Tool series reader is not configured")
-               | Some read ->
-                   read
-                     ~since_hours:
-                       (Float.of_int
-                          (Option.value since_hours
-                             ~default:Tool_metrics_series.default_since_hours))
-                     ~width ?utc_offset_min ?tool_name ()
-                   |> Result.map_error Gql_field_error.failed))
+              live.Graphql_request_context.sources.tool_series
+                ~since_hours:
+                  (Float.of_int
+                     (Option.value since_hours
+                        ~default:Tool_metrics_series.default_since_hours))
+                ~width ?utc_offset_min ?tool_name ()
+              |> Result.map_error Gql_field_error.failed)
     ; Graphql_mounted_fields.models_metrics_query_field
     ; tasks_query_field
     ; Schema.io_field "repositoryPulls"
@@ -1983,9 +1951,7 @@ let observe_usage ~started ~client ~document_id ~query ~operation_name ~raw_vars
           usage_document_id = document_id;
         }
 
-let handle_query_http ~config ~caller ?keeper_costs ?runtime_probe
-    ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
-    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ?document_id ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
+let handle_query_http ~config ~caller ~sources ?usage_client ?document_id ~allow_mutations ?variables_json ?operation_name ~query () :
     http_response =
   let started = Mtime_clock.counter () in
   let operation_name = normalize_operation_name operation_name in
@@ -2054,10 +2020,7 @@ let handle_query_http ~config ~caller ?keeper_costs ?runtime_probe
                      }
                  | None ->
                      let ctx =
-                       Graphql_request_context.make_live_ctx ~config ~caller
-                         ?keeper_costs ?runtime_probe ?tool_series
-                         ?models_metrics ?reads_keeper ?keeper_turn_census ?board_reader
-                         ?reads_attachment ?authz_state ?observer_instance_id ()
+                       Graphql_request_context.make_live_ctx ~config ~caller ~sources
                      in
                      let execute document =
                        let schema = Graphql_execution.schema_for_execution plan in
@@ -2121,24 +2084,6 @@ let handle_query_http ~config ~caller ?keeper_costs ?runtime_probe
            observe_usage ~started ~client:usage_client ~document_id ~query:source ~operation_name ~raw_vars response;
            response)
 
-let response_of_http (r : http_response) : response =
-  let body =
-    match r.http_payload with
-    | Response_error_body s -> s
-    | Response_json json -> Yojson.Basic.to_string json
-    | Response_preencoded p -> p.Graphql_response_cache.body
-  in
-  { status = r.http_status; body }
-
-let handle_query ~config ~caller ?keeper_costs ?runtime_probe
-    ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
-    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?allow_mutations ?variables_json ?operation_name ~query () :
-    response =
-  handle_query_http ~config ~caller ?keeper_costs ?runtime_probe
-    ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
-    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?allow_mutations ?variables_json ?operation_name ~query ()
-  |> response_of_http
-
 let string_member fields name =
   match List.assoc_opt name fields with
   | None | Some `Null -> Ok None
@@ -2146,9 +2091,7 @@ let string_member fields name =
   | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _) ->
       Error (Printf.sprintf "Field %S must be a string" name)
 
-let handle_request_http ~config ~caller ?keeper_costs
-    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
-    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client
+let handle_request_http ~config ~caller ~sources ?usage_client
     ~find_document body_str : http_response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
   | Error msg -> error_http_response `Bad_request msg
@@ -2183,17 +2126,9 @@ let handle_request_http ~config ~caller ?keeper_costs
                 error_http_response `Bad_request msg
             | Ok operation_name, Ok () ->
                 let variables_json = List.assoc_opt "variables" fields in
-                handle_query_http ~config ~caller ?keeper_costs
-                  ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ?document_id:(document_id_of document) ~allow_mutations:true ?variables_json ?operation_name ~query
+                handle_query_http ~config ~caller ~sources ?usage_client
+                  ?document_id:(document_id_of document) ~allow_mutations:true
+                  ?variables_json ?operation_name ~query
                   ()))
   | Ok _ ->
       error_http_response `Bad_request "Request body must be a JSON object"
-
-let handle_request ~config ~caller ?keeper_costs
-    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
-    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ~find_document body_str :
-    response =
-  handle_request_http ~config ~caller ?keeper_costs
-    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
-    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ~find_document body_str
-  |> response_of_http

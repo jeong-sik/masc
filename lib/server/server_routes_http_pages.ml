@@ -694,24 +694,31 @@ let handle_get_graphql_playground _request reqd =
    fiber before the handler runs, so the caller is always there. If it is not,
    the request is refused as a missing credential (401), and GraphQL does not
    run without a caller. *)
-let with_graphql_caller reqd f =
+let with_graphql_caller state reqd f =
   match Server_auth_context.current () with
-  | Some (ctx : Server_auth_context.caller_context) ->
-      (* The judge holds the admitted caller and the authz snapshot of this
-         request by value, so it answers for that caller wherever the query
+  | Some { caller; state = authz_state } ->
+      let scope = Mcp_server.workspace_scope state in
+      let config = scope.Mcp_server.config in
+      (* The judges hold the admitted caller and the authz snapshot of this
+         request by value, so they answer for that caller wherever the query
          runs. *)
-      let reads_keeper keeper =
-        Server_auth_context.can_read_keeper_private ~state:ctx.state ctx.caller
-          ~keeper
+      let sources : Graphql_request_context.sources =
+        { keeper_costs = read_keeper_costs ~config
+        ; runtime_probe = read_runtime_probe
+        ; tool_series = read_tool_series ~config
+        ; models_metrics = read_models_metrics ~config
+        ; reads_keeper =
+            (fun keeper ->
+              Server_auth_context.can_read_keeper_private ~state:authz_state caller ~keeper)
+        ; keeper_turn_census = Server_keeper_waiting_inventory.keeper_turns_by_name
+        ; board_reader = Server_auth_context.board_reader_of ~state:authz_state caller
+        ; reads_attachment =
+            Server_auth_context.may_read_attachment ~state:authz_state ~caller
+        ; authz_state
+        ; observer_instance_id = Server_observer_scope.instance_id scope
+        }
       in
-      let board_reader =
-        Server_auth_context.board_reader_of ~state:ctx.state ctx.caller
-      in
-      let reads_attachment =
-        Server_auth_context.may_read_attachment ~state:ctx.state
-          ~caller:ctx.caller
-      in
-      f ctx.caller reads_keeper board_reader reads_attachment ctx.state
+      f ~config ~caller ~sources
   | None ->
       Server_auth_context.respond reqd
         (Server_auth_context.gate_error_answer Auth_gate.Credential_required)
@@ -1158,7 +1165,7 @@ let handle_get_graphql state request reqd =
       respond_graphql_no_store_payload ~prefers_graphql_response request reqd
         `Bad_request response.Graphql_api.http_payload
   | Some (Ok document) ->
-      with_graphql_caller reqd @@ fun caller reads_keeper board_reader reads_attachment authz_state ->
+      with_graphql_caller state reqd @@ fun ~config ~caller ~sources ->
       match Graphql_api.document_query ~find_document:find_graphql_document document with
       | Error response ->
           respond_graphql_no_store_payload ~prefers_graphql_response request reqd
@@ -1191,22 +1198,11 @@ let handle_get_graphql state request reqd =
            respond_graphql_no_store ~prefers_graphql_response request reqd
              `Bad_request body
        | Ok variables_json ->
-           let scope = Mcp_server.workspace_scope state in
-           let config = scope.Mcp_server.config in
-           let observer_instance_id = Server_observer_scope.instance_id scope in
            let response =
              Graphql_api.handle_query_http
                ~config
                ~caller
-               ~keeper_costs:(read_keeper_costs ~config)
-               ~runtime_probe:read_runtime_probe
-               ~tool_series:(read_tool_series ~config)
-               ~models_metrics:(read_models_metrics ~config)
-               ~reads_keeper
-               ~board_reader
-               ~reads_attachment
-               ~authz_state
-               ~observer_instance_id
+               ~sources
                ?usage_client:(graphql_usage_client request)
                ?document_id:(Graphql_api.document_id_of document)
                ~allow_mutations:false
@@ -1232,19 +1228,10 @@ let handle_get_graphql state request reqd =
 
 let handle_post_graphql state request reqd =
   let prefers_graphql_response = prefers_graphql_response_json request in
-  with_graphql_caller reqd
-  @@ fun caller reads_keeper board_reader reads_attachment authz_state ->
-  let scope = Mcp_server.workspace_scope state in
-  let config = scope.Mcp_server.config in
-  let observer_instance_id = Server_observer_scope.instance_id scope in
+  with_graphql_caller state reqd @@ fun ~config ~caller ~sources ->
   Http.Request.read_body_async reqd (fun body_str ->
     let response =
-      Graphql_api.handle_request_http ~config ~caller
-        ~keeper_costs:(read_keeper_costs ~config)
-        ~runtime_probe:read_runtime_probe
-        ~tool_series:(read_tool_series ~config)
-        ~models_metrics:(read_models_metrics ~config) ~reads_keeper
-        ~board_reader ~reads_attachment ~authz_state ~observer_instance_id
+      Graphql_api.handle_request_http ~config ~caller ~sources
         ?usage_client:(graphql_usage_client request)
         ~find_document:find_graphql_document body_str
     in

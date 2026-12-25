@@ -1,5 +1,5 @@
 (* Layer 3 of RFC the-registry-knows-who-reads-each-field (§3.4, "세는 것"):
-   which requests through Graphql_api.handle_query_http hand a usage record
+   which requests through Masc_test_graphql.handle_query_http hand a usage record
    to the installed sink. *)
 
 module Graphql_api = Masc.Graphql_api
@@ -75,7 +75,7 @@ let test_which_requests_count () =
        let entries = Graphql_api.usage_entries () in
        let ask ?variables_json ?operation_name query =
          ignore
-           (Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false ?variables_json
+           (Masc_test_graphql.handle_query_http ~config ~caller ~allow_mutations:false ?variables_json
               ?operation_name ~query ())
        in
        (* The sink only queues; records are made later, as the sending fiber
@@ -144,10 +144,10 @@ let test_which_requests_count () =
          | None -> Alcotest.fail "the headers name a client"
        in
        ignore
-         (Graphql_api.handle_query_http ~config ~caller ~usage_client:client ~allow_mutations:false
+         (Masc_test_graphql.handle_query_http ~config ~caller ~usage_client:client ~allow_mutations:false
             ~query:"{ __typename }" ());
        ignore
-         (Graphql_api.handle_request_http ~config ~caller ~usage_client:client
+         (Masc_test_graphql.handle_request_http ~config ~caller ~usage_client:client
             ~find_document:(fun id -> Alcotest.failf "this request names no document id: %s" id)
             {|{"query":"{ __typename }"}|});
        ask "{ __typename }";
@@ -169,7 +169,7 @@ let test_which_requests_count () =
          (List.rev_map Graphql_api.usage_weight !observations);
        observations := [];
        ignore
-         (Graphql_api.handle_query_http ~config ~caller ~document_id:"app~v~hash"
+         (Masc_test_graphql.handle_query_http ~config ~caller ~document_id:"app~v~hash"
             ~allow_mutations:false ~query:"{ __typename }" ());
        Alcotest.(check (list int)) "weight with a document id" [ 14 + 10 ]
          (List.map Graphql_api.usage_weight !observations);

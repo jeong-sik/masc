@@ -6,8 +6,8 @@ open Result.Syntax
 type authorized =
   { config : Workspace.config
   ; caller : Auth_gate.authenticated
-  ; reads_keeper : (string -> bool) option
-  ; authz_state : Authz_state.t option
+  ; reads_keeper : string -> bool
+  ; authz_state : Authz_state.t
   }
 
 type sandbox_logs_reader =
@@ -21,33 +21,11 @@ type sandbox_logs_reader =
 let sandbox_logs_reader_ref : sandbox_logs_reader option Atomic.t =
   Atomic.make None
 
-(* ------------------------------------------------------------------------- *)
-(* Shared Keeper authorization helpers (fail closed on missing judge/state)  *)
-(* ------------------------------------------------------------------------- *)
+let require_readable_keeper (auth : authorized) keeper =
+  Graphql_keeper_access.readable ~reads_keeper:auth.reads_keeper keeper
 
-let require_reads_keeper (auth : authorized) :
-    (string -> bool, Gql_field_error.t) result =
-  match auth.reads_keeper with
-  | Some judge -> Ok judge
-  | None ->
-      Error (Gql_field_error.Failed "Keeper read judge is not configured")
-
-let require_readable_keeper (auth : authorized) keeper :
-    (unit, Gql_field_error.t) result =
-  let* reads_keeper = require_reads_keeper auth in
-  Graphql_keeper_access.readable ~reads_keeper keeper
-
-let require_sandbox_logs_access (auth : authorized) keeper :
-    (unit, Gql_field_error.t) result =
-  let* state =
-    match auth.authz_state with
-    | Some s -> Ok s
-    | None ->
-        Error
-          (Gql_field_error.Failed
-             "Keeper authorization state is not configured")
-  in
-  Graphql_keeper_access.permitted ~state ~caller:auth.caller
+let require_sandbox_logs_access (auth : authorized) keeper =
+  Graphql_keeper_access.permitted ~state:auth.authz_state ~caller:auth.caller
     ~scope:Keeper_access_scope.Sandbox_or_stop keeper
 
 (* ========================================================================= *)
@@ -407,7 +385,6 @@ type memory_health_answer =
 
 let read_keeper_memory_health ~(auth : authorized) ~keeper :
     (memory_health_answer, Gql_field_error.t) result =
-  let* reads_keeper = require_reads_keeper auth in
   let base_path = auth.config.Workspace.base_path in
   let on_worker read = Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ read) in
   let answer ~asked (reading : _ Keeper_memory_health.reading) =
@@ -415,7 +392,7 @@ let read_keeper_memory_health ~(auth : authorized) ~keeper :
   in
   match Option.map String.trim keeper with
   | Some "" -> Error (Gql_field_error.Failed "keeper is empty")
-  | Some keeper when not (reads_keeper keeper) ->
+  | Some keeper when not (auth.reads_keeper keeper) ->
       Error (Graphql_keeper_access.refused Keeper_access.Denied_access)
   | Some keeper ->
       let reading =
@@ -428,7 +405,7 @@ let read_keeper_memory_health ~(auth : authorized) ~keeper :
         on_worker (fun () -> Keeper_memory_health.read_fleet ~base_path)
       in
       let readable (row : Keeper_memory_health.row) =
-        reads_keeper row.health.keeper_id
+        auth.reads_keeper row.health.keeper_id
       in
       answer ~asked:None
         { reading with rows = List.filter readable reading.rows }

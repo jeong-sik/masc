@@ -585,7 +585,7 @@ max_reply_bytes = 4194304
   let instance = List.hd (Lane_addon_inventory.live_instances ~config) in
   let graphql query variables =
     let caller = Masc_test_deps.operator_caller () in
-    let response = Graphql_api.handle_request ~config ~caller ~reads_keeper:(Fun.const true)
+    let response = Masc_test_graphql.handle_request ~config ~caller ~reads_keeper:(Fun.const true)
       ~find_document:(fun id -> Alcotest.failf "this request names no document id: %s" id)
       (Yojson.Safe.to_string (`Assoc ["query", `String query; "variables", `Assoc variables])) in
     let body = Yojson.Safe.from_string response.body in

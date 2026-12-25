@@ -71,6 +71,5 @@ val make_bundle :
   'ctx bundle
 (** Build the Board types and the root [Query] fields ([boardSubBoards],
     [boardPost], [boardPosts]) once when constructing the schema. [authorize]
-    must enforce [field_permissions], active human-member access (denying
-    [Player] and non-member principals), and fail closed when [board_reader] is
-    absent. *)
+    must enforce [field_permissions] and active human-member access (denying
+    [Player] and non-member principals). *)

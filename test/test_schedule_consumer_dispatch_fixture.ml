@@ -250,7 +250,7 @@ let ask_schedules config arguments =
       schedule_request_members schedule_request_members schedule_wake_members
   in
   let response =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ()) ~query ()
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ()) ~query ()
   in
   match
     Yojson.Safe.Util.(

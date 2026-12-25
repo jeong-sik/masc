@@ -18,7 +18,7 @@ open Result.Syntax
 
 type authorized =
   { config : Workspace.config
-  ; reads_keeper : (string -> bool) option
+  ; reads_keeper : string -> bool
   ; answers_keeper : string -> bool
   }
 
@@ -115,8 +115,6 @@ let ask_is_open = function
   | Keeper_ask.Open -> true
   | Keeper_ask.Answered_by _ | Keeper_ask.Withdrawn_because _ -> false
 
-let read_judge_missing = "Keeper read judge is not configured"
-
 let sanitize_ask_read_error (err : Keeper_ask_store.read_error) =
   Log.Keeper.warn "graphql keeperAsks: %s"
     (Keeper_ask_store.read_error_to_string err);
@@ -172,25 +170,22 @@ let project_ask_rows ~base_path ~include_resolved ~keeper_name ~can_answer
 
 let load_keeper_ask (auth : authorized)
     ({ keeper_name; ask_id } : Graphql_node_ref.keeper_ask) =
-  match auth.reads_keeper with
-  | None -> Graphql_node_ref.Failed (Gql_field_error.Failed read_judge_missing)
-  | Some reads_keeper -> (
-      if not (reads_keeper keeper_name) then
-        Graphql_node_ref.Forbidden (Keeper_access.denial_to_string Keeper_access.Denied_access)
-      else
-        let base_path = auth.config.Workspace.base_path in
-        match read_keeper_ask_rows ~base_path keeper_name with
-        | Single_unavailable err ->
-            Graphql_node_ref.Failed
-              (Gql_field_error.Failed (sanitize_ask_read_error err))
-        | Single_not_found -> Graphql_node_ref.Hidden
-        | Single_rows rows -> (
-            match List.assoc_opt ask_id rows with
-            | None -> Graphql_node_ref.Hidden
-            | Some row ->
-                Graphql_node_ref.Found
-                  (ask_row_view ~base_path ~keeper_name
-                     ~can_answer:(auth.answers_keeper keeper_name) ask_id row)))
+  if not (auth.reads_keeper keeper_name) then
+    Graphql_node_ref.Forbidden (Keeper_access.denial_to_string Keeper_access.Denied_access)
+  else
+    let base_path = auth.config.Workspace.base_path in
+    match read_keeper_ask_rows ~base_path keeper_name with
+    | Single_unavailable err ->
+        Graphql_node_ref.Failed
+          (Gql_field_error.Failed (sanitize_ask_read_error err))
+    | Single_not_found -> Graphql_node_ref.Hidden
+    | Single_rows rows -> (
+        match List.assoc_opt ask_id rows with
+        | None -> Graphql_node_ref.Hidden
+        | Some row ->
+            Graphql_node_ref.Found
+              (ask_row_view ~base_path ~keeper_name
+                 ~can_answer:(auth.answers_keeper keeper_name) ask_id row))
 
 (* ------------------------------------------------------------------------- *)
 (* Scheduled Automation projection types and helpers                          *)
@@ -1698,94 +1693,91 @@ let make_bundle (type ctx)
           ]
       ~resolve:(fun info () include_resolved keeper ->
         let* auth = authorize info.Schema.ctx ~parent:"Query" ~field:"keeperAsks" in
-        match auth.reads_keeper with
-        | None -> Error (Gql_field_error.Failed read_judge_missing)
-        | Some reads_keeper ->
-            let include_resolved = Option.value ~default:false include_resolved in
-            let base_path = auth.config.Workspace.base_path in
-            (match keeper with
-            | Some raw ->
-                let keeper_name = String.trim raw in
-                if keeper_name = "" then
-                  Error (Gql_field_error.Failed "keeper must be non-empty")
-                else if not (reads_keeper keeper_name) then
-                  Error (Graphql_keeper_access.refused Keeper_access.Denied_access)
-                else
-                  (match read_keeper_ask_rows ~base_path keeper_name with
-                  | Single_unavailable err ->
-                      Ok (asks_as_unavailable (sanitize_ask_read_error err))
-                  | Single_not_found ->
-                      Ok
-                        (asks_as_not_found
-                           { nf_keeper_name = keeper_name
-                           ; nf_detail = "keeper has no recorded questions"
-                           })
-                  | Single_rows rows ->
-                      let open_count, asks =
+        let include_resolved = Option.value ~default:false include_resolved in
+        let base_path = auth.config.Workspace.base_path in
+        (match keeper with
+        | Some raw ->
+            let keeper_name = String.trim raw in
+            if keeper_name = "" then
+              Error (Gql_field_error.Failed "keeper must be non-empty")
+            else if not (auth.reads_keeper keeper_name) then
+              Error (Graphql_keeper_access.refused Keeper_access.Denied_access)
+            else
+              (match read_keeper_ask_rows ~base_path keeper_name with
+              | Single_unavailable err ->
+                  Ok (asks_as_unavailable (sanitize_ask_read_error err))
+              | Single_not_found ->
+                  Ok
+                    (asks_as_not_found
+                       { nf_keeper_name = keeper_name
+                       ; nf_detail = "keeper has no recorded questions"
+                       })
+              | Single_rows rows ->
+                  let open_count, asks =
+                    project_ask_rows ~base_path ~include_resolved ~keeper_name
+                      ~can_answer:(auth.answers_keeper keeper_name) rows
+                  in
+                  Ok
+                    (asks_as_list
+                       { scope = Ask_scope_keeper
+                       ; keeper = Some keeper_name
+                       ; keeper_count = None
+                       ; open_count
+                       ; returned = List.length asks
+                       ; asks
+                       }))
+        | None ->
+            let discovered =
+              Domain_pool_ref.submit_io_or_inline
+                ~name:"graphql_gate.keeper_asks_fleet" (fun () ->
+                  match Keeper_ask_store.discover_rows_result ~base_path with
+                  | Error err -> Fleet_unavailable err
+                  | Ok logs ->
+                      let folded =
+                        List.fold_left
+                          (fun acc log ->
+                            let* owners = acc in
+                            match log with
+                            | Keeper_ask_store.Unreadable_log err ->
+                                Error err
+                            | Keeper_ask_store.Canonical_rows
+                                { keeper_name; rows } ->
+                                Ok ((keeper_name, rows) :: owners))
+                          (Ok []) logs
+                      in
+                      (match folded with
+                      | Error err -> Fleet_unavailable err
+                      | Ok owners -> Fleet_owners owners))
+            in
+            (match discovered with
+            | Fleet_unavailable err ->
+                Ok (asks_as_unavailable (sanitize_ask_read_error err))
+            | Fleet_owners owners ->
+                let admitted =
+                  owners
+                  |> List.filter (fun (keeper_name, _) ->
+                         auth.reads_keeper keeper_name)
+                  |> List.sort (fun (ka, _) (kb, _) -> String.compare ka kb)
+                in
+                let open_count, asks =
+                  List.fold_left
+                    (fun (total, all) (keeper_name, rows) ->
+                      let count, projected =
                         project_ask_rows ~base_path ~include_resolved ~keeper_name
                           ~can_answer:(auth.answers_keeper keeper_name) rows
                       in
-                      Ok
-                        (asks_as_list
-                           { scope = Ask_scope_keeper
-                           ; keeper = Some keeper_name
-                           ; keeper_count = None
-                           ; open_count
-                           ; returned = List.length asks
-                           ; asks
-                           }))
-            | None ->
-                let discovered =
-                  Domain_pool_ref.submit_io_or_inline
-                    ~name:"graphql_gate.keeper_asks_fleet" (fun () ->
-                      match Keeper_ask_store.discover_rows_result ~base_path with
-                      | Error err -> Fleet_unavailable err
-                      | Ok logs ->
-                          let folded =
-                            List.fold_left
-                              (fun acc log ->
-                                let* owners = acc in
-                                match log with
-                                | Keeper_ask_store.Unreadable_log err ->
-                                    Error err
-                                | Keeper_ask_store.Canonical_rows
-                                    { keeper_name; rows } ->
-                                    Ok ((keeper_name, rows) :: owners))
-                              (Ok []) logs
-                          in
-                          (match folded with
-                          | Error err -> Fleet_unavailable err
-                          | Ok owners -> Fleet_owners owners))
+                      total + count, all @ projected)
+                    (0, []) admitted
                 in
-                (match discovered with
-                | Fleet_unavailable err ->
-                    Ok (asks_as_unavailable (sanitize_ask_read_error err))
-                | Fleet_owners owners ->
-                    let admitted =
-                      owners
-                      |> List.filter (fun (keeper_name, _) ->
-                             reads_keeper keeper_name)
-                      |> List.sort (fun (ka, _) (kb, _) -> String.compare ka kb)
-                    in
-                    let open_count, asks =
-                      List.fold_left
-                        (fun (total, all) (keeper_name, rows) ->
-                          let count, projected =
-                            project_ask_rows ~base_path ~include_resolved ~keeper_name
-                              ~can_answer:(auth.answers_keeper keeper_name) rows
-                          in
-                          total + count, all @ projected)
-                        (0, []) admitted
-                    in
-                    Ok
-                      (asks_as_list
-                         { scope = Ask_scope_fleet
-                         ; keeper = None
-                         ; keeper_count = Some (List.length admitted)
-                         ; open_count
-                         ; returned = List.length asks
-                         ; asks
-                         }))))
+                Ok
+                  (asks_as_list
+                     { scope = Ask_scope_fleet
+                     ; keeper = None
+                     ; keeper_count = Some (List.length admitted)
+                     ; open_count
+                     ; returned = List.length asks
+                     ; asks
+                     }))))
   in
 
   (* --- Scheduled Automation enums --- *)

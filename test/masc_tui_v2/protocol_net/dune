@@ -109,6 +109,7 @@
   masc.runtime
   masc.server
   masc.tool_schemas
+  masc_test_graphql
   masc_tui_core
   masc_tui_protocol
   masc_tui_store

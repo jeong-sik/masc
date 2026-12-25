@@ -2,13 +2,12 @@
 
     Runs the query generated from
     [lib/masc_tui/protocol/keeper_costs_graphql/keeper_costs_graphql.atd]
-    against the live [Masc.Graphql_api.handle_query] and decodes the server's
+    against the live [Masc_test_graphql.handle_query] and decodes the server's
     answer through [Masc_tui_protocol.Wire_keeper_costs.decode_keeper_costs_window].
     A field the ATD selects that the schema does not have fails the live case.
     A sum the server leaves null reads as [Observed.absent], not as 0, and the
     three sample counts fold into the row's reported and missing counts. *)
 
-module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Keeper_cost_view = Masc.Keeper_cost_view
 module Wire_keeper_costs = Masc_tui_protocol.Wire_keeper_costs
@@ -115,7 +114,7 @@ let test_query_fits_get_budget () =
 let test_live_roundtrip_via_atdgen () =
   with_workspace @@ fun ~config ->
   let resp =
-    Graphql_api.handle_query ~config
+    Masc_test_graphql.handle_query ~config
       ~caller:(Masc_test_deps.operator_caller ())
       ~keeper_costs:fixture ~allow_mutations:false
       ~variables_json:(`Assoc [ ("windowMinutes", `Int 60) ])
@@ -189,7 +188,7 @@ let test_unreadable_answers_are_errors () =
     | Ok _ -> Alcotest.failf "%s: expected an error" label
   in
   is_error "GraphQL errors"
-    {|{"errors":[{"message":"Keeper costs reader is not configured"}],"data":null}|};
+    {|{"errors":[{"message":"the records could not be read"}],"data":null}|};
   is_error "no keeperCosts" {|{"data":{}}|};
   is_error "a count missing"
     {|{"data":{"keeperCosts":{"windowMinutes":60,"generatedAt":1.0,"keepers":[{"keeperName":"a","recordsRead":"COMPLETE","sampleCount":1,"totalTokens":null,"totalCostUsd":null,"tokensSamples":{"reported":0,"unreported":1},"costSamples":{"reported":0,"unreported":1,"unread":0}}]}}}|};
@@ -205,7 +204,7 @@ let test_extended_keeper_cost_row_fields () =
      cacheReadTokens cacheCreationTokens cacheHitPct } } }"
   in
   let resp =
-    Graphql_api.handle_query ~config
+    Masc_test_graphql.handle_query ~config
       ~caller:(Masc_test_deps.operator_caller ())
       ~keeper_costs:fixture ~allow_mutations:false
       ~variables_json:(`Assoc [ ("w", `Int 60) ])

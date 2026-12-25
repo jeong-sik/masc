@@ -194,11 +194,11 @@ let with_field f =
   let base_path = temp_base () in
   let config = Masc.Workspace.default_config base_path in
   ignore (Masc.Workspace.init config ~agent_name:None);
-  let ask ?reads_keeper keepers =
+  let ask ~reads_keeper keepers =
     let response =
-      Masc.Graphql_api.handle_query ~config
+      Masc_test_graphql.handle_query ~config
         ~caller:(Masc_test_deps.operator_caller ())
-        ?reads_keeper ~query:(field_query keepers) ()
+        ~reads_keeper ~query:(field_query keepers) ()
     in
     Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
     Yojson.Safe.from_string response.body
@@ -269,12 +269,9 @@ let test_field_says_off_and_unreadable_with_its_reason () =
       (String.starts_with ~prefix line)
   | other -> Alcotest.failf "expected one row, got %d" (List.length other)
 
-let test_field_fails_without_a_judge_and_for_a_name_that_is_no_keeper () =
+let test_field_fails_for_a_name_that_is_no_keeper () =
   with_field @@ fun ~base_path ~ask ->
   write_file (catalog_file ~base_path ~keeper_name:attached_keeper ()) readable_catalog;
-  Alcotest.(check (list string)) "no judge, no rows"
-    [ "Keeper read judge is not configured" ]
-    (error_messages (ask [ attached_keeper ]));
   (* The store lowercases a name into a path, so a name that is not a Keeper
      name must not reach it even when the judge lets it through. *)
   let shouted = String.uppercase_ascii attached_keeper in
@@ -318,8 +315,8 @@ let () =
             test_field_answers_only_the_keepers_the_caller_may_read;
           Alcotest.test_case "says off and unreadable with its reason" `Quick
             test_field_says_off_and_unreadable_with_its_reason;
-          Alcotest.test_case "fails without a judge and for a name that is no Keeper"
-            `Quick test_field_fails_without_a_judge_and_for_a_name_that_is_no_keeper;
+          Alcotest.test_case "fails for a name that is no Keeper"
+            `Quick test_field_fails_for_a_name_that_is_no_keeper;
           Alcotest.test_case "fails whole when one Keeper's catalogs cannot be listed"
             `Quick test_field_fails_whole_when_one_keepers_catalogs_cannot_be_listed;
         ] );

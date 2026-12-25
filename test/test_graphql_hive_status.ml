@@ -53,7 +53,7 @@ let query =
 
 let exec ~config ~caller =
   let resp =
-    Graphql_api.handle_query ~config ~caller ~allow_mutations:false ~query ()
+    Masc_test_graphql.handle_query ~config ~caller ~allow_mutations:false ~query ()
   in
   Yojson.Safe.from_string resp.body
 ;;

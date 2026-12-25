@@ -27,7 +27,8 @@ val handle : ?base_path:string -> tool_name:string -> start_time:Tool_timing.sta
     Required: [url] (string, http/https only).
     Optional: [timeout] (int, clamped to [\[1, 60\]], default {!default_timeout_sec}).
     Optional: [extractMode] ("markdown" or "text", default "markdown").
-    Optional: [maxChars] (int, clamped to [\[1, 100000\]], default {!default_max_chars}).
+    Optional: [maxChars] (int, clamped to [\[1, 100000\]], default {!default_max_chars}),
+    in the characters {!String_util.utf8_length} counts.
 
     On success [data] is the typed [Tool_args.ok_assoc] envelope holding:
 	    - [url]: the requested URL
@@ -42,7 +43,9 @@ val handle : ?base_path:string -> tool_name:string -> start_time:Tool_timing.sta
 	      deterministic head/tail window (three quarters of the budget from
 	      the start, one quarter from the end, cut on line boundaries) around
 	      a [\[TRUNCATED ... full_text_sha256=<sha256>\]] marker naming the
-	      offloaded full text by content address.
+	      offloaded full text by content address. [kept_head_bytes] and
+	      [total_bytes] less [kept_tail_bytes] are the offsets in it between
+	      which the text was left out.
 	      When the extraction carries markdown ATX headings and the offload
 	      succeeded, the marker is followed by an [\[OUTLINE ...\]] block:
 	      up to 32 [<byte-offset> <heading-line>] rows addressing the
@@ -50,7 +53,7 @@ val handle : ?base_path:string -> tool_name:string -> start_time:Tool_timing.sta
 	      [keeper_artifact_read(sha256, offset, max_bytes)] instead of
 	      paging blindly. Fenced-code [#] lines are excluded;
 	      heading-free documents carry no outline
-	    - [content_chars]: length of [text]
+	    - [content_chars]: characters of [text], the marker among them
 	    - [truncated]: whether output truncation was applied
 	    - [full_text_sha256]: present only when truncation offloaded the
 	      full extracted text into the content-addressed [Tool_blob_store]
@@ -59,9 +62,8 @@ val handle : ?base_path:string -> tool_name:string -> start_time:Tool_timing.sta
 	      it; identical pages reuse one blob); absent when no truncation
 	      happened or the offload failed — the marker then says
 	      [full_text_unavailable=<reason>] instead of hiding it. MASC never
-	      deletes these blobs; retention is operator-managed. Cut points
-	      that fall away from a newline snap to UTF-8 codepoint starts, so
-	      a window never splits a multi-byte sequence. Each successful
+	      deletes these blobs; retention is operator-managed. A window never
+	      splits a multi-byte sequence. Each successful
 	      offload also appends one [masc.web_artifact.v1] fact row (sha256,
 	      source_url, optional title, bytes, fetched_at) to [index.jsonl]
 	      under [<base>/.masc/artifacts/web-fetch/]. The index is a

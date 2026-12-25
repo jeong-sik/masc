@@ -422,6 +422,46 @@ let test_truncation_preserves_utf8_boundaries () =
           check bool "tail kept" true
             (String_util.contains_substring text "한글본문조각0299")))
 
+(* Feature contract: maxChars counts characters. A page of Korean text takes
+   three bytes a character: one of as many characters as were asked for comes
+   back whole, and the window of a longer one holds that many. *)
+let test_max_chars_counts_characters () =
+  let tmp_base =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "masc-web-fetch-chars-%d" (Unix.getpid ()))
+  in
+  Unix.mkdir tmp_base 0o755;
+  let hangul characters = String.concat "" (List.init characters (fun _ -> "가")) in
+  let body = hangul 3_000 in
+  Masc_test_deps.with_workspace tmp_base (fun () ->
+      Masc.Tool_misc_web_fetch.with_http_fetch_for_test
+        (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ url ->
+          Ok
+            { Masc.Tool_misc_web_fetch.http_status = Some 200
+            ; final_url = url
+            ; redirect_count = 0
+            ; content_type = Some "text/plain"
+            ; downloaded_bytes = Some (String.length body)
+            ; body
+            })
+        (fun () ->
+          let open Yojson.Safe.Util in
+          let read max_chars =
+            success_json
+              (handle ~extract_mode:"text" ~max_chars "https://example.com/hangul")
+          in
+          let whole = read 3_000 in
+          check bool "a page within the limit is not cut" false
+            (whole |> member "truncated" |> to_bool);
+          check string "it comes back whole" body (whole |> member "text" |> to_string);
+          check int "its characters are reported" 3_000
+            (whole |> member "content_chars" |> to_int);
+          let window = read 1_000 |> member "text" |> to_string in
+          check bool "a longer page keeps three quarters of the limit from its start" true
+            (String.starts_with ~prefix:(hangul 750 ^ "\n\n[TRUNCATED ") window);
+          check bool "and one quarter from its end" true
+            (String.ends_with ~suffix:("]\n\n" ^ hangul 250) window)))
+
 (* Feature contract: when the truncated extraction carries markdown
    headings, the marker is followed by an [OUTLINE ...] byte-offset map
    addressing the offloaded blob — reading the artifact at a listed
@@ -740,6 +780,8 @@ let () =
             test_handle_trims_url_and_isolates_workspace_base_path;
           test_case "truncation preserves utf8 boundaries" `Quick
             test_truncation_preserves_utf8_boundaries;
+          test_case "maxChars counts characters" `Quick
+            test_max_chars_counts_characters;
           test_case "truncation outline maps headings" `Quick
             test_truncation_outline_maps_headings;
           test_case "destination boundary" `Quick test_destination_boundary;

@@ -538,26 +538,45 @@ let offload_full_text ?base_path ~source_url ~title ~fetched_at_unix text =
        | Unix.Unix_error (err, _, _) -> Error (Unix.error_message err)
        | Sys_error message -> Error message)
 
-let is_utf8_continuation_byte byte = Char.code byte land 0xC0 = 0x80
+(* What comes back of a text that has more than [max_chars] characters. *)
+type window =
+  { head : string
+  ; tail : string
+  ; total_chars : int
+  }
 
-(* When no newline is near the budget, the raw byte offset can land
-   inside a multi-byte codepoint and ship silent mojibake. Snap the cut
-   to a codepoint start: left for the head (excluded byte must start a
-   codepoint), right for the tail (included byte must start one). Both
-   walks are bounded and deterministic; invalid input degrades to an
-   empty window, never a loop. *)
-let snap_codepoint_left text index =
-  let rec loop i =
-    if i > 0 && is_utf8_continuation_byte text.[i] then loop (i - 1) else i
-  in
-  loop index
-
-let snap_codepoint_right text index =
-  let total = String.length text in
-  let rec loop i =
-    if i < total && is_utf8_continuation_byte text.[i] then loop (i + 1) else i
-  in
-  loop index
+(* [None] for a text that comes back whole. The share of the head and of the
+   tail is counted in characters, so a cut that finds no line end near it is
+   still between two characters. *)
+let window_of ~max_chars text =
+  let total_chars = String_util.utf8_length text in
+  if total_chars <= max_chars then None
+  else
+    let total_bytes = String.length text in
+    let head_end =
+      String_util.utf8_offset text
+        ~chars:(max_chars * truncation_head_share_num / truncation_share_den)
+    in
+    let tail_from =
+      String_util.utf8_offset ~from:head_end text ~chars:(total_chars - max_chars)
+    in
+    let head_stop =
+      if head_end = 0 then 0
+      else
+        match String.rindex_from_opt text (head_end - 1) '\n' with
+        | Some idx when idx > 0 -> idx
+        | Some _ | None -> head_end
+    in
+    let tail_start =
+      match String.index_from_opt text tail_from '\n' with
+      | Some idx when idx + 1 < total_bytes -> idx + 1
+      | Some _ | None -> tail_from
+    in
+    Some
+      { head = String.sub text 0 head_stop
+      ; tail = String.sub text tail_start (total_bytes - tail_start)
+      ; total_chars
+      }
 
 let outline_max_entries = 32
 
@@ -626,35 +645,23 @@ let outline_block text =
       in
       Some (String.concat "\n" (header :: rows))
 
-let truncate_text ?base_path ~max_chars ~source_url ~title ~fetched_at_unix text =
-  let total = String.length text in
-  if total <= max_chars then text, false, None
-  else
-    let head_budget = max_chars * truncation_head_share_num / truncation_share_den in
-    let tail_budget = max_chars - head_budget in
-    let head_cut =
-      if head_budget = 0 then 0
-      else
-        match String.rindex_from_opt text (head_budget - 1) '\n' with
-        | Some idx when idx > 0 -> idx
-        | Some _ | None -> snap_codepoint_left text head_budget
-    in
-    let tail_start =
-      let minimum = total - tail_budget in
-      match String.index_from_opt text minimum '\n' with
-      | Some idx when idx + 1 < total -> idx + 1
-      | Some _ | None -> snap_codepoint_right text minimum
-    in
-    let head = String.sub text 0 head_cut in
-    let tail = String.sub text tail_start (total - tail_start) in
+let truncate_text ?base_path ~window ~source_url ~title ~fetched_at_unix text =
+  match window with
+  | None -> text, false, None
+  | Some { head; tail; total_chars } ->
     let offloaded = offload_full_text ?base_path ~source_url ~title ~fetched_at_unix text in
+    (* The limit is in characters, but keeper_artifact_read pages by byte: what
+       is left out stands between these two byte counts. *)
+    let counts =
+      Printf.sprintf
+        "total_chars=%d total_bytes=%d kept_head_bytes=%d kept_tail_bytes=%d"
+        total_chars (String.length text) (String.length head) (String.length tail)
+    in
     let marker =
       match offloaded with
       | Ok (sha256, index) -> (
           let base =
-            Printf.sprintf
-              "[TRUNCATED total_chars=%d kept_head=%d kept_tail=%d full_text_sha256=%s]"
-              total (String.length head) (String.length tail) sha256
+            Printf.sprintf "[TRUNCATED %s full_text_sha256=%s]" counts sha256
           in
           (* A failed index append never demotes a successful
              offload — the artifact is the truth and the index only a
@@ -674,9 +681,7 @@ let truncate_text ?base_path ~max_chars ~source_url ~title ~fetched_at_unix text
           | None -> base
           | Some outline -> String.concat "\n" [ base; outline ])
       | Error reason ->
-          Printf.sprintf
-            "[TRUNCATED total_chars=%d kept_head=%d kept_tail=%d full_text_unavailable=%s]"
-            total (String.length head) (String.length tail) reason
+          Printf.sprintf "[TRUNCATED %s full_text_unavailable=%s]" counts reason
     in
     ( String.concat "\n\n" [ head; marker; tail ]
     , true
@@ -982,15 +987,16 @@ let fetch_impl ~base_path ~url ~timeout_sec ~extract_mode ~max_chars ~fetched_at
               (* Parsing and rendering are pure CPU over [response.body]. On the
                  calling fiber they held the main domain 430-625 ms per fetch
                  (2026-09-06 trace, label [tool masc_web_fetch]), so they run
-                 as one job on the domain pool when one is installed.
-                 [truncate_text] stays on the fiber: it offloads the full text
-                 to a file. *)
-              let page =
+                 as one job on the domain pool when one is installed, together
+                 with the count of the characters. [truncate_text] stays on the
+                 fiber: it offloads the full text to a file. *)
+              let page, window =
                 Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-                  read_page ~extract_mode ~content_kind response.body)
+                  let page = read_page ~extract_mode ~content_kind response.body in
+                  page, window_of ~max_chars page.text)
               in
               let text, truncated, full_text_sha256 =
-                truncate_text ?base_path ~max_chars ~source_url:response.final_url ~title:page.title
+                truncate_text ?base_path ~window ~source_url:response.final_url ~title:page.title
                   ~fetched_at_unix page.text
               in
               Ok
@@ -1080,7 +1086,7 @@ let handle ?base_path ~tool_name ~start_time args : Tool_result.result =
                             ( "extraction_source",
                               `String (extraction_source_to_string page.source) );
                             ("text", `String text);
-                            ("content_chars", `Int (String.length text));
+                            ("content_chars", `Int (String_util.utf8_length text));
                             ("truncated", `Bool truncated);
                           ]
                           @

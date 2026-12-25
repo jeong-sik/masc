@@ -115,6 +115,17 @@ val utf8_length : string -> int
     For bounds a reader perceives (schema maxLength, statement-length cuts)
     where a byte count would reject a Korean string well under the bound. *)
 
+val utf8_offset : ?from:int -> string -> chars:int -> int
+(** [utf8_offset ~from s ~chars]: the byte offset [chars] characters after the
+    byte [from] (default 0), or the length of [s] when it ends first. The
+    characters are those {!utf8_length} counts, so a cut at this offset is
+    between two of them. A [chars] of 0 or less gives [from]. *)
+
+val utf8_truncate : max_chars:int -> suffix:string -> string -> truncation
+(** {!utf8_safe} for a limit in characters: [Untouched s] when [s] has at most
+    [max_chars] of them, otherwise a [prefix] of at most [max_chars] less those
+    of [suffix]. *)
+
 val sanitize_utf8 : string -> string
 (** [sanitize_utf8 s]: [s] itself when {!is_valid_utf8} holds; otherwise a
     copy in which every malformed byte sequence is replaced by U+FFFD. For a

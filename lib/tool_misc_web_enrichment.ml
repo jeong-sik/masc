@@ -221,7 +221,7 @@ let failed_page_content_fields ~url message =
    [contentMaxChars] a fetched page gets. Its source line names the engine,
    and the status keeps the fetch failure. *)
 let engine_text_fields ~content_max_chars ~source ~fetch_error text =
-  let kept = String_util.utf8_safe ~max_bytes:content_max_chars ~suffix:"…" text in
+  let kept = String_util.utf8_truncate ~max_chars:content_max_chars ~suffix:"…" text in
   let content = String_util.to_string kept in
   [ "page_content_status", `String "engine_text"
   ; ( "page_content_source"
@@ -229,7 +229,7 @@ let engine_text_fields ~content_max_chars ~source ~fetch_error text =
         (Printf.sprintf "text the %s search engine returned with this result, \
                          not the fetched page" source) )
   ; "page_content", `String content
-  ; "page_content_chars", `Int (String.length content)
+  ; "page_content_chars", `Int (String_util.utf8_length content)
   ; "page_content_truncated", `Bool (String_util.was_truncated kept)
   ; "page_content_error", `String ("page fetch failed: " ^ fetch_error)
   ]

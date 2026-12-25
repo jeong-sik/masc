@@ -310,6 +310,26 @@ let utf8_length s =
   in
   loop 0 0
 
+(* The walk of [utf8_length], so the two agree on a stray byte. A character
+   takes at least one byte, so text of no more bytes than [chars] ends first. *)
+let utf8_offset ?(from = 0) s ~chars =
+  let len = String.length s in
+  let rec loop index left =
+    if left <= 0 || index >= len
+    then index
+    else
+      let decoded = String.get_utf_8_uchar s index in
+      loop (index + Uchar.utf_decode_length decoded) (left - 1)
+  in
+  if len - from <= chars then len else loop from chars
+
+let utf8_truncate ~max_chars ~suffix s =
+  let len = String.length s in
+  if utf8_offset s ~chars:max_chars = len then Untouched s
+  else
+    let cut = utf8_offset s ~chars:(max_chars - utf8_length suffix) in
+    Truncated { prefix = String.sub s 0 cut; suffix; dropped_bytes = len - cut }
+
 let utf8_prefix ~max_bytes s =
   if max_bytes <= 0 then ""
   else
@@ -507,7 +527,7 @@ let compact_text ?(max_len = 160) raw =
       Buffer.contents buf
   in
   if normalized = "" then ""
-  else utf8_safe ~max_bytes:((max_len - 1) + 3) ~suffix:"…" normalized |> to_string
+  else utf8_truncate ~max_chars:max_len ~suffix:"…" normalized |> to_string
 
 (* One spelling test for the canonical stored form of a SHA-256: 64 lowercase
    hex characters. Before this lived here, three surfaces wrote the same

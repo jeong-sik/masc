@@ -20,16 +20,6 @@ export function normalizeFilterQuery(raw: string): string {
   return raw.trim().toLowerCase()
 }
 
-export function matchesFilter(query: string, terms: readonly (string | null | undefined)[]): boolean {
-  const normalized = normalizeFilterQuery(query)
-  if (normalized === '') return true
-  const haystack = terms
-    .filter((term): term is string => term !== null && term !== undefined && term !== '')
-    .join(' ')
-    .toLowerCase()
-  return normalized.split(/\s+/).every((token) => haystack.includes(token))
-}
-
 /** Lower rank sorts earlier: bad (0) -> warn (1) -> healthy/neutral (2). */
 export function toneRank(tone: Tone): number {
   if (tone === 'bad') return 0

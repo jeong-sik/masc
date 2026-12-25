@@ -79,6 +79,7 @@ import { SettingsHome } from './settings-summary'
 import type { TypedNumber } from './settings-number-input'
 import './settings-fields.css'
 import { announceRuntimeTomlWritten } from '../../lib/runtime-toml-source-generation'
+import { wordsFound, wordsOf } from '../../lib/match-words'
 import { ReposTab } from '../infra/repos-tab'
 import { PromptsTab } from '../runtime/prompts-tab'
 import { RuntimeConfigTab } from '../runtime/runtime-config-tab'
@@ -89,7 +90,9 @@ const SCHEMA_CACHE_KEY = `settings:schema:${TARGET}`
 const HOME_ID = 'home'
 const HOME_TITLE = '한눈에 보기'
 /** Pages that list no setting of runtime.toml, so they wait for none. */
-const PAGES_WITHOUT_FIELDS: ReadonlySet<SettingsPageId | null> = new Set(['storage', 'repositories', 'prompts', 'file'])
+const PAGES_WITHOUT_FIELDS: ReadonlySet<SettingsPageId | null> = new Set(['storage', 'prompts', 'file'])
+/** Pages that hold more than settings: cards, lists or an editor of their own. */
+const PAGES_WITH_A_PANEL: ReadonlySet<SettingsPageId> = new Set(['connectors', 'storage', 'repositories', 'prompts', 'file'])
 
 function memberPage(id: string) {
   return SETTINGS_MEMBER_PAGES.find((page) => page.subroute === id)
@@ -287,9 +290,27 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       return off === null ? [] : [[field.full_key, off]]
     }))
   }, [activePage, staged, linked])
+  // A search shows what holds the most of its words: a person seldom types the exact words of a row.
+  // What a panel holds is not searched, so its page is found by its name and by what it says of itself.
+  const found = useMemo(() => {
+    const words = wordsOf(effectiveSearchQuery)
+    const rows = pages.flatMap((page) => [
+      ...(PAGES_WITH_A_PANEL.has(page.id) ? [{ id: page.id, count: wordsFound(words, [page.title, page.about]) }] : []),
+      ...page.sections.flatMap((section) => section.fields.map((field) => ({
+        id: field.full_key,
+        // A key also matches with spaces between its words, as the server writes it in English.
+        count: wordsFound(words, [field.full_key, field.key.replace(/[_-]/g, ' '), field.label, field.description, page.title, section.title]),
+      }))),
+    ])
+    const most = Math.max(0, ...rows.map((row) => row.count))
+    return {
+      ids: new Set(rows.filter((row) => row.count > 0 && row.count === most).map((row) => row.id)),
+      isNear: most > 0 && most < words.length,
+    }
+  }, [pages, effectiveSearchQuery])
+  const foundPages = pages.filter((page) => found.ids.has(page.id)).map((page) => ({ ...page, fields: [] }))
   const shownSections = useMemo<readonly (SettingsSection & { readonly key: string })[]>(() => {
-    const q = effectiveSearchQuery.toLowerCase()
-    if (q === '') {
+    if (effectiveSearchQuery === '') {
       return (activePage?.sections ?? []).map((section) => ({
         ...section,
         key: `${activePage!.id}/${section.id}`,
@@ -302,13 +323,11 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         ...section,
         key: `${page.id}/${section.id}`,
         title,
-        // A key also matches with spaces between its words, as the server writes it in English.
-        fields: besideSearchOrder(section.fields.filter((field) =>
-          `${field.full_key} ${field.key.replace(/[_-]/g, ' ')} ${field.label ?? ''} ${field.description} ${title}`.toLowerCase().includes(q))),
+        fields: besideSearchOrder(section.fields.filter((field) => found.ids.has(field.full_key))),
       }
     })).filter((section) => section.fields.length > 0)
-  }, [pages, activePage, effectiveSearchQuery, sleeping])
-  const shownCount = shownSections.reduce((count, section) => count + section.fields.length, 0)
+  }, [pages, activePage, effectiveSearchQuery, found, sleeping])
+  const shownCount = foundPages.length + shownSections.reduce((count, section) => count + section.fields.length, 0)
   // A closed section opens by itself while it holds a changed value or an edit.
   const isSectionOpen = (section: SettingsSection & { readonly key: string }) => effectiveSearchQuery !== ''
     || (toggled[section.key] ?? (!section.closed || section.fields.some((field) => isChanged(field) || field.full_key in staged)))
@@ -816,7 +835,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
       <div className="set-page" data-page=${pageId ?? HOME_ID}>
         ${(searching || !ownsHead) && html`<div className="set-page-head">
-          ${searching ? heading(`「${effectiveSearchQuery}」 ${shownCount}개`, true) : pageTitle}
+          ${searching ? heading(`「${effectiveSearchQuery}」${found.isNear ? '에 가까운 것' : ''} ${shownCount}개`, true) : pageTitle}
           ${!adminLocked && (pageId === null || searching || openFields.length > 0) && html`
             <div className="set-page-actions">
               <button
@@ -848,6 +867,10 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
         ${!effectiveSearchQuery && pageId === null && html`
           <${SettingsHome} pages=${pages} onOpenPage=${selectPage} onOpenField=${openField} showKeyPath=${keyPathsVisible} />
+        `}
+
+        ${foundPages.length > 0 && html`
+          <${SettingsHome} pages=${foundPages} onOpenPage=${selectPage} onOpenField=${openField} />
         `}
 
         ${effectiveSearchQuery && schemaObs.kind === 'value' && shownCount === 0 && html`

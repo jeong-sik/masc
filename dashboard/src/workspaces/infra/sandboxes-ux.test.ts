@@ -11,7 +11,7 @@ import { isSandboxesFleetGqlUrl, sandboxesFleetFromLegacy } from '../../test-sup
 import { InfraWorkspace } from './index'
 import type { DockerKeeper, MicroVmGuest } from './sandboxes-model'
 import { DockerTable, MicroVmTable } from './sandboxes-tables'
-import { matchesFilter, sortByPriority, toneRank } from './sandboxes-keyboard'
+import { sortByPriority, toneRank } from './sandboxes-keyboard'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -100,12 +100,6 @@ const SAMPLE_FLEET = {
 }
 
 describe('sandboxes-keyboard helpers', () => {
-  it('matches all whitespace-separated tokens across non-empty terms', () => {
-    expect(matchesFilter('', ['alpha'])).toBe(true)
-    expect(matchesFilter('  alpha   sock ', ['alpha-vm', 'agent.sock'])).toBe(true)
-    expect(matchesFilter('alpha missing', ['alpha-vm', 'agent.sock'])).toBe(false)
-  })
-
   it('orders bad before warn before neutral and preserves relative order', () => {
     expect(toneRank('bad')).toBe(0)
     expect(toneRank('warn')).toBe(1)

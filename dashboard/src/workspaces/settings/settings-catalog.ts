@@ -32,7 +32,7 @@ export const SETTINGS_PAGES = [
     },
     sections: [
       { id: 'slack', title: { ko: 'Slack 연결을 확인하고 다시 잇는 시간', en: 'Checking and restoring the Slack connection' }, holds: ['slack', 'slack_socket', 'slack_events', 'slack_caches'], closed: true },
-      { id: 'files', title: { ko: '메신저 파일을 주고받는 시간', en: 'Messenger file transfer timing' }, holds: ['slack_files', 'discord_files'], closed: true },
+      { id: 'files', title: { ko: '메신저 글과 파일', en: 'Messenger messages and files' }, holds: ['transport.channel_gate_max_content_bytes', 'transport.connector_preview_interval_sec', 'slack_files', 'discord_files'], closed: true },
     ],
   },
   {
@@ -45,7 +45,9 @@ export const SETTINGS_PAGES = [
     id: 'repositories',
     title: { ko: 'Git 저장소', en: 'Git repositories' },
     about: { ko: 'Keeper가 일할 Git 저장소를 등록합니다.', en: 'Register the Git repositories Keepers work on.' },
-    sections: [],
+    sections: [
+      { id: 'sync', title: { ko: '자동 동기화', en: 'Automatic sync' }, holds: ['maintenance.repo_sync_interval_sec'], closed: true },
+    ],
   },
   {
     id: 'web-search',
@@ -69,9 +71,10 @@ export const SETTINGS_PAGES = [
         ko: '모든 Keeper에 적용됩니다. Keeper가 깨어나거나 글을 받아 일을 시작하고 마칠 때까지가 한 턴입니다.',
         en: 'Applies to every Keeper. A turn runs from when a Keeper wakes or is written to until it is done.',
       }, holds: ['autonomous.enabled', 'reactive.enabled', 'heartbeat.interval_sec', 'autonomous.wake_prompt'] },
-      { id: 'turn', title: { ko: '한 턴에 담는 것', en: 'What a turn carries' }, holds: ['turn.admission_max_events', 'turn.compaction_anchor_max_bytes', 'turn.own_turns_max', 'turn.own_board_posts_max', 'turn.fleet_messages_max'] },
+      { id: 'turn', title: { ko: '한 턴에 담는 것', en: 'What a turn carries' }, holds: ['turn.admission_max_events', 'turn.compaction_anchor_max_bytes', 'official_clients.context_rollover_threshold', 'official_clients.compaction_keep_ratio', 'turn.own_turns_max', 'turn.own_board_posts_max', 'turn.fleet_messages_max'] },
       { id: 'patches', title: { ko: '패치 실행', en: 'Patch runs' }, holds: ['patch_walks'], closed: true },
-      { id: 'cycles', title: { ko: '안에서 도는 주기', en: 'Internal cycles' }, holds: ['heartbeat', 'turn', 'autonomous', 'reactive', 'bootstrap.listener_retry_interval_sec'], closed: true },
+      { id: 'boot', title: { ko: 'Keeper를 켜고 다시 켜기', en: 'Starting Keepers, and starting them again' }, holds: ['bootstrap.keeper_warmup_sec', 'bootstrap.keeper_stagger_sec', 'bootstrap.keeper_retry_sec', 'bootstrap.listener_retry_interval_sec', 'supervisor'], closed: true },
+      { id: 'cycles', title: { ko: '안에서 도는 주기', en: 'Internal cycles' }, holds: ['heartbeat', 'turn', 'autonomous', 'reactive', 'maintenance.schedule_runner_interval_sec'], closed: true },
     ],
   },
   {
@@ -84,7 +87,7 @@ export const SETTINGS_PAGES = [
         en: 'Applies to every Keeper. The [Models screen](#/models) sets which model is called.',
       }, holds: ['turn.enable_thinking', 'turn.temperature'] },
       { id: 'fusion', title: { ko: 'Fusion', en: 'Fusion' }, holds: ['fusion', 'fusion.presets'], closed: true },
-      { id: 'waits', title: { ko: '답을 기다리는 시간', en: 'How long to wait for an answer' }, holds: ['turn.first_event_timeout_sec', 'turn.stream_idle_timeout_sec', 'turn.provider_call_deadline_sec', 'heartbeat.body_timeout_sec'] },
+      { id: 'waits', title: { ko: '답을 기다리는 시간', en: 'How long to wait for an answer' }, holds: ['turn.first_event_timeout_sec', 'turn.stream_idle_timeout_sec', 'turn.provider_call_deadline_sec', 'heartbeat.body_timeout_sec', 'official_clients.admission_timeout_sec'] },
       { id: 'stalled', title: { ko: '모델이 답하다 멈추거나 한도에 걸렸을 때', en: 'When a model stalls or hits a limit' }, holds: ['turn.stall_retry_max', 'turn.stall_retry_interval_sec', 'heartbeat.rate_limit_backoff_cap_sec'] },
     ],
   },
@@ -135,6 +138,7 @@ export const SETTINGS_PAGES = [
       { id: 'made', title: { ko: 'Keeper가 만들거나 건네는 파일', en: 'Files a Keeper makes or hands over' }, holds: ['generated_media', 'peer_artifact'] },
       { id: 'vision', title: { ko: '이미지 읽기', en: 'Reading images' }, holds: ['vision.max_image_bytes', 'vision.max_dimension', 'vision.max_output_tokens', 'media_readers'] },
       { id: 'voice', title: { ko: '음성', en: 'Voice' }, holds: ['voice_bridge', 'voice'] },
+      { id: 'ide', title: { ko: 'IDE에서 여는 파일', en: 'Files opened in the IDE' }, holds: ['operator.workspace_file_max_read_bytes'], closed: true },
       { id: 'vision-retry', title: { ko: '이미지를 읽지 못했을 때', en: 'When an image cannot be read' }, holds: ['vision'], closed: true },
     ],
   },
@@ -152,7 +156,7 @@ export const SETTINGS_PAGES = [
       { id: 'ssh', title: { ko: 'SSH 서버', en: 'SSH servers' }, holds: ['exec.ssh', 'exec.ssh.endpoints', 'exec.ssh.pools', 'sandbox.ssh_preflight_disk_free_min_kib', 'sandbox.ssh_preflight_ttl_sec', 'sandbox.ssh_preflight_read_ttl_sec'], closed: true },
       { id: 'cleanup', title: { ko: 'Keeper가 남긴 폴더 정리', en: 'Cleaning up what Keepers leave' }, holds: ['workspace_cleanup'], closed: true },
       { id: 'lsp', title: { ko: '언어 서버 (LSP)', en: 'Language servers (LSP)' }, holds: ['lsp', 'lsp.servers'], closed: true },
-      { id: 'tools', title: { ko: '도구와 프로그램', en: 'Tools and programs' }, holds: ['sandbox', 'official_clients', 'result_filter', 'lane_addons', 'browser', 'machines'], closed: true },
+      { id: 'tools', title: { ko: '도구와 프로그램', en: 'Tools and programs' }, holds: ['sandbox', 'official_clients', 'lane_addons', 'browser', 'machines'], closed: true },
     ],
   },
   {
@@ -164,12 +168,13 @@ export const SETTINGS_PAGES = [
       { id: 'limits', title: { ko: '받아들이는 요청의 양', en: 'Requests it takes' }, note: {
         ko: '이보다 많이 오면 거절합니다. 요청 수가 0이면 모두 거절합니다.',
         en: 'Requests beyond these are refused. A count of 0 refuses them all.',
-      }, holds: ['transport.rate_limit_per_sec', 'transport.rate_burst', 'transport.agent_rate_limit_per_sec', 'transport.agent_rate_burst', 'transport.max_body_bytes', 'transport.channel_gate_max_content_bytes'] },
+      }, holds: ['transport.rate_limit_per_sec', 'transport.rate_burst', 'transport.agent_rate_limit_per_sec', 'transport.agent_rate_burst', 'transport.max_body_bytes'] },
       { id: 'shutdown', title: { ko: '켜고 끄기', en: 'Start and stop' }, holds: ['bootstrap', 'shutdown'] },
-      { id: 'sessions', title: { ko: 'MCP 세션', en: 'MCP sessions' }, holds: ['session', 'transport.list_page_size'], closed: true },
+      { id: 'sessions', title: { ko: 'MCP 세션', en: 'MCP sessions' }, holds: ['session', 'transport.list_page_size', 'transport.mcp_task_after_sec'], closed: true },
       { id: 'dashboard', title: { ko: '대시보드', en: 'Dashboard' }, holds: ['dashboard', 'operator', 'tui', 'transport.dev_mutation_origins'], closed: true },
-      { id: 'oauth', title: { ko: 'MASC가 밖의 서비스에 알리는 이름과 주소', en: 'Names and addresses MASC gives outside services' }, holds: ['keeper_oauth', 'mcp_client'], closed: true },
-      { id: 'connections', title: { ko: '연결과 버퍼', en: 'Connections and buffers' }, holds: ['transport', 'host_pressure', 'supervisor'], closed: true },
+      { id: 'oauth', title: { ko: '밖의 서비스와 프로그램에 알리는 이름과 주소', en: 'Names and addresses given to outside services and programs' }, holds: ['keeper_oauth', 'mcp_client', 'official_clients.client_name', 'official_clients.client_title'], closed: true },
+      { id: 'resources', title: { ko: '서버가 쓰는 코어 · 메모리 · 열린 파일', en: 'Cores, memory and open files of the server' }, holds: ['operator.executor_domain_count', 'operator.gc_space_overhead', 'host_pressure'], closed: true },
+      { id: 'connections', title: { ko: '연결과 버퍼', en: 'Connections and buffers' }, holds: ['transport'], closed: true },
     ],
   },
   {
@@ -177,13 +182,13 @@ export const SETTINGS_PAGES = [
     title: { ko: '기록 보관 · 로그 · 지표', en: 'Records, logs & metrics' },
     about: { ko: '기록을 며칠 동안 두고 무엇을 로그에 남길지, 지표를 어디로 보낼지 정합니다.', en: 'Choose how long records are kept, what is logged, and where metrics are sent.' },
     sections: [
-      { id: 'days', title: { ko: '보관하는 기간과 수', en: 'How long and how many' }, holds: ['maintenance.jsonl_retention_days', 'maintenance.runtime_manifest_retention_days', 'maintenance.terminal_schedule_retention_days', 'maintenance.task_archive_retention_days', 'maintenance.checkpoint_history_retained'] },
+      { id: 'days', title: { ko: '보관하는 기간과 수', en: 'How long and how many' }, holds: ['maintenance.jsonl_retention_days', 'maintenance.runtime_manifest_retention_days', 'maintenance.terminal_schedule_retention_days', 'maintenance.task_archive_retention_days', 'maintenance.checkpoint_history_retained', 'patch_walks.answer_retention_days'] },
       { id: 'wire', title: { ko: '모델과 주고받은 원문', en: 'Raw exchanges with models' }, holds: ['wire_capture'] },
       { id: 'log', title: { ko: '서버 로그', en: 'Server log' }, holds: ['debug', 'process_memory_log'] },
       { id: 'otel', title: { ko: '지표와 추적 보내기 (OpenTelemetry)', en: 'Sending metrics and traces (OpenTelemetry)' }, holds: ['otel'] },
       { id: 'board', title: { ko: '게시판 저장', en: 'Writing the Board' }, holds: ['board'], closed: true },
-      { id: 'size', title: { ko: '기록 파일의 크기', en: 'Size of record files' }, holds: ['metrics'], closed: true },
-      { id: 'cycles', title: { ko: '정리하고 확인하는 주기', en: 'Cleanup and check cycles' }, holds: ['maintenance', 'repositories'], closed: true },
+      { id: 'filter', title: { ko: '저장한 도구 결과 거르기', en: 'Filtering saved tool results' }, holds: ['result_filter'], closed: true },
+      { id: 'size', title: { ko: '기록 파일을 쓰고 정리하기', en: 'Writing and cleaning up record files' }, holds: ['metrics', 'turn.crash_persist_drain_interval_sec', 'heartbeat.stage_timing_ring_size', 'maintenance'], closed: true },
     ],
   },
   {

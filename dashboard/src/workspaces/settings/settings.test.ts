@@ -1053,6 +1053,15 @@ describe('workspaces/settings', () => {
     const found = [...container.querySelectorAll('.set-section')]
     expect(found.map((section) => section.querySelector('h3')!.textContent!.trim())).toEqual(['샌드박스 · 도구와 프로그램'])
     expect(found[0]!.querySelector('[data-field-key="sandbox.mode"]')).not.toBeNull()
+
+    // A word that no row has takes nothing away from the words that one has.
+    const type = (value: string) => fireEvent.input(container.querySelector('input[aria-label="설정 찾기"]')!, { target: { value } })
+    type('mode qqqq sandbox')
+    expect([...container.querySelectorAll('[data-field-key]')].map((row) => row.getAttribute('data-field-key'))).toEqual(['sandbox.mode'])
+
+    // A page that holds more than settings is found by its name.
+    type(SETTINGS_PAGES.find((page) => page.id === 'prompts')!.title.ko)
+    expect(container.querySelector('.set-home-page[data-page="prompts"] button')).not.toBeNull()
   })
 
   // The settings open on a list of pages with the changed values under each. A changed value opens on its own page with focus

@@ -14,6 +14,7 @@ import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconn
 import { html } from '../../lib/html'
 import { NAV_L2_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import { isImeComposing } from '../../lib/keyboard'
+import { matchesEveryWord } from '../../lib/match-words'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { fetchSandboxFleet } from '../../api/sandboxes-relay'
 import {
@@ -58,7 +59,7 @@ import {
   wordKey,
 } from './sandboxes-words'
 import { DockerTable, MicroVmTable, SshPoolTable, UnboundTable, WordPill, WordText, socketCellWord } from './sandboxes-tables'
-import { matchesFilter, normalizeFilterQuery, useSlashSearchFocus } from './sandboxes-keyboard'
+import { normalizeFilterQuery, useSlashSearchFocus } from './sandboxes-keyboard'
 import { formatUnixTs, type WorkspaceInspectPayload, type WorkspaceViewProps } from './types'
 import './sandboxes.css'
 import { HOST_STORAGE_PATH, ROUTE, RUNTIME_TOML_PATH, keeperPath } from '../../routes/paths'
@@ -350,7 +351,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
       const socket = socketCellWord(guest)
       const shim = shimWord(guest.shim)
       const spec = guestSpecWord(guest)
-      return matchesFilter(filterQuery, [
+      return matchesEveryWord(filterQuery, [
         guest.keeper,
         guest.guestName,
         presence.text,
@@ -368,7 +369,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
     if (!fleet) return []
     return fleet.pools.filter((pool) => {
       const reach = reachabilityWord(pool)
-      return matchesFilter(filterQuery, [
+      return matchesEveryWord(filterQuery, [
         pool.name,
         formatSshHost(pool),
         pool.host,
@@ -385,7 +386,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
     if (!fleet) return []
     return fleet.docker.filter((row) => {
       const network = networkWord(row.network)
-      return matchesFilter(filterQuery, [
+      return matchesEveryWord(filterQuery, [
         row.keeper,
         network.text,
         network.raw,
@@ -396,7 +397,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
     if (!fleet) return []
     return fleet.unbound.filter((row) => {
       const binding = bindingWord(row)
-      return matchesFilter(filterQuery, [
+      return matchesEveryWord(filterQuery, [
         row.keeper,
         binding.text,
         binding.raw,

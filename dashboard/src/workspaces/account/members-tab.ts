@@ -12,6 +12,7 @@
  */
 
 import { html } from '../../lib/html'
+import { matchesEveryWord } from '../../lib/match-words'
 import {
   type ReactElement,
   useCallback,
@@ -27,7 +28,6 @@ import { ShortId } from '../../components/common/short-id'
 import './account-ux.css'
 import {
   AccountFilterBar,
-  matchesAccountQuery,
   useAccountListNav,
   useAccountSlashSearchFocus,
 } from './account-keyboard'
@@ -191,7 +191,7 @@ export function MembersTab(): ReactElement {
 
   const filteredMembers = members.filter((member) => {
     const attachedSet = member.role === 'player' ? undefined : holderToSet.get(member.userId)
-    return matchesAccountQuery(query, [
+    return matchesEveryWord(query, [
       member.userId,
       formatIdentity(member.identity),
       ROLE_WORDS[member.role],

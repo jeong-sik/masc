@@ -8,7 +8,6 @@ import { resetShellStateForTests, viewportWidth } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import {
   accountListNavAction,
-  matchesAccountQuery,
   nextAccountNavIndex,
 } from './account-keyboard'
 import { wireEntry, wirePage, HUMAN_AUTHOR, LOCAL_OPERATOR_AUTHOR } from './changes.test-fixture'
@@ -90,14 +89,6 @@ const ACCESS_FIXTURE = {
 }
 
 describe('Account keyboard helpers', () => {
-  it('matches multi-token queries case-insensitively and ignores empty fields', () => {
-    const fields = ['u-member-2', 'github:2042', '구성원', '활성', null, undefined, '읽기만']
-    expect(matchesAccountQuery('', fields)).toBe(true)
-    expect(matchesAccountQuery('   ', fields)).toBe(true)
-    expect(matchesAccountQuery('GITHUB 읽기만', fields)).toBe(true)
-    expect(matchesAccountQuery('u-member-2 비활성', fields)).toBe(false)
-  })
-
   it('steps nav indices cleanly with clamping and handles empty lists', () => {
     expect(nextAccountNavIndex(-1, 0, 'next')).toBe(-1)
     expect(nextAccountNavIndex(-1, 3, 'next')).toBe(0)

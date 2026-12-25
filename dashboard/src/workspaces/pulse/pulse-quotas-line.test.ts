@@ -80,7 +80,7 @@ const SCOPES = [
 
 const metrics = (costs: readonly (number | null)[]) => readyRuntimeMetrics({
   observedAt: 1_000,
-  runtimes: costs.map((cost, i) => ({ runtime_id: `rt-${i}`, entry_count: 1, total_cost_usd: cost })),
+  runtimes: costs.map((cost, i) => ({ runtime_id: `rt-${i}`, entry_count: 1, buckets: [{ ts_start: 0, total_cost_usd: cost }] })),
 })
 
 const operator = (over: Partial<PulseOperatorReads> = {}): PulseOperatorReads => ({
@@ -191,7 +191,6 @@ describe('Pulse Quotas line against 「지금 실행」', () => {
       runtimes: [],
       lanes: resolvedDoc.lanes,
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
     act(() => {

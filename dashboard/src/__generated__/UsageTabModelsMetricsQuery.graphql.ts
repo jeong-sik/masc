@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<1e7da61c4d401f4d1069d5028a2ab584>>
- * @relayHash 75766caf21056156851439d97eac7f75
+ * @generated SignedSource<<3e47686b0c119a321d185e89dcf55d53>>
+ * @relayHash 421bf35e05b03df895cdbeefb26ef4b9
  * @lightSyntaxTransform
  */
 
@@ -8,14 +8,14 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID b52aa3b27985e885f947ccb0772fce58a258e2880379fb28ce05d74576872916
+// @relayRequestID a3a5150201353c356c87fe34759baf954d1f80529a3be880cdf127d272cb267f
 
 import { ConcreteRequest } from 'relay-runtime';
-export type EfficiencyTabModelsMetricsQuery$variables = {
+export type UsageTabModelsMetricsQuery$variables = {
   bucketMinutes?: number | null | undefined;
   windowMinutes: number;
 };
-export type EfficiencyTabModelsMetricsQuery$data = {
+export type UsageTabModelsMetricsQuery$data = {
   readonly modelsMetrics: {
     readonly bucketMinutes: number;
     readonly models: ReadonlyArray<{
@@ -61,9 +61,9 @@ export type EfficiencyTabModelsMetricsQuery$data = {
     readonly windowMinutes: number;
   };
 };
-export type EfficiencyTabModelsMetricsQuery = {
-  response: EfficiencyTabModelsMetricsQuery$data;
-  variables: EfficiencyTabModelsMetricsQuery$variables;
+export type UsageTabModelsMetricsQuery = {
+  response: UsageTabModelsMetricsQuery$data;
+  variables: UsageTabModelsMetricsQuery$variables;
 };
 
 const node: ConcreteRequest = (function(){
@@ -326,7 +326,7 @@ return {
     ],
     "kind": "Fragment",
     "metadata": null,
-    "name": "EfficiencyTabModelsMetricsQuery",
+    "name": "UsageTabModelsMetricsQuery",
     "selections": (v10/*:: as any*/),
     "type": "Query",
     "abstractKey": null
@@ -338,20 +338,20 @@ return {
       (v0/*:: as any*/)
     ],
     "kind": "Operation",
-    "name": "EfficiencyTabModelsMetricsQuery",
+    "name": "UsageTabModelsMetricsQuery",
     "selections": (v10/*:: as any*/)
   },
   "params": {
-    "cacheID": "75766caf21056156851439d97eac7f75",
-    "id": "b52aa3b27985e885f947ccb0772fce58a258e2880379fb28ce05d74576872916",
+    "cacheID": "421bf35e05b03df895cdbeefb26ef4b9",
+    "id": "a3a5150201353c356c87fe34759baf954d1f80529a3be880cdf127d272cb267f",
     "metadata": {},
-    "name": "EfficiencyTabModelsMetricsQuery",
+    "name": "UsageTabModelsMetricsQuery",
     "operationKind": "query",
-    "text": "query EfficiencyTabModelsMetricsQuery(\n  $windowMinutes: Int!\n  $bucketMinutes: Int\n) {\n  modelsMetrics(windowMinutes: $windowMinutes, bucketMinutes: $bucketMinutes) {\n    windowMinutes\n    bucketMinutes\n    totalEntries\n    totalErrorEntries\n    models {\n      modelId\n      entryCount\n      successCount\n      errorCount\n      avgTokPerSec\n      p50LatencyMs\n      p95LatencyMs\n      totalInputTokens\n      totalOutputTokens\n      totalCacheReadTokens\n      totalCacheCreationTokens\n      cachedInput {\n        inputTokens\n        cacheReadTokens\n        sampleCount\n      }\n      totalCostUsd\n      totalToolCalls\n      buckets {\n        tsStart\n        entryCount\n        successCount\n        errorCount\n        p50LatencyMs\n        p95LatencyMs\n        errorRate\n        totalCostUsd\n        cacheHitRatio\n        cachedInput {\n          inputTokens\n          cacheReadTokens\n          sampleCount\n        }\n        inputTokens\n        outputTokens\n      }\n    }\n  }\n}\n"
+    "text": "query UsageTabModelsMetricsQuery(\n  $windowMinutes: Int!\n  $bucketMinutes: Int\n) {\n  modelsMetrics(windowMinutes: $windowMinutes, bucketMinutes: $bucketMinutes) {\n    windowMinutes\n    bucketMinutes\n    totalEntries\n    totalErrorEntries\n    models {\n      modelId\n      entryCount\n      successCount\n      errorCount\n      avgTokPerSec\n      p50LatencyMs\n      p95LatencyMs\n      totalInputTokens\n      totalOutputTokens\n      totalCacheReadTokens\n      totalCacheCreationTokens\n      cachedInput {\n        inputTokens\n        cacheReadTokens\n        sampleCount\n      }\n      totalCostUsd\n      totalToolCalls\n      buckets {\n        tsStart\n        entryCount\n        successCount\n        errorCount\n        p50LatencyMs\n        p95LatencyMs\n        errorRate\n        totalCostUsd\n        cacheHitRatio\n        cachedInput {\n          inputTokens\n          cacheReadTokens\n          sampleCount\n        }\n        inputTokens\n        outputTokens\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "a4625a633f3045369a3e1039f39448af";
+(node as any).hash = "df4e973cbde35e1c052cfa486a03cb0b";
 
 export default node;

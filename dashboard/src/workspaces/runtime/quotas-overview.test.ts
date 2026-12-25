@@ -2,10 +2,9 @@
 import { html } from '../../lib/html'
 import { render, act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { readyRuntimeMetrics } from '../../test-support/runtime-metrics'
 import { OWN_LIMIT_WORDS } from './own-limit-words'
 import { enrichQuotaScopes } from './quota-scope-view'
-import { QuotasLimitsOverview, QuotasUsageOverview } from './quotas-overview'
+import { QuotasLimitsOverview } from './quotas-overview'
 import type { OverviewRead } from './quotas-overview-parts'
 import type { ProviderUsageScope, RuntimeResolution, RuntimeResolvedPayload } from './types'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
@@ -110,37 +109,8 @@ describe('Quotas overview tabs', () => {
       runtimes,
       lanes: [],
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
-    const metrics = readyRuntimeMetrics({
-      observedAt: NOW,
-      runtimes: [{
-        runtime_id: 'claude_code_ac22c1f2.opus',
-        entry_count: 100,
-        reading_count: 250,
-        total_input_tokens: 100_000_000,
-        total_output_tokens: 500_000,
-        cached_input: { input_tokens: 100_000_000, cache_read_tokens: 90_000_000, sample_count: 250 },
-      }],
-    })
-
-    const keeperCosts = {
-      window_minutes: 1440,
-      keepers: [{
-        keeper_name: 'k1',
-        total_cost_usd: 0,
-        cost_reported_samples: 0,
-        cost_unreported_samples: 100,
-        total_input_tokens: 100_000_000,
-        total_output_tokens: 500_000,
-        total_tokens: 100_500_000,
-        tokens_reported_samples: 100,
-        p50_latency_ms: 500,
-        p95_latency_ms: 900,
-        sample_count: 100,
-      }],
-    }
     act(() => {
       render(html`
         <div>
@@ -148,36 +118,21 @@ describe('Quotas overview tabs', () => {
             resolved=${resolved(runtimes)}
             accounts=${{ kind: 'ready', data: enriched }}
             accountEmails=${emails}
-            metrics=${{ kind: 'ready', data: metrics }}
-            keeperCosts=${keeperCosts}
             nowUnix=${NOW}
             onOpenAccount=${onOpenAccount}
-          />
-          <${QuotasUsageOverview}
-            resolved=${resolved(runtimes)}
-            accounts=${{ kind: 'ready', data: enriched }}
-            accountEmails=${emails}
-            metrics=${{ kind: 'ready', data: metrics }}
-            keeperCosts=${keeperCosts}
-            nowUnix=${NOW}
           />
         </div>
       `, { container: host })
     })
 
-    // Collapsed: 1 pool row, canonical email label in tokens table, no raw hex hash or secret home path.
+    // Collapsed: 1 pool row, no raw hex hash or secret home path.
     const overviewText = host.textContent ?? ''
     expect(host.querySelectorAll('[data-testid="qo-limit-row"]')).toHaveLength(1)
     expect(overviewText).toContain('Claude Code')
     expect(host.querySelector('[data-testid="qo-limit-row"]')?.getAttribute('data-pool-status')).toBe('partial')
-    expect(overviewText).toContain('Claude Code (alice@example.com) · opus')
     expect(overviewText).not.toContain('claude_code_f2458adc')
     expect(overviewText).not.toContain('claude_code_ac22c1f2')
     expect(overviewText).not.toContain('/secret/home/')
-
-    // Turn economics & 7d Keeper capacity cards render.
-    expect(host.querySelector('[data-testid="qo-turn-economics"]')?.textContent).toContain('/턴')
-    expect(host.querySelector('[data-testid="qo-keeper-capacity"]')?.textContent).toContain('최소')
 
     // Unique qo-account button while collapsed (mini-cell).
     expect(host.querySelectorAll('[data-testid="qo-account-cc-2"]')).toHaveLength(1)
@@ -218,12 +173,12 @@ describe('Quotas overview tabs', () => {
     }
     const show = (scopes: ProviderUsageScope[]) => {
       const data = enrichQuotaScopes({
-        scopes, runtimes, accountEmails: new Map(), lanes: [], assignments: [], history: null, nowUnix: NOW,
+        scopes, runtimes, accountEmails: new Map(), lanes: [], assignments: [], nowUnix: NOW,
       })
       act(() => {
         render(html`<${QuotasLimitsOverview}
           resolved=${resolved(runtimes)} accounts=${{ kind: 'ready', data }}
-          metrics=${{ kind: 'loading' }} nowUnix=${NOW}
+          nowUnix=${NOW}
           onOpenAccount=${vi.fn()} />`, { container: host })
       })
     }
@@ -252,68 +207,6 @@ describe('Quotas overview tabs', () => {
     expect(host.querySelector('[data-testid="qo-account-ag"] .qo-acct-cell-fill')).toBeTruthy()
   })
 
-  it('surfaces explicit keeper-costs failure reason when switching capacity headline to daily turns', () => {
-    const runtimes: RuntimeResolution[] = [runtimeRow('or.opus', 'openrouter', 'opus')]
-    const scopes: ProviderUsageScope[] = [
-      {
-        scope: 'account:or',
-        scope_id: 'or-1',
-        credential_source: { kind: 'env', name: 'OR_KEY' },
-        runtime_ids: ['or.opus'],
-        credential_state: 'configured',
-        providers: [{ id: 'openrouter', display_name: 'OpenRouter' }],
-        standing: UNVERIFIED,
-        account_fact_noted_at: null,
-        state: 'reported',
-        windows: [{
-          limit_id: null,
-          window: { kind: 'provider_label', label: 'credits' },
-          utilization: { unit: 'credit_unlimited' },
-          resets_at: null,
-          observed_at: NOW - 60,
-          source: 'api',
-          role: 'gates_model_calls',
-        }],
-      },
-    ]
-    const enriched = enrichQuotaScopes({
-      scopes,
-      accountEmails: new Map(),
-      runtimes,
-      lanes: [],
-      assignments: [],
-      history: null,
-      nowUnix: NOW,
-    })
-    const metrics = readyRuntimeMetrics({
-      observedAt: NOW,
-      runtimes: [{
-        runtime_id: 'or.opus',
-        entry_count: 50,
-        reading_count: 50,
-        total_input_tokens: 50_000,
-        total_output_tokens: 5_000,
-      }],
-    })
-
-    act(() => {
-      render(html`
-        <${QuotasUsageOverview}
-          resolved=${resolved(runtimes)}
-          accounts=${{ kind: 'ready', data: enriched }}
-          metrics=${{ kind: 'ready', data: metrics }}
-          keeperCosts=${null}
-          keeperCostsError="HTTP 503"
-          nowUnix=${NOW}
-        />
-      `, { container: host })
-    })
-
-    expect(host.querySelector('[data-testid="qo-turn-economics"]')?.textContent).toContain('활동 Keeper 조회 실패')
-    const capacityText = host.querySelector('[data-testid="qo-keeper-capacity"]')?.textContent ?? ''
-    expect(capacityText).toContain('턴 / 일')
-    expect(capacityText).toContain('활동 Keeper 조회 실패(HTTP 503)')
-  })
 })
 
 describe('Quotas limit row for windows whose blocking is unknown', () => {
@@ -368,7 +261,6 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       runtimes,
       lanes: [],
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
     act(() => {
@@ -377,8 +269,6 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
           resolved=${resolved(runtimes)}
           accounts=${{ kind: 'ready', data: enriched }}
           accountEmails=${new Map()}
-          metrics=${{ kind: 'loading' }}
-          keeperCosts=${null}
           nowUnix=${NOW}
           onOpenAccount=${() => {}}
         />
@@ -496,7 +386,6 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       runtimes,
       lanes: [],
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
     act(() => {
@@ -505,8 +394,6 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
           resolved=${resolved(runtimes)}
           accounts=${{ kind: 'ready', data: enriched }}
           accountEmails=${new Map()}
-          metrics=${{ kind: 'loading' }}
-          keeperCosts=${null}
           nowUnix=${NOW}
           onOpenAccount=${() => {}}
         />
@@ -546,7 +433,6 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       runtimes: [runtimeRow('sn.m', 'sn', 'm')],
       lanes: [],
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
     act(() => {
@@ -555,8 +441,6 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
           resolved=${resolved([runtimeRow('sn.m', 'sn', 'm')])}
           accounts=${{ kind: 'ready', data: singleRetracted }}
           accountEmails=${new Map()}
-          metrics=${{ kind: 'loading' }}
-          keeperCosts=${null}
           nowUnix=${NOW}
           onOpenAccount=${() => {}}
         />
@@ -654,7 +538,6 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       runtimes,
       lanes: [],
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
     act(() => {
@@ -663,8 +546,6 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
           resolved=${resolved(runtimes)}
           accounts=${{ kind: 'ready', data: enriched }}
           accountEmails=${emails}
-          metrics=${{ kind: 'loading' }}
-          keeperCosts=${null}
           nowUnix=${NOW}
           onOpenAccount=${() => {}}
         />
@@ -763,7 +644,6 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       runtimes: [],
       lanes: [],
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
     act(() => {
@@ -772,8 +652,6 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
           resolved=${resolved([])}
           accounts=${{ kind: 'ready', data: noRuntimeEnriched }}
           accountEmails=${new Map()}
-          metrics=${{ kind: 'loading' }}
-          keeperCosts=${null}
           nowUnix=${NOW}
           onOpenAccount=${() => {}}
         />

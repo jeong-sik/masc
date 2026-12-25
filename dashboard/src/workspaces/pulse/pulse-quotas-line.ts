@@ -13,7 +13,7 @@ import { ROUTE } from '../../routes/paths'
 import { openScreenLabel } from '../../routes/screen-name'
 import { NO_FLEET_TURN_PREVIEWS } from '../keepers/fleet-turn-previews'
 import type { RuntimeMetrics24hSnapshot } from '../../api/runtime-metrics'
-import { tokenTotals } from '../runtime/quotas-tokens-model'
+import { reportedCostUsd } from '../runtime/quotas-tokens-model'
 import {
   runningTurnsView,
   type KeeperTurnRead,
@@ -125,7 +125,7 @@ function costText(metrics: RuntimeMetrics24hSnapshot): string {
   if (metrics.state !== 'ready') return '읽지 못함'
   // No runtime was called that day: nothing was spent, and nothing went unreported.
   if (metrics.runtimes.length === 0) return '호출 없음'
-  const cost = tokenTotals(metrics.runtimes).costUsd
+  const cost = reportedCostUsd(metrics.runtimes)
   return cost === null ? '미보고' : formatUsd(cost)
 }
 

@@ -19,6 +19,7 @@ function bucket(fields: BucketFields): RuntimeMetricBucket {
   return {
     entry_count: 0,
     error_count: 0,
+    total_cost_usd: null,
     input_tokens: null,
     output_tokens: null,
     cache_read_tokens: null,
@@ -35,7 +36,6 @@ function row({ buckets = [], ...fields }: RowFields): RuntimeCallMetricRow {
     total_input_tokens: null,
     total_output_tokens: null,
     cached_input: null,
-    total_cost_usd: null,
     p50_latency_ms: null,
     p95_latency_ms: null,
     ...fields,

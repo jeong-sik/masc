@@ -486,8 +486,8 @@ describe('Proposal A+ Shell components', () => {
       const found = buildPaletteCommands(makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })).find((c) => c.destination === path)!
       return [found.category, found.label]
     }
-    expect([ROUTE.workInbox, ROUTE.accountProviders, ROUTE.runtimeEfficiency, ROUTE.settingsRepositories].map(row)).toEqual([
-      ['Work', '승인 · 질문'], ['계정', '내 모델 계정'], ['관측', '비용 · 캐시'], ['설정', 'Git 저장소'],
+    expect([ROUTE.workInbox, ROUTE.accountProviders, ROUTE.runtimeUsage, ROUTE.settingsRepositories].map(row)).toEqual([
+      ['Work', '승인 · 질문'], ['계정', '내 모델 계정'], ['관측', '사용량 · 비용'], ['설정', 'Git 저장소'],
     ])
   })
 
@@ -2035,7 +2035,7 @@ describe('Proposal A+ Shell components', () => {
     const quotasBtn = container.querySelector('[data-testid="obs-l2-quotas"]') as HTMLButtonElement
     expect(jobRunsBtn.disabled).toBe(true)
     expect(container.querySelector<HTMLButtonElement>('[data-testid="obs-l2-quotas-limits"]')!.disabled).toBe(true)
-    expect(container.querySelector<HTMLButtonElement>('[data-testid="obs-l2-quotas-usage"]')!.disabled).toBe(true)
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="obs-l2-usage"]')!.disabled).toBe(false)
     expect(quotasBtn.disabled).toBe(false)
     expect(quotasBtn.getAttribute('aria-checked')).toBe('true')
     expect(quotasBtn.textContent).toContain('지금 실행')

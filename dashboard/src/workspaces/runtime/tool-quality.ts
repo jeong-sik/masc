@@ -26,6 +26,7 @@ import { err, ok, type Result } from '../../lib/result'
 import { DataTable, RefreshButton, type DataTableColumn } from '../../components/primitives'
 import { formatCompactNumber, formatMs, formatPercent } from './types'
 import { decodeFailed } from '../../core/transport'
+import './tool-quality.css'
 
 /** The server holds a window to at most 168 hours (max_window_hours). */
 export const TOOL_QUALITY_MAX_WINDOW_HOURS = 168
@@ -192,12 +193,12 @@ export function loadToolQuality(win: TimeWindow, reason: 'mount' | 'sse' | 'manu
   )
 }
 
-/** "지난 24시간" or "지난 7일", from what the server says it read. */
+/** "최근 24시간" or "최근 7일", from what the server says it read. */
 export function describeToolQualitySample(payload: ToolQualityPayload): string {
   if (payload.window_hours !== null) {
     const h = payload.window_hours
-    if (h >= 24 && h % 24 === 0) return `지난 ${h / 24}일`
-    return `지난 ${Number.isInteger(h) ? h : h.toFixed(1)}시간`
+    if (h > 24 && h % 24 === 0) return `최근 ${h / 24}일`
+    return `최근 ${Number.isInteger(h) ? h : h.toFixed(1)}시간`
   }
   if (payload.sample_limit !== null) return `최근 ${formatCompactNumber(payload.sample_limit)}건`
   return '표본 범위 미보고'
@@ -223,31 +224,43 @@ const TOOL_COLUMNS: readonly DataTableColumn<ToolQualityToolRow>[] = [
   { id: 'truncated', header: '잘린 출력', accessor: (r) => r.output_truncated_count, numeric: true, sortable: true, width: '6rem' },
 ]
 
-const rateColumns = (name: string): readonly DataTableColumn<ToolQualityRate>[] => [
-  { id: 'name', header: name, accessor: (r) => r.name, width: '12rem' },
-  { id: 'calls', header: '호출', accessor: (r) => r.calls, numeric: true, sortable: true, formatValue: (v) => formatCompactNumber(Number(v)), width: '6rem' },
-  { id: 'success_pct', header: '성공률', accessor: (r) => r.success_pct, numeric: true, sortable: true, formatValue: (v) => formatPercent(Number(v)), width: '6rem' },
-]
-const KEEPER_COLUMNS = rateColumns('Keeper')
-const RUNTIME_COLUMNS = rateColumns('런타임')
-
-const TOP_FAILURE_CATEGORIES = 8
-
-function Kpi(props: { label: string; value: string; testId: string; tone?: 'warn' }) {
+function BreakdownList(props: {
+  readonly title: string
+  readonly testId: string
+  readonly rows: readonly { readonly name: string; readonly count: number; readonly successPct?: number }[]
+}) {
+  if (props.rows.length === 0) return null
   return html`
-    <div className="wka-card" data-testid=${props.testId} style=${{ minWidth: '8rem', padding: 'var(--sp-2)' }}>
-      <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${props.label}</div>
-      <div className="mono tnum" style=${{ fontSize: 'var(--fs-16)', color: props.tone === 'warn' ? 'var(--warn-fg)' : 'var(--fg-1)' }}>${props.value}</div>
-    </div>
+    <section className="wka-card tq-list" data-testid=${props.testId}>
+      <h2>${props.title}</h2>
+      <ul>
+        ${props.rows.map((row) => html`
+          <li key=${row.name}>
+            <span>${row.name}</span>
+            <span className="tq-list-count mono tnum">${formatCompactNumber(row.count)}회</span>
+            ${row.successPct !== undefined && html`<span className=${`mono tnum${row.successPct < LOW_SUCCESS_PCT ? ' tq-low' : ''}`}>${formatPercent(row.successPct)}</span>`}
+          </li>
+        `)}
+      </ul>
+    </section>
   `
+}
+
+/** Lowest success first, as in the table of tools. */
+function ratesOf(rates: readonly ToolQualityRate[]) {
+  return [...rates]
+    .sort((a, b) => a.success_pct - b.success_pct || b.calls - a.calls)
+    .map((rate) => ({ name: rate.name, count: rate.calls, successPct: rate.success_pct }))
 }
 
 export function ToolQualityBody(props: {
   obs: Observed<ToolQualityPayload>
   win: TimeWindow
+  /** The chart above draws calls. */
+  chartHasCalls?: boolean
   onRetry?: () => Promise<unknown>
 }) {
-  const { obs, win, onRetry } = props
+  const { obs, win, chartHasCalls = false, onRetry } = props
   if (obs.kind === 'loading') {
     return html`<div className="wka-card" role="status" data-testid="tool-quality-loading">도구 호출 품질 불러오는 중…</div>`
   }
@@ -263,80 +276,56 @@ export function ToolQualityBody(props: {
     return html`<div className="wka-card" role="status" data-testid="tool-quality-absent">도구 호출 품질 기록이 아직 없습니다.</div>`
   }
   const data = obs.data
-  const sample = describeToolQualitySample(data)
   const clamped = win === '30d' && data.window_hours !== null && data.window_hours < 720
-  const categories = data.failure_categories.slice(0, TOP_FAILURE_CATEGORIES)
-  // The server reports 0.0 for an empty sample: there is no rate to show.
-  const hasCalls = data.total > 0
+  // An empty chart above says that nothing was called; a record nobody could read is still told here. A chart with
+  // calls may reach further back than this record does.
+  if (data.total === 0 && data.malformed === 0) {
+    return chartHasCalls
+      ? html`<div className="wka-card dtable-absent" data-testid="tool-quality-none">${describeToolQualitySample(data)}에는 부른 도구가 없습니다.</div>`
+      : null
+  }
   return html`
-    <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }} data-testid="tool-quality-body">
-      <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }} data-testid="tool-quality-sample">
-        ${sample} 도구 호출 기준${clamped ? ' (서버가 7일까지만 집계합니다)' : ''}${obs.stale ? ' · 새로 읽는 중' : ''}
-      </div>
-      <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
-        <${Kpi} testId="tool-quality-total" label="호출" value=${formatCompactNumber(data.total)} />
-        <${Kpi} testId="tool-quality-rate" label="성공률" value=${hasCalls ? formatPercent(data.success_rate) : '호출 없음'} tone=${hasCalls && data.success_rate < LOW_SUCCESS_PCT ? 'warn' : undefined} />
-        <${Kpi} testId="tool-quality-failure" label="실패" value=${formatCompactNumber(data.failure)} tone=${data.failure > 0 ? 'warn' : undefined} />
-        ${data.deferred > 0 && html`<${Kpi} testId="tool-quality-deferred" label="보류" value=${formatCompactNumber(data.deferred)} />`}
-        ${data.unsettled > 0 && html`<${Kpi} testId="tool-quality-unsettled" label="결과 불명" value=${formatCompactNumber(data.unsettled)} />`}
-        ${data.malformed > 0 && html`<${Kpi} testId="tool-quality-malformed" label="읽을 수 없는 기록" value=${formatCompactNumber(data.malformed)} tone="warn" />`}
-      </div>
-      <${DataTable}
-        data=${data.by_tool}
-        columns=${TOOL_COLUMNS}
-        getRowId=${(r: ToolQualityToolRow) => r.name}
-        virtualizeThreshold=${30}
-        maxHeight=${360}
-        caption="도구별 호출 품질"
-        initialSort=${{ id: 'success_pct' }}
-        emptyLabel="이 기간에 도구 호출이 없습니다."
-      />
-      ${categories.length > 0 && html`
-        <section className="wka-card" data-testid="tool-quality-failures" aria-label="실패 원인">
-          <h3 style=${{ fontSize: 'var(--fs-13)', margin: 0 }}>실패 원인 상위 ${categories.length}개</h3>
-          <ul style=${{ margin: 'var(--sp-1) 0 0', paddingLeft: 'var(--sp-3)' }}>
-            ${categories.map((c) => html`
-              <li key=${c.category} className="mono" style=${{ fontSize: 'var(--fs-12)' }}>
-                ${c.category} <span className="tnum" style=${{ color: 'var(--fg-3)' }}>${formatCompactNumber(c.count)}회</span>
-              </li>
-            `)}
-          </ul>
-        </section>
-      `}
-      <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
-        <div style=${{ flex: '1 1 18rem', minWidth: 0 }}>
-          <${DataTable}
-            data=${data.by_keeper}
-            columns=${KEEPER_COLUMNS}
-            getRowId=${(r: ToolQualityRate) => r.name}
-            maxHeight=${240}
-            caption="Keeper별 성공률"
-            initialSort=${{ id: 'success_pct' }}
-            emptyLabel="Keeper 기록 없음"
-          />
+    <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }} data-testid="tool-quality-body">
+      <section style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }} data-testid="tool-quality-tools">
+        <div className="wka-h" style=${{ margin: 0 }}>
+          <h2 data-testid="tool-quality-sample">도구별 · ${describeToolQualitySample(data)}${clamped ? ' (7일까지만 셉니다)' : ''}</h2>
+          <span className="tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }} data-testid="tool-quality-totals">
+            ${[
+              // The server reports 0.0 for an empty sample: there is no rate to show.
+              data.total > 0 ? `성공률 ${formatPercent(data.success_rate)}` : null,
+              data.deferred > 0 ? `보류 ${formatCompactNumber(data.deferred)}` : null,
+              data.unsettled > 0 ? `결과 불명 ${formatCompactNumber(data.unsettled)}` : null,
+              data.malformed > 0 ? `읽을 수 없는 기록 ${formatCompactNumber(data.malformed)}` : null,
+            ].filter((part) => part !== null).join(' · ')}
+          </span>
         </div>
-        <div style=${{ flex: '1 1 18rem', minWidth: 0 }}>
-          <${DataTable}
-            data=${data.by_runtime}
-            columns=${RUNTIME_COLUMNS}
-            getRowId=${(r: ToolQualityRate) => r.name}
-            maxHeight=${240}
-            caption="모델별 성공률"
-            initialSort=${{ id: 'success_pct' }}
-            emptyLabel="모델 기록 없음"
-          />
-        </div>
+        <${DataTable}
+          data=${data.by_tool}
+          columns=${TOOL_COLUMNS}
+          getRowId=${(r: ToolQualityToolRow) => r.name}
+          virtualizeThreshold=${30}
+          maxHeight=${360}
+          caption="도구별 호출 품질"
+          initialSort=${{ id: 'success_pct' }}
+          emptyLabel="읽은 호출이 없습니다."
+        />
+      </section>
+      <div className="tq-lists">
+        <${BreakdownList} title="실패 원인" testId="tool-quality-failures"
+          rows=${data.failure_categories.map((row) => ({ name: row.category, count: row.count }))} />
+        <${BreakdownList} title="Keeper별 성공률" testId="tool-quality-keepers" rows=${ratesOf(data.by_keeper)} />
+        <${BreakdownList} title="모델별 성공률" testId="tool-quality-models" rows=${ratesOf(data.by_runtime)} />
       </div>
     </div>
   `
 }
 
-export function ToolQualityPanel(props: { win: TimeWindow }) {
-  const { win } = props
+export function ToolQualityPanel(props: { win: TimeWindow; chartHasCalls: boolean }) {
+  const { win, chartHasCalls } = props
   const epoch = sessionEpoch.value
   const obs = resourceCache.observe<ToolQualityPayload>(toolQualityCacheKey(win)).value
   useEffect(() => {
     void loadToolQuality(win, 'mount')
   }, [win, epoch])
-  return html`<${ToolQualityBody} obs=${obs} win=${win} onRetry=${() => loadToolQuality(win, 'manual')} />`
+  return html`<${ToolQualityBody} obs=${obs} win=${win} chartHasCalls=${chartHasCalls} onRetry=${() => loadToolQuality(win, 'manual')} />`
 }

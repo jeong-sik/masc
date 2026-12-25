@@ -31,8 +31,8 @@ related: ["quotas-says-who-works-what-is-usable-and-when-limits-free"]
 | 턴 읽기 | 성공한 턴의 마지막 읽기. 장부에 `resolved_delta` 행(턴 행)으로 남고 decision 과 짝을 짓는다 |
 | attempt 행 | 턴 읽기가 아닌 읽기. 장부의 `resolved_attempt_delta` 행 |
 | 장부 행이 없는 턴 | 턴 행이 장부에 닿지 못한 decision. 다음 실행이 그 턴의 읽기를 attempt 행으로 정산한다 |
-| 런타임별 기록 | `GET /api/v1/runtime/metrics`. Quotas 탭의 24시간 목록이 읽는다 |
-| 모델별 기록 | `Query.modelsMetrics` 와 `GET /api/v1/models/metrics/stream`. Efficiency 탭이 읽는다 |
+| 런타임별 기록 | `GET /api/v1/runtime/metrics`. 「사용량 · 비용」의 모델별 토큰이 읽는다 |
+| 모델별 기록 | `Query.modelsMetrics` 와 `GET /api/v1/models/metrics/stream`. 「사용량 · 비용」의 비용·캐시 차트가 읽는다 |
 | 창 | 제공사가 한도를 재는 시간 구간(5시간, 7일 같은 것). 사용 % 와 리셋 시각만 알려 준다 |
 
 ## 0. 요약
@@ -79,7 +79,7 @@ related: ["quotas-says-who-works-what-is-usable-and-when-limits-free"]
 - 장부에 남은 attempt 행은 하나도 빠짐없이 `runtime_id` 를 갖는다.
 - 하루 동안 성공한 decision 은 모두 턴 행과 짝을 지었다. 입력·출력·캐시 읽기 토큰도 짝지은 턴 행과 같았다. 그래서 짝지은 턴의 토큰은 그 턴의 마지막 읽기다.
 
-모델별 기록(Efficiency 탭)은 같은 행을 이름이 가려진 `runtime` 칸 하나로 묶는다. attempt 행의 `model` 이 `runtime_lane_label` 이라서다(`lib/keeper/keeper_hooks_agent_core_response_metrics.ml:59`). 이 RFC 는 이것을 고치지 않는다(§7).
+모델별 기록(「사용량 · 비용」의 차트)은 같은 행을 이름이 가려진 `runtime` 칸 하나로 묶는다. attempt 행의 `model` 이 `runtime_lane_label` 이라서다(`lib/keeper/keeper_hooks_agent_core_response_metrics.ml:59`). 이 RFC 는 이것을 고치지 않는다(§7).
 
 ### 1.2 시간 버킷에 토큰이 없다
 
@@ -257,7 +257,7 @@ related: ["quotas-says-who-works-what-is-usable-and-when-limits-free"]
 ## 4. 바뀌지 않는 것
 
 - 장부 형식과 decision 기록.
-- 모델별 기록의 셈과 Efficiency 탭. 모델 버킷에 토큰 필드가 더해지는 것만 바뀐다(D2).
+- 모델별 기록의 셈과 그것을 그리는 차트. 모델 버킷에 토큰 필드가 더해지는 것만 바뀐다(D2).
 - 모델 이름 가림(`runtime_lane_label`).
 - 런타임마다 싣는 `provider_admission` 행. TUI 디코더와 Lanes 탭도 그대로다.
 - 운영 서버 재시작 절차. 새 응답 필드는 같은 빌드의 대시보드가 읽는다.
@@ -288,7 +288,7 @@ PR B(`main` 에서 따로): D5 Infra 세 탭. 서버 변경에 기대지 않는�
 - 7일 일별 롤업과 요일×시간 히트맵.
   - 지금 7일 창은 요청마다 장부를 처음부터 다시 읽는다. 운영 설치본에서 한 번에 30초 넘게 걸렸다.
   - 미리 모아 둔 기록이 생긴 뒤에 그린다.
-- Efficiency 탭:
+- 「사용량 · 비용」의 비용·캐시 차트:
   - attempt 행이 이름이 가려진 `runtime` 칸 하나에 모인다.
 - 분당 최고 속도. 분당 한도를 선언한 런타임이 생기면 그 옆에 둔다.
 - 읽기의 비용. 장부 디코더가 비용이 「알려진 값」인지 「보고 없음」인지를 타입으로 내야 한다. 지금은 행의 `cost_usd_source`·`cost_status_reason` 문자열을 keeper_efficiency 가 따로 읽는다(`lib/keeper_efficiency/keeper_efficiency.ml:189`). 그 판정을 `Cost_ledger` 한 곳으로 옮긴 뒤 읽기의 비용을 더한다.

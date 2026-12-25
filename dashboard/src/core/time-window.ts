@@ -48,18 +48,6 @@ export function timeWindowSeconds(win: TimeWindow): number {
   return timeWindowDays(win) * SECONDS_PER_DAY
 }
 
-/**
- * Maps the global TimeWindow to the closed set `{1, 7, 14}` accepted by
- * `Query.providerUsageHistory(days:)`.
- */
-export function timeWindowProviderDays(win: TimeWindow): 1 | 7 | 14 {
-  switch (win) {
-    case '24h': return 1
-    case '7d': return 7
-    case '30d': return 14
-  }
-}
-
 // ── Shared Crosshair Bus ────────────────────────────────────────────────
 
 export interface CrosshairCursor {

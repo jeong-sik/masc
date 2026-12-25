@@ -1,9 +1,9 @@
 import { html } from '../../lib/html'
 import { AddonRoute } from '../lanes/addon-route'
-import { EfficiencyTab } from './efficiency-tab'
 import { JobRunsTab } from './job-runs-tab'
 import { QuotasTab } from './quotas-tab'
 import { ToolsTab } from './tools-tab'
+import { UsageTab } from './usage-tab'
 import {
   normalizeRuntimeSubroute,
   type RuntimeSubroute,
@@ -23,10 +23,9 @@ export function RuntimeWorkspace(props: WorkspaceViewProps) {
   switch (screen) {
     case 'quotas':
     case 'quotas-limits':
-    case 'quotas-usage':
       return html`<${QuotasTab} ...${props} screen=${screen} />`
-    case 'efficiency':
-      return html`<${EfficiencyTab} ...${props} />`
+    case 'usage':
+      return html`<${UsageTab} ...${props} />`
     case 'job-runs':
       return html`<${JobRunsTab} ...${props} />`
     case 'tools':

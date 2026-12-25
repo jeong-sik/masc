@@ -19,6 +19,7 @@ import {
   type TimeWindow,
 } from '../../core'
 import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives'
+import { ChartTotal } from './chart-total'
 import { ToolQualityPanel, loadToolQuality } from './tool-quality'
 import { formatCompactNumber, formatMs, localUtcOffsetMin, snapshotUnavailableReason } from './types'
 import { useMetricStream } from './use-metric-stream'
@@ -27,6 +28,12 @@ const TOOL_SERIES_SPECS: readonly UPlotSeriesSpec[] = [
   { label: '호출', colorToken: '--info-fg', width: 2, fillAlpha: 0.14 },
   { label: '실패', colorToken: '--err-fg', width: 2, fillAlpha: 0.1 },
 ]
+
+const WINDOW_LABEL: Record<TimeWindow, string> = {
+  '24h': '최근 24시간',
+  '7d': '최근 7일',
+  '30d': '최근 30일',
+}
 
 export function loadToolCalls(win: TimeWindow, reason: 'mount' | 'sse') {
   if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(null)
@@ -57,14 +64,17 @@ export function ToolCallsPanel({ win }: { readonly win: TimeWindow }) {
   const live = !refreshError && !!stream?.live && stream.value === reading
   const unavailable = reading ? null : snapshotUnavailableReason(seriesObs)
 
+  // Hours without a call draw a flat line at zero, so an empty window says so instead.
+  const called = reading?.total && reading.total.call_count > 0 ? reading.total : null
+
   const chartData = useMemo<uPlot.AlignedData>(() => {
-    if (!reading) return [[], [], []]
+    if (!reading || !called) return [[], [], []]
     return [
       reading.buckets.map((b) => b.start),
       reading.buckets.map((b) => b.call_count),
       reading.buckets.map((b) => b.failure_count),
     ]
-  }, [reading])
+  }, [reading, called])
 
   return html`
     <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }} data-testid="tool-calls-panel">
@@ -79,14 +89,17 @@ export function ToolCallsPanel({ win }: { readonly win: TimeWindow }) {
         id="runtime-tools-series"
         title="시간별 호출과 실패"
         subtitle=${html`
-          <span className="mono tnum" style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-2)', fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-            ${reading?.total && html`
-              <span>총 ${formatCompactNumber(reading.total.call_count)}회 · 실패 ${reading.total.failure_count} · p95 ${reading.total.p95_ms !== null ? formatMs(reading.total.p95_ms) : '미보고'}</span>
-            `}
+          <span style=${{ display: 'inline-flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+            <${ChartTotal}
+              value=${called ? `${formatCompactNumber(called.call_count)}회` : null}
+              period=${WINDOW_LABEL[win]}
+              note=${called ? `실패 ${formatCompactNumber(called.failure_count)} · p95 ${called.p95_ms !== null ? formatMs(called.p95_ms) : '미보고'}` : null}
+            />
             <span
+              className="mono"
               data-testid="tools-stream-badge"
               data-live=${live ? 'true' : 'false'}
-              style=${{ color: live ? 'var(--ok-fg)' : 'var(--fg-3)' }}
+              style=${{ fontSize: 'var(--fs-11)', color: live ? 'var(--ok-fg)' : 'var(--fg-3)' }}
             >${live ? '● 실시간' : reading ? '○ 마지막으로 읽은 값' : ''}</span>
           </span>
         `}
@@ -98,7 +111,7 @@ export function ToolCallsPanel({ win }: { readonly win: TimeWindow }) {
           : seriesObs.kind === 'loading' ? '시간별 호출을 불러오는 중…'
           : '이 기간에 도구 호출이 없습니다.'}
       />
-      <${ToolQualityPanel} win=${win} />
+      <${ToolQualityPanel} win=${win} chartHasCalls=${called !== null} />
     </div>
   `
 }

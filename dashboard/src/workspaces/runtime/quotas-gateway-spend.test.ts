@@ -92,7 +92,6 @@ describe('the OpenCode Go table on the limits tab', () => {
       runtimes,
       lanes: [],
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
     act(() => {
@@ -109,8 +108,6 @@ describe('the OpenCode Go table on the limits tab', () => {
           }}
           accounts=${{ kind: 'ready', data: enriched }}
           accountEmails=${new Map()}
-          metrics=${{ kind: 'loading' }}
-          keeperCosts=${null}
           gatewaySpend=${{ days: DAYS, payload: read.spend, error: read.error }}
           nowUnix=${NOW}
           onOpenAccount=${() => {}}

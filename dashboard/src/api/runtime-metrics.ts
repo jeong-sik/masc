@@ -2,7 +2,7 @@
 //
 // Backend: lib/graphql_runtime_metrics.ml (Query.runtimeMetrics)
 //
-// Pulse and Quotas draw the same answer, so there is one document, one
+// Pulse and Usage draw the same answer, so there is one document, one
 // decoder and, in operator-accounts-read.ts, one cache entry. The counts are
 // non-null in the schema and pass as they come. An unknown variant or cause
 // fails the read instead of drawing a day without calls.
@@ -40,13 +40,13 @@ const runtimeMetricsReadQuery = graphql`
             cacheReadTokens
             sampleCount
           }
-          totalCostUsd
           p50LatencyMs
           p95LatencyMs
           buckets {
             tsStart
             entryCount
             errorCount
+            totalCostUsd
             inputTokens
             outputTokens
             cacheReadTokens
@@ -81,6 +81,8 @@ export interface RuntimeMetricBucket {
   readonly ts_start: number
   readonly entry_count: number
   readonly error_count: number
+  /** null when a turn in the bucket did not say what it cost. */
+  readonly total_cost_usd: number | null
   readonly input_tokens: number | null
   readonly output_tokens: number | null
   readonly cache_read_tokens: number | null
@@ -96,7 +98,6 @@ export interface RuntimeCallMetricRow {
   readonly total_input_tokens: number | null
   readonly total_output_tokens: number | null
   readonly cached_input: PairedCacheInput | null
-  readonly total_cost_usd: number | null
   readonly p50_latency_ms: number | null
   readonly p95_latency_ms: number | null
   readonly buckets: readonly RuntimeMetricBucket[]
@@ -145,13 +146,13 @@ function runtimeRow(wire: WireRuntime): RuntimeCallMetricRow {
     total_input_tokens: wire.totalInputTokens ?? null,
     total_output_tokens: wire.totalOutputTokens ?? null,
     cached_input: cachedInput(wire.cachedInput),
-    total_cost_usd: wire.totalCostUsd ?? null,
     p50_latency_ms: wire.p50LatencyMs ?? null,
     p95_latency_ms: wire.p95LatencyMs ?? null,
     buckets: wire.buckets.map((bucket) => ({
       ts_start: bucket.tsStart,
       entry_count: bucket.entryCount,
       error_count: bucket.errorCount,
+      total_cost_usd: bucket.totalCostUsd ?? null,
       input_tokens: bucket.inputTokens ?? null,
       output_tokens: bucket.outputTokens ?? null,
       cache_read_tokens: bucket.cacheReadTokens ?? null,

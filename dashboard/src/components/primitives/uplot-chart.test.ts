@@ -8,6 +8,7 @@ import { resetTimeWindowForTests } from '../../core/time-window'
 import {
   computeChartWheelScale,
   formatBrushRangeLabel,
+  lonePoints,
   UPlotChart,
   type UPlotBrushRange,
   type UPlotSeriesSpec,
@@ -51,6 +52,14 @@ class BlankPath2D {
   closePath() {}
   addPath() {}
 }
+
+describe('lonePoints', () => {
+  it('finds the values with nothing known on either side, at the ends too', () => {
+    expect(lonePoints([5, null, 6, 7, null, 0, null, 8])).toEqual([0, 5, 7])
+    expect(lonePoints([1, 2, 3])).toEqual([])
+    expect(lonePoints([null, null])).toEqual([])
+  })
+})
 
 describe('components/primitives uplot chart legend', () => {
   let container: HTMLDivElement

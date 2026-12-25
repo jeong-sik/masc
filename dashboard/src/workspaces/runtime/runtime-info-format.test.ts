@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 
-import { cleanup, render } from '@testing-library/react'
+import { signal } from '@preact/signals-react'
+import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
-import { enrichQuotaScopes } from './quota-scope-view'
-import { openAccountDrawer } from './quotas-account-drawer'
+import { enrichQuotaScopes, summarizeScopeHistory } from './quota-scope-view'
+import { openAccountDrawer, type AccountHistoryRead } from './quotas-account-drawer'
 import { OWN_LIMIT_WORDS, type OwnLimit } from './own-limit-words'
 import { formatPastInstant } from './quotas-freshness'
 import { NowAccountStandings } from './quotas-now-accounts'
@@ -144,7 +145,6 @@ describe('runtime info clarity surfaces', () => {
       runtimes: [rt],
       lanes,
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
     const view = render(html`
@@ -213,7 +213,6 @@ describe('runtime info clarity surfaces', () => {
       runtimes: [rtMissing, rtConfigured],
       lanes,
       assignments,
-      history: null,
       nowUnix: NOW,
     })
 
@@ -221,6 +220,7 @@ describe('runtime info clarity surfaces', () => {
     openAccountDrawer(enriched!, {
       nowUnix: NOW,
       canManageProviders: true,
+      readHistory: () => ({ history: null, note: null }),
       credentialsHref: () => '/models',
       onInspect,
       onNavigate: vi.fn(),
@@ -252,15 +252,18 @@ describe('runtime info clarity surfaces', () => {
       runtimes,
       lanes: [],
       assignments: [],
-      history: points.length === 0 ? null : {
-        state: 'ready', days: 7, generated_at: NOW, sampling: 'daily', unreadable_reports: 0, reported_no_windows: [], undecodable_points: 0, points,
-      },
       nowUnix: NOW,
     })
     const onInspect = vi.fn<(next: WorkspaceInspectPayload) => void>()
     openAccountDrawer(enriched!, {
       nowUnix: NOW,
       canManageProviders: true,
+      readHistory: (scope) => ({
+        history: points.length === 0 ? null : summarizeScopeHistory(scope, {
+          state: 'ready', days: 7, generated_at: NOW, sampling: 'daily', unreadable_reports: 0, reported_no_windows: [], undecodable_points: 0, points,
+        }),
+        note: null,
+      }),
       credentialsHref: () => '/models',
       onInspect,
       onNavigate: vi.fn(),
@@ -308,6 +311,22 @@ describe('runtime info clarity surfaces', () => {
     }
     expect(rows([month('a', 0), month('a', 1)])).toEqual([OWN_LIMIT_WORDS.MONTH.ko, OWN_LIMIT_WORDS.MONTH.ko])
     expect(rows([month('a', 0), month('b', 0)])).toEqual([`${OWN_LIMIT_WORDS.MONTH.ko} (a)`, `${OWN_LIMIT_WORDS.MONTH.ko} (b)`])
+  })
+
+  it('shows the history in an open drawer once its read ends', () => {
+    const [enriched] = enrichQuotaScopes({
+      scopes: [makeScope([])], accountEmails: new Map(), runtimes: [], lanes: [], assignments: [], nowUnix: NOW,
+    })
+    const read = signal<AccountHistoryRead>({ history: null, note: 'reading' })
+    const onInspect = vi.fn<(next: WorkspaceInspectPayload) => void>()
+    openAccountDrawer(enriched!, {
+      nowUnix: NOW, canManageProviders: true, readHistory: () => read.value,
+      credentialsHref: () => '/models', onInspect, onNavigate: vi.fn(),
+    })
+    const view = render(onInspect.mock.calls[0]![0].render!())
+    expect(view.queryByText('reading')).not.toBeNull()
+    act(() => { read.value = { history: { days: 14, observedDays: 0, exhaustedDays: 0, peakPct: null, points: [] }, note: null } })
+    expect(view.queryByText('reading')).toBeNull()
   })
 
   it('says in the drawer when a refusing account and its runtime were last refused', () => {

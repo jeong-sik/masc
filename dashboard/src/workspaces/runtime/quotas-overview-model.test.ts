@@ -5,7 +5,6 @@ import {
   accountTitlesByScopeId,
   buildProviderPoolView,
   formatRemainingPct,
-  humanRuntimeLabel,
   parseOfficialClient,
   windowLengthLabel,
 } from './quotas-overview-model'
@@ -84,7 +83,6 @@ function enrich(
     runtimes: opts.runtimes ?? [],
     lanes: opts.lanes ?? [],
     assignments: opts.assignments ?? [],
-    history: null,
     nowUnix: NOW,
   })
 }
@@ -231,51 +229,10 @@ describe('provider pool grouping and human naming', () => {
         scopeId: 's4',
         label: 'Claude Code · 계정 #3 · 로그인',
         memberLabel: '계정 #3',
-        providerTitle: 'Claude Code (계정 #3)',
       },
     ])
     for (const acc of cc.accounts) {
       expect(acc.label).not.toMatch(/claude_code_|\/home\//)
-    }
-
-    // 1-to-1 attribution parity: every active & silent scope shares the exact same canonical providerTitle
-    // in `제공자별 한도` / `silent` and `humanRuntimeLabel` (`토큰 · 24시간`).
-    const rtMap = new Map([
-      ['claude_code_f2458adc.claude-opus', runtime('claude_code_f2458adc.claude-opus', {
-        provider: 'claude_code_f2458adc',
-        provider_id: 'claude_code_f2458adc',
-        model: 'claude-opus',
-      })],
-      ['claude_code_ac22c1f2.claude-opus', runtime('claude_code_ac22c1f2.claude-opus', {
-        provider: 'claude_code_ac22c1f2',
-        provider_id: 'claude_code_ac22c1f2',
-        model: 'claude-opus',
-      })],
-      ['claude_code_56b2b1e8.claude-opus', runtime('claude_code_56b2b1e8.claude-opus', {
-        provider: 'claude_code_56b2b1e8',
-        provider_id: 'claude_code_56b2b1e8',
-        model: 'claude-opus',
-      })],
-      ['claude_code_99990000.claude-opus', runtime('claude_code_99990000.claude-opus', {
-        provider: 'claude_code_99990000',
-        provider_id: 'claude_code_99990000',
-        model: 'claude-opus',
-      })],
-    ])
-    const expectedPairs: ReadonlyArray<readonly [string, string, string]> = [
-      ['s1', 'claude_code_f2458adc.claude-opus', 'Claude Code (계정 #1) · claude-opus'],
-      ['s2', 'claude_code_ac22c1f2.claude-opus', 'Claude Code (alice@example.com) · claude-opus'],
-      ['s3', 'claude_code_56b2b1e8.claude-opus', 'Claude Code (계정 #2) · claude-opus'],
-      ['s4', 'claude_code_99990000.claude-opus', 'Claude Code (계정 #3) · claude-opus'],
-    ]
-    const rowByScope = new Map<string, { readonly providerTitle: string }>([
-      ...cc.accounts.map((a) => [a.scopeId, a] as const),
-      ...view.silent.map((s) => [s.scopeId, s] as const),
-    ])
-    for (const [scopeId, rtId, expectedLabel] of expectedPairs) {
-      const rendered = humanRuntimeLabel(rtId, rtMap, view.providerTitleById, view.runtimeProviderTitleById)
-      expect(rendered).toBe(expectedLabel)
-      expect(rendered).toBe(`${rowByScope.get(scopeId)!.providerTitle} · claude-opus`)
     }
   })
 
@@ -341,11 +298,11 @@ describe('provider pool grouping and human naming', () => {
   })
 
   it('names every reason once when no account of a provider can be used', () => {
-    const home = (n: number, standing: ProviderUsageScope['standing']) => scope(`cc${n}`, {
+    const home = (n: number, standing: ProviderUsageScope['standing'], windows: readonly ProviderUsageWindow[] = []) => scope(`cc${n}`, {
       standing,
       credential_source: { kind: 'official_client_home', client: 'claude-code', home: `/home/op/.claude-${n}` },
       providers: [{ id: `claude_code_aaaa000${n}`, display_name: `claude_code_aaaa000${n}` }],
-      windows: [],
+      windows,
     })
     const [pool] = buildProviderPoolView(enrich([
       home(1, standingOf('blocked_account', 'credential')),
@@ -355,6 +312,14 @@ describe('provider pool grouping and human naming', () => {
     expect(pool!.status).toBe('exhausted')
     const [refused, resting] = pool!.accounts.map((account) => account.statusLabel).filter((label, i, all) => all.indexOf(label) === i)
     expect(pool!.primarySummary.split(', ').sort()).toEqual([refused, resting].sort())
+
+    // An account that can be used but reports no amount is not among the reasons.
+    const [mixed] = buildProviderPoolView(enrich([
+      home(1, standingOf('blocked_account', 'credential')),
+      home(2, standingOf('verified'), [window({ role: 'counts_other_use' })]),
+    ]), new Map(), NOW).pools
+    expect(mixed!.accounts.filter((account) => account.isUsable).map((account) => account.effectiveRemainingPct)).toEqual([null])
+    expect(mixed!.primarySummary).toBe(mixed!.accounts.find((account) => !account.isUsable)!.statusLabel)
   })
 
   it('keeps long provider_label spent pill text concise', () => {
@@ -567,7 +532,6 @@ describe('provider pool grouping and human naming', () => {
         scopeId: 'ok-silent',
         label: 'Ollama Local · API 키',
         memberLabel: 'Ollama Local',
-        providerTitle: 'Ollama Local',
       },
     ])
   })

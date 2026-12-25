@@ -297,9 +297,3 @@ export function microVmSegments(guests: readonly MicroVmGuest[]): readonly Segme
     .sort((a, b) => a.order - b.order || a.word.text.localeCompare(b.word.text))
     .map(({ word, count }) => ({ word, count }))
 }
-
-/** The server could not read the SSH endpoint settings, so it sent no pools
- *  and none is known: that is not zero. */
-export function sshEndpointsUnread(fleet: SandboxFleet): boolean {
-  return fleet.unobserved.some((item) => item.scope.kind === 'known' && item.scope.code === 'remote_ssh_endpoints')
-}

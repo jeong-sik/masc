@@ -80,7 +80,6 @@ function propsFor(
     runtimes,
     lanes,
     assignments: [],
-    history: null,
     nowUnix: NOW,
   })
   return {

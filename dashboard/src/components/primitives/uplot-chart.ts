@@ -229,6 +229,15 @@ function withAlpha(oklchColor: string, alpha: number): string {
   return `color-mix(in oklch, ${oklchColor} ${pct}%, transparent)`
 }
 
+/** The values no line reaches, because the ones on both sides are unknown. They are drawn as points. */
+export function lonePoints(values: ArrayLike<number | null | undefined>): number[] {
+  const lone: number[] = []
+  for (let i = 0; i < values.length; i += 1) {
+    if (values[i] != null && values[i - 1] == null && values[i + 1] == null) lone.push(i)
+  }
+  return lone
+}
+
 export function computeSeriesSignature(series: readonly UPlotSeriesSpec[]): string {
   return series
     .map((s) =>
@@ -331,6 +340,7 @@ export function UPlotChart(props: UPlotChartProps) {
               show: spec.show ?? true,
               fill: spec.fillAlpha ? withAlpha(stroke, spec.fillAlpha) : undefined,
               value: legendValue,
+              points: { filter: (plot, seriesIdx, show) => show ? null : lonePoints(plot.data[seriesIdx]!) },
             } satisfies uPlot.Series
           }),
         ]

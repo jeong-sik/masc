@@ -1,5 +1,4 @@
-/* Runtime · Quotas overview:
-   - 2-card usage summary strip (per-turn token economics, 7d Keeper capacity)
+/* Runtime · Quotas and the token list of Usage:
    - Provider-pool grouped quota rows with clickable proportional mini-cells & inline inspection
    - 24h stacked hourly input tokens chart & ranked runtime efficiency
    - Live admission slot pools */
@@ -71,7 +70,6 @@
 .qo-pill-warn { background: var(--warn-soft); border-color: var(--warn-border); color: var(--warn-fg, var(--warn)); }
 .qo-pill-err { background: var(--err-soft); border-color: var(--err-border); color: var(--err-fg, var(--err)); }
 .qo-pill-info { background: var(--info-soft); border-color: var(--info-border); color: var(--info-fg, var(--qo-cache)); }
-.qo-pill-idle { background: var(--idle-soft, var(--bg-2)); border-color: var(--idle-border, var(--line-2)); color: var(--fg-3); }
 
 .qo-meta-chip {
   display: inline-flex;
@@ -87,15 +85,6 @@
   white-space: nowrap;
 }
 
-/* 3-card operational summary strip */
-
-.qo-summary-wrap { gap: var(--sp-3); }
-.qo-summary-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--sp-3);
-}
-.qo-summary-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .qo-card {
   display: flex;
   flex-direction: column;
@@ -119,17 +108,6 @@
   color: var(--fg-3);
   letter-spacing: 0.01em;
 }
-.qo-card-value {
-  font-size: 1.25rem;
-  font-weight: 700;
-  line-height: 1.2;
-  color: var(--fg-1);
-}
-.qo-card-sub {
-  margin: 0;
-  font-size: var(--fs-12);
-  color: var(--fg-2);
-}
 .qo-card-foot {
   margin: auto 0 0;
   padding-top: var(--sp-1);
@@ -137,49 +115,6 @@
   color: var(--fg-3);
   line-height: 1.4;
 }
-
-.qo-mini-stack {
-  display: flex;
-  gap: 2px;
-  height: 7px;
-  border-radius: 4px;
-  overflow: hidden;
-  background: var(--qo-track);
-}
-.qo-mini-stack > span { flex-basis: 0; min-width: 2px; }
-
-.qo-kv-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-1) var(--sp-3);
-  margin: 0;
-  font-size: var(--fs-11);
-}
-.qo-kv-row > div { display: inline-flex; align-items: baseline; gap: 4px; }
-.qo-kv-row dt { color: var(--fg-3); }
-.qo-kv-row dd { margin: 0; color: var(--fg-1); font-weight: 600; }
-
-.qo-cap-fold { margin-top: var(--sp-1); }
-.qo-cap-formula { font-size: var(--fs-10); margin-bottom: var(--sp-1); }
-.qo-cap-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  font-size: var(--fs-11);
-}
-.qo-cap-list li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: var(--sp-2);
-  align-items: baseline;
-  color: var(--fg-2);
-}
-.qo-cap-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-1); }
-.qo-cap-src { color: var(--fg-3); font-size: var(--fs-10); }
-.qo-cap-val { color: var(--fg-1); text-align: end; }
 
 .qo-drawer-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--sp-2); font-size: var(--fs-12); }
 .qo-drawer-list li { display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
@@ -531,7 +466,6 @@ rect.qo-part-unsplit-fill { fill: url(#qo-hatch); stroke: var(--qo-unsplit); str
 .qo-rank-text { color: var(--fg-2); text-align: end; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 960px) {
-  .qo-summary-grid { grid-template-columns: minmax(0, 1fr); }
   .qo-provider-main { grid-template-columns: minmax(0, 1fr) auto; }
   .qo-provider-gauge { grid-column: 1 / -1; }
   .qo-provider-right, .qo-provider-main > .qo-limit-reset { grid-column: 1 / -1; justify-content: flex-start; text-align: start; }
@@ -548,7 +482,7 @@ rect.qo-part-unsplit-fill { fill: url(#qo-hatch); stroke: var(--qo-unsplit); str
 }
 
 @media (forced-colors: active) {
-  .qo-swatch, .qo-meter-fill, .qo-acct-cell-fill, .qo-rank-bar > span, .qo-mini-stack > span { forced-color-adjust: none; }
+  .qo-swatch, .qo-meter-fill, .qo-acct-cell-fill, .qo-rank-bar > span { forced-color-adjust: none; }
   .qo-part-cache { fill: CanvasText; background: CanvasText; }
   .qo-part-fresh { fill: Canvas; background: Canvas; stroke: CanvasText; box-shadow: inset 0 0 0 1px CanvasText; }
 }

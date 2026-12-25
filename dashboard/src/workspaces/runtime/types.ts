@@ -1,4 +1,4 @@
-import type { EfficiencyTabKeeperCostsQuery$data } from '../../__generated__/EfficiencyTabKeeperCostsQuery.graphql'
+import type { UsageKeepersCostsQuery$data } from '../../__generated__/UsageKeepersCostsQuery.graphql'
 import { classifyHttpError } from '../../core/transport'
 import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
@@ -41,14 +41,13 @@ export type { ProviderUsageHistoryPoint, ProviderUsageHistoryResponse } from '..
 
 export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
 
-export type RuntimeSubroute = 'quotas' | 'quotas-limits' | 'quotas-usage' | 'efficiency' | 'job-runs' | 'tools' | 'addons'
+export type RuntimeSubroute = 'quotas' | 'quotas-limits' | 'usage' | 'job-runs' | 'tools' | 'addons'
 
 export function normalizeRuntimeSubroute(raw: string): RuntimeSubroute {
   const cleaned = raw.trim().toLowerCase()
   switch (cleaned) {
     case 'quotas-limits':
-    case 'quotas-usage':
-    case 'efficiency':
+    case 'usage':
     case 'job-runs':
     case 'tools':
     case 'addons':
@@ -482,29 +481,32 @@ export interface ModelsMetricsPayload {
 }
 
 export type KeeperCostRecordsRead =
-  EfficiencyTabKeeperCostsQuery$data['keeperCosts']['keepers'][number]['recordsRead']
+  UsageKeepersCostsQuery$data['keeperCosts']['keepers'][number]['recordsRead']
+
+/** The records of one kind: how many said the value, how many said there is
+ *  none, and how many could not be read. */
+export interface KeeperCostSamples {
+  readonly reported: number
+  readonly unreported: number
+  readonly unread: number
+}
 
 export interface KeeperCostRow {
   readonly keeper_name: string
   /** How much of the Keeper's turn records was read. The sums say nothing for
    *  `FAILED`, and leave out what was not read for `PARTIAL`. */
   readonly records_read: KeeperCostRecordsRead
+  readonly turns: number
   readonly total_cost_usd: number | null
-  readonly cost_reported_samples: number
-  readonly cost_unreported_samples: number
-  readonly total_input_tokens: number | null
-  readonly total_output_tokens: number | null
+  readonly cost_samples: KeeperCostSamples
   readonly total_tokens: number | null
-  readonly tokens_reported_samples: number
-  readonly p50_latency_ms: number | null
+  readonly tokens_samples: KeeperCostSamples
+  readonly cache_hit_pct: number | null
   readonly p95_latency_ms: number | null
-  readonly sample_count: number
 }
 
 export interface KeeperCostsPayload {
-  readonly window_minutes?: number
   readonly keepers: readonly KeeperCostRow[]
-  readonly generated_at?: number | null
 }
 
 /** The `source` of the window that reports an account's share of the OpenCode
@@ -527,17 +529,6 @@ export interface KeeperGatewaySpendPayload {
   readonly last_day: string
   readonly days_with_rows: number
   readonly rows: readonly KeeperGatewaySpendRow[]
-}
-
-export interface KeeperEfficiencyRow {
-  readonly keeper: string
-  readonly turns: number
-  readonly cache_hit_pct: number | null
-}
-
-/** Query.keeperEfficiency: this month, per Keeper. */
-export interface KeeperEfficiencyPayload {
-  readonly keepers: readonly KeeperEfficiencyRow[]
 }
 
 export interface LaneAddonReadingSpec {

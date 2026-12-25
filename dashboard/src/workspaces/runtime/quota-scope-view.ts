@@ -165,7 +165,6 @@ export interface EnrichedQuotaScope {
   readonly accountLines: readonly string[]
   readonly windowBurns: readonly WindowBurnAnalysis[]
   readonly primaryCutoffBurn: WindowBurnAnalysis | null
-  readonly history: ScopeHistorySummary | null
   readonly scopeRuntimes: readonly RuntimeResolution[]
   readonly impact: ScopeImpactSummary
 }
@@ -420,7 +419,6 @@ export function enrichQuotaScopes(params: {
   readonly runtimes: readonly RuntimeResolution[]
   readonly lanes: readonly RuntimeLaneSnapshot[]
   readonly assignments: readonly RuntimeAssignment[]
-  readonly history: ProviderUsageHistoryResponse | null
   readonly nowUnix: number
 }): readonly EnrichedQuotaScope[] {
   const {
@@ -429,7 +427,6 @@ export function enrichQuotaScopes(params: {
     runtimes,
     lanes,
     assignments,
-    history,
     nowUnix,
   } = params
 
@@ -491,7 +488,6 @@ export function enrichQuotaScopes(params: {
       accountLines,
       windowBurns,
       primaryCutoffBurn,
-      history: summarizeScopeHistory(scope, history),
       scopeRuntimes,
       impact: computeScopeImpact(scopeRuntimes, lanes, assignments),
     }

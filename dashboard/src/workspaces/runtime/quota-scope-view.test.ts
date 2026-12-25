@@ -7,7 +7,6 @@ import {
   formatDurationKo,
   summarizeScopeHistory,
 } from './quota-scope-view'
-import { readyRuntimeMetrics } from '../../test-support/runtime-metrics'
 import type {
   ProviderUsageHistoryResponse,
   ProviderUsageScope,
@@ -17,7 +16,6 @@ import type {
   RuntimeResolution,
 } from './types'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
-import { tokenTotals } from './quotas-tokens-model'
 
 const NOW = 1_795_760_000
 
@@ -108,51 +106,6 @@ describe('quota-scope-view', () => {
       NOW,
     )
     expect(tooEarly.projectedTotalSec).toBeNull()
-  })
-
-  it('totals the 24-hour calls of every runtime', () => {
-    const metrics = readyRuntimeMetrics({
-      observedAt: NOW,
-      attributedEntries: 45,
-      unattributedEntries: 3,
-      runtimes: [
-        {
-          runtime_id: 'claude_a.sonnet',
-          entry_count: 30,
-          error_count: 2,
-          total_input_tokens: 120_000,
-          total_output_tokens: 10_000,
-          total_cost_usd: 0,
-          p50_latency_ms: 1200,
-          p95_latency_ms: 3400,
-        },
-        {
-          runtime_id: 'claude_a.haiku',
-          entry_count: 10,
-          error_count: 0,
-          total_input_tokens: 20_000,
-          total_output_tokens: 3_000,
-          total_cost_usd: null,
-          p50_latency_ms: 400,
-          p95_latency_ms: 800,
-        },
-        {
-          runtime_id: 'glm.glm-5-4',
-          entry_count: 5,
-          error_count: 0,
-          total_input_tokens: null,
-          total_output_tokens: null,
-          total_cost_usd: null,
-          p50_latency_ms: 900,
-          p95_latency_ms: 1500,
-        },
-      ],
-    })
-
-    const totals = tokenTotals(metrics.runtimes)
-    expect(totals.turns).toBe(45)
-    expect(totals.input).toBe(140_000)
-    expect(totals.costUsd).toBe(0)
   })
 
   it('summarizes scope history exhausted days and peak utilization', () => {
@@ -280,7 +233,6 @@ describe('quota-scope-view', () => {
       runtimes,
       lanes,
       assignments,
-      history: null,
       nowUnix: NOW,
     })
 
@@ -412,7 +364,6 @@ describe('quota-scope-view', () => {
       runtimes: [],
       lanes: [],
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
 
@@ -740,7 +691,6 @@ describe('quota-scope-view', () => {
       runtimes,
       lanes: [],
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
     const byId = new Map(enriched.map((i) => [i.primaryProviderId, i]))
@@ -837,7 +787,6 @@ describe('quota-scope-view', () => {
       runtimes,
       lanes,
       assignments,
-      history: null,
       nowUnix: NOW,
     })
     const [teamA, teamB, teamC] = enriched
@@ -885,7 +834,6 @@ describe('quota-scope-view', () => {
       runtimes: [],
       lanes: [],
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
     expect(orphan?.displayName).toBe('키 파일 /srv/keys/old')
@@ -950,63 +898,15 @@ describe('quota-scope-view', () => {
       }),
     ]
 
-    const metrics24h = readyRuntimeMetrics({
-      observedAt: NOW,
-      attributedEntries: 29,
-      unattributedEntries: 0,
-      runtimes: [
-        {
-          runtime_id: 'openai.gpt5_a',
-          entry_count: 10,
-          error_count: 0,
-          total_input_tokens: 1000,
-          total_output_tokens: 100,
-          total_cost_usd: 1.0,
-          p50_latency_ms: 500,
-          p95_latency_ms: 900,
-        },
-        {
-          runtime_id: 'openai.gpt5_b',
-          entry_count: 4,
-          error_count: 0,
-          total_input_tokens: 400,
-          total_output_tokens: 40,
-          total_cost_usd: 0.4,
-          p50_latency_ms: 400,
-          p95_latency_ms: 700,
-        },
-        {
-          runtime_id: 'openai.deleted_model',
-          entry_count: 10,
-          error_count: 0,
-          total_input_tokens: 5000,
-          total_output_tokens: 500,
-          total_cost_usd: 5.0,
-          p50_latency_ms: 600,
-          p95_latency_ms: 1000,
-        },
-        {
-          runtime_id: 'openai.unscoped',
-          entry_count: 5,
-          error_count: 0,
-          total_cost_usd: 0.8,
-        },
-      ],
-    })
-
     const rebound = enrichQuotaScopes({
       scopes,
       accountEmails: new Map(),
       runtimes,
       lanes: [],
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
     expect(rebound.map((item) => item.scopeRuntimes.map((rt) => rt.id)))
       .toEqual([[], ['openai.gpt5_a', 'openai.gpt5_b']])
-    const totals = tokenTotals(metrics24h.runtimes)
-    expect(totals.turns).toBe(29)
-    expect(totals.costUsd).toBeCloseTo(7.2)
   })
 })

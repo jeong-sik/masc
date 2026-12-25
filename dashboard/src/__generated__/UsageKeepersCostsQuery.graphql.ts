@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<ae3bbae6261524f03b294b648d11224e>>
- * @relayHash a0a7f521d39f2424a58ce1816361bb23
+ * @generated SignedSource<<7ccab19ca00b9325678b2e57d77f105b>>
+ * @relayHash aa249421461bbc2a067bba66c242a8b2
  * @lightSyntaxTransform
  */
 
@@ -8,40 +8,39 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 77ba2110972dc583c3a4c4d21e616292d35e007869e356493d3786b579439c54
+// @relayRequestID 4160e86479ee933682078cb85933a58be498b1bc33529db575d4bf11a0531840
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperCostRecordsRead = "COMPLETE" | "FAILED" | "PARTIAL" | "%future added value";
-export type EfficiencyTabKeeperCostsQuery$variables = {
+export type UsageKeepersCostsQuery$variables = {
   windowMinutes: number;
 };
-export type EfficiencyTabKeeperCostsQuery$data = {
+export type UsageKeepersCostsQuery$data = {
   readonly keeperCosts: {
-    readonly generatedAt: number;
     readonly keepers: ReadonlyArray<{
+      readonly cacheHitPct: number | null | undefined;
       readonly costSamples: {
         readonly reported: number;
+        readonly unread: number;
         readonly unreported: number;
       };
       readonly keeperName: string;
-      readonly p50LatencyMs: number | null | undefined;
       readonly p95LatencyMs: number | null | undefined;
       readonly recordsRead: KeeperCostRecordsRead;
       readonly sampleCount: number;
       readonly tokensSamples: {
         readonly reported: number;
+        readonly unread: number;
+        readonly unreported: number;
       };
       readonly totalCostUsd: number | null | undefined;
-      readonly totalInputTokens: number | null | undefined;
-      readonly totalOutputTokens: number | null | undefined;
       readonly totalTokens: number | null | undefined;
     }>;
-    readonly windowMinutes: number;
   };
 };
-export type EfficiencyTabKeeperCostsQuery = {
-  response: EfficiencyTabKeeperCostsQuery$data;
-  variables: EfficiencyTabKeeperCostsQuery$variables;
+export type UsageKeepersCostsQuery = {
+  response: UsageKeepersCostsQuery$data;
+  variables: UsageKeepersCostsQuery$variables;
 };
 
 const node: ConcreteRequest = (function(){
@@ -52,13 +51,29 @@ var v0 = [
     "name": "windowMinutes"
   }
 ],
-v1 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "reported",
-  "storageKey": null
-},
+v1 = [
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "reported",
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "unreported",
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "unread",
+    "storageKey": null
+  }
+],
 v2 = [
   {
     "alias": null,
@@ -74,20 +89,6 @@ v2 = [
     "name": "keeperCosts",
     "plural": false,
     "selections": [
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "windowMinutes",
-        "storageKey": null
-      },
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "generatedAt",
-        "storageKey": null
-      },
       {
         "alias": null,
         "args": null,
@@ -134,13 +135,25 @@ v2 = [
           {
             "alias": null,
             "args": null,
+            "kind": "ScalarField",
+            "name": "cacheHitPct",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "p95LatencyMs",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
             "concreteType": "KeeperCostSampleCounts",
             "kind": "LinkedField",
             "name": "tokensSamples",
             "plural": false,
-            "selections": [
-              (v1/*:: as any*/)
-            ],
+            "selections": (v1/*:: as any*/),
             "storageKey": null
           },
           {
@@ -150,44 +163,7 @@ v2 = [
             "kind": "LinkedField",
             "name": "costSamples",
             "plural": false,
-            "selections": [
-              (v1/*:: as any*/),
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "unreported",
-                "storageKey": null
-              }
-            ],
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "totalInputTokens",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "totalOutputTokens",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "p50LatencyMs",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "p95LatencyMs",
+            "selections": (v1/*:: as any*/),
             "storageKey": null
           }
         ],
@@ -202,7 +178,7 @@ return {
     "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Fragment",
     "metadata": null,
-    "name": "EfficiencyTabKeeperCostsQuery",
+    "name": "UsageKeepersCostsQuery",
     "selections": (v2/*:: as any*/),
     "type": "Query",
     "abstractKey": null
@@ -211,20 +187,20 @@ return {
   "operation": {
     "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Operation",
-    "name": "EfficiencyTabKeeperCostsQuery",
+    "name": "UsageKeepersCostsQuery",
     "selections": (v2/*:: as any*/)
   },
   "params": {
-    "cacheID": "a0a7f521d39f2424a58ce1816361bb23",
-    "id": "77ba2110972dc583c3a4c4d21e616292d35e007869e356493d3786b579439c54",
+    "cacheID": "aa249421461bbc2a067bba66c242a8b2",
+    "id": "4160e86479ee933682078cb85933a58be498b1bc33529db575d4bf11a0531840",
     "metadata": {},
-    "name": "EfficiencyTabKeeperCostsQuery",
+    "name": "UsageKeepersCostsQuery",
     "operationKind": "query",
-    "text": "query EfficiencyTabKeeperCostsQuery(\n  $windowMinutes: Int!\n) {\n  keeperCosts(windowMinutes: $windowMinutes) {\n    windowMinutes\n    generatedAt\n    keepers {\n      keeperName\n      recordsRead\n      sampleCount\n      totalTokens\n      totalCostUsd\n      tokensSamples {\n        reported\n      }\n      costSamples {\n        reported\n        unreported\n      }\n      totalInputTokens\n      totalOutputTokens\n      p50LatencyMs\n      p95LatencyMs\n    }\n  }\n}\n"
+    "text": "query UsageKeepersCostsQuery(\n  $windowMinutes: Int!\n) {\n  keeperCosts(windowMinutes: $windowMinutes) {\n    keepers {\n      keeperName\n      recordsRead\n      sampleCount\n      totalTokens\n      totalCostUsd\n      cacheHitPct\n      p95LatencyMs\n      tokensSamples {\n        reported\n        unreported\n        unread\n      }\n      costSamples {\n        reported\n        unreported\n        unread\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "30aa22269837a9c1858416d53e014ed1";
+(node as any).hash = "3cca4aeb2c504e9e18788e251dc150b9";
 
 export default node;

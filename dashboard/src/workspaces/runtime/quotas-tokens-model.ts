@@ -118,35 +118,28 @@ function sumOrNull(values: readonly (number | null)[]): number | null {
   return total
 }
 
-function cacheHitPct(pairs: readonly (PairedCacheInput | null)[]): number | null {
-  let input = 0
-  let cacheRead = 0
-  for (const pair of pairs) {
-    if (pair === null) continue
-    input += pair.input_tokens
-    cacheRead += pair.cache_read_tokens
-  }
-  return input > 0 ? (cacheRead / input) * 100 : null
+function cacheHitPct(pair: PairedCacheInput | null): number | null {
+  return pair !== null && pair.input_tokens > 0 ? (pair.cache_read_tokens / pair.input_tokens) * 100 : null
+}
+
+/** What the rows cost, added up hour by hour: an hour of a runtime that does
+ *  not say what it cost leaves out that hour, not the runtime's whole day.
+ *  null when no hour said. It counts what each turn's answer cost; the cost
+ *  chart on Usage also counts the requests a turn made before that answer. */
+export function reportedCostUsd(rows: readonly RuntimeCallMetricRow[]): number | null {
+  return sumOrNull(rows.flatMap((row) => row.buckets.map((bucket) => bucket.total_cost_usd)))
 }
 
 export interface TokenTotals {
   /** null when no row reported the count. */
   readonly input: number | null
   readonly output: number | null
-  /** Cache reads over input, among rows that reported both. */
-  readonly cacheHitPct: number | null
-  readonly turns: number
-  readonly readings: number
   /** Mean input tokens per turn (`null` when input is unreported or turns === 0). */
   readonly avgInputPerTurn: number | null
-  /** USD the rows reported; null when no row reported a cost. The usage tab
-   *  and Pulse's line both show this sum (D10). */
-  readonly costUsd: number | null
 }
 
 export function tokenTotals(rows: readonly RuntimeCallMetricRow[]): TokenTotals {
   const input = sumOrNull(rows.map((row) => row.total_input_tokens))
-  const turns = rows.reduce((sum, row) => sum + row.entry_count, 0)
   let inputTurns = 0
   for (const row of rows) {
     if (row.total_input_tokens !== null) inputTurns += row.entry_count
@@ -154,11 +147,7 @@ export function tokenTotals(rows: readonly RuntimeCallMetricRow[]): TokenTotals 
   return {
     input,
     output: sumOrNull(rows.map((row) => row.total_output_tokens)),
-    cacheHitPct: cacheHitPct(rows.map((row) => row.cached_input)),
-    turns,
-    readings: rows.reduce((sum, row) => sum + row.reading_count, 0),
     avgInputPerTurn: input !== null && inputTurns > 0 ? input / inputTurns : null,
-    costUsd: sumOrNull(rows.map((row) => row.total_cost_usd)),
   }
 }
 
@@ -196,7 +185,7 @@ export function rankRuntimesByInput(
     turns: row.entry_count,
     readings: row.reading_count,
     errors: row.error_count,
-    cacheHitPct: cacheHitPct([row.cached_input]),
+    cacheHitPct: cacheHitPct(row.cached_input),
     avgInputPerTurn:
       row.total_input_tokens !== null && row.entry_count > 0
         ? row.total_input_tokens / row.entry_count

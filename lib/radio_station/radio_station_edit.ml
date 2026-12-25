@@ -64,12 +64,16 @@ let speaker text name speech =
   let now = List.assoc_opt name station.speech in
   if Option.value now ~default:nothing_said = speech then Ok text
   else
-    let table = Lines.render_path [ "participants"; "speech"; name ] in
+    let* document = Otoml_strings.parse text in
+    let* document = Table.table Table.whole_file document in
+    let table = "participants" in
     let* text =
-      if Option.is_some now then Ok text
+      if Option.is_some (Table.find document table) then Ok text
       else Result.map_error Lines.refusal_message (Lines.add_table text ~path:table) in
-    let* text =
-      Result.map_error Lines.nested_edit_error_message (Lines.edit_fields_in_table text ~table (fields speech)) in
+    (* The editor finds how the file writes [speech]. A header for the speaker
+       beside an inline table would give them two tables, and Otoml takes that. *)
+    let edits = List.map (fun (key, value) -> Lines.render_path [ "speech"; name; key ], value) (fields speech) in
+    let* text = Result.map_error Lines.nested_edit_error_message (Lines.edit_fields_in_table text ~table edits) in
     checked text
 
 let save writes path ~was text =

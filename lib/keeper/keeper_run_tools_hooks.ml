@@ -254,7 +254,7 @@ let assemble_hooks
       ~(runtime_id_string : string)
       ~(config_root : string)
       ~(runtime_config_path : string option)
-      ~(trajectory_acc : Trajectory.accumulator option)
+      ~(trajectory : Trajectory.accumulator)
       ~(skill_projection_diagnostics : Keeper_skill_catalog.projection_diagnostic list)
       ?dynamic_context_for_tools
       ?repetition_execution
@@ -424,7 +424,7 @@ let assemble_hooks
       record_spend "an official client report" (Keeper_turn_spend.observe_client_report ?task_id !spend report);
       Keeper_hooks_agent_core.emit_client_usage_report
         ?operation_id
-        ~trajectory_acc
+        ~masc_root:trajectory.masc_root
         ~task_id
         ~agent_name:(!meta_ref).name
         ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
@@ -475,7 +475,7 @@ let assemble_hooks
                response)
         ~tool_result_commit_required:ctx.tool_result_commit_required
         ?on_tool_result_ready:ctx.on_tool_result_ready
-        ?trajectory_acc
+        ~trajectory_acc:trajectory
         ~attribute_tool_input:(fun ~tool_name input ->
           observation_attribution_for_tool_input ~config ~meta:!meta_ref ~tool_name input)
         ~on_tool_executed:

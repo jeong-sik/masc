@@ -13,16 +13,16 @@ val report_keeper_cycle_side_effect_issue :
   string -> unit
 (** Log and record a side-effect failure for a keeper cycle. *)
 
-val create_trajectory_acc : config:Workspace.config -> meta:keeper_meta -> Trajectory.accumulator
-(** Start the execution trajectory with the Keeper's current trace and Task. *)
-
-val finalize_trajectory_acc :
+val with_trajectory :
   config:Workspace.config ->
-  keeper_name:string ->
-  Trajectory.accumulator ->
-  Trajectory.trajectory_outcome -> unit
-(** Finalize a trajectory accumulator with the given outcome. Logs errors
-    rather than raising (except cancellation). *)
+  meta:keeper_meta ->
+  (Trajectory.accumulator -> Keeper_agent_result.turn_settlement) ->
+  Keeper_agent_result.turn_settlement
+(** Runs one turn with the record of its tool calls, in the Keeper's current
+    trace and for its current Task, and seals that record with how the run
+    ended. An exception seals it too, and goes on unchanged. {!Trajectory} holds
+    a record and every call in it until it is sealed, so the record lives
+    exactly as long as the run. *)
 
 val pre_dispatch_tool_surface : Keeper_execution_receipt.tool_surface
 (** Default tool surface for pre-dispatch receipts (no tools dispatched). *)

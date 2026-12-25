@@ -1545,7 +1545,9 @@ let test_an_agent_core_reading_keeps_an_unreported_cache_write_unreported () =
       ~current_attempt_usage:(fun () -> Some Masc.Keeper_hooks_agent_core.Agent_core_attempt)
       ~on_agent_core_response_usage:(fun ~task_id ~response_id:_ ~ordinal:_ ~model:_ usage ->
         readings := (task_id, usage) :: !readings)
-      ~trajectory_acc:(Masc.Keeper_turn_helpers.create_trajectory_acc ~config ~meta)
+      ~trajectory_acc:
+        (Trajectory.create_accumulator ~masc_root:(Masc.Workspace.masc_dir config)
+           ~keeper_name:meta.name ~trace_id:"ledger-trace" ())
       () in
   let after_turn = match hooks.Agent_core.Hooks.after_turn with
     | Some hook -> hook | None -> fail "after_turn hook missing" in
@@ -1633,10 +1635,7 @@ let client_report_row ?operation_id (report : Masc.Keeper_client_usage_report.t)
   Masc.Keeper_hooks_agent_core.emit_client_usage_report
     ?operation_id
     ~task_id:None
-    ~trajectory_acc:
-      (Some
-         (Trajectory.create_accumulator
-            ~masc_root ~keeper_name:"client-keeper" ~trace_id:"client-trace" ()))
+    ~masc_root
     ~agent_name:"client-keeper" ~trace_id:"client-trace" ~keeper_turn_id:3
     ~runtime_attempt:("run-1", "codex.fixture", 0)
     report;

@@ -186,7 +186,6 @@ let run_turn
       ?on_tool_result_ready
       ?tool_result_commit_policy
       ?approval_gate
-      ?(trajectory_acc : Trajectory.accumulator option)
       ~(resume : Keeper_turn_resume.t)
       ?native_binding
       ?official_task_reference
@@ -219,6 +218,7 @@ let run_turn
   match Keeper_turn_opening.owner ~keeper_name:meta.name ~chat_writer opening with
   | Error e -> Keeper_agent_result.not_dispatched e
   | Ok walk_owner ->
+  Keeper_turn_helpers.with_trajectory ~config ~meta @@ fun trajectory ->
   let turn_kind = Keeper_turn_opening.kind opening in
   let principal =
     Keeper_turn_principal.of_turn ~walk_owner ~turn_speaker:speaker
@@ -594,7 +594,7 @@ let run_turn
       ~skill_snapshot
       ~skill_names:profile_defaults.skill_names
       ~tool_authority
-      ~trajectory_acc
+      ~trajectory
       ~runtime_manifest_context
       ~runtime_manifest_append:
         (fun manifest ->
@@ -736,7 +736,7 @@ let run_turn
       Keeper_turn_record.create ~config ~keeper_name:meta.name ~turn_kind ~trace_id
         ~absolute_turn:manifest_keeper_turn_id
         ~requested_runtime_id:runtime_id_string ~turn_budget:max_context ~temperature
-        ~turn_ctx_cell ~trajectory:trajectory_acc ~accumulator:acc ~requests ~raw_trace
+        ~turn_ctx_cell ~trajectory ~accumulator:acc ~requests ~raw_trace
     in
     Keeper_turn_record.leave_one turn_record (fun () ->
        (* Section 3: Dispatch — call Keeper_turn_driver.run_named / Agent.run. *)

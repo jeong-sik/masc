@@ -144,7 +144,6 @@ type ctx =
   ; skill_snapshot : Skill_catalog_snapshot.t
   ; tool_authority : Keeper_turn_tool_authority.t
   ; shared_context : Agent_core.Context.t option
-  ; trajectory_acc : Trajectory.accumulator
   ; deferred_runtime_lane : Keeper_walk_order.deferred_runtime_lane option
   ; on_deferred_runtime_consumed : (unit -> unit) option
   }
@@ -172,7 +171,6 @@ let run (ctx : ctx)
       ; shared_context
       ; base_dir
       ; build_turn_prompt
-      ; trajectory_acc
       ; profile_defaults
       ; publication_recovery
       ; skill_snapshot
@@ -337,7 +335,6 @@ let run (ctx : ctx)
                  ~on_runtime_selected:
                    (fun ~runtime_id -> answering_runtime_id_ref := Some runtime_id)
                  ?on_deferred_runtime_consumed
-                 ~trajectory_acc
                  ?shared_context
                  ?event_bus
                  ~on_event:(fun event ->

@@ -36,22 +36,22 @@ let report_keeper_cycle_side_effect_issue
   | `Error -> Log.Keeper.error "%s: %s" keeper_name message
 ;;
 
-let create_trajectory_acc ~config ~(meta : keeper_meta) =
+let open_trajectory ~config ~(meta : keeper_meta) =
   Trajectory.create_accumulator
     ~masc_root:(Workspace.masc_dir config)
     ~keeper_name:meta.name ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
     ?task_id:(Option.map Keeper_id.Task_id.to_string meta.current_task_id) ()
 ;;
 
-let finalize_trajectory_acc
+let seal_trajectory
       ~(config : Workspace.config)
       ~(keeper_name : string)
-      (trajectory_acc : Trajectory.accumulator)
+      (trajectory : Trajectory.accumulator)
       (outcome : Trajectory.trajectory_outcome)
   : unit
   =
   try
-    match Trajectory.finalize trajectory_acc outcome with
+    match Trajectory.finalize trajectory outcome with
     | Trajectory.Finalized trajectory -> Log.Keeper.debug
       "%s: trajectory finalized outcome=%s total_tool_calls=%d"
       keeper_name
@@ -71,6 +71,31 @@ let finalize_trajectory_acc
       ~side_effect:"trajectory finalize"
       ~severity:`Error
       (Printexc.to_string exn)
+;;
+
+let trajectory_outcome_of_result = function
+  | Ok (_ : Keeper_agent_result.run_result) -> Trajectory.Completed
+  | Error error when Keeper_error_classify.is_input_required_error error ->
+    Trajectory.Gated "input_required"
+  | Error error -> Trajectory.Failed (Agent_core.Error.to_string error)
+;;
+
+let with_trajectory ~config ~(meta : keeper_meta) run =
+  let trajectory = open_trajectory ~config ~meta in
+  (* A stop must not leave the record open, nor may it take the result of a
+     run that is already over. *)
+  let seal outcome =
+    Eio.Cancel.protect (fun () ->
+      seal_trajectory ~config ~keeper_name:meta.name trajectory outcome)
+  in
+  match run trajectory with
+  | (settlement : Keeper_agent_result.turn_settlement) ->
+    seal (trajectory_outcome_of_result settlement.result);
+    settlement
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    seal (Trajectory.Failed (Printexc.to_string exn));
+    Printexc.raise_with_backtrace exn backtrace
 ;;
 
 let record_execution_receipt_gap
@@ -145,8 +170,8 @@ let record_pre_dispatch_terminal_observation
   Keeper_turn_finish.with_run ~config ~keeper_name:meta.name ~trace_id ~keeper_turn_id
   @@ fun finish ->
   let started_at = now_iso () in
-  let trajectory_acc = create_trajectory_acc ~config ~meta in
-  finalize_trajectory_acc ~config ~keeper_name:meta.name trajectory_acc trajectory_outcome;
+  seal_trajectory ~config ~keeper_name:meta.name (open_trajectory ~config ~meta)
+    trajectory_outcome;
   let ended_at = now_iso () in
   let receipt : Keeper_execution_receipt.t =
     { keeper_name = meta.name

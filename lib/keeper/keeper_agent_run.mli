@@ -93,7 +93,6 @@ end
     @param history_assistant_source Source of the reply in history;
            [Direct_assistant] when omitted
     @param on_event Optional event callback
-    @param trajectory_acc Optional trajectory accumulator for recording
     @param shared_context Optional shared AGENT_CORE context for cross-turn state
     @param event_bus Optional MASC event bus
     @param event_scope Producer scope shared with a turn subscriber. Omission
@@ -140,7 +139,6 @@ val run_turn
   -> ?on_tool_result_ready:(tool_call_id:string -> turn:int -> planned_index:int -> execution_id:Ids.Execution_id.t -> is_error:bool option -> unit)
   -> ?tool_result_commit_policy:Keeper_hooks_agent_core.tool_result_commit_policy
   -> ?approval_gate:Keeper_tool_approval_gate.t
-  -> ?trajectory_acc:Trajectory.accumulator
      (* The receipt's degraded-retry report takes no caller argument. A caller
         knows only that a lane was deferred to this turn, and that is what
         [deferred_runtime_lane] below carries. Whether the turn took the lane

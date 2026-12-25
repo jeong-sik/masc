@@ -750,8 +750,6 @@ let run_keeper_invocation_turn_admitted_inner
       (* start_keepalive is deferred AFTER run_turn completes.
          Starting it here causes the heartbeat fiber to immediately grab LLM
          slots, starving the synchronous run_turn call (Issue #2610). *)
-      (* === Harness: trajectory accumulator + eval gate config === *)
-      let trajectory_acc = Keeper_turn_helpers.create_trajectory_acc ~config:ctx.config ~meta in
       Progress.Tracker.step turn_tracker ~message:"Building turn prompt" ();
       (match
          Keeper_unified_turn_pre_dispatch.build_direct_runtime_execution
@@ -1032,7 +1030,6 @@ let run_keeper_invocation_turn_admitted_inner
 		                                ?on_tool_stream_observation
 		                                ?on_tool_result_ready
 		                                ?approval_gate
-		                                ~trajectory_acc
                                 ?event_bus
                                 ?continuation_channel
                                 ~chat_writer:(Lazy.from_val chat_writer)
@@ -1136,9 +1133,6 @@ let run_keeper_invocation_turn_admitted_inner
                     ~gate_resume:decided ~run_result in
                 match gate_ending with
                 | Gate_handed_over why ->
-                  Keeper_turn_helpers.finalize_trajectory_acc
-                    ~config:ctx.config ~keeper_name:meta.name trajectory_acc
-                    (Trajectory.Gated why);
                   commit_ended_turn ();
                   restart_keepalive_after_message_turn ctx meta;
                   Progress.stop_tracking turn_task_id;
@@ -1147,11 +1141,8 @@ let run_keeper_invocation_turn_admitted_inner
                 | Gate_ended { run_error; ending } ->
                   (match ending with
                    | Ok cause ->
-                     let summary = Keeper_request_failure.summary { Keeper_request_failure.cause } in
-                     Log.Keeper.warn "direct Gate continuation ended: %s" summary;
-                     Keeper_turn_helpers.finalize_trajectory_acc
-                       ~config:ctx.config ~keeper_name:meta.name trajectory_acc
-                       (Trajectory.Failed summary)
+                     Log.Keeper.warn "direct Gate continuation ended: %s"
+                       (Keeper_request_failure.summary { Keeper_request_failure.cause })
                    | Error (_ : string) -> ());
                   commit_ended_turn ();
                   record_turn_failure run_error;
@@ -1302,14 +1293,10 @@ let run_keeper_invocation_turn_admitted_inner
                   |> Result.map on_continuation_committed
                 | Some _, (Admitted_input | Native_call _ | Runtime_retry _ | Gate_decision _)
                 | None, _ -> Ok () in
-              let e_str = Agent_core.Error.to_string err in
               let cause = match preparation_retained with
                 | Ok () -> run_failure_cause err
                 | Error detail -> Keeper_request_failure.Turn_continuation_unpersisted
                     {stage=Keeper_request_failure.Checkpoint_retain;detail} in
-              Keeper_turn_helpers.finalize_trajectory_acc
-                ~config:ctx.config ~keeper_name:meta.name trajectory_acc
-                (Trajectory.Failed e_str);
               commit_ended_turn ();
               record_turn_failure err;
               restart_keepalive_after_message_turn ctx meta;
@@ -1319,9 +1306,6 @@ let run_keeper_invocation_turn_admitted_inner
                 ~turn_ref:(Some turn_ref)
                 cause
             | Ok result ->
-              Keeper_turn_helpers.finalize_trajectory_acc
-                ~config:ctx.config ~keeper_name:meta.name trajectory_acc
-                Trajectory.Completed;
               let execution_outcome =
                 Keeper_execution_outcome.create
                   ~lane:Keeper_execution_outcome.Direct

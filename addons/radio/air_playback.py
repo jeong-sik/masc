@@ -112,8 +112,8 @@ class LocalPlayback:
             if self.spotify_sync is not None:
                 try:
                     self.spotify_sync.stop()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    LOG.warning("Spotify Soloist stop failed: %s", exc)
             self._stop_proc_locked()
             if gen != self._current_gen() or not self.enabled or not self.afplay:
                 return
@@ -155,8 +155,8 @@ class LocalPlayback:
             if gen != self._current_gen():
                 try:
                     self.spotify_sync.stop()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    LOG.warning("Spotify Soloist stop failed: %s", exc)
 
     async def play_segment_async(self, seg: dict, audio_dir: Path, *, may_start=None):
         if not self.enabled and self.spotify_sync is None:

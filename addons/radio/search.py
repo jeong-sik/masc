@@ -169,6 +169,18 @@ class ComparisonPool:
 
 
 @dataclass(frozen=True, slots=True)
+class Gaps:
+    """What a search could not find out, beside the songs that it found."""
+
+    # Services that gave no answer, or only part of it.
+    unanswered: set[TrackSource] = field(default_factory=set)
+
+    def reply(self) -> dict:
+        """The fields of a tool reply. A search that missed nothing adds no field."""
+        return {"unanswered": sorted(self.unanswered)} if self.unanswered else {}
+
+
+@dataclass(frozen=True, slots=True)
 class Judged:
     """What masc-radio-recording says about some rows: the one that is the same recording, if any is."""
 
@@ -398,7 +410,14 @@ def _measured_seconds(millis: object) -> int | None:
     return None
 
 
-def _http_get_json_sync(url: str, *, timeout: float = 6.0) -> dict | list | None:
+# An oEmbed service answers these for a page that does not exist, or that is private.
+OEMBED_NO_PAGE = frozenset({400, 401, 404})
+# YouTube answers 403 for a private video. From Spotify or SoundCloud it can mean that they refuse this host.
+YOUTUBE_NO_PAGE = OEMBED_NO_PAGE | {403}
+
+
+def _http_get_json_sync(url: str, *, timeout: float = 6.0, no_page: Collection[int] = ()) -> dict | list | None:
+    """None if the service did not answer. Empty if it answered one of the `no_page` statuses."""
     if not isinstance(url, str) or not url.startswith("https://"):
         return None
     req = urllib.request.Request(
@@ -413,15 +432,18 @@ def _http_get_json_sync(url: str, *, timeout: float = 6.0) -> dict | list | None
             if len(raw) > MAX_HTTP_BYTES:
                 return None
             return json.loads(raw.decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        return {} if exc.code in no_page else None
     except (OSError, HTTPException, ValueError):
         return None
 
 
 def youtube_metadata(vid: str) -> dict | None:
+    """How YouTube describes a video. Empty if it shows no such video, None if it did not answer."""
     if not VIDEO_RE.fullmatch(vid):
-        return None
+        return {}
     query = urllib.parse.urlencode({"url": f"https://www.youtube.com/watch?v={vid}", "format": "json"})
-    data = _http_get_json_sync(f"https://www.youtube.com/oembed?{query}", timeout=5.0)
+    data = _http_get_json_sync(f"https://www.youtube.com/oembed?{query}", timeout=5.0, no_page=YOUTUBE_NO_PAGE)
     return data if isinstance(data, dict) else None
 
 
@@ -611,8 +633,8 @@ class TrackSearcher:
         answers = iter([None] * len(unread) if read is None else read)
         return [upload.credit or next(answers) for upload in uploads]
 
-    async def _fetch_youtube_candidates(self, query: str, count: int, *, mixed: bool = False) -> Videos:
-        """One bounded yt-dlp lookup. Cancellation must also reap the child."""
+    async def _fetch_youtube_candidates(self, query: str, count: int, *, mixed: bool = False) -> Videos | None:
+        """One bounded yt-dlp lookup. None if it brought no answer. Cancellation must also reap the child."""
         if not self.yt_dlp:
             return Videos([])
         fetch_n = max(4, min(count * 2, 12))
@@ -642,12 +664,13 @@ class TrackSearcher:
                     await proc.communicate()
         except TimeoutError:
             LOG.warning("yt-dlp search exceeded %ss", YOUTUBE_QUERY_TIMEOUT)
-            return Videos([])
+            return None
         except (OSError, subprocess.SubprocessError) as exc:
             LOG.warning("yt-dlp search failed: %s", exc)
-            return Videos([])
+            return None
         if proc.returncode != 0:
-            return Videos([])
+            LOG.warning("yt-dlp search exited with status %s", proc.returncode)
+            return None
         found: list[tuple[str, Upload, int]] = []
         seen: set[str] = set()
         for line in output.decode("utf-8", errors="replace").splitlines():
@@ -699,10 +722,15 @@ class TrackSearcher:
                     continue
         return tracks
 
-    def _youtube_uploads_sync(self, vid: str, *, measure: bool) -> tuple[list[Upload], int | None]:
-        """One video as yt-dlp and as YouTube describe it, in that order, and its length."""
+    def _youtube_uploads_sync(self, vid: str, *, measure: bool) -> tuple[list[Upload], int | None] | None:
+        """One video as yt-dlp and as YouTube describe it, in that order, and its length.
+
+        None if YouTube did not answer.
+        """
         data = youtube_metadata(vid)
-        if data is None or not isinstance(data.get("title"), str) or not data["title"].strip():
+        if data is None:
+            return None
+        if not isinstance(data.get("title"), str) or not data["title"].strip():
             return [], None
         described = Upload(data["title"].strip(), str(data.get("author_name") or "").strip(), None, "", None)
         if not measure or not self.yt_dlp:
@@ -724,9 +752,12 @@ class TrackSearcher:
         read = _read_upload(item)
         return [described] if read is None else [read, described], _playable_seconds(item.get("duration"))
 
-    async def _look_up_youtube(self, vid: str, *, measure: bool) -> Videos:
-        """The song row of one video, from the first description whose names fit."""
-        uploads, seconds = await asyncio.to_thread(self._youtube_uploads_sync, vid, measure=measure)
+    async def _look_up_youtube(self, vid: str, *, measure: bool) -> Videos | None:
+        """The song row of one video, from the first description whose names fit. None if YouTube did not answer."""
+        described = await asyncio.to_thread(self._youtube_uploads_sync, vid, measure=measure)
+        if described is None:
+            return None
+        uploads, seconds = described
         for upload in uploads:
             credit, = await self._credits([upload])
             if credit is None:
@@ -901,7 +932,8 @@ class TrackSearcher:
                 with self._apple_lock:
                     if self._apple_token_cache[1] == tok:
                         self._apple_token_cache = (None, None)
-            return None
+            # A 404 says that this storefront does not have the song.
+            return {} if exc.code == 404 else None
         except (OSError, HTTPException, ValueError):
             return None
 
@@ -969,17 +1001,20 @@ class TrackSearcher:
         return [] if saw_ok else None
 
     def _lookup_apple_song_sync(self, aid: str, country: str = "KR") -> dict | None:
+        """Empty if Apple Music has no such song, None if it did not answer."""
         if not self.has_apple_credentials() or not APPLE_SONG_RE.fullmatch(aid):
             return None
+        saw_ok = False
         for cc in _apple_storefronts(country):
             data = self._apple_get_json_sync(f"https://api.music.apple.com/v1/catalog/{cc}/songs/{aid}")
             if data is None:
                 continue
+            saw_ok = True
             for item in data.get("data") or []:
                 parsed = self._parse_apple_song_item(item, cc)
                 if parsed is not None and parsed["apple_song"] == aid:
                     return parsed
-        return None
+        return {} if saw_ok else None
 
     def _lookup_apple_by_isrc_checked_sync(
         self, isrc: str, country: str = "KR", *, exact_storefront: bool = False
@@ -1010,12 +1045,14 @@ class TrackSearcher:
     ) -> list[dict]:
         return self._lookup_apple_by_isrc_checked_sync(isrc, country, exact_storefront=exact_storefront) or []
 
-    def _search_apple_music_sync(self, query: str, limit: int, country: str = "KR") -> list[dict]:
-        if self.has_apple_credentials():
-            catalog = self._search_apple_catalog_sync(query, limit, country)
-            if catalog is not None:
-                return catalog
-        return self._discover_itunes_sync(query, limit, country)
+    def _search_apple_music_sync(self, query: str, limit: int, country: str = "KR") -> list[dict] | None:
+        if not self.has_apple_credentials():
+            return self._discover_itunes_sync(query, limit, country)
+        catalog = self._search_apple_catalog_sync(query, limit, country)
+        if catalog is not None:
+            return catalog
+        # iTunes can lack a song that Apple Music has here, so finding nothing there answers nothing.
+        return self._discover_itunes_sync(query, limit, country) or None
 
     @staticmethod
     def _parse_spotify_track_item(item: object) -> dict | None:
@@ -1055,10 +1092,12 @@ class TrackSearcher:
         }
 
     def _spotify_get_json_sync(self, url: str) -> dict | None:
+        """None if Spotify did not answer. Empty if it says that there is no such track."""
         if not isinstance(url, str) or not url.startswith("https://api.spotify.com/"):
             return None
         tok = self._spotify_access_token_sync()
         if not tok:
+            LOG.warning("Spotify gave no access token")
             return None
         req = urllib.request.Request(
             url,
@@ -1075,15 +1114,21 @@ class TrackSearcher:
                 data = json.loads(raw.decode("utf-8", errors="replace"))
                 return data if isinstance(data, dict) else None
         except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return {}
             if exc.code == 401:
                 with self._spotify_lock:
                     if self._spotify_token is not None and self._spotify_token[0] == tok:
                         self._spotify_token = None
+            LOG.warning("Spotify refused a lookup (HTTP %d)", exc.code)
             return None
-        except (OSError, urllib.error.URLError, json.JSONDecodeError, ValueError):
+        except (OSError, urllib.error.URLError, json.JSONDecodeError, ValueError) as exc:
+            LOG.warning("Spotify did not answer a lookup (%s)", type(exc).__name__)
             return None
 
-    def _search_spotify_api_sync(self, query: str, limit: int, country: str = "US") -> list[dict]:
+    def _search_spotify_api_sync(self, query: str, limit: int, country: str = "US") -> list[dict] | None:
+        if self._spotify_stamp() is None:
+            return []  # A station without credentials does not ask Spotify.
         params = urllib.parse.urlencode({
             "q": query,
             "type": "track",
@@ -1091,17 +1136,18 @@ class TrackSearcher:
             "market": _safe_country(country),
         })
         data = self._spotify_get_json_sync(f"https://api.spotify.com/v1/search?{params}")
-        if not data:
-            return []
+        if data is None:
+            return None
         items = (data.get("tracks") or {}).get("items") or []
         return [parsed for item in items if (parsed := self._parse_spotify_track_item(item)) is not None]
 
     def _verify_spotify_api_sync(self, suri: str) -> dict | None:
+        """Empty if Spotify has no such track, None if it did not answer."""
         tid = suri.split(":")[-1]
         data = self._spotify_get_json_sync(f"https://api.spotify.com/v1/tracks/{tid}")
-        return self._parse_spotify_track_item(data) if data else None
+        return None if data is None else self._parse_spotify_track_item(data) or {}
 
-    def _lookup_spotify_by_isrc_sync(self, isrc: str, country: str = "KR") -> list[dict]:
+    def _lookup_spotify_by_isrc_sync(self, isrc: str, country: str = "KR") -> list[dict] | None:
         clean_isrc = normalize_isrc(isrc)
         if not clean_isrc:
             return []
@@ -1112,8 +1158,8 @@ class TrackSearcher:
             "market": _safe_country(country),
         })
         data = self._spotify_get_json_sync(f"https://api.spotify.com/v1/search?{params}")
-        if not data:
-            return []
+        if data is None:
+            return None
         items = (data.get("tracks") or {}).get("items") or []
         return [
             parsed
@@ -1123,18 +1169,21 @@ class TrackSearcher:
         ]
 
     def _verify_spotify_oembed_sync(self, suri: str) -> dict | None:
+        """Empty if Spotify has no such track, None if it did not answer."""
         tid = suri.split(":")[-1]
         track_url = f"https://open.spotify.com/track/{tid}"
         url = "https://open.spotify.com/oembed?" + urllib.parse.urlencode({"url": track_url})
-        data = _http_get_json_sync(url, timeout=6.0)
-        if not isinstance(data, dict) or not isinstance(data.get("title"), str):
+        data = _http_get_json_sync(url, timeout=6.0, no_page=OEMBED_NO_PAGE)
+        if not isinstance(data, dict):
             return None
+        if not isinstance(data.get("title"), str):
+            return {}
         # The title is the song's name. Spotify does not say who plays it.
         try:
             clean_artist = plain(str(data.get("author_name") or "").strip() or "Spotify", 120)
             clean_title = plain(data["title"].strip()[:180], 180)
         except ValueError:
-            return None
+            return {}
         return {
             "id": suri,
             "artist": clean_artist,
@@ -1148,10 +1197,11 @@ class TrackSearcher:
         }
 
     def _verify_apple_lookup_sync(self, aid: str, country: str = "US") -> dict | None:
-        if self.has_apple_credentials():
-            catalog = self._lookup_apple_song_sync(aid, country)
-            if catalog is not None:
-                return catalog
+        """Empty if Apple has no such song, None if it did not answer."""
+        catalog = self._lookup_apple_song_sync(aid, country) if self.has_apple_credentials() else {}
+        if catalog:
+            return catalog
+        saw_ok = False
         for cc in _itunes_storefronts(country):
             url = "https://itunes.apple.com/lookup?" + urllib.parse.urlencode({
                 "id": aid, "entity": "song", "country": cc,
@@ -1159,6 +1209,7 @@ class TrackSearcher:
             data = _http_get_json_sync(url, timeout=6.0)
             if not isinstance(data, dict):
                 continue
+            saw_ok = True
             for item in data.get("results", []):
                 if not isinstance(item, dict):
                     continue
@@ -1190,23 +1241,25 @@ class TrackSearcher:
                     "url": f"https://music.apple.com/{cc.lower()}/song/{aid}",
                     "duration_measured": True,
                 }
-        return None
+        return {} if saw_ok and catalog is not None else None
 
     def _verify_soundcloud_oembed_sync(self, sc_url: str) -> dict | None:
+        """Empty if SoundCloud has no such track, None if it did not answer."""
         url = "https://soundcloud.com/oembed?" + urllib.parse.urlencode({"format": "json", "url": sc_url})
-        data = _http_get_json_sync(url, timeout=6.0)
-        if not isinstance(data, dict) or not isinstance(data.get("title"), str):
+        data = _http_get_json_sync(url, timeout=6.0, no_page=OEMBED_NO_PAGE)
+        if not isinstance(data, dict):
             return None
         html = data.get("html")
-        if not isinstance(html, str) or ("/tracks/" not in html and "tracks%2F" not in html and "tracks%2f" not in html):
-            return None
+        if not isinstance(data.get("title"), str) or not isinstance(html, str) or (
+                "/tracks/" not in html and "tracks%2F" not in html and "tracks%2f" not in html):
+            return {}
         # SoundCloud writes "<title> by <account>".
         author = str(data.get("author_name") or "").strip()
         try:
             clean_artist = plain(author or "SoundCloud", 120)
             clean_title = plain(data["title"].strip().removesuffix(f" by {author}"), 180)
         except ValueError:
-            return None
+            return {}
         return {
             "artist": clean_artist,
             "title": clean_title,
@@ -1382,6 +1435,7 @@ class TrackSearcher:
             aid = str(track.get("apple_song") or str(track.get("id") or "").removeprefix("apple:"))
             if APPLE_SONG_RE.fullmatch(aid):
                 meta = await asyncio.to_thread(self._lookup_apple_song_sync, aid, "US")
+                saw_network_error = meta is None
                 if meta:
                     isrc = normalize_isrc(meta.get("isrc"))
                     seconds = seconds or _whole_seconds(meta.get("seconds"))
@@ -1559,12 +1613,14 @@ class TrackSearcher:
                     if src == TrackSource.APPLE_MUSIC and self.has_apple_credentials():
                         aid = track_id.removeprefix("apple:")
                         meta = await asyncio.to_thread(self._lookup_apple_song_sync, aid, country)
+                        had_error = meta is None
                         if meta:
                             isrc = normalize_isrc(meta.get("isrc"))
                             self._commit_apple_candidates([meta], actor)
                             track = self.store.get_track(track_id) or track
                     elif src == TrackSource.SPOTIFY and self.has_spotify_credentials():
                         meta = await asyncio.to_thread(self._verify_spotify_api_sync, track_id)
+                        had_error = meta is None
                         if meta:
                             isrc = normalize_isrc(meta.get("isrc"))
                             self._commit_spotify_candidates([meta], actor)
@@ -1610,7 +1666,7 @@ class TrackSearcher:
                         yt_query = f"{track['artist']} {track['title']} Topic"
                         videos = await self._fetch_youtube_candidates(yt_query, 5, mixed=True)
                         # The best video so far can lose to one that nobody read.
-                        same = None if videos.unread else await _judge(
+                        same = None if videos is None or videos.unread else await _judge(
                             decider, reference, videos.rows, excluded_ids=unavailable_youtube)
                         if same is None:
                             had_error = True
@@ -1712,7 +1768,7 @@ class TrackSearcher:
                 if want_spotify_q else asyncio.sleep(0, result=None),
                 return_exceptions=True,
             )
-            # None is a storefront that could not be reached, not one without the song.
+            # None is a service that could not be reached, not one without the song.
             if isinstance(apple_res, Exception) or (want_apple_q and apple_res is None):
                 had_error = True
             elif isinstance(apple_res, list):
@@ -1722,7 +1778,7 @@ class TrackSearcher:
                     return unanswered
                 if same.tier in _FIRST_TIERS:
                     apple_match = same.row
-            if isinstance(spotify_res, Exception):
+            if isinstance(spotify_res, Exception) or (want_spotify_q and spotify_res is None):
                 had_error = True
             elif isinstance(spotify_res, list):
                 spotify_pool += spotify_res
@@ -1752,8 +1808,9 @@ class TrackSearcher:
                 try:
                     by_isrc = await asyncio.to_thread(self._lookup_spotify_by_isrc_sync, apple_match["isrc"], country)
                 except Exception:
-                    by_isrc, had_error = [], True
-                same = await _judge(decider, {**reference, "isrc": apple_match["isrc"]}, by_isrc)
+                    by_isrc = None
+                had_error = had_error or by_isrc is None
+                same = await _judge(decider, {**reference, "isrc": apple_match["isrc"]}, by_isrc or [])
                 if same is None:
                     return unanswered
                 spotify_match = same.row
@@ -1765,9 +1822,10 @@ class TrackSearcher:
                     try:
                         by_clean = await asyncio.to_thread(self._search_spotify_api_sync, clean_sp_q, 5, country)
                     except Exception:
-                        by_clean, had_error = [], True
+                        by_clean = None
+                    had_error = had_error or by_clean is None
                     same = await _judge(
-                        decider, _seed(apple_match, TrackSource.APPLE_MUSIC), by_clean,
+                        decider, _seed(apple_match, TrackSource.APPLE_MUSIC), by_clean or [],
                         preferred_isrc=apple_match.get("isrc"))
                     if same is None:
                         return unanswered
@@ -1877,11 +1935,13 @@ class TrackSearcher:
         prefer_auto: Callable[[list[dict]], set[str] | None] | None = None,
         check_files: Callable[[list[dict], list[dict]], Awaitable[set[str]]] | None = None,
         comparison: ComparisonPool | None = None,
+        gaps: Gaps | None = None,
     ) -> list[dict]:
         lim = max(1, min(int(limit), 20))
         q = query.strip()
         if not q:
             return []
+        unanswered = (gaps or Gaps()).unanswered
 
         previews: dict[str, dict] = {}
         daily = rotation(previews) if rotation else None
@@ -1903,7 +1963,9 @@ class TrackSearcher:
                 return annotate([existing])
             if allow_live_youtube and self.allow_youtube:
                 found = await self._look_up_youtube(direct_vid, measure=True)
-                if found.rows:
+                if found is None or found.unread:
+                    unanswered.add(TrackSource.YOUTUBE)
+                elif found.rows:
                     return annotate(self._commit_youtube_candidates(found.rows, actor))
             if is_explicit_yt_url:
                 return []
@@ -1918,9 +1980,11 @@ class TrackSearcher:
                 meta = None
                 if self.has_spotify_credentials():
                     meta = await asyncio.to_thread(self._verify_spotify_api_sync, direct_sp)
-                if meta is None:
+                if not meta:
                     meta = await asyncio.to_thread(self._verify_spotify_oembed_sync, direct_sp)
-                if meta:
+                if meta is None:
+                    unanswered.add(TrackSource.SPOTIFY)
+                elif meta:
                     committed = self._commit_spotify_candidates([meta], actor)
                     return annotate(committed)
             return []
@@ -1935,7 +1999,9 @@ class TrackSearcher:
                 return annotate([existing])
             if self.allow_live_network:
                 meta = await asyncio.to_thread(self._verify_apple_lookup_sync, direct_apple, _safe_country(country))
-                if meta:
+                if meta is None:
+                    unanswered.add(TrackSource.APPLE_MUSIC)
+                elif meta:
                     committed = self._commit_apple_candidates([meta], actor)
                     return annotate(committed)
             return []
@@ -1949,7 +2015,9 @@ class TrackSearcher:
                 return annotate([existing])
             if self.allow_live_network:
                 meta = await asyncio.to_thread(self._verify_soundcloud_oembed_sync, direct_sc)
-                if meta:
+                if meta is None:
+                    unanswered.add(TrackSource.SOUNDCLOUD)
+                elif meta:
                     with self.store.transaction():
                         saved = self.store.upsert_track(
                             track_id=sc_id,
@@ -2025,6 +2093,9 @@ class TrackSearcher:
             if cached_sp and now - cached_sp[0] <= YOUTUBE_CACHE_TTL:
                 return [dict(c) for c in cached_sp[1]]
             cands = await asyncio.to_thread(self._search_spotify_api_sync, q, lim, safe_cc)
+            if cands is None:
+                unanswered.add(TrackSource.SPOTIFY)
+                return []
             if cands:
                 self._spotify_cache[sp_key] = (now, [dict(c) for c in cands])
             return cands
@@ -2036,6 +2107,9 @@ class TrackSearcher:
             if cached_ap and now - cached_ap[0] <= YOUTUBE_CACHE_TTL:
                 return [dict(c) for c in cached_ap[1]]
             cands = await asyncio.to_thread(self._search_apple_music_sync, q, lim, safe_cc)
+            if cands is None:
+                unanswered.add(TrackSource.APPLE_MUSIC)
+                return []
             if cands:
                 self._apple_cache[ap_key] = (now, [dict(c) for c in cands])
             return cands
@@ -2047,9 +2121,11 @@ class TrackSearcher:
             if cached and now - cached[0] <= YOUTUBE_CACHE_TTL:
                 return [dict(c) for c in cached[1]]
             videos = await self._fetch_youtube_candidates(q, lim, mixed=mixed)
-            if videos.rows and not videos.unread:
+            if videos is None or videos.unread:
+                unanswered.add(TrackSource.YOUTUBE)
+            elif videos.rows:
                 self._yt_cache[cache_key] = (now, [dict(c) for c in videos.rows])
-            return videos.rows
+            return videos.rows if videos is not None else []
 
         fetch_plan: list[tuple[str, object]] = []
         if want_spotify:
@@ -2204,7 +2280,8 @@ class TrackSearcher:
         annotated.sort(key=lambda tr: (bool(tr["recently_played"]),))
         return annotated[:lim]
 
-    def _discover_itunes_sync(self, query: str, limit: int, country: str) -> list[dict]:
+    def _discover_itunes_sync(self, query: str, limit: int, country: str) -> list[dict] | None:
+        saw_ok = False
         for cc in _itunes_storefronts(country):
             params = urllib.parse.urlencode({
                 "term": query,
@@ -2216,6 +2293,7 @@ class TrackSearcher:
             data = _http_get_json_sync(f"https://itunes.apple.com/search?{params}", timeout=5.0)
             if not isinstance(data, dict):
                 continue
+            saw_ok = True
             out: list[dict] = []
             for item in data.get("results", []):
                 if not isinstance(item, dict):
@@ -2255,13 +2333,19 @@ class TrackSearcher:
                 })
             if out:
                 return out
-        return []
+        return [] if saw_ok else None
 
-    async def discover_public(self, query: str, *, limit: int = 8, country: str = "US") -> list[dict]:
-        """Public web discovery endpoint: never mutates catalog, never spawns yt-dlp, never leaks private fields."""
+    async def discover_public(
+        self, query: str, *, limit: int = 8, country: str = "US", gaps: Gaps | None = None
+    ) -> list[dict]:
+        """Public web discovery endpoint: never mutates catalog, never spawns yt-dlp, never leaks private fields.
+
+        Only a complete answer is kept for the next listener.
+        """
         q = query.strip()
         if not q:
             return []
+        unanswered = (gaps or Gaps()).unanswered
         lim = max(1, min(int(limit), 12))
         now = time.time()
         safe_cc = _safe_country(country)
@@ -2284,7 +2368,11 @@ class TrackSearcher:
                     return []
             else:
                 found = await self._look_up_youtube(direct_vid, measure=False)
-                if found.rows:
+                if found is None or found.unread:
+                    unanswered.add(TrackSource.YOUTUBE)
+                    if is_explicit_yt_url:
+                        return []
+                elif found.rows:
                     meta, = found.rows
                     proj = public_track({
                         "id": meta["id"],
@@ -2304,8 +2392,7 @@ class TrackSearcher:
                     if out_v or is_explicit_yt_url:
                         return out_v
                 else:
-                    if not found.unread:
-                        self._discover_cache[vid_key] = (now, [])
+                    self._discover_cache[vid_key] = (now, [])
                     if is_explicit_yt_url:
                         return []
 
@@ -2322,6 +2409,9 @@ class TrackSearcher:
             if not self.allow_live_network:
                 return []
             meta = await asyncio.to_thread(self._verify_spotify_oembed_sync, direct_sp)
+            if meta is None:
+                unanswered.add(TrackSource.SPOTIFY)
+                return []
             out_sp: list[dict] = []
             if meta:
                 proj = public_track({
@@ -2353,6 +2443,9 @@ class TrackSearcher:
             if not self.allow_live_network:
                 return []
             meta = await asyncio.to_thread(self._verify_apple_lookup_sync, direct_ap, safe_cc)
+            if meta is None:
+                unanswered.add(TrackSource.APPLE_MUSIC)
+                return []
             out_ap: list[dict] = []
             if meta:
                 proj = public_track({
@@ -2386,6 +2479,9 @@ class TrackSearcher:
             if not self.allow_live_network:
                 return []
             meta = await asyncio.to_thread(self._verify_soundcloud_oembed_sync, direct_sc)
+            if meta is None:
+                unanswered.add(TrackSource.SOUNDCLOUD)
+                return []
             out_sc: list[dict] = []
             if meta:
                 proj = public_track({
@@ -2421,7 +2517,9 @@ class TrackSearcher:
 
         if len(results) < lim and self.allow_live_network:
             itunes = await asyncio.to_thread(self._discover_itunes_sync, q, lim - len(results), safe_cc)
-            for item in itunes:
+            if itunes is None:
+                unanswered.add(TrackSource.APPLE_MUSIC)
+            for item in itunes or []:
                 k = normalize_text(f"{item['artist']} {item['title']}")
                 if k not in seen_keys:
                     seen_keys.add(k)
@@ -2429,5 +2527,6 @@ class TrackSearcher:
                     if proj:
                         results.append(proj)
 
-        self._discover_cache[cache_key] = (now, [dict(item) for item in results[:lim]])
+        if not unanswered:
+            self._discover_cache[cache_key] = (now, [dict(item) for item in results[:lim]])
         return results[:lim]

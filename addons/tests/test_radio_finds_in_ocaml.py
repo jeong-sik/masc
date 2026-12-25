@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 import json
 from pathlib import Path
 import random
@@ -153,19 +153,24 @@ class Services(search.TrackSearcher):
 
     _spotify_get_json_sync = _apple_get_json_sync
 
-    def public(self, _url: str, *, timeout: float = 6.0) -> object:
+    def _spotify_stamp(self) -> tuple[int, ...]:
+        return (0,)
+
+    def public(self, _url: str, *, timeout: float = 6.0, no_page: Collection[int] = ()) -> object:
         return self.answer
 
     async def videos(self, output: str) -> list[dict]:
         self.output.write_text(output)
         found = await self._fetch_youtube_candidates("a song", 20, mixed=True)
-        assert not found.unread
+        assert found is not None and not found.unread
         return found.rows
 
     async def video(self, link: str, page: Json, item: Json | None) -> list[dict]:
         self.output.write_text("" if item is None else json.dumps(item) + "\n")
         self.answer = page
-        return (await self._look_up_youtube(link, measure=True)).rows
+        found = await self._look_up_youtube(link, measure=True)
+        assert found is not None
+        return found.rows
 
 
 def shown(row: dict) -> list[object]:
@@ -195,9 +200,9 @@ async def finds(rng: random.Random, services: Services) -> list[tuple[records.Re
         services.answer = {"results": some(itunes_song)}
         ask(["itunes", services.answer], [
             {**row, "id": f"apple:{row['apple_song']}"}
-            for row in services._discover_itunes_sync("a song", 6, "US") if row["apple_song"]])
+            for row in services._discover_itunes_sync("a song", 6, "US") or [] if row["apple_song"]])
         services.answer = {"tracks": {"items": some(spotify_song)}}
-        ask(["spotify search", services.answer], services._search_spotify_api_sync("a song", 6, "KR"))
+        ask(["spotify search", services.answer], services._search_spotify_api_sync("a song", 6, "KR") or [])
         services.answer = spotify_song(rng)
         row = services._verify_spotify_api_sync("spotify:track:any")
         ask(["spotify song", services.answer], [row] if row else [])

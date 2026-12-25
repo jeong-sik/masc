@@ -181,8 +181,6 @@ class Services(finds.Services):
         self.allow_live_network = self.allow_youtube = True
         self._unmeasured_ids: set[str] = set()
         self.kept: list[list[object]] = []
-        self.unheard = False
-        self.may_raise = True
         if "youtube" not in logins:
             self.yt_dlp = ""
 
@@ -208,16 +206,6 @@ class Services(finds.Services):
         said = self.world.ask("apple", question[0], country.upper(), question[1])
         return said if isinstance(said, dict) else None
 
-    def _lookup_apple_song_sync(self, aid: str, country: str = "KR") -> dict | None:
-        """Python does not tell a song that no shop has from shops that do not answer."""
-        before = len(self.world.asked)
-        found = super()._lookup_apple_song_sync(aid, country)
-        if all(self.world.answers[question] is None for question in self.world.asked[before:]):
-            self.unheard = True
-            if self.may_raise:
-                raise OSError("no shop answered")
-        return found
-
     def _spotify_get_json_sync(self, url: str) -> dict | None:
         parts = urlsplit(url)
         if parts.path.startswith("/v1/tracks/"):
@@ -226,15 +214,12 @@ class Services(finds.Services):
             what = parse_qs(parts.query)["q"][0]
             question = ("coded", what.removeprefix("isrc:")) if what.startswith("isrc:") else ("named", what)
         said = self.world.ask("spotify", question[0], "", question[1])
-        if not isinstance(said, dict):
-            # The Python station takes this for a song that Spotify does not have.
-            raise OSError("no answer")
-        return said
+        return said if isinstance(said, dict) else None
 
-    async def _fetch_youtube_candidates(self, query: str, count: int, *, mixed: bool = False) -> search.Videos:
+    async def _fetch_youtube_candidates(self, query: str, count: int, *, mixed: bool = False) -> search.Videos | None:
         said = self.world.ask("youtube", "named", "", query)
         if not isinstance(said, str):
-            raise OSError("no answer")
+            return None
         self.output.write_text(said)
         return await super()._fetch_youtube_candidates(query, count, mixed=mixed)
 
@@ -257,7 +242,7 @@ class Services(finds.Services):
 
 
 async def link(services: Services, country: str, unavailable: list[str], by: str, at: float, song: str) -> object:
-    services.kept, services.may_raise = [], True
+    services.kept = []
     with mock.patch("store_tracks.time.time", return_value=at):
         await services._resolve_track_bundle_impl(
             song, country=country, actor=by, force=True, unavailable_youtube=frozenset(unavailable))
@@ -269,12 +254,11 @@ async def on_apple(services: Services, country: str, without: str | None, song: 
     track = services.store.get_track(song)
     if track is None:
         raise ValueError("not in the catalog")
-    services.may_raise = services.unheard = False
     found, certain = await services._resolve_apple_storefront_impl(
         track, safe_cc=country, safe_cc_lower=country.lower(), isrc_hint=None, excl=without)
     shown = None if found is None else [f"apple:{found['apple_song']}", True]
     # A search that found the song may have gone wrong before. Only Python forgets it.
-    return [shown, None if found else services.unheard or not certain, services.questions()]
+    return [shown, None if found else not certain, services.questions()]
 
 
 def add_song(row: Row, channel: str | None = None) -> records.Request:

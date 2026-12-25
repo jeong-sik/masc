@@ -52,7 +52,7 @@ from models import (
     video_id,
 )
 from receiver_version import PAGE_HEADER, ReceiverWatch, site_digest
-from search import TrackSearcher
+from search import Gaps, TrackSearcher
 from song_rotation import expand
 from spotify_bridge import SpotifySync
 from store import RadioStore
@@ -1399,7 +1399,7 @@ def build_app(
                 and air.local.playing_channel == air.local_channel
                 and req_ch.strip() != air.local_channel):
             return web.json_response({"stopped": False, "reason": "different_channel"})
-        result = await asyncio.to_thread(spotify.stop)
+        result = await asyncio.to_thread(spotify.stop, again=True)
         return web.json_response(result)
 
     async def handle_playlist(request: web.Request) -> web.Response:
@@ -1518,8 +1518,11 @@ def build_app(
             limit = max(1, min(int(request.query.get("limit", "8")), 12))
         except ValueError:
             raise ValueError("Invalid limit")
+        gaps = Gaps()
         async with discover_sem:
-            items = await search.discover_public(q, limit=limit, country=config.station.country)
+            items = await search.discover_public(q, limit=limit, country=config.station.country, gaps=gaps)
+        if not items and gaps.unanswered:
+            return web.json_response({"error": "A music service did not answer"}, status=503)
         return web.json_response({"items": [public_track(item) for item in items]})
 
     async def handle_request(request: web.Request) -> web.Response:

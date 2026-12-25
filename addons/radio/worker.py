@@ -93,7 +93,7 @@ from shift_log import (
     HOST_LINE_WINDOW, aired_dialogue, host_aircheck, on_air_today, previous_shift_id, reflect,
     report as shift_report, standby_history,
 )
-from search import AutomaticFiles, ComparisonPool, TrackSearcher, _probe_duration_sync
+from search import AutomaticFiles, ComparisonPool, Gaps, TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
 from readings import INDEX_NAME as READINGS_INDEX, RefusalReason, load_readings
@@ -350,7 +350,9 @@ TOOL_SPECS = {
         "even when recently_played is false. For public shows compare auto_sources: "
         "original sources Automatic can try without a connected service. An empty list means listeners may "
         "hear a station substitute. When prefer_auto_sources is enabled, mixed search favors those "
-        "candidates within the same rotation and label tier. Playback is never guaranteed.",
+        "candidates within the same rotation and label tier. Playback is never guaranteed. "
+        "unanswered names the services that gave no answer, or only part of it. A song missing from tracks "
+        "can still be there. Search again later before you call it unavailable.",
         closed({
             "query": {**STR, "maxLength": 1024},
             "compare_with": {**STR, "maxLength": 1024},
@@ -976,7 +978,7 @@ class RadioWorker:
         }
 
     async def _find_tracks(self, actor: str | None, ch_id: str, country: str, q: str,
-                           src: str, lim: int, files: AutomaticFiles,
+                           src: str, lim: int, files: AutomaticFiles, gaps: Gaps,
                            pool: ComparisonPool | None = None) -> list[dict]:
         def rotation(previews: dict[str, dict]) -> set[str] | None:
             if not self.config.station.limits_song_repeats:
@@ -1005,7 +1007,7 @@ class RadioWorker:
         return await self.search.search(
             q, source=src, limit=lim, actor=actor or "operator", channel=ch_id, country=country,
             vault=self.hub.vault if src == "all" else None,
-            rotation=rotation, prefer_auto=prefer_auto, check_files=check_files, comparison=pool,
+            rotation=rotation, prefer_auto=prefer_auto, check_files=check_files, comparison=pool, gaps=gaps,
         )
 
     async def _search_songs(self, actor: str | None, args: dict, revision: str | None,
@@ -1028,8 +1030,9 @@ class RadioWorker:
         self.air.check_queue(actor, ch_id, float(self.air.clock()), revision)
         mark_effect()
 
+        gaps, compared_gaps = Gaps(), Gaps()
         if compare is None:
-            tracks = await self._find_tracks(actor, ch_id, st.country, q, src, lim, files)
+            tracks = await self._find_tracks(actor, ch_id, st.country, q, src, lim, files, gaps)
         else:
             # A search can reset its file probes during ranking. Join
             # both catalog writers even when one lookup fails.
@@ -1037,8 +1040,8 @@ class RadioWorker:
             queries = (q, compare)
             pages = await asyncio.gather(*(
                 self._find_tracks(actor, ch_id, st.country, query, src, lim,
-                                  AutomaticFiles(self.search.music_dir, lambda: self.hub.vault), pool)
-                for query, pool in zip(queries, pools)
+                                  AutomaticFiles(self.search.music_dir, lambda: self.hub.vault), missed, pool)
+                for query, missed, pool in zip(queries, (gaps, compared_gaps), pools)
             ), return_exceptions=True)
             for result in pages:
                 if isinstance(result, BaseException):
@@ -1072,7 +1075,7 @@ class RadioWorker:
             if self._can_cross_link():
                 await self._cross_link_top(tracks[:5], st.country)
             unified = self._unified_song_choices(tracks, files, ch_id)
-            return {"query": q, "channel": ch_id, "count": len(unified), "tracks": unified}
+            return {"query": q, "channel": ch_id, "count": len(unified), "tracks": unified, **gaps.reply()}
         # The faster search may now have an obsolete label, play count
         # or reservation. Project both pages from the same final read.
         now = float(self.air.clock())
@@ -1101,10 +1104,11 @@ class RadioWorker:
         first_choices = self._unified_song_choices(first, files, ch_id)
         second_choices = self._unified_song_choices(second, files, ch_id)
 
-        def response(query, rows):
-            return {"query": query, "count": len(rows), "tracks": rows}
+        def response(query, rows, missed):
+            return {"query": query, "count": len(rows), "tracks": rows, **missed.reply()}
 
-        result = {"channel": ch_id, **response(q, first_choices), "comparison": response(compare, second_choices)}
+        result = {"channel": ch_id, **response(q, first_choices, gaps),
+                  "comparison": response(compare, second_choices, compared_gaps)}
         ch = station.channel(ch_id)
         if actor and (context := self.air.scripts.music_context(ch, actor, now)):
             # Returning from a guest can make an existing offer readable
@@ -3686,7 +3690,12 @@ async def reading_loop(air: AirEngine, data_dir: Path | None, revision):
         retry_in -= 3
         # Restoring a missing playback copy also remeasures any unfinished book.
         retry = retry_in <= 0 or air.readings_stale
-        updated = await reload_readings(air, data_dir, revision, retry=retry)
+        try:
+            updated = await reload_readings(air, data_dir, revision, retry=retry)
+        except sqlite3.Error as exc:
+            # The list in use did not change. The next pass checks the file again.
+            LOG.warning("Station settings unread (%s). Reading list check waits.", type(exc).__name__)
+            continue
         if updated != revision or retry or not air.readings_error:
             retry_in = 30
         revision = updated
@@ -3728,7 +3737,16 @@ async def station_break_loop(air, data_dir, revision):
             LOG.warning("Station preview unavailable (%s)", type(exc).__name__)
         await asyncio.sleep(30 if air.breaks_error else 3)
         await air.music.refresh()
-        revision = await reload_station_breaks(air, data_dir, revision)
+        try:
+            revision = await reload_station_breaks(air, data_dir, revision)
+        except sqlite3.Error as exc:
+            # The reel in use did not change. The next pass checks the library again.
+            LOG.warning("Station store unread (%s). Station library check waits.", type(exc).__name__)
+
+
+def _log_failed_task(task: asyncio.Task[None]) -> None:
+    if not task.cancelled() and (exc := task.exception()) is not None:
+        LOG.error("A background task of the station ended", exc_info=exc)
 
 
 async def serve(args):
@@ -3943,6 +3961,8 @@ async def run_station(args, sock):
         ]
         if getattr(args, "dialogue_chime", False):
             tasks.append(asyncio.create_task(prepare_handover(air, voice.ffmpeg)))
+        for task in tasks:
+            task.add_done_callback(_log_failed_task)
 
         if sock is None:
             await requests(worker, args.max_reply_bytes, args.installation, version)

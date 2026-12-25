@@ -223,48 +223,64 @@ class Step:
     videos: str | None
 
 
-async def for_catalog(station: Station, service: str, kind: str, country: str, what: str) -> list[dict]:
+async def for_catalog(station: Station, service: str, kind: str, country: str, what: str) -> list[dict] | None:
+    """The songs of a service. None if it did not answer."""
     match service, kind:
         case "apple_music", "named":
-            return station._search_apple_catalog_sync(what, 5, country, exact_storefront=True) or []
+            return station._search_apple_catalog_sync(what, 5, country, exact_storefront=True)
         case "apple_music", _:
-            return station._lookup_apple_by_isrc_checked_sync(what, country, exact_storefront=True) or []
+            return station._lookup_apple_by_isrc_checked_sync(what, country, exact_storefront=True)
         case "spotify", "named":
             return station._search_spotify_api_sync(what, 5, country)
         case "spotify", "coded":
             return station._lookup_spotify_by_isrc_sync(what, country)
         case "spotify", _:
             song = station._verify_spotify_api_sync(what)
-            return [song] if song else []
+            return None if song is None else [song] if song else []
         case _:
-            return (await station._fetch_youtube_candidates(what, 5, mixed=True)).rows
+            videos = await station._fetch_youtube_candidates(what, 5, mixed=True)
+            return None if videos is None else videos.rows
 
 
-async def said_by_python(station: Station, songs: dict[str, dict], step: Step) -> list[list[object]]:
-    """The songs that the Python station finds, and whether a service said how long each is."""
+@dataclass(frozen=True, slots=True)
+class Found:
+    """What the Python station finds: the songs, and whether a service said how long each is."""
+
+    songs: list[list[object]]
+    # Whether the service answered. None where the two stations do not mean the same by that.
+    answered: bool | None = None
+
+
+async def said_by_python(station: Station, songs: dict[str, dict], step: Step) -> Found:
     def measured(song: dict) -> list[object]:
         return [song["id"], song["id"] not in station._unmeasured_ids]
 
     match step.question:
         case ["named", str() as service, str() as country, int() as most, str() as name]:
-            found = await station.search(name, source=service, limit=most, country=country)
-            return [measured(song) for song in found]
+            gaps = search.Gaps()
+            found = await station.search(name, source=service, limit=most, country=country, gaps=gaps)
+            answered = not gaps.unanswered
+            if not answered and service == "apple_music" and station.has_apple_credentials():
+                # The OCaml station believes an iTunes that finds nothing, also when Apple Music did not answer.
+                answered = None
+            return Found([measured(song) for song in found], answered)
         case ["for the catalog", *question]:
             found = await for_catalog(station, *map(str, question))
-            return [[song["id"], song.get("duration_measured", True)] for song in found]
+            return Found([[song["id"], song.get("duration_measured", True)] for song in found or []], found is not None)
         case ["linked", str() as country, str() as link]:
-            return [measured(song) for song in await station.search(link, country=country)]
+            # The Python station alone tells a page that does not exist from one that a service did not show.
+            return Found([measured(song) for song in await station.search(link, country=country)])
         case ["on apple", str() as country, list() as without, str() as song]:
             left_out = str(without[0]).removeprefix("apple:") if without else None
             found = await station.resolve_apple_song_for_storefront_async(
                 songs[song], country=country, exclude_song_id=left_out)
-            return [[f"apple:{found['apple_song']}", True]] if found else []
+            return Found([[f"apple:{found['apple_song']}", True]] if found else [])
         case question:
             raise AssertionError(question)
 
 
 async def afternoon(folder: Path, services: Services, songs: list[records.Request],
-                    steps: list[Step]) -> list[tuple[list[list[object]], list[object], list[Reply]]]:
+                    steps: list[Step]) -> list[tuple[Found, list[object], list[Reply]]]:
     """What the Python station finds, asks and hears in each step."""
     store, clock = RadioStore(folder / "python"), Clock()
     for request in songs:
@@ -272,7 +288,7 @@ async def afternoon(folder: Path, services: Services, songs: list[records.Reques
     station = Station(folder, store, clock)
     # A search may write another name into the catalog. The OCaml station here keeps the first one.
     known = {song["id"]: song for song in store.list_tracks(limit=1000)}
-    done: list[tuple[list[list[object]], list[object], list[Reply]]] = []
+    done: list[tuple[Found, list[object], list[Reply]]] = []
     try:
         with (mock.patch.object(search, "time", clock),
               # Songs that the catalog has already would keep a search from asking a service.
@@ -426,13 +442,6 @@ def step(rng: random.Random, world: links.World, names: list[str], songs: list[s
             return ["on apple", country, without, rng.choice(songs)]
 
 
-def with_code(request: records.Request) -> records.Request:
-    """Python does not tell a song whose code no shop knows from shops that do not answer."""
-    about = request[1]
-    assert isinstance(about, dict)
-    return [request[0], {**about, "isrc": about["isrc"] or links.CODE}, *request[2:]]
-
-
 @unittest.skipUnless(shutil.which(records.PROGRAM) and shutil.which(finds.RECORDING), "a program is not on PATH")
 class AsksInOcaml(unittest.TestCase):
     def setUp(self) -> None:
@@ -452,8 +461,7 @@ class AsksInOcaml(unittest.TestCase):
             folder = self.folder(f"{number}")
             sold = {service: links.rows(rng, service) for service in ("apple", "spotify", "youtube")}
             world = links.World(f"{number}", sold)
-            songs = [with_code(request) if request[1]["source"] == "apple_music" else request
-                     for request in links.first_songs(rng, world) if request[1]["source"] != "spotify"]
+            songs = [request for request in links.first_songs(rng, world) if request[1]["source"] != "spotify"]
             songs = songs or [links.a_video()]
             ids = [request[1]["track"] for request in rng.sample(songs, min(len(songs), 3))]
             apple = [private(folder, name, token + "\n") for name, token in TOKENS.items()]
@@ -479,10 +487,12 @@ class AsksInOcaml(unittest.TestCase):
                 (found, requests, _), (answer, sent) = wanted, theirs
                 with self.subTest(folder=number, step=place, question=one.question):
                     self.assertEqual(sent, requests)
-                    # The Python station does not tell no answer from no song.
-                    self.assertEqual(comparable(one, answer if isinstance(answer, list) else []), found)
+                    self.assertEqual(comparable(one, answer if isinstance(answer, list) else []), found.songs)
+                    # Only the OCaml station says of a service that it has no login for it.
+                    if found.answered is not None and not str(answer).startswith("the station has no login"):
+                        self.assertEqual(isinstance(answer, list), found.answered)
                 kind, known = str(one.question[0]), isinstance(answer, list)
-                done[f"{kind}: {'found' if found else 'nothing' if known else 'no answer'}"] += 1
+                done[f"{kind}: {'found' if found.songs else 'nothing' if known else 'no answer'}"] += 1
                 done[f"{kind}: {'asked' if requests else 'remembered' if known else 'not asked'}"] += 1
         self.assertGreater(min(done.values()), 8, done)
         self.assertEqual(len(done), 21, done)

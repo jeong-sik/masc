@@ -170,9 +170,11 @@ Create one with `masc_schedule_lane_act_create` and change it with
 `masc_schedule_create` and `masc_schedule_update` wake a Keeper and take
 neither field. The recurrence and due-time fields are the same in both pairs.
 
-`installation_id` is the declaration id. Creation checks only that it is not
-blank and that `action` is an object. Whether the action fits the package's
-schema is checked when the action is handed to a worker, against that worker.
+`installation_id` is the declaration id. Creation and change check that it is
+not blank, that `action` is an object, and that the caller could request the
+action directly. An installation id that no declaration or saved instance has yet
+is accepted. Whether the action fits the package's schema is checked when the
+action is handed to a worker, against that worker.
 
 Each due occurrence is queued through the same path as a direct action
 request:

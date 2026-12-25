@@ -116,19 +116,51 @@ let authorize_raw_keeper_name ~caller ~scope ~allow_unregistered_for_admin raw_k
          ~keeper:(Keeper_id.Keeper_name.to_string keeper_name))
 ;;
 
+let unverified_lane_installation ~installation_id detail =
+  Policy_refusal
+    (Printf.sprintf
+       "cannot verify Keeper authorization for lane installation %s: %s"
+       installation_id
+       detail)
+;;
+
 let authorize_lane_installation_keeper ~config ~caller ~scope ~installation_id =
   match Lane_addon_installation_keeper.installation_keeper_owner ~config ~installation_id with
-  | Error detail ->
-    Error
-      (Policy_refusal
-         (Printf.sprintf
-            "cannot verify Keeper authorization for lane installation %s: %s"
-            installation_id
-            detail))
+  | Error detail -> Error (unverified_lane_installation ~installation_id detail)
   | Ok None -> Ok ()
   | Ok (Some raw_keeper) ->
     authorize_raw_keeper_name
       ~caller ~scope ~allow_unregistered_for_admin:false raw_keeper
+;;
+
+(* An act a schedule is given is judged as a direct masc_lane_act call of the
+   same caller. [Server_schedule_consumers] asks again when the act is due, of
+   the scheduler the row names, and can no longer see which credential that was:
+   what a PAT may not do is refused here. An installation that nothing names yet
+   is judged only when the act is due. *)
+let authorize_lane_act ctx ~keeper_caller ~installation_id =
+  match
+    Lane_addon_installation_keeper.installation_visibility ~config:ctx.config ~installation_id
+  with
+  | Error detail -> Error (unverified_lane_installation ~installation_id detail)
+  | Ok None -> Ok ()
+  | Ok (Some visibility) ->
+    let access =
+      match ctx.caller with
+      | Operator_caller (_ : string) -> Lane_addon_sources.Operator_configuration
+      | Named_caller name -> Lane_addon_sources.Keeper name
+      | Unnamed_caller -> Lane_addon_sources.Unauthenticated
+    in
+    Lane_addon_visibility.require_visibility_for_caller
+      ~access
+      ~keeper_caller
+      ~scope:Keeper_access_scope.Private_mutate
+      visibility
+    |> Result.map_error (function
+      | Lane_addon_operation.Authorization_unread detail -> Authorization_unread detail
+      | Lane_addon_operation.Request_rejected detail
+      | Lane_addon_operation.Policy_rejected detail
+      | Lane_addon_operation.Runtime_failed detail -> Policy_refusal detail)
 ;;
 
 let authorize_schedule_row_keeper
@@ -1331,11 +1363,7 @@ let handle_write
         , Schedule_payload_projection.Lane_act
         , (Some _ | None)
         , Some installation_id ) ->
-        authorize_lane_installation_keeper
-          ~config:ctx.config
-          ~caller:keeper_caller
-          ~scope:Keeper_access_scope.Private_mutate
-          ~installation_id
+        authorize_lane_act ctx ~keeper_caller ~installation_id
       | Update_schedule, Schedule_payload_projection.Keeper_wake, None, (Some _ | None)
       | (Create_schedule | Update_schedule), Schedule_payload_projection.Lane_act, (Some _ | None), None
       | Create_schedule, Schedule_payload_projection.Keeper_wake, (Some _ | None), (Some _ | None) ->

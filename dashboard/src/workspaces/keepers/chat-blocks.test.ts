@@ -1488,7 +1488,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     const waitRes = await fetchKeeperWaitingInventoryApi('code-reviewer-sister')
     expect(waitRes.ok).toBe(true)
     if (waitRes.ok) {
-      expect(waitRes.value?.rows).toHaveLength(1)
+      expect(waitRes.value.rows).toHaveLength(1)
     }
 
     const onSelectKeeper = vi.fn()

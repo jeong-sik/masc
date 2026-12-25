@@ -4,49 +4,44 @@ import type { Result } from '../../lib/result'
 import { type ApiError, apiGet } from '../../core/transport'
 import { waitingRowDetailLines } from './turn-context'
 import type { KeeperWaitingInventoryData, KeeperWaitingRow } from './types'
-import { isRecord } from '../../lib/type-guards'
-import { asFiniteNumber, asNonEmptyString } from '../../lib/json-coerce'
+import { isCount, isRecord } from '../../lib/type-guards'
+import { asFiniteNumber } from '../../lib/json-coerce'
+
+function decodeWaitingRow(raw: unknown): KeeperWaitingRow {
+  if (!isRecord(raw)) throw new Error('Expected a waiting row')
+  const { source, waiting_on, what, next_action } = raw
+  if (typeof source !== 'string' || typeof waiting_on !== 'string'
+    || typeof what !== 'string' || typeof next_action !== 'string') {
+    throw new Error('Expected what a waiting row waits on')
+  }
+  return {
+    source,
+    waiting_on,
+    what,
+    next_action,
+    since: asFiniteNumber(raw.since),
+    due_at: asFiniteNumber(raw.due_at),
+    detail_lines: waitingRowDetailLines(raw.detail),
+  }
+}
+
+function decodeWaitingInventory(raw: unknown): KeeperWaitingInventoryData {
+  if (!isRecord(raw) || !Array.isArray(raw.rows) || !isCount(raw.total_row_count)) {
+    throw new Error('Expected the waiting rows and their count')
+  }
+  return {
+    rows: raw.rows.map(decodeWaitingRow),
+    total_row_count: raw.total_row_count,
+    oldest_age_seconds: asFiniteNumber(raw.oldest_age_seconds),
+  }
+}
 
 export function fetchKeeperWaitingInventoryApi(
   keeper: string,
   signal?: AbortSignal,
-): Promise<Result<KeeperWaitingInventoryData | null, ApiError>> {
-  return apiGet<KeeperWaitingInventoryData | null>(
+): Promise<Result<KeeperWaitingInventoryData, ApiError>> {
+  return apiGet<KeeperWaitingInventoryData>(
     `/api/v1/keepers/${encodeURIComponent(keeper)}/waiting-inventory`,
-    {
-      signal,
-      decode: (raw) => {
-        const body = isRecord(raw) && isRecord(raw.data) ? raw.data : raw
-        if (!isRecord(body)) return null
-        const rowsRaw = Array.isArray(body.rows) ? body.rows : []
-        const rows: KeeperWaitingRow[] = []
-        for (const item of rowsRaw) {
-          if (!isRecord(item)) continue
-          const source = asNonEmptyString(item.source)
-          const waitingOn = asNonEmptyString(item.waiting_on)
-          if (!source || !waitingOn) continue
-          rows.push({
-            keeper_name: asNonEmptyString(item.keeper_name),
-            source,
-            waiting_on: waitingOn,
-            what: typeof item.what === 'string' ? item.what : '',
-            wake_producer: asNonEmptyString(item.wake_producer) ?? '',
-            since: asFiniteNumber(item.since),
-            due_at: asFiniteNumber(item.due_at),
-            next_action: typeof item.next_action === 'string' ? item.next_action : '',
-            detail_lines: waitingRowDetailLines(item.detail),
-          })
-        }
-        return {
-          schema: asNonEmptyString(body.schema) ?? 'masc.keeper_waiting_inventory',
-          keeper_count: asFiniteNumber(body.keeper_count) ?? 0,
-          waiting_keeper_count: asFiniteNumber(body.waiting_keeper_count) ?? 0,
-          row_count: asFiniteNumber(body.row_count) ?? rows.length,
-          total_row_count: asFiniteNumber(body.total_row_count) ?? rows.length,
-          oldest_age_seconds: asFiniteNumber(body.oldest_age_seconds),
-          rows,
-        }
-      },
-    },
+    { signal, decode: decodeWaitingInventory },
   )
 }

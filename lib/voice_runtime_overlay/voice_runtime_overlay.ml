@@ -615,6 +615,15 @@ let audio_container_name = function
   | Mp4 -> "MP4/M4A"
   | Unrecognized -> "unrecognized"
 
+let audio_container_content_type = function
+  | Wave -> Some "audio/wav"
+  | Flac -> Some "audio/flac"
+  | Mp3 -> Some "audio/mpeg"
+  | Webm -> Some "audio/webm"
+  | Ogg_opus -> Some "audio/ogg"
+  | Mp4 -> Some "audio/mp4"
+  | Aiff | Unrecognized -> None
+
 (* Whether whisper-cli reads a container, measured with whisper-cpp 1.9.2 on
    2026-09-13. For one it does not read, whisper-cli prints "failed to read
    audio file" to stderr and exits 0 with nothing on stdout, which is also what
@@ -674,7 +683,29 @@ let stt_command_for_endpoint (endpoint : Voice_config.endpoint) ~audio_file ~mod
         })
 ;;
 
-let stt_request_for_endpoint (endpoint : Voice_config.endpoint) ~api_key ~audio_file ~model =
+type hint_use =
+  | Not_given
+  | Sent
+  | Not_taken
+
+(* OpenAI documents [languages] and [keywords] for this model and for no other
+   file transcription model (API reference, "Create transcription", read
+   2026-12-25). Another model may refuse a field it does not know, so it is
+   asked without them. The name alone decides: a server that is not OpenAI's
+   and serves a model under this name is sent them too, with the recording. *)
+let openai_model_taking_hints = "gpt-transcribe"
+
+let hint_use endpoint ~model hints =
+  if Voice_transcription_hints.is_none hints
+  then Not_given
+  else (
+    match (adapter_for_endpoint endpoint).transport with
+    | Openai_compat when String.equal model openai_model_taking_hints -> Sent
+    | Openai_compat | Elevenlabs_direct | Voice_mcp | Macos_say | Espeak_ng | Whisper_cli ->
+      Not_taken)
+;;
+
+let stt_request_for_endpoint (endpoint : Voice_config.endpoint) ~api_key ~audio_file ~model ~hints =
   let adapter = adapter_for_endpoint endpoint in
   match endpoint_base_url endpoint, adapter.transport with
   | None, _ ->
@@ -691,10 +722,17 @@ let stt_request_for_endpoint (endpoint : Voice_config.endpoint) ~api_key ~audio_
          endpoint.id)
   | Some base_url, Openai_compat ->
     let headers = if api_key = "" then [] else [ "Authorization", "Bearer " ^ api_key ] in
+    let hint_fields =
+      match hint_use endpoint ~model hints with
+      | Not_given | Not_taken -> []
+      | Sent ->
+        List.map (fun language -> "languages[]", language) (Voice_transcription_hints.languages hints)
+        @ List.map (fun name -> "keywords[]", name) (Voice_transcription_hints.names hints)
+    in
     Ok
       { url = base_url ^ "/audio/transcriptions"
       ; headers
-      ; form_fields = [ "model", model ]
+      ; form_fields = ("model", model) :: hint_fields
       ; file_field = "file", audio_file
       }
   | Some base_url, Elevenlabs_direct ->

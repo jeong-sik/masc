@@ -54,6 +54,36 @@ let test_a_transcription_probe_needs_audio () =
   Alcotest.(check string) "empty body" "empty audio body"
     (error_of (Server_voice_probe.stt_report ~content_type:None ~body:""))
 
+let test_a_recording_is_a_file_only_while_it_is_read () =
+  let body = "ID3 the recording" in
+  let content_type = Some "audio/mpeg" in
+  let folder_of = Filename.dirname in
+  Eio_main.run @@ fun _env ->
+  let file =
+    Server_voice_probe.with_recording ~content_type ~body (fun file ->
+      Alcotest.(check string) "the recording" body
+        (In_channel.with_open_bin file In_channel.input_all);
+      Alcotest.(check string) "the extension a transcriber reads" ".mp3"
+        (Filename.extension file);
+      (* The next server removes the folder of a process that is gone. *)
+      Alcotest.(check (option int)) "the folder names the server that made it"
+        (Some (Unix.getpid ()))
+        (Runtime_process_folder.owner (Filename.basename (folder_of file)));
+      file)
+  in
+  Alcotest.(check bool) "nothing is left after an answer" false
+    (Sys.file_exists (folder_of file));
+  let left = ref None in
+  (match
+     Server_voice_probe.with_recording ~content_type ~body (fun file ->
+       left := Some (folder_of file);
+       failwith "the transcriber failed")
+   with
+   | () -> Alcotest.fail "the failure was swallowed"
+   | exception Failure _ -> ());
+  Alcotest.(check (option bool)) "nothing is left after a failure" (Some false)
+    (Option.map Sys.file_exists !left)
+
 let () =
   Alcotest.run "voice probe request"
     [ ( "reading the request"
@@ -65,5 +95,7 @@ let () =
             test_a_synthesis_probe_needs_a_sentence
         ; Alcotest.test_case "a transcription probe needs audio" `Quick
             test_a_transcription_probe_needs_audio
+        ; Alcotest.test_case "a recording is a file only while it is read" `Quick
+            test_a_recording_is_a_file_only_while_it_is_read
         ] )
     ]

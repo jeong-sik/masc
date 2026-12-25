@@ -61,6 +61,7 @@ val transcribe_via_http_stt
   -> api_key:string
   -> audio_file:string
   -> model:string
+  -> hints:Voice_transcription_hints.t
   -> (Yojson.Safe.t, string) result
 
 (** Scan the paginated catalogue under one caller-owned deadline.

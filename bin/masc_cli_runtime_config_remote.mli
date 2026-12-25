@@ -67,10 +67,14 @@ val refusal : action:string -> status:int -> string -> string
     ("the save"), and the server's own sentence follows when the body
     carries one ([Masc.Refusal_sentence.of_body]). *)
 
-type voice_error =
+type unreachable =
   | Server_not_running
   | Server_unavailable of string
   | Session_unavailable
+(** Why there is no server to ask. Nothing was sent. *)
+
+type voice_error =
+  | Render_unreachable of unreachable
   | Request_failed of string
   | Render_failed of Masc.Voice_render_error.t
   | Http_status of int
@@ -79,13 +83,34 @@ type voice_error =
 
 val find_voice_server :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  base_path:string -> port:int -> (server, voice_error) result
+  base_path:string -> port:int -> (server, unreachable) result
 (** Like [find], following the workspace lease owner's announced port. *)
 
 val render_voice :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server ->
   agent_id:string -> message:string -> (string, voice_error) result
 (** Return encoded audio. Failures never carry a server response body. *)
+
+type transcribe_error =
+  | Transcribe_unreachable of unreachable
+  | Transcribe_not_sent of string
+      (** The server that was found is no longer the workspace's. The recording
+          was not sent to it, or it refused the session without reading it. *)
+  | Transcribe_refused of { status : int; sentence : string }
+      (** The server refused the caller or the size of the recording before it
+          asked a transcription service. *)
+  | Transcribe_unanswered of string
+      (** No answer came. The recording may have been sent. *)
+  | Transcribe_failed of Masc.Voice_transcription_failure.t
+  | Transcribe_http_status of int
+  | Transcribe_unreadable
+      (** A success answer without a transcript. *)
+
+val transcribe_voice :
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server ->
+  hints:Voice_transcription_hints.t -> content_type:string -> recording:string ->
+  (Yojson.Safe.t, transcribe_error) result
+(** The server's answer, {!Masc.Voice_bridge.transcription_json}. *)
 
 (** The runtime.toml text the server reads, with the revision and path it
     read it at. *)

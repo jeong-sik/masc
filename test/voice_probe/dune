@@ -10,4 +10,4 @@
 (test
  (name test_voice_probe_request)
  (modules test_voice_probe_request)
- (libraries alcotest masc.server))
+ (libraries alcotest eio_main unix masc.runtime masc.server))

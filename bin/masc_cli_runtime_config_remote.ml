@@ -22,18 +22,31 @@ type saved =
   | Unchanged
   | Saved of { path : string }
 
-type voice_error =
+type unreachable =
   | Server_not_running
   | Server_unavailable of string
   | Session_unavailable
+
+type voice_error =
+  | Render_unreachable of unreachable
   | Request_failed of string
   | Render_failed of Masc.Voice_render_error.t
   | Http_status of int
   | Invalid_audio
   | Empty_audio
 
+type transcribe_error =
+  | Transcribe_unreachable of unreachable
+  | Transcribe_not_sent of string
+  | Transcribe_refused of { status : int; sentence : string }
+  | Transcribe_unanswered of string
+  | Transcribe_failed of Masc.Voice_transcription_failure.t
+  | Transcribe_http_status of int
+  | Transcribe_unreadable
+
 let raw_path = "/api/v1/runtime/config/raw"
 let voice_setup_path = "/api/v1/voice/setup"
+let voice_transcribe_path = "/api/v1/voice/transcribe"
 
 (* Which process gets the local-operator session cookie, and whether
    the command may write runtime.toml itself, is what the kernel says of the
@@ -216,6 +229,52 @@ let render_voice ~clock server ~agent_id ~message =
         | Some reason -> Error (Render_failed reason)
         | None -> Error (Http_status status)))
   | status -> Error (Http_status status)
+
+(* The server answers these before the route runs: it checks who asks, then
+   reads the body up to its limit, and only then transcribes. *)
+let transcribe_refusal ~status body =
+  match status with
+  | 401 | 403 ->
+    Transcribe_refused { status; sentence = refusal ~action:"the recording" ~status body }
+  | 413 ->
+    Transcribe_refused
+      { status
+      ; sentence =
+          "The recording is larger than the server takes in one request \
+           (transport.max_body_bytes)."
+      }
+  | status -> Transcribe_http_status status
+
+let transcribe_voice ~clock server ~hints ~content_type ~recording =
+  let url =
+    Uri.with_query
+      (Uri.of_string (server.origin ^ voice_transcribe_path))
+      (Voice_transcription_hints.to_query hints)
+    |> Uri.to_string
+  in
+  let answer =
+    with_session_refresh_typed ~clock ~status:fst server (fun ~headers ->
+      let headers =
+        ("content-type", content_type)
+        :: List.filter (fun (name, _) -> not (String.equal name "content-type")) headers
+      in
+      Masc_http_client.post_sync ~clock ~url ~headers ~body:recording ())
+  in
+  match answer with
+  | Error (Not_acted reason) -> Error (Transcribe_not_sent reason)
+  | Error (Unanswered reason) -> Error (Transcribe_unanswered reason)
+  | Ok (status, body) ->
+    (match status, Yojson.Safe.from_string body with
+     | 200, json ->
+       (match Masc.Voice_bridge.transcript_of_stt_json json with
+        | Ok (_ : string) -> Ok json
+        | Error (_ : string) -> Error Transcribe_unreadable)
+     | status, json ->
+       (match Masc.Voice_transcription_failure.of_json json with
+        | Some failure -> Error (Transcribe_failed failure)
+        | None -> Error (transcribe_refusal ~status body))
+     | exception Yojson.Json_error _ ->
+       Error (if status = 200 then Transcribe_unreadable else transcribe_refusal ~status body))
 
 let fetch ~clock server =
   let open Result.Syntax in

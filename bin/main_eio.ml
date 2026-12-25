@@ -26,6 +26,7 @@ let cmd =
     ; Masc_cli_runtime_verify.cmd
     ; Masc_cli_voice.voice_verify_cmd
     ; Masc_cli_voice.voice_render_cmd
+    ; Masc_cli_voice.voice_transcribe_cmd
     ; Masc_cli_browser_lane_setup.cmd
     ; Masc_cli_document_renderer_setup.cmd
     ; Masc_cli_carried_addon_setup.cmd

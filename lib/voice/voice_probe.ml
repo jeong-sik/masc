@@ -8,9 +8,9 @@ include Voice_bridge_core
 
 open Result.Syntax
 
-let transcribe_via_http_stt endpoint ~account_request ~audio_file ~model =
+let transcribe_via_http_stt endpoint ~account_request ~audio_file ~model ~hints =
   let* api_key = Voice_endpoint_key.resolve ~account_request endpoint in
-  Voice_bridge_transport.transcribe_via_http_stt endpoint ~api_key ~audio_file ~model
+  Voice_bridge_transport.transcribe_via_http_stt endpoint ~api_key ~audio_file ~model ~hints
 ;;
 let transcribe_via_command = Voice_bridge_transport.transcribe_via_command
 let list_voices_via_http ~account_request endpoint =
@@ -92,6 +92,7 @@ type transcription =
   { text : string
   ; endpoint_id : string
   ; language_code : string option
+  ; hints : Voice_runtime_overlay.hint_use
   }
 
 type transcription_error =
@@ -150,7 +151,14 @@ let prepare_transcription () =
 let transcription_identity prepared = prepared.identity
 ;;
 
-let transcribe_prepared prepared ~account_request ~audio_file ?language_code () =
+let transcribe_prepared
+      prepared
+      ~account_request
+      ~audio_file
+      ?language_code
+      ?(hints = Voice_transcription_hints.none)
+      ()
+  =
     let rec try_endpoints attempted = function
       | [] -> Error (Endpoints_failed (List.rev attempted))
       | { endpoint; model } :: rest ->
@@ -183,25 +191,31 @@ let transcribe_prepared prepared ~account_request ~audio_file ?language_code () 
                field; [language_code] is then the caller's or unknown. *)
             with_model (fun model ->
               Result.map
-                (fun transcript -> transcript, None)
+                (fun transcript ->
+                  transcript, None, Voice_runtime_overlay.hint_use endpoint ~model hints)
                 (transcribe_via_command endpoint ~audio_file ~model))
           | Over_http ->
             with_model (fun model ->
-              match transcribe_via_http_stt endpoint ~account_request ~audio_file ~model with
+              match
+                transcribe_via_http_stt endpoint ~account_request ~audio_file ~model ~hints
+              with
               | Ok json ->
                 Result.map
-                  (fun text -> text, Json_util.get_string json "language_code")
+                  (fun text ->
+                    ( text
+                    , Json_util.get_string json "language_code"
+                    , Voice_runtime_overlay.hint_use endpoint ~model hints ))
                   (transcript_of_stt_json json)
               | Error error -> Error error)
         in
         (match heard with
-         | Ok (text, reported_language) ->
+         | Ok (text, reported_language, hints) ->
            let language_code =
              match language_code with
              | Some _ as supplied -> supplied
              | None -> reported_language
            in
-           Ok { text; endpoint_id = endpoint.id; language_code }
+           Ok { text; endpoint_id = endpoint.id; language_code; hints }
          | Error error ->
            let attempt = endpoint.id, error in
            (if rest <> []
@@ -216,18 +230,29 @@ let transcribe_prepared prepared ~account_request ~audio_file ?language_code () 
     try_endpoints [] prepared.endpoints
 ;;
 
+let transcription_json transcript =
+  let hints =
+    match transcript.hints with
+    | Voice_runtime_overlay.Not_given -> []
+    | Voice_runtime_overlay.Sent -> [ "hints", `String "sent" ]
+    | Voice_runtime_overlay.Not_taken -> [ "hints", `String "not_taken" ]
+  in
+  `Assoc
+    ([ "status", `String (capture_status_to_string Transcribed)
+     ; "text", `String transcript.text
+     ; "language_code", `String (Option.value ~default:"unknown" transcript.language_code)
+     ; "endpoint_id", `String transcript.endpoint_id
+     ]
+     @ hints)
+;;
+
 let transcribe_audio ~account_request ~audio_file ?language_code () =
   let result =
     let* prepared = prepare_transcription () in
     let* transcript =
       transcribe_prepared prepared ~account_request ~audio_file ?language_code ()
     in
-    Ok (`Assoc
-      [ "status", `String (capture_status_to_string Transcribed)
-      ; "text", `String transcript.text
-      ; "language_code", `String (Option.value ~default:"unknown" transcript.language_code)
-      ; "endpoint_id", `String transcript.endpoint_id
-      ])
+    Ok (transcription_json transcript)
   in
   Result.map_error transcription_error_to_string result
 ;;
@@ -410,6 +435,7 @@ let probe_stt ~account_request ~audio_file () =
                   | Over_http, Some model ->
                     (match
                        transcribe_via_http_stt endpoint ~account_request ~audio_file ~model
+                         ~hints:Voice_transcription_hints.none
                      with
                      | Ok json ->
                        (match transcript_of_stt_json json with

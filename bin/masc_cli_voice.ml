@@ -39,11 +39,16 @@ let with_voice_context run =
       Eio_context.set_mono_clock (Eio.Stdenv.mono_clock env);
       Masc_http_client.with_scoped_pool ~sw ~env run))
 
-let render_failure (error : Masc_cli_runtime_config_remote.voice_error) =
-  match error with
-  | Server_not_running -> "server_not_running", "Start the workspace server to render voice audio"
+let unreachable_failure (why : Masc_cli_runtime_config_remote.unreachable) =
+  match why with
+  | Server_not_running ->
+    "server_not_running", "The workspace server is not running. Start it, then run this again."
   | Server_unavailable reason -> "server_unavailable", reason
   | Session_unavailable -> "session_unavailable", "No local operator session is available"
+
+let render_failure (error : Masc_cli_runtime_config_remote.voice_error) =
+  match error with
+  | Render_unreachable why -> unreachable_failure why
   | Request_failed reason -> "request_failed", reason
   | Render_failed error ->
     let code = Masc.Voice_render_error.code error in
@@ -54,9 +59,10 @@ let render_failure (error : Masc_cli_runtime_config_remote.voice_error) =
   | Invalid_audio -> "invalid_audio", "The workspace did not return audio"
   | Empty_audio -> "empty_audio", "The workspace returned an empty clip"
 
-let with_render_status status_fd run =
+let with_status status_fd run =
   (* Reopen only an inherited descriptor, without creating or truncating a
-     file. stdout remains exclusively audio and stderr is for the terminal. *)
+     file. stdout remains exclusively the answer and stderr is for the
+     terminal. *)
   match status_fd with
   | None -> run None
   | Some fd when fd <= 2 ->
@@ -70,12 +76,15 @@ let with_render_status status_fd run =
        Fun.protect ~finally:(fun () -> close_out channel) (fun () -> run (Some channel)))
 
 let voice_render_exit base_path port agent_id status_fd =
-  with_render_status status_fd @@ fun status ->
+  with_status status_fd @@ fun status ->
   let module Remote = Masc_cli_runtime_config_remote in
   let result =
     Remote.with_client (fun ~clock ->
       let open Result.Syntax in
-      let* server = Remote.find_voice_server ~clock ~base_path ~port in
+      let* server =
+        Remote.find_voice_server ~clock ~base_path ~port
+        |> Result.map_error (fun why -> Remote.Render_unreachable why)
+      in
       Remote.render_voice ~clock server ~agent_id ~message:(In_channel.input_all stdin))
   in
   match result with
@@ -90,15 +99,150 @@ let voice_render_exit base_path port agent_id status_fd =
     flush stdout;
     0
 
+(* Made by each command, not once: Cmdliner lists a command's options in the
+   order they were made. *)
+let status_fd_option () =
+  Arg.(value & opt (some int) None & info ["status-fd"] ~docv:"FD"
+    ~doc:"Write a body-free failure code to this inherited file descriptor on error.")
+
 let voice_render_cmd =
   let agent = Arg.(required & opt (some string) None & info ["agent"] ~docv:"KEEPER"
     ~doc:"Keeper whose configured voice to use.") in
-  let status_fd =
-    Arg.(value & opt (some int) None & info ["status-fd"] ~docv:"FD"
-      ~doc:"Write a body-free failure code to this inherited file descriptor on error.")
-  in
+  let status_fd = status_fd_option () in
   Cmd.v (Cmd.info "voice-render" ~doc:"Render text on stdin with the workspace TTS and write audio to stdout.")
     Term.(const voice_render_exit $ Masc_cli_workspace.base_path $ Masc_cli_workspace.port $ agent $ status_fd)
+
+type recording_went =
+  | Not_sent
+  | May_have_been_sent
+
+type transcribe_failure =
+  { code : string
+  ; reason : string
+  ; recording_went : recording_went
+  }
+
+let transcribe_failure (error : Masc_cli_runtime_config_remote.transcribe_error) =
+  match error with
+  | Transcribe_unreachable why ->
+    let code, reason = unreachable_failure why in
+    { code; reason; recording_went = Not_sent }
+  | Transcribe_not_sent reason -> { code = "not_sent"; reason; recording_went = Not_sent }
+  | Transcribe_refused { status; sentence } ->
+    { code = Printf.sprintf "refused_%d" status; reason = sentence; recording_went = Not_sent }
+  | Transcribe_unanswered reason ->
+    { code = "request_failed"; reason; recording_went = May_have_been_sent }
+  | Transcribe_failed failure ->
+    { code = Masc.Voice_transcription_failure.code failure
+    ; reason =
+        "The workspace could not transcribe the recording: "
+        ^ Masc.Voice_transcription_failure.message failure
+    ; recording_went =
+        (match failure with
+         | Empty_audio | Invalid_hints _ | Not_set_up _ -> Not_sent
+         | Services_failed _ -> May_have_been_sent)
+    }
+  | Transcribe_http_status status ->
+    { code = Printf.sprintf "http_%d" status
+    ; reason = Printf.sprintf "The workspace could not transcribe the recording (HTTP %d)" status
+    ; recording_went = May_have_been_sent
+    }
+  | Transcribe_unreadable ->
+    { code = "invalid_answer"
+    ; reason = "The workspace did not return a transcript"
+    ; recording_went = May_have_been_sent
+    }
+
+(* What the command is about to send. An [Error] is found before anything is. *)
+let recording_to_send ~path ~languages ~names =
+  let open Result.Syntax in
+  let refused code reason = { code; reason; recording_went = Not_sent } in
+  let* hints =
+    Voice_transcription_hints.make ~languages ~names
+    |> Result.map_error (refused "invalid_hints")
+  in
+  let* recording =
+    match In_channel.with_open_bin path In_channel.input_all with
+    | recording -> Ok recording
+    | exception Sys_error reason -> Error (refused "unreadable_recording" reason)
+  in
+  let container = Voice_runtime_overlay.audio_container_of_leading_bytes recording in
+  match Voice_runtime_overlay.audio_container_content_type container with
+  | Some content_type -> Ok (hints, content_type, recording)
+  | None ->
+    Error
+      (refused
+         "unsupported_recording"
+         (Printf.sprintf "%s is not a WAV, FLAC, MP3, WebM, Ogg Opus or MP4 recording" path))
+
+let voice_transcribe_exit base_path port path languages names status_fd =
+  with_status status_fd @@ fun status ->
+  let module Remote = Masc_cli_runtime_config_remote in
+  let result =
+    let open Result.Syntax in
+    let* hints, content_type, recording = recording_to_send ~path ~languages ~names in
+    Remote.with_client (fun ~clock ->
+      let* server =
+        Remote.find_voice_server ~clock ~base_path ~port
+        |> Result.map_error (fun why -> Remote.Transcribe_unreachable why)
+      in
+      Remote.transcribe_voice ~clock server ~hints ~content_type ~recording)
+    |> Result.map_error transcribe_failure
+  in
+  match result with
+  | Error { code; reason; recording_went } ->
+    prerr_endline reason;
+    (match recording_went with
+     | Not_sent -> ()
+     | May_have_been_sent ->
+       prerr_endline "The recording may already have been sent to a transcription service.");
+    Option.iter (fun channel -> output_string channel code) status;
+    1
+  | Ok answer ->
+    print_endline (Yojson.Safe.to_string answer);
+    0
+
+let voice_transcribe_cmd =
+  let recording =
+    Arg.(required & pos 0 (some string) None & info [] ~docv:"FILE"
+      ~doc:"Recording to transcribe: WAV, FLAC, MP3, WebM, Ogg Opus or MP4.")
+  in
+  let languages =
+    Arg.(value & opt_all string [] & info ["language"] ~docv:"CODE"
+      ~doc:"Two-letter code of a language spoken in the recording, such as ko. Repeat it for each \
+            language.")
+  in
+  let names =
+    Arg.(value & opt_all string [] & info ["name"] ~docv:"NAME"
+      ~doc:"A name that may be said in the recording, written the way the transcript should write \
+            it. Repeat it for each name.")
+  in
+  let status_fd = status_fd_option () in
+  Cmd.v
+    (Cmd.info
+       "voice-transcribe"
+       ~doc:"Transcribe a recording with the workspace STT and write the answer to stdout as JSON."
+       ~man:
+         [ `S Manpage.s_description
+         ; `P
+             "The running workspace server sends the recording to the enabled endpoints of \
+              [voice.stt] in order, until one answers. The answer has the text, the endpoint that \
+              wrote it, and, when --language or --name was given, hints: sent, or not_taken when \
+              that endpoint takes no hints and was asked without them."
+         ; `P
+             "On failure the exit status is 1 and --status-fd gets one of these codes."
+         ; `P
+             "invalid_hints, unreadable_recording, unsupported_recording, server_not_running, \
+              server_unavailable, session_unavailable, not_sent, empty_audio, not_set_up and \
+              refused_ with an HTTP status: the recording was not sent to a transcription service."
+         ; `P
+             "services_failed, request_failed, invalid_answer and http_ with a status: it may have \
+              been. The message on stderr says so too."
+         ; `P
+             "The server takes a request of up to transport.max_body_bytes, 20 MiB unless it is \
+              changed."
+         ])
+    Term.(const voice_transcribe_exit $ Masc_cli_workspace.base_path $ Masc_cli_workspace.port $ recording $ languages $ names $ status_fd)
 
 let voice_verify_cmd_exit message audio agent as_json () =
   (* The keeper whose voice is being checked, when one is named. A voice is

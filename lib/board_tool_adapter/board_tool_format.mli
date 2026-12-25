@@ -62,8 +62,8 @@ val format_post
 
 val format_post_compact : replies:int -> intake:Board.comment_intake -> Board.post -> string
 
-(** One search hit in the two shapes a result can carry it: the whole post, and the
-    one line [format_post_compact] gives it. *)
+(** One search hit in the two shapes a result can carry it: with the whole text of
+    the post or comment, and as one line that starts with the post_id. *)
 type search_hit =
   { full : string
   ; one_line : string

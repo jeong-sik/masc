@@ -293,7 +293,7 @@ configured LLM with provenance.
 | `masc_board_reaction` | 게시물/댓글 이모지 반응 토글 |
 | `masc_board_close` | 게시물 닫기 (해결/종료 상태 기록) |
 | `masc_board_reopen` | 닫힌 게시물 다시 열기 |
-| `masc_board_search` | 전문 검색 |
+| `masc_board_search` | 검색어의 단어가 모두 든 글. 그런 글이 없으면 그런 댓글 |
 | `masc_board_stats` | 통계 (post/comment count, backend) |
 | `masc_board_hearths` | 활성 hearth 목록 |
 | `masc_board_sub_board_list` | 하위 게시판(SubBoard) 목록 조회 |

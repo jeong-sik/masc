@@ -26,6 +26,9 @@ val contains_query_term_ci : string -> string -> bool
     boundaries, preserving adjacent Korean suffixes. Phrase endpoints obey
     that rule; other terms retain substring matching. *)
 
+val find_query_term_ci : string -> string -> int option
+(** The byte index of the first match {!contains_query_term_ci} accepts. *)
+
 val contains_all_query_terms_ci : string -> string -> bool
 (** Like [contains_all_tokens_ci], using [contains_query_term_ci] for each
     whitespace-separated term. *)

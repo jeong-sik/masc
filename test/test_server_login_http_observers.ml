@@ -568,7 +568,6 @@ let browser_operator_broadcast_provenance () =
           post "/api/v1/operator/action"
             (`Assoc
                [ "action_type", `String "broadcast"
-               ; "actor", `String "a different name in the request body"
                ; "payload", `Assoc [ "message", `String content ]
                ])
         in
@@ -576,9 +575,7 @@ let browser_operator_broadcast_provenance () =
         | Some (`String token) -> token
         | _ -> Alcotest.failf "no confirm token in %S" reply.body
       in
-      let confirm_args token =
-        `Assoc [ "confirm_token", `String token; "actor", `String "a different name in the request body" ]
-      in
+      let confirm_args token = `Assoc [ "confirm_token", `String token ] in
       let assert_origin content expected_origin (result : Yojson.Safe.t) =
         let open Yojson.Safe.Util in
         let request_id = result |> member "result" |> member "result" |> member "request_id" |> to_string in
@@ -594,8 +591,18 @@ let browser_operator_broadcast_provenance () =
         |> fun reply -> Yojson.Safe.from_string reply.body
       in
       let current = "confirmed from a signed-in administration session" in
-      assert_origin current Masc_domain.Authenticated_operator
-        (confirm_in_browser (stage current));
+      let token = stage current in
+      (* No decision confirms, so a misspelled denial must not be read as none.
+         Refused, it leaves the confirmation to be answered. *)
+      let misspelled =
+        send admin router ~meth:"POST" ~path:"/api/v1/operator/confirm"
+          ~headers:(("Content-Type", "application/json") :: changing ~csrf ())
+          ~body:
+            (Yojson.Safe.to_string
+               (`Assoc [ "confirm_token", `String token; "decison", `String "deny" ]))
+      in
+      Alcotest.(check int) ("a misspelled decision: " ^ misspelled.body) 400 misspelled.status;
+      assert_origin current Masc_domain.Authenticated_operator (confirm_in_browser token);
       let legacy = "old staging row with no authenticated person evidence" in
       let token = stage legacy in
       let pending =

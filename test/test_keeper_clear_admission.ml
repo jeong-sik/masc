@@ -221,6 +221,43 @@ let test_paused_keeper_can_clear_without_resuming () =
   | None -> fail "keeper metadata disappeared"
 ;;
 
+(* The HTTP route builds the tool's arguments from the body, so what the body
+   asks to keep has to reach the clear or stop it. *)
+let test_the_route_refuses_a_misspelled_field () =
+  with_keeper ~paused:false ~install_owner:true
+  @@ fun ~config ~meta ~saved ~save:_ ~load ~clear:_ ~official_session ~restart:_ ->
+  Eio.Switch.run @@ fun sw ->
+  let module Route = Server_dashboard_http_keeper_api_lifecycle_post in
+  let state = Mcp_server.For_testing.create_state ~base_path:config.base_path in
+  let clock = Eio_mock.Clock.make () in
+  let post fields =
+    let connection =
+      Httpun.Server_connection.create (fun reqd ->
+        Route.handle_keeper_lifecycle_post
+          ~body_str:(Yojson.Safe.to_string (`Assoc fields))
+          ~sw ~clock ~action:Route.Lifecycle_clear state "operator"
+          (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd))
+    in
+    let request =
+      Printf.sprintf
+        "POST /api/v1/keepers/%s/clear HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n"
+        meta.Keeper_meta_contract.name
+    in
+    let bytes = String.length request in
+    ignore
+      (Httpun.Server_connection.read_eof connection
+         (Bigstringaf.of_string ~off:0 ~len:bytes request) ~off:0 ~len:bytes
+       : int)
+  in
+  post [ "reason", `String "start over"; "preserve_system_promt", `Bool true ];
+  check bool "the misspelled field left history untouched" true
+    (Context.messages_of_context saved = Context.messages_of_context (load ()));
+  check bool "and kept the official-client session" true (Option.is_some (official_session ()));
+  post [ "reason", `String "start over"; "preserve_system_prompt", `Bool true ];
+  check_empty load;
+  check_official_session_cleared official_session
+;;
+
 let test_missing_owner_does_not_clear () =
   with_keeper ~paused:false ~install_owner:false
   @@ fun ~config:_ ~meta:_ ~saved ~save:_ ~load ~clear ~official_session ~restart:_ ->
@@ -1066,6 +1103,8 @@ let () =
                ; test_case "active turn, clear, next turn" `Quick test_clear_does_not_race_the_active_turn
                ; test_case "paused keeper remains paused" `Quick test_paused_keeper_can_clear_without_resuming
                ; test_case "missing owner leaves history" `Quick test_missing_owner_does_not_clear
+               ; test_case "the route refuses a misspelled field" `Quick
+                   test_the_route_refuses_a_misspelled_field
                ; test_case "malformed checkpoint is deleted" `Quick
                    test_undecodable_checkpoint_is_removed
                ; test_case "newer-version checkpoint refuses the clear" `Quick

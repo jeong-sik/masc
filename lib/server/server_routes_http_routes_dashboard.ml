@@ -291,7 +291,11 @@ let add_routes ~sw ~clock router =
          Http.Request.read_body_async reqd (fun body_str ->
            try
              let args = Yojson.Safe.from_string body_str in
-             match operator_action_http_json ~state ~sw ~clock ~caller ~args with
+             match
+               Result.bind
+                 (Tool_input_validation.check_registered ~name:"masc_operator_action" args)
+                 (fun args -> operator_action_http_json ~state ~sw ~clock ~caller ~args)
+             with
              | Ok json ->
                  respond_json_value_with_cors request reqd json
              | Error message ->
@@ -305,7 +309,13 @@ let add_routes ~sw ~clock router =
          Http.Request.read_body_async reqd (fun body_str ->
            try
              let args = Yojson.Safe.from_string body_str in
-             match operator_confirm_http_json ~state ~sw ~clock ~caller ~args with
+             (* No [decision] confirms, so a misspelled one must not read as none. *)
+             match
+               Result.bind
+                 (Tool_input_validation.check_registered ~name:"masc_operator_confirm" args
+                  |> Result.map_error (fun refusal -> Operator_control.Request_rejected refusal))
+                 (fun args -> operator_confirm_http_json ~state ~sw ~clock ~caller ~args)
+             with
              | Ok json ->
                  respond_json_value_with_cors request reqd json
              | Error (Operator_control.Policy_rejected message) ->

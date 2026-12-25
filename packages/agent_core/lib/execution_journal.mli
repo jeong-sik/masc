@@ -1,13 +1,15 @@
-(** In-memory, append-only journal for one finite execution scope.
+(** Append-only journal for one finite execution scope.
 
     A journal admits exactly one top-level [Agent_run] and any child runs
     recursively invoked beneath exact [Tool_attempt] occurrences. It owns one
     global logical sequence across that tree. Timestamps are observations only;
     ordering uses [seq].
 
-    Events remain in memory for the lifetime of [t]. A claimed durable writer
-    hides the physical store behind this semantic boundary; consumers obtain
-    immutable event snapshots through [events] or bounded [read_page] calls. *)
+    A journal has one way to change: a {!durable_writer} stages typed
+    transactions into a batch and commits it, which stores the events first and
+    then publishes them. Committed events also remain in memory for the lifetime
+    of [t]; consumers read immutable snapshots through [events] or bounded
+    [read_page] calls. *)
 
 type run
 
@@ -150,9 +152,6 @@ type error =
   | Identity_failure of string
   | Empty_batch
   | Durable_batch_owner_mismatch
-  | Direct_mutation_forbidden
-  | Durable_writer_owner_mismatch
-  | Durable_store_unavailable
   | Durable_construction_cleanup_failed of
       { construction_error : error
       ; cleanup_error : Execution_event_store.error
@@ -288,7 +287,10 @@ module Reducer : sig
   val find_run : t -> Execution_event.Run_id.t -> run_view option
 end
 
+(** Read access to a journal. *)
 type t
+
+(** The right to append to a journal. *)
 type durable_writer
 
 (** An immutable, O(1)-captured reducer snapshot. Materializing node histories
@@ -296,49 +298,27 @@ type durable_writer
     [through_seq] watermark. *)
 type snapshot
 
-(** Create an explicitly volatile execution scope. Durable scopes are created
-    only through {!create_durable_writer}; no caller can obtain an unclaimed
-    durable journal or bypass its claimed writer authority. *)
-val create : ?correlation_id:Execution_event.Correlation_id.t -> unit -> (t, error) result
-
-(** Explicit durable construction. The directory is caller-owned and dedicated
-    to one execution scope; no path or runtime mode is inferred. The abstract
-    capability is the proof required by a durability-owning writer actor. *)
+(** Create the store and journal of one new execution scope. The directory is
+    caller-owned and dedicated to that scope; [lease] is its owner's writer
+    authority, borrowed for as long as this writer lives. *)
 val create_durable_writer
   :  sw:Eio.Switch.t
   -> codec:Execution_codec_executor.t
   -> dir:Eio.Fs.dir_ty Eio.Path.t
+  -> lease:Execution_event_store.writer_lease
   -> ?correlation_id:Execution_event.Correlation_id.t
   -> unit
   -> (durable_writer * Execution_event_store.initialization, error) result
 
+(** Reopen a stored scope, replaying its committed events through the same
+    reducer that validates new ones. *)
 val open_durable_writer
   :  sw:Eio.Switch.t
   -> codec:Execution_codec_executor.t
   -> dir:Eio.Fs.dir_ty Eio.Path.t
-  -> (durable_writer * Execution_event_store.recovery, error) result
-
-(** Actor-owned forms borrow one lifetime lease across all reconciliation
-    epochs. Their semantic and recovery validation uses the same constructors
-    as the self-owned forms above. *)
-val create_durable_writer_with_lease
-  :  sw:Eio.Switch.t
-  -> codec:Execution_codec_executor.t
-  -> dir:Eio.Fs.dir_ty Eio.Path.t
-  -> lease:Execution_event_store.writer_lease
-  -> ?correlation_id:Execution_event.Correlation_id.t
-  -> unit
-  -> (durable_writer * Execution_event_store.initialization, error) result
-
-val open_durable_writer_with_lease
-  :  sw:Eio.Switch.t
-  -> codec:Execution_codec_executor.t
-  -> dir:Eio.Fs.dir_ty Eio.Path.t
   -> lease:Execution_event_store.writer_lease
   -> (durable_writer * Execution_event_store.recovery, error) result
 
-(** Read/projection access. Direct mutation functions reject this journal with
-    [Direct_mutation_forbidden]; only typed writer transactions can mutate it. *)
 val durable_writer_journal : durable_writer -> t
 
 val length : t -> int
@@ -379,28 +359,23 @@ val find_run : t -> Execution_event.Run_id.t -> run_view option
     leaves the input [batch] unchanged.
 
     Event and node identities are allocated while staging and retained by the
-    returned batch. Retrying [commit_batch] therefore submits the exact same
-    canonical events; callers must not rebuild a failed batch to retry durable
-    persistence. *)
+    returned batch. Retrying [commit_durable_batch] therefore submits the exact
+    same canonical events; callers must not rebuild a failed batch to retry
+    durable persistence. *)
 type batch
 
-type batch_metadata = private
-  { base_cursor : cursor
-  ; final_cursor : cursor
-  ; correlation_id : Execution_event.Correlation_id.t
-  }
-
-val begin_batch : t -> batch
-
-(** Capture the claimed writer's current reducer snapshot. *)
+(** Capture the writer's current reducer snapshot. *)
 val begin_durable_batch : durable_writer -> batch
 
 val batch_length : batch -> int
-val batch_metadata : batch -> batch_metadata
 
 module Transaction : sig
   type 'a t
 
+  (** Start the journal's sole top-level run, or a child run beneath one exact
+      open [Tool_attempt]. Once the top-level run has started, the journal can
+      never be reused for another top-level run, including after it finishes.
+      The journal allocates both run and root-node identity. *)
   val start_run
     :  ?parent_attempt:Execution_event.Node_id.t
     -> ?causes:Execution_event.cause list
@@ -408,6 +383,9 @@ module Transaction : sig
     -> unit
     -> (run * Execution_event.t) t
 
+  (** Open a non-root node. The journal allocates node identity and enforces the
+      hierarchy [Agent_run -> Agent_turn -> Provider_attempt -> Output_block].
+      A Tool invocation is opened only by {!open_tool_invocation}. *)
   val open_node
     :  ?causes:Execution_event.cause list
     -> run:run
@@ -422,6 +400,7 @@ module Transaction : sig
     -> Execution_event.node_update
     -> Execution_event.t t
 
+  (** Close a non-root node. A node with an open child cannot close. *)
   val close_node
     :  ?causes:Execution_event.cause list
     -> node:Execution_event.Node_id.t
@@ -478,12 +457,19 @@ module Transaction : sig
     -> Execution_event.terminal
     -> Execution_event.t list t
 
+  (** Close a run root. Every other node in the run, including nested child-run
+      roots under its tool invocations, must already be closed. *)
   val finish_run
     :  ?causes:Execution_event.cause list
     -> run:run
     -> Execution_event.terminal
     -> Execution_event.t t
 
+  (** Close every open descendant of [run] in post-order and then the run root,
+      all with the same failure or cancellation terminal. Staging yields
+      between nodes, so unrelated fibers on the same Eio domain progress while
+      a deep tree closes. [Succeeded] is rejected: normal completion must use
+      the explicit close/finish lifecycle. *)
   val abort_run
     :  ?causes:Execution_event.cause list
     -> run:run
@@ -498,15 +484,12 @@ end
 val stage : batch -> 'a Transaction.t -> (batch * 'a, error) result
 
 (** Commit every staged event with one store append and then publish the final
-    immutable reducer state once. [Stale_batch] is returned before persistence
-    if another mutation has advanced the journal since [begin_batch]. An empty
-    batch is rejected explicitly. [Commit_outcome_unknown] remains a typed
-    {!Persistence_failure}; reconciliation requires reopening the owning store,
-    so this API does not pretend that a live journal can resolve it. *)
-val commit_batch : batch -> (Execution_event.t list, error) result
-
-(** Commit through the exclusive durable writer claim. A batch captured from
-    any other live journal is rejected before persistence. *)
+    immutable reducer state once. A batch captured from another live journal,
+    an empty batch, and a batch whose base is no longer the journal's state
+    ([Stale_batch]) are each rejected before anything is stored.
+    [Commit_outcome_unknown] remains a typed {!Persistence_failure};
+    reconciliation requires reopening the owning store, so this API does not
+    pretend that a live journal can resolve it. *)
 val commit_durable_batch
   :  durable_writer
   -> batch
@@ -541,66 +524,3 @@ val reconcile_durable_batch
   :  durable_writer
   -> batch
   -> (durable_batch_reconciliation, error) result
-
-(** Start the journal's sole top-level run, or a child run beneath one exact
-    open [Tool_attempt]. Once the top-level run has started, the journal can
-    never be reused for another top-level run, including after it finishes. The
-    journal allocates both run and root-node identity. *)
-val start_run
-  :  ?parent_attempt:Execution_event.Node_id.t
-  -> ?causes:Execution_event.cause list
-  -> t
-  -> agent_name:string
-  -> (run * Execution_event.t, error) result
-
-(** Open a non-root node. The journal allocates node identity and enforces the
-    hierarchy [Agent_run -> Agent_turn -> Provider_attempt ->
-    (Output_block | Tool_invocation)], [Tool_invocation -> Tool_attempt], and
-    recursive [Tool_attempt -> Tool_invocation]. *)
-val open_node
-  :  ?causes:Execution_event.cause list
-  -> t
-  -> run:run
-  -> parent:Execution_event.Node_id.t
-  -> kind:Execution_event.node_kind
-  -> (Execution_event.Node_id.t * Execution_event.t, error) result
-
-val update_node
-  :  ?causes:Execution_event.cause list
-  -> t
-  -> node:Execution_event.Node_id.t
-  -> Execution_event.node_update
-  -> (Execution_event.t, error) result
-
-(** Close a non-root node. A node with an open child cannot close. *)
-val close_node
-  :  ?causes:Execution_event.cause list
-  -> t
-  -> node:Execution_event.Node_id.t
-  -> Execution_event.terminal
-  -> (Execution_event.t, error) result
-
-(** Close a run root. Every other node in the run, including nested child-run
-    roots under its tool invocations, must already be closed. *)
-val finish_run
-  :  ?causes:Execution_event.cause list
-  -> t
-  -> run:run
-  -> Execution_event.terminal
-  -> (Execution_event.t, error) result
-
-(** Atomically close every open descendant of [run] in post-order and then
-    close the run root with the same failure or cancellation terminal. The
-    staging traversal is cancellable and publishes no partial prefix. A
-    journal-local writer gate fences concurrent mutations while traversal and
-    validation run outside the state mutex. It yields between semantic nodes
-    without releasing that fence, allowing unrelated fibers and other journal
-    scopes on the same Eio domain to progress. Once staging completes, the
-    immutable final state is published atomically. [Succeeded] is rejected:
-    normal completion must use the explicit close/finish lifecycle. *)
-val abort_run
-  :  ?causes:Execution_event.cause list
-  -> t
-  -> run:run
-  -> Execution_event.terminal
-  -> (Execution_event.t list, error) result

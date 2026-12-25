@@ -1,9 +1,7 @@
 open Alcotest
 open Agent_core
 module Internal = Agent_core__
-module Runtime_internal = Internal.Execution_runtime
 module Event = Internal.Execution_event
-module Codec = Internal.Execution_codec_executor
 module Journal = Internal.Execution_journal
 module Store = Internal.Execution_event_store
 module Writer = Internal.Execution_lane_writer
@@ -54,28 +52,7 @@ let require_codec = function
   | Error detail -> fail detail
 ;;
 
-let require_runtime = function
-  | Ok value -> value
-  | Error error -> fail (Runtime_internal.create_error_to_string error)
-;;
-
-let with_temp_dir env f =
-  Eio.Switch.run (fun codec_sw ->
-    let runtime =
-      require_runtime
-        (Runtime_internal.create
-           ~sw:codec_sw
-           ~domain_mgr:(Eio.Stdenv.domain_mgr env)
-           ~domain_count:1)
-    in
-    let codec = Codec.of_runtime runtime in
-    let native_path = Filename.temp_file "agent_core-execution-lane-writer-" ".dir" in
-    Sys.remove native_path;
-    let dir = Eio.Path.(Eio.Stdenv.fs env / native_path) in
-    Fun.protect
-      ~finally:(fun () -> Eio.Path.rmtree ~missing_ok:true dir)
-      (fun () -> f codec dir))
-;;
+let with_temp_dir = Execution_fixture.with_store_dir
 
 let make_dir dir = Eio.Path.mkdirs ~exists_ok:false ~perm:0o700 dir
 

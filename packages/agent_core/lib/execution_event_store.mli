@@ -187,23 +187,15 @@ val with_writer_absent
   -> (unit -> 'a)
   -> ('a writer_observation, error) result
 
-(** [create ~sw ~codec ~dir ()] creates a new store inside an existing caller-owned
-    directory. It never creates the directory, opens an existing WAL, or
-    truncates committed data. The initial metadata frame and matching commit
-    authority are directory-durable before the function returns. A failure
-    after the WAL rename is surfaced as [Commit_outcome_unknown] and is
-    reconciled by [open_existing], never by blind create retry. *)
+(** [create ~sw ~codec ~dir ~lease ()] creates a new store inside an existing
+    caller-owned directory for one epoch of the lease's owner. Epoch cleanup
+    releases only the WAL and the borrow, never the writer authority. It never
+    creates the directory, opens an existing WAL, or truncates committed data.
+    The initial metadata frame and matching commit authority are
+    directory-durable before the function returns. A failure after the WAL rename is
+    surfaced as [Commit_outcome_unknown] and is reconciled by [open_existing],
+    never by blind create retry. *)
 val create
-  :  sw:Eio.Switch.t
-  -> codec:Execution_codec_executor.t
-  -> dir:Eio.Fs.dir_ty Eio.Path.t
-  -> ?correlation_id:Execution_event.Correlation_id.t
-  -> unit
-  -> (t * initialization, error) result
-
-(** Create one epoch by borrowing an actor's lease. Epoch cleanup releases
-    only its WAL and borrow; it cannot release the actor's writer authority. *)
-val create_with_lease
   :  sw:Eio.Switch.t
   -> codec:Execution_codec_executor.t
   -> dir:Eio.Fs.dir_ty Eio.Path.t
@@ -212,7 +204,7 @@ val create_with_lease
   -> unit
   -> (t * initialization, error) result
 
-(** [open_existing ~sw ~codec ~dir] validates the complete authority-bound prefix and
+(** [open_existing ~sw ~codec ~dir ~lease] validates the complete authority-bound prefix and
     rebuilds the immutable physical event index before modifying any bytes.
     Read-ahead never crosses the committed limit. If a window cannot be
     read, its I/O failure can precede a format error inside that window.
@@ -222,14 +214,6 @@ val create_with_lease
     immutable decode artifact from that same validation pass; journal recovery
     consumes it directly rather than decoding the WAL a second time. *)
 val open_existing
-  :  sw:Eio.Switch.t
-  -> codec:Execution_codec_executor.t
-  -> dir:Eio.Fs.dir_ty Eio.Path.t
-  -> (opened, error) result
-
-(** Reopen one epoch under the same live actor lease. Recovery and canonical
-    format validation are identical to [open_existing]. *)
-val open_existing_with_lease
   :  sw:Eio.Switch.t
   -> codec:Execution_codec_executor.t
   -> dir:Eio.Fs.dir_ty Eio.Path.t
@@ -246,8 +230,7 @@ val current_cursor : t -> (cursor, error) result
     idempotent with the owning switch's later cleanup and exists only so a
     higher-level atomic constructor cannot leak the writer claim on replay or
     semantic initialization failure. Published stores must remain owned by
-    their switch. A borrowed store releases only its epoch resources and
-    borrow; the actor lease stays owned by its original switch. *)
+    their switch. The actor lease stays owned by its original switch. *)
 val release_unpublished : t -> (unit, error) result
 
 (** Mint the store's sole semantic append capability. A store can be attached

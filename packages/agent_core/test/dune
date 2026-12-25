@@ -1,6 +1,6 @@
 (library
  (name agent_core_test_deps)
- (modules agent_core_test_deps)
+ (modules agent_core_test_deps execution_fixture)
  (wrapped false)
  (libraries
   alcotest

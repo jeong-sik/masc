@@ -379,11 +379,8 @@ let release_resources resources release =
     Error (Resource_cleanup_failed { operations })
 ;;
 
-let release_acquired_resources ?file lock_file claim claim_hook =
-  let resources = match file with
-    | None -> [Close_writer_lock, lock_file]
-    | Some file -> [Close_wal, file; Close_writer_lock, lock_file] in
-  release_resources resources (fun () ->
+let release_writer_lock lock_file claim claim_hook =
+  release_resources [ Close_writer_lock, lock_file ] (fun () ->
     let (_ : bool) = Eio.Switch.try_remove_hook claim_hook in
     release_writer_path claim)
 ;;
@@ -465,7 +462,7 @@ let acquire_writer_lock ~sw ~create dir =
      | Ok file ->
        let fail primary =
          combine_cleanup primary (fun () ->
-           release_acquired_resources file claim claim_hook)
+           release_writer_lock file claim claim_hook)
        in
        (match Eio_unix.Resource.fd_opt file with
         | None ->
@@ -490,7 +487,7 @@ let acquire_writer_lock ~sw ~create dir =
               | exception reserved ->
                 (match
                    Eio.Cancel.protect (fun () ->
-                     release_acquired_resources file claim claim_hook)
+                     release_writer_lock file claim claim_hook)
                  with
                  | Ok () -> Printexc.raise_with_backtrace reserved backtrace
                  | Error cleanup ->
@@ -520,7 +517,7 @@ let with_writer_absent ~dir read =
     | Ok (lock_file, claim, claim_hook) ->
       let cleanup () =
         Eio.Cancel.protect (fun () ->
-          release_acquired_resources lock_file claim claim_hook)
+          release_writer_lock lock_file claim claim_hook)
       in
       match read () with
       | value ->
@@ -565,19 +562,13 @@ let acquire_writer_lease ~sw ~dir =
   lease
 ;;
 
-type store_lock =
-  | Owned_lock of
-      { lock_file : Eio.File.rw_ty Eio.Resource.t
-      ; claim : writer_claim
-      ; claim_hook : Eio.Switch.hook
-      }
-  | Borrowed_lock of
-      { lease : writer_lease
-      ; token : unit ref
-      ; borrow_hook : Eio.Switch.hook
-      }
-
-type writer_ownership = Self_owned | From_lease of writer_lease
+(* A store never owns the writer lock itself: it borrows its actor's lease for
+   one epoch. *)
+type borrow =
+  { lease : writer_lease
+  ; token : unit ref
+  ; hook : Eio.Switch.hook
+  }
 
 let rec release_borrow lease token =
   let current = Atomic.get lease.phase in
@@ -589,33 +580,23 @@ let rec release_borrow lease token =
     then release_borrow lease token
 ;;
 
-let store_lock_available = function
-  | Owned_lock _ -> true
-  | Borrowed_lock {lease;token;_} ->
-    match Atomic.get lease.phase with
-    | Lease_borrowed active -> active == token
-    | Lease_ready | Lease_released -> false
+let borrow_active { lease; token; _ } =
+  match Atomic.get lease.phase with
+  | Lease_borrowed active -> active == token
+  | Lease_ready | Lease_released -> false
 ;;
 
-let with_store_lease lock f =
-  match lock with
-  | Owned_lock _ -> f ()
-  | Borrowed_lock {lease;_} ->
+let with_borrow borrow f =
+  Eio.Mutex.use_ro borrow.lease.gate (fun () ->
+    if borrow_active borrow then f () else Error Store_released)
+;;
+
+let borrow_lease ~sw ~dir lease =
+  let* path = resolve_writer_path dir in
+  if not (String.equal path lease.claim.path)
+  then Error (Identity_failure "writer lease belongs to another canonical directory")
+  else
     Eio.Mutex.use_ro lease.gate (fun () ->
-      if store_lock_available lock then f () else Error Store_released)
-;;
-
-let acquire_store_lock ~sw ~dir = function
-  | Self_owned ->
-    let+ lock_file, claim, claim_hook =
-      acquire_writer_lock ~sw ~create:(`If_missing 0o600) dir
-    in
-    Owned_lock {lock_file;claim;claim_hook}
-  | From_lease lease ->
-    let* path = resolve_writer_path dir in
-    if not (String.equal path lease.claim.path)
-    then Error (Identity_failure "writer lease belongs to another canonical directory")
-    else Eio.Mutex.use_ro lease.gate (fun () ->
       let rec borrow () =
         let current = Atomic.get lease.phase in
         match current with
@@ -625,25 +606,28 @@ let acquire_store_lock ~sw ~dir = function
           let token = ref () in
           if not (Atomic.compare_and_set lease.phase current (Lease_borrowed token))
           then borrow ()
-          else
-            match Eio.Switch.on_release_cancellable sw (fun () -> release_borrow lease token) with
-            | borrow_hook -> Ok (Borrowed_lock {lease;token;borrow_hook})
+          else (
+            match
+              Eio.Switch.on_release_cancellable sw (fun () -> release_borrow lease token)
+            with
+            | hook -> Ok { lease; token; hook }
             | exception exn ->
               let backtrace = Printexc.get_raw_backtrace () in
               release_borrow lease token;
-              Printexc.raise_with_backtrace exn backtrace
+              Printexc.raise_with_backtrace exn backtrace)
       in
       borrow ())
 ;;
 
-let release_store_resources ?file = function
-  | Owned_lock {lock_file;claim;claim_hook} ->
-    release_acquired_resources ?file lock_file claim claim_hook
-  | Borrowed_lock {lease;token;borrow_hook} ->
-    let resources = match file with None -> [] | Some file -> [Close_wal, file] in
-    release_resources resources (fun () ->
-      let (_ : bool) = Eio.Switch.try_remove_hook borrow_hook in
-      release_borrow lease token)
+let release_store_resources ?file { lease; token; hook } =
+  let resources =
+    match file with
+    | None -> []
+    | Some file -> [ Close_wal, file ]
+  in
+  release_resources resources (fun () ->
+    let (_ : bool) = Eio.Switch.try_remove_hook hook in
+    release_borrow lease token)
 ;;
 
 type health =
@@ -668,7 +652,7 @@ type t =
   ; codec : Codec.t
   ; dir : Eio.Fs.dir_ty Eio.Path.t
   ; file : Eio.File.rw_ty Eio.Resource.t
-  ; lock : store_lock
+  ; borrow : borrow
   ; mutable lifecycle_hook : Eio.Switch.hook
   ; writer_gate : Eio.Mutex.t
   ; mu : Eio.Mutex.t
@@ -698,7 +682,7 @@ let correlation_id (store : t) = store.correlation_id
 let with_read store f = Eio.Mutex.use_ro store.mu f
 let with_state_write store f = Eio.Mutex.use_rw ~protect:true store.mu f
 let with_writer store f =
-  with_store_lease store.lock (fun () -> Eio.Mutex.use_ro store.writer_gate f)
+  with_borrow store.borrow (fun () -> Eio.Mutex.use_ro store.writer_gate f)
 
 let fence_store store error =
   with_state_write store (fun () ->
@@ -728,13 +712,13 @@ let lifecycle_available = function
 
 let require_available store =
   with_read store (fun () ->
-    if lifecycle_available store.lifecycle && store_lock_available store.lock
+    if lifecycle_available store.lifecycle && borrow_active store.borrow
     then Ok () else Error Store_released)
 ;;
 
 let last_seq store =
   with_read store (fun () ->
-    if lifecycle_available store.lifecycle && store_lock_available store.lock
+    if lifecycle_available store.lifecycle && borrow_active store.borrow
     then Ok store.committed.last_seq
     else Error Store_released)
 ;;
@@ -767,12 +751,12 @@ let release_unpublished store =
         ~finally:(fun () ->
           with_state_write store (fun () -> store.lifecycle <- Released))
         (fun () ->
-           release_store_resources ~file:store.file store.lock))
+           release_store_resources ~file:store.file store.borrow))
 ;;
 
 let attach store =
   with_state_write store (fun () ->
-    if not (store_lock_available store.lock) then Error Store_released else
+    if not (borrow_active store.borrow) then Error Store_released else
     match store.lifecycle with
     | Unpublished ->
       store.lifecycle <- Published;
@@ -1312,7 +1296,7 @@ let make_store
       ~codec
       ~dir
       ~file
-      ~lock
+      ~borrow
       ~locations
       ~last_seq
       ~committed_offset
@@ -1322,7 +1306,7 @@ let make_store
   ; codec
   ; dir
   ; file
-  ; lock
+  ; borrow
   ; lifecycle_hook = Eio.Switch.null_hook
   ; writer_gate = Eio.Mutex.create ()
   ; mu = Eio.Mutex.create ()
@@ -1341,15 +1325,15 @@ let bind_lifecycle_to_switch ~sw store =
   store
 ;;
 
-let protect_store_resources lock opened_file f =
+let protect_store_resources borrow opened_file f =
   match f () with
   | Ok _ as result -> result
   | Error primary ->
     combine_cleanup primary (fun () ->
-      release_store_resources ?file:!opened_file lock)
+      release_store_resources ?file:!opened_file borrow)
   | exception primary ->
     let backtrace = Printexc.get_raw_backtrace () in
-    (match release_store_resources ?file:!opened_file lock with
+    (match release_store_resources ?file:!opened_file borrow with
      | Ok () -> Printexc.raise_with_backtrace primary backtrace
      | Error cleanup ->
        Printexc.raise_with_backtrace
@@ -1363,14 +1347,14 @@ let protect_store_resources lock opened_file f =
          backtrace)
 ;;
 
-let create_with_ownership ~sw ~codec ~dir ~ownership ?correlation_id () =
+let create ~sw ~codec ~dir ~lease ?correlation_id () =
   let* directory_exists =
     with_io "check store directory" (fun () -> Eio.Path.is_directory dir)
   in
   let* () = if directory_exists then Ok () else Error Store_not_found in
-  let* lock = acquire_store_lock ~sw ~dir ownership in
+  let* borrow = borrow_lease ~sw ~dir lease in
   let opened_file = ref None in
-  protect_store_resources lock opened_file (fun () -> with_store_lease lock (fun () ->
+  protect_store_resources borrow opened_file (fun () -> with_borrow borrow (fun () ->
     let* wal_exists =
       with_io "check WAL existence" (fun () -> Eio.Path.is_file (wal_path dir))
     in
@@ -1468,31 +1452,23 @@ let create_with_ownership ~sw ~codec ~dir ~ownership ?correlation_id () =
                ~codec
                ~dir
                ~file
-               ~lock
+               ~borrow
                ~locations:Index.empty
                ~last_seq:0
                ~committed_offset)
         , initialization )))
 ;;
 
-let create ~sw ~codec ~dir ?correlation_id () =
-  create_with_ownership ~sw ~codec ~dir ~ownership:Self_owned ?correlation_id ()
-;;
-
-let create_with_lease ~sw ~codec ~dir ~lease ?correlation_id () =
-  create_with_ownership ~sw ~codec ~dir ~ownership:(From_lease lease) ?correlation_id ()
-;;
-
-let open_existing_with_ownership ~sw ~codec ~dir ~ownership =
+let open_existing ~sw ~codec ~dir ~lease =
   let* directory_exists =
     with_io "check store directory" (fun () -> Eio.Path.is_directory dir)
   in
   if not directory_exists
   then Error Store_not_found
   else
-    let* lock = acquire_store_lock ~sw ~dir ownership in
+    let* borrow = borrow_lease ~sw ~dir lease in
     let opened_file = ref None in
-    protect_store_resources lock opened_file (fun () -> with_store_lease lock (fun () ->
+    protect_store_resources borrow opened_file (fun () -> with_borrow borrow (fun () ->
       let* wal_exists =
         with_io "check WAL existence" (fun () -> Eio.Path.is_file (wal_path dir))
       in
@@ -1630,20 +1606,12 @@ let open_existing_with_ownership ~sw ~codec ~dir ~ownership =
              ~codec
              ~dir
              ~file
-             ~lock
+             ~borrow
              ~locations
              ~last_seq
              ~committed_offset)
       in
       Ok { store; recovery; replay_events }))
-;;
-
-let open_existing ~sw ~codec ~dir =
-  open_existing_with_ownership ~sw ~codec ~dir ~ownership:Self_owned
-;;
-
-let open_existing_with_lease ~sw ~codec ~dir ~lease =
-  open_existing_with_ownership ~sw ~codec ~dir ~ownership:(From_lease lease)
 ;;
 
 let validate_append (store : t) ~expected_next_seq events =

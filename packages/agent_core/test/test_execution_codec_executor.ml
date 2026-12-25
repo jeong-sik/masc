@@ -4,7 +4,6 @@ module Internal = Agent_core__
 module Runtime_internal = Internal.Execution_runtime
 module Codec = Internal.Execution_codec_executor
 module Event = Internal.Execution_event
-module Journal = Internal.Execution_journal
 
 exception Cancel_running_codec
 exception Cancel_queued_codec
@@ -25,23 +24,12 @@ let require = function
   | Error failure -> fail (Codec.failure_to_string failure)
 ;;
 
-let require_journal = function
-  | Ok value -> value
-  | Error error -> fail (Journal.error_to_string error)
-;;
-
-let require_id = function
-  | Ok value -> value
-  | Error detail -> fail detail
-;;
-
 let one_event () =
-  let correlation_id = require_id (Event.Correlation_id.fresh ()) in
-  let journal = require_journal (Journal.create ~correlation_id ()) in
-  let _run, opened =
-    require_journal (Journal.start_run journal ~agent_name:"codec-test")
+  let history = Execution_fixture.History.create () in
+  let (_ : Execution_fixture.History.run) =
+    Execution_fixture.History.start_run history ~agent_name:"codec-test"
   in
-  opened
+  List.hd (Execution_fixture.History.events history)
 ;;
 
 let require_worker name caller = function

@@ -605,6 +605,8 @@ let test_bad_endpoint_keys_are_invalid () =
     ; "graphql_url = \"http://ghe.example/api/graphql\"", "a plaintext endpoint would publish the token"
     ; "graphql_url = \"ghe.example/api/graphql\"", "a schemeless endpoint is not a URL"
     ; "graphql_url = \"https://\"", "a bare scheme names no endpoint"
+    ; ( "graphql_url = \"https://192.0.2.7.sslip.example/api/graphql\""
+      , "the token would go to the address the name starts with" )
     ; "graphql_url = 42", "a non-string endpoint is not a URL"
     ]
   in

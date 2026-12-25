@@ -138,4 +138,4 @@ let address ~(rest : Surface.t) ~(read : Surface.read) ~arguments =
     | [] -> ""
     | pairs -> "?" ^ String.concat "&" pairs
   in
-  Ok (join rest.base_url !path ^ query)
+  Ok (join (rest.base_url :> string) !path ^ query)

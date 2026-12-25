@@ -17,6 +17,34 @@ let shipped_github () =
       Alcotest.fail
         "config/identity/github.toml is not in the embedded config tree"
 
+(* [atlassian_toml], for a server at [url]. *)
+let atlassian_at url =
+  String.split_on_char '\n' atlassian_toml
+  |> List.map (fun line ->
+       if String.starts_with ~prefix:"mcp_url =" line
+       then Printf.sprintf "mcp_url = %S" url
+       else line)
+  |> String.concat "\n"
+
+(* The HTTP client reads a host as an IPv4 address first and leaves the rest of
+   the name to the path, and it drops a port that is no number to it. The login
+   would go to a server the declaration does not name. *)
+let test_the_client_dials_the_server_a_declaration_names () =
+  List.iter
+    (fun url -> expect_rejected ~why:("the client would not reach: " ^ url) (atlassian_at url))
+    [ "https://192.0.2.7.sslip.example/mcp"
+    ; "https://192.0.2.7.sslip.example:8443/mcp"
+    ; "https://mcp.example.com:99999999999999999999/mcp"
+    ; "https://user@mcp.example.com/mcp"
+    ; "https:///mcp"
+    ];
+  List.iter
+    (fun url -> check str url url (load_or_fail (atlassian_at url)).Keeper_oauth_provider.mcp_url)
+    [ "https://192-0-2-7.sslip.example/mcp"
+    ; "https://192.0.2.7:8443/mcp"
+    ; "https://[2001:db8::7]:8443/mcp?x=y"
+    ]
+
 let test_a_declaration_may_name_the_registered_client () =
   let module Provider = Keeper_oauth_provider in
   let named = load_or_fail ~file_name:"figma" (shipped_figma ()) in
@@ -28,17 +56,9 @@ let test_a_declaration_may_name_the_registered_client () =
     (Provider.public_mcp_url named);
   List.iter
     (fun url ->
-      let contents =
-        String.split_on_char '\n' atlassian_toml
-        |> List.map (fun line ->
-             if String.starts_with ~prefix:"mcp_url =" line
-             then Printf.sprintf "mcp_url = %S" url
-             else line)
-        |> String.concat "\n"
-      in
       check (Alcotest.option str) "never export additional parameters" None
-        (Provider.public_mcp_url (load_or_fail contents)))
-    [ "https://example.com/mcp?x=y"; "https://user@example.com/mcp"; "https://example.com/mcp#x" ];
+        (Provider.public_mcp_url (load_or_fail (atlassian_at url))))
+    [ "https://example.com/mcp?x=y"; "https://example.com/mcp#x" ];
   let from_keys keys = load_or_fail (keys ^ "\n" ^ atlassian_toml) in
   let choices = from_keys {|oauth = { client_name = "MASC", alternative_client_names = ["MASC Work"] }|} in
   check (Alcotest.list str) "declared choices, default first"
@@ -188,7 +208,6 @@ let test_no_credential_refuses_http_off_this_host () =
     ; "ftp://127.0.0.1/mcp"
     ; "127.0.0.1:3845/mcp"
     ; "http://evil.example@127.0.0.1/mcp"
-    ; "http://localhost:/mcp"
     ]
 
 (* A public server that takes no credential is reached over https like any
@@ -497,6 +516,8 @@ let suites =
             `Quick test_shipped_github_reads_the_gh_cli_credential
       ; Alcotest.test_case "a declaration may name the registered client"
             `Quick test_a_declaration_may_name_the_registered_client
+      ; Alcotest.test_case "the client dials the server a declaration names"
+            `Quick test_the_client_dials_the_server_a_declaration_names
       ; Alcotest.test_case "absent credential source is the OAuth exchange"
             `Quick test_absent_credential_source_is_the_oauth_exchange
       ; Alcotest.test_case "shipped Figma desktop file takes no credential"

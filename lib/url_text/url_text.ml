@@ -6,3 +6,47 @@ let read text =
   | uri -> Some uri
   | exception Failure _ -> None
 ;;
+
+(* The host and the port as the text holds them: what stands between "//" and
+   the next "/", "?" or "#", without a user name. *)
+let written_server ~scheme text =
+  let length = String.length text in
+  let start = String.length scheme + String.length "://" in
+  let rec stop index =
+    if index >= length then index
+    else match text.[index] with '/' | '?' | '#' -> index | _ -> stop (index + 1)
+  in
+  let authority = String.sub text start (stop start - start) in
+  match String.rindex_opt authority '@' with
+  | None -> authority
+  | Some at -> String.sub authority (at + 1) (String.length authority - at - 1)
+;;
+
+let max_port = 65535
+
+let read_as_written text =
+  match read text with
+  | None -> None
+  | Some uri ->
+    (match Uri.scheme uri, Uri.host uri with
+     | Some scheme, Some host when not (String.equal host "") ->
+       let name = String.lowercase_ascii host in
+       let name = if String.contains name ':' then "[" ^ name ^ "]" else name in
+       let written = String.lowercase_ascii (written_server ~scheme text) in
+       let same_server =
+         match Uri.port uri with
+         | None -> String.equal written name || String.equal written (name ^ ":")
+         | Some port ->
+           (* [Uri] reads the digits after the colon and gives what follows
+              them to the path. *)
+           let digits = String.length name + 1 in
+           port >= 1
+           && port <= max_port
+           && String.starts_with ~prefix:(name ^ ":") written
+           && String.for_all
+                Char.Ascii.is_digit
+                (String.sub written digits (String.length written - digits))
+       in
+       if same_server then Some uri else None
+     | (Some _ | None), (Some _ | None) -> None)
+;;

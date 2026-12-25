@@ -120,68 +120,11 @@ let first_duplicate names =
   find [] names
 
 (* Letters, digits and [- _ . / :]: no place for a user info's [@], a query's
-   [?] or a fragment's [#]. The host is read from the text, since [Uri.host]
-   answers [Some ""] for [https:///v2]. The authority ends at the first [/]
-   and the host at the first [:], so the host is empty exactly when the first
-   character after [https://] is [/] or [:], or is nothing at all. *)
-let is_address value =
-  let start = String.length "https://" in
-  String.starts_with ~prefix:"https://" value
-  && String.for_all
-       (fun c -> Char.Ascii.is_alphanum c || String.exists (Char.equal c) "-_./:")
-       value
-  && String.length value > start
-  && value.[start] <> '/'
-  && value.[start] <> ':'
-
-(* The authority as the text names it, from [https://] to the first [/]: the
-   host before the first [:], and what follows that [:], [None] without one. *)
-let written_authority value =
-  let start = String.length "https://" in
-  let stop =
-    Option.value (String.index_from_opt value start '/') ~default:(String.length value)
-  in
-  let authority = String.sub value start (stop - start) in
-  match String.index_opt authority ':' with
-  | None -> (authority, None)
-  | Some colon ->
-      ( String.sub authority 0 colon
-      , Some (String.sub authority (colon + 1) (String.length authority - colon - 1)) )
-
-(* [Some] the host the HTTP client connects to. It reads the address with
-   [Uri.of_string] and asks [Uri.host] (pool.ml). [None] when it cannot read
-   the address: the reading raises on a digit run longer than an int, and the
-   library names no exception for it. *)
-let read_host value =
-  match Uri.of_string value with
-  | uri -> Uri.host uri
-  | exception _ -> None
-
-(* The client must connect to the host the text names. Its reading does not
-   always agree with the text: for [https://1.2.3.4.5/x] the host is [1.2.3.4]
-   and the path is [.5/x], so the Keeper's key would go to a host the operator
-   did not write. A host's case does not matter to DNS and the reading
-   lowercases it. *)
-let host_as_read value =
-  match read_host value with
-  | None -> false
-  | Some read ->
-      let written = fst (written_authority value) in
-      String.equal (String.lowercase_ascii written) (String.lowercase_ascii read)
-
-(* The client reads a port as a number and connects to that number. What it
-   cannot read so does not reach the connection: [:-1] becomes part of the
-   path, and a port with more digits than an int holds is no port, so the
-   connection goes to 443. A written port is one to five digits from 1 to
-   65535, which is read as written. *)
-let port_as_written value =
-  match snd (written_authority value) with
-  | None | Some "" -> true
-  | Some digits ->
-      let length = String.length digits in
-      length >= 1 && length <= 5 && String.for_all (Char.Ascii.is_digit) digits
-      && int_of_string digits >= 1
-      && int_of_string digits <= 65535
+   [?] or a fragment's [#]. A read's path and its arguments go after it. *)
+let has_no_query value =
+  String.for_all
+    (fun c -> Char.Ascii.is_alphanum c || String.exists (Char.equal c) "-_./:")
+    value
 
 (* The shape of a read's name and of a parameter's name. *)
 let name_rule = "lowercase letters, digits and _, starting with a lowercase letter"
@@ -357,16 +300,13 @@ let parse table =
   | S_table entries ->
     let* () = only_fields ~at ~known:rest_keys entries in
     let* base_url =
-      admitted ~at entries "base_url" is_address
-        "an https:// address with a host, using only letters, digits, - _ . / and :"
+      admitted ~at entries "base_url" has_no_query
+        "an https:// address, using only letters, digits, - _ . / and :"
     in
     let* base_url =
-      admit ~at "base_url" host_as_read
-        "an https:// address whose host the HTTP client reads as written" base_url
-    in
-    let* base_url =
-      admit ~at "base_url" port_as_written
-        "an https:// address whose port is one to five digits from 1 to 65535" base_url
+      match Https_address.of_string base_url with
+      | Some address -> Ok address
+      | None -> wrong_type ~field:(under at "base_url") Https_address.expected
     in
     let* token_env =
       admitted ~at entries "token_env" is_env_name

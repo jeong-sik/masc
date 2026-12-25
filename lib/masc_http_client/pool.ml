@@ -600,7 +600,7 @@ let record_connect_failure t key failure ~now =
 (* The address of a request and the server it names, or the refusal: one
    without a server is not probed and holds no origin back. *)
 let target_of_url url =
-  match Option.bind (Url_text.read url) (fun uri ->
+  match Option.bind (Url_text.read_as_written url) (fun uri ->
     Option.map (fun key -> key, uri) (Host_key.of_uri uri)) with
   | Some target -> Ok target
   | None -> Error (Invalid_request Not_an_http_address)
@@ -641,7 +641,8 @@ let request_error_to_string = function
   | Invalid_request No_resolved_addresses ->
     "resolved_addresses must not be empty"
   | Invalid_request Not_an_http_address ->
-    "the address must start with http:// or https:// and name a host"
+    "the address must start with http:// or https:// and name a host that can be read \
+     whole: a host name cannot start with an IPv4 address, and a port is from 1 to 65535"
 
 (* One timer covers every yielding establishment stage. Catch only network
    exceptions; cancellation and unexpected exceptions must still unwind. A

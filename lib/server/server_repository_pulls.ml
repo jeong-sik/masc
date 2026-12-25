@@ -645,18 +645,17 @@ let github_host_of_string raw =
          github_host_key
          raw)
 
-(* https only: the reader token travels in the Authorization header, and a
-   plaintext endpoint would publish it to the network. *)
+(* The reader token travels in the Authorization header. *)
 let graphql_url_of_string raw =
-  let url = String.trim raw in
-  if String.starts_with ~prefix:"https://" url && String.length url > String.length "https://"
-  then Ok url
-  else
+  match Https_address.of_string (String.trim raw) with
+  | Some url -> Ok (url :> string)
+  | None ->
     Error
       (Printf.sprintf
-         "[%s] %s must be an https:// URL, got %S"
+         "[%s] %s must be %s, got %S"
          repositories_table
          graphql_url_key
+         Https_address.expected
          raw)
 
 let endpoint_of_entries entries =

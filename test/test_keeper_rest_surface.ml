@@ -63,7 +63,7 @@ let test_the_table_reads_with_every_field () =
          ~rest:[ base_url; token_env; {|token_header = "X-Figma-Token"|}; {|token_prefix = ""|} ]
          ())
   in
-  check str "base_url" "https://api.figma.com" rest.Keeper_rest_surface.base_url;
+  check str "base_url" "https://api.figma.com" (rest.Keeper_rest_surface.base_url :> string);
   check str "token_env" "FIGMA_API_KEY" rest.Keeper_rest_surface.token_env;
   check str "token_header" "X-Figma-Token" rest.Keeper_rest_surface.token_header;
   check str "token_prefix" "" rest.Keeper_rest_surface.token_prefix;
@@ -171,17 +171,13 @@ let refusal contents =
 
 let refuses (message, contents) = check str message message (refusal contents)
 
-let address_rule =
-  "rest.base_url must be an https:// address with a host, using only letters, digits, - _ . / and :"
+let plain_rule =
+  "rest.base_url must be an https:// address, using only letters, digits, - _ . / and :"
 
 let name_rule =
   "rest.reads[0].name must be lowercase letters, digits and _, starting with a lowercase letter"
 
-let host_rule =
-  "rest.base_url must be an https:// address whose host the HTTP client reads as written"
-
-let port_rule =
-  "rest.base_url must be an https:// address whose port is one to five digits from 1 to 65535"
+let https_rule = "rest.base_url must be " ^ Https_address.expected
 
 let path_rule =
   "rest.reads[0].path must be a path that starts with / but not //, with no ?, # or control character"
@@ -261,26 +257,26 @@ let test_the_address_names_the_host_the_client_reads () =
   let at_base url = declaration ~rest:[ Printf.sprintf {|base_url = %s|} url; token_env ] () in
   let quoted url = declaration ~rest:[ Printf.sprintf {|base_url = "%s"|} url; token_env ] () in
   List.iter
-    (fun url -> refuses (address_rule, at_base url))
+    (fun url -> refuses (plain_rule, at_base url))
     [ {|"https://api.figma.com@evil.com"|}
     ; {|'https://evil.com\@api.figma.com'|}
     ; {|"https://api.figma.com?x=1"|}
     ; {|"https://api.figma.com#f"|}
-    ; {|"https:///v2"|}
+    ];
+  List.iter
+    (fun url -> refuses (https_rule, at_base url))
+    [ {|"https:///v2"|}
     ; {|"https://:443/x"|}
     ; {|"https://"|}
     ; {|"http://api.figma.com"|}
-    ];
-  List.iter
-    (fun url -> refuses (host_rule, at_base url))
-    [ {|"https://1.2.3.4.5/x"|}; {|"https://1.2.3.4.5"|}; {|"https://1.2.3.4./x"|}
+    ; {|"https://1.2.3.4.5/x"|}; {|"https://1.2.3.4.5"|}; {|"https://1.2.3.4./x"|}
     ; {|"https://0.0.0.0.0"|}
     ; {|"https://1234567890123456789012345678901234567890/x"|}
     ];
   (* The client reads a port as a number. What is not one is no port to it,
      or becomes part of the path. *)
   List.iter
-    (fun url -> refuses (port_rule, at_base url))
+    (fun url -> refuses (https_rule, at_base url))
     [ {|"https://api.figma.com:99999999999999999999/x"|}
     ; {|"https://api.figma.com:-1/x"|}
     ; {|"https://api.figma.com:0/x"|}
@@ -291,7 +287,9 @@ let test_the_address_names_the_host_the_client_reads () =
   (* A host's case does not matter, an empty port is no port, and a short
      numeric host is read as written. *)
   List.iter
-    (fun url -> check str "read as written" url (rest_of (quoted url)).Keeper_rest_surface.base_url)
+    (fun url ->
+      check str "read as written" url
+        ((rest_of (quoted url)).Keeper_rest_surface.base_url :> string))
     [ "https://HOST.example"; "https://host.example:/v2"; "https://127.1/x"
     ; "https://host:443/v2"; "https://host.example:8443/v2"
     ]

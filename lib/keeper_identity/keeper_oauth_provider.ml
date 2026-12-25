@@ -173,50 +173,27 @@ let string_list_field pairs key =
   | Some (S_string _ | S_int _ | S_other _) ->
     Error (Wrong_type { field = key; expected = "an array of strings" })
 
-(* A plaintext MCP server would carry the bearer token in the clear, and its
-   discovery answer could be replaced on the way. A declaration that names
-   one is a configuration error rather than a provider this supports. *)
+(* A declaration that names another address is a configuration error rather
+   than a provider this supports. *)
 let https_field pairs key =
   let* value = string_field pairs key in
-  if String.starts_with ~prefix:"https://" value
-  then Ok value
-  else Error (Wrong_type { field = key; expected = "an https:// URL" })
+  match Https_address.of_string value with
+  | Some address -> Ok (address :> string)
+  | None -> Error (Wrong_type { field = key; expected = Https_address.expected })
 
 (* A server that takes no credential has no token to carry in the clear, and
    one a desktop app opens on this host is reachable only over loopback, where
    nothing sits on the wire between masc and it. Plain http is admitted for
    that case and no other: a non-loopback http server could still have its
-   answers replaced on the way.
-
-   The authority is read here, not through [Uri.host]: ocaml-uri reads
-   [http://127.0.0.1.example.com/] as host [127.0.0.1], which would admit
-   another host. Only these spellings pass, each alone or with a port. *)
-let loopback_hosts = [ "127.0.0.1"; "localhost"; "[::1]" ]
-
+   answers replaced on the way. Only these hosts pass, each alone or with a
+   port. *)
 let is_loopback_http url =
-  let scheme = "http://" in
-  String.starts_with ~prefix:scheme url
-  &&
-  let rest = String.sub url (String.length scheme) (String.length url - String.length scheme) in
-  let rec authority_end i =
-    if i >= String.length rest then i
-    else match rest.[i] with
-      | '/' | '?' | '#' -> i
-      | _ -> authority_end (i + 1)
-  in
-  let authority = String.sub rest 0 (authority_end 0) in
-  let is_port text =
-    String.length text >= 1 && String.length text <= 5
-    && String.for_all (function '0' .. '9' -> true | _ -> false) text
-  in
-  List.exists
-    (fun host ->
-      String.equal authority host
-      || (String.starts_with ~prefix:(host ^ ":") authority
-          && is_port
-               (String.sub authority (String.length host + 1)
-                  (String.length authority - String.length host - 1))))
-    loopback_hosts
+  match Url_text.read_as_written url with
+  | None -> false
+  | Some uri ->
+    (match Uri.scheme uri, Uri.userinfo uri, Uri.host uri with
+     | Some "http", None, Some ("127.0.0.1" | "localhost" | "::1") -> true
+     | (Some _ | None), (Some _ | None), (Some _ | None) -> false)
 
 (* The id names a file and, through {!t} being private, whatever a caller
    builds from a declaration -- a directory holding the client this provider
@@ -352,15 +329,14 @@ let public_mcp_url (provider : t) =
   | Oauth_exchange | No_credential | Operator_bearer ->
     let url = provider.mcp_url in
     (* Only a plain endpoint in the embedded catalog belongs in a copyable
-       configuration. Never project a query, userinfo or fragment, and never
-       a loopback http address: it names this host, not a public endpoint. *)
-    if String.starts_with ~prefix:"https://" url
+       configuration. Never project a query or fragment, and never a loopback
+       http address: it names this host, not a public endpoint. *)
+    if Option.is_some (Https_address.of_string url)
        && String.for_all
          (function
            | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '_' | '.' | '/' | ':' -> true
            | _ -> false)
          url
-       && Option.is_some (Uri.host (Uri.of_string url))
     then Some url
     else None
 
@@ -568,13 +544,14 @@ let load_with_setup_reader ~read_client_setup ~file_name ~contents =
       match credential_source with
       | No_credential ->
         let* url = string_field pairs "mcp_url" in
-        if String.starts_with ~prefix:"https://" url || is_loopback_http url
+        if Option.is_some (Https_address.of_string url) || is_loopback_http url
         then Ok url
         else
           Error
             (Wrong_type
                { field = "mcp_url"
-               ; expected = "an https:// URL, or http:// on 127.0.0.1, localhost or [::1]"
+               ; expected =
+                   Https_address.expected ^ ", or http:// on 127.0.0.1, localhost or [::1]"
                })
       (* A bearer of any origin travels over https only, loopback or not. *)
       | Oauth_exchange | Github_cli _ | Operator_bearer -> https_field pairs "mcp_url"

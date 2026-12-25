@@ -120,7 +120,7 @@ the product.
 | [`runtime_standing`](runtime_standing/) | `lib/runtime/runtime_standing.ml`, `lib/runtime/runtime_candidate_backpressure_state.ml`, `lib/runtime/runtime_candidate_standing.ml`, `lib/graphql_api.ml`, `lib/exact_lane_walk.ml`, `lib/server/server_lane_addon_exact.ml`, `lib/keeper/keeper_turn_driver.ml` |
 | [`runtime_walk`](runtime_walk/) | What one attempt at a turn did outside, whether the turn may go out again, and who gets the input after a runtime failed. A call that may have reached outside counts, whatever is reported after it. A call that the client spent on its own session counts as one that was never made. Text that a reader was shown forbids a second answer. When a runtime was at fault, the turn asks the next one that is not inside a time its provider stated. When the turn may not ask another one, a heartbeat turn that had asked an untried runtime hands on the ones that are still untried. After a possible effect that list opens no turn: it only says with whom the next turn starts, and the runtime that failed leads that turn only while the others rest or have just failed ([Composition.v](runtime_walk/Composition.v)). Extracted to `lib/runtime_walk_laws/runtime_walk_laws.{ml,mli}`; [`keeper_official_client_attempt.ml`](../lib/keeper/keeper_official_client_attempt.ml) folds the reports of an attempt, and asks for the ACP, Codex and Claude Code hosts before one of them starts over with less. [`keeper_turn_driver_try_provider.ml`](../lib/keeper/keeper_turn_driver_try_provider.ml) asks for a provider that MASC calls directly. [`keeper_lane_walk.ml`](../lib/keeper/keeper_lane_walk.ml) asks `next_step` after each failed attempt of a lane, and `nothing_to_repeat` whether the list it hands on opens the next turn. |
 | [`writer_budget`](writer_budget/) | `lib/keeper/keeper_memory_os_render.ml`, `keeper_memory_source_current.ml`, `keeper_memory_commit_notifications.ml`, `keeper_compaction.ml`, `keeper_tool_memory_validation.ml`, `keeper_memory_writers.ml`, `lib/librarian/librarian_machine.ml` |
-| [`memory_balance`](memory_balance/) | `lib/masc_tui/ui/memory_flow.ml`, `lib/server/server_memory_balance.ml`, `server_world_balance.ml`, `lib/keeper/keeper_memory_journal_trend.ml` and `lib/librarian/librarian_history_effects.ml`, `lib/librarian/librarian_snapshot_change.ml` |
+| [`memory_balance`](memory_balance/) | `lib/memory_diff_projection.ml`, `lib/masc_tui/ui/memory_flow.ml`, `lib/keeper/keeper_memory_journal_trend.ml`, `lib/keeper/keeper_memory_os_support_core.ml` and `lib/librarian/librarian_history_effects.ml`, `lib/librarian/librarian_history_inventory.ml`, `lib/librarian/librarian_snapshot_change.ml` |
 | [`memory_support`](memory_support/) | `lib/librarian/librarian_history_inventory.ml`, `lib/keeper/keeper_memory_support_queue.ml`, `lib/keeper/keeper_memory_os_support_core.ml` |
 | [`verification_report`](verification_report/) | `lib/dashboard_rocq/dashboard_rocq.ml`, `lib/dashboard_rocq/rocq_registry.ml`, `lib/server/server_rocq_source_events.ml`, `lib/masc_tui/protocol/wire_rocq.ml` and `lib/masc_tui/store/update_http_work.ml` |
 | [`keeper_working_context`](keeper_working_context/) | `lib/keeper/keeper_librarian_context_readership.ml` and `lib/keeper/keeper_working_context_pass.ml` |
@@ -2570,8 +2570,7 @@ active, uniquely identified Task may keep focus. A worker can cancel an
 unowned Todo, and needs standing on assigned or submitted work. An
 authenticated operator can stop any open Task. `simultaneous_work_and_review`
 constructs a run through a stalled review, rejection, revision and approval
-while a second Task stays claimed. This replaces the older single-assignment
-and unowned-rejection assumptions of `TaskOwnership`.
+while a second Task stays claimed.
 
 `VerdictDelivery.current_iff` requires one pending obligation with the entire
 expected payload for the current submission. `only_done` checks the completion
@@ -2854,9 +2853,10 @@ rename. A selection that examined a malformed row may depend on its path.
 Rotation therefore invalidates that selection, including when it passed
 over the malformed row.
 
-The `Faults` module supplies one-step violations from reachable states for
-all fourteen variants of `KeeperRowFacts`. In particular, losing a writer
-CAS to a removal and losing it to a second writer have different witnesses.
+The `Faults` module of [RowFactsLaws](row_facts/RowFactsLaws.v) supplies
+one-step violations from reachable states for its fourteen faults, (a) to (n).
+In particular, losing a writer CAS to a removal and losing it to a second
+writer have different witnesses.
 The byte-level tests exercise listing failure, rotation with a fragment,
 and refusal of raw line breaks before the commit callback.
 

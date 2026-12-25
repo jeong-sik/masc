@@ -11,7 +11,7 @@ adopt_tab makes an observed unmanaged tab readable and actionable; release_tab u
 set_emulation, its geolocation grant and block_requests last until the ego SDK process ends (sdkProcessStartedAt changes). Reload after set_emulation. A locale or time zone the page's Intl does not know is refused before any change. A location also grants the origin geolocation in every tab of it; clear_emulation leaves that grant. block_requests makes subresource requests (fetch, images) to the hosts fail, including from same-origin frames; navigations and frames of another site still load. Each call adds hosts; unblock_requests lifts all.
 set_cookie sets one host-only cookie for the tab's http(s) top document; delete_cookie deletes every cookie of that name the page sees and lists their domain and path. Both change the operator's ego profile for all its tabs and persist after the SDK process: a set can replace a sign-in cookie (replaced), a delete can sign the operator out. Values are never returned.
 stop_loading stops a managed tab stuck loading without reading the page; re-read it afterwards.
-finish_space completes a successful task once and ends its clientId; never on an error or a hand_off. open_space with the name opens a closed space again.
+finish_space completes a successful task once and ends its clientId; never on an error. open_space with the name opens a closed space again.
 After any failure or lost receipt, list tabs or re-read before acting again; never repeat an effect blindly."""
 # 2026-09-24 측정: agent-core 레인 요청 5,047건(09-23)이 이 정의
 # 1,981 B 를 매번 실었고, 09-17~23 7일간 이 도구를 부른 서로 다른

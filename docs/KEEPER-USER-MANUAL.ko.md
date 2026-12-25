@@ -1371,9 +1371,10 @@ TUI의 **작업 → 일정**에서 **w**를 누르면 선택한 행의 Keeper로
 - `runnerHold.reason.previousOccurrenceUnconsumed`는 이전 wake가 아직
   소비되지 않았다는 뜻입니다. 반복 예약의 다음 실행을 중복 생성하지 않고
   보류합니다.
-- `runner_hold.reason.kind=target_not_started`는 runner가 마지막으로 물었을 때 이
-  예약의 Lane 동작이 시작하지 않았다는 뜻입니다. runner는 틱마다 묻습니다. 그때
-  무엇을 기다렸는지는 `wait`에 있습니다
+- `runnerHold.reason`의 타입이 `ScheduleHoldTargetNotStarted`이면, runner가
+  마지막으로 물었을 때 이 예약의 Lane 동작이 시작하지 않았다는 뜻입니다. runner는
+  틱마다 묻습니다. 그때 무엇을 기다렸는지는 `wait`에 있습니다. 값은
+  `TARGET_UNREAD`, `NO_WORKER`, `IN_QUEUE`입니다
   ([예약한 동작](guides/lane-world-actions.md#scheduled-actions)).
 
 정상 heartbeat나 runner만으로 특정 입력의 진행을 증명할 수 없습니다. 그 입력의

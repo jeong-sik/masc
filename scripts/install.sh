@@ -551,7 +551,7 @@ if [ "$(uname -s)" = Darwin ]; then
   os_version=$(sw_vers -productVersion) || die "cannot read macOS version"
   major=${os_version%%.*}
   case "$major" in ''|*[!0-9]*) die "invalid macOS version: $os_version" ;; esac
-  [ "$major" -ge 15 ] || die "macOS $os_version is below the released binary minimum macOS 15.0"
+  [ "$major" -ge 26 ] || die "macOS $os_version is below the released binary minimum macOS 26.0. The last release for macOS 15 is v0.90.0; use the installer attached to it: https://github.com/$REPO/releases/tag/v0.90.0"
   if [ "$DRY_RUN" -eq 1 ]; then
     log "[dry-run] would verify and install bundled macOS libraries and Python; no Homebrew or Command Line Tools required"
     # A prefix symlink has not been verified yet, so do not execute a private

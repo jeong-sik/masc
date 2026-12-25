@@ -193,7 +193,7 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
 
 - **Q1. ad-hoc 서명과 `SMAppService`.** D8 의 측정 결과로 정한다.
 - **Q2. 기다리는 동안 보일 것.** 기계가 읽는 시작 결과와 로그 경로는 D3 에서 쓴다. 중간 단계도 구조화해 보여 줄지는 사용 흐름을 본 뒤 정한다.
-- **Q3. 최소 macOS — 정함(2026-12-03): macOS 26.** Apple Container 의 최소판(`docs/INSTALL.md:110`)과 같다. runtime 묶음이 적은 14.0(`scripts/package-macos-runtime.py:350`)과 설치 문서의 15(`docs/INSTALL.md:74`)는 CLI 설치에 그대로 둔다.
+- **Q3. 최소 macOS — 정함(2026-12-03): macOS 26.** Apple Container 의 최소판(`docs/INSTALL.md:110`)과 같다. CLI 설치와 runtime 묶음의 최소판도 26 이다(2026-12-25).
 - **Q4. 첫 실행 base path 와 기본 기록.** 터미널 설치처럼 `~/MASC` 를 권할지(`docs/INSTALL.md:61`). 앱이 고른 workspace 를 기본으로 기록해 터미널 `masc` 도 찾게 할지(§1.1).
 - **Q5. 계정 서버.** 로컬 운영자 로그인을 제공하지 않는 workspace 에서 사용자 본인의 대화 자격을 어떻게 연결할지.
 - **Q6. 한 Mac 에 서버 둘 — 정함(2026-12-03): HTTPS 는 켠다.** 두 번째 서버는 다른 HTTPS port 를 쓴다(D9). 남은 것은 빈 port 를 누가 고르는지다.

@@ -181,7 +181,7 @@ MASC는 값이나 난이도, 벤치마크로 모델을 고르지 않습니다. �
 
 ### 설치
 
-Apple Silicon Mac(macOS 15 이상)과 Linux(x86_64·ARM64)를 지원합니다.
+Apple Silicon Mac(macOS 26 이상)과 Linux(x86_64·ARM64)를 지원합니다.
 [바이너리 릴리스](https://github.com/jeong-sik/masc/releases/latest)에 대시보드와 Add-on 실행기, 브라우저 워커가 포함됩니다.
 웹훅을 주고받으려면 [웹훅 Add-on](docs/guides/lane-webhooks.md#install-the-webhook-lane)을 따로 설치하세요.
 Keeper가 일하려면 모델 연결과 샌드박스가 필요합니다. [플랫폼과 준비물](docs/INSTALL.ko.md#플랫폼과-준비물)을 확인하세요.

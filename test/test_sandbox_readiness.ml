@@ -1,7 +1,7 @@
 open Alcotest
 module S = Masc.Sandbox_readiness
 let linux = S.Linux S.X64
-let mac = S.Macos {major=26}
+let mac = S.Macos
 let run_fixture responses argv = match List.assoc_opt argv responses with
   | Some reply -> reply | None -> Error S.Missing_command
 let docker security = [ ["docker";"info";"--format";"{{json .}}"],
@@ -83,8 +83,7 @@ let test_recommendation () =
     let rows = List.map (probe host (docker [])) S.all in
     check bool "named platform recommends Docker" true
       (S.recommend ~host rows = Some S.Docker))
-    [S.Linux S.Arm64; S.Linux S.X64;
-     S.Macos {major=25}];
+    [S.Linux S.Arm64; S.Linux S.X64];
   check bool "no healthy candidate means no recommendation" true
     (S.recommend ~host:mac [probe mac [] S.Docker] = None);
   let msb = probe linux [] S.Microsandbox in
@@ -185,14 +184,14 @@ let test_macos_host_detection () =
        (["sw_vers"; "-productVersion"], Ok version) :: extra))
   in
   check bool "Apple Silicon is a supported host" true
-    (detect "arm64\n" "15.0\n" [] = S.Macos {major=15});
+    (detect "arm64\n" "26.0\n" [] = S.Macos);
   check bool "Rosetta is a supported host" true
     (detect "x86_64\n" "26.0\n"
-       [["sysctl"; "-n"; "sysctl.proc_translated"], Ok "1\n"] = S.Macos {major=26});
+       [["sysctl"; "-n"; "sysctl.proc_translated"], Ok "1\n"] = S.Macos);
   check bool "an Intel Mac is unsupported" true
     (detect "x86_64\n" "26.0\n" [] = S.Unsupported);
-  check bool "macOS 14 is unsupported" true
-    (detect "arm64\n" "14.7\n" [] = S.Unsupported)
+  check bool "macOS 15 is unsupported" true
+    (detect "arm64\n" "15.7\n" [] = S.Unsupported)
 (* A command that builds nothing, such as the volume GC's listing, asks only
    whether the host can run Apple Container and whether the service answers.
    On a host that cannot, no command runs: #48138 ran [container] on Linux and
@@ -209,8 +208,7 @@ let test_apple_service_without_builder_questions () =
     check bool "a host without Apple Container is refused" true
       (match service host [apple_inventory] with S.Unsupported_host _ -> true | _ -> false);
     check (list (list string)) "no command runs on that host" [] !asked)
-    [S.Linux S.Arm64; S.Linux S.X64;
-     S.Macos {major=25}; S.Unsupported];
+    [S.Linux S.Arm64; S.Linux S.X64; S.Unsupported];
   check bool "an absent container command is a missing prerequisite" true
     (match service mac [] with S.Missing_prerequisite _ -> true | _ -> false);
   check bool "a service that does not answer is a failed probe" true

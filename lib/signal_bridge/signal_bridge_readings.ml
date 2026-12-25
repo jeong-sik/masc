@@ -77,7 +77,7 @@ let rec ports transport node =
 let ports_of_system_profiler text =
   let listed = listing text in
   List.concat_map (fun (kind, transport) -> List.concat_map (ports transport) (items kind listed))
-    [ "SPThunderboltDataType", "thunderbolt"; "SPUSBDataType", "usb"; "SPUSBHostDataType", "usb" ]
+    [ "SPThunderboltDataType", "thunderbolt"; "SPUSBHostDataType", "usb" ]
 
 (* Bus 001 Device 002: ID 1d6b:0002 Linux Foundation 2.0 root hub *)
 let ports_of_lsusb text =

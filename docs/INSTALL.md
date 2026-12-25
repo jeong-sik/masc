@@ -58,7 +58,7 @@ On an Apple Silicon Mac, follow the release from download to the first Keeper tu
 
 | Tick | What happens | What can stop progress |
 |---|---|---|
-| N | Download the installer with `curl` and run it with Bash. A terminal install suggests `~/MASC` for a new workspace. Executables go in `~/.local/bin` by default, and workspace state goes in the selected directory's `.masc`. A Rosetta shell still selects the Apple Silicon asset. | Network access, write permissions, or a Mac outside the Apple Silicon and macOS 15 minimum. |
+| N | Download the installer with `curl` and run it with Bash. A terminal install suggests `~/MASC` for a new workspace. Executables go in `~/.local/bin` by default, and workspace state goes in the selected directory's `.masc`. A Rosetta shell still selects the Apple Silicon asset. | Network access, write permissions, or a Mac outside the Apple Silicon and macOS 26 minimum. |
 | N+1 | Resolve the release tag, read `SHA256SUMS`, and verify the bundled runtime archive. Run the bundled Python for the rest of the install. | Missing or mismatched checksums, archive extraction, or Python startup. This path needs no Homebrew, Xcode command-line tools, system Python, opam, OCaml, or Node.js. |
 | N+2 | Verify and stage the server, TUI, companion executables, and dashboard. Check the workspace and seed configuration, then check `masc --version` and commit the installation. | Missing release assets, unreadable existing state, or a failed configuration write or executable check. |
 | N+3 | In `masc setup`, press Enter to connect the logins and API keys found on this computer, or pick a service and sign in or paste its key. Setup asks each account one short question. | No account answers: a sign-in, a refused key, or the network. **Later** keeps the installed files. |
@@ -71,10 +71,15 @@ On an Apple Silicon Mac, follow the release from download to the first Keeper tu
 |---|---|---|
 | Linux x86-64 | `linux-x64` | Ubuntu 24.04 runner + fresh Ubuntu 24.04 container |
 | Linux ARM64 | `linux-arm64` | Ubuntu 24.04 ARM runner + fresh Ubuntu 24.04 container |
-| macOS 15 or later, Apple Silicon | `macos-arm64` | macOS 15 ARM runner |
+| macOS 26 or later, Apple Silicon | `macos-arm64` | macOS 26 ARM runner |
 
 Intel Macs are unsupported. Check the successful release candidate run and
 the published assets for the version you plan to install.
+
+The last release for macOS 15 is
+[v0.90.0](https://github.com/jeong-sik/masc/releases/tag/v0.90.0). Use the
+`install.sh` attached to that release with `--version v0.90.0`; later installers
+stop on macOS 15.
 
 The Linux binaries are built inside an Ubuntu 22.04 container, so they need
 **glibc 2.35 or newer** — Ubuntu 22.04, Debian 12, RHEL 10 and anything later.

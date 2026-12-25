@@ -195,7 +195,7 @@ the screen.
 
 ### Install
 
-Use an Apple Silicon Mac with macOS 15 or later, or Linux on x86_64 or ARM64.
+Use an Apple Silicon Mac with macOS 26 or later, or Linux on x86_64 or ARM64.
 The [binary release](https://github.com/jeong-sik/masc/releases/latest)
 includes the dashboard, Add-on launcher and browser worker.
 [Install the Webhook Add-on](docs/guides/lane-webhooks.md#install-the-webhook-lane)

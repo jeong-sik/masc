@@ -18,7 +18,7 @@ let checksum body =
     | _ -> None) in
   match matches with [digest] when String_util.is_lowercase_sha256_hex digest -> Ok digest | _ -> Error Invalid_checksum
 let require_macos = function
-  | Sandbox_readiness.Macos _ -> Ok ()
+  | Sandbox_readiness.Macos -> Ok ()
   | Linux _ | Unsupported -> Error Unsupported_host
 let same_file a b =
   a.Unix.st_dev=b.Unix.st_dev && a.st_ino=b.st_ino && a.st_kind=b.st_kind
@@ -190,7 +190,7 @@ let launch_and_recheck ~run ~host ~probe_run ~require_rootless ~require_userns (
   Ok (Sandbox_readiness.probe ~host ~run:probe_run ~require_rootless ~require_userns Docker)
 module For_testing = struct let install_staged = install_staged end
 let error_message = function
-  | Unsupported_host -> "Docker Desktop setup requires Apple Silicon and macOS 15 or later."
+  | Unsupported_host -> "Docker Desktop setup requires Apple Silicon and macOS 26 or later."
   | Invalid_checksum -> "Docker's official checksum did not identify exactly one installer. Refresh the download."
   | Download_failed -> "The official Docker download failed. Check connectivity and retry."
   | Invalid_file -> "The private Docker installer could not be read safely. Download it again."

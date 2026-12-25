@@ -62,7 +62,6 @@ from script_desk import ScriptDesk
 from standby import Standby
 from station_breaks import StationBreaks
 from store import RadioStore
-from studio_desk import StudioDesk
 from traffic import TrafficDesk
 from voice import DialogueChime, DialogueVoices, HandoverTone, VoiceSynthesizer
 from weather_desk import WeatherDesk
@@ -127,7 +126,6 @@ class AirEngine(
         self.installation = installation
         self.briefs = ProgrammeBriefs(self)
         self.scripts = ScriptDesk(self, installation)
-        self.studio = StudioDesk(self, installation, THREAD_HISTORY_TURNS)
         self._tick_lock = asyncio.Lock()
         self._next_tick_done: asyncio.Event | None = None
         self._host_turns: dict[str, _Booth] = {}

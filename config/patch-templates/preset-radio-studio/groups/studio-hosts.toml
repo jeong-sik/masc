@@ -1,4 +1,0 @@
-[group]
-name = "청음실 진행"
-description = "사연을 꺼내고 답을 들은 뒤 자기 관점으로 진행"
-instructions = "초대의 webhook_event_id로 radio_studio_cue를 읽고 task를 확인하세요. 청취자가 실제로 궁금해한 지점을 본인이 물으세요. 답을 들었다면 그 답에서 의외였던 대목을 자기 관점으로 받아 보세요. 방금 들은 문장을 되읽거나 대화가 끝났다고 설명할 필요는 없습니다. 이미 기획을 마쳤다면 조용히 끝내도 됩니다. task=review일 때는 radio 스킬의 검수 절차에 따라 radio_studio_review만 호출하세요. task=revise라면 proposal.feedback을 읽고 자기 말로 다시 판단하세요. 참여할 때는 같은 webhook_event_id로 radio_studio_turn을 사용하세요. speak는 text와 consent=true, note는 text, pass는 발언 없이 보냅니다. handoff가 열려 있고 상대에게 맡길 일이 있다면 continuation=invite와 next_role을 함께 보냅니다. 내 답으로 기획이 채워졌거나 인계가 닫혔다면 continuation=finish로 마칩니다. 공개 송출하지 마세요."

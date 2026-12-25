@@ -612,54 +612,6 @@ CREATE INDEX idx_signals_day_plan ON signals(json_extract(payload_json,'$.editio
 
 CREATE INDEX idx_signals_panel_receipt ON signals(kind, binding, receipt_id);
 
-CREATE TABLE radio_studio (
-    desk INTEGER PRIMARY KEY CHECK(desk=1),
-    nonce TEXT NOT NULL,
-    studio_id TEXT,
-    topic TEXT,
-    handoff INTEGER NOT NULL DEFAULT 0,
-    role TEXT,
-    delivery_id TEXT,
-    event_id TEXT,
-    wiring TEXT
-);
-
-CREATE TABLE radio_studio_turns (
-    id INTEGER PRIMARY KEY,
-    role TEXT NOT NULL,
-    actor TEXT NOT NULL,
-    decision TEXT NOT NULL CHECK(decision IN ('speak','note','pass')),
-    text TEXT,
-    backchannel TEXT,
-    next_role TEXT
-);
-
-CREATE TABLE radio_studio_proposals (
-    id INTEGER PRIMARY KEY,
-    previous_id INTEGER REFERENCES radio_studio_proposals(id),
-    submission TEXT NOT NULL,
-    reviewer TEXT,
-    verdict TEXT CHECK(verdict IN ('approve','revise','redirect','hold','withdrawn')),
-    feedback TEXT,
-    redirect_role TEXT,
-    redirect_turn_id INTEGER REFERENCES radio_studio_turns(id),
-    turn_id INTEGER UNIQUE REFERENCES radio_studio_turns(id),
-    CHECK (redirect_turn_id IS NULL OR verdict IS 'redirect'),
-    CHECK ((redirect_role IS NOT NULL) = (verdict IS 'redirect')),
-    CHECK ((turn_id IS NOT NULL) = (verdict IS 'approve'))
-);
-
-CREATE TABLE radio_studio_plan (
-    desk INTEGER PRIMARY KEY CHECK(desk=1),
-    mode TEXT NOT NULL CHECK(mode IN ('independent','direct')),
-    review_role TEXT,
-    auto_followup INTEGER NOT NULL CHECK(auto_followup IN (0,1)),
-    active_id INTEGER REFERENCES radio_studio_proposals(id),
-    CHECK (mode='independent' OR auto_followup=0),
-    CHECK ((review_role IS NOT NULL) = (mode='independent')),
-    CHECK (active_id IS NULL OR mode='independent')
-);
-
 CREATE INDEX idx_tracks_isrc ON tracks(isrc) WHERE isrc IS NOT NULL;
 
 CREATE TRIGGER close_reply_review AFTER UPDATE OF state ON panel_asks

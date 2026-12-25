@@ -32,7 +32,6 @@ description: Present, join or cover a radio show, review scripts or prepare news
 | `reserve_needed`, `reserve_offer`를 받았을 때 | `references/music.md` |
 | 내일 방송 준비, 선곡 기획과 원문 취재 | `references/planning.md` |
 | 새 뉴스 제보, 편성 데스크 일 | `references/newsroom.md` |
-| 비공개 청음실: `radio_studio_cue`에 답하기와 검수 | `references/studio.md` |
 
 ## 방송
 

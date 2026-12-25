@@ -27,8 +27,6 @@ type speech = {
   backchannel_models : route list;
 }
 
-type studio_port = { binding : string; label : string; direction : string option }
-
 type recording = {
   tracks : Track.t list;
   local_sha256 : (Track.t * string) list;
@@ -124,7 +122,6 @@ type t = {
   allow_open_hosting : bool;
   default_host : string option;
   credits : (string * string) list;
-  studio : (string * studio_port) list;
   speech : (string * speech) list;
   local_voices : (string * voice_engine) list;
   hosts : string list;
@@ -354,22 +351,6 @@ let speech engines place value =
 
 (* The other tables *)
 
-let studio_port place value =
-  let* entry = table place value in
-  let* () = only [ "label"; "direction" ] entry in
-  let* label = required (plain 80) entry "label" in
-  let* direction = given (spoken 480) entry "direction" in
-  Ok (label, direction)
-
-let studio table =
-  let* roles = entries Text.slug studio_port table in
-  let* ports = Masc_result_list.map (fun (role, (label, direction)) ->
-    let* binding = Text.port "studio" role in
-    Ok (role, { binding; label; direction })) roles in
-  match Addon_records.Json.repeated (List.map (fun (_, port) -> port.binding) ports) with
-  | Some binding -> error "two studio roles share the output %s" binding
-  | None -> Ok ports
-
 let recording position entry =
   let* entry = table (Printf.sprintf "recordings[%d]" position) entry in
   let* () = only [ "tracks"; "local_sha256" ] entry in
@@ -453,7 +434,7 @@ let editors ~newsroom participants channels =
       (Option.to_list channel.brief_editor @ List.concat_map music_editor channel.air.ch_shows)) channels in
   Ok (calendar_editor, news_editor)
 
-let document_keys = [ "station"; "participants"; "channels"; "shows"; "recordings"; "local_voices"; "studio" ]
+let document_keys = [ "station"; "participants"; "channels"; "shows"; "recordings"; "local_voices" ]
 
 let participant_keys =
   [ "hosts"; "panelists"; "standby_hosts"; "newsroom"; "credits"; "speech"; "calendar_editor"; "news_editor" ]
@@ -571,8 +552,6 @@ let of_document document =
   let* local_voices = voice_engines engines in
   let* speeches = inside participants "speech" in
   let* speech = entries Text.handle (speech local_voices) speeches in
-  let* roles = inside document "studio" in
-  let* studio = studio roles in
   let* channels = channels document ~name ~default_host in
   let* () = side_by_side channels in
   let* calendar_editor, news_editor = editors ~newsroom participants channels in
@@ -590,7 +569,7 @@ let of_document document =
        local_tts_timeout_seconds; speech_retry_seconds; panel_ask_timeout_seconds; panel_buffer_seconds;
        buffer_panel_after_song; panel_idle_seconds; panel_start_seconds; panel_followup_seconds; panel_review_seconds;
        max_consecutive_spots; auto_dj_enabled; one_song_ahead; trust_cf_headers; allow_open_hosting; default_host;
-       credits; studio; speech; local_voices; hosts; panelists; standby_hosts; newsroom; calendar_editor; news_editor;
+       credits; speech; local_voices; hosts; panelists; standby_hosts; newsroom; calendar_editor; news_editor;
        channels }
 
 let most_bytes = 512 * 1024

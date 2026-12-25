@@ -24,12 +24,10 @@ type kept = {
 (* -- Words of the records. -- *)
 
 let kinds =
-  Laws.[ Studio_cue; Script_review; Script_changes; Script_queued; Break_due; Break_reminder; Shift_prepare;
-         Shift_start; Shift_closing; Shift_invite; Standby_offer; Panel_ask; Panel_reply; Newsroom_brief;
-         Listener_request ]
+  Laws.[ Script_review; Script_changes; Script_queued; Break_due; Break_reminder; Shift_prepare; Shift_start;
+         Shift_closing; Shift_invite; Standby_offer; Panel_ask; Panel_reply; Newsroom_brief; Listener_request ]
 
 let kind_to_string = function
-  | Laws.Studio_cue -> "radio_studio_cue"
   | Laws.Script_review -> "radio_script_review"
   | Laws.Script_changes -> "radio_script_changes"
   | Laws.Script_queued -> "radio_script_queued"

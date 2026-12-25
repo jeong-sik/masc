@@ -11,11 +11,11 @@ from urllib.parse import urlsplit
 from inputs import Refusal, fields, require_bool, require_int, require_str
 from models import VIDEO_RE, plain, read_private_file
 from search import youtube_metadata
-from studio_editor import MAX_WIRE_INT
 
 # Notes are the producer's paraphrase of the transcript, never raw captions.
 TEXT = {"type": "string", "maxLength": 600}
 LINK = {"type": "string", "maxLength": 2048}
+MAX_WIRE_INT = 2**53 - 1
 TIME = {"type": "integer", "minimum": 0, "maximum": MAX_WIRE_INT}
 PROPERTIES = {
     "video_id": {"type": "string", "maxLength": 11},

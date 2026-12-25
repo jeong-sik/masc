@@ -166,8 +166,6 @@ def station(rng: random.Random) -> dict[str, object]:
         whole["local_voices"] = {"studio-box": {"voices": {"low": "낮은 목소리"}, "timeout_seconds": 60}}
         participants["speech"] = {name: speech(rng) for name in some(rng, KEEPERS, 2)}
     if rng.random() < 0.3:
-        whole["studio"] = {"sound-desk": {"label": "소리"}, "x" * 60: {"label": "긴 이름", "direction": "맡은 일"}}
-    if rng.random() < 0.3:
         local = "local:" + "7c" * 32
         whole["recordings"] = [{"tracks": list(TRACKS[:2])},
                                {"tracks": [local, *TRACKS[2:]], "local_sha256": {local: "1d" * 32}}]

@@ -32,7 +32,6 @@ ANSWER_SECONDS = 120
 # What a timetable set on the air cannot say: the records have no column for it.
 NOT_KEPT = ("audience", "aim", "direction", "lens")
 GUESTS = ("guest-a", "guest-b", "guest-c", "guest-d")
-DRAWN = ("radio_studio", "nonce")
 CHANNELS = ("ch-0", "ch-1", "main", "pop-0", "pop-1")
 
 type Request = list[object]
@@ -54,14 +53,13 @@ def shape(path: Path) -> tuple[dict[tuple[str, str], tuple[object, ...]], dict[s
 
 
 def rows(path: Path) -> dict[str, list[str]]:
-    """Every row, without the studio's number, which each side draws for itself."""
+    """Every row of every table."""
     db = sqlite3.connect(path)
     try:
         db.row_factory = sqlite3.Row
         tables = [row[0] for row in db.execute(
             "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
-        return {table: sorted(json.dumps({key: row[key] for key in row.keys() if (table, key) != DRAWN},
-                                         sort_keys=True) for row in db.execute(f"SELECT * FROM {table}"))
+        return {table: sorted(json.dumps(dict(row), sort_keys=True) for row in db.execute(f"SELECT * FROM {table}"))
                 for table in tables}
     finally:
         db.close()

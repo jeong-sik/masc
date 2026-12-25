@@ -41,12 +41,6 @@ export function radioVoiceCandidate(instance: LaneAddonInstanceRow) {
     && isServingWorker(instance)
 }
 
-export function radioStudioCandidate(instance: LaneAddonInstanceRow) {
-  const tools = instance.package?.exported_tools
-  return radioVoiceCandidate(instance) && isStringArray(tools)
-    && tools.includes('radio_studio_cue') && tools.includes('radio_studio_turn') && tools.includes('radio_studio_review')
-}
-
 function sameOrigin() {
   try {
     return new URL(resolveWorkspaceUrl(endpoint), location.href).origin === location.origin
@@ -107,12 +101,11 @@ function waitForPoll(signal: AbortSignal, ms: number) {
 
 export class RadioVoiceRetryable extends Error {}
 
-type RadioOperatorTool = 'radio_voices' | 'radio_studio' | 'radio_settings'
+type RadioOperatorTool = 'radio_voices' | 'radio_settings'
 
 function unsupported(tool: RadioOperatorTool) {
   switch (tool) {
-    case 'radio_voices':
-    case 'radio_studio': return '목소리 설정을 지원하는 Radio 애드온을 설치해 주세요.'
+    case 'radio_voices': return '목소리 설정을 지원하는 Radio 애드온을 설치해 주세요.'
     case 'radio_settings': return '방송국 설정을 지원하는 Radio 애드온을 설치해 주세요.'
   }
 }
@@ -151,7 +144,6 @@ export function bindRadioVoices(instance: LaneAddonInstanceRow, epoch: number, s
   }
   return {
     current, ready,
-    studio: (command: import('./radio-studio').StudioCommand) => invoke(command, 'radio_studio'),
     read: async () => parseCatalog(await invoke({ action: 'status' })),
     save: async (revision: string, speaker: string, profile: RadioVoiceProfile) =>
       parseCatalog(await invoke({ action: 'save', revision, speaker, profile })),
@@ -159,9 +151,8 @@ export function bindRadioVoices(instance: LaneAddonInstanceRow, epoch: number, s
     saveSettings: async (revision: string, values: readonly SettingChange[]) =>
       parseStationSettings(await invoke({ action: 'save', revision, values }, 'radio_settings')),
     async start(revision: string, speaker: string, route: RadioVoiceRoute,
-                source: string | { revision: string; turn_id: number }, backchannel: boolean, paid: boolean) {
-      const line = typeof source === 'string' ? { text: source } : { studio_line: source }
-      const result = await invoke({ action: 'preview', revision, speaker, route, ...line, backchannel, allow_paid: paid })
+                text: string, backchannel: boolean, paid: boolean) {
+      const result = await invoke({ action: 'preview', revision, speaker, route, text, backchannel, allow_paid: paid })
       const id = Schema.decodeUnknownResult(token)(result.preview_id)
       if (!id.ok || result.state !== 'pending') throw new Error('미리듣기 요청을 확인하지 못했습니다.')
       return id.value

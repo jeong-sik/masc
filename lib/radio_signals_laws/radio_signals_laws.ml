@@ -12,7 +12,6 @@ module Nat =
  end
 
 type kind =
-| Studio_cue
 | Script_review
 | Script_changes
 | Script_queued
@@ -83,7 +82,6 @@ let timely =
 (** val priority : kind -> int **)
 
 let priority = function
-| Studio_cue -> Stdlib.Int.succ 0
 | Script_review -> highest
 | Script_changes -> highest
 | Script_queued -> highest
@@ -111,7 +109,6 @@ let priority = function
 (** val live_call : kind -> bool **)
 
 let live_call = function
-| Studio_cue -> false
 | Script_review -> false
 | Script_changes -> false
 | Script_queued -> false
@@ -130,7 +127,6 @@ let live_call = function
 (** val live_only : kind -> bool **)
 
 let live_only k = match k with
-| Studio_cue -> live_call k
 | Script_review -> true
 | Script_changes -> live_call k
 | Script_queued -> live_call k
@@ -159,7 +155,6 @@ let resumable c =
   | Station_fill -> true
   | Prepare_script ->
     (match c.cl_kind with
-     | Studio_cue -> false
      | Script_review -> false
      | Script_changes -> false
      | Script_queued -> false
@@ -187,12 +182,6 @@ let resumable c =
 
 let restorable again c why =
   match c.cl_kind with
-  | Studio_cue ->
-    (match why with
-     | Superseded -> again
-     | Primary_returned -> false
-     | Out_of_attempts -> false
-     | Closed -> false)
   | Script_review ->
     (match why with
      | Superseded -> again
@@ -300,7 +289,6 @@ let requested again = function
 
 let private_ask c =
   match c.cl_kind with
-  | Studio_cue -> false
   | Script_review -> false
   | Script_changes -> false
   | Script_queued -> false
@@ -320,7 +308,6 @@ let private_ask c =
 
 let story_cue c =
   match c.cl_kind with
-  | Studio_cue -> false
   | Script_review -> false
   | Script_changes -> false
   | Script_queued -> false
@@ -347,7 +334,6 @@ let added c =
 
 let on_the_return c =
   match c.cl_kind with
-  | Studio_cue -> false
   | Script_review -> false
   | Script_changes -> false
   | Script_queued -> false
@@ -394,7 +380,6 @@ let needed = function
 
 let answered_by_speaking c =
   match c.cl_kind with
-  | Studio_cue -> false
   | Script_review -> false
   | Script_changes -> false
   | Script_queued -> false
@@ -439,7 +424,6 @@ let answered_by_speaking c =
 let due on_air early queued s =
   (&&) ((&&) (waits s) ((||) on_air (negb (live_only s.sg_call.cl_kind))))
     (match s.sg_call.cl_kind with
-     | Studio_cue -> true
      | Script_review -> true
      | Script_changes -> true
      | Script_queued -> true
@@ -472,7 +456,6 @@ let settles definitive s =
      | Superseded ->
        (&&) definitive
          (match s.sg_call.cl_kind with
-          | Studio_cue -> false
           | Script_review -> false
           | Script_changes -> false
           | Script_queued -> false
@@ -501,7 +484,6 @@ let settles definitive s =
           | Listener_request -> false)
      | Primary_returned ->
        (match s.sg_call.cl_kind with
-        | Studio_cue -> false
         | Script_review -> false
         | Script_changes -> false
         | Script_queued -> false
@@ -617,7 +599,6 @@ let never_left s =
   (&&)
     ((&&) ((&&) (waits s) s.sg_unsent)
       (match s.sg_call.cl_kind with
-       | Studio_cue -> false
        | Script_review -> false
        | Script_changes -> false
        | Script_queued -> false
@@ -671,7 +652,6 @@ type watch =
 (** val stands : bool -> kind -> bool **)
 
 let stands holds = function
-| Studio_cue -> true
 | Script_review -> true
 | Script_changes -> true
 | Script_queued -> true
@@ -691,7 +671,6 @@ let stands holds = function
 
 let paused s why =
   match s.sg_call.cl_kind with
-  | Studio_cue -> false
   | Script_review -> false
   | Script_changes -> false
   | Script_queued -> false

@@ -28,8 +28,6 @@ type speech = {
   backchannel_models : route list;
 }
 
-type studio_port = { binding : string; label : string; direction : string option }
-
 type recording = {
   tracks : Radio_station_track.t list;  (** The same recording. *)
   local_sha256 : (Radio_station_track.t * string) list;  (** The contents each local file must have. *)
@@ -127,7 +125,6 @@ type t = {
   allow_open_hosting : bool;
   default_host : string option;
   credits : (string * string) list;
-  studio : (string * studio_port) list;
   speech : (string * speech) list;
   local_voices : (string * voice_engine) list;
   hosts : string list;

@@ -210,40 +210,6 @@ def frame_limit(limit: int) -> int:
     return max(limit * 2, 1024 * 1024)
 
 
-def _studio_role_frame(reply: dict, limit: int) -> bytes | None:
-    """Page an authorized role list once, including on a mutating operator response."""
-    result = reply.get("result")
-    if not isinstance(result, dict) or result.get("isError") is not False:
-        return None
-    payload = result.get("structuredContent")
-    if not isinstance(payload, dict):
-        return None
-    operator = payload.get("status") == "confirmed"
-    page = payload.get("result") if operator else payload
-    key = "ports" if operator else "next_roles"
-    if not isinstance(page, dict) or "next_after_role" not in page or not isinstance(page.get(key), list):
-        return None
-    roles = page[key]
-    if any(not isinstance(row, dict) or not isinstance(row.get("role"), str) for row in roles):
-        return None
-    low, high = 1, len(roles) - 1
-    best = None
-    while low <= high:
-        count = (low + high) // 2
-        part = {**page, key: roles[:count], "next_after_role": roles[count - 1]["role"]}
-        if operator:
-            # Keep the private summary and the operation's observation-effect marker.
-            candidate = {**result, "structuredContent": {**payload, "result": part}}
-        else:
-            candidate = {**result, **tool_result(part)}
-        encoded = frame_bytes({**reply, "result": candidate})
-        if len(encoded) <= limit:
-            best, low = encoded, count + 1
-        else:
-            high = count - 1
-    return best
-
-
 async def serve_frames(reader, send, worker, limit: int, name: str, version: str):
     while True:
         try:
@@ -269,8 +235,6 @@ async def serve_frames(reader, send, worker, limit: int, name: str, version: str
         if reply is None:
             continue
         frame = frame_bytes(reply)
-        if len(frame) > limit:
-            frame = _studio_role_frame(reply, limit) or frame
         if len(frame) > limit:
             callbacks.clear()
             fallback = {

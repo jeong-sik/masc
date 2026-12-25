@@ -4079,16 +4079,31 @@ describe('PatchbayRack DOM integration', () => {
 
   // A running installation whose worker exports no tool the template's groups use: the binding
   // reads outputs, never a package's tools or names. `studio-broken` is never rung.
-  type BindingSetup = { readonly target?: PatchbayPatch; readonly presetId: string; readonly templates?: readonly PatchbayTemplate[]; readonly outputs: readonly string[] }
+  type BindingSetup = { readonly target?: PatchbayPatch; readonly presetId: string; readonly templates: readonly PatchbayTemplate[]; readonly outputs: readonly string[] }
   const STUDIO = { panel: 'addon:radio/radio.out.studio-discuss', editors: 'addon:radio/radio.out.studio-check' }
+  // No shipped template binds its outputs to an installation the operator picks, so the tests bring one.
+  const shipped = findPatchbayPreset('preset-it-studio')!
+  const studio: PatchbayTemplate = {
+    templateId: 'preset-bound-studio',
+    card: { order: 12, category: 'pipeline', shortLabel: '출력을 골라 묶기', summary: '고른 설치의 출력에 그룹을 묶습니다.',
+      outputBinding: 'chosen_installation' },
+    groups: ['studio-editors', 'studio-hosts', 'studio-panel'].map(id => ({ ...shipped.groups[0]!, id, name: id, checks: [] })),
+    patch: { ...shipped.patch, id: 'preset-bound-studio', utilities: [], walks: [],
+      cables: [['floor', 'hosts'], ['discuss', 'panel'], ['check', 'editors']].map(([output, group]) => ({
+        ...shipped.patch.cables[0]!, id: `cue-${output}`, fromJack: `addon:radio/radio.out.studio-${output}`,
+        toJack: `group:studio-${group}.in.dispatch_one`, wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null })) },
+  }
   const STUDIO_SETUP: BindingSetup = {
-    presetId: 'preset-radio-studio',
+    presetId: studio.templateId,
+    templates: [studio],
     outputs: ['studio-check', 'studio-outdoors', 'studio-broken', 'studio-unknown', 'script_review'],
   }
   async function mountBindingSheet(viewDraft?: PatchbayTransport['viewDraft'], setup: BindingSetup = STUDIO_SETUP) {
     const saved: Array<{ id: string; toml: string }> = []
-    const transport = { ...makeMockTransport(saved), viewDraft }
-    const { outputs } = setup
+    const { outputs, templates } = setup
+    // A stopped apply reads the server again. The preset stays on the rack only while the server still lists it.
+    const transport = { ...makeMockTransport(saved), viewDraft,
+      loadSnapshot: vi.fn(async () => ok({ ...makeFixtureSnapshot(), templates })) }
     const inventory: LaneAddonsPayload = {
       rows: [], coverage: [],
       configuration: { directory: '', complete: true, issues: [], declarations: [{
@@ -4107,7 +4122,7 @@ describe('PatchbayRack DOM integration', () => {
     vi.spyOn(addonAddress, 'readLaneAddons').mockImplementation(() => publish(inventory))
     const snapshot = blankRackSnapshot()
     await mountRack({ ...snapshot, patches: setup.target ? [setup.target] : snapshot.patches,
-      templates: setup.templates ?? snapshot.templates, availableAddons: [{
+      templates, availableAddons: [{
       runId: 'east', installationId: 'festival', outputs, actions: [], inPorts: [], outPorts: outputs,
       outJacks: outputs.map(id => ({ jack: `addon:east/festival.out.${id}`, produced: id !== 'studio-broken' })),
     }] }, { transport, personalKeepers: new Set(['r-2']) })
@@ -4130,13 +4145,12 @@ describe('PatchbayRack DOM integration', () => {
     const asked: Array<{ id: string; toml: string }> = []
     const { selectInstallation, submit, seatOutput, saved } = await mountBindingSheet(async (id, toml) => {
       asked.push({ id, toml })
-      const studio = findPatchbayPreset('preset-radio-studio')!.patch
       if (!toml.includes('addon:east/festival.out.studio-outdoors')) {
         return ok({ kind: 'validation_failure', reason: 'not the chosen output' })
       }
       return ok({ kind: 'viewed', patch: {
-        ...studio,
-        cables: [{ ...studio.cables[0]!, id: 'studio-outdoors',
+        ...studio.patch,
+        cables: [{ ...studio.patch.cables[0]!, id: 'studio-outdoors',
           fromJack: 'addon:east/festival.out.studio-outdoors', toJack: 'group:studio-panel.in.dispatch_one' }],
         layout: {
           bays: [
@@ -4167,7 +4181,6 @@ describe('PatchbayRack DOM integration', () => {
   })
 
   it.each(['copy', 'overwrite'])('combines only the selected Add-on preset rules on %s', async mode => {
-    const studio = shippedPresetTemplates.find(t => t.templateId === STUDIO_SETUP.presetId)!
     const retained = { keeper: 'host', writers: ['guest', 'web'], ask: ['persists', 'hands_off'] }
     const added = { keeper: 'host', writers: ['web'], ask: ['runs_code'] }
     const duplicate = { keeper: 'host', writers: ['web', 'guest'], ask: ['hands_off', 'persists'] }
@@ -4205,7 +4218,6 @@ describe('PatchbayRack DOM integration', () => {
   })
 
   it('binds an output by its id alone and keeps the template cables that do not start at an Add-on', async () => {
-    const studio = shippedPresetTemplates.find(t => t.templateId === 'preset-radio-studio')!
     const editors = studio.patch.cables.find(cable => cable.toJack === 'group:studio-editors.in.dispatch_one')!
     const handoff = { ...editors, id: 'handoff', fromJack: 'domain:tasks.out.task_submitted', toJack: 'keeper:coordinator.in.inbox' }
     const template: PatchbayTemplate = {
@@ -4228,7 +4240,6 @@ describe('PatchbayRack DOM integration', () => {
   })
 
   it('keeps every cable and group of a bound template, wherever its outputs lead', async () => {
-    const studio = shippedPresetTemplates.find(t => t.templateId === 'preset-radio-studio')!
     const cable = (id: string, fromJack: string, toJack: string, held: Partial<PatchbayCable> = {}): PatchbayCable =>
       ({ ...studio.patch.cables[0]!, id, fromJack, toJack, ...held })
     const template: PatchbayTemplate = {
@@ -9850,7 +9861,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
     })
-    expect(container.querySelectorAll('[data-testid="pb-preset-deck"] img.lh-cover-img')).toHaveLength(15)
+    expect(container.querySelectorAll('[data-testid="pb-preset-deck"] img.lh-cover-img')).toHaveLength(14)
     expect(container.querySelector('[data-testid="pb-preset-cat-starter"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-preset-cat-tools_addons"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-preset-cat-operations"]')).not.toBeNull()

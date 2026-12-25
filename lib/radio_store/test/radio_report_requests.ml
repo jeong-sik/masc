@@ -1,6 +1,9 @@
 (* The part of radio-store-driver that addons/tests/test_radio_reports_in_ocaml.py
-   asks. It has nothing to do with the records. *)
+   and addons/tests/test_radio_feeds_in_ocaml.py ask. It has nothing to do with
+   the records. *)
 
+module Articles = Radio_reports.Articles
+module Feeds = Radio_reports.Feeds
 module Settings = Radio_reports.Settings
 module Traffic = Radio_reports.Traffic
 module Weather = Radio_reports.Weather
@@ -25,6 +28,16 @@ let traffic (report : Traffic.t) =
     [ "checked", `Float report.checked; "city", speed report.city; "centre", speed report.centre;
       "words", words (Traffic.words report) ]
 
+let article (article : Articles.t) =
+  `List [ words article.address; words article.headline; `Float article.published_at; `Float article.expires_at ]
+
+let feed (feed : Feeds.t) =
+  `List
+    [ words feed.id; words feed.credit; words feed.address; words (Feeds.section_to_string feed.section);
+      `Int feed.lifetime ]
+
+let feed_named id = Option.to_result (Feeds.find id) ~none:("there is no news feed " ^ id)
+
 let act db = function
   | `List [ `String "weather"; `String page; `Float now; `List instants ] ->
     let* report = Weather.parse page ~now in
@@ -39,4 +52,14 @@ let act db = function
     Ok (match plan with
         | None -> `Null
         | Some { channels; interval } -> `List [ `List (List.map words channels); `Int interval ])
+  | `List [ `String "news feeds" ] -> Ok (`List (List.map feed Feeds.all))
+  | `List [ `String "articles"; `String id; `String text ] ->
+    let* feed = feed_named id in
+    Result.map (fun articles -> `List (List.map article articles)) (Articles.read feed text)
+  | `List [ `String "article summary"; `String id; `String address; `String headline; `String page ] ->
+    let* feed = feed_named id in
+    Result.map words (Articles.summary feed.publisher ~address ~headline page)
+  | `List [ `String "channel feeds"; `String path ] ->
+    let channel (id, feeds) = `List [ words id; `List (List.map (fun (feed : Feeds.t) -> words feed.id) feeds) ] in
+    Result.map (fun channels -> `List (List.map channel channels)) (Settings.feeds path)
   | request -> Radio_script_requests.act db request

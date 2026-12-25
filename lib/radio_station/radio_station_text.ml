@@ -35,6 +35,14 @@ let unprintable scalar = match Uucp.Gc.general_category scalar with
   | `Ll | `Lm | `Lo | `Lt | `Lu | `Mc | `Me | `Mn | `Nd | `Nl | `No | `Pc | `Pd | `Pe | `Pf | `Pi | `Po | `Ps
   | `Sc | `Sk | `Sm | `So | `Zl | `Zp | `Zs -> false
 
+let letter_or_number scalar = match Uucp.Gc.general_category scalar with
+  | `Ll | `Lm | `Lo | `Lt | `Lu -> true
+  | `Cc | `Cf | `Cn | `Co | `Cs | `Mc | `Me | `Mn | `Nd | `Nl | `No | `Pc | `Pd | `Pe | `Pf | `Pi | `Po | `Ps
+  | `Sc | `Sk | `Sm | `So | `Zl | `Zp | `Zs ->
+    (match Uucp.Num.numeric_type scalar with
+     | `De | `Di | `Nu -> true
+     | `None -> false)
+
 let digit scalar = match Uucp.Gc.general_category scalar with
   | `Nd -> true
   | `Cc | `Cf | `Cn | `Co | `Cs | `Ll | `Lm | `Lo | `Lt | `Lu | `Mc | `Me | `Mn | `Nl | `No | `Pc | `Pd | `Pe

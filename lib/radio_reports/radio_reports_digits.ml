@@ -1,9 +1,11 @@
 let ( let* ) = Option.bind
 let digit = function '0' .. '9' -> true | _ -> false
 
-let read ~least ~most text =
+let are ~least ~most text =
   let length = String.length text in
-  if least <= length && length <= most && String.for_all digit text then int_of_string_opt text else None
+  least <= length && length <= most && String.for_all digit text
+
+let read ~least ~most text = if are ~least ~most text then int_of_string_opt text else None
 
 let tenths text =
   let* whole, tenth = match String.split_on_char '.' text with

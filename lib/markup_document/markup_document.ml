@@ -87,6 +87,14 @@ let root_html_attribute key source =
   in
   first ()
 
+let html_head source =
+  let signals = source |> Markup.string |> Markup.parse_html |> Markup.signals in
+  match Markup.next (Markup.elements (fun (_, name) _ -> String.equal name "head") signals) with
+  | None -> []
+  | Some head ->
+    let children = function Element { children; _ } -> children | Text _ -> [] in
+    List.concat_map children (trees ~element:html_element head)
+
 let parse_xml source =
   let first_error = ref None in
   let report location error =

@@ -4,7 +4,7 @@
  (libraries alcotest otoml sqlite3 unix masc.addon_database masc.radio_schedule_laws masc.radio_station
   masc.radio_store))
 
-;; addons/tests/test_radio_{store,catalog,shifts,signals,panel,listeners,news,scripts,reports}_in_ocaml.py
+;; addons/tests/test_radio_{store,catalog,shifts,signals,panel,listeners,news,scripts,reports,feeds}_in_ocaml.py
 ;; run this beside the Python station.
 (executable
  (name radio_store_driver)

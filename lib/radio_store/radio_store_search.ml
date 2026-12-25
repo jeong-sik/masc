@@ -2,6 +2,7 @@ module Database = Radio_store_database
 module Db = Addon_database
 module Json = Addon_records.Json
 module Laws = Radio_catalog_laws
+module Text = Radio_station.Text
 module Track = Radio_station.Track
 module Tracks = Radio_store_tracks
 
@@ -9,30 +10,13 @@ let ( let* ) = Result.bind
 
 (* -- Words. They are compared by their letters and digits, in one case. -- *)
 
-let scalars text =
-  let rec from at kept =
-    if at >= String.length text then List.rev kept
-    else
-      let decoded = String.get_utf_8_uchar text at in
-      from (at + Uchar.utf_decode_length decoded) (Uchar.utf_decode_uchar decoded :: kept) in
-  from 0 []
-
-let counts scalar =
-  match Uucp.Gc.general_category scalar with
-  | `Ll | `Lm | `Lo | `Lt | `Lu -> true
-  | `Cc | `Cf | `Cn | `Co | `Cs | `Mc | `Me | `Mn | `Nd | `Nl | `No | `Pc | `Pd | `Pe | `Pf | `Pi | `Po | `Ps
-  | `Sc | `Sk | `Sm | `So | `Zl | `Zp | `Zs ->
-    (match Uucp.Num.numeric_type scalar with
-     | `De | `Di | `Nu -> true
-     | `None -> false)
-
 let normal text =
   let kept = Buffer.create (String.length text) in
-  let keep scalar = if counts scalar then Buffer.add_utf_8_uchar kept scalar in
+  let keep scalar = if Text.letter_or_number scalar then Buffer.add_utf_8_uchar kept scalar in
   List.iter (fun scalar ->
     match Uucp.Case.Fold.fold scalar with
     | `Self -> keep scalar
-    | `Uchars folded -> List.iter keep folded) (scalars text);
+    | `Uchars folded -> List.iter keep folded) (Text.scalars text);
   Buffer.contents kept
 
 let words text =
@@ -43,7 +27,7 @@ let words text =
     if read = "" then found else read :: found in
   let found = List.fold_left (fun found scalar ->
       if Uucp.White.is_white_space scalar then finished found
-      else (Buffer.add_utf_8_uchar word scalar; found)) [] (scalars text) in
+      else (Buffer.add_utf_8_uchar word scalar; found)) [] (Text.scalars text) in
   List.filter (fun word -> word <> "") (List.rev_map normal (finished found))
 
 let is_ascii = String.for_all (fun c -> Char.code c < 128)

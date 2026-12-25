@@ -15,8 +15,12 @@ val answer :
   path:string ->
   requested_at:Clock.Mono.t ->
   show:(Msg.t -> unit) ->
+  show_meta:(Msg.t -> unit) ->
   Cmd.get_request ->
   Msg.t
 (** Sends the request and waits for its answer. [path] is
-    {!Cmd.get_request_path} of the request. A read that has something for the
-    screen before its answer is complete gives it to [show]. *)
+    {!Cmd.get_request_path} of the request.
+
+    A read that has something for the screen before its answer is complete gives
+    it to [show]; the answer then takes its place. What came beside a page goes
+    to [show_meta], and the answer does not replace it. *)

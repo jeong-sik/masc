@@ -170,19 +170,14 @@ let chat_queue t ~timeout_sec ~keeper ~partial =
   read None [] None
 
 (* One arm per request, in the order of {!Cmd.get_request}. *)
-let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
+let answer t ~epoch ~path ~requested_at ~show ~show_meta (req : Cmd.get_request) : Msg.t =
   let timeout_sec = Cmd.timeout_sec_for_get req in
   let observed_at = Clock.Mono.now () in
   let read decode = Executor_http.fetch_and_decode_get ~timeout_sec t ~path ~decode in
   let reply reply : Msg.t = Http_reply { epoch; reply } in
   let showing_meta ~reply:reply_of page =
     let+ page, meta = page in
-    Option.iter
-      (fun meta ->
-        Ui_bus.publish_snapshot t.Executor_state.bus
-          ~key:(Executor_bus.Key_get (epoch, path ^ "#meta"))
-          (reply (reply_of meta)))
-      meta;
+    Option.iter (fun meta -> show_meta (reply (reply_of meta))) meta;
     page
   in
   match req with

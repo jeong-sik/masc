@@ -37,6 +37,11 @@ val log_task_transition_failed :
 
 val sync_planning_current_task_with_owned_task : context -> unit
 val sync_owner_current_task_binding : context -> unit
+
+val creation_priority : ?default:int -> Yojson.Safe.t -> (int, string) result
+(** The [priority] of a Task to be created: an integer from 1 to 5. Arguments
+    that name none get [default], which is 3 unless the caller has another. *)
+
 val handle_add_task :
   ?created_by:string ->
   tool_name:string ->

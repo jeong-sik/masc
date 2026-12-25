@@ -247,14 +247,76 @@ let test_the_snapshot_follows_pending_confirmations () =
       Alcotest.(check int) "a denied preview disappears" 0
         (List.length (pending (snapshot ())));
 
-      let invalid = action (`Assoc []) in
-      Alcotest.(check int) "an invalid action has a preview" 1
+      let confirmed = action (`Assoc [ "title", `String "Injected task" ]) in
+      Alcotest.(check int) "the next preview appears" 1
         (List.length (pending (snapshot ())));
-      let result = confirm (token invalid) "confirm" in
-      Alcotest.(check bool) "execution fails after consuming preview" true
-        (Result.is_error result);
-      Alcotest.(check int) "a failed execution leaves no preview" 0
+      ignore (confirm (token confirmed) "confirm" |> Result.get_ok);
+      Alcotest.(check int) "a confirmed preview disappears" 0
         (List.length (pending (snapshot ()))))
+
+(* The payload was read only after the confirmation was spent, with a default
+   for a value it could not read. What an action cannot run with is refused
+   where the request is read, and the preview shows what will run. *)
+let test_a_payload_is_read_before_the_action_is_staged () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  Eio.Switch.run @@ fun sw ->
+  let base_dir = temp_dir () in
+  Fun.protect
+    ~finally:(fun () -> cleanup_dir base_dir)
+    (fun () ->
+      let config = Workspace.default_config base_dir in
+      ignore (Workspace.init config ~agent_name:(Some "operator"));
+      let ctx = operator_ctx env sw config "operator" in
+      let stage ?target_id action_type payload =
+        Operator_control.action_json ctx
+          (`Assoc
+            ([ "action_type", `String action_type; "payload", `Assoc payload ]
+             @
+             match target_id with
+             | Some target_id -> [ "target_id", `String target_id ]
+             | None -> []))
+      in
+      let title = "title", `String "Fix login" in
+      List.iter
+        (fun (what, staged) ->
+           Alcotest.(check bool) what true (Result.is_error staged))
+        [ "a priority that is no number", stage "task_inject" [ title; "priority", `String "high" ]
+        ; "a priority outside 1 to 5", stage "task_inject" [ title; "priority", `Int 9 ]
+        ; "a misspelled priority", stage "task_inject" [ title; "prioritty", `Int 1 ]
+        ; "a description that is no text", stage "task_inject" [ title; "description", `Int 1 ]
+        ; "a misspelled message", stage "broadcast" [ "msg", `String "hello" ]
+        ; "a blank message", stage "broadcast" [ "message", `String " " ]
+        ; ( "a broadcast with a target"
+          , stage ~target_id:"beta" "broadcast" [ "message", `String "hello" ] )
+        ; "a message for nobody", stage "keeper_message" [ "message", `String "hello" ]
+        ; ( "a target that is no Keeper name"
+          , stage ~target_id:"no/keeper" "keeper_probe" [] )
+        ; ( "a field that a probe does not take"
+          , stage ~target_id:"beta" "keeper_probe" [ "reason", `String "slow" ] )
+        ];
+      Alcotest.(check int) "a refused request stages nothing" 0
+        (List.length (Operator_pending_confirm.raw_pending_confirms config));
+      let staged = stage "task_inject" [ title ] |> Result.get_ok in
+      let previewed = Yojson.Safe.Util.(staged |> member "preview" |> member "payload") in
+      ignore
+        (Operator_control.confirm_json ~keeper_caller:Keeper_access.Operator_keeper_turn ctx
+           (`Assoc
+             [ "confirm_token", Yojson.Safe.Util.member "confirm_token" staged
+             ; "decision", `String "confirm"
+             ])
+         |> Result.get_ok);
+      match Workspace.get_tasks_raw config with
+      | [ task ] ->
+        Alcotest.(check string) "the preview is the Task that was created"
+          (Yojson.Safe.to_string
+             (`Assoc
+               [ "title", `String task.Masc_domain.title
+               ; "priority", `Int task.priority
+               ; "description", `String task.description
+               ]))
+          (Yojson.Safe.to_string previewed)
+      | tasks -> Alcotest.failf "expected one Task, got %d" (List.length tasks))
 
 let test_digest_defaults_to_workspace_target () =
   Eio_main.run @@ fun env ->
@@ -899,6 +961,10 @@ let () =
             "the snapshot follows pending confirmations"
             `Quick
             test_the_snapshot_follows_pending_confirmations
+        ; Alcotest.test_case
+            "a payload is read before the action is staged"
+            `Quick
+            test_a_payload_is_read_before_the_action_is_staged
         ; Alcotest.test_case
             "snapshot preserves backlog failure contract"
             `Quick

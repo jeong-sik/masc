@@ -3,7 +3,7 @@
     Layered between {!Operator_control_snapshot} (state-readonly) and
     {!Operator_control} (exposed dispatcher).  Adds:
 
-    - {!action_request} record + parsers from raw JSON args.
+    - the closed {!action} type, and {!action_request} with its parsers.
     - {!generate_confirm_token} (collision-retry with exponential
       backoff).
     - {!preview_of_action} for UI confirmation panes.
@@ -18,22 +18,40 @@ end
 
 (** {1 Action request} *)
 
+(** An action with what it needs to run. {!action_request_of_args} reads one
+    from a request and {!action_request_of_pending_confirm} from a stored
+    entry, by one rule. *)
+type action =
+  | Broadcast of { message : string }
+  | Task_inject of
+      { title : string
+      ; priority : int
+      ; description : string
+      }
+  | Keeper_message of
+      { keeper : Keeper_id.Keeper_name.t
+      ; message : string
+      }
+  | Keeper_probe of Keeper_id.Keeper_name.t
+  | Keeper_recover of Keeper_id.Keeper_name.t
+
 type action_request = {
   actor : string;
-  action : Operator_action_catalog.t;
-  target_id : string option;
-  payload : Yojson.Safe.t;
+  action : action;
 }
-(** Parsed operator action — output of {!action_request_of_args}. The action
-    is a catalog member; its target type is
-    {!Operator_action_catalog.target_type} and is not carried here. *)
+(** Parsed operator action — output of {!action_request_of_args}. Its target
+    type is {!Operator_action_catalog.target_type} of {!catalog_action} and is
+    not carried here. *)
 
-val require_payload_field :
-  Yojson.Safe.t -> string -> string -> (string, string) result
-(** [require_payload_field payload key error] reads a string [key] from
-    [payload], or returns [Error error] when it is absent or not a string.
-    Exported so the action handlers in {!Operator_control} state the
-    requirement once instead of repeating the match at each site. *)
+val catalog_action : action -> Operator_action_catalog.t
+
+val action_target_id : action -> string option
+(** The Keeper an action addresses; [None] for one that addresses the
+    workspace. *)
+
+val action_payload : action -> Yojson.Safe.t
+(** The payload the action was read from, with the defaults filled in. Reading
+    it again gives the same action. *)
 
 val generate_confirm_token :
   clock:_ Eio.Time.clock -> Workspace.config -> (string, string) result
@@ -68,13 +86,17 @@ val action_request_of_args :
     or name the action's own target type; a value outside the operator
     target-type set is the canonical target validation error, and a valid
     one the action does not address is
-    [Error "invalid target_type for <action_type> (expected <expected>)"]. *)
+    [Error "invalid target_type for <action_type> (expected <expected>)"].
+    [target_id] names a Keeper for an action that addresses one, and is refused
+    for one that addresses the workspace. [payload] holds the fields of its
+    {!action} and no other; a missing, unknown, blank or mistyped field is an
+    [Error] that names it, and so is a [priority] outside 1 to 5. *)
 
 val action_request_of_pending_confirm :
   pending_confirm -> (action_request, string) result
 (** The request a stored pending confirm stands for.  The store only holds
-    entries whose [action_type] is in the catalog, so [Error] reports a store
-    that broke that contract. *)
+    entries whose [action_type] is in the catalog, but does not read their
+    payload: [Error] is for one that is not the payload of its action. *)
 
 val preview_of_action : action_request -> Yojson.Safe.t
 (** [preview_of_action r] renders a JSON preview for UI
@@ -86,11 +108,6 @@ val preview_of_action : action_request -> Yojson.Safe.t
         "action_type": <string>,
         "target_type": <string>,
         "target_id": <string|null>,
-        "payload": <object>  (* empty when payload is not [`Assoc] *)
+        "payload": <object>  (* {!action_payload}: what will run *)
       }
     ]} *)
-
-val require_target_id : action_request -> (string, string) result
-(** [require_target_id r] returns [Ok id] iff
-    [r.target_id = Some id]; otherwise
-    [Error "target_id is required"]. *)

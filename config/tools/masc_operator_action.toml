@@ -29,3 +29,24 @@ type = "string"
 name = "payload"
 type = "object"
 required = true
+description = """
+broadcast and keeper_message take message. task_inject takes title, and may \
+take priority and description. keeper_probe and keeper_recover take no field."""
+
+[[params.params]]
+name = "message"
+type = "string"
+
+[[params.params]]
+name = "title"
+type = "string"
+
+[[params.params]]
+name = "priority"
+type = "integer"
+minimum = 1
+maximum = 5
+
+[[params.params]]
+name = "description"
+type = "string"

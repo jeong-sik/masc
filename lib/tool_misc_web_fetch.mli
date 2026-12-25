@@ -14,14 +14,18 @@ val default_timeout_sec : int
 (** Default timeout for HTTP fetch operations (seconds). *)
 
 val valid_url : string -> bool
-(** Whether the tool takes this URL: a nonblank one whose scheme is [http] or
-    [https], in any letter case. *)
+(** Whether a link of a page or a hit of a search is shown as a link: one whose
+    scheme is [http] or [https], in any letter case. What the tool fetches
+    passes the boundary {!handle} describes instead. *)
 
 val source_host : string -> string option
 (** A normalized HTTP(S) source host, with no credentials, port, path or
     query. Does not resolve the host or admit a network request. *)
 
-val validate_redirect_target : string -> (unit, string) result
+type destination
+(** A URL that passed the destination boundary {!handle} describes. *)
+
+val validate_redirect_target : string -> (destination, string) result
 (** [validate_redirect_target target] accepts a redirect hop only when
     it is a valid http(s) URL whose destination passes the literal
     boundary above (no loopback / private / link-local / unspecified

@@ -771,6 +771,18 @@ let test_truncation_outline_maps_headings () =
           check string "offset addresses that heading in the artifact" heading
             (String.sub stored expected_offset (String.length heading))))
 
+(* curl would refuse these two, so nothing is looked up or fetched for them. *)
+let test_a_url_with_a_space_or_a_line_break_is_the_callers_error () =
+  Masc.Tool_misc_web_fetch.with_http_fetch_for_test
+    (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ url -> failf "fetched %S" url)
+    (fun () ->
+      List.iter
+        (fun url ->
+          check (option string) (Printf.sprintf "%S" url) (Some "workflow_rejection")
+            (Tool_result.failure_class (handle url)
+            |> Option.map Tool_result.tool_failure_class_to_string))
+        [ "https://example.com/a b"; "https://example.com/a\nb" ])
+
 (* Feature contract: web content chooses the next fetch, so loopback,
    private, link-local, unspecified, and localhost destinations are
    rejected at the entry and at every redirect hop — as caller-input
@@ -819,9 +831,8 @@ let test_destination_boundary () =
       check (option string) (url ^ " class") (Some "workflow_rejection")
         (Tool_result.failure_class result
         |> Option.map Tool_result.tool_failure_class_to_string);
-      match Masc.Tool_misc_web_fetch.validate_redirect_target url with
-      | Ok () -> fail (url ^ " must be rejected as a redirect hop too")
-      | Error _ -> ())
+      check bool (url ^ " rejected as a redirect hop too") true
+        (Result.is_error (Masc.Tool_misc_web_fetch.validate_redirect_target url)))
     blocked_urls;
   (* A public destination still flows through to the fetch boundary. *)
   Masc.Tool_misc_web_fetch.with_http_fetch_for_test
@@ -840,9 +851,8 @@ let test_destination_boundary () =
       check string "public body extracted" "ok"
         Yojson.Safe.Util.(json |> member "text" |> to_string));
   check bool "public hop allowed" true
-    (Masc.Tool_misc_web_fetch.validate_redirect_target
-       "https://example.com/next"
-     = Ok ())
+    (Result.is_ok
+       (Masc.Tool_misc_web_fetch.validate_redirect_target "https://example.com/next"))
 
 (* Feature contract: a DNS name is admitted by the addresses it resolves to.
    [rebind.example] stands for a public name whose resolver answers with the
@@ -1036,6 +1046,8 @@ let () =
             test_a_search_is_cut_to_what_its_reader_is_sent;
           test_case "truncation outline maps headings" `Quick
             test_truncation_outline_maps_headings;
+          test_case "a url with a space or a line break is the caller's error" `Quick
+            test_a_url_with_a_space_or_a_line_break_is_the_callers_error;
           test_case "destination boundary" `Quick test_destination_boundary;
           test_case "name resolving to loopback is refused" `Quick
             (test_name_resolving_to_loopback_is_refused ~env);

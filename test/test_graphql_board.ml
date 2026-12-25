@@ -819,6 +819,10 @@ let test_who_reads_a_direct_post () =
     create_post ~author:"alice" ~visibility:Board.Direct ~title:"Secret"
       "Private note for @keeper-bob"
   in
+  (* The comments file is there once something was written in it. *)
+  ignore
+    (add_comment ~reader:Board_access.Operator ~post_id:note ~author:"alice" "Seen"
+      : string);
   let answer ?caller board_reader id =
     let post = read_post_root ~config ?caller ~board_reader ~fields:"postId" id in
     ( text "__typename" post

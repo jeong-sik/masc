@@ -4018,6 +4018,28 @@ let test_a_list_that_was_not_read_is_not_counted () =
   check "Gate without its history" false "History (0)"
     (gate ~recent_resolved_error:"store unavailable" ())
 
+(* The Board screen's own search does not decide what a Keeper's work tab says
+   the Keeper wrote, and the tab scrolls over the rows it draws. *)
+let test_a_board_search_does_not_hide_a_keepers_posts () =
+  let name = "e-masc-the-leader" in
+  let tab = Nav.Keeper_work_sandbox in
+  let read = make_populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
+  let searched =
+    { read with knowledge = { read.knowledge with filter_query = "no such words" } }
+  in
+  Alcotest.(check int) "the Board screen lists nothing" 0
+    (List.length (Knowledge_board_store.filtered_posts searched.knowledge));
+  let limit model =
+    Update_nav_scroll_limits.keeper_tab_max_scroll ~embedded:false model ~name ~tab
+  in
+  Alcotest.(check int) "the scroll limit stays" (limit read) (limit searched);
+  let text model =
+    grid_all_text
+      (render_to_grid ~cols:140 ~rows:80 (Screen_keepers.render_dive ~name ~tab ~model))
+  in
+  Alcotest.(check bool) "the Keeper's post is listed" true
+    (contains_sub ~needle:"Recent Board Posts (1)" (text searched))
+
 let () =
   Alcotest.run "masc_tui_screens_ops"
     [
@@ -4087,6 +4109,8 @@ let () =
             `Quick test_p2_zero_candle_filter_isolation;
           Alcotest.test_case "a list that was not read is not counted" `Quick
             test_a_list_that_was_not_read_is_not_counted;
+          Alcotest.test_case "a Board search does not hide a Keeper's posts" `Quick
+            test_a_board_search_does_not_hide_a_keepers_posts;
           Alcotest.test_case "empty & populated tiny rect resilience across all tabs/dives"
             `Quick test_degenerate_empty_and_tiny_rects;
         ] );

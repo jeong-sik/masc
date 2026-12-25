@@ -76,6 +76,13 @@ type succession_group = {
 }
 
 val filtered_posts : Knowledge_state.t -> Wire_board.board_post list
+(** What the Board screen lists: its search text and its signal filter
+    apply. *)
+
+val posts_by : author:string -> Knowledge_state.t -> Wire_board.board_post list
+(** What [author] wrote in the list in hand, whatever the Board screen
+    searches for. *)
+
 val group_succession_chains :
   Wire_board.board_post list -> succession_group list
 (** Canonical SSOT succession-chain grouping for Board posts. *)

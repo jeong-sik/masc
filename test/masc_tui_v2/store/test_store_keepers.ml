@@ -97,6 +97,38 @@ let sent_get req cmds =
           false)
     (Cmd.flatten cmds)
 
+(* A Keeper's work tab lists what the Keeper wrote on the Board, so the tab asks
+   for the list itself when nothing has read it yet. *)
+let test_work_tab_reads_the_board () =
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
+  let work_tab =
+    { m0 with
+      fleet =
+        m0.fleet
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox;
+      nav = { m0.nav with workspace = Nav.Keepers; zoomed = true } }
+  in
+  let asks_for_the_board (m : Model.t) =
+    sent_get
+      (Cmd.Get_board_feed
+         { filter = Knowledge_board_store.board_filter m.knowledge;
+           limit = Some 50;
+           offset = None })
+      (View_fetches.fetches_for_current_view ~force:false m)
+  in
+  Alcotest.(check bool) "an unread Board is asked for" true
+    (asks_for_the_board work_tab);
+  let read =
+    { work_tab with
+      knowledge =
+        Knowledge_board_store.apply_board ~observed_at:t0
+          { posts = []; count = 0; sort_by = "hot"; signal_only = false }
+          work_tab.knowledge }
+  in
+  Alcotest.(check bool) "a Board in hand is not asked for again" false
+    (asks_for_the_board read)
+
 let keeper_costs_req = Cmd.Get_keeper_costs { window_minutes = 1440 }
 
 let test_roster_keeps_unreadable_keepers_apart () =
@@ -1633,5 +1665,7 @@ let suites =
   ; ( "keepers_view"
     , [ Alcotest.test_case "Keepers views request active schedules" `Quick
             test_keepers_views_request_active_schedules
+      ; Alcotest.test_case "a Keeper's work tab reads the Board" `Quick
+            test_work_tab_reads_the_board
       ] )
   ]

@@ -821,6 +821,14 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
       |> add_if
            (needs_fetch ~force m.work.schedules)
            (Cmd.Get_schedules { cursor = None })
+      |> add_if
+           (needs_fetch ~force m.knowledge.board)
+           (Cmd.Get_board_feed
+              {
+                filter = Knowledge_board_store.board_filter m.knowledge;
+                limit = Some 50;
+                offset = None;
+              })
       |> shop_receipt_reqs ~force ~name m
       |> wardrobe_reqs ~force ~name m
       |> add_if sandbox_needed (Cmd.Get_keeper_sandbox { keeper = name })

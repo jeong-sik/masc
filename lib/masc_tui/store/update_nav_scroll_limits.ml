@@ -273,10 +273,7 @@ let keeper_tab_max_scroll ~embedded (m : Model.t) ~name ~tab =
             (Keeper_cadence.keeper_schedules ~name (Work_store.schedules_list m.work))
         in
         let n_posts =
-          List.length
-            (List.filter
-               (fun (p : Wire_board.board_post) -> String.equal p.author name)
-               (Knowledge_board_store.filtered_posts m.knowledge))
+          List.length (Knowledge_board_store.posts_by ~author:name m.knowledge)
         in
         (* Fixed rows besides the cadence block: three section hairlines
            (tasks, schedules, posts) and three blank spacers separating them. *)

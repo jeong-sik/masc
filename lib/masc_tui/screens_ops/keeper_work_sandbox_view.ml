@@ -177,11 +177,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
     let keeper_scheds =
       Keeper_cadence.keeper_schedules ~name (Work_store.schedules_list model.work)
     in
-    let keeper_posts =
-      List.filter
-        (fun (p : Wire_board.board_post) -> String.equal p.author name)
-        (Knowledge_board_store.filtered_posts model.knowledge)
-    in
+    let keeper_posts = Knowledge_board_store.posts_by ~author:name model.knowledge in
     let rows_acc = ref [] in
     let push_hairline label = rows_acc := `Hairline label :: !rows_acc in
     let push_line ~fg ~attrs line =

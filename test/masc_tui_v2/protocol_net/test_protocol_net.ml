@@ -1959,7 +1959,7 @@ let test_wire_runtime () =
             "runtimeIds": [], "credentialState": "CONFIGURED",
             "providers": [ { "providerId": "openrouter", "displayName": "OpenRouter" } ],
             "usage": { "__typename": "RuntimeAccountUsageReported", "windows": [
-              { "limitId": "credits", "window": { "__typename": "UsageWindowKindLabel", "label": "balance" },
+              { "limitId": "credits", "window": { "__typename": "UsageWindowKindLabel", "label": "balance", "limit": null },
                 "role": "GATES_MODEL_CALLS", "source": "OPENROUTER_CREDITS_READ",
                 "utilization": { "__typename": "UsageUtilizationCreditBalance", "currency": "USD", "total": 50.0, "remaining": 0.0 },
                 "resetsAt": null, "observedAt": 1795252000.0 } ] },
@@ -6674,7 +6674,7 @@ let test_account_cost_state_credit_and_quota () =
                     },
                     {
                       "limitId": "extra_usage",
-                      "window": { "__typename": "UsageWindowKindLabel", "label": "extra_usage" },
+                      "window": { "__typename": "UsageWindowKindLabel", "label": "extra_usage", "limit": null },
                       "role": "COUNTS_OTHER_USE",
                       "source": "CLAUDE_CODE_RATE_LIMIT_EVENT",
                       "utilization": { "__typename": "UsageUtilizationCreditOverage", "inUse": true },
@@ -11401,16 +11401,7 @@ let test_r2_pr7_closed_sum_decoders () =
   Alcotest.(check bool) "board_sort rejects unknown string" true
     (Option.is_none (Wire_board.board_sort_of_string "bogus"));
 
-  (* 5. Runtime closed classifiers *)
-  (match Wire_account_usage.classify_window_provider_label "Weekly" with
-  | Wire_account_usage.Window_label_weekly -> ()
-  | Wire_account_usage.Window_label_session
-  | Wire_account_usage.Window_label_daily
-  | Wire_account_usage.Window_label_monthly
-  | Wire_account_usage.Window_label_other _ ->
-      Alcotest.fail "expected Window_label_weekly");
-
-  (* 6. Wire_infra closed classifiers *)
+  (* 5. Wire_infra closed classifiers *)
   (match Wire_infra.classify_pr_entry_state "read" with
   | Wire_infra.Pr_entry_read -> ()
   | Wire_infra.Pr_entry_failed | Wire_infra.Pr_entry_other _ ->

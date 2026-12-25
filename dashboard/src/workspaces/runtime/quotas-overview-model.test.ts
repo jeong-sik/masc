@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { OWN_LIMIT_WORDS } from './own-limit-words'
 import { enrichQuotaScopes } from './quota-scope-view'
 import {
   buildProviderPoolView,
@@ -568,12 +569,12 @@ describe('display-only usage provenance', () => {
         windows: [
           window({
             limit_id: 'tier_a',
-            window: { kind: 'provider_label', label: 'seven_day_overage_included' },
+            window: { kind: 'own_limit', limit: 'SEVEN_DAY_EXTRA', label: 'seven_day_overage_included' },
             utilization: { unit: 'percent', value: 20 },
           }),
           window({
             limit_id: 'tier_b',
-            window: { kind: 'provider_label', label: 'seven_day_overage_included' },
+            window: { kind: 'own_limit', limit: 'SEVEN_DAY_EXTRA', label: 'seven_day_overage_included' },
             utilization: { unit: 'percent', value: 40 },
           }),
         ],
@@ -601,7 +602,7 @@ describe('display-only usage provenance', () => {
     expect(byId.get('cc-a')).toMatchObject({
       label: 'alice@example.com #1',
       bottleneckLabel: 'seven_day_overage_included (tier_b)',
-      bottleneckDisplayLabel: '7일 추가 한도 (tier_b)',
+      bottleneckDisplayLabel: `${OWN_LIMIT_WORDS.SEVEN_DAY_EXTRA.ko} (tier_b)`,
     })
     expect(byId.get('cc-b')?.label).toBe('alice@example.com #2')
     expect(byId.get('cc-c')?.label).toBe('solo@example.com')

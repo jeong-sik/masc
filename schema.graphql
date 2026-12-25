@@ -5587,6 +5587,9 @@ enum ModelUsageWindow {
   INCLUDED_CREDIT
   PURCHASED_CREDIT
   BALANCE
+  EXTRA_CREDIT
+  FREE_REQUESTS
+  TOOL_CALLS
   OTHER
 }
 
@@ -9165,6 +9168,22 @@ type UsageModelGroup {
   count: Int!
 }
 
+enum UsageOwnLimit {
+  FIVE_HOUR_EXTRA
+  SEVEN_DAY_EXTRA
+  MONTH
+  WHOLE_PLAN
+  CURRENT
+  KEY_CREDIT
+  SESSION
+  INCLUDED_CREDIT
+  PURCHASED_CREDIT
+  BALANCE
+  EXTRA_CREDIT
+  FREE_REQUESTS
+  TOOL_CALLS
+}
+
 enum UsageSource {
   CLAUDE_CODE_RATE_LIMIT_EVENT
   CODEX_ACCOUNT_RATE_LIMITS_UPDATED
@@ -9224,6 +9243,7 @@ union UsageWindowKind = UsageWindowKindLabel | UsageWindowKindMinutes | UsageWin
 
 type UsageWindowKindLabel {
   label: String!
+  limit: UsageOwnLimit
 }
 
 type UsageWindowKindMinutes {

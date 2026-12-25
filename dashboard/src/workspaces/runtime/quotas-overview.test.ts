@@ -3,6 +3,7 @@ import { html } from '../../lib/html'
 import { render, act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readyRuntimeMetrics } from '../../test-support/runtime-metrics'
+import { OWN_LIMIT_WORDS } from './own-limit-words'
 import { enrichQuotaScopes } from './quota-scope-view'
 import { QuotasLimitsOverview, QuotasUsageOverview } from './quotas-overview'
 import type { OverviewRead } from './quotas-overview-parts'
@@ -397,14 +398,14 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
     const row = renderRow([
       meter({ kind: 'five_hour' }, 30),
       meter({ kind: 'seven_day' }, 100),
-      meter({ kind: 'provider_label', label: 'monthly' }, 50),
+      meter({ kind: 'own_limit', limit: 'MONTH', label: 'monthly' }, 50),
     ])
     const chips = Array.from(row.querySelectorAll('.qo-window-strip .qo-wchip'))
     expect(chips).toHaveLength(3)
     expect(row.querySelectorAll('.qo-window-strip .qo-mini-meter')).toHaveLength(3)
     expect(chips.every((chip) => chip.textContent?.includes('차단 여부 미확인'))).toBe(true)
-    expect(row.textContent).toContain('월간')
-    expect(row.querySelector('.qo-limit-window[title="monthly"]')?.textContent).toBe('월간')
+    expect(row.textContent).toContain(OWN_LIMIT_WORDS.MONTH.ko)
+    expect(row.querySelector('.qo-limit-window[title="monthly"]')?.textContent).toBe(OWN_LIMIT_WORDS.MONTH.ko)
     // Observation timestamp renders once on the row instead of repeating on every matching chip.
     expect(row.querySelector('.qo-provider-main > .qo-limit-reset')?.textContent).toContain('관측')
     expect(chips.every((chip) => !chip.textContent?.includes('관측'))).toBe(true)
@@ -437,20 +438,20 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
 
   it('humanizes raw provider window labels while preserving raw titles and keeps retracted balance notes', () => {
     const row = renderRow([
-      meter({ kind: 'provider_label', label: 'seven_day_overage_included' }, 20),
-      meter({ kind: 'provider_label', label: 'five_hour_overage_included' }, 10),
+      meter({ kind: 'own_limit', limit: 'SEVEN_DAY_EXTRA', label: 'seven_day_overage_included' }, 20),
+      meter({ kind: 'own_limit', limit: 'FIVE_HOUR_EXTRA', label: 'five_hour_overage_included' }, 10),
       {
-        ...meter({ kind: 'provider_label', label: 'monthly' }, 10),
+        ...meter({ kind: 'own_limit', limit: 'MONTH', label: 'monthly' }, 10),
         limit_id: 'alt-1',
       },
       {
-        ...meter({ kind: 'provider_label', label: 'monthly' }, 25),
+        ...meter({ kind: 'own_limit', limit: 'MONTH', label: 'monthly' }, 25),
         limit_id: 'alt-2',
       },
     ])
-    expect(row.querySelector('.qo-limit-window[title="seven_day_overage_included"]')?.textContent).toBe('7일 추가 한도')
-    expect(row.querySelector('.qo-limit-window[title="five_hour_overage_included"]')?.textContent).toBe('5시간 추가 한도')
-    expect(row.querySelector('.qo-limit-window[title="monthly (alt-1)"]')?.textContent).toBe('월간 (alt-1)')
+    expect(row.querySelector('.qo-limit-window[title="seven_day_overage_included"]')?.textContent).toBe(OWN_LIMIT_WORDS.SEVEN_DAY_EXTRA.ko)
+    expect(row.querySelector('.qo-limit-window[title="five_hour_overage_included"]')?.textContent).toBe(OWN_LIMIT_WORDS.FIVE_HOUR_EXTRA.ko)
+    expect(row.querySelector('.qo-limit-window[title="monthly (alt-1)"]')?.textContent).toBe(`${OWN_LIMIT_WORDS.MONTH.ko} (alt-1)`)
 
     // Non-metered retracted note windows render in the expanded multi-account view with humanized labels and separators.
     const scopes: ProviderUsageScope[] = [{
@@ -465,7 +466,7 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       state: 'reported',
       windows: [{
         limit_id: null,
-        window: { kind: 'provider_label', label: 'free model requests, daily' },
+        window: { kind: 'own_limit', limit: 'FREE_REQUESTS', label: 'free model requests, daily' },
         utilization: { unit: 'credit_retracted' },
         resets_at: null,
         observed_at: NOW - 60,
@@ -484,7 +485,7 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       state: 'reported',
       windows: [{
         limit_id: null,
-        window: { kind: 'provider_label', label: '1 x unit 5' },
+        window: { kind: 'provider_label', label: 'a word masc does not know' },
         utilization: { unit: 'credit_retracted' },
         resets_at: null,
         observed_at: NOW - 60,
@@ -520,8 +521,8 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       host.querySelector<HTMLButtonElement>('[data-testid="qo-pool-toggle-provider:Note Provider"]')!.click()
     })
     const noteList = host.querySelector('[data-testid="qo-pool-accounts-provider:Note Provider"]')!
-    expect(noteList.querySelector('.qo-limit-window[title="free model requests, daily"]')?.textContent).toBe('무료 모델 일간 요청')
-    expect(noteList.querySelector('.qo-limit-window[title="1 x unit 5"]')?.textContent).toBe('단위 한도 (1×5)')
+    expect(noteList.querySelector('.qo-limit-window[title="free model requests, daily"]')?.textContent).toBe(OWN_LIMIT_WORDS.FREE_REQUESTS.ko)
+    expect(noteList.querySelector('.qo-limit-window[title="a word masc does not know"]')?.textContent).toBe('a word masc does not know')
     expect(noteList.querySelectorAll('.qo-wchip .qo-wsep')).toHaveLength(2)
 
     // Single-account retracted note keeps its explicit summary rather than collapsing into fallback text.
@@ -604,7 +605,7 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
           },
           {
             limit_id: null,
-            window: { kind: 'provider_label', label: 'seven_day_overage_included' },
+            window: { kind: 'own_limit', limit: 'SEVEN_DAY_EXTRA', label: 'seven_day_overage_included' },
             utilization: { unit: 'percent', value: 90 },
             resets_at: NOW - 3600,
             observed_at: NOW - 7200,
@@ -703,7 +704,7 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
     expect(aliceActive.every((c) => c.getAttribute('title')?.includes('관측'))).toBe(true)
     expect(aliceElapsed.textContent).toContain('마지막 관측')
     expect(aliceElapsed.querySelector('.qo-wsep')).not.toBeNull()
-    expect(aliceElapsed.querySelector('.qo-limit-window[title="seven_day_overage_included"]')?.textContent).toBe('7일 추가 한도')
+    expect(aliceElapsed.querySelector('.qo-limit-window[title="seven_day_overage_included"]')?.textContent).toBe(OWN_LIMIT_WORDS.SEVEN_DAY_EXTRA.ko)
 
     // Bob: oldest clock lives in .qo-acct-meta; divergent newer chip keeps inline · 관측.
     const bobChips = Array.from(bobItem.querySelectorAll('.qo-wchip'))
@@ -793,11 +794,11 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
     // (3) Flat table toggle keeps raw wire identifier in parens when humanized
     renderRow([
       meter({ kind: 'five_hour' }, 30),
-      meter({ kind: 'provider_label', label: 'monthly' }, 50),
+      meter({ kind: 'own_limit', limit: 'MONTH', label: 'monthly' }, 50),
     ])
     act(() => host.querySelector<HTMLButtonElement>('[data-testid="qo-limits-table-toggle"]')!.click())
     const tableText = host.querySelector('table')?.textContent ?? ''
-    expect(tableText).toContain('월간 (monthly)')
+    expect(tableText).toContain(`${OWN_LIMIT_WORDS.MONTH.ko} (monthly)`)
     expect(tableText).toContain('5시간 30% 사용')
     expect(tableText).not.toContain('5시간 (5시간)')
   })

@@ -70,7 +70,7 @@ describe('operator-accounts-read (Query.runtimeAccounts via Relay)', () => {
           {
             limit_id: 'bal',
             model_group: null,
-            window: { kind: 'provider_label', label: 'account balance' },
+            window: { kind: 'own_limit', limit: 'BALANCE', label: 'account balance' },
             utilization: { unit: 'credit_balance', currency: 'USD', total: 100, remaining: 42.5 },
             resets_at: null,
             observed_at: 1_700_000_000,

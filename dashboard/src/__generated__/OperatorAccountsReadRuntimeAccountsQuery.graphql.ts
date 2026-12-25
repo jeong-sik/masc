@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<96fda943ba7ff41b5fe64e73ae3ffbd2>>
- * @relayHash 2ae450c86dd56d175e1a5be07ed8b9f6
+ * @generated SignedSource<<f06923e112525e2eab5406a330a65017>>
+ * @relayHash d22f3012bfce20ab7ec5c4324084b7cf
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 7bcdb67fe7b9a26c6569b640b6f5b27fd71ecb96b1d420eb86a98bb28a55ad95
+// @relayRequestID c6c5af5513ad366fb13a7e8daa16259bab4f8938c011a379dc82217aa32da879
 
 import { ConcreteRequest } from 'relay-runtime';
 export type RuntimeCredentialState = "CLIENT_MANAGED" | "CONFIGURED" | "MISSING" | "NOT_REQUIRED" | "PERSON_SCOPED" | "UNCONFIGURED" | "%future added value";
@@ -16,6 +16,7 @@ export type RuntimeStandingCause = "CONNECTION" | "CREDENTIAL" | "KEY_MISSING" |
 export type RuntimeStandingState = "BLOCKED" | "BLOCKED_ACCOUNT" | "DEFERRED" | "UNVERIFIED" | "VERIFIED" | "%future added value";
 export type RuntimeStandingUntilBy = "MASC" | "PROVIDER" | "%future added value";
 export type UsageCreditMark = "RETRACTED" | "UNLIMITED" | "%future added value";
+export type UsageOwnLimit = "BALANCE" | "CURRENT" | "EXTRA_CREDIT" | "FIVE_HOUR_EXTRA" | "FREE_REQUESTS" | "INCLUDED_CREDIT" | "KEY_CREDIT" | "MONTH" | "PURCHASED_CREDIT" | "SESSION" | "SEVEN_DAY_EXTRA" | "TOOL_CALLS" | "WHOLE_PLAN" | "%future added value";
 export type UsageSource = "ANTIGRAVITY_USAGE_READ" | "CLAUDE_CODE_RATE_LIMIT_EVENT" | "CODEX_ACCOUNT_RATE_LIMITS_READ" | "CODEX_ACCOUNT_RATE_LIMITS_UPDATED" | "DEEPSEEK_BALANCE_READ" | "KIMI_CODING_USAGES_READ" | "MUSE_USAGE_READ" | "OLLAMA_BALANCE_READ" | "OPENCODE_GO_USAGE_READ" | "OPENROUTER_CREDITS_READ" | "OPENROUTER_KEY_READ" | "ZAI_QUOTA_LIMIT_READ" | "%future added value";
 export type UsageWindowName = "FIVE_HOUR" | "SEVEN_DAY" | "%future added value";
 export type UsageWindowRole = "COUNTS_OTHER_USE" | "DISPLAY_ONLY_CREDIT" | "GATES_MODEL_CALLS" | "UNCLASSIFIED_LIMIT" | "%future added value";
@@ -101,6 +102,7 @@ export type OperatorAccountsReadRuntimeAccountsQuery$data = {
         readonly window: {
           readonly __typename: "UsageWindowKindLabel";
           readonly label: string;
+          readonly limit: UsageOwnLimit | null | undefined;
         } | {
           readonly __typename: "UsageWindowKindMinutes";
           readonly minutes: number;
@@ -167,7 +169,14 @@ v4 = {
   "name": "observedAt",
   "storageKey": null
 },
-v5 = [
+v5 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "limit",
+  "storageKey": null
+},
+v6 = [
   {
     "alias": null,
     "args": null,
@@ -397,7 +406,8 @@ v5 = [
                       {
                         "kind": "InlineFragment",
                         "selections": [
-                          (v0/*:: as any*/)
+                          (v0/*:: as any*/),
+                          (v5/*:: as any*/)
                         ],
                         "type": "UsageWindowKindLabel",
                         "abstractKey": null
@@ -452,13 +462,7 @@ v5 = [
                             "name": "used",
                             "storageKey": null
                           },
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "limit",
-                            "storageKey": null
-                          }
+                          (v5/*:: as any*/)
                         ],
                         "type": "UsageUtilizationUsd",
                         "abstractKey": null
@@ -615,7 +619,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "OperatorAccountsReadRuntimeAccountsQuery",
-    "selections": (v5/*:: as any*/),
+    "selections": (v6/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -624,19 +628,19 @@ return {
     "argumentDefinitions": [],
     "kind": "Operation",
     "name": "OperatorAccountsReadRuntimeAccountsQuery",
-    "selections": (v5/*:: as any*/)
+    "selections": (v6/*:: as any*/)
   },
   "params": {
-    "cacheID": "2ae450c86dd56d175e1a5be07ed8b9f6",
-    "id": "7bcdb67fe7b9a26c6569b640b6f5b27fd71ecb96b1d420eb86a98bb28a55ad95",
+    "cacheID": "d22f3012bfce20ab7ec5c4324084b7cf",
+    "id": "c6c5af5513ad366fb13a7e8daa16259bab4f8938c011a379dc82217aa32da879",
     "metadata": {},
     "name": "OperatorAccountsReadRuntimeAccountsQuery",
     "operationKind": "query",
-    "text": "query OperatorAccountsReadRuntimeAccountsQuery {\n  runtimeAccounts {\n    label\n    scopeId\n    credentialSource {\n      __typename\n      ... on RuntimeAccountCredentialEnv {\n        name\n      }\n      ... on RuntimeAccountCredentialFile {\n        path\n      }\n      ... on RuntimeAccountCredentialOfficialClientHome {\n        client\n        home\n      }\n      ... on RuntimeAccountCredentialProviderRow {\n        provider\n      }\n    }\n    runtimeIds\n    credentialState\n    providers {\n      providerId\n      displayName\n    }\n    usage {\n      __typename\n      ... on RuntimeAccountUsageNotReported {\n        since\n      }\n      ... on RuntimeAccountUsageReportedNoWindows {\n        source\n        observedAt\n      }\n      ... on RuntimeAccountUsageReported {\n        windows {\n          limitId\n          modelGroup {\n            index\n            count\n          }\n          window {\n            __typename\n            ... on UsageWindowKindNamed {\n              name\n            }\n            ... on UsageWindowKindMinutes {\n              minutes\n            }\n            ... on UsageWindowKindLabel {\n              label\n            }\n          }\n          utilization {\n            __typename\n            ... on UsageUtilizationFraction {\n              fraction\n            }\n            ... on UsageUtilizationPercent {\n              percent\n            }\n            ... on UsageUtilizationUsd {\n              used\n              limit\n            }\n            ... on UsageUtilizationCreditBalance {\n              currency\n              total\n              remaining\n            }\n            ... on UsageUtilizationCreditMark {\n              mark\n            }\n            ... on UsageUtilizationCreditOverage {\n              inUse\n            }\n          }\n          resetsAt\n          observedAt\n          source\n          role\n        }\n      }\n    }\n    standing {\n      state\n      cause\n      until {\n        at\n        by\n      }\n    }\n    accountFactNotedAt\n  }\n}\n"
+    "text": "query OperatorAccountsReadRuntimeAccountsQuery {\n  runtimeAccounts {\n    label\n    scopeId\n    credentialSource {\n      __typename\n      ... on RuntimeAccountCredentialEnv {\n        name\n      }\n      ... on RuntimeAccountCredentialFile {\n        path\n      }\n      ... on RuntimeAccountCredentialOfficialClientHome {\n        client\n        home\n      }\n      ... on RuntimeAccountCredentialProviderRow {\n        provider\n      }\n    }\n    runtimeIds\n    credentialState\n    providers {\n      providerId\n      displayName\n    }\n    usage {\n      __typename\n      ... on RuntimeAccountUsageNotReported {\n        since\n      }\n      ... on RuntimeAccountUsageReportedNoWindows {\n        source\n        observedAt\n      }\n      ... on RuntimeAccountUsageReported {\n        windows {\n          limitId\n          modelGroup {\n            index\n            count\n          }\n          window {\n            __typename\n            ... on UsageWindowKindNamed {\n              name\n            }\n            ... on UsageWindowKindMinutes {\n              minutes\n            }\n            ... on UsageWindowKindLabel {\n              label\n              limit\n            }\n          }\n          utilization {\n            __typename\n            ... on UsageUtilizationFraction {\n              fraction\n            }\n            ... on UsageUtilizationPercent {\n              percent\n            }\n            ... on UsageUtilizationUsd {\n              used\n              limit\n            }\n            ... on UsageUtilizationCreditBalance {\n              currency\n              total\n              remaining\n            }\n            ... on UsageUtilizationCreditMark {\n              mark\n            }\n            ... on UsageUtilizationCreditOverage {\n              inUse\n            }\n          }\n          resetsAt\n          observedAt\n          source\n          role\n        }\n      }\n    }\n    standing {\n      state\n      cause\n      until {\n        at\n        by\n      }\n    }\n    accountFactNotedAt\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "53af6bb28a90488872f038ae65669093";
+(node as any).hash = "686217701b2e023757119839340b4650";
 
 export default node;

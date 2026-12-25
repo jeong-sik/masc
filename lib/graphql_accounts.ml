@@ -77,6 +77,28 @@ let usage_window_name_typ =
          (fun v -> Schema.enum_value (usage_window_name_name v) ~value:v)
          all_of_usage_window_name)
 
+let usage_own_limit_name : Runtime_provider_usage_window.own_limit -> string = function
+  | Five_hour_extra -> "FIVE_HOUR_EXTRA"
+  | Seven_day_extra -> "SEVEN_DAY_EXTRA"
+  | Month -> "MONTH"
+  | Whole_plan -> "WHOLE_PLAN"
+  | Current -> "CURRENT"
+  | Key_credit -> "KEY_CREDIT"
+  | Session -> "SESSION"
+  | Included_credit -> "INCLUDED_CREDIT"
+  | Purchased_credit -> "PURCHASED_CREDIT"
+  | Balance -> "BALANCE"
+  | Extra_credit -> "EXTRA_CREDIT"
+  | Free_requests -> "FREE_REQUESTS"
+  | Tool_calls -> "TOOL_CALLS"
+
+let usage_own_limit_typ =
+  Schema.enum "UsageOwnLimit"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (usage_own_limit_name v) ~value:v)
+         Runtime_provider_usage_window.all_of_own_limit)
+
 let usage_window_kind_typ : (Graphql_request_context.ctx, [ `UsageWindowKind ]) Schema.abstract_typ =
   Schema.union "UsageWindowKind"
 
@@ -87,7 +109,11 @@ let usage_window_kind_as_label =
          [ Schema.field "label"
              ~typ:(Schema.non_null Schema.string)
              ~args:Arg.[]
-             ~resolve:(fun _ (label : string) -> label)
+             ~resolve:(fun _ ((label, _) : string * Runtime_provider_usage_window.own_limit option) ->
+               label)
+         ; Schema.field "limit" ~typ:usage_own_limit_typ ~args:Arg.[]
+             ~resolve:(fun _ ((_, limit) : string * Runtime_provider_usage_window.own_limit option) ->
+               limit)
          ])
 
 let usage_window_kind_as_minutes =
@@ -202,8 +228,8 @@ let usage_utilization_as_usd =
              ~resolve:(fun _ ((_, limit) : float * float option) -> limit)
          ])
 
-let usage_window_kind_of (kind : Runtime_provider_usage_window.window_kind) =
-  match kind with
+let usage_window_kind_of (window : Runtime_provider_usage_window.window) =
+  match window.kind with
   | Runtime_provider_usage_window.Five_hour ->
       usage_window_kind_as_named Uwn_five_hour
   | Runtime_provider_usage_window.Seven_day ->
@@ -212,7 +238,7 @@ let usage_window_kind_of (kind : Runtime_provider_usage_window.window_kind) =
       usage_window_kind_as_minutes
         (Runtime_provider_usage_window.Positive_minutes.to_int minutes)
   | Runtime_provider_usage_window.Provider_label label ->
-      usage_window_kind_as_label label
+      usage_window_kind_as_label (label, Runtime_provider_usage_window.own_limit window)
 
 let usage_utilization_of (u : Runtime_provider_usage_window.utilization) =
   match u with
@@ -253,9 +279,7 @@ let usage_window_typ =
           ~typ:(Schema.non_null usage_window_kind_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_provider_usage_window.recorded) ->
-            usage_window_kind_of
-              r.Runtime_provider_usage_window.window
-                .Runtime_provider_usage_window.kind)
+            usage_window_kind_of r.Runtime_provider_usage_window.window)
       ; Schema.field "utilization"
           ~typ:(Schema.non_null usage_utilization_typ)
           ~args:Arg.[]

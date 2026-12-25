@@ -494,7 +494,12 @@ type own_limit =
   | Included_credit  (** Ollama: what a credit plan includes each period. *)
   | Purchased_credit  (** Ollama. *)
   | Balance  (** The money an account has left. *)
+  | Extra_credit  (** Claude Code: credit that pays past the limits of the plan. *)
+  | Free_requests  (** OpenRouter: requests a day to its free models. *)
+  | Tool_calls  (** Z.AI: MCP and tool calls, which a model call does not spend. *)
+[@@deriving enumerate]
 
-val own_limit : string -> own_limit option
-(** Which limit a {!Provider_label} is. [None] for a word of the provider that
-    masc has no words for. *)
+val own_limit : window -> own_limit option
+(** Which limit a window with a {!Provider_label} is. [None] for a window that
+    states its length, and for a word of the provider that masc has no words
+    for. *)

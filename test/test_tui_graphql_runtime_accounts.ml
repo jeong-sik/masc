@@ -126,6 +126,20 @@ let test_live_roundtrip_via_atdgen () =
               ; utilization = U.Credit_unlimited
               ; resets_at = None
               }
+            ; { U.limit_id = None
+              ; model_group = None
+              ; kind = U.Provider_label "seven_day_overage_included"
+              ; role = U.Gates_model_calls
+              ; utilization = U.Fraction 0.2
+              ; resets_at = None
+              }
+            ; { U.limit_id = None
+              ; model_group = None
+              ; kind = U.Provider_label "a word masc does not know"
+              ; role = U.Unclassified_limit
+              ; utilization = U.Fraction 0.1
+              ; resets_at = None
+              }
             ]
         };
       let resp =
@@ -159,7 +173,7 @@ let test_live_roundtrip_via_atdgen () =
       let claude = account "tr_claude.sonnet" in
       (match claude.state with
        | Wire_account_usage.Account_reported
-           [ five_hour; ninety ] ->
+           [ five_hour; ninety; extra; unknown ] ->
            Alcotest.(check bool) "the first window is the five-hour window" true
              (five_hour.kind = Wire_account_usage.Window_five_hour);
            Alcotest.(check bool) "its utilization is the recorded fraction" true
@@ -174,8 +188,15 @@ let test_live_roundtrip_via_atdgen () =
              (ninety.kind = Wire_account_usage.Window_duration_minutes 90);
            Alcotest.(check bool) "its limit id and unlimited credit survive" true
              (ninety.limit_id = Some "extra"
-              && ninety.utilization = Wire_account_usage.Util_credit_unlimited)
-       | _ -> Alcotest.fail "expected the Claude account to carry two windows");
+              && ninety.utilization = Wire_account_usage.Util_credit_unlimited);
+           Alcotest.(check bool) "a limit masc knows arrives as its kind" true
+             (extra.kind
+              = Wire_account_usage.Window_own_limit
+                  Masc_tui_protocol.Runtime_accounts_graphql_t.Seven_day_extra);
+           Alcotest.(check bool) "one it does not know keeps the provider's word" true
+             (unknown.kind
+              = Wire_account_usage.Window_provider_label "a word masc does not know")
+       | _ -> Alcotest.fail "expected the Claude account to carry four windows");
       let codex = account "tr_codex.gpt-5.6-sol" in
       Alcotest.(check bool) "the Codex account has not reported" true
         (codex.state = Wire_account_usage.Account_not_reported_since_start);
@@ -205,6 +226,7 @@ let test_every_schema_enum_value_decodes () =
   let usage_sources = enum_values sdl "UsageSource" in
   let roles = enum_values sdl "UsageWindowRole" in
   let names = enum_values sdl "UsageWindowName" in
+  let limits = enum_values sdl "UsageOwnLimit" in
   let marks = enum_values sdl "UsageCreditMark" in
   let states = enum_values sdl "RuntimeCredentialState" in
   let standing_states = enum_values sdl "RuntimeStandingState" in
@@ -223,6 +245,13 @@ let test_every_schema_enum_value_decodes () =
   in
   let named name =
     `Assoc [ ("__typename", `String "UsageWindowKindNamed"); ("name", `String name) ]
+  in
+  let own limit =
+    `Assoc
+      [ ("__typename", `String "UsageWindowKindLabel")
+      ; ("label", `String "a word of the provider")
+      ; ("limit", `String limit)
+      ]
   in
   let mark m =
     `Assoc
@@ -248,6 +277,11 @@ let test_every_schema_enum_value_decodes () =
           window ~source:(List.hd usage_sources) ~role:(List.hd roles)
             ~kind:(named name) ~utilization:fraction)
         names
+    @ List.map
+        (fun limit ->
+          window ~source:(List.hd usage_sources) ~role:(List.hd roles)
+            ~kind:(own limit) ~utilization:fraction)
+        limits
     @ List.map
         (fun m ->
           window ~source:(List.hd usage_sources) ~role:(List.hd roles)

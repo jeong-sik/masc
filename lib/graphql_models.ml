@@ -67,6 +67,9 @@ type usage_window =
   | Included_credit
   | Purchased_credit
   | Balance
+  | Extra_credit
+  | Free_requests
+  | Tool_calls
   | Other
 [@@deriving enumerate]
 
@@ -81,6 +84,9 @@ let own_limit : Usage.own_limit -> usage_window = function
   | Included_credit -> Included_credit
   | Purchased_credit -> Purchased_credit
   | Balance -> Balance
+  | Extra_credit -> Extra_credit
+  | Free_requests -> Free_requests
+  | Tool_calls -> Tool_calls
 ;;
 
 let usage_window : Accounts.window -> usage_window * int option = function
@@ -105,6 +111,9 @@ let usage_window_name : usage_window -> string = function
   | Included_credit -> "INCLUDED_CREDIT"
   | Purchased_credit -> "PURCHASED_CREDIT"
   | Balance -> "BALANCE"
+  | Extra_credit -> "EXTRA_CREDIT"
+  | Free_requests -> "FREE_REQUESTS"
+  | Tool_calls -> "TOOL_CALLS"
   | Other -> "OTHER"
 ;;
 

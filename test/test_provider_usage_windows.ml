@@ -805,6 +805,10 @@ let test_zai_quota_limit () =
     ]
     (decoded_windows Usage.decode_zai_quota_limit ~source:"zai.quota_limit"
        zai_quota_limit_response);
+  check bool "the count of tool calls is known, whatever its length is called" true
+    (match Usage.decode_zai_quota_limit (Yojson.Safe.from_string zai_quota_limit_response) with
+     | Ok { windows; source = _ } -> List.map Usage.own_limit windows = [ Some Usage.Tool_calls; None ]
+     | Error _ -> false);
   check (list string) "same limit type with known and unknown unit codes stays distinct"
     [ "limit=CREDIT_LIMIT five_hour percent 12 resets=- role=unclassified"
     ; "limit=CREDIT_LIMIT label \"1 x unit 6\" percent 34 resets=- role=unclassified"

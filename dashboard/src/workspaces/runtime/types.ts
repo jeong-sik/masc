@@ -8,6 +8,7 @@ import { transientReadStatus } from '../../lib/http-read'
 import { isSseResponse, readSse, scheduleSseRetry } from '../../lib/sse-reader'
 import type { Result } from '../../lib/result'
 import type { AskQuestionItem } from '../work/types'
+import type { OwnLimit } from './own-limit-words'
 import {
   expectOptionalRecordArrayField,
   expectWireRecord,
@@ -63,6 +64,9 @@ export type ProviderUsageWindowKind =
   | { readonly kind: 'five_hour' }
   | { readonly kind: 'seven_day' }
   | { readonly kind: 'duration_minutes'; readonly minutes: number }
+  /** A limit that the provider names by a word of its own and masc knows. */
+  | { readonly kind: 'own_limit'; readonly limit: OwnLimit; readonly label: string }
+  /** The provider's word for one that masc does not know. */
   | { readonly kind: 'provider_label'; readonly label: string }
 
 export type RuntimeCredentialState =
@@ -1111,6 +1115,7 @@ export function windowKindLabel(kind: ProviderUsageWindowKind): string {
     case 'five_hour': return '5h'
     case 'seven_day': return '7d'
     case 'duration_minutes': return `${kind.minutes}m`
+    case 'own_limit':
     case 'provider_label': return kind.label
   }
 }

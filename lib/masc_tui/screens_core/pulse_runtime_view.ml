@@ -6,6 +6,21 @@ open Masc_tui_store
 
 (* ---------- Compact Available Runtimes · Usage & Balance Strip (h=1, surface_1) ---------- *)
 
+let own_limit_short_label : Runtime_accounts_graphql_t.own_limit -> string = function
+  | Five_hour_extra -> "5h+"
+  | Seven_day_extra -> "7d+"
+  | Month -> "30d"
+  | Whole_plan -> "plan"
+  | Current -> "now"
+  | Key_credit -> "key"
+  | Session -> "sess"
+  | Included_credit -> "incl"
+  | Purchased_credit -> "paid"
+  | Balance -> "bal"
+  | Extra_credit -> "extra"
+  | Free_requests -> "free"
+  | Tool_calls -> "tools"
+
 let pulse_window_short_label = function
   | Wire_account_usage.Window_five_hour -> "5h"
   | Wire_account_usage.Window_seven_day -> "7d"
@@ -13,14 +28,9 @@ let pulse_window_short_label = function
       if m >= 1440 && m mod 1440 = 0 then Printf.sprintf "%dd" (m / 1440)
       else if m >= 60 && m mod 60 = 0 then Printf.sprintf "%dh" (m / 60)
       else Printf.sprintf "%dm" m
-  | Wire_account_usage.Window_provider_label s -> (
-      match Wire_account_usage.classify_window_provider_label s with
-      | Wire_account_usage.Window_label_session -> "sess"
-      | Wire_account_usage.Window_label_weekly -> "7d"
-      | Wire_account_usage.Window_label_daily -> "24h"
-      | Wire_account_usage.Window_label_monthly -> "30d"
-      | Wire_account_usage.Window_label_other raw ->
-          Grapheme.truncate_to_width ~max_width:6 (String.trim raw))
+  | Wire_account_usage.Window_own_limit limit -> own_limit_short_label limit
+  | Wire_account_usage.Window_provider_label label ->
+      Grapheme.truncate_to_width ~max_width:6 (String.trim label)
 
 let pulse_is_window_stale ~now_unix (w : Wire_account_usage.usage_window) =
   match now_unix with

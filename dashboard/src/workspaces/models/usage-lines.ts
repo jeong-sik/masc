@@ -2,6 +2,7 @@
 
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
+import { OWN_LIMIT_WORDS } from '../runtime/own-limit-words'
 import type { ModelUsage } from './model-types'
 import { useModels } from './models-view'
 import { clockWords, daysAhead, say } from './words'
@@ -23,25 +24,19 @@ function lengthWords({ window, minutes }: ModelUsage): string | null {
       return Number.isInteger(hours) ? say(`${hours}시간`, `${hours} hours`) : say(`${minutes}분`, `${minutes} min`)
     }
     case 'FIVE_HOUR_EXTRA':
-      return say('5시간 추가 한도', '5-hour extra allowance')
     case 'SEVEN_DAY_EXTRA':
-      return say('7일 추가 한도', '7-day extra allowance')
     case 'MONTH':
-      return say('월간', 'Month')
     case 'WHOLE_PLAN':
-      return say('구독 전체', 'Whole plan')
     case 'CURRENT':
-      return say('현재 구간', 'Current window')
     case 'KEY_CREDIT':
-      return say('키 한도', 'Key limit')
     case 'SESSION':
-      return say('세션 한도', 'Session limit')
     case 'INCLUDED_CREDIT':
-      return say('포함된 크레딧', 'Included credit')
     case 'PURCHASED_CREDIT':
-      return say('구매한 크레딧', 'Purchased credit')
     case 'BALANCE':
-      return say('잔액', 'Balance')
+    case 'EXTRA_CREDIT':
+    case 'FREE_REQUESTS':
+    case 'TOOL_CALLS':
+      return resolveCopy(OWN_LIMIT_WORDS[window])
     case 'OTHER':
       return null
     default: {

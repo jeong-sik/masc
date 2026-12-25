@@ -174,6 +174,7 @@ export function windowDurationSec(kind: ProviderUsageWindowKind): number | null 
       return 7 * 86_400
     case 'duration_minutes':
       return Number.isFinite(kind.minutes) && kind.minutes > 0 ? Math.round(kind.minutes * 60) : null
+    case 'own_limit':
     case 'provider_label':
       return null
   }

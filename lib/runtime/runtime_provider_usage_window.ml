@@ -158,7 +158,9 @@ let optional_string ~path name fields =
 (* Named here because {!own_limit} reads them back. *)
 let claude_five_hour_extra_key = "five_hour_overage_included"
 let claude_seven_day_extra_key = "seven_day_overage_included"
+let claude_extra_credit_label = "overage credits"
 let openrouter_key_credit_label = "API key credit limit"
+let openrouter_free_requests_label = "free model requests, daily"
 let kimi_plan_label = "usage (provider resetTime)"
 let codex_credit_label = "credit balance"
 let account_credit_label = "account credit balance"
@@ -200,7 +202,7 @@ let claude_window ~path (key, json) =
 let claude_overage_retraction =
   { limit_id = None
   ; model_group = None
-  ; kind = Provider_label "overage credits"
+  ; kind = Provider_label claude_extra_credit_label
   ; role = Counts_other_use
   ; utilization = Credit_retracted
   ; resets_at = None
@@ -225,7 +227,7 @@ let claude_overage_window ~path info_fields =
       (Some
          { limit_id = None
          ; model_group = None
-         ; kind = Provider_label "overage credits"
+         ; kind = Provider_label claude_extra_credit_label
          ; role = Counts_other_use
          ; utilization = Credit_overage { in_use }
          ; resets_at
@@ -709,7 +711,7 @@ let openrouter_free_requests_window ~path fields =
       (Some
          { limit_id = None
          ; model_group = None
-         ; kind = Provider_label "free model requests, daily"
+         ; kind = Provider_label openrouter_free_requests_label
          (* Counts requests to the free models only; paid calls go on. *)
          ; role = Counts_other_use
          ; utilization = fraction_of_counts ~used ~limit
@@ -1732,16 +1734,22 @@ type own_limit =
   | Included_credit
   | Purchased_credit
   | Balance
+  | Extra_credit
+  | Free_requests
+  | Tool_calls
+[@@deriving enumerate]
 
-let own_limit label =
+let own_limit_of_label label =
   List.assoc_opt
     label
     [ claude_five_hour_extra_key, Five_hour_extra
     ; claude_seven_day_extra_key, Seven_day_extra
+    ; claude_extra_credit_label, Extra_credit
     ; opencode_go_monthly_label, Month
     ; kimi_plan_label, Whole_plan
     ; muse_current_window_key, Current
     ; openrouter_key_credit_label, Key_credit
+    ; openrouter_free_requests_label, Free_requests
     ; ollama_session_label, Session
     ; ollama_included_credit_label, Included_credit
     ; ollama_purchased_credit_label, Purchased_credit
@@ -1749,4 +1757,14 @@ let own_limit label =
     ; account_credit_label, Balance
     ; account_balance_label, Balance
     ]
+;;
+
+let own_limit window =
+  match window.kind with
+  | Five_hour | Seven_day | Duration_minutes _ -> None
+  | Provider_label label ->
+    (* The label of this one is a length in units that Z.AI does not explain. *)
+    if Option.equal String.equal window.limit_id (Some zai_time_limit)
+    then Some Tool_calls
+    else own_limit_of_label label
 ;;

@@ -15,7 +15,7 @@ import {
   type EnrichedQuotaScope,
 } from './quota-scope-view'
 import { NO_RUNTIME_LABEL, standingShortLabel } from './standing-view'
-import { windowLabelWords } from './window-label-words'
+import { OWN_LIMIT_WORDS } from './own-limit-words'
 import {
   formatCreditBalance,
   formatUsd,
@@ -277,7 +277,7 @@ export function formatRemainingPct(pct: number): string {
 
 // ── 남은 한도 (제공자 풀 + 개별 계정 단위) ──
 
-/** A window's length in words: 5시간, 7일, 90분, or the provider's label. */
+/** A window's length in words: 5시간, 7일, 90분, or the provider's own word. */
 export function windowLengthLabel(kind: ProviderUsageWindowKind): string {
   switch (kind.kind) {
     case 'five_hour':
@@ -290,15 +290,14 @@ export function windowLengthLabel(kind: ProviderUsageWindowKind): string {
       if (minutes > 0 && minutes % 60 === 0) return `${minutes / 60}시간`
       return `${minutes}분`
     }
+    case 'own_limit':
     case 'provider_label':
       return kind.label
   }
 }
 
 function windowDisplayBaseLabel(kind: ProviderUsageWindowKind): string {
-  if (kind.kind === 'provider_label') {
-    return windowLabelWords(kind.label)?.ko ?? kind.label
-  }
+  if (kind.kind === 'own_limit') return OWN_LIMIT_WORDS[kind.limit].ko
   return windowLengthLabel(kind)
 }
 
@@ -577,7 +576,7 @@ function buildAccountRow(
           kind: 'gating_pct',
           label: chipLabel,
           displayLabel,
-          isProviderLabel: window.window.kind === 'provider_label',
+          isProviderLabel: window.window.kind === 'provider_label' || window.window.kind === 'own_limit',
           remainingPct,
           spent: remainingPct <= 0,
           blockedByGroup: remainingPct > 0 && groups?.complete === true && !groups.relevant.has(window),

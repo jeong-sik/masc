@@ -187,18 +187,6 @@ let emit_capability_drop ~model_id ~field =
     ~labels:[ ("model", model_id); ("field", field) ]
 ;;
 
-let emit_cache_hit ~model_id =
-  inc_counter
-    Otel_metric_store.metric_llm_provider_cache_hits
-    ~labels:(model_labels ~model_id)
-;;
-
-let emit_cache_miss ~model_id =
-  inc_counter
-    Otel_metric_store.metric_llm_provider_cache_misses
-    ~labels:(model_labels ~model_id)
-;;
-
 let emit_request_start ~provider ~model_id =
   inc_counter
     Otel_metric_store.metric_llm_provider_requests_started
@@ -305,9 +293,7 @@ let emit_streaming_chunk ~provider ~model_id ~chunk_index ~inter_chunk_ms =
 
 let make_sink () : Metrics.t =
   { Metrics.
-    on_cache_hit = emit_cache_hit
-  ; on_cache_miss = emit_cache_miss
-  ; on_request_start = emit_request_start
+    on_request_start = emit_request_start
   ; on_request_end =
       (fun ~provider ~model_id ~latency_ms ->
         match latency_ms with

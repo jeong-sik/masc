@@ -18,8 +18,6 @@ val emit_request_latency
   -> unit
   -> unit
 
-val emit_cache_hit : model_id:string -> unit
-
 (** Compatibility entry point for errors without a provider. Use
     [(make_sink ()).on_error] to record a known provider. *)
 val emit_error

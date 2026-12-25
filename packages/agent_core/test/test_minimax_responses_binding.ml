@@ -26,8 +26,6 @@ let config model =
     ~base_url:entry.base_url ~request_path:entry.request_path ~max_tokens:128 ()
 let restored config response =
   let response = Complete_common.patch_telemetry response ~config None in
-  let response = match Cache.response_of_json (Cache.response_to_json response) with
-    | Some response -> response | None -> Alcotest.fail "response cache rejected native source" in
   let message = match assistant_message_of_response response with
     | Ok message -> message | Error error -> Alcotest.fail (show_assistant_message_error error) in
   let media_store = Agent_core.History.Memory_store.create () in

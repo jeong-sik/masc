@@ -5,7 +5,7 @@
 
     @since 0.46.0  Sync completion
     @since 0.53.0  Streaming
-    @since 0.54.0  Optional cache + metrics hooks *)
+    @since 0.54.0  Optional metrics hooks *)
 
 open Complete_common
 open Complete_sync
@@ -198,7 +198,6 @@ let complete_prepared_sync
       ?(transport : Llm_transport.t option)
       ~(prepared : Prepared_completion_request.t)
       ?(model_identity = Configured_model_fallback)
-      ?(cache : Cache.t option)
       ?(connection_cache : Http_connection.cache option)
       ?(metrics : Metrics.t option)
       ?body_timeout_s
@@ -208,7 +207,6 @@ let complete_prepared_sync
       ?admitted_body
       ()
   =
-  let cache = match model_identity with Reported_model -> None | Configured_model_fallback -> cache in
   let request = Prepared_completion_request.request prepared in
   let request =
     match request_wire_observer with
@@ -245,208 +243,126 @@ let complete_prepared_sync
               ~clock
               call_bound))
   in
-  (* An injected transport owns its request projection and has no stable HTTP
-     body identity here. A refreshable credential has no stable account
-     identity in this config. Neither may reuse this response cache. *)
-  let cache =
-    match transport, config.credential_source with
-    | None, Provider_config.Static_credential -> cache
-    | Some _, _ | None, Provider_config.Refreshable_credential _ -> None
-  in
-  let preflight =
-    Result.bind preflight (fun (body_deadline, call_window) ->
-      match cache with
-      | None -> Ok (body_deadline, call_window, admitted_body, None)
-      | Some _ ->
-        let body =
-          match admitted_body with
-          | Some body -> Ok body
-          | None ->
-            Prepared_completion_request.admit_serialized_body ~stream:false prepared
-            |> Result.map Prepared_completion_request.serialized_admitted_body
-        in
-        Result.map (fun (body : Prepared_completion_request.admitted_body) ->
-          let serialized = Prepared_completion_request.admitted_body_request body in
-          let key = Cache.http_request_fingerprint
-              ~config ~messages ~tools
-              ~http_codec:serialized.http_codec ~body:serialized.body () in
-          body_deadline, call_window, Some body, Some key) body)
-  in
   match preflight with
   | Error err -> preserve_prepared_body ~transport ~admitted_body
       ~unobserved:Completion_outcome.before_serialization (Error err)
-  | Ok (body_deadline, call_window, admitted_body, cache_key) ->
+  | Ok (body_deadline, call_window) ->
     let m = request_metrics metrics in
-    let model_id = config.model_id in
-    (* Reuse both the admitted body and its key for lookup, dispatch and store. *)
-    let cached =
-      match cache, cache_key, admitted_body with
-      | Some c, Some key, Some body ->
-        (match c.get ~key with
-         | Some json ->
-           (match Cache.response_of_json json with
-            | Some resp ->
-              Metrics.deliver (fun () -> m.on_cache_hit ~model_id);
-              (* A hit replays the original call's telemetry, but its
-                 latency fields describe a network round trip this call
-                 never made. Clear them so latency consumers do not bill
-                 the hit as a slow call; the stored entry keeps the
-                 original numbers for provenance. The gateway-reported
-                 spend is the same kind of fact: the original request spent
-                 it, this hit spent nothing, so a ledger that sums it would
-                 count the one request twice. *)
-              let telemetry =
-                Option.map
-                  (fun t ->
-                     { t with
-                       Types.request_latency_ms = None
-                     ; Types.ttfrc_ms = None
-                     ; Types.prefill_ms = None
-                     ; Types.reported_gateway_spend = None
-                     })
-                  resp.Types.telemetry
-              in
-              Some (Ok { resp with Types.telemetry },
-                Prepared_completion_request.admitted_body_request body)
-            | None ->
-              Metrics.deliver (fun () -> m.on_cache_miss ~model_id);
-              None)
-         | None ->
-           Metrics.deliver (fun () -> m.on_cache_miss ~model_id);
-           None)
-      | _, _, _ -> None
-    in
-    (match cached with
-     | Some (result, request) ->
-       Completion_outcome.cache_reused ~request (ensure_nonempty_completion result)
-     | None ->
-       let finish = start_completion ~metrics:m ~model_identity ~request_stream:false request in
-       let on_http_status, with_status_delivery = deferred_sync_status m in
-       let dispatch () =
-         match transport with
-         | Some t ->
-           let run_transport () =
-             t.invoke_sync
-               { request with
-                 admitted_http_body = admitted_body
-               ; observe_http_status = Some on_http_status
-               }
-           in
-           (match body_deadline with
-            | Http_client.Unbounded ->
-              Http_client.with_explicit_deadline body_deadline run_transport
-            | Http_client.Bounded (clock, timeout_s) ->
-              (match
-                 Under_deadline.run clock timeout_s run_transport
-               with
-               | Ok result -> result
-               | Error `Timeout ->
-                 Completion_outcome.interrupted_unobserved
-                   { Llm_transport.response =
-                     Error
-                       (Http_error.TimeoutError
-                          { message =
-                              Printf.sprintf
-                                "body_timeout_s deadline exceeded after %.17gs \
-                                 (Complete.complete injected sync transport)"
-                                timeout_s
-                          ; phase = Http_error.Non_streaming_body
-                          })
-                 ; latency_ms = None
-                 }))
-         | None ->
-             complete_http
-               ~sw
-               ~net
-               ?clock
-               ~on_http_status
-               ?body_timeout_s
-               ?connection_cache
-               ?capture_id:request.capture_id
-               ?request_wire_observer:request.request_wire_observer
-               ?admitted_body
-               ~config
-               ~messages
-               ~tools
-               ()
-             |> Completion_outcome.map_result (fun (response, latency_ms) ->
-                  { Llm_transport.response; latency_ms })
-       in
-       let admitted_dispatch () =
-         (* The permit spans the full provider round-trip; cache hits above
-            never take one. Waiting for a permit is queueing, not part of the
-            provider interaction, so body_timeout_s does not cover it.
-            call_timeout_s is the caller's bound on the whole call: it ends a
-            wait for the permit as [Queue], and bounds the round trip with
-            what the wait left, as [Non_streaming_body]. A declared
-            body_timeout_s still arms inside it, so the narrower bound fires
-            and names its own knob. *)
-         match call_window with
-         | Deadline_window.Unbounded ->
-           Provider_admission.with_admission ~config dispatch
-         | Deadline_window.Bounded
-             { clock = call_clock; timeout_s = call_timeout_s; deadline_at } ->
-           let call_deadline_exceeded ~wrap ~phase ~stage =
-             wrap { Llm_transport.response =
-                 Error
-                   (Http_error.TimeoutError
-                      { message =
-                          Printf.sprintf
-                            "call_timeout_s deadline exceeded after %.17gs %s (Complete.complete)"
-                            call_timeout_s
-                            stage
-                      ; phase
-                      })
-             ; latency_ms = None
-             }
-           in
+    let finish = start_completion ~metrics:m ~model_identity ~request_stream:false request in
+    let on_http_status, with_status_delivery = deferred_sync_status m in
+    let dispatch () =
+      match transport with
+      | Some t ->
+        let run_transport () =
+          t.invoke_sync
+            { request with
+              admitted_http_body = admitted_body
+            ; observe_http_status = Some on_http_status
+            }
+        in
+        (match body_deadline with
+         | Http_client.Unbounded ->
+           Http_client.with_explicit_deadline body_deadline run_transport
+         | Http_client.Bounded (clock, timeout_s) ->
            (match
-              Provider_admission.with_admission_and_work_until
-                ?wait:permit_wait
-                ~clock:call_clock
-                ~deadline_at
-                ~config
-                dispatch
+              Under_deadline.run clock timeout_s run_transport
             with
-            | Ok transport_result -> transport_result
-            | Error Provider_admission.Permit_wait_expired ->
-              call_deadline_exceeded
-                ~wrap:(preserve_prepared_body ~transport ~admitted_body
-                  ~unobserved:Completion_outcome.before_serialization)
-                ~phase:Http_error.Queue
-                ~stage:"before a provider admission permit was granted"
-            | Error Provider_admission.Permit_granted_as_deadline_passed ->
-              (* Nothing was sent, and the permit went straight back. Still
-                 the queue phase, said as what happened. *)
-              call_deadline_exceeded
-                ~wrap:(preserve_prepared_body ~transport ~admitted_body
-                  ~unobserved:Completion_outcome.before_serialization)
-                ~phase:Http_error.Queue
-                ~stage:"with a provider admission permit granted as the deadline passed"
-            | Error Provider_admission.Work_expired ->
-              call_deadline_exceeded
-                ~wrap:(preserve_prepared_body ~transport ~admitted_body
-                  ~unobserved:Completion_outcome.interrupted_unobserved)
-                ~phase:Http_error.Non_streaming_body
-                ~stage:"during the provider round trip")
-       in
-       let transport_outcome = with_status_delivery admitted_dispatch in
-       Completion_outcome.map_result
-         (fun { Llm_transport.response; latency_ms } ->
-           let result = finish ~latency_ms response in
-           (match result, cache, cache_key with
-            | Ok resp, Some c, Some key ->
-              let json = Cache.response_to_json resp in
-              (try c.set ~key ~ttl_sec:Constants.Cache.default_ttl_sec json with
-               | (Eio.Io _ | Sys_error _) as exn ->
-                 Diag.warn
-                   "complete"
-                   "cache set failed for key %s: %s"
-                   key
-                   (Printexc.to_string exn))
-            | Error _, _, _ | Ok _, None, _ | Ok _, Some _, None -> ());
-           result)
-         transport_outcome)
+            | Ok result -> result
+            | Error `Timeout ->
+              Completion_outcome.interrupted_unobserved
+                { Llm_transport.response =
+                  Error
+                    (Http_error.TimeoutError
+                       { message =
+                           Printf.sprintf
+                             "body_timeout_s deadline exceeded after %.17gs \
+                              (Complete.complete injected sync transport)"
+                             timeout_s
+                       ; phase = Http_error.Non_streaming_body
+                       })
+              ; latency_ms = None
+              }))
+      | None ->
+          complete_http
+            ~sw
+            ~net
+            ?clock
+            ~on_http_status
+            ?body_timeout_s
+            ?connection_cache
+            ?capture_id:request.capture_id
+            ?request_wire_observer:request.request_wire_observer
+            ?admitted_body
+            ~config
+            ~messages
+            ~tools
+            ()
+          |> Completion_outcome.map_result (fun (response, latency_ms) ->
+               { Llm_transport.response; latency_ms })
+    in
+    let admitted_dispatch () =
+      (* The permit spans the full provider round-trip.
+         Waiting for a permit is queueing, not part of the
+         provider interaction, so body_timeout_s does not cover it.
+         call_timeout_s is the caller's bound on the whole call: it ends a
+         wait for the permit as [Queue], and bounds the round trip with
+         what the wait left, as [Non_streaming_body]. A declared
+         body_timeout_s still arms inside it, so the narrower bound fires
+         and names its own knob. *)
+      match call_window with
+      | Deadline_window.Unbounded ->
+        Provider_admission.with_admission ~config dispatch
+      | Deadline_window.Bounded
+          { clock = call_clock; timeout_s = call_timeout_s; deadline_at } ->
+        let call_deadline_exceeded ~wrap ~phase ~stage =
+          wrap { Llm_transport.response =
+              Error
+                (Http_error.TimeoutError
+                   { message =
+                       Printf.sprintf
+                         "call_timeout_s deadline exceeded after %.17gs %s (Complete.complete)"
+                         call_timeout_s
+                         stage
+                   ; phase
+                   })
+          ; latency_ms = None
+          }
+        in
+        (match
+           Provider_admission.with_admission_and_work_until
+             ?wait:permit_wait
+             ~clock:call_clock
+             ~deadline_at
+             ~config
+             dispatch
+         with
+         | Ok transport_result -> transport_result
+         | Error Provider_admission.Permit_wait_expired ->
+           call_deadline_exceeded
+             ~wrap:(preserve_prepared_body ~transport ~admitted_body
+               ~unobserved:Completion_outcome.before_serialization)
+             ~phase:Http_error.Queue
+             ~stage:"before a provider admission permit was granted"
+         | Error Provider_admission.Permit_granted_as_deadline_passed ->
+           (* Nothing was sent, and the permit went straight back. Still
+              the queue phase, said as what happened. *)
+           call_deadline_exceeded
+             ~wrap:(preserve_prepared_body ~transport ~admitted_body
+               ~unobserved:Completion_outcome.before_serialization)
+             ~phase:Http_error.Queue
+             ~stage:"with a provider admission permit granted as the deadline passed"
+         | Error Provider_admission.Work_expired ->
+           call_deadline_exceeded
+             ~wrap:(preserve_prepared_body ~transport ~admitted_body
+               ~unobserved:Completion_outcome.interrupted_unobserved)
+             ~phase:Http_error.Non_streaming_body
+             ~stage:"during the provider round trip")
+    in
+    let transport_outcome = with_status_delivery admitted_dispatch in
+    Completion_outcome.map_result
+      (fun { Llm_transport.response; latency_ms } ->
+        finish ~latency_ms response)
+      transport_outcome
 ;;
 
 let complete
@@ -459,7 +375,6 @@ let complete
       ?(tools = [])
       ?(trace_context = [])
       ?model_identity
-      ?cache
       ?connection_cache
       ?metrics
       ?body_timeout_s
@@ -476,7 +391,6 @@ let complete
     ?transport
     ~prepared
     ?model_identity
-    ?cache
     ?connection_cache
     ?metrics
     ?body_timeout_s
@@ -491,7 +405,6 @@ let complete_admitted
       ?clock
       ?transport
       admitted
-      ?cache
       ?connection_cache
       ?metrics
       ?body_timeout_s
@@ -508,7 +421,6 @@ let complete_admitted
     ?transport
     ~prepared:(Prepared_completion_request.admitted_request admitted)
     ?admitted_body
-    ?cache
     ?connection_cache
     ?metrics
     ?body_timeout_s
@@ -524,7 +436,6 @@ let complete_serialized
       ?clock
       ?transport
       serialized
-      ?cache
       ?connection_cache
       ?metrics
       ?body_timeout_s
@@ -540,7 +451,6 @@ let complete_serialized
     ?transport
     ~prepared:(Prepared_completion_request.serialized_request serialized)
     ~admitted_body:(Prepared_completion_request.serialized_admitted_body serialized)
-    ?cache
     ?connection_cache
     ?metrics
     ?body_timeout_s

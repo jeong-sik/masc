@@ -21,16 +21,12 @@ let test_complete_metrics () =
     @@ fun sw ->
     let url = start_mock_server ~sw ~net:env#net (anthropic_response "metrics test") in
     let config = make_config url in
-    let hit_count = ref 0 in
-    let miss_count = ref 0 in
     let start_count = ref 0 in
     let end_count = ref 0 in
     let status_calls = ref [] in
     let metrics : Metrics.t =
       { Metrics.noop with
-        on_cache_hit = (fun ~model_id:_ -> incr hit_count)
-      ; on_cache_miss = (fun ~model_id:_ -> incr miss_count)
-      ; on_request_start = (fun ~provider:_ ~model_id:_ -> incr start_count)
+        on_request_start = (fun ~provider:_ ~model_id:_ -> incr start_count)
       ; on_request_end = (fun ~provider:_ ~model_id:_ ~latency_ms:_ -> incr end_count)
       ; on_error = (fun ~provider:_ ~model_id:_ ~message:_ ~reason:_ -> ())
       ; on_http_status =
@@ -38,13 +34,10 @@ let test_complete_metrics () =
             status_calls := (provider, model_id, status) :: !status_calls)
       }
     in
-    (* No cache provided → on_cache_miss not called *)
     match (Complete.complete ~sw ~net:env#net ~config ~messages ~metrics ()).Llm_provider.Completion_outcome.result with
     | Ok _ ->
-      check int "no cache = no miss" 0 !miss_count;
       check int "start" 1 !start_count;
       check int "end" 1 !end_count;
-      check int "no hit" 0 !hit_count;
       (* on_http_status fired once with the actual 200 code *)
       check int "status callback count" 1 (List.length !status_calls);
       (match !status_calls with
@@ -110,9 +103,7 @@ let test_complete_error_metrics () =
     let status_calls = ref [] in
     let metrics : Metrics.t =
       { Metrics.noop with
-        on_cache_hit = (fun ~model_id:_ -> ())
-      ; on_cache_miss = (fun ~model_id:_ -> ())
-      ; on_request_start = (fun ~provider:_ ~model_id:_ -> ())
+        on_request_start = (fun ~provider:_ ~model_id:_ -> ())
       ; on_request_end = (fun ~provider:_ ~model_id:_ ~latency_ms:_ -> ())
       ; on_error = (fun ~provider:_ ~model_id:_ ~message:_ ~reason:_ -> incr error_count)
       ; on_http_status =
@@ -302,7 +293,6 @@ let test_custom_transport_explicit_status () =
 
 let test_metrics_global_callbacks () =
   let previous = Metrics.get_global () in
-  previous.on_cache_hit ~model_id:"m";
   previous.on_request_end ~provider:"openai" ~model_id:"m" ~latency_ms:(Some 1);
   previous.on_http_status ~provider:"ollama" ~model_id:"m" ~status:200;
   let statuses = ref [] in

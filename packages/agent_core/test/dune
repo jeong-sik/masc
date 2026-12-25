@@ -122,7 +122,6 @@
   test_initial_messages
   test_injection
   test_integration
-  test_llm_cache
   test_llm_provider_error
   test_log
   test_mcp
@@ -220,7 +219,6 @@
   test_initial_messages
   test_injection
   test_integration
-  test_llm_cache
   test_llm_provider_error
   test_log
   test_mcp
@@ -475,7 +473,6 @@
  (name test_complete_http)
  (modules
    test_complete_http
-   test_complete_http_cache
    test_complete_http_deadlines
    test_complete_http_evidence
    test_complete_http_fixture

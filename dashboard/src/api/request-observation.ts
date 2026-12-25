@@ -11,7 +11,7 @@ type Receipt = {
 type Serialized = { output_token_receipt: Receipt; body_bytes: number; body_sha256: string }
 export type RequestProvenance =
   | { state: 'not_serialized' | 'external_unobserved' | 'interrupted_unobserved'; request: null }
-  | { state: 'serialized' | 'cache_reused'; request: Serialized }
+  | { state: 'serialized'; request: Serialized }
 export type ProviderRequest = { node_id: string; turn: number; ordinal: number; provenance: RequestProvenance | null }
 export type RequestObservation = {
   runtime_profile: string
@@ -48,7 +48,7 @@ function provenance(raw: unknown): RequestProvenance | null {
   switch (raw.state) {
     case 'not_serialized': case 'external_unobserved': case 'interrupted_unobserved':
       return raw.request === null ? { state: raw.state, request: null } : null
-    case 'serialized': case 'cache_reused': {
+    case 'serialized': {
       const request = raw.request
       if (!isRecord(request) || !exact(request, ['output_token_receipt','body_bytes','body_sha256'])) return null
       const decision = receipt(request.output_token_receipt)

@@ -1118,40 +1118,6 @@ let test_complete_injected_transport_inner_timeout_is_not_relabelled () =
   check int "inner timeout transport call count" 1 !calls
 ;;
 
-let test_complete_deadline_preflight_precedes_cache_hit () =
-  Eio_main.run
-  @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
-  let cache_reads = ref 0 in
-  let observations = ref 0 in
-  let response = mock_transport_response "cached" in
-  let cache : Cache.t =
-    { get =
-        (fun ~key:_ ->
-          incr cache_reads;
-          Some (Cache.response_to_json response))
-    ; set = (fun ~key:_ ~ttl_sec:_ _ -> ())
-    }
-  in
-  match
-    (Complete.complete
-      ~sw
-      ~net:env#net
-      ~config:(make_config "")
-      ~messages
-      ~cache
-      ~body_timeout_s:1.0
-      ~request_wire_observer:(fun _ -> incr observations; Ok ())
-      ()).Llm_provider.Completion_outcome.result
-  with
-  | Error (Http_error.AcceptRejected _) ->
-    check int "deadline preflight precedes cache lookup" 0 !cache_reads;
-    check int "deadline preflight precedes dispatch observation" 0 !observations
-  | Ok _ -> fail "cache hit silently bypassed invalid deadline contract"
-  | Error _ -> fail "cache preflight returned the wrong typed error"
-;;
-
 let suites =
   [ ( "request deadlines"
     , [ test_case
@@ -1198,10 +1164,6 @@ let suites =
             "injected transport inner timeout is not relabelled"
             `Quick
             test_complete_injected_transport_inner_timeout_is_not_relabelled
-      ; test_case
-            "deadline preflight precedes cache hit"
-            `Quick
-            test_complete_deadline_preflight_precedes_cache_hit
       ] )
   ; ( "stream deadlines"
     , [ test_case

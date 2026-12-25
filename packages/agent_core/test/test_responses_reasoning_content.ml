@@ -1,4 +1,4 @@
-(** Public Responses output → cache → assistant → checkpoint → request.
+(** Public Responses output → assistant → checkpoint → request.
     Synthetic wire fixtures establish no MiniMax activation or HTTP behavior. *)
 open Llm_provider
 open Types
@@ -33,10 +33,6 @@ let parse items =
   | Error {detail;_} -> Alcotest.fail detail
 let restored_assistant ?(config=config) response =
   let response = Complete_common.patch_telemetry response ~config None in
-  let response = Cache.response_to_json response |> Yojson.Safe.to_string
-    |> Yojson.Safe.from_string |> Cache.response_of_json in
-  let response = match response with Some response -> response
-    | None -> Alcotest.fail "actual response cache rejected valid evidence" in
   let message = match assistant_message_of_response response with
     | Ok message -> message | Error error -> Alcotest.fail (show_assistant_message_error error) in
   let media_store = Agent_core.History.Memory_store.create () in

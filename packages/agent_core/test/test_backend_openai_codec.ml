@@ -610,10 +610,6 @@ let test_minimax_native_catalog_replay_for_model model_id =
   in
   let assistant response =
     let response = Complete_common.patch_telemetry response ~config None in
-    let response = Cache.response_to_json response |> Yojson.Safe.to_string
-      |> Yojson.Safe.from_string |> Cache.response_of_json in
-    let response = match response with Some response -> response
-      | None -> Alcotest.fail "MiniMax response cache round-trip failed" in
     match assistant_message_of_response response with
     | Ok message -> message
     | Error error -> Alcotest.fail (show_assistant_message_error error)

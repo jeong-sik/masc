@@ -33,9 +33,7 @@ type token_usage =
   }
 
 type t =
-  { on_cache_hit : model_id:string -> unit
-  ; on_cache_miss : model_id:string -> unit
-  ; on_request_start : provider:string -> model_id:string -> unit
+  { on_request_start : provider:string -> model_id:string -> unit
   ; on_request_end : provider:string -> model_id:string -> latency_ms:int option -> unit
   ; on_error :
       provider:string -> model_id:string -> message:string -> reason:error_reason -> unit
@@ -81,9 +79,7 @@ let report_token_usage
 ;;
 
 let noop =
-  { on_cache_hit = (fun ~model_id:_ -> ())
-  ; on_cache_miss = (fun ~model_id:_ -> ())
-  ; on_request_start = (fun ~provider:_ ~model_id:_ -> ())
+  { on_request_start = (fun ~provider:_ ~model_id:_ -> ())
   ; on_request_end = (fun ~provider:_ ~model_id:_ ~latency_ms:_ -> ())
   ; on_error = (fun ~provider:_ ~model_id:_ ~message:_ ~reason:_ -> ())
   ; on_http_status = (fun ~provider:_ ~model_id:_ ~status:_ -> ())

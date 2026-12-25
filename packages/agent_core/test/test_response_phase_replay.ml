@@ -295,21 +295,6 @@ let encrypted_reasoning_long_id_stays_within_the_error_budget () =
   | Ok _ -> Alcotest.fail "changed ciphertext under a long id was accepted"
 end
 
-let cache_roundtrip () =
-  let input=[Sync.item ~phase:(`String "commentary") ["checking"];
-             Sync.item ~phase:(`String "final_answer") ["one";"two"]] in
-  let response=Sync.parse(Sync.response input) in
-  let cached=Cache.response_to_json response in
-  let restored=match Cache.response_of_json cached with Some response->response
-    | None->Alcotest.fail "valid native output cache entry rejected" in
-  let message=match assistant_message_of_response restored with Ok message->message
-    | Error error->Alcotest.fail(show_assistant_message_error error) in
-  Alcotest.(check bool) "public cache retains native grouping" true
-    (Sync.equal_items (replay_input_items message) input);
-  let corrupt={response with content=[Text "shortened"]} in
-  Alcotest.(check bool) "invalid grouping is a miss" true
-    (Option.is_none(Cache.response_of_json(Cache.response_to_json corrupt)))
-
 let chat_control () =
   let wire={|{"id":"chat","model":"gpt-5.5","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"answer"}}]}|} in
   let response=match Backend_openai_parse.parse_openai_response_result wire with
@@ -364,7 +349,6 @@ let () = Alcotest.run "provider replay conformance" [
   Alcotest.test_case "tool ordering" `Quick Sync.tool_order;
   Alcotest.test_case "telemetry roundtrip" `Quick Sync.telemetry_roundtrip;
   Alcotest.test_case "manual phase control" `Quick Sync.legacy;
-  Alcotest.test_case "public response cache" `Quick cache_roundtrip;
   Alcotest.test_case "Chat control" `Quick chat_control;
   Alcotest.test_case "reasoning without its following item" `Quick reasoning_without_its_following_item];
  "stream",[

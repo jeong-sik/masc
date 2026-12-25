@@ -57,7 +57,7 @@ let reply_request ~provider_turn ~(wire : Llm_provider.Request_wire_observer.obs
              && String.equal request.body_sha256 wire.body_sha256
           then Some { node_id; provider_turn; wire }
           else None
-        | Some (Not_serialized | Cache_reused _ | External_unobserved | Interrupted_unobserved)
+        | Some (Not_serialized | External_unobserved | Interrupted_unobserved)
         | None -> None)
      | [] | _ :: _ :: _ -> None)
   | Not_dispatched | No_durable_scope | No_matching_call | Read_failed _ -> None

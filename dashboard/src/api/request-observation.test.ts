@@ -9,8 +9,6 @@ const row = {runtime_profile:'native.fixture',attempt:0,evidence:{status:'record
 describe('persisted request observation boundary', () => {
   it('retains exact requested/effective values and owning occurrence', () => {
     expect(decodeRequestObservations([row])).toEqual([row])
-    const cached = structuredClone(row); cached.evidence.requests[0]!.provenance.state = 'cache_reused'
-    expect(decodeRequestObservations([cached])).toEqual([cached])
   })
   it('keeps no snapshot distinct from a returned non-serialization fact', () => {
     const absent = {...row,evidence:{...row.evidence,requests:[{node_id:'node-1',turn:0,ordinal:0,provenance:null}]}}

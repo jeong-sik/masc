@@ -10,7 +10,6 @@ let () =
        ; Test_complete_http_requests.suites
        ; Test_complete_http_refusals.suites
        ; Test_complete_http_deadlines.suites
-       ; Test_complete_http_cache.suites
        ; Test_complete_http_metrics.suites
        ; Test_complete_http_streams.suites
        ; Test_complete_http_usage.suites

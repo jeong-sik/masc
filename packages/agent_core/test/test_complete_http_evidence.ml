@@ -68,7 +68,6 @@ let test_native_completion_outcome ?(public = false) ~via_transport () =
           let body = match !captured with Some body -> body
             | None -> fail "peer did not receive the generation body" in
           match provenance with
-          | Completion_outcome.Cache_reused _
           | Completion_outcome.Not_serialized
           | Completion_outcome.External_unobserved
           | Completion_outcome.Interrupted_unobserved -> fail "serialized evidence was lost"
@@ -136,7 +135,6 @@ let test_request_digest_is_computed_once_for_observation_and_provenance () =
         let observed = match !observed with Some observation -> observation
           | None -> fail "the serialization was not observed" in
         match provenance with
-        | Completion_outcome.Cache_reused _
         | Completion_outcome.Not_serialized
         | Completion_outcome.External_unobserved
         | Completion_outcome.Interrupted_unobserved -> fail "serialized evidence was lost"
@@ -162,7 +160,6 @@ let test_custom_transport_outcome () =
   let stream = transport.invoke_stream ~on_event:(fun _ -> ()) request in
   let check_unobserved = function
     | Completion_outcome.External_unobserved -> ()
-    | Completion_outcome.Cache_reused _
     | Completion_outcome.Not_serialized | Completion_outcome.Serialized _
     | Completion_outcome.Interrupted_unobserved ->
       fail "custom callback invented a native serialization fact"
@@ -179,7 +176,6 @@ let test_native_completion_before_serialization () =
       ~model_id:"receipt-required-missing" ~base_url:"http://127.0.0.1:1" () in
   let check_provenance = function
     | Completion_outcome.Not_serialized -> ()
-    | Completion_outcome.Cache_reused _
     | Completion_outcome.Serialized _
     | Completion_outcome.External_unobserved
     | Completion_outcome.Interrupted_unobserved -> fail "failed serializer invented a receipt"
@@ -210,7 +206,7 @@ let test_public_unobserved_and_preflight () =
     (match outcome.request_provenance with
      | Completion_outcome.External_unobserved -> ()
      | Completion_outcome.Not_serialized | Completion_outcome.Serialized _
-     | Completion_outcome.Cache_reused _ | Completion_outcome.Interrupted_unobserved ->
+     | Completion_outcome.Interrupted_unobserved ->
        fail "public custom path invented a native receipt");
     match outcome.result with Ok _ -> () | Error _ -> fail "custom success lost")
     [false; true];
@@ -223,7 +219,7 @@ let test_public_unobserved_and_preflight () =
     else Complete.complete ~sw ~net:env#net ~config:missing ~messages () in
     (match outcome.request_provenance with
      | Completion_outcome.Not_serialized -> ()
-     | Completion_outcome.Serialized _ | Completion_outcome.Cache_reused _
+     | Completion_outcome.Serialized _
      | Completion_outcome.External_unobserved | Completion_outcome.Interrupted_unobserved ->
        fail "public rejection invented a receipt");
     match outcome.result with
@@ -252,7 +248,7 @@ let test_prepared_rejection_retains_serialization () =
     | Completion_outcome.Serialized request ->
       check bool "prepared serialization survives a pre-dispatch rejection" true
         (request.body_bytes > 0)
-    | Completion_outcome.Not_serialized | Completion_outcome.Cache_reused _
+    | Completion_outcome.Not_serialized
     | Completion_outcome.External_unobserved | Completion_outcome.Interrupted_unobserved ->
       fail "pre-dispatch rejection discarded an existing serialized artifact")
     [false; true]
@@ -274,7 +270,7 @@ let test_prepared_wrong_mode_retains_serialization () =
      | Error _ | Ok _ -> fail "wrong streaming shape must reject before dispatch");
     match outcome.request_provenance with
     | Completion_outcome.Serialized _ -> ()
-    | Completion_outcome.Not_serialized | Completion_outcome.Cache_reused _
+    | Completion_outcome.Not_serialized
     | Completion_outcome.External_unobserved | Completion_outcome.Interrupted_unobserved ->
       fail "wrong mode rejection discarded the supplied serialization") [false; true]
 ;;
@@ -393,7 +389,7 @@ let test_prepared_work_timeout_retains_serialization () =
          | None -> fail "deadline moved before peer received the request" in
        check string "interruption preserves known peer body"
          (Agent_core_sha256.hex body) request.body_sha256
-     | Completion_outcome.Not_serialized | Completion_outcome.Cache_reused _
+     | Completion_outcome.Not_serialized
      | Completion_outcome.External_unobserved | Completion_outcome.Interrupted_unobserved ->
        fail "work timeout discarded known prepared serialization");
     Eio.Switch.fail sw Exit

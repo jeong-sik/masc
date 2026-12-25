@@ -163,6 +163,12 @@ class InstallerAndCliTests(unittest.TestCase):
                     pending.extend(found[:1] if found[0].is_file() else [path for path in found[1:] if path.is_file()])
         self.assertEqual({path.relative_to(ADDONS_DIR) for path in reached - shipped}, set())
 
+    def test_package_names_the_reads_of_its_worker(self):
+        from worker import READ_TOOLS
+
+        tools = tomllib.loads((RADIO_DIR / "lane.toml").read_text(encoding="utf-8"))["world"]["tools"]
+        self.assertEqual(set(tools["read_tools"]), READ_TOOLS & set(tools["export"]))
+
     def test_installer_stages_multichannel_package_and_patchbay_cables(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "ws"

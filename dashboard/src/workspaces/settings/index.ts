@@ -134,13 +134,14 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const pageId = settingsPageOf(props.route)?.id ?? null
 
   // What is typed belongs to the page it was typed on, so another page starts with an empty box.
-  // An address may carry the words of a search. It speaks until a person types.
-  const asked = routeQuery.q ?? ''
+  // An address may carry the words of a search. It speaks until a person types, and its words leave with it: the way
+  // back to an address without them clears the box, where typed words stay. Only an admin has the box.
+  const asked = adminLocked ? '' : routeQuery.q ?? ''
   const [search, setSearch] = useState<{ readonly page: SettingsPageId | null; readonly text: string }>({ page: pageId, text: asked })
   const [lastAsked, setLastAsked] = useState(asked)
   if (lastAsked !== asked) {
     setLastAsked(asked)
-    if (asked !== '') setSearch({ page: pageId, text: asked })
+    if (asked !== '' || search.text === lastAsked) setSearch({ page: pageId, text: asked })
   }
   const searchQuery = search.page === pageId ? search.text : ''
   const setSearchQuery = (text: string) => {

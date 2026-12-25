@@ -1082,6 +1082,11 @@ describe('workspaces/settings', () => {
     // The same words asked for again from the command box are searched again.
     act(() => { navigate(settingsSearchPath('level server')) })
     expect(rows()).toEqual(['server.log_level'])
+
+    // The way back leaves the search with its address.
+    act(() => { navigate('/settings') })
+    expect(box().value).toBe('')
+    expect(rows()).not.toEqual(['server.log_level'])
   })
 
   // The settings open on a list of pages with the changed values under each. A changed value opens on its own page with focus

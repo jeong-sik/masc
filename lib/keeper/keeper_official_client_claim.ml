@@ -113,6 +113,13 @@ let fails_as t failure =
   | Write_refused -> ()
 ;;
 
+let before_dispatch t = function
+  | Ok _ as ready -> ready
+  | Error _ as failed ->
+    fails_as t (Transient Pre_dispatch_failed);
+    failed
+;;
+
 let untouched t =
   (* With nothing stored there is nothing to put back, and a release at least
      notes the failure. *)

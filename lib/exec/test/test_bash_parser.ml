@@ -216,8 +216,76 @@ let test_multiple_env_prefixes_preserve_order () =
     assert
       (s.env
        = [ "A", Shell_ir.Lit ("1", Shell_ir.default_meta)
-         ; "B", Shell_ir.Lit ("two words", { Shell_ir.default_meta with quoted = true })
+         ; "B", Shell_ir.Lit ("two words", { Shell_ir.default_meta with quoted_from = Some 0 })
          ])
+  | _ -> assert false
+
+(* The name and the [=] of an assignment stand outside quotes, as in the shell.
+   A line without an assignment names the whole word as its program, or is not
+   read at all when the word comes in more than one piece. *)
+let test_a_quoted_name_or_equals_is_no_assignment () =
+  let program_of line =
+    match Bash.parse_string line with
+    | Parsed.Parsed (Shell_ir.Simple { env = []; bin; args; _ }) ->
+      assert (List.map Shell_ir.literal_text args = [ Some "printenv"; Some "A" ]);
+      Some (Exec_program.to_string bin)
+    | Parsed.Too_complex _ -> None
+    | _ -> assert false
+  in
+  List.iter
+    (fun line -> assert (program_of line = Some "AB=1"))
+    [ "'AB=1' printenv A"
+    ; "\"AB=1\" printenv A"
+    ; "A'B=1' printenv A"
+    ; "A\"B=1\" printenv A"
+    ; "AB'=1' printenv A"
+    ; "AB\"=1\" printenv A"
+    ];
+  List.iter
+    (fun line -> assert (program_of line = None))
+    [ "'AB='1 printenv A"
+    ; "\"AB=\"1 printenv A"
+    ; "A'B='1 printenv A"
+    ; "A\"B=\"1 printenv A"
+    ; "AB'='1 printenv A"
+    ; "AB\"=\"1 printenv A"
+    ; "'AB'=1 printenv A"
+    ; "\"AB\"=1 printenv A"
+    ; "A'B'=1 printenv A"
+    ; "AB''=1 printenv A"
+    ; "''AB=1 printenv A"
+    ; "\"AB=$(echo 1)\" printenv A"
+    ; "\"AB=\"$(echo 1) printenv A"
+    ]
+
+let test_a_quoted_value_is_an_assignment () =
+  let value_of line =
+    match Bash.parse_string line with
+    | Parsed.Parsed (Shell_ir.Simple { env = [ ("AB", value) ]; bin; _ }) ->
+      assert (Exec_program.to_string bin = "printenv");
+      Shell_ir.literal_text value
+    | _ -> assert false
+  in
+  List.iter
+    (fun (line, value) -> assert (value_of line = Some value))
+    [ "AB=1 printenv A", "1"
+    ; "AB= printenv A", ""
+    ; "AB='' printenv A", ""
+    ; "AB=\"1\" printenv A", "1"
+    ; "AB='two words' printenv A", "two words"
+    ; "AB=''1 printenv A", "1"
+    ; "AB='1'2 printenv A", "12"
+    ; "AB=1'2' printenv A", "12"
+    ; "AB=1\"2\"3 printenv A", "123"
+    ; "AB='c=1' printenv A", "c=1"
+    ; "AB=c'=1' printenv A", "c=1"
+    ];
+  (match Bash.parse_string "AB=1'2 3' printenv A" with
+   | Parsed.Parsed (Shell_ir.Simple { env = [ (_, Shell_ir.Lit (_, meta)) ]; _ }) ->
+     assert (meta.quoted_from = Some 1)
+   | _ -> assert false);
+  match Bash.parse_string "AB=\"$(echo 1)\" printenv A" with
+  | Parsed.Parsed (Shell_ir.Simple { env = [ ("AB", Shell_ir.Subst _) ]; _ }) -> ()
   | _ -> assert false
 
 let test_env_assignment_after_bin_is_arg () =
@@ -534,7 +602,7 @@ let test_single_quoted_arg () =
   | Parsed.Parsed (Shell_ir.Simple s) ->
     assert (Exec_program.to_string s.bin = "echo");
     (match s.args with
-     | [ Shell_ir.Lit ("hello world", meta) ] -> assert meta.quoted
+     | [ Shell_ir.Lit ("hello world", meta) ] -> assert (meta.quoted_from = Some 0)
      (* "single-quoted content must land as one Lit" *)
      | _ -> assert false)
   | _ -> assert false
@@ -591,7 +659,7 @@ let test_double_quoted_arg () =
   | Parsed.Parsed (Shell_ir.Simple s) ->
     assert (Exec_program.to_string s.bin = "echo");
     (match s.args with
-     | [ Shell_ir.Lit ("hello world", meta) ] -> assert meta.quoted
+     | [ Shell_ir.Lit ("hello world", meta) ] -> assert (meta.quoted_from = Some 0)
      (* "double-quoted content must land as one Lit" *)
      | _ -> assert false)
   | _ -> assert false
@@ -657,7 +725,7 @@ let test_word_with_double_quoted_suffix () =
          Shell_ir.Lit ("exec_semantic", _);
          Shell_ir.Lit ("lib/", _);
          Shell_ir.Lit ("--include=*.ml", meta);
-       ] -> assert meta.quoted
+       ] -> assert (meta.quoted_from = Some (String.length "--include="))
      | _ -> assert false)
   | _ -> assert false
 
@@ -999,6 +1067,8 @@ let () =
   test_pipeline_dev_null_redirect_preserved ();
   test_env_prefix_parsed ();
   test_multiple_env_prefixes_preserve_order ();
+  test_a_quoted_name_or_equals_is_no_assignment ();
+  test_a_quoted_value_is_an_assignment ();
   test_env_assignment_after_bin_is_arg ();
   test_env_only_rejected ();
   test_pipeline_env_prefixes_preserved_per_stage ();

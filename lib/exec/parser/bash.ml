@@ -29,6 +29,24 @@ let binding_of_literal_name_value name (value : Shell_ir.arg) =
   then Some (name, value)
   else None
 
+(* The name and the [=] of an assignment stand outside quotes, as in the shell:
+   [A="1"] assigns, ["A=1"] is a word like any other. The value keeps the mark
+   of the word, with its first quote counted from the value's own start. *)
+let split_at_unquoted_equals word (meta : Shell_ir.arg_meta) =
+  match String.index_opt word '=' with
+  | None | Some 0 -> None
+  | Some idx ->
+    let split quoted_from =
+      Some
+        ( String.sub word 0 idx
+        , String.sub word (idx + 1) (String.length word - idx - 1)
+        , { meta with Shell_ir.quoted_from } )
+    in
+    (match meta.Shell_ir.quoted_from with
+     | None -> split None
+     | Some before when before > idx -> split (Some (before - idx - 1))
+     | Some _ -> None)
+
 let value_of_pieces (pieces : Shell_ir.arg list) : Shell_ir.arg =
   match pieces with
   | [ single ] -> single
@@ -40,22 +58,14 @@ let arg_as_assignment (arg : Shell_ir.arg) :
   | Shell_ir.Var _ -> None
   | Shell_ir.Subst _ -> None
   | Shell_ir.Lit (word, meta) -> (
-    match String.index_opt word '=' with
-    | None | Some 0 -> None
-    | Some idx ->
-      let name = String.sub word 0 idx in
-      let value =
-        String.sub word (idx + 1) (String.length word - idx - 1)
-      in
+    match split_at_unquoted_equals word meta with
+    | None -> None
+    | Some (name, value, meta) ->
       binding_of_literal_name_value name (Shell_ir.Lit (value, meta)))
   | Shell_ir.Concat (Shell_ir.Lit (word, meta) :: rest) -> (
-    match String.index_opt word '=' with
-    | None | Some 0 -> None
-    | Some idx ->
-      let name = String.sub word 0 idx in
-      let value_literal =
-        String.sub word (idx + 1) (String.length word - idx - 1)
-      in
+    match split_at_unquoted_equals word meta with
+    | None -> None
+    | Some (name, value_literal, meta) ->
       let pieces =
         if String.length value_literal = 0 then rest
         else Shell_ir.Lit (value_literal, meta) :: rest

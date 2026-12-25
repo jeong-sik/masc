@@ -7,6 +7,10 @@
     fd-to-fd and file redirects, and quoted literal heredocs. Variable
     expansions are outside the accepted subset.
 
+    A word in front of the command is an assignment when its name and its [=]
+    stand outside quotes, as in the shell: [A="1" cmd] sets [A], and
+    ["A=1" cmd] names a program [A=1].
+
     Each call owns its token/piece counter. Nested command substitutions
     share that counter and the existing 50,000 limit; a fresh public call
     starts a fresh counter.
@@ -36,8 +40,8 @@ val parse_string_then_word :
     inside it is a character of the word. It stands where a word may stand,
     as an argument, a program name or a redirect target, with one difference
     from ksh: where a program name may stand, a text of the form
-    [NAME=value] is read as an assignment, which ksh does not do for a word
-    of ["$@"].
+    [NAME=value] whose mark puts no quote before the [=] is read as an
+    assignment, which ksh does not do for a word of ["$@"].
 
     [Unknown_text] stands only as an argument behind a command of [s], and a
     [Parsed] answer says that it does. The word is not in the answer: the

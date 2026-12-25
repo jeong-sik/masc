@@ -1,5 +1,10 @@
 module Effect_cell = Keeper_official_client_attempt.Effect_cell
 
+type undeclared =
+  { temperature : float option
+  ; thinking : bool option
+  }
+
 type turn =
   { request : Keeper_attempt_context.turn
   ; admission : Keeper_attempt_admission.turn
@@ -7,8 +12,7 @@ type turn =
   ; this_turn_opening : Keeper_turn_continuity.this_turn_opening
   ; candidates : Keeper_lane_walk.runtime_attempt_candidate list
   ; attempted : string list ref
-  ; temperature : float option
-  ; enable_thinking : bool option
+  ; undeclared : undeclared
   ; continue_from_checkpoint : bool
   ; checkpoint_sink : Agent_core.Agent.checkpoint_sink option
   ; prepare_media :
@@ -221,7 +225,7 @@ type progress =
 let temperature_of turn runtime =
   match Runtime_instance.temperature_of_runtime runtime with
   | Some _ as own -> own
-  | None -> turn.temperature
+  | None -> turn.undeclared.temperature
 ;;
 
 let model_retry turn (candidate : candidate) =
@@ -315,7 +319,7 @@ let context turn (candidate : candidate) progress ~provider_config ~retry (input
       live_progress ~base_path:turn.request.base_path ~keeper_name:turn.request.keeper_name
   ; temperature = temperature_of turn runtime
   ; enable_thinking =
-      Runtime_thinking_seed.enable_thinking thinking ~undeclared:turn.enable_thinking
+      Runtime_thinking_seed.enable_thinking thinking ~undeclared:turn.undeclared.thinking
   ; preserve_thinking = thinking.preserve_thinking
   ; hooks = candidate.hooks
   ; checkpoint_sink =

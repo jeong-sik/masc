@@ -532,8 +532,7 @@ let run_named
     ; this_turn_opening
     ; candidates = candidates.in_order
     ; attempted = attempted_runtime_ids
-    ; temperature
-    ; enable_thinking
+    ; undeclared = { temperature; thinking = enable_thinking }
     ; continue_from_checkpoint
     ; checkpoint_sink
     ; prepare_media =

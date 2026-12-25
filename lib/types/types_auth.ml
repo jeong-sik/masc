@@ -1,4 +1,3 @@
-open Ids
 include Masc_error
 
 type rate_limit_config = Masc_error.rate_limit_config = {

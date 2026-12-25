@@ -86,11 +86,15 @@ let connection_cmd =
     | Error error -> prerr_endline (Workspace_connection.error_message error); 1
     | Ok selected ->
       let base = selected_base_path requested in
-      let saved = if not save then Ok () else match base,cli with
-        | Some base_path,Some _ -> Workspace_connection.save ~base_path ~port:selected
-        | _ -> Error Workspace_connection.Invalid_port in
+      (* Saving makes [.masc/config], so a folder made here would be a workspace. *)
+      let saved = if not save then Ok () else match Workspace_root.resolve_current ~flag:requested,cli with
+        | Error error,(Some _ | None) -> Error (Workspace_root.error_message error)
+        | Ok _,None -> Error (Workspace_connection.error_message Workspace_connection.Invalid_port)
+        | Ok workspace,Some _ ->
+          Workspace_connection.save ~base_path:workspace.Workspace_root.root ~port:selected
+          |> Result.map_error Workspace_connection.error_message in
       match saved with
-      | Error error -> prerr_endline (Workspace_connection.error_message error); 1
+      | Error message -> prerr_endline message; 1
       | Ok () -> print_endline (Yojson.Safe.to_string (`Assoc [
           "schema",`String "masc.workspace_connection.v1";
           "base_path",(match base with None -> `Null | Some path -> `String path);

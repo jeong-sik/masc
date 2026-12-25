@@ -80,10 +80,11 @@ class WorkspacePort(unittest.TestCase):
         self.assertEqual(version.returncode, 0, version.stderr)
 
     # Signing in there started a new installation, and the person read that
-    # they were signed in to their workspace.
+    # they were signed in to their workspace. Saving a port made one too.
     def test_a_mistyped_workspace_is_refused_and_not_made(self):
         mistyped = self.root / 'mistyped'
-        for arguments in (['login'], ['login', '--json'], ['models', 'check-default'], ['stop']):
+        for arguments in (['login'], ['login', '--json'], ['models', 'check-default'], ['stop'],
+                          ['workspace-connection', '--save']):
             with self.subTest(arguments):
                 refused = self.command(*arguments, '--base-path', str(mistyped), '--port', '19237', success=False)
                 self.assertIn(str(mistyped), refused.stderr)

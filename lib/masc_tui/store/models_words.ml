@@ -203,6 +203,9 @@ let matches ~query texts =
   List.for_all (contains text)
     (String.split_on_char ' ' (String.lowercase_ascii query))
 
+let each_word text =
+  List.filter (fun word -> not (String.equal word "")) (String.split_on_char ' ' text)
+
 let without_last text =
   let rec start index =
     if index <= 0 then 0

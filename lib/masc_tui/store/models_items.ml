@@ -186,19 +186,31 @@ let any (settings : Wire_models.t) ~needs ~now ~leads listings ~query =
     if has service model || is_now service model then None
     else Some (Line (Written { service; model }))
   in
+  let words = List.rev (Models_words.each_word query) in
   let typed service =
-    match String.trim query with
-    | "" -> []
-    | model when String.contains model ' ' -> []
-    | model -> Option.to_list (written model service)
+    match words with
+    | [ model ] -> Option.to_list (written model service)
+    | [] | _ :: _ :: _ -> []
+  in
+  (* Without a model like that, [codex gpt-7] says through which service it goes. *)
+  let typed_with_its_service (service : service) =
+    match words with
+    | model :: (_ :: _ as whose)
+      when Models_words.matches ~query:(String.concat " " whose)
+             [ service.label; service.name ] ->
+        Option.to_list (written model service)
+    | [] | _ :: _ -> []
   in
   let leading, others =
     List.partition (fun (service : service) -> leads = Some service.name) settings.services
   in
   let whole service = offered service @ listed service @ typed service @ more service in
   let every part = List.concat_map part others in
+  let known = every offered @ every listed in
   List.concat_map whole leading
-  @ every offered @ every listed @ every more @ every typed
+  @ known
+  @ (if known = [] then List.concat_map typed_with_its_service settings.services else [])
+  @ every more @ every typed
 
 let only (settings : Wire_models.t) ~service ~model =
   List.concat_map

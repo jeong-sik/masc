@@ -114,6 +114,26 @@ let test_a_model_with_its_effort_and_context () =
     (writes [ Set_order { order = "main"; steps; max_context = None } ])
     (snd (press added (on_order "main" settings)))
 
+let test_a_model_nobody_lists_and_its_service () =
+  let settings = Fixture.settings in
+  let model = "gpt-nova-7" in
+  let _, requests =
+    press (letters "+codex gpt-nova-7 high 300k" @ [ enter ]) (on_order "main" settings)
+  in
+  let steps = specs settings "main" @ [ plain_spec ~effort:Effort_high "codex" model ] in
+  Alcotest.check sent "it is described and put in at once"
+    (writes
+       [
+         Setting
+           (Describe_model
+              {
+                service = "codex"; model; max_context = 300_000; tools_support = None;
+                efforts = None; images_support = None;
+              });
+         Set_order { order = "main"; steps; max_context = None };
+       ])
+    requests
+
 let test_a_name_can_end_like_an_effort () =
   let max : offer =
     match Fixture.settings.services with
@@ -554,6 +574,7 @@ let () =
           case "a new order" test_a_new_order_takes_the_name_of_its_model;
           case "one model after another" test_one_model_after_another;
           case "a model with its effort and context" test_a_model_with_its_effort_and_context;
+          case "a model nobody lists" test_a_model_nobody_lists_and_its_service;
           case "a name that ends like an effort" test_a_name_can_end_like_an_effort;
           case "what a model does not take" test_what_a_model_does_not_take_is_not_left_out;
           case "a job" test_a_job_leaves_the_default_order;

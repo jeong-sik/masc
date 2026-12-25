@@ -25,9 +25,14 @@ export type InputStanding = 'applied' | 'file_only' | 'worker_only'
 export interface InputRow {
   readonly standing: InputStanding
   readonly input: RackInput
+  /** The fields the source form edits: null for a `lane_output`, which is joined, and for an entry it cannot hold. */
+  readonly spec: NonLaneSourceSpec | null
   /** The whole entry as it was read. A change to an input the file holds names it, so it is not made to another. */
   readonly entry: string
 }
+
+/** One entry of `binding.sources` or `binding.records` as the server wrote it. */
+type BindingEntry = Readonly<Record<string, unknown>>
 
 /** One value with its object keys in order, so two entries with the same fields read the same. */
 function canonical(value: unknown): unknown {
@@ -38,9 +43,11 @@ function canonical(value: unknown): unknown {
 
 const entryOf = (raw: unknown): string => JSON.stringify(canonical(raw))
 
-function sourcesOf(what: string, binding: unknown): Result<readonly unknown[], string> {
+function sourcesOf(what: string, binding: unknown): Result<readonly BindingEntry[], string> {
   if (!isRecord(binding)) return err(`${what} binding is not an object`)
-  return Array.isArray(binding.sources) ? ok(binding.sources) : err(`${what} binding.sources is not a list`)
+  return Array.isArray(binding.sources) && binding.sources.every(isRecord)
+    ? ok(binding.sources)
+    : err(`${what} binding.sources is not a list of objects`)
 }
 
 /**
@@ -50,7 +57,7 @@ function sourcesOf(what: string, binding: unknown): Result<readonly unknown[], s
 export function inputRowsOf(fileBinding: unknown, workerBinding: unknown): Result<readonly InputRow[], string> {
   const fileSources = sourcesOf('the file\'s', fileBinding)
   if (!fileSources.ok) return fileSources
-  const workerSources = workerBinding === null ? ok<readonly unknown[]>([]) : sourcesOf('the worker\'s', workerBinding)
+  const workerSources = workerBinding === null ? ok<readonly BindingEntry[]>([]) : sourcesOf('the worker\'s', workerBinding)
   if (!workerSources.ok) return workerSources
   const inFile = new Set(fileSources.value.map(entryOf))
   const inWorker = new Set(workerSources.value.map(entryOf))
@@ -59,14 +66,14 @@ export function inputRowsOf(fileBinding: unknown, workerBinding: unknown): Resul
     const input = decodeInput(raw)
     if (!input.ok) return input
     const entry = entryOf(raw)
-    rows.push({ standing: inWorker.has(entry) ? 'applied' : 'file_only', input: input.value, entry })
+    rows.push({ standing: inWorker.has(entry) ? 'applied' : 'file_only', input: input.value, spec: sourceSpecOf(input.value, raw), entry })
   }
   for (const raw of workerSources.value) {
     const entry = entryOf(raw)
     if (inFile.has(entry)) continue
     const input = decodeInput(raw)
     if (!input.ok) return input
-    rows.push({ standing: 'worker_only', input: input.value, entry })
+    rows.push({ standing: 'worker_only', input: input.value, spec: sourceSpecOf(input.value, raw), entry })
   }
   return ok(rows)
 }
@@ -75,22 +82,26 @@ export function inputRowsOf(fileBinding: unknown, workerBinding: unknown): Resul
 export function fileEntryOf(fileBinding: unknown, sourceId: string): string | null {
   const sources = sourcesOf('the file\'s', fileBinding)
   if (!sources.ok) return null
-  const held = sources.value.find((raw) => isRecord(raw) && raw.source_id === sourceId)
+  const held = sources.value.find((raw) => raw.source_id === sourceId)
   return held === undefined ? null : entryOf(held)
 }
 
 export interface RecordRow {
   readonly standing: InputStanding
   readonly record: RackRecord
+  /** The fields the record form edits; null for an entry it cannot hold. */
+  readonly spec: RecordSpec | null
   /** The whole entry as it was read. A change names it so concurrent edits under the same id are refused. */
   readonly entry: string
 }
 
-function recordsOf(what: string, binding: unknown): Result<readonly unknown[], string> {
+function recordsOf(what: string, binding: unknown): Result<readonly BindingEntry[], string> {
   if (!isRecord(binding)) return err(`${what} binding is not an object`)
   // Mirrors `Lane_addon_records.grants_of_binding`: absent `records` key is no grant.
   if (binding.records === undefined) return ok([])
-  return Array.isArray(binding.records) ? ok(binding.records) : err(`${what} binding.records is not a list`)
+  return Array.isArray(binding.records) && binding.records.every(isRecord)
+    ? ok(binding.records)
+    : err(`${what} binding.records is not a list of objects`)
 }
 
 /**
@@ -100,7 +111,7 @@ function recordsOf(what: string, binding: unknown): Result<readonly unknown[], s
 export function recordRowsOf(fileBinding: unknown, workerBinding: unknown): Result<readonly RecordRow[], string> {
   const fileRecords = recordsOf('the file\'s', fileBinding)
   if (!fileRecords.ok) return fileRecords
-  const workerRecords = workerBinding === null ? ok<readonly unknown[]>([]) : recordsOf('the worker\'s', workerBinding)
+  const workerRecords = workerBinding === null ? ok<readonly BindingEntry[]>([]) : recordsOf('the worker\'s', workerBinding)
   if (!workerRecords.ok) return workerRecords
   const inFile = new Set(fileRecords.value.map(entryOf))
   const inWorker = new Set(workerRecords.value.map(entryOf))
@@ -109,14 +120,14 @@ export function recordRowsOf(fileBinding: unknown, workerBinding: unknown): Resu
     const record = decodeRecord(raw)
     if (!record.ok) return record
     const entry = entryOf(raw)
-    rows.push({ standing: inWorker.has(entry) ? 'applied' : 'file_only', record: record.value, entry })
+    rows.push({ standing: inWorker.has(entry) ? 'applied' : 'file_only', record: record.value, spec: recordSpecOf(record.value.kind, raw), entry })
   }
   for (const raw of workerRecords.value) {
     const entry = entryOf(raw)
     if (inFile.has(entry)) continue
     const record = decodeRecord(raw)
     if (!record.ok) return record
-    rows.push({ standing: 'worker_only', record: record.value, entry })
+    rows.push({ standing: 'worker_only', record: record.value, spec: recordSpecOf(record.value.kind, raw), entry })
   }
   return ok(rows)
 }
@@ -125,7 +136,7 @@ export function recordRowsOf(fileBinding: unknown, workerBinding: unknown): Resu
 export function fileRecordEntryOf(fileBinding: unknown, sourceId: string): string | null {
   const records = recordsOf('the file\'s', fileBinding)
   if (!records.ok) return null
-  const held = records.value.find((raw) => isRecord(raw) && raw.source_id === sourceId)
+  const held = records.value.find((raw) => raw.source_id === sourceId)
   return held === undefined ? null : entryOf(held)
 }
 
@@ -262,31 +273,20 @@ export type SourceSpec =
       readonly requestId: string
     }
 
-/** Decode editable scalar fields from a canonical `InputRow.entry` JSON string; null when unreadable. */
-export function sourceSpecFromEntry(entry: string): SourceSpec | null {
-  let raw: unknown
-  try {
-    raw = JSON.parse(entry)
-  } catch {
-    return null
-  }
-  if (!isRecord(raw) || typeof raw.kind !== 'string') return null
-  switch (raw.kind) {
-    case 'lane_output': {
-      if (typeof raw.installation_id !== 'string') return null
-      if (raw.output_id !== undefined && typeof raw.output_id !== 'string') return null
-      return { kind: 'lane_output', to: { installationId: raw.installation_id, outputId: raw.output_id ?? null } }
-    }
+type NonLaneSourceSpec = Exclude<SourceSpec, { readonly kind: 'lane_output' }>
+
+function sourceSpecOf(input: RackInput, raw: BindingEntry): NonLaneSourceSpec | null {
+  switch (input.kind) {
+    case 'lane_output':
+      return null
     case 'snapshot_file':
       return typeof raw.path === 'string' ? { kind: 'snapshot_file', path: raw.path } : null
     case 'msx_capture':
-      return { kind: 'msx_capture' }
     case 'dos_capture':
-      return { kind: 'dos_capture' }
+      return { kind: input.kind }
     case 'browser_document': {
       if (
-        typeof raw.installation_id !== 'string'
-        || raw.lane !== 'live'
+        raw.lane !== 'live'
         || typeof raw.client_id !== 'string'
         || typeof raw.tab_id !== 'number'
         || !Number.isSafeInteger(raw.tab_id)
@@ -299,7 +299,7 @@ export function sourceSpecFromEntry(entry: string): SourceSpec | null {
       }
       return {
         kind: 'browser_document',
-        installationId: raw.installation_id,
+        installationId: input.installationId,
         lane: 'live',
         clientId: raw.client_id,
         tabId: raw.tab_id,
@@ -308,8 +308,6 @@ export function sourceSpecFromEntry(entry: string): SourceSpec | null {
         requestId: raw.request_id,
       }
     }
-    default:
-      return null
   }
 }
 
@@ -364,16 +362,8 @@ function isTrimmedNonBlank(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== '' && value.trim() === value
 }
 
-/** Decode editable fields from a canonical `RecordRow.entry` JSON string; null when unreadable or non-standard. */
-export function recordSpecFromEntry(entry: string): RecordSpec | null {
-  let raw: unknown
-  try {
-    raw = JSON.parse(entry)
-  } catch {
-    return null
-  }
-  if (!isRecord(raw) || typeof raw.kind !== 'string') return null
-  switch (raw.kind) {
+function recordSpecOf(kind: RackRecordKind, raw: BindingEntry): RecordSpec | null {
+  switch (kind) {
     case 'board': {
       if (!hasOnlyKeys(raw, ['source_id', 'kind', 'visibilities'])) return null
       if (!Array.isArray(raw.visibilities) || raw.visibilities.length === 0) return null
@@ -400,8 +390,6 @@ export function recordSpecFromEntry(entry: string): RecordSpec | null {
     case 'github_pulls':
       if (!hasOnlyKeys(raw, ['source_id', 'kind', 'repository_id'])) return null
       return isTrimmedNonBlank(raw.repository_id) ? { kind: 'github_pulls', repositoryId: raw.repository_id } : null
-    default:
-      return null
   }
 }
 

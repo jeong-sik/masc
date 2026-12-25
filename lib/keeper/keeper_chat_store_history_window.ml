@@ -185,12 +185,11 @@ let load_page ~base_dir ~keeper_name ?before ?(max_total = max_total_lines) () :
   let window_history = max 1 (max_history * max_total / max_total_lines) in
   let window_secondary = max_total_lines - max_history in
   let path = chat_path ~base_dir ~keeper_name in
-  if not (Sys.file_exists path) then { messages = []; has_more = false }
-  else
   try
-    let redaction = redaction_for ~base_dir ~keeper_name in
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-      let redaction = Keeper_secret_redaction.copy_for_current_domain redaction in
+      if not (Sys.file_exists path) then { messages = []; has_more = false }
+      else
+      let redaction = redaction_for ~base_dir ~keeper_name in
       let size = Option.value (Fs_compat.file_size path) ~default:0 in
       let upto, keep =
         match before with

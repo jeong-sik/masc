@@ -7,6 +7,12 @@ open Keeper_chat_store_transcript_rows
 
 let purge_transcript = Keeper_chat_store_transcript_index.purge_indexed_transcript
 
+(* One read of a transcript is one job on a worker. It takes in up to the whole
+   file, tens of megabytes of it, decodes every row and masks its text, and the
+   masking patterns are the ones of the domain that asks for them
+   ([Keeper_secret_redaction]). *)
+let on_worker ~name read = Domain_pool_ref.submit_cpu_or_inline ~name read
+
 let unread ~path detail =
   report_persistence_read_drop ~reason:Read_drop_reason.Entry_load_error ~path ~detail;
   Error detail
@@ -29,6 +35,7 @@ type transcript =
 let rows_per_read = 256
 
 let open_transcript ~base_dir ~keeper_name =
+  on_worker ~name:__FUNCTION__ @@ fun () ->
   let path = chat_path ~base_dir ~keeper_name in
   match
     Fs_compat.read_private_jsonl_window_locked_result path ~from:0 ~max_rows:1
@@ -91,6 +98,7 @@ let find_back ~base_dir ~keeper_name pick =
 (* ── Every row ── *)
 
 let load_all_or_read_error ~base_dir ~keeper_name =
+  on_worker ~name:__FUNCTION__ @@ fun () ->
   let path = chat_path ~base_dir ~keeper_name in
   match Fs_compat.read_private_jsonl_rows_locked_result path with
   | Private_file_succeeded rows
@@ -98,11 +106,7 @@ let load_all_or_read_error ~base_dir ~keeper_name =
     (match rows with
      | Fs_compat.Private_jsonl_rows.Rows_missing -> Ok []
      | Rows_present { rows; rows_end = _; end_offset = _ } ->
-       let redaction = redaction_for ~base_dir ~keeper_name in
-       Ok
-         (Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-            let redaction = Keeper_secret_redaction.copy_for_current_domain redaction in
-            parse_transcript_rows ~path ~redaction rows)))
+       Ok (parse_transcript_rows ~path ~redaction:(redaction_for ~base_dir ~keeper_name) rows))
   | Private_file_failed error
   | Private_file_failed_with_cleanup_failure { error; cleanup_failure = _ } ->
     unread ~path (Fs_compat.Private_jsonl_rows.error_to_string error)
@@ -133,6 +137,7 @@ let parse_complete_rows ~path ~redaction ~parse_rows = function
     else parse_rows ~path ~redaction rows
 
 let load_all_using ~base_dir ~keeper_name ~parse_rows =
+  on_worker ~name:__FUNCTION__ @@ fun () ->
   let path = chat_path ~base_dir ~keeper_name in
   let redaction = redaction_for ~base_dir ~keeper_name in
   match Fs_compat.read_private_jsonl_rows_locked_result path with
@@ -151,6 +156,7 @@ let load_captured_result ~select ~base_dir ~keeper_name =
   load_all_using ~base_dir ~keeper_name ~parse_rows:(parse_transcript_captures_result ~select)
 
 let load_captured_with_source_result ~select ~base_dir ~keeper_name =
+  on_worker ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
   let path = chat_path ~base_dir ~keeper_name in
   let redaction = redaction_for ~base_dir ~keeper_name in
@@ -180,6 +186,7 @@ type history_page =
   }
 
 let load_selected_result ~select ~base_dir ~keeper_name =
+  on_worker ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
   let path = chat_path ~base_dir ~keeper_name in
   (* All complete rows inside the existing byte window participate in the
@@ -209,6 +216,7 @@ let load_result ~base_dir ~keeper_name =
 (* The messages of a page, each with the byte its row starts at. *)
 let placed_messages_result ~base_dir ~keeper_name
     (page : Keeper_chat_history_page.page) =
+  on_worker ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
   let path = chat_path ~base_dir ~keeper_name in
   let redaction = redaction_for ~base_dir ~keeper_name in
@@ -244,11 +252,13 @@ let read_history_page ~base_dir ~keeper_name ?cursor
     ~max_rows:(max 1 (min max_total max_total_lines)) ()
 
 let load_history_page_result ~base_dir ~keeper_name ?cursor ?max_total () =
+  on_worker ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
   let* page = read_history_page ~base_dir ~keeper_name ?cursor ?max_total () in
   project_history_page_result ~base_dir ~keeper_name page
 
 let load_placed_page_result ~base_dir ~keeper_name ?cursor ?max_total () =
+  on_worker ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
   let* page = read_history_page ~base_dir ~keeper_name ?cursor ?max_total () in
   let* placed = placed_messages_result ~base_dir ~keeper_name page in

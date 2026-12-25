@@ -387,7 +387,6 @@ let queried_cables_with ~waiting ~config =
               patches { cables {
                 id lastSubjectKey lastFiredAt
                 passage {
-                  deliveredCount alreadyHeldCount
                   undelivered { reason count }
                   waiting { |}
         ^ waiting ^ {| }

@@ -78,7 +78,16 @@ val to_json : t -> Yojson.Safe.t
 (** An artifact uses the canonical [_blob] wrapper so durable maintenance
     recognizes its reference. *)
 
+val of_post_meta : Yojson.Safe.t option -> t list
+(** The entries a post stores under [meta.attachments], in order. An entry
+    {!to_json} did not write is left out. No blob is read. *)
+
 val post_attachment_lines : Yojson.Safe.t option -> string list
-(** Read descriptive lines from a post's stored typed attachment metadata.
-    Preserves the attachment order. Artifact lines expose the content address
-    and size without reading the blob or rendering a structured blob marker. *)
+(** One descriptive line for each entry of {!of_post_meta}. Artifact lines
+    expose the content address and size without rendering a structured blob
+    marker. *)
+
+val promote_uploads : base_path:string -> string list -> (string list, string) result
+(** Keeps uploaded attachments for as long as a post or comment names them, and
+    gives their ids once each, in order. Stops at the first id that the
+    attachment store does not hold; the ones before it stay kept. *)

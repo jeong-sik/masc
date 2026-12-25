@@ -169,6 +169,15 @@ function noStoreFromCacheConfig(cacheConfig: CacheConfig): boolean {
   return cacheConfig.metadata?.noStore === true
 }
 
+/** `FetchRelayQueryOptions.refusal`, asked about an answer. */
+function refusalOf(cacheConfig: CacheConfig, payload: unknown): ApiError | null {
+  const candidate = cacheConfig.metadata?.refusal
+  if (typeof candidate !== 'function' || !isRecord(payload)) return null
+  const message = (candidate as (answer: unknown) => string | null)(payload.data)
+  if (message === null) return null
+  return { kind: 'server', status: 200, code: 'unreadable', message, retryable: true, body: payload }
+}
+
 function firstForbiddenGraphqlErrorMessage(payload: unknown): string | null {
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return null
   const errors = (payload as Record<string, unknown>).errors
@@ -352,6 +361,12 @@ function executeGraphqlOperation(
           return
         }
 
+        const refusal = refusalOf(cacheConfig, result.value)
+        if (refusal !== null) {
+          sink.error(new RelayTransportError(refusal))
+          return
+        }
+
         sink.next(result.value as GraphQLResponse)
         sink.complete()
       },
@@ -397,13 +412,18 @@ export function resetRelayEnvironmentForTest(): void {
   cachedEnvironment = null
 }
 
-export interface FetchRelayQueryOptions {
+export interface FetchRelayQueryOptions<TResponse = unknown> {
   readonly signal?: AbortSignal
   /** Total wait for this caller, including a document retry. Only the
    * last subscriber leaving cancels the request. Disabled by default. */
   readonly timeoutMs?: number
   readonly fetchImpl?: typeof fetch
   readonly environment?: Environment
+  /**
+   * Why an answer is none: a union member in it says that the server cannot read what was asked for. The read
+   * then fails in those words and the store keeps what it had, so a screen can leave up what it shows.
+   */
+  readonly refusal?: (answer: TResponse) => string | null
 }
 
 export interface FetchRelaySnapshotOptions extends FetchRelayQueryOptions {
@@ -461,7 +481,7 @@ export function fetchRelaySnapshot<TQuery extends OperationType>(
 export function fetchRelayQuery<TQuery extends OperationType>(
   query: GraphQLTaggedNode,
   variables: TQuery['variables'],
-  opts: FetchRelayQueryOptions = {},
+  opts: FetchRelayQueryOptions<TQuery['response']> = {},
 ): Promise<Result<TQuery['response'], ApiError>> {
   return runRelayQuery<TQuery>(query, variables, opts, false)
 }
@@ -469,7 +489,7 @@ export function fetchRelayQuery<TQuery extends OperationType>(
 function runRelayQuery<TQuery extends OperationType>(
   query: GraphQLTaggedNode,
   variables: TQuery['variables'],
-  opts: FetchRelayQueryOptions,
+  opts: FetchRelayQueryOptions<TQuery['response']>,
   noStore: boolean,
 ): Promise<Result<TQuery['response'], ApiError>> {
   const startEpoch = currentSessionEpoch()
@@ -481,6 +501,7 @@ function runRelayQuery<TQuery extends OperationType>(
   const metadata: Record<string, unknown> = {}
   if (opts.fetchImpl) metadata.fetchImpl = opts.fetchImpl
   if (noStore) metadata.noStore = true
+  if (opts.refusal) metadata.refusal = opts.refusal
 
   return new Promise<Result<TQuery['response'], ApiError>>((resolvePromise) => {
     let settled = false

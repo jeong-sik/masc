@@ -555,7 +555,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   const handoffs = useMemo(
     () =>
       buildTeamHandoffPulse(
-        bundle.board.kind === 'value' ? bundle.board.data : [],
+        bundle.board.kind === 'value' ? bundle.board.data.posts : [],
         keepersList,
         8,
       ),
@@ -972,6 +972,9 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                 Board 열기 →
               </button>
             </div>
+            ${bundle.board.kind === 'value' && bundle.board.data.unread !== null && html`
+              <div className="ap-error sev-warn" role="status">${bundle.board.data.unread}</div>
+            `}
             ${bundle.board.kind === 'loading'
               ? html`<div className="pulse-empty">Board 신호 불러오는 중…</div>`
               : bundle.board.kind === 'failed'

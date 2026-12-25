@@ -2,7 +2,6 @@
  * Knowledge Workspace (`3 Knowledge`) — Shared Props, Wire Types, Decoders & Helpers.
  *
  * Covers:
- * - Board: Signal-only classifier, Succession Chain folding, Zero-count emoji reaction collapse (`#29` V2).
  * - Librarian Wiki: V2Envelope types + sanitized Markdown (`marked` + `dompurify`) + CAS 409 diff helper (`diff`).
  * - Artifacts: Sandboxed HTML (`sandbox=""`), Markdown, and supported document previews.
  * - World Memory & Librarian: Reads `world_memory.db` answers (`#36`), enforces `scope=world`
@@ -10,13 +9,10 @@
  */
 
 import { memoryInstant } from './memory-time'
-import { decodeAttachmentRef, dedupeAttachments, type AttachmentRef } from '../../api/attachments'
-import { boardTypedMedia, normalizeBoardAttachments, type BoardTypedMedia } from '../../api/board'
 import type { TimeWindow } from '../../core/time-window'
 import { err, ok, type Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import { asFiniteNumber, asNonBlankStrings, asNonEmptyString, asSafeInt, asString } from '../../lib/json-coerce'
-import { firstLineTitle } from '../../lib/first-line-title'
 
 export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
 
@@ -37,332 +33,7 @@ export function formatBytes(bytes: number | null | undefined): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
-// ── 1. Board Types, Signal Classifier, Succession Folding & Emoji Collapse ─
-
-export interface BoardReactionSummary {
-  readonly emoji: string
-  readonly count: number
-  readonly reacted: boolean
-}
-
-export interface BoardPostCloseState {
-  readonly closedBy: string
-  readonly closedAt: string
-  readonly successorId: string | null
-  readonly summary: string | null
-}
-
-export type BoardAudience =
-  | { readonly kind: 'targets'; readonly targets: readonly string[] }
-  | { readonly kind: 'broadcast' }
-  | { readonly kind: 'thread_participants' }
-  | { readonly kind: 'discoverable' }
-
-export interface BoardCommentPageInfo {
-  readonly offset: number
-  readonly returned: number
-  readonly total: number
-  readonly nextOffset: number | null
-}
-
-export interface BoardPostItem {
-  readonly id: string
-  readonly title: string
-  readonly body: string
-  readonly author: string
-  readonly originatingTurn: string | null
-  readonly keeperAuthored: boolean
-  readonly hearth: string | null
-  readonly postKind: 'direct' | 'automation' | 'system' | null
-  readonly visibility: string | null
-  readonly audience?: BoardAudience | null
-  readonly pinned: boolean
-  readonly votes: number
-  readonly currentVote: 'up' | 'down' | null
-  readonly commentCount: number
-  readonly createdAt: string
-  readonly updatedAt: string
-  readonly tags: readonly string[]
-  readonly reactions: readonly BoardReactionSummary[]
-  readonly supportedReactionEmojis: readonly string[]
-  readonly attachments: readonly AttachmentRef[]
-  /** Audio and MIDI entries of the post's typed `meta.attachments`. */
-  readonly typedMedia: readonly BoardTypedMedia[]
-  readonly closed: BoardPostCloseState | null
-  /** The chain of closed posts and their successors this post is in, as the server names it. */
-  readonly successionChainRootId: string | null
-  readonly chainDepth: number
-  readonly isSignal: boolean | null
-}
-
-export interface BoardCommentItem {
-  readonly id: string
-  readonly postId: string
-  readonly parentId: string | null
-  readonly author: string
-  readonly content: string
-  readonly createdAt: string
-  readonly votes: number
-  readonly currentVote: 'up' | 'down' | null
-  readonly reactions: readonly BoardReactionSummary[]
-  readonly attachments: readonly AttachmentRef[]
-  readonly audience?: BoardAudience | null
-}
-
-export interface BoardHearthItem {
-  readonly name: string
-  readonly count: number
-}
-
-export interface SubBoardItem {
-  readonly id: string
-  readonly slug: string
-  readonly name: string
-  readonly description: string
-  readonly access: 'open' | 'members_only' | 'owner_only'
-  readonly postCount: number
-}
-
-export const DEFAULT_REACTION_EMOJIS: readonly string[] = ['👍', '🔥', '👀', '🎉', '❤️', '🤔']
-
-/**
- * Partitions reactions into visible non-zero pills (`count > 0`) vs zero-count
- * emojis collapsed behind a single `[+☺]` trigger (`#29` V2!).
- */
-export function partitionReactions(
-  reactions: readonly BoardReactionSummary[],
-  supportedEmojis: readonly string[],
-): {
-  readonly active: readonly BoardReactionSummary[]
-  readonly collapsedZero: readonly string[]
-} {
-  const byEmoji = new Map<string, BoardReactionSummary>()
-  for (const r of reactions) {
-    byEmoji.set(r.emoji, r)
-  }
-  const active: BoardReactionSummary[] = []
-  const collapsedZero: string[] = []
-  const seen = new Set<string>()
-
-  for (const r of reactions) {
-    seen.add(r.emoji)
-    if (r.count > 0) active.push(r)
-    else collapsedZero.push(r.emoji)
-  }
-  const catalog = supportedEmojis.length > 0 ? supportedEmojis : DEFAULT_REACTION_EMOJIS
-  for (const emoji of catalog) {
-    if (seen.has(emoji)) continue
-    seen.add(emoji)
-    const found = byEmoji.get(emoji)
-    if (!found || found.count <= 0) {
-      collapsedZero.push(emoji)
-    }
-  }
-  return { active, collapsedZero }
-}
-
-export interface FoldedBoardEntry {
-  readonly head: BoardPostItem
-  readonly predecessors: readonly BoardPostItem[]
-}
-
-/**
- * Folds the posts of one succession chain, as the server groups them, under the latest one shown:
- * the deepest, and of two equally deep the newer. The server reads chains from the newest 2,000
- * posts (`successionChainScope`), so a closed post older than those has no chain and goes under
- * its successor.
- */
-export function foldSuccessionChains(posts: readonly BoardPostItem[]): readonly FoldedBoardEntry[] {
-  const headByRoot = new Map<string, BoardPostItem>()
-  for (const post of posts) {
-    const root = post.successionChainRootId
-    if (root === null) continue
-    const head = headByRoot.get(root)
-    if (!head || post.chainDepth > head.chainDepth
-        || (post.chainDepth === head.chainDepth && post.createdAt > head.createdAt)) {
-      headByRoot.set(root, post)
-    }
-  }
-  const byId = new Map(posts.map((post) => [post.id, post]))
-  const nextOf = (post: BoardPostItem): BoardPostItem | undefined => {
-    if (post.successionChainRootId !== null) return headByRoot.get(post.successionChainRootId)
-    const successorId = post.closed?.successorId
-    return successorId ? byId.get(successorId) : undefined
-  }
-  const headOf = (post: BoardPostItem): BoardPostItem => {
-    const seen = new Set([post])
-    let head = post
-    for (let next = nextOf(post); next && next !== head; next = nextOf(next)) {
-      if (seen.has(next)) return post // Posts that succeed each other in a ring have no latest one.
-      seen.add(next)
-      head = next
-    }
-    return head
-  }
-  const folded = posts.map((post) => ({ post, head: headOf(post) }))
-  return folded
-    .filter(({ post, head }) => post === head)
-    .map(({ head }) => ({
-      head,
-      predecessors: folded.filter((other) => other.head === head && other.post !== head).map((other) => other.post),
-    }))
-}
-
-export function decodeBoardAudience(raw: unknown): BoardAudience | null {
-  if (!isRecord(raw)) return null
-  const kind = asNonEmptyString(raw.kind)?.toLowerCase()
-  if (kind === 'targets') {
-    const targets = asNonBlankStrings(raw.targets)
-    return { kind: 'targets', targets }
-  }
-  if (kind === 'broadcast') return { kind: 'broadcast' }
-  if (kind === 'thread_participants') return { kind: 'thread_participants' }
-  if (kind === 'discoverable') return { kind: 'discoverable' }
-  return null
-}
-
-function wireTimestampToIso(val: unknown): string {
-  if (typeof val === 'string') return val
-  if (typeof val === 'number' && Number.isFinite(val)) {
-    const ms = val < 1_000_000_000_000 ? val * 1000 : val
-    return new Date(ms).toISOString()
-  }
-  return ''
-}
-
-function decodeBoardAttachments(raw: Record<string, unknown>): readonly AttachmentRef[] {
-  const candidates = Array.isArray(raw.attachments)
-    ? raw.attachments
-    : Array.isArray(raw.attachment_refs)
-      ? raw.attachment_refs
-      : []
-  const decoded: AttachmentRef[] = []
-  for (const item of candidates) {
-    const ref = decodeAttachmentRef(item)
-    if (ref) decoded.push(ref)
-  }
-  return dedupeAttachments(decoded)
-}
-export function decodeBoardPost(raw: unknown): BoardPostItem | null {
-  if (!isRecord(raw)) return null
-  const id = asNonEmptyString(raw.id)
-  const author = asNonEmptyString(raw.author)
-  if (!id || !author) return null
-  const body = asString(raw.body, '')
-  const title = asNonEmptyString(raw.title) ?? firstLineTitle(body)
-  const rawKind = asString(raw.post_kind, '').toLowerCase()
-  const postKind =
-    rawKind === 'human' || rawKind === 'direct' ? 'direct'
-    : rawKind === 'automation' ? 'automation'
-    : rawKind === 'system' ? 'system'
-    : null
-  const hearth = asNonEmptyString(raw.hearth)
-  const votesUp = asFiniteNumber(raw.votes_up) ?? 0
-  const votesDown = asFiniteNumber(raw.votes_down) ?? 0
-  const votes = asFiniteNumber(raw.votes) ?? (votesUp - votesDown)
-  const currentVote = raw.current_vote === 'up' || raw.current_vote === 'down' ? raw.current_vote : null
-
-  const reactions: BoardReactionSummary[] = []
-  if (Array.isArray(raw.reactions)) {
-    for (let i = 0; i < raw.reactions.length; i++) {
-      const r = raw.reactions[i]
-      if (!isRecord(r)) continue
-      const emoji = asNonEmptyString(r.emoji)
-      if (!emoji) continue
-      reactions.push({
-        emoji,
-        count: asFiniteNumber(r.count) ?? 0,
-        reacted: r.reacted === true,
-      })
-    }
-  }
-
-  let closed: BoardPostCloseState | null = null
-  if (isRecord(raw.closed) && asNonEmptyString(raw.closed.closed_by)) {
-    closed = {
-      closedBy: asString(raw.closed.closed_by, ''),
-      closedAt: String(raw.closed.closed_at ?? ''),
-      successorId: asNonEmptyString(raw.closed.successor_id),
-      summary: asNonEmptyString(raw.closed.summary),
-    }
-  }
-
-  const createdRaw = raw.created_at_iso ?? raw.created_at
-  const updatedRaw = raw.updated_at_iso ?? raw.updated_at ?? createdRaw
-  const origin = isRecord(raw.origin) ? raw.origin : null
-
-  return {
-    id,
-    title,
-    body,
-    author,
-    originatingTurn: asNonEmptyString(origin?.turn_ref),
-    keeperAuthored: origin?.source === 'masc_board_post',
-    hearth,
-    postKind,
-    visibility: asNonEmptyString(raw.visibility),
-    audience: decodeBoardAudience(raw.audience),
-    pinned: raw.pinned === true,
-    votes,
-    currentVote,
-    commentCount: asFiniteNumber(raw.comment_count) ?? asFiniteNumber(raw.reply_count) ?? 0,
-    createdAt: wireTimestampToIso(createdRaw),
-    updatedAt: wireTimestampToIso(updatedRaw),
-    tags: asNonBlankStrings(raw.tags),
-    reactions,
-    supportedReactionEmojis: asNonBlankStrings(raw.supported_reaction_emojis),
-    attachments: decodeBoardAttachments(raw),
-    typedMedia: boardTypedMedia(normalizeBoardAttachments(isRecord(raw.meta) ? raw.meta.attachments : undefined)),
-    closed,
-    successionChainRootId: null,
-    chainDepth: 0,
-    isSignal: typeof raw.is_signal === 'boolean' ? raw.is_signal : null,
-  }
-}
-
-export function decodeBoardComment(raw: unknown): BoardCommentItem | null {
-  if (!isRecord(raw)) return null
-  const id = asNonEmptyString(raw.id)
-  const author = asNonEmptyString(raw.author)
-  if (!id || !author) return null
-  const votesUp = asFiniteNumber(raw.votes_up) ?? 0
-  const votesDown = asFiniteNumber(raw.votes_down) ?? 0
-  const votes = asFiniteNumber(raw.votes) ?? (votesUp - votesDown)
-  const reactions: BoardReactionSummary[] = []
-  if (Array.isArray(raw.reactions)) {
-    for (const r of raw.reactions) {
-      if (!isRecord(r)) continue
-      const emoji = asNonEmptyString(r.emoji)
-      if (!emoji) continue
-      reactions.push({
-        emoji,
-        count: asFiniteNumber(r.count) ?? 0,
-        reacted: r.reacted === true,
-      })
-    }
-  }
-  const createdRaw = raw.created_at
-  const createdAt = typeof createdRaw === 'string'
-    ? createdRaw
-    : typeof createdRaw === 'number' && Number.isFinite(createdRaw)
-      ? new Date(createdRaw < 1_000_000_000_000 ? createdRaw * 1000 : createdRaw).toISOString()
-      : ''
-  return {
-    id,
-    postId: asString(raw.post_id, ''),
-    parentId: asNonEmptyString(raw.parent_id),
-    author,
-    content: asString(raw.content, ''),
-    createdAt,
-    votes,
-    currentVote: raw.current_vote === 'up' || raw.current_vote === 'down' ? raw.current_vote : null,
-    reactions,
-    attachments: decodeBoardAttachments(raw),
-    audience: decodeBoardAudience(raw.audience),
-  }
-}
-
-// ── 2. Librarian Wiki Types (`#36`, V2Envelope) & CAS Conflict Diff ───────
+// ── 1. Librarian Wiki Types (`#36`, V2Envelope) & CAS Conflict Diff ───────
 
 export type WikiSource = 'direct_experience' | 'research' | 'experiment' | 'observation'
 
@@ -446,7 +117,7 @@ export interface LineDiffChunk {
   readonly text: string
 }
 
-// ── 3. Lean Artifacts Types (HTML & Markdown ONLY — Zero Office/HWP/PDF) ──
+// ── 2. Lean Artifacts Types (HTML & Markdown ONLY — Zero Office/HWP/PDF) ──
 
 export interface PublishedArtifactItem {
   readonly id: string
@@ -513,7 +184,7 @@ export function decodePublishedArtifactItem(raw: unknown): PublishedArtifactItem
   }
 }
 
-// ── 4. World Memory & Librarian Recovery Types (`#36`) ────────────────────
+// ── 3. World Memory & Librarian Recovery Types (`#36`) ────────────────────
 
 export interface WorldClaimProposal {
   readonly keeperId: string

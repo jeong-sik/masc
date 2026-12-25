@@ -260,8 +260,8 @@ let make_rich_model ~lang ~cols ~rows =
       score = 3;
       comment_count = 2;
       author_karma = Observed.known ~observed_at:now_mono 14;
-      succession_chain_root_id = Some "chain-wkbl";
-      chain_depth = Some 22;
+      line = Some { Wire_board.root_id = "chain-wkbl"; position = 22; length = 22 };
+      extras = None;
       is_signal = true;
       pinned = false;
       typed_media = [];
@@ -275,7 +275,7 @@ let make_rich_model ~lang ~cols ~rows =
       title = "WKBL 조정 타래 (21) — 선행 점검";
       author = "wkbl-growth";
       created_at_unix = now_unix -. 3600.0;
-      chain_depth = Some 21;
+      line = Some { Wire_board.root_id = "chain-wkbl"; position = 21; length = 22 };
     }
   in
   let p3 : Wire_board.board_post =
@@ -292,8 +292,8 @@ let make_rich_model ~lang ~cols ~rows =
       score = 5;
       comment_count = 1;
       author_karma = Observed.unreported;
-      succession_chain_root_id = None;
-      chain_depth = None;
+      line = None;
+      extras = None;
       is_signal = true;
       pinned = false;
       typed_media = [];
@@ -314,8 +314,8 @@ let make_rich_model ~lang ~cols ~rows =
       score = 0;
       comment_count = 0;
       author_karma = Observed.absent;
-      succession_chain_root_id = None;
-      chain_depth = None;
+      line = None;
+      extras = None;
       is_signal = false;
       pinned = false;
       typed_media = [];
@@ -326,8 +326,8 @@ let make_rich_model ~lang ~cols ~rows =
     [
       {
         id = "c-1";
-        post_id = "p-chain-22";
         parent_id = None;
+        audience_label = None;
         author = "code-reviewer";
         body = "#54340 on-head review posted cleanly.";
         created_at_unix = now_unix -. 540.0;
@@ -701,9 +701,8 @@ let make_rich_model ~lang ~cols ~rows =
     |> Knowledge_board_store.apply_board ~observed_at:now_mono
          {
            posts = [ p1; p2; p3; p_noise ];
-           count = 4;
-           sort_by = "recent";
-           signal_only = true;
+           has_more = false;
+           unreadable_sources = [];
          }
     |> Knowledge_board_store.apply_thread ~observed_at:now_mono (p1, comments)
     |> Knowledge_documents_store.apply_wiki_index ~observed_at:now_mono wiki_index
@@ -2610,8 +2609,8 @@ let test_wave2_tools_artifacts_board_renders () =
   let c1 : Wire_board.board_comment =
     {
       id = "c-1";
-      post_id = p_root.id;
       parent_id = None;
+      audience_label = None;
       author = "alpha";
       body = "Top level comment";
       created_at_unix = 1795252000.0;
@@ -2622,8 +2621,8 @@ let test_wave2_tools_artifacts_board_renders () =
   let c2 : Wire_board.board_comment =
     {
       id = "c-2";
-      post_id = p_root.id;
       parent_id = Some "c-1";
+      audience_label = None;
       author = "beta";
       body = "Nested reply comment";
       created_at_unix = 1795252010.0;
@@ -3426,6 +3425,121 @@ let test_studio_navigation_renders_workbench () =
     (render_into ~cols:140 ~rows:40 (fun ~cache ~rect grid ->
          Screen_knowledge.render ~model ~cache ~rect grid))
 
+(* A closed post. A row of the list does not name the later post. *)
+let closed_for closed_successor : Wire_board.board_post_extras =
+  {
+    audience_label = None;
+    closed_by = Some "alpha";
+    closed_successor;
+    flair_label = None;
+    reaction_summary = None;
+  }
+
+let closed_post : Wire_board.board_post =
+  {
+    id = "p-closed";
+    title = "Release v1";
+    body = "First note";
+    author = "alpha";
+    hearth = None;
+    post_kind = Some Wire_board.Human_post;
+    visibility = Some Wire_board.Vis_public;
+    created_at_unix = now_unix;
+    updated_at_unix = None;
+    score = 0;
+    comment_count = 0;
+    author_karma = Observed.unreported;
+    line = None;
+    extras = Some (closed_for None);
+    is_signal = true;
+    pinned = false;
+    attachments = [];
+    typed_media = [];
+  }
+
+let board_with ?(unreadable_sources = []) ~zoomed post =
+  let m =
+    Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40
+      ~lang:Say.Lang_en ()
+  in
+  {
+    m with
+    nav = { m.nav with workspace = Nav.Knowledge; zoomed };
+    knowledge =
+      Knowledge_board_store.apply_board ~observed_at:now_mono
+        { Wire_board.posts = [ post ]; has_more = false; unreadable_sources }
+        m.knowledge;
+  }
+
+let after_its_thread post comments (m : Model.t) =
+  {
+    m with
+    knowledge =
+      Knowledge_board_store.apply_thread ~observed_at:now_mono (post, comments)
+        m.knowledge;
+  }
+
+let board_shows needle model =
+  let grid =
+    render_into ~cols:140 ~rows:40 (fun ~cache ~rect grid ->
+        Screen_knowledge.render ~model ~cache ~rect grid)
+  in
+  assert_grid_invariants ~label:"Board" grid;
+  contains_sub ~needle ~haystack:(grid_all_text grid)
+
+let test_a_closed_post_leads_to_the_later_one () =
+  let read =
+    { closed_post with extras = Some (closed_for (Some "Release v2")) }
+  in
+  Alcotest.(check bool) "once its thread is read" true
+    (board_shows "Release v2"
+       (after_its_thread read [] (board_with ~zoomed:true closed_post)))
+
+let test_a_file_that_cannot_be_given_is_told () =
+  let not_given attachment_id detail =
+    [ Wire_board.Not_given { attachment_id; detail } ]
+  in
+  let post =
+    { closed_post with attachments = not_given "att_1" "no such file" }
+  in
+  let comment : Wire_board.board_comment =
+    {
+      id = "c-1";
+      parent_id = None;
+      author = "beta";
+      body = "See the log";
+      audience_label = None;
+      created_at_unix = now_unix;
+      score = 0;
+      attachments = not_given "att_2" "damaged file";
+    }
+  in
+  let m = after_its_thread post [ comment ] (board_with ~zoomed:true post) in
+  Alcotest.(check bool) "the post says why" true (board_shows "no such file" m);
+  Alcotest.(check bool) "so does the comment under it" true
+    (board_shows "damaged file" m);
+  Alcotest.(check bool) "and the comment on its own" true
+    (board_shows "damaged file"
+       {
+         m with
+         knowledge = Knowledge_board_store.toggle_thread_view m.knowledge;
+       })
+
+let test_the_list_says_what_was_not_read () =
+  let partial =
+    board_with ~unreadable_sources:[ Wire_board.Source_posts ] ~zoomed:false
+      closed_post
+  in
+  match
+    Masc_tui_screens_core.Render_util.unread_board_note partial.knowledge.board
+  with
+  | None -> Alcotest.fail "a feed with an unread source has a note"
+  | Some note ->
+      let shows_note = board_shows (Say.resolve Say.Lang_en note) in
+      Alcotest.(check bool) "beside the rows" true (shows_note partial);
+      Alcotest.(check bool) "and nothing when all of it was read" false
+        (shows_note (board_with ~zoomed:false closed_post))
+
 let () =
   Alcotest.run "masc_tui_screens_domain"
     [
@@ -3440,6 +3554,12 @@ let () =
           Alcotest.test_case
             "Wiki card scroll and > match the drawn card (zoomed, rail, summary)"
             `Quick test_wiki_card_scroll_matches_the_drawn_card;
+          Alcotest.test_case "Board: a closed post leads to the later one"
+            `Quick test_a_closed_post_leads_to_the_later_one;
+          Alcotest.test_case "Board: a file that cannot be given is told" `Quick
+            test_a_file_that_cannot_be_given_is_told;
+          Alcotest.test_case "Board: the list says what was not read" `Quick
+            test_the_list_says_what_was_not_read;
         ] );
       ( "runtime"
       , [

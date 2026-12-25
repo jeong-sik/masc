@@ -247,11 +247,11 @@ let web_push_query_fields, web_push_mutation_fields =
           ; caller = live.Graphql_request_context.caller.Auth_gate.principal
           })
 
-(* The check of a Board root field: its permission row, then the active
-   workspace member, then the Board reader. A Board Node takes the check of
-   its root (RFC every-entity-is-a-node §3.1 point 2). *)
-let authorize_board ctx ~field =
-  match Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field with
+(* The check of a Board field of [Query] or [Mutation]: its permission row,
+   then the active workspace member, then the Board reader. A Board Node takes
+   the check of its root (RFC every-entity-is-a-node §3.1 point 2). *)
+let authorize_board ~parent ctx ~field =
+  match Graphql_field_permissions.authorize_entry ctx ~parent ~field with
   | Error msg -> Error msg
   | Ok live ->
       if not (Auth_gate.is_human_member live.Graphql_request_context.caller) then
@@ -266,21 +266,35 @@ let authorize_board ctx ~field =
               { Graphql_board.base_path = live.Graphql_request_context.workspace_config.base_path
               ; reader
               ; actor =
-                  Some
-                    (Auth_gate.actor_of_principal
-                       live.Graphql_request_context.caller.Auth_gate.principal)
+                  Auth_gate.actor_of_principal
+                    live.Graphql_request_context.caller.Auth_gate.principal
+              ; charge = Graphql_request_context.consume_entity_edge_budget live
               }
 
-let board_bundle = Graphql_board.make_bundle ~authorize:authorize_board
+let board_bundle =
+  Graphql_board.make_bundle ~authorize:(authorize_board ~parent:"Query")
+    ~page_info_typ:Graphql_connections.page_info_typ
+
+(* A Board mutation answers with the post or comment it changed, so its caller
+   is also one who may read the Board. Whether they may read that post is asked
+   by each mutation. *)
+let board_mutation_fields =
+  Graphql_board_mutations.make_fields board_bundle ~authorize:(fun ctx ~field ->
+      match authorize_board ~parent:"Query" ctx ~field:"boardPost" with
+      | Error _ as refused -> refused
+      | Ok _ -> authorize_board ~parent:"Mutation" ctx ~field)
 
 (* A row shows one Keeper's memory next to the post it was read from, so the
    caller needs both rights: to read that Keeper and to read that post. *)
 let board_post_memories_field =
   Graphql_board_post_memories.make_field ~read:(fun ctx ->
     let field = "boardPostMemories" in
-    match Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field, authorize_board ctx ~field with
+    match
+      ( Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field
+      , authorize_board ~parent:"Query" ctx ~field )
+    with
     | Error msg, _ | _, Error msg -> Error msg
-    | Ok live, Ok { Graphql_board.base_path; reader; actor = _ } ->
+    | Ok live, Ok { Graphql_board.base_path; reader; _ } ->
         (match live.Graphql_request_context.reads_keeper with
          | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
          | Some reads_keeper ->
@@ -295,7 +309,9 @@ let make_board_node_entry node_type ~load typ =
     typ;
     Graphql_nodes.as_node = Schema.add_type Graphql_nodes.node_typ typ;
     Graphql_nodes.authorize =
-      (fun ctx -> authorize_board ctx ~field:(Graphql_field_permissions.node_root_field node_type));
+      (fun ctx ->
+        authorize_board ~parent:"Query" ctx
+          ~field:(Graphql_field_permissions.node_root_field node_type));
     load;
   }
 
@@ -316,7 +332,10 @@ let board_sub_board_node =
    judges it. *)
 let authorize_attachment ctx =
   let field = Graphql_field_permissions.node_root_field Graphql_node_ref.Attachment_node in
-  match Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field, authorize_board ctx ~field with
+  match
+    ( Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field
+    , authorize_board ~parent:"Query" ctx ~field )
+  with
   | Error msg, _ | _, Error msg -> Error msg
   | Ok live, Ok { Graphql_board.base_path; _ } -> (
       match live.Graphql_request_context.reads_attachment with

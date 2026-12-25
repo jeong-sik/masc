@@ -310,6 +310,40 @@ let attention_kind_keeper = function
       Some keeper
   | Health.Goal_confirmation _ -> None
 
+let unread_board_note board =
+  let sources =
+    match Observed.to_option board with
+    | Some (feed : Wire_board.board_feed) -> feed.unreadable_sources
+    | None -> []
+  in
+  let posts, counted =
+    List.partition_map
+      (function
+        | Wire_board.Source_posts ->
+            Either.Left
+              (Say.make ~ko:"글이 빠졌을 수 있음" ~en:"Posts can be missing")
+        | Wire_board.Source_comments ->
+            Either.Right (Say.make ~ko:"댓글" ~en:"comments")
+        | Wire_board.Source_votes ->
+            Either.Right (Say.make ~ko:"투표" ~en:"votes")
+        | Wire_board.Source_reactions ->
+            Either.Right (Say.make ~ko:"반응" ~en:"reactions"))
+      sources
+  in
+  let counts =
+    if counted = [] then []
+    else
+      let names = Say.concat ~sep:", " counted in
+      [
+        Say.make
+          ~ko:(names.Say.ko ^ " 수가 틀릴 수 있음")
+          ~en:("Counts can be wrong: " ^ names.Say.en);
+      ]
+  in
+  match posts @ counts with
+  | [] -> None
+  | notes -> Some (Say.concat ~sep:Typography.sep_dot notes)
+
 let format_hhmm_with_offset ~tz_offset_sec ts =
   Format_val.format_hhmm_opt ~tz_offset_sec ts
 

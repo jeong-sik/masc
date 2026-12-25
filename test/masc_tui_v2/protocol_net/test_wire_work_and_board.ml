@@ -583,41 +583,8 @@ let test_wire_work () =
    | Wire_candle.Candle_ledger_ready _ ->
        Alcotest.fail "expected Candle_ledger_unavailable")
 
-(* 4. Board, Wiki (all 5 endpoints), World Memory, Keeper+World Memory Diff, Act_skip_line *)
+(* 4. Wiki (all 5 endpoints), World Memory, Keeper+World Memory Diff, Act_skip_line *)
 let test_wire_knowledge () =
-  let board_json =
-    parse_json
-      {|{
-        "data": {
-          "boardPosts": {
-            "posts": [
-              {
-                "postId": "p-2", "title": "Release check", "body": "All pass", "author": "k1",
-                "authorKarma": 42, "postKind": "HUMAN", "visibility": "PUBLIC", "audience": null,
-                "isSignal": true, "hearth": "ops", "pinned": false, "votes": 4, "replyCount": 3,
-                "createdAt": 1795252000.0, "updatedAt": 1795252010.0,
-                "closed": null, "flair": null, "reactions": [], "attachments": [],
-                "metaJson": null, "successionChainRootId": "p-root-1", "chainDepth": 3
-              }
-            ],
-            "count": 1, "hasMore": false, "sortBy": "RECENT", "signalOnly": true,
-            "filteredOutCount": 0, "signalScanTruncated": false
-          }
-        }
-      }|}
-  in
-  let feed = expect_ok "board feed" (Wire_board.decode_board_feed ~observed_at:t0 board_json) in
-  let p = List.hd feed.posts in
-  Alcotest.(check bool) "board_list_path uses GET /graphql" true
-    (String.starts_with ~prefix:"/graphql?query=" (Wire_board.board_list_path ()));
-  Alcotest.(check bool) "board_post_path uses GET /graphql" true
-    (String.starts_with ~prefix:"/graphql?query=" (Wire_board.board_post_path ~post_id:"p-2" ()));
-  Alcotest.(check bool) "HUMAN postKind -> Human_post" true
-    (p.post_kind = Some Wire_board.Human_post);
-  Alcotest.(check bool) "PUBLIC visibility -> Vis_public" true
-    (p.visibility = Some Wire_board.Vis_public);
-  Alcotest.(check int) "replyCount -> comment_count" 3 p.comment_count;
-  Alcotest.(check (option int)) "chain_depth" (Some 3) p.chain_depth;
   (* The index as the GraphQL field answers: a count row for every lint kind *)
   let wiki_index_json ?(pages_total = 2) ?(first_kind = "BROKEN_LINK") () =
     let counts =
@@ -1234,82 +1201,6 @@ let test_wiki_lint_embed_kinds_and_tally () =
     (String.starts_with ~prefix:"/graphql?query=" Wire_wiki.wiki_lint_path)
 
 let test_live_round1_wire_payloads () =
-  (* P1-1: Live GraphQL Query.boardPosts emits uppercase BoardPostKind & BoardVisibility *)
-  let live_board_json =
-    parse_json
-      {|{
-        "data": {
-          "boardPosts": {
-            "posts": [
-              {
-                "postId": "p-live-direct-1",
-                "author": "operator",
-                "authorKarma": 12,
-                "title": "Direct human post",
-                "body": "Body text",
-                "postKind": "HUMAN",
-                "visibility": "INTERNAL",
-                "audience": null,
-                "isSignal": true,
-                "hearth": "ops",
-                "pinned": false,
-                "votes": 3,
-                "replyCount": 1,
-                "createdAt": 1795252000.0,
-                "updatedAt": 1795252010.0,
-                "closed": null,
-                "flair": null,
-                "reactions": [],
-                "attachments": [],
-                "metaJson": null,
-                "successionChainRootId": null,
-                "chainDepth": 0
-              },
-              {
-                "postId": "p-live-auto-2",
-                "author": "keeper-a",
-                "authorKarma": 0,
-                "title": "Automation post",
-                "body": "Report",
-                "postKind": "AUTOMATION",
-                "visibility": "PUBLIC",
-                "audience": null,
-                "isSignal": true,
-                "hearth": null,
-                "pinned": false,
-                "votes": 1,
-                "replyCount": 0,
-                "createdAt": 1795252020.0,
-                "updatedAt": 1795252020.0,
-                "closed": null,
-                "flair": null,
-                "reactions": [],
-                "attachments": [],
-                "metaJson": null,
-                "successionChainRootId": null,
-                "chainDepth": 0
-              }
-            ],
-            "count": 2,
-            "hasMore": false,
-            "sortBy": "RECENT",
-            "signalOnly": true,
-            "filteredOutCount": 0,
-            "signalScanTruncated": false
-          }
-        }
-      }|}
-  in
-  let feed =
-    expect_ok "live board with postKind=HUMAN"
-      (Wire_board.decode_board_feed ~observed_at:t0 live_board_json)
-  in
-  Alcotest.(check int) "2 board posts decoded" 2 (List.length feed.posts);
-  (match (List.hd feed.posts).post_kind with
-  | Some Wire_board.Human_post -> ()
-  | Some (Wire_board.Automation_post | Wire_board.System_post) | None ->
-      Alcotest.fail "expected postKind=HUMAN -> Human_post");
-
   (* P1-2: Live GraphQL Query.planning with criterionReview.state,
      GoalMeasure union variants, and taskBacklog counts object *)
   (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)

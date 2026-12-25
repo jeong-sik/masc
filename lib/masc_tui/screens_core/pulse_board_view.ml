@@ -83,6 +83,9 @@ let render_world_pulse_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           (Card.default_spec ~title) with
           badge = Some badge;
           hotkey = (if pane_focused then Some hotkey else None);
+          footer_hint =
+            Option.map (Say.resolve lang)
+              (Render_util.unread_board_note model.knowledge.board);
           focused = pane_focused;
         }
     in
@@ -203,14 +206,14 @@ let render_world_pulse_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                        x := !x + h_adv + 1
                    | Some _ | None -> ());
                   (* Succession chain depth badge *)
-                  (match p.chain_depth with
-                   | Some d when d > 1 ->
+                  (match p.line with
+                   | Some { length; _ } ->
                        let c_adv =
                          Cell_grid.put_text ~clip:row_r grid ~x:!x ~y:py
-                           ~style:row_accent_st ("[x" ^ Render_util.int_s d ^ "] ")
+                           ~style:row_accent_st ("[x" ^ Render_util.int_s length ^ "] ")
                        in
                        x := !x + c_adv
-                   | Some _ | None -> ());
+                   | None -> ());
                   let eff_ts =
                     match p.updated_at_unix with
                     | Some u when u > p.created_at_unix -> u

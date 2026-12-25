@@ -199,8 +199,8 @@ let mk_post ~id ~title ~author ~signal : Wire_board.board_post =
     score = 5;
     comment_count = 2;
     author_karma = obs 42;
-    succession_chain_root_id = None;
-    chain_depth = None;
+    line = None;
+    extras = None;
     is_signal = signal;
     pinned = false;
     typed_media = [];
@@ -646,9 +646,8 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
     |> Knowledge_board_store.apply_board ~observed_at:t0
          {
            posts;
-           count = List.length posts;
-           sort_by = "recent";
-           signal_only = true;
+           has_more = false;
+           unreadable_sources = [];
          }
     |> Knowledge_documents_store.apply_wiki_index ~observed_at:t0
          {

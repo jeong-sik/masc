@@ -63,8 +63,8 @@ status: reference
   - connector list, and one connector's live state
 - `GET /graphql?query=...` (`Query.boardPosts`, `Query.boardPost`, `Query.boardHearths`, `Query.boardSubBoards`)
   - workspace board, its filters and named board spaces
-- `POST /api/v1/board/reactions`
-  - a reaction toggle by the signed-in person
+- `POST /graphql` (`Mutation.createBoardPost`, `addBoardComment`, `castBoardVote`, `toggleBoardReaction`, `setBoardPostPinned`, `deleteBoardPost`)
+  - what a signed-in person writes on the Board; each answers with the post or comment it changed
 - `POST /api/v1/tools/masc_board_post`, `masc_board_comment`, `masc_board_vote`, `masc_board_comment_vote`
   - Each Board write accepts optional `"expected_workspace": {"base_path": "...", "masc_root": "..."}` using the canonical paths observed in `/health`. Invalid or mismatched identities return 400 before a write, including comment votes. The route consumes this precondition before dispatching the Board tool; omitting it preserves the authenticated write behavior.
 - `GET /graphql?query=...` (`Query.wikiIndex`, `Query.wikiPage`, `Query.publishedArtifacts`), `POST /api/v1/attachments`, `GET /api/v1/attachments/<id>` (plus `/meta`, `/rendition`, `/pages/<page>`, `/rendition.pdf`, `/text`)

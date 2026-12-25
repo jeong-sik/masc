@@ -2,7 +2,7 @@ name = "masc_board_reaction"
 domain = "board"
 description = "Toggle a standard emoji reaction on a board post or comment."
 
-# The enum mirrors Board.valid_reaction_target_type_strings.
+# The enum mirrors Board.reaction_target_type.
 
 # Held back from the request until the model asks for it by name.
 # 2026-08-25..08-31 across the fleet: called 4 times in 4 turns, 534 bytes of

@@ -1,0 +1,37 @@
+/** What a vote, a reaction and a pin say when the Board does not take them. */
+
+import { graphql, readInlineData } from 'relay-runtime'
+import type { BoardEntryWrite_result$key } from '../../../__generated__/BoardEntryWrite_result.graphql'
+import { pushShellToast } from '../../../shell/shell-state'
+
+const resultFragment = graphql`
+  fragment BoardEntryWrite_result on BoardEntryWriteResult @inline {
+    __typename
+    ... on BoardEntryWritten {
+      __typename
+    }
+    ... on BoardWriteFailed {
+      detail
+    }
+  }
+`
+
+export function tellFailure(what: string, why: string): void {
+  pushShellToast(`${what}: ${why}`, 'error')
+}
+
+export function tellRefusal(what: string, result: BoardEntryWrite_result$key): void {
+  const answer = readInlineData(resultFragment, result)
+  switch (answer.__typename) {
+    case 'BoardEntryWritten':
+      return
+    case 'BoardWriteFailed':
+      tellFailure(what, answer.detail)
+      return
+    default: {
+      const unnamed: '%other' = answer.__typename
+      void unnamed
+      tellFailure(what, '이 화면이 모르는 답입니다. 화면을 새로고침하세요.')
+    }
+  }
+}

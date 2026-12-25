@@ -11,6 +11,6 @@ val query : string
 val compact_query : string
 (** Single-line whitespace-compacted query used on [GET /graphql]. *)
 
-val get_path : sort_by:Board_posts_graphql_t.board_sort_order -> hearth:string option -> signal_only:bool -> exclude_system:bool -> limit:int option -> offset:int option -> string
+val get_path : first:int -> sort_by:Board_posts_graphql_t.board_sort_order -> hearth:string option -> signal_only:bool -> exclude_system:bool -> string
 (** Percent-encoded [GET /graphql?query=...] path for ETag/304 revalidation;
     the labelled arguments are the query variables. *)

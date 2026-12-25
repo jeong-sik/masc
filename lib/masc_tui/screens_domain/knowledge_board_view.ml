@@ -32,6 +32,17 @@ let board_attachment_chip ~lang (a : Wire_attachment.t) =
   | Wire_attachment.Kind_document ->
       chip
 
+(* A file the post or comment names and the server cannot give. The reason
+   comes before the id: a narrow pane clips the tail. *)
+let board_attachment_not_given ~lang ~attachment_id ~detail =
+  Printf.sprintf "%s %s: %s (%s)"
+    (Glyph.to_utf8 Glyph.Warning_triangle)
+    (Say.resolve lang
+       (Say.make ~ko:"첨부 파일을 읽지 못함"
+          ~en:"This attachment cannot be read"))
+    (H.sanitize_single_line detail)
+    (H.sanitize_single_line attachment_id)
+
 let board_typed_media_chip ~lang (m : Wire_board.board_typed_media) =
   let prefix =
     match m.media_kind with
@@ -94,30 +105,10 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
     let hearth_s =
       match p.hearth with Some h -> "#" ^ h | None -> "#general"
     in
-    let all_posts =
-      match Observed.to_option k.board with Some f -> f.posts | None -> []
-    in
-    match p.succession_chain_root_id with
-    | Some root ->
-        let chain =
-          List.filter
-            (fun (bp : Wire_board.board_post) ->
-              match bp.succession_chain_root_id with
-              | Some r -> String.equal r root
-              | None -> false)
-            all_posts
-        in
-        let n =
-          Int.max (List.length chain)
-            (match p.chain_depth with Some d -> d | None -> 1)
-        in
-        let cur = match p.chain_depth with Some d -> d | None -> n in
-        if n > 1 then Printf.sprintf "Chain #%d/%d · %s" cur n hearth_s
-        else hearth_s
-    | None -> (
-        match p.chain_depth with
-        | Some d when d > 1 -> Printf.sprintf "[x%d] %s" d hearth_s
-        | Some _ | None -> hearth_s)
+    match p.line with
+    | Some { Wire_board.position; length; _ } ->
+        Printf.sprintf "Chain #%d/%d · %s" position length hearth_s
+    | None -> hearth_s
   in
   let reading_comments =
     match k.thread_view, post_opt with
@@ -175,26 +166,18 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
         in
         if not (Rect.is_empty inner) then
           match selected, Observed.to_option thread with
-          | Some (index, tc), Some (_, comments) ->
+          | Some (index, tc), Some (post, comments) ->
               let c = tc.comment in
               let age = H.format_age ~now_unix c.created_at_unix in
               let aud_s =
-                match
-                  Knowledge_board_store.comment_audience_for ~post_id
-                    ~comment_id:c.id k
-                with
-                | Some a -> " · " ^ a
-                | None -> ""
+                match c.audience_label with Some a -> " · " ^ a | None -> ""
               in
               let pos_s =
-                match Knowledge_board_store.active_comment_page_for ~post_id k with
-                | Some cp when cp.total > cp.returned ->
-                    Printf.sprintf "%d/%d (%d/%d%s)" (index + 1)
-                      (List.length comments) cp.returned cp.total
-                      (if Option.is_some cp.next_offset || cp.offset > 0 then "+"
-                       else "")
-                | Some _ | None ->
-                    Printf.sprintf "%d/%d" (index + 1) (List.length comments)
+                let shown = List.length comments in
+                if post.comment_count > shown then
+                  Printf.sprintf "%d/%d (%d/%d+)" (index + 1) shown shown
+                    post.comment_count
+                else Printf.sprintf "%d/%d" (index + 1) shown
               in
               let author =
                 Printf.sprintf "%s · %s@%s%s" pos_s
@@ -233,14 +216,21 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
               | None ->
                   ());
               let comment_md =
-                if c.attachments = [] then c.body
-                else
-                  let chips =
+                let chips, not_given =
+                  List.partition_map
+                    (function
+                      | Wire_board.Given file ->
+                          Either.Left (board_attachment_chip ~lang file)
+                      | Wire_board.Not_given { attachment_id; detail } ->
+                          Either.Right
+                            (board_attachment_not_given ~lang ~attachment_id
+                               ~detail))
                     c.attachments
-                    |> List.map (board_attachment_chip ~lang)
-                    |> String.concat " "
-                  in
-                  c.body ^ "\n\n" ^ chips
+                in
+                let chips_row =
+                  if chips = [] then [] else [ String.concat " " chips ]
+                in
+                String.concat "\n\n" ((c.body :: chips_row) @ not_given)
               in
               ignore
                 (Markdown.draw grid ~rect:content ~theme ~osc8:true
@@ -277,7 +267,7 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
         List.exists
           (fun (a : Wire_attachment.t) ->
             Wire_attachment.is_raster_image_mime a.mime_type)
-          p.attachments
+          (Wire_board.given_attachments p.attachments)
     | None -> false
   in
   let inner =
@@ -307,9 +297,14 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
   if Rect.is_empty inner then ()
   else
     match post_opt with
-    | None ->
-        H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp inner) ~theme
-          ~lang k.board
+    | None -> (
+        let rect = H.pad_content ~bp inner in
+        (* A post the list does not show comes from its thread alone, so the
+           pane says what the read of that thread is doing. *)
+        match Knowledge_board_store.uncached_thread_target k with
+        | Some _ ->
+            H.draw_observed_placeholder ~grid ~rect ~theme ~lang k.active_thread
+        | None -> H.draw_observed_placeholder ~grid ~rect ~theme ~lang k.board)
     | Some p ->
         let pad_x = H.pad_x ~bp inner in
         let eff_ts =
@@ -322,14 +317,23 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
         let vis_part =
           if String.equal vis "" then "" else Typography.sep_dot ^ vis
         in
-        let extras = Knowledge_board_store.post_extras_for ~post_id:p.id k in
+        (* A row of the list does not name the later post of a closed one.
+           The read of its thread does. *)
+        let extras =
+          match Observed.to_option k.active_thread with
+          | Some (tp, _) when String.equal tp.Wire_board.id p.id -> tp.extras
+          | Some _ | None -> p.extras
+        in
         let closed_tag =
           match extras with
-          | Some ex when Option.is_some ex.closed_by || Option.is_some ex.closed_successor_id -> (
-              match ex.closed_successor_id with
-              | Some sid -> Some (Printf.sprintf "[CLOSED → %s]" sid)
-              | None -> Some "[CLOSED]")
-          | Some _ | None -> None
+          | Some
+              { Wire_board.closed_by = Some _; closed_successor = Some title; _ }
+            ->
+              Some
+                (Printf.sprintf "[CLOSED → %s]" (H.sanitize_single_line title))
+          | Some { Wire_board.closed_by = Some _; closed_successor = None; _ } ->
+              Some "[CLOSED]"
+          | Some { Wire_board.closed_by = None; _ } | None -> None
         in
         let extra_tags =
           match extras with
@@ -395,14 +399,13 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
            | None ->
                ());
           (* Succession chain strip when post belongs to a chain *)
-          (match p.succession_chain_root_id, p.chain_depth with
-           | Some _, Some d when d > 1 && !y < bottom ->
+          (match p.line with
+           | Some { Wire_board.position; _ } when position > 1 && !y < bottom ->
                let strip =
                  Printf.sprintf "%s %s #%d %s #%d%s"
                    (Glyph.to_utf8 Glyph.Flow_down)
                    (Say.resolve lang (Say.make ~ko:"계승 체인" ~en:"Chain"))
-                   (Int.max 1 (d - 1))
-                   "→" d
+                   (position - 1) "→" position
                    (if focused then "" else " · [Enter]")
                in
                ignore
@@ -413,24 +416,21 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                  H.draw_divider ~grid ~rect:content ~y:!y ~theme ();
                  incr y
                end
-           | _ ->
+           | Some _ | None ->
                if bottom - !y >= 6 then incr y);
-          let thread_status, comments =
+          let thread_status, comments, comment_total =
             match k.active_thread with
             | Observed.Value { data = tp, cs; _ } when String.equal tp.id p.id ->
-                (`Ready, cs)
+                (`Ready, cs, tp.comment_count)
             | Observed.Loading _
               when Option.equal String.equal k.active_thread_target (Some p.id) ->
-                (`Loading, [])
+                (`Loading, [], 0)
             | Observed.Failed { reason; _ }
               when Option.equal String.equal k.active_thread_target (Some p.id) ->
-                (`Failed reason, [])
+                (`Failed reason, [], 0)
             | Observed.Value _ | Observed.Loading _ | Observed.Failed _
             | Observed.Absent | Observed.Unreported ->
-                (`Empty, [])
-          in
-          let comment_page =
-            Knowledge_board_store.active_comment_page_for ~post_id:p.id k
+                (`Empty, [], 0)
           in
           let threaded = Knowledge_board_store.order_comments_threaded comments in
           let body_lines =
@@ -477,10 +477,7 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                             in
                             let c_age = H.format_age ~now_unix c.created_at_unix in
                             let aud_s =
-                              match
-                                Knowledge_board_store.comment_audience_for
-                                  ~post_id:p.id ~comment_id:c.id k
-                              with
+                              match c.audience_label with
                               | Some a -> " · " ^ a
                               | None -> ""
                             in
@@ -520,9 +517,16 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                             let att_rows =
                               List.map
                                 (fun att ->
-                                  `Body
-                                    ( body_indent,
-                                      `Plain (board_attachment_chip ~lang att) ))
+                                  let line =
+                                    match att with
+                                    | Wire_board.Given file ->
+                                        board_attachment_chip ~lang file
+                                    | Wire_board.Not_given
+                                        { attachment_id; detail } ->
+                                        board_attachment_not_given ~lang
+                                          ~attachment_id ~detail
+                                  in
+                                  `Body (body_indent, `Plain line))
                                 c.attachments
                             in
                             `Hdr (hdr, c_age) :: (body_rows @ att_rows))
@@ -553,7 +557,15 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
               in
               List.concat
                 (List.map
-                   (fun (att : Wire_attachment.t) ->
+                   (function
+                   | Wire_board.Not_given { attachment_id; detail } ->
+                     [
+                       `Status
+                         ( Theme.Status_attention
+                         , board_attachment_not_given ~lang ~attachment_id
+                             ~detail );
+                     ]
+                   | Wire_board.Given att ->
                      if
                        img_h > 0
                        && Wire_attachment.is_raster_image_mime att.mime_type
@@ -688,14 +700,11 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                               if p.comment_count > 0 then
                                 Int.to_string p.comment_count
                               else "?"
-                          | `Ready | `Empty -> (
-                              match comment_page with
-                              | Some cp when cp.total > cp.returned ->
-                                  Printf.sprintf "%d/%d%s" cp.returned cp.total
-                                    (if Option.is_some cp.next_offset || cp.offset > 0
-                                     then "+"
-                                     else "")
-                              | Some _ | None -> Int.to_string (List.length threaded))
+                          | `Ready | `Empty ->
+                              let shown = List.length threaded in
+                              if comment_total > shown then
+                                Printf.sprintf "%d/%d+" shown comment_total
+                              else Int.to_string shown
                         in
                         H.draw_divider ~grid ~rect:content ~y:!y ~theme
                           ~label:
@@ -756,20 +765,13 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   in
   let filtered = Knowledge_board_store.filtered_posts k in
   let filtered_len = List.length filtered in
-  let server_filtered_out =
-    match k.board_feed_meta with
-    | Some meta -> Int.max 0 meta.filtered_out_count
-    | None -> 0
-  in
-  let all_posts_len, local_non_signal, verify_count_in_posts, direct_count =
+  let all_posts_len, verify_count, direct_count =
     let total = ref 0
-    and non_sig = ref 0
     and ver = ref 0
     and dir = ref 0 in
     List.iter
       (fun (p : Wire_board.board_post) ->
         incr total;
-        if not p.is_signal then incr non_sig;
         let is_verify =
           (not p.is_signal)
           ||
@@ -789,25 +791,14 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         | None ->
             ())
       all_posts;
-    (!total, !non_sig, !ver, !dir)
+    (!total, !ver, !dir)
   in
-  (* Count hidden verify/non-signal posts from server filtered_out_count plus
-     any client-filtered non-signal rows, never mixing in `/` search exclusions. *)
-  let hidden_verify = server_filtered_out + local_non_signal in
-  let verify_count = server_filtered_out + verify_count_in_posts in
   let filter_rect, body_rect =
     match Layout.split_v rect [ Layout.Fixed 1; Layout.Flex 1 ] with
     | [ f; b ] -> (f, b)
     | _ -> (Rect.empty, rect)
   in
-  let signal_lbl =
-    if k.board_signal_only && hidden_verify > 0 then
-      let hv = Int.to_string hidden_verify in
-      match lang with
-      | Say.Lang_ko -> "신호만 (-" ^ hv ^ " Verify)"
-      | Say.Lang_en -> "Signal Only (-" ^ hv ^ " Verify)"
-    else Say.resolve lang (Say.make ~ko:"신호만" ~en:"Signal Only")
-  in
+  let signal_lbl = Say.resolve lang (Say.make ~ko:"신호만" ~en:"Signal Only") in
   let sort_lbl =
     "[S] " ^ Wire_board.board_sort_to_string k.board_sort_by
   in
@@ -847,12 +838,19 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         tone = Some Theme.Status_ai;
         glyph = None;
       };
-      {
-        H.label = "Verify (" ^ Int.to_string verify_count ^ ")";
-        active = false;
-        tone = Some Theme.Status_historical;
-        glyph = None;
-      };
+    ]
+    (* A signal-only list has no Verify posts to count. *)
+    @ (if k.board_signal_only then []
+       else
+         [
+           {
+             H.label = "Verify (" ^ Int.to_string verify_count ^ ")";
+             active = false;
+             tone = Some Theme.Status_historical;
+             glyph = None;
+           };
+         ])
+    @ [
       {
         H.label =
           (match lang with Say.Lang_ko -> "직접 (" | Say.Lang_en -> "Direct (")
@@ -881,10 +879,10 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       (fun (grp : Knowledge_board_store.succession_group) ->
         let is_expanded =
           match grp.chain_root_id with
-          | Some root_id when not (String.equal (String.trim root_id) "") ->
+          | Some root_id ->
               Knowledge_board_store.is_succession_chain_expanded ~root_id k
               && List.length grp.members > 1
-          | Some _ | None -> false
+          | None -> false
         in
         if is_expanded then grp.members else [ grp.lead ])
       groups
@@ -930,13 +928,13 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     in
     let has_expandable_chain =
       match selected_list_post with
-      | Some { Wire_board.succession_chain_root_id = Some root_id; _ } ->
+      | Some { Wire_board.line = Some { Wire_board.root_id; _ }; _ } ->
           List.exists
             (fun (grp : Knowledge_board_store.succession_group) ->
               Option.equal String.equal grp.chain_root_id (Some root_id)
               && List.length grp.members > 1)
             groups
-      | Some { Wire_board.succession_chain_root_id = None; _ } | None ->
+      | Some { Wire_board.line = None; _ } | None ->
           false
     in
     let space_hint =
@@ -950,35 +948,15 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         Say.make ~ko:"[→/Tab] 댓글 · [s] 신호만 · [c] 댓글 · + / - 투표(2회)"
           ~en:"[→/Tab] Comments · [s] Signal · [c] Reply · + / - Vote(2x)"
     in
-    let feed_meta_sub =
-      match k.board_feed_meta with
-      | None -> None
-      | Some fm ->
-          let parts =
-            List.filter_map Fun.id
-              [
-                (if fm.has_more then
-                   Some (Say.resolve lang (Say.make ~ko:"+더 있음" ~en:"+more"))
-                 else None);
-                (if fm.filtered_out_count > 0 then
-                   Some
-                     (Say.resolve lang
-                        (Say.make
-                           ~ko:(Printf.sprintf "제외 %d" fm.filtered_out_count)
-                           ~en:(Printf.sprintf "%d filtered" fm.filtered_out_count)))
-                 else None);
-                (if fm.signal_scan_truncated then
-                   Some
-                     (Say.resolve lang
-                        (Say.make ~ko:"스캔 절단" ~en:"scan truncated"))
-                 else None);
-              ]
-          in
-          match parts with [] -> None | _ :: _ -> Some (String.concat " · " parts)
+    let more_sub =
+      match Observed.to_option k.board with
+      | Some { Wire_board.has_more = true; _ } ->
+          Some (Say.resolve lang (Say.make ~ko:"+더 있음" ~en:"+more"))
+      | Some { Wire_board.has_more = false; _ } | None -> None
     in
     let list_inner =
       Card.draw ~cache grid ~rect:list_rect ~theme
-        (H.card_spec ?subtitle:feed_meta_sub ~focused:(Pane_focus.pane_focused model 0)
+        (H.card_spec ?subtitle:more_sub ~focused:(Pane_focus.pane_focused model 0)
            ~hotkey:(Say.resolve lang space_hint)
            list_title)
     in
@@ -999,7 +977,11 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       let hearth_rows =
         if list_inner.h >= 6 then 2 else if list_inner.h >= 4 then 1 else 0
       in
-      let feed_h = Int.max 0 (list_inner.h - hearth_rows) in
+      let unread_note =
+        Masc_tui_screens_core.Render_util.unread_board_note k.board
+      in
+      let note_rows = if Option.is_some unread_note then 1 else 0 in
+      let feed_h = Int.max 0 (list_inner.h - hearth_rows - note_rows) in
       let cur_y = ref list_inner.y in
       if hearth_rows >= 1 then begin
         let h_rect =
@@ -1042,6 +1024,19 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           incr cur_y
         end
       end;
+      (match unread_note with
+       | None -> ()
+       | Some note ->
+           Card.draw_left_rail ~tone:Theme.Status_attention grid
+             ~x:list_inner.x ~y:!cur_y ~h:1 ~theme;
+           ignore
+             (H.put_clipped ~grid ~clip:list_inner ~x:(list_inner.x + 2)
+                ~y:!cur_y
+                ~max_w:(Int.max 0 (list_inner.w - 2 - pad_x))
+                ~style:(H.status_style ~theme Theme.Status_attention)
+                (Glyph.to_utf8 Glyph.Warning_triangle ^ " "
+                 ^ Say.resolve lang note));
+           incr cur_y);
       let feed_rect =
         Rect.make ~x:list_inner.x ~y:!cur_y ~w:list_inner.w ~h:feed_h
       in
@@ -1205,12 +1200,9 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                      | Some _ | None -> ()
                    end;
                    let closed_prefix =
-                     match Knowledge_board_store.post_extras_for ~post_id:p.id k with
-                     | Some ex
-                       when Option.is_some ex.closed_by
-                            || Option.is_some ex.closed_successor_id ->
-                         "[CLOSED] "
-                     | Some _ | None -> ""
+                     match p.extras with
+                     | Some { Wire_board.closed_by = Some _; _ } -> "[CLOSED] "
+                     | Some { Wire_board.closed_by = None; _ } | None -> ""
                    in
                    let title_txt =
                      if String.length closed_prefix = 0 then p.title

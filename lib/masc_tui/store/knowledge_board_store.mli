@@ -18,7 +18,8 @@ val order_comments_threaded :
 val reset_thread_view : Knowledge_state.t -> Knowledge_state.t
 val toggle_thread_view : Knowledge_state.t -> Knowledge_state.t
 val restore_thread_comment : post_id:string -> previous:Knowledge_state.t -> Knowledge_state.t -> Knowledge_state.t
-(** Keep the same comment and scroll position when a thread refresh returns it. *)
+(** Keep the same comment and scroll position when a thread refresh returns it,
+    and a vote that waits for its second press. *)
 
 val step_thread_comment : post_id:string -> delta:int -> Knowledge_state.t -> Knowledge_state.t
 (** Open the comment reader and advance within the loaded [post_id] thread. *)
@@ -59,6 +60,13 @@ val mark_thread_loading :
     already-loaded [Value], already-[Loading] slot, or settled non-retryable
     [Failed] state for the same [post_id]. *)
 
+val reserve_thread :
+  post_id:string -> read:Observed.read -> Knowledge_state.t -> Knowledge_state.t
+(** Record that the read of [post_id]'s thread was sent, when [active_thread]
+    is the slot of that post or the Board detail shows the post. A shown thread
+    stays. A notice that comes while the read is out then makes its answer
+    stale, so the thread is read once more. *)
+
 val mark_thread_failed :
   ?target:string ->
   at:Clock.Mono.t ->
@@ -88,6 +96,9 @@ val board_display_posts : Knowledge_state.t -> Wire_board.board_post list
     yield [[grp.lead]], expanded multi-member chains yield [grp.members]. *)
 
 val hottest_signal_threads : Knowledge_state.t -> Wire_board.board_post list
+(** Signal posts by votes and comments. A post that gave way to a later one is
+    not among them. *)
+
 val selected_pulse_thread : Knowledge_state.t -> Wire_board.board_post option
 val move_pulse_thread : ?viewport_rows:int -> delta:int -> Knowledge_state.t -> Knowledge_state.t
 val selected_post : Knowledge_state.t -> Wire_board.board_post option
@@ -120,13 +131,6 @@ val select_post_by_id :
     clearing blocking filters if needed, resetting thread view, and marking
     [active_thread] loading. *)
 
-val apply_board_feed_meta : Wire_board.board_feed_meta -> Knowledge_state.t -> Knowledge_state.t
-val apply_board_thread_meta : Wire_board.board_thread_meta -> Knowledge_state.t -> Knowledge_state.t
-val post_extras_for : post_id:string -> Knowledge_state.t -> Wire_board.board_post_extras option
-val comment_audience_for :
-  post_id:string -> comment_id:string -> Knowledge_state.t -> string option
-val active_comment_page_for :
-  post_id:string -> Knowledge_state.t -> Wire_board.board_comment_page option
 val wrapped_comment_lines_count :
   theme:Theme.t ->
   width:int ->

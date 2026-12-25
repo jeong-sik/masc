@@ -39,8 +39,6 @@ let reaction_target_type_of_string_opt raw =
   reaction_target_type_of_string_exact (String.lowercase_ascii (String.trim raw))
 ;;
 
-let valid_reaction_target_type_strings = List.map fst target_kinds
-
 let board_reaction_emojis = [ "👍"; "❤️"; "🎉"; "🚀"; "👀"; "😕"; "👏"; "🔥" ]
 
 let reaction_key ~(target : reaction_target) ~user_id ~emoji =

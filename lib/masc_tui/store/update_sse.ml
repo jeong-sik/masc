@@ -281,7 +281,18 @@ let reread_board (m : Model.t) =
   let e = m.epoch in
   let ws = m.nav.workspace in
   let knowledge =
-    { m.knowledge with board = Observed.invalidate m.knowledge.board }
+    {
+      m.knowledge with
+      board = Observed.invalidate m.knowledge.board;
+      (* The feed's answer reads a stale open thread again. A thread the server
+         refused for good stays refused: every read of it adds an incident. *)
+      active_thread =
+        (match m.knowledge.active_thread with
+         | (Observed.Value _ | Observed.Loading _) as thread ->
+             Observed.invalidate thread
+         | (Observed.Failed _ | Observed.Absent | Observed.Unreported) as thread ->
+             thread);
+    }
   in
   let cmds =
     match ws with
@@ -289,11 +300,7 @@ let reread_board (m : Model.t) =
         [
           get_cmd e
             (Cmd.Get_board_feed
-               {
-                 filter = Knowledge_board_store.board_filter knowledge;
-                 limit = Some 50;
-                 offset = None;
-               });
+               { filter = Knowledge_board_store.board_filter knowledge });
         ]
     | Nav.Work | Nav.Keepers | Nav.Runtime | Nav.Infra -> []
   in

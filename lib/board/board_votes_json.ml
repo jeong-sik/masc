@@ -130,19 +130,20 @@ let load_comments_under_persistence store ~derive =
     let outcome, result =
       try
         let result = with_lock store (fun () ->
-          match outcome with
-          | Source.Complete { comments; _ } ->
-            replace_loaded_comments store comments;
-            derive ();
-            Ok (List.length comments)
-          | Source.Partial { comments; errors; _ } ->
-            merge_loaded_comments store comments;
-            error (Comments_rows_rejected errors)
-          | Source.Display_only { comments; failure; _ } ->
-            merge_loaded_comments store comments;
-            error failure
-          | Source.Unavailable { failure; _ } -> error failure) in
-        Source.publish_read store outcome;
+          let result = match outcome with
+            | Source.Complete { comments; _ } ->
+              replace_loaded_comments store comments;
+              derive ();
+              Ok (List.length comments)
+            | Source.Partial { comments; errors; _ } ->
+              merge_loaded_comments store comments;
+              error (Comments_rows_rejected errors)
+            | Source.Display_only { comments; failure; _ } ->
+              merge_loaded_comments store comments;
+              error failure
+            | Source.Unavailable { failure; _ } -> error failure in
+          Source.publish_read store outcome;
+          result) in
         outcome, result
       with exception_ ->
         let outcome = Source.fail_read store outcome ~stage:Project_comments exception_

@@ -464,24 +464,30 @@ let recipient_lookup () =
   | Active (_, _, Lookup_installed lookup) -> lookup
   | Active (_, _, Lookup_not_installed) | Uninitialized -> Recipient_lookup.unavailable
 
-let sort_posts_in_memory ~sort_by (posts : Board.post list) =
-  (* Ranking formulas live in [Board_sort] (single source of truth) so the
-     Hot/Trending definitions cannot drift between this in-memory sort and
-     [Board_core.list_posts]'s cached default sort. See [Board_sort]. *)
-  match sort_by with
-  | Hot -> List.sort Board_sort.hot_compare posts
-  | Recent ->
-      List.sort (fun (a : Board.post) (b : Board.post) ->
-        Stdlib.Float.compare b.created_at a.created_at) posts
-  | Updated ->
-      List.sort (fun (a : Board.post) (b : Board.post) ->
-        Stdlib.Float.compare b.updated_at a.updated_at) posts
-  | Trending ->
-      List.sort (Board_sort.trending_compare ~now:(Time_compat.now ())) posts
-  | Discussed ->
-      List.sort (fun (a : Board.post) (b : Board.post) ->
-        let cmp = Stdlib.Int.compare b.reply_count a.reply_count in
-        if cmp <> 0 then cmp else Stdlib.Float.compare b.created_at a.created_at) posts
+(* Where one post stands in one order: the key that order sorts by. Trending
+   ranks a post by its age, so its position also says when the posts were
+   ranked, and the pages after it rank them at that same time. *)
+type post_position =
+  | Hot_position of Board.hot_post_key
+  | Trending_position of { as_of : float; key : Board_sort.trending_key }
+  | Recent_position of Board.recent_post_key
+  | Updated_position of { updated_at : float; post_id : string }
+  | Discussed_position of Board_sort.discussed_key
+
+type page_start =
+  | First_page of sort_order
+  | Next_page of post_position
+
+type page_source =
+  | Posts
+  | Comments
+  | Votes
+  | Reactions
+
+type posts_page = {
+  rows : (Board.post * post_position) list;
+  unreadable : page_source list;
+}
 
 let normalize_author_filter raw =
   String_util.option_trim raw |> Option.map String.lowercase_ascii
@@ -697,24 +703,52 @@ let get_comment ~reader ~comment_id =
   | Ok _ -> Error (Board.Comment_not_found comment_id)
   | Error _ as error -> error
 
-let list_posts ~reader ?(visibility_filter = None) ?hearth ?author_filter ?exclude_author_filter
-    ?post_kind_filter ?text_query ?choose
-    ?(sort_by = Hot) ?(exclude_system = false) ?(exclude_automation = false)
-    ?(limit = 50) () =
+(* A source is as whole as it was while a row goes from its file into the
+   loaded ones. A comment is loaded before anything else can fail. A vote or a
+   reaction can be in its file and not among the loaded ones. *)
+let unreadable_sources (store : Board.store) =
+  let posts = match store.posts_source with
+    | Posts_readable _ -> None
+    | Posts_unobserved | Posts_refused _ | Posts_unsettled _ -> Some Posts in
+  let comments = match store.comments_source with
+    | Comments_readable _ | Comments_publishing _ -> None
+    | Comments_unobserved | Comments_recovered _ | Comments_refused _
+    | Comments_unsettled _ -> Some Comments in
+  let votes = match store.votes_source with
+    | Votes_readable _ -> None
+    | Votes_publishing publication ->
+      if Board_votes_source.publication_failed publication then Some Votes
+      else None
+    | Votes_unobserved | Votes_refused _ | Votes_unsettled _ -> Some Votes in
+  let reactions = match store.reactions_source with
+    | Reactions_readable _ -> None
+    | Reactions_publishing publication ->
+      if Board_reactions_source.publication_failed publication then
+        Some Reactions
+      else None
+    | Reactions_unobserved | Reactions_refused _ | Reactions_unsettled _ ->
+      Some Reactions in
+  List.filter_map Fun.id [ posts; comments; votes; reactions ]
+
+let list_posts_page ~reader ~start ~limit ?(visibility_filter = None) ?hearth ?author_filter
+    ?exclude_author_filter ?post_kind_filter ?text_query ?choose
+    ?(exclude_system = false) ?(exclude_automation = false)
+    ?(exclude_superseded = false) () =
   let store = backend () in
   Board_core_persist.maybe_sweep store;
-  let limit = max 0 limit in
-  if limit = 0 then []
-  else
-    let author_filter = normalize_author_filter author_filter in
-    let exclude_author_filter = normalize_author_filter exclude_author_filter in
-    let hearth_norm =
-      Option.map (fun h -> String.lowercase_ascii (String.trim h)) hearth
-    in
-    let text_predicate =
-      String_util.option_trim text_query |> Option.map post_matches_text
-    in
-    Board.with_lock store (fun () ->
+  let author_filter = normalize_author_filter author_filter in
+  let exclude_author_filter = normalize_author_filter exclude_author_filter in
+  let hearth_norm =
+    Option.map (fun h -> String.lowercase_ascii (String.trim h)) hearth
+  in
+  let text_predicate =
+    String_util.option_trim text_query |> Option.map post_matches_text
+  in
+  (* A load puts what it read and what it could not read in the store under one
+     hold of this lock, so both are read under one here. *)
+  Board.with_lock store (fun () ->
+    let unreadable = unreadable_sources store in
+    let rows =
       let matching_comment_post_ids =
         match author_filter with
         | None -> None
@@ -750,7 +784,30 @@ let list_posts ~reader ?(visibility_filter = None) ?hearth ?author_filter ?exclu
             | None -> true
             | Some needle -> not (agent_matches_author_filter ~needle post.author))
       in
-      let collect_indexed ~get_id ~remove_stale seq =
+      (* Whether a post that succeeds this one, directly or through others,
+         matches too. Posts that succeed each other in a ring have no latest
+         one, so none of them gives way to another. *)
+      let gives_way (post : Board.post) =
+        let first = Board.Post_id.to_string post.id in
+        let rec follow seen found (current : Board.post) =
+          match current.closed with
+          | None | Some { successor_id = None; _ } -> found
+          | Some { successor_id = Some successor; _ } ->
+            let id = Board.Post_id.to_string successor in
+            if String.equal id first then false
+            else if Post_id_set.mem id seen then found
+            else
+              (match Hashtbl.find_opt store.Board.posts id with
+               | None -> found
+               | Some next ->
+                 follow (Post_id_set.add id seen) (found || matches_post next) next)
+        in
+        follow Post_id_set.empty false post
+      in
+      let listed post =
+        matches_post post && not (exclude_superseded && gives_way post)
+      in
+      let from_index ~get_id ~position ~remove_stale seq =
         let rec loop seq remaining acc =
           if remaining <= 0 then List.rev acc
           else
@@ -758,8 +815,8 @@ let list_posts ~reader ?(visibility_filter = None) ?hearth ?author_filter ?exclu
             | Seq.Nil -> List.rev acc
             | Seq.Cons (key, rest) ->
               (match Hashtbl.find_opt store.Board.posts (get_id key) with
-               | Some post when matches_post post ->
-                 loop rest (remaining - 1) (post :: acc)
+               | Some post when listed post ->
+                 loop rest (remaining - 1) ((post, position key) :: acc)
                | Some _ -> loop rest remaining acc
                | None ->
                  remove_stale key;
@@ -767,33 +824,132 @@ let list_posts ~reader ?(visibility_filter = None) ?hearth ?author_filter ?exclu
         in
         loop seq limit []
       in
-      match sort_by with
-      | Hot ->
-        collect_indexed
-          ~get_id:(fun (k : Board.hot_post_key) -> k.post_id)
-          ~remove_stale:(fun k ->
-            store.hot_post_index <- Board.Hot_post_set.remove k store.hot_post_index)
-          (Board.Hot_post_set.to_seq store.hot_post_index)
-      | Recent ->
-        collect_indexed
-          ~get_id:(fun (k : Board.recent_post_key) -> k.recent_post_id)
-          ~remove_stale:(fun k ->
-            store.recent_post_index <- Board.Recent_post_set.remove k store.recent_post_index)
-          (Board.Recent_post_set.to_seq store.recent_post_index)
-      | Updated ->
-        collect_indexed
-          ~get_id:snd
-          ~remove_stale:(fun k ->
-            store.updated_post_index <- Board.Updated_post_set.remove k store.updated_post_index)
-          (Board.Updated_post_set.to_rev_seq store.updated_post_index)
-      | Trending | Discussed ->
+      let sorted ~key_of ~compare_key ~position ~after =
+        let on_page =
+          match after with
+          | None -> fun _ -> true
+          | Some seen -> fun key -> compare_key seen key < 0
+        in
         Hashtbl.fold
           (fun _ (post : Board.post) acc ->
-             if matches_post post then post :: acc else acc)
+             let key = key_of post in
+             if on_page key && listed post then (post, key) :: acc else acc)
           store.Board.posts
           []
-        |> sort_posts_in_memory ~sort_by
-        |> List.take limit)
+        |> List.sort (fun (_, a) (_, b) -> compare_key a b)
+        |> List.take limit
+        |> List.map (fun (post, key) -> post, position key)
+      in
+      let hot after =
+        from_index
+          ~get_id:(fun (k : Board.hot_post_key) -> k.post_id)
+          ~position:(fun key -> Hot_position key)
+          ~remove_stale:(fun k ->
+            store.hot_post_index <- Board.Hot_post_set.remove k store.hot_post_index)
+          (match after with
+           | None -> Board.Hot_post_set.to_seq store.hot_post_index
+           | Some seen ->
+             Board.Hot_post_set.to_seq_from seen store.hot_post_index
+             |> Seq.drop_while (fun key -> Board.compare_hot_post_key key seen = 0))
+      in
+      let recent after =
+        from_index
+          ~get_id:(fun (k : Board.recent_post_key) -> k.recent_post_id)
+          ~position:(fun key -> Recent_position key)
+          ~remove_stale:(fun k ->
+            store.recent_post_index <- Board.Recent_post_set.remove k store.recent_post_index)
+          (match after with
+           | None -> Board.Recent_post_set.to_seq store.recent_post_index
+           | Some seen ->
+             Board.Recent_post_set.to_seq_from seen store.recent_post_index
+             |> Seq.drop_while (fun key -> Board.compare_recent_post_key key seen = 0))
+      in
+      (* The index runs oldest first, so the next page is what comes before
+         the position. *)
+      let updated after =
+        from_index
+          ~get_id:snd
+          ~position:(fun (updated_at, post_id) -> Updated_position { updated_at; post_id })
+          ~remove_stale:(fun k ->
+            store.updated_post_index <- Board.Updated_post_set.remove k store.updated_post_index)
+          (Board.Updated_post_set.to_rev_seq
+             (match after with
+              | None -> store.updated_post_index
+              | Some seen ->
+                let older, _, _ = Board.Updated_post_set.split seen store.updated_post_index in
+                older))
+      in
+      let trending ~as_of after =
+        sorted
+          ~key_of:(Board_sort.trending_key ~now:as_of)
+          ~compare_key:Board_sort.compare_trending_key
+          ~position:(fun key -> Trending_position { as_of; key })
+          ~after
+      in
+      let discussed after =
+        sorted
+          ~key_of:Board_sort.discussed_key
+          ~compare_key:Board_sort.compare_discussed_key
+          ~position:(fun key -> Discussed_position key)
+          ~after
+      in
+      match start with
+      | First_page Hot -> hot None
+      | Next_page (Hot_position key) -> hot (Some key)
+      | First_page Recent -> recent None
+      | Next_page (Recent_position key) -> recent (Some key)
+      | First_page Updated -> updated None
+      | Next_page (Updated_position { updated_at; post_id }) ->
+        updated (Some (updated_at, post_id))
+      | First_page Trending -> trending ~as_of:(Time_compat.now ()) None
+      | Next_page (Trending_position { as_of; key }) -> trending ~as_of (Some key)
+      | First_page Discussed -> discussed None
+      | Next_page (Discussed_position key) -> discussed (Some key)
+    in
+    { rows; unreadable })
+
+let list_posts ~reader ?visibility_filter ?hearth ?author_filter ?exclude_author_filter
+    ?post_kind_filter ?text_query ?choose ?(sort_by = Hot) ?exclude_system
+    ?exclude_automation ?(limit = 50) () =
+  let page =
+    list_posts_page ~reader ~start:(First_page sort_by) ~limit ?visibility_filter ?hearth
+      ?author_filter ?exclude_author_filter ?post_kind_filter ?text_query ?choose
+      ?exclude_system ?exclude_automation ()
+  in
+  List.map fst page.rows
+
+let predecessors ~reader () =
+  let store = backend () in
+  let closed_for : (string, Board.post) Hashtbl.t = Hashtbl.create 64 in
+  Board.with_lock store (fun () ->
+    Hashtbl.iter
+      (fun _ (post : Board.post) ->
+         match post.closed with
+         | Some { successor_id = Some successor; _ } ->
+           Hashtbl.add closed_for (Board.Post_id.to_string successor) post
+         | Some { successor_id = None; _ } | None -> ())
+      store.Board.posts);
+  let id_of (post : Board.post) = Board.Post_id.to_string post.id in
+  fun ~post_id ->
+    let rec collect seen found = function
+      | [] -> found
+      | id :: rest ->
+        let next =
+          Hashtbl.find_all closed_for id
+          |> List.filter (fun post -> not (Post_id_set.mem (id_of post) seen))
+        in
+        let next_ids = List.map id_of next in
+        collect
+          (List.fold_left (fun seen id -> Post_id_set.add id seen) seen next_ids)
+          (List.rev_append next found)
+          (List.rev_append next_ids rest)
+    in
+    collect (Post_id_set.singleton post_id) [] [ post_id ]
+    |> List.filter (Board_access.can_read ~reader)
+    |> List.sort (fun a b ->
+      Board.compare_recent_post_key
+        (Board.recent_post_key_of_post a)
+        (Board.recent_post_key_of_post b))
 
 let list_posts_unchecked ?visibility_filter ?hearth ?author_filter ?exclude_author_filter
     ?post_kind_filter ?sort_by ?exclude_system ?exclude_automation ?limit () =
@@ -1348,9 +1504,6 @@ let get_all_karma ~reader () =
           Hashtbl.replace reader_karma_cache key
             { rk_store = store; rk_index = index; rk_totals = totals });
         totals
-
-let get_agent_karma ~reader ~agent_name =
-  match List.assoc_opt agent_name (get_all_karma ~reader ()) with None -> 0 | Some karma -> karma
 
 let started () =
   match Atomic.get backend_state with

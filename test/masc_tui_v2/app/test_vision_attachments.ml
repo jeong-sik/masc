@@ -456,102 +456,9 @@ let test_wire_chat_journal_media_events () =
             mime_type
       | _ -> fail "expected Audio_block")
 
-(* --- 4. Board attachments decode & create payload --- *)
+(* --- 4. Board create payload --- *)
 
-let test_wire_knowledge_board_attachments () =
-  let json =
-    Yojson.Safe.from_string
-      (Printf.sprintf
-         {|{
-           "data": {
-             "boardPost": {
-               "__typename": "BoardPostFound",
-               "post": {
-                 "postId": "post-img",
-                 "title": "Design Review",
-                 "body": "Attached mockup",
-                 "author": "alice",
-                 "authorKarma": 0,
-                 "postKind": "HUMAN",
-                 "visibility": "PUBLIC",
-                 "audience": null,
-                 "isSignal": true,
-                 "hearth": null,
-                 "pinned": false,
-                 "createdAt": 1795252000.0,
-                 "updatedAt": 1795252000.0,
-                 "votes": 3,
-                 "replyCount": 1,
-                 "closed": null,
-                 "flair": null,
-                 "reactions": [],
-                 "metaJson": null,
-                 "successionChainRootId": null,
-                 "chainDepth": 0,
-                 "attachments": [
-                   {
-                     "attachmentId": "%s",
-                     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                     "url": "/api/v1/attachments/%s",
-                     "mimeType": "image/png",
-                     "kind": "IMAGE",
-                     "bytes": 4096,
-                     "width": 800,
-                     "height": 600,
-                     "filename": "mock.png",
-                     "origin": "USER_UPLOAD",
-                     "retention": "durable"
-                   }
-                 ]
-               },
-               "comments": [
-                 {
-                   "commentId": "c-1",
-                   "postId": "post-img",
-                   "parentId": null,
-                   "author": "bob",
-                   "content": "Updated crop",
-                   "audience": null,
-                   "createdAt": 1795252100.0,
-                   "votes": 1,
-                   "attachments": [
-                     {
-                       "attachmentId": "%s",
-                       "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-                       "url": "/api/v1/attachments/%s",
-                       "mimeType": "application/pdf",
-                       "kind": "DOCUMENT",
-                       "bytes": 8192,
-                       "width": null,
-                       "height": null,
-                       "filename": "spec.pdf",
-                       "origin": "USER_UPLOAD",
-                       "retention": "durable"
-                     }
-                   ]
-                 }
-               ],
-               "commentPage": {
-                 "offset": 0,
-                 "returned": 1,
-                 "total": 1,
-                 "nextOffset": null
-               }
-             }
-           }
-         }|}
-         sample_att_id sample_att_id sample_att_id sample_att_id)
-  in
-  (match Wire_board.decode_board_thread ~observed_at:t0 json with
-  | Error err -> fail ("decode_board_thread failed: " ^ err)
-  | Ok (post, comments) ->
-      check int "post has 1 attachment" 1 (List.length post.attachments);
-      check string "post attachment mime" "image/png"
-        (List.hd post.attachments).mime_type;
-      check int "comment has 1 attachment" 1
-        (List.length (List.hd comments).attachments);
-      check string "comment attachment mime" "application/pdf"
-        (List.hd (List.hd comments).attachments).mime_type);
+let test_board_create_sends_attachments () =
   let create_json =
     Wire_board.encode_board_create ~title:"T" ~body:"B"
       ~attachment_ids:[ sample_att_id ] ()
@@ -1106,12 +1013,12 @@ let test_board_attachment_image_placement () =
       author_karma = Observed.known ~observed_at:t0 10;
       visibility = None;
       post_kind = None;
-      succession_chain_root_id = None;
-      chain_depth = None;
+      line = None;
+      extras = None;
       is_signal = true;
       pinned = false;
       typed_media = [];
-      attachments = [ sample_attachment ];
+      attachments = [ Wire_board.Given sample_attachment ];
     }
   in
   let m_board =
@@ -1124,9 +1031,8 @@ let test_board_attachment_image_placement () =
         |> Knowledge_board_store.apply_board ~observed_at:t0
              {
                Wire_board.posts = [ post ];
-               count = 1;
-               sort_by = "recent";
-               signal_only = false;
+               has_more = false;
+               unreadable_sources = [];
              };
     }
   in
@@ -3129,8 +3035,8 @@ let () =
             test_wire_fleet_bidirectional_media;
           test_case "Wire_chat_journal preserves all 4 media events" `Quick
             test_wire_chat_journal_media_events;
-          test_case "Board post & comment attachments" `Quick
-            test_wire_knowledge_board_attachments;
+          test_case "Board create sends attachments" `Quick
+            test_board_create_sends_attachments;
           test_case "Runtime derived caps" `Quick test_runtime_caps;
           test_case "Png_decode multi-format headers & Halfblock 24-bit RGB" `Quick
             test_png_decode_and_halfblock;

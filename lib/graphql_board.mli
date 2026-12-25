@@ -13,17 +13,19 @@
 type authorized = {
   base_path : string;
   reader : Masc_board_handlers.Board_access.reader;
-  actor : string option;
-      (** Canonical Board voter / reaction actor for the caller, used to
-          project [currentVote] and per-emoji [reacted] flags. *)
+  actor : string;
+      (** Who the caller is on the Board: the author, voter and reactor of what
+          they write, and whose vote and reactions a row shows. *)
+  charge : int -> (unit, Gql_field_error.t) result;
+      (** Counts what an edge reads against the most one request may read. *)
 }
 
 type post_row
-(** One post with what the caller's vote, reactions and place in a succession
-    chain add to it. *)
+(** One post as this caller reads it: with their vote and reactions, and with
+    its comments and predecessors, read when a query asks for them. *)
 
 type comment_row
-(** One comment with the caller's vote and reactions on it. *)
+(** One comment as this caller reads it. *)
 
 type attachment_reader = {
   store : Attachment_store.t;
@@ -37,17 +39,38 @@ type 'ctx bundle = {
   comment_typ : ('ctx, comment_row option) Gql_field_error.Schema.typ;
   sub_board_typ : ('ctx, Board.sub_board option) Gql_field_error.Schema.typ;
   attachment_typ : ('ctx, Attachment_store.meta option) Gql_field_error.Schema.typ;
+  entry_typ : ('ctx, [ `BoardEntry ]) Gql_field_error.Schema.abstract_typ;
+      (** The interface of [BoardPost] and [BoardComment]: what readers do with
+          both, voting and reacting. *)
+  post_as_entry :
+    post_row -> ('ctx, [ `BoardEntry ]) Gql_field_error.Schema.abstract_value;
+  comment_as_entry :
+    comment_row -> ('ctx, [ `BoardEntry ]) Gql_field_error.Schema.abstract_value;
 }
+
+val row_of_post : authorized -> Board.post -> post_row
+(** The row of a post the caller has at hand. *)
+
+val row_of_comment :
+  authorized ->
+  post:
+    (post_row Graphql_node_ref.loaded ->
+    (post_row option, Gql_field_error.t) result) ->
+  Board.comment ->
+  comment_row
+(** The row of a comment the caller has at hand. Its post is looked up when a
+    query asks for it, and [post] says what a lookup answers. *)
 
 val load_post :
   authorized -> Board_types.Post_id.t -> post_row Graphql_node_ref.loaded
-(** The post [boardPost] gives for this id and reader, without its comments.
-    [Hidden] when there is no such post or it is a [Direct] post the reader
-    cannot see. [Failed] when the stored posts could not all be read. *)
+(** The post [boardPost] gives for this id and reader. [Hidden] when there is
+    no such post or it is a [Direct] post the reader cannot see. [Failed] when
+    the stored posts could not all be read. Its comments are read when a query
+    asks for them, and a failure of that read is an error of [comments]. *)
 
 val load_comment :
   authorized -> Board_types.Comment_id.t -> comment_row Graphql_node_ref.loaded
-(** The comment [boardPost] gives in its post's thread for this reader.
+(** The comment [BoardPost.comments] gives in its post for this reader.
     [Hidden] when there is no such comment or the reader cannot see its post.
     [Failed] for every id when the stored posts or comments could not all be
     read. *)
@@ -68,6 +91,8 @@ val load_attachment :
 
 val make_bundle :
   authorize:('ctx -> field:string -> (authorized, Gql_field_error.t) result) ->
+  page_info_typ:
+    ('ctx, Graphql_relay_connection.page_info option) Gql_field_error.Schema.typ ->
   'ctx bundle
 (** Build the Board types and the root [Query] fields ([boardSubBoards],
     [boardPost], [boardPosts]) once when constructing the schema. [authorize]

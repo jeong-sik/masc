@@ -957,17 +957,16 @@ let make_populated_model ~cols ~rows ~lang =
                  score = 5;
                  comment_count = 3;
                  author_karma = Observed.known ~observed_at:now_mono 42;
-                 succession_chain_root_id = None;
-                 chain_depth = None;
+                 line = None;
+                 extras = None;
                  is_signal = true;
                  pinned = false;
                  typed_media = [];
                  attachments = [];
                };
              ];
-           count = 1;
-           sort_by = "recent";
-           signal_only = true;
+           has_more = false;
+           unreadable_sources = [];
          }
   in
   let infra =

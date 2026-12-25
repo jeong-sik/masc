@@ -657,7 +657,7 @@ let test_board_workspace_admission () =
       (* [/graphql] requires a signed-in reader, and a Player is not one (D2). *)
       let board_query fields =
         ("query",
-         [ Printf.sprintf "{ boardPost(id: %S) { ... on BoardPostFound { post { body } } } }"
+         [ Printf.sprintf "{ boardPost(id: %S) { ... on BoardPost { body } } }"
              (Masc.Board.Post_id.to_string post.id) ]) :: fields in
       let read_board ?token fields =
         request_with_headers ?token ~meth:`GET client (target "/graphql" (board_query fields)) in
@@ -667,7 +667,7 @@ let test_board_workspace_admission () =
       check int "bound Board original is readable" 200 code;
       check string "and is the post" "original"
         Yojson.Safe.Util.(
-          Yojson.Safe.from_string body |> member "data" |> member "boardPost" |> member "post"
+          Yojson.Safe.from_string body |> member "data" |> member "boardPost"
           |> member "body" |> to_string);
       check bool "bound Board original attests workspace" true (List.mem receipt headers);
       let code, headers, _ = read_board ~token:reader foreign in

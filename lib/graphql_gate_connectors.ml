@@ -692,10 +692,6 @@ let gate_connector_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Channel_gate_connector.reading) -> r.channel)
-      ; Schema.field "connected"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Channel_gate_connector.reading) -> r.snapshot.connected)
       ; Schema.field "enabled"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]

@@ -100,7 +100,8 @@ let test_the_first_order_repairs_the_file () =
     (sent (Models_edit.begun_with (read ~services:"[]") spec));
   match
     Models_edit.changes (read ~services:an_account)
-      (New_order { name = Models_edit.first_order; call = { spec; describe = None } })
+      (New_order
+         { name = Models_edit.first_order; call = { spec; describe = None }; limit = None })
   with
   | Ok changes -> Alcotest.(check string) "and with n" (sent repair) (sent changes)
   | Error _ -> Alcotest.fail "the first order cannot be made"

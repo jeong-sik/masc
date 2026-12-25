@@ -26,7 +26,7 @@ type t = {
   leads : string option;
 }
 
-(* {1 The list} *)
+(* {1 What the model is for} *)
 
 (* For an internal job nothing is asked of the model. *)
 let needs_of = function
@@ -65,38 +65,36 @@ let has_to settings t line need =
   List.mem need
     (needs settings t @ List.concat_map (fun (at : Models_edit.at) -> needs_of at.owner) called)
 
-let wanted settings t =
-  match t.purpose with
-  | Describe { service; model } -> Only { service; model }
-  | Change _ | Add _ | First_of _ | Everywhere _ ->
-      Any { needs = needs settings t; now = present t.purpose; leads = t.leads }
-
-let items settings t =
-  Models_items.items settings (wanted settings t) t.listings ~query:t.query
-
-let unfit settings t =
-  Models_items.unfit settings (wanted settings t) t.listings ~query:t.query
-
-(* The line that asks an account for more stays, and is no model. *)
-let finds_nothing settings t =
-  let is_model = function Line _ -> true | More _ -> false in
-  (not (String.equal (String.trim t.query) ""))
-  && unfit settings t = []
-  && not (List.exists is_model (items settings t))
-
-let clamp ~last value = Int.max 0 (Int.min last value)
-
-let under_cursor settings t =
-  let items = items settings t in
-  Option.bind t.cursor (fun cursor ->
-      List.nth_opt items (clamp ~last:(List.length items - 1) cursor))
-
-let current settings t =
-  match under_cursor settings t with
-  | Some (Line line) -> Some line
-  | Some (More _) | None -> None
+(* {1 What was typed} *)
 
 let listed_as t = said_of t.listings
+
+let typed t line =
+  let whole, shorter = Models_typed.readings t.query in
+  let finds_it (typed : Models_typed.t) =
+    is_named_by ~query:typed.name (service_of line) (model_of line)
+  in
+  Option.value ~default:whole (List.find_opt finds_it (whole :: shorter))
+
+let known_size t line =
+  match line, listed_as t line with
+  | Offered { offer = { window = Some _ as known; _ }; _ }, _ -> known
+  | (Offered _ | Listed _ | Written _), Some model -> model.window
+  | (Offered _ | Listed _ | Written _), None -> None
+
+(* Of a model nobody describes, the size typed after its name is its own. *)
+let typed_size t line =
+  match known_size t line with
+  | Some _ -> None
+  | None -> Models_typed.tokens (typed t line)
+
+(* The new order is told to read no more than that. One that stands is not: the
+   models in it would read less for the sake of the one that is put in. *)
+let typed_limit t line =
+  match t.purpose, known_size t line with
+  | First_of _, Some _ -> Models_typed.tokens (typed t line)
+  | First_of _, None | (Change _ | Add _ | Everywhere _ | Describe _), (Some _ | None) ->
+      None
 
 (* {1 How hard it reasons} *)
 
@@ -172,7 +170,10 @@ let manner t line =
   match manners t line with
   | [] -> None
   | first :: _ as taken ->
-      let asked = among taken t.manner in
+      let typed = (typed t line).effort in
+      let asked =
+        among taken (Option.fold ~none:t.manner ~some:(fun effort -> Reasons effort) typed)
+      in
       Some (if List.mem asked taken then asked else first)
 
 let keeps_manner t line was =
@@ -189,12 +190,92 @@ let sends_an_effort settings t line =
   | (Some (Up_to_service | Thinks _) | None), _ ->
       false
 
+let takes_effort t line effort =
+  let taken = manners t line in
+  List.mem (among taken (Reasons effort)) taken
+
+let takes_what_was_typed t line =
+  let typed = typed t line in
+  Option.fold ~none:true ~some:(takes_effort t line) typed.effort
+  && (Option.is_none typed.size
+     || Option.is_some (typed_size t line)
+     || Option.is_some (typed_limit t line))
+
 (* All of them were offered. With only the chosen one written down, there would
    be no other to choose the next time. *)
 let efforts_to_state settings t line =
   if leaves_efforts_open line && sends_an_effort settings t line then
     Some all_efforts
   else None
+
+(* {1 The list} *)
+
+let wanted settings t =
+  match t.purpose with
+  | Describe { service; model } -> Only { service; model }
+  | Change _ | Add _ | First_of _ | Everywhere _ ->
+      Any { needs = needs settings t; now = present t.purpose; leads = t.leads }
+
+(* A model that is there, and no name that only might be one. *)
+let is_known t = function
+  | Line (Offered _ | Listed _) -> true
+  | Line (Written _ as line) -> is_present t line
+  | More _ -> false
+
+(* What the text finds, read with the longest name that finds a model. *)
+let found settings t =
+  let rec first (typed : Models_typed.t) shorter =
+    let found =
+      Models_items.items settings (wanted settings t) t.listings ~query:typed.name
+    in
+    match shorter with
+    | next :: rest when not (List.exists (is_known t) found) -> first next rest
+    | [] | _ :: _ -> (typed, found)
+  in
+  let whole, shorter = Models_typed.readings t.query in
+  first whole shorter
+
+let passed_over settings t =
+  List.find_map
+    (function
+      | Line line as item when is_known t item && not (takes_what_was_typed t line) ->
+          Some line
+      | Line _ | More _ -> None)
+    (snd (found settings t))
+
+(* In place of a model that does not take what was typed, nothing else is offered:
+   Enter would choose its name on another service, or ask one for more models. *)
+let items settings t =
+  let is_passed_over = Option.is_some (passed_over settings t) in
+  let is_offered = function
+    | More _ -> not is_passed_over
+    | Line line as item ->
+        takes_what_was_typed t line && (is_known t item || not is_passed_over)
+  in
+  List.filter is_offered (snd (found settings t))
+
+let unfit settings t =
+  let typed, _ = found settings t in
+  Models_items.unfit settings (wanted settings t) t.listings ~query:typed.name
+
+(* The line that asks an account for more stays, and is no model. *)
+let finds_nothing settings t =
+  let is_model = function Line _ -> true | More _ -> false in
+  (not (String.equal (String.trim t.query) ""))
+  && unfit settings t = []
+  && not (List.exists is_model (items settings t))
+
+let clamp ~last value = Int.max 0 (Int.min last value)
+
+let under_cursor settings t =
+  let items = items settings t in
+  Option.bind t.cursor (fun cursor ->
+      List.nth_opt items (clamp ~last:(List.length items - 1) cursor))
+
+let current settings t =
+  match under_cursor settings t with
+  | Some (Line line) -> Some line
+  | Some (More _) | None -> None
 
 (* {1 Whether it reads images} *)
 
@@ -297,12 +378,17 @@ let said_so_far t line =
   let so_far window tools images =
     { window = Option.fold ~none:"" ~some:string_of_int window; tools; images }
   in
-  match line, listed_as t line with
-  | Offered { offer; _ }, None ->
-      so_far offer.window (Some offer.takes_tools) offer.takes_images
-  | (Offered _ | Written _), Some model | Listed { model; _ }, (Some _ | None) ->
-      so_far model.window model.takes_tools model.takes_images
-  | Written _, None -> nothing_said
+  let said =
+    match line, listed_as t line with
+    | Offered { offer; _ }, None ->
+        so_far offer.window (Some offer.takes_tools) offer.takes_images
+    | (Offered _ | Written _), Some model | Listed { model; _ }, (Some _ | None) ->
+        so_far model.window model.takes_tools model.takes_images
+    | Written _, None -> nothing_said
+  in
+  match typed_size t line with
+  | Some tokens -> { said with window = string_of_int tokens }
+  | None -> said
 
 let ask ?(said = nothing_said) t =
   match t.question with Some _ -> t | None -> { t with question = Some said }
@@ -364,7 +450,14 @@ let turn_manner settings by t =
   | Some line -> (
       match Option.bind (manner t line) (fun now -> turn by now (manners t line)) with
       | None -> t
-      | Some manner -> { t with manner })
+      | Some manner -> (
+          let t = { t with manner } in
+          match typed t line with
+          | { effort = None; _ } -> t
+          (* The text says no effort any more, or it would say another one. *)
+          | { effort = Some _; _ } as typed ->
+              on_same settings (Line line)
+                { t with query = Models_typed.text { typed with effort = None } }))
 
 let turn_accounts settings by t =
   match current settings t with

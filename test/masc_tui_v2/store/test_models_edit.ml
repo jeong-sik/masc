@@ -230,7 +230,8 @@ let test_everybody_goes_by_the_first_order () =
       Setting (Set_default { order = "main" });
       Assign { keepers = set_apart settings; order = None };
     ]
-    (made settings (New_order { name = "main"; call = { spec; describe = None } }));
+    (made settings (New_order
+          { name = "main"; call = { spec; describe = None }; limit = None }));
   let line =
     Models_choice.current settings (Models_choice.start settings (First_of None))
   in
@@ -278,16 +279,17 @@ let test_a_service_without_an_order_gets_one () =
 
 (* A model the catalog does not know, through a service with a key, and its
    context. *)
-let unknown settings purpose =
-  let typed = Models_choice.start settings purpose |> Models_choice.type_text "glm-6" in
+let on_glm text settings purpose =
+  let typed = Models_choice.start settings purpose |> Models_choice.type_text text in
   let is_glm : Models_items.item -> bool = function
     | Line (Written { service; _ }) -> String.equal service.name "glm-coding"
     | Line (Offered _ | Listed _) | More _ -> false
   in
   let index = List.find_index is_glm (Models_choice.items settings typed) in
-  match
-    Models_decision.decide settings (Models_choice.move settings (Option.get index) typed)
-  with
+  Models_choice.move settings (Option.get index) typed
+
+let unknown settings purpose =
+  match Models_decision.decide settings (on_glm "glm-6" settings purpose) with
   | Ask_first asked -> Models_choice.type_text "262k" asked
   | Save _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
       Alcotest.fail "a model nobody knows asks for its window first"
@@ -400,6 +402,21 @@ let test_a_model_nobody_knows_is_described_with_the_step () =
         { order = "main"; steps = specs settings "main" @ [ glm_6 ]; max_context = None };
     ]
     (sent_for settings (unknown settings (Add (In_order "main"))))
+
+let test_a_size_typed_after_the_name_is_not_asked_for () =
+  let settings = Fixture.settings and main = Models_choice.Add (In_order "main") in
+  Alcotest.check changes "the same is saved as when it is asked for"
+    (sent_for settings (unknown settings main))
+    (sent_for settings (on_glm "glm-6 262k" settings main));
+  match
+    Models_decision.decide settings
+      (on_glm "glm-6 262k" settings (Add (In_job "librarian_memory")))
+  with
+  | Ask_first { question = Some { window; tools = None; _ }; _ } ->
+      Alcotest.(check string) "what is left to say is asked, with the size filled in"
+        "262000" window
+  | Ask_first _ | Save _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
+      Alcotest.fail "nobody knows whether the model takes tools"
 
 let test_a_job_asks_whether_the_model_takes_tools () =
   let settings = Fixture.settings in
@@ -721,6 +738,8 @@ let () =
             test_a_service_without_an_order_gets_one;
           Alcotest.test_case "a model nobody knows" `Quick
             test_a_model_nobody_knows_is_described_with_the_step;
+          Alcotest.test_case "its size, typed after the name" `Quick
+            test_a_size_typed_after_the_name_is_not_asked_for;
           Alcotest.test_case "the tools of one for a job" `Quick
             test_a_job_asks_whether_the_model_takes_tools;
           Alcotest.test_case "an effort nobody knows of" `Quick

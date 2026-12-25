@@ -82,8 +82,33 @@ let new_name (settings : Wire_models.t) named line =
 
 let no_match = Say.make ~ko:"일치하는 모델이 없습니다." ~en:"No matching model."
 
+(* Why a model that was named is not among the lines. *)
+let does_not_take choice line =
+  let model = Models_items.model_of line in
+  match (typed choice line).effort, known_size choice line with
+  | Some effort, _ when not (takes_effort choice line effort) ->
+      let effort = effort_token effort in
+      Say.make
+        ~ko:(Printf.sprintf "%s 모델은 추론 강도 %s를 지원하지 않습니다." model effort)
+        ~en:(Printf.sprintf "%s does not support reasoning effort %s." model effort)
+  | (Some _ | None), Some size ->
+      let size = Models_words.tokens size in
+      Say.make
+        ~ko:
+          (Printf.sprintf "%s 모델의 컨텍스트는 %s입니다. 컨텍스트 상한은 순서의 설정에서 정합니다."
+             model size)
+        ~en:
+          (Printf.sprintf
+             "The context of %s is %s. A limit is set in the settings of the order." model size)
+  | (Some _ | None), None -> no_match
+
+let not_found settings choice =
+  Option.fold ~none:no_match
+    ~some:(does_not_take choice)
+    (passed_over settings choice)
+
 let why_nothing settings choice =
-  if items settings choice = [] then no_match
+  if items settings choice = [] then not_found settings choice
   else Say.make ~ko:"모델을 선택하세요." ~en:"Choose a model."
 
 type decision =
@@ -139,7 +164,10 @@ let save settings (choice : Models_choice.t) line describe =
   | Change { was; _ } when describe = None && equal_spec was call.spec -> Same_as_now
   | Change at -> Save (Change_step { at; call })
   | Add owner -> Save (Add_step { owner; call })
-  | First_of named -> Save (New_order { name = new_name settings named line; call })
+  | First_of named ->
+      Save
+        (New_order
+           { name = new_name settings named line; call; limit = typed_limit choice line })
   | Everywhere { service; model } ->
       let with_ = replacement_of settings choice line in
       let same = String.equal with_.service service && String.equal with_.model model in
@@ -171,7 +199,8 @@ let is_refused settings (choice : Models_choice.t) line =
 (* What stands and is called needs nothing written down. *)
 let described settings choice line =
   let is_refused = is_refused settings choice line in
-  if (not is_refused) && save settings choice line None = Same_as_now then Nothing_new
+  if Option.is_some (typed_size choice line) then Has_to_be_asked
+  else if (not is_refused) && save settings choice line None = Same_as_now then Nothing_new
   else what_is_known settings choice line ~is_refused
 
 type facts = {
@@ -204,29 +233,43 @@ let facts settings (choice : Models_choice.t) line =
           takes_efforts = efforts;
           reads_images = images_support;
         }
+  | None, Has_to_be_asked when Option.is_some (typed_size choice line) ->
+      Some (answered settings choice line (said_so_far choice line))
   | None, (Nothing_new | Has_to_be_asked) -> None
+
+let answer settings choice line asked =
+  let { size; uses_tools; takes_efforts; reads_images } =
+    answered settings choice line asked
+  in
+  match size, tools settings choice line, uses_tools with
+  | None, (Its_own | Has_to_have | Not_known), (Some _ | None) -> No_window
+  | Some _, Not_known, None -> No_tools
+  | Some max_context, (Its_own | Has_to_have | Not_known), (Some _ | None) ->
+      save settings choice line
+        (Some
+           {
+             max_context;
+             tools_support = uses_tools;
+             efforts = takes_efforts;
+             images_support = reads_images;
+           })
 
 let decide settings (choice : Models_choice.t) =
   match current settings choice, choice.question with
   | None, (Some _ | None) -> Nothing_chosen
+  | Some line, Some asked -> answer settings choice line asked
   | Some line, None -> (
       match described settings choice line with
       | Nothing_new -> save settings choice line None
       | Goes_along description -> save settings choice line (Some description)
-      | Has_to_be_asked -> Ask_first (ask ~said:(said_so_far choice line) choice))
-  | Some line, Some asked -> (
-      let { size; uses_tools; takes_efforts; reads_images } =
-        answered settings choice line asked
-      in
-      match size, tools settings choice line, uses_tools with
-      | None, (Its_own | Has_to_have | Not_known), (Some _ | None) -> No_window
-      | Some _, Not_known, None -> No_tools
-      | Some max_context, (Its_own | Has_to_have | Not_known), (Some _ | None) ->
-          save settings choice line
-            (Some
-               {
-                 max_context;
-                 tools_support = uses_tools;
-                 efforts = takes_efforts;
-                 images_support = reads_images;
-               }))
+      | Has_to_be_asked -> (
+          let said = said_so_far choice line in
+          let ask_first = Ask_first (ask ~said choice) in
+          match typed_size choice line with
+          | None -> ask_first
+          | Some _ -> (
+              (* The size was typed along, so only what is left is asked. *)
+              match answer settings choice line said with
+              | No_window | No_tools -> ask_first
+              | (Save _ | Ask_first _ | Same_as_now | Nothing_chosen) as decision ->
+                  decision)))

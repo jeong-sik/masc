@@ -87,6 +87,8 @@ val matches : query:string -> string list -> bool
 val without_last : string -> string
 (** The text without its last letter. *)
 
+val thousand : int
+
 val tokens : int -> string
 (** [272k], [1M], [1.05M]. *)
 

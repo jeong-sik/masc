@@ -191,7 +191,14 @@ let saved settings : Models_edit.t -> Say.t = function
   | Drop_values at -> values_dropped settings at
   | Move_step { at; by } -> step_moved settings at by
   | Remove_step at -> step_removed at
-  | New_order { name; _ } -> order_made name
+  | New_order { name; limit = None; _ } -> order_made name
+  | New_order { name; limit = Some count; _ } ->
+      Say.make
+        ~ko:
+          (Printf.sprintf "「%s」 순서를 만들고 컨텍스트를 %s 토큰까지로 정했습니다." name
+             (tokens count))
+        ~en:
+          (Printf.sprintf "Made “%s” and set its context to %s tokens." name (tokens count))
   | Limit_order { order; tokens = None } ->
       Say.make
         ~ko:(Printf.sprintf "「%s」 순서의 컨텍스트가 기본 상한을 따릅니다." order)

@@ -130,10 +130,11 @@ let unknown ~known models =
 
 (* {1 The list} *)
 
+let is_named_by ~query (service : service) model =
+  Models_words.matches ~query [ service.label; service.name; model ]
+
 let any (settings : Wire_models.t) ~needs ~now ~leads listings ~query =
-  let matches (service : service) model =
-    Models_words.matches ~query [ service.label; service.name; model ]
-  in
+  let matches = is_named_by ~query in
   let is_now (service : service) model = now = Some (service.name, model) in
   let known (service : service) =
     List.map (fun (offer : offer) -> offer.model) service.offers

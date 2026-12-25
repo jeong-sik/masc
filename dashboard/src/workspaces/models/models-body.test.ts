@@ -173,6 +173,25 @@ it('asks for each number a job needs as it is refused for it, and sends all of t
   expect(server.sent[3]?.changes).toMatchObject([{ steps: [{ model: 'nova' }] }, { max_output_tokens: 9000 }])
 })
 
+it('folds the jobs that need nothing, and leaves one in sight that was put right there', async () => {
+  const answersNow = { step: 0, account: 'a' }
+  const jobs = (over: Parameters<typeof makeJob>[2]) => [
+    makeJob('stuck', [terra], { answersNow, ...over }),
+    makeJob('without_model', [], { lacks: 'MODEL' }),
+    makeJob('misfit', [{ ...terra, refusal: 'no such effort' }], { answersNow }),
+    makeJob('well', [terra], { answersNow }),
+    makeJob('off', [], { enabled: false, lacks: 'MODEL' }),
+  ]
+  server.begin(at('r1', { jobs: jobs({ answersNow: null, lacks: 'OUTPUT_LIMIT' }) }))
+  open()
+  const inSight = () => screen.getAllByTestId('models-job').map((row) => !row.hidden)
+  expect(inSight()).toEqual([true, true, true, false, false])
+  act(() => { server.held.value = server.now = at('r2', { jobs: jobs({}) }) })
+  expect(inSight()).toEqual([true, true, true, false, false])
+  await press(screen.getByRole('button', { name: /^손댈 것이 없는 작업/ }))
+  expect(inSight()).toEqual([true, true, true, true, true])
+})
+
 it('repairs a file that names an order it does not have with one save, which serves everybody with the first order', async () => {
   const keepers = [makeKeeper('planner', null, { followsDefault: true }), makeKeeper('reviewer', null, { followsDefault: false })]
   server.begin(at('r1', { running: false, refusal: 'no order is called "main"', orders: [], defaultOrder: null, keepers }))
@@ -328,6 +347,7 @@ it('shows the models of a job that is off: they may have to be changed before it
   server.begin(at('r1', { jobs: [makeJob('librarian_memory', [terra], { enabled: false })] }))
   open()
   server.next(() => ({ kind: 'refused', refusals: [{ code: 'cannot_judge', place: { kind: 'job', name: 'librarian_memory', step: 0 } }] }))
+  await press(screen.getByRole('button', { name: /^손댈 것이 없는 작업/ }))
   await press(screen.getByRole('button', { name: /작업 켜기/ }))
   expect([notes().length, within(screen.getByTestId('models-job')).getAllByTestId('models-step').length]).toEqual([1, 1])
 })

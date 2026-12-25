@@ -67,6 +67,9 @@ val models_takes_keys : Model.t -> bool
     read and change the settings, and neither the filter, the sidebar nor the
     composer has the focus. *)
 
+val models_finds_lines : Model.t -> bool
+(** The Models screen has lines, so [/] looks for one of them and not for a command. *)
+
 val models_types_text : Model.t -> bool
 (** A letter is text on the Models screen now, not a key. *)
 

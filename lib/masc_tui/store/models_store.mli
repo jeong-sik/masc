@@ -124,6 +124,11 @@ val sign_in :
 val rows : t -> Models_rows.t list
 val near : t -> Models_rows.t option
 val stand_on : Models_rows.spot -> t -> t
+
+val go_to : Models_rows.spot -> t -> t
+(** The person goes there, so what they changed before no longer takes them back to
+    its line when it is saved. {!move}, {!jump} and {!next} do the same. *)
+
 val move : int -> t -> t
 val jump : int -> t -> t
 val next : Models_rows.spot list -> t -> t

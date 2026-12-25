@@ -263,7 +263,7 @@ let is_about settings (panel : Models_panel.t)
         ~some:(fun owner -> Result.is_error (Models_edit.steps settings owner))
         owner
   | Model { purpose = Everywhere _ | Describe _; _ }
-  | Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Get_in _ | Joining _ | Check _
+  | Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Connect _ | Get_in _ | Joining _ | Check _
   | Disconnect _ | Remove_login _ ->
       false
 

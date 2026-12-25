@@ -127,9 +127,12 @@ let anywhere (store : Models_store.t) (settings : Wire_models.t) =
     | _ :: _ as places ->
         [ on "f" ~ko:"조치할 곳으로" ~en:"What needs you" (quiet (Models_store.next places)) ]
   in
+  let by_name =
+    on "/" ~ko:"검색" ~en:"Find" (show (Find (Models_find.start settings)))
+  in
   (* A narrow screen has no room for the last ones, so first comes how to get
      about. *)
-  lines @ (part :: asked_for) @ undo store @ (connect :: new_order :: keepers)
+  lines @ (part :: by_name :: asked_for) @ undo store @ (connect :: new_order :: keepers)
 
 type all = { on_line : Models_binding.t list; on_screen : Models_binding.t list }
 

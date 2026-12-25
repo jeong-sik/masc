@@ -129,6 +129,10 @@ let models_takes_keys m =
   && Option.is_none (Model.active_inspector m)
   && Rbac.is_allowed m.Model.auth_session Rbac.Admin_only
 
+let models_finds_lines m =
+  models_takes_keys m
+  && Option.is_some (Observed.to_option m.Model.runtime.models.settings)
+
 let models_types_text m =
   models_takes_keys m && Models_store.types_text m.Model.runtime.models
 

@@ -39,6 +39,7 @@ type t =
   | Model of Models_choice.t
   | Keepers of keepers_of finder
   | Orders of orders_for finder
+  | Find of Models_find.t  (** A line of the screen to go to. *)
   | Menu of { row : Models_rows.t; chosen : does option }
   | Value of {
       value : Models_value.t;

@@ -269,11 +269,15 @@ let test_a_job_leaves_the_default_order () =
   Alcotest.check sent "with the models of the order"
     (writes [ Set_job_steps { job; steps = Some (specs settings "main") } ])
     requests;
-  let _, requests = press (letters "+grok-4.7" @ [ enter ]) follows in
-  Alcotest.check sent "or with one that somebody chose"
-    (writes
-       [ Set_job_steps { job; steps = Some [ plain_spec "openrouter" "x-ai/grok-4.7" ] } ])
-    requests
+  let with_one from =
+    let _, requests = press (letters "+grok-4.7" @ [ enter ]) from in
+    Alcotest.check sent "or with one that somebody chose"
+      (writes
+         [ Set_job_steps { job; steps = Some [ plain_spec "openrouter" "x-ai/grok-4.7" ] } ])
+      requests
+  in
+  with_one follows;
+  with_one (on (Line (Job job)) settings)
 
 let test_a_job_is_first_told_how_long_its_answers_may_be () =
   let name = "librarian_memory" in
@@ -552,6 +556,25 @@ let test_down_reaches_every_line () =
   let first, _ = press [ plain Home ] middle in
   Alcotest.(check int) "and Home to the first" 0 first.place.index
 
+let test_a_line_is_found_by_its_name () =
+  let found words =
+    let store, _ = press (letters ("/" ^ words) @ [ enter ]) (opened Fixture.settings) in
+    store.place
+  in
+  let stands says expected (place : Models_place.t) =
+    Alcotest.(check bool) says true (place.row = Some expected)
+  in
+  let job = found "tool approval" in
+  stands "a job that is folded away" (Job "hitl_auto_judge") job;
+  Alcotest.(check bool) "which opens the fold" true job.folds.quiet;
+  stands "an account goes before the models of its service"
+    (Account { service = "claude-code"; account = "claude-team-b" })
+    (found "claude b");
+  stands "an order before the models in it" (Order "reviewers") (found "reviewers");
+  stands "a model by where it stands, as the line says it"
+    (Step { owner = In_order "main"; step = 1; was = List.nth (specs Fixture.settings "main") 1 })
+    (found "main 2")
+
 let test_one_key_goes_to_what_needs_a_person () =
   let settings = Fixture.settings in
   let asking (row : Models_rows.t option) =
@@ -625,6 +648,41 @@ let test_a_step_somebody_else_took_out () =
     (store.panel = None && Option.is_some store.told);
   Alcotest.(check bool) "until the person goes to it" true
     (is_on "main" 1 left (fst (press [ down ] store)))
+
+let with_steps order change (settings : Wire_models.t) =
+  let changed (o : order) =
+    if String.equal o.name order then { o with steps = change o.steps } else o
+  in
+  { settings with revision = "r2"; orders = List.map changed settings.orders }
+
+let test_a_line_that_is_looked_for_while_the_settings_change () =
+  let settings = Fixture.settings in
+  let to_reviewers = letters "/reviewers" @ [ enter ] in
+  let store, _ =
+    press ((letters "+grok-4.7" @ [ enter ]) @ to_reviewers) (on_order "main" settings)
+  in
+  let store, _ =
+    Models_store.answered
+      (Ok (Saved { revision = "r2"; undo = None; keys_left = []; warnings = []; connected = None }))
+      store
+  in
+  let one_more = function
+    | (first : step) :: _ as steps ->
+        steps @ [ { first with spec = plain_spec "openrouter" "x-ai/grok-4.7" } ]
+    | [] -> Alcotest.fail "the fixture's order has steps"
+  in
+  let store = read (with_steps "main" one_more settings) store in
+  Alcotest.(check bool) "the save does not take the person back to its line" true
+    (store.place.row = Some (Order "reviewers"));
+  let warmer index (s : step) =
+    if index = 1 then { s with spec = { s.spec with request = [ ("top_p", `Float 0.9) ] } }
+    else s
+  in
+  let changed = with_steps "main" (List.mapi warmer) settings in
+  let looking, _ = press (letters "/main 2") (opened settings) in
+  let store, _ = press [ enter ] (read changed looking) in
+  Alcotest.(check bool) "a step somebody else gave a value is still chosen" true
+    (is_on "main" 1 changed store)
 
 let test_the_other_step_with_the_same_model () =
   let steps (o : order) =
@@ -715,9 +773,12 @@ let () =
         [
           case "a change that was not saved" test_a_change_that_was_not_saved_waits_for_one_key;
           case "every line" test_down_reaches_every_line;
+          case "a line by its name" test_a_line_is_found_by_its_name;
           case "what needs a person" test_one_key_goes_to_what_needs_a_person;
           case "the last step, taken out twice" test_the_last_step_taken_out_twice;
           case "a step somebody else took out" test_a_step_somebody_else_took_out;
+          case "a line that is looked for meanwhile"
+            test_a_line_that_is_looked_for_while_the_settings_change;
           case "two steps with one model" test_the_other_step_with_the_same_model;
           case "a question over the list" test_a_question_is_about_the_line_it_was_asked_of;
           case "a menu item that is gone" test_a_menu_item_that_is_gone;

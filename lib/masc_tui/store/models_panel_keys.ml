@@ -212,6 +212,15 @@ let orders settings (finder : Models_panel.orders_for Models_panel.finder) =
            saves ~ko:"여기로 옮기고 삭제" ~en:"Move here and delete"
              (Remove_order { order = removed; keepers_to = Some order.name }))
 
+(* {1 A line of the screen} *)
+
+let find settings (finder : Models_find.t) =
+  match Models_find.current settings finder with
+  | None -> [ give_up ]
+  | Some { row; _ } ->
+      let go t = Models_store.go_to (Line row) (Models_store.close t) in
+      [ on ~key:Enter "Enter" ~ko:"여기로 이동" ~en:"Go here" (quiet go); give_up ]
+
 (* {1 A menu and a value} *)
 
 let does settings (item : Models_panel.item) : act =
@@ -253,6 +262,7 @@ let bindings store settings : Models_panel.t -> Models_binding.t list = function
   | Model choice -> model settings choice
   | Keepers finder -> keepers settings finder
   | Orders finder -> orders settings finder
+  | Find finder -> find settings finder
   | Menu { row; chosen } -> menu settings row chosen
   | Value { value = which; text; opened_with } -> value settings which ~opened_with text
   | Connect connect -> Models_connect_keys.connect settings connect
@@ -273,6 +283,7 @@ let rewritten settings write (panel : Models_panel.t) : Models_panel.t =
   | Orders finder ->
       Orders
         (Models_panel.from_first_order settings { finder with query = write finder.query })
+  | Find finder -> Find (Models_find.write settings write finder)
   | Value value -> Value { value with text = write value.text }
   | Model _ | Menu _ | Connect _ | Get_in _ | Joining _ | Check _ | Disconnect _
   | Remove_login _ ->
@@ -282,14 +293,14 @@ let type_text settings text : Models_panel.t -> Models_panel.t = function
   | Model choice -> Model (Models_choice.type_text text choice)
   | Connect connect -> Connect (Models_connect.type_text text connect)
   | Get_in { entry; behind } -> Get_in { entry = Models_entry.type_text text entry; behind }
-  | ( Keepers _ | Orders _ | Value _ | Menu _ | Joining _ | Check _ | Disconnect _
+  | ( Keepers _ | Orders _ | Find _ | Value _ | Menu _ | Joining _ | Check _ | Disconnect _
     | Remove_login _ ) as panel ->
       rewritten settings (fun before -> before ^ text) panel
 
 let paste settings text : Models_panel.t -> Models_panel.t = function
   | Connect connect -> Connect (Models_connect.paste text connect)
   | Get_in { entry; behind } -> Get_in { entry = Models_entry.paste text entry; behind }
-  | ( Model _ | Keepers _ | Orders _ | Value _ | Menu _ | Joining _ | Check _ | Disconnect _
+  | ( Model _ | Keepers _ | Orders _ | Find _ | Value _ | Menu _ | Joining _ | Check _ | Disconnect _
     | Remove_login _ ) as panel ->
       type_text settings text panel
 
@@ -297,7 +308,7 @@ let backspace settings : Models_panel.t -> Models_panel.t = function
   | Model choice -> Model (Models_choice.backspace choice)
   | Connect connect -> Connect (Models_connect.backspace connect)
   | Get_in { entry; behind } -> Get_in { entry = Models_entry.backspace entry; behind }
-  | ( Keepers _ | Orders _ | Value _ | Menu _ | Joining _ | Check _ | Disconnect _
+  | ( Keepers _ | Orders _ | Find _ | Value _ | Menu _ | Joining _ | Check _ | Disconnect _
     | Remove_login _ ) as panel ->
       rewritten settings Models_words.without_last panel
 
@@ -311,6 +322,7 @@ let move settings by : Models_panel.t -> Models_panel.t = function
       let items = Models_panel.orders settings finder in
       let chosen = Models_pick.move Models_panel.order_name by finder.chosen items in
       Orders { finder with chosen }
+  | Find finder -> Find (Models_find.move settings by finder)
   | Menu { row; chosen } ->
       let items = Models_panel.menu settings row in
       Menu { row; chosen = Models_pick.move Models_panel.item_does by chosen items }

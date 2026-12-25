@@ -166,8 +166,12 @@ let menu settings row =
           (show (Models_panel.open_menu settings row));
       ]
 
-(* One that follows the default order leaves it before it takes a model more,
-   and one that waits for the length of its answers has that set first. *)
+(* A job that follows the default order leaves it for the model that is added. *)
+let one_model settings job =
+  on "+" ~ko:"모델 하나만 사용" ~en:"Use single model"
+    (open_model settings (Add (In_job job)))
+
+(* One that waits for the length of its answers has that set first. *)
 let job settings row (job : job) =
   let owner = In_job job.name in
   match job.enabled, job.steps, job.lacks with
@@ -177,8 +181,8 @@ let job settings row (job : job) =
           (open_model settings (Add owner));
       ]
   | true, Own _, _ -> menu settings row @ add settings owner
-  | true, Followed _, _ | true, No_steps, Some Output_limit | false, _, _ ->
-      menu settings row
+  | true, Followed _, _ -> menu settings row @ [ one_model settings job.name ]
+  | true, No_steps, Some Output_limit | false, _, _ -> menu settings row
 
 let bindings (store : Models_store.t) (settings : Wire_models.t) (row : Models_rows.t) =
   match row with
@@ -224,8 +228,7 @@ let bindings (store : Models_store.t) (settings : Wire_models.t) (row : Models_r
       [
         on ~key:Enter "Enter" ~ko:"모델 따로 지정" ~en:"Use custom models"
           (save (Leave_default { job; without = [] }));
-        on "+" ~ko:"모델 하나만 사용" ~en:"Use single model"
-          (open_model settings (Add (In_job job)));
+        one_model settings job;
       ]
 
 let another_line = pair "↑↓" ~ko:"이동" ~en:"Select" []

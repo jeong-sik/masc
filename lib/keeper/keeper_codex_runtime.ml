@@ -478,7 +478,7 @@ let api_usage_of_token_usage (usage : Runtime_codex_turn.token_usage)
 
 (* Always installed: usage windows, usage counts, compactions and cancelled
    requests are recorded whether or not anyone streams or traces the turn. *)
-let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?receipts ~keeper_name ~quota_scope ~raw_trace_run ~turn_count
+let codex_stream_callback ?on_client_event ?receipts ~keeper_name ~quota_scope ~raw_trace_run ~turn_count
     ~on_usage_report ~position on_event =
   (* The thread's running count, reported under the app-server turn id (the
      identity the completion hook also writes for a Codex turn) and the
@@ -669,8 +669,9 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
              })
       | Runtime_codex_turn.Native_tool_progress {item_id; progress} ->
         Option.iter (fun index ->
-          Option.iter (fun observe -> observe ~block_index:index ~tool_call_id:(Some item_id) progress)
-            on_native_tool_progress)
+          Option.iter (fun report -> report (Keeper_client_event.Native_tool_progress
+              { block_index = index; tool_call_id = Some item_id; progress }))
+            on_client_event)
           (Hashtbl.find_opt native_tool_indexes (Runtime_native_tools.Call_id item_id))
       | Runtime_codex_turn.Native_tool_finished {observation; completion} ->
         Host.record_raw_native_tool
@@ -682,9 +683,12 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
           (fun identity ->
              Option.iter
                (fun index ->
-                  Option.iter (fun finish -> finish ~block_index:index
-                    ~tool_call_id:(Runtime_native_tools.call_id observation) completion)
-                    on_native_tool_completion;
+                  Option.iter (fun report -> report (Keeper_client_event.Native_tool_completion
+                      { block_index = index
+                      ; tool_call_id = Runtime_native_tools.call_id observation
+                      ; completion
+                      }))
+                    on_client_event;
                   Hashtbl.remove native_tool_indexes identity;
                   emit (Agent_core.Types.ContentBlockStop { index }))
                (Hashtbl.find_opt native_tool_indexes identity))
@@ -1122,7 +1126,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     ~on_transmitted_model_input ~hooks
     ~context_injector ~context ~terminal_effect_state ~event_bus ~raw_trace ~on_event
     ~observe_effect_attempted ~observe_successful_tool_completion ~observe_transport_uncertain ~effect_reading
-    ~on_tool_execution ~on_official_client_tool_boundary ~on_native_tool_completion ~on_native_tool_progress
+    ~on_client_event ~on_official_client_tool_boundary
     ~on_usage_report ~(account : Runtime_codex_config.authorized_account)
     ~(config : Runtime_execution.codex_app_server) =
   on_results_ready None;
@@ -1144,7 +1148,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       |> Result.map_error (config_error ~field:"keeper_name")
     in
     let receipts =
-      Option.map (fun notify -> Keeper_official_client_tool_receipts.create ~delivery:Keeper_official_client_tool_receipts.Immediate ~notify) on_tool_execution
+      Option.map (fun notify -> Keeper_official_client_tool_receipts.create ~notify) on_client_event
     in
     let hooks = match hooks with Some hooks -> hooks | None -> Agent_core.Hooks.empty in
     let hooks =
@@ -1692,7 +1696,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     let turn_result =
       Claim.run claim (fun () ->
         let observe_stream =
-          codex_stream_callback ?receipts ?on_native_tool_completion ?on_native_tool_progress
+          codex_stream_callback ?receipts ?on_client_event
           ~keeper_name ~quota_scope ~raw_trace_run ~turn_count
           ~on_usage_report
           ~position:
@@ -2065,9 +2069,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
     ~turn_start
     ~history_front
     ?on_official_client_tool_boundary
-    ?on_tool_execution
-    ?on_native_tool_progress
-    ?on_native_tool_completion
+    ?on_client_event
     ?on_usage_report
     ~event_bus ~raw_trace ~on_event ~effect_cell
     ~(account : Runtime_codex_config.authorized_account)
@@ -2258,7 +2260,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
           ~context_injector
           ~context
           ~terminal_effect_state
-        ~on_tool_execution ~on_official_client_tool_boundary ~on_native_tool_completion ~on_native_tool_progress
+        ~on_client_event ~on_official_client_tool_boundary
           ~on_usage_report
           ~event_bus
           ~raw_trace

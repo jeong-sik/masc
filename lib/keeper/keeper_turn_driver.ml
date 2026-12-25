@@ -216,12 +216,7 @@ let run_named
     ?direct_scope
     ?official_client_composed_context
     ?on_official_client_tool_boundary
-    ?on_child_content_observation
-    ?on_native_task_observation
-    ?on_provider_retry
-    ?on_native_tool_progress
-    ?on_native_tool_completion
-    ?on_tool_execution
+    ?on_client_event
     ?on_official_client_usage_report
     ?on_model_input_window_observation
     ?on_response_observed_model_input
@@ -489,13 +484,8 @@ let run_named
     ; on_refused = on_refused_model_input
     ; on_memory_capacity_refusal
     ; on_tool_boundary = on_official_client_tool_boundary
-    ; on_tool_execution
-    ; on_native_tool_progress
-    ; on_native_tool_completion
+    ; on_client_event
     ; on_usage_report = on_official_client_usage_report
-    ; on_provider_retry
-    ; on_child_content_observation
-    ; on_native_task_observation
     }
   in
   let agent_core_turn =

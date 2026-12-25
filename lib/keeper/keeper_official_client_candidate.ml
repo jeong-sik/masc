@@ -62,32 +62,9 @@ type turn =
       (tool_name:string ->
        (Keeper_official_client_host.host_stop option, Agent_core.Error.t) result)
         option
-  ; on_tool_execution :
-      (block_index:int -> tool_call_id:string -> execution_id:Ids.Execution_id.t -> unit)
-        option
-  ; on_native_tool_progress :
-      (block_index:int ->
-       tool_call_id:string option ->
-       Runtime_native_tools.progress ->
-       unit)
-        option
-  ; on_native_tool_completion :
-      (block_index:int ->
-       tool_call_id:string option ->
-       Runtime_native_tools.completion ->
-       unit)
-        option
+  ; on_client_event :
+      (attempt:Runtime_native_tasks.attempt -> Keeper_client_event.t -> unit) option
   ; on_usage_report : (Keeper_client_usage_report.t -> unit) option
-  ; on_provider_retry :
-      (attempt:Runtime_native_tasks.attempt -> Runtime_claude_api_retry.t -> unit) option
-  ; on_child_content_observation :
-      (attempt:Runtime_native_tasks.attempt ->
-       Keeper_claude_task_binding.child_observation ->
-       unit)
-        option
-  ; on_native_task_observation :
-      (attempt:Runtime_native_tasks.attempt -> Keeper_claude_task_binding.bound -> unit)
-        option
   }
 
 type candidate =
@@ -117,6 +94,19 @@ type finished =
   }
 
 let runtime_id candidate = candidate.runtime.Runtime_instance.id
+
+(* The listener, told which dispatch its events come from. *)
+let client_events turn candidate =
+  Option.map
+    (fun observe ->
+       observe
+         ~attempt:
+           { Runtime_native_tasks.routing_run_id = candidate.routing_run_id
+           ; runtime_id = runtime_id candidate
+           ; lane_attempt_index = candidate.lane_attempt_index
+           })
+    turn.on_client_event
+;;
 
 (* A native-client HTTP failure may come with execution from its own
    terminal. Otherwise a complete prompt handoff permits reporting the gap,
@@ -422,9 +412,7 @@ let run_codex (config : Runtime_execution.codex_app_server) turn candidate =
              ~turn_start:(Keeper_turn_reads.official_client_boundary turn.reads)
              ~history_front:turn.history_front
              ?on_official_client_tool_boundary:turn.on_tool_boundary
-             ?on_tool_execution:turn.on_tool_execution
-             ?on_native_tool_progress:turn.on_native_tool_progress
-             ?on_native_tool_completion:turn.on_native_tool_completion
+             ?on_client_event:(client_events turn candidate)
              ?on_usage_report:turn.on_usage_report
              ~event_bus:turn.event_bus
              ~raw_trace:turn.raw_trace
@@ -529,9 +517,8 @@ let run_acp (config : Runtime_execution.acp_client) turn candidate =
         ~turn_start:(Keeper_turn_reads.official_client_boundary turn.reads)
         ~history_front:turn.history_front
         ?on_official_client_tool_boundary:turn.on_tool_boundary
-        ?on_native_tool_completion:turn.on_native_tool_completion
+        ?on_client_event:(client_events turn candidate)
         ?on_usage_report:turn.on_usage_report
-        ?on_tool_execution:turn.on_tool_execution
         ~event_bus:turn.event_bus
         ~raw_trace:turn.raw_trace
         ~on_event:candidate.on_event
@@ -572,12 +559,6 @@ let run_claude_code (config : Runtime_execution.claude_code) turn candidate =
             | Error error -> refused error
             | Ok account ->
               let tools = supported_tools candidate in
-              let attempt : Runtime_native_tasks.attempt =
-                { routing_run_id = candidate.routing_run_id
-                ; runtime_id = runtime.id
-                ; lane_attempt_index = candidate.lane_attempt_index
-                }
-              in
               Keeper_claude_code_runtime.run
                 ?continuation_channel:turn.continuation_channel
                 ~on_guidance_prepared:(prepare_guidance turn guidance)
@@ -619,16 +600,8 @@ let run_claude_code (config : Runtime_execution.claude_code) turn candidate =
                 ~turn_start:(Keeper_turn_reads.official_client_boundary turn.reads)
                 ~history_front:turn.history_front
                 ?on_official_client_tool_boundary:turn.on_tool_boundary
-                ?on_native_tool_progress:turn.on_native_tool_progress
-                ?on_provider_retry:
-                  (Option.map (fun observe -> observe ~attempt) turn.on_provider_retry)
-                ?on_native_tool_completion:turn.on_native_tool_completion
-                ?on_child_content_observation:
-                  (Option.map (fun observe -> observe ~attempt) turn.on_child_content_observation)
-                ?on_native_task_observation:
-                  (Option.map (fun observe -> observe ~attempt) turn.on_native_task_observation)
+                ?on_client_event:(client_events turn candidate)
                 ?on_usage_report:turn.on_usage_report
-                ?on_tool_execution:turn.on_tool_execution
                 ~event_bus:turn.event_bus
                 ~raw_trace:turn.raw_trace
                 ~on_event:candidate.on_event

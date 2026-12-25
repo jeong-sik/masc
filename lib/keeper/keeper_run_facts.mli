@@ -21,7 +21,8 @@ type facts =
       (** The 0-based place in the walk of the answering candidate. When none
           answered, the furthest one the walk reached. *)
   ; walk : Keeper_runtime_walk_evidence.t option
-      (** [None] when the walk reached no candidate. *)
+      (** [None] when the lane reported nothing. A lane whose candidates all
+          wait out a cooldown still reports why it ended. *)
   ; deferred : Keeper_error_classify.degraded_retry option
       (** The lane this turn leaves to a later one. *)
   }

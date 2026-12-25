@@ -74,6 +74,17 @@ let attempt_started ~lane_attempt_index =
     }
 ;;
 
+let client_reported event =
+  H.Client_reported
+    { attempt =
+        { Runtime_native_tasks.routing_run_id = "loop-projection-run"
+        ; runtime_id = "fixture.runtime"
+        ; lane_attempt_index = 0
+        }
+    ; event
+    }
+;;
+
 let turn_ref = Ids.Turn_ref.make ~trace_id:"trace-fixture" ~absolute_turn:7
 
 let unwrap = function Ok value -> value | Error detail -> fail detail
@@ -191,11 +202,12 @@ let test_rejected_mapping_keeps_the_calls_that_ran () =
     P.on_event t (start ~index:0 ~tool_id:"ran" ~tool_name:"Edit");
     P.on_event t (json_snapshot ~index:0 {|{"path":"lib/a.ml"}|});
     P.on_tool_stream_observation t
-      (H.Official_tool_result
-         { block_index = 0
-         ; tool_call_id = "ran"
-         ; execution_id = Ids.Execution_id.of_string "exec-ran"
-         });
+      (client_reported
+         (Tool_result
+            { block_index = 0
+            ; tool_call_id = "ran"
+            ; execution_id = Ids.Execution_id.of_string "exec-ran"
+            }));
     (* The turn closes over an open block, so the close is rejected. *)
     P.on_event t (start ~index:1 ~tool_id:"open-call" ~tool_name:"Read");
     P.on_event t (json_snapshot ~index:1 {|{"path":"partial.ml"}|});
@@ -436,7 +448,7 @@ let test_owned_rows_report_the_actual_turn_once () =
     P.on_event t (json_snapshot ~index:0 {|{"path":"lib/a.ml"}|});
     P.on_event t (stop ~index:0);
     P.on_tool_stream_observation t
-      (H.Official_tool_result { block_index = 0; tool_call_id = "call-1"; execution_id });
+      (client_reported (Tool_result { block_index = 0; tool_call_id = "call-1"; execution_id }));
     P.on_tool_stream_observation t (turn_collected [ 0 ]);
     let persisted = P.persist_continuation t ~base_dir ~keeper_name ~turn_ref ~turn_failed:false in
     expect_appended persisted.P.outcome;

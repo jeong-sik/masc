@@ -8225,9 +8225,12 @@ let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
   let usage_reports_rev = ref [] in
   let on_acp_event, on_tool_started, on_tool_finished, finish, observed_tool_calls =
     Keeper_acp_runtime.For_testing.project_stream_for_testing
-      ~on_native_tool_completion:(fun ~block_index ~tool_call_id completion ->
-        native_completions_rev :=
-          (block_index, tool_call_id, completion) :: !native_completions_rev)
+      ~on_client_event:(function
+        | Keeper_client_event.Native_tool_completion { block_index; tool_call_id; completion } ->
+          native_completions_rev :=
+            (block_index, tool_call_id, completion) :: !native_completions_rev
+        | Provider_retry _ | Child_content _ | Native_task _ | Native_tool_progress _
+        | Tool_result _ -> ())
       ~on_usage_report:(fun report -> usage_reports_rev := report :: !usage_reports_rev)
       ~on_event:(fun ev -> events_rev := ev :: !events_rev)
       ~driver:Runtime_acp_driver.Antigravity
@@ -8489,9 +8492,12 @@ let test_anonymous_native_tool_oneshot_closes_and_empty_id_mcp_does_not_steal ()
   let native_completions_rev = ref [] in
   let on_acp_event, _, _, finish, _ =
     Keeper_acp_runtime.For_testing.project_stream_for_testing
-      ~on_native_tool_completion:(fun ~block_index ~tool_call_id completion ->
-        native_completions_rev :=
-          (block_index, tool_call_id, completion) :: !native_completions_rev)
+      ~on_client_event:(function
+        | Keeper_client_event.Native_tool_completion { block_index; tool_call_id; completion } ->
+          native_completions_rev :=
+            (block_index, tool_call_id, completion) :: !native_completions_rev
+        | Provider_retry _ | Child_content _ | Native_task _ | Native_tool_progress _
+        | Tool_result _ -> ())
       ~on_event:(fun ev -> events_rev := ev :: !events_rev)
       ~driver:Runtime_acp_driver.Antigravity
       ~mcp_server_name:(bridge_name_of Runtime_acp_driver.Antigravity)
@@ -8966,7 +8972,10 @@ for line in sys.stdin:
   let on_acp_none, _, _, _, observed_none_tools =
     Keeper_acp_runtime.For_testing.project_stream_for_testing
       ~on_effect_attempted:(fun () -> incr none_fenced)
-      ~on_native_tool_completion:(fun ~block_index:_ ~tool_call_id:_ _ -> incr escalated_native_completions)
+      ~on_client_event:(function
+        | Keeper_client_event.Native_tool_completion _ -> incr escalated_native_completions
+        | Provider_retry _ | Child_content _ | Native_task _ | Native_tool_progress _
+        | Tool_result _ -> ())
       ~driver:Antigravity
       ~mcp_server_name:(bridge_name_of Runtime_acp_driver.Antigravity)
       ~model:"gemini-4-neon-medium"

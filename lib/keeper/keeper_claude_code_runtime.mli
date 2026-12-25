@@ -127,29 +127,8 @@ val run :
   history_front:Keeper_turn_history.front ->
   ?on_official_client_tool_boundary:
     (tool_name:string -> (Keeper_official_client_host.host_stop option, Agent_core.Error.t) result) ->
-  ?on_native_tool_progress:
-    (block_index:int -> tool_call_id:string option -> Runtime_native_tools.progress -> unit) ->
-  ?on_provider_retry:(Runtime_claude_api_retry.t -> unit) ->
-  (* Exact session-owned root provider retry. No tool identity, model content,
-     fallback, request delivery or execution receipt is inferred. *)
-  ?on_native_tool_completion:
-    (block_index:int -> tool_call_id:string option -> Runtime_native_tools.completion -> unit) ->
-  ?on_child_content_observation:(Keeper_claude_task_binding.child_observation -> unit) ->
-  (* Complete child content is delivered separately with original-parent input
-     binding or typed refusal preserving actual content. This callback shares
-     the invocation's task binding when both are subscribed and emits no root
-     Agent Core content/lifecycle, usage, native completion or receipt. Display,
-     redaction and persistence are responsibilities of its separate consumer. *)
-  ?on_native_task_observation:(Keeper_claude_task_binding.bound -> unit) ->
-  (* Task metadata carries exact private input evidence and keeps its registered
-      native occurrence after the spawning
-      call closes. It emits no model content, native completion or receipt.
-      Journal/UI transport is a separate consumer of this callback. *)
+  ?on_client_event:(Keeper_client_event.t -> unit) ->
   ?on_usage_report:(Keeper_client_usage_report.t -> unit) ->
-  ?on_tool_execution:
-    (block_index:int -> tool_call_id:string -> execution_id:Ids.Execution_id.t -> unit) ->
-  (* Each MASC tool call's committed execution id, named by the stream block
-     that opened it. *)
   event_bus:Agent_core.Event_bus.t option ->
   raw_trace:Agent_core.Raw_trace.t option ->
   on_event:(Agent_core.Types.sse_event -> unit) option ->

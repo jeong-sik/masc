@@ -492,7 +492,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
   let on_tool_stream_observation observation =
     let result =
       match observation with
-      | Keeper_hooks_agent_core.Provider_retry_observed {attempt; retry} ->
+      | Keeper_hooks_agent_core.Client_reported {attempt; event = Provider_retry retry} ->
         push_worker_event
           (Stream_chat_event (Keeper_chat_events.Provider_retry_observed {attempt; retry}));
         Ok ()
@@ -513,14 +513,14 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
       | Keeper_hooks_agent_core.Turn_restored { turn; response; tool_source_map } ->
         Keeper_stream_tool_accum.seal_restored_turn worker_tool_accum ~turn
           ~response ~tool_source_map
-      | Keeper_hooks_agent_core.Child_content_observed {attempt; observation} ->
+      | Keeper_hooks_agent_core.Client_reported {attempt; event = Child_content observation} ->
           (* Received child snapshots commit independently of worker queue,
              client disconnect and root lifecycle closure. No chat-bus publish. *)
           Eio.Cancel.protect (fun () ->
             Keeper_child_content_journal.observe child_journal ~attempt observation
             |> Keeper_child_content_journal.report ~keeper_name:payload.Server_keeper_chat_request.name);
           Ok ()
-      | Keeper_hooks_agent_core.Native_task_observed {attempt; bound} ->
+      | Keeper_hooks_agent_core.Client_reported {attempt; event = Native_task bound} ->
           (* Independent receiver journal, including after root stream closure.
              Persistence failure is not a tool occurrence mapping failure.
              The provider-emitted task event must reach the journal and the
@@ -529,15 +529,18 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
             Keeper_native_task_journal.observe task_journal ~attempt bound
             |> Keeper_native_task_journal.report ~keeper_name:payload.Server_keeper_chat_request.name);
           Ok ()
-      | Keeper_hooks_agent_core.Native_tool_progress {block_index; tool_call_id; progress} ->
+      | Keeper_hooks_agent_core.Client_reported
+          {event = Native_tool_progress {block_index; tool_call_id; progress}; attempt = _} ->
         push_worker_event (Stream_native_tool_progress
           (Keeper_stream_tool_accum.current_stream_scope worker_tool_accum, block_index, tool_call_id, progress));
         Ok ()
-      | Keeper_hooks_agent_core.Native_tool_completion {block_index; tool_call_id; completion} ->
+      | Keeper_hooks_agent_core.Client_reported
+          {event = Native_tool_completion {block_index; tool_call_id; completion}; attempt = _} ->
         push_worker_event (Stream_native_tool_completion
           (Keeper_stream_tool_accum.current_stream_scope worker_tool_accum, block_index, tool_call_id, completion));
         Ok ()
-      | Keeper_hooks_agent_core.Official_tool_result { block_index; tool_call_id; execution_id } ->
+      | Keeper_hooks_agent_core.Client_reported
+          {event = Tool_result {block_index; tool_call_id; execution_id}; attempt = _} ->
         (match Keeper_stream_tool_accum.record_official_execution_id worker_tool_accum
                  ~block_index ~tool_call_id ~execution_id with
          | Error _ as error -> error

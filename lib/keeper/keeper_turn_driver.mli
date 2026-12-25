@@ -174,24 +174,9 @@ val run_named :
     (unit -> Keeper_official_client_host.composed_context option) ->
   ?on_official_client_tool_boundary:
     (tool_name:string -> (Keeper_official_client_host.host_stop option, Agent_core.Error.t) result) ->
-  ?on_child_content_observation:
-    (attempt:Runtime_native_tasks.attempt -> Keeper_claude_task_binding.child_observation -> unit) ->
-  (* Actual sealed Child decision, with frozen materialized dispatch. It is
-     independent of root stream scope, current input or active native blocks. *)
-  ?on_native_task_observation:
-    (attempt:Runtime_native_tasks.attempt -> Keeper_claude_task_binding.bound -> unit) ->
-  ?on_provider_retry:
-    (attempt:Runtime_native_tasks.attempt -> Runtime_claude_api_retry.t -> unit) ->
-  (* Session-owned Claude API retry with the original dispatched runtime
-     attempt, independent of tools and model content. *)
-  (* Frozen materialized dispatch and original input/native ownership. This
-     callback is independent of active tool blocks and root stream scopes. *)
-  ?on_native_tool_progress:
-    (block_index:int -> tool_call_id:string option -> Runtime_native_tools.progress -> unit) ->
-  ?on_native_tool_completion:
-    (block_index:int -> tool_call_id:string option -> Runtime_native_tools.completion -> unit) ->
-  ?on_tool_execution:
-    (block_index:int -> tool_call_id:string -> execution_id:Ids.Execution_id.t -> unit) ->
+  ?on_client_event:(attempt:Runtime_native_tasks.attempt -> Keeper_client_event.t -> unit) ->
+  (* What an official client reports beside its content, with the dispatch it
+     came from. Agent Core candidates report none. *)
   ?on_official_client_usage_report:
     (Keeper_client_usage_report.t -> unit) ->
   ?on_model_input_window_observation:

@@ -260,8 +260,6 @@ let emit_client_usage_report
       ()
 
 type tool_stream_observation =
-  | Provider_retry_observed of
-      { attempt : Runtime_native_tasks.attempt; retry : Runtime_claude_api_retry.t }
   | Runtime_attempt_started of
       { runtime_id : string
       ; lane_attempt_index : int
@@ -276,24 +274,9 @@ type tool_stream_observation =
       ; response : Agent_core.Types.api_response
       ; tool_source_map : Agent_core.Hooks.admitted_tool_source_map
       }
-  | Child_content_observed of
+  | Client_reported of
       { attempt : Runtime_native_tasks.attempt
-      ; observation : Keeper_claude_task_binding.child_observation
-      }
-  | Native_task_observed of
-      { attempt : Runtime_native_tasks.attempt
-      ; bound : Keeper_claude_task_binding.bound }
-  | Native_tool_progress of
-      { block_index : int; tool_call_id : string option; progress : Runtime_native_tools.progress }
-  | Native_tool_completion of
-      { block_index : int
-      ; tool_call_id : string option
-      ; completion : Runtime_native_tools.completion
-      }
-  | Official_tool_result of
-      { block_index : int
-      ; tool_call_id : string
-      ; execution_id : Ids.Execution_id.t
+      ; event : Keeper_client_event.t
       }
   | Turn_closed_without_sources of { turn : int }
 

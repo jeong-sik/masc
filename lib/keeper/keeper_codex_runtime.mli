@@ -79,12 +79,7 @@ val run :
   history_front:Keeper_turn_history.front ->
   ?on_official_client_tool_boundary:
     (tool_name:string -> (Keeper_official_client_host.host_stop option, Agent_core.Error.t) result) ->
-  ?on_tool_execution:
-    (block_index:int -> tool_call_id:string -> execution_id:Ids.Execution_id.t -> unit) ->
-  ?on_native_tool_progress:
-    (block_index:int -> tool_call_id:string option -> Runtime_native_tools.progress -> unit) ->
-  ?on_native_tool_completion:
-    (block_index:int -> tool_call_id:string option -> Runtime_native_tools.completion -> unit) ->
+  ?on_client_event:(Keeper_client_event.t -> unit) ->
   ?on_usage_report:(Keeper_client_usage_report.t -> unit) ->
   event_bus:Agent_core.Event_bus.t option ->
   raw_trace:Agent_core.Raw_trace.t option ->

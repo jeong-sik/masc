@@ -42,15 +42,17 @@ let on_event t event =
   Accum.on_event t.accum event;
   forward t (Redactor.on_event t.text ~stream_scope:(Accum.current_stream_scope t.accum) event)
 
-let on_completion t ~block_index ~tool_call_id completion =
-  apply t (Bridge.finish_native_tool ~redact_text:t.redact_text
-    ~stream_scope:(Accum.current_stream_scope t.accum) ~block_index ~tool_call_id
-    completion t.bridge)
-
-let on_progress t ~block_index ~tool_call_id progress =
-  apply t (Bridge.progress_native_tool ~redact_text:t.redact_text
-    ~stream_scope:(Accum.current_stream_scope t.accum) ~block_index ~tool_call_id
-    progress t.bridge)
+let on_client_event t (event : Masc.Keeper_client_event.t) =
+  match event with
+  | Native_tool_completion {block_index; tool_call_id; completion} ->
+    apply t (Bridge.finish_native_tool ~redact_text:t.redact_text
+      ~stream_scope:(Accum.current_stream_scope t.accum) ~block_index ~tool_call_id
+      completion t.bridge)
+  | Native_tool_progress {block_index; tool_call_id; progress} ->
+    apply t (Bridge.progress_native_tool ~redact_text:t.redact_text
+      ~stream_scope:(Accum.current_stream_scope t.accum) ~block_index ~tool_call_id
+      progress t.bridge)
+  | Provider_retry _ | Child_content _ | Native_task _ | Tool_result _ -> ()
 
 let events t = List.rev t.reversed
 

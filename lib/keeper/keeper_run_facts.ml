@@ -22,7 +22,7 @@ type t = { mutable facts : facts }
 let create () = { facts = none }
 let facts t = t.facts
 
-(* Any word from the walk means it reached a candidate. *)
+(* A lane that ends before any candidate also comes through here. *)
 let on_walk t add =
   let walk = add (Option.value t.facts.walk ~default:Evidence.empty) in
   t.facts <- { t.facts with walk = Some walk }

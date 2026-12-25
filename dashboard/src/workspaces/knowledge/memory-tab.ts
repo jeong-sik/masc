@@ -54,6 +54,7 @@ import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { RefreshButton } from '../../components/primitives/refresh-button'
+import { SettingsLink } from '../settings/settings-link'
 import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { UPlotChart, formatBrushRangeLabel, type UPlotBrushRange, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { pushShellToast } from '../../shell/shell-state'
@@ -1457,6 +1458,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
           `}
         </div>
         <div className="kn-actions">
+          <${SettingsLink} page="memory" className="btn-ghost" />
           <${RefreshButton} onRefresh=${refresh} />
         </div>
       </div>

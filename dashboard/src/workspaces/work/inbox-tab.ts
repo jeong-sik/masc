@@ -103,6 +103,7 @@ import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/mast
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { ApprovalInputPreview, GateInputPreview } from './approval-input-preview'
 import { approvalRuleLabel } from '../lanes/patchbay-approval-labels'
+import { SettingsLink } from '../settings/settings-link'
 import { outsideTextQuestion } from './outside-text-question'
 import './inbox.css'
 import { answersOf, AskQuestionEditor, EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskDraft } from './ask-question-editor'
@@ -2116,10 +2117,10 @@ export function InboxTab(props: WorkspaceViewProps) {
     && (gate.gateMode !== null || gate.gateModeError !== null || gate.externalGateMode !== null || gate.externalGateModeError !== null || gate.approvalRules.length > 0 || gate.rulesError !== null)
     ? html`
         <details className="ap-disclosure wk-inset" data-testid="inbox-gate-controls">
-          <summary>
-            승인 방식: ${gate.gateMode === null ? '확인 불가' : gateModeLabel(gate.gateMode)} · 외부 서비스: ${gate.externalGateMode === null ? '확인 불가' : gateModeLabel(gate.externalGateMode)} · 저장된 규칙 ${gate.approvalRules.length}
+          <summary className="ap-disclosure-trigger">
+            <span>승인 방식: ${gate.gateMode === null ? '확인 불가' : gateModeLabel(gate.gateMode)} · 외부 서비스: ${gate.externalGateMode === null ? '확인 불가' : gateModeLabel(gate.externalGateMode)} · 저장된 규칙 ${gate.approvalRules.length}</span>
           </summary>
-          <div className="wk-stack-1 wk-mt-1">
+          <div className="ap-disclosure-body">
             ${gate.gateModeError !== null && html`
               <div className="wk-notice wk-notice--err" role="alert">워크스페이스 Gate 모드 상태 오류 · ${gate.gateModeError}</div>
             `}
@@ -2258,6 +2259,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                 `)}
               </div>
             `}
+            <div><${SettingsLink} page="access" className="btn-ghost" /></div>
           </div>
         </details>
       `

@@ -8,7 +8,7 @@
 import { html } from '../lib/html'
 import { connectorSetupPath, connectorTimelineTarget, HOST_STORAGE_PATH, patchbayPath, patchbayTriggersPath, ROUTE, RUNTIME_TOML_PATH, settingsSearchPath } from '../routes/paths'
 import { NAV_ACCESS_COPY, currentUiLang, resolveCopy, type BilingualCopy } from '../lib/copy'
-import { SETTINGS_PAGES } from '../workspaces/settings/settings-catalog'
+import { SETTINGS_PAGES, settingsPagePath } from '../workspaces/settings/settings-catalog'
 import { isDismissEscape, isImeComposing, isUnmodifiedKeyDown } from '../lib/keyboard'
 import {
   type ReactElement,
@@ -198,7 +198,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
   })
   for (const page of SETTINGS_PAGES) {
     if (PAGES_LISTED_ELSEWHERE.has(page.id)) continue
-    const path = `${ROUTE.settings}?section=${page.id}`
+    const path = settingsPagePath(page.id)
     cmds.push({
       id: `setting:${page.id}`,
       label: resolveCopy(page.title),

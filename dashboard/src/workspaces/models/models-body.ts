@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react'
 import { NAV_TRUNK_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
-import { ROUTE } from '../../routes/paths'
+import { SettingsLink } from '../settings/settings-link'
 import { Accounts } from './accounts'
 import { Blocked } from './blocked'
 import { ConnectWindow } from './connect/connect-window'
@@ -35,8 +35,8 @@ function Ways() {
   const { orders, services, jobs, media } = useModels().shown
   if (orders.length === 0) return null
   return html`
-    <nav className="mdl-ways" aria-label=${say('이 화면에서 바로 가기', 'On this page')}>
-      ${services.length > 0 && html`<button type="button" className="mdl-link mdl-way-accounts" onClick=${() => goTo('mdl-accounts-title')}>${say('모델 계정 ↓', 'Accounts ↓')}</button>`}
+    <nav className="mdl-jumps" aria-label=${say('이 화면에서 바로 가기', 'On this page')}>
+      ${services.length > 0 && html`<button type="button" className="mdl-link mdl-jump-accounts" onClick=${() => goTo('mdl-accounts-title')}>${say('모델 계정 ↓', 'Accounts ↓')}</button>`}
       ${jobs.length + media.length > 0 && html`<button type="button" className="mdl-link" onClick=${() => goTo('mdl-jobs-title')}>${say('내부 작업 ↓', 'Internal jobs ↓')}</button>`}
     </nav>
   `
@@ -59,7 +59,7 @@ export function Body({ linkedJob }: {
       ${mayChange && html`
         <div className="mdl-head-acts" onKeyDown=${preventRepeatedEnter}>
           <${WayBack} />
-          <a className="btn-ghost" href=${`#${ROUTE.settings}?section=answers`}>${say('모델 답 · Fusion 설정 →', 'Model answers & Fusion settings →')}</a>
+          <${SettingsLink} page="answers" className="btn-ghost" />
           ${everyStep(stored).length > 0 && html`<button type="button" className="btn-ghost" onClick=${() => setReplaces(true)}>${say('모든 곳에서 모델 바꾸기', 'Replace a model everywhere')}</button>`}
           <button type="button" className="btn-ghost" data-focus-home onClick=${() => openConnect()}>${say('모델 계정 연결', 'Connect a model account')}</button>
         </div>

@@ -1,4 +1,5 @@
 import type { BilingualCopy } from '../../lib/copy'
+import { ROUTE } from '../../routes/paths'
 import type { ResolvedRoute } from '../../routes/router'
 
 /** Values a settings page lists under one heading. */
@@ -73,7 +74,8 @@ export const SETTINGS_PAGES = [
       }, holds: ['autonomous.enabled', 'reactive.enabled', 'heartbeat.interval_sec', 'autonomous.wake_prompt'] },
       { id: 'turn', title: { ko: '한 턴에 담는 것', en: 'What a turn carries' }, holds: ['turn.admission_max_events', 'turn.compaction_anchor_max_bytes', 'official_clients.context_rollover_threshold', 'official_clients.compaction_keep_ratio', 'turn.own_turns_max', 'turn.own_board_posts_max', 'turn.fleet_messages_max'] },
       { id: 'patches', title: { ko: '패치 실행', en: 'Patch runs' }, holds: ['patch_walks'], closed: true },
-      { id: 'boot', title: { ko: 'Keeper를 켜고 다시 켜기', en: 'Starting Keepers, and starting them again' }, holds: ['bootstrap.keeper_warmup_sec', 'bootstrap.keeper_stagger_sec', 'bootstrap.keeper_retry_sec', 'bootstrap.listener_retry_interval_sec', 'supervisor'], closed: true },
+      { id: 'boot', title: { ko: 'Keeper를 켜고 다시 켜기', en: 'Starting Keepers, and starting them again' }, holds: ['bootstrap.keeper_warmup_sec', 'bootstrap.keeper_stagger_sec', 'bootstrap.keeper_retry_sec', 'supervisor'], closed: true },
+      { id: 'quiet', title: { ko: '조용한 Keeper 알리기와 활동 요약', en: 'Noticing a quiet Keeper, and activity summaries' }, holds: ['dashboard.keeper_action_stale_sec', 'dashboard.agent_stuck_threshold_sec', 'dashboard.activity_summary_rows'], closed: true },
       { id: 'cycles', title: { ko: '안에서 도는 주기', en: 'Internal cycles' }, holds: ['heartbeat', 'turn', 'autonomous', 'reactive', 'maintenance.schedule_runner_interval_sec'], closed: true },
     ],
   },
@@ -200,6 +202,16 @@ export const SETTINGS_PAGES = [
 ] as const satisfies readonly SettingsPageSpec[]
 
 export type SettingsPageId = (typeof SETTINGS_PAGES)[number]['id']
+
+/** What the settings menu calls the page. */
+export function settingsPageTitle(id: SettingsPageId): BilingualCopy {
+  return SETTINGS_PAGES.find((page) => page.id === id)!.title
+}
+
+/** The address of the page. */
+export function settingsPagePath(id: SettingsPageId): string {
+  return `${ROUTE.settings}?section=${id}`
+}
 
 /** The page a settings address opens; undefined is the home. */
 export function settingsPageOf(route: Pick<ResolvedRoute, 'subroute' | 'query'>): (typeof SETTINGS_PAGES)[number] | undefined {

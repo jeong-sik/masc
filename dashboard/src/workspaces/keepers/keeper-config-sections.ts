@@ -11,7 +11,7 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { configChoiceWord } from '../../lib/config-choice-words'
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
-import { ROUTE } from '../../routes/paths'
+import { SettingsLink } from '../settings/settings-link'
 import { reloadScopeNotice } from '../settings/types'
 import { INSTRUCTIONS_FIELD, keeperCategoryTitle, keeperFieldCopy } from './keeper-config-copy'
 import { changedKeeperField, choiceFits, keeperValue, optionalKeeperScalar, usesAllowList, type KeeperFieldDraft, type KeeperFieldProblem } from './keeper-config-value'
@@ -255,9 +255,7 @@ export function KeeperConfigSections({ categories, askedFor, broughtTo, drafts, 
             <div id=${`${target}-help`}><${MarkdownContent} class="kp-config-description" text=${copy.description} /></div>
           `}
           ${key === 'keeper.board_interests' && html`
-            <a href=${`#${ROUTE.settings}?section=typesafeai`} target="_blank" rel="noopener">
-              ${resolveCopy({ ko: '설정의 「판단 맡기기」 ↗', en: 'Outside decisions in Settings ↗' })}
-            </a>
+            <${SettingsLink} page="typesafeai" newTab />
           `}
           ${sourceNote && html`<div className="kp-config-source">${sourceNote}</div>`}
           ${reloadNotice && html`

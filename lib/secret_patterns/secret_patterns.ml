@@ -647,48 +647,13 @@ let find_header_name text =
 
 let sensitive_header_re = Re.compile sensitive_header
 
-(* More of the value follows a header that ends this way. The first word behind
-   [Authorization:] names the scheme and the credentials follow it (RFC 9110, section
-   11.4); any other header needs the name of a known scheme there. A [;] or [,] says
-   that another cookie or parameter follows. *)
-let unfinished_header_re =
-  let at_end = Re.seq [ Re.rep Re.space; Re.eos ] in
-  let scheme =
-    (* The registered ones of RFC 9110, section 16.4.1, and others in common use. *)
-    [ "basic"; "bearer"; "concealed"; "digest"; "dpop"; "gnap"; "hoba"; "mutual"
-    ; "negotiate"; "oauth"; "privatetoken"; "scram-sha-1"; "scram-sha-256"; "vapid"
-    ; "apikey"; "aws4-hmac-sha256"; "hawk"; "ntlm"; "token"
-    ]
-  in
-  Re.compile
-    (Re.alt
-       [ Re.seq
-           [ Re.bow
-           ; Re.no_case (Re.str "authorization")
-           ; horizontal_space
-           ; Re.char ':'
-           ; horizontal_space
-           ; Re.rep1 (Re.compl [ Re.space ])
-           ; at_end
-           ]
-       ; Re.seq
-           [ sensitive_header_name; Re.no_case (Re.alt (List.map Re.str scheme)); at_end ]
-       ; Re.seq
-           [ sensitive_header_name
-           ; Re.rep (Re.compl [ Re.set "\r\n" ])
-           ; Re.set ";,"
-           ; at_end
-           ]
-       ])
-
-let ends_in_an_unfinished_header text =
-  Re.execp unfinished_header_re (with_ascii_words text)
-
 (* The words behind the first [covered] bytes of [words], each with the space in front
-   of it. A word that is covered in part counts as covered. *)
+   of it. None behind a word that is covered in part: what its other part opens is not
+   read. *)
 let rec words_behind covered = function
   | [] -> []
-  | words when covered <= 0 -> words
+  | words when covered = 0 -> words
+  | _ :: _ when covered < 0 -> []
   | word :: rest -> words_behind (covered - 1 - String.length word) rest
 
 let words_behind_a_split_key word rest =
@@ -722,51 +687,23 @@ let words_behind_a_split_key word rest =
          | Some _ | None -> None)
 
 let rec words_behind_a_split_header word = function
-  | "" :: rest -> words_behind_a_split_header word rest
-  | next :: _
-    when String.starts_with ~prefix:":" (String.trim next)
-         && Option.is_none (find_header_name word) ->
+  | blank :: rest when String.equal (String.trim blank) "" ->
+      words_behind_a_split_header word rest
+  | next :: _ when String.starts_with ~prefix:":" (String.trim next) ->
       (match find_header_name (word ^ " " ^ next) with
        | Some (start, _) when start < String.length word -> Some []
        | Some _ | None -> None)
   | _ :: _ | [] -> None
 
-(* The next word goes on with a header that already holds a value when it starts
-   with the [;] or [,] that parts two cookies or parameters. The parameters of an AWS
-   signature are known by name, so they need no comma. Any other word can be a plain
-   one of the command and stays. *)
-let next_parameter_re =
-  Re.compile (Re.seq [ Re.bos; Re.rep Re.space; Re.set ";," ])
-
-let aws_signature_header_re =
-  Re.compile
-    (Re.seq [ sensitive_header_name; Re.no_case (Re.str "aws4-hmac-sha256"); Re.eow ])
-
-let aws_signature_parameter_re =
-  Re.compile
-    (Re.seq
-       [ Re.bos
-       ; Re.rep Re.space
-       ; Re.no_case (Re.alt (List.map Re.str [ "credential"; "signedheaders"; "signature" ]))
-       ; Re.char '='
-       ])
-
-let words_behind_a_header_that_goes_on word rest =
-  let text = with_ascii_words word in
-  match List.find_opt (fun next -> String.trim next <> "") rest with
-  | Some next
-    when (Re.execp sensitive_header_re text && Re.execp next_parameter_re next)
-         || (Re.execp aws_signature_header_re text
-             && Re.execp aws_signature_parameter_re next) -> Some []
-  | Some _ | None -> None
-
+(* A header hides the rest also when it holds a value: the next word can go on with it,
+   and nothing tells such a word from a plain one of the command. *)
 let words_behind_a_split_secret word rest =
-  List.find_map
-    (fun behind -> behind word rest)
-    [ words_behind_a_split_key
-    ; words_behind_a_split_header
-    ; words_behind_a_header_that_goes_on
-    ]
+  if Option.is_some (find_header_name word)
+  then Some []
+  else
+    match words_behind_a_split_key word rest with
+    | Some _ as behind -> behind
+    | None -> words_behind_a_split_header word rest
 
 (* What any pass of [redact_pieces] masks: an unterminated PEM block is masked
    too, so its header alone decides. A text this scan does not match leaves

@@ -18,58 +18,50 @@ let sanitize_parts parts =
   let rec redact ~prev_sensitive ~opener acc = function
     | [] -> String.concat " " (List.rev acc)
     | word :: rest ->
+      (* The log would know what is behind a header or a key by that word too, so what
+         goes on behind it is hidden here. *)
+      let hide ~opener =
+        let acc = "[REDACTED]" :: acc in
+        match Secret_patterns.words_behind_a_split_secret word rest with
+        | Some rest -> redact ~prev_sensitive:false ~opener:None acc rest
+        | None ->
+          (* Asked of the word as it came: in [--with-token --password x] the second
+             flag is hidden as a value, and [x] is still one. *)
+          redact
+            ~prev_sensitive:(Command_secret_mask.is_secret_flag word)
+            ~opener
+            acc
+            rest
+      in
+      (* A word that holds its secret, as [Bearer x] does, opens nothing. *)
+      let opens_a_secret () = String.equal (Secret_patterns.redact_text word) word in
       (match opener with
-       | Some _ when String.equal word "" ->
+       | Some _ when String.equal (String.trim word) "" ->
          redact ~prev_sensitive:false ~opener (word :: acc) rest
        | Some opener when hides_the_rest opener ->
          String.concat " " (List.rev ("[REDACTED]" :: acc))
-       | Some opener when is_hidden_after opener word ->
+       | Some opener when is_hidden_after opener word -> hide ~opener:None
+       | (Some _ | None) when prev_sensitive && word <> "" ->
+         (* A line end behind [Bearer] would cut it off from the next word. *)
+         hide ~opener:(if opens_a_secret () then Some (String.trim word) else None)
+       | Some _ | None ->
+         let part =
+           word
+           |> Url_userinfo.redact_text
+           |> Secret_patterns.redact_inline_secret_assignment
+           |> Secret_patterns.redact_text
+           (* A word can be a whole command: the script of [sh -c]. *)
+           |> Command_secret_mask.redact_command
+         in
+         (* Where the name of a header stays in view, the log hides what is behind it. *)
+         let opener =
+           if (not (String.equal part word)) && opens_a_secret () then Some word else None
+         in
          redact
            ~prev_sensitive:(Command_secret_mask.is_secret_flag word)
-           ~opener:None
-           ("[REDACTED]" :: acc)
-           rest
-       | Some _ | None ->
-         let is_a_value = prev_sensitive && word <> "" in
-         let behind_a_split_secret =
-           if is_a_value
-           then Secret_patterns.words_behind_a_split_secret word rest
-           else None
-         in
-         (match behind_a_split_secret with
-          | Some rest ->
-            redact ~prev_sensitive:false ~opener:None ("[REDACTED]" :: acc) rest
-          | None ->
-            let part =
-              if is_a_value
-              then "[REDACTED]"
-              else
-                word
-                |> Url_userinfo.redact_text
-                |> Secret_patterns.redact_inline_secret_assignment
-                |> Secret_patterns.redact_text
-                (* A word can be a whole command: the script of [sh -c]. *)
-                |> Command_secret_mask.redact_command
-            in
-            let opener =
-              (* A word that holds its secret, as [Cookie: x] does, opens nothing. Where the
-                 name of the header stays in view, the log hides what is behind it. *)
-              if (not (String.equal part word))
-                 && (String.equal (Secret_patterns.redact_text word) word
-                     || (is_a_value && Secret_patterns.ends_in_an_unfinished_header word))
-              then
-                (* A header holds one line, so a line end behind it would cut it off
-                   from the next word. *)
-                Some (String.trim word)
-              else None
-            in
-            (* Asked of the word as it came: in [--with-token --password x] the second
-               flag is hidden as a value, and [x] is still one. *)
-            redact
-              ~prev_sensitive:(Command_secret_mask.is_secret_flag word)
-              ~opener
-              (part :: acc)
-              rest))
+           ~opener
+           (part :: acc)
+           rest)
   in
   redact ~prev_sensitive:false ~opener:None [] parts
 ;;

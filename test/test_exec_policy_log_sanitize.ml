@@ -58,41 +58,21 @@ let a_hidden_word_still_hides_what_it_opens () =
          ("tool " ^ flag ^ " [REDACTED] [REDACTED] run1")
          [ "tool"; flag; "Bearer"; "abc123def456"; "run1" ])
     [ "--with-token"; "--db-password"; "--token" ];
-  check "a header name hides the rest of the line"
-    "tool --with-token [REDACTED] [REDACTED]"
-    [ "tool"; "--with-token"; "Cookie:"; "a=abc123;"; "b=def456" ];
-  check "a header that holds its value opens nothing"
-    "tool --with-token [REDACTED] run1"
-    [ "tool"; "--with-token"; "Cookie: a=abc123"; "run1" ];
-  List.iter
-    (fun (flag, header) ->
-       check
-         (header ^ " after " ^ flag)
-         ("tool " ^ flag ^ " [REDACTED] [REDACTED]")
-         [ "tool"; flag; header; "abc123def456"; "run1" ])
-    [ "--with-token", "Authorization: Bearer"
-    ; "--db-password", "Authorization: Basic"
-    ; "--with-token", "proxy-authorization:Bearer "
-    ; "--with-token", "X-Auth-Token: Bearer"
-    ; "--db-password", "x-api-key:basic"
-    ; "--with-token", "Cookie: a=v1;"
-    ; "--with-token", "Authorization: Digest username=u1,"
-    ];
-  check "a header that holds its credentials opens nothing"
-    "tool --with-token [REDACTED] run1"
-    [ "tool"; "--with-token"; "Authorization: Bearer abc123def456"; "run1" ];
-  check "a header that holds a value and no scheme opens nothing"
-    "tool --with-token [REDACTED] run1"
-    [ "tool"; "--with-token"; "X-Auth-Token: abc123def456"; "run1" ];
   check "a cookie that is no value of a flag leaves the next word"
     "curl -H Cookie: [REDACTED] run1"
     [ "curl"; "-H"; "Cookie: a=v1;"; "run1" ];
+  check "a whole cookie that is no value of a flag leaves the next word"
+    "curl -H Cookie: [REDACTED] run1"
+    [ "curl"; "-H"; "Cookie: a=v1"; "run1" ];
   check "a header that is no value of a flag leaves the next word"
     "tool -H Authorization: [REDACTED] run1"
     [ "tool"; "-H"; "Authorization: abc123def456"; "run1" ];
-  check "an empty word does not end what [Bearer] opens"
-    "tool --with-token [REDACTED]  [REDACTED] run1"
-    [ "tool"; "--with-token"; "Bearer"; ""; "abc123def456"; "run1" ];
+  List.iter
+    (fun blank ->
+       check "a blank word does not end what [Bearer] opens"
+         ("tool --with-token [REDACTED] " ^ blank ^ " [REDACTED] run1")
+         [ "tool"; "--with-token"; "Bearer"; blank; "abc123def456"; "run1" ])
+    [ ""; " " ];
   check "a header in the next word hides its own value only"
     "tool --token [REDACTED] Cookie: [REDACTED] run1"
     [ "tool"; "--token"; "v1"; "Cookie: abc"; "run1" ];
@@ -124,6 +104,11 @@ let a_secret_split_over_words_is_hidden () =
   check "a header name inside the key hides the rest"
     "tool --with-token [REDACTED]"
     ([ "tool"; "--with-token" ] @ key @ [ "Cookie:" ] @ footer @ [ "run1" ]);
+  check "a header name in the last word of the key hides the rest"
+    "tool --with-token [REDACTED]"
+    ([ "tool"; "--with-token" ]
+     @ key
+     @ [ dashes ^ "END"; "RSA"; "PRIVATE"; last ^ "Cookie:"; "a=fake3"; "run1" ]);
   check "a BEGIN line in one word opens the key too"
     "tool --with-token [REDACTED] run1"
     ([ "tool"; "--with-token"; dashes ^ "BEGIN PRIVATE " ^ last; "fake1" ]
@@ -141,17 +126,11 @@ let a_secret_split_over_words_is_hidden () =
     [ [ "Cookie"; ":"; "a=fake1" ]
     ; [ "X-Api-Key"; ":fake1" ]
     ; [ "Authorization"; ""; ":"; "Basic"; "fake1" ]
+    ; [ "Cookie"; " "; ":"; "a=fake1" ]
     ];
   check "a header name that no colon follows opens nothing"
     "tool --with-token [REDACTED] run1"
     [ "tool"; "--with-token"; "Cookie"; "run1" ];
-  List.iter
-    (fun scheme ->
-       check
-         ("a header that names its scheme only: " ^ scheme)
-         "tool --with-token [REDACTED] [REDACTED]"
-         [ "tool"; "--with-token"; "X-Auth-Token: " ^ scheme; "fake1"; "run1" ])
-    [ "Negotiate"; "NTLM"; "SCRAM-SHA-256" ];
   check "a split header that is no value of a flag leaves the rest"
     "tool Cookie : a=fake1 run1"
     [ "tool"; "Cookie"; ":"; "a=fake1"; "run1" ];
@@ -166,45 +145,40 @@ let a_secret_split_over_words_is_hidden () =
     [ "tool"; "--with-token"; "fake1"; ":"; "run1" ]
 ;;
 
-let check_behind_a_flag name ~expected words =
-  Alcotest.(check string)
-    name
-    ("tool --with-token " ^ expected)
-    (Exec_policy_log_sanitize.sanitize_parts ("tool" :: "--with-token" :: words))
-;;
-
-let a_header_that_goes_on_in_the_next_word_is_hidden () =
+(* A word behind a header can go on with its value or be a plain one, and nothing tells
+   the two apart. *)
+let a_header_that_is_the_value_of_a_flag_hides_the_rest () =
+  let check name expected words =
+    Alcotest.(check string)
+      name
+      ("tool --with-token " ^ expected)
+      (Exec_policy_log_sanitize.sanitize_parts ("tool" :: "--with-token" :: words))
+  in
   List.iter
     (fun words ->
-       check_behind_a_flag (String.concat "|" words) ~expected:"[REDACTED]"
-         (words @ [ "run1" ]))
-    [ [ "Cookie: a=fake1"; "; b=fake2" ]
-    ; [ "Cookie: a=fake1"; ";"; "b=fake2" ]
-    ; [ "Cookie: a=fake1"; ""; ";b=fake2" ]
-    ; [ "X-Auth-Token: fake1"; ", fake2" ]
+       check
+         (String.escaped (String.concat "|" words))
+         "[REDACTED]"
+         (words @ [ "run1"; "--password"; "fake3" ]))
+    [ [ "Cookie:"; "a=fake1;"; "b=fake2" ]
+    ; [ "Cookie: a="; "fake1" ]
+    ; [ "Cookie: a=fake1" ]
+    ; [ "Cookie: a=fake1;"; "b=fake2" ]
+    ; [ "Cookie: a=fake1"; "; b=fake2" ]
+    ; [ "Cookie: a=fake1;\n"; "b=fake2" ]
+    ; [ "Authorization: Bearer"; "fake1" ]
+    ; [ "Authorization: Bearer fake1" ]
+    ; [ "proxy-authorization:Bearer "; "fake1" ]
+    ; [ "Proxy-Authorization: Digest username=u1"; "response=fake1" ]
+    ; [ "Authorization: AWS4-HMAC-SHA256 Credential=fake1"; "Signature=fake2" ]
+    ; [ "X-Auth-Token: Bearer:"; "fake1" ]
+    ; [ "X-Auth-Token: Unknown"; "fake1" ]
+    ; [ "x-api-key:fake1" ]
     ];
-  check_behind_a_flag "a plain word behind a whole header stays"
-    ~expected:"[REDACTED] run1" [ "Cookie: a=fake1"; "run1" ];
-  check_behind_a_flag "a value that is no header opens nothing"
-    ~expected:"[REDACTED] ;run1" [ "fake1"; ";run1" ]
-;;
-
-let an_aws_signature_split_over_words_is_hidden () =
-  let header = "Authorization: AWS4-HMAC-SHA256 Credential=fake1" in
-  check_behind_a_flag "the signature is hidden"
-    ~expected:"[REDACTED]" [ header; "SignedHeaders=host"; "Signature=fake2"; "run1" ];
-  check_behind_a_flag "a plain word behind the header stays"
-    ~expected:"[REDACTED] run1" [ header; "run1" ];
-  check_behind_a_flag "the same word behind another header stays"
-    ~expected:"[REDACTED] Signature=run1" [ "Cookie: a=fake1"; "Signature=run1" ]
-;;
-
-let a_line_end_behind_a_header_does_not_end_it () =
-  List.iter
-    (fun header ->
-       check_behind_a_flag (String.escaped header) ~expected:"[REDACTED] [REDACTED]"
-         [ header; "b=fake2"; "run1" ])
-    [ "Cookie: a=fake1;\n"; "Cookie: a=fake1; \r\n"; "X-Auth-Token: Bearer\n" ]
+  check "a header in the word that [Bearer] hides"
+    "[REDACTED] [REDACTED]"
+    [ "Bearer"; "fake1 Cookie: a="; "fake2"; "run1" ];
+  check "a value that is no header opens nothing" "[REDACTED] ;run1" [ "fake1"; ";run1" ]
 ;;
 
 let equals_form_secret_flags_redact () =
@@ -354,12 +328,8 @@ let () =
             a_hidden_word_still_hides_what_it_opens
         ; Alcotest.test_case "a secret split over words is hidden" `Quick
             a_secret_split_over_words_is_hidden
-        ; Alcotest.test_case "a header that goes on in the next word is hidden" `Quick
-            a_header_that_goes_on_in_the_next_word_is_hidden
-        ; Alcotest.test_case "an AWS signature split over words is hidden" `Quick
-            an_aws_signature_split_over_words_is_hidden
-        ; Alcotest.test_case "a line end behind a header does not end it" `Quick
-            a_line_end_behind_a_header_does_not_end_it
+        ; Alcotest.test_case "a header that is the value of a flag hides the rest" `Quick
+            a_header_that_is_the_value_of_a_flag_hides_the_rest
         ; Alcotest.test_case "equals-form secret flags redact" `Quick
             equals_form_secret_flags_redact
         ; Alcotest.test_case "AWS assignments redact through typed commands" `Quick

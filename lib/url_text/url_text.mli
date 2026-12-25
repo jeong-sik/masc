@@ -20,6 +20,11 @@ val read_as_written : string -> Uri.t option
     wrote. A user name in the text is left to the caller, in
     [Uri.userinfo]. *)
 
+val resolve : base:Uri.t -> string -> Uri.t option
+(** The address a text names in an answer that came from [base], such as a
+    redirect or a link of a page: a place on the same server, or another
+    server, read as {!read_as_written} reads it. *)
+
 val readable_server : string
 (** What {!read_as_written} asks of a host and a port, for the message that
     refuses another text. *)

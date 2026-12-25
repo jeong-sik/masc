@@ -51,6 +51,21 @@ let read_as_written text =
      | (Some _ | None), (Some _ | None) -> None)
 ;;
 
+(* A text such as "//host/path" leaves the scheme to [base]. *)
+let resolve ~base text =
+  let whole =
+    match Uri.scheme base with
+    | Some scheme when String.starts_with ~prefix:"//" text -> scheme ^ ":" ^ text
+    | Some _ | None -> text
+  in
+  let target =
+    match read whole with
+    | Some target when Option.is_none (Uri.host target) -> Some target
+    | Some _ | None -> read_as_written whole
+  in
+  Option.map (Uri.resolve "" base) target
+;;
+
 let readable_server =
   "a host name cannot start with an IPv4 address, and a port is from 1 to 65535"
 ;;

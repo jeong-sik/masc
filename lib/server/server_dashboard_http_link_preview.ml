@@ -90,6 +90,8 @@ let normalize_request_url raw =
       Error "userinfo in URL is not allowed"
     else if Uri.host uri = None then
       Error "missing host"
+    else if Option.is_none (Url_text.read_as_written trimmed) then
+      Error ("the server is not read as it is written: " ^ Url_text.readable_server)
     else
       Ok (Uri.with_fragment uri None |> Uri.to_string)
 
@@ -131,8 +133,7 @@ let title_tag nodes =
   in
   Option.bind title normalize_text
 
-let resolve_url ~base_url value =
-  Option.map (Uri.resolve "" (Uri.of_string base_url)) (Url_text.read value)
+let resolve_url ~base_url value = Url_text.resolve ~base:(Uri.of_string base_url) value
 
 let resolve_http_url ~base_url value =
   match resolve_url ~base_url value with

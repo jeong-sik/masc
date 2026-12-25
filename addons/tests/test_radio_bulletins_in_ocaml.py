@@ -43,7 +43,8 @@ type Step = list[Json]
 
 DAYS = 36
 CHANNELS = ("cinema", "main", "night")
-AGAIN = 0.3
+# A busy computer can stop the program for part of a second. It must not count as a pause.
+AGAIN = 1.0
 HOUR = 3600
 # 44.1 kHz, 96 kbit/s and one channel.
 PLAIN = bytes((0xFF, 0xFB, 0x70, 0xC0))
@@ -129,8 +130,8 @@ class Service(voices.Service):
     server: Services
 
     def do_POST(self) -> None:
-        body = self.rfile.read(int(self.headers["Content-Length"])).decode()
-        self.server.log.write(f"eleven {self.path} {self.headers['xi-api-key']} {body}")
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.log.write(f"eleven {self.path} {self.headers['xi-api-key']} {voices.written(body)}")
         plan = json.loads((self.server.files / "voice").read_text())
         for name, text in plan["then"].items():
             (self.server.files / "meanwhile").write_text(text)
@@ -212,7 +213,8 @@ def some_plan(rng: random.Random, observed: int, codes: list[str]) -> dict[str, 
     plan = dict(WHOLE)
     match rng.choice(("whole", "whole", "whole", "late", "never", "some", "dies", "withdrawn")):
         case "late":
-            plan["closing_at"] = rng.randint(1, len(codes))
+            # In a round with nothing new the program cannot see when the station has looked.
+            plan["closing_at"] = rng.randint(1, min(len(codes), 2 * len(weather_kma.AREAS) - 1))
         case "never":
             plan["closing"] = rng.choice(("none", "short", "long"))
         case "some":

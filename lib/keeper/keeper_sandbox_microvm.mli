@@ -375,6 +375,15 @@ val scoped_work_volume_name :
 val scoped_work_volume_name_with_hash :
   workspace_hash:string -> keeper_name:string -> (string, string) result
 
+val numbered_work_volume_name :
+  base_path:string -> keeper_name:string -> number:int -> (string, string) result
+(** [masc-keeper-ws-<base_path_volume_hash>-new-<number>-<keeper_name>]: a work
+    volume for a Keeper whose {!scoped_work_volume_name} is taken by files that
+    may be a removed Keeper's. {!Keeper_volume_gc} does not know this form, so
+    it neither judges nor deletes one. *)
+
+val is_numbered_work_volume_name : base_path:string -> keeper_name:string -> string -> bool
+
 val apple_volume_create_argv : volume_name:string -> size:string -> string list
 (** Apple's sized-volume spelling. Named after the runtime rather than left
     as the lane's default: [msb] rejects [-s] and wants [--kind disk --size],

@@ -444,9 +444,10 @@ type apple_volume_names =
     guest mounts. Boot, the damage watch and the status reads all ask it, so
     none of them names a volume the guest does not use. The build volume is
     always this workspace's own: boot deletes and recreates it, and one named
-    without a workspace may be another workspace's. The record names the older
-    volume a removed Keeper left, which a new Keeper of that name must not
-    start on. *)
+    without a workspace may be another workspace's. The record names the
+    volumes a removed Keeper may have left, which a new Keeper of that name must
+    not start on: it gets a numbered name when this workspace's own is one of
+    them. *)
 let resolve_apple_volume_names_with ~probe ~base_path ~keeper_name : (apple_volume_names, string) result =
   let open Result.Syntax in
   let* scoped_work =
@@ -458,11 +459,31 @@ let resolve_apple_volume_names_with ~probe ~base_path ~keeper_name : (apple_volu
     |> Result.map_error (fun message -> "microvm_build_volume_unnamed: " ^ message)
   in
   let* record = Keeper_microvm_volume_record.load ~base_path ~keeper_name in
+  let probe_failed message = Error ("microvm_work_volume_probe_failed: " ^ message) in
+  (* A number no record names may hold files too, so only a free one is taken. *)
+  let rec first_free_number number =
+    let* volume =
+      numbered_work_volume_name ~base_path ~keeper_name ~number
+      |> Result.map_error (fun message -> "microvm_work_volume_unnamed: " ^ message)
+    in
+    if Keeper_microvm_volume_record.left_behind record ~volume
+    then first_free_number (number + 1)
+    else
+      match probe ~volume_name:volume with
+      | Volume_present -> first_free_number (number + 1)
+      | Volume_absent -> Ok (`Workspace_scoped (volume, scoped_build))
+      | Volume_probe_failed message -> probe_failed message
+  in
+  match Keeper_microvm_volume_record.recorded_numbered ~base_path ~keeper_name record with
+  | Some volume when not (Keeper_microvm_volume_record.withheld record ~volume) ->
+    Ok (`Workspace_scoped (volume, scoped_build))
+  | Some _ | None ->
   match probe ~volume_name:scoped_work with
+  | Volume_present when Keeper_microvm_volume_record.withheld record ~volume:scoped_work ->
+    first_free_number 1
   | Volume_present ->
     Ok (`Workspace_scoped (scoped_work, scoped_build))
-  | Volume_probe_failed message ->
-    Error ("microvm_work_volume_probe_failed: " ^ message)
+  | Volume_probe_failed message -> probe_failed message
   | Volume_absent ->
     let* legacy_work =
       work_volume_name ~keeper_name
@@ -474,8 +495,7 @@ let resolve_apple_volume_names_with ~probe ~base_path ~keeper_name : (apple_volu
       (match probe ~volume_name:legacy_work with
        | Volume_present ->
          Ok (`Legacy (legacy_work, scoped_build))
-       | Volume_probe_failed message ->
-         Error ("microvm_work_volume_probe_failed: " ^ message)
+       | Volume_probe_failed message -> probe_failed message
        | Volume_absent ->
          Ok (`Workspace_scoped (scoped_work, scoped_build)))
 ;;

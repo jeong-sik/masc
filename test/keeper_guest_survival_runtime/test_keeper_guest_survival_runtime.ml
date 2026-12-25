@@ -2536,21 +2536,19 @@ let test_a_removed_keepers_guest_and_volume_are_not_taken_over () =
   boot root;
   check int "a later process adopts the guest" 1 (count_guest_runs root);
   value (Keeper_microvm_volume_record.note_keeper_removed ~base_path:root ~keeper_name:keeper);
-  check bool "the boot is refused" true (step root "turn" = Unix.WEXITED 2);
-  check bool "the refusal says the volume's owner is unknown" true
-    (Astring.String.is_infix ~affix:"microvm_volume_owner_unknown"
-       (read (Filename.concat root "step-error")));
-  check bool "the old guest is stopped" false
-    (Sys.file_exists (Filename.concat root "guest.json"));
-  check int "no guest starts" 1 (count_guest_runs root);
-  (* The operator keeps the files by deleting the record. *)
-  Unix.unlink (Keeper_microvm_volume_record.path ~base_path:root ~keeper_name:keeper);
   boot root;
-  check int "a new guest starts" 2 (count_guest_runs root);
-  check (option string) "it has the kept volume" (Some work)
-    (guest_volume_at root Microvm.work_volume_guest_root);
-  check int "no boot deletes the volume" 0 (deletions ());
-  check (option string) "the volume is recorded" (Some work) (used ())
+  check int "the guest is replaced" 2 (count_guest_runs root);
+  let own = guest_volume_at root Microvm.work_volume_guest_root in
+  check bool "the new Keeper has a numbered volume" true
+    (Option.fold ~none:false
+       ~some:(Microvm.is_numbered_work_volume_name ~base_path:root ~keeper_name:keeper) own);
+  check int "the old volume is not deleted" 0 (deletions ());
+  check bool "it is on the list of leftovers" true
+    (Keeper_microvm_volume_record.left_behind ~volume:work
+       (value (Keeper_microvm_volume_record.load ~base_path:root ~keeper_name:keeper)));
+  check (option string) "the numbered volume is recorded" own (used ());
+  boot root;
+  check int "a later process adopts the new guest" 2 (count_guest_runs root)
 
 (* The older volume's claim cannot be released here, so the removal stays
    unfinished. A boot that made the new volume and then failed must not take

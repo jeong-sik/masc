@@ -203,8 +203,15 @@ let left_by_removed_keeper record ~volume =
       leftovers
 ;;
 
+let left_behind record ~volume =
+  match record with
+  | None -> false
+  | Some { leftovers; _ } ->
+    List.exists (fun row -> String.equal row.left_volume volume) leftovers
+;;
+
 let withheld record ~volume =
-  left_by_removed_keeper record ~volume
+  left_behind record ~volume
   ||
   match record with
   | None -> false
@@ -212,6 +219,13 @@ let withheld record ~volume =
     (match removal with
      | Unfinished -> true
      | Settled -> false)
+;;
+
+let recorded_numbered ~base_path ~keeper_name = function
+  | Some { used = Some { volume; _ }; _ }
+    when Keeper_sandbox_microvm_work_volume.is_numbered_work_volume_name
+           ~base_path ~keeper_name volume -> Some volume
+  | Some _ | None -> None
 ;;
 
 type previous_keeper =
@@ -278,14 +292,20 @@ let removing ~base_path record =
     }
 ;;
 
-let removed ~base_path ~scoped_work ~legacy_work ~legacy_present record =
+let removed ~base_path ~deleted ~kept ~legacy_work ~legacy_present record =
+  let gone volume = List.exists (String.equal volume) deleted in
   Option.map
     (fun record ->
-       let leftovers =
+       let used =
          match record.used with
-         | Some { volume; _ } when not (String.equal volume scoped_work) ->
-           with_leftover record.leftovers ~volume ~kind:Superseded
-         | Some _ | None -> record.leftovers
+         | Some { volume; _ } -> [ volume ]
+         | None -> []
+       in
+       let leftovers =
+         List.fold_left
+           (fun leftovers volume -> with_leftover leftovers ~volume ~kind:Superseded)
+           (List.filter (fun row -> not (gone row.left_volume)) record.leftovers)
+           (List.filter (fun volume -> not (gone volume)) (used @ kept))
        in
        (* The older name is the one a new Keeper would find again. *)
        let legacy_known =

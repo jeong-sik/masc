@@ -585,8 +585,10 @@ remote_ssh uses its configured endpoint root.
 On Apple container a new volume carries the workspace in its name
 (`masc-keeper-ws-<workspace hash>-work-<name>`), so it is not shared across
 workspaces. When that volume is absent and one with the older name
-(`masc-keeper-work-<name>`) exists, the Keeper keeps using the older one. The
-older name, and the names on other backends, do not include the workspace, so
+(`masc-keeper-work-<name>`) exists, the Keeper keeps using the older one. When
+a removed Keeper's volume is still there, a new Keeper of that name starts on an
+empty one with a number (`masc-keeper-ws-<workspace hash>-new-<number>-<name>`).
+The older name, and the names on other backends, do not include the workspace, so
 same-named Keepers using one runtime store can share such a tree.
 
 Only the endpoint user may enter a remote_ssh Keeper's directory

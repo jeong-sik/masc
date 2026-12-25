@@ -72,6 +72,34 @@ let scoped_work_volume_name ~base_path ~keeper_name =
     ~keeper_name
 ;;
 
+(* [-new-], not [-work-]: a version without these names would read
+   [-work-2-alice] as the volume of a Keeper called [2-alice], and its volume
+   cleanup would offer it for deletion. It leaves a name it cannot read. *)
+let numbered_work_volume_prefix ~base_path =
+  Printf.sprintf "masc-keeper-ws-%s-new-" (base_path_volume_hash ~base_path)
+;;
+
+let numbered_work_volume_name ~base_path ~keeper_name ~number =
+  if not (valid_volume_segment keeper_name)
+  then Error ("unsupported keeper name for a work volume: " ^ keeper_name)
+  else
+    Ok (Printf.sprintf "%s%d-%s" (numbered_work_volume_prefix ~base_path) number keeper_name)
+;;
+
+let is_numbered_work_volume_name ~base_path ~keeper_name name =
+  let prefix = numbered_work_volume_prefix ~base_path in
+  let from = String.length prefix in
+  let length = String.length name - from - String.length keeper_name - 1 in
+  String.starts_with ~prefix name
+  && length > 0
+  &&
+  match int_of_string_opt (String.sub name from length) with
+  | None -> false
+  | Some number ->
+    number > 0
+    && numbered_work_volume_name ~base_path ~keeper_name ~number = Ok name
+;;
+
 let work_volume_mount_args ~volume_name =
   [ "--volume"; volume_name ^ ":" ^ work_volume_guest_root ]
 ;;

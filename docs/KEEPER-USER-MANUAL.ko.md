@@ -518,7 +518,8 @@ Docker 안의 작업 디렉토리는 `/home/keeper/playground/<이름>/`이고 �
 remote_ssh는 엔드포인트의 작업 루트를 사용한다. Apple container의 새 볼륨은 이름에
 작업 공간이 들어가서(`masc-keeper-ws-<작업 공간 해시>-work-<이름>`) 다른 작업 공간과
 섞이지 않는다. 그 볼륨이 없고 옛 이름의 볼륨(`masc-keeper-work-<이름>`)이 있으면 옛
-볼륨을 계속 쓴다. 옛 이름과 다른 백엔드의 볼륨 이름에는 작업 공간이 없으므로, 같은
+볼륨을 계속 쓴다. 지운 Keeper의 볼륨이 남아 있으면 같은 이름의 새 Keeper는 번호를 넣은
+빈 볼륨(`masc-keeper-ws-<작업 공간 해시>-new-<번호>-<이름>`)으로 시작한다. 옛 이름과 다른 백엔드의 볼륨 이름에는 작업 공간이 없으므로, 같은
 런타임 저장소의 동명 Keeper는 서로의 트리를 공유할 수 있다.
 
 remote_ssh Keeper 폴더(`remote_root/<keeper>`)에는 엔드포인트 사용자만 들어갈 수

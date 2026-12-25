@@ -28,8 +28,10 @@ val finish_apple_volume_removal_with :
     at [created_at] boots, and does nothing when it left nothing. The caller
     has already removed the earlier Keeper's guests.
 
-    [Error] while the workspace-scoped work volume is still there. It is never
-    deleted here: a version that does not read the record may have started a
-    later Keeper on it, and that Keeper's files look the same. Without that
-    volume the rest of an unfinished removal runs again, and what fails is a
-    warning, because a new Keeper does not start on a legacy volume. *)
+    No work volume is deleted here: a version that does not read the record may
+    have started a later Keeper on it, and that Keeper's files look the same.
+    After an unfinished removal the volumes still there go on the record's list
+    of leftovers, and the new Keeper starts empty on another one. [Error] when
+    the record names a Keeper created at another time and the workspace-scoped
+    volume is there: that Keeper's removal was never recorded, so the operator
+    says whose files they are. *)

@@ -80,7 +80,10 @@ type request =
 
 type report =
   { foreign_volumes : string list
-        (** Listed names that are not this product's keeper volumes. *)
+        (** Listed names that are not this product's keeper volumes, and the
+            numbered work volumes
+            ({!Keeper_sandbox_microvm.numbered_work_volume_name}): only a
+            workspace's record says which of those is in use. *)
   ; keepers : keeper_verdict list
   ; unlisted_keepers : string list
         (** Names [Reclaim_named] gave that no listed keeper volume belongs

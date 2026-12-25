@@ -31,6 +31,15 @@ val scoped_work_volume_name :
 val scoped_work_volume_name_with_hash :
   workspace_hash:string -> keeper_name:string -> (string, string) result
 
+val numbered_work_volume_name :
+  base_path:string -> keeper_name:string -> number:int -> (string, string) result
+(** [masc-keeper-ws-<base_path_volume_hash>-new-<number>-<keeper_name>]: a work
+    volume for a Keeper whose {!scoped_work_volume_name} is taken by files that
+    may be a removed Keeper's. {!Keeper_volume_gc} does not know this form, so
+    it neither judges nor deletes one. *)
+
+val is_numbered_work_volume_name : base_path:string -> keeper_name:string -> string -> bool
+
 val work_volume_mount_args : volume_name:string -> string list
 
 val build_root_scan_depth : int

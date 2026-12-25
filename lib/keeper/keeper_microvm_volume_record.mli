@@ -18,7 +18,9 @@ type removal =
           recorded one. *)
 
 type leftover_kind =
-  | Superseded  (** The Keeper used it before the one it uses now. *)
+  | Superseded
+      (** A Keeper of this name used it before, and a new one does not start
+          on it. *)
   | Removed_keeper_legacy
       (** The volume of the older name, which was there when a Keeper of this
           name was removed. Another workspace may use it too. *)
@@ -52,9 +54,16 @@ val of_this_folder : base_path:string -> t option -> t option
 
 val left_by_removed_keeper : t option -> volume:string -> bool
 
+val left_behind : t option -> volume:string -> bool
+(** Whether [volume] is on the list of leftovers, of either kind. *)
+
 val withheld : t option -> volume:string -> bool
-(** Whether a new Keeper must not start on [volume]: a removed Keeper left it,
-    or a removal is not finished and any volume may be the removed Keeper's. *)
+(** Whether a Keeper must not start on [volume]: it is {!left_behind}, or a
+    removal is not finished and any volume may be the removed Keeper's. *)
+
+val recorded_numbered : base_path:string -> keeper_name:string -> t option -> string option
+(** The volume last used, when it is a numbered one of this workspace. Only the
+    record says which number a Keeper uses. *)
 
 type previous_keeper =
   | Nothing_left
@@ -82,12 +91,14 @@ val removing : base_path:string -> t option -> t
 
 val removed :
   base_path:string ->
-  scoped_work:string ->
+  deleted:string list ->
+  kept:string list ->
   legacy_work:string ->
   legacy_present:bool ->
   t option ->
   t option
-(** After [scoped_work] is deleted. Any other volume stays on the list. *)
+(** No volume is in use any more. [deleted] ones leave the list, and the one
+    last used and those [kept] go on it. *)
 
 val note_in_use :
   base_path:string ->

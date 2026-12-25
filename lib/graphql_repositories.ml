@@ -155,10 +155,6 @@ let pull_request_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (v : pull_request_view) ->
             v.prq_pull.Repository_pulls.title)
-      ; Schema.field "headOid" ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : pull_request_view) ->
-            v.prq_pull.Repository_pulls.head_oid)
       ; Schema.field "headReview"
           ~typ:(Schema.non_null pull_head_review_typ)
           ~args:Arg.[]
@@ -392,11 +388,6 @@ let repository_pulls_entry_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (e : repository_pulls_entry_view) ->
             e.rpe_entry.Repository_pulls.repository_id)
-      ; Schema.field "url"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : repository_pulls_entry_view) ->
-            e.rpe_entry.Repository_pulls.url)
       ; Schema.field "slug" ~typ:Schema.string
           ~args:Arg.[]
           ~doc:"owner/repo when the remote is on the configured host."
@@ -655,9 +646,4 @@ let repository_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (r : repository_row) ->
             Int64.to_float r.repository.updated_at)
-      ; Schema.field "aliases"
-          ~typ:
-            (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : repository_row) -> r.repository.aliases)
       ]

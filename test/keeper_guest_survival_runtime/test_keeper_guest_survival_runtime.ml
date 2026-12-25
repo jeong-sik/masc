@@ -2526,8 +2526,8 @@ let test_a_removed_keepers_guest_and_volume_are_not_taken_over () =
   let work = value (Microvm.scoped_work_volume_name ~base_path:root ~keeper_name:keeper) in
   let used () =
     match value (Keeper_microvm_volume_record.load ~base_path:root ~keeper_name:keeper) with
-    | Some { used = Some { volume; state = In_use; _ }; _ } -> Some volume
-    | Some { used = Some { state = Removing; _ } | None; _ } | None -> None
+    | Some { used = Some { volume; _ }; removal = Settled; _ } -> Some volume
+    | Some { used = Some _ | None; removal = Settled | Unfinished; _ } | None -> None
   in
   let deletions () =
     List.length (List.filter (fun call -> call = ["volume"; "delete"; work]) (calls root)) in
@@ -2540,6 +2540,28 @@ let test_a_removed_keepers_guest_and_volume_are_not_taken_over () =
   check int "the guest is replaced" 2 (count_guest_runs root);
   check int "the volume is deleted before the new guest" 1 (deletions ());
   check (option string) "the new volume is recorded" (Some work) (used ())
+
+(* The older volume is already listed as a removed Keeper's, but a guest with
+   that volume is still up. Adopting it would hand over the files and take the
+   volume off the list. *)
+let test_a_guest_on_a_removed_keepers_legacy_volume_is_replaced () =
+  with_fixture @@ fun root ->
+  seed_legacy_volumes ~discard_absent:false root;
+  let legacy = value (Microvm.work_volume_name ~keeper_name:keeper) in
+  let work = value (Microvm.scoped_work_volume_name ~base_path:root ~keeper_name:keeper) in
+  let mounted () = guest_volume_at root Microvm.work_volume_guest_root in
+  boot root;
+  check (option string) "the guest is on the older volume" (Some legacy) (mounted ());
+  value
+    (Keeper_microvm_volume_record.update ~base_path:root ~keeper_name:keeper
+       (Keeper_microvm_volume_record.removed ~base_path:root ~scoped_work:work
+          ~legacy_work:legacy ~legacy_present:true));
+  boot root;
+  check int "the guest is replaced" 2 (count_guest_runs root);
+  check (option string) "the new guest has its own volume" (Some work) (mounted ());
+  check bool "the older volume stays on the list" true
+    (Keeper_microvm_volume_record.left_by_removed_keeper ~volume:legacy
+       (value (Keeper_microvm_volume_record.load ~base_path:root ~keeper_name:keeper)))
 
 (* A Keeper whose work is on the legacy volume keeps it. Boot empties the build
    volume, and the legacy name may be another workspace's, so the build volume
@@ -2618,6 +2640,7 @@ let () =
         test_case "invalid or oversized scan dispatches no link effects" `Quick test_invalid_or_oversized_scan_never_dispatches_link_effects;
         test_case "plain boot mounts only the scoped workspace volumes" `Quick test_plain_boot_mounts_only_the_scoped_workspace_volumes;
         test_case "a removed Keeper's guest and volume are not taken over" `Quick test_a_removed_keepers_guest_and_volume_are_not_taken_over;
+        test_case "a guest on a removed Keeper's older volume is replaced" `Quick test_a_guest_on_a_removed_keepers_legacy_volume_is_replaced;
         test_case "a legacy work volume boots with the workspace's build volume" `Quick test_legacy_work_boots_with_the_workspace_build_volume;
         test_case "forgotten guest rejects old scan completion" `Quick test_forgotten_guest_rejects_old_scan_completion;
         test_case "helper uncertainty preserves guest on adopt and replace" `Quick test_helper_uncertainty_preserves_guest_on_adopt_and_replace;

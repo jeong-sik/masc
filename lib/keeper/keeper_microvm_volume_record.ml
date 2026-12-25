@@ -1,12 +1,11 @@
-type use_state =
-  | In_use
-  | Removing
-
 type used =
   { volume : string
-  ; state : use_state
-  ; keeper_created_at : string option
+  ; keeper_created_at : string
   }
+
+type removal =
+  | Settled
+  | Unfinished
 
 type leftover_kind =
   | Superseded
@@ -20,6 +19,7 @@ type leftover =
 type t =
   { workspace : string
   ; used : used option
+  ; removal : removal
   ; leftovers : leftover list
   }
 
@@ -36,15 +36,15 @@ let path ~base_path ~keeper_name =
 
 (* ── File form ─────────────────────────────────────────────────── *)
 
-let use_state_to_string = function
-  | In_use -> "in_use"
-  | Removing -> "removing"
+let removal_to_string = function
+  | Settled -> "settled"
+  | Unfinished -> "unfinished"
 ;;
 
-let use_state_of_string = function
-  | "in_use" -> Ok In_use
-  | "removing" -> Ok Removing
-  | other -> Error (Printf.sprintf "state %S is not known" other)
+let removal_of_string = function
+  | "settled" -> Ok Settled
+  | "unfinished" -> Ok Unfinished
+  | other -> Error (Printf.sprintf "removal %S is not known" other)
 ;;
 
 let leftover_kind_to_string = function
@@ -62,15 +62,9 @@ let to_json record =
   let used =
     match record.used with
     | None -> `Null
-    | Some { volume; state; keeper_created_at } ->
+    | Some { volume; keeper_created_at } ->
       `Assoc
-        [ "volume", `String volume
-        ; "state", `String (use_state_to_string state)
-        ; ( "keeper_created_at"
-          , match keeper_created_at with
-            | None -> `Null
-            | Some created_at -> `String created_at )
-        ]
+        [ "volume", `String volume; "keeper_created_at", `String keeper_created_at ]
   in
   let leftover { left_volume; kind } =
     `Assoc
@@ -79,6 +73,7 @@ let to_json record =
   `Assoc
     [ "workspace", `String record.workspace
     ; "used", used
+    ; "removal", `String (removal_to_string record.removal)
     ; "leftovers", `List (List.map leftover record.leftovers)
     ]
 ;;
@@ -95,14 +90,8 @@ let used_of_json =
   | `Null -> Ok None
   | `Assoc fields ->
     let* volume = string_field "volume" fields in
-    let* state = Result.bind (string_field "state" fields) use_state_of_string in
-    let* keeper_created_at =
-      match String_assoc.unique "keeper_created_at" fields with
-      | Some `Null -> Ok None
-      | Some (`String created_at) -> Ok (Some created_at)
-      | Some _ | None -> Error "keeper_created_at is not one string or null"
-    in
-    Ok (Some { volume; state; keeper_created_at })
+    let* keeper_created_at = string_field "keeper_created_at" fields in
+    Ok (Some { volume; keeper_created_at })
   | _ -> Error "used is not an object or null"
 ;;
 
@@ -126,6 +115,7 @@ let of_json =
       | Some json -> used_of_json json
       | None -> Error "used is missing or repeated"
     in
+    let* removal = Result.bind (string_field "removal" fields) removal_of_string in
     let* leftovers =
       match String_assoc.unique "leftovers" fields with
       | Some (`List rows) ->
@@ -138,7 +128,7 @@ let of_json =
           (Ok [])
       | Some _ | None -> Error "leftovers is not one list"
     in
-    Ok { workspace; used; leftovers }
+    Ok { workspace; used; removal; leftovers }
   | _ -> Error "the record is not an object"
 ;;
 
@@ -162,7 +152,7 @@ let load ~base_path ~keeper_name =
 let store ~base_path ~keeper_name record =
   let path = path ~base_path ~keeper_name in
   (match record with
-   | None | Some { used = None; leftovers = []; _ } ->
+   | None | Some { used = None; removal = Settled; leftovers = []; _ } ->
      Keeper_fs.remove_file_durable path
      |> Result.map_error Keeper_fs.durable_remove_error_to_string
    | Some record ->
@@ -209,16 +199,30 @@ let withheld record ~volume =
   left_by_removed_keeper record ~volume
   ||
   match record with
-  | Some { used = Some { volume = used; state = Removing; _ }; _ } -> String.equal used volume
-  | Some { used = Some { state = In_use; _ } | None; _ } | None -> false
+  | None -> false
+  | Some { removal; _ } ->
+    (match removal with
+     | Unfinished -> true
+     | Settled -> false)
 ;;
 
-let removal_pending ~base_path = function
-  | Some { workspace; used = Some { volume; state; _ }; _ } ->
-    (match state with
-     | Removing when String.equal workspace (workspace_of ~base_path) -> Some volume
-     | Removing | In_use -> None)
-  | Some { used = None; _ } | None -> None
+type previous_keeper =
+  | Nothing_left
+  | Removal_unfinished of string option
+  | Record_not_marked of string
+
+let previous_keeper ~base_path ~created_at record =
+  match of_this_folder ~base_path record with
+  | None -> Nothing_left
+  | Some { workspace; used; removal; _ } ->
+    (match removal, used with
+     | Unfinished, _ ->
+       if String.equal workspace (workspace_of ~base_path)
+       then Removal_unfinished (Option.map (fun { volume; _ } -> volume) used)
+       else Nothing_left
+     | Settled, Some { volume; keeper_created_at }
+       when not (String.equal keeper_created_at created_at) -> Record_not_marked volume
+     | Settled, (Some _ | None) -> Nothing_left)
 ;;
 
 (* ── Changes ───────────────────────────────────────────────────── *)
@@ -229,65 +233,61 @@ let with_leftover leftovers ~volume ~kind =
   without volume leftovers @ [ { left_volume = volume; kind } ]
 ;;
 
+let with_legacy leftovers ~legacy_work =
+  with_leftover leftovers ~volume:legacy_work ~kind:Removed_keeper_legacy
+;;
+
 let in_use ~base_path ~created_at ~volume ~legacy_work record =
   let leftovers =
     match of_this_folder ~base_path record with
     | None -> []
-    | Some { used = None; leftovers; _ } -> leftovers
-    | Some { used = Some previous; leftovers; _ } ->
-      let kind =
-        match previous.state with
-        | Removing when String.equal previous.volume legacy_work -> Removed_keeper_legacy
-        | Removing | In_use -> Superseded
+    | Some { used; removal; leftovers; _ } ->
+      let leftovers =
+        match used with
+        | None -> leftovers
+        | Some previous ->
+          with_leftover leftovers ~volume:previous.volume ~kind:Superseded
       in
-      with_leftover leftovers ~volume:previous.volume ~kind
+      (match removal with
+       | Settled -> leftovers
+       | Unfinished -> with_legacy leftovers ~legacy_work)
   in
   { workspace = workspace_of ~base_path
-  ; used = Some { volume; state = In_use; keeper_created_at = Some created_at }
+  ; used = Some { volume; keeper_created_at = created_at }
+  ; removal = Settled
   ; leftovers = without volume leftovers
   }
 ;;
 
-let removing ~base_path ~found record =
-  match of_this_folder ~base_path record, found with
-  | Some ({ used = Some used; _ } as record), _ ->
-    Some { record with used = Some { used with state = Removing } }
-  | Some ({ used = None; _ } as record), Some volume ->
-    Some
-      { record with
-        workspace = workspace_of ~base_path
-      ; used = Some { volume; state = Removing; keeper_created_at = None }
-      }
-  | None, Some volume ->
-    Some
-      { workspace = workspace_of ~base_path
-      ; used = Some { volume; state = Removing; keeper_created_at = None }
-      ; leftovers = []
-      }
-  | (Some { used = None; _ } as record), None -> record
-  | None, None -> None
+let removing ~base_path record =
+  match of_this_folder ~base_path record with
+  | Some record -> { record with removal = Unfinished }
+  | None ->
+    { workspace = workspace_of ~base_path
+    ; used = None
+    ; removal = Unfinished
+    ; leftovers = []
+    }
 ;;
 
-let removed ~base_path ~scoped_work ~legacy_work record =
+let removed ~base_path ~scoped_work ~legacy_work ~legacy_present record =
   Option.map
     (fun record ->
        let leftovers =
          match record.used with
-         | None -> record.leftovers
-         | Some { volume; _ } when String.equal volume scoped_work -> record.leftovers
-         | Some { volume; _ } ->
+         | Some { volume; _ } when not (String.equal volume scoped_work) ->
            with_leftover record.leftovers ~volume ~kind:Superseded
+         | Some _ | None -> record.leftovers
+       in
+       (* The older name is the one a new Keeper would find again. *)
+       let legacy_known =
+         legacy_present
+         || List.exists (fun row -> String.equal row.left_volume legacy_work) leftovers
        in
        { workspace = workspace_of ~base_path
        ; used = None
-       ; leftovers =
-           (* The older name is the one a new Keeper would find again. *)
-           List.map
-             (fun row ->
-                if String.equal row.left_volume legacy_work
-                then { row with kind = Removed_keeper_legacy }
-                else row)
-             leftovers
+       ; removal = Settled
+       ; leftovers = (if legacy_known then with_legacy leftovers ~legacy_work else leftovers)
        })
     (of_this_folder ~base_path record)
 ;;
@@ -307,5 +307,5 @@ let note_in_use ~base_path ~keeper_name ~created_at ~volume =
 ;;
 
 let note_keeper_removed ~base_path ~keeper_name =
-  update ~base_path ~keeper_name (removing ~base_path ~found:None)
+  update ~base_path ~keeper_name (fun record -> Some (removing ~base_path record))
 ;;

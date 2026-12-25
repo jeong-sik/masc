@@ -246,10 +246,23 @@ let prepare_apple_first_handoff ~timeout_sec (t : t) snapshot ~container_name =
 (* A guest still up for a removed Keeper of this name has that Keeper's files
    mounted. A record that cannot be read does not stop a running guest: the
    next boot refuses on it. *)
-let holds_removed_keeper_files (t : t) =
+let holds_removed_keeper_files (t : t) ~work_volume_name =
   let base_path = t.config.base_path and keeper_name = t.meta.name in
   match Keeper_microvm_volume_record.load ~base_path ~keeper_name with
-  | Ok record -> Option.is_some (Keeper_microvm_volume_record.removal_pending ~base_path record)
+  | Ok record ->
+    let withheld =
+      match work_volume_name with
+      | Some volume -> Keeper_microvm_volume_record.withheld record ~volume
+      | None -> false
+    in
+    withheld
+    ||
+    (match
+       Keeper_microvm_volume_record.previous_keeper
+         ~base_path ~created_at:t.meta.created_at record
+     with
+     | Nothing_left -> false
+     | Removal_unfinished _ | Record_not_marked _ -> true)
   | Error detail ->
     Log.Keeper.warn ~keeper_name "running guest kept without its volume record: %s" detail;
     false
@@ -352,7 +365,8 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
              ~connect_budget_sec:(float_of_int Keeper_sandbox_microvm.remote_connect_timeout_sec)
              ~budget_sec:timeout_sec
          with
-         | Keeper_microvm_agent_socket.Agent_answered when holds_removed_keeper_files t ->
+         | Keeper_microvm_agent_socket.Agent_answered
+           when holds_removed_keeper_files t ~work_volume_name:adoption_work_volume_name ->
            Log.Keeper.info
              "microvm guest replaced instead of adopted keeper=%s name=%s: it holds a removed Keeper's files"
              t.meta.name container_name;
@@ -444,7 +458,7 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
         finish_apple_volume_removal_with
           ~run:(fun ~timeout_sec argv -> run_argv_with_status_split ~timeout_sec argv)
           ~timeout_sec ~base_path:t.config.base_path ~keeper_name:t.meta.name
-          ~sandbox_image:image
+          ~created_at:t.meta.created_at ~sandbox_image:image
         |> Result.map_error (fun detail -> Guest_provisions_unavailable detail)
       in
       let* apple_volumes =

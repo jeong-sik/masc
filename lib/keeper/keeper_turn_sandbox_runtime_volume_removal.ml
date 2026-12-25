@@ -70,22 +70,15 @@ let remove_apple_keeper_volumes_for_workspace_with
     | Some { used = Some { volume; _ }; _ } -> String.equal volume legacy_work
     | Some { used = None; _ } | None -> not (List.mem scoped_work listed)
   in
-  let found =
-    if uses_legacy_work
-    then Some legacy_work
-    else if List.mem scoped_work listed
-    then Some scoped_work
-    else None
-  in
-  (* Written before any volume is touched. A removal that stops halfway is
-     finished by the next boot instead of handing the old files to a new
-     Keeper of this name. *)
+  (* Tried before any volume is touched, so that the next boot finishes a
+     removal that stops halfway. When the mark cannot be written the removal
+     still goes on: a volume that is gone cannot be handed to a new Keeper. *)
   let write change =
     match loaded with
     | Error _ as unreadable -> Result.map ignore unreadable
     | Ok _ -> Record.update ~base_path ~keeper_name change
   in
-  let marked = write (Record.removing ~base_path ~found) in
+  let marked = write (fun record -> Some (Record.removing ~base_path record)) in
   let scoped_result =
     match present_scoped with
     | [] -> Ok Finished
@@ -155,7 +148,9 @@ let remove_apple_keeper_volumes_for_workspace_with
     match marked, scoped_result, legacy_result with
     | Error _, _, _ -> marked
     | Ok (), Ok Finished, Ok () ->
-      write (Record.removed ~base_path ~scoped_work ~legacy_work)
+      write
+        (Record.removed ~base_path ~scoped_work ~legacy_work
+           ~legacy_present:(List.mem legacy_work listed))
     | Ok (), (Ok Kept_while_referenced | Error _), _ | Ok (), Ok Finished, Error _ -> Ok ()
   in
   let volumes =
@@ -175,39 +170,79 @@ let remove_apple_keeper_volumes_for_workspace_with
     err
 ;;
 
-let finish_apple_volume_removal_with ~run ~timeout_sec ~base_path ~keeper_name ~sandbox_image =
+(* No record says whose files [volume] holds, so it is neither used nor
+   deleted. Both answers are the operator's, by hand. *)
+let owner_unknown ~base_path ~keeper_name ~volume =
+  Error
+    (Printf.sprintf
+       "microvm_volume_owner_unknown: volume %s may hold the files of a removed Keeper of this \
+        name. To start empty, delete that volume. To keep its files, delete %s"
+       volume
+       (Record.path ~base_path ~keeper_name))
+;;
+
+let finish_apple_volume_removal_with
+      ~run ~timeout_sec ~base_path ~keeper_name ~created_at ~sandbox_image =
   let open Result.Syntax in
-  let pending () =
-    Record.load ~base_path ~keeper_name |> Result.map (Record.removal_pending ~base_path)
+  let unnamed detail = "microvm_volume_removal_unnamed: " ^ detail in
+  let* scoped_work =
+    Keeper_sandbox_microvm.scoped_work_volume_name ~base_path ~keeper_name
+    |> Result.map_error unnamed
   in
-  let* before = pending () in
-  match before with
-  | None -> Ok ()
-  | Some _ ->
+  let* legacy_work =
+    Keeper_sandbox_microvm.work_volume_name ~keeper_name |> Result.map_error unnamed
+  in
+  let scoped_work_present () =
+    list_apple_volumes_with ~run ~timeout_sec |> Result.map (List.mem scoped_work)
+  in
+  let previous () =
+    Record.load ~base_path ~keeper_name
+    |> Result.map (Record.previous_keeper ~base_path ~created_at)
+  in
+  let finish () =
     let removal =
       remove_apple_keeper_volumes_for_workspace_with
         ~run ~timeout_sec ~base_path ~keeper_name ~sandbox_image ()
     in
-    let* after = pending () in
-    (match after with
-     | None -> Ok ()
-     | Some volume ->
-       let detail =
-         match removal with
-         | Ok () -> "containers still reference the Keeper"
-         | Error detail -> detail
-       in
-       if Keeper_sandbox_microvm.work_volume_name ~keeper_name = Ok volume
-       then (
-         (* Only the claim is left behind. The new Keeper does not start on
-            this volume, so it does not wait for it. *)
-         Log.Keeper.warn ~keeper_name
-           "the removed Keeper's claim on volume %s was not released: %s" volume detail;
-         Ok ())
-       else
-         Error
-           (Printf.sprintf
-              "microvm_volume_removal_unfinished: volume %s still holds the files of a removed \
-               Keeper of this name and could not be deleted: %s"
-              volume detail))
+    let detail =
+      match removal with
+      | Ok () -> "containers still reference the Keeper"
+      | Error detail -> detail
+    in
+    let* after = previous () in
+    match after with
+    | Record.Nothing_left | Record.Record_not_marked _ -> Ok ()
+    | Record.Removal_unfinished _ ->
+      let* present = scoped_work_present () in
+      if present
+      then
+        Error
+          (Printf.sprintf
+             "microvm_volume_removal_unfinished: volume %s still holds the files of a removed \
+              Keeper of this name and could not be deleted: %s"
+             scoped_work detail)
+      else (
+        (* Only a claim on the older volume is left behind. The new Keeper does
+           not start on that volume, so it does not wait for it. *)
+        Log.Keeper.warn ~keeper_name
+          "the removal of an earlier Keeper of this name was not finished: %s" detail;
+        Ok ())
+  in
+  let* before = previous () in
+  match before with
+  | Record.Nothing_left -> Ok ()
+  | Record.Removal_unfinished (Some volume) when String.equal volume scoped_work -> finish ()
+  | Record.Removal_unfinished (Some _ | None) ->
+    let* present = scoped_work_present () in
+    if present then owner_unknown ~base_path ~keeper_name ~volume:scoped_work else finish ()
+  | Record.Record_not_marked volume when String.equal volume legacy_work ->
+    Log.Keeper.warn ~keeper_name
+      "volume %s was used by an earlier Keeper of this name; this one starts on its own volume"
+      legacy_work;
+    Record.update ~base_path ~keeper_name
+      (Record.removed ~base_path ~scoped_work ~legacy_work ~legacy_present:true)
+  | Record.Record_not_marked volume when String.equal volume scoped_work ->
+    let* present = scoped_work_present () in
+    if present then owner_unknown ~base_path ~keeper_name ~volume:scoped_work else Ok ()
+  | Record.Record_not_marked _ -> Ok ()
 ;;

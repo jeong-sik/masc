@@ -520,6 +520,7 @@ val finish_apple_volume_removal_with :
   timeout_sec:float ->
   base_path:string ->
   keeper_name:string ->
+  created_at:string ->
   sandbox_image:string ->
   (unit, string) result
 

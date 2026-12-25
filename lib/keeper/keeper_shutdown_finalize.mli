@@ -88,10 +88,13 @@ module For_testing : sig
       call; production uses the same path with a no-op observer. *)
 
   val remove_volumes_after_teardown
-    :  teardown:(unit, string) result
+    :  base_path:string
+    -> keeper_name:string
+    -> teardown:(unit, string) result
     -> remove:(unit -> (unit, string) result)
     -> (unit, string) result
-  (** Refuse the removal callback when the sandbox teardown did not succeed. *)
+  (** Mark the Keeper's volume record, then refuse the removal callback when
+      the sandbox teardown did not succeed. *)
 
   val paused_meta :
     Keeper_meta_contract.keeper_meta -> Keeper_meta_contract.keeper_meta

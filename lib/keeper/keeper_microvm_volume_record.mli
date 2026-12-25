@@ -5,21 +5,23 @@
 
     Decisions: docs/rfc/RFC-a-volume-without-a-known-owner-is-not-guessed.md. *)
 
-type use_state =
-  | In_use
-  | Removing  (** The Keeper is gone; its volumes are not dealt with yet. *)
-
 type used =
   { volume : string
-  ; state : use_state
-  ; keeper_created_at : string option
-        (** [None] when a removal wrote the record and no boot had. *)
+  ; keeper_created_at : string
   }
+
+type removal =
+  | Settled
+  | Unfinished
+      (** A Keeper of this name was removed, and its volumes are not dealt with
+          yet. [used] is the volume it last used, or [None] when no boot had
+          recorded one. *)
 
 type leftover_kind =
   | Superseded  (** The Keeper used it before the one it uses now. *)
   | Removed_keeper_legacy
-      (** A legacy volume a removed Keeper of this name used. *)
+      (** The volume of the older name, which was there when a Keeper of this
+          name was removed. Another workspace may use it too. *)
 
 type leftover =
   { left_volume : string
@@ -29,6 +31,7 @@ type leftover =
 type t =
   { workspace : string  (** The folder's path when the record was written. *)
   ; used : used option
+  ; removal : removal
   ; leftovers : leftover list
   }
 
@@ -51,22 +54,37 @@ val left_by_removed_keeper : t option -> volume:string -> bool
 
 val withheld : t option -> volume:string -> bool
 (** Whether a new Keeper must not start on [volume]: a removed Keeper left it,
-    or its removal is not finished. *)
+    or a removal is not finished and any volume may be the removed Keeper's. *)
 
-val removal_pending : base_path:string -> t option -> string option
-(** The volume of a removal to finish. [None] after the folder moved: another
-    workspace may stand at the old path and use a volume of that name. *)
+type previous_keeper =
+  | Nothing_left
+  | Removal_unfinished of string option
+      (** The volume the removed Keeper last used, when a boot recorded it. *)
+  | Record_not_marked of string
+      (** The volume a Keeper created at another time last used. It was removed
+          without marking the record: the write failed, or an older version
+          removed it. *)
+
+val previous_keeper : base_path:string -> created_at:string -> t option -> previous_keeper
+(** What an earlier Keeper of this name left for the one created at
+    [created_at]. An unfinished removal is [Nothing_left] after the folder
+    moved: another workspace may stand at the old path and use a volume of
+    that name. *)
 
 (** {1 Changes} *)
 
 val in_use :
   base_path:string -> created_at:string -> volume:string -> legacy_work:string -> t option -> t
 
-val removing : base_path:string -> found:string option -> t option -> t option
-(** Marks the recorded volume, or [found] when no volume is recorded. *)
+val removing : base_path:string -> t option -> t
 
 val removed :
-  base_path:string -> scoped_work:string -> legacy_work:string -> t option -> t option
+  base_path:string ->
+  scoped_work:string ->
+  legacy_work:string ->
+  legacy_present:bool ->
+  t option ->
+  t option
 (** After [scoped_work] is deleted. Any other volume stays on the list. *)
 
 val note_in_use :
@@ -77,5 +95,5 @@ val note_in_use :
   (unit, string) result
 
 val note_keeper_removed : base_path:string -> keeper_name:string -> (unit, string) result
-(** {!removing} for a Keeper whose volumes are about to be removed. Without a
-    record it writes nothing. *)
+(** {!removing}. It writes a record for a Keeper that had none: such a Keeper
+    may have left volumes too. *)

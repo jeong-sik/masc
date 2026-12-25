@@ -8,8 +8,9 @@ import { isEditableTarget, isImeComposing } from './keyboard'
 export const KBD_INTERACTIVE_ENTER_SELECTOR =
   'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'
 
+/** A form keeps every key: moving on to another row would close it with what was set in it. */
 export const KBD_NAV_CONTAINER_SELECTOR =
-  '[role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], [role="dialog"], dialog[open], [aria-modal="true"]'
+  'form, [role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], [role="dialog"], dialog[open], [aria-modal="true"]'
 
 export function hasOpenModalDialog(doc: Document | undefined = typeof document !== 'undefined' ? document : undefined): boolean {
   return doc !== undefined && doc.querySelector('[role="dialog"][aria-modal="true"], dialog[open]') !== null

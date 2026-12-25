@@ -1260,6 +1260,8 @@ body:has(.ap-shell[data-mobile="true"]) :where(
   .work-material-preview > a,
   .kn-wiki-toc-entry,
   .kn-reactions button,
+  .wk-when-days > button,
+  .wk-when-week > button,
   .pulse-goal-row,
   .pulse-handoff-row,
   .pulse-failed-turn-head
@@ -1292,7 +1294,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.storage-grant > a, .kp-config-in
 }
 
 /* Too narrow for a thumb when the label is short. */
-body:has(.ap-shell[data-mobile="true"]) :where(.wc-pagination > button, .rp-repo-btn, .kst-seg-btn, .storage-grant > a, .pm-trigger, .wk-chips > .wk-chip, .kn-actions > button, .kn-reactions button, .work-material-actions > button, .work-material-tabs > button, .rp-textbtn) {
+body:has(.ap-shell[data-mobile="true"]) :where(.wc-pagination > button, .rp-repo-btn, .kst-seg-btn, .storage-grant > a, .pm-trigger, .wk-chips > .wk-chip, .wk-when-days > button, .kn-actions > button, .kn-reactions button, .work-material-actions > button, .work-material-tabs > button, .rp-textbtn) {
   min-width: var(--mobile-touch-target-min);
 }
 

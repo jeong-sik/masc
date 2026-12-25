@@ -125,15 +125,13 @@ describe('the ends of a flow on the display', () => {
   const addon: SceneEnd = { key: 'addon:studio', kind: 'addon', title: 'Studio', keepers: [] }
 
   it('are named where no Keeper stands', () => {
-    expect(to(addon)).toEqual({ keepers: [], others: ['Studio'] })
-    expect(to(end('one'), addon)).toEqual({ keepers: ['one'], others: ['Studio'] })
+    const studio = { title: 'Studio', gone: false }
+    expect(to(addon)).toEqual({ keepers: [], others: [studio] })
+    expect(to(end('one'), addon)).toEqual({ keepers: ['one'], others: [studio] })
   })
 
   it('say of a Keeper that is gone that it is not in the list any more', () => {
-    const { keepers, others } = to(end('two', []))
-    expect(keepers).toEqual([])
-    expect(others).toEqual([expect.stringContaining('two')])
-    expect(others).not.toEqual(['two'])
+    expect(to(end('two', []))).toEqual({ keepers: [], others: [{ title: 'two', gone: true }] })
   })
 })
 

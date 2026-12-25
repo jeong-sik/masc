@@ -314,16 +314,16 @@ type t =
   ; admission_priority_run_limit : int option
     (** How many permits in a row this endpoint identity may hand to
       [Priority] requests while a [Standard] request waits (see
-      {!Slot_scheduler.create}). [None] keeps one arrival-order queue for
-      every request. Like [max_concurrent_requests] it describes the
-      endpoint, so every config naming one endpoint identity must declare
-      the same value. Must be [>= 1] when declared, and declared only with
+      {!Slot_scheduler.create}). [None] serves [Priority], then [Standard],
+      then [Background], with no bound for the lower classes. Like
+      [max_concurrent_requests] it describes the endpoint, so every config
+      naming one endpoint identity must declare the same value. Must be
+      [>= 1] when declared, and declared only with
       [max_concurrent_requests]: without it the endpoint has no queue to
       order, and [Complete] rejects the config before dispatch. *)
   ; admission_class : Admission_class.t
     (** Which queue this request joins while the endpoint's permits are all
-      held. It only orders the queue when the endpoint declares
-      [admission_priority_run_limit]. *)
+      held. *)
   }
 
 (** Default config for quick construction. Only [kind], [model_id],

@@ -18,8 +18,6 @@ Print Assumptions obi_balanced_never_fails.
 Print Assumptions bug_obi_truncation_causes_parse_error.
 Print Assumptions sse_clean_no_permanent_block.
 Print Assumptions bug_sse_blocking_push_causes_permanent_block.
-Print Assumptions slot_sched_never_stuck_and_fifo_nodup.
-Print Assumptions bug_slot_sched_timeout_causes_permanent_stuck.
 
 Print Assumptions Composition.Startup.accepted_iff.
 Print Assumptions Composition.Startup.delivered.

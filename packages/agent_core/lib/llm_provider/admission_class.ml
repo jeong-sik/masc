@@ -1,4 +1,4 @@
-type t =
+type t = Seat_order_laws.seat_class =
   | Priority
   | Standard
   | Background

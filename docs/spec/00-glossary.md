@@ -582,9 +582,11 @@ status: reference
   `admission_class_of_caller`), `Priority`는 사람의 채팅이 연 Keeper 턴(`Interactive_chat`)만
   쓴다. Keeper가 스스로 연 턴과 다른 Keeper·에이전트 세션이 연 턴은 `Standard`다.
   단독 판정 레인도 `Priority`를 쓰지 않는다.
-  `Verifier`·`Hitl_auto_judge`·`Board_attention`·`Candle_appraiser`와 비배경 lane
-  addon·일반 요청은 `Standard`, `Librarian`·`Librarian_memory`·`Workspace_memory_curator`와
-  Librarian 인가 lane addon은 `Background`다. `admission-priority-run-limit`은 `max-concurrent`를
+  `Verifier`·`Hitl_auto_judge`·`Board_attention`·`Candle_appraiser`, Lane Add-on 요청과
+  계급을 적지 않은 일반 요청(분기, Fusion, 이미지 호출)은 `Standard`,
+  `Librarian`·`Librarian_memory`·`Workspace_memory_curator`는 `Background`다. 한도가 있을 때 기다리는 요청을 앞질러 갈 수 있는 허가 수는
+  [`proofs/seat_order`](../../proofs/seat_order/SeatOrderLaws.v)가 증명한다.
+  `admission-priority-run-limit`은 `max-concurrent`를
   적은 HTTP 계정에만 붙는다. 그 값이 없거나 공식 클라이언트 계정이면 설정을 읽을 때 거절한다.
   같은 `admission-account`를 적은 계정은 자리 수와 연속 한도를 같게 선언해야 하고, 다르면 설정
   저장과 로드에서 거절한다. 두 값을 바꿔 저장하면 실행 중인 서버에 바로 반영된다. 파일을 편집기로

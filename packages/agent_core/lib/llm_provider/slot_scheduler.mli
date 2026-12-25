@@ -2,7 +2,8 @@
 
     When capacity is exhausted, requests are queued by their
     {!Admission_class.t} in [Priority > Standard > Background] order. Within a
-    class, slots are granted in arrival order.
+    class, slots are granted in arrival order. [Seat_order_laws] decides it;
+    [proofs/seat_order] proves that order for any number of callers.
 
     Cancel-safe: whether a waiter owns a slot once its wait has ended is
     decided by the waiter's state transition, not by how the wait ended. A
@@ -23,13 +24,17 @@ type t
     grants while [Background] waits, the next slot goes to [Background].
     A background grant does not reset the priority grants owed to a waiting
     [Standard] request. Each class keeps arrival order; both lower classes
-    receive bounded service while higher classes keep arriving. The bound
-    counts permit grants, not elapsed time, and does not preempt holders.
+    receive bounded service while higher classes keep arriving: when a class
+    has [n] requests in line, each of them sees fewer than
+    [n * (limit + 1)] grants pass it as [Background], [2 * n * (limit + 1)]
+    as [Standard] and [4 * n] as [Priority], as long as [limit] stays the
+    same. The bound counts permit grants, not elapsed time, and does not
+    preempt holders.
 
     With [priority_run_limit = None], strict [Priority > Standard > Background]
     ordering applies with zero artificial run-limit default, zero priority
     weights, and zero concurrency cap on [Background] when higher-priority queues
-    are empty.
+    are empty. No number of grants then bounds the wait of a lower class.
 
     A running call is not cut for a waiter of a higher class: cancelling it
     here does not free the provider's own slot at once, so the next call can

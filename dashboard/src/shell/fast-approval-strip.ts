@@ -167,7 +167,8 @@ export function FastApprovalStrip(): ReactElement | null {
       }
       if (!headApproval) return
       // A letter meant for the open answer must not decide the approval above it.
-      const answering = typing || (event.target instanceof Node && askStrip.panelRef.current?.contains(event.target))
+      const answering = typing || (event.target instanceof Node
+        && (askStrip.panelRef.current?.contains(event.target) || asksOnStage.peek()?.asksIn(event.target)))
       const allowedWhileTyping = event.altKey && !event.shiftKey && (key === 'y' || key === 'n')
       if (answering && !allowedWhileTyping) return
       if (!answering && event.altKey && key !== 'y' && key !== 'n') return

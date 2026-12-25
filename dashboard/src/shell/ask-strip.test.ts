@@ -576,7 +576,7 @@ describe('a question on the line under the top bar', () => {
   })
 
   it('leaves the questions to a look that shows them, keeps the approvals, and has all back when the look is gone', async () => {
-    const lookShows = (epoch: number | null) => act(() => { asksOnStage.value = epoch === null ? null : { epoch } })
+    const lookShows = (epoch: number | null) => act(() => { asksOnStage.value = epoch === null ? null : { epoch, asksIn: () => false } })
     await show(ask())
     await press(button('배포', await openForm()))
     await lookShows(sessionEpoch.peek())
@@ -608,7 +608,7 @@ describe('a question on the line under the top bar', () => {
     await show(ask())
     await press(button('배포'))
     await press(button('보내기'))
-    await act(() => { asksOnStage.value = { epoch: sessionEpoch.peek() } })
+    await act(() => { asksOnStage.value = { epoch: sessionEpoch.peek(), asksIn: () => false } })
     await answers.refuse('ask-1')
     expect(line()).toBeNull()
     expect(tones()).toEqual(['error'])

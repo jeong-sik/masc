@@ -126,7 +126,7 @@
   min-height: 32px;
   padding-inline: 0;
   border: 0;
-  background: none;
+  background: transparent;
   color: var(--lk-soft);
   font: inherit;
   font-size: var(--fs-13);

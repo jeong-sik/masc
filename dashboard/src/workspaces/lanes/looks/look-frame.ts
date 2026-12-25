@@ -140,7 +140,11 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
     rememberOpener()
     open.value = null
   })
-  const answering = useAskAnswering((askId) => { if (sameThing(open.peek(), { kind: 'ask', id: askId })) open.value = null })
+  const askCard = useMemo(() => ({
+    shows: (askId: string) => sameThing(open.peek(), { kind: 'ask', id: askId }),
+    close: () => { open.value = null },
+  }), [open])
+  const answering = useAskAnswering(askCard)
 
   const opened = open.value
   const lastAsk = useRef<PendingAskItem | null>(null)
@@ -193,10 +197,13 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
   const asksShown = now.asks !== null
   useLayoutEffect(() => {
     if (!asksShown) return undefined
-    const mine = { epoch: sessionEpoch.peek() }
+    // A letter in a card that asks something is meant for that card.
+    const asksIn = (target: Node) =>
+      (open.peek()?.kind === 'ask' || moves.question.peek() !== null) && over.current?.contains(target) === true
+    const mine = { epoch: sessionEpoch.peek(), asksIn }
     asksOnStage.value = mine
     return () => { if (asksOnStage.peek() === mine) asksOnStage.value = null }
-  }, [asksShown])
+  }, [asksShown, open, moves])
 
   const reach = (thing: Thing | null) => {
     reached.value = thing

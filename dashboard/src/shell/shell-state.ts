@@ -1113,7 +1113,11 @@ export const pendingAsks = signal<readonly PendingAskItem[]>([])
 /** The answer form actually shown in this session, including desktop split panes. */
 export const visibleInboxAsk = signal<{ readonly askId: string; readonly epoch: number } | null>(null)
 /** Set while a look on the Lanes screen shows every open question in this session. */
-export const asksOnStage = signal<{ readonly epoch: number } | null>(null)
+export const asksOnStage = signal<{
+  readonly epoch: number
+  /** Whether this is in a card of the look that asks the person something. */
+  readonly asksIn: (target: Node) => boolean
+} | null>(null)
 export const pendingGateApprovals = signal<readonly PendingGateItem[]>([])
 export const pendingGoalConfirmations = signal<readonly PendingGoalConfirmItem[]>([])
 export const pendingVerifications = signal<readonly PendingVerificationItem[]>([])

@@ -38,7 +38,7 @@ import {
 } from './auth'
 import { GRAPHQL_CLIENT_HEADERS } from './graphql-client'
 import { BUNDLE_HASH, documentIdOf, sendDocument, type GraphqlDocument } from './graphql-document'
-import { apiGet, apiMutate, apiReadOnce, requestTimeoutError, type ApiError } from './transport'
+import { apiGet, apiMutate, apiReadOnce, decodeFailed, requestTimeoutError, type ApiError } from './transport'
 
 /**
  * Maximum encoded GET `/graphql?...` path length before falling back to POST.
@@ -173,7 +173,14 @@ function noStoreFromCacheConfig(cacheConfig: CacheConfig): boolean {
 function refusalOf(cacheConfig: CacheConfig, payload: unknown): ApiError | null {
   const candidate = cacheConfig.metadata?.refusal
   if (typeof candidate !== 'function' || !isRecord(payload)) return null
-  const message = (candidate as (answer: unknown) => string | null)(payload.data)
+  let message: string | null
+  try {
+    message = (candidate as (answer: unknown) => string | null)(payload.data)
+  } catch (error) {
+    // Nothing has checked the shape of the answer yet. A throw from here would reach neither
+    // the sink nor the caller, and the read would never end.
+    return decodeFailed(`Invalid GraphQL response: ${error instanceof Error ? error.message : String(error)}`)
+  }
   if (message === null) return null
   return { kind: 'server', status: 200, code: 'unreadable', message, retryable: true, body: payload }
 }

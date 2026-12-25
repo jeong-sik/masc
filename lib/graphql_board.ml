@@ -443,6 +443,15 @@ let successor_of (row : post_row) =
       let* () = auth.charge 1 in
       Graphql_node_ref.answer_one (load_post auth post_id)
 
+(* A post has every post before it, not the last one alone, so a query that nests
+   this field meets the same posts again and again. *)
+let predecessors_of (row : post_row) =
+  match Lazy.force row.pr_predecessors with
+  | [] -> Ok []
+  | rows ->
+      let+ () = row.pr_thread.th_auth.charge (List.length rows) in
+      rows
+
 let row_of_comment auth ~post (comment : Board.comment) =
   let thread =
     thread_with auth ~post:(lazy (post (load_post auth comment.post_id)))
@@ -1033,14 +1042,14 @@ let make_bundle ~authorize ~page_info_typ =
                   ~typ:post_close_state_typ
                   ~args:Arg.[]
                   ~resolve:(fun _ (r : post_row) -> r.pr_post.closed)
-              ; Schema.field "predecessors"
+              ; Schema.io_field "predecessors"
                   ~doc:
                     "The posts closed in favour of this one, directly or \
                      through each other, newest first."
                   ~typ:
                     (Schema.non_null (Schema.list (Schema.non_null post_typ)))
                   ~args:Arg.[]
-                  ~resolve:(fun _ (r : post_row) -> Lazy.force r.pr_predecessors)
+                  ~resolve:(fun _ (r : post_row) -> predecessors_of r)
               ; Schema.field "predecessorCount"
                   ~doc:"The length of predecessors, for a row that shows no more."
                   ~typ:(Schema.non_null Schema.int)

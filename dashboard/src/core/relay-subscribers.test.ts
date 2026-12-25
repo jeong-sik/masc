@@ -60,6 +60,14 @@ describe('callers of a shared Relay request', () => {
     })
   }
 
+  it('ends the read with an error when the refusal cannot read the answer', async () => {
+    const read = fetchRelayQuery<KeeperRosterRelayQuery>(rosterQuery, { name: 'same' }, {
+      fetchImpl: async () => Response.json({ data: {} }),
+      refusal: ({ keepers }) => (keepers.members.length > 0 ? null : 'empty'),
+    })
+    expect(await read).toMatchObject({ ok: false, error: { kind: 'decode' } })
+  })
+
   it('cancels the wire read when its last subscriber expires and starts a fresh read next time', async () => {
     const { read, release, fetchImpl, aborted } = heldRead()
     const first = read(10)

@@ -52,11 +52,17 @@ val decode_float_bits_hex : string -> (float, string) result
 (** Fixed-width, lowercase IEEE-754 bits. Zero has one representation.
     Only finite cursor timestamps are accepted. *)
 
+val cursor_of_text : prefix:string -> string -> string
+(** [cursor_of_text ~prefix text] returns [Base64("<prefix>:<text>")].
+    @raise Invalid_argument if [prefix = ""] or [prefix] contains [':']. *)
+
+val text_of_cursor : prefix:string -> string -> (string, string) result
+(** The text {!cursor_of_text} wrote. [Error] when the cursor is not canonical
+    Base64 or has another prefix. *)
+
 val encode_key_cursor : 'k key_codec -> 'k -> string
-(** [encode_key_cursor codec key] returns
-    [Base64("<codec.prefix>:<codec.encode_key key>")].
-    @raise Invalid_argument if [codec.prefix = ""] or [codec.prefix] contains
-    [':']. *)
+(** [encode_key_cursor codec key] is {!cursor_of_text} of
+    [codec.encode_key key], and raises as it does. *)
 
 val decode_key_cursor : 'k key_codec -> string -> ('k, string) result
 (** [decode_key_cursor codec cursor] strictly decodes [cursor], verifying

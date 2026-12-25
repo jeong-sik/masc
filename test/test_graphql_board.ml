@@ -1081,7 +1081,8 @@ let test_a_request_reads_only_so_many_comments () =
   let reply =
     add_comment ~reader ~post_id ~author:"alice" ~parent_id:comment_id "thanks"
   in
-  close post_id ~successor:(create_post ~title:"Next" "goes on here");
+  let next_id = create_post ~title:"Next" "goes on here" in
+  close post_id ~successor:next_id;
   let refusals ~before (target, selection) =
     exec_ok ~config ~caller:(a_worker ()) ~board_reader:reader
       (Printf.sprintf
@@ -1105,6 +1106,9 @@ let test_a_request_reads_only_so_many_comments () =
       , ( node_id (comment_node_ref reply)
         , "... on BoardComment { ancestors { id } }" ) )
     ; ("the later post", (post, "... on BoardPost { successor { id } }"))
+    ; ( "a post before it"
+      , ( node_id (post_node_ref next_id)
+        , "... on BoardPost { predecessors { id } }" ) )
     ]
 
 (* A post the filters or the reader leave out takes no place on a page. *)

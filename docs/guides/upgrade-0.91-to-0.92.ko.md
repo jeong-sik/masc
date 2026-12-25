@@ -18,7 +18,7 @@
 3. **검사하고 설치합니다.** 0.90 안내의 [4단계](upgrade-0.89-to-0.90.ko.md#4-검사하고-설치하기)에서
    [검사-1], [검사-2], [설치-1]만 차례로 실행합니다. 검사가 거절하면 고친 뒤에 설치합니다.
 4. **TUI도 서버와 함께 0.92.0으로 설치합니다.** 0.91.0의 TUI는 0.92.0 서버의 Board를 읽지 못합니다
-   (#BOARD_PR). TUI를 다른 컴퓨터에서 쓴다면 그곳에도 설치합니다. 열려 있던 대시보드 탭은 새로 고칩니다.
+   (#62930). TUI를 다른 컴퓨터에서 쓴다면 그곳에도 설치합니다. 열려 있던 대시보드 탭은 새로 고칩니다.
 
 ## masc 밖의 앱과 감시 도구
 
@@ -39,7 +39,7 @@ grep -rnE \
 값인데, 0.90.0부터는 화면에도 보이지 않았습니다. 계정마다 지금 부를 수 있는지는 관리자가 `runtimeAccounts`의
 `standing`으로 봅니다.
 
-**Board를 읽는 GraphQL의 모양이 바뀌고 `POST /api/v1/board/reactions`가 없어집니다** (#BOARD_PR). 전에 만든
+**Board를 읽는 GraphQL의 모양이 바뀌고 `POST /api/v1/board/reactions`가 없어집니다** (#62930). 전에 만든
 `boardPosts`와 `boardPost` 쿼리는 거절됩니다. 이렇게 바꿉니다.
 
 | 0.91 | 0.92 |
@@ -55,7 +55,7 @@ grep -rnE \
 | 닫힌 글의 `successorId`, 글의 `successionChainRootId`와 `chainDepth` | 글의 `successor`와 `predecessors` |
 | 추천하지 않았을 때 `null`이던 `currentVote` | `NONE`. `null`은 서버가 읽지 못했다는 뜻입니다 |
 | `attachmentIds` | `attachments`. 줄 수 없는 파일은 `AttachmentUnavailable`로 나옵니다 |
-| `POST /api/v1/board/reactions` | `toggleBoardReaction(input: { targetId, emoji })`. `targetId`는 글이나 댓글의 `id`입니다 |
+| `POST /api/v1/board/reactions` | `toggleBoardReaction(input: { targetId, emoji })`. `targetId`는 글이나 댓글의 `id`입니다. 사람 회원만 쓸 수 있으니, 서비스 자격증명으로 부르던 앱은 `masc_board_reaction` 도구를 씁니다 |
 
 서버가 글, 댓글, 추천, 반응의 기록을 다 읽지 못하면 `boardPosts`의 `unreadableSources`에 그 이름이 나옵니다.
 목록이 비었는지 보는 앱은 이 칸도 봅니다.

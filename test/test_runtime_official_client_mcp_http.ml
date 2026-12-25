@@ -44,25 +44,27 @@ let rec read_headers reader content_length acc =
       read_headers reader content_length ((name, value) :: acc)
 ;;
 
-let request
+let connect ~sw ~net endpoint =
+  let port = Uri.of_string endpoint |> Uri.port |> Option.get in
+  Eio.Net.connect ~sw net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port))
+;;
+
+let write_request
       ?(method_ = "POST")
       ?(accept = Some "application/json, text/event-stream")
       ?origin
       ?protocol_version
       ?session_id
       ?(extra_headers = [])
-      ~sw
-      ~net
+      ?(connection = "close")
       ~endpoint
       ~authorization
+      flow
       body
   =
   let uri = Uri.of_string endpoint in
   let port = Uri.port uri |> Option.get in
   let path = Uri.path uri in
-  let flow =
-    Eio.Net.connect ~sw net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port))
-  in
   let optional_header name = function
     | None -> []
     | Some value -> [ Printf.sprintf "%s: %s" name value ]
@@ -78,7 +80,7 @@ let request
     @ optional_header "Mcp-Session-Id" session_id
     @ List.map (fun (name, value) -> Printf.sprintf "%s: %s" name value) extra_headers
     @ [ Printf.sprintf "Content-Length: %d" (String.length body)
-      ; "Connection: close"
+      ; "Connection: " ^ connection
       ]
   in
   Eio.Flow.copy_string
@@ -88,8 +90,12 @@ let request
        path
        (String.concat "\r\n" headers)
        body)
-    flow;
-  let reader = Eio.Buf_read.of_flow ~max_size:(2 * 1024 * 1024) flow in
+    flow
+;;
+
+let response_reader flow = Eio.Buf_read.of_flow ~max_size:(2 * 1024 * 1024) flow
+
+let read_response reader =
   let status_line = Eio.Buf_read.line reader in
   let status =
     match String.split_on_char ' ' status_line with
@@ -98,6 +104,26 @@ let request
   in
   let content_length, headers = read_headers reader 0 [] in
   { status; headers; body = Eio.Buf_read.take content_length reader }
+;;
+
+let request
+      ?method_
+      ?accept
+      ?origin
+      ?protocol_version
+      ?session_id
+      ?extra_headers
+      ~sw
+      ~net
+      ~endpoint
+      ~authorization
+      body
+  =
+  let flow = connect ~sw ~net endpoint in
+  write_request
+    ?method_ ?accept ?origin ?protocol_version ?session_id ?extra_headers
+    ~endpoint ~authorization flow body;
+  read_response (response_reader flow)
 ;;
 
 let json_request id method_ params =
@@ -1071,6 +1097,191 @@ let test_a_withdrawn_call_does_not_start () =
     check (list string) "whose result is marked delivered" [ "third" ] !delivered)
 ;;
 
+(* A client may give up without a word and close the connection that its call came
+   on. An answer written after that raises nothing, so the closed connection is all
+   that says that nobody reads it. A client can also give up, with a word or
+   without, when the call is over and its answer is still being printed. *)
+let test_a_call_whose_connection_closed_is_withdrawn () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let previous_pool = Domain_pool_ref.get () in
+  Fun.protect
+    ~finally:(fun () ->
+      match previous_pool with
+      | None -> Domain_pool_ref.clear_for_tests ()
+      | Some pool -> Domain_pool_ref.set pool)
+  @@ fun () ->
+  Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Eio.Time.with_timeout_exn env#clock 10.0 (fun () ->
+    let runs, mark_running = Eio.Promise.create () in
+    let ran = Eio.Semaphore.make 0 and released = Eio.Semaphore.make 0 in
+    let taken, mark_taken = Eio.Promise.create () in
+    let started = ref [] and delivered = ref [] in
+    let run = function
+      | "first" ->
+        Eio.Promise.resolve mark_running ();
+        (* Nothing but its client's leaving ends this wait. *)
+        ignore (Runtime_tool_withdrawal.wait Eio.Fiber.await_cancel : unit option)
+      | "fourth" | "fifth" ->
+        (* The one worker is taken, so the answer of this call waits to be printed. *)
+        Eio.Fiber.fork ~sw (fun () ->
+          Domain_pool_ref.submit_cpu_or_inline ~name:"held" (fun () ->
+            Eio.Semaphore.acquire released))
+      | _ -> ()
+    in
+    let call_tool ~name ~call_id:_ ~arguments:_ =
+      started := name :: !started;
+      run name;
+      Some
+        { Runtime_official_client_mcp_http.outcome =
+            { Runtime_official_client_mcp.success = true; content = name; content_blocks = None }
+        ; stop = None
+        ; delivery_observer =
+            (fun () ->
+              (match name with
+               | "fourth" | "fifth" -> Eio.Semaphore.release ran
+               | _ -> ());
+              fun () ->
+                delivered := name :: !delivered;
+                if String.equal name "sixth" then Eio.Promise.resolve mark_taken ())
+        }
+    in
+    let bridge =
+      Runtime_official_client_mcp_http.start ~sw ~net:env#net
+        ~secure_random:env#secure_random ~server_name:"masc"
+        ~tool_specs:(fun () ->
+          List.map
+            (fun name -> `Assoc [ "name", `String name ])
+            [ "first"; "second"; "third"; "fourth"; "fifth"; "sixth" ])
+        ~tool_execution_mode:(fun ~name:_ ~arguments:_ -> Some Agent_core.Tool_contract.Serial)
+        ~call_tool ()
+    in
+    let endpoint, authorization = config_fields bridge in
+    let protocol_version = initialize_session ~sw ~net:env#net ~endpoint ~authorization in
+    let send ~sw = request ~protocol_version ~sw ~net:env#net ~endpoint ~authorization in
+    let call ~sw id name =
+      send ~sw
+        (json_request id "tools/call" (`Assoc [ "name", `String name; "arguments", `Assoc [] ]))
+    in
+    (* Calls on a connection of its own, and returns what closes that connection. *)
+    let call_and_leave id name =
+      let left, leave = Eio.Promise.create () in
+      let closed =
+        Eio.Fiber.fork_promise ~sw (fun () ->
+          Eio.Switch.run (fun connection ->
+            Eio.Fiber.first
+              (fun () -> Eio.Promise.await left)
+              (fun () -> ignore (call ~sw:connection id name : response))))
+      in
+      fun () ->
+        Eio.Promise.resolve leave ();
+        Eio.Promise.await_exn closed
+    in
+    let rec until_calls_left count =
+      let snapshot = Runtime_official_client_mcp_http.For_testing.snapshot bridge in
+      if snapshot.retained_tool_reservations <> count
+      then (
+        Eio.Time.sleep env#clock 0.001;
+        until_calls_left count)
+    in
+    let leave_first = call_and_leave 7 "first" in
+    Eio.Promise.await runs;
+    let leave_second = call_and_leave 8 "second" in
+    until_calls_left 2;
+    leave_second ();
+    (* The first still runs, so nothing but the closed connection ends this one. *)
+    until_calls_left 1;
+    leave_first ();
+    check int "a call whose client stays" 200 (call ~sw 9 "third").status;
+    let leave_fourth = call_and_leave 10 "fourth" in
+    Eio.Semaphore.acquire ran;
+    leave_fourth ();
+    (* An exchange of its own takes longer than the bridge needs to see that end. *)
+    check int "a notification" 202
+      (send ~sw {|{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}|}).status;
+    Eio.Semaphore.release released;
+    let fifth = Eio.Fiber.fork_promise ~sw (fun () -> call ~sw 11 "fifth") in
+    Eio.Semaphore.acquire ran;
+    check int "the client takes the call back" 202
+      (send ~sw
+         {|{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":11}}|})
+        .status;
+    Eio.Semaphore.release released;
+    check int "its answer is written all the same" 200 (Eio.Promise.await_exn fifth).status;
+    check int "the last call" 200 (call ~sw 12 "sixth").status;
+    Eio.Promise.await taken;
+    check (list string) "what started" [ "first"; "third"; "fourth"; "fifth"; "sixth" ]
+      (List.rev !started);
+    check (list string) "whose result is marked delivered" [ "third"; "sixth" ]
+      (List.rev !delivered))
+;;
+
+(* A client may keep its connection for the next call, and may send that one before
+   it has the answer to the last. While a call runs the bridge reads on to see
+   whether the client left, so what it reads then can be that next call. *)
+let test_a_connection_carries_the_next_call () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Eio.Time.with_timeout_exn env#clock 10.0 (fun () ->
+    let runs, mark_running = Eio.Promise.create () in
+    let released, release = Eio.Promise.create () in
+    let taken, mark_taken = Eio.Promise.create () in
+    let delivered = ref [] in
+    let call_tool ~name ~call_id:_ ~arguments:_ =
+      if String.equal name "second"
+      then (
+        Eio.Promise.resolve mark_running ();
+        Eio.Promise.await released);
+      Some
+        { Runtime_official_client_mcp_http.outcome =
+            { Runtime_official_client_mcp.success = true; content = name; content_blocks = None }
+        ; stop = None
+        ; delivery_observer =
+            (fun () () ->
+              delivered := name :: !delivered;
+              if String.equal name "third" then Eio.Promise.resolve mark_taken ())
+        }
+    in
+    let bridge =
+      Runtime_official_client_mcp_http.start ~sw ~net:env#net
+        ~secure_random:env#secure_random ~server_name:"masc"
+        ~tool_specs:(fun () ->
+          List.map (fun name -> `Assoc [ "name", `String name ]) [ "first"; "second"; "third" ])
+        ~tool_execution_mode:(fun ~name:_ ~arguments:_ -> Some Agent_core.Tool_contract.Serial)
+        ~call_tool ()
+    in
+    let endpoint, authorization = config_fields bridge in
+    let protocol_version = initialize_session ~sw ~net:env#net ~endpoint ~authorization in
+    let flow = connect ~sw ~net:env#net endpoint in
+    let reader = response_reader flow in
+    let call id name =
+      write_request ~connection:"keep-alive" ~protocol_version ~endpoint ~authorization flow
+        (json_request id "tools/call" (`Assoc [ "name", `String name; "arguments", `Assoc [] ]))
+    in
+    let check_answer id =
+      let answer = read_response reader in
+      check int "the call is answered" 200 answer.status;
+      check int "in its turn" id
+        (Yojson.Safe.from_string answer.body |> member "id" |> Yojson.Safe.Util.to_int)
+    in
+    call 7 "first";
+    check_answer 7;
+    call 8 "second";
+    Eio.Promise.await runs;
+    call 9 "third";
+    (* An exchange of its own takes longer than the bridge needs to read that call. *)
+    check int "a notification" 202
+      (request ~protocol_version ~sw ~net:env#net ~endpoint ~authorization
+         {|{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}|})
+        .status;
+    Eio.Promise.resolve release ();
+    check_answer 8;
+    check_answer 9;
+    Eio.Promise.await taken;
+    check (list string) "whose result is marked delivered" [ "first"; "second"; "third" ]
+      (List.rev !delivered))
+;;
+
 (* A Keeper that a call started lives on after the call. Its own calls have no
    client that could withdraw them, before the call was over or after. *)
 let test_a_fiber_that_outlives_its_call_waits_as_any_other () =
@@ -1738,6 +1949,10 @@ let () =
             (test_serial_boundary_waits_for_predecessors_and_fences_followers ~fail_serial:true)
         ; test_case "a withdrawn call does not start" `Quick
             test_a_withdrawn_call_does_not_start
+        ; test_case "a call whose connection closed is withdrawn" `Quick
+            test_a_call_whose_connection_closed_is_withdrawn
+        ; test_case "a connection carries the next call" `Quick
+            test_a_connection_carries_the_next_call
         ; test_case "a fiber that outlives its call waits as any other" `Quick
             test_a_fiber_that_outlives_its_call_waits_as_any_other
         ; test_case "absent producer contract cannot execute a tool" `Quick

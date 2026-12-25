@@ -236,7 +236,8 @@ let tool_result_json ~id (result : tool_result) =
 ;;
 
 (* The calls that ended since the last one leave the list here, so it holds no
-   history. *)
+   history. Until then a notification still reaches a call whose answer is on its
+   way. *)
 let rec admit_call session request_id withdrawal =
   let calls = Atomic.get session.calls in
   let live =

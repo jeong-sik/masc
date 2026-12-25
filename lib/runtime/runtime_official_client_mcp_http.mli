@@ -24,7 +24,10 @@ type tool_response =
     [delivery_observer ()] is asked for the observer once, after [stop] has
     closed admission and before the response is written, so asking may wait.
     The observer runs only after the full HTTP response write succeeds, and not
-    for a call that its client withdrew while it ran. *)
+    for a call that its client withdrew by then, nor for one whose connection was
+    seen closed when the answer was ready to write. A client that stops waiting
+    without a word and keeps the connection open cannot be told from one that
+    waits. *)
 
 val server_name : t -> string
 (** The server name the bridge was started with. *)
@@ -57,9 +60,10 @@ val start :
     while no dispatch mutex is held over a tool handler or predecessor wait.
     Cancelling a queued Serial call preserves its predecessors for followers;
     it never releases their effect boundary early.
-    A call that its client withdraws with [notifications/cancelled] while it is
-    queued does not start. One that has started runs to its end, and
-    {!Runtime_tool_withdrawal.wait} tells it. *)
+    A client withdraws a call with [notifications/cancelled], or by closing the
+    connection that the call came on. Closing only its sending half has the same
+    effect. A call that is withdrawn while it is queued does not start. One that has
+    started runs to its end, and {!Runtime_tool_withdrawal.wait} tells it. *)
 
 type endpoint =
   { url : string

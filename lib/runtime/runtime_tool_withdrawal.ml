@@ -1,22 +1,24 @@
 type t =
-  { withdrawn : unit Eio.Promise.t
-  ; resolve : unit Eio.Promise.u
+  { withdrawn : bool Atomic.t
+  ; waits_end : unit Eio.Promise.t
+  ; end_waits : unit Eio.Promise.u
   ; over : bool Atomic.t
   }
 
 let key : t Eio.Fiber.key = Eio.Fiber.create_key ()
 
 let create () =
-  let withdrawn, resolve = Eio.Promise.create () in
-  { withdrawn; resolve; over = Atomic.make false }
+  let waits_end, end_waits = Eio.Promise.create () in
+  { withdrawn = Atomic.make false; waits_end; end_waits; over = Atomic.make false }
 ;;
 
-let is_withdrawn call = Eio.Promise.is_resolved call.withdrawn
+let is_withdrawn call = Atomic.get call.withdrawn
 let can_be_withdrawn call = not (Atomic.get call.over || is_withdrawn call)
 
 let withdraw call =
-  if can_be_withdrawn call
-  then ignore (Eio.Promise.try_resolve call.resolve () : bool)
+  Atomic.set call.withdrawn true;
+  if not (Atomic.get call.over)
+  then ignore (Eio.Promise.try_resolve call.end_waits () : bool)
 ;;
 
 let during call handle =
@@ -47,12 +49,24 @@ let wait run =
     let answer =
       Eio.Fiber.first
         (fun () ->
-           Eio.Promise.await call.withdrawn;
+           Eio.Promise.await call.waits_end;
            None)
         (fun () -> Some (run ()))
     in
     (* Both can end before this fiber goes on. *)
-    if is_withdrawn call then None else answer
+    if Eio.Promise.is_resolved call.waits_end then None else answer
+;;
+
+let withdrawn_when gone run =
+  match current () with
+  | None -> run ()
+  | Some call ->
+    Eio.Fiber.first
+      (fun () ->
+         gone ();
+         withdraw call;
+         Eio.Fiber.await_cancel ())
+      run
 ;;
 
 let start run =

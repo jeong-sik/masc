@@ -113,10 +113,11 @@ type memory_act_answer =
   | Memory_act_no_writer
 
 val decode_world_memory : Yojson.Safe.t -> (world_memory, string) result
+
+val decode_world_memory_writer :
+  World_memory_graphql_t.writer -> (librarian_writer_row, string) result
+(** Reads one [WorldMemoryWriter], which a Keeper's memory diff shows too. *)
+
 val encode_memory_act_request : memory_recovery_act -> Yojson.Safe.t
 val decode_memory_act_answer :
   status_code:int -> Yojson.Safe.t -> (memory_act_answer, string) result
-
-val decode_writer_state_string : Yojson.Safe.t -> string -> (writer_state, string) result
-
-val decode_snapshot_file_opt : Yojson.Safe.t -> (snapshot_file_status option, string) result

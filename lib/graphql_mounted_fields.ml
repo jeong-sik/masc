@@ -479,9 +479,7 @@ let ops_core_query_fields =
       | Error msg -> Error msg
       | Ok live ->
           Ok
-            { Graphql_ops_core.config = live.Graphql_request_context.workspace_config
-            ; reads_keeper = live.Graphql_request_context.sources.reads_keeper
-            })
+            { Graphql_ops_core.config = live.Graphql_request_context.workspace_config })
     ~task_typ:Graphql_entity_graph.task_typ
 
 let goal_mutation_fields =
@@ -623,6 +621,19 @@ let world_memory_and_skills_fields =
           ; reads_keeper = live.Graphql_request_context.sources.reads_keeper
           ; verification_page = live.Graphql_request_context.verification_page
           })
+
+let memory_diff_query_fields =
+  Graphql_memory_diff.make_fields
+    ~authorize:(fun ctx ~parent ~field ->
+      match Graphql_field_permissions.authorize_entry ctx ~parent ~field with
+      | Error msg -> Error msg
+      | Ok live ->
+          Ok
+            { Graphql_memory_diff.config = live.Graphql_request_context.workspace_config
+            ; reads_keeper = live.Graphql_request_context.sources.reads_keeper
+            })
+    ~writer_typ:
+      world_memory_and_skills_fields.Graphql_world_memory_and_skills.writer_typ
 
 (* ------------------------------------------------------------------------- *)
 (* node(id:): the WikiPage record (backed by Graphql_wiki via wiki_bundle),  *)

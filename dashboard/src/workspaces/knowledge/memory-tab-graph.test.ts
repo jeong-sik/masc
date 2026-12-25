@@ -6,12 +6,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as clipboard from '../../components/common/copyable-code'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { rereadMountedViews } from '../../core/observer'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests, setTimeWindow, timeWindow, type TimeWindow } from '../../core/time-window'
-import { navigate, resetRouterForTests } from '../../routes/router'
+import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { graphqlOperation, graphqlVariables } from '../../test-support/graphql-request'
+import { renderInShell } from '../../test-support/relay-shell'
+import { addedEdge, claimChange, fakeWorldLog } from '../../test-support/world-log-graphql'
 import { isWorldMemoryGraphql, worldMemoryGraphqlBody } from '../../test-support/world-memory-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
+import { workspaceEntry } from '../registry'
 import * as memoryDependencyLayout from './memory-dependency-layout'
 import { MemoryTab } from './memory-tab'
 import * as graphModel from './memory-graph-model'
@@ -49,6 +54,29 @@ function stubWorldFlowCanvas() {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => blankCtx())
 }
 
+type WorldLog = ReturnType<typeof fakeWorldLog>
+const CURATOR_PATH = '/api/v1/dashboard/workspace-memory-curator'
+const pathname = (input: RequestInfo | URL) =>
+  new URL(input instanceof Request ? input.url : String(input), window.location.origin).pathname
+
+/** Answers the tab: the map as `world` tells it, and the World log. `held` keeps an answer of the log back. */
+function serveWorld(
+  world: () => unknown,
+  log: WorldLog,
+  held: (asked: Readonly<Record<string, unknown>>) => Promise<void> | undefined = () => undefined,
+  curator: () => unknown = () => null,
+) {
+  const request = vi.fn<typeof fetch>(async (input, init) => {
+    if (pathname(input) === CURATOR_PATH) return jsonResponse({ owner: curator() })
+    if (isWorldMemoryGraphql(input)) return jsonResponse(worldMemoryGraphqlBody(world()))
+    if (!log.asks(input, init)) return jsonResponse({ error: 'unexpected memory request' }, 404)
+    await held(graphqlVariables(input, init) ?? {})
+    return log.answer(input, init)
+  })
+  globalThis.fetch = request
+  return request
+}
+
 const DIRECT_PEERS_PATH = '/api/v1/keeper-relationships/direct-request-peers'
 const PRIVATE_COMPARE = '두 Keeper의 비공개 직접 요청'
 
@@ -60,13 +88,14 @@ function stubDirectPicker(
 ) {
   const roster = vi.fn(peers)
   const requests = vi.fn()
-  const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_796_200_000 }
   const claims = publicKeepers.map((keeper) => ({
     claim_id: keeper, claim: `Public claim from ${keeper}`, category: 'fact',
     stage: 'canonical', supporting_keepers: [keeper],
   }))
-  globalThis.fetch = vi.fn<typeof fetch>(async (input) => {
+  const log = fakeWorldLog()
+  globalThis.fetch = vi.fn<typeof fetch>(async (input, init) => {
     const url = new URL(String(input), window.location.origin)
+    if (url.pathname === CURATOR_PATH) return jsonResponse({ owner: null })
     if (url.pathname === DIRECT_PEERS_PATH) {
       return jsonResponse({ schema: 'masc.keeper_direct_request_peers.v1', keepers: await roster() })
     }
@@ -80,9 +109,9 @@ function stubDirectPicker(
       })
     }
     if (isWorldMemoryGraphql(input)) {
-      return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: { source: 'world_memory_db', ledger_state: 'available', claims } }))
+      return jsonResponse(worldMemoryGraphqlBody({ claims }))
     }
-    return jsonResponse({ ...envelope, data: { range: { window: url.searchParams.get('window') }, revisions: [] } })
+    return log.answer(input, init)
   })
   return { requests, roster }
 }
@@ -95,7 +124,7 @@ async function openDive(container: HTMLDivElement) {
 }
 
 async function renderDive(container: HTMLDivElement) {
-  render(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+  renderInShell(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
   await openDive(container)
 }
 
@@ -123,10 +152,15 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   const origFetch = globalThis.fetch
   const origLocation = window.location.href
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    // Every reading may draw its flow. The chart program asks matchMedia as it loads, and a load that
+    // failed stays failed for the whole file, so it is loaded while the stand-in is there.
+    stubWorldFlowCanvas()
+    await import('uplot')
     container = document.createElement('div')
     document.body.appendChild(container)
     resourceCache.clearAll()
+    resetRelayEnvironmentForTest()
     resetTimeWindowForTests()
     authSession.value = makeSignedInSession({ role: 'admin', workspaceId: 'ws-default' })
   })
@@ -142,30 +176,35 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     vi.unstubAllGlobals()
   })
 
+  it('asks how the sorting went with every reading, also one that finds the same memories', async () => {
+    let classification: Record<string, string> = { kind: 'host_failed', detail: 'the ledger is locked' }
+    serveWorld(() => ({ claims: [{ claim_id: 'stable', claim: 'Active shared text' }] }),
+      fakeWorldLog(), undefined, () => ({
+        pending: false, set_aside: 0, activity: { kind: 'waiting' },
+        last_pass: { ended_at: '2026-12-28T00:01:00Z', outcome: { kind: 'ended', classification } },
+      }))
+    await renderDive(container)
+    const view = within(container)
+    await view.findByText(/the ledger is locked/)
+    classification = { kind: 'drained' }
+    rereadMountedViews()
+    await vi.waitFor(() => expect(view.queryByText(/the ledger is locked/)).toBeNull())
+  })
+
   it('reads changes per claim and opens its exact map or recorded version on demand', async () => {
-    stubWorldFlowCanvas()
     vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1100)
     vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(600)
     const prepareGraph = vi.spyOn(graphModel, 'prepareWorldRelationGraph')
-    const envelope = { schema_version: 1, instance_id: 'test', generated_at_unix: 1000 }
-    const change = (id: string, seq: number, claim: string, previous?: string) => ({
-      fact_id: id, seq, claim_text: claim, before_text: previous, ts: seq, author_keeper: 'writer',
-    })
-    const world = { source: 'world_memory_db', ledger_state: 'available', claims: [
+    serveWorld(() => ({ claims: [
       { claim_id: 'stable', claim: 'Active shared text', supporting_keepers: ['alpha', 'beta'] },
       { claim_id: 'same-text', claim: 'Active shared text', supporting_keepers: ['alpha'] },
-    ] }
-    globalThis.fetch = vi.fn<typeof fetch>(async input => {
-      const url = new URL(String(input), window.location.origin)
-      if (isWorldMemoryGraphql(input)) return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: world }))
-      return jsonResponse({ ...envelope, data: {
-        range: { window: url.searchParams.get('window') },
-        updated: [change('stable', 4, 'Latest revision', 'Earlier wording'), change('stable', 3, 'Earlier wording')],
-        retracted: [change('retired', 5, 'Withdrawn claim')],
-        added: [change('same-text', 2, 'Active shared text')],
-      } })
-    })
-    render(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    ] }), fakeWorldLog([
+      claimChange({ seq: 2, at: '2026-12-02T02:00:00Z', kind: 'ADDED', claimId: 'same-text', claim: 'Active shared text' }),
+      claimChange({ seq: 3, at: '2026-12-02T03:00:00Z', claimId: 'stable', claim: 'Earlier wording' }),
+      claimChange({ seq: 4, at: '2026-12-02T04:00:00Z', claimId: 'stable', claim: 'Latest revision', previousClaim: 'Earlier wording' }),
+      claimChange({ seq: 5, at: '2026-12-02T05:00:00Z', kind: 'RETRACTED', claimId: 'retired', claim: 'Withdrawn claim' }),
+    ]))
+    renderInShell(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const view = within(container)
     const reading = within(await view.findByRole('region', { name: '공유 기억 읽기' }))
     const titles = () => reading.getAllByRole('heading', { level: 2 }).map(h => h.textContent)
@@ -194,88 +233,27 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(reading.getByText('현재 참여 2명 · alpha, beta')).toBeTruthy()
   })
 
-  it('asks how the sorting went with every reading, also one that finds the same memories', async () => {
-    stubWorldFlowCanvas()
-    const world = { schema_version: 1, instance_id: 'test', generated_at_unix: 1000, data: {
-      source: 'world_memory_db', ledger_state: 'available',
-      claims: [{ claim_id: 'stable', claim: 'Active shared text' }], edges: [],
-    } }
-    let classification: Record<string, string> = { kind: 'host_failed', detail: 'the ledger is locked' }
-    globalThis.fetch = vi.fn<typeof fetch>(async input => {
-      const url = new URL(String(input), window.location.origin)
-      if (isWorldMemoryGraphql(input)) return jsonResponse(worldMemoryGraphqlBody(world))
-      if (url.pathname === '/api/v1/dashboard/workspace-memory-curator') return jsonResponse({ owner: {
-        pending: false, set_aside: 0, activity: { kind: 'waiting' },
-        last_pass: { ended_at: '2026-12-28T00:01:00Z', outcome: { kind: 'ended', classification } },
-      } })
-      return jsonResponse({ ...world, data: { range: { window: url.searchParams.get('window') } } })
-    })
-    await renderDive(container)
-    const view = within(container)
-    await view.findByText(/the ledger is locked/)
-    classification = { kind: 'drained' }
-    rereadMountedViews()
-    await vi.waitFor(() => expect(view.queryByText(/the ledger is locked/)).toBeNull())
-  })
-
-  it('ranks recorded support changes on an existing claim and opens the exact legacy record', async () => {
-    const envelope = { schema_version: 1, instance_id: 'test', generated_at_unix: 1000 }
-    const change = (id: string, claim: string, seq: number) => ({
-      claim_id: id, fact_id: 'claim:' + id, claim_text: claim, seq, ts: seq,
-    })
-    globalThis.fetch = vi.fn<typeof fetch>(async input => {
-      const url = new URL(String(input), window.location.origin)
-      if (isWorldMemoryGraphql(input)) return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
-        source: 'world_memory_db', ledger_state: 'available', claims: [], edges: [],
-      } }))
-      return jsonResponse({ ...envelope, data: {
-        range: { window: url.searchParams.get('window') },
-        added: [
-          { ...change('fresh', '처음 등록한 문장', 5), payload: { kind: 'claim_created' } },
-          { ...change('supported', '공유된 문장', 4), payload: { kind: 'claim_joined' } },
-        ],
-        updated: [{ ...change('supported', '공유된 문장', 2), after: { kind: 'claim_shrank' } }],
-      } })
-    })
-    render(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    const view = within(container)
-    const reading = within(await view.findByRole('region', { name: '공유 기억 읽기' }))
-    await reading.findByRole('heading', { name: '처음 등록한 문장' })
-    fireEvent.click(reading.getByRole('button', { name: '변화가 잦은 기억' }))
-    expect(reading.queryByRole('heading', { name: '처음 등록한 문장' })).toBeNull()
-    const row = within(reading.getByRole('heading', { name: '공유된 문장' }).closest('li')!)
-    expect(row.getByText('이 기간에 기록된 변화 2건')).toBeTruthy()
-    expect(row.getByText(/지지 추가/)).toBeTruthy()
-    fireEvent.click(row.getByRole('button', { name: /기록 2건/ }))
-    const previous = row.getByText(/지지 감소/).closest('li')!
-    fireEvent.click(within(previous).getByRole('button', { name: '변경 원문' }))
-    const chronology = await view.findByRole('region', { name: '공유 기억 연대기' })
-    await vi.waitFor(() => expect(chronology.querySelector('[aria-current="true"]')?.textContent).toContain('지지 감소'))
-  })
-
   it.each([
     {
-      source: 'legacy changes without a readable timestamp',
-      diff: { unparseable_timestamps: 3 },
-      notice: '시각을 확인할 수 없는 변경 3건은 기간 조회에서 제외됐습니다.',
+      source: 'changes whose evidence is gone',
+      missingEvidence: 3,
+      recorded: [],
+      notice: '이 기간에 원문 근거가 없는 변경 3건.',
     },
     {
       source: 'a recorded public relation with a retired endpoint',
-      diff: { revisions: [{ rev: 8, op: 'edge_added', fact_id: 'retired-endpoint-id', recorded_at: '2026-12-01T06:00:00Z' }] },
+      missingEvidence: 0,
+      recorded: [addedEdge({ seq: 8, at: '2026-12-02T06:00:00Z', fromFactId: 'retired-endpoint-id' })],
       notice: '이 기간의 공개 관계 추가 1건은 연결된 기억의 원문을 확인할 수 없습니다.',
     },
-  ])('shows partial history in the reading list for $source', async ({ diff, notice }) => {
-    const envelope = { schema_version: 1, instance_id: 'test', generated_at_unix: 1000 }
-    globalThis.fetch = vi.fn<typeof fetch>(async input => {
-      const url = new URL(String(input), window.location.origin)
-      if (isWorldMemoryGraphql(input)) return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
-        source: 'world_memory_db', ledger_state: 'available', claims: [], edges: [],
-      } }))
-      const period = url.searchParams.get('window')
-      const added = period === '7d' ? [{ fact_id: 'earlier', claim_text: '지난주에 기록한 문장', seq: 1, ts: 10 }] : []
-      return jsonResponse({ ...envelope, data: { ...diff, range: { window: period }, added } })
-    })
-    render(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+  ])('shows partial history in the reading list for $source', async ({ missingEvidence, recorded, notice }) => {
+    const log = fakeWorldLog([
+      claimChange({ seq: 1, at: '2026-11-28T06:00:00Z', kind: 'ADDED', claimId: 'earlier', claim: '지난주에 기록한 문장' }),
+      ...recorded,
+    ])
+    log.missingEvidence = missingEvidence
+    serveWorld(() => ({ claims: [], edges: [] }), log)
+    renderInShell(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const reading = within(await within(container).findByRole('region', { name: '공유 기억 읽기' }))
     await reading.findByText(notice)
     expect(reading.getByText('확인 가능한 변경 기록에서 이 조건에 맞는 기억을 찾지 못했습니다.')).toBeTruthy()
@@ -291,90 +269,75 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   })
 
   it('opens the latest World link, keeps current and linked revisions distinct, and refuses unrelated history', async () => {
-    stubWorldFlowCanvas()
     resetRouterForTests('/knowledge/memory?claim=wf-first')
-    const envelope = { schema_version: 1, instance_id: 'world', generated_at_unix: 1_796_200_000 }
-    const current = { claim_id: 'wf-linked', claim: 'Current calibration', revision: 3, stage: 'canonical' }
     const historical = 'Historic calibration'
     const original = 'Original calibration'
-    const differentWindowText = 'Different text in a period result'
-    let blockedLookup: Promise<void> | undefined
-    const request = vi.fn<typeof fetch>(async (input) => {
-      const url = new URL(String(input), window.location.origin)
-      if (isWorldMemoryGraphql(input)) return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
-        source: 'world_memory_db', ledger_state: 'available', claims: [current],
-      } }))
-      const period = url.searchParams.get('window')
-      const seq = period ? 37 : Number(url.searchParams.get('from_rev'))
-      if (!period && (seq === 37 || seq === 36) && blockedLookup) await blockedLookup
-      const text = period === '7d' ? differentWindowText : seq === 36 ? original : historical
-      return jsonResponse({ ...envelope, data: { source: 'world_memory_db', range: { window: url.searchParams.get('window') },
-        updated: seq ? [{ seq, fact_id: current.claim_id, claim_id: current.claim_id, claim_text: text,
-          recorded_at: '2026-12-02T09:00:00Z', after: { seq, target_id: current.claim_id,
-            evidence: { kind: 'fact', current: { revision: period === '7d' || seq === 36 ? 1 : 2, claim: text, lifecycle: 'canonical' } } } }] : [],
-      } })
-    })
-    globalThis.fetch = request
-    render(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const log = fakeWorldLog([
+      claimChange({ seq: 36, at: '2026-11-20T09:00:00Z', kind: 'ADDED', claimId: 'wf-linked', claim: original, revision: 1 }),
+      claimChange({ seq: 37, at: '2026-12-02T09:00:00Z', claimId: 'wf-linked', claim: historical, previousClaim: original, revision: 2 }),
+    ])
+    let changeAnswers = Promise.resolve()
+    const request = serveWorld(
+      () => ({ claims: [{ claim_id: 'wf-linked', claim: 'Current calibration', revision: 3, stage: 'canonical' }] }),
+      log, ({ seq }) => seq === undefined ? undefined : changeAnswers,
+    )
+    renderInShell(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     navigate('/knowledge/memory?claim=wf-linked&claim_revision=2&claim_seq=37')
     const view = within(container)
     const link = () => within(view.getByRole('region', { name: '연결된 공유 기억' }))
     expect(await vi.waitFor(() => link().getByText('현재 지도 · 버전 3'))).toBeDefined()
     expect(link().getByText('링크 버전 2')).toBeDefined()
-    expect(request.mock.calls.some(([url]) => String(url).includes('from_rev'))).toBe(false)
     fireEvent.click(link().getByRole('button', { name: '연결된 변경 열기' }))
     const record = await view.findByRole('region', { name: '연결된 변경 기록' })
     expect(within(record).getByText(historical)).toBeDefined()
     expect(within(record).getByText('r37')).toBeDefined()
-    const exactReads = () => request.mock.calls.filter(([url]) => String(url).includes('from_rev')).map(([url]) => url)
-    expect(exactReads()).toEqual([])
 
-    pickPeriod('7d')
+    pickPeriod('30d')
     // The reading list stays in the DOM while the dive is open; read the dive's chronology.
-    const mismatchedRow = await within(await view.findByRole('region', { name: '공유 기억 연대기' }))
-      .findByText(differentWindowText)
-    expect(mismatchedRow.closest('.wc-entry')?.getAttribute('aria-current')).toBeNull()
+    const earlierRow = await within(await view.findByRole('region', { name: '공유 기억 연대기' }))
+      .findByText(original, { selector: 'h6' })
+    expect(earlierRow.closest('.wc-entry')?.getAttribute('aria-current')).toBeNull()
     expect(within(record).getByText(historical).closest('.wc-entry')?.getAttribute('aria-current')).toBe('true')
-    expect(within(record).getByText(historical)).toBeDefined()
-    expect(within(record).queryByText(differentWindowText)).toBeNull()
+    // Both periods have the change, and it is asked for alone as well: a later answer about the period can lack it.
+    expect(new Set(log.askedChanges())).toEqual(new Set([37]))
     pickPeriod('24h')
-    await vi.waitFor(() => expect(view.queryByText(differentWindowText)).toBeNull())
-
-    resourceCache.invalidateKey(`kn:memory:diff:${timeWindow.peek()}`)
-    await vi.waitFor(() => expect(resourceCache.observe(`kn:memory:diff:${timeWindow.peek()}`).value).toMatchObject({ stale: true }))
-    fireEvent.click(link().getByRole('button', { name: '연결된 변경 열기' }))
-    await vi.waitFor(() => expect(exactReads()).toEqual(['/api/v1/memory/diff?scope=world&from_rev=37&to_rev=37']))
-    await link().findByRole('button', { name: '연결된 변경 열기' })
-    let finishLookup = () => {}
-    blockedLookup = new Promise((resolve) => { finishLookup = resolve })
-    fireEvent.click(link().getByRole('button', { name: '연결된 변경 열기' }))
-    await link().findByRole('button', { name: '변경 기록을 불러오는 중…' })
-    const pendingRequest = request.mock.calls.at(-1)
-    fireEvent.click(link().getByRole('button', { name: '현재 지도 열기' }))
-    expect(pendingRequest?.[1]?.signal?.aborted).toBe(true)
-    await view.findByRole('tab', { name: '관계도', selected: true })
-    await act(async () => { finishLookup() })
-    expect(view.getByRole('tab', { name: '관계도', selected: true })).toBeDefined()
+    await vi.waitFor(() => expect(view.queryByText(original, { selector: 'h6' })).toBeNull())
 
     navigate('/knowledge/memory?claim=wf-linked&claim_revision=1&claim_seq=36')
     await view.findByText('링크 버전 1')
-    blockedLookup = new Promise((resolve) => { finishLookup = resolve })
+    let release = () => {}
+    changeAnswers = new Promise((resolve) => { release = resolve })
     fireEvent.click(link().getByRole('button', { name: '연결된 변경 열기' }))
     await link().findByRole('button', { name: '변경 기록을 불러오는 중…' })
+    fireEvent.click(link().getByRole('button', { name: '현재 지도 열기' }))
+    await view.findByRole('tab', { name: '관계도', selected: true })
+    await act(async () => { release() })
+    expect(view.getByRole('tab', { name: '관계도', selected: true })).toBeDefined()
+
+    changeAnswers = new Promise((resolve) => { release = resolve })
+    fireEvent.click(link().getByRole('button', { name: '연결된 변경 열기' }))
     const categoryTab = view.getByRole('tab', { name: '카테고리' })
     categoryTab.focus()
     fireEvent.click(categoryTab)
     await view.findByRole('tab', { name: '카테고리', selected: true })
-    finishLookup()
+    release()
     await view.findByText(original, { selector: 'strong' })
     await act(async () => {})
     expect(view.getByRole('tab', { name: '카테고리', selected: true })).toBe(document.activeElement)
     fireEvent.click(view.getByRole('tab', { name: '연대기' }))
     expect(within(await view.findByRole('region', { name: '연결된 변경 기록' })).getByText(original)).toBeDefined()
+    expect(new Set(log.askedChanges())).toEqual(new Set([37, 36]))
 
     navigate('/knowledge/memory')
     await vi.waitFor(() => expect(view.queryByRole('region', { name: '연결된 변경 기록' })).toBeNull())
     expect(view.queryByRole('region', { name: '연결된 공유 기억' })).toBeNull()
+
+    // The number is right and the version is not: the change of another version is not shown for it.
+    navigate('/knowledge/memory?claim=wf-linked&claim_revision=9&claim_seq=37')
+    await view.findByText('링크 버전 9')
+    fireEvent.click(link().getByRole('button', { name: '연결된 변경 열기' }))
+    expect(await link().findByText('공개 변경 기록에서 이 버전을 확인할 수 없습니다.')).toBeDefined()
+    expect(view.queryByRole('region', { name: '연결된 변경 기록' })).toBeNull()
 
     const worldReads = () => request.mock.calls.filter(([url]) => isWorldMemoryGraphql(url)).length
     const previousWorldReads = worldReads()
@@ -382,42 +345,28 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     navigate('/knowledge/memory?claim=wf-retired&claim_revision=1&claim_seq=12')
     await view.findByTestId('world-memory-link-unavailable')
     expect(worldReads()).toBe(previousWorldReads + 1)
-    expect(view.queryByRole('region', { name: '연결된 변경 기록' })).toBeNull()
     fireEvent.click(link().getByRole('button', { name: '연결된 변경 열기' }))
     expect(await link().findByText('공개 변경 기록에서 이 버전을 확인할 수 없습니다.')).toBeDefined()
     expect(view.queryByRole('region', { name: '연결된 변경 기록' })).toBeNull()
     fireEvent.click(link().getByRole('button', { name: '연결된 공유 기억 닫기' }))
     expect(view.queryByRole('region', { name: '연결된 공유 기억' })).toBeNull()
+    expect(log.faults).toEqual([])
   })
 
   it('keeps the reply origin independent of the visited memory and its pending history', async () => {
-    stubWorldFlowCanvas()
     resetRouterForTests('/knowledge/memory?claim=wf-origin&claim_revision=2&claim_seq=42')
-    const envelope = { schema_version: 1, instance_id: 'world', generated_at_unix: 1_796_200_000 }
     const origin = { claim_id: 'wf-origin', claim: 'Current reply source', revision: 3, stage: 'canonical' }
     const neighbor = { claim_id: 'wf-neighbor', claim: 'Related observation', revision: 1, stage: 'canonical' }
     let currentRevision = origin.revision
-    let historyReads = 0
     let releaseHistory = () => {}
-    let historyPending = new Promise<void>((resolve) => { releaseHistory = resolve })
-    globalThis.fetch = vi.fn<typeof fetch>(async (input) => {
-      const url = new URL(String(input), window.location.origin)
-      if (isWorldMemoryGraphql(input)) return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
-        source: 'world_memory_db', ledger_state: 'available', claims: [{ ...origin, revision: currentRevision }, neighbor],
-        edges: [{ from_fact_id: origin.claim_id, to_fact_id: neighbor.claim_id, kind: 'refines', created_seq: 50 }],
-      } }))
-      if (url.pathname === '/api/v1/dashboard/workspace-memory-curator') return jsonResponse({ owner: null })
-      const period = url.searchParams.get('window')
-      if (period) return jsonResponse({ ...envelope, data: { source: 'world_memory_db', range: { window: period } } })
-      historyReads += 1
-      await historyPending
-      return jsonResponse({ ...envelope, data: { source: 'world_memory_db', updated: [{ seq: 42,
-        fact_id: origin.claim_id, claim_id: origin.claim_id, claim_text: 'Reply source wording',
-        recorded_at: '2026-12-02T09:00:00Z', after: { seq: 42, target_id: origin.claim_id,
-          evidence: { kind: 'fact', current: { revision: 2, claim: 'Reply source wording', lifecycle: 'canonical' } } },
-      }] } })
-    })
-    render(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const historyPending = new Promise<void>((resolve) => { releaseHistory = resolve })
+    serveWorld(() => ({
+      claims: [{ ...origin, revision: currentRevision }, neighbor],
+      edges: [{ from_fact_id: origin.claim_id, to_fact_id: neighbor.claim_id, kind: 'refines', created_seq: 50 }],
+    }), fakeWorldLog([
+      claimChange({ seq: 42, at: '2026-11-20T09:00:00Z', claimId: origin.claim_id, claim: 'Reply source wording', revision: 2 }),
+    ]), ({ seq }) => seq === undefined ? undefined : historyPending)
+    renderInShell(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const view = within(container)
     const rail = await view.findByRole('region', { name: '연결된 공유 기억' })
     const link = within(rail)
@@ -450,27 +399,13 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     followNeighbor()
     await inspector().findByRole('heading', { name: neighbor.claim })
 
-    historyPending = new Promise<void>((resolve) => { releaseHistory = resolve })
-    fireEvent.click(link.getByRole('button', { name: '연결된 변경 열기' }))
-    await vi.waitFor(() => expect(historyReads).toBe(2))
+    // The map moves on. The change that the reply was made from is what it was.
     currentRevision = 4
     rereadMountedViews()
     await link.findByText('현재 지도 · 버전 4')
-    const graphTab = view.getByRole('tab', { name: '관계도', selected: true })
-    graphTab.focus()
-    releaseHistory()
-    const retry = await link.findByRole('button', { name: '연결된 변경 다시 조회' })
-    expect(link.getByRole('status').textContent).toContain('지도가 갱신되었습니다')
-    expect(inspector().getByRole('heading', { name: neighbor.claim })).toBeDefined()
-    expect(document.activeElement).toBe(graphTab)
     fireEvent.click(view.getByRole('tab', { name: '연대기' }))
-    expect(view.queryByRole('region', { name: '연결된 변경 기록' })).toBeNull()
-    fireEvent.click(retry)
     expect(within(await view.findByRole('region', { name: '연결된 변경 기록' })).getByText('Reply source wording')).toBeDefined()
-    expect(historyReads).toBe(3)
-    fireEvent.click(link.getByRole('button', { name: '현재 지도 열기' }))
-    await inspector().findByRole('heading', { name: origin.claim })
-    followNeighbor()
+    fireEvent.click(view.getByRole('tab', { name: '관계도' }))
     await inspector().findByRole('heading', { name: neighbor.claim })
 
     const dismiss = link.getByRole('button', { name: '연결된 공유 기억 닫기' })
@@ -481,26 +416,175 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(document.activeElement).toBe(view.getByRole('tab', { name: '관계도', selected: true }))
   })
 
+  it('keeps the memory a reader has open until an answer has the linked change', async () => {
+    resetRouterForTests('/knowledge/memory?claim=wf-origin&claim_revision=9&claim_seq=42')
+    const neighbor = { claim_id: 'wf-neighbor', claim: 'Related observation', revision: 1, stage: 'canonical' }
+    const log = fakeWorldLog([
+      claimChange({ seq: 30, at: '2026-11-20T09:00:00Z', kind: 'ADDED', claimId: 'wf-origin', claim: 'First wording', revision: 1 }),
+      claimChange({ seq: 42, at: '2026-12-02T08:00:00Z', claimId: 'wf-origin', claim: 'Reply source wording', revision: 2 }),
+      claimChange({ seq: 43, at: '2026-12-02T09:00:00Z', claimId: 'wf-origin', claim: 'Current reply source', revision: 3 }),
+    ])
+    serveWorld(() => ({
+      claims: [{ claim_id: 'wf-origin', claim: 'Current reply source', revision: 3, stage: 'canonical' }, neighbor],
+      edges: [{ from_fact_id: 'wf-origin', to_fact_id: neighbor.claim_id, kind: 'refines', created_seq: 50 }],
+    }), log)
+    renderInShell(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const view = within(container)
+    const link = () => within(view.getByRole('region', { name: '연결된 공유 기억' }))
+    const pressLinkedChange = () => fireEvent.click(link().getByRole('button', { name: '연결된 변경 열기' }))
+    const openNeighbor = async () => {
+      const inspector = within(await view.findByTestId('mg-inspector'))
+      fireEvent.click(await inspector.findByRole('button', { name: /Related observation/ }))
+      return inspector.findByRole('heading', { name: neighbor.claim })
+    }
+    const chronologyEntry = (claim: string) =>
+      within(view.getByRole('region', { name: '공유 기억 연대기' })).getByText(claim, { selector: 'h6' }).closest('li')!
+
+    // The number is in the log, and the version that goes with it is not the link's.
+    const heading = await openNeighbor()
+    pressLinkedChange()
+    await link().findByText('공개 변경 기록에서 이 버전을 확인할 수 없습니다.')
+    expect(heading.isConnected).toBe(true)
+    // The reader can still pick the change of that number for what it is.
+    fireEvent.click(view.getByRole('tab', { name: '연대기' }))
+    fireEvent.click(within(chronologyEntry('Reply source wording')).getByRole('button', { name: /현재 기억을 지도에서 보기/ }))
+    fireEvent.click(await view.findByRole('tab', { name: '연대기' }))
+    expect(chronologyEntry('Reply source wording').getAttribute('aria-current')).toBe('true')
+
+    fireEvent.click(view.getByRole('tab', { name: '관계도' }))
+    navigate('/knowledge/memory?claim=wf-origin&claim_revision=1&claim_seq=30')
+    await view.findByText('링크 버전 1')
+    const reopened = await openNeighbor()
+    log.unavailable = 'World log is locked'
+    pressLinkedChange()
+    await link().findByText('이 버전의 변경 기록을 불러오지 못했습니다.')
+    expect(reopened.isConnected).toBe(true)
+    // Finding the change later, by itself, opens nothing. Pressing again does.
+    log.unavailable = null
+    rereadMountedViews()
+    await vi.waitFor(() => expect(link().queryByText('이 버전의 변경 기록을 불러오지 못했습니다.')).toBeNull())
+    await act(async () => {})
+    expect(reopened.isConnected).toBe(true)
+    pressLinkedChange()
+    const record = await view.findByRole('region', { name: '연결된 변경 기록' })
+    expect(within(record).getByText('First wording').closest('.wc-entry')?.getAttribute('aria-current')).toBe('true')
+    expect(log.faults).toEqual([])
+  })
+
+  describe('a linked change that comes later than the press', () => {
+    const neighbor = { claim_id: 'wf-neighbor', claim: 'Related observation', revision: 1, stage: 'canonical' }
+    const origin = { claim_id: 'wf-origin', claim: 'Current reply source', revision: 3, stage: 'canonical' }
+    const both = {
+      claims: [origin, neighbor],
+      edges: [{ from_fact_id: 'wf-origin', to_fact_id: 'wf-neighbor', kind: 'refines', created_seq: 50 }],
+    }
+
+    async function openLink(claimId: string, world: Parameters<typeof serveWorld>[0], recent: WorldLog['changes'] = []) {
+      resetRouterForTests(`/knowledge/memory?claim=${claimId}&claim_revision=2&claim_seq=42`)
+      let release = () => {}
+      const answered = new Promise<void>((resolve) => { release = resolve })
+      serveWorld(world, fakeWorldLog([
+        claimChange({ seq: 42, at: '2026-11-20T09:00:00Z', claimId, claim: 'Reply source wording', revision: 2 }), ...recent,
+      ]), ({ seq }) => seq === undefined ? undefined : answered)
+      renderInShell(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      const view = within(container)
+      const link = within(await view.findByRole('region', { name: '연결된 공유 기억' }))
+      return {
+        view,
+        press: async () => {
+          fireEvent.click(link.getByRole('button', { name: '연결된 변경 열기' }))
+          await link.findByRole('button', { name: '변경 기록을 불러오는 중…' })
+        },
+        answer: async () => {
+          release()
+          await link.findByRole('button', { name: '연결된 변경 열기' })
+          await act(async () => {})
+        },
+      }
+    }
+
+    async function pressWithNeighborOpen(world: Parameters<typeof serveWorld>[0]) {
+      const opened = await openLink(origin.claim_id, world)
+      const { view, press } = opened
+      const inspector = within(await view.findByTestId('mg-inspector'))
+      fireEvent.click(await inspector.findByRole('button', { name: /Related observation/ }))
+      await inspector.findByRole('heading', { name: neighbor.claim })
+      fireEvent.click(view.getByRole('tab', { name: '카테고리' }))
+      await press()
+      return opened
+    }
+
+    it.each([
+      { way: 'to another view', role: 'tab', name: '관계 행렬', at: '관계 행렬' },
+      { way: 'back to the memory they had open', role: 'button', name: 'Related observation · 관계도에서 보기', at: '관계도' },
+    ])('leaves a reader who went on $way', async ({ role, name, at }) => {
+      const { view, answer } = await pressWithNeighborOpen(() => both)
+      fireEvent.click(view.getByRole(role, { name }))
+      await answer()
+      expect(view.getByRole('tab', { name: at, selected: true })).toBeDefined()
+      fireEvent.click(view.getByRole('tab', { name: '관계도' }))
+      expect(within(view.getByTestId('mg-inspector')).getByRole('heading', { name: neighbor.claim })).toBeDefined()
+    })
+
+    it.each([
+      { way: 'dragging', move: (map: Element) => {
+        const drag = (type: string, clientX: number) => {
+          const event = new MouseEvent(type, { bubbles: true, clientX, clientY: 120 })
+          Object.defineProperty(event, 'pointerId', { value: 1 })
+          fireEvent(map, event)
+        }
+        drag('pointerdown', 200)
+        drag('pointermove', 260)
+      } },
+      { way: 'zooming', move: (map: Element) => { fireEvent.wheel(map, { ctrlKey: true, deltaY: -40 }) } },
+    ])('leaves a reader who is $way the map', async ({ move }) => {
+      const { view, press, answer } = await openLink(origin.claim_id, () => both)
+      const map = await view.findByTestId('mg-svg-canvas')
+      vi.spyOn(map, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 840, 280))
+      await press()
+      move(map)
+      await answer()
+      expect(view.getByRole('tab', { name: '관계도', selected: true })).toBeDefined()
+    })
+
+    it('leaves a reader with the replacement of the linked memory open on the map', async () => {
+      const successor = { claim_id: 'wf-after', claim: 'Independently verified finding', stage: 'canonical' }
+      const { view, press, answer } = await openLink('wf-before', () => ({
+        claims: [successor], recent_batches: { status: 'available', last_committed_seq: 48 },
+      }), [addedEdge({ seq: 48, at: '2026-12-02T03:04:05Z', fromFactId: successor.claim_id, replacement: {
+        predecessorFactId: 'wf-before', predecessorClaim: 'Reply source wording', successorClaim: successor.claim,
+      } })])
+      fireEvent.click(await view.findByRole('button', { name: '최근 대체 관계 보기' }))
+      await press()
+      fireEvent.click(view.getByRole('tab', { name: '관계도' }))
+      const open = await within(await view.findByTestId('mg-inspector')).findByRole('heading', { name: successor.claim })
+      await answer()
+      expect(open.isConnected).toBe(true)
+    })
+
+    it('opens for a reader who only waited, also when the memory they had open is not shared any more', async () => {
+      let world = both
+      const { view, answer } = await pressWithNeighborOpen(() => world)
+      world = { claims: [origin], edges: [] }
+      rereadMountedViews()
+      await vi.waitFor(() => expect(view.queryByRole('button', { name: /Related observation/ })).toBeNull())
+      await answer()
+      const record = within(await view.findByRole('region', { name: '연결된 변경 기록' })).getByText('Reply source wording')
+      expect(record.closest('.wc-entry')?.getAttribute('aria-current')).toBe('true')
+    })
+  })
+
   it('draws the map only when opened, and keeps it until the shared memories change', async () => {
-    stubWorldFlowCanvas()
     const drawMap = vi.spyOn(memoryDependencyLayout, 'layoutMemoryDependencies')
     let failedWriters = 0
     const claims = [
       { claim_id: 'wf-source', claim: 'Measured calibration', stage: 'canonical' },
       { claim_id: 'wf-result', claim: 'Recorded adjustment', stage: 'canonical' },
     ]
-    const envelope = { schema_version: 1, instance_id: 'world-demand', generated_at_unix: 1_796_200_000 }
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), window.location.origin)
-      if (isWorldMemoryGraphql(input)) {
-        return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
-          source: 'world_memory_db', ledger_state: 'available', claims,
-          edges: [{ from_fact_id: 'wf-result', to_fact_id: 'wf-source', kind: 'refines', created_seq: 42 }],
-          librarian_writers: { writers: 'running', error: failedWriters, warn: 0, keepers: [] },
-        } }))
-      }
-      return jsonResponse({ ...envelope, data: { source: 'world_memory_db', range: { window: url.searchParams.get('window') } } })
-    })
+    serveWorld(() => ({
+      claims, edges: [{ from_fact_id: 'wf-result', to_fact_id: 'wf-source', kind: 'refines', created_seq: 42 }],
+      librarian_writers: { writers: 'running', error: failedWriters, warn: 0, keepers: [] },
+    }), fakeWorldLog())
     await renderDive(container)
     const view = within(container)
     const openTab = async (name: string) => fireEvent.click(await view.findByRole('tab', { name }))
@@ -537,31 +621,25 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   })
 
   it('opens a linked public claim by exact ID and copies only its date window', async () => {
-    stubWorldFlowCanvas()
-    const published = {
-      source: 'world_memory_db', ledger_state: 'available',
-      claims: [
-        { claim_id: 'wf-first', claim: '같은 문장의 기억', category: 'fact', stage: 'canonical' },
-        { claim_id: 'wf-second', claim: '같은 문장의 기억', category: 'decision', stage: 'canonical' },
-      ],
-    }
-    const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_796_200_000 }
+    const claims = [
+      { claim_id: 'wf-first', claim: '같은 문장의 기억', category: 'fact', stage: 'canonical' },
+      { claim_id: 'wf-second', claim: '같은 문장의 기억', category: 'decision', stage: 'canonical' },
+    ]
+    const log = fakeWorldLog()
     let releaseWorld: (() => void) | undefined
     const world = new Promise<void>((resolve) => { releaseWorld = resolve })
-    const fetchMock = vi.fn<typeof fetch>(async (input) => {
-      const url = new URL(String(input), window.location.origin)
-      if (isWorldMemoryGraphql(input)) {
-        await world
-        return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: published }))
-      }
-      return jsonResponse({ ...envelope, data: { range: { window: url.searchParams.get('window') }, revisions: [] } })
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      if (pathname(input) === CURATOR_PATH) return jsonResponse({ owner: null })
+      if (!isWorldMemoryGraphql(input)) return log.answer(input, init)
+      await world
+      return jsonResponse(worldMemoryGraphqlBody({ claims }))
     })
     globalThis.fetch = fetchMock
     history.replaceState(null, '', '/dashboard/?token=discard-me')
     setTimeWindow('7d')
     navigate('/knowledge/memory?claim=wf-second')
     const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(true)
-    render(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    renderInShell(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const view = within(container)
     expect(view.queryByTestId('world-memory-link-unavailable')).toBeNull()
     releaseWorld?.()
@@ -580,15 +658,14 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   })
 
   it('uses only published Keeper contributions for a keeper link', async () => {
-    stubWorldFlowCanvas()
     stubDirectPicker(['atlas', 'moss'], () => [])
     navigate('/knowledge/memory')
-    render(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    renderInShell(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await within(container).findAllByText('Public claim from atlas')
     render(null, { container })
 
     navigate('/knowledge/memory?keeper=atlas')
-    render(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    renderInShell(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const view = within(container)
     const scope = await view.findByTestId('world-memory-linked-keeper')
     expect(scope.textContent).toContain('공개 기여 1건')
@@ -607,19 +684,12 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   })
 
   it('pages and searches bundle filters while preserving selections outside the current page', async () => {
-    stubWorldFlowCanvas()
     const claims = Array.from({ length: 14 }, (_, index) => {
       const number = String(index).padStart(2, '0')
       return { claim_id: `wf-${number}`, claim: `Bundle ${number}`, category: 'fact', stage: 'canonical' }
     })
     let snapshotClaims = claims
-    const envelope = { schema_version: 1, instance_id: 'world', generated_at_unix: 1_796_200_000 }
-    globalThis.fetch = vi.fn<typeof fetch>(async (input) => {
-      if (isWorldMemoryGraphql(input)) return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
-        source: 'world_memory_db', ledger_state: 'available', claims: snapshotClaims,
-      } }))
-      return jsonResponse({ ...envelope, data: { scope: { kind: 'world' }, revisions: [] } })
-    })
+    serveWorld(() => ({ claims: snapshotClaims }), fakeWorldLog())
     await renderDive(container)
     const view = within(container)
     fireEvent.click(await view.findByRole('tab', { name: '관계도' }))
@@ -694,24 +764,9 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
   it('shows Librarian status without offering recovery on a shared-source server', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' })
-    const fetchMock = vi.fn<typeof fetch>(async (input) => {
-      const url = new URL(String(input), window.location.origin)
-      if (isWorldMemoryGraphql(input)) {
-        return jsonResponse(worldMemoryGraphqlBody({
-          source: 'world_memory_db',
-          ledger_state: 'available',
-          inventory: { claims_count: 0 },
-          librarian_writers: { writers: 'running', error: 1, keepers: [{ keeper: 'atlas', state: 'stopped' }] },
-        }))
-      }
-      return jsonResponse({
-        schema_version: 1,
-        instance_id: 'inst-1',
-        generated_at_unix: 1_795_000_000,
-        data: { range: { window: url.searchParams.get('window') }, added: [], updated: [], retracted: [] },
-      })
-    })
-    globalThis.fetch = fetchMock
+    const fetchMock = serveWorld(() => ({
+      librarian_writers: { writers: 'running', error: 1, keepers: [{ keeper: 'atlas', state: 'stopped' }] },
+    }), fakeWorldLog())
 
     await renderDive(container)
     const writersTab = () => [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
@@ -729,17 +784,10 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   })
 
   it('keeps the chronology period controls available when the current map and a history window fail', async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
-      const win = url.searchParams.get('window')
-      if (url.pathname !== '/api/v1/memory/diff' || win === '7d') {
-        return jsonResponse({ error: 'store unavailable' }, 503)
-      }
-      return jsonResponse({
-        schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_794_700_000,
-        data: { range: { window: win }, added: [], updated: [], retracted: [] },
-      })
-    }) as typeof fetch
+    const log = fakeWorldLog()
+    globalThis.fetch = vi.fn<typeof fetch>(async (input, init) =>
+      log.asks(input, init) && graphqlVariables(input, init)?.window !== 'WINDOW_7D'
+        ? log.answer(input, init) : jsonResponse({ error: 'store unavailable' }, 503))
 
     await renderDive(container)
     const chronology = () => container.querySelector('[data-testid="world-memory-chronology"]')
@@ -751,24 +799,57 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     await vi.waitFor(() => expect(chronology()?.textContent).toContain('이 기간에 기록된 변경이 없습니다'))
   })
 
+  it('says why the server could not read the World log, and then keeps the changes it had read', async () => {
+    const claim = 'Kept in view'
+    const reason = 'the World log is being repaired'
+    const log = fakeWorldLog([claimChange({ seq: 1, at: '2026-12-02T07:00:00Z', kind: 'ADDED', claimId: 'wf-1', claim })])
+    log.unavailable = reason
+    serveWorld(() => ({ claims: [{ claim_id: 'wf-1', claim, stage: 'canonical' }] }), log)
+    await renderDive(container)
+    const view = within(container)
+    const chronology = within(await view.findByTestId('world-memory-chronology'))
+
+    await vi.waitFor(() => expect(container.textContent).toContain(reason))
+    expect(chronology.getByText('변경 기록을 불러오지 못했습니다.')).toBeTruthy()
+    expect(container.textContent).not.toContain('+0 / ~0 / -0')
+
+    log.unavailable = null
+    rereadMountedViews()
+    await chronology.findByText(claim)
+    expect(container.textContent).not.toContain(reason)
+    expect(container.textContent).toContain('+1 / ~0 / -0')
+
+    log.unavailable = reason
+    rereadMountedViews()
+    await vi.waitFor(() => expect(container.textContent).toContain(reason))
+    expect(chronology.getByText(claim)).toBeTruthy()
+    expect(container.textContent).toContain('+1 / ~0 / -0')
+    expect(log.faults).toEqual([])
+  })
+
+  it('reads the changes on the way to the memory, and not for a link the reader only points at', async () => {
+    const log = fakeWorldLog()
+    serveWorld(() => ({}), log)
+    navigate('/knowledge/memory')
+    const { preloadSubroute: preload } = workspaceEntry(currentRoute.peek())
+
+    await preload?.('memory', 'link_reached')
+    expect(log.asked).toEqual([])
+    await preload?.('memory', 'navigation')
+    expect(log.askedPeriods()).toEqual(['WINDOW_24H'])
+
+    // The screen joins that read.
+    await renderDive(container)
+    await vi.waitFor(() => expect(container.textContent).toContain('이 기간에 기록된 변경이 없습니다'))
+    expect(log.asked).toHaveLength(1)
+  })
+
   it('reports recorded changes whose source evidence is unavailable', async () => {
-    const observed = {
-      seq: 53, fact_id: 'wf-53', recorded_at: '2026-11-30T07:00:00Z',
-      claim_text: 'Confirmed policy change',
-    }
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
-      if (url.pathname !== '/api/v1/memory/diff') return jsonResponse({ error: 'store unavailable' }, 503)
-      const period = url.searchParams.get('window')
-      return jsonResponse({
-        schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_796_200_000,
-        data: {
-          range: { window: period },
-          history: { missing_evidence: 2 },
-          updated: period === '7d' ? [observed] : [],
-        },
-      })
-    }) as typeof fetch
+    const claim = 'Confirmed policy change'
+    const log = fakeWorldLog([claimChange({ seq: 53, at: '2026-11-30T07:00:00Z', claimId: 'wf-53', claim })])
+    log.missingEvidence = 2
+    globalThis.fetch = vi.fn<typeof fetch>(async (input, init) =>
+      log.asks(input, init) ? log.answer(input, init) : jsonResponse({ error: 'store unavailable' }, 503))
 
     await renderDive(container)
     const chronology = () => container.querySelector('[data-testid="world-memory-chronology"]')
@@ -780,48 +861,19 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(chronology()?.textContent).not.toContain('이 기간에 기록된 변경이 없습니다')
 
     pickPeriod('7d')
-    await vi.waitFor(() => expect(chronology()?.textContent).toContain(observed.claim_text))
+    await vi.waitFor(() => expect(chronology()?.textContent).toContain(claim))
     expect(chronology()?.querySelector('.wc-header-detail')?.textContent).toContain('확인 가능한 변경 기록 1건')
     expect(chronology()?.textContent).toContain('원문 근거가 없는 변경 2건')
   })
 
   it('keeps the exact recorded revision when visiting the current map or narrowing the period', async () => {
     const older = {
-      seq: 22, fact_id: 'wf-1', author_keeper: 'atlas', recorded_at: '2026-11-27T07:00:00Z',
-      before_text: 'Required a second runtime', claim_text: 'Second runtime is optional',
+      seq: 22, at: '2026-11-27T07:00:00Z', claimId: 'wf-1',
+      previousClaim: 'Required a second runtime', claim: 'Second runtime is optional',
     }
-    const newer = {
-      seq: 32, fact_id: 'wf-1', author_keeper: 'beta', recorded_at: '2026-12-02T07:00:00Z',
-      claim_text: 'Use the current runtime policy',
-    }
-    let unsequenced = {
-      fact_id: 'wf-1', recorded_at: '2026-11-26T07:00:00Z',
-      claim_text: 'Imported runtime note',
-    }
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
-      const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_796_200_000 }
-      if (isWorldMemoryGraphql(input)) {
-        return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
-          source: 'world_memory_db', ledger_state: 'available',
-          inventory: { claims_count: 1, facts_count: 1 },
-          claims: [{
-            claim_id: 'wf-1', claim: newer.claim_text, category: 'fact', stage: 'canonical',
-            support_count: 1, supporting_keepers: ['beta'], has_source_bound: false,
-            revision: 4, scope: 'workspace', facets: [],
-          }],
-          edges: [], active_conflicts: [],
-        } }))
-      }
-      if (url.pathname === '/api/v1/memory/diff') {
-        const window = url.searchParams.get('window')
-        return jsonResponse({ ...envelope, data: {
-          scope: { kind: 'world' }, range: { window },
-          added: [], updated: window === '7d' ? [older, newer, unsequenced] : [newer], retracted: [],
-        } })
-      }
-      return jsonResponse({ error: 'unexpected memory request' }, 404)
-    }) as typeof fetch
+    const newer = { seq: 32, at: '2026-12-02T07:00:00Z', claimId: 'wf-1', claim: 'Use the current runtime policy' }
+    serveWorld(() => ({ claims: [{ claim_id: 'wf-1', claim: newer.claim, stage: 'canonical', supporting_keepers: ['beta'], revision: 4 }] }),
+      fakeWorldLog([claimChange(older), claimChange(newer)]))
 
     await renderDive(container)
     const chronology = () => container.querySelector('[data-testid="world-memory-chronology"]')
@@ -829,76 +881,51 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       .find((row) => row.querySelector('h6')?.textContent === text)
     const selected = () => chronology()?.querySelector('.wc-entry[aria-current="true"]')
 
-    await vi.waitFor(() => expect(entry(newer.claim_text)).toBeDefined())
+    await vi.waitFor(() => expect(entry(newer.claim)).toBeDefined())
     pickPeriod('7d')
-    await vi.waitFor(() => expect(entry(older.claim_text)).toBeDefined())
-    expect(entry(older.claim_text)?.querySelector('details')?.textContent).toContain(older.before_text)
-    expect(entry(newer.claim_text)?.querySelector('details')).toBeNull()
-    entry(older.claim_text)!.querySelector<HTMLButtonElement>('button')!.click()
+    await vi.waitFor(() => expect(entry(older.claim)).toBeDefined())
+    expect(entry(older.claim)?.querySelector('details')?.textContent).toContain(older.previousClaim)
+    expect(entry(newer.claim)?.querySelector('details')).toBeNull()
+    entry(older.claim)!.querySelector<HTMLButtonElement>('button')!.click()
     const context = () => container.querySelector('[aria-label="현재 선택"]')
     await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain(newer.claim_text)
-      expect(context()?.querySelector('strong')?.textContent).toBe(older.claim_text)
-      expect(context()?.querySelector('time')?.getAttribute('datetime')).toBe(new Date(older.recorded_at).toISOString())
+      expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain(newer.claim)
+      expect(context()?.querySelector('strong')?.textContent).toBe(older.claim)
+      expect(context()?.querySelector('time')?.getAttribute('datetime')).toBe(new Date(older.at).toISOString())
     })
     container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-chronology"]')!.click()
     await vi.waitFor(() => expect(selected()?.textContent).toContain('r22'))
-    expect(entry(newer.claim_text)?.getAttribute('aria-current')).toBeNull()
+    expect(entry(newer.claim)?.getAttribute('aria-current')).toBeNull()
 
     pickPeriod('24h')
     await vi.waitFor(() => expect(chronology()?.textContent).toContain('선택한 변경 (r22)이 현재 조회 결과에 없습니다.'))
-    expect(entry(newer.claim_text)).toBeDefined()
+    expect(entry(newer.claim)).toBeDefined()
     expect(selected()).toBeNull()
     pickPeriod('7d')
     await vi.waitFor(() => expect(selected()?.textContent).toContain('r22'))
 
-    entry(unsequenced.claim_text)!.querySelector<HTMLButtonElement>('button')!.click()
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-inspector"]')).not.toBeNull())
-    container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-chronology"]')!.click()
-    await vi.waitFor(() => expect(selected()?.textContent).toContain(unsequenced.claim_text))
-
-    unsequenced = { ...unsequenced, claim_text: 'Different note from a fresh response' }
-    rereadMountedViews()
-    await vi.waitFor(() => {
-      expect(entry(unsequenced.claim_text)).toBeDefined()
-      expect(chronology()?.textContent).toContain('선택한 변경이 현재 조회 결과에 없습니다.')
-    })
-    expect(selected()).toBeNull()
     context()?.querySelector<HTMLButtonElement>('[aria-label="선택한 기억 또는 변경 지우기"]')?.click()
     await vi.waitFor(() => expect(context()).toBeNull())
     expect(document.activeElement).toBe(container.querySelector('[data-testid="mg-tab-chronology"]'))
   })
 
   it('opens the exact latest change of a recorded claim date while retaining the chronology scope', async () => {
-    stubWorldFlowCanvas()
     const claim = '관측을 바탕으로 전환 시점을 정했다'
-    const added = { fact_id: 'source-claim', seq: 1, recorded_at: '2026-12-02T05:00:00Z', claim_text: claim }
-    const updated = [
-      { ...added, seq: 10, recorded_at: '2026-12-02T09:30:00Z', claim_text: '정확한 수정 기록' },
-      { ...added, seq: 9, recorded_at: '2026-12-02T08:30:00Z' },
-      { ...added, seq: 8, recorded_at: '2026-12-01T09:30:00Z' },
-      { ...added, seq: 7, recorded_at: '2026-11-30T09:30:00Z' },
-      { ...added, seq: 6, recorded_at: '2026-11-29T09:30:00Z' },
-      { ...added, seq: 66, recorded_at: undefined },
-      { ...added, fact_id: 'same-name', seq: 99, recorded_at: '2026-12-02T09:30:00Z', claim_text: '정확한 수정 기록' },
-    ]
-    const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_796_200_000 }
-    globalThis.fetch = vi.fn<typeof fetch>(async (input) => {
-      const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
-      if (isWorldMemoryGraphql(input)) {
-        return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
-          source: 'world_memory_db', ledger_state: 'available',
-          claims: ['source-claim', 'same-name'].map((claim_id) => ({ claim_id, claim, category: 'fact', stage: 'canonical' })),
-          edges: [], active_conflicts: [],
-        } }))
-      }
-      if (url.pathname === '/api/v1/memory/diff') {
-        return jsonResponse({ ...envelope, data: {
-          range: { window: url.searchParams.get('window') }, added: [added], updated, retracted: [], history: { missing_evidence: 2 },
-        } })
-      }
-      return jsonResponse({ error: 'unexpected memory request' }, 404)
-    })
+    const revised = (seq: number, at: string, over: { claimId?: string; claim?: string } = {}) =>
+      claimChange({ seq, at, claimId: 'source-claim', claim, ...over })
+    const log = fakeWorldLog([
+      claimChange({ seq: 1, at: '2026-12-02T05:00:00Z', kind: 'ADDED', claimId: 'source-claim', claim }),
+      revised(6, '2026-11-29T09:30:00Z'),
+      revised(7, '2026-11-30T09:30:00Z'),
+      revised(8, '2026-12-01T09:30:00Z'),
+      revised(9, '2026-12-02T08:30:00Z'),
+      revised(10, '2026-12-02T09:30:00Z', { claim: '정확한 수정 기록' }),
+      revised(99, '2026-12-02T09:30:00Z', { claimId: 'same-name', claim: '정확한 수정 기록' }),
+    ])
+    log.missingEvidence = 2
+    serveWorld(() => ({
+      claims: ['source-claim', 'same-name'].map((claim_id) => ({ claim_id, claim, category: 'fact', stage: 'canonical' })),
+    }), log)
     await renderDive(container)
     const world = within(container)
     const chronology = () => within(world.getByRole('region', { name: '공유 기억 연대기' }))
@@ -960,35 +987,12 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       { claim_id: 'wf-fact', claim: 'Observed fact', category: 'fact' },
       { claim_id: 'wf-rule', claim: 'Operating rule', category: 'constraint' },
     ]
-    const now = 1_796_200_000
-    const changes = [
-      ...Array.from({ length: 14 }, (_, index) => ({
-        seq: index + 1, fact_id: 'wf-fact', ts: now - index * 60, claim_text: `Observed change ${index + 1}`,
+    serveWorld(() => ({ claims: facts.map((fact) => ({ ...fact, stage: 'canonical' })) }), fakeWorldLog([
+      ...Array.from({ length: 14 }, (_, index) => claimChange({
+        seq: index + 1, at: `2026-12-02T08:${String(40 - index).padStart(2, '0')}:00Z`, claimId: 'wf-fact', claim: `Observed change ${index + 1}`,
       })),
-      { seq: 15, fact_id: 'wf-rule', ts: now, claim_text: 'Rule updated' },
-    ]
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
-      const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: now }
-      if (isWorldMemoryGraphql(input)) {
-        return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
-          source: 'world_memory_db', ledger_state: 'available',
-          inventory: { claims_count: facts.length, facts_count: facts.length },
-          claims: facts.map((fact) => ({
-            ...fact, stage: 'canonical', support_count: 1, supporting_keepers: [],
-            has_source_bound: false, scope: 'workspace', revision: 1, facets: [],
-          })),
-          edges: [], active_conflicts: [],
-        } }))
-      }
-      if (url.pathname === '/api/v1/memory/diff') {
-        return jsonResponse({ ...envelope, data: {
-          scope: { kind: 'world' }, range: { window: url.searchParams.get('window') },
-          added: [], updated: changes, retracted: [],
-        } })
-      }
-      return jsonResponse({ error: 'unexpected memory request' }, 404)
-    }) as typeof fetch
+      claimChange({ seq: 15, at: '2026-12-02T08:40:00Z', claimId: 'wf-rule', claim: 'Rule updated' }),
+    ]))
 
     await renderDive(container)
     const view = within(container)
@@ -1025,7 +1029,6 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   })
 
   it('opens the private roster lazily and refreshes the selected record before reading the reverse direction', async () => {
-    stubWorldFlowCanvas()
     authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-member' })
     let settled = false
     const { roster, requests } = stubDirectPicker([], () => ['own-birch', 'own-cedar'], () =>
@@ -1068,7 +1071,6 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   })
 
   it('seeds only authorized public choices and leaves public comparison independent of the private picker', async () => {
-    stubWorldFlowCanvas()
     authSession.value = makeSignedInSession({ role: 'admin', accountId: 'acct-admin' })
     const { roster, requests } = stubDirectPicker(['own-first', 'public-other'], () => ['operator-other', 'own-first'])
 
@@ -1092,7 +1094,6 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   })
 
   it('offers no private reads in a shared session even after opening the request view', async () => {
-    stubWorldFlowCanvas()
     authSession.value = makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' })
     const { roster, requests } = stubDirectPicker(['public-first', 'public-second'], () => ['private-unexpected'])
     await renderDive(container)
@@ -1106,7 +1107,6 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   })
 
   it('discards a pending private roster and selection at a session epoch change', async () => {
-    stubWorldFlowCanvas()
     let release!: (names: readonly string[]) => void
     const previous = new Promise<readonly string[]>((resolve) => { release = resolve })
     let active = previous
@@ -1133,33 +1133,15 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   })
 
   it('keeps the dated replacement selected while switching map endpoints and returning to its record', async () => {
-    stubWorldFlowCanvas()
-    const now = 1_796_200_000
-    const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: now }
-    const recordedAt = '2026-12-02T03:04:05Z'
     let priorIsPublic = true
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
-      if (isWorldMemoryGraphql(input)) {
-        return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
-          source: 'world_memory_db', ledger_state: 'available',
-          claims: [
-            { claim_id: 'wf-after', claim: 'Verified finding' },
-            ...(priorIsPublic ? [{ claim_id: 'wf-before', claim: 'Original assumption' }] : []),
-          ].map((claim) => ({ ...claim, category: 'fact', stage: 'canonical' })),
-          edges: priorIsPublic ? [{ from_fact_id: 'wf-after', to_fact_id: 'wf-before', kind: 'supersedes', created_seq: 48 }] : [],
-          active_conflicts: [],
-        } }))
-      }
-      if (url.pathname === '/api/v1/memory/diff') {
-        return jsonResponse({ ...envelope, data: {
-          range: { window: url.searchParams.get('window') },
-          revisions: [{ rev: 48, fact_id: 'wf-after', op: 'edge_added', recorded_at: recordedAt }],
-        } })
-      }
-      return jsonResponse({ error: 'unexpected memory request' }, 404)
-    })
-    globalThis.fetch = fetchMock
+    const log = fakeWorldLog([addedEdge({ seq: 48, at: '2026-12-02T03:04:05Z', fromFactId: 'wf-after' })])
+    serveWorld(() => ({
+      claims: [
+        { claim_id: 'wf-after', claim: 'Verified finding', stage: 'canonical' },
+        ...(priorIsPublic ? [{ claim_id: 'wf-before', claim: 'Original assumption', stage: 'canonical' }] : []),
+      ],
+      edges: priorIsPublic ? [{ from_fact_id: 'wf-after', to_fact_id: 'wf-before', kind: 'supersedes', created_seq: 48 }] : [],
+    }), log)
     await renderDive(container)
     const world = within(container)
     fireEvent.click(await world.findByRole('button', { name: '현재 기억을 지도에서 보기' }))
@@ -1179,7 +1161,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(record.querySelector('time')?.dateTime).toBe(route.querySelector('time')?.dateTime)
     expect(within(record).getByLabelText('리비전 48')).toBeDefined()
     expect(document.activeElement).toBe(record)
-    expect(fetchMock.mock.calls.some(([input]) => String(input).includes('from_rev='))).toBe(false)
+    expect(log.askedChanges()).toEqual([48])
 
     fireEvent.click(within(record).getByRole('button', { name: '현재 기억을 지도에서 보기' }))
     const reopened = await world.findByRole('region', { name: '선택한 대체 관계' })
@@ -1192,34 +1174,51 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     })
   })
 
+  it('keeps a picked relation on screen once it is older than the period', async () => {
+    const log = fakeWorldLog([addedEdge({ seq: 48, at: '2026-12-01T10:30:00Z', fromFactId: 'wf-after' })], '2026-12-02T10:00:00Z')
+    let changeAnswers = Promise.resolve()
+    serveWorld(() => ({
+      claims: [
+        { claim_id: 'wf-after', claim: 'Verified finding', stage: 'canonical' },
+        { claim_id: 'wf-before', claim: 'Original assumption', stage: 'canonical' },
+      ],
+      edges: [{ from_fact_id: 'wf-after', to_fact_id: 'wf-before', kind: 'supersedes', created_seq: 48 }],
+    }), log, ({ seq }) => seq === undefined ? undefined : changeAnswers)
+    await renderDive(container)
+    const world = within(container)
+    fireEvent.click(await world.findByRole('button', { name: '현재 기억을 지도에서 보기' }))
+    const route = await world.findByRole('region', { name: '선택한 대체 관계' })
+    fireEvent.click(within(route).getByRole('button', { name: '연대기에서 기록 보기' }))
+    await world.findByRole('region', { name: '선택한 관계 기록' })
+    await vi.waitFor(() => expect(log.askedChanges()).toEqual([48]))
+
+    let release = () => {}
+    changeAnswers = new Promise((resolve) => { release = resolve })
+    log.now = '2026-12-02T11:00:00Z'
+    rereadMountedViews()
+    // The period has let it go, and the read of the change alone is out.
+    await world.findByRole('heading', { name: '선택한 관계 기록 · 조회 기간 밖' })
+    const record = () => world.getByRole('region', { name: '선택한 관계 기록' })
+    expect(record().querySelector('time')?.dateTime).toBe('2026-12-01T10:30:00.000Z')
+    await act(async () => { release() })
+    await vi.waitFor(() => expect(log.askedChanges()).toEqual([48, 48]))
+    expect(record().querySelector('time')?.dateTime).toBe('2026-12-01T10:30:00.000Z')
+    expect(log.faults).toEqual([])
+  })
+
   it('opens a retired public memory from a reply link and hides its replacement while the reads disagree', async () => {
-    stubWorldFlowCanvas()
     resetRouterForTests('/knowledge/memory?claim=wf-before&claim_revision=1&claim_seq=12')
-    const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_796_200_000 }
     let worldRev = 49
-    let includeReplacement = true
-    const request = vi.fn<typeof fetch>(async (input) => {
-      const url = new URL(String(input), window.location.origin)
-      if (isWorldMemoryGraphql(input)) return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
-        source: 'world_memory_db', ledger_state: 'available',
-        claims: [{ claim_id: 'wf-after', claim: 'Independently verified finding', category: 'fact', stage: 'canonical' }],
-        recent_batches: { status: 'available', last_committed_seq: worldRev },
-        edges: [],
-      } }))
-      if (url.pathname === '/api/v1/memory/diff') return jsonResponse({ ...envelope, data: {
-        source: 'world_memory_db', observed_rev: includeReplacement ? 49 : worldRev,
-        range: { window: url.searchParams.get('window') },
-        revisions: [{ rev: 48, fact_id: 'wf-after', op: 'edge_added', recorded_at: '2026-12-02T03:04:05Z',
-          ...(includeReplacement && { replacement: {
-            predecessor: { fact_id: 'wf-before', claim: 'Original public assumption' },
-            successor: { fact_id: 'wf-after', claim: 'Independently verified finding' },
-          } }),
-        }],
-      } })
-      return jsonResponse({ error: 'unexpected memory request' }, 404)
-    })
-    globalThis.fetch = request
-    render(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const log = fakeWorldLog([addedEdge({ seq: 48, at: '2026-12-02T03:04:05Z', fromFactId: 'wf-after', replacement: {
+      predecessorFactId: 'wf-before', predecessorClaim: 'Original public assumption',
+      successorClaim: 'Independently verified finding',
+    } })])
+    log.observedRev = worldRev
+    serveWorld(() => ({
+      claims: [{ claim_id: 'wf-after', claim: 'Independently verified finding', category: 'fact', stage: 'canonical' }],
+      recent_batches: { status: 'available', last_committed_seq: worldRev },
+    }), log)
+    renderInShell(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const view = within(container)
     fireEvent.click(await view.findByRole('button', { name: '최근 대체 관계 보기' }))
     const record = await view.findByRole('region', { name: '선택한 관계 기록' })
@@ -1239,59 +1238,36 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       .getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(within(route).getByRole('button', { name: '연대기에서 기록 보기' }))
     expect(document.activeElement).toBe(await view.findByRole('region', { name: '선택한 관계 기록' }))
-    expect(request.mock.calls.some(([url]) => String(url).includes('from_rev='))).toBe(false)
+    expect(log.askedChanges()).toEqual([48])
 
     worldRev += 1
     rereadMountedViews()
     await vi.waitFor(() => expect(view.queryByText('Original public assumption')).toBeNull())
     expect(view.queryByRole('button', { name: '최근 대체 관계 보기' })).toBeNull()
-    includeReplacement = false
+    log.observedRev = worldRev
     rereadMountedViews()
-    await vi.waitFor(() => {
-      expect(resourceCache.observe('kn:memory:diff:24h').value).toMatchObject({ stale: false, data: { observedRev: worldRev } })
-      expect(view.queryByText('Original public assumption')).toBeNull()
-    })
+    await view.findByRole('button', { name: '최근 대체 관계 보기' })
+    expect(view.getAllByText('Original public assumption')).not.toEqual([])
   })
 
   it('recovers a selected relation from dated history and follows current public visibility during refresh', async () => {
-    stubWorldFlowCanvas()
     const claims = [
       { claim_id: 'wf-result', claim: 'Current result of the relation', keeper: 'atlas' },
       { claim_id: 'wf-source', claim: 'Recorded public source', keeper: 'beta' },
     ].map(({ keeper, ...claim }) => ({
       ...claim, category: 'fact', stage: 'canonical', supporting_keepers: [keeper],
     }))
-    const revision = { rev: 12, fact_id: 'wf-result', op: 'edge_added', recorded_at: '2026-11-28T04:00:00Z' }
-    const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_796_200_000 }
+    const log = fakeWorldLog([addedEdge({ seq: 12, at: '2026-11-28T04:00:00Z', fromFactId: 'wf-result' })])
     let resultIsPublic = true
     let releasePeriod: () => void = () => {}
     const periodRefresh = new Promise<void>((resolve) => { releasePeriod = resolve })
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
-      if (isWorldMemoryGraphql(input)) {
-        return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
-          source: 'world_memory_db', ledger_state: 'available',
-          claims: resultIsPublic ? claims : [claims[1]],
-          edges: resultIsPublic ? [{
-            from_fact_id: 'wf-result', to_fact_id: 'wf-source', kind: 'refines', created_seq: 12,
-            reason: 'Explains relation evidence',
-          }] : [],
-          active_conflicts: [],
-        } }))
-      }
-      if (url.pathname === '/api/v1/memory/diff') {
-        const win = url.searchParams.get('window')
-        if (url.searchParams.has('from_rev')) {
-          return jsonResponse({ ...envelope, data: { range: { window: null, from_rev: 12, to_rev: 12 }, revisions: [] } })
-        }
-        if (!resultIsPublic) await periodRefresh
-        return jsonResponse({ ...envelope, data: {
-          range: { window: win, from_unix: Date.parse(win === '7d' ? '2026-11-26T08:00:00Z' : '2026-12-02T08:00:00Z') / 1_000 },
-          revisions: win === '7d' && resultIsPublic ? [revision] : [],
-        } })
-      }
-      return jsonResponse({})
-    }) as typeof fetch
+    serveWorld(() => ({
+      claims: resultIsPublic ? claims : [claims[1]],
+      edges: resultIsPublic ? [{
+        from_fact_id: 'wf-result', to_fact_id: 'wf-source', kind: 'refines', created_seq: 12,
+        reason: 'Explains relation evidence',
+      }] : [],
+    }), log, () => resultIsPublic ? undefined : periodRefresh)
 
     try {
       await renderDive(container)
@@ -1309,20 +1285,32 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       fireEvent.click(await comparison.findByRole('button', { name: /기억 관계/ }))
       fireEvent.click(await comparison.findByRole('button', { name: /Recorded public source/ }))
       await vi.waitFor(() => expect(view.getByTestId('mg-inspector').textContent).toContain('Recorded public source'))
+      log.unavailable = 'the World log is busy'
       fireEvent.click(await comparison.findByRole('button', { name: '관계 기록 r12 보기' }))
 
       let history = within(await view.findByRole('region', { name: '공유 기억 연대기' }))
-      const unavailable = '관계 기록 r12의 날짜를 확인할 수 없습니다.'
-      await history.findByText(unavailable)
+      const unread = '관계 기록 r12을 조회하지 못했습니다.'
+      await history.findByText(unread)
+      log.unavailable = null
       pickPeriod('7d')
       const selected = await history.findByRole('region', { name: '선택한 관계 기록' })
       expect(selected.querySelector('time')?.getAttribute('datetime')).toBe('2026-11-28T04:00:00.000Z')
       expect(selected.textContent).toContain('Explains relation evidence')
-      expect(history.queryByText(unavailable)).toBeNull()
+      expect(history.queryByText(unread)).toBeNull()
 
       pickPeriod('24h')
       await history.findByRole('heading', { name: '선택한 관계 기록 · 조회 기간 밖' })
-      expect(selected.querySelector('time')?.getAttribute('datetime')).toBe('2026-11-28T04:00:00.000Z')
+      expect(history.getByRole('region', { name: '선택한 관계 기록' }).querySelector('time')?.dateTime).toBe('2026-11-28T04:00:00.000Z')
+
+      // A record that could not be read again stays, and says that it is the earlier one.
+      const kept = /이 기록을 다시 읽지 못했습니다.*the World log is busy/
+      log.unavailable = 'the World log is busy'
+      rereadMountedViews()
+      await within(history.getByRole('region', { name: '선택한 관계 기록' })).findByText(kept)
+      expect(history.getByRole('region', { name: '선택한 관계 기록' }).textContent).toContain('Explains relation evidence')
+      log.unavailable = null
+      rereadMountedViews()
+      await vi.waitFor(() => expect(history.queryByText(kept)).toBeNull())
       pickPeriod('7d')
       await history.findByRole('region', { name: '선택한 관계 기록' })
       await vi.waitFor(() => expect(history.getAllByLabelText('리비전 12')).toHaveLength(2))
@@ -1337,6 +1325,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       history = within(await view.findByRole('region', { name: '공유 기억 연대기' }))
 
       resultIsPublic = false
+      log.changes = []
       rereadMountedViews()
       await vi.waitFor(() => {
         const pinned = history.getByRole('region', { name: '선택한 관계 기록' })
@@ -1360,117 +1349,59 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
       releasePeriod()
       fireEvent.click(history.getByRole('button', { name: '변경 목록' }))
-      await vi.waitFor(() => expect(history.getAllByLabelText('리비전 12')).toHaveLength(1))
+      await history.findByText('관계 기록 r12의 날짜를 확인할 수 없습니다.')
+      expect(history.queryByLabelText('리비전 12')).toBeNull()
     } finally {
       releasePeriod()
     }
   })
 
   it('renders World relation/conflict graph from additive edges and structured Before/After diff cards', async () => {
-    const exactReads: string[] = []
     let sourceIsPublic = true
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = typeof input === 'string' ? input : input.toString()
-      if (isWorldMemoryGraphql(input)) {
-        return jsonResponse(worldMemoryGraphqlBody({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1_794_700_000,
-          data: {
-            source: 'world_memory_db',
-            ledger_state: 'available',
-            inventory: { ledger_sha256: 'mvcc-sha-1', claims_count: 2, facts_count: 2, conflicts_count: 0, excluded_count: 0 },
-            world_mvcc: { digest_revision: 8, digest_sha256: 'dig-1', edges_count: 1, index_count: 0, canonical_count: 1, wiki_count: 0, artifact_count: 0, resource_count: 0 },
-            claims: [
-              {
-                claim_id: 'wf-1',
-                claim: 'Use strict OKLCH tokens across Dashboard CSS',
-                stage: 'canonical',
-                supporting_keepers: ['atlas'],
-                support_count: 1,
-                has_source_bound: true,
-                category: 'constraint',
-                scope: 'workspace',
-                facets: ['css'],
-                revision: 3,
-              },
-              {
-                claim_id: 'wf-2',
-                claim: 'Synthesized multi-node memory visualization contract',
-                stage: 'consolidated',
-                supporting_keepers: ['atlas', 'ocaml-dev'],
-                support_count: 2,
-                has_source_bound: false,
-                category: 'validated_approach',
-                scope: 'workspace',
-                facets: ['graph'],
-                revision: 4,
-              },
-            ].filter(({ claim_id }) => sourceIsPublic || claim_id !== 'wf-1'),
-            edges: sourceIsPublic ? [
-              {
-                from_fact_id: 'wf-2',
-                to_fact_id: 'wf-1',
-                kind: 'refines',
-                reason: 'Derived UI spec from OKLCH policy',
-                created_seq: 12,
-              },
-            ] : [],
-            active_conflicts: [],
-            briefing: { status: 'current', text: 'World synced', source_ids_count: 2 },
-            recent_batches: { status: 'available', error: null, last_committed_seq: 17, committed_changes_count: 1, incomplete_batches_count: 0, aborted_batches_count: 0, recent_changes: [] },
-            librarian_writers: { writers: 'running', error: 0, warn: 0, keepers: [] },
-          },
-        }))
-      }
-      if (url.includes('/api/v1/memory/diff')) {
-        const params = new URL(url, window.location.origin).searchParams
-        if (params.has('from_rev')) {
-          exactReads.push(params.toString())
-          return jsonResponse({
-            schema_version: 1,
-            instance_id: 'inst-1',
-            generated_at_unix: 1_794_700_000,
-            data: {
-              scope: { kind: 'world' },
-              range: { window: null, from_rev: 12, to_rev: 12 },
-              revisions: [{ rev: 12, fact_id: 'wf-2', op: 'edge_added', recorded_at: '2026-11-01T14:12:36Z' }],
-            },
-          })
-        }
-        return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1_794_700_000,
-          data: {
-            scope: { kind: 'world' },
-            range: { window: '24h', from_rev: 1, to_rev: 8, from_unix: null, to_unix: null },
-            counts: { total_claims_now: 2, added: 1, updated: 1, retracted: 0, incomplete_batches: 0, aborted_batches: 0 },
-            retrieval_heat: { status: 'complete', hot: 1, warm: 1, cold: 0, never_retrieved: 0, total_events: 2, unreadable_event_lines: 0 },
-            revisions: [],
-            added: [{
-              seq: 16, fact_id: 'wf-2', author_keeper: 'ocaml-dev',
-              recorded_at: '2026-12-01T07:00:00Z',
-              claim_text: 'Synthesized multi-node memory visualization contract',
-            }],
-            updated: [
-              {
-                seq: 17,
-                fact_id: 'wf-1',
-                before_text: 'Raw hex permitted',
-                claim_text: 'Use strict OKLCH tokens across Dashboard CSS',
-                author_keeper: 'atlas',
-                recorded_at: '2026-12-01T08:00:00Z',
-                summary: 'Hardened OKLCH SSOT constraint',
-              },
-            ],
-            retracted: [],
-            unparseable_timestamps: 0,
-          },
-        })
-      }
-      return jsonResponse({})
-    }) as typeof fetch
+    const log = fakeWorldLog([
+      addedEdge({ seq: 12, at: '2026-11-01T14:12:36Z', fromFactId: 'wf-2' }),
+      claimChange({
+        seq: 16, at: '2026-12-02T07:00:00Z', kind: 'ADDED', actor: 'ocaml-dev',
+        claimId: 'wf-2', claim: 'Synthesized multi-node memory visualization contract',
+      }),
+      claimChange({
+        seq: 17, at: '2026-12-02T08:00:00Z', actor: 'atlas', summary: 'Hardened OKLCH SSOT constraint',
+        claimId: 'wf-1', claim: 'Use strict OKLCH tokens across Dashboard CSS', previousClaim: 'Raw hex permitted',
+      }),
+    ])
+    serveWorld(() => ({
+      claims: [
+        {
+          claim_id: 'wf-1',
+          claim: 'Use strict OKLCH tokens across Dashboard CSS',
+          stage: 'canonical',
+          supporting_keepers: ['atlas'],
+          support_count: 1,
+          category: 'constraint',
+          facets: ['css'],
+          revision: 3,
+        },
+        {
+          claim_id: 'wf-2',
+          claim: 'Synthesized multi-node memory visualization contract',
+          stage: 'consolidated',
+          supporting_keepers: ['atlas', 'ocaml-dev'],
+          support_count: 2,
+          category: 'validated_approach',
+          facets: ['graph'],
+          revision: 4,
+        },
+      ].filter(({ claim_id }) => sourceIsPublic || claim_id !== 'wf-1'),
+      edges: sourceIsPublic ? [
+        {
+          from_fact_id: 'wf-2',
+          to_fact_id: 'wf-1',
+          kind: 'refines',
+          reason: 'Derived UI spec from OKLCH policy',
+          created_seq: 12,
+        },
+      ] : [],
+    }), log)
 
     await renderDive(container)
 
@@ -1586,7 +1517,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       expect(record?.textContent).toContain('Synthesized multi-node memory visualization contract')
       expect(record?.textContent).toContain('Use strict OKLCH tokens across Dashboard CSS')
     })
-    expect(exactReads).toEqual(['scope=world&from_rev=12&to_rev=12'])
+    expect(log.askedChanges()).toEqual([12])
     expect(container.querySelector('[data-testid="mg-tab-chronology"]')?.getAttribute('aria-selected')).toBe('true')
     expect(document.activeElement).toBe(container.querySelector('[data-testid="mg-tab-chronology"]'))
     expect(timeWindow.peek()).toBe('24h')
@@ -1634,34 +1565,9 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       has_source_bound: false,
     }))
     let snapshotClaims = claims
-    const requestedPaths = new Set<string>()
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
-      const diffScope = url.searchParams.get('scope')
-      requestedPaths.add(
-        isWorldMemoryGraphql(input)
-          ? '/graphql?operationName=MemoryTabWorldMemoryQuery'
-          : url.pathname === '/api/v1/memory/diff'
-            ? `${url.pathname}?scope=${diffScope}`
-            : url.pathname,
-      )
-      const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_794_700_000 }
-      if (isWorldMemoryGraphql(input)) {
-        return jsonResponse(worldMemoryGraphqlBody({
-          ...envelope,
-          data: {
-            source: 'world_memory_db', ledger_state: 'available', claims: snapshotClaims,
-            inventory: { claims_count: snapshotClaims.length, facts_count: snapshotClaims.length },
-            edges: [{ from_fact_id: 'wf-shared', to_fact_id: 'wf-source', kind: 'refines' }],
-            active_conflicts: [],
-          },
-        }))
-      }
-      if (url.pathname === '/api/v1/memory/diff' && diffScope === 'world') {
-        return jsonResponse({ ...envelope, data: { scope: { kind: 'world' } } })
-      }
-      return jsonResponse({ error: 'unexpected memory request' }, 404)
-    }) as typeof fetch
+    const request = serveWorld(() => ({
+      claims: snapshotClaims, edges: [{ from_fact_id: 'wf-shared', to_fact_id: 'wf-source', kind: 'refines' }],
+    }), fakeWorldLog())
 
     const scopeControl = (id: string) => container.querySelector<HTMLElement>(`[data-testid="world-scope-${id}"]`)
     const selectScope = async (panel: string, label: string) => {
@@ -1748,78 +1654,69 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       expect(treeRow('Atlas-only claim')).toBeUndefined()
       expect(treeRow('Unrelated claim')).toBeDefined()
     })
-    expect([...requestedPaths].sort()).toEqual([
-      '/api/v1/dashboard/workspace-memory-curator',
-      '/api/v1/memory/diff?scope=world',
-      '/graphql?operationName=MemoryTabWorldMemoryQuery',
-    ])
+    expect(new Set(request.mock.calls.map(([input, init]) => graphqlOperation(input, init) ?? pathname(input))))
+      .toEqual(new Set(['MemoryTabWorldMemoryQuery', 'WorldMemoryDiffReadsQuery', CURATOR_PATH]))
   })
 
-  it.each([null, 3])('aligns World flow chart brushing by bucket key for Temporal Diff with end count %s', async endTotal => {
-    stubWorldFlowCanvas()
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = typeof input === 'string' ? input : input.toString()
-      if (isWorldMemoryGraphql(input)) {
-        return jsonResponse(worldMemoryGraphqlBody({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1_794_700_000,
-          data: {
-            source: 'world_memory_db',
-            ledger_state: 'available',
-            inventory: { ledger_sha256: 'mvcc-sha-1', claims_count: 2, facts_count: 2, conflicts_count: 0, excluded_count: 0 },
-            claims: [
-              { claim_id: 'wf-1', claim: 'Claim A', stage: 'canonical', supporting_keepers: ['atlas'], support_count: 1, has_source_bound: false, category: 'constraint', scope: 'workspace', facets: [], revision: 1 },
-              { claim_id: 'wf-2', claim: 'Claim B', stage: 'consolidated', supporting_keepers: ['atlas'], support_count: 1, has_source_bound: false, category: 'fact', scope: 'workspace', facets: [], revision: 2 },
-            ],
-            edges: [],
-            active_conflicts: [],
-            briefing: { status: 'current', text: 'Synced', source_ids_count: 2 },
-            recent_batches: { status: 'available', error: null, last_committed_seq: 3, committed_changes_count: 3, incomplete_batches_count: 0, aborted_batches_count: 0, recent_changes: [] },
-            librarian_writers: { writers: 'running', error: 0, warn: 0, keepers: [] },
-          },
-        }))
-      }
-      if (url.includes('/api/v1/memory/diff')) {
-        return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1_794_700_000,
-          data: {
-            scope: { kind: 'world' },
-            source: 'world_memory_db', observed_rev: 4, history: { missing_evidence: 0 },
-            range: {
-              window: '24h', from_rev: null, to_rev: 4, end_total: endTotal,
-              from_unix: Date.UTC(2026, 11, 1) / 1000, to_unix: Date.UTC(2026, 11, 2) / 1000,
-            },
-            counts: { total_claims_now: 3, added: 3, updated: 0, retracted: 0, incomplete_batches: 0, aborted_batches: 0 },
-            retrieval_heat: {
-              status: 'incomplete', inventory_unavailable: false,
-              failed_event_sources: 1, failed_snapshots: 0, unreadable_event_lines: 0,
-            },
-            revisions: [
-              { rev: 1, op: 'added', recorded_at: '2026-12-01T09:10:00Z' },
-              { rev: 2, op: 'added', recorded_at: '2026-12-01T10:20:00Z' },
-              { rev: 3, op: 'added', recorded_at: '2026-12-01T11:45:00Z' },
-            ],
-            added: [
-              { seq: 1, fact_id: 'wf-09', claim_text: 'Item at 09:10', recorded_at: '2026-12-01T09:10:00Z' },
-              { seq: 2, fact_id: 'wf-10', claim_text: 'Item at 10:20', recorded_at: '2026-12-01T10:20:00Z' },
-              { seq: 3, fact_id: 'wf-11', claim_text: 'Item at 11:45', recorded_at: '2026-12-01T11:45:00Z' },
-            ],
-            updated: [],
-            retracted: [],
-            unparseable_timestamps: 0,
-          },
-        })
-      }
-      return jsonResponse({})
-    }) as typeof fetch
+  it.each([
+    { apart: 'within minutes', bar: 'a minute',
+      at: ['2026-12-01T09:10:05Z', '2026-12-01T09:10:50Z', '2026-12-01T09:12:10Z'] },
+    { apart: 'over days', bar: 'six hours',
+      at: ['2026-11-27T06:30:00Z', '2026-11-27T11:50:00Z', '2026-12-01T13:00:00Z'] },
+  ])('puts World changes that came $apart into bars of $bar', async ({ at: [first, second, last] }) => {
+    serveWorld(() => ({ claims: [
+      { claim_id: 'wf-1', claim: 'Claim A', stage: 'canonical', supporting_keepers: ['atlas'], category: 'constraint' },
+    ] }), fakeWorldLog([
+      claimChange({ seq: 1, at: first!, kind: 'ADDED', claimId: 'wf-1', claim: 'Claim A' }),
+      claimChange({ seq: 2, at: second!, kind: 'ADDED', claimId: 'wf-2', claim: 'Claim B' }),
+      claimChange({ seq: 3, at: last!, kind: 'RETRACTED', claimId: 'wf-2', claim: 'Claim B' }),
+    ], '2026-12-02T08:00:00Z'))
+    pickPeriod('7d')
+
+    await renderDive(container)
+    fireEvent.click(await within(container).findByTestId('mg-tab-categories'))
+    await vi.waitFor(() => expect(container.querySelector('.u-over')).not.toBeNull())
+    const over = container.querySelector<HTMLElement>('.u-over')!
+    const width = Number.parseFloat(over.style.width) || 400
+    vi.spyOn(over, 'getBoundingClientRect').mockReturnValue({
+      left: 0, top: 0, right: width, bottom: 160, width, height: 160, x: 0, y: 0, toJSON() { return {} },
+    })
+
+    // The legend reads the last bar until the pointer is on the first one.
+    const readings = () => [...container.querySelectorAll('.uplot-host .u-legend .u-value')].slice(1).map((value) => value.textContent)
+    expect(readings()).toEqual(['0', '-1'])
+    over.dispatchEvent(new MouseEvent('mouseenter', { clientX: 1, clientY: 20, bubbles: true }))
+    over.dispatchEvent(new MouseEvent('mousemove', { clientX: 1, clientY: 20, bubbles: true }))
+    expect(readings()).toEqual(['2', '0'])
+  })
+
+  it.each([
+    { endTotal: null, retrievalHeat: null, heat: '기록을 다 읽지 못함', undated: true },
+    { endTotal: 2, retrievalHeat: { hot: 4, warm: 3, cold: 2, neverRetrieved: 1, totalEvents: 16 }, heat: '4/3/2/1', undated: false },
+  ])('counts the World flow back from the end count $endTotal, and a brush over its bars filters the Temporal Diff', async ({
+    endTotal, retrievalHeat, heat, undated,
+  }) => {
+    const middle = claimChange({ seq: 2, at: '2026-12-01T10:20:00Z', kind: 'ADDED', claimId: 'wf-10', claim: 'Item at 10:20' })
+    const third = claimChange({ seq: 3, at: '2026-12-01T11:45:00Z', kind: 'ADDED', claimId: 'wf-11', claim: 'Third item' })
+    const log = fakeWorldLog([
+      claimChange({ seq: 1, at: '2026-12-01T09:10:00Z', kind: 'ADDED', claimId: 'wf-09', claim: 'Item at 09:10' }),
+      middle,
+      third,
+      claimChange({ seq: 4, at: '2026-12-01T11:50:00Z', kind: 'RETRACTED', claimId: 'wf-08', claim: 'Item withdrawn at 11:50' }),
+    ], '2026-12-02T08:00:00Z')
+    log.endTotal = endTotal
+    log.retrievalHeat = retrievalHeat
+    // Exercise a nullable wire date without changing the log's period selection.
+    if (undated) log.recordedAt = change => change.seq === third.seq ? null : change.recordedAt
+    serveWorld(() => ({ claims: [
+      { claim_id: 'wf-1', claim: 'Claim A', stage: 'canonical', supporting_keepers: ['atlas'], category: 'constraint' },
+      { claim_id: 'wf-2', claim: 'Claim B', stage: 'consolidated', supporting_keepers: ['atlas'], category: 'fact' },
+    ] }), log)
 
     await renderDive(container)
 
     await vi.waitFor(() => expect(container.querySelector('[data-testid="world-mg-shell"]')).not.toBeNull())
-    container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-categories"]')!.click()
+    fireEvent.click(within(container).getByTestId('mg-tab-categories'))
     await vi.waitFor(() => expect(container.querySelector('.u-over')).not.toBeNull())
 
     const chart = container.querySelector('.uplot-host')!
@@ -1829,15 +1726,28 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     // Open Temporal Diff tab (Added subtab active by default)
     const diffTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
       .find((b) => b.textContent?.includes('바뀐 기억'))!
-    diffTab.click()
-    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="memory-diff-entry"]')).toHaveLength(3))
-    expect(container.textContent).toContain('기록을 다 읽지 못함')
+    fireEvent.click(diffTab)
+    const entries = () => [...container.querySelectorAll<HTMLDetailsElement>('[data-testid="memory-diff-entry"]')]
+    await vi.waitFor(() => expect(entries()).toHaveLength(3))
+    const entryFor = (claim: string) => entries().find(entry => within(entry).queryByText(claim, { selector: 'p' }))!
+    const selected = entryFor(middle.claim)
+    const last = entryFor(third.claim)
+    expect(last.querySelector('time') === null).toBe(undated)
+    last.open = true
+    expect(container.querySelector('.wm-totals')?.textContent).toContain(heat)
 
     const over = container.querySelector<HTMLElement>('.u-over')!
     const width = Number.parseFloat(over.style.width) || 400
     vi.spyOn(over, 'getBoundingClientRect').mockReturnValue({
       left: 0, top: 0, right: width, bottom: 160, width, height: 160, x: 0, y: 0, toJSON() { return {} },
     })
+
+    // The legend reads the last bar until the pointer is on an earlier one.
+    const readings = () => [...chart.querySelectorAll('.u-legend .u-value')].slice(1).map((value) => value.textContent)
+    expect(readings()).toEqual(endTotal === null ? ['0', '-1'] : ['1', '-1', '2'])
+    over.dispatchEvent(new MouseEvent('mouseenter', { clientX: 1, clientY: 20, bubbles: true }))
+    over.dispatchEvent(new MouseEvent('mousemove', { clientX: 1, clientY: 20, bubbles: true }))
+    expect(readings()).toEqual(endTotal === null ? ['1', '0'] : ['1', '0', '1'])
 
     const dragFraction = (startFrac: number, endFrac: number) => {
       const x1 = Math.round(width * startFrac)
@@ -1848,17 +1758,22 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       document.dispatchEvent(new MouseEvent('mouseup', { button: 0, clientX: x2, clientY: 20, bubbles: true }))
     }
 
-    // 1) Full-chart drag across [09:00, 11:00] retains ALL 3 items (including 11:45 in the last bucket)
-    dragFraction(0, 1)
+    // A full-width selection keeps all three additions even when one has no bar.
+    act(() => dragFraction(0, 1))
     await vi.waitFor(() => expect(container.querySelector('[data-testid="uplot-brush-active"]')).not.toBeNull())
-    expect(container.querySelectorAll('[data-testid="memory-diff-entry"]')).toHaveLength(3)
+    expect(entries()).toHaveLength(3)
     // Unfiltered World Graph MUST NOT show '차트 시간 범위 필터 적용 중' banner
     expect(container.querySelector('[data-testid="world-mg-shell"] [data-testid="mg-brush-banner"]')).toBeNull()
 
-    // 2) Tight drag around the middle 10:00 point (~09:50..10:10) keeps ONLY the 10:20 item
-    dragFraction(0.42, 0.58)
-    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="memory-diff-entry"]')).toHaveLength(1))
-    expect(container.querySelector('[data-testid="memory-diff-entry"]')?.textContent).toContain('Item at 10:20')
+    // A narrow selection keeps the middle bar and any change the chart cannot place.
+    act(() => dragFraction(0.42, 0.58))
+    await vi.waitFor(() => expect(entries()).toHaveLength(undated ? 2 : 1))
+    expect(selected.isConnected).toBe(true)
+    expect(last.isConnected).toBe(undated)
+    if (undated) expect(last.open).toBe(true)
     expect(container.querySelector('[data-testid="world-mg-shell"] [data-testid="mg-brush-banner"]')).toBeNull()
+    fireEvent.click(within(container).getByRole('button', { name: '필터 해제' }))
+    await vi.waitFor(() => expect(entries()).toHaveLength(3))
+    expect(log.faults).toEqual([])
   })
 })

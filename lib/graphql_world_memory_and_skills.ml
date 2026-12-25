@@ -12,6 +12,8 @@ type 'ctx fields =
   { verification_requests_field : ('ctx, unit) Schema.field
   ; skills_field : ('ctx, unit) Schema.field
   ; world_memory_field : ('ctx, unit) Schema.field
+  ; writer_typ :
+      ('ctx, (string * Keeper_memory_writer_health.row) option) Schema.typ
   }
 
 let make_fields (type ctx)
@@ -25,6 +27,8 @@ let make_fields (type ctx)
     val verification_requests_field : (ctx, unit) Schema.field
     val skills_field : (ctx, unit) Schema.field
     val world_memory_field : (ctx, unit) Schema.field
+    val world_memory_writer_typ :
+      (ctx, (string * Keeper_memory_writer_health.row) option) Schema.typ
   end = struct
     (* ------------------------------------------------------------------------- *)
     (* Verification requests                                                      *)
@@ -1019,4 +1023,5 @@ let make_fields (type ctx)
   { verification_requests_field = M.verification_requests_field
   ; skills_field = M.skills_field
   ; world_memory_field = M.world_memory_field
+  ; writer_typ = M.world_memory_writer_typ
   }

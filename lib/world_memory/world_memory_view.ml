@@ -62,8 +62,7 @@ let last_seq_for_reader ~reads_keeper snapshot events =
     (fun event ->
        match change_of event with
        | Private_change | Missing_change_evidence -> false
-       | Claim_added _ | Claim_updated _ | Claim_retracted _ | Shared_edge _ | Shared_index
-       | Shared_digest -> true)
+       | Claim_added _ | Claim_updated _ | Claim_retracted _ | Shared_edge _ | Shared_index -> true)
     events
   |> World_memory_change_log.head
 ;;

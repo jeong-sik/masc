@@ -115,7 +115,7 @@ val memory_diff :
   now:Clock.Mono.t ->
   keeper:(string option) ->
   window:Knowledge_state.memory_diff_window ->
-  (Wire_memory_diff.memory_diff, Msg.http_error) result ->
+  (Wire_memory_diff.memory_diff_read, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 

@@ -12,6 +12,8 @@ import { resetObserverStateForTests } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { renderInShell } from '../../test-support/relay-shell'
+import { fakeWorldLog } from '../../test-support/world-log-graphql'
 import { isWorldMemoryGraphql, worldMemoryGraphqlBody } from '../../test-support/world-memory-graphql'
 import { normalizeWikiGraphqlFixture } from '../../test-support/wiki-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
@@ -938,6 +940,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
     document.body.appendChild(container)
     window.history.replaceState(null, '', '#/knowledge/wiki')
     requested.length = 0
+    const log = fakeWorldLog()
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       requested.push(url)
@@ -1012,21 +1015,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
           },
         })))
       }
-      if (url.startsWith('/api/v1/memory/diff')) {
-        return Promise.resolve(jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
-          data: {
-            window: '24h',
-            revisions: [],
-            added: [],
-            updated: [],
-            retracted: [],
-            counts: { added: 0, updated: 0, retracted: 0, incomplete_batches: 0, aborted_batches: 0 },
-          },
-        }))
-      }
+      if (log.asks(input, init)) return Promise.resolve(log.answer(input, init))
       return Promise.resolve(jsonResponse({}))
     }) as typeof fetch
   })
@@ -1044,7 +1033,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
 
   async function openKnowledge(subroute: string): Promise<void> {
     act(() => {
-      render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      renderInShell(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     })
     await settle()
   }

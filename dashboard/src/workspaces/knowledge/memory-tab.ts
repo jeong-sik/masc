@@ -2,17 +2,17 @@
  * `3 Knowledge > World Memory & Librarian` Tab (`memory-tab.ts` — BRAND NEW!)
  *
  * - Wired to `Query.worldMemory` via Relay GraphQL (reads `world_memory.db` answers per `#36`).
- * - Wired to `GET /api/v1/memory/diff?scope=world&window=24h|7d|30d` (ALWAYS passes `scope=world`,
- *   automatically synced to the global `timeWindow` signal!).
- * - `UPlotChart` Memory Flow (`Added ▲ / Retracted ▼` vs `Net Total`, shared `masc-telemetry` crosshair).
+ * - The changes of the period that the shared time window names (`world-memory-diff-reads.ts`): the chronology,
+ *   the flow chart and the list of changes each read their own part of that one answer.
  * - World Briefing + Claims `DataTable` (support count + Source-Bound badge).
  * - Side-by-Side Active Conflicts Inspector with honest read-only notice (`#24` A+5).
- * - Temporal Diff (`added | updated | retracted`).
  * - Librarian Writers Status Table with direct 1-click Recovery Acts
  *   (`POST /api/v1/keepers/:k/memory/act`: `resume | adopt | restart_reading | skip_item | skip_line`).
  */
 
-import { graphql, recycleNodesInto } from 'relay-runtime'
+import { graphql, useFragment } from 'react-relay'
+import { recycleNodesInto } from 'relay-runtime'
+import type { MemoryTabDiff_query$key } from '../../__generated__/MemoryTabDiff_query.graphql'
 import type {
   MemoryTabWorldMemoryQuery,
   MemoryTabWorldMemoryQuery$data,
@@ -35,7 +35,6 @@ import {
   type SyntheticEvent,
 } from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import type uPlot from 'uplot'
 import {
   authSession,
   canAccessMemberWorkspace,
@@ -45,45 +44,43 @@ import {
   sessionEpoch,
 } from '../../core/auth'
 import { markViewSynced } from '../../core/observer'
-import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { useFollowedReads } from '../../core/followed-reads'
 import { useLateRead } from '../../core/late-read'
-import { formatObserved, observedValue, resourceCache, type FetchReason } from '../../core/resource-cache'
+import { observedValue, resourceCache, type FetchReason } from '../../core/resource-cache'
 import { TIME_WINDOW_PARAM, TIME_WINDOWS, timeWindow, type TimeWindow } from '../../core/time-window'
 import { PERIOD_WORDS, PeriodSwitch } from '../../components/common/period-switch'
 import { fetchRelayQuery } from '../../core/relay-environment'
-import { type ApiError, apiGetV2, apiMutate, decodeFailed } from '../../core/transport'
+import { answerRoot, type StoreReadReceipt, useStoreRead } from '../../core/relay-store-read'
+import { type ApiError, apiMutate, decodeFailed } from '../../core/transport'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { ReadState } from '../../components/common/read-state'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
-import { StructuredPayloadView } from '../../components/primitives/structured-payload'
-import { UPlotChart, formatBrushRangeLabel, type UPlotBrushRange, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
+import type { UPlotBrushRange } from '../../components/primitives/uplot-chart'
 import { pushShellToast } from '../../shell/shell-state'
 import { readWorldMemoryReplyLink, type WorldMemoryReplyLink } from '../../routes/world-memory-link'
-import {
-  computeWorldFlowBucketSizeSec,
-  matchesWorldFlowBrushRange,
-  normalizeCategory,
-  parseStructuredDiffEntry,
-  prepareWorldRelationGraph,
-  type WorldMemoryEdge,
-} from './memory-graph-model'
+import { normalizeCategory, prepareWorldRelationGraph, type WorldMemoryEdge } from './memory-graph-model'
 import { MemoryGraphView, type MemoryGraphFocusRequest } from './memory-graph-view'
 import { BoardPostMemories } from './board-post-memories'
 import { CuratorConflicts } from './curator-conflicts'
 import { CuratorStatus } from './curator-status'
 import { indexWorldMemoryBundles } from './world-memory-bundles'
 import { WorldMemoryCategoryExplorer, type WorldMemoryCategoryPosition } from './world-memory-category-explorer'
+import { askWorldMemoryChange, useWorldMemoryChange, type WorldMemoryChangeRef } from './world-memory-change'
 import {
   WorldMemoryClaimDates, WorldMemoryChronology, WorldMemoryHistoryCoverage,
   WorldMemoryReplacementRoute, WorldMemorySelectionCaption,
-  type WorldMemoryChronologySelection, type WorldMemoryChronologyView, type WorldMemoryRelationLookupStatus,
+  type WorldMemoryChronologySelection, type WorldMemoryChronologyView,
 } from './world-memory-chronology'
 import {
-  buildWorldMemoryChronology, describeWorldMemoryRelation, findDatedWorldMemoryRelation, sameChronicleRecord,
+  buildWorldMemoryChronology, describeWorldMemoryRelation, indexWorldMemoryNow,
   type WorldMemoryChronicleEvent, type WorldMemoryRelationRevisionRef,
 } from './world-memory-chronology-model'
+import { WorldMemoryDiffChanges, WorldMemoryDiffFlow, WorldMemoryDiffTotals, type ClaimChangeKind } from './world-memory-diff'
+import {
+  WORLD_MEMORY_READS, WORLD_MEMORY_TOPICS, WORLD_MEMORY_TTL_MS, worldMemoryDiffReads, worldMemoryHistoryStatus,
+  type WorldMemoryChangeRead,
+} from './world-memory-diff-reads'
 import { WorldMemoryRelationMatrix, type WorldMemoryMatrixPosition } from './world-memory-relation-matrix'
 import { WorldMemoryLinkContext } from './world-memory-reply-link'
 import { WorldMemoryKeeperComparison, type WorldMemoryKeeperComparisonState } from './world-memory-keeper-comparison'
@@ -98,67 +95,53 @@ import {
   WorldMemoryScopePanel,
 } from './world-memory-scope'
 import {
-  buildMemoryFlowSeries,
   buildMemoryRecoveryPayload,
-  buildWorldMemoryDiffUrl,
-  decodeWorldDiff,
   formatBytes,
-  hasPartialWorldHistory,
   type CompetingClaimItem,
   type LibrarianWriterRow,
   type MemoryConflictRow,
   type WorldClaimProposal,
   type WorldClaimProvenance,
   type WorldClaimRow,
-  type WorldDiffViewModel,
   type WorldMemoryViewModel,
   type WorkspaceViewProps,
 } from './types'
+import { unixSecondsToDate } from '../../lib/format-time'
 import { asNonEmptyString } from '../../lib/json-coerce'
 import { toggled } from '../settings/toggled'
 
 type MemorySection = 'claims' | 'posts' | 'conflicts' | 'diff' | 'writers'
 type RecoveryActKind = 'resume' | 'adopt' | 'restart_reading' | 'skip_item' | 'skip_line'
 
-interface WorldMemoryRelationLookup {
-  readonly status: WorldMemoryRelationLookupStatus
-  readonly ref: WorldMemoryRelationRevisionRef
-  readonly epoch: number
+/** The change itself stays in the Relay store (`world-memory-change.ts`). */
+interface PickedChange extends WorldMemoryChangeRef {
+  readonly origin?: WorldMemoryChronologySelection['origin']
 }
 
 interface WorldMemorySelection {
   readonly claimId: string | null
-  readonly dated: WorldMemoryChronologySelection | null
-  readonly lookup?: WorldMemoryRelationLookup
+  readonly change: PickedChange | null
   readonly replyLink?: WorldMemoryReplyLink
 }
 
-const EMPTY_MEMORY_SELECTION: WorldMemorySelection = { claimId: null, dated: null }
-
-function rememberRelationRevision(event: WorldMemoryChronicleEvent): WorldMemoryChronologySelection {
-  return {
-    event: event.relation?.retiredPredecessor ? event : { ...event, relation: undefined },
-    snapshot: null,
-    origin: 'relation',
-  }
-}
+const EMPTY_MEMORY_SELECTION: WorldMemorySelection = { claimId: null, change: null }
 
 const EMPTY_WORLD_EDGES: readonly WorldMemoryEdge[] = []
 
-const MEMORY_FLOW_SERIES: readonly UPlotSeriesSpec[] = [
-  { label: '추가 ▲', colorToken: '--ok-fg', width: 1.75, fillAlpha: 0.14 },
-  { label: '철회 ▼', colorToken: '--err-fg', width: 1.75, fillAlpha: 0.12 },
-  { label: '전체', colorToken: '--info-fg', width: 2.0 },
-]
-
 const WORLD_KEY = 'kn:memory:world'
-const MEMORY_READS: readonly ServerRead[] = ['world_memory']
-/** The names that make an answer here old: the notices of the shared memory, and what a recovery act invalidates (`memory`). */
-const MEMORY_TOPICS: readonly string[] = ['memory', ...noticeNamesFor(MEMORY_READS)]
 
-function memoryDiffKey(win: TimeWindow) {
-  return `kn:memory:diff:${win}`
-}
+const diffFragment = graphql`
+  fragment MemoryTabDiff_query on Query {
+    worldMemoryDiff(window: $window) {
+      ... on WorldMemoryDiff @alias(as: "diff") {
+        ...WorldMemoryChronologyModel_diff
+        ...WorldMemoryDiffTotals_diff
+        ...WorldMemoryDiffFlow_diff
+        ...WorldMemoryDiffChanges_diff
+      }
+    }
+  }
+`
 
 interface WorldMemoryBundle {
   readonly world: WorldMemoryViewModel
@@ -607,25 +590,14 @@ function loadWorld(reason: FetchReason) {
       const last = resourceCache.peek<WorldMemoryBundle>(WORLD_KEY)
       return read.ok && last?.kind === 'value' ? ok(recycleNodesInto(last.data, read.value)) : read
     },
-    { ttlMs: 12_000, topics: MEMORY_TOPICS, reason },
+    { ttlMs: WORLD_MEMORY_TTL_MS, topics: WORLD_MEMORY_TOPICS, reason },
   )
 }
 
-function loadMemoryDiff(win: TimeWindow, reason: FetchReason) {
-  if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(undefined)
-  return resourceCache.fetch<WorldDiffViewModel>(
-    memoryDiffKey(win),
-    (signal) => apiGetV2(buildWorldMemoryDiffUrl(win), {
-      signal,
-      decode: (raw) => {
-        const decoded = decodeWorldDiff(raw)
-        if (!decoded.ok) throw new Error(decoded.error)
-        if (decoded.value.window !== win) throw new Error(`서버가 ${win} 기간에 해당하는 Diff를 반환하지 않았습니다.`)
-        return decoded.value
-      },
-    }),
-    { ttlMs: 12_000, topics: MEMORY_TOPICS, reason },
-  )
+/** Reads again what is drawn of the log: the period on screen, and a picked change that another answer gives. */
+function readHistory(picks: readonly (WorldMemoryChangeRead | null)[], reason: FetchReason) {
+  if (!canAccessMemberWorkspace(authSession.peek())) return []
+  return [...new Set([worldMemoryDiffReads[timeWindow.peek()], ...picks])].map((read) => read?.refresh(reason))
 }
 
 export function MemoryTab(props: WorkspaceViewProps) {
@@ -637,16 +609,25 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const activeWin: TimeWindow = timeWindow.value
   const period = PERIOD_WORDS[activeWin]
   const epoch = sessionEpoch.value
-  const worldRead = resourceCache.observeKeepingLastValue<WorldMemoryBundle>(WORLD_KEY)
-  const worldObs = worldRead.value
-  const diffObs = resourceCache.observeKeepingLastValue<WorldDiffViewModel>(memoryDiffKey(activeWin)).value
+  const worldObs = resourceCache.observeKeepingLastValue<WorldMemoryBundle>(WORLD_KEY).value
   const worldLate = useLateRead(worldObs)
-  const diffLate = useLateRead(diffObs)
   const world = worldObs.kind === 'value' ? worldObs.data.world : null
   const worldClaims = world?.claims
   const worldConflicts = world?.activeConflicts
   const worldEdges = worldObs.kind === 'value' ? worldObs.data.edges : EMPTY_WORLD_EDGES
-  const diffData = diffObs.kind === 'value' ? diffObs.data : null
+  const diffRead = worldMemoryDiffReads[activeWin]
+  const diffOpening = useStoreRead(diffRead)
+  const diffRoot: MemoryTabDiff_query$key | null = answerRoot(diffRead, diffOpening)
+  const diff = useFragment(diffFragment, diffRoot)?.worldMemoryDiff.diff ?? null
+  const historyStatus = worldMemoryHistoryStatus(diffOpening)
+  const diffObs = resourceCache.observeKeepingLastValue<StoreReadReceipt>(diffRead.key).value
+  const diffLate = useLateRead(diffObs, activeWin)
+  const hasFreshDiff = diffObs.kind === 'value' && !diffObs.stale
+  const hasFreshWorld = worldObs.kind === 'value' && !worldObs.stale
+  const freshWorldRevision = canReadMember && hasFreshWorld ? world?.observedRev : undefined
+  const worldNow = useMemo(() => indexWorldMemoryNow(worldClaims ?? [], worldEdges, freshWorldRevision),
+    [worldClaims, worldEdges, freshWorldRevision])
+  const chronology = useMemo(() => diff && buildWorldMemoryChronology(diff, worldNow), [diff, worldNow])
   const [diveEpoch, setDiveEpoch] = useState<number | null>(null)
   const diving = canReadMember && diveEpoch === epoch
   const opener = useRef<HTMLButtonElement | null>(null)
@@ -659,12 +640,13 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const routeLink = useMemo(() => readWorldMemoryReplyLink(linkClaim, linkRevision, linkSeq), [linkClaim, linkRevision, linkSeq])
   const consumedLink = useRef<{ readonly link: WorldMemoryReplyLink; readonly epoch: number } | null>(null)
   const [replyContext, setReplyContext] = useState<typeof consumedLink.current>(null)
-  const [verifiedReply, setVerifiedReply] = useState<{
+  /** The change behind the link, from the press that asks for it until the link is left. */
+  const [askedChange, setAskedChange] = useState<{
     readonly context: NonNullable<typeof replyContext>
-    readonly world: WorldMemoryViewModel | null
-    readonly event: WorldMemoryChronicleEvent
+    readonly change: PickedChange
   } | null>(null)
-  const revealLinkedChange = useRef(false)
+  /** The press on the linked change, until its answer is there, and whether the reader has only waited since. */
+  const awaitedLinkChange = useRef<{ readonly waiting: boolean } | null>(null)
   const replyContextRef = useRef<HTMLElement>(null)
   const activeReplyLink = canReadMember && replyContext?.epoch === epoch && replyContext.link === routeLink
     ? replyContext.link : null
@@ -675,7 +657,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
   // The Curator ledger and the change history each have their own read.
   const visibleSection = world === null && section !== 'conflicts' ? 'diff' : section
   const sectionTabs = useManualTabs(visibleSection)
-  const [diffSubTab, setDiffSubTab] = useState<'added' | 'updated' | 'retracted'>('added')
+  const [diffKind, setDiffKind] = useState<ClaimChangeKind>('ADDED')
   const [brushRange, setBrushRange] = useState<UPlotBrushRange | null>(null)
   const [graphScope, setGraphScope] = useState(emptyWorldMemoryScope)
   const [keeperComparison, setKeeperComparison] = useState<WorldMemoryKeeperComparisonState | null>(null)
@@ -697,6 +679,10 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const [storedSelection, setMemorySelection] = useState<WorldMemorySelection>(EMPTY_MEMORY_SELECTION)
   const memorySelection = storedSelection.replyLink && (storedSelection.replyLink !== routeLink || !canReadMember
     || consumedLink.current?.epoch !== epoch) ? EMPTY_MEMORY_SELECTION : storedSelection
+  const picked = useWorldMemoryChange(memorySelection.change, chronology, worldNow)
+  const linked = useWorldMemoryChange(
+    activeReplyLink && askedChange?.context === replyContext ? askedChange.change : null, chronology, worldNow,
+  )
   const worldLocation = readWorldMemoryLocation(route)
   const linkedKind = worldLocation?.kind
   const linkedId = worldLocation?.id
@@ -724,7 +710,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
     setFocusClaimReq(null)
     setMemorySelection(EMPTY_MEMORY_SELECTION)
     setReplyContext(null)
-    setVerifiedReply(null)
+    setAskedChange(null)
     setChronologyView('list')
   }, [epoch, canReadMember])
   useEffect(() => {
@@ -732,7 +718,6 @@ export function MemoryTab(props: WorkspaceViewProps) {
   }, [epoch, canReadMember])
   useEffect(() => {
     setBrushRange(null)
-    if (canReadMember) void loadMemoryDiff(activeWin, 'mount')
   }, [activeWin, epoch, canReadMember])
   useEffect(() => {
     if (canReadMember && (routeLink || linkedId)) void loadWorld('mount')
@@ -746,13 +731,13 @@ export function MemoryTab(props: WorkspaceViewProps) {
     if (!canAdminRecovery) setActKeeper(null)
   }, [canAdminRecovery])
 
-  const reread = (reason: FetchReason) => Promise.all([loadWorld(reason), loadMemoryDiff(timeWindow.peek(), reason)])
+  const reread = (reason: FetchReason) => Promise.all([loadWorld(reason), ...readHistory([picked.read, linked.read], reason)])
   // The notice of a changed memory says nothing of what two Keepers asked each other.
   const rereadWithRequests = (reason: FetchReason) => {
     setDirectRequestRefreshVersion((version) => version + 1)
     return reread(reason)
   }
-  useFollowedReads(MEMORY_READS, (cause) => {
+  useFollowedReads(WORLD_MEMORY_READS, (cause) => {
     void (cause === 'changed' ? reread('sse') : rereadWithRequests('sse'))
   })
 
@@ -800,15 +785,6 @@ export function MemoryTab(props: WorkspaceViewProps) {
     await rereadWithRequests('manual')
   }
 
-  const flowChartData = useMemo<uPlot.AlignedData>(() => {
-    if (!diving || !diffData) return [[], [], []]
-    const s = buildMemoryFlowSeries(diffData)
-    return s.netTotal === null
-      ? [s.timestamps, s.added, s.retracted]
-      : [s.timestamps, s.added, s.retracted, s.netTotal]
-  }, [diving, diffData])
-  const hasFlowTotal = flowChartData.length === 4
-
   const worldCategories = useMemo(() => {
     if (!diving || !worldClaims) return []
     const counts = new Map<string, number>()
@@ -845,7 +821,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
     if (!world) return
     setMemorySelection((selection) => selection.claimId === null || world.claims.some((claim) => claim.claimId === selection.claimId)
       ? selection
-      : { ...selection, claimId: null, dated: selection.dated?.origin === 'reply-link' ? null : selection.dated })
+      : { ...selection, claimId: null, change: selection.change?.origin === 'reply-link' ? null : selection.change })
   }, [world])
 
   const graphProjection = useMemo(
@@ -859,19 +835,12 @@ export function MemoryTab(props: WorkspaceViewProps) {
     return graphProjection ? worldGraphSnapshot.project(graphProjection.visible) : worldGraphSnapshot.layout
   }, [worldGraphSnapshot, graphProjection])
   const selectWorldClaim = useCallback((claimId: string | null) => {
-    revealLinkedChange.current = false
-    setMemorySelection((selection) => selection.claimId === claimId ? selection : { claimId, dated: null })
+    setMemorySelection((selection) => selection.claimId === claimId ? selection : { claimId, change: null })
   }, [])
-  const selectWorldEvent = (event: WorldMemoryChronicleEvent, origin?: WorldMemoryChronologySelection['origin']) => {
-    revealLinkedChange.current = false
-    setMemorySelection((current) => {
-      if (current.dated?.origin && (event.seq !== null || current.dated.snapshot === diffData)
-        && sameChronicleRecord(event, current.dated.event)) {
-        return current.claimId === event.currentClaimId ? current : { ...current, claimId: event.currentClaimId }
-      }
-      const recorded = event.relation && !event.relation.retiredPredecessor ? { ...event, relation: undefined } : event
-      return { claimId: event.currentClaimId, dated: { event: recorded, snapshot: event.seq === null ? diffData : null, origin } }
-    })
+  const selectWorldEvent = (event: WorldMemoryChronicleEvent, origin?: PickedChange['origin']) => {
+    setMemorySelection((current) => current.change?.origin && current.change.seq === event.seq
+      ? { ...current, claimId: event.currentClaimId }
+      : { claimId: event.currentClaimId, change: { seq: event.seq, factId: event.factId, origin, epoch } })
   }
   const focusGraphClaim = useCallback((claimId: string, destination?: MemoryGraphFocusRequest['destination']) => {
     if (graphProjection && !graphProjection.visible.has(claimId)) {
@@ -883,20 +852,16 @@ export function MemoryTab(props: WorkspaceViewProps) {
     selectWorldClaim(claimId)
     focusGraphClaim(claimId)
   }, [focusGraphClaim, selectWorldClaim])
-  const hasFreshWorld = worldObs.kind === 'value' && !worldObs.stale
   const currentWorld = hasFreshWorld && !worldObs.refreshError ? world : null
   const publicConflicts = currentWorld?.ledgerState === 'available' ? currentWorld.activeConflicts : null
   const conflictCount = publicConflicts?.length ?? null
-  const freshWorldRevision = canReadMember && hasFreshWorld ? world?.observedRev : undefined
-  const currentHistoryRevision = diffObs.kind === 'value' && !diffObs.stale && diffData?.observedRev === freshWorldRevision
-    ? freshWorldRevision : undefined
   useEffect(() => {
     const previous = consumedLink.current
     if (previous && (previous.link !== routeLink || previous.epoch !== epoch || !canReadMember)) {
       consumedLink.current = null
       if (!lastLinkedLocation.current) setFocusClaimReq(null)
       setReplyContext(null)
-      setVerifiedReply(null)
+      setAskedChange(null)
       setMemorySelection((selection) => selection.replyLink === previous.link ? EMPTY_MEMORY_SELECTION : selection)
     }
     if (!routeLink || !canReadMember || !hasFreshWorld || !world || consumedLink.current?.link === routeLink) return
@@ -906,7 +871,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
     // The link's claim and recorded change live on the map, which the dive view shows.
     setDiveEpoch(epoch)
     const claimId = world.claims.some((claim) => claim.claimId === routeLink.claimId) ? routeLink.claimId : null
-    setMemorySelection({ claimId, dated: null, replyLink: routeLink })
+    setMemorySelection({ claimId, change: null, replyLink: routeLink })
     if (claimId) focusGraphClaim(claimId)
     else setFocusClaimReq(null)
   }, [routeLink, canReadMember, hasFreshWorld, world, epoch, focusGraphClaim])
@@ -949,8 +914,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const openChronologyClaim = (event: WorldMemoryChronicleEvent) => {
     if (event.currentClaimId === null || !world?.claims.some((claim) => claim.claimId === event.currentClaimId)) return
     selectWorldEvent(event)
-    const openReplacement = event.relation?.kind === 'supersedes' && event.seq !== null && event.timestampSec !== null
-    focusGraphClaim(event.currentClaimId, openReplacement ? 'replacement' : undefined)
+    focusGraphClaim(event.currentClaimId, event.relation?.kind === 'supersedes' ? 'replacement' : undefined)
   }
   const openReadingDive = (button: HTMLButtonElement, claim?: WorldClaimRow, event?: WorldMemoryChronicleEvent) => {
     if (!isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek())) return
@@ -980,64 +944,20 @@ export function MemoryTab(props: WorkspaceViewProps) {
       opener.current = null
     }
   }, [diving])
-  const chronology = useMemo(
-    () => diffData ? buildWorldMemoryChronology(diffData, worldClaims ?? [], worldEdges, currentHistoryRevision) : null,
-    [diffData, worldClaims, worldEdges, currentHistoryRevision],
-  )
   const revealChronology = useCallback((focusRecord = false) => setChronologyRequest(({ sequence, byView }) => ({
     sequence: sequence + 1,
     byView: { ...byView, [chronologyView]: sequence + 1 },
     focusRecord,
   })), [chronologyView])
   const openWorldRelation = (ref: WorldMemoryRelationRevisionRef, mapClaimId?: string) => {
-    const edge = worldEdges.find(({ createdSeq, fromFactId }) => createdSeq === ref.seq && fromFactId === ref.factId)
-    if (!edge || !world || !describeWorldMemoryRelation(edge, (id) => world.claims.find((claim) => claim.claimId === id))) return
-    const claimId = mapClaimId === edge.toFactId ? mapClaimId : ref.factId
-    revealLinkedChange.current = false
-    const event = chronology && findDatedWorldMemoryRelation(chronology.events, ref)
-    setMemorySelection(event
-      ? { claimId, dated: rememberRelationRevision(event) }
-      : { claimId, dated: null, lookup: { status: 'loading', ref, epoch } })
+    const edge = worldNow.edges.get(ref.seq)
+    if (!edge || edge.fromFactId !== ref.factId || !describeWorldMemoryRelation(edge, worldNow.claims)) return
+    const change: PickedChange = { ...ref, origin: 'relation', epoch }
+    setMemorySelection({ claimId: mapClaimId === edge.toFactId ? mapClaimId : ref.factId, change })
+    askWorldMemoryChange(change, chronology)
     setFocusClaimReq(null)
     revealChronology()
   }
-  const relationLookup = memorySelection.lookup?.epoch === epoch ? memorySelection.lookup : undefined
-  const relationRef = relationLookup?.ref
-  const periodRelation = useMemo(() => chronology && relationRef
-    ? findDatedWorldMemoryRelation(chronology.events, relationRef)
-    : undefined, [chronology, relationRef])
-  useEffect(() => {
-    if (!relationLookup) return
-    if (periodRelation) {
-      setMemorySelection((current) => current.lookup === relationLookup
-        ? { claimId: current.claimId, dated: rememberRelationRevision(periodRelation) }
-        : current)
-      return
-    }
-    if (relationLookup.status !== 'loading') return
-    const { ref } = relationLookup
-    const abort = new AbortController()
-    const revision = String(ref.seq)
-    const params = new URLSearchParams({ scope: 'world', from_rev: revision, to_rev: revision })
-    void apiGetV2(`/api/v1/memory/diff?${params}`, {
-      signal: abort.signal,
-      decode: (raw) => {
-        const decoded = decodeWorldDiff(raw)
-        if (!decoded.ok) throw new Error(decoded.error)
-        return findDatedWorldMemoryRelation(buildWorldMemoryChronology(decoded.value, [], [], freshWorldRevision).events, ref)
-      },
-    }).then((response) => {
-      if (abort.signal.aborted || !isEpochCurrent(epoch)) return
-      setMemorySelection((current) => {
-        if (current.lookup !== relationLookup) return current
-        if (!response.ok || !response.value) {
-          return { ...current, lookup: { ...relationLookup, status: response.ok ? 'unavailable' : 'failed' } }
-        }
-        return { claimId: current.claimId, dated: rememberRelationRevision(response.value) }
-      })
-    })
-    return () => abort.abort()
-  }, [relationLookup, periodRelation, epoch, freshWorldRevision])
   const changedClaimIds = useMemo(() => {
     if (!chronology) return null
     const ids = new Set<string>()
@@ -1051,56 +971,21 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const hasSelection = selectedClaimId !== null
   const replacementDates = useMemo(() => {
     if (!chronology || !hasSelection) return null
-    const dates = new Map<number, { readonly factId: string; readonly date: Date }>()
+    const dates = new Map<number, Date>()
     for (const event of chronology.events) {
-      if (event.relation?.kind === 'supersedes' && event.seq !== null && event.factId !== null && event.timestampSec !== null) {
-        dates.set(event.seq, { factId: event.factId, date: new Date(event.timestampSec * 1000) })
-      }
+      if (event.relation?.kind === 'supersedes') dates.set(event.seq, unixSecondsToDate(event.timestampSec))
     }
     return dates
   }, [chronology, hasSelection])
-  const replacementDate = useCallback((ref: WorldMemoryRelationRevisionRef) => {
-    const record = replacementDates?.get(ref.seq)
-    return record?.factId === ref.factId ? record.date : undefined
-  }, [replacementDates])
+  const replacementDate = useCallback((ref: WorldMemoryRelationRevisionRef) => replacementDates?.get(ref.seq), [replacementDates])
   const linkedClaim = activeReplyLink ? world?.claims.find((claim) => claim.claimId === activeReplyLink.claimId) : undefined
-  const verifiedReplyChange = activeReplyLink && verifiedReply?.context === replyContext && verifiedReply.world === world
-    ? verifiedReply.event : null
-  const datedSelection = useMemo(() => {
-    const selection = memorySelection.dated ?? (periodRelation ? rememberRelationRevision(periodRelation) : null)
-    if (!selection) return null
-    if (selection.origin === 'claim-date' && !selectedClaim) return null
-    if (selection.origin === 'reply-link') return selection.event === verifiedReplyChange ? selection : null
-    const { event, snapshot } = selection
-    const inWindow = event.seq !== null || snapshot === diffData
-      ? chronology?.events.find((current) => sameChronicleRecord(event, current))
-      : undefined
-    if (event.kind !== 'edge_added') return inWindow ? { ...selection, event: inWindow } : selection
-    const findClaim = (id: string | null) => world?.claims.find((claim) => claim.claimId === id)
-    const current = findClaim(event.factId)
-    const edge = inWindow || event.seq === null ? undefined
-      : worldEdges.find(({ createdSeq, fromFactId }) => createdSeq === event.seq && fromFactId === event.factId)
-    const retained = !inWindow && currentHistoryRevision !== undefined
-      && event.relation?.retiredPredecessor?.observedRev === currentHistoryRevision ? event.relation : undefined
-    const relation = inWindow?.relation ?? retained ?? (edge && describeWorldMemoryRelation(edge, findClaim))
-    return {
-      ...selection,
-      event: {
-        ...(inWindow ?? event),
-        relation,
-        currentClaimId: current?.claimId ?? null,
-        category: current?.category ?? null,
-      },
-    }
-  }, [memorySelection.dated, periodRelation, chronology, diffData, selectedClaim, verifiedReplyChange, world, worldEdges, currentHistoryRevision])
-  const selectedDatedEvent = datedSelection?.event
-  const replacementSeq = selectedDatedEvent?.relation?.kind === 'supersedes' && selectedDatedEvent.timestampSec !== null
-    ? selectedDatedEvent.seq : null
-  const replacementFactId = selectedDatedEvent?.factId
-  const replacementEdge = useMemo(() => replacementSeq === null ? undefined
-    : worldEdges.find((edge) => edge.kind === 'supersedes'
-      && edge.createdSeq === replacementSeq && edge.fromFactId === replacementFactId),
-  [worldEdges, replacementSeq, replacementFactId])
+  const { change } = memorySelection
+  const pickedChange: WorldMemoryChronologySelection | null = change === null || picked.state === null
+    || (change.origin === 'claim-date' && !selectedClaim)
+    // The link says itself when its change is not in an answer any more.
+    || (change.origin === 'reply-link' && picked.state.kind !== 'held')
+    ? null : { seq: change.seq, state: picked.state, origin: change.origin }
+  const pickedEvent = pickedChange?.state.kind === 'held' ? pickedChange.state.event : undefined
   const focusReplacementRoute = useCallback(() => {
     replacementRouteRef.current?.focus({ preventScroll: true })
     replacementRouteRef.current?.scrollIntoView?.({ block: 'center', behavior: 'instant' })
@@ -1109,20 +994,19 @@ export function MemoryTab(props: WorkspaceViewProps) {
     chronologyRecordRef.current?.focus({ preventScroll: true })
     chronologyRecordRef.current?.scrollIntoView?.({ block: 'center', behavior: 'instant' })
   }, [])
-  const retiredPredecessor = selectedDatedEvent?.relation?.retiredPredecessor
-  const successorId = retiredPredecessor ? selectedDatedEvent?.currentClaimId : replacementEdge?.fromFactId
-  const replacementRoute = selectedDatedEvent && successorId ? {
+  const replacementRoute = pickedEvent?.relation?.kind === 'supersedes' && pickedEvent.currentClaimId !== null ? {
     content: html`<${WorldMemoryReplacementRoute}
-      anchor=${replacementRouteRef} event=${selectedDatedEvent}
-      priorId=${retiredPredecessor ? null : replacementEdge?.toFactId ?? null} successorId=${successorId}
+      anchor=${replacementRouteRef} event=${pickedEvent}
+      priorId=${pickedEvent.relation.retiredPredecessorId ? null : worldNow.edges.get(pickedEvent.seq)?.toFactId ?? null}
+      successorId=${pickedEvent.currentClaimId}
       selectedClaimId=${selectedClaimId}
       onFocusClaim=${(claimId: string) => {
         setMemorySelection((current) => current === memorySelection ? { ...current, claimId } : current)
         focusGraphClaim(claimId, 'preserve')
       }}
       onShowRecord=${() => {
-        setMemorySelection((current) => current !== memorySelection || current.dated?.origin === 'reply-link'
-          ? current : { ...current, dated: rememberRelationRevision(selectedDatedEvent) })
+        setMemorySelection((current) => current !== memorySelection || !current.change || current.change.origin === 'reply-link'
+          ? current : { ...current, change: { ...current.change, origin: 'relation' } })
         setFocusClaimReq(null)
         revealChronology(true)
       }} />`,
@@ -1138,75 +1022,75 @@ export function MemoryTab(props: WorkspaceViewProps) {
       pushShellToast('기억 링크를 복사하지 못했습니다.', 'error')
     }
   }
-  const linkedEvent = datedSelection?.origin === 'reply-link' ? datedSelection.event : null
+  const linkedEvent = pickedChange?.origin === 'reply-link' ? pickedEvent : undefined
   const linkedReplacement = activeReplyLink && !linkedClaim && chronology?.events.find(
-    (event) => event.relation?.retiredPredecessor?.factId === activeReplyLink.claimId,
+    (event) => event.relation?.retiredPredecessorId === activeReplyLink.claimId,
   )
-  const revealedLinkedEvent = useRef<WorldMemoryChronicleEvent | null>(null)
+  const linkedState = linked.state
   useEffect(() => {
-    if (!linkedEvent || revealedLinkedEvent.current === linkedEvent) return
-    revealedLinkedEvent.current = linkedEvent
-    if (!revealLinkedChange.current) return
-    revealLinkedChange.current = false
+    const awaited = awaitedLinkChange.current
+    if (!awaited || !askedChange || !linkedState || linkedState.kind === 'loading') return
+    awaitedLinkChange.current = null
+    // What the reader has open stays when the change cannot be read.
+    if (linkedState.kind !== 'held') return
+    const { link } = askedChange.context
+    // Who went on stays there. The change then takes the place of the link's own memory, and of nothing else.
+    if (!awaited.waiting && (memorySelection.replyLink !== link || memorySelection.change !== null)) return
+    setMemorySelection({ claimId: linkedState.event.currentClaimId, change: askedChange.change, replyLink: link })
+    if (!awaited.waiting) return
     setFocusClaimReq(null)
     revealChronology()
-  }, [linkedEvent, revealChronology])
-  const openLinkedChange = (event: WorldMemoryChronicleEvent) => {
-    if (!activeReplyLink || !replyContext || consumedLink.current !== replyContext || !isEpochCurrent(epoch)) return
-    // The verified public record remains available in the chronology even when browsing takes focus first.
-    setVerifiedReply({ context: replyContext, world, event })
-    const shouldOpen = revealLinkedChange.current || memorySelection.replyLink === activeReplyLink
-    setMemorySelection((current) => current === memorySelection && shouldOpen ? {
-      claimId: event.currentClaimId, replyLink: activeReplyLink, dated: { event, snapshot: null, origin: 'reply-link' },
-    } : current)
+  }, [askedChange, linkedState, memorySelection, revealChronology])
+  const openLinkedChange = () => {
+    if (!replyContext || !activeReplyLink?.version) return
+    const { claimId, version } = activeReplyLink
+    const linkChange: PickedChange = {
+      seq: version.seq, factId: claimId, revision: version.revision, origin: 'reply-link', epoch,
+    }
+    awaitedLinkChange.current = { waiting: true }
+    // The record stays in the chronology for as long as the link is open, also when the reader picks something else.
+    setAskedChange({ context: replyContext, change: linkChange })
+    askWorldMemoryChange(linkChange, chronology)
+  }
+  /** Something else is opened from the link: a change that has not come is not waited for. */
+  const leaveLinkedChange = () => {
+    if (linked.state?.kind !== 'held') setAskedChange(null)
   }
   const clearMemorySelection = () => {
-    revealLinkedChange.current = false
     setFocusClaimReq(null)
     setMemorySelection(EMPTY_MEMORY_SELECTION)
   }
-  const selectionContext = selectedClaim || selectedDatedEvent ? {
-    content: html`<${WorldMemorySelectionCaption} claim=${selectedClaim} event=${selectedDatedEvent}
-      linked=${datedSelection?.origin === 'reply-link'} />`,
+  const selectionContext = selectedClaim || pickedEvent ? {
+    content: html`<${WorldMemorySelectionCaption} claim=${selectedClaim} event=${pickedEvent} linked=${linkedEvent !== undefined} />`,
     onClear: clearMemorySelection,
   } : undefined
   const renderReplyRail = (onDismiss?: () => void) => activeReplyLink ? html`
     <${WorldMemoryLinkContext} key=${JSON.stringify([epoch, activeReplyLink])} link=${activeReplyLink} claim=${linkedClaim}
       onOpenReplacement=${linkedReplacement ? () => {
-        revealLinkedChange.current = false
+        leaveLinkedChange()
         setMemorySelection({ claimId: linkedReplacement.currentClaimId, replyLink: activeReplyLink,
-          dated: rememberRelationRevision(linkedReplacement) })
+          change: { seq: linkedReplacement.seq, factId: linkedReplacement.factId, origin: 'relation', epoch } })
         setFocusClaimReq(null)
         revealChronology(true)
       } : undefined}
-      railRef=${replyContextRef} showCurrentText=${selectedClaimId !== activeReplyLink.claimId || linkedEvent !== null}
-      diff=${linkedClaim && hasFreshWorld && diffObs.kind === 'value' && !diffObs.stale ? diffData : null}
-      isWorldCurrent=${() => {
-        const latest = worldRead.peek()
-        return world === (latest.kind === 'value' ? latest.data.world : null)
-      }}
-      claims=${world?.claims ?? []} onStartChange=${() => { revealLinkedChange.current = true }} onOpenChange=${openLinkedChange}
+      railRef=${replyContextRef} showCurrentText=${selectedClaimId !== activeReplyLink.claimId || linkedEvent !== undefined}
+      change=${linked.state} onOpenChange=${openLinkedChange}
       onOpenClaim=${() => {
         if (!linkedClaim) return
-        revealLinkedChange.current = false
-        setMemorySelection((selection) => ({ claimId: linkedClaim.claimId, replyLink: activeReplyLink,
-          dated: selection.replyLink === activeReplyLink ? selection.dated : null }))
+        leaveLinkedChange()
+        setMemorySelection({ claimId: linkedClaim.claimId, replyLink: activeReplyLink,
+          change: memorySelection.replyLink === activeReplyLink && pickedEvent ? change : null })
         focusGraphClaim(linkedClaim.claimId)
       }}
       onClose=${() => {
-        revealLinkedChange.current = false
         setReplyContext(null)
-        setVerifiedReply(null)
+        setAskedChange(null)
         if (memorySelection.replyLink === activeReplyLink) clearMemorySelection()
         onDismiss?.()
       }} />
   ` : null
-  const chronologyStatus = diffObs.kind === 'value' ? 'ready'
-    : diffObs.kind === 'failed' ? 'failed'
-      : diffObs.kind === 'absent' || diffObs.kind === 'unreported' ? 'unavailable' : 'loading'
   const claimDates = selectedClaim && html`<${WorldMemoryClaimDates} claimId=${selectedClaim.claimId}
-    chronology=${chronology} status=${chronologyStatus} window=${activeWin} selectedChange=${datedSelection}
-    snapshot=${diffData} partialCoverage=${hasPartialWorldHistory(diffData?.historyCoverage)}
+    chronology=${chronology} status=${historyStatus} window=${activeWin} selectedChange=${pickedChange}
     onOpen=${(event: WorldMemoryChronicleEvent) => {
       if (event.currentClaimId !== selectedClaim.claimId) return
       selectWorldEvent(event, 'claim-date')
@@ -1216,22 +1100,19 @@ export function MemoryTab(props: WorkspaceViewProps) {
     <${WorldMemoryChronology}
       key=${epoch}
       chronology=${chronology}
-      diff=${diffData}
       window=${activeWin}
-      status=${chronologyStatus}
+      status=${historyStatus}
       onOpenEventClaim=${openChronologyClaim}
       view=${chronologyView}
       onViewChange=${setChronologyView}
       revealRequest=${chronologyRequest.byView[chronologyView]}
       selectedRecordAnchor=${chronologyRecordRef}
-      selectedChange=${datedSelection}
-    replyChange=${verifiedReplyChange}
+      selectedChange=${pickedChange}
+      replyChange=${linked.state}
       selectedClaimId=${selectedClaimId}
-      relationLookup=${relationLookup && !periodRelation ? { status: relationLookup.status, seq: relationLookup.ref.seq } : undefined}
       onSelectEvent=${selectWorldEvent}
     />
   `
-
   const claimColumns = useMemo<readonly DataTableColumn<WorldClaimRow>[]>(() => [
     {
       id: 'claim',
@@ -1375,23 +1256,6 @@ export function MemoryTab(props: WorkspaceViewProps) {
     },
   ], [actBusy, epoch, canAdminRecovery, recoveryUnavailable])
 
-  const flowBucketSizeSec = useMemo(
-    () => (diving && diffData ? computeWorldFlowBucketSizeSec(diffData.revisions) : null),
-    [diving, diffData],
-  )
-
-  const activeDiffEntries = useMemo(() => {
-    if (!diving || !diffData) return []
-    const rawList = diffSubTab === 'added'
-      ? diffData.added
-      : diffSubTab === 'updated'
-        ? diffData.updated
-        : diffData.retracted
-    const structured = rawList.map((entry, idx) => parseStructuredDiffEntry(entry, diffSubTab, idx))
-    if (!brushRange) return structured
-    return structured.filter((item) => matchesWorldFlowBrushRange(item.timestampSec, brushRange, flowBucketSizeSec))
-  }, [diving, diffData, diffSubTab, brushRange, flowBucketSizeSec])
-
   const filteredClaims = useMemo(() => {
     const all = worldClaims ?? []
     const needle = claimQuery.trim().toLowerCase()
@@ -1410,8 +1274,11 @@ export function MemoryTab(props: WorkspaceViewProps) {
     firstSearch?.setAttribute('data-shortcut-search', 'true')
   }, [diving, visibleSection])
 
+  // On the way down: a press on the linked change itself comes after this, and is waited for. The map tells of
+  // its moves itself: a drag is a press only when it ends, and a wheel never is.
+  const goOn = () => { if (awaitedLinkChange.current) awaitedLinkChange.current = { waiting: false } }
   return html`
-    <div ref=${memoryRootRef} className="kn-scroll-body">
+    <div ref=${memoryRootRef} className="kn-scroll-body" onClickCapture=${goOn} onKeyDownCapture=${goOn}>
       <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.memory)}</h1>
       ${linkedTargetAvailable === false && html`
         <p className="kn-notice" role="status" data-testid="world-memory-link-unavailable">
@@ -1423,8 +1290,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
 
       <div ref=${readingRegion} hidden=${diving}>
         <${WorldMemoryReading} key=${epoch} claims=${world?.claims} participation=${worldParticipation?.byClaim}
-          chronology=${chronology} diff=${diffData} window=${activeWin}
-          historyStatus=${chronologyStatus}
+          chronology=${chronology} window=${activeWin} historyStatus=${historyStatus}
           currentStatus=${worldObs.kind === 'value' ? 'ready' : worldObs.kind === 'loading' ? 'loading'
             : worldObs.kind === 'failed' ? 'failed' : 'unavailable'}
           onDive=${openReadingDive} />
@@ -1438,12 +1304,12 @@ export function MemoryTab(props: WorkspaceViewProps) {
         <${MemoryGraphView}
           primaryLayout=${worldGraphLayout}
           chronologyPane=${chronologyPane}
-          prewarmWorldBundles=${hasFreshWorld && diffObs.kind === 'value' && !diffObs.stale ? readWorldBundles : undefined}
+          onMapMoved=${goOn}
+          prewarmWorldBundles=${hasFreshWorld && hasFreshDiff ? readWorldBundles : undefined}
           worldAtlasSnapshot=${graphProjection === null ? worldAtlasSnapshot : null}
           overviewSubtitle=${`기억 ${world.claims.length.toLocaleString('ko-KR')}건`}
           chronologyRequest=${chronologyRequest.sequence}
           focusChronologyRecord=${chronologyRequest.focusRecord ? focusChronologyRecord : undefined}
-          onSelectView=${() => { revealLinkedChange.current = false }}
           worldSelection=${{ claimId: selectedClaimId, onChange: selectWorldClaim, onReveal: openGraphClaim,
             onCopyClaim: world?.ledgerState === 'available' ? copyClaimLink : undefined,
             context: selectionContext, inspectorDates: claimDates, replacementRoute,
@@ -1454,12 +1320,12 @@ export function MemoryTab(props: WorkspaceViewProps) {
               reveal: () => replyContextRef.current?.focus(),
             } : undefined }}
           matrixPane=${() => html`
-            <${WorldMemoryHistoryCoverage} coverage=${diffData?.historyCoverage} />
+            <${WorldMemoryHistoryCoverage} chronology=${chronology} />
             ${changedClaimIds !== null ? html`
               <${WorldMemoryRelationMatrix} key=${epoch} layout=${fullWorldGraph} changedClaimIds=${changedClaimIds}
                 window=${activeWin} position=${browsePosition.matrix}
                 selectedClaimId=${selectedClaimId} onSelectClaim=${selectWorldClaim} />
-            ` : html`<p className="wc-empty" role="status">${chronologyStatus === 'loading'
+            ` : html`<p className="wc-empty" role="status">${historyStatus === 'loading'
               ? '이 기간의 변경 기록을 불러오는 중입니다.' : '이 기간의 변경 기록을 확인할 수 없습니다.'}</p>`}
           `}
           categoryPane=${world && html`
@@ -1517,7 +1383,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
       ${!worldGraphLayout && renderReplyRail()}
       ${!worldGraphLayout && chronologyPane}
 
-      ${(world || diffData) && html`
+      ${(world || diff) && html`
         <div className="ov-kpis wm-totals">
           ${world && html`
             <div className="ov-kpi">
@@ -1529,20 +1395,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
               <div className=${conflictCount === null ? 'ov-kpi-v' : conflictCount > 0 ? 'ov-kpi-v warn' : 'ov-kpi-v ok'}>${conflictCount ?? '—'}</div>
             </div>
           `}
-          <div className="ov-kpi">
-            <div className="ov-kpi-k">바뀐 기억 · ${period}</div>
-            <div className="ov-kpi-v kn-kpi-compact">
-              ${formatObserved(diffObs, diff => `+${diff.counts.added} / ~${diff.counts.updated} / -${diff.counts.retracted}`)}
-            </div>
-          </div>
-          <div className="ov-kpi">
-            <div className="ov-kpi-k">꺼내 쓴 정도 (최근·자주/가끔/뜸하게/안 씀)</div>
-            <div className="ov-kpi-v kn-kpi-compact">
-              ${formatObserved(diffObs, ({ retrievalHeat }) => retrievalHeat
-                ? `${retrievalHeat.hot}/${retrievalHeat.warm}/${retrievalHeat.cold}/${retrievalHeat.neverRetrieved}`
-                : '기록을 다 읽지 못함')}
-            </div>
-          </div>
+          <${WorldMemoryDiffTotals} diff=${diff} period=${period} status=${historyStatus} />
           ${world?.worldMvcc && html`
             <div className="ov-kpi">
               <div className="ov-kpi-k">판 번호 · 관계 수</div>
@@ -1554,18 +1407,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
         </div>
       `}
 
-      ${diffData && html`<${UPlotChart}
-          id="world-memory-flow"
-          title=${`기억이 늘고 준 흐름 · ${period}`}
-          subtitle=${!hasFlowTotal && flowChartData[0].length > 0 && html`<span className="kn-sub-id">구간 끝 수량을 확인할 수 없어 증감만 표시합니다.</span>`}
-          data=${flowChartData}
-          series=${hasFlowTotal ? MEMORY_FLOW_SERIES : MEMORY_FLOW_SERIES.slice(0, 2)}
-          height=${210}
-          brushRange=${brushRange}
-          onBrushRange=${setBrushRange}
-          brushHint="드래그 범위 필터 · 핀치 확대 · 좌우 스와이프"
-          emptyLabel="선택한 기간 내 메모리 변동 틱이 없습니다."
-      />`}
+      ${diff && html`<${WorldMemoryDiffFlow} diff=${diff} period=${period} brushRange=${brushRange} onBrushRange=${setBrushRange} />`}
 
       ${world && html`
         <section className="kn-section" aria-label="브리핑">
@@ -1682,72 +1524,8 @@ export function MemoryTab(props: WorkspaceViewProps) {
         `}
 
         ${visibleSection === 'diff' && html`
-          <section className="kn-section" aria-label="시간별 기억 변화">
-            <div className="kn-toolbar">
-              <div className="kn-chips" role="group" aria-label="변경 유형">
-                <button type="button" className="btn-ghost btn-sm" aria-pressed=${diffSubTab === 'added'} onClick=${() => setDiffSubTab('added')}>
-                  추가 <span className="kn-count">${diffData ? diffData.counts.added : '—'}</span>
-                </button>
-                <button type="button" className="btn-ghost btn-sm" aria-pressed=${diffSubTab === 'updated'} onClick=${() => setDiffSubTab('updated')}>
-                  수정 <span className="kn-count">${diffData ? diffData.counts.updated : '—'}</span>
-                </button>
-                <button type="button" className="btn-ghost btn-sm" aria-pressed=${diffSubTab === 'retracted'} onClick=${() => setDiffSubTab('retracted')}>
-                  철회 <span className="kn-count">${diffData ? diffData.counts.retracted : '—'}</span>
-                </button>
-              </div>
-              ${diffData && (diffData.counts.incompleteBatches > 0 || diffData.counts.abortedBatches > 0) && html`
-                <span className="kn-badge kn-badge--warn">
-                  미완료: ${diffData.counts.incompleteBatches} · 중단: ${diffData.counts.abortedBatches}
-                </span>
-              `}
-            </div>
-            ${brushRange && html`
-              <div className="mg-brush-banner" role="status">
-                <span>차트 선택 범위 필터: <strong className="mono">${formatBrushRangeLabel(brushRange)}</strong> (${activeDiffEntries.length}건)</span>
-                <button type="button" className="mg-zoom-btn" onClick=${() => setBrushRange(null)}>필터 해제</button>
-              </div>
-            `}
-            ${diffData !== null && (activeDiffEntries.length === 0
-              ? html`<span className="dtable-absent">${period} 동안 ${diffSubTab === 'added' ? '추가된' : diffSubTab === 'updated' ? '수정된' : '철회된'} 항목이 없습니다.</span>`
-              : activeDiffEntries.map((item) => html`
-                  <details key=${item.key} className="ap-disclosure" data-testid="memory-diff-entry">
-                    <summary className="ap-disclosure-trigger">
-                      <span className="kn-diff-summary-text">${item.summary}</span>
-                      <span className="kn-chips">
-                        ${item.authorKeeper && html`<${KeeperBadge} id=${item.authorKeeper} />`}
-                        ${item.seq !== null && html`<span className="mono kn-sub-id">#${item.seq}</span>`}
-                        <span className="mono kn-sub-id">변경 전/후</span>
-                      </span>
-                    </summary>
-                    <div className="ap-disclosure-body mg-diff-card">
-                      <div className="mg-diff-head">
-                        <span className="mono">${item.factId ?? item.key}</span>
-                        ${item.recordedAt && html`<span className="mono">${item.recordedAt}</span>`}
-                      </div>
-                      <div className="mg-diff-grid">
-                        ${item.beforeText && html`
-                          <div className="mg-diff-pane mg-diff-pane--before">
-                            <span className="mg-diff-label">변경 전</span>
-                            <p className="mg-diff-text">${item.beforeText}</p>
-                          </div>
-                        `}
-                        ${item.afterText && html`
-                          <div className="mg-diff-pane mg-diff-pane--after">
-                            <span className="mg-diff-label">변경 후</span>
-                            <p className="mg-diff-text">${item.afterText}</p>
-                          </div>
-                        `}
-                      </div>
-                      <details className="ap-disclosure mg-diff-raw">
-                        <summary className="ap-disclosure-trigger">원본 JSON</summary>
-                        <div className="ap-disclosure-body">
-                          <${StructuredPayloadView} value=${item.rawJson} defaultCollapsed=${false} testId="memory-diff-payload" />
-                        </div>
-                      </details>
-                    </div>
-                  </details>
-                `))}
-          </section>
+          <${WorldMemoryDiffChanges} diff=${diff} period=${period} kind=${diffKind} onKind=${setDiffKind}
+            brushRange=${brushRange} onClearBrush=${() => setBrushRange(null)} />
         `}
 
         ${world && visibleSection === 'writers' && html`
@@ -1875,7 +1653,10 @@ export function MemoryTab(props: WorkspaceViewProps) {
       <${ReadState}
         reads=${[
           { label: '공유 기억', observation: worldObs, late: worldLate },
-          { label: `${period} 변경 기록`, observation: diffObs, late: diffLate },
+          {
+            label: `${period} 변경 기록`, observation: diffObs, late: diffLate,
+            retained: diffObs.kind !== 'value' && diffOpening.kind === 'readable',
+          },
         ]}
         onReread=${() => rereadWithRequests('manual')}
       />

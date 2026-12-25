@@ -554,7 +554,7 @@ test('a silent room leave cannot hold disconnect after controller release', asyn
   assert.equal(completed, true, 'presence cleanup must not hold local disconnect');
   await disconnected;
   assert.equal(storage.get('masc.play.invite'), undefined);
-  assert.match(page.get('turn').textContent, /연결을 끊/);
+  assert.match(page.get('turn').textContent, /연결을 끊었/);
   page.navigateFragment('#fixture-token');
   assert.equal(page.reloads, 1, 'the disconnected tab can reopen its original invitation');
 });
@@ -1310,7 +1310,7 @@ test('disconnect releases its own controller before forgetting the credential', 
   release();
   await disconnected;
   assert.equal(storage.size, 0);
-  assert.match(page.get('turn').textContent, /연결을 끊/);
+  assert.match(page.get('turn').textContent, /연결을 끊었/);
 });
 
 test('a spectator disconnects without releasing another participant', async () => {
@@ -2396,7 +2396,7 @@ for (const [name, receipt, remaining] of [
       ['/api/v1/dos/type', '/api/v1/play/session']);
     finishProjection(response(seat));
     await page.settle();
-    assert.match(page.get('turn').textContent, /연결을 끊/);
+    assert.match(page.get('turn').textContent, /연결을 끊었/);
     assert.equal(page.padButton.disabled, true, 'late projection cannot revive ended controls');
     assert.equal(storage.size, 0);
   });

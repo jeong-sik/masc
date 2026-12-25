@@ -60,7 +60,7 @@ let auth_keepers ~now
           (Some
              ( Model.Toast_warning
              , Say.make
-                 ~ko:"개인 Keeper 관리 권한이 부족합니다 (HTTP 403)"
+                 ~ko:"개인 Keeper 관리 권한이 부족합니다 (HTTP 403 — PAT에 read_state, manage_own_keeper 권한 필요)"
                  ~en:"Personal keeper access denied (HTTP 403) — PAT needs read_state and manage_own_keeper scopes"
              ))
         err m

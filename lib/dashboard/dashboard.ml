@@ -68,7 +68,7 @@ let format_librarian_status ~config_state ~failures_since_start =
     | Invalid -> "INVALID"
   in
   Printf.sprintf
-    "%s (failures: %d)"
+    "%s (failures since start: %d)"
     config_label
     failures_since_start
 ;;

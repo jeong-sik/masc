@@ -54,7 +54,7 @@ module Common = struct
   let cancel = make ~ko:"취소" ~en:"Cancel"
   let close = make ~ko:"닫기" ~en:"Close"
   let reset_default = make ~ko:"기본값 복원" ~en:"Reset to default"
-  let removed = make ~ko:"제거됨" ~en:"Removed"
+  let removed = make ~ko:"제거 예정" ~en:"Pending removal"
 
   let keys_summary n =
     make ~ko:(Printf.sprintf "{%d키}" n) ~en:(Printf.sprintf "{%d keys}" n)

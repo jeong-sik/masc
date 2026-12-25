@@ -1195,7 +1195,8 @@ let render_settings_tree_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
               ignore
                 (Cell_grid.put_text ~clip:row_r grid ~x:left_x ~y:py
                    ~style:title_st
-                   (Grapheme.truncate_to_width ~max_width:max_w sec.title));
+                   (Grapheme.truncate_to_width ~max_width:max_w
+                      (Say.resolve lang (Config_store.section_title_say sec))));
             if rw > 0 && right_edge - rw > left_x then
               ignore
                 (Cell_grid.put_text ~clip:row_r grid ~x:(right_edge - rw) ~y:py
@@ -1489,7 +1490,7 @@ let render_settings_inspector_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
       match Config_store.selected_section model.config with
       | Some sec ->
           {
-            title = Say.literal sec.title;
+            title = Config_store.section_title_say sec;
             canonical_prefix = Some sec.subtitle;
             provenance =
               section_base_provenance ~target:model.config.target sec;
@@ -1836,7 +1837,7 @@ let render_settings grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           let crumb_r = Rect.make ~x:body_r.x ~y:body_r.y ~w:body_r.w ~h:1 in
           let sec_title =
             match Config_store.selected_section model.config with
-            | Some s -> s.title
+            | Some s -> Say.resolve lang (Config_store.section_title_say s)
             | None ->
                 Say.resolve lang (Nav.settings_tab_label model.config.active_tab)
           in

@@ -183,6 +183,9 @@ val apply_patch_response :
 val apply_patch_error :
   ?target:Wire_config.config_target -> dry_run:bool -> string -> t -> t
 
+val section_title_say : settings_tree_section -> Say.t
+(** Localized display title for a settings tree section. *)
+
 val tree_sections : t -> settings_tree_section list
 (** The loaded fields in groups, by the server's entity or by table, filtered
     live by [search_query]. *)

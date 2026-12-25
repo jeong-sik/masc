@@ -76,7 +76,7 @@ let disconnected ?problem t = { t with connection = Disconnected { problem; serv
 let connect t ~server_text ~credential =
   let stay problem = ({ t with connection = Disconnected { problem = Some problem; server_text } }, []) in
   match Settings.parse_server (String.trim server_text) with
-  | Error _ -> stay "서버 주소를 읽지 못했어요."
+  | Error _ -> stay "서버 주소를 읽지 못했습니다."
   | Ok server -> (
     let save credential = (t, [ Worker.Connect { server; credential } ]) in
     match Settings.parse_credential credential with
@@ -193,9 +193,9 @@ let proven t =
 
 let unreadable_text ({ name; problem } : Operation_store.unreadable) =
   match problem with
-  | Not_a_record message -> Printf.sprintf "%s(기록 모양이 아니에요: %s)" name message
-  | Under_another_name request_id -> Printf.sprintf "%s(다른 이름에 든 %s 의 기록이에요)" name request_id
-  | Not_read message -> Printf.sprintf "%s(읽지 못했어요: %s)" name message
+  | Not_a_record message -> Printf.sprintf "%s(기록 형식이 아닙니다: %s)" name message
+  | Under_another_name request_id -> Printf.sprintf "%s(다른 이름에 든 %s의 기록입니다)" name request_id
+  | Not_read message -> Printf.sprintf "%s(읽지 못했습니다: %s)" name message
 
 (* The scope's desk, opened on its first connect. What its chats asked for
    meanwhile goes now, and its saved records are read again, so a message
@@ -212,7 +212,7 @@ let connected t ~settings ~after_refusal (connection : Worker.connection) =
 
 let saved_records t scope = function
   | Error message ->
-    (set_desk t { (desk_of t scope) with notice = Some (Printf.sprintf "저장된 메시지 기록을 읽지 못했어요: %s" message) }, [])
+    (set_desk t { (desk_of t scope) with notice = Some (Printf.sprintf "저장된 메시지 기록을 읽지 못했습니다: %s" message) }, [])
   | Ok (loaded : Operation_store.loaded) ->
     let desk = desk_of t scope in
     let desk =
@@ -223,7 +223,7 @@ let saved_records t scope = function
           desk with
           notice =
             Some
-              (Printf.sprintf "읽지 못한 메시지 기록 %d개는 그대로 두었어요: %s" (List.length unreadable)
+              (Printf.sprintf "읽지 못한 메시지 기록 %d개는 그대로 두었습니다: %s" (List.length unreadable)
                  (String.concat ", " (List.map unreadable_text unreadable)));
         }
     in
@@ -267,11 +267,11 @@ let answer t (answer : Worker.answer) =
       | Bad_credential { server; problem = Blank_workspace | Blank_token } -> (None, Uri.to_string server)
       | Bad_credential { server; problem = Relative_workspace _ as problem } ->
         (Some (Notice_text.credential_problem problem), Uri.to_string server)
-      | Bad_server text -> (Some (Printf.sprintf "저장된 서버 주소 %S 를 읽지 못했어요." text), default_server)
-      | Unreadable message -> (Some (Printf.sprintf "설정 파일을 읽지 못했어요: %s" message), default_server)
+      | Bad_server text -> (Some (Printf.sprintf "저장된 서버 주소 %S를 읽지 못했습니다." text), default_server)
+      | Unreadable message -> (Some (Printf.sprintf "설정 파일을 읽지 못했습니다: %s" message), default_server)
     in
     ({ t with connection = Disconnected { problem; server_text } }, [])
-  | Settings_saved (Error message) -> (disconnected ~problem:(Printf.sprintf "설정을 저장하지 못했어요: %s" message) t, [])
+  | Settings_saved (Error message) -> (disconnected ~problem:(Printf.sprintf "설정을 저장하지 못했습니다: %s" message) t, [])
   | Identified { settings; result } -> (
     match t.connection with
     | Identifying { settings = asked; after_refusal } when Settings.same asked settings -> (

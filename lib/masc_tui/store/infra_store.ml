@@ -354,6 +354,11 @@ let indexed_sandbox ~keeper t =
 
 let fleet_sandbox_for ~keeper t = Option.map snd (indexed_sandbox ~keeper t)
 
+let ssh_binding_ko_search_term = function
+  | Sandboxes_graphql_t.Sb_unbound -> "미연결"
+  | Sandboxes_graphql_t.Sb_endpoint_unknown -> "엔드포인트 모름"
+  | Sandboxes_graphql_t.Sb_catalog_unavailable -> "목록 조회 불가"
+
 let reported_search_haystack = function
   | Wire_infra.Sandbox_microvm g -> g.keeper ^ " " ^ g.guest_name ^ " " ^ g.backend
   | Wire_infra.Sandbox_ssh_keeper { pool = p; session = ks } ->
@@ -361,6 +366,7 @@ let reported_search_haystack = function
                          Wire_keepers_roster.sandbox_profile_label Profile_remote_ssh]
   | Wire_infra.Sandbox_ssh_unbound u ->
       String.concat " " [u.keeper; u.backend; "ssh"; Wire_infra.ssh_binding_name u.binding_state;
+                         ssh_binding_ko_search_term u.binding_state;
                          Option.value ~default:"" u.remote_endpoint]
   | Wire_infra.Sandbox_docker d -> d.keeper ^ " " ^ d.backend ^ " docker"
 

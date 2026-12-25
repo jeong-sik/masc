@@ -370,11 +370,11 @@ let goal_action_on_approve ~now (m : Model.t) (g : Wire_goals.goal) =
           ( Model.with_toast ~now ~level:Model.Toast_warning
               (Say.make
                  ~ko:
-                   "완료 확정에는 서버 발급 증명(criterion_revision / 워크스페이스 \
-                    / 런타임 인스턴스)이 필요합니다"
+                   "완료 확정에는 서버 발급 증명(기준 리비전 / 작업 공간 / \
+                    런타임 인스턴스)이 필요합니다"
                  ~en:
                    "Goal confirmation requires loaded server identity \
-                    (criterion_revision / workspace / runtime instance)")
+                    (criterion revision / workspace / runtime instance)")
               m
           , [] ))
   | Wire_goals.Executing ->

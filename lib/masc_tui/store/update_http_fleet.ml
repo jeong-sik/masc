@@ -242,7 +242,7 @@ let turn_interrupt ~now ~keeper ~(target : Cmd.keeper_turn_interrupt_target)
             ( m
             , Model.Toast_info
             , Say.make
-                ~ko:("대기 요청 일시 정지됨: " ^ keeper)
+                ~ko:("대기 요청 일시정지됨: " ^ keeper)
                 ~en:("Pending admission paused: " ^ keeper) )
           else
             let detail = Option.value resp.reason ~default:"not_signalled" in

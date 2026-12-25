@@ -352,7 +352,7 @@ let wiki_lint_kind_say = function
   | Wire_wiki.Unsupported_link ->
       Say.make ~ko:"지원하지 않는 링크" ~en:"Unsupported link"
   | Wire_wiki.Broken_media_embed ->
-      Say.make ~ko:"없는 그림 임베드" ~en:"Missing image embed"
+      Say.make ~ko:"없는 이미지 임베드" ~en:"Missing image embed"
   | Wire_wiki.Broken_wiki_embed ->
       Say.make ~ko:"없는 문서 임베드" ~en:"Missing page embed"
   | Wire_wiki.Broken_artifact_embed ->

@@ -186,7 +186,7 @@ let roster_markup name status =
   let status, color =
     match status with
     | "active" -> "활성", "#92e5c4"
-    | "paused" -> "일시 정지", "#f0c88d"
+    | "paused" -> "일시정지", "#f0c88d"
     | _ -> status, "#b9c6dc"
   in
   Printf.sprintf "<span foreground=\"#ffffff\" weight=\"semibold\">%s</span>\n<span size=\"small\" foreground=\"%s\">%s</span>"
@@ -258,8 +258,8 @@ let draw_chat t app =
 let window_notice app =
   let connection =
     match App_screen.connection app with
-    | Identifying _ -> Some "서버에 연결하고 있어요."
-    | Unidentified { failure; _ } -> Some ("연결 확인 · " ^ Notice_text.identify_failure failure ^ " 새로고침으로 다시 해 보세요.")
+    | Identifying _ -> Some "서버에 연결하고 있습니다."
+    | Unidentified { failure; _ } -> Some ("연결 확인 · " ^ Notice_text.identify_failure failure ^ " 새로고침으로 다시 시도해 주세요.")
     | Loading | Disconnected _ | Connected _ -> None
   in
   let roster =

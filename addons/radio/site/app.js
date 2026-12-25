@@ -1592,14 +1592,14 @@
     if (seq !== discoverSeq) return;
     const ctrl = new AbortController();
     discovering = { query: q, controller: ctrl };
-    searchStatus(requestText("Searching…", "곡을 찾고 있어요…"));
+    searchStatus(requestText("Searching…", "곡을 찾고 있습니다…"));
     try {
       const data = await fetchJson(`/discover?q=${encodeURIComponent(q)}&limit=6`, ctrl.signal);
       if (seq !== discoverSeq) return;
       if (!Array.isArray(data.items)) throw new Error("Invalid discovery response");
       if (!data.items.length) {
         searchStatus(requestText("No matches. Try the artist or paste a music link.",
-          "검색 결과가 없어요. 가수 이름으로 찾거나 음악 링크를 붙여 넣어 보세요."));
+          "검색 결과가 없습니다. 가수 이름으로 찾거나 음악 링크를 붙여 넣어 보세요."));
         return;
       }
       for (const item of data.items) {
@@ -1623,7 +1623,7 @@
     } catch (err) {
       if (seq !== discoverSeq) return;
       searchStatus(err.status === 429
-        ? requestText("Too many searches. Try again in a minute.", "검색이 많아 잠시 쉬고 있어요. 1분 뒤 다시 시도해 주세요.")
+        ? requestText("Too many searches. Try again in a minute.", "검색이 많아 잠시 쉬고 있습니다. 1분 뒤 다시 시도해 주세요.")
         : requestText("Search failed. Try again or send the title directly.", "검색에 실패했습니다. 다시 검색하거나 곡명으로 신청해 주세요."), "error");
     } finally {
       if (discovering?.controller === ctrl) discovering = null;

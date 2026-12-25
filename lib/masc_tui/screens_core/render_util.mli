@@ -33,6 +33,8 @@ val sandbox_status : lang:Say.lang -> Infra_store.sandbox_row -> sandbox_status
 
 val guest_presence_label : lang:Say.lang -> Wire_infra.guest_presence -> string
 
+val ssh_binding_label : lang:Say.lang -> Wire_infra.ssh_binding_state -> string
+
 val sandbox_socket : lang:Say.lang -> Wire_infra.socket_status -> Glyph.t * Theme.status_token * string
 
 val draw_sandbox_detail_notice :

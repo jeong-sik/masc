@@ -117,7 +117,7 @@ export function mountStudio(host, bridge) {
         <button data-el="startImport">파일에서 열기</button>
       </div>
       <section class="ms-start-library"><h3>저장한 프로젝트</h3><p data-el="recentStatus" role="status" hidden></p>
-        <div data-el="recent"></div><button data-el="retryLibrary" hidden>목록 다시 읽기</button></section>
+        <div data-el="recent"></div><button data-el="retryLibrary" hidden>목록 다시 불러오기</button></section>
     </div>
     <section class="ms-cpr" data-el="inspect" hidden aria-label="Cubase 프로젝트">
       <header><div><h3 data-el="cprTitle"></h3><p data-el="cprInfo"></p></div>
@@ -1150,7 +1150,7 @@ export function mountStudio(host, bridge) {
     }
   }
   function discard() {
-    return !song || !dirty() || window.confirm('저장하지 않은 편집을 버리고 열까요?')
+    return !song || !dirty() || window.confirm('저장하지 않은 편집을 버리고 여시겠습니까?')
   }
   function libraryStatus(text, failed = false) {
     for (const el of [ui.libraryStatus, ui.recentStatus]) {
@@ -1420,7 +1420,7 @@ export function mountStudio(host, bridge) {
     if (!active() || cubaseFile !== file) return
     const cubase = projects.filter(p => p.kind === 'cubase')
     file.target = cubase.find(p => p.sourceName === file.name) ?? cubase.find(p => p.title === title) ?? null
-    ui.cprLibrary.textContent = file.target ? `'${file.target.title}' 의 새 revision 으로 넣기` : '라이브러리에 넣기'
+    ui.cprLibrary.textContent = file.target ? `'${file.target.title}'의 새 리비전으로 넣기` : '라이브러리에 넣기'
     ui.cprLibrary.hidden = false
     ui.cprLibraryNew.hidden = !file.target
   }
@@ -1429,7 +1429,7 @@ export function mountStudio(host, bridge) {
     if (asNew || !file.target) return open({ op: 'import', name: file.name, data })
     // A new revision replaces the open draft, so unsaved edits are saved first.
     if ((song?.id === file.target.id && dirty()) || bridge.recall(file.target.id)?.draft) {
-      throw new Error(`'${file.target.title}' 에 저장하지 않은 편집이 있습니다. 저장하거나 되돌린 뒤 다시 넣으세요.`)
+      throw new Error(`'${file.target.title}'에 저장하지 않은 편집이 있습니다. 저장하거나 되돌린 뒤 다시 넣으세요.`)
     }
     const { revision } = await bridge.command({ op: 'open', id: file.target.id })
     return open({ op: 'reimport', id: file.target.id, revision, name: file.name, data })

@@ -253,7 +253,7 @@ let silent settings (spec : spec) ~account ~message ~detail why =
            ~en:"Did not respond within 2 minutes. It may be busy with another request.")
   | Tools_unused ->
       because
-        ~short:(Say.make ~ko:"도구 미지원" ~en:"tool call failed")
+        ~short:(Say.make ~ko:"도구 호출 실패" ~en:"tool call failed")
         (tell
            ~ko:"응답은 왔지만 도구를 호출하지 못했습니다. Keeper 용도로 사용하기 어렵습니다."
            ~en:"Responded, but failed to call tools. Not suitable for Keepers.")

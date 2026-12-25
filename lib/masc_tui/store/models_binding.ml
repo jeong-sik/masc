@@ -61,7 +61,7 @@ let remove_order (settings : Wire_models.t) name =
         (Say.make
            ~ko:
              (Printf.sprintf
-                "%s에서도 이 순서를 사용합니다. 설정의 「Keeper · 조직」 아래 Panel Deliberation에서 먼저 변경하세요."
+                "%s에서도 이 순서를 사용합니다. 설정의 「Keeper · 조직」 아래 「패널 심의」에서 먼저 변경하세요."
                 seats.ko)
            ~en:
              (Printf.sprintf

@@ -85,7 +85,7 @@ let draw_instances ~(model : Model.t) ~cache
                header = Say.make ~ko:"단계" ~en:"Phase";
                priority = 1;
                min_width = 5;
-               max_width = Some 7;
+               max_width = Some 9;
                weight = 1;
                align = Table.Left;
              };

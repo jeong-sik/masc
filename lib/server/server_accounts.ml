@@ -487,13 +487,14 @@ let run
   let clock = Eio.Stdenv.clock env in
   let net = Eio.Stdenv.net env in
   let base_path = M.multi_account_base_path multi_account in
+  let now_ms () = int_of_float (Eio.Time.now clock *. ms_per_second) in
   let* http_mode = http_mode () in
   let* changes = access_change_ring () in
   let* zone =
     Result.map_error
       (fun error -> Zone_not_opened error)
       (Authz_zone.open_at_start
-         ~now_ms:(fun () -> int_of_float (Eio.Time.now clock *. ms_per_second))
+         ~now_ms
          ~changes:(Some changes)
          ~log_path:(Authz_log.path_of_base_path ~base_path)
          ~store_path:(M.multi_account_external_store multi_account))
@@ -533,6 +534,7 @@ let run
   let engine_ready, engine_became_ready = Eio.Promise.create () in
   let build_table ~transport_sw =
     Table.make
+      ~seen:(Server_credential_use.note ~zone ~now_ms)
       (register
          ?person_keeper_routes
          ?dashboard_state
@@ -692,6 +694,7 @@ let run
         Eio.Promise.resolve engine_became_ready ());
       record_port ~base_path config;
       Rate_limit.start_global_cleanup_loop ~sw ~clock;
+      Server_credential_use.start ~sw ~clock ~base_path ~now_ms zone;
       Server_stopped_work.start ~sw ~env ~zone ~base_path;
       Log.Server.info
         "the account server of the multi-account installation listens on %s:%d (https port %s); it \

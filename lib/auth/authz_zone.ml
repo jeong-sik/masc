@@ -124,6 +124,7 @@ type t =
   ; now_ms : unit -> int
   ; current : snapshot Atomic.t
   ; probe : H.Probe.t Atomic.t
+  ; uses : Authz_credential_use.t
   }
 
 type open_error =
@@ -174,6 +175,7 @@ let open_files ~now_ms ~changes ~log_path ~store_path =
             ; now_ms
             ; current = Atomic.make { state = replay.state; head = replay.head; changes = replay.changes }
             ; probe = Atomic.make replay.probe
+            ; uses = Authz_credential_use.create ()
             }))
 ;;
 
@@ -191,6 +193,7 @@ let open_at_start ~now_ms ~changes ~log_path ~store_path =
 ;;
 
 let snapshot t = Atomic.get t.current
+let uses t = t.uses
 
 type uncertain =
   | Log_is_stopped of L.stop
@@ -610,6 +613,7 @@ let install ~now_ms ~log ~store draft =
         ; now_ms
         ; current = Atomic.make { state = replay.state; head; changes = None }
         ; probe = Atomic.make replay.probe
+        ; uses = Authz_credential_use.create ()
         }
       in
       in_zone t draft store_writer log_writer head (abort_settlement aborted)

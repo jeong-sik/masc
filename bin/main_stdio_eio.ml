@@ -168,6 +168,7 @@ let run_cmd cli_base_path =
        "[FATAL] stdio keeper boot validation failed: %s"
        (Server_accounts.refusal_to_string refusal);
      exit 1);
+  Server_credential_use.start ~sw ~clock ~base_path ~now_ms zone;
   Server_startup_state.reset ();
   Server_startup_state.mark_blocking ();
   (* A CLI starts on an account only by the access the

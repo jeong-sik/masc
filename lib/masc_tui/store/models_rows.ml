@@ -86,36 +86,17 @@ let followers (settings : Wire_models.t) name =
     go_by_default settings
   else []
 
-type idle = No_limit | No_model | No_able_account | Nobody_now
-
-let idle (settings : Wire_models.t) (job : job) =
-  let default_answers =
-    List.exists
-      (fun (o : order) ->
-        Option.equal String.equal settings.default_order (Some o.name)
-        && Option.is_some o.answers_now)
-      settings.orders
-  in
-  if not job.enabled then None
-  else
-    match job.lacks, job.steps, job.answers_now with
-    | Some Output_limit, _, _ -> Some No_limit
-    | Some Model, _, _ -> Some No_model
-    | (Some Able_account | None), _, _ when Option.is_some (halt settings) -> None
-    | Some Able_account, _, _ -> Some No_able_account
-    | None, Own _, None -> Some Nobody_now
-    | None, Followed _, None when default_answers -> Some Nobody_now
-    | None, (Own _ | Followed _), (Some _ | None) | None, No_steps, _ -> None
-
 type work = Internal of job | Image_seat of media
 type jobs = { waiting : job list; asking : work list; quiet : work list }
 
-let asks settings work =
+let asks work =
   let is_passed_over (s : step) = Option.is_some s.refusal in
   match work with
   | Internal job ->
-      Option.is_some (idle settings job)
-      || (job.enabled && List.exists is_passed_over (Models_edit.own_steps job))
+      job.enabled
+      && (Option.is_some job.lacks
+         || Option.is_none job.answers_now
+         || List.exists is_passed_over (Models_edit.own_steps job))
   | Image_seat { step; _ } -> Option.fold ~none:false ~some:is_passed_over step
 
 let jobs (settings : Wire_models.t) =
@@ -126,7 +107,7 @@ let jobs (settings : Wire_models.t) =
   in
   let waiting, shown = List.partition waits settings.jobs in
   let asking, quiet =
-    List.partition (asks settings)
+    List.partition asks
       (List.map (fun job -> Internal job) shown
       @ List.map (fun media -> Image_seat media) settings.media)
   in

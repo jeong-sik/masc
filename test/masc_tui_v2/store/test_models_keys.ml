@@ -271,16 +271,29 @@ let test_a_job_that_needs_nothing_is_folded () =
   let settings =
     { Fixture.settings with jobs = List.map change Fixture.settings.jobs }
   in
-  let job_of (row : Models_rows.t) = match row with Job name -> Some name | _ -> None in
+  let in_sight settings =
+    let job_of (row : Models_rows.t) = match row with Job name -> Some name | _ -> None in
+    List.filter_map job_of (Models_store.rows (opened settings))
+  in
   Alcotest.(check (list string)) "a person sees those that ask for one" [ stuck; passed_over ]
-    (List.filter_map job_of (Models_store.rows (opened settings)));
+    (in_sight settings);
   let well = read { Fixture.settings with revision = "r2" } (on (Line (Job stuck)) settings) in
   Alcotest.(check bool) "one that is put right stays under the cursor" true
     (well.place.row = Some (Job stuck));
   let follows = "workspace_memory_curator" in
   let led = on (Number { owner = In_job follows; step = 0 }) Fixture.settings in
   Alcotest.(check bool) "and a refusal still leads to one that is folded" true
-    (led.place.row = Some (Follows_default follows))
+    (led.place.row = Some (Follows_default follows));
+  let nobody_does (j : job) = { j with answers_now = None } in
+  let jobs = List.map nobody_does Fixture.settings.jobs in
+  let on_now =
+    List.filter_map (fun (j : job) -> if j.enabled then Some j.name else None) jobs
+  in
+  let orders = List.map (fun (o : order) -> { o with answers_now = None }) Fixture.settings.orders in
+  Alcotest.(check (list string)) "nor is one folded when its order does not answer either" on_now
+    (in_sight { Fixture.settings with jobs; orders });
+  Alcotest.(check (list string)) "or while the server runs no settings" on_now
+    (in_sight { Fixture.settings with jobs; file = Rejected "no such effort" })
 
 let test_down_reaches_every_line () =
   let store = opened Fixture.settings in

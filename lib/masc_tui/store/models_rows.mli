@@ -75,6 +75,23 @@ val go_by_default : Wire_models.t -> job list
 val followers : Wire_models.t -> string -> job list
 (** Those jobs, when this order is the default. *)
 
+(** What MASC calls behind the scenes. *)
+type work =
+  | Internal of job
+  | Image_seat of media
+
+type jobs = {
+  waiting : job list;
+      (** Before the first order: the jobs without a model. It brings them one, and
+          there is nothing else to do about them, so nobody can stand on them. *)
+  asking : work list;
+      (** On, and nobody does it now or the server goes past one of its steps. Where
+          the job itself does not say why, the default order or the headline does. *)
+  quiet : work list;  (** The rest. A person has nothing to do about them. *)
+}
+
+val jobs : Wire_models.t -> jobs
+
 val is_awaited : Wire_models.t -> string -> bool
 (** Whether the turn of some Keeper comes to this order: of one that walks it, or
     from an order where nobody is ready. *)
@@ -87,33 +104,6 @@ type halt =
 
 val halt : Wire_models.t -> halt option
 (** [None] while the server runs some settings. *)
-
-(** Why nobody does a job that is on. *)
-type idle =
-  | No_limit  (** On how long its answers may be. *)
-  | No_model
-  | No_able_account
-  | Nobody_now  (** The accounts it calls rest, or a person has to see to them. *)
-
-val idle : Wire_models.t -> job -> idle option
-(** [None] for a job that is off. When nobody in the default order answers at all,
-    that order says so, and a job that follows it does not. *)
-
-(** What MASC calls behind the scenes. *)
-type work =
-  | Internal of job
-  | Image_seat of media
-
-type jobs = {
-  waiting : job list;
-      (** Before the first order: the jobs without a model. It brings them one, and
-          there is nothing else to do about them, so nobody can stand on them. *)
-  asking : work list;
-      (** Nobody does it now, or the server goes past one of its steps. *)
-  quiet : work list;  (** The rest. A person has nothing to do about them. *)
-}
-
-val jobs : Wire_models.t -> jobs
 
 val answers_in : Wire_models.t -> order -> position option
 (** What answers the turns the order gets now. A turn that comes from another order

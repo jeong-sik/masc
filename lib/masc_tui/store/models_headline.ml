@@ -254,24 +254,33 @@ let nobody_now ~clock (job : job) =
   Say.concat ~sep:" " [ nobody; then_ ]
 
 let idle ~clock (settings : Wire_models.t) (job : job) =
-  match Models_rows.idle settings job, job.steps with
-  | None, _ -> None
-  | Some No_limit, _ ->
+  let default_answers =
+    List.exists
+      (fun (o : order) ->
+        Option.equal String.equal settings.default_order (Some o.name)
+        && Option.is_some o.answers_now)
+      settings.orders
+  in
+  match job.lacks, job.steps, job.answers_now with
+  | Some Output_limit, _, _ ->
       Some
         (Say.make ~ko:"지금은 돌지 않습니다. 답 길이 한도를 적으면 돕니다."
            ~en:"It does not run now. It will once its answers have a limit.")
-  | Some No_model, _ ->
+  | Some Model, _, _ ->
       Some
         (Say.make ~ko:"모델을 정하면 이 작업이 돌아갑니다." ~en:"It runs once it has a model.")
-  | Some No_able_account, Followed _ ->
+  | (Some Able_account | None), _, _ when Option.is_some (Models_rows.halt settings) -> None
+  | Some Able_account, Followed _, _ ->
       Some
         (Say.make ~ko:"이 순서에는 이 일을 맡을 수 있는 계정이 없습니다."
            ~en:"No account in this order can do this job.")
-  | Some No_able_account, (Own _ | No_steps) ->
+  | Some Able_account, (Own _ | No_steps), _ ->
       Some
         (Say.make ~ko:"이 일을 맡을 수 있는 계정이 없습니다."
            ~en:"No account can do this job.")
-  | Some Nobody_now, _ -> Some (nobody_now ~clock job)
+  | None, Own _, None -> Some (nobody_now ~clock job)
+  | None, Followed _, None when default_answers -> Some (nobody_now ~clock job)
+  | None, (Own _ | Followed _), (Some _ | None) | None, No_steps, _ -> None
 
 let waiting (jobs : job list) =
   match List.length jobs with

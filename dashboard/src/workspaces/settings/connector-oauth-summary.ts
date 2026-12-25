@@ -120,7 +120,7 @@ export function ConnectorOAuthSummary({
   const [filter, setFilter] = useState(() => preferred || rememberedKeeper(key))
   const [opened, inspect] = useState<{ readonly service: string; readonly keeper: string } | null>(null)
   const [query, search] = useState('')
-  if (keeperNames.length === 0 || read.kind === 'absent') return null
+  if (keeperNames.length === 0) return null
 
   // The server gives a Keeper this session may not read no row, so a listed name can be missing here.
   const options = read.kind === 'value' ? keeperNames.filter(name => read.data.byKeeper.has(name)).sort() : []
@@ -185,9 +185,10 @@ export function ConnectorOAuthSummary({
         <p className="conn-desc" role="status">등록된 서비스를 불러오는 중…</p>
       `}
 
-      ${failure && html`
+      ${(failure || read.kind === 'absent') && html`
         <div className="conn-oauth-fallback" role="status">
-          <span>${read.kind === 'value' ? RETAINED_VALUE_NOTE : '등록된 서비스를 불러오지 못했습니다'}: ${readFailureMessage(failure)}</span>
+          <span>${read.kind === 'value' ? RETAINED_VALUE_NOTE : '등록된 서비스를 불러오지 못했습니다'}${
+            failure ? `: ${readFailureMessage(failure)}` : '.'}</span>
           <${RefreshButton} label="다시 불러오기" onRefresh=${refresh} />
         </div>
       `}

@@ -343,6 +343,19 @@ describe('per-account diagnostics of the MCP services', () => {
     expect(view.getByText('Google Drive')).toBeTruthy()
   })
 
+  // The cache takes a 404 for "there is none", which is no answer about anybody's services.
+  it.each([403, 404])('says that the services could not be read when the server answers %i, and reads them on request', async status => {
+    let refused = true
+    fixture({ services: async () => refused ? Response.json({}, { status }) : undefined })
+    const view = render(cards())
+    await view.findByText(/등록된 서비스를 불러오지 못했습니다/)
+    expect(view.queryByText(/표시할 서비스가 없습니다/)).toBeNull()
+    refused = false
+    fireEvent.click(view.getByRole('button', { name: '다시 불러오기' }))
+    await view.findByText('Google Drive')
+    expect(view.queryByText(/등록된 서비스를 불러오지 못했습니다/)).toBeNull()
+  })
+
   it('keeps the list, an opened account and its check while a changed roster is read, and when that fails', async () => {
     let down = false
     let answer!: () => void

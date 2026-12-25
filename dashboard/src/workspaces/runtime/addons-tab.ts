@@ -2011,8 +2011,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
           refresh=${() => void loadAddons('manual')} showSettings=${showSettings} />
       `}
       ${canAdminAddons && detailVisible && selectionMatches && selectedModule?.installationId && selectedModule.live
-        && selectedModule.wiring?.ok && (selectedModule.wiring.value.exactOutputs.length > 0
-          || selectedModule.wiring.value.outputs.length > 0 || selectedModule.webhookOutputs.length > 0) && html`
+        && selectedModule.wiring?.ok
+        && (selectedModule.wiring.value.outputs.length > 0 || selectedModule.webhookOutputs.length > 0) && html`
         <${Suspense} fallback=${null}>
           <${AddonPatchTargets} module=${selectedModule} />
         <//>

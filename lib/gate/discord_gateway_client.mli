@@ -152,7 +152,7 @@ val set_presence : Discord_gateway_state.presence_status -> unit
 module For_testing : sig
   type 'conn transport =
     { connect : sw:Eio.Switch.t -> url:string -> 'conn
-    ; read : 'conn -> Discord_wss_connection.inbound
+    ; read : 'conn -> Wss_connection.inbound
     ; send_text : 'conn -> string -> unit
     ; close : 'conn -> unit
     ; spawn : 'conn -> (unit -> unit) -> unit

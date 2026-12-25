@@ -34,7 +34,6 @@
   discord_gateway_state
   discord_rest_client
   discord_voice_clip
-  discord_wss_connection
   slack_app
   slack_apps
   slack_gateway_state
@@ -74,22 +73,8 @@
   unix
   eio
   eio.unix
-  ; Discord Gateway WSS client.
-  ; masc owns the TLS flow (Tls_eio.client_of_flow) and hands it to the
-  ; masc-owned ws-direct client, which speaks plain Eio.Flow.two_way and so
-  ; composes with a TLS flow (no fd) directly — the impedance that made the
-  ; httpun-ws client (fd-backed) unusable here. Replaces the former
-  ; Cohttp_eio + Websocket-functor stack.
   uri
-  ca-certs
-  masc.tls_ciphers
-  tls
-  tls-eio
-  domain-name
   mtime
-  bigstringaf
-  ws-direct-core
-  ws-direct-eio
   re
   ; existing
   ; Health_status: channel health is published on the shared vocabulary, not
@@ -100,6 +85,7 @@
   masc_core
   masc.time_codec
   masc.crypto_rng
+  masc.wss_connection
   ; Create Message nonces use the shared random-id generator.
   masc.masc_random_id
   ; Voice message waveforms travel as base64 in payload_json.

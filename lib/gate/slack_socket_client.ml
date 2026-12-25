@@ -6,7 +6,7 @@
    correctness lives in the pure state machine; this module only
    translates between bytes and typed inputs/effects.
 
-   Reuses {!Discord_wss_connection}: the ws-direct+TLS transport is
+   Reuses {!Wss_connection}: the ws-direct+TLS transport is
    protocol-neutral, and Slack Socket Mode WSS URLs are the same
    [wss://host/path?query] shape as a Discord gateway URL, so we open the
    connection with the Slack-issued URL. No separate transport module is
@@ -18,7 +18,7 @@
      a fresh [apps.connections.open]. Liveness is the WebSocket's own: the
      connection pings every [ping_every_s] and a ping interval with no frame
      from Slack fails [read], which reaches the state machine as [Wss_closed]
-     ({!Discord_wss_connection.liveness}). Without it a connection left on an
+     ({!Wss_connection.liveness}). Without it a connection left on an
      address the host no longer has stays [Connected] and hears nothing.
    - [apps.connections.open]: the WSS URL is not constant. The FSM emits
      [Apps_connections_open]; this layer fetches the URL via
@@ -57,9 +57,9 @@ let log_effect level message =
    envelopes are JSON text; the peer Close surfaces as [Wss_closed]. The
    FSM owns parsing ([parse_envelope]); this just routes Ok/Error into
    [Envelope_received] / [Envelope_parse_error]. *)
-let envelope_to_input ~bot_user_id (inbound : Discord_wss_connection.inbound) =
+let envelope_to_input ~bot_user_id (inbound : Wss_connection.inbound) =
   match inbound with
-  | Discord_wss_connection.Message content -> (
+  | Wss_connection.Message content -> (
       match Yojson.Safe.from_string content with
       | exception Yojson.Json_error msg ->
         Some (Slack_gateway_state.Envelope_parse_error ("json: " ^ msg))
@@ -67,7 +67,7 @@ let envelope_to_input ~bot_user_id (inbound : Discord_wss_connection.inbound) =
         match Slack_gateway_state.parse_envelope ~bot_user_id json with
         | Ok env -> Some (Slack_gateway_state.Envelope_received env)
         | Error msg -> Some (Slack_gateway_state.Envelope_parse_error msg)))
-  | Discord_wss_connection.Closed { code; reason } ->
+  | Wss_connection.Closed { code; reason } ->
     let reason =
       Printf.sprintf "wss closed: code=%d%s" code
         (if String.equal reason "" then "" else " " ^ reason)
@@ -239,7 +239,7 @@ let next_url initial ~fetch =
 
 type 'conn transport =
   { connect : sw:Eio.Switch.t -> url:string -> 'conn
-  ; read : 'conn -> Discord_wss_connection.inbound
+  ; read : 'conn -> Wss_connection.inbound
   ; send_text : 'conn -> string -> unit
   ; close : 'conn -> unit
   ; spawn : 'conn -> (unit -> unit) -> unit
@@ -295,7 +295,7 @@ let run_with_transport
         Log.Slack.debug "stopping inactive slack gateway reader"
       else
         (* Cancellation is how this reader is stopped, not a failure to
-           report. [Discord_wss_connection.close] cancels the per-connection
+           report. [Wss_connection.close] cancels the per-connection
            [session_sw] this fiber runs on, which is what makes the blocking
            [read] raise here. By then the closer has already driven the state
            machine through [Close_wss] and cleared [conn_ref], so
@@ -495,12 +495,12 @@ let run ?initial ~sw ~env ~identity ~app_token ~ping_every_s ~reconnect_waits ~t
     let transport =
       { connect =
           (fun ~sw ~url ->
-            Discord_wss_connection.connect
-              ~liveness:(Discord_wss_connection.Ping_every ping_every_s) ~sw ~env ~url)
-      ; read = Discord_wss_connection.read
-      ; send_text = Discord_wss_connection.send_text
-      ; close = Discord_wss_connection.close
-      ; spawn = Discord_wss_connection.spawn
+            Wss_connection.connect
+              ~liveness:(Wss_connection.Ping_every ping_every_s) ~sw ~env ~url)
+      ; read = Wss_connection.read
+      ; send_text = Wss_connection.send_text
+      ; close = Wss_connection.close
+      ; spawn = Wss_connection.spawn
       }
     in
     run_with_transport ?initial ~transport
@@ -514,7 +514,7 @@ let run ?initial ~sw ~env ~identity ~app_token ~ping_every_s ~reconnect_waits ~t
 module For_testing = struct
   type nonrec 'conn transport = 'conn transport =
     { connect : sw:Eio.Switch.t -> url:string -> 'conn
-    ; read : 'conn -> Discord_wss_connection.inbound
+    ; read : 'conn -> Wss_connection.inbound
     ; send_text : 'conn -> string -> unit
     ; close : 'conn -> unit
     ; spawn : 'conn -> (unit -> unit) -> unit

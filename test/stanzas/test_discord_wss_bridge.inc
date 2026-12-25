@@ -3,6 +3,6 @@
  (modules test_discord_wss_bridge)
  (libraries
   alcotest
-  masc.gate
+  masc.wss_connection
   ws-direct-core
   bigstringaf))

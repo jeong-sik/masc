@@ -881,7 +881,7 @@ let tls_client_config_cache : Tls.Config.client option Atomic.t = Atomic.make No
    2026-08-16 — five cloud providers read as rejected while local http
    runtimes passed). Installing it at this gate — the single entrypoint
    every LLM-provider HTTPS path crosses (other subsystems with their own
-   TLS configs guard themselves: discord_wss_connection, eio_context,
+   TLS configs guard themselves: wss_connection, eio_context,
    otel) — removes the class for this package. Concurrent first calls may
    each run [use_default], which unconditionally installs a fresh
    generator; last write wins and every candidate is an independent

@@ -136,12 +136,10 @@ let validate_ports ?(allow_dynamic_ports = false) ~run_id ~installation_id ~outp
   let owner = Jack.Mod_addon {run_id;installation_id} in
   let error item reason = Printf.sprintf "webhook %S: %s" item.id reason in
   let* () = match items with
-    | [] -> Ok ()
     | item :: _ when not (is_one_segment installation_id) ->
         Error (error item (Printf.sprintf
           "the installation id %S cannot be one segment of a webhook address" installation_id))
-    | item :: _ -> Patchbay_addon_chain.validate_ref_owner ~run_id ~installation_id
-                   |> Result.map_error (error item) in
+    | [] | _ :: _ -> Ok () in
   let check_jack item result = Result.map_error (fun reasons ->
     error item (String.concat ", " (List.map Jack.jack_error_to_string reasons))) result in
   let check result item =

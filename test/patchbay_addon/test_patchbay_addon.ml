@@ -77,45 +77,46 @@ let make_lane_receipt_json
 
 let test_addon_output_refs () =
   let (act_ref : FC.payload_ref) =
-    expect_ok
-      "action ref"
-      (AC.make_action_completed_ref
-         ~run_id:"run-1"
-         ~installation_id:"judge"
-         ~action_id:"verify"
-         ~revision_digest:"sha-act-1")
+    AC.make_action_completed_ref
+      ~run_id:"run-1"
+      ~installation_id:"judge"
+      ~action_id:"verify"
+      ~revision_digest:"sha-act-1"
   in
   Alcotest.(check string) "action ref id" "run-1/judge:act:verify" act_ref.FC.id;
   Alcotest.(check bool)
     "kind is Addon_output_ref"
     true
     (FC.equal_payload_ref_kind act_ref.FC.kind FC.Addon_output_ref);
-  let (obs_ref : FC.payload_ref) =
-    expect_ok
-      "obs ref"
-      (AC.make_observation_output_ref
-         ~run_id:"run-1"
-         ~installation_id:"judge"
-         ~output_id:"verdicts"
-         ~revision_digest:"sha-obs-1")
+  let output_ref_id ~run_id ~installation_id ~output_id =
+    (AC.make_observation_output_ref
+       ~run_id
+       ~installation_id
+       ~output_id
+       ~revision_digest:"sha-obs-1")
+      .FC.id
   in
-  Alcotest.(check string) "obs ref id" "run-1/judge:verdicts" obs_ref.FC.id;
-  ignore
-    (expect_error
-       "obs output_id starting with act: rejected"
-       (AC.make_observation_output_ref
-          ~run_id:"run-1"
-          ~installation_id:"judge"
-          ~output_id:"act:verify"
-          ~revision_digest:"sha-obs-1"));
-  ignore
-    (expect_error
-       "slash in run_id rejected"
-       (AC.make_action_completed_ref
-          ~run_id:"run/1"
-          ~installation_id:"judge"
-          ~action_id:"verify"
-          ~revision_digest:"sha-1"))
+  Alcotest.(check string)
+    "obs ref id"
+    "run-1/judge:verdicts"
+    (output_ref_id ~run_id:"run-1" ~installation_id:"judge" ~output_id:"verdicts");
+  let ids =
+    act_ref.FC.id
+    :: List.map
+         (fun (run_id, installation_id, output_id) ->
+            output_ref_id ~run_id ~installation_id ~output_id)
+         [ "run-1", "judge", "act:verify"
+         ; "home", "kitchen", "radio:rows"
+         ; "home", "kitchen:radio", "rows"
+         ; "a", "b/c", "rows"
+         ; "a/b", "c", "rows"
+         ; "a", ".b%2Fc", "rows"
+         ]
+  in
+  Alcotest.(check (list string))
+    "no two outputs share a pointer"
+    (List.sort_uniq String.compare ids)
+    (List.sort String.compare ids)
 
 (* --- 2. Request ID shape & colon-free receipt path --- *)
 
@@ -153,6 +154,8 @@ let acquire_receipt
     ~masc_dir
     ~request_id
     ?(cable_id = "c-verify")
+    ?(run_id = "run-1")
+    ?(installation_id = "judge")
     ?(instance_id = "inst-a")
     ?(action_id = "verify")
     ?(subject_key = "task-7")
@@ -164,8 +167,8 @@ let acquire_receipt
     ~request_id
     ~patch_id:"p-chain"
     ~cable_id
-    ~run_id:"run-1"
-    ~installation_id:"judge"
+    ~run_id
+    ~installation_id
     ~instance_id
     ~action_id
     ~subject_key
@@ -573,6 +576,25 @@ let test_chain_receipt_lifecycle_and_recovery () =
             = (AC.Settled_pending_emit
                { outcome = AC.Action_aborted { reason = "outcome_unknown:reply lost" }; settled_at = test_now }))
      | AC.Still_in_progress _ -> Alcotest.fail "expected Settled_ready"))
+
+let test_a_receipt_takes_any_addon_id () =
+  with_temp_masc_dir (fun masc_dir ->
+    let request_id = request_id_of_char 'a' in
+    let opened =
+      admit
+        "acquire"
+        (acquire_receipt
+           ~masc_dir
+           ~request_id
+           ~run_id:"a/b"
+           ~installation_id:"kitchen:radio"
+           ())
+    in
+    let kept = expect_ok "read" (AC.read_receipt ~masc_dir ~request_id) in
+    Alcotest.(check bool)
+      "the receipt reads back"
+      true
+      (Some opened = kept))
 
 (* One request id names one action on one input. The operator can point a
    cable at another action while its event is still to be handed over again. *)
@@ -1183,7 +1205,7 @@ let () =
     "patchbay_addon"
     [ ( "addon_output_ref"
       , [ Alcotest.test_case
-            "canonical action/observation pointers and reserved act: guard"
+            "canonical action/observation pointers, one for each output"
             `Quick
             test_addon_output_refs
         ] )
@@ -1204,6 +1226,10 @@ let () =
             "4-phase FSM, illegal transitions, orphan skip, and crash recovery"
             `Quick
             test_chain_receipt_lifecycle_and_recovery
+        ; Alcotest.test_case
+            "a receipt takes any Add-on id"
+            `Quick
+            test_a_receipt_takes_any_addon_id
         ; Alcotest.test_case
             "a request id that names another action or input is refused"
             `Quick

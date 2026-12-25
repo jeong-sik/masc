@@ -99,6 +99,26 @@ let test_webhook_tunnel_scope_predicate () =
     true
     (Ingress.is_webhook_tunnel_allowed_request
        (mk `POST "/api/v1/lane-webhooks/webhook/github-events"));
+  (* The dashboard writes the same addresses (addon-webhooks.test.ts). *)
+  List.iter
+    (fun (installation_id, segment) ->
+       let address =
+         Masc.Lane_webhook_config.endpoint_path ~installation_id ~binding_id:"receive"
+       in
+       check
+         string
+         "the address of an installation"
+         (Printf.sprintf "/api/v1/lane-webhooks/%s/receive" segment)
+         address;
+       check
+         bool
+         ("allows " ^ address)
+         true
+         (Ingress.is_webhook_tunnel_allowed_request (mk `POST address)))
+    [ "kitchen:radio", "kitchen:radio"
+    ; "회의봇", "%ED%9A%8C%EC%9D%98%EB%B4%87"
+    ; "R&D's 50%?", "R&D's%2050%25%3F"
+    ];
   let refused =
     [ `GET, "/"
     ; `GET, "/dashboard"

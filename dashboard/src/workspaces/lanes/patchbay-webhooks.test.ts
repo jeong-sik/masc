@@ -3652,12 +3652,13 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
   })
 
   it('starts and stops the scoped HTTPS tunnel in Step 3 and upgrades the displayed endpoint URL and curl snippet', async () => {
+    const installationId = 'kitchen:radio'
     const baseDoc = {
       file_name: 'webhook.toml',
       source_path: '/cfg/lane-addons/webhook.toml',
-      source_text: 'id = "webhook"\nrun_id = "ops"\noperator_authority = true\n',
+      source_text: `id = "${installationId}"\nrun_id = "ops"\noperator_authority = true\n`,
       source_revision: 'a'.repeat(64),
-      installation_id: 'webhook',
+      installation_id: installationId,
       enabled: true,
       run_id: 'ops',
       binding: { sources: [] },
@@ -3734,9 +3735,9 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
 
     const view = render(html`
       <${PatchbayTriggerWizard}
-        declarations=${[multiPortWebhookDecl]}
+        declarations=${[{ ...multiPortWebhookDecl, installationId }]}
         loading=${false}
-        preferredInstallationId="webhook"
+        preferredInstallationId=${installationId}
         keepers=${['alice']}
         groups=${[]}
         activePatchName="ops-flow"
@@ -3751,8 +3752,8 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(view.getByTestId('pb-wiz-tunnel-start')).not.toBeNull()
 
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-tunnel-start')) })
-    expect(view.getByTestId('pb-wiz-endpoint-url').textContent).toContain('https://quick-demo-42.trycloudflare.com/api/v1/lane-webhooks/webhook/')
-    expect(view.getByTestId('pb-wiz-command').textContent).toContain('https://quick-demo-42.trycloudflare.com/api/v1/lane-webhooks/webhook/')
+    expect(view.getByTestId('pb-wiz-endpoint-url').textContent).toContain('https://quick-demo-42.trycloudflare.com/api/v1/lane-webhooks/kitchen:radio/')
+    expect(view.getByTestId('pb-wiz-command').textContent).toContain('https://quick-demo-42.trycloudflare.com/api/v1/lane-webhooks/kitchen:radio/')
     expect(view.getByTestId('pb-wiz-tunnel-panel').textContent).toContain('대시보드·MCP·관리 API는 차단')
 
     // The tunnel process dies. Nobody presses a button.

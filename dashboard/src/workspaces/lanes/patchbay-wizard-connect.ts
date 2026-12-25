@@ -29,6 +29,7 @@ import {
   signalArgumentError,
   signalTransportForBinding,
   validateWebhookDraft,
+  webhookEndpointPath,
   webhookJack,
   webhookSelectionKey,
   type WebhookDeclarationInventory,
@@ -440,9 +441,7 @@ export async function connectTrigger(
       bindingId: webhookId,
       port,
       patchbayJack: webhookJack(draft.direction, runId, installationId, port),
-      endpointPath: draft.direction === 'inbound'
-        ? `/api/v1/lane-webhooks/${encodeURIComponent(installationId)}/${encodeURIComponent(webhookId)}`
-        : null,
+      endpointPath: draft.direction === 'inbound' ? webhookEndpointPath(installationId, webhookId) : null,
       destination: spec.direction === 'outbound' ? spec.destination : null,
       toleranceSeconds: spec.direction === 'inbound' ? (spec.timestampToleranceSeconds ?? null) : null,
       signalArg: draft.signalArg,

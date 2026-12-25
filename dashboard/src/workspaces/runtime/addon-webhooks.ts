@@ -1440,6 +1440,13 @@ export function isWebhookAddressSegment(value: string): boolean {
   return value !== '' && value !== '.' && value !== '..' && !/[/\\\0]/.test(value)
 }
 
+/** The path a sender posts to, written as `Lane_webhook_config.endpoint_path` writes it:
+ * the public tunnel takes no other spelling. */
+export function webhookEndpointPath(installationId: string, bindingId: string): string {
+  const segment = (id: string) => encodeURI(id).replace(/[/?#]/g, encodeURIComponent)
+  return `/api/v1/lane-webhooks/${segment(installationId)}/${segment(bindingId)}`
+}
+
 /** Valid Patchbay jack port segment (disallows `.`, `:`, `/`). */
 export function isSafePatchbayPortName(value: string): boolean {
   return value !== '' && /^[a-zA-Z0-9_-]+$/.test(value)

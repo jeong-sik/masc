@@ -24,6 +24,7 @@ import {
   signalTransportForBinding,
   signalTransportLabelForPort,
   validateWebhookDraft,
+  webhookEndpointPath,
   WEBHOOK_PROTOCOL_INFO,
   WEBHOOK_PROTOCOLS,
   type WebhookBindingInventory,
@@ -96,6 +97,17 @@ const keeperConnection = (keeper: string, bindingId: string, protocol: WebhookPr
   deliver_when: {},
   credential_status: 'missing',
   can_provision: true,
+})
+
+it('writes a webhook address as the server writes it', () => {
+  // test_server_webhook_tunnel.ml holds the server to the same three.
+  for (const [installationId, segment] of [
+    ['kitchen:radio', 'kitchen:radio'],
+    ['회의봇', '%ED%9A%8C%EC%9D%98%EB%B4%87'],
+    ["R&D's 50%?", "R&D's%2050%25%3F"],
+  ] as const) {
+    expect(webhookEndpointPath(installationId, 'receive')).toBe(`/api/v1/lane-webhooks/${segment}/receive`)
+  }
 })
 
 describe('전달 조건', () => {

@@ -160,6 +160,12 @@ val copied :
 (** [copy] is checked and in use. The volume it was made from goes on the list
     of leftovers, or is {!t.leaving} when it has the older name. *)
 
+val partial_copy_left : base_path:string -> copy:string -> t option -> t
+(** [copy] did not finish, and the record does not name it. *)
+
+val deleted : volume:string -> t option -> t option
+(** [volume], a leftover, is not on disk any more. *)
+
 val left : volume:string -> t option -> t option
 (** [volume] now says itself that this workspace no longer uses it. *)
 

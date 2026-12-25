@@ -384,6 +384,14 @@ val numbered_work_volume_name :
 
 val is_numbered_work_volume_name : base_path:string -> keeper_name:string -> string -> bool
 
+val copy_work_volume_name :
+  base_path:string -> keeper_name:string -> number:int -> (string, string) result
+(** [masc-keeper-ws-<base_path_volume_hash>-copy-<number>-<keeper_name>]: a work
+    volume made by copying another one. That the volume exists does not say the
+    copy finished; only the Keeper's record does. *)
+
+val is_copy_work_volume_name : base_path:string -> keeper_name:string -> string -> bool
+
 val apple_volume_create_argv : volume_name:string -> size:string -> string list
 (** Apple's sized-volume spelling. Named after the runtime rather than left
     as the lane's default: [msb] rejects [-s] and wants [--kind disk --size],

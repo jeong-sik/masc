@@ -35,56 +35,6 @@ let require_sandbox_logs_access (auth : authorized) keeper =
 let default_logs_limit = 200
 let max_logs_limit = 3000
 
-type dashboard_logs_source =
-  | Masc_log_ring
-  | System_log_daily_files
-
-type dashboard_logs_retention =
-  { dlr_scope : string
-  ; dlr_workspace_root : string
-  ; dlr_buffer : string
-  ; dlr_capacity : int
-  ; dlr_durable_store : string
-  ; dlr_file_pattern : string
-  ; dlr_keep_days : int
-  ; dlr_cache_policy : string
-  }
-
-type dashboard_logs_query =
-  { dlq_limit : int
-  ; dlq_level : string
-  ; dlq_applied_level : Log.level
-  ; dlq_min_level : int
-  ; dlq_module : string
-  ; dlq_since_seq : int option
-  ; dlq_before_seq : int option
-  ; dlq_category : string list option
-  ; dlq_exclude_category : string list option
-  ; dlq_installation : string option
-  ; dlq_unreadable_rows : int option
-  }
-
-type dashboard_logs_snapshot =
-  { dls_generated_at_iso : string
-  ; dls_dashboard_surface : string
-  ; dls_source : dashboard_logs_source
-  ; dls_retention : dashboard_logs_retention
-  ; dls_query : dashboard_logs_query
-  ; dls_returned : int
-  ; dls_total : int
-  ; dls_latest_seq : int option
-  ; dls_oldest_seq : int option
-  ; dls_latest_ts_iso : string option
-  ; dls_ring : Log.Ring.bounds
-  ; dls_entries : Log.Ring.entry list
-  }
-
-let dashboard_logs_store_path ~masc_root =
-  Filename.concat
-    (Filename.concat masc_root Common.logs_dirname)
-    (Printf.sprintf "system_log_%s.jsonl"
-       (Log.format_utc_date_of (Time_compat.now ())))
-
 let parse_category_selectors ~param (raw_opt : string list option) :
     (Log.category_selector list option, Gql_field_error.t) result =
   match raw_opt with
@@ -147,24 +97,18 @@ let fold_file_lines path ~init ~f =
         Fun.protect ~finally:(fun () -> close_in_noerr channel) (fun () ->
             go init 1)
 
-type installation_rows =
-  { ir_entries : Log.Ring.entry list
-  ; ir_unreadable_rows : int
-  }
-
 let read_installation_rows ~logs_dir ~now ~installation ~limit ~min_level =
   let needle =
     "\"installation_id\":" ^ Yojson.Safe.to_string (`String installation)
   in
   let kept = Queue.create () in
-  let unreadable = ref 0 in
   let read_day path =
     fold_file_lines path ~init:() ~f:(fun () ~line_no line ->
         if not (String_util.contains_substring line needle) then Ok ()
         else
           match Yojson.Safe.from_string line with
           | exception Yojson.Json_error _ ->
-              incr unreadable;
+              (* A write that a crash cut short. The rows around it are whole. *)
               Ok ()
           | json -> (
               match Log.Ring.entry_of_json json with
@@ -185,32 +129,19 @@ let read_installation_rows ~logs_dir ~now ~installation ~limit ~min_level =
   in
   let* () = read_day (day 86_400.) in
   let* () = read_day (day 0.) in
-  Ok
-    { ir_entries = List.rev (List.of_seq (Queue.to_seq kept))
-    ; ir_unreadable_rows = !unreadable
-    }
-
-let diagnostic_kind_to_json_string = function
-  | Log.External_signal signal ->
-      Yojson.Safe.to_string
-        (`Assoc
-           [ ("kind", `String "external_signal")
-           ; ("signal", `String (Log.external_signal_to_string signal))
-           ])
-  | Log.Agent_decode_failure ->
-      Yojson.Safe.to_string (`Assoc [ ("kind", `String "agent_decode_failure") ])
+  Ok (List.rev (List.of_seq (Queue.to_seq kept)))
 
 let read_dashboard_logs ~(config : Workspace.config) ~limit ~level ~module_filter
     ~since_seq ~before_seq ~category ~exclude_category ~installation :
-    (dashboard_logs_snapshot, Gql_field_error.t) result =
+    (Log.Ring.entry list, Gql_field_error.t) result =
   let limit =
     Option.value ~default:default_logs_limit limit
     |> max 1 |> min max_logs_limit
   in
   let level_filter = Option.value ~default:"DEBUG" level in
-  let* applied_level =
+  let* min_level =
     match Log.level_of_string_opt level_filter with
-    | Some l -> Ok l
+    | Some level -> Ok (Log.level_to_int level)
     | None ->
         Error
           (Gql_field_error.Failed
@@ -219,7 +150,6 @@ let read_dashboard_logs ~(config : Workspace.config) ~limit ~level ~module_filte
                  warning, error"
                 level_filter))
   in
-  let min_level = Log.level_to_int applied_level in
   let* categories = parse_category_selectors ~param:"category" category in
   let* exclude_categories =
     parse_category_selectors ~param:"excludeCategory" exclude_category
@@ -237,63 +167,11 @@ let read_dashboard_logs ~(config : Workspace.config) ~limit ~level ~module_filte
     | Some raw -> (
         match String.trim raw with "" -> None | trimmed -> Some trimmed)
   in
-  let build_snapshot ~source ~installation_query ~unreadable_rows ~ring_bounds
-      (entries : Log.Ring.entry list) =
-    let masc_root = Workspace.masc_dir config in
-    let newest =
-      match entries with [] -> None | entry :: _ -> Some entry
-    in
-    let oldest = List.fold_left (fun _ entry -> Some entry) None entries in
-    let selectors_to_strings =
-      Option.map (List.map Log.category_selector_to_string)
-    in
-    { dls_generated_at_iso = Masc_domain.now_iso ()
-    ; dls_dashboard_surface = "/api/v1/dashboard/logs"
-    ; dls_source = source
-    ; dls_retention =
-        { dlr_scope = "dashboard_logs"
-        ; dlr_workspace_root = masc_root
-        ; dlr_buffer = "Log.Ring"
-        ; dlr_capacity = Log.Ring.capacity
-        ; dlr_durable_store = dashboard_logs_store_path ~masc_root
-        ; dlr_file_pattern = "system_log_YYYY-MM-DD.jsonl"
-        ; dlr_keep_days = 7
-        ; dlr_cache_policy =
-            "uncached; reads in-memory ring backed by daily JSONL sink; delta \
-             cursor via since_seq"
-        }
-    ; dls_query =
-        { dlq_limit = limit
-        ; dlq_level = level_filter
-        ; dlq_applied_level = applied_level
-        ; dlq_min_level = min_level
-        ; dlq_module = module_filter
-        ; dlq_since_seq = since_seq
-        ; dlq_before_seq = before_seq
-        ; dlq_category = selectors_to_strings categories
-        ; dlq_exclude_category = selectors_to_strings exclude_categories
-        ; dlq_installation = installation_query
-        ; dlq_unreadable_rows = unreadable_rows
-        }
-    ; dls_returned = List.length entries
-    ; dls_total = ring_bounds.Log.Ring.total
-    ; dls_latest_seq = Option.map (fun (e : Log.Ring.entry) -> e.seq) newest
-    ; dls_oldest_seq = Option.map (fun (e : Log.Ring.entry) -> e.seq) oldest
-    ; dls_latest_ts_iso = Option.map (fun (e : Log.Ring.entry) -> e.ts) newest
-    ; dls_ring = ring_bounds
-    ; dls_entries = entries
-    }
-  in
   match installation_opt with
   | None ->
-      let entries =
-        Log.Ring.recent ~limit ~min_level ~module_filter ?since_seq ?before_seq
-          ?categories ?exclude_categories ()
-      in
-      let ring_bounds = Log.Ring.bounds () in
       Ok
-        (build_snapshot ~source:Masc_log_ring ~installation_query:None
-           ~unreadable_rows:None ~ring_bounds entries)
+        (Log.Ring.recent ~limit ~min_level ~module_filter ?since_seq ?before_seq
+           ?categories ?exclude_categories ())
   | Some inst ->
       let conflicts =
         List.filter_map Fun.id
@@ -315,25 +193,14 @@ let read_dashboard_logs ~(config : Workspace.config) ~limit ~level ~module_filte
         let logs_dir =
           Filename.concat (Workspace.masc_dir config) Common.logs_dirname
         in
-        let read_result =
-          Domain_pool_ref.submit_io_or_inline
-            ~name:"Graphql_logs_and_keeper_memory.dashboardLogs.installation"
-            (fun () ->
-              read_installation_rows ~logs_dir ~now:(Time_compat.now ())
-                ~installation:inst ~limit ~min_level)
-        in
-        match read_result with
-        | Error message ->
-            Error
-              (Gql_field_error.Failed
+        Domain_pool_ref.submit_io_or_inline
+          ~name:"Graphql_logs_and_keeper_memory.dashboardLogs.installation"
+          (fun () ->
+            read_installation_rows ~logs_dir ~now:(Time_compat.now ())
+              ~installation:inst ~limit ~min_level)
+        |> Result.map_error (fun message ->
+               Gql_field_error.Failed
                  (Printf.sprintf "log_files_unreadable (%s): %s" inst message))
-        | Ok { ir_entries; ir_unreadable_rows } ->
-            let ring_bounds = Log.Ring.bounds () in
-            Ok
-              (build_snapshot ~source:System_log_daily_files
-                 ~installation_query:(Some inst)
-                 ~unreadable_rows:(Some ir_unreadable_rows) ~ring_bounds
-                 ir_entries)
 
 (* ========================================================================= *)
 (* Query.keeperSandboxLogs (/api/v1/gate/keeper-sandbox-logs)                *)
@@ -435,122 +302,6 @@ let make_bundle (type ctx)
         ; Schema.enum_value "ERROR" ~value:Log.Error
         ]
   in
-  let dashboard_logs_source_enum =
-    Schema.enum "DashboardLogsSource"
-      ~values:
-        [ Schema.enum_value "MASC_LOG_RING" ~value:Masc_log_ring
-        ; Schema.enum_value "SYSTEM_LOG_DAILY_FILES"
-            ~value:System_log_daily_files
-        ]
-  in
-  let dashboard_logs_retention_typ =
-    Schema.obj "DashboardLogsRetention"
-      ~fields:
-        [ Schema.field "scope"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_logs_retention) -> r.dlr_scope)
-        ; Schema.field "workspaceRoot"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_logs_retention) ->
-              r.dlr_workspace_root)
-        ; Schema.field "buffer"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_logs_retention) -> r.dlr_buffer)
-        ; Schema.field "capacity"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_logs_retention) -> r.dlr_capacity)
-        ; Schema.field "durableStore"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_logs_retention) ->
-              r.dlr_durable_store)
-        ; Schema.field "filePattern"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_logs_retention) ->
-              r.dlr_file_pattern)
-        ; Schema.field "keepDays"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_logs_retention) -> r.dlr_keep_days)
-        ; Schema.field "cachePolicy"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_logs_retention) ->
-              r.dlr_cache_policy)
-        ]
-  in
-  let dashboard_logs_query_typ =
-    Schema.obj "DashboardLogsQuery"
-      ~fields:
-        [ Schema.field "limit"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (q : dashboard_logs_query) -> q.dlq_limit)
-        ; Schema.field "level"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (q : dashboard_logs_query) -> q.dlq_level)
-        ; Schema.field "appliedLevel"
-            ~typ:(Schema.non_null dashboard_log_level_enum)
-            ~args:Arg.[]
-            ~resolve:(fun _ (q : dashboard_logs_query) -> q.dlq_applied_level)
-        ; Schema.field "minLevel"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (q : dashboard_logs_query) -> q.dlq_min_level)
-        ; Schema.field "module"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (q : dashboard_logs_query) -> q.dlq_module)
-        ; Schema.field "sinceSeq"
-            ~typ:Schema.int
-            ~args:Arg.[]
-            ~resolve:(fun _ (q : dashboard_logs_query) -> q.dlq_since_seq)
-        ; Schema.field "beforeSeq"
-            ~typ:Schema.int
-            ~args:Arg.[]
-            ~resolve:(fun _ (q : dashboard_logs_query) -> q.dlq_before_seq)
-        ; Schema.field "category"
-            ~typ:(Schema.list (Schema.non_null Schema.string))
-            ~args:Arg.[]
-            ~resolve:(fun _ (q : dashboard_logs_query) -> q.dlq_category)
-        ; Schema.field "excludeCategory"
-            ~typ:(Schema.list (Schema.non_null Schema.string))
-            ~args:Arg.[]
-            ~resolve:(fun _ (q : dashboard_logs_query) ->
-              q.dlq_exclude_category)
-        ; Schema.field "installation"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (q : dashboard_logs_query) -> q.dlq_installation)
-        ; Schema.field "unreadableRows"
-            ~typ:Schema.int
-            ~args:Arg.[]
-            ~resolve:(fun _ (q : dashboard_logs_query) -> q.dlq_unreadable_rows)
-        ]
-  in
-  let dashboard_logs_ring_typ =
-    Schema.obj "DashboardLogsRing"
-      ~fields:
-        [ Schema.field "startSeq"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (b : Log.Ring.bounds) -> b.start_seq)
-        ; Schema.field "total"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (b : Log.Ring.bounds) -> b.total)
-        ; Schema.field "droppedBefore"
-            ~typ:(Schema.non_null Schema.bool)
-            ~args:Arg.[]
-            ~resolve:(fun _ (b : Log.Ring.bounds) -> b.dropped_before)
-        ]
-  in
   let dashboard_log_entry_typ =
     Schema.obj "DashboardLogEntry"
       ~fields:
@@ -592,77 +343,15 @@ let make_bundle (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (e : Log.Ring.entry) ->
               Yojson.Safe.to_string e.details)
-        ; Schema.field "category"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : Log.Ring.entry) ->
-              Option.map
-                (fun c -> Log.category_selector_to_string (Log.Category c))
-                e.category)
-        ; Schema.field "diagnosticKindJson"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : Log.Ring.entry) ->
-              Option.map diagnostic_kind_to_json_string e.diagnostic_kind)
-        ; Schema.field "diagnosticRecorded"
-            ~typ:(Schema.non_null Schema.bool)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : Log.Ring.entry) -> e.diagnostic_recorded)
         ]
   in
   let dashboard_logs_typ =
     Schema.obj "DashboardLogs"
       ~fields:
-        [ Schema.field "generatedAtIso"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : dashboard_logs_snapshot) ->
-              s.dls_generated_at_iso)
-        ; Schema.field "dashboardSurface"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : dashboard_logs_snapshot) ->
-              s.dls_dashboard_surface)
-        ; Schema.field "source"
-            ~typ:(Schema.non_null dashboard_logs_source_enum)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : dashboard_logs_snapshot) -> s.dls_source)
-        ; Schema.field "retention"
-            ~typ:(Schema.non_null dashboard_logs_retention_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : dashboard_logs_snapshot) -> s.dls_retention)
-        ; Schema.field "query"
-            ~typ:(Schema.non_null dashboard_logs_query_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : dashboard_logs_snapshot) -> s.dls_query)
-        ; Schema.field "returned"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : dashboard_logs_snapshot) -> s.dls_returned)
-        ; Schema.field "total"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : dashboard_logs_snapshot) -> s.dls_total)
-        ; Schema.field "latestSeq"
-            ~typ:Schema.int
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : dashboard_logs_snapshot) -> s.dls_latest_seq)
-        ; Schema.field "oldestSeq"
-            ~typ:Schema.int
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : dashboard_logs_snapshot) -> s.dls_oldest_seq)
-        ; Schema.field "latestTsIso"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : dashboard_logs_snapshot) -> s.dls_latest_ts_iso)
-        ; Schema.field "ring"
-            ~typ:(Schema.non_null dashboard_logs_ring_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : dashboard_logs_snapshot) -> s.dls_ring)
-        ; Schema.field "entries"
+        [ Schema.field "entries"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null dashboard_log_entry_typ)))
             ~args:Arg.[]
-            ~resolve:(fun _ (s : dashboard_logs_snapshot) -> s.dls_entries)
+            ~resolve:(fun _ (entries : Log.Ring.entry list) -> entries)
         ]
   in
   (* --- Keeper Sandbox Logs enums, objects & union --- *)
@@ -672,16 +361,6 @@ let make_bundle (type ctx)
         [ Schema.enum_value "AVAILABLE" ~value:Sls_available
         ; Schema.enum_value "NO_INSTANCE" ~value:Sls_no_instance
         ; Schema.enum_value "NO_LOCAL_STREAM" ~value:Sls_no_local_stream
-        ]
-  in
-  let sandbox_kata_alignment_enum =
-    Schema.enum "KeeperSandboxKataAlignment"
-      ~values:
-        [ Schema.enum_value "SELECTORS_MATCH" ~value:Keeper_sandbox_control.Kata_selectors_match
-        ; Schema.enum_value "SELECTORS_DIFFER"
-            ~value:Keeper_sandbox_control.Kata_selectors_differ
-        ; Schema.enum_value "SELECTORS_UNAVAILABLE"
-            ~value:Keeper_sandbox_control.Kata_selectors_unavailable
         ]
   in
   let sandbox_log_instance_typ =
@@ -722,11 +401,7 @@ let make_bundle (type ctx)
   let sandbox_logs_snapshot_typ =
     Schema.obj "KeeperSandboxLogsSnapshot"
       ~fields:
-        [ Schema.field "keeper"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : Keeper_sandbox_control.sandbox_logs) -> s.keeper)
-        ; Schema.field "backend"
+        [ Schema.field "backend"
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (s : Keeper_sandbox_control.sandbox_logs) ->
@@ -756,17 +431,6 @@ let make_bundle (type ctx)
               match s.found with
               | Streams _ -> None
               | Kept_elsewhere { reason_code; _ } -> reason_code)
-        ; Schema.field "kataHostEnvironmentAlignment"
-            ~typ:sandbox_kata_alignment_enum
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : Keeper_sandbox_control.sandbox_logs) ->
-              match s.found with
-              | Streams { kata_alignment; _ } -> kata_alignment
-              | Kept_elsewhere _ -> None)
-        ; Schema.field "tail"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : Keeper_sandbox_control.sandbox_logs) -> s.tail)
         ; Schema.field "instances"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null sandbox_log_instance_typ)))
             ~args:Arg.[]
@@ -779,40 +443,28 @@ let make_bundle (type ctx)
   let sandbox_logs_not_found_typ =
     Schema.obj "KeeperSandboxLogsNotFound"
       ~fields:
-        [ Schema.field "keeper"
+        [ Schema.field "message"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ ((keeper, _) : string * string) -> keeper)
-        ; Schema.field "message"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ ((_, message) : string * string) -> message)
+            ~resolve:(fun _ (message : string) -> message)
         ]
   in
   let sandbox_logs_meta_read_failed_typ =
     Schema.obj "KeeperSandboxLogsMetaReadFailed"
       ~fields:
-        [ Schema.field "keeper"
+        [ Schema.field "message"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ ((keeper, _) : string * string) -> keeper)
-        ; Schema.field "message"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ ((_, message) : string * string) -> message)
+            ~resolve:(fun _ (message : string) -> message)
         ]
   in
   let sandbox_logs_backend_failed_typ =
     Schema.obj "KeeperSandboxLogsBackendFailed"
       ~fields:
-        [ Schema.field "keeper"
+        [ Schema.field "message"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ ((keeper, _) : string * string) -> keeper)
-        ; Schema.field "message"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ ((_, message) : string * string) -> message)
+            ~resolve:(fun _ (message : string) -> message)
         ]
   in
   let sandbox_logs_result_typ :
@@ -857,10 +509,6 @@ let make_bundle (type ctx)
             ~typ:(Schema.non_null memory_source_kind_enum)
             ~args:Arg.[]
             ~resolve:(fun _ (s : Keeper_memory_os_current.source) -> s.kind)
-        ; Schema.field "traceId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : Keeper_memory_os_current.source) -> s.trace_id)
         ]
   in
   let memory_board_ref_typ =
@@ -902,30 +550,6 @@ let make_bundle (type ctx)
             ~resolve:(fun _ (s : Connector_memory_scope.t) ->
               let (Connector_memory_scope.Discord _) = s in
               "discord")
-        ; Schema.field "accountKind"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : Connector_memory_scope.t) ->
-              let (Connector_memory_scope.Discord _) = s in
-              "discord_user")
-        ; Schema.field "accountVersion"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : Connector_memory_scope.t) ->
-              let (Connector_memory_scope.Discord _) = s in
-              1)
-        ; Schema.field "accountUserId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : Connector_memory_scope.t) ->
-              let (Connector_memory_scope.Discord { account; _ }) = s in
-              Connector_account_ref.discord_user_id account)
-        ; Schema.field "guildId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : Connector_memory_scope.t) ->
-              let (Connector_memory_scope.Discord { guild_id; _ }) = s in
-              guild_id)
         ; Schema.field "channelId"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
@@ -946,11 +570,7 @@ let make_bundle (type ctx)
   let basis_observed_board_typ =
     Schema.obj "KeeperMemoryBasisObservedBoard"
       ~fields:
-        [ Schema.field "kind"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (_ : Keeper_memory_os_types.board_ref) -> "observed")
-        ; Schema.field "board"
+        [ Schema.field "board"
             ~typ:(Schema.non_null memory_board_ref_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (b : Keeper_memory_os_types.board_ref) -> b)
@@ -959,12 +579,7 @@ let make_bundle (type ctx)
   let basis_derived_typ =
     Schema.obj "KeeperMemoryBasisDerived"
       ~fields:
-        [ Schema.field "kind"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (_ : Keeper_memory_os_types.derivation list) ->
-              "derived")
-        ; Schema.field "derivations"
+        [ Schema.field "derivations"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null memory_derivation_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (ds : Keeper_memory_os_types.derivation list) -> ds)
@@ -973,12 +588,7 @@ let make_bundle (type ctx)
   let basis_personal_typ =
     Schema.obj "KeeperMemoryBasisPersonal"
       ~fields:
-        [ Schema.field "kind"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (_ : Keeper_memory_os_types.personal_observation) ->
-              "personal")
-        ; Schema.field "scope"
+        [ Schema.field "scope"
             ~typ:(Schema.non_null memory_personal_scope_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (p : Keeper_memory_os_types.personal_observation) ->
@@ -1065,21 +675,6 @@ let make_bundle (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (f : Keeper_memory_facts.ordinary_fact) ->
               f.events.retrieved_count)
-        ; Schema.field "retrievedDistinctDays"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (f : Keeper_memory_facts.ordinary_fact) ->
-              f.events.retrieved_distinct_days)
-        ; Schema.field "lastRetrievedAt"
-            ~typ:Schema.float
-            ~args:Arg.[]
-            ~resolve:(fun _ (f : Keeper_memory_facts.ordinary_fact) ->
-              f.events.last_retrieved_at)
-        ; Schema.field "retractedCount"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (f : Keeper_memory_facts.ordinary_fact) ->
-              f.events.retracted_count)
         ; Schema.field "revisedFrom"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
@@ -1146,11 +741,6 @@ let make_bundle (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (inv : Keeper_memory_os_current.support_invalidation) ->
               inv.fact.claim)
-        ; Schema.field "basis"
-            ~typ:(Schema.non_null memory_fact_basis_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (inv : Keeper_memory_os_current.support_invalidation) ->
-              inject_basis inv.fact.basis)
         ; Schema.field "missingPremiseIds"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
@@ -1179,11 +769,7 @@ let make_bundle (type ctx)
   let ordinary_present_typ =
     Schema.obj "KeeperMemoryOrdinaryPresent"
       ~fields:
-        [ Schema.field "present"
-            ~typ:(Schema.non_null Schema.bool)
-            ~args:Arg.[]
-            ~resolve:(fun _ (_ : Keeper_memory_facts.ordinary) -> true)
-        ; Schema.field "revision"
+        [ Schema.field "revision"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
             ~resolve:(fun _ (p : Keeper_memory_facts.ordinary) -> p.revision)
@@ -1284,11 +870,7 @@ let make_bundle (type ctx)
   let source_bound_present_typ =
     Schema.obj "KeeperMemorySourceBoundPresent"
       ~fields:
-        [ Schema.field "present"
-            ~typ:(Schema.non_null Schema.bool)
-            ~args:Arg.[]
-            ~resolve:(fun _ (_ : Keeper_memory_source_current.t) -> true)
-        ; Schema.field "revision"
+        [ Schema.field "revision"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
             ~resolve:(fun _ (s : Keeper_memory_source_current.t) -> s.revision)
@@ -1335,16 +917,6 @@ let make_bundle (type ctx)
             ~typ:(Schema.non_null search_history_status_enum)
             ~args:Arg.[]
             ~resolve:(fun _ (c : Keeper_memory_search_history.coverage) -> c.status)
-        ; Schema.field "unreadableRows"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : Keeper_memory_search_history.coverage) ->
-              c.unreadable_rows)
-        ; Schema.field "unlinkedSearches"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : Keeper_memory_search_history.coverage) ->
-              c.unlinked_searches)
         ]
   in
   let memory_facts_typ =
@@ -1354,11 +926,6 @@ let make_bundle (type ctx)
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (v : Keeper_memory_facts.t) -> v.keeper)
-        ; Schema.field "dashboardSurface"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (_ : Keeper_memory_facts.t) ->
-              Keeper_memory_facts.dashboard_surface)
         ; Schema.field "ordinary"
             ~typ:(Schema.non_null ordinary_branch_typ)
             ~args:Arg.[]
@@ -1415,48 +982,17 @@ let make_bundle (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (f : Keeper_memory_os_types.fact) ->
               Keeper_memory_os_types.memory_id f)
-        ; Schema.field "claim"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (f : Keeper_memory_os_types.fact) -> f.claim)
         ; Schema.field "category"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (f : Keeper_memory_os_types.fact) ->
               Keeper_memory_os_types.category_to_string f.category)
-        ; Schema.field "firstSeen"
-            ~typ:(Schema.non_null Schema.float)
-            ~args:Arg.[]
-            ~resolve:(fun _ (f : Keeper_memory_os_types.fact) -> f.first_seen)
-        ; Schema.field "lastSeen"
-            ~typ:(Schema.non_null Schema.float)
-            ~args:Arg.[]
-            ~resolve:(fun _ (f : Keeper_memory_os_types.fact) -> f.last_seen)
-        ; Schema.field "originKind"
-            ~typ:(Schema.non_null memory_fact_origin_enum)
-            ~args:Arg.[]
-            ~resolve:(fun _ (f : Keeper_memory_os_types.fact) -> f.origin.kind)
-        ; Schema.field "originTraceId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (f : Keeper_memory_os_types.fact) ->
-              f.origin.trace_id)
-        ; Schema.field "basis"
-            ~typ:(Schema.non_null memory_fact_basis_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (f : Keeper_memory_os_types.fact) ->
-              inject_basis f.basis)
         ]
   in
   let journal_invalidation_typ =
     Schema.obj "KeeperMemoryJournalInvalidation"
       ~fields:
-        [ Schema.field "fact"
-            ~typ:(Schema.non_null memory_snapshot_fact_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (inv : Keeper_memory_os_current.support_invalidation) ->
-              inv.fact)
-        ; Schema.field "missingPremiseIds"
+        [ Schema.field "missingPremiseIds"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
             ~resolve:(fun _ (inv : Keeper_memory_os_current.support_invalidation) ->
@@ -1485,19 +1021,6 @@ let make_bundle (type ctx)
               c.invalidated)
         ]
   in
-  let journal_dropped_fact_typ =
-    Schema.obj "KeeperMemoryDroppedFact"
-      ~fields:
-        [ Schema.field "memoryId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (d : Keeper_memory_journal.dropped_fact) -> d.memory_id)
-        ; Schema.field "reason"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (d : Keeper_memory_journal.dropped_fact) -> d.reason)
-        ]
-  in
   let journal_committed_entry_typ =
     Schema.obj "KeeperMemoryJournalCommittedEntry"
       ~fields:
@@ -1506,14 +1029,6 @@ let make_bundle (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ ((structural_id, _) : string * Keeper_memory_journal.commit) ->
               structural_id)
-        ; Schema.field "ok"
-            ~typ:(Schema.non_null Schema.bool)
-            ~args:Arg.[]
-            ~resolve:(fun _ (_ : string * Keeper_memory_journal.commit) -> true)
-        ; Schema.field "outcome"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (_ : string * Keeper_memory_journal.commit) -> "committed")
         ; Schema.field "recordedAt"
             ~typ:(Schema.non_null Schema.float)
             ~args:Arg.[]
@@ -1530,10 +1045,6 @@ let make_bundle (type ctx)
             ~typ:(Schema.non_null journal_change_typ)
             ~args:Arg.[]
             ~resolve:(fun _ ((_, e) : string * Keeper_memory_journal.commit) -> e.change)
-        ; Schema.field "dropped"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null journal_dropped_fact_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ ((_, e) : string * Keeper_memory_journal.commit) -> e.dropped)
         ]
   in
   let journal_undecodable_entry_typ =
@@ -1544,10 +1055,6 @@ let make_bundle (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ ((structural_id, _) : string * string) ->
               structural_id)
-        ; Schema.field "ok"
-            ~typ:(Schema.non_null Schema.bool)
-            ~args:Arg.[]
-            ~resolve:(fun _ (_ : string * string) -> false)
         ; Schema.field "error"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
@@ -1613,15 +1120,7 @@ let make_bundle (type ctx)
   let memory_activity_typ =
     Schema.obj "KeeperMemoryActivity"
       ~fields:
-        [ Schema.field "limit"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (a : Keeper_memory_activity.t) -> a.limit)
-        ; Schema.field "journalLines"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (a : Keeper_memory_activity.t) -> a.journal_lines)
-        ; Schema.field "events"
+        [ Schema.field "events"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null memory_activity_event_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (a : Keeper_memory_activity.t) -> a.events)
@@ -1638,11 +1137,6 @@ let make_bundle (type ctx)
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (s : Keeper_memory_journal.t) -> s.keeper)
-        ; Schema.field "dashboardSurface"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (_ : Keeper_memory_journal.t) ->
-              Keeper_memory_journal.dashboard_surface)
         ; Schema.field "returned"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
@@ -1753,21 +1247,6 @@ let make_bundle (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (c : Keeper_memory_internals.canonical_turns) ->
               c.latest_turn_id)
-        ; Schema.field "latestRuntimeKind"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : Keeper_memory_internals.canonical_turns) ->
-              c.latest_runtime_kind)
-        ; Schema.field "latestRuntimeId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : Keeper_memory_internals.canonical_turns) ->
-              c.latest_runtime_id)
-        ; Schema.field "latestCreatedAt"
-            ~typ:Schema.float
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : Keeper_memory_internals.canonical_turns) ->
-              c.latest_created_at)
         ; Schema.field "compactionWatermarkSeq"
             ~typ:Schema.int
             ~args:Arg.[]
@@ -1783,11 +1262,6 @@ let make_bundle (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (c : Keeper_memory_internals.canonical_turns) ->
               c.history_resets_count)
-        ; Schema.field "latestResetAt"
-            ~typ:Schema.float
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : Keeper_memory_internals.canonical_turns) ->
-              c.latest_reset_at)
         ; Schema.field "readError"
             ~typ:Schema.string
             ~args:Arg.[]
@@ -1879,11 +1353,6 @@ let make_bundle (type ctx)
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (v : Keeper_memory_internals.t) -> v.keeper)
-        ; Schema.field "dashboardSurface"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (_ : Keeper_memory_internals.t) ->
-              Keeper_memory_internals.dashboard_surface)
         ; Schema.field "compaction"
             ~typ:(Schema.non_null compaction_stats_typ)
             ~args:Arg.[]
@@ -2436,11 +1905,11 @@ let make_bundle (type ctx)
         match logs with
         | Ok logs -> Ok (slr_as_snapshot logs)
         | Error Sandbox_logs_keeper_not_found ->
-            Ok (slr_as_not_found (keeper, "unknown keeper: " ^ keeper))
+            Ok (slr_as_not_found ("unknown keeper: " ^ keeper))
         | Error (Sandbox_logs_meta_read_failed detail) ->
-            Ok (slr_as_meta_read_failed (keeper, detail))
+            Ok (slr_as_meta_read_failed detail)
         | Error (Sandbox_logs_backend_failed detail) ->
-            Ok (slr_as_backend_failed (keeper, detail)))
+            Ok (slr_as_backend_failed detail))
   in
   let keeper_memory_facts_field =
     Schema.io_field "keeperMemoryFacts"

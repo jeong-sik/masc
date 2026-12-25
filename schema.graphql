@@ -1157,9 +1157,6 @@ type DashboardLogEntry {
   turnId: Int
   message: String!
   detailsJson: String!
-  category: String
-  diagnosticKindJson: String
-  diagnosticRecorded: Boolean!
 }
 
 enum DashboardLogLevel {
@@ -1170,54 +1167,7 @@ enum DashboardLogLevel {
 }
 
 type DashboardLogs {
-  generatedAtIso: String!
-  dashboardSurface: String!
-  source: DashboardLogsSource!
-  retention: DashboardLogsRetention!
-  query: DashboardLogsQuery!
-  returned: Int!
-  total: Int!
-  latestSeq: Int
-  oldestSeq: Int
-  latestTsIso: String
-  ring: DashboardLogsRing!
   entries: [DashboardLogEntry!]!
-}
-
-type DashboardLogsQuery {
-  limit: Int!
-  level: String!
-  appliedLevel: DashboardLogLevel!
-  minLevel: Int!
-  module: String!
-  sinceSeq: Int
-  beforeSeq: Int
-  category: [String!]
-  excludeCategory: [String!]
-  installation: String
-  unreadableRows: Int
-}
-
-type DashboardLogsRetention {
-  scope: String!
-  workspaceRoot: String!
-  buffer: String!
-  capacity: Int!
-  durableStore: String!
-  filePattern: String!
-  keepDays: Int!
-  cachePolicy: String!
-}
-
-type DashboardLogsRing {
-  startSeq: Int!
-  total: Int!
-  droppedBefore: Boolean!
-}
-
-enum DashboardLogsSource {
-  MASC_LOG_RING
-  SYSTEM_LOG_DAILY_FILES
 }
 
 type DashboardShell {
@@ -3243,8 +3193,6 @@ enum KeeperLateApprovalUnavailableReason {
 }
 
 type KeeperMemoryActivity {
-  limit: Int!
-  journalLines: Int!
   events: [KeeperMemoryActivityEvent!]!
   notes: [String!]!
 }
@@ -3276,7 +3224,6 @@ enum KeeperMemoryActivityKind {
 }
 
 type KeeperMemoryBasisDerived {
-  kind: String!
   derivations: [KeeperMemoryDerivation!]!
 }
 
@@ -3285,12 +3232,10 @@ type KeeperMemoryBasisObserved {
 }
 
 type KeeperMemoryBasisObservedBoard {
-  kind: String!
   board: KeeperMemoryBoardRef!
 }
 
 type KeeperMemoryBasisPersonal {
-  kind: String!
   scope: KeeperMemoryPersonalScope!
   messageIds: [String!]!
 }
@@ -3304,13 +3249,9 @@ type KeeperMemoryCanonicalTurnsStats {
   present: Boolean!
   turnCount: Int!
   latestTurnId: String
-  latestRuntimeKind: String
-  latestRuntimeId: String
-  latestCreatedAt: Float
   compactionWatermarkSeq: Int
   compactionWatermarkEpoch: Int
   historyResetsCount: Int!
-  latestResetAt: Float
   readError: String
 }
 
@@ -3485,19 +3426,11 @@ type KeeperMemoryDigestMeta {
   derivedCount: Int!
 }
 
-type KeeperMemoryDroppedFact {
-  memoryId: String!
-  reason: String!
-}
-
 union KeeperMemoryFactBasis = KeeperMemoryBasisDerived | KeeperMemoryBasisObserved | KeeperMemoryBasisObservedBoard | KeeperMemoryBasisPersonal
 
 type KeeperMemoryFactEvents {
   searchTurns: [KeeperMemorySearchTurn!]!
   retrievedCount: Int!
-  retrievedDistinctDays: Int!
-  lastRetrievedAt: Float
-  retractedCount: Int!
   revisedFrom: [String!]!
 }
 
@@ -3508,7 +3441,6 @@ enum KeeperMemoryFactOrigin {
 
 type KeeperMemoryFacts {
   keeper: String!
-  dashboardSurface: String!
   ordinary: KeeperMemoryOrdinaryBranch!
   sourceBound: KeeperMemorySourceBoundBranch!
   searchHistory: KeeperMemorySearchHistory!
@@ -3616,19 +3548,15 @@ type KeeperMemoryJournalChange {
 
 type KeeperMemoryJournalCommittedEntry {
   structuralId: String!
-  ok: Boolean!
-  outcome: String!
   recordedAt: Float!
   revision: Int!
   source: KeeperMemoryUpdateSource!
   change: KeeperMemoryJournalChange!
-  dropped: [KeeperMemoryDroppedFact!]!
 }
 
 union KeeperMemoryJournalEntry = KeeperMemoryJournalCommittedEntry | KeeperMemoryJournalUndecodableEntry
 
 type KeeperMemoryJournalInvalidation {
-  fact: KeeperMemorySnapshotFact!
   missingPremiseIds: [String!]!
 }
 
@@ -3641,7 +3569,6 @@ union KeeperMemoryJournalResult = KeeperMemoryJournalReadError | KeeperMemoryJou
 
 type KeeperMemoryJournalSnapshot {
   keeper: String!
-  dashboardSurface: String!
   returned: Int!
   undecodableLines: Int!
   entries: [KeeperMemoryJournalEntry!]!
@@ -3650,7 +3577,6 @@ type KeeperMemoryJournalSnapshot {
 
 type KeeperMemoryJournalUndecodableEntry {
   structuralId: String!
-  ok: Boolean!
   error: String!
 }
 
@@ -3681,7 +3607,6 @@ type KeeperMemoryOrdinaryFact {
 }
 
 type KeeperMemoryOrdinaryPresent {
-  present: Boolean!
   revision: Int!
   snapshotSha256: String!
   updatedAt: Float!
@@ -3695,7 +3620,6 @@ type KeeperMemoryOrdinaryReadError {
 
 type KeeperMemoryOsInternals {
   keeper: String!
-  dashboardSurface: String!
   compaction: KeeperMemoryCompactionStats!
   canonicalTurns: KeeperMemoryCanonicalTurnsStats!
   memoryDigest: KeeperMemoryDigestMeta!
@@ -3704,10 +3628,6 @@ type KeeperMemoryOsInternals {
 
 type KeeperMemoryPersonalScope {
   connector: String!
-  accountKind: String!
-  accountVersion: Int!
-  accountUserId: String!
-  guildId: String
   channelId: String!
 }
 
@@ -3715,8 +3635,6 @@ type KeeperMemorySearchHistory {
   source: String!
   scope: String!
   status: KeeperMemorySearchHistoryStatus!
-  unreadableRows: Int!
-  unlinkedSearches: Int!
 }
 
 enum KeeperMemorySearchHistoryStatus {
@@ -3739,13 +3657,7 @@ type KeeperMemorySequenceGap {
 
 type KeeperMemorySnapshotFact {
   memoryId: String!
-  claim: String!
   category: String!
-  firstSeen: Float!
-  lastSeen: Float!
-  originKind: KeeperMemoryFactOrigin!
-  originTraceId: String!
-  basis: KeeperMemoryFactBasis!
 }
 
 type KeeperMemorySnapshotFile {
@@ -3768,7 +3680,6 @@ type KeeperMemorySourceBoundAbsent {
 union KeeperMemorySourceBoundBranch = KeeperMemorySourceBoundAbsent | KeeperMemorySourceBoundPresent | KeeperMemorySourceBoundReadError
 
 type KeeperMemorySourceBoundPresent {
-  present: Boolean!
   revision: Int!
   updatedAt: Float!
   facts: [KeeperMemorySourceFact!]!
@@ -3806,13 +3717,11 @@ enum KeeperMemorySourceKind {
 type KeeperMemorySupportInvalidation {
   memoryId: String!
   claim: String!
-  basis: KeeperMemoryFactBasis!
   missingPremiseIds: [String!]!
 }
 
 type KeeperMemoryUpdateSource {
   kind: KeeperMemorySourceKind!
-  traceId: String!
 }
 
 type KeeperMemoryVisionErrorReason {
@@ -4225,12 +4134,6 @@ type KeeperSandboxInvalidName {
   message: String!
 }
 
-enum KeeperSandboxKataAlignment {
-  SELECTORS_MATCH
-  SELECTORS_DIFFER
-  SELECTORS_UNAVAILABLE
-}
-
 type KeeperSandboxLogInstance {
   instanceId: String!
   instanceName: String!
@@ -4241,30 +4144,24 @@ type KeeperSandboxLogInstance {
 }
 
 type KeeperSandboxLogsBackendFailed {
-  keeper: String!
   message: String!
 }
 
 type KeeperSandboxLogsMetaReadFailed {
-  keeper: String!
   message: String!
 }
 
 type KeeperSandboxLogsNotFound {
-  keeper: String!
   message: String!
 }
 
 union KeeperSandboxLogsResult = KeeperSandboxLogsBackendFailed | KeeperSandboxLogsMetaReadFailed | KeeperSandboxLogsNotFound | KeeperSandboxLogsSnapshot
 
 type KeeperSandboxLogsSnapshot {
-  keeper: String!
   backend: String
   state: KeeperSandboxLogsState!
   reason: String
   reasonCode: String
-  kataHostEnvironmentAlignment: KeeperSandboxKataAlignment
-  tail: Int!
   instances: [KeeperSandboxLogInstance!]!
 }
 

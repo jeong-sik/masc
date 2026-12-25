@@ -79,6 +79,11 @@ sources=[%s]
 let request ?revision ~mode ~file_name source_text =
   `Assoc (["mode",`String mode;"file_name",`String file_name;"source_text",`String source_text]
     @ Option.fold ~none:[] ~some:(fun value -> ["expected_source_revision",`String value]) revision)
+let removal ?revision ?source_text file_name =
+  let given name = Option.fold ~none:[] ~some:(fun value -> [name,`String value]) in
+  `Assoc (["mode",`String "remove";"file_name",`String file_name]
+    @ given "expected_source_revision" revision @ given "source_text" source_text)
+let contents path = In_channel.with_open_bin path In_channel.input_all
 let read config directory name =
   Runtime.read_declaration ~access:Lane_addon_sources.Operator_configuration ~config (`Assoc ["source_path",`String (Filename.concat directory name)]) |> unwrap
 let save config args = Runtime.save_declaration ~access:Lane_addon_sources.Operator_configuration ~config args |> unwrap
@@ -515,12 +520,16 @@ let test_invalid_existing_source_can_be_repaired () = with_fixture (fun _clock c
 
 let test_request_paths_and_create_are_exact () = with_fixture (fun _clock config directory root _started ->
   let bytes = declaration () in
+  let revision = String.make 64 'a' in
   List.iter (fun args -> check bool "invalid mode/revision combination refused" true
-    (Result.is_error (Runtime.save_declaration ~access:Lane_addon_sources.Operator_configuration ~config args)))
+    (match Runtime.save_declaration ~access:Lane_addon_sources.Operator_configuration ~config args with
+     | Error {Editor.code=Editor.Invalid_request;_} -> true | Ok _ | Error _ -> false))
     [request ~mode:"save" ~file_name:"a.toml" bytes;
-     request ~revision:(String.make 64 'a') ~mode:"create" ~file_name:"a.toml" bytes;
+     request ~revision ~mode:"create" ~file_name:"a.toml" bytes;
      request ~mode:"create" ~file_name:"../outside.toml" bytes;
-     request ~mode:"create" ~file_name:"nested/a.toml" bytes];
+     request ~mode:"create" ~file_name:"nested/a.toml" bytes;
+     removal "a.toml";
+     removal ~revision ~source_text:bytes "a.toml"];
   ignore (save config (request ~mode:"create" ~file_name:"a.toml" bytes));
   (match Runtime.save_declaration ~access:Lane_addon_sources.Operator_configuration ~config (request ~mode:"create" ~file_name:"a.toml" bytes) with
    | Error error -> check bool "create never overwrites" true (error.code=Editor.Revision_conflict)
@@ -531,6 +540,87 @@ let test_request_paths_and_create_are_exact () = with_fixture (fun _clock config
     check bool "read has no arbitrary filesystem path escape" true
       (Result.is_error (Runtime.read_declaration ~access:Lane_addon_sources.Operator_configuration ~config (`Assoc ["source_path",`String source_path]))))
     [outside;Filename.concat directory "link.toml"])
+
+let test_remove_deletes_a_declaration_in_any_state () =
+  with_fixture (fun clock config directory _root started ->
+    let path id = Filename.concat directory (id ^ ".toml") in
+    let kept = "enabled = false\n" ^ declaration ~id:"kept" () in
+    write (path "kept") kept;
+    let start id =
+      let before = List.length !started in
+      write (path id) (declaration ~id ());
+      ignore (reconcile config directory);
+      await clock (fun () -> List.length !started > before) in
+    let remove id =
+      let name = Filename.basename (path id) in
+      let revision = text "source_revision" (read config directory name) in
+      let receipt = save config (removal ~revision name) in
+      check string (id ^ ": the receipt says removed") "removed" (member "write" receipt |> text "state");
+      check bool (id ^ ": the file is gone") false (Sys.file_exists (path id)) in
+    let nothing_runs () =
+      ignore (reconcile config directory);
+      await clock (fun () -> live config = []) in
+    start "running";
+    remove "running";
+    nothing_runs ();
+    start "broken";
+    write (path "broken") "id = [";
+    ignore (reconcile config directory);
+    check int "text that does not load leaves its worker running" 1 (List.length (live config));
+    remove "broken";
+    nothing_runs ();
+    write (path "off") ("enabled = false\n" ^ declaration ~id:"off" ());
+    ignore (reconcile config directory);
+    remove "off";
+    write (path "unseen") (declaration ~id:"unseen" ());
+    (* A neighbour that cannot be read holds back a save, not a removal. *)
+    Unix.mkdir (path "unreadable") 0o700;
+    Fun.protect ~finally:(fun () -> Unix.rmdir (path "unreadable")) (fun () -> remove "unseen");
+    nothing_runs ();
+    check string "the other declaration is untouched" kept (contents (path "kept")))
+
+let test_remove_takes_only_the_revision_it_names () =
+  with_fixture (fun _clock config directory _root _started ->
+    let path = Filename.concat directory "observer.toml" in
+    let refused args = match Runtime.save_declaration ~config args with
+      | Error error -> error | Ok _ -> fail "the removal was not refused" in
+    write path (declaration ());
+    let revision = text "source_revision" (read config directory "observer.toml") in
+    let edited = "# external editor\n" ^ declaration () in
+    write path edited;
+    let stale = refused (removal ~revision "observer.toml") in
+    check bool "an older revision is a conflict" true (stale.code = Editor.Revision_conflict);
+    check (option string) "the conflict carries the current text" (Some edited)
+      (Option.map (fun (current : Editor.document) -> current.source_text) stale.current);
+    check string "the edited file keeps its bytes" edited (contents path);
+    check bool "a file that is not there is reported as absent" true
+      ((refused (removal ~revision "absent.toml")).code = Editor.Not_found))
+
+(* A Keeper deletes only a file it could save. The record of who may read that
+   file goes with it. *)
+let test_a_keeper_removes_only_what_it_could_save () =
+  with_fixture (fun _clock config directory _root _started ->
+    let path name = Filename.concat directory name in
+    let remove name = keeper_call config "masc_lane_declaration_save"
+      (removal ~revision:(Agent_core_sha256.hex (contents (path name))) name) in
+    List.iter (fun (name, bytes) ->
+      write (path name) bytes;
+      let answer = remove name in
+      check bool (name ^ " is refused") false (Tool_result.is_success answer);
+      check string (name ^ " is refused to this caller") "invalid_request"
+        (text "code" (Tool_result.data answer));
+      check string (name ^ " keeps its bytes") bytes (contents (path name)))
+      ["marked.toml", "operator_authority = true\n" ^ declaration ~id:"marked" ();
+       "broken.toml", "id = ["];
+    let owned = declaration ~id:"owned" () in
+    write (path "owned.toml") owned;
+    let root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
+    runtime_result (Lane_addon_document_owner.assign ~root ~source_path:(path "owned.toml")
+      ~keeper:"editor-keeper" ~source_revision:(Agent_core_sha256.hex owned));
+    check bool "the Keeper removes its own declaration" true (Tool_result.is_success (remove "owned.toml"));
+    check bool "its file is gone" false (Sys.file_exists (path "owned.toml"));
+    check bool "a later file at that path has no owner from before" true
+      (runtime_result (Lane_addon_document_owner.read ~root ~source_path:(path "owned.toml")) = None))
 
 let test_two_writers_and_post_rename_failure () = with_fixture (fun _clock config directory _root _started ->
   let bytes = declaration () in
@@ -912,7 +1002,7 @@ visibilities = ["public"]
     check int "nothing started" 0 (List.length !started))
 
 (* RFC lane-declaration-operator-authority 3.5: a marked file is the
-   operator's, so only the operator's Detach removes it. *)
+   operator's, so nobody else's Detach removes it. *)
 let test_only_the_operator_removes_a_marked_declaration () =
   with_fixture (fun _clock config directory _root _started ->
     let path = Filename.concat directory "marked.toml" in
@@ -1230,6 +1320,9 @@ let () = run "Lane declaration editing" ["webhook ingress",[
   test_case "invalid source and missing package remain repairable" `Quick test_invalid_existing_source_can_be_repaired;
   test_case "superseded instance records leave in the configuration pass" `Quick test_superseded_instance_records_leave;
   test_case "mode, create-only and direct-child path boundaries" `Quick test_request_paths_and_create_are_exact;
+  test_case "remove deletes a declaration in any state" `Quick test_remove_deletes_a_declaration_in_any_state;
+  test_case "remove takes only the revision it names" `Quick test_remove_takes_only_the_revision_it_names;
+  test_case "a Keeper removes only what it could save" `Quick test_a_keeper_removes_only_what_it_could_save;
   test_case "create publication collision preserves the competing file" `Quick test_create_publication_collision_preserves_competing_bytes;
   test_case "concurrent editors and visible post-rename failure" `Quick test_two_writers_and_post_rename_failure;
   test_case "webhook settings come from the loaded declaration" `Quick test_webhook_editor_ports]]

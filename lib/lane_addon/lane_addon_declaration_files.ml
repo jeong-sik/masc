@@ -72,12 +72,17 @@ let save_declaration_receipt ?(access = Lane_addon_sources.Unauthenticated) ~con
            | Error _ -> Ok ())
       | Error {Lane_addon_declaration.code=Not_found;_} -> Ok ()
       | Error ({Lane_addon_declaration.code=Invalid_request | Revision_conflict | Invalid_declaration | Io_error;_} as error) -> Error error in
-    let* () = match access with
-      | Lane_addon_sources.Operator_configuration -> Ok ()
-      | Keeper _ | Unauthenticated ->
+    let* () = match access, request.change with
+      | Lane_addon_sources.Operator_configuration,
+          (Lane_addon_declaration.Create _ | Save _ | Remove _) -> Ok ()
+      (* A removal carries no text to check. The file it deletes is one this
+         caller may change, as the check above found. *)
+      | (Keeper _ | Unauthenticated), Remove _ -> Ok ()
+      | (Keeper _ | Unauthenticated),
+          (Create {source_text} | Save {source_text; expected_source_revision = _}) ->
           let* declaration = Lane_addon_instance.offload (fun () -> Lane_addon_config.load_source ~packages:(Lane_addon_instance.carried_packages m)
             ~manifest_scope:(Lane_addon_config.Within_workspace config.Workspace.base_path)
-            ~source_path:(Filename.concat directory request.file_name) ~source_text:request.source_text)
+            ~source_path:(Filename.concat directory request.file_name) ~source_text)
             |> Result.map_error (fun message -> {Lane_addon_declaration.code=Invalid_declaration;message;current=None}) in
           let* () = match declaration.authority with
             | Lane_addon_config.Unmarked -> Ok ()
@@ -112,15 +117,22 @@ let save_declaration_receipt ?(access = Lane_addon_sources.Unauthenticated) ~con
       |> Result.map_error (fun error -> match access with
           | Lane_addon_sources.Operator_configuration -> error
           | Keeper _ | Unauthenticated -> {error with Lane_addon_declaration.current=None}) in
-    (* The owner on record was for the bytes this save replaced. Reconcile
-       names one again when only one Keeper may read the new ones. *)
-    let* () = Lane_addon_instance.offload (fun () ->
-      let* observed = Lane_addon_declaration.read ~packages:(Lane_addon_instance.carried_packages m) ~workspace:m.Lane_addon_instance.base_path ~directory ~source_path in
-      if observed.source_revision <> receipt.document.source_revision
-      then Error (ownership_error "declaration changed before shared ownership withdrawal")
-      else Lane_addon_document_owner.revoke ~root:(Lane_addon_store.root m.Lane_addon_instance.store) ~source_path
-        |> Result.map_error ownership_error) in
-    let* () = authorize_document m ~workspace:config.Workspace.base_path ~access receipt.document in
+    (* The owner on record was for the bytes this request replaced or removed.
+       Reconcile names one again when only one Keeper may read the new ones. *)
+    let revoke_owner () = Lane_addon_document_owner.revoke ~root:(Lane_addon_store.root m.Lane_addon_instance.store) ~source_path
+      |> Result.map_error ownership_error in
+    let* () = match receipt.state with
+      | Lane_addon_declaration.Removed ->
+          (* For whoever looks for the file later, as after a Detach. *)
+          Log.Misc.warn "Lane Add-on declaration removed on request: %s" source_path;
+          Lane_addon_instance.offload revoke_owner
+      | Created | Saved | Unchanged ->
+          let* () = Lane_addon_instance.offload (fun () ->
+            let* observed = Lane_addon_declaration.read ~packages:(Lane_addon_instance.carried_packages m) ~workspace:m.Lane_addon_instance.base_path ~directory ~source_path in
+            if observed.source_revision <> receipt.document.source_revision
+            then Error (ownership_error "declaration changed before shared ownership withdrawal")
+            else revoke_owner ()) in
+          authorize_document m ~workspace:config.Workspace.base_path ~access receipt.document in
     m.Lane_addon_instance.configuration_nudge ();
     Ok receipt))
 

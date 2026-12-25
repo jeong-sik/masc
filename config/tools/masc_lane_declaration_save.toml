@@ -1,17 +1,17 @@
 name = "masc_lane_declaration_save"
 domain = "lanes"
 description = """
-Create or save a Lane installation TOML using its exact source revision.
+Create, save or remove a Lane installation TOML using its exact source revision.
 
-Create requires an absent file and forbids expected_source_revision. Save requires that revision from a read. Invalid or duplicate declarations are rejected before write. A committed receipt means bytes were stored; inspect desired/applied state separately."""
+Create requires an absent file and forbids expected_source_revision. Save requires that revision from a read. Invalid or duplicate declarations are rejected before write. Remove deletes the file at exactly that revision, also when the declaration is off or does not load, and keeps no copy; a running worker is retired at the next complete reading of the folder. A committed receipt says what happened to the file; inspect desired/applied state separately."""
 defer_loading = true
 
 [[params]]
 name = "mode"
 type = "string"
 required = true
-enum = ["create", "save"]
-description = "create never replaces an existing file; save compares the exact source revision."
+enum = ["create", "save", "remove"]
+description = "create never replaces an existing file; save and remove compare the exact source revision."
 
 [[params]]
 name = "file_name"
@@ -22,12 +22,11 @@ description = "One direct-child .toml filename, returned by read or chosen for a
 [[params]]
 name = "source_text"
 type = "string"
-required = true
-description = "Complete declaration TOML; relative paths resolve from its final configuration directory. A Keeper's manifest_path has to resolve inside the workspace."
+description = "Required for create and save, refused for remove. Complete declaration TOML; relative paths resolve from its final configuration directory. A Keeper's manifest_path has to resolve inside the workspace."
 
 [[params]]
 name = "expected_source_revision"
 type = "string"
 min_length = 64
 max_length = 64
-description = "Required for save and forbidden for create. Exact raw source SHA-256 returned by read."
+description = "Required for save and remove, forbidden for create. Exact raw source SHA-256 returned by read."

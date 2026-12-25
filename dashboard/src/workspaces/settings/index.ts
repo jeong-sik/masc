@@ -73,7 +73,7 @@ import { useCopyConfigKey } from './use-copy-config-key'
 import { ChangeCards, changeValueText, fieldChanges, ReloadPill } from './settings-change-preview'
 import { SettingsExportPanel } from './settings-export-panel'
 import { SettingsImportPanel } from './settings-import-panel'
-import { SettingsSaveBar, whenASaveApplies, type EditNotice } from './settings-save-bar'
+import { SettingsSaveBar, whenASaveApplies, whenEditsApply, type EditNotice } from './settings-save-bar'
 import { besideSearchOrder, rowShowing } from './settings-search-order'
 import { SettingsHome } from './settings-summary'
 import type { TypedNumber } from './settings-number-input'
@@ -261,8 +261,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     return fieldChanges(allFields, changes)
   }, [staged, allFields])
   const stagedFields = Object.keys(staged).map((key) => allFields.find((field) => field.full_key === key))
-  const editsApply = stagedFields.some((field) => field?.reload_scope === 'restart_required') ? 'after-restart'
-    : hasInvalidNumber || stagedFields.includes(undefined) ? null : 'on-save'
+  const editsApply = hasInvalidNumber ? null : whenEditsApply(stagedFields)
   const errorBanner = !failure?.changes || failure.changes === stagedList ? failure?.message : null
   const stagedCount = stagedList.length
   const dryRunResult = preview && !hasInvalidNumber && preview.changes === stagedList
@@ -738,9 +737,23 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const searching = effectiveSearchQuery !== ''
   const heading = (text: string, shown: boolean) => html`<h2 ref=${shown ? pageHeading : undefined} tabIndex=${-1}>${text}</h2>`
   const pageTitle = heading(activePage?.title ?? HOME_TITLE, !searching)
+  const keyPathToggle = html`
+    <button
+      type="button"
+      className="btn-ghost btn-sm set-key-path-toggle"
+      aria-pressed=${showKeyPaths ? 'true' : 'false'}
+      data-testid="settings-toggle-key-paths"
+      title="각 설정이 runtime.toml에 적히는 이름을 함께 보여 줍니다."
+      onClick=${() => setShowKeyPaths((v) => !v)}
+    >
+      설정 파일의 키 이름 보기
+    </button>
+  `
   // These two put their own actions beside the heading and have a search of their own.
   const ownsHead = pageId === 'repositories' || pageId === 'prompts'
-  const panel = pageId === 'repositories' ? html`<${ReposTab} title=${pageTitle} onInspect=${props.onInspect} />`
+  const panel = pageId === 'repositories' ? html`
+      <${ReposTab} title=${pageTitle} actions=${openFields.length > 0 && !searching && keyPathToggle}
+        onRefresh=${() => loadSchema('manual')} onInspect=${props.onInspect} />`
     : pageId === 'prompts' ? html`<${PromptsTab} title=${pageTitle} />`
       : pageId === 'connectors' ? html`
         <${ConnectorsPanel}
@@ -848,16 +861,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           ${searching ? heading(`「${effectiveSearchQuery}」${schemaData === null ? ' 찾기' : `${found.isNear ? '에 가까운 것' : ''} ${shownCount}개`}`, true) : pageTitle}
           ${!adminLocked && (pageId === null || searching || openFields.length > 0) && html`
             <div className="set-page-actions">
-              <button
-                type="button"
-                className="btn-ghost btn-sm set-key-path-toggle"
-                aria-pressed=${showKeyPaths ? 'true' : 'false'}
-                data-testid="settings-toggle-key-paths"
-                title="각 설정이 runtime.toml에 적히는 이름을 함께 보여 줍니다."
-                onClick=${() => setShowKeyPaths((v) => !v)}
-              >
-                설정 파일의 키 이름 보기
-              </button>
+              ${keyPathToggle}
               <${RefreshButton} targetLabel="설정" onRefresh=${() => loadSchema('manual')} />
             </div>
           `}

@@ -1,6 +1,6 @@
-/** The words of a search, in lower case. */
+/** The words of a search, in lower case. A comma parts words as a space does. */
 export function wordsOf(query: string): readonly string[] {
-  return query.toLowerCase().split(/\s+/).filter(Boolean)
+  return query.toLowerCase().split(/[\s,]+/).filter(Boolean)
 }
 
 /** How many of the words are somewhere in the terms, in any order and case. */

@@ -20,13 +20,32 @@ export function whenASaveApplies(fields: readonly ConfigFieldSpec[]): string | n
   return scopes.size > 1 ? `따로 적지 않은 설정은 저장하고 ${RESTART}.` : `저장하고 ${RESTART}.`
 }
 
+/** How many of the waiting edits each moment puts to use. */
+export interface EditsApply {
+  readonly onSave: number
+  readonly afterRestart: number
+}
+
+/** Null while one of the edits is no longer a known setting. */
+export function whenEditsApply(fields: readonly (ConfigFieldSpec | undefined)[]): EditsApply | null {
+  if (fields.includes(undefined)) return null
+  const afterRestart = fields.filter((field) => field?.reload_scope === 'restart_required').length
+  return { onSave: fields.length - afterRestart, afterRestart }
+}
+
+function sayWhenEditsApply({ onSave, afterRestart }: EditsApply): string {
+  if (afterRestart === 0) return '저장하면 적용됩니다'
+  if (onSave === 0) return `저장하고 ${RESTART}`
+  return `저장하면 ${onSave}개가 바로 적용되고, ${afterRestart}개는 ${RESTART}`
+}
+
 interface SaveBarProps {
   /** Unsaved edits, including ones that do not parse yet. */
   readonly count: number
   /** What the bar says while nothing is edited. Null where the page has no field to edit, or saves above them on its own. */
   readonly resting: string | null
   /** When the waiting edits are used. Null while one of them cannot be saved or is no longer a known setting. */
-  readonly applies: 'on-save' | 'after-restart' | null
+  readonly applies: EditsApply | null
   readonly notices: readonly EditNotice[]
   /** Drops the edit a notice is about. */
   readonly onDrop: (fullKey: string) => void
@@ -62,7 +81,7 @@ export function SettingsSaveBar({
   return html`
     <div className="set-save-bar" role="region" aria-label="설정 저장" data-edited=${count > 0 ? 'true' : undefined} data-testid="settings-save-bar">
       <span className="set-save-bar-text">${count > 0
-        ? `저장하지 않은 변경 ${count}개${applies === 'after-restart' ? ` · 저장하고 ${RESTART}` : applies === 'on-save' ? ' · 저장하면 적용됩니다' : ''}`
+        ? `저장하지 않은 변경 ${count}개${applies === null ? '' : ` · ${sayWhenEditsApply(applies)}`}`
         : resting}</span>
       ${notices.length > 0 ? html`
         <ul className="set-save-bar-notices" aria-label="저장하기 전에 볼 것">

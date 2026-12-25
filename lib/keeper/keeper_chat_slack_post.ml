@@ -108,15 +108,14 @@ let build_message_body
     ?thread_ts ?(allow_subteam = false) ?(mention_user_ids = []) ?(mentionable = [])
     ~channel ~content ~blocks () =
   let fallback_content =
-    let plain = Keeper_chat_slack_text.redact content in
     (* A chart label can be a literal Slack id. The fallback combines
        data with prose. Only the authored block can address a reader. *)
     if List.exists (fun block ->
         Json_util.assoc_string_opt "type" block = Some "data_visualization") blocks
-    then Keeper_chat_slack_text.escape_mrkdwn_text plain
+    then Keeper_chat_slack_text.escape_mrkdwn_text content
     else
       let mentionable = merge_mentionable mentionable mention_user_ids in
-      Keeper_chat_slack_text.escape_keeping_mentions ~allow_subteam ~mentionable ~escape:Keeper_chat_slack_text.escape_mrkdwn_text plain
+      Keeper_chat_slack_text.escape_keeping_mentions ~allow_subteam ~mentionable ~escape:Keeper_chat_slack_text.escape_mrkdwn_text content
   in
   let content =
     match mention_user_ids with
@@ -137,7 +136,7 @@ let send_message_with_blocks ?on_post ?authorize ?clock
     ~token ~channel ~content ~blocks () =
   let body_json =
     build_message_body ?thread_ts ?allow_subteam ?mention_user_ids ?mentionable
-      ~channel ~content ~blocks ()
+      ~channel ~content:(Keeper_chat_slack_text.redact content) ~blocks ()
   in
   match Slack_rest_client.post_message_body ?on_post ?authorize ?clock ~timeout_sec ~token body_json with
   | Ok ts -> Ok ts

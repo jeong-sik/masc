@@ -29,6 +29,11 @@ val button_value_chars : int
 (** 2,000: the [value] of a button element
     (https://docs.slack.dev/reference/block-kit/block-elements/button-element). *)
 
+val image_url_chars : int
+val alt_text_chars : int
+(** 3,000 and 2,000: the [image_url] and the [alt_text] of an [image] block
+    (https://docs.slack.dev/reference/block-kit/blocks/image-block). *)
+
 val charts_per_message : int
 (** Data visualizations in a message. Home tabs have a different limit.
     https://docs.slack.dev/reference/block-kit/blocks/data-visualization-block/ *)

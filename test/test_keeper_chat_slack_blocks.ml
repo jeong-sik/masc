@@ -31,16 +31,6 @@ let test_link_block_escapes_mrkdwn_fields () =
     (contains s "<https://example.com/?a=1&amp;b=2|");
   check bool "description escaped" true (contains s "a &gt; b")
 
-let test_image_block_renders_image () =
-  let json =
-    S.image_block_json ~url:"https://example.com/img.png"
-      ~caption:(Some "caption text")
-  in
-  let s = json_string json in
-  check bool "type image" true (contains s "\"type\":\"image\"");
-  check bool "image_url" true (contains s "\"image_url\":\"https://example.com/img.png\"");
-  check bool "alt_text" true (contains s "\"alt_text\":\"caption text\"")
-
 let test_cut_counts_utf_16_units () =
   let s = String.concat "" (List.init 10 (fun _ -> "가")) in
   check string "the first four characters" "가가가가" (Slack_limits.cut ~limit:4 s);
@@ -354,7 +344,6 @@ let suites =
             test_escape_mrkdwn_control_chars
       ; test_case "link block escapes mrkdwn fields" `Quick
             test_link_block_escapes_mrkdwn_fields
-      ; test_case "image block renders image" `Quick test_image_block_renders_image
       ; test_case "a cut counts UTF-16 units" `Quick test_cut_counts_utf_16_units
       ; test_case "block limit adds visible omission notice" `Quick
             test_limit_blocks_adds_visible_omission_notice

@@ -2150,7 +2150,6 @@ module For_testing = struct
   let escape_mrkdwn_text = Keeper_chat_slack_text.escape_mrkdwn_text
   let limit_blocks_for_slack = Keeper_chat_slack_blocks.limit_blocks_for_slack
   let link_block_json = Keeper_chat_slack_blocks.link_block_json
-  let image_block_json = Keeper_chat_slack_blocks.image_block_json
   let content_blocks_of_text ?(allow_subteam = true) ?(mentionable = []) text =
     Keeper_chat_slack_blocks.content_blocks_of_text ~allow_subteam ~mentionable text
   let message_blocks_of_text = Keeper_chat_slack_blocks.message_blocks_of_text

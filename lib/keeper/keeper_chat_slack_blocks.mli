@@ -33,8 +33,6 @@ val slack_max_blocks : int
 
 val link_block_json : url:string -> title:string -> description:string option -> [> `Assoc of (string * [> `Assoc of (string * [> `String of String.t ]) list | `String of string ]) list ]
 
-val image_block_json : url:string -> caption:string option -> [> `Assoc of (string * [> `String of string ]) list ]
-
 val status_block_json : Keeper_chat_blocks.status_block -> [> `Assoc of (string * [> `Assoc of (string * [> `String of String.t ]) list | `String of string ]) list ]
 
 val media_blocks_of_text : ?base_url:string -> ?expand_images:bool -> string -> [> `Assoc of (string * [> `Assoc of (string * [> `String of String.t ]) list | `String of string ]) list ] list
@@ -49,3 +47,5 @@ type described_block =
   }
 
 val external_image_block : url:string -> caption:string option -> described_block option
+(** A picture that no text links to. A notice stands in for one whose address
+    is longer than Slack takes. [None] for an address that is not https. *)

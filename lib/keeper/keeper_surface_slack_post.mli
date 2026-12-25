@@ -37,7 +37,8 @@ val slack_post_blocks :
     mentions and content as blocks; files alone carry none. [Error] says why
     one message cannot hold them, so nothing is left out in silence: only the
     pictures of [content] past Slack's block count are, and the last block
-    says how many. *)
+    says how many. A picture whose address is too long for a block keeps its
+    link in the text. *)
 
 val slack_post_check :
   string option ->

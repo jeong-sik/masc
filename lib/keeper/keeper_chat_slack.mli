@@ -238,8 +238,6 @@ module For_testing : sig
   val link_block_json :
     url:string -> title:string -> description:string option -> Yojson.Safe.t
 
-  val image_block_json : url:string -> caption:string option -> Yojson.Safe.t
-
   val content_blocks_of_text :
     ?allow_subteam:bool -> ?mentionable:string list -> string -> Yojson.Safe.t list
   (** The blocks an answer's text becomes; nobody is mentionable by default

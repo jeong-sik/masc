@@ -314,6 +314,28 @@ let test_every_streamed_prefix_is_a_prefix_of_the_answer () =
         (String.make 60 't')
     ]
 
+(* Slack takes 3,000 characters of a picture's address and 2,000 of its
+   description. One more, and the message is refused with its text. *)
+let test_a_picture_slack_would_refuse_stays_a_link () =
+  let open Yojson.Safe.Util in
+  let start = "https://example.com/" in
+  let address length = start ^ String.make (length - String.length start) 'x' in
+  let blocks ?(alt = "chart") address =
+    Masc.Keeper_chat_slack_blocks.content_blocks_of_text ~mentionable:[]
+      (Printf.sprintf "![%s](%s)" alt address)
+  in
+  let types = List.map (fun block -> block |> member "type" |> to_string) in
+  let longest = address Slack_limits.image_url_chars in
+  check (list string) "the longest address is drawn" [ "markdown"; "image" ] (types (blocks longest));
+  let too_long = address (Slack_limits.image_url_chars + 1) in
+  let kept = blocks too_long in
+  check (list string) "a longer one is a link in the text" [ "markdown" ] (types kept);
+  check bool "with the whole address" true
+    (contains (List.hd kept |> member "text" |> to_string) too_long);
+  let alt = String.make (Slack_limits.alt_text_chars + 1) 'a' in
+  check int "a longer description is cut" Slack_limits.alt_text_chars
+    (List.nth (blocks ~alt longest) 1 |> member "alt_text" |> to_string |> String.length)
+
 let () =
   run "Keeper_chat_slack_chart"
     [ ( "data_visualization"
@@ -333,6 +355,8 @@ let () =
         ; test_case "a chart Slack would refuse stays code" `Quick
             test_a_chart_slack_would_refuse_stays_code
         ; test_case "a blank axis title is left out" `Quick test_a_blank_axis_title_is_left_out
+        ; test_case "a picture Slack would refuse stays a link" `Quick
+            test_a_picture_slack_would_refuse_stays_a_link
         ; test_case "the fallback text has no chart JSON" `Quick
             test_the_fallback_text_has_no_chart_json
         ; test_case "chart descriptions fit after Slack escaping" `Quick

@@ -133,7 +133,7 @@ Slack 문서에서 에이전트 앱이 받고, 보내고, 그리고, 올리고, 
 | 기능 | 지금 | 층 |
 |---|---|---|
 | Slack 쓰는 법을 담은 스킬 | `slack-keeper`(#60348). Slack 턴은 스킬 이름을 듣는다 | K1 |
-| Slack 도구의 늦은 실림 | `keeper_surface_react` 빼고 모두 도구 검색을 거친다 | K1 |
+| Slack 도구의 늦은 실림 | 모두 도구 검색을 거친다 | K1 |
 | LLM 이 쓴 메시지의 링크 펼침 | 끄지 않는다 | S1(#60317) |
 | masc 손님(계정 없는 Slack 사람)의 도구 | 손님 턴은 Keeper 도구를 쓴다 | 범위 밖(RFC `connector-requests-and-human-approval`) |
 

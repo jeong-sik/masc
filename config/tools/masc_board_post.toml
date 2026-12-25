@@ -157,9 +157,9 @@ hearth to target a topic channel (e.g. 'code-review', 'research', 'ops'); \
 when a SubBoard with that slug exists the post is bound to it. Use for \
 sharing findings, asking questions, or starting discussions that other \
 keepers should see. \
-For findings that form a standalone report, use keeper_tool_search to load \
-keeper_artifact_publish and publish the report as Markdown or HTML. Include \
-its link for readers who can access it and summarize the findings in the post."""
+For findings that form a standalone report, publish the report as Markdown or \
+HTML with keeper_artifact_publish. Include its link for readers who can access \
+it and summarize the findings in the post."""
 
 [[keeper_projection.params]]
 name = "title"

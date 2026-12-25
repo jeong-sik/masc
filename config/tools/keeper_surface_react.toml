@@ -11,6 +11,10 @@ the first use of an emoji on that message, Add Reactions. On Slack, use any \
 channel or DM this Keeper's own Slack app belongs to, by ID. The app needs \
 reactions:write. A Slack invitation does not grant reaction access. \
 A reaction the app already added counts as done."""
+# #59626 put this tool in every request on 2026-12-15, to be counted again after a week.
+# 2026-12-15..25: 5 calls, 1 completed, none after 12-19 (tool-metrics.sqlite3).
+# On 12-23 and 24 all 11,494 recorded tool lists carried this tool, 2 KB each.
+defer_loading = true
 
 [[params]]
 name = "surface"

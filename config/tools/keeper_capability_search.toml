@@ -6,10 +6,9 @@ the names and descriptions in this turn's frozen capability inventory. Inspect \
 each match's availability, description and invocation_name before choosing it. \
 For an Instruction Skill, pass reference.identity as keeper_skill identity; \
 optionally pass reference.content_revision as content_revision to pin the revision. \
-Do not pass a reference argument. Search does not load schemas or execute candidates. If a chosen \
-name is advertised by keeper_tool_search but absent from your callable tools, \
-load that exact name there before calling it. Unavailable candidates cannot be \
-invoked through this search."""
+Do not pass a reference argument. Search does not load schemas or execute candidates. If only the \
+name of a chosen tool is listed for you, load that exact name before calling \
+it. Unavailable candidates cannot be invoked through this search."""
 
 [[params]]
 name = "query"

@@ -8,7 +8,9 @@ Continue your own work. A result arrives in its own turn, in the conversation \
 this turn answers. A turn that answers several conversations, or none, gets it \
 back without a reply address, so name the conversation in subject. \
 Use a shared resource to preserve order when necessary. A later fork cannot \
-read an earlier result until you receive it and explicitly pass it on."""
+read an earlier result until you receive it and explicitly pass it on. A result \
+is a proposal: before you use it, check what was done and what changed since \
+the fork. keeper_fork_status with include_proposal=true reads an earlier one."""
 defer_loading = true
 
 [[params]]

@@ -3,6 +3,14 @@ module P = Llm_provider.Types
 
 let private_result_mime = "application/vnd.masc.mcp-result+json"
 
+let external_blob_mime declared =
+  let mime = Tool_blob_media_store.blob_mime declared in
+  if String.equal mime Tool_output.artifact_manifest_mime
+     || String.equal mime private_result_mime
+     || String.equal mime Keeper_mcp_view.mime
+  then "application/octet-stream"
+  else mime
+
 (* Where a resource block of an attached service's answer comes from, as the
    model reads beside the block and in the text fallback. *)
 let mcp_source = "MCP"

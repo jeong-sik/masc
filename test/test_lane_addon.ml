@@ -42,6 +42,7 @@ type fake = {
   controller : string option ref;
   admissions : Lane_addon_call_context.admission option list ref;
   call_hold : unit Eio.Promise.t option ref;
+  reply : Mcp_protocol.Mcp_types.tool_result option ref;
   start_gate : unit Eio.Promise.t * unit Eio.Promise.u;
   teardown_gate : unit Eio.Promise.t * unit Eio.Promise.u;
   world : Fake.t;
@@ -73,7 +74,7 @@ let make_backend ?observe_step () =
   let home = Fake.docker "engine-a" in
   let state = { bindings=Hashtbl.create 4; calls=Hashtbl.create 4; stops=Hashtbl.create 4; modes=Hashtbl.create 4;
                 recovery=ref []; principals=ref []; export_arguments=ref []; controller=ref None; admissions=ref [];
-                call_hold=ref None;
+                call_hold=ref None; reply=ref None;
                 start_gate = Eio.Promise.create (); teardown_gate = Eio.Promise.create ();
                 world = Fake.create home; home } in
   let proven ~engine work =
@@ -140,7 +141,8 @@ let make_backend ?observe_step () =
             else if package.id = "program" then
               Ok {(Mcp_protocol.Mcp_types.tool_result_of_text instance_id) with
                   Mcp_protocol.Mcp_types.structured_content = Some arguments}
-            else Ok (Mcp_protocol.Mcp_types.tool_result_of_text instance_id) in
+            else Ok (Option.value !(state.reply)
+              ~default:(Mcp_protocol.Mcp_types.tool_result_of_text instance_id)) in
           match authorize with
           | None -> invoke None
           | Some authorize -> authorize ~release_controller:(fun ~holder:_ ~reason:_ ->
@@ -2734,6 +2736,74 @@ let test_a_call_ending_after_its_detach_writes_no_record () =
     (Sys.file_exists binding);
   check Alcotest.int "and the cleanup ran once" 1 (Hashtbl.find state.stops id))
 
+(* A file in an answer is an embedded resource with a blob. The Keeper gets a
+   stored file for it, whether the answer is a success or a failure: its URI,
+   type and size, and the sha256 the transfer tool takes. The bytes are in
+   nothing a model or the ledger reads. A file that cannot be stored is still
+   named. *)
+let test_a_file_in_an_answer_is_a_stored_file () = with_fixture (fun env _ config dir state ->
+  let clock = Eio.Stdenv.clock env in
+  let keeper_name = "fixture-keeper" in
+  let id = attach_exporting config dir "file-answer" ["fixture_files"] in
+  let exports () = (Keeper_lane_addon_runtime.snapshot ~config ~keeper_name).exports in
+  await clock (fun () -> match exports () with [_] -> true | _ -> false);
+  let export = List.hd (exports ()) in
+  let uri = "file:///made/page.html" in
+  (* The execution, its texts for a model, and all it holds as one string. *)
+  let answer ?(is_error = false) resource =
+    state.reply := Some (unwrap (Mcp_protocol.Mcp_types.tool_result_of_yojson
+      (`Assoc ["content", `List [`Assoc ["type", `String "text"; "text", `String "made"];
+          `Assoc ["type", `String "resource"; "resource", `Assoc (("uri", `String uri) :: resource)]];
+        "isError", `Bool is_error])));
+    let execution = Keeper_lane_addon_runtime.call ~config ~keeper_name ~export ~arguments:(`Assoc []) in
+    check bool "the worker's own success or failure stays" is_error
+      (match execution.disposition with Tool_result.Failed _ -> true | _ -> false);
+    let texts = Option.value ~default:[] execution.content_blocks
+      |> List.map (function Llm_provider.Types.Text text -> text | _ -> fail "a file became a media block") in
+    let whole = String.concat "\n" (execution.raw_output
+      :: Option.fold ~none:"" ~some:Yojson.Safe.to_string execution.data :: texts) in
+    check bool "the file is named" true (String_util.contains_substring whole uri);
+    execution, texts, whole in
+  let bytes = "<!doctype html>\000\255" in
+  let blob = "blob", `String (Base64.encode_string bytes) in
+  let stored ~mime ((execution : Keeper_tool_execution.t), _, whole) =
+    check bool "no base64 of the file is left" false
+      (String_util.contains_substring whole (Base64.encode_string bytes));
+    match execution.retained_artifacts with
+    | [file] ->
+        check string "its type" mime file.mime;
+        check Alcotest.int "its size" (String.length bytes) file.bytes;
+        check bool "its sha256 is told" true (String_util.contains_substring whole file.sha256);
+        let artifact = unwrap (Keeper_peer_artifact.reference (`String file.sha256)) in
+        (match Keeper_peer_artifact.fetch ~config artifact with
+         | Ok fetched -> check string "the transfer tool finds its bytes" bytes fetched.content
+         | Error error -> fail (Keeper_peer_artifact.fetch_error_to_string error));
+        file
+    | [] | _ :: _ :: _ -> fail "one file in the answer is one stored file" in
+  let html = ["mimeType", `String "text/html"; blob] in
+  let (_, texts, _) as made = answer html in
+  let file = stored ~mime:"text/html" made in
+  (* Collection counts a marker as a reference only when it is a whole text. *)
+  check bool "a text of its own keeps the file for the transcript" true
+    (List.mem (Tool_output.encode_for_agent_core (Tool_output.Stored file)) texts);
+  ignore (stored ~mime:"text/html" (answer ~is_error:true html));
+  ignore (stored ~mime:"application/octet-stream" (answer [blob]));
+  (* Collection expands a manifest of masc's, so a worker cannot declare one. *)
+  ignore (stored ~mime:"application/octet-stream"
+    (answer ["mimeType", `String Tool_output.artifact_manifest_mime; blob]));
+  let (_, _, whole) as both = answer (("text", `String "read beside the bytes") :: html) in
+  ignore (stored ~mime:"text/html" both);
+  check bool "a text beside the bytes stays" true
+    (String_util.contains_substring whole "read beside the bytes");
+  List.iter (fun refused ->
+      let execution, _, whole = answer ["blob", `String refused] in
+      check bool "a refused file leaves none of its text" false
+        (String_util.contains_substring whole refused);
+      check Alcotest.int "and no stored file" 0 (List.length execution.retained_artifacts))
+    ["#"; Base64.encode_string (String.make (Tool_blob_store.max_served_bytes + 1) 'x')];
+  detach config id;
+  await_phase clock config id "detached")
+
 (* The next observation of [id] is held inside the fake worker until the
    returned release runs; the number is the observe call it holds. *)
 let with_holdable_observation f =
@@ -3012,6 +3082,7 @@ let () = run "Lane Add-on runtime" ["optional extension", [
     test_a_call_ending_after_its_detach_writes_no_record;
   test_case "a host port still observes after a declared read" `Quick
     test_a_host_port_still_observes_after_a_declared_read;
+  test_case "a file in an answer is a stored file" `Quick test_a_file_in_an_answer_is_a_stored_file;
   test_case "a consumer refused during a call captures again" `Quick
     test_a_consumer_refused_during_a_call_captures_again;
   test_case "machine notices keep effect order" `Quick test_machine_notices_keep_effect_order;

@@ -15,6 +15,16 @@ val private_result_mime : string
     audiences. Retention owners keep its reference; model status projections
     must not expose that reference as an indirect way to read the envelope. *)
 
+val external_blob_mime : string -> string
+(** The blob store's label for bytes another program made, from the type it
+    declared for them ({!Tool_blob_media_store.blob_mime}). MASC reads a blob
+    labelled as one of its own records (a result manifest,
+    {!private_result_mime}, {!Keeper_mcp_view.mime}) as that record, so a
+    declared type that is one of these becomes [application/octet-stream]. *)
+
+val decode_base64 : string -> (string, string) result
+(** The bytes of canonical padded base64, or why the text is not that. *)
+
 type block =
   | Native_block of Llm_provider.Types.content_block
   | Binary_resource of

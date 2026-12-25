@@ -1,102 +1,63 @@
 open Alcotest
 
-(** Test Progress module *)
+module Progress = Masc.Progress
 
-let captured_json = ref []
+let about = Some Masc.Sse.About.Workspace
 
-let mock_broadcast ~about:(_ : Masc.Sse.About.t) json =
-  captured_json := json :: !captured_json
+(* What [run] sent, oldest first. *)
+let sent run =
+  let notifications = ref [] in
+  Progress.set_sse_callback (fun ~about:(_ : Masc.Sse.About.t) json ->
+    notifications := json :: !notifications);
+  run ();
+  List.rev !notifications
 
-let setup () =
-  captured_json := [];
-  Masc.Progress.reset_for_testing ();
-  Masc.Progress.set_sse_callback mock_broadcast
+let param name json = Yojson.Safe.Util.(json |> member "params" |> member name)
+let progress_of json = Yojson.Safe.Util.to_float (param "progress" json)
 
-let test_notify_basic () =
-  setup ();
-  Masc.Progress.notify ~task_id:"test-task" ~about:(Some Masc.Sse.About.Workspace) ~progress:0.5 ();
-
-  check int "one notification sent" 1 (List.length !captured_json);
-
-  let json = List.hd !captured_json in
-  let open Yojson.Safe.Util in
-  check string "jsonrpc version" "2.0" (json |> member "jsonrpc" |> to_string);
-  check string "method" "notifications/progress" (json |> member "method" |> to_string);
-
-  let params = json |> member "params" in
-  check string "taskId" "test-task" (params |> member "taskId" |> to_string);
-  check bool "progress is 0.5" true (Float.equal 0.5 (params |> member "progress" |> to_float))
-
-let test_notify_with_message () =
-  setup ();
-  Masc.Progress.notify ~task_id:"test-task" ~about:(Some Masc.Sse.About.Workspace) ~progress:0.75 ~message:"Processing..." ();
-
-  let json = List.hd !captured_json in
-  let params = Yojson.Safe.Util.member "params" json in
-  check string "message included" "Processing..."
-    (Yojson.Safe.Util.member "message" params |> Yojson.Safe.Util.to_string)
+let test_a_notification_names_its_task () =
+  match
+    sent (fun () ->
+      Progress.notify ~task_id:"test-task" ~about ~progress:0.75 ~message:"Processing..." ())
+  with
+  | [ json ] ->
+    let open Yojson.Safe.Util in
+    check string "jsonrpc version" "2.0" (json |> member "jsonrpc" |> to_string);
+    check string "method" "notifications/progress" (json |> member "method" |> to_string);
+    check string "task" "test-task" (param "taskId" json |> to_string);
+    check (float 0.0) "progress" 0.75 (progress_of json);
+    check string "message" "Processing..." (param "message" json |> to_string)
+  | notifications -> failf "%d notifications were sent" (List.length notifications)
 
 (* A producer that could not name its task's topic sends nothing (RFC
    keeper-events-reach-their-readers D1). *)
-let test_notify_without_topic_sends_nothing () =
-  setup ();
-  Masc.Progress.notify ~task_id:"unnamed-task" ~about:None ~progress:0.5 ();
-  check int "no notification sent" 0 (List.length !captured_json)
+let test_a_task_without_a_topic_sends_nothing () =
+  check int "nothing was sent" 0
+    (List.length
+       (sent (fun () -> Progress.notify ~task_id:"unnamed-task" ~about:None ~progress:0.5 ())))
 
-let test_tracker_create () =
-  setup ();
-  let tracker = Masc.Progress.Tracker.create ~task_id:"tracker-test" ~about:(Some Masc.Sse.About.Workspace) ~total_steps:10 () in
-  check bool "initial progress is 0" true (Float.equal 0.0 tracker.current)
-
-let test_tracker_step () =
-  setup ();
-  let tracker = Masc.Progress.Tracker.create ~task_id:"step-test" ~about:(Some Masc.Sse.About.Workspace) ~total_steps:4 () in
-
-  Masc.Progress.Tracker.step tracker ();
-  check bool "progress after 1 step" true (Float.equal 0.25 tracker.current);
-
-  Masc.Progress.Tracker.step tracker ();
-  check bool "progress after 2 steps" true (Float.equal 0.5 tracker.current);
-
-  (* Should have sent 2 notifications *)
-  check int "two notifications sent" 2 (List.length !captured_json)
-
-let test_tracker_complete () =
-  setup ();
-  let tracker = Masc.Progress.Tracker.create ~task_id:"complete-test" ~about:(Some Masc.Sse.About.Workspace) () in
-
-  Masc.Progress.Tracker.complete tracker ~message:"Done!" ();
-  check bool "progress is 1.0" true (Float.equal 1.0 tracker.current);
-
-  let json = List.hd !captured_json in
-  let params = Yojson.Safe.Util.member "params" json in
-  check bool "final progress is 1.0" true
-    (Float.equal 1.0 (Yojson.Safe.Util.member "progress" params |> Yojson.Safe.Util.to_float))
-
-let test_start_and_stop_tracking () =
-  setup ();
-  let _ = Masc.Progress.start_tracking ~task_id:"track-test" ~about:(Some Masc.Sse.About.Workspace) ~total_steps:10 () in
-  check bool "tracker exists" true (Option.is_some (Masc.Progress.get_tracker "track-test"));
-
-  Masc.Progress.stop_tracking "track-test";
-  check bool "tracker removed" true (Option.is_none (Masc.Progress.get_tracker "track-test"))
+let test_a_tracker_reports_each_step_and_the_end () =
+  let notifications =
+    sent (fun () ->
+      let tracker = Progress.Tracker.create ~task_id:"steps" ~about ~total_steps:4 in
+      Progress.Tracker.step tracker ();
+      Progress.Tracker.step tracker ();
+      Progress.Tracker.complete tracker ())
+  in
+  check (list (float 0.0)) "how far it came" [ 0.25; 0.5; 1.0 ]
+    (List.map progress_of notifications)
 
 let () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   run "progress"
-    [
-      ("notify", [
-        test_case "basic notification" `Quick test_notify_basic;
-        test_case "with message" `Quick test_notify_with_message;
-        test_case "without a topic sends nothing" `Quick test_notify_without_topic_sends_nothing;
-      ]);
-      ("tracker", [
-        test_case "create" `Quick test_tracker_create;
-        test_case "step" `Quick test_tracker_step;
-        test_case "complete" `Quick test_tracker_complete;
-      ]);
-      ("tracking", [
-        test_case "start and stop" `Quick test_start_and_stop_tracking;
-      ]);
+    [ ( "notify"
+      , [ test_case "a notification names its task" `Quick test_a_notification_names_its_task
+        ; test_case "a task without a topic sends nothing" `Quick
+            test_a_task_without_a_topic_sends_nothing
+        ] )
+    ; ( "tracker"
+      , [ test_case "each step and the end are reported" `Quick
+            test_a_tracker_reports_each_step_and_the_end
+        ] )
     ]

@@ -1,176 +1,72 @@
-(** Progress Notifications - MCP 2025-11-25 MAY requirement
+let sse_broadcast : (about:Sse_about.t -> Yojson.Safe.t -> unit) Atomic.t =
+  Atomic.make (fun ~about:(_ : Sse_about.t) (_ : Yojson.Safe.t) -> ())
+;;
 
-    Send real-time progress updates for long-running tasks.
-    Uses JSON-RPC 2.0 notifications/progress method.
-*)
+let set_sse_callback callback = Atomic.set sse_broadcast callback
 
-(** Progress update record *)
-type progress = {
-  task_id: string;
-  progress: float;  (** 0.0 ~ 1.0 *)
-  message: string option;
-  estimated_remaining: float option;  (** seconds *)
-}
-
-(** Convert progress to JSON-RPC notification *)
-let progress_to_jsonrpc p =
-  let params = [
-    ("taskId", `String p.task_id);
-    ("progress", `Float p.progress);
-  ] in
-  let params = match p.message with
-    | Some m -> ("message", `String m) :: params
-    | None -> params
-  in
-  let params = match p.estimated_remaining with
-    | Some r -> ("estimatedRemaining", `Float r) :: params
-    | None -> params
-  in
-  `Assoc [
-    ("jsonrpc", `String "2.0");
-    ("method", `String "notifications/progress");
-    ("params", `Assoc params);
-  ]
-
-(** Progress tracker for a single task.
-    NOTE: Tracker instances are NOT thread-safe. Each tracker should be
-    used from a single async context. The State.trackers Hashtbl is protected,
-    but individual Tracker.t instances are not. *)
-module Tracker = struct
-  type t = {
-    task_id: string;
-    about: Sse_about.t option;
-    mutable current: float;
-    total_steps: int;  (* immutable - set at creation *)
-    mutable completed_steps: int;
-    start_time: float;
-  }
-
-  (** Forward reference for notify - breaks circular dependency.
-      See wire-up comment below for INVARIANT. *)
-  let wired = ref false
-
-  let notify_ref : (task_id:string -> about:Sse_about.t option -> progress:float -> ?message:string -> ?estimated_remaining:float -> unit -> unit) ref =
-    ref (fun ~task_id ~about:_ ~progress ?message:_ ?estimated_remaining:_ () ->
-      Log.Misc.error ~keeper_name:task_id "BUG: notify_ref not wired up! task=%s progress=%.2f" task_id progress
-    )
-
-  let create ~task_id ~about ?(total_steps=100) () = {
-    task_id;
-    about;
-    current = 0.0;
-    total_steps;
-    completed_steps = 0;
-    start_time = Time_compat.now ();
-  }
-
-  (** Update progress directly (0.0 ~ 1.0) *)
-  let update t ~progress ?message () =
-    t.current <- Float.min 1.0 (Float.max 0.0 progress);
-    let elapsed = Time_compat.now () -. t.start_time in
-    let estimated_remaining =
-      (* Only estimate when progress > 10% to avoid wild initial estimates *)
-      if t.current > 0.1 then
-        Some ((elapsed /. t.current) *. (1.0 -. t.current))
-      else
-        None
-    in
-    !notify_ref ~task_id:t.task_id ~about:t.about ~progress:t.current ?message
-      ?estimated_remaining ()
-
-  (** Increment step count.
-      WARNING: Logs if called more times than total_steps (indicates caller bug). *)
-  let step t ?message () =
-    t.completed_steps <- t.completed_steps + 1;
-    if t.completed_steps > t.total_steps then
-      Log.Misc.warn "WARNING: step called %d times but total_steps is %d (task=%s)"
-        t.completed_steps t.total_steps t.task_id;
-    let progress = Float.of_int t.completed_steps /. Float.of_int t.total_steps in
-    update t ~progress ?message ()
-
-  (** Mark as complete *)
-  let complete t ?message () =
-    update t ~progress:1.0 ?message ()
-end
-
-(** Module-level state - encapsulated for clarity and testability *)
-module State = struct
-  type t = {
-    mutable sse_broadcast: about:Sse_about.t -> Yojson.Safe.t -> unit;
-    trackers: (string, Tracker.t) Hashtbl.t;
-    mutex: Eio.Mutex.t;
-  }
-
-  let create () = {
-    sse_broadcast = (fun ~about:(_ : Sse_about.t) (_ : Yojson.Safe.t) -> ());
-    trackers = Hashtbl.create 32;
-    mutex = Eio.Mutex.create ();
-  }
-
-  let global = create ()
-
-  let with_lock f =
-    Eio.Mutex.use_rw ~protect:true global.mutex f
-
-  (** Reset for testing only *)
-  let reset () =
-    with_lock (fun () ->
-      global.sse_broadcast <- (fun ~about:(_ : Sse_about.t) (_ : Yojson.Safe.t) -> ());
-      Hashtbl.clear global.trackers
-    )
-end
-
-(** Set SSE broadcast callback *)
-let set_sse_callback callback =
-  State.with_lock (fun () ->
-    State.global.sse_broadcast <- callback
-  )
-
-(** Send progress notification via SSE *)
 let notify ~task_id ~about ~progress ?message ?estimated_remaining () =
   match about with
-  (* The producer could not name what the task is about, logged that, and sends
-     nothing (RFC keeper-events-reach-their-readers D1). *)
   | None -> ()
   | Some about ->
-    let p = { task_id; progress; message; estimated_remaining } in
-    let json = progress_to_jsonrpc p in
-    (* Read callback under lock, call outside to avoid deadlock *)
-    let callback = State.with_lock (fun () -> State.global.sse_broadcast) in
-    (try callback ~about json
-     with
-     | Eio.Cancel.Cancelled _ as e -> raise e
-     | e ->
-       Log.Misc.error "SSE broadcast failed: %s" (Printexc.to_string e))
+    let optional name to_json = function
+      | None -> []
+      | Some value -> [ name, to_json value ]
+    in
+    let params =
+      optional "estimatedRemaining" (fun seconds -> `Float seconds) estimated_remaining
+      @ optional "message" (fun message -> `String message) message
+      @ [ "taskId", `String task_id; "progress", `Float progress ]
+    in
+    let json =
+      `Assoc
+        [ "jsonrpc", `String "2.0"
+        ; "method", `String "notifications/progress"
+        ; "params", `Assoc params
+        ]
+    in
+    (try (Atomic.get sse_broadcast) ~about json with
+     | Eio.Cancel.Cancelled _ as exn -> raise exn
+     | exn -> Log.Misc.error "SSE broadcast failed: %s" (Printexc.to_string exn))
+;;
 
-(** Wire up the forward reference
-    INVARIANT: This assignment MUST happen exactly once, after notify is defined.
-    If omitted, Tracker.update/step/complete will log BUG errors through the log ring.
-    This pattern breaks circular dependency: Tracker needs notify, State needs Tracker.
-    Alternative: recursive modules or functors (more complex). *)
-let () =
-  Tracker.notify_ref := notify;
-  Tracker.wired := true
+module Tracker = struct
+  type t =
+    { task_id : string
+    ; about : Sse_about.t option
+    ; total_steps : int
+    ; mutable completed_steps : int
+    ; start_time : float
+    }
 
-(** Start tracking a task *)
-let start_tracking ~task_id ~about ?total_steps () =
-  let tracker = Tracker.create ~task_id ~about ?total_steps () in
-  State.with_lock (fun () ->
-    Hashtbl.replace State.global.trackers task_id tracker
-  );
-  tracker
+  let create ~task_id ~about ~total_steps =
+    { task_id; about; total_steps; completed_steps = 0; start_time = Time_compat.now () }
+  ;;
 
-(** Get tracker for a task *)
-let get_tracker task_id =
-  State.with_lock (fun () ->
-    Hashtbl.find_opt State.global.trackers task_id
-  )
+  (* An estimate from the first tenth of the work swings too much to show. *)
+  let least_progress_to_estimate = 0.1
 
-(** Stop tracking a task *)
-let stop_tracking task_id =
-  State.with_lock (fun () ->
-    Hashtbl.remove State.global.trackers task_id
-  )
+  let update t ~progress ?message () =
+    let progress = Float.min 1.0 (Float.max 0.0 progress) in
+    let estimated_remaining =
+      if progress > least_progress_to_estimate
+      then (
+        let elapsed = Time_compat.now () -. t.start_time in
+        Some (elapsed /. progress *. (1.0 -. progress)))
+      else None
+    in
+    notify ~task_id:t.task_id ~about:t.about ~progress ?message ?estimated_remaining ()
+  ;;
 
-(** Reset state - TESTING ONLY, not exposed in mli *)
-let reset_for_testing () = State.reset ()
+  let step t ?message () =
+    t.completed_steps <- t.completed_steps + 1;
+    if t.completed_steps > t.total_steps
+    then
+      Log.Misc.warn "WARNING: step called %d times but total_steps is %d (task=%s)"
+        t.completed_steps t.total_steps t.task_id;
+    update t
+      ~progress:(Float.of_int t.completed_steps /. Float.of_int t.total_steps)
+      ?message ()
+  ;;
+
+  let complete t ?message () = update t ~progress:1.0 ?message ()
+end

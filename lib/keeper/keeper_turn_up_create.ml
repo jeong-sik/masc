@@ -56,8 +56,8 @@ let create_keeper ~expected_config_revision (ctx : _ context)
   Log.Keeper.info "create_keeper: starting for name=%s" p.name;
   let task_id = Printf.sprintf "keeper_create_%s" p.name in
   let tracker =
-    Progress.start_tracking ~task_id ~about:(Keeper_event_topic.of_keeper_name p.name)
-      ~total_steps:7 ()
+    Progress.Tracker.create ~task_id ~about:(Keeper_event_topic.of_keeper_name p.name)
+      ~total_steps:7
   in
   Progress.Tracker.step tracker ~message:"Resolving keeper configuration" ();
   let activation_mode =
@@ -126,7 +126,6 @@ let create_keeper ~expected_config_revision (ctx : _ context)
                   Log.Keeper.error
                     "create_keeper failed: generated invalid trace_id for name=%s: %s"
                     p.name err;
-                  Progress.stop_tracking task_id;
                   tool_result_error ~class_:Tool_result.Runtime_failure "internal keeper trace_id generation failed"
               | Ok creation ->
                   let trace_id_t = Keeper_input_birth.trace_id creation in
@@ -208,7 +207,6 @@ let create_keeper ~expected_config_revision (ctx : _ context)
          the world's articles. Nothing has been written yet, so creating the
          keeper again once the ledger reads is a clean retry. *)
       | Error (Keeper_run_context.Workspace_unavailable detail) ->
-        Progress.stop_tracking task_id;
         tool_result_error ~class_:Tool_result.Dependency_unavailable detail
       | Error (Keeper_run_context.Constitution_unreadable error) ->
         let detail = World_constitution_store.read_error_to_string error in
@@ -217,7 +215,6 @@ let create_keeper ~expected_config_revision (ctx : _ context)
           ~labels:[("keeper", p.name); ("event", "create_constitution_unreadable")]
           ();
         Log.Keeper.error "create_keeper failed for name=%s: %s" p.name detail;
-        Progress.stop_tracking task_id;
         tool_result_error ~class_:Tool_result.Runtime_failure detail
       (* A prompt slot that is missing or fails to render refuses creation
          the same way: nothing has been written yet, so fixing the asset and
@@ -229,7 +226,6 @@ let create_keeper ~expected_config_revision (ctx : _ context)
           ~labels:[("keeper", p.name); ("event", "create_prompt_unrenderable")]
           ();
         Log.Keeper.error "create_keeper failed for name=%s: %s" p.name detail;
-        Progress.stop_tracking task_id;
         tool_result_error ~class_:Tool_result.Runtime_failure detail
       | Ok (_, system_prompt) ->
       Progress.Tracker.step tracker ~message:"Writing declarative keeper configuration" ();
@@ -322,13 +318,11 @@ let create_keeper ~expected_config_revision (ctx : _ context)
          (* Another write committed this name after the pre-check passed. The
             caller retries a conflict by its code, the same one the pre-check
             and an update commit answer with. *)
-         Progress.stop_tracking task_id;
          tool_result_error_data ~class_:Tool_result.Workflow_rejection
            (Keeper_turn_up_update.config_revision_conflict_data conflict)
        | Error (Keeper_turn_up_config_persistence.Group_refused error) ->
          (* The group this create stores names no group file. The commit
             checked it under the group config lock and wrote nothing. *)
-         Progress.stop_tracking task_id;
          tool_result_error ~class_:Tool_result.Policy_rejection
            (Keeper_group_config.stored_group_error_to_string error)
        | Error
@@ -345,7 +339,6 @@ let create_keeper ~expected_config_revision (ctx : _ context)
            "create_keeper failed: declarative config write error for name=%s: %s"
            p.name
            detail;
-         Progress.stop_tracking task_id;
          tool_result_error ~class_:Tool_result.Runtime_failure
            (Printf.sprintf "declarative keeper config write failed: %s" detail)
        | Ok { value = (Error (`Checkpoint detail), revision); warnings } ->
@@ -361,7 +354,6 @@ let create_keeper ~expected_config_revision (ctx : _ context)
            "create_keeper failed: initial checkpoint save error for name=%s: %s"
            p.name
            detail;
-         Progress.stop_tracking task_id;
          tool_result_error
            ~class_:Tool_result.Runtime_failure
            (Printf.sprintf "configuration saved, but initial checkpoint save failed: %s" detail)
@@ -373,7 +365,6 @@ let create_keeper ~expected_config_revision (ctx : _ context)
            "create_keeper failed: owner metadata commit error for name=%s: %s"
            p.name
            e;
-         Progress.stop_tracking task_id;
          tool_result_error ~class_:Tool_result.Runtime_failure
            ("configuration saved, but owner publication failed: " ^ e)
          |> with_committed_config ~revision ~warnings
@@ -406,7 +397,6 @@ let create_keeper ~expected_config_revision (ctx : _ context)
            | Keepalive_lane_ownership_lost
            | Keepalive_fork_rejected _
            | Keepalive_account_refused _ ) as rejected ->
-           Progress.stop_tracking task_id;
            tool_result_error ~class_:Tool_result.Runtime_failure
              (Printf.sprintf
                 "keeper metadata was created but lane launch failed: %s"

@@ -640,8 +640,8 @@ let run_keeper_invocation_turn_admitted_inner
       let turn_task_id = Printf.sprintf "keeper_turn_%s_%d"
         name (int_of_float (Time_compat.now () *. 1000.0)) in
       let turn_tracker =
-        Progress.start_tracking ~task_id:turn_task_id
-          ~about:(Keeper_event_topic.of_keeper_name name) ~total_steps:5 ()
+        Progress.Tracker.create ~task_id:turn_task_id
+          ~about:(Keeper_event_topic.of_keeper_name name) ~total_steps:5
       in
       Progress.Tracker.step turn_tracker ~message:"Preparing keeper turn configuration" ();
       let selected_runtime = match resume, official_checkpoint_resume with
@@ -652,7 +652,6 @@ let run_keeper_invocation_turn_admitted_inner
           resolve_direct_turn_runtime_id ~meta ~resume_lane ~gate_resume in
       match selected_runtime with
       | Error detail ->
-        Progress.stop_tracking turn_task_id;
         dispatch_failed
           ~class_:Tool_result.Runtime_failure
           ~turn_ref:(Some turn_ref)
@@ -688,7 +687,6 @@ let run_keeper_invocation_turn_admitted_inner
           (input_writers @ Keeper_world_observation_message_scope.writers recent_direct_lines)
       with
       | Error error ->
-        Progress.stop_tracking turn_task_id;
         let { Keeper_request_failure.cause } = Keeper_request_failure.of_core_error error in
         dispatch_failed ~class_:Tool_result.Runtime_failure ~turn_ref:(Some turn_ref) cause
       | Ok () ->
@@ -706,7 +704,6 @@ let run_keeper_invocation_turn_admitted_inner
            ~deferred_runtime_lane:resume_lane
        with
 	         | Error error ->
-	           Progress.stop_tracking turn_task_id;
 	           let { Keeper_request_failure.cause } =
 	             Keeper_request_failure.of_core_error error
 	           in
@@ -1086,7 +1083,6 @@ let run_keeper_invocation_turn_admitted_inner
                     (Trajectory.Gated why);
                   commit_ended_turn ();
                   restart_keepalive_after_message_turn ctx meta;
-                  Progress.stop_tracking turn_task_id;
                   dispatch_handed_over ~keeper_name:meta.name ~turn_ref
                     (Keeper_direct_gate_continuation.Conversation_elsewhere why)
                 | Gate_ended { run_error; ending } ->
@@ -1103,13 +1099,11 @@ let run_keeper_invocation_turn_admitted_inner
                   (match ending with
                    | Ok cause ->
                      restart_keepalive_after_message_turn ctx meta;
-                     Progress.stop_tracking turn_task_id;
                      dispatch_failed
                        ~class_:Tool_result.Runtime_failure
                        ~turn_ref:(Some turn_ref)
                        cause
                    | Error detail ->
-                     Progress.stop_tracking turn_task_id;
                      dispatch_failed
                        ~class_:Tool_result.Runtime_failure
                        ~turn_ref:(Some turn_ref)
@@ -1175,7 +1169,6 @@ let run_keeper_invocation_turn_admitted_inner
                     | Error detail -> Log.Keeper.warn "direct Gate reconciliation: %s" detail in
                   commit_ended_turn ();
                   restart_keepalive_after_message_turn ctx meta;
-                  Progress.stop_tracking turn_task_id;
                   answered ~text:words_before_waiting ~turn_ref
                     Keeper_turn_outcome.Awaiting_gate_approval
                 | Ok false ->
@@ -1188,7 +1181,6 @@ let run_keeper_invocation_turn_admitted_inner
                     ~session_dir ~session_id ~dispatch_snapshot lane
                     |> Result.map on_continuation_committed in
               commit_ended_turn ();
-              Progress.stop_tracking turn_task_id;
               (match deferred with
                | Error detail ->
                  dispatch_failed
@@ -1206,7 +1198,6 @@ let run_keeper_invocation_turn_admitted_inner
                   ~restarts_so_far:input_restarts_used ~now:(Time_compat.now ())
                 |> Result.map on_continuation_committed in
               commit_ended_turn ();
-              Progress.stop_tracking turn_task_id;
               (match deferred with
                | Error detail ->
                  dispatch_failed
@@ -1237,7 +1228,6 @@ let run_keeper_invocation_turn_admitted_inner
               commit_ended_turn ();
               record_turn_failure err;
               restart_keepalive_after_message_turn ctx meta;
-              Progress.stop_tracking turn_task_id;
               dispatch_failed
                 ~class_:Tool_result.Runtime_failure
                 ~turn_ref:(Some turn_ref)

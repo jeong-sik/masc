@@ -106,6 +106,6 @@ describe('the allowance of an account', () => {
 })
 
 it('tells the jobs of two Add-ons apart that name them alike', () => {
-  const [quiz, candle] = ['quiz/grade', 'candle/grade'].map((id) => jobWords(id).name.en)
-  expect(quiz).not.toBe(candle)
+  const jobs = ['quiz/grade', 'candle/grade']
+  expect(jobs.map((id) => jobWords(id).name.en)).toEqual(jobs)
 })

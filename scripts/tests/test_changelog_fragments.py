@@ -522,6 +522,26 @@ class BumpAndPrCheckerIntegrationTests(unittest.TestCase):
         self.assertFalse((self.root / "changelog.d" / "fix-timeout.md").exists())
         self.assertFalse((self.root / "changelog.d" / "54014.md").exists())
 
+    def test_fragment_merged_after_the_bump_is_refused_until_folded(self) -> None:
+        self._write("changelog.d/before.md", "### Fixed\n\n- Fixed before the bump.\n")
+        self._commit("fix: before the bump")
+        subprocess.run(
+            ["bash", "scripts/bump-version.sh", "0.2.0"],
+            cwd=self.root, env=self.env, text=True, capture_output=True, check=True,
+        )
+        self.assertEqual(_run_cli("unfolded", cwd=self.root).returncode, 0)
+
+        self._write("changelog.d/after.md", "### Fixed\n\n- Fixed after the bump.\n")
+        self._write("changelog.d/54014.md", "### Exempt\n\n- Docs only (#54014).\n")
+        late = _run_cli("unfolded", cwd=self.root)
+        self.assertEqual(late.returncode, 3, late.stderr)
+        self.assertIn("changelog.d/after.md", late.stdout)
+        self.assertNotIn("54014", late.stdout)
+
+        folded = _run_cli("assemble", "--into", "0.2.0", cwd=self.root)
+        self.assertEqual(folded.returncode, 0, folded.stderr)
+        self.assertEqual(_run_cli("unfolded", cwd=self.root).returncode, 0)
+
     def test_bump_refuses_already_folded_fragment(self) -> None:
         self._write(
             "CHANGELOG.md",

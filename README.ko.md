@@ -504,9 +504,9 @@ Keeper가 작업을 이어갈 수 있으며, TUI가 자동 시작해 소유한 �
 | 외부 서비스 연결하기 | [Keeper 외부 계정](docs/KEEPER-IDENTITY-MANUAL.md) |
 | 절차와 스킬 추가하기 | [스킬](docs/SKILLS.md) |
 | 실행 설정과 프롬프트 이해하기 | [설정](docs/spec/14-configuration.md) · [환경변수](docs/ENV-CONTRACT.md) · [프롬프트 맵](docs/PROMPT-MAP.md) |
-| 설계와 다음 단계 살펴보기 | [명세](docs/spec/SPEC-INDEX.md) · [로드맵](ROADMAP.md) |
+| 아키텍처 명세 살펴보기 | [명세 목록](docs/spec/SPEC-INDEX.md) |
 | 조사·검증 자료·보고서·실행 산출물 구분하기 | [저장 위치 안내](docs/guides/WORKSPACE-STORAGE.ko.md) |
-| 변경에 기여하기 | [기여 안내](CONTRIBUTING.md) · [기여 절차](docs/guides/CONTRIBUTOR-WORKFLOW.ko.md) · [에이전트 지침](AGENTS.md) |
+| 리뷰와 CI 규칙 확인 | [소스 리뷰 및 CI](docs/CI-REVIEW-WORKFLOW.md) · [에이전트 지침](AGENTS.md) |
 
 ## 라이선스
 

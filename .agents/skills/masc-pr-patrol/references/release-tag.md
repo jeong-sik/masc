@@ -10,7 +10,7 @@ CI를 확인하는 동안 피처 개발을 멈추지 않는다. CI 자체 개선
 [릴리스 후보 규약](../../../../docs/guides/RELEASE-FREEZE.md)에 따라 릴리스 담당 작업에서
 선택한 버전과 후보 SHA를 먼저 확인한다. 변경 이력 PR의 병합 결과를 후보로 제안했다면
 GitHub의 `mergeCommit.oid`로 그 결과를 검사하고, 이미 후보가 정해져 있으면 그 SHA를 검사한다.
-전체 이력을 가진 저장소에서 후보의 `dune-project` 버전을 읽고
-`python3 scripts/changelog-fragments.py release-coverage --version VERSION --head CANDIDATE_SHA`를 실행한다.
-누락은 검사한 SHA와 함께 기존 릴리스 작업에 기록한다. 후보 이후의 병합은 다음 버전 작업으로 둔다.
+후보 SHA를 checkout한 트리에서 `python3 scripts/changelog-fragments.py unfolded`를 실행한다.
+`CHANGELOG.md`에 접히지 않은 조각이 있으면 3으로 끝난다.
+남은 조각은 검사한 SHA와 함께 기존 릴리스 작업에 기록한다. 후보 이후의 병합은 다음 버전 작업으로 둔다.
 릴리스 담당자가 차단 사유와 포함 범위를 기록하고 후보를 교체하면 새 SHA에서 다시 검증한다.

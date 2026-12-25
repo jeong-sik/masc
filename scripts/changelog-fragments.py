@@ -25,6 +25,10 @@ Modes:
                                        appear in CHANGELOG.md; --delete removes
                                        them, --strict exits 3 while any remain
                                        (exit 3, not 1: a crash is 1)
+  unfolded [--dir D]                   exit 3 while a release fragment is left.
+                                       The release candidate runs it, so an
+                                       entry merged after the version bump is
+                                       not lost from the release notes
 """
 
 import argparse
@@ -486,6 +490,16 @@ def folded(directory: pathlib.Path, changelog: pathlib.Path,
     return 0
 
 
+def unfolded(directory: pathlib.Path) -> int:
+    """Refuse a release tree that still holds entries no release section has."""
+    left = [path for path, sections in load_all(directory) if not is_exempt(sections)]
+    for path in left:
+        print(path)
+    print(f"{len(left)} fragment(s) not folded into {CHANGELOG}")
+    # Exit 3, not 1: callers must distinguish findings from a crash.
+    return 3 if left else 0
+
+
 def _escape_annotation_data(value: str) -> str:
     """Escape a workflow-command message like actions/toolkit `escapeData`."""
     return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
@@ -563,6 +577,8 @@ def main() -> int:
                         help="delete the fragment files already folded into CHANGELOG.md")
     stale.add_argument("--strict", action="store_true",
                         help="exit 3 while any already-folded fragment remains")
+    left = sub.add_parser("unfolded")
+    left.add_argument("--dir", default=FRAGMENT_DIR)
     listed = sub.add_parser("check-files")
     listed.add_argument("files", nargs="*", metavar="FRAGMENT")
     args = parser.parse_args()
@@ -576,6 +592,8 @@ def main() -> int:
         if args.mode == "assemble":
             return assemble(pathlib.Path(args.dir), pathlib.Path(args.changelog),
                             into=args.into)
+        if args.mode == "unfolded":
+            return unfolded(pathlib.Path(args.dir))
         return folded(pathlib.Path(args.dir), pathlib.Path(args.changelog),
                       delete=args.delete, strict=args.strict)
     except FragmentError as err:

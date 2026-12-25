@@ -46,7 +46,8 @@ if [ "$folded_status" -eq 3 ]; then
   cat "$folded_out" >&2
   echo "error: fragments above are already folded into CHANGELOG.md; run" \
     "scripts/changelog-fragments.py folded --delete (or delete them by" \
-    "hand) and rerun." >&2
+    "hand) and rerun. If one is a new entry that repeats an old sentence," \
+    "reword it instead of deleting it." >&2
   rm -f "$folded_err" "$folded_out"
   exit 1
 fi

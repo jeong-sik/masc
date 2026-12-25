@@ -23,7 +23,8 @@ with one or more `### <Section>` headings and `- ` bullets:
   `Documentation`, `Internal`.
 - Each bullet starts with `- ` and may wrap onto following non-blank lines.
 - Pull request numbers are optional in filenames and bullets (legacy
-  `<PR number>.md` files are still supported).
+  `<PR number>.md` files are still supported). A filename made only of digits is
+  read as a pull request number, so `2026.md` folds with `(#2026)` appended.
 
 ## Validation and release assembly
 
@@ -38,4 +39,8 @@ with one or more `### <Section>` headings and `- ` bullets:
   every fragment (plus anything in `## [Unreleased]`) into the release section
   and delete the folded files.
 - `python3 scripts/changelog-fragments.py folded` lists fragments whose entries
-  already appear in `CHANGELOG.md`; `folded --delete` removes them.
+  already appear in `CHANGELOG.md`; `folded --delete` removes them. A new entry
+  that repeats an old sentence is listed too: reword it instead of deleting it.
+- The release candidate runs `python3 scripts/changelog-fragments.py unfolded`,
+  which fails while a release fragment is left. A fragment merged after the
+  version bump has to be folded before the release is tagged.

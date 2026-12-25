@@ -252,8 +252,7 @@ claims full coverage. Reproduce a behavior failure locally, fix it and pass the
 same scenario before submitting another candidate; RC is the integration check,
 not the first debugging loop. Historical receipts retain their original scope.
 
-Prefer short, focused checks: the constitution's "about two minutes"
-describes their intended scale, not a timeout or a pass/fail threshold.
+Prefer short, focused checks.
 Only an actual successful completion is build evidence.
 
 A source review does not establish a CI result; Release admission still

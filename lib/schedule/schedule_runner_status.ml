@@ -58,8 +58,7 @@ type snapshot =
   }
 
 type held_occurrence =
-  { signal : Schedule_runner.wake_signal
-  ; reason : Schedule_runner.hold_reason
+  { reason : Schedule_runner.hold_reason
   ; observed_at : float
   }
 
@@ -243,8 +242,8 @@ let held_occurrence snapshot ~schedule_instance_id ~schedule_id =
          && String.equal signal.schedule_id schedule_id)
       held
     |> Option.map
-         (fun ({ signal; reason } : Schedule_runner.held) ->
-            { signal; reason; observed_at = held_at })
+         (fun ({ reason; _ } : Schedule_runner.held) ->
+            { reason; observed_at = held_at })
 ;;
 
 let last_success_at snapshot =

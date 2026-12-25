@@ -104,7 +104,7 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           match live_status with
           | Model.Ask_live_closed ->
               Say.resolve lang
-                (Say.make ~ko:"[C] 채팅 · [Esc] 닫기"
+                (Say.make ~ko:"[C] 대화 · [Esc] 닫기"
                    ~en:"[C] Chat · [Esc] Close")
           | Model.Ask_live_in_flight ->
               Say.resolve lang
@@ -120,7 +120,7 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                    ~en:"[Enter] Confirm · [Esc] Back")
           | Model.Ask_live_open ->
               Say.resolve lang
-                (Say.make ~ko:"[Enter] 확인/제출 · [C] 채팅 · [Esc] 닫기"
+                (Say.make ~ko:"[Enter] 확인/제출 · [C] 대화 · [Esc] 닫기"
                    ~en:"[Enter] Confirm/Submit · [C] Chat · [Esc] Close")
         in
         let inner =
@@ -495,7 +495,7 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   match live_status with
                   | Model.Ask_live_closed ->
                       Say.resolve lang
-                        (Say.make ~ko:"[C] 키퍼 채팅 · [Esc] 닫기"
+                        (Say.make ~ko:"[C] Keeper 대화 · [Esc] 닫기"
                            ~en:"[C] Keeper Chat · [Esc] Close")
                   | Model.Ask_live_in_flight ->
                       Say.resolve lang
@@ -544,7 +544,7 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                               Say.resolve lang
                                 (Say.make ~ko:"[^↵] 전체제출" ~en:"[^↵] Submit");
                               Say.resolve lang
-                                (Say.make ~ko:"[C] 채팅" ~en:"[C] Chat");
+                                (Say.make ~ko:"[C] 대화" ~en:"[C] Chat");
                             ]
                         in
                         String.concat " · " parts

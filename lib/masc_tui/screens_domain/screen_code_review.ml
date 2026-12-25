@@ -182,9 +182,9 @@ let draw_diff ~(model : Model.t) ~grid ~(hdr_rect : Rect.t) ~(vis_rect : Rect.t)
             (Say.resolve lang
                (if df.has_changes then no_hunk_notice df.no_hunk_change
                 else if change.untracked then
-                  Say.make ~ko:"추적하지 않는 파일이라 HEAD 와 비교할 diff 가 없어요"
+                  Say.make ~ko:"추적하지 않는 파일이므로 HEAD와 비교할 diff가 없습니다"
                     ~en:"Untracked file: no diff against HEAD"
-                else Say.make ~ko:"HEAD 와 같아요" ~en:"Same as HEAD"))
+                else Say.make ~ko:"HEAD와 같습니다" ~en:"Same as HEAD"))
       | Some _ | None ->
           H.draw_observed_placeholder ~grid ~rect:vis_rect ~theme ~lang
             inf.code.git_diff)

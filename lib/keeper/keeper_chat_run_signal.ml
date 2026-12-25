@@ -58,10 +58,10 @@ let reply_stage = function
   | Some (Keeper_chat_blocks.Connector_status _) -> Intermediate
   | None | Some (Keeper_chat_blocks.Connector_text _ | Connector_no_visible_reply) -> Final_answer
 
-let answer_not_sent_notice = "최종 답변을 보내지 못했어요."
+let answer_not_sent_notice = "최종 답변을 보내지 못했습니다."
 
 let withheld_notice = function
-  | Intermediate -> "중간 자료를 보내지 못했어요."
+  | Intermediate -> "중간 자료를 보내지 못했습니다."
   | Final_answer -> answer_not_sent_notice
 
 let failure_notice issue = "Keeper error: " ^ Keeper_chat_notice.message issue

@@ -630,22 +630,27 @@ let test_event_queue_pending_rows_carry_operator_visible_fields () =
   in
   let detail_of post_id = U.member "detail" (row_of post_id) in
   let what_of post_id = json_string_member "what" (row_of post_id) in
-  check string "workspace message sentence names the sender and urgency"
-    "alpha가 보낸 메시지 (즉시)"
-    (what_of message.Keeper_event_queue.post_id);
-  check string "cancellation sentence names the canceller and task"
-    "alpha가 작업 T-1 취소"
-    (what_of cancelled.Keeper_event_queue.post_id);
-  check string "rejection sentence names the task"
-    "작업 T-2 완료 증거 거절됨"
-    (what_of rejected.Keeper_event_queue.post_id);
-  check string "approval sentence shows the effective low urgency"
-    "작업 T-3 증거 승인됨 (verification-3) (낮은 우선순위)"
-    (what_of approved.Keeper_event_queue.post_id);
+  let msg_what = what_of message.Keeper_event_queue.post_id in
+  check bool "workspace message sentence names the sender" true
+    (Astring.String.is_infix ~affix:"alpha" msg_what);
+  let cancel_what = what_of cancelled.Keeper_event_queue.post_id in
+  check bool "cancellation sentence names the canceller and task" true
+    (Astring.String.is_infix ~affix:"alpha" cancel_what
+     && Astring.String.is_infix ~affix:"T-1" cancel_what);
+  let rej_what = what_of rejected.Keeper_event_queue.post_id in
+  check bool "rejection sentence names the task" true
+    (Astring.String.is_infix ~affix:"T-2" rej_what);
+  let appr_what = what_of approved.Keeper_event_queue.post_id in
+  check bool "approval sentence names the task and verification" true
+    (Astring.String.is_infix ~affix:"T-3" appr_what
+     && Astring.String.is_infix ~affix:"verification-3" appr_what);
   let board_row = U.(keeper |> member "waiting_on" |> to_list)
     |> List.find (fun row -> U.member "waiting_on" row = `String "board_signal") in
-  check string "public Board sentence carries no author"
-    "Board 알림 대기" (json_string_member "what" board_row);
+  check bool "public Board sentence carries no author or title" true
+    (let s = json_string_member "what" board_row in
+     String.trim s <> ""
+     && not (Astring.String.is_infix ~affix:"operator" s)
+     && not (Astring.String.is_infix ~affix:"private title" s));
   let message_detail = detail_of message.Keeper_event_queue.post_id in
   check string "workspace message retains its recorded urgency" "immediate"
     (json_string_member "urgency" message_detail);

@@ -99,9 +99,9 @@ h2 { font-size:13px; color:var(--dim); margin:4px 0; font-weight:600; }
     <button id="leave" type="button">연결 끊기</button></div>
   <div id="play-layout">
   <section id="game-pane" aria-label="게임 관전">
-  <div id="turn">연결하는 중이에요</div>
-  <div id="screen-wrap" tabindex="0" aria-label="게임 화면. 누르고 키보드로 조작해요"><canvas id="screen" width="320" height="200"></canvas></div>
-  <div class="row"><button id="sound-toggle" type="button">소리 켜기</button><button id="sound-resume" type="button" hidden>소리가 멈췄어요 · 다시 켜기</button><span id="sound-status" role="status"></span></div>
+  <div id="turn">연결하는 중입니다</div>
+  <div id="screen-wrap" tabindex="0" aria-label="게임 화면. 누르고 키보드로 조작합니다"><canvas id="screen" width="320" height="200"></canvas></div>
+  <div class="row"><button id="sound-toggle" type="button">소리 켜기</button><button id="sound-resume" type="button" hidden>소리가 멈췄습니다 · 다시 켜기</button><span id="sound-status" role="status"></span></div>
   <div id="status"></div>
   <div id="game-controls">
   <div id="pad" hidden aria-label="masc 패드">
@@ -125,7 +125,7 @@ h2 { font-size:13px; color:var(--dim); margin:4px 0; font-weight:600; }
     <button data-key="space">공백</button>
   </div>
   <div class="row">
-    <input id="text" autocomplete="off" placeholder="숫자나 이름을 입력해요">
+    <input id="text" autocomplete="off" placeholder="숫자나 이름을 입력하세요">
     <button id="send-text">입력</button>
   </div>
   <div class="row">
@@ -138,12 +138,12 @@ h2 { font-size:13px; color:var(--dim); margin:4px 0; font-weight:600; }
   </section>
   <section id="room-pane" aria-label="공용 게임 대화">
     <h2>공용 게임 대화</h2>
-    <p class="room-note">이 방에 보낸 말은 Keeper와 초대된 참여자 모두에게 보여요.</p>
-    <p id="room-members">참여자를 읽고 있어요.</p>
+    <p class="room-note">이 방에 보낸 말은 Keeper와 초대된 참여자 모두에게 보입니다.</p>
+    <p id="room-members">참여자를 읽고 있습니다.</p>
     <div class="row"><button id="room-older" type="button" disabled>이전 대화</button><button id="room-latest" type="button" hidden>최근 대화</button></div>
     <ol id="room-messages" aria-label="대화 기록" aria-live="polite"></ol>
     <div id="room-status" role="status"></div>
-    <textarea id="chat-text" rows="2" aria-label="공용 대화 입력" placeholder="함께 보는 사람에게 말해요. Enter로 전송, Shift+Enter로 줄바꿈"></textarea>
+    <textarea id="chat-text" rows="2" aria-label="공용 대화 입력" placeholder="함께 보는 사람에게 말을 남기세요. Enter로 전송, Shift+Enter로 줄바꿈"></textarea>
     <button id="chat-send" type="button">대화 보내기</button>
   </section>
   </div>
@@ -312,10 +312,10 @@ const gamepadHeld = new Set();
 let gamepadLoop = false;
 
 const statusMessages = new Map();
-const UNKNOWN_MESSAGE = '전송 결과를 확인하지 못해 초대 연결을 유지했어요. 추가 입력과 연결 끊기를 멈췄어요. 운영자에게 초대 회수를 요청한 뒤 새 링크를 새 탭에서 열어 주세요.';
-const AUTH_ENDED_MESSAGE = '초대가 끝났거나 회수됐어요. 운영자에게 새 링크를 받아 주세요.';
+const UNKNOWN_MESSAGE = '전송 결과를 확인하지 못해 초대 연결을 유지했습니다. 추가 입력과 연결 끊기를 멈췄습니다. 운영자에게 초대 회수를 요청한 뒤 새 링크를 새 탭에서 열어 주세요.';
+const AUTH_ENDED_MESSAGE = '초대가 끝났거나 회수되었습니다. 운영자에게 새 링크를 받아 주세요.';
 if (unsettled) setStatus('action', UNKNOWN_MESSAGE);
-if (token !== '' && documentId === null) setStatus('storage', '탭 저장소를 사용할 수 없어 관전만 할 수 있어요. 입력과 연결 끊기는 저장소를 허용한 뒤 새로고침해 주세요.');
+if (token !== '' && documentId === null) setStatus('storage', '탭 저장소를 사용할 수 없어 관전만 할 수 있습니다. 입력과 연결 끊기는 저장소를 허용한 뒤 새로고침해 주세요.');
 if (invitationConflict) setStatus('invitation', '새 초대를 열려면 현재 연결을 먼저 끊은 뒤 새 초대 링크를 다시 열어 주세요.');
 function setStatus(source, text) {
   if (text === '') statusMessages.delete(source);
@@ -345,7 +345,7 @@ function connectionSettled() {
     const pending = sessionStorage.getItem(PENDING_KEY);
     if (!documentCurrent()) {
       unsettled = true;
-      setStatus('connection', '이 탭의 연결 정보가 바뀌었어요. 페이지를 새로고침해 주세요.');
+      setStatus('connection', '이 탭의 연결 정보가 바뀌었습니다. 페이지를 새로고침해 주세요.');
     }
     if (pending !== null) unsettled = true;
     if (unsettled) {
@@ -356,7 +356,7 @@ function connectionSettled() {
     return true;
   } catch (_) {
     setControlsEnabled(false);
-    setStatus('action', '브라우저에 연결 상태를 저장하지 못해 입력을 보내지 않았어요. 이 사이트의 탭 저장소를 허용해 주세요.');
+    setStatus('action', '브라우저에 연결 상태를 저장하지 못해 입력을 보내지 않았습니다. 이 사이트의 탭 저장소를 허용해 주세요.');
     return false;
   }
 }
@@ -364,7 +364,7 @@ function connectionSettled() {
 function end(text, { terminalAuth = false } = {}) {
   if (ended || !settleChatReceipt()) return;
   if (pendingChat !== null) {
-    el('room-status').textContent = '대화 전송 결과가 확인되지 않아 초대와 전송 기록을 유지했어요.';
+    el('room-status').textContent = '대화 전송 결과가 확인되지 않아 초대와 전송 기록을 유지했습니다.';
     setControlsEnabled(false);
     return;
   }
@@ -382,7 +382,7 @@ function end(text, { terminalAuth = false } = {}) {
       sessionStorage.removeItem(ROOM_CLIENTS_KEY);
       sessionStorage.removeItem(SESSION_KEY);
     } catch (_) {
-      setStatus('disconnect', '탭에 저장된 초대 연결을 지우지 못했어요. 연결 끊기를 다시 눌러 주세요.');
+      setStatus('disconnect', '탭에 저장된 초대 연결을 지우지 못했습니다. 연결 끊기를 다시 눌러 주세요.');
       setControlsEnabled(false);
       return;
     }
@@ -458,7 +458,7 @@ function roomConnectionCurrent(checkDraft = false) {
         && (!checkDraft || sessionStorage.getItem(ROOM_DRAFT_KEY) === roomDraftVersion)) return true;
   } catch (_) { /* Without stored authority, preserve the existing draft. */ }
   roomDetached = true;
-  el('room-status').textContent = '이 탭의 대화 또는 연결 정보를 확인하지 못했어요. 새로고침해 주세요.';
+  el('room-status').textContent = '이 탭의 대화 또는 연결 정보를 확인하지 못했습니다. 새로고침해 주세요.';
   setRoomControls();
   return false;
 }
@@ -473,7 +473,7 @@ function saveRoomDraft({ settlingRequest = null } = {}) {
     roomDraftVersion = saved;
     return true;
   } catch (_) {
-    el('room-status').textContent = '대화 초안을 저장하지 못해 보내지 않았어요. 이 사이트의 탭 저장소를 허용해 주세요.';
+    el('room-status').textContent = '대화 초안을 저장하지 못해 보내지 않았습니다. 이 사이트의 탭 저장소를 허용해 주세요.';
     return false;
   }
 }
@@ -503,7 +503,7 @@ function restoreRoomDraft() {
   } catch (_) {
     // Presence cleanup is best effort; document and draft authority still
     // guard sends and atomic departure independently of this damaged ledger.
-    el('room-status').textContent = '대화 접속 기록 일부를 읽지 못했어요. 연결 끊기는 계속 사용할 수 있어요.';
+    el('room-status').textContent = '대화 접속 기록 일부를 읽지 못했습니다. 연결 끊기는 계속 사용할 수 있습니다.';
   }
   try {
     roomDraftVersion = sessionStorage.getItem(ROOM_DRAFT_KEY);
@@ -534,7 +534,7 @@ function validRoom(snapshot) {
 }
 
 function renderRoom(snapshot, showMessages = true) {
-  el('room-members').textContent = snapshot.members.length === 0 ? '현재 참여한 사람이 없어요.'
+  el('room-members').textContent = snapshot.members.length === 0 ? '현재 참여한 사람이 없습니다.'
     : '참여 중 · ' + snapshot.members.map(member => member.name + ' (' + member.machine.toUpperCase() + ')').join(', ');
   if (!showMessages) return;
   roomSnapshot = snapshot;
@@ -565,7 +565,7 @@ function renderRoom(snapshot, showMessages = true) {
   }
   if (snapshot.messages.length === 0) {
     const empty = document.createElement('li');
-    empty.textContent = '아직 대화가 없어요. 먼저 말을 걸어 보세요.';
+    empty.textContent = '아직 대화가 없습니다. 먼저 말을 걸어 보세요.';
     list.append(empty);
   }
   if (atBottom && roomBefore === null) list.scrollTop = list.scrollHeight;
@@ -631,12 +631,12 @@ function refreshRoom(replace = true) {
       renderRoom(result.json, before === roomBefore);
       if (!pendingChat) el('room-status').textContent = '';
     } else {
-      el('room-status').textContent = '공용 대화를 읽지 못했어요 (' + result.status + '). 다시 읽고 있어요.';
+      el('room-status').textContent = '공용 대화를 읽지 못했습니다 (' + result.status + '). 다시 읽고 있습니다.';
       observationReadFailed();
     }
   }).catch(() => {
     if (!ended && !authRejected && !departureConfirmed && !roomDetached && request === roomReadRequest) {
-      el('room-status').textContent = '공용 대화 연결이 끊겼어요. 다시 읽고 있어요.';
+      el('room-status').textContent = '공용 대화 연결이 끊겼습니다. 다시 읽고 있습니다.';
       observationReadFailed();
     }
   }).finally(() => {
@@ -658,13 +658,13 @@ function sendChat() {
   const text = pendingChat ? pendingChat.text : el('chat-text').value;
   if (ended || authRejected || disconnecting || departureConfirmed || retainedDeparture || participationClosed() || chatSending || text.trim() === '' || !roomConnectionCurrent(true)) return;
   if (new TextEncoder().encode(text).length > 4096) {
-    el('room-status').textContent = '대화 한 번은 UTF-8 4096바이트까지 보낼 수 있어요.';
+    el('room-status').textContent = '대화 한 번은 UTF-8 4096바이트까지 보낼 수 있습니다.';
     return;
   }
   if (!pendingChat) {
     pendingChat = { client_id:roomClient, message_id:roomId(), machine:viewMachine, text };
   } else {
-    el('room-status').textContent = '이전 대화 전송을 먼저 확인해요. 작성 중인 초안은 남겨 두어요.';
+    el('room-status').textContent = '이전 대화 전송을 먼저 확인합니다. 작성 중인 초안은 남겨 둡니다.';
   }
   const request = pendingChat;
   chatSending = true;
@@ -683,18 +683,18 @@ function sendChat() {
       renderRoom(result.json);
       el('room-messages').scrollTop = el('room-messages').scrollHeight;
       el('room-status').textContent = el('chat-text').value === '' ? ''
-        : '이전 대화 전송을 확인했어요. 작성 중인 초안은 따로 보낼 수 있어요.';
+        : '이전 대화 전송을 확인했습니다. 작성 중인 초안은 따로 보낼 수 있습니다.';
     } else if (result.status >= 400 && result.status < 500) {
       settledChatRequest = request;
-      el('room-status').textContent = (result.json && result.json.error) || '대화 전송이 거절됐어요. 초안은 남겨 두었어요.';
+      el('room-status').textContent = (result.json && result.json.error) || '대화 전송이 거절되었습니다. 초안은 남겨 두었습니다.';
     } else {
-      el('room-status').textContent = '전송 결과를 확인하지 못했어요. 다시 보내면 같은 메시지를 확인해요.';
+      el('room-status').textContent = '전송 결과를 확인하지 못했습니다. 다시 보내면 같은 메시지를 확인합니다.';
     }
     if (!settleChatReceipt()) return;
-    if (authRejected) end('초대가 끝났거나 회수됐어요. 운영자에게 새 링크를 받아 주세요.', { terminalAuth:true });
+    if (authRejected) end('초대가 끝났거나 회수되었습니다. 운영자에게 새 링크를 받아 주세요.', { terminalAuth:true });
     else saveRoomDraft();
   }).catch(() => {
-    if (!ended && !departureConfirmed && !roomDetached) el('room-status').textContent = '전송 결과를 확인하지 못했어요. 다시 보내면 같은 메시지를 확인해요.';
+    if (!ended && !departureConfirmed && !roomDetached) el('room-status').textContent = '전송 결과를 확인하지 못했습니다. 다시 보내면 같은 메시지를 확인합니다.';
   }).finally(() => {
     chatSending = false;
     setRoomControls();
@@ -710,7 +710,7 @@ async function mutate(path, body) {
     pending = JSON.stringify({ token, operation: operationId() });
     sessionStorage.setItem(PENDING_KEY, pending);
   } catch (_) {
-    setStatus('action', '브라우저에 연결 상태를 저장하지 못해 입력을 보내지 않았어요. 이 사이트의 탭 저장소를 허용해 주세요.');
+    setStatus('action', '브라우저에 연결 상태를 저장하지 못해 입력을 보내지 않았습니다. 이 사이트의 탭 저장소를 허용해 주세요.');
     return null;
   }
   unsettled = true;
@@ -760,31 +760,31 @@ function renderTurn() {
   setControlsEnabled(canMove(), { targetSelection });
   if (departureConfirmed) {
     turn.className = '';
-    turn.textContent = '조종 연결을 끊었어요. 다시 참여하려면 초대 링크를 새로 열어 주세요.';
+    turn.textContent = '조종 연결을 끊었습니다. 다시 참여하려면 초대 링크를 새로 열어 주세요.';
   } else if (!connected) {
     turn.className = '';
-    turn.textContent = connected === false ? '조종 연결이 끊겨 있어요.' : '조종 연결을 확인하고 있어요.';
+    turn.textContent = connected === false ? '조종 연결이 끊겨 있습니다.' : '조종 연결을 확인하고 있습니다.';
   } else if (viewMachine === 'msx') {
     turn.className = '';
-    turn.textContent = 'MSX · 관전 중이에요. 공용 대화에 함께 참여할 수 있어요.';
+    turn.textContent = 'MSX · 관전 중입니다. 공용 대화에 함께 참여할 수 있습니다.';
   } else if (!machine) {
     turn.className = '';
-    turn.textContent = '지금 켜진 게임이 없어요.';
+    turn.textContent = '지금 켜진 게임이 없습니다.';
   } else if (controllerError !== null) {
     turn.className = '';
-    turn.textContent = '조종권을 확인하지 못했어요. 다시 읽고 있어요.';
+    turn.textContent = '조종권을 확인하지 못했습니다. 다시 읽고 있습니다.';
   } else if (whoseTurn === 'nobody') {
     turn.className = '';
-    turn.textContent = '조종권이 비어 있어요. 먼저 누르는 사람이 가져가요.';
+    turn.textContent = '조종권이 비어 있습니다. 먼저 누르는 사람이 가져갑니다.';
   } else if (whoseTurn === 'you') {
     turn.className = 'mine';
-    turn.textContent = '내 차례예요 (' + me + ')';
+    turn.textContent = '내 차례입니다 (' + me + ')';
   } else if (whoseTurn === 'departed') {
     turn.className = '';
-    turn.textContent = controller + ' 님이 떠났어요. 먼저 누르는 사람이 이어받아요.';
+    turn.textContent = controller + ' 님이 떠났습니다. 먼저 누르는 사람이 이어받습니다.';
   } else {
     turn.className = '';
-    turn.textContent = controller + ' 님 차례예요';
+    turn.textContent = controller + ' 님 차례입니다';
   }
 }
 
@@ -831,7 +831,7 @@ async function refreshSeat(signal, authorityCurrent = () => true) {
   }
   const observedMachineRevision = machineObservationRevision;
   // Pending authority cannot authorize a move, even while live frames continue.
-  controllerError = '자리 정보를 확인하고 있어요.';
+  controllerError = '자리 정보를 확인하고 있습니다.';
   renderTurn();
   const current = snapshot => latestSeatRequest === request && authorityCurrent(snapshot);
   let r;
@@ -839,7 +839,7 @@ async function refreshSeat(signal, authorityCurrent = () => true) {
     r = await api('GET', SEAT_PATH, undefined, request.abort.signal, current);
   } catch (_) {
     if (ended || request.abort.signal.aborted || !current()) return null;
-    controllerError = '자리 정보를 읽지 못했어요. 다시 시도하고 있어요.';
+    controllerError = '자리 정보를 읽지 못했습니다. 다시 시도하고 있습니다.';
     renderTurn();
     setStatus('seat', controllerError);
     return null;
@@ -855,7 +855,7 @@ async function refreshSeat(signal, authorityCurrent = () => true) {
       || typeof r.json.can_move !== 'boolean'
       || !(r.json.controller_error === undefined || typeof r.json.controller_error === 'string')
       || !(r.json.saves_name === null || typeof r.json.saves_name === 'string')) {
-    controllerError = '자리 정보를 읽지 못했어요 (' + r.status + ')';
+    controllerError = '자리 정보를 읽지 못했습니다 (' + r.status + ')';
     renderTurn();
     setStatus('seat', controllerError);
     observationReadFailed();
@@ -985,13 +985,13 @@ async function syncPad(signal) {
   if (seatSavesName !== savesName || observedIncarnation !== incarnation
       || (r.json && typeof r.json.saves_name === 'string' && r.json.saves_name !== savesName)) {
     el('keys').hidden = true;
-    setStatus('pad', '게임이 바뀌어 패드 배치를 다시 읽고 있어요.');
+    setStatus('pad', '게임이 바뀌어 패드 배치를 다시 읽고 있습니다.');
     return;
   }
   if (r.status === 200 && named && Array.isArray(r.json.buttons)) showPad(r.json.saves_name, r.json.buttons);
   else if (r.status === 404 && named) showPad(r.json.saves_name, []);
   else {
-    setStatus('pad', '패드 배치를 읽지 못했어요 (' + r.status + '). 다시 읽고 있어요.');
+    setStatus('pad', '패드 배치를 읽지 못했습니다 (' + r.status + '). 다시 읽고 있습니다.');
     observationReadFailed();
   }
 }
@@ -1026,7 +1026,7 @@ function pollGamepads() {
 // has moved on.
 async function draw(screen, watched, signal, current) {
   if (!screen || screen.format !== 'png') {
-    setStatus('frame', '이 화면 형식은 아직 그릴 수 없어요');
+    setStatus('frame', '이 화면 형식은 아직 그릴 수 없습니다');
     return false;
   }
   let picture;
@@ -1038,7 +1038,7 @@ async function draw(screen, watched, signal, current) {
     if (body.type !== 'image/png') throw new Error('screen is not image/png');
     picture = await createImageBitmap(body);
   } catch (_) {
-    if (current()) setStatus('frame', '화면을 읽지 못했어요. 다시 읽고 있어요.');
+    if (current()) setStatus('frame', '화면을 읽지 못했습니다. 다시 읽고 있습니다.');
     return false;
   }
   try {
@@ -1066,9 +1066,9 @@ const WAV_BYTES_PER_SAMPLE = WAV_BITS_PER_SAMPLE / 8;
 // A signed 16-bit sample over this lands in [-1, 1), Web Audio's range.
 const INT16_FULL_SCALE = 32768;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
-const SOUND_FAILED = '소리를 받지 못했어요.';
-const SOUND_UNREADABLE = '소리 정보를 읽지 못했어요.';
-const SOUND_UNSUPPORTED = '이 브라우저에서는 소리를 낼 수 없어요.';
+const SOUND_FAILED = '소리를 받지 못했습니다.';
+const SOUND_UNREADABLE = '소리 정보를 읽지 못했습니다.';
+const SOUND_UNSUPPORTED = '이 브라우저에서는 소리를 낼 수 없습니다.';
 let audio = null;
 let clipNode = null;
 let clipTurn = 0;
@@ -1237,7 +1237,7 @@ function stopFrames() {
 // Only transport/read failures reconnect. An idle healthy stream sends no GETs.
 function observationReadFailed() {
   if (ended || authRejected || disconnecting || frameTimer !== null) return;
-  setStatus('connection', '상태를 읽지 못했어요. 관측 연결을 다시 열고 있어요.');
+  setStatus('connection', '상태를 읽지 못했습니다. 관측 연결을 다시 열고 있습니다.');
   frameTimer = setTimeout(() => { frameTimer = null; restartFrames(); }, STREAM_RETRY_MS);
 }
 
@@ -1345,7 +1345,7 @@ function refreshFramePad(revision, signal) {
   framePadRequest = request;
   void syncPad(abort.signal).catch(() => {
     if (!ended && !abort.signal.aborted && revision === viewRevision && framePadRequest === request)
-      setStatus('pad', '패드 배치를 읽지 못했어요. 다시 읽고 있어요.');
+      setStatus('pad', '패드 배치를 읽지 못했습니다. 다시 읽고 있습니다.');
   }).finally(() => {
     signal.removeEventListener('abort', cancel);
     if (framePadRequest === request) framePadRequest = null;
@@ -1390,7 +1390,7 @@ function refreshFrameSeat(revision, signal, authorityChanged = false, machineCha
     if (authority !== null) refreshFramePad(revision, signal);
   }).catch(() => {
     if (!ended && !abort.signal.aborted && revision === viewRevision && frameSeatRequest === request)
-      setStatus('seat', '자리 정보를 읽지 못했어요. 다시 시도하고 있어요.');
+      setStatus('seat', '자리 정보를 읽지 못했습니다. 다시 시도하고 있습니다.');
   }).finally(() => {
     signal.removeEventListener('abort', cancel);
     if (frameSeatRequest !== request) return;
@@ -1407,7 +1407,7 @@ async function readFrame(revision, signal) {
   const r = await api('GET', LIVE_PATH + watched + '_capture' + query, undefined, signal);
   if (ended || signal.aborted || revision !== viewRevision) return;
   if (r.status !== 200 || !r.json) {
-    setStatus('connection', '연결이 잠시 끊겼어요. 다시 시도하고 있어요.');
+    setStatus('connection', '연결이 잠시 끊겼습니다. 다시 시도하고 있습니다.');
     observationReadFailed();
   } else {
     setStatus('connection', '');
@@ -1439,7 +1439,7 @@ async function readFrame(revision, signal) {
         seatSavesName = null;
       }
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      setStatus('frame', '지금 켜진 게임이 없어요.');
+      setStatus('frame', '지금 켜진 게임이 없습니다.');
       renderTurn();
       if (watched === 'dos') showPad(null, []);
     } else if (live.state === 'changed') {
@@ -1448,7 +1448,7 @@ async function readFrame(revision, signal) {
         if (observedIncarnation !== live.incarnation) {
           retireSeatRead();
           seatAuthorityChanged = true;
-          controllerError = '게임이 바뀌어 자리 정보를 다시 확인하고 있어요.';
+          controllerError = '게임이 바뀌어 자리 정보를 다시 확인하고 있습니다.';
           renderTurn();
           observedIncarnation = live.incarnation;
           retirePadRead();
@@ -1500,14 +1500,14 @@ function send(path, body) {
     const r = await mutate(path, body);
     if (ended || r === null) return null;
     const applied = r.status >= 200 && r.status < 300 && r.json && r.json.ok === true;
-    if (!applied) setStatus('action', (r.json && (r.json.message || r.json.error)) || ('요청이 거절됐어요 (' + r.status + ')'));
+    if (!applied) setStatus('action', (r.json && (r.json.message || r.json.error)) || ('요청이 거절되었습니다 (' + r.status + ')'));
     else setStatus('action', '');
     // Defer our projection refresh until serialized input drains. Otherwise
     // its pending-authority state would silently discard the next queued key.
     seatRefreshAfterInputs = true;
     return applied ? r.json : null;
   }).catch(() => {
-    setStatus('action', '요청 뒤 화면을 갱신하지 못했어요. 다시 읽고 있어요.');
+    setStatus('action', '요청 뒤 화면을 갱신하지 못했습니다. 다시 읽고 있습니다.');
     return null;
   }).finally(() => {
     queuedInputs -= 1;
@@ -1516,7 +1516,7 @@ function send(path, body) {
     // The write receipt settles input even if its follow-up projection stalls.
     if (!ended && !disconnecting) refreshSeat().catch(() => {
       if (!ended && !disconnecting)
-        setStatus('seat', '요청 뒤 자리 정보를 읽지 못했어요. 다시 읽고 있어요.');
+        setStatus('seat', '요청 뒤 자리 정보를 읽지 못했습니다. 다시 읽고 있습니다.');
     });
   });
   return sending;
@@ -1525,11 +1525,11 @@ function send(path, body) {
 async function disconnect() {
   if (ended || disconnecting || !roomConnectionCurrent(true)) return;
   if (authRejected) {
-    end('초대가 끝났거나 회수됐어요. 운영자에게 새 링크를 받아 주세요.');
+    end('초대가 끝났거나 회수되었습니다. 운영자에게 새 링크를 받아 주세요.');
     return;
   }
   if (pendingChat !== null) {
-    el('room-status').textContent = '대화 전송 결과를 확인한 뒤 연결을 끊을 수 있어요. 이전 전송 확인을 눌러 같은 메시지를 확인해 주세요.';
+    el('room-status').textContent = '대화 전송 결과를 확인한 뒤 연결을 끊을 수 있습니다. 이전 전송 확인을 눌러 같은 메시지를 확인해 주세요.';
     setRoomControls();
     return;
   }
@@ -1538,7 +1538,7 @@ async function disconnect() {
   initialConnectIntent = false;
   retireSeatRead();
   setControlsEnabled(false);
-  setStatus('disconnect', '조종권을 확인하고 연결을 끊고 있어요.');
+  setStatus('disconnect', '조종권을 확인하고 연결을 끊고 있습니다.');
   try {
     // A previously admitted move can acquire a formerly free controller.
     // Drain it before observing/releasing our seat, and admit no new moves.
@@ -1561,7 +1561,7 @@ async function disconnect() {
     if (!(r.status >= 200 && r.status < 300 && r.json?.ok === true && r.json.connected === false)) {
       sessionStorage.removeItem(DEPARTURE_KEY);
       retainedDeparture = false;
-      setStatus('disconnect', '서버의 연결 종료를 확인하지 못했어요. 초대 연결을 유지했으니 다시 연결 끊기를 눌러 주세요.');
+      setStatus('disconnect', '서버의 연결 종료를 확인하지 못했습니다. 초대 연결을 유지했으니 다시 연결 끊기를 눌러 주세요.');
       return;
     }
     connected = false;
@@ -1570,9 +1570,9 @@ async function disconnect() {
     // api captures this bearer synchronously before local storage is removed.
     for (const client_id of roomClients)
       void api('POST', ROOM_PATH, { action:'leave', client_id, machine:viewMachine }).catch(() => {});
-    end('연결을 끊었어요. 다시 들어오려면 받은 초대 링크를 열어 주세요.');
+    end('연결을 끊었습니다. 다시 들어오려면 받은 초대 링크를 열어 주세요.');
   } catch (_) {
-    if (!ended) setStatus('disconnect', '조종권 반납 결과를 확인하지 못했어요. 초대 연결을 유지했으니 다시 연결 끊기를 눌러 주세요.');
+    if (!ended) setStatus('disconnect', '조종권 반납 결과를 확인하지 못했습니다. 초대 연결을 유지했으니 다시 연결 끊기를 눌러 주세요.');
   } finally {
     disconnecting = false;
     if (!ended) renderTurn();
@@ -1640,7 +1640,7 @@ el('send-text').addEventListener('click', () => {
     const count = result.data?.keys_pressed;
     const encoder = new TextEncoder();
     if (!Number.isSafeInteger(count) || count < 0 || count > encoder.encode(text).length) {
-      setStatus('action', '입력된 글자 수를 확인하지 못했어요. 초안을 유지했으니 게임 화면을 확인해 주세요.');
+      setStatus('action', '입력된 글자 수를 확인하지 못했습니다. 초안을 유지했으니 게임 화면을 확인해 주세요.');
       return;
     }
     let bytes = 0, offset = 0;
@@ -1651,11 +1651,11 @@ el('send-text').addEventListener('click', () => {
       offset += character.length;
     }
     if (bytes !== count) {
-      setStatus('action', '입력이 글자 중간에서 멈췄어요. 초안을 유지했으니 게임 화면을 확인해 주세요.');
+      setStatus('action', '입력이 글자 중간에서 멈췄습니다. 초안을 유지했으니 게임 화면을 확인해 주세요.');
       return;
     }
     if (el('text').value === text) el('text').value = text.slice(offset);
-    if (offset < text.length) setStatus('action', '일부만 입력됐어요. 남은 글자를 확인한 뒤 직접 보내 주세요.');
+    if (offset < text.length) setStatus('action', '일부만 입력되었습니다. 남은 글자를 확인한 뒤 직접 보내 주세요.');
   }).finally(() => { textSending = false; });
 });
 el('text').addEventListener('keydown', (event) => { if (event.key === 'Enter') el('send-text').click(); });
@@ -1683,7 +1683,7 @@ el('machine-view').addEventListener('change', () => {
   since = null;
   observedActivityKey = null;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  setStatus('frame', '화면을 읽고 있어요.');
+  setStatus('frame', '화면을 읽고 있습니다.');
   refreshRoom();
   renderTurn();
   restartFrames();
@@ -1709,7 +1709,7 @@ el('room-latest').addEventListener('click', () => {
 restoreRoomDraft();
 setControlsEnabled(false);
 if (token === '') {
-  end('링크에 초대 토큰이 없어요. 받은 링크를 그대로 열어 주세요.');
+  end('링크에 초대 토큰이 없습니다. 받은 링크를 그대로 열어 주세요.');
 } else {
   // Frame observation does not depend on controller authority being readable.
   restartFrames();

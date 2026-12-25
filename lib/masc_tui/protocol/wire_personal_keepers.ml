@@ -257,14 +257,14 @@ let vendor_copy_state_of_string = function
 let vendor_copy_outcome_say = function
   | Vendor_copy_removed ->
       Say.make
-        ~ko:"대화 기록과 공급자 사본을 모두 삭제했습니다 (vendor_copy: removed)"
+        ~ko:"대화 기록과 제공자 사본을 모두 삭제했습니다"
         ~en:"Conversation and vendor copy removed (vendor_copy: removed)"
   | Vendor_copy_none ->
       Say.make ~ko:"대화 기록을 삭제했습니다 (vendor_copy: none)"
         ~en:"Conversation deleted (vendor_copy: none)"
   | Vendor_copy_may_remain ->
       Say.make
-        ~ko:"로컬 대화 기록은 삭제했으나 공급자 사본이 남아 있을 수 있습니다 (vendor_copy: may_remain)"
+        ~ko:"로컬 대화 기록은 삭제했으나 제공자 사본이 남아 있을 수 있습니다"
         ~en:"Local conversation deleted; vendor copy may remain (vendor_copy: may_remain)"
 
 type deleted_conversation = {

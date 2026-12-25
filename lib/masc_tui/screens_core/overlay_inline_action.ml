@@ -12,16 +12,16 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
   match kind with
   | Nav.Board_goal_proposal ->
       Say.resolve lang
-        (Say.make ~ko:"#goals 보드 제안 작성" ~en:"Board #goals Proposal")
+        (Say.make ~ko:"#goals Board 제안 작성" ~en:"Board #goals Proposal")
   | Nav.Goal_confirmation_proof ->
       Say.resolve lang
-        (Say.make ~ko:"목표 완료 확정 증명 입력"
+        (Say.make ~ko:"Goal 완료 확정 증명 입력"
            ~en:"Goal Confirmation Proof")
   | Nav.Memory_act_form ->
       Say.resolve lang
-        (Say.make ~ko:"사서 기억 복구 (/memory/act)" ~en:"Memory Recovery Act")
+        (Say.make ~ko:"사서 기억 복구" ~en:"Memory Recovery Act")
   | Nav.Wiki_edit_form ->
-      Say.resolve lang (Say.make ~ko:"위키 문서 편집" ~en:"Edit Wiki Page")
+      Say.resolve lang (Say.make ~ko:"Wiki 문서 편집" ~en:"Edit Wiki Page")
   | Nav.Ma_provider_login_form ->
       Say.resolve lang
         (Say.make ~ko:"다중 계정 CLI 로그인" ~en:"Multi-Account CLI Login")
@@ -58,7 +58,7 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
                 provider_account_id))
   | Nav.Ma_keeper_create_form ->
       Say.resolve lang
-        (Say.make ~ko:"개인 키퍼 생성" ~en:"Create Personal Keeper")
+        (Say.make ~ko:"개인 Keeper 생성" ~en:"Create Personal Keeper")
   | Nav.Ma_keeper_assign_form { keeper_id } ->
       Say.resolve lang
         (Say.make
@@ -81,24 +81,24 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
         (Say.make ~ko:("게이트 거절 · " ^ id) ~en:("Gate Reject · " ^ id))
   | Nav.Verification_reject id ->
       Say.resolve lang
-        (Say.make ~ko:("검증 거절 · " ^ id) ~en:("Verification Reject · " ^ id))
+        (Say.make ~ko:("검증 반려 · " ^ id) ~en:("Verification Reject · " ^ id))
   | Nav.Harness_overrule id ->
       Say.resolve lang
         (Say.make ~ko:("판정 재정의 · " ^ id) ~en:("Harness Overrule · " ^ id))
   | Nav.Task_cancel id ->
       Say.resolve lang
-        (Say.make ~ko:("작업 취소 · " ^ id) ~en:("Cancel Task · " ^ id))
+        (Say.make ~ko:("Task 취소 · " ^ id) ~en:("Cancel Task · " ^ id))
   | Nav.Goal_drop id ->
       Say.resolve lang
-        (Say.make ~ko:("목표 중단(Drop) · " ^ id) ~en:("Drop Goal · " ^ id))
+        (Say.make ~ko:("Goal 중단 · " ^ id) ~en:("Drop Goal · " ^ id))
   | Nav.Schedule_form ->
-      Say.resolve lang (Say.make ~ko:"새 일정 생성" ~en:"Create Schedule")
+      Say.resolve lang (Say.make ~ko:"새 예약 생성" ~en:"Create Schedule")
   | Nav.Connector_form ->
       Say.resolve lang (Say.make ~ko:"새 커넥터 연결" ~en:"Add Connector")
   | Nav.Repo_add_form ->
       Say.resolve lang (Say.make ~ko:"저장소 추가" ~en:"Add Repository")
   | Nav.Board_new_post ->
-      Say.resolve lang (Say.make ~ko:"보드 새 글 작성" ~en:"New Board Post")
+      Say.resolve lang (Say.make ~ko:"Board 새 글 작성" ~en:"New Board Post")
   | Nav.Board_comment { post_id; parent_id } -> (
       match parent_id with
       | Some pid ->
@@ -119,45 +119,45 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
   | Nav.Code_finder_form ->
       Say.resolve lang (Say.make ~ko:"코드 파일 퍼지 검색" ~en:"Fuzzy File Finder")
   | Nav.Code_search_form ->
-      Say.resolve lang (Say.make ~ko:"워크스페이스 코드 검색 (rg)" ~en:"Workspace Code Search")
+      Say.resolve lang (Say.make ~ko:"작업 공간 코드 검색" ~en:"Workspace Code Search")
   | Nav.Task_create_form ->
-      Say.resolve lang (Say.make ~ko:"새 작업 생성" ~en:"Create Task")
+      Say.resolve lang (Say.make ~ko:"새 Task 생성" ~en:"Create Task")
   | Nav.Task_transition_form { task_id } ->
       Say.resolve lang
-        (Say.make ~ko:("작업 상태 전환 · " ^ task_id)
+        (Say.make ~ko:("Task 상태 전환 · " ^ task_id)
            ~en:("Transition Task · " ^ task_id))
   | Nav.Task_link_goal { task_id } ->
       Say.resolve lang
-        (Say.make ~ko:("작업 → 목표 연결 · " ^ task_id)
+        (Say.make ~ko:("Task → Goal 연결 · " ^ task_id)
            ~en:("Link Task to Goal · " ^ task_id))
   | Nav.Goal_upsert_form None ->
-      Say.resolve lang (Say.make ~ko:"새 목표 생성" ~en:"Create Goal")
+      Say.resolve lang (Say.make ~ko:"새 Goal 생성" ~en:"Create Goal")
   | Nav.Goal_upsert_form (Some goal_id) ->
       Say.resolve lang
-        (Say.make ~ko:("목표 편집 · " ^ goal_id) ~en:("Edit Goal · " ^ goal_id))
+        (Say.make ~ko:("Goal 편집 · " ^ goal_id) ~en:("Edit Goal · " ^ goal_id))
   | Nav.Board_delete_post { post_id; _ } ->
       Say.resolve lang
         (Say.make ~ko:("게시글 삭제 확인 · " ^ post_id)
            ~en:("Delete Board Post · " ^ post_id))
   | Nav.Keeper_lifecycle_form { keeper } ->
       Say.resolve lang
-        (Say.make ~ko:("키퍼 라이프사이클 · @" ^ keeper)
+        (Say.make ~ko:("Keeper 수명주기 · @" ^ keeper)
            ~en:("Keeper Lifecycle · @" ^ keeper))
   | Nav.Keeper_purge_confirm { keeper } ->
       Say.resolve lang
-        (Say.make ~ko:("키퍼 영구 삭제 · @" ^ keeper)
+        (Say.make ~ko:("Keeper 영구 삭제 · @" ^ keeper)
            ~en:("Purge Keeper · @" ^ keeper))
   | Nav.Addon_attach_form ->
       Say.resolve lang
-        (Say.make ~ko:"레인 애드온 연결 (Attach)" ~en:"Attach Lane Addon")
+        (Say.make ~ko:"Lane Add-on 연결" ~en:"Attach Lane Add-on")
   | Nav.Addon_detach_confirm { title; _ } ->
       Say.resolve lang
-        (Say.make ~ko:("애드온 분리 확인 · " ^ title)
-           ~en:("Detach Lane Addon · " ^ title))
+        (Say.make ~ko:("Add-on 분리 확인 · " ^ title)
+           ~en:("Detach Lane Add-on · " ^ title))
   | Nav.Addon_invoke_action { instance_id; _ } ->
       Say.resolve lang
-        (Say.make ~ko:("애드온 액션 호출 · " ^ instance_id)
-           ~en:("Invoke Addon Action · " ^ instance_id))
+        (Say.make ~ko:("Add-on 액션 호출 · " ^ instance_id)
+           ~en:("Invoke Add-on Action · " ^ instance_id))
   | Nav.Setup_login_input_form { login_id } ->
       Say.resolve lang
         (Say.make ~ko:("OAuth 로그인 입력 · " ^ login_id)
@@ -166,11 +166,11 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
       match action with
       | Nav.Keeper_act_shutdown ->
           Say.resolve lang
-            (Say.make ~ko:("키퍼 종료 확인 · " ^ keeper)
+            (Say.make ~ko:("Keeper 종료 확인 · " ^ keeper)
                ~en:("Confirm Keeper Shutdown · " ^ keeper))
       | Nav.Keeper_act_reset ->
           Say.resolve lang
-            (Say.make ~ko:("키퍼 리셋 확인 · " ^ keeper)
+            (Say.make ~ko:("Keeper 리셋 확인 · " ^ keeper)
                ~en:("Confirm Keeper Reset · " ^ keeper))
       | Nav.Keeper_act_apply_purge ->
           Say.resolve lang
@@ -182,7 +182,7 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
                ~en:("Confirm Checkpoint History Delete · " ^ keeper)))
   | Nav.Keeper_clear_form keeper ->
       Say.resolve lang
-        (Say.make ~ko:("키퍼 대화 이력 초기화 · " ^ keeper)
+        (Say.make ~ko:("Keeper 대화 이력 초기화 · " ^ keeper)
            ~en:("Clear Keeper History · " ^ keeper))
   | Nav.Discord_reply_form { message_id; _ } ->
       Say.resolve lang
@@ -219,12 +219,12 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
       in
       Say.resolve lang
         (Say.make
-           ~ko:(Printf.sprintf "애드온 선언 %s · %s" m_ko file_name)
-           ~en:(Printf.sprintf "%s Addon Declaration · %s" m_en file_name))
+           ~ko:(Printf.sprintf "Add-on 선언 %s · %s" m_ko file_name)
+           ~en:(Printf.sprintf "%s Add-on Declaration · %s" m_en file_name))
   | Nav.Addon_act_form { instance_id; _ } ->
       Say.resolve lang
-        (Say.make ~ko:("애드온 액션 실행 · " ^ instance_id)
-           ~en:("Run Addon Action · " ^ instance_id))
+        (Say.make ~ko:("Add-on 액션 실행 · " ^ instance_id)
+           ~en:("Run Add-on Action · " ^ instance_id))
   | Nav.Browser_interact_form { tab_id; _ } ->
       Say.resolve lang
         (Say.make
@@ -343,7 +343,7 @@ let discord_reply_rows (model : Model.t) kind (modal : Model.inline_modal_state)
     | None ->
         if Discord_reply_store.can_resend attempt then
           [ ( `Warning
-            , say ~ko:"Enter 로 같은 작업을 다시 보내는 것이 안전합니다."
+            , say ~ko:"Enter로 같은 작업을 다시 보내는 것이 안전합니다."
                 ~en:"Resending the same operation with Enter is the safe way." )
           ; ( `Hint
             , say ~ko:"서버가 다시 보낸 요청을 거절하면 그때 버리고 새로 쓸 수 있습니다."
@@ -897,7 +897,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   match goals with
                   | [] ->
                       Say.resolve lang
-                        (Say.make ~ko:"로드된 목표 없음"
+                        (Say.make ~ko:"불러온 Goal 없음"
                            ~en:"No goals loaded")
                   | _ ->
                       let sample =
@@ -906,7 +906,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                         |> List.map (fun (g : Wire_goals.goal) -> g.id)
                         |> String.concat ", "
                       in
-                      "Goals: " ^ sample
+                      "Goal: " ^ sample
                 in
                 ignore
                   (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y

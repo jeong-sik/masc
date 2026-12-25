@@ -19,14 +19,14 @@ let question_paragraphs format (question : Keeper_ask.question) =
         let lines =
           match question.mode with
           | Keeper_ask.Single -> lines
-          | Keeper_ask.Multi -> lines @ [ "- (여러 개를 고를 수 있어요)" ]
+          | Keeper_ask.Multi -> lines @ [ "- (여러 개를 선택할 수 있습니다)" ]
         in
         [ String.concat "\n" lines ]
   in
   (title format question.header :: question.prompt :: choices)
 
 let fallback (ask : Keeper_ask.ask) =
-  ("질문이 있어요. 대시보드에서 답해 주세요." :: Option.to_list ask.context)
+  ("질문이 있습니다. 대시보드에서 답변해 주세요." :: Option.to_list ask.context)
   @ List.concat_map (question_paragraphs Markdown) ask.questions
   |> String.concat "\n\n"
 

@@ -430,7 +430,7 @@ let notices ~keeper ~fallback t =
         if retained ~keeper t then
           [ Say.make ~ko:"이전 플릿 관측" ~en:"Previous fleet snapshot" ]
         else [ Say.make ~ko:"플릿 스냅샷" ~en:"Fleet snapshot" ]
-    | Some Infra_store.Keeper_roster -> [ Say.make ~ko:"키퍼 목록 기반" ~en:"From Keeper roster" ]
+    | Some Infra_store.Keeper_roster -> [ Say.make ~ko:"Keeper 목록 기반" ~en:"From Keeper roster" ]
     | None ->
         if Option.is_some (Infra_store.keeper_sandbox_detail read) then
           [ Say.make ~ko:"마지막 상세 관측" ~en:"Last detail observed" ]

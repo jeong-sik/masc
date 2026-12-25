@@ -54,7 +54,7 @@ module Common = struct
   let cancel = make ~ko:"취소" ~en:"Cancel"
   let close = make ~ko:"닫기" ~en:"Close"
   let reset_default = make ~ko:"기본값 복원" ~en:"Reset to default"
-  let removed = make ~ko:"제거 예정" ~en:"Removed"
+  let removed = make ~ko:"제거됨" ~en:"Removed"
 
   let keys_summary n =
     make ~ko:(Printf.sprintf "{%d키}" n) ~en:(Printf.sprintf "{%d keys}" n)
@@ -77,7 +77,7 @@ module Settings = struct
 
   let header_focus_counts ~visible ~total =
     make
-      ~ko:(Printf.sprintf "[변경·핵심 %d / 전체 %d]" visible total)
+      ~ko:(Printf.sprintf "[핵심 · 변경값 %d / 전체 %d]" visible total)
       ~en:(Printf.sprintf "[Changed & Active %d / All %d]" visible total)
 
   let help_filter_placeholder =

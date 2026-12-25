@@ -130,7 +130,7 @@ let request_goal_complete_guarded ~now (m : Model.t) (g : Wire_goals.goal) =
       | None ->
           ( Model.with_toast ~now ~level:Model.Toast_warning
               (Say.make
-                 ~ko:"목표 상태를 바꾸려면 서버 워크스페이스 정보가 필요합니다"
+                 ~ko:"Goal 상태를 변경하려면 서버 작업 공간 정보가 필요합니다"
                  ~en:"Goal transitions need the server workspace identity")
               m
           , [] ))

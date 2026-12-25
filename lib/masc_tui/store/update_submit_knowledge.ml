@@ -7,7 +7,7 @@ let post_to_board (form : Form.t) =
   let attachments = form.modal.board_attachments in
   if not (List.is_empty attachments.pending_uploads) then
     Form.warn form
-      (Say.make ~ko:"첨부 파일 업로드가 완료될 때까지 기다려주세요…"
+      (Say.make ~ko:"첨부 파일 업로드가 완료될 때까지 기다려 주세요…"
          ~en:"Waiting for attachment upload to finish...")
   else
     Form.post_numbered form (fun modal_submission_id ->
@@ -151,7 +151,7 @@ let save_wiki_page (form : Form.t) =
     ( Form.close
         { form with m = { form.m with knowledge } }
         (Say.make
-           ~ko:("위키 문서 저장 중: " ^ page)
+           ~ko:("Wiki 문서 저장 중: " ^ page)
            ~en:("Saving wiki page: " ^ page))
     , [
         Cmd.Http_put

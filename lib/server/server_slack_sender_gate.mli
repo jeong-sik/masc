@@ -106,6 +106,10 @@ type notice =
 
 val notice_text : notice -> string
 
+(** What a writer is told whose guest code was spent without making them a
+    guest. *)
+val guest_code_failed_notice : string
+
 (** Check the original account's link, the Keeper's owner or its guest grant
     again for each send attempt. The gateway also checks the app installation. *)
 val notice_current

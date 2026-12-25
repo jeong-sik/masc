@@ -166,7 +166,7 @@ let names_manner manners =
     | As_each_step_says | Up_to_service | Thinks _ -> false
   in
   if List.exists is_effort manners then Say.make ~ko:"추론 강도" ~en:"Effort"
-  else Say.make ~ko:"생각하기" ~en:"Thinking"
+  else Say.make ~ko:"사고 모드" ~en:"Thinking"
 
 let manner t line =
   match manners t line with

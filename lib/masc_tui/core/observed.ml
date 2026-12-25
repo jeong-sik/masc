@@ -43,7 +43,7 @@ let refused ~request refusal ~detail ~retryable ~at =
 
 let refusal_reason = function
   | Workspace_precondition ->
-      Say.make ~ko:"워크스페이스 조건 불일치" ~en:"Workspace condition did not match"
+      Say.make ~ko:"작업 공간 조건 불일치" ~en:"Workspace condition did not match"
   | Server_starting step ->
       let starting = Say.make ~ko:"서버 시작 중" ~en:"Server is starting" in
       (match step with
@@ -56,7 +56,7 @@ let refusal_notice failure =
       Say.concat ~sep:" · "
         [ refusal_reason refusal;
           Say.concat ~sep:" "
-            [ request; Say.make ~ko:"서버가 받지 않음" ~en:"declined by server" ] ])
+            [ request; Say.make ~ko:"요청 거절됨" ~en:"declined by server" ] ])
     failure.server_refusal
 
 let equal_server_refusal (a, request_a) (b, request_b) =

@@ -1414,7 +1414,7 @@ let category_graph_json ?(tz_offset_sec = 0) ~ko ?now ?palette
             let basis_lbl =
               match f.basis with
               | Basis_observed -> text "관측" "Observed"
-              | Basis_observed_board _ -> text "보드 관측" "Board"
+              | Basis_observed_board _ -> text "Board 관측" "Board"
               | Basis_derived d ->
                   Printf.sprintf
                     (if ko then "유도 (%d)" else "Derived (%d)")
@@ -1928,7 +1928,7 @@ let world_graph_json ~ko ?palette (wg : world_graph) =
           in
           let keepers_str =
             match c.supporting_keepers with
-            | [] -> text "키퍼 미지정" "no keepers"
+            | [] -> text "Keeper 미지정" "no Keepers"
             | ks -> String.concat ", " ks
           in
           let meta =

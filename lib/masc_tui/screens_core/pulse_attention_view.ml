@@ -150,14 +150,14 @@ let render_attention_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                        Some
                          (Say.resolve lang
                             (Say.make
-                               ~ko:(Printf.sprintf "애드온 질문 %d건" open_addon_asks)
-                               ~en:(Printf.sprintf "%d addon asks" open_addon_asks)))
+                               ~ko:(Printf.sprintf "Add-on 질문 %d건" open_addon_asks)
+                               ~en:(Printf.sprintf "%d Add-on asks" open_addon_asks)))
                      else None);
                     (if overdue_or_failed_scheds > 0 then
                        Some
                          (Say.resolve lang
                             (Say.make
-                               ~ko:(Printf.sprintf "일정 경고 %d건" overdue_or_failed_scheds)
+                               ~ko:(Printf.sprintf "예약 경고 %d건" overdue_or_failed_scheds)
                                ~en:(Printf.sprintf "%d schedule alerts" overdue_or_failed_scheds)))
                      else None);
                   ]

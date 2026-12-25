@@ -407,7 +407,7 @@ let render_config_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
     let hdr_str =
       if config_focused then
         Printf.sprintf "%s %s %s %s %d %s%s"
-          (Ops_common.say model ~ko:"키퍼 설정" ~en:"Keeper Settings")
+          (Ops_common.say model ~ko:"Keeper 설정" ~en:"Keeper Settings")
           (Glyph.to_utf8 Glyph.Separator_dot)
           name
           (Glyph.to_utf8 Glyph.Separator_dot)
@@ -418,7 +418,7 @@ let render_config_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
           diff_hint
       else
         Printf.sprintf "%s %s %s %s %d %s"
-          (Ops_common.say model ~ko:"키퍼 설정" ~en:"Keeper Settings")
+          (Ops_common.say model ~ko:"Keeper 설정" ~en:"Keeper Settings")
           (Glyph.to_utf8 Glyph.Separator_dot)
           name
           (Glyph.to_utf8 Glyph.Separator_dot)
@@ -468,7 +468,7 @@ let render_config_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
       {
         title =
           Say.make
-            ~ko:(Printf.sprintf "%s 키퍼 프로필" name)
+            ~ko:(Printf.sprintf "%s Keeper 프로필" name)
             ~en:(Printf.sprintf "%s Keeper Profile" name);
         canonical_prefix = Some (Printf.sprintf "keepers/%s.toml" name);
         provenance = Form.Prov_keeper_toml name;
@@ -497,8 +497,8 @@ let render_config_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
         Ops_common.draw_observed_empty grid ~rect:form_rect ~theme
           ~lang:model.lang model.config.schema
           ~empty_msg:
-            (Say.make ~ko:"키퍼 설정 스키마를 불러오는 중"
-               ~en:"Loading keeper configuration schema")
+            (Say.make ~ko:"Keeper 설정 스키마를 불러오는 중"
+               ~en:"Loading Keeper configuration schema")
     end
     else
       ignore

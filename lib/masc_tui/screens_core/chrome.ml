@@ -174,12 +174,12 @@ let short_workspace_label ~(lang : Say.lang) ~compact ws =
     match lang with
     | Say.Lang_ko -> (
         match ws with
-        | Nav.Pulse -> "펄스"
+        | Nav.Pulse -> "Pulse"
         | Nav.Work -> "작업"
         | Nav.Knowledge -> "지식"
-        | Nav.Keepers -> "키퍼"
-        | Nav.Runtime -> "런"
-        | Nav.Infra -> "인프")
+        | Nav.Keepers -> "Keeper"
+        | Nav.Runtime -> "런타임"
+        | Nav.Infra -> "인프라")
     | Say.Lang_en -> (
         match ws with
         | Nav.Pulse -> "Pulse"
@@ -689,19 +689,19 @@ let compact_work_tab_label ~(lang : Say.lang) ~compact tab =
   if not compact then Say.resolve lang (Nav.work_tab_label tab)
   else
     match tab with
-    | Nav.Work_pipeline -> Say.resolve lang (Say.make ~ko:"목표" ~en:"Goals")
-    | Nav.Work_tasks -> Say.resolve lang (Say.make ~ko:"작업" ~en:"Tasks")
-    | Nav.Work_schedules -> Say.resolve lang (Say.make ~ko:"일정" ~en:"Sched")
+    | Nav.Work_pipeline -> Say.resolve lang (Say.make ~ko:"Goal" ~en:"Goals")
+    | Nav.Work_tasks -> Say.resolve lang (Say.make ~ko:"Task" ~en:"Tasks")
+    | Nav.Work_schedules -> Say.resolve lang (Say.make ~ko:"예약" ~en:"Sched")
     | Nav.Work_inbox -> Say.resolve lang (Say.make ~ko:"수신함" ~en:"Inbox")
-    | Nav.Work_candle_scorecard -> Say.resolve lang (Say.make ~ko:"캔들·성과" ~en:"Candle")
+    | Nav.Work_candle_scorecard -> Say.resolve lang (Say.make ~ko:"Candle" ~en:"Candle")
     | Nav.Work_harness -> Say.resolve lang (Say.make ~ko:"하네스" ~en:"Harness")
 
 let compact_knowledge_tab_label ~(lang : Say.lang) ~compact tab =
   if not compact then Say.resolve lang (Nav.knowledge_tab_label tab)
   else
     match tab with
-    | Nav.Knowledge_board -> Say.resolve lang (Say.make ~ko:"보드" ~en:"Board")
-    | Nav.Knowledge_wiki -> Say.resolve lang (Say.make ~ko:"위키" ~en:"Wiki")
+    | Nav.Knowledge_board -> Say.resolve lang (Say.make ~ko:"Board" ~en:"Board")
+    | Nav.Knowledge_wiki -> Say.resolve lang (Say.make ~ko:"Wiki" ~en:"Wiki")
     | Nav.Knowledge_artifacts -> Say.resolve lang (Say.make ~ko:"산출물" ~en:"Artif")
     | Nav.Knowledge_studio -> Say.resolve lang (Nav.knowledge_tab_label tab)
     | Nav.Knowledge_memory -> Say.resolve lang (Say.make ~ko:"기억" ~en:"Memory")
@@ -715,7 +715,7 @@ let compact_runtime_tab_label ~(lang : Say.lang) ~compact tab =
     | Nav.Runtime_job_runs -> Say.resolve lang (Say.make ~ko:"기록" ~en:"Runs")
     | Nav.Runtime_tools_usage -> Say.resolve lang (Say.make ~ko:"도구" ~en:"Tools")
     | Nav.Runtime_connectors -> Say.resolve lang (Say.make ~ko:"연동" ~en:"Conn")
-    | Nav.Runtime_addons_browser -> Say.resolve lang (Say.make ~ko:"웹" ~en:"Addons")
+    | Nav.Runtime_addons_browser -> Say.resolve lang (Say.make ~ko:"Add-on" ~en:"Add-ons")
 
 let compact_infra_tab_label ~(lang : Say.lang) ~compact tab =
   if not compact then Say.resolve lang (Nav.infra_tab_label tab)
@@ -1367,7 +1367,7 @@ let footer_right_status_hint ~(model : Model.t) =
             match live with
             | Model.Ask_live_closed ->
                 Say.resolve lang
-                  (Say.make ~ko:"읽기 전용 · C 채팅 · Esc 닫기"
+                  (Say.make ~ko:"읽기 전용 · C 대화 · Esc 닫기"
                      ~en:"Read-only · C chat · Esc close")
             | Model.Ask_live_in_flight ->
                 Say.resolve lang
@@ -1578,7 +1578,7 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
               @
               if
                 Rbac.is_allowed model.auth_session Rbac.Manage_own_keeper
-              then [ mk "p" "개인 키퍼" "Keepers" Keymap.Open_account ]
+              then [ mk "p" "개인 Keeper" "Keepers" Keymap.Open_account ]
               else []
             in
             [
@@ -2195,7 +2195,7 @@ let render_micro_cockpit grid ~cache ~(body : Rect.t) ~(theme : Theme.t)
       let keys_line =
         Say.resolve lang
           (Say.make
-             ~ko:"키: Ctrl+K 명령 · 0/? 도움말 · 7/, 설정 · 8/I 이슈 · 9/Ctrl+T 큐 · J 이동 · r 새로고침 · Ctrl+Q 종료"
+             ~ko:"키: Ctrl+K 명령 · 0/? 도움말 · 7/, 설정 · 8/I 이슈 · 9/Ctrl+T 대기열 · J 이동 · r 새로고침 · Ctrl+Q 종료"
              ~en:"Keys: Ctrl+K palette · 0/? help · 7/, settings · 8/I incidents · 9/Ctrl+T queue · J jump · r refresh · Ctrl+Q quit")
       in
       put_line sec keys_line;

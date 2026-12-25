@@ -556,7 +556,7 @@ let cycle_sort_or_speak ~now (m : Model.t) =
               { m with knowledge }
               |> Model.with_toast ~now ~level:Model.Toast_info
                    (Say.make
-                      ~ko:("보드 정렬: " ^ sort_s)
+                      ~ko:("Board 정렬: " ^ sort_s)
                       ~en:("Board sort: " ^ sort_s))
             in
             (next, View_fetches.fetches_for_current_view next)
@@ -615,7 +615,7 @@ let cycle_hearth_or_overrule ~now (m : Model.t) =
               { m with knowledge }
               |> Model.with_toast ~now ~level:Model.Toast_info
                    (Say.make
-                      ~ko:("서브보드: #" ^ label)
+                      ~ko:("서브 Board: #" ^ label)
                       ~en:("Hearth: #" ^ label))
             in
             (next, View_fetches.fetches_for_current_view next)

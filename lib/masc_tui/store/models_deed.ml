@@ -41,7 +41,7 @@ let account_moved settings ~service ~account by =
   | Some number ->
       let place = Models_edit.target number by in
       say
-        ~ko:(Printf.sprintf "%s 서비스에서 「%s」 계정을 %d번으로 옮긴 것" named label place)
+        ~ko:(Printf.sprintf "%s 제공자에서 「%s」 계정을 %d번으로 옮긴 것" named label place)
         ~en:(Printf.sprintf "moving “%s” to number %d in %s" label place named)
 
 let setting settings = function
@@ -82,13 +82,13 @@ let setting settings = function
   | Limit_account { account; max_concurrent = Some calls } ->
       let label = Models_words.account settings account in
       say
-        ~ko:(Printf.sprintf "「%s」 계정을 동시에 %d개까지 부르게 한 것" label calls)
-        ~en:(Printf.sprintf "setting “%s” to %d calls at once" label calls)
+        ~ko:(Printf.sprintf "「%s」 계정의 동시 호출 제한을 %d개로 설정한 것" label calls)
+        ~en:(Printf.sprintf "setting the concurrency limit for “%s” to %d" label calls)
   | Limit_account { account; max_concurrent = None } ->
       let label = Models_words.account settings account in
       say
-        ~ko:(Printf.sprintf "「%s」 계정이 동시에 부르는 수를 지운 것" label)
-        ~en:(Printf.sprintf "removing the number of calls at once of “%s”" label)
+        ~ko:(Printf.sprintf "「%s」 계정의 동시 호출 제한을 해제한 것" label)
+        ~en:(Printf.sprintf "removing the concurrency limit for “%s”" label)
   | Disconnect_account { account; with_steps = _ } ->
       let label = Models_words.account settings account in
       say
@@ -101,21 +101,21 @@ let setting settings = function
   | Limit_job { job; max_output_tokens = Some count } ->
       let job = owner (In_job job) and count = tokens count in
       say
-        ~ko:(Printf.sprintf "%s의 답을 %s 토큰까지로 정한 것" job.ko count)
-        ~en:(Printf.sprintf "stopping answers of %s at %s tokens" job.en count)
+        ~ko:(Printf.sprintf "%s의 최대 출력 길이를 %s 토큰으로 설정한 것" job.ko count)
+        ~en:(Printf.sprintf "setting the max output length of %s to %s tokens" job.en count)
   | Limit_job { job; max_output_tokens = None } ->
       let job = owner (In_job job) in
       say
-        ~ko:(job.ko ^ "의 답 길이를 모델에 맡긴 것")
-        ~en:("leaving the length of the answers to the model for " ^ job.en)
+        ~ko:(job.ko ^ "의 출력 길이 제한을 모델 기본값으로 둔 것")
+        ~en:("resetting the max output length of " ^ job.en ^ " to the model default")
   | Describe_model { model; max_context; _ } ->
       say
-        ~ko:(Printf.sprintf "%s 모델의 컨텍스트를 %s 토큰으로 적은 것" model (tokens max_context))
-        ~en:(Printf.sprintf "writing down %s tokens for %s" (tokens max_context) model)
+        ~ko:(Printf.sprintf "%s 모델의 컨텍스트 크기를 %s 토큰으로 설정한 것" model (tokens max_context))
+        ~en:(Printf.sprintf "setting the context size of %s to %s tokens" model (tokens max_context))
   | Forget_model { model; _ } ->
       say
-        ~ko:(Printf.sprintf "%s 모델 설명을 지운 것" model)
-        ~en:("removing what was written down for " ^ model)
+        ~ko:(Printf.sprintf "%s 모델 설명을 삭제한 것" model)
+        ~en:("deleting custom model metadata for " ^ model)
 
 let everybody_moved settings order =
   match List.length (Models_rows.go_by_default settings) with
@@ -140,30 +140,30 @@ let of_edit settings : Models_edit.t -> Say.t = function
   | Drop_values at ->
       let where = step settings at in
       say
-        ~ko:(where.ko ^ "에서 함께 보내는 값을 뺀 것")
-        ~en:("dropping the values sent along by " ^ where.en)
+        ~ko:(where.ko ^ "에서 추가 요청 옵션을 제거한 것")
+        ~en:("removing request options from " ^ where.en)
   | Move_step { at; by } -> step_moved settings at by
   | Remove_step at ->
       let where = owner at.owner and model = Models_words.model at.was in
       say
-        ~ko:(Printf.sprintf "%s에서 %s 모델을 뺀 것" where.ko model.ko)
+        ~ko:(Printf.sprintf "%s에서 %s 모델을 제거한 것" where.ko model.ko)
         ~en:(Printf.sprintf "removing %s from %s" model.en where.en)
   | New_order { name; _ } ->
       say
         ~ko:(Printf.sprintf "「%s」 순서를 만든 것" name)
-        ~en:(Printf.sprintf "making “%s”" name)
+        ~en:(Printf.sprintf "creating “%s”" name)
   | Limit_order { order; tokens = None } ->
       say
-        ~ko:(Printf.sprintf "「%s」 순서의 컨텍스트를 기본 상한에 맡긴 것" order)
-        ~en:(Printf.sprintf "leaving “%s” to the default context limit" order)
+        ~ko:(Printf.sprintf "「%s」 순서의 컨텍스트를 기본 상한으로 둔 것" order)
+        ~en:(Printf.sprintf "resetting “%s” to the default context limit" order)
   | Limit_order { order; tokens = Some count } ->
       say
-        ~ko:(Printf.sprintf "「%s」 순서의 컨텍스트를 %s 토큰까지로 정한 것" order (tokens count))
+        ~ko:(Printf.sprintf "「%s」 순서의 컨텍스트를 %s 토큰으로 설정한 것" order (tokens count))
         ~en:(Printf.sprintf "setting the context of “%s” to %s tokens" order (tokens count))
   | Remove_order { order; _ } ->
       say
-        ~ko:(Printf.sprintf "「%s」 순서를 지운 것" order)
-        ~en:(Printf.sprintf "removing “%s”" order)
+        ~ko:(Printf.sprintf "「%s」 순서를 삭제한 것" order)
+        ~en:(Printf.sprintf "deleting “%s”" order)
   | Put_keepers { keepers; order } ->
       let who = Models_reach.moved_keepers keepers in
       say
@@ -178,29 +178,29 @@ let of_edit settings : Models_edit.t -> Say.t = function
   | Keep_aside { account; _ } ->
       let label = Models_words.account settings account in
       say
-        ~ko:(Printf.sprintf "「%s」 계정을 빼 둔 것" label)
-        ~en:(Printf.sprintf "putting “%s” aside" label)
+        ~ko:(Printf.sprintf "「%s」 계정을 기본 순서에서 제외한 것" label)
+        ~en:(Printf.sprintf "excluding “%s” from default rotation" label)
   | Put_in_order { service; account } ->
       let label = Models_words.account settings account in
       let service = Models_words.service settings service in
       say
-        ~ko:(Printf.sprintf "「%s」 계정을 %s 순서에 넣은 것" label service)
-        ~en:(Printf.sprintf "putting “%s” in the %s order" label service)
+        ~ko:(Printf.sprintf "「%s」 계정을 %s 계정 순서에 포함한 것" label service)
+        ~en:(Printf.sprintf "including “%s” in the %s account order" label service)
   | Start_from { service; start = First } ->
       let service = Models_words.service settings service in
       say
-        ~ko:(service ^ " 서비스를 1번 계정부터 부르게 한 것")
-        ~en:(Printf.sprintf "calling %s from account 1" service)
+        ~ko:(service ^ " 제공자를 1번 계정부터 호출하게 설정한 것")
+        ~en:(Printf.sprintf "setting %s to start from account 1" service)
   | Start_from { service; start = By_keeper } ->
       let service = Models_words.service settings service in
       say
-        ~ko:(service ^ " 계정을 Keeper마다 나눠서 쓰게 한 것")
-        ~en:(Printf.sprintf "spreading Keepers over the %s accounts" service)
+        ~ko:(service ^ " 계정을 Keeper마다 분산 배정하게 설정한 것")
+        ~en:(Printf.sprintf "distributing Keepers across %s accounts" service)
   | Leave_default { job; without = _ } ->
       let job = owner (In_job job) in
       say
-        ~ko:(job.ko ^ "에 모델을 따로 정한 것")
-        ~en:(Printf.sprintf "giving %s models of its own" job.en)
+        ~ko:(job.ko ^ "에 모델을 따로 지정한 것")
+        ~en:(Printf.sprintf "assigning custom models to %s" job.en)
   | Follow_default job ->
       let job = owner (In_job job) in
       say

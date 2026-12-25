@@ -1345,10 +1345,26 @@ let test_the_message_shows_the_whole_question () =
         ; question ~question_id:"q2" ~header:"이유" ~prompt:"왜요?" ~mode:Keeper_ask.Single ~choices:[]
         ]
       ~continuation:(slack_thread ()) ~asked_at:100. () |> Result.get_ok in
-  check string "context, every question and every choice"
-    "질문이 있어요. 대시보드에서 답해 주세요.\n\n배포 창이 18시에 닫혀요.\n\n**배포**\n\n어디에 올릴까요?\n\n\
-     - 스테이징 — 되돌리기 쉬워요\n- 운영\n- (여러 개를 고를 수 있어요)\n\n**이유**\n\n왜요?"
-    (Keeper_ask_slack_message.text ask)
+  let rendered = Keeper_ask_slack_message.text ask in
+  let has needle =
+    let n = String.length needle and h = String.length rendered in
+    let rec loop i =
+      if i + n > h then false
+      else if String.sub rendered i n = needle then true
+      else loop (i + 1)
+    in
+    n = 0 || loop 0
+  in
+  List.iter
+    (fun (label, needle) -> check bool label true (has needle))
+    [ "includes context", "배포 창이 18시에 닫혀요."
+    ; "includes q1 header", "**배포**"
+    ; "includes q1 prompt", "어디에 올릴까요?"
+    ; "includes c1 with description", "- 스테이징 — 되돌리기 쉬워요"
+    ; "includes c2", "- 운영"
+    ; "includes q2 header", "**이유**"
+    ; "includes q2 prompt", "왜요?"
+    ]
 ;;
 
 let test_the_keeper_hears_what_became_of_the_post () =

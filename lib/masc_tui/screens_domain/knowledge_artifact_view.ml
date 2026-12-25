@@ -79,8 +79,8 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
   let title =
     if show_published_fallback then
       Say.resolve lang
-        (Say.make ~ko:"지식 > 아티팩트 뷰어" ~en:"Knowledge > Artifact Viewer")
-    else Say.resolve lang (Say.make ~ko:"아티팩트 프리뷰" ~en:"Artifact Preview")
+        (Say.make ~ko:"지식 > 산출물 뷰어" ~en:"Knowledge > Artifact Viewer")
+    else Say.resolve lang (Say.make ~ko:"산출물 프리뷰" ~en:"Artifact Preview")
   in
   let inner =
     Card.draw ~cache grid ~rect ~theme
@@ -272,7 +272,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                     | Some items when List.length items > 1 ->
                         ( Detail_text.Line_section
                         , Say.resolve lang
-                              (Say.make ~ko:"발행 아티팩트 목록"
+                              (Say.make ~ko:"발행 산출물 목록"
                                  ~en:"Published Artifacts") )
                         :: List.map
                              (fun (it : Wire_artifacts.artifact_entry) ->
@@ -334,7 +334,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                   else
                     H.draw_empty_notice ~grid ~rect:doc_r ~theme
                       (Say.resolve lang
-                         (Say.make ~ko:"(아티팩트 본문이 비어 있습니다)"
+                         (Say.make ~ko:"(산출물 본문이 비어 있습니다)"
                             ~en:"(Empty artifact body)"))
               | None -> (
                   match Knowledge_documents_store.artifact_detail_failure_for_entry a k with
@@ -355,7 +355,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                       | Observed.Value _ ->
                           H.draw_empty_notice ~grid ~rect:doc_r ~theme
                             (Say.resolve lang
-                               (Say.make ~ko:"아티팩트 본문을 불러오는 중..."
+                               (Say.make ~ko:"산출물 본문을 불러오는 중..."
                                   ~en:"Loading artifact body...")))))
             else
               let body_total =
@@ -493,7 +493,7 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
                 (Say.make ~ko:"[c] 확인 · [P] 공유 · [M] 뷰어 · [Enter/z] 확대"
                    ~en:"[c] Check · [P] Share · [M] Viewer · [Enter/z] Zoom"))
            (Say.resolve lang
-              (Say.make ~ko:"발행 아티팩트 / 보고서"
+              (Say.make ~ko:"발행 산출물 / 보고서"
                  ~en:"Published Artifacts & Reports")))
     in
     if not (Rect.is_empty left_inner) then begin
@@ -505,10 +505,10 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
             H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp left_inner) ~theme
               (Say.resolve lang
                  (if String.equal q "" then
-                    Say.make ~ko:"발행된 아티팩트가 없습니다"
+                    Say.make ~ko:"발행된 산출물이 없습니다"
                       ~en:"No published artifacts"
                   else
-                    Say.make ~ko:"필터에 일치하는 아티팩트 없음"
+                    Say.make ~ko:"필터에 일치하는 산출물 없음"
                       ~en:"No artifacts match filter"))
           else
             let columns : Table.column list =

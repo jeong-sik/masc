@@ -60,15 +60,18 @@ let remove_order (settings : Wire_models.t) name =
       tell
         (Say.make
            ~ko:
-             (Printf.sprintf "%s도 이 순서를 씁니다. Fusion 설정에서 먼저 바꾸세요." seats.ko)
+             (Printf.sprintf
+                "%s에서도 이 순서를 사용합니다. 설정의 「Keeper · 조직」 아래 Panel Deliberation에서 먼저 변경하세요."
+                seats.ko)
            ~en:
-             (Printf.sprintf "Also used by %s. Change that in the Fusion settings first."
+             (Printf.sprintf
+                "Also used by %s. Change it in Settings, under Keepers & Organizations, Panel Deliberation."
                 seats.en))
   | Some _ when List.length settings.orders = 1 ->
       tell
         (Say.make
-           ~ko:"하나뿐인 순서라 지울 수 없습니다. 새 순서를 먼저 만드세요."
-           ~en:"This is the only order. Make another one first.")
+           ~ko:"하나뿐인 순서라 삭제할 수 없습니다. 새 순서를 먼저 만드세요."
+           ~en:"This is the only order and cannot be deleted. Create another order first.")
   | Some _ when is_default || Models_rows.walkers settings name <> [] ->
       show (Models_panel.find_order settings ~from:None (Users_go name))
   | Some _ | None -> save (Remove_order { order = name; keepers_to = None })

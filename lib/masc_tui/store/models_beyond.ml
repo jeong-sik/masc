@@ -31,9 +31,9 @@ let said_anew settings choice line =
 
 let named = function
   | Size -> Say.make ~ko:"컨텍스트 크기" ~en:"context size"
-  | Tools -> Say.make ~ko:"도구 쓰기" ~en:"tools"
-  | Efforts -> Say.make ~ko:"받는 추론 강도" ~en:"the efforts it takes"
-  | Images -> Say.make ~ko:"그림 읽기" ~en:"images"
+  | Tools -> Say.make ~ko:"도구 지원" ~en:"tool support"
+  | Efforts -> Say.make ~ko:"지원 추론 강도" ~en:"supported reasoning effort"
+  | Images -> Say.make ~ko:"이미지 읽기" ~en:"image reading"
 
 let places steps =
   Models_words.places
@@ -50,9 +50,9 @@ let shared settings (choice : Models_choice.t) line =
         [
           Say.make
             ~ko:
-              (Printf.sprintf "%s 모델에 적는 값(%s)은 %s에도 들어갑니다." model facts.ko places.ko)
+              (Printf.sprintf "%s 모델에 설정한 값(%s)은 %s에도 적용됩니다." model facts.ko places.ko)
             ~en:
-              (Printf.sprintf "What is written down of %s (%s) goes for %s too." model facts.en
+              (Printf.sprintf "The configuration for %s (%s) also applies to %s." model facts.en
                  places.en);
         ]
   in
@@ -75,8 +75,8 @@ let shared settings (choice : Models_choice.t) line =
           let places = places steps in
           [
             Say.make
-              ~ko:(Printf.sprintf "이 모델을 부르는 %s에 들어갑니다." places.ko)
-              ~en:(Printf.sprintf "It goes for %s, which call this model." places.en);
+              ~ko:(Printf.sprintf "이 모델을 사용하는 %s에 적용됩니다." places.ko)
+              ~en:(Printf.sprintf "Applies to %s, which use this model." places.en);
           ])
 
 (* {1 How much an order reads at once} *)

@@ -853,13 +853,13 @@ type holder_departure = Machine_controller_contract.holder_departure =
 
 let departure_notice holder = function
   | Keeper_stopped ->
-    Printf.sprintf "%s 님의 Keeper 가 멈춰서 DOS 조종권이 풀렸어요" holder
+    Printf.sprintf "%s 님의 Keeper가 멈춰서 DOS 조종권이 풀렸습니다" holder
   | Credential_expired ->
-    Printf.sprintf "%s 님의 접속 권한이 만료되어 DOS 조종권이 풀렸어요" holder
+    Printf.sprintf "%s 님의 접속 권한이 만료되어 DOS 조종권이 풀렸습니다" holder
   | No_credential ->
-    Printf.sprintf "%s 님은 접속 권한이 없어서 DOS 조종권이 풀렸어요" holder
+    Printf.sprintf "%s 님은 접속 권한이 없어서 DOS 조종권이 풀렸습니다" holder
   | Participant_departed ->
-    Printf.sprintf "%s 님이 연결을 끊어서 DOS 조종권이 풀렸어요" holder
+    Printf.sprintf "%s 님이 연결을 끊어서 DOS 조종권이 풀렸습니다" holder
 ;;
 
 (* The wire carries a boolean; the lane takes a variant, so every call site
@@ -1112,7 +1112,7 @@ let pass_without_announcing ?(announce = announce) ~tool_name ~start_time ~base_
       match to_ with
       | Some next ->
         announce ~author:agent_name
-          (Printf.sprintf "@%s 님 차례예요. %s 님이 DOS 조종권을 넘겼습니다" next agent_name)
+          (Printf.sprintf "@%s 님 차례입니다. %s 님이 DOS 조종권을 넘겼습니다" next agent_name)
       | None -> ignore
     in
     of_lane ~base_path ~tool_name ~start_time

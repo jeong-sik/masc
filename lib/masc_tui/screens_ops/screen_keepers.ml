@@ -299,7 +299,7 @@ let tagged_standard_roster_columns : (roster_col_kind * Table.column) list =
     ( Col_core
     , {
         id = "keeper";
-        header = Say.make ~ko:"키퍼" ~en:"Keeper";
+        header = Say.make ~ko:"Keeper" ~en:"Keeper";
         priority = 0;
         min_width = keeper_name_cells + String.length company_indent;
         max_width = Some 24;
@@ -393,7 +393,7 @@ let pulse_wall_columns : Table.column list =
     };
     {
       id = "keeper";
-      header = Say.make ~ko:"키퍼" ~en:"Keeper";
+      header = Say.make ~ko:"Keeper" ~en:"Keeper";
       priority = 0;
       min_width = keeper_name_cells;
       max_width = Some 22;
@@ -402,7 +402,7 @@ let pulse_wall_columns : Table.column list =
     };
     {
       id = "spark";
-      header = Say.make ~ko:"24h 활동 펄스" ~en:"24h Activity Wall";
+      header = Say.make ~ko:"24시간 활동 현황" ~en:"24h Activity Wall";
       priority = 1;
       min_width = 12;
       max_width = Some 24;
@@ -599,7 +599,7 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
   if total = 0 then
     Ops_common.draw_observed_empty grid ~rect ~theme ~lang:model.lang
       model.fleet.keepers
-      ~empty_msg:(Say.make ~ko:"표시할 키퍼가 없습니다" ~en:"No keepers match filter")
+      ~empty_msg:(Say.make ~ko:"표시할 Keeper가 없습니다" ~en:"No Keepers match filter")
   else
     let rail_context_fill (k : Wire_keepers_roster.keeper_summary) =
       match Observed.to_option k.context with
@@ -646,7 +646,7 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
         (Ops_common.put_line ~clip:hdr_rect grid ~x:(rect.x + 4) ~y:rect.y
            ~max_w:(Int.max 6 (rect.w - 4))
            ~style:h_st
-           (Ops_common.say model ~ko:"조직 · 키퍼" ~en:"Company / Keeper"));
+           (Ops_common.say model ~ko:"조직 · Keeper" ~en:"Organization / Keeper"));
       if ctx_w > 0 then
         ignore
           (Ops_common.put_line ~clip:hdr_rect grid
@@ -892,7 +892,7 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
     Ops_common.draw_observed_empty grid ~rect ~theme ~lang:model.lang
       model.fleet.keepers
       ~empty_msg:
-        (Say.make ~ko:"조건에 맞는 키퍼가 없습니다" ~en:"No keepers match current filter")
+        (Say.make ~ko:"조건에 맞는 Keeper가 없습니다" ~en:"No Keepers match current filter")
   else
     let bg = Color.of_rgb theme.surface_1 in
     let selected_name =
@@ -1082,7 +1082,7 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
           let spec : Chart.Spec.t =
             {
               title =
-                Say.make ~ko:"플릿 24시간 활동 펄스" ~en:"Fleet 24h Activity Pulse";
+                Say.make ~ko:"플릿 24시간 활동 현황" ~en:"Fleet 24h Activity Wall";
               kind =
                 Chart.Spec.Time_series
                   {
@@ -1193,7 +1193,7 @@ let draw_rowless_keepers grid ~(rect : Rect.t) ~(theme : Theme.t)
                  else Typography.whisper ~bg theme),
                 Say.resolve model.lang
                   (Say.make
-                     ~ko:(Printf.sprintf "키퍼 %d개 더" (total - i))
+                     ~ko:(Printf.sprintf "Keeper %d개 더" (total - i))
                      ~en:(Printf.sprintf "%d more keepers" (total - i))) )
             else rowless_line ~theme ~bg ~lang:model.lang row
           in
@@ -1288,7 +1288,7 @@ let render_with_history_rows
               (Card.default_spec
                  ~title:
                    (Int.to_string (List.length all_ks) ^ " "
-                    ^ Ops_common.say model ~ko:"키퍼 플릿" ~en:"Keepers Fleet"))
+                    ^ Ops_common.say model ~ko:"Keeper 플릿" ~en:"Keepers Fleet"))
               with
               subtitle =
                 Some
@@ -1409,7 +1409,7 @@ let render_with_history_rows
           | None ->
               let empty_spec =
                 Card.default_spec
-                  ~title:(Ops_common.say model ~ko:"키퍼 상세" ~en:"Keeper Detail")
+                  ~title:(Ops_common.say model ~ko:"Keeper 상세" ~en:"Keeper Detail")
               in
               let r_inner =
                 Card.draw ~cache grid ~rect:right_rect ~theme empty_spec
@@ -1417,7 +1417,7 @@ let render_with_history_rows
               Ops_common.draw_observed_empty grid ~rect:r_inner ~theme
                 ~lang:model.lang model.fleet.keepers
                 ~empty_msg:
-                  (Say.make ~ko:"왼쪽 목록에서 키퍼를 선택하세요"
+                  (Say.make ~ko:"왼쪽 목록에서 Keeper를 선택하세요"
                      ~en:"Select a keeper from the fleet roster"))
       | _ -> ()
     else
@@ -1440,7 +1440,7 @@ let render_with_history_rows
           (Card.default_spec
              ~title:
                (Printf.sprintf "%s (%d)"
-                  (Ops_common.say model ~ko:"키퍼 플릿" ~en:"Keepers Fleet")
+                  (Ops_common.say model ~ko:"Keeper 플릿" ~en:"Keepers Fleet")
                   (List.length all_ks)))
           with
           subtitle =

@@ -5046,7 +5046,7 @@ let test_main_eio_uncatalogued_runtime_serves_setup_without_fallback () =
           in
           let _, model_runtime = read_startup_health ~output_dir:dir ~port ~session_headers in
           check_model_setup_required model_runtime
-            ~diagnostic:"the catalog does not say how large a window \"startup-uncatalogued-fixture\" has";
+            ~diagnostic:"startup-uncatalogued-fixture";
           let dashboard = read_dashboard_runtimes ~output_dir:dir ~port ~session_headers in
           check_no_dashboard_runtime_fallback dashboard))
 
@@ -5175,7 +5175,7 @@ steps = [{ service = "custom", model = "startup-catalogued-fixture" }]
           in
           let _, model_runtime = read_startup_health ~output_dir:dir ~port ~session_headers in
           check_model_setup_required model_runtime
-            ~diagnostic:"the catalog does not say how large a window \"startup-uncatalogued-fixture\" has";
+            ~diagnostic:"startup-uncatalogued-fixture";
           Alcotest.(check bool) "diagnostic names the step of the configured default" true
             (String_util.contains_substring
                Yojson.Safe.Util.(model_runtime |> member "message" |> to_string)

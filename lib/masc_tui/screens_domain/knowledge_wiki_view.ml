@@ -48,7 +48,7 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
         let title =
           match slug with
           | Some slug -> slug
-          | None -> Say.resolve lang (Say.make ~ko:"위키 페이지" ~en:"Wiki Page")
+          | None -> Say.resolve lang (Say.make ~ko:"Wiki 페이지" ~en:"Wiki Page")
         in
         (title, None)
   in
@@ -356,7 +356,7 @@ let wiki_lint_kind_say = function
   | Wire_wiki.Broken_wiki_embed ->
       Say.make ~ko:"없는 문서 임베드" ~en:"Missing page embed"
   | Wire_wiki.Broken_artifact_embed ->
-      Say.make ~ko:"없는 아티팩트 임베드" ~en:"Missing artifact embed"
+      Say.make ~ko:"없는 산출물 임베드" ~en:"Missing artifact embed"
   | Wire_wiki.Invalid_embed -> Say.make ~ko:"잘못 쓴 임베드" ~en:"Invalid embed"
   | Wire_wiki.Unsupported_embed ->
       Say.make ~ko:"지원하지 않는 임베드" ~en:"Unsupported embed"
@@ -613,7 +613,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
       {
         H.label =
           Printf.sprintf "%s (%d)%s"
-            (Say.resolve lang (Say.make ~ko:"위키 페이지" ~en:"Wiki Pages"))
+            (Say.resolve lang (Say.make ~ko:"Wiki 페이지" ~en:"Wiki Pages"))
             wiki_n
             (Option.value ~default:"" wiki_search_label);
         active = true;
@@ -642,7 +642,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
       Card.draw ~cache grid ~rect:left_rect ~theme
         (H.card_spec ~focused:(Pane_focus.pane_focused model 0)
            (Say.resolve lang
-              (Say.make ~ko:"위키 주제 트리 · log.md"
+              (Say.make ~ko:"Wiki 주제 트리 · log.md"
                  ~en:"Wiki Topic Tree · log.md")))
     in
     if not (Rect.is_empty left_inner) then begin
@@ -679,9 +679,9 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
              H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp list_area) ~theme
                (Say.resolve lang
                   (if String.equal q "" then
-                     Say.make ~ko:"위키 페이지가 없습니다" ~en:"No wiki pages"
+                     Say.make ~ko:"Wiki 페이지가 없습니다" ~en:"No wiki pages"
                    else
-                     Say.make ~ko:"필터에 일치하는 위키 페이지 없음"
+                     Say.make ~ko:"필터에 일치하는 Wiki 페이지 없음"
                        ~en:"No wiki pages match filter"))
            else
              let clusters = Knowledge_documents_store.cluster_wiki_pages visible_pages in

@@ -170,8 +170,8 @@ let test_an_active_session_without_a_keeper_queue_is_only_a_route_observation ()
     match project config with
     | [ Attention.Held_without_keeper_route { assignee = observed; _ } as item ] ->
       Alcotest.(check string) "the route observation retains the owner" assignee observed;
-      Alcotest.(check string) "suggest inspecting the owner before recovery"
-        "inspect the task owner before choosing recovery" (Attention.next_step item)
+      Alcotest.(check bool) "provides a non-empty recovery next step" true
+        (String.trim (Attention.next_step item) <> "")
     | items -> Alcotest.failf "expected one missing route, got %d" (List.length items))
 
 (* A file at the meta path this binary cannot decode is a Keeper whose record

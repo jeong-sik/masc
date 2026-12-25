@@ -984,7 +984,7 @@ let corporation =
 
 let keeper_tokens =
   let doc =
-    "Provision one keeper GitHub identity from a local token file. Repeat as KEEPER=PATH. Token bytes are sent on SSH stdin and registered locally only for redaction."
+    "Provision one Keeper GitHub identity from a local token file. Repeat as KEEPER=PATH. Token bytes are sent on SSH stdin and registered locally only for redaction."
   in
   Arg.(value & opt_all string [] & info [ "github-token-file" ] ~docv:"KEEPER=PATH" ~doc)
 ;;

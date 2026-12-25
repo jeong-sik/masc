@@ -79,25 +79,25 @@ let equal_live_chat_phase a b =
 
 let turn_lane_label = function
   | Wire_keeper_turns.Lane_chat -> Say.make ~ko:"대화" ~en:"chat"
-  | Wire_keeper_turns.Lane_proactive -> Say.make ~ko:"자율" ~en:"auto"
-  | Wire_keeper_turns.Lane_schedule -> Say.make ~ko:"일정" ~en:"schedule"
-  | Wire_keeper_turns.Lane_board -> Say.make ~ko:"보드" ~en:"board"
-  | Wire_keeper_turns.Lane_task -> Say.make ~ko:"작업" ~en:"task"
+  | Wire_keeper_turns.Lane_proactive -> Say.make ~ko:"자율" ~en:"proactive"
+  | Wire_keeper_turns.Lane_schedule -> Say.make ~ko:"예약" ~en:"schedule"
+  | Wire_keeper_turns.Lane_board -> Say.make ~ko:"Board" ~en:"Board"
+  | Wire_keeper_turns.Lane_task -> Say.make ~ko:"Task" ~en:"Task"
   | Wire_keeper_turns.Lane_verification -> Say.make ~ko:"검증" ~en:"verify"
   | Wire_keeper_turns.Lane_maintenance -> Say.make ~ko:"점검" ~en:"maint"
   | Wire_keeper_turns.Lane_internal -> Say.make ~ko:"내부" ~en:"internal"
 
 let preparation_phase_label = function
-  | Wire_keeper_turns.Prep_task -> Say.make ~ko:"작업" ~en:"task"
+  | Wire_keeper_turns.Prep_task -> Say.make ~ko:"Task" ~en:"task"
   | Wire_keeper_turns.Prep_world -> Say.make ~ko:"월드" ~en:"world"
   | Wire_keeper_turns.Prep_context -> Say.make ~ko:"컨텍스트" ~en:"context"
   | Wire_keeper_turns.Prep_prompt -> Say.make ~ko:"프롬프트" ~en:"prompt"
   | Wire_keeper_turns.Prep_tools -> Say.make ~ko:"도구" ~en:"tools"
   | Wire_keeper_turns.Prep_skills -> Say.make ~ko:"스킬" ~en:"skills"
-  | Wire_keeper_turns.Prep_lane_inputs -> Say.make ~ko:"레인 입력" ~en:"lane inputs"
+  | Wire_keeper_turns.Prep_lane_inputs -> Say.make ~ko:"Lane 입력" ~en:"lane inputs"
   | Wire_keeper_turns.Prep_workspace_memory ->
-      Say.make ~ko:"작업공간 기억" ~en:"workspace memory"
-  | Wire_keeper_turns.Prep_wiki -> Say.make ~ko:"위키" ~en:"wiki"
+      Say.make ~ko:"공유 기억" ~en:"shared memory"
+  | Wire_keeper_turns.Prep_wiki -> Say.make ~ko:"Wiki" ~en:"Wiki"
 
 let preview_with_last_tool (p : Wire_keeper_turns.turn_preview) label =
   match p.last_tool with
@@ -133,18 +133,18 @@ let preview_short_activity (p : Wire_keeper_turns.turn_preview) =
       | None -> (
           match p.activity with
           | Wire_keeper_turns.Preview_preparing ->
-              Say.make ~ko:"턴 준비 중" ~en:"Preparing"
+              Say.make ~ko:"준비 중" ~en:"Preparing"
           | Wire_keeper_turns.Preview_waiting ->
               preview_with_last_tool p
-                (Say.make ~ko:"모델 응답 대기" ~en:"Waiting for model")
+                (Say.make ~ko:"응답 대기 중" ~en:"Awaiting response")
           | Wire_keeper_turns.Preview_streaming ->
               preview_with_last_tool p
-                (Say.make ~ko:"응답 수신" ~en:"Response activity")
+                (Say.make ~ko:"응답 받는 중" ~en:"Receiving response")
           | Wire_keeper_turns.Preview_tool_observed -> (
               match p.last_tool with
               | Some tool ->
-                  Say.make ~ko:("최근 도구 · " ^ tool) ~en:("Last tool · " ^ tool)
-              | None -> Say.make ~ko:"도구 활동" ~en:"Tool activity")
+                  Say.make ~ko:("도구 실행 중 · " ^ tool) ~en:("Running tool · " ^ tool)
+              | None -> Say.make ~ko:"도구 실행 중" ~en:"Running tool")
           | Wire_keeper_turns.Preview_failed ->
               Say.make ~ko:"시도 실패" ~en:"Attempt failed"))
 
@@ -215,7 +215,7 @@ let worked_badge ~(model : Model.t) ~keeper =
   |> Option.map (fun (_, elapsed_ms) ->
        ( Glyph.Check_mark, Theme.Status_ok,
          Say.concat ~sep:" · "
-           [ Say.literal "Worked"; format_elapsed (elapsed_ms / 1000);
+           [ Say.make ~ko:"완료" ~en:"Worked"; format_elapsed (elapsed_ms / 1000);
              Say.make ~ko:"최근 성공" ~en:"Last success" ] ))
 
 let started_chat_wait_badge ~(model : Model.t) ~keeper =
@@ -363,7 +363,7 @@ let start_reason_label = function
   | Wire_keeper_turns.Start_mention_pending ->
       Say.make ~ko:"멘션 도착" ~en:"Mention received"
   | Wire_keeper_turns.Start_board_event_pending ->
-      Say.make ~ko:"보드 이벤트" ~en:"Board event"
+      Say.make ~ko:"Board 이벤트" ~en:"Board event"
   | Wire_keeper_turns.Start_scope_message_pending ->
       Say.make ~ko:"범위 메시지" ~en:"Scope message"
   | Wire_keeper_turns.Start_bootstrap_stimulus_pending | Wire_keeper_turns.Start_never_started ->
@@ -383,15 +383,15 @@ let start_reason_label = function
   | Wire_keeper_turns.Start_task_cancellation_pending ->
       Say.make ~ko:"Task 취소" ~en:"Task cancelled"
   | Wire_keeper_turns.Start_workspace_message_pending ->
-      Say.make ~ko:"작업공간 메시지" ~en:"Workspace message"
+      Say.make ~ko:"작업 공간 메시지" ~en:"Workspace message"
   | Wire_keeper_turns.Start_work_event_pending ->
-      Say.make ~ko:"패치베이 이벤트" ~en:"Patchbay event"
+      Say.make ~ko:"Patchbay 이벤트" ~en:"Patchbay event"
   | Wire_keeper_turns.Start_deferred_runtime_lane_pending ->
       Say.make ~ko:"보류한 실행 재개" ~en:"Deferred run resumed"
   | Wire_keeper_turns.Start_scheduled_autonomous_turn ->
       Say.make ~ko:"자율 실행 주기" ~en:"Autonomous cadence"
   | Wire_keeper_turns.Start_scheduled_automation_due ->
-      Say.make ~ko:"예약 작업 도래" ~en:"Scheduled work due"
+      Say.make ~ko:"예약 실행 예정" ~en:"Scheduled work due"
   | Wire_keeper_turns.Start_task_backlog ->
       Say.make ~ko:"대기 중인 Task" ~en:"Task backlog"
   | Wire_keeper_turns.Start_unknown reason -> Say.literal reason
@@ -517,20 +517,20 @@ let active_turn_detail_summary ~open_work_rendered (turn : Wire_keeper_turns.act
             | None -> (
                 match p.activity with
                 | Wire_keeper_turns.Preview_preparing ->
-                    Say.make ~ko:"턴 준비 중" ~en:"Preparing turn"
+                    Say.make ~ko:"준비 중" ~en:"Preparing"
                 | Wire_keeper_turns.Preview_waiting ->
                     preview_with_last_tool p
-                      (Say.make ~ko:"응답 대기 중" ~en:"Waiting for model")
+                      (Say.make ~ko:"응답 대기 중" ~en:"Awaiting response")
                 | Wire_keeper_turns.Preview_streaming ->
                     preview_with_last_tool p
-                      (Say.make ~ko:"응답 수신" ~en:"Response activity")
+                      (Say.make ~ko:"응답 받는 중" ~en:"Receiving response")
                 | Wire_keeper_turns.Preview_tool_observed -> (
                     match p.last_tool with
                     | Some tool ->
                         Say.make
-                          ~ko:("도구 활동 · " ^ tool)
-                          ~en:("Tool activity · " ^ tool)
-                    | None -> Say.make ~ko:"도구 활동 중" ~en:"Tool activity")
+                          ~ko:("도구 실행 중 · " ^ tool)
+                          ~en:("Running tool · " ^ tool)
+                    | None -> Say.make ~ko:"도구 실행 중" ~en:"Running tool")
                 | Wire_keeper_turns.Preview_failed -> (
                     let failure_detail =
                       Option.bind p.last_failure (fun detail ->

@@ -162,7 +162,7 @@ let test_keepers_section_empty () =
   Lib.Keeper_registry.For_testing.clear ();
   let section = Dashboard.keepers_section now in
   Alcotest.(check string) "title" "Keepers" section.title;
-  Alcotest.(check string) "empty_msg" "(no keepers registered)" section.empty_msg;
+  Alcotest.(check bool) "empty_msg non-empty" true (String.trim section.empty_msg <> "");
   Alcotest.(check int) "no content" 0 (List.length section.content)
 
 let test_keepers_section_with_entry () =

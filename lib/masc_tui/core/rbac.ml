@@ -436,7 +436,7 @@ let deny_reason_say = function
         ~en:"Credential required (set MASC_TOKEN or reload the local operator credential)"
   | Auth_required (Token_invalid detail) ->
       Say.make
-        ~ko:("인증 자격 증명이 거부되었습니다: " ^ detail)
+        ~ko:("인증 자격 증명이 거절되었습니다: " ^ detail)
         ~en:("Credential rejected: " ^ detail)
   | Auth_required (Signed_out (Some detail)) ->
       Say.make
@@ -472,7 +472,7 @@ let deny_reason_say = function
         ~en:"You cannot answer this Keeper. A personal Keeper's owner answers it, and an admin answers an operator Keeper"
   | Requires_worker_or_admin ->
       Say.make
-        ~ko:"현재 역할(Player)에서는 워크스페이스 조회/작업이 제한됩니다"
+        ~ko:"현재 역할(Player)에서는 작업 공간 조회/작업이 제한됩니다"
         ~en:"Player role cannot access workspace views or mutations"
   | Session_credential_required ->
       Say.make
@@ -609,13 +609,13 @@ let capability_rows_of_session session =
     { key; label = Say.make ~ko ~en; route; allowed; verdict }
   in
   [
-    mk "can_read" ~ko:"워크스페이스 조회" ~en:"Workspace read" Workspace_read;
-    mk "can_write" ~ko:"워크스페이스 쓰기" ~en:"Workspace write" Workspace_write;
+    mk "can_read" ~ko:"작업 공간 조회" ~en:"Workspace read" Workspace_read;
+    mk "can_write" ~ko:"작업 공간 쓰기" ~en:"Workspace write" Workspace_write;
     mk "can_admin" ~ko:"관리자 세션" ~en:"Admin session" Admin_only;
-    mk "can_manage_own_provider" ~ko:"개인 프로바이더 관리"
+    mk "can_manage_own_provider" ~ko:"개인 제공자 관리"
       ~en:"Manage own provider" Manage_own_provider;
-    mk "can_manage_own_keeper" ~ko:"개인 키퍼 관리"
-      ~en:"Manage own keeper" Manage_own_keeper;
+    mk "can_manage_own_keeper" ~ko:"개인 Keeper 관리"
+      ~en:"Manage own Keeper" Manage_own_keeper;
   ]
 
 let short_deny_reason_say = function
@@ -623,7 +623,7 @@ let short_deny_reason_say = function
   | Auth_required Token_required -> Say.make ~ko:"토큰 필요" ~en:"token required"
   | Auth_required (Token_invalid _) -> Say.make ~ko:"토큰 무효" ~en:"invalid token"
   | Auth_required (Signed_out _) -> Say.make ~ko:"미로그인" ~en:"signed out"
-  | Auth_required (Forbidden_credential _) -> Say.make ~ko:"자격 거부" ~en:"forbidden"
+  | Auth_required (Forbidden_credential _) -> Say.make ~ko:"접근 거절" ~en:"forbidden"
   | Auth_required (Auth_unavailable _) -> Say.make ~ko:"인증 불가" ~en:"unavailable"
   | Requires_admin -> Say.make ~ko:"관리자 필요" ~en:"admin required"
   | Pat_cannot_admin -> Say.make ~ko:"PAT 관리자 불가" ~en:"PAT cannot admin"

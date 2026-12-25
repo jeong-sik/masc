@@ -64,7 +64,7 @@ let board_feed ~now ~filter
           (fun { settle_failed_read } ->
             (on_knowledge (fun (x : Knowledge_state.t) ->
                { x with board = settle_failed_read x.board })))
-        ~source:Health.Source_client_http ~ko:"보드 피드 조회"
+        ~source:Health.Source_client_http ~ko:"Board 피드 조회"
         ~en:"Board feed fetch" err m
 
 let board_feed_meta ~filter (meta : Wire_board.board_feed_meta) (m : Model.t) =
@@ -122,7 +122,7 @@ let board_thread ~now
             (on_knowledge (fun (x : Knowledge_state.t) ->
                  Knowledge_board_store.mark_thread_failed ~target:post_id ~at:now
                    ~reason:(Msg.http_error_detail err) ~retryable x))
-          ~source:Health.Source_client_http ~ko:"보드 스레드 조회"
+          ~source:Health.Source_client_http ~ko:"Board 스레드 조회"
           ~en:"Board thread fetch" err m
 
 let board_thread_meta (meta : Wire_board.board_thread_meta) (m : Model.t) =
@@ -167,7 +167,7 @@ let board_hearths ~now
               (fun { settle_failed_read } ->
                 (on_knowledge (fun (x : Knowledge_state.t) ->
                    { x with board_hearths = settle_failed_read x.board_hearths })))
-            ~source:Health.Source_client_http ~ko:"서브보드 목록 조회"
+            ~source:Health.Source_client_http ~ko:"서브 Board 목록 조회"
             ~en:"Board hearths fetch" err m)
 
 let wiki_index ~now
@@ -196,7 +196,7 @@ let wiki_index ~now
           (fun { settle_failed_read } ->
             (on_knowledge (fun (x : Knowledge_state.t) ->
                { x with wiki_index = settle_failed_read x.wiki_index })))
-        ~source:Health.Source_client_http ~ko:"위키 색인 조회"
+        ~source:Health.Source_client_http ~ko:"Wiki 색인 조회"
         ~en:"Wiki index fetch" err m
 
 let wiki_page ~now
@@ -247,7 +247,7 @@ let wiki_page ~now
                if Option.equal String.equal x.pending_wiki_edit_slug (Some page)
                then Knowledge_documents_store.clear_pending_wiki_edit x
                else x)))
-        ~source:Health.Source_client_http ~ko:"위키 문서 조회"
+        ~source:Health.Source_client_http ~ko:"Wiki 문서 조회"
         ~en:"Wiki page fetch" err m
 
 let wiki_log ~now
@@ -267,7 +267,7 @@ let wiki_log ~now
           (fun { settle_failed_read } ->
             (on_knowledge (fun (x : Knowledge_state.t) ->
                { x with wiki_log = settle_failed_read x.wiki_log })))
-        ~source:Health.Source_client_http ~ko:"위키 변경 이력 조회"
+        ~source:Health.Source_client_http ~ko:"Wiki 변경 이력 조회"
         ~en:"Wiki log fetch" err m
 
 let wiki_search ~now
@@ -301,7 +301,7 @@ let wiki_search ~now
             (fun { settle_failed_read } ->
               (on_knowledge (fun (x : Knowledge_state.t) ->
                  { x with wiki_search = settle_failed_read x.wiki_search })))
-          ~source:Health.Source_client_http ~ko:"위키 검색"
+          ~source:Health.Source_client_http ~ko:"Wiki 검색"
           ~en:"Wiki search" err m
 
 let wiki_lint ~now
@@ -321,7 +321,7 @@ let wiki_lint ~now
           (fun { settle_failed_read } ->
             (on_knowledge (fun (x : Knowledge_state.t) ->
                { x with wiki_lint = settle_failed_read x.wiki_lint })))
-        ~source:Health.Source_client_http ~ko:"위키 린트 조회"
+        ~source:Health.Source_client_http ~ko:"Wiki 린트 조회"
         ~en:"Wiki lint fetch" err m
 
 let wiki_put ~now
@@ -341,8 +341,8 @@ let wiki_put ~now
       in
       let done_ko, done_en =
         match saved.action with
-        | Wire_wiki.Wiki_page_created -> ("위키 생성 완료", "Created wiki")
-        | Wire_wiki.Wiki_page_updated -> ("위키 저장 완료", "Saved wiki")
+        | Wire_wiki.Wiki_page_created -> ("Wiki 생성 완료", "Created Wiki")
+        | Wire_wiki.Wiki_page_updated -> ("Wiki 저장 완료", "Saved Wiki")
       in
       let level, warning_note =
         match saved.warnings with
@@ -362,7 +362,7 @@ let wiki_put ~now
       let next, cmds =
         Update_incident.record_http_incident ~now ~source:Health.Source_client_http
           ~context:
-            (Say.make ~ko:("위키 저장: " ^ page) ~en:("Save wiki: " ^ page))
+            (Say.make ~ko:("Wiki 저장: " ^ page) ~en:("Save Wiki: " ^ page))
           err m
       in
       ( Model.with_toast ~now ~level:Model.Toast_error
@@ -743,7 +743,7 @@ let keeper_memory_facts ~now
                         (Knowledge_memory_store.keeper_memory_facts_for ~keeper x))
                      x)))
             ~source:(Health.Source_keeper keeper)
-            ~ko:("키퍼 기억 사실 조회: " ^ keeper)
+            ~ko:("Keeper 기억 사실 조회: " ^ keeper)
             ~en:("Keeper memory facts fetch: " ^ keeper)
             err m)
 
@@ -788,7 +788,7 @@ let keeper_memory_activity ~now
                         (Knowledge_memory_store.keeper_memory_activity_for ~keeper x))
                      x)))
             ~source:(Health.Source_keeper keeper)
-            ~ko:("키퍼 기억 변천 조회: " ^ keeper)
+            ~ko:("Keeper 기억 변천 조회: " ^ keeper)
             ~en:("Keeper memory activity fetch: " ^ keeper)
             err m)
 
@@ -833,7 +833,7 @@ let keeper_memory_health ~now
           in
           Update_incident.record_http_incident ~now ~source:Health.Source_client_http
             ~context:
-              (Say.make ~ko:"키퍼 기억 상태 지표 조회"
+              (Say.make ~ko:"Keeper 기억 상태 지표 조회"
                  ~en:"Keeper memory health fetch")
             err { m with knowledge })
 

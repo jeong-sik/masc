@@ -52,8 +52,8 @@ let step_wiki_link ~now ~delta (m : Model.t) =
       let count = Array.length links in
       if count = 0 then
         ( Model.with_toast ~now ~level:Model.Toast_info
-            (Say.make ~ko:"이 쪽에는 다른 위키 쪽으로 가는 링크가 없어요"
-               ~en:"No links to other wiki pages on this page")
+            (Say.make ~ko:"이 문서에는 다른 Wiki 페이지로 연결된 링크가 없습니다"
+               ~en:"No links to other Wiki pages on this page")
             m,
           [] )
       else

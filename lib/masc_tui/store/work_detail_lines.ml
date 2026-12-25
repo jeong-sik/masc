@@ -14,7 +14,7 @@ let harness_verdict_detail_lines ~width (m : Model.t) : Detail_text.styled_line 
       let reason = Chat_secrets.scrub_secrets_in_text reason in
       push_all
         (Detail_text.wrap_lines ~width:w
-           (say ~ko:("조회 실패 · [r] 다시 읽기 · " ^ reason)
+           (say ~ko:("조회 실패 · [r] 다시 불러오기 · " ^ reason)
               ~en:("Read failed · [r] retry · " ^ reason)))
   | Observed.Loading _ | Observed.Value _ | Observed.Absent
   | Observed.Unreported -> ());

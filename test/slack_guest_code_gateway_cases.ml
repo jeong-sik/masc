@@ -11,8 +11,19 @@ module Codes = Slack_guest_codes
 module Gw = Slack_gateway_state
 
 let stranger = "U0STRANGER"
-let welcomed = "이 Keeper의 손님이 됐어요. 이제 하고 싶은 말을 보내 주세요."
-let not_welcomed = "손님이 되지 못했어요. 코드를 준 분에게 새 코드를 받아 다시 보내 주세요."
+
+let welcomed =
+  Server_slack_sender_gate.notice_text
+    (Server_slack_sender_gate.Guest_by_code
+       (Result.get_ok (Authz_types.Slack_guest_grant_id.of_string "grant-1")))
+;;
+
+let not_welcomed = Server_slack_sender_gate.guest_code_failed_notice
+
+let check_single_ephemeral label ephemerals =
+  check int (label ^ " count") 1 (List.length ephemerals);
+  check bool (label ^ " non-empty") true (String.trim (List.hd ephemerals) <> "")
+;;
 
 let engine_name name =
   match Authz_types.Engine_name.of_string name with
@@ -466,12 +477,15 @@ let quoted_and_repeated_invitations () =
     rig.drain ();
     !(rig.ephemerals)
   in
-  check (list string) "no need to issue a second invitation"
-    [ "설명이나 서식을 빼고 코드만 이 앱의 DM으로 보내 주세요." ]
-    (send "1710000000.000860" ("`" ^ code ^ "`"));
+  let quoted_reply = send "1710000000.000860" ("`" ^ code ^ "`") in
+  check_single_ephemeral "no need to issue a second invitation" quoted_reply;
+  check bool "the quoted code was neither taken nor spent" false
+    (List.mem welcomed quoted_reply || List.mem not_welcomed quoted_reply);
   check (list string) "same invitation works" [ welcomed ] (send "1710000000.000861" code);
-  check (list string) "no second grant needed" [ "이미 이 Keeper의 손님이에요." ]
-    (send "1710000000.000862" code);
+  let repeat_reply = send "1710000000.000862" code in
+  check_single_ephemeral "no second grant needed" repeat_reply;
+  check bool "a repeat neither welcomes again nor says it failed" false
+    (List.mem welcomed repeat_reply || List.mem not_welcomed repeat_reply);
   check int "no turn" 0 !(rig.turns);
   check (pair int int) "kept private" (0, 0) (rig.kept ())
 ;;

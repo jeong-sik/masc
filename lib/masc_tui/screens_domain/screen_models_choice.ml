@@ -36,17 +36,17 @@ let title view (choice : Models_choice.t) =
         ~en:(Printf.sprintf "Replace %s everywhere" model)
   | Describe { model; _ } ->
       Say.make
-        ~ko:(Printf.sprintf "%s 모델 고치기" model)
+        ~ko:(Printf.sprintf "%s 모델 수정" model)
         ~en:(Printf.sprintf "Edit %s" model)
 
 (* How far the question of this account has come. *)
 let listing view : Models_items.listing option -> string = function
   | None -> ""
-  | Some Asked -> say view ~ko:"묻는 중" ~en:"asking"
+  | Some Asked -> say view ~ko:"조회 중" ~en:"loading"
   | Some (Answered models) ->
       let count = List.length models in
       say view ~ko:(Printf.sprintf "모델 %d개" count) ~en:(Printf.sprintf "%d models" count)
-  | Some (Not_answered _) -> say view ~ko:"받지 못했습니다" ~en:"not answered"
+  | Some (Not_answered _) -> say view ~ko:"조회 실패" ~en:"failed"
 
 (* Of a service that cannot be called right now. *)
 let away view service =
@@ -65,7 +65,7 @@ let item view choice (item : Models_items.item) =
     let words =
       match window with
       | Some window -> Models_words.tokens window
-      | None -> say view ~ko:"컨텍스트 모름" ~en:"context unknown"
+      | None -> say view ~ko:"컨텍스트 미확인" ~en:"context unknown"
     in
     [ T.text Faint words; T.gap 1 ]
   in
@@ -90,17 +90,17 @@ let item view choice (item : Models_items.item) =
         (before offer.model (T.text (if is_off then Faint else Soft) service.label))
         (if is_off then
            [
-             off (say view ~ko:"켜진 계정이 없습니다" ~en:"no account is on");
+             off (say view ~ko:"활성화된 계정이 없습니다" ~en:"no enabled account");
              off (say view ~ko:"꺼짐" ~en:"off");
            ]
          else away view service)
   | Line (Written { service; model } as line) ->
       let through, note =
         if Models_choice.is_present choice line then
-          (service.label, say view ~ko:"지금 쓰는 모델" ~en:"called now")
+          (service.label, say view ~ko:"현재 사용 중" ~en:"currently used")
         else
-          ( say view ~ko:(service.label ^ " 서비스로") ~en:("Through " ^ service.label),
-            say view ~ko:"목록에 없는 이름" ~en:"not on the list" )
+          ( say view ~ko:(service.label ^ " 제공자") ~en:("Via " ^ service.label),
+            say view ~ko:"목록에 없는 모델" ~en:"not listed" )
       in
       roomiest view
         (before model (T.text Soft through))
@@ -153,11 +153,11 @@ let values view (choice : Models_choice.t) line =
       let as_it_is = say view ~ko:"지금 그대로" ~en:"As it is" in
       [
         Window.choices view
-          ~label:(say view ~ko:"보내는 값" ~en:"Sent along")
+          ~label:(say view ~ko:"요청 옵션" ~en:"Request options")
           ~chosen:choice.drops_values
           [
             (false, Printf.sprintf "%s (%s)" as_it_is (Models_words.values values));
-            (true, say view ~ko:"빼기" ~en:"Drop them");
+            (true, say view ~ko:"제거" ~en:"Clear");
           ];
       ]
 
@@ -197,10 +197,11 @@ let reach ?(first = []) view choice line =
 let about_efforts line =
   if Models_choice.leaves_efforts_open line then
     [
-      Say.make ~ko:"이 모델의 추론 강도를 모르는 계정이 있습니다. 고른 값을 그대로 보냅니다."
+      Say.make
+        ~ko:"일부 계정은 이 모델이 지원하는 추론 강도를 알 수 없습니다. 선택한 값을 그대로 전달합니다."
         ~en:
-          "Not every account knows which efforts this model takes. The one you choose is \
-           sent as it is.";
+          "Some accounts do not report supported reasoning effort for this model. The selected \
+           value will be sent as-is.";
     ]
   else []
 
@@ -212,8 +213,12 @@ let about_images view choice line =
   | Has_to_have, None ->
       [
         Say.make
-          ~ko:"이 서버는 이 모델이 그림을 읽는지 알려 주지 않습니다. 그림을 읽는 모델만 넣으세요."
-          ~en:"This server does not say whether the model reads images. Choose one that does.";
+          ~ko:
+            "이 제공자는 이 모델의 이미지 읽기 지원 여부를 알려 주지 않습니다. 이미지 읽기를 \
+             지원하는 모델만 선택하세요."
+          ~en:
+            "This provider does not report whether this model supports reading images. Choose \
+             a model that supports it.";
       ]
   | Has_to_have, Some _ | (Its_own | Not_known), (Some _ | None) -> []
 
@@ -222,21 +227,22 @@ let about_images view choice line =
 let further (service : service) : Models_items.listing option -> Models_sentence.t =
   function
   | None ->
-      Models_sentence.calm ~ko:"이 목록에 없는 모델이 있는지 이 계정의 서버에 물어봅니다."
-        ~en:"Asks the server of this account for the models that are not on this list."
+      Models_sentence.calm ~ko:"목록에 없는 모델이 있는지 이 계정의 서버에서 조회합니다."
+        ~en:"Queries this account's server for additional models not listed here."
   | Some Asked ->
       Models_sentence.calm
-        ~ko:(service.label ^ " 서버에 어떤 모델이 있는지 묻는 중입니다.")
-        ~en:(Printf.sprintf "Asking %s which models it has." service.label)
+        ~ko:(service.label ^ " 제공자에서 모델 목록을 조회하는 중입니다.")
+        ~en:(Printf.sprintf "Fetching available models from %s." service.label)
   | Some (Answered []) ->
-      Models_sentence.calm ~ko:"이 서버에는 모델이 없습니다." ~en:"This server has no model."
+      Models_sentence.calm ~ko:"이 서버에 사용 가능한 모델이 없습니다."
+        ~en:"No models available on this server."
   | Some (Answered (_ :: _)) ->
-      Models_sentence.calm ~ko:"서버의 모델을 목록에 넣었습니다. 이름을 적어 찾으세요."
-        ~en:"The models of the server are on the list. Type a name to find one."
+      Models_sentence.calm ~ko:"서버의 모델 목록을 불러왔습니다. 이름을 입력해 검색하세요."
+        ~en:"Loaded models from the server. Type a name to filter."
   | Some (Not_answered why) ->
       let failed =
-        Say.make ~ko:"모델 목록을 받지 못했습니다. 모델 이름을 적으세요."
-          ~en:"Could not get the list of models. Type the name of the model."
+        Say.make ~ko:"모델 목록을 불러오지 못했습니다. 모델 이름을 직접 입력하세요."
+          ~en:"Could not fetch the model list. Type the model name directly."
       in
       { urgent = true; says = Say.concat ~sep:" " [ failed; why ] }
 
@@ -248,12 +254,12 @@ let question view choice line ({ window; tools; images } : Models_choice.questio
   let whose =
     match Models_choice.listed_as choice line, line with
     | Some { window = Some _; _ }, (Offered _ | Listed _ | Written _) ->
-        say view ~ko:"이 서비스의 서버가 알려 준 값입니다." ~en:"This is what its server says."
+        say view ~ko:"이 제공자 서버가 알려 준 값입니다." ~en:"Reported by this provider's server."
     | (Some { window = None; _ } | None), Offered { offer = { window = Some _; _ }; _ } ->
-        say view ~ko:"지금 설정에 적힌 값입니다." ~en:"This is what the settings say now."
+        say view ~ko:"현재 설정에 저장된 값입니다." ~en:"Saved in current settings."
     | (Some { window = None; _ } | None), (Offered _ | Listed _ | Written _) ->
-        say view ~ko:"이 서비스가 이 모델의 컨텍스트 크기를 알려 주지 않습니다."
-          ~en:"The service does not say it for this model."
+        say view ~ko:"이 제공자가 이 모델의 컨텍스트 크기를 알려 주지 않습니다."
+          ~en:"This provider does not report the context size for this model."
   in
   let ask_window =
     [
@@ -261,7 +267,7 @@ let question view choice line ({ window; tools; images } : Models_choice.questio
       T.line
         [
           T.gap margin;
-          T.text Plain (say view ~ko:"컨텍스트 크기를 적어 주세요" ~en:"How large is its context?");
+          T.text Plain (say view ~ko:"컨텍스트 크기를 입력해 주세요" ~en:"Enter context size");
         ];
       Window.written view ~hint:"200k, 1M, 262144" window;
       T.line [ T.gap margin; T.text Faint whose ];
@@ -273,35 +279,35 @@ let question view choice line ({ window; tools; images } : Models_choice.questio
     | Its_own -> []
     | Has_to_have ->
         only
-          (say view ~ko:"Keeper는 도구를 씁니다. 도구를 쓰는 모델만 넣으세요."
-             ~en:"Keepers use tools, so choose a model that takes them.")
+          (say view ~ko:"Keeper는 도구를 사용합니다. 도구 사용을 지원하는 모델만 선택하세요."
+             ~en:"Keepers use tools; choose a model that supports tools.")
     | Not_known ->
         [
           Window.choices view
             ~label:(say view ~ko:"도구" ~en:"Tools")
             ~chosen:tools
             [
-              (Some true, say view ~ko:"도구를 씁니다" ~en:"Uses tools");
-              (Some false, say view ~ko:"도구를 못 씁니다" ~en:"No tools");
+              (Some true, say view ~ko:"도구 지원" ~en:"Supports tools");
+              (Some false, say view ~ko:"도구 미지원" ~en:"No tools");
             ];
         ]
   in
   let images =
     let words = function
-      | None -> say view ~ko:"모름" ~en:"Not known"
-      | Some true -> say view ~ko:"그림을 읽습니다" ~en:"Reads images"
-      | Some false -> say view ~ko:"그림을 못 읽습니다" ~en:"No images"
+      | None -> say view ~ko:"미확인" ~en:"Unknown"
+      | Some true -> say view ~ko:"이미지 읽기 지원" ~en:"Supports images"
+      | Some false -> say view ~ko:"이미지 읽기 미지원" ~en:"No images"
     in
     match Models_decision.images view.settings choice line with
     | Its_own -> []
     | Has_to_have ->
         only
-          (say view ~ko:"그림을 읽는 자리입니다. 그림을 읽는 모델만 넣으세요."
-             ~en:"It reads images here, so choose a model that can.")
+          (say view ~ko:"이미지 읽기 설정입니다. 이미지 읽기를 지원하는 모델만 선택하세요."
+             ~en:"This slot requires image reading; choose a model that supports images.")
     | Not_known ->
         [
           Window.choices view
-            ~label:(say view ~ko:"그림" ~en:"Images")
+            ~label:(say view ~ko:"이미지 읽기" ~en:"Images")
             ~chosen:images
             (List.map (fun said -> (said, words said)) (Models_choice.images line));
         ]
@@ -322,7 +328,7 @@ let window view (choice : Models_choice.t) : Window.t =
   | (Some _ | None), _ ->
       let search =
         Window.written view
-          ~hint:(say view ~ko:"모델이나 서비스 이름" ~en:"Model or service name")
+          ~hint:(say view ~ko:"모델 또는 제공자 이름" ~en:"Model or provider name")
           choice.query
       in
       let unfit =
@@ -331,8 +337,8 @@ let window view (choice : Models_choice.t) : Window.t =
             match accounts with
             | [] ->
                 Models_sentence.calm
-                  ~ko:(service.label ^ " 서비스의 이 모델은 이 일을 할 수 없습니다.")
-                  ~en:(Printf.sprintf "The one of %s cannot do this." service.label)
+                  ~ko:(service.label ^ " 제공자의 이 모델은 이 작업에 사용할 수 없습니다.")
+                  ~en:(Printf.sprintf "This model from %s cannot be used for this job." service.label)
             | _ :: _ ->
                 let on =
                   Models_words.places
@@ -341,8 +347,8 @@ let window view (choice : Models_choice.t) : Window.t =
                        accounts)
                 in
                 Models_sentence.calm
-                  ~ko:(on.ko ^ " 계정에서는 이 모델이 이 일을 할 수 없습니다.")
-                  ~en:(Printf.sprintf "On %s this model cannot do this." on.en))
+                  ~ko:(on.ko ^ " 계정에서는 이 모델을 이 작업에 사용할 수 없습니다.")
+                  ~en:(Printf.sprintf "On %s, this model cannot be used for this job." on.en))
           (Models_choice.unfit view.settings choice)
       in
       let nothing says =

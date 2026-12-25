@@ -138,7 +138,7 @@ let extract_http_error_reason ~body ~(api_error : Wire_common.api_error option)
 
 let http_error_summary = function
   | Transport Health.Connect_refused ->
-      Say.make ~ko:"서버 연결 거부" ~en:"Server connection refused"
+      Say.make ~ko:"서버 연결 거절" ~en:"Server connection refused"
   | Transport Health.Timeout ->
       Say.make ~ko:"요청 시간 초과" ~en:"Request timed out"
   | Transport (Health.Timeout_detail { phase; after_sec; path }) ->
@@ -152,7 +152,7 @@ let http_error_summary = function
   | Transport (Health.Protocol_error _ | Health.Other_io _) ->
       Say.make ~ko:"전송 오류" ~en:"Transport error"
   | Workspace_mismatch _ ->
-      Say.make ~ko:"워크스페이스 불일치 · 재동기화"
+      Say.make ~ko:"작업 공간 불일치 · 재동기화"
         ~en:"Workspace mismatch · resyncing"
   | Http_error { status = 403; api_error = Some err; _ }
     when err.code = Wire_common.Other_code "tool_approval_reviewer_unauthorized" ->
@@ -165,10 +165,10 @@ let http_error_summary = function
   | Http_error { status; body; api_error } -> (
       match scoped_read_refusal ~status ~body api_error with
       | Some Observed.Workspace_precondition ->
-          Say.make ~ko:"워크스페이스 조건이 달라 서버가 요청을 거절했어요"
+          Say.make ~ko:"작업 공간 조건이 달라 서버가 요청을 거절했습니다"
             ~en:"Server declined the request because the workspace did not match"
       | Some (Observed.Server_starting _) ->
-          Say.make ~ko:"서버가 시작 중이라 요청을 처리하지 않았어요"
+          Say.make ~ko:"서버가 시작 중이라 요청을 처리하지 않았습니다"
             ~en:"The server is starting and did not handle the request"
       | None ->
           match extract_http_error_reason ~body ~api_error with

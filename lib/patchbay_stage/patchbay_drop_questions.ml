@@ -37,7 +37,7 @@ let operator_auth_question ~required ~detail =
   {
     Patchbay_drop_intake.field_id = "confirm_operator_authority";
     prompt_ko =
-      "이 연결은 운영자 보호(operator_authority = true)로 패치를 승격해야 합니다. 승격 후 연결할까요?";
+      "이 연결은 운영자 보호(operator_authority = true)로 패치를 승격해야 합니다. 승격 후 연결하시겠습니까?";
     required;
     kind = Patchbay_drop_intake.Q_confirm_operator_authority { detail };
   }
@@ -72,7 +72,7 @@ let template_identity_questions (ctx : Patchbay_drop_board.patch_context) (tpl :
       [
         {
           Patchbay_drop_intake.field_id = "goal_scope";
-          prompt_ko = "어느 목표(Goal)를 연결할까요? (* = 전체 목표 스트림)";
+          prompt_ko = "어느 Goal을 연결하시겠습니까? (* = 전체 Goal 스트림)";
           required = true;
           kind =
             Patchbay_drop_intake.Q_ident
@@ -83,7 +83,7 @@ let template_identity_questions (ctx : Patchbay_drop_board.patch_context) (tpl :
       [
         {
           Patchbay_drop_intake.field_id = "fusion_id";
-          prompt_ko = "사용할 Fusion 심의 프로필 슬러그";
+          prompt_ko = "사용할 패널 심의 프로필 슬러그";
           required = true;
           kind =
             Patchbay_drop_intake.Q_slug
@@ -97,7 +97,7 @@ let template_identity_questions (ctx : Patchbay_drop_board.patch_context) (tpl :
       [
         {
           Patchbay_drop_intake.field_id = "board_scope";
-          prompt_ko = "어느 서브보드를 감시할까요? (* = 전체 보드)";
+          prompt_ko = "어느 하위 Board를 감시하시겠습니까? (* = 전체 Board)";
           required = true;
           kind =
             Patchbay_drop_intake.Q_ident
@@ -112,7 +112,7 @@ let template_identity_questions (ctx : Patchbay_drop_board.patch_context) (tpl :
       [
         {
           Patchbay_drop_intake.field_id = "schedule_id";
-          prompt_ko = "연결할 스케줄 ID";
+          prompt_ko = "연결할 예약 ID";
           required = true;
           kind =
             Patchbay_drop_intake.Q_select_one

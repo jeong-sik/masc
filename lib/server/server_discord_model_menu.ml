@@ -113,7 +113,7 @@ let remember t id =
 let notice_posted t id = under_lock t (fun _ -> remember t id)
 
 let menu_text ~question candidates =
-  let title = "이번 질문에 어떤 모델을 먼저 쓸까요?\n**1**  자동 선택 (추천)" in
+  let title = "이번 질문에 어떤 모델을 먼저 사용하시겠습니까?\n**1**  자동 선택 (추천)" in
   let example =
     if String.equal question "" then "`/선택 1 달은 왜 한쪽만 보일까?`"
     else "`/선택 1`"
@@ -121,8 +121,8 @@ let menu_text ~question candidates =
   let help =
     "\n\n15분 안에 이 글에 **답장**하고 봇을 멘션해 " ^ example ^
     "처럼 보내세요. 취소하려면 `/선택 취소`라고 답하세요.\n" ^
-    "선택은 이번 질문에만 적용돼요. 한도나 도구 제한에 따라 다른 모델이 답할 수 있어요.\n" ^
-    "보내면 사용료가 들 수 있고, 연결한 도구의 외부 전송·자동 제출 설정은 그대로 적용돼요."
+    "선택은 이번 질문에만 적용됩니다. 한도나 도구 제한에 따라 다른 모델이 답할 수 있습니다.\n" ^
+    "보내면 사용료가 발생할 수 있으며, 연결한 도구의 외부 전송·자동 제출 설정은 그대로 적용됩니다."
   in
   (* Keep menu and instructions on a single reply target. Only numbers
      actually shown to this speaker are selectable. *)
@@ -138,13 +138,13 @@ let menu_text ~question candidates =
   let content, offered = add 2 [] title candidates in
   match offered with
   | [only] ->
-    Printf.sprintf "지금 선택할 수 있는 모델은 `%s` 하나예요.\n**1**  질문 보내기%s"
+    Printf.sprintf "지금 선택할 수 있는 모델은 `%s` 하나입니다.\n**1**  질문 보내기%s"
       (Choice.label only) help, offered
   | [] | _ :: _ -> content, offered
 ;;
 
-let stale = Notice "이 선택지는 사용할 수 없어요. 봇을 멘션하고 `/모델`로 다시 시작하세요."
-let text_only = Notice "모델 선택은 글만 지원해요. 첨부가 있으면 일반 멘션으로 보내세요."
+let stale = Notice "이 선택지는 사용할 수 없습니다. 봇을 멘션하고 `/모델`로 다시 시작하세요."
+let text_only = Notice "모델 선택은 텍스트만 지원합니다. 첨부가 있으면 일반 멘션으로 보내세요."
 let invalid = Notice "선택지에 표시된 번호를 사용해 원래 목록에 `/선택 번호`로 답장하세요."
 
 let ask t origin question_message_id question =
@@ -156,7 +156,7 @@ let ask t origin question_message_id question =
     match options with
     | [] ->
         t.pending <- others;
-        Notice "현재 선택할 수 있는 모델이 없어요. 일반 멘션으로 질문할 수 있어요."
+        Notice "현재 선택할 수 있는 모델이 없습니다. 일반 멘션으로 질문할 수 있습니다."
     | _ :: _ ->
         let prompt = { origin; question_message_id; created = now; question; options; current; sent = None } in
         t.pending <- prompt :: List.take (cache_capacity - 1) others;
@@ -186,7 +186,7 @@ let answer t origin reply_message args render =
   | None -> stale
   | Some prompt ->
     match key, extra with
-    | ("취소" | "cancel"), "" -> consume prompt (Notice "취소했어요. 모델에 질문을 보내지 않았어요.")
+    | ("취소" | "cancel"), "" -> consume prompt (Notice "취소했습니다. 모델에 질문을 보내지 않았습니다.")
     | _ ->
       let numbers = match prompt.options with
         | [only] -> [ "1", Some only ]
@@ -197,7 +197,7 @@ let answer t origin reply_message args render =
       | Some _ when String.equal prompt.question "" && String.equal extra "" ->
         Notice "번호 뒤에 질문도 적어 주세요. 예를 들어 `/선택 1 달은 왜 한쪽만 보일까?`"
       | Some _ when prompt.question <> "" && extra <> "" ->
-        Notice "이미 질문이 있어요. 번호만 고르거나 `/모델`로 새 질문을 시작하세요."
+        Notice "이미 질문이 있습니다. 번호만 선택하거나 `/모델`로 새 질문을 시작하세요."
       | Some choice ->
         let current = t.available ~keeper_name:origin.keeper in
         let _, options = menu_text ~question:prompt.question current in

@@ -2,8 +2,8 @@ open Masc_tui_core
 
 let kind = function
   | "panel" -> Some (Say.make ~ko:"패널" ~en:"panel")
-  | "judges" -> Some (Say.make ~ko:"1차 심판" ~en:"first judges")
-  | "judge" -> Some (Say.make ~ko:"심판" ~en:"judge")
+  | "judges" -> Some (Say.make ~ko:"1차 판정" ~en:"initial judges")
+  | "judge" -> Some (Say.make ~ko:"최종 판정" ~en:"final judge")
   | _ -> None
 
 type seat = Known of { preset : string; kind : Say.t } | Unknown of string
@@ -35,14 +35,16 @@ let seats named =
     let kinds = in_preset preset in
     let all of_kind between = String.concat between (List.map of_kind kinds) in
     Say.make
-      ~ko:(Printf.sprintf "Fusion 「%s」의 %s" preset (all (fun (k : Say.t) -> k.ko) "과 "))
+      ~ko:(Printf.sprintf "패널 심의 「%s」(%s)" preset (all (fun (k : Say.t) -> k.ko) ", "))
       ~en:
-        (Printf.sprintf "the %s of Fusion “%s”" (all (fun (k : Say.t) -> k.en) " and ") preset)
+        (Printf.sprintf "panel deliberation “%s” (%s)" preset
+           (all (fun (k : Say.t) -> k.en) ", "))
   in
   let unknown =
     List.filter_map
       (function
-        | Unknown named -> Some (Say.literal ("Fusion " ^ named))
+        | Unknown named ->
+            Some (Say.make ~ko:("패널 심의 " ^ named) ~en:("panel deliberation " ^ named))
         | Known _ -> None)
       every
   in

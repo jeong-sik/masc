@@ -169,7 +169,7 @@ let form_missing_network_mode_message =
   String.concat
     "\n"
     (Printf.sprintf
-       "the form needs a non-blank \"network_mode\" string (%s)."
+       "The form needs a non-blank \"network_mode\" string (%s)."
        (spellings Keeper_types_profile_sandbox.valid_network_mode_strings)
      :: network_mode_behaviour_lines)
 ;;
@@ -344,11 +344,11 @@ let form_input_refusal ~stdin_is_tty ~editor =
 let declaration_of_form edited =
   match Yojson.Safe.from_string edited with
   | exception Yojson.Json_error message ->
-    Error (Printf.sprintf "the form is not JSON: %s. Nothing was created." message)
+    Error (Printf.sprintf "The form is not JSON: %s. Nothing was created." message)
   | `Assoc _ as declaration ->
     (match Option.bind (Json_util.assoc_string_opt "name" declaration) trimmed_nonempty with
      | None ->
-       Error "the form needs a non-blank \"name\" string. Nothing was created."
+       Error "The form needs a non-blank \"name\" string. Nothing was created."
      | Some name ->
        (* [Json_util.assoc_string_opt] answers [None] for a blank string as
           well as for an absent key, so the stem's own empty [network_mode]
@@ -360,7 +360,7 @@ let declaration_of_form edited =
         | None -> Error form_missing_network_mode_message
         | Some _ -> Ok (declaration, name)))
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-    Error "the form must be a JSON object. Nothing was created."
+    Error "The form must be a JSON object. Nothing was created."
 ;;
 
 type outcome =
@@ -398,8 +398,8 @@ let successful_outcome json =
   match Json_util.assoc_string_opt "name" json with
   | None ->
     Refused
-      "the server accepted the declaration but its answer names no keeper, so \
-       this command cannot say which one it applies to"
+      "The server accepted the declaration, but its answer names no Keeper, so \
+       this command cannot say which one it applies to."
   | Some name ->
     (match Json_util.assoc_object_opt "detail" json with
      | None -> Reconfigured { name }
@@ -462,7 +462,7 @@ let outcome_of_response ~status ~body =
     | None ->
       Refused
         (Printf.sprintf
-           "the server accepted the declaration but its answer is not JSON: %s"
+           "The server accepted the declaration, but its answer is not JSON: %s"
            body)
     | Some json -> successful_outcome json)
   else (
@@ -472,7 +472,7 @@ let outcome_of_response ~status ~body =
 ;;
 
 let retry_note =
-  "Re-running the same command applies the declaration to the keeper of that \
+  "Re-running the same command applies the declaration to the Keeper of that \
    name; it does not make a second one."
 ;;
 
@@ -494,17 +494,17 @@ let render = function
     ( String.concat
         "\n"
         [ Printf.sprintf
-            "%s: a keeper of that name already existed, so the server applied \
+            "%s: a Keeper of that name already existed, so the server applied \
              this declaration to it instead of creating one."
             name
         ; "The sandbox profile and network mode it landed on are not in that \
-           answer; read them from the keeper's TOML."
+           answer; read them from the Keeper's TOML."
         ]
     , 0 )
   | Revision_conflict ->
     ( String.concat
         "\n"
-        [ "another writer committed to the keeper manifest first, so this call \
+        [ "Another writer committed to the Keeper manifest first, so this call \
            wrote nothing."
         ; "Re-run the same command: it re-reads the manifest and applies only \
            the fields you passed."
@@ -513,7 +513,7 @@ let render = function
   | Unauthorized message ->
     ( String.concat
         "\n"
-        [ Printf.sprintf "the server refused this command's credential: %s" message
+        [ Printf.sprintf "The server refused this command's credential: %s" message
         ; "Ensure the workspace's local-operator credential exists under \
            <base_path>/.masc/auth/ (bootstrap or start the local server with \
            the same --base-path)."
@@ -530,7 +530,7 @@ let render = function
   | Unreachable message ->
     ( String.concat
         "\n"
-        [ Printf.sprintf "the request did not complete: %s" message
+        [ Printf.sprintf "The request did not complete: %s" message
         ; "A connection that failed to open sent nothing. One that dropped \
            after the request went out may already have been applied, and \
            this command cannot tell which from here."

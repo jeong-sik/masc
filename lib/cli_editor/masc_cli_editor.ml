@@ -35,7 +35,7 @@ type abort =
 let abort_detail ~ko = function
   | Cancelled -> if ko then "취소" else "cancelled"
   | Editor_unavailable Unset ->
-      if ko then "$EDITOR 와 $VISUAL 이 비어 있음 · EDITOR 를 설정하세요"
+      if ko then "$EDITOR와 $VISUAL이 비어 있습니다 · EDITOR를 설정하세요"
       else "no $EDITOR or $VISUAL is set · export EDITOR to edit here"
   | Editor_unavailable (Command_not_found editor) ->
       editor ^ (if ko then ": 명령을 찾을 수 없음" else ": command not found")

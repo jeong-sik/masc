@@ -338,7 +338,7 @@ let context_primary_action ~now (m : Model.t) =
                     (next, cmds)
                 | None ->
                     ( Model.with_toast ~now ~level:Model.Toast_warning
-                        (Say.make ~ko:"채팅할 키퍼를 먼저 선택하세요"
+                        (Say.make ~ko:"대화할 Keeper를 먼저 선택하세요"
                            ~en:"Select a keeper first")
                         m
                     , [] ))
@@ -419,7 +419,7 @@ let context_primary_action ~now (m : Model.t) =
                   | None ->
                       ( Model.with_toast ~now ~level:Model.Toast_warning
                           (Say.make
-                             ~ko:"액션을 실행할 애드온 인스턴스를 선택하세요"
+                             ~ko:"액션을 실행할 Add-on 인스턴스를 선택하세요"
                              ~en:"Select an addon instance first")
                           m
                       , [] ))
@@ -509,7 +509,7 @@ let unbind_connector ~now (m : Model.t) =
               (Say.make
                  ~ko:
                    (Printf.sprintf
-                      "%s 은 계정 줄에서 끊습니다. 아래 계정 줄을 골라 [U]를 누르세요" provider)
+                      "%s 연결은 계정 항목에서 해제합니다. 아래 계정 항목을 선택해 [U]를 누르세요" provider)
                  ~en:
                    (Printf.sprintf
                       "%s is disconnected per account: pick an account row below and press [U]"
@@ -709,7 +709,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
                 | Rbac.Allowed ->
                     ( Model.with_toast ~now ~level:Model.Toast_info
                         (Say.make
-                           ~ko:("사서 라이터 재개 요청: " ^ keeper)
+                           ~ko:("사서 기록기 재개 요청: " ^ keeper)
                            ~en:
                              ("Requesting librarian writer resume: "
                               ^ keeper))
@@ -738,7 +738,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
                 | Rbac.Allowed ->
                     ( Model.with_toast ~now ~level:Model.Toast_info
                         (Say.make
-                           ~ko:("사서 라이터 재개 요청: " ^ name)
+                           ~ko:("사서 기록기 재개 요청: " ^ name)
                            ~en:
                              ("Requesting librarian writer resume: " ^ name))
                         m
@@ -1018,12 +1018,12 @@ let ask_code_name ~now (m : Model.t) =
            match refusal with
            | Infra_store.Picker_not_a_keeper_tree ->
                Say.make
-                 ~ko:"언어 서버는 Keeper 트리에서만 물을 수 있어요. [s] 로 Keeper 를 고르세요"
+                 ~ko:"언어 서버는 Keeper 트리에서만 조회할 수 있습니다. [s]로 Keeper를 선택하세요"
                  ~en:"A language server answers only in a Keeper's tree; press [s] to pick a Keeper"
            | Infra_store.Picker_no_open_file ->
                Say.make ~ko:"먼저 파일을 여세요" ~en:"Open a file first"
            | Infra_store.Picker_no_name_on_line ->
-               Say.make ~ko:"커서 줄에 이름이 없어요" ~en:"No name on the cursor's line"
+               Say.make ~ko:"커서 줄에 심볼이 없습니다" ~en:"No name on the cursor's line"
          in
          (Model.with_toast ~now ~level:Model.Toast_info say m, []))
 
@@ -1060,7 +1060,7 @@ let ask_code_outline ~now (m : Model.t) =
           match refusal with
           | Infra_store.Outline_not_a_keeper_tree ->
               Say.make
-                ~ko:"언어 서버는 Keeper 트리에서만 물을 수 있어요. [s] 로 Keeper 를 고르세요"
+                ~ko:"언어 서버는 Keeper 트리에서만 조회할 수 있습니다. [s]로 Keeper를 선택하세요"
                 ~en:"A language server answers only in a Keeper's tree; press [s] to pick a Keeper"
           | Infra_store.Outline_no_open_file ->
               Say.make ~ko:"먼저 파일을 여세요" ~en:"Open a file first"
@@ -1114,11 +1114,11 @@ let probe_sandbox ~now (m : Model.t) =
       { m with nav; runtime }
       |> Model.with_toast ~now ~level:Model.Toast_info
            (if runtime.addon_catalog_mode then
-              Say.make ~ko:"애드온 패키지 카탈로그 보기"
-                ~en:"Addons: Package Catalog browser"
+              Say.make ~ko:"Add-on 패키지 카탈로그 보기"
+                ~en:"Add-ons: Package Catalog browser"
             else
-              Say.make ~ko:"애드온 인스턴스 & 브라우저 보기"
-                ~en:"Addons: Instances & Browser view")
+              Say.make ~ko:"Add-on 인스턴스 & 브라우저 보기"
+                ~en:"Add-ons: Instances & Browser view")
     in
     (next, View_fetches.fetches_for_current_view next)
   else
@@ -1215,7 +1215,7 @@ let interrupt_turn ~now (m : Model.t) =
   match keeper_opt with
   | None ->
       ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make ~ko:"중단할 대상 키퍼가 선택되지 않았습니다"
+          (Say.make ~ko:"중단할 대상 Keeper가 선택되지 않았습니다"
              ~en:"No target keeper selected to interrupt")
           m
       , [] )
@@ -1312,7 +1312,7 @@ let keeper_wake_or_online ~now (m : Model.t) =
     match Model.target_keeper_for_lifecycle m with
     | None ->
         ( Model.with_toast ~now ~level:Model.Toast_warning
-            (Say.make ~ko:"선택된 키퍼가 없습니다"
+            (Say.make ~ko:"선택된 Keeper가 없습니다"
                ~en:"No Keeper selected")
             m
         , [] )
@@ -1327,7 +1327,7 @@ let keeper_stop_armed ~now (m : Model.t) =
     match Model.target_keeper_for_lifecycle m with
     | None ->
         ( Model.with_toast ~now ~level:Model.Toast_warning
-            (Say.make ~ko:"선택된 키퍼가 없습니다"
+            (Say.make ~ko:"선택된 Keeper가 없습니다"
                ~en:"No Keeper selected")
             m
         , [] )

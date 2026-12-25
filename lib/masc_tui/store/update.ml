@@ -979,7 +979,7 @@ let settle_personal_memory ~now ~(before : Model.t) (after : Model.t) =
     then
       Model.with_toast ~now ~level:Model.Toast_warning
         (Say.make
-           ~ko:"개인 기억 철회의 답을 받기 전에 연결이 바뀌었어요. 결과 미확인"
+           ~ko:"개인 기억 철회의 응답을 받기 전에 연결이 바뀌었습니다. 결과 미확인"
            ~en:
              "The connection changed before a personal-memory retraction was \
               answered. Outcome unknown")
@@ -1500,7 +1500,7 @@ let arrival_of_msg : Msg.t -> Typing_guard.arrival = function
 
 let typing_guard_notice =
   Say.make
-    ~ko:"입력하던 칸이 닫혔어요. Esc 를 누르거나 잠시 멈출 때까지 글자를 단축키로 보내지 않아요"
+    ~ko:"입력창이 닫혔습니다. Esc를 누르거나 잠시 기다릴 때까지 입력이 단축키로 동작하지 않습니다"
     ~en:
       "The field you were typing in closed. Typed keys are held back until you \
        press Esc or pause"

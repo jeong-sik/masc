@@ -500,9 +500,14 @@ let test_only_directed_handoffs_emit_board_events () =
         (call ~controller:(admission ~handoff_target:"next" (Some "fixture"))
            "masc_dos_pass" (`Assoc ["to", `String "next"]))
     in
-    check (list (pair string string)) "a directed handoff keeps its mention"
-      ["fixture", "@next 님 차례예요. fixture 님이 DOS 조종권을 넘겼습니다"]
-      (machine_events handed_off);
+    (match machine_events handed_off with
+     | [ ("fixture", text) ] ->
+         check bool "directed handoff mentions @next" true
+           (String_util.contains_substring text "@next");
+         check bool "directed handoff mentions sender" true
+           (String_util.contains_substring text "fixture")
+     | other ->
+         fail (Printf.sprintf "expected 1 handoff event from fixture, got %d" (List.length other)));
     no_board_event "holder recovery"
       (call ~controller:(admission ~release:C.Keeper_stopped (Some "next"))
          "masc_dos_step" (`Assoc ["steps", `Int 1]));

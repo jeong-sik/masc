@@ -237,8 +237,8 @@ let error_of_undeclared_seats
         [ Runtime_toml_namespace.(path Providers) provider_id; max_concurrent_key ]
   ; message =
       Printf.sprintf
-        "[%s] calls %S, which starts a client of this account each time, and no provider stops \
-         too many at once; state %s = <seats>"
+        "[%s] calls %S, which starts a client of this account each time, and no provider limits \
+         concurrent calls; set %s = <seats>"
         (Runtime_schema.exact_lane_table_name owner)
         slot_id
         max_concurrent_key
@@ -253,7 +253,7 @@ let error_of_absent_deadline (gap : exact_slot_body_deadline_gap) : Runtime_toml
         ]
   ; message =
       Printf.sprintf
-        "[%s] calls %S, and nothing ends a request of this account that is never answered; state \
+        "[%s] calls %S, and no request body timeout is configured for this account; set \
          %s = <seconds>"
         (Runtime_schema.exact_lane_table_name gap.owner)
         gap.slot_id
@@ -300,7 +300,7 @@ let error_of_order_refusal refusal : Runtime_toml.parse_error =
       { path = key Runtime_toml_orders.model_key
       ; message =
           Printf.sprintf
-            "nothing says %S %s images at %s; if it does, state capabilities.%s = true in [%s]"
+            "nothing declares that %S %s images at %s; if it does, set capabilities.%s = true in [%s]"
             step.model
             what
             service
@@ -319,7 +319,7 @@ let error_of_order_refusal refusal : Runtime_toml.parse_error =
        { path = key Runtime_toml_orders.model_key
        ; message =
            Printf.sprintf
-             "the catalog does not say how large a window %S has at %s; state its %s in [%s]"
+             "the catalog does not specify the context window for %S at %s; set %s in [%s]"
              step.model
              service
              (String.concat " and " facts)
@@ -327,13 +327,14 @@ let error_of_order_refusal refusal : Runtime_toml.parse_error =
        }
      | Effort_not_taken [] ->
        { path = key Runtime_toml_orders.effort_key
-       ; message = Printf.sprintf "%S takes no effort at %s; leave it out" step.model service
+       ; message =
+           Printf.sprintf "%S does not support reasoning effort at %s; omit effort" step.model service
        }
      | Effort_not_taken (_ :: _ as takes) ->
        { path = key Runtime_toml_orders.effort_key
        ; message =
            Printf.sprintf
-             "%S takes one of %s at %s"
+             "%S supports reasoning effort values %s at %s"
              step.model
              (String.concat ", " (List.map Llm_provider.Reasoning_effort.to_string takes))
              service
@@ -342,8 +343,7 @@ let error_of_order_refusal refusal : Runtime_toml.parse_error =
        { path
        ; message =
            Printf.sprintf
-             "its window comes to %d tokens, and %s takes no window below %d; raise the %s that \
-              caps it"
+             "context window is %d tokens, below the %s minimum of %d; raise %s"
              window
              service
              floor
@@ -361,8 +361,8 @@ let error_of_order_refusal refusal : Runtime_toml.parse_error =
        { path = key Runtime_toml_orders.model_key
        ; message =
            Printf.sprintf
-             "an internal job asks for its answer in a stated form, and nothing says whether %S \
-              gives one at %s; state %s in [%s]"
+             "an internal job requires structured output, and %S does not declare support at %s; \
+              set %s in [%s]"
              step.model
              service
              (String.concat ", " keys)
@@ -372,8 +372,8 @@ let error_of_order_refusal refusal : Runtime_toml.parse_error =
        { path = key Runtime_toml_orders.service_key
        ; message =
            Printf.sprintf
-             "an internal job asks for its answer in a stated form, and the catalog has no \
-              provider to say how %s takes one"
+             "an internal job requires structured output, and the catalog has no provider \
+              describing how %s supports it"
              service
        }
      | Unfit (Cannot_judge reason) ->
@@ -415,13 +415,13 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
       (String.concat "\n" dangling)
   | Orders_refused refusals ->
     Printf.sprintf
-      "%s: a step asks for what cannot answer:\n%s"
+      "%s: an order step cannot be fulfilled:\n%s"
       config_path
       (lines_of_errors (List.map error_of_order_refusal refusals))
   | Default_runtime_absent ->
     Printf.sprintf
-      "%s: [runtime].default is required. It names the order of \
-       [runtime.orders] that answers a Keeper with none of its own"
+      "%s: [runtime].default is required. It names the order in \
+       [runtime.orders] used for a Keeper without its own assignment"
       config_path
   | Order_not_declared { named; orders } ->
     let at (site, name) = site ^ ": " ^ is_no_order name in
@@ -455,8 +455,8 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
   | Client_compact_window_below_floor { runtime_id; declared_window; client_floor } ->
     Printf.sprintf
       "%s: runtime %S resolves to max-context = %d, and its Claude Code client \
-       takes no --autocompact window below %d tokens. Declare at least \
-       %d where this runtime's max-context comes from (the order, the account or \
+       requires an --autocompact window of at least %d tokens. Set at least \
+       %d where this runtime's max-context is defined (the order, the account, or \
        the model's table under [runtime.services])"
       config_path
       runtime_id
@@ -529,7 +529,7 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
        |> String.concat "\n")
   | Accounts_unusable faults ->
     Printf.sprintf
-      "%s: an account cannot be used as it is written:\n%s"
+      "%s: an account configuration is invalid:\n%s"
       config_path
       (lines_of_errors (List.map error_of_account_fault faults))
   | Names_differ_only_in_case names ->

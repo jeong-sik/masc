@@ -116,7 +116,7 @@ let timeout_detail_say ~phase ~after_sec ~path =
     match phase with
     | Timeout_connect -> ("연결 시간 초과", "Connect timed out")
     | Timeout_connect_cooldown ->
-        ("연결 쿨다운 대기 중", "Connect cooldown active")
+        ("연결 휴식 중", "Connect resting")
     | Timeout_response -> ("응답 시간 초과", "Response timed out")
     | Timeout_stream_header ->
         ("스트림 응답 대기 초과", "Stream header timed out")

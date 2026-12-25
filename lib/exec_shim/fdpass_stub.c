@@ -20,9 +20,7 @@
  * the child — the filter must be installed there, not in the shim, so the
  * shim's own syscalls stay unrestricted.  The child hands that listener fd
  * to the shim over a unix-domain socket before exec; the shim then polls it
- * for SECCOMP_IOCTL_NOTIF_RECV.  See
- * docs/superpowers/specs/2026-09-14-refused-observe-observation-path-design.md
- * (task-1568 phase 2).
+ * for SECCOMP_IOCTL_NOTIF_RECV.
  */
 #include <caml/mlvalues.h>
 #include <caml/memory.h>

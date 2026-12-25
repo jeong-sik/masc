@@ -132,7 +132,7 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
           Some
             ( Model.with_toast ~now ~level:Model.Toast_warning
                 (Say.make
-                   ~ko:"개인 키퍼를 먼저 생성하거나 선택하세요 ([n])"
+                   ~ko:"개인 Keeper를 먼저 생성하거나 선택하세요 ([n])"
                    ~en:"Create or select a personal keeper first ([n])")
                 m
             , [] ))
@@ -170,7 +170,7 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
       | None ->
           Some
             ( Model.with_toast ~now ~level:Model.Toast_warning
-                (Say.make ~ko:"선택된 개인 키퍼가 없습니다"
+                (Say.make ~ko:"선택된 개인 Keeper가 없습니다"
                    ~en:"No personal keeper selected")
                 m
             , [] ))
@@ -194,7 +194,7 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
                   Say.make
                     ~ko:
                       (Printf.sprintf
-                         "다른 키퍼(%s)의 턴이 전송 중입니다 — 완료 후 다시 시도하세요"
+                         "다른 Keeper(%s)의 턴이 전송 중입니다 — 완료 후 다시 시도하세요"
                          tk)
                     ~en:
                       (Printf.sprintf
@@ -212,7 +212,7 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
                 Some
                   ( Model.with_toast ~now ~level:Model.Toast_warning
                       (Say.make
-                         ~ko:"현재 대화를 불러오고 있어요. 확인한 뒤 [s]로 메시지를 작성하세요."
+                         ~ko:"현재 대화를 불러오고 있습니다. 확인한 뒤 [s]로 메시지를 작성하세요."
                          ~en:"Refreshing the current conversation. Review it, then press [s] to compose.")
                       { m with personal_keepers }
                   , [ Cmd.Http_get
@@ -239,7 +239,7 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
       | None ->
           Some
             ( Model.with_toast ~now ~level:Model.Toast_warning
-                (Say.make ~ko:"선택된 개인 키퍼가 없습니다"
+                (Say.make ~ko:"선택된 개인 Keeper가 없습니다"
                    ~en:"No personal keeper selected")
                 m
             , [] ))
@@ -300,7 +300,7 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
                       (Say.make
                          ~ko:
                            (Printf.sprintf
-                              "한 번 더 [d]를 누르면 대화 %s를 삭제합니다 (Esc 취소)"
+                              "한 번 더 [d]를 누르면 「%s」 대화를 삭제합니다 (Esc 취소)"
                               cid)
                          ~en:
                            (Printf.sprintf

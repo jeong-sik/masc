@@ -327,7 +327,7 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
           };
           {
             id = "keeper";
-            header = Say.make ~ko:"키퍼" ~en:"Keeper";
+            header = Say.make ~ko:"Keeper" ~en:"Keeper";
             priority = 1;
             min_width = 14;
             max_width = Some 22;
@@ -653,7 +653,7 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
             List.map (fun l -> `Summary l) sum_lines
             @ [
                 `Kv (Say.resolve lang (Say.make ~ko:"소스" ~en:"Origin"), "MASC Observer SSE");
-                `Kv (Say.resolve lang (Say.make ~ko:"키퍼" ~en:"Keeper"), kp);
+                `Kv (Say.resolve lang (Say.make ~ko:"Keeper" ~en:"Keeper"), kp);
                 `Blank;
                 `Divider (Say.resolve lang (Say.make ~ko:"이벤트 상세" ~en:"Event Detail"));
               ]
@@ -711,13 +711,13 @@ let render_activity_logs ~(model : Model.t) ~cache ~(rect : Rect.t)
                   (Say.make ~ko:"[Enter] 트레이스 · [a] 닫기"
                      ~en:"[Enter] Trace · [a] Hide"))
              (Say.resolve lang
-                (Say.make ~ko:"활동 중 키퍼" ~en:"Acting Keepers")))
+                (Say.make ~ko:"활동 중 Keeper" ~en:"Acting Keepers")))
       in
       if not (Rect.is_empty act_inner) then begin
         if acting_list = [] then
           H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp act_inner) ~theme
             (Say.resolve lang
-               (Say.make ~ko:"현재 활동 중인 키퍼 없음"
+               (Say.make ~ko:"현재 활동 중인 Keeper 없음"
                   ~en:"No actively acting keepers"))
         else
           let total = List.length acting_list in

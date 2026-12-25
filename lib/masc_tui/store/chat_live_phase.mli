@@ -27,6 +27,9 @@ type live_chat_phase =
 
 val equal_live_chat_phase : live_chat_phase -> live_chat_phase -> bool
 
+val turn_lane_label : Wire_keeper_turns.turn_lane -> Say.t
+(** Bilingual label for a Keeper turn lane. *)
+
 val active_turn_short_activity : Wire_keeper_turns.active_turn -> Say.t
 (** Concise live activity label for a running Owner-slot turn, derived from
     [turn.preview], and "Running" before the turn has one. *)

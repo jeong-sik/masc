@@ -434,7 +434,7 @@ let build_history_rows ~(layout : history_layout)
                     Printf.sprintf "%s · %s" human_m hhmm
                 | None ->
                     Printf.sprintf "%s · %s"
-                      (Keeper_transcript_rows.say_in lang ~ko:"키퍼 응답" ~en:"keeper")
+                      (Keeper_transcript_rows.say_in lang ~ko:"Keeper 응답" ~en:"Keeper")
                       hhmm
               in
               let header_row =

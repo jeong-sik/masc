@@ -229,7 +229,7 @@ let execute_runtime_editor t ~epoch ~ko =
               notify (Say.make ~ko:"디스크 저장 미확인 · Ctrl+E로 확인" ~en:"Runtime durability unconfirmed · Check with Ctrl+E")
                 (error (if ko then "Ctrl+E로 서버 원문과 초안을 다시 확인하세요." else "Press Ctrl+E to compare the server source and your draft."))
           | Error (Msg.Workspace_mismatch _ as failure) ->
-              notify (Say.make ~ko:"워크스페이스 재확인 후 Ctrl+E로 초안 복구" ~en:"Reconnect to the workspace, then recover with Ctrl+E")
+              notify (Say.make ~ko:"작업 공간 재확인 후 Ctrl+E로 초안 복구" ~en:"Reconnect to the workspace, then recover with Ctrl+E")
                 (Error failure)
           | Error (Msg.Http_error { status = 409; _ }) ->
               recover (Say.make ~ko:"런타임 설정이 바뀌었습니다 · Ctrl+E로 초안 비교" ~en:"Runtime configuration changed · Compare draft with Ctrl+E")
@@ -323,7 +323,7 @@ let execute_editor_escape_hatch t target =
           | Error err ->
               (* An empty form here would replace the file on save. *)
               emit_ack
-                ~label:(Say.make ~ko:"키퍼 TOML 읽기 실패" ~en:"Read Keeper TOML")
+                ~label:(Say.make ~ko:"Keeper TOML 읽기 실패" ~en:"Read Keeper TOML")
                 (Error
                    (Msg.Transport
                       (Health.Other_io (Safe_ops.read_file_error_to_string err))))
@@ -376,7 +376,7 @@ let execute_editor_escape_hatch t target =
             | Error err ->
                 if is_still_current () then
                   emit_ack
-                    ~label:(Say.make ~ko:"위키 문서 불러오기" ~en:"Load wiki page")
+                    ~label:(Say.make ~ko:"Wiki 문서 불러오기" ~en:"Load Wiki page")
                     (Error err)
             | Ok detail ->
                 if is_still_current () then begin

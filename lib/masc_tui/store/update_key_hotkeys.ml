@@ -129,7 +129,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                               ( Model.with_toast ~now ~level:Model.Toast_info
                                   (Say.make
                                      ~ko:
-                                       ("애드온 관측 트리거 중: "
+                                       ("Add-on 관측 트리거 중: "
                                         ^ inst.instance_id)
                                      ~en:
                                        ("Triggering addon observe: "
@@ -162,7 +162,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                         (Runtime_addons_store.selected_addon_instance m.runtime)
                     in
                     ( Model.with_toast ~now ~level:Model.Toast_info
-                        (Say.make ~ko:"애드온 슬라이스 조회 중…"
+                        (Say.make ~ko:"Add-on 슬라이스 조회 중…"
                            ~en:"Fetching addon slice…")
                         m
                     , [

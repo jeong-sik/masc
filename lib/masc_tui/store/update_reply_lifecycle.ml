@@ -73,7 +73,7 @@ let committed_resume ~now ~keeper ~modal_submission_id ~pending_resume ~operator
           Model.with_incident ~source:(Health.Source_keeper keeper)
             ~summary:
               (Say.make
-                 ~ko:"키퍼 재개 부분 완료(202)"
+                 ~ko:"Keeper 재개 부분 완료(202)"
                  ~en:"Keeper resume committed (202)")
             ~detail ~status:(if should_boot then Health.Retried else Health.Resolved) m
     | None -> m
@@ -161,17 +161,17 @@ let rejected ~now ~keeper ~op ~modal_submission_id (reply : Wire_keeper_lifecycl
   let context =
     match op with
     | Wire_keeper_lifecycle.Keeper_boot ->
-        Say.make ~ko:"키퍼 부팅 실패" ~en:"Keeper boot failed"
+        Say.make ~ko:"Keeper 부팅 실패" ~en:"Keeper boot failed"
     | Wire_keeper_lifecycle.Keeper_shutdown ->
-        Say.make ~ko:"키퍼 중지 실패" ~en:"Keeper shutdown failed"
+        Say.make ~ko:"Keeper 중지 실패" ~en:"Keeper shutdown failed"
     | Wire_keeper_lifecycle.Keeper_wakeup ->
-        Say.make ~ko:"키퍼 깨우기 실패" ~en:"Keeper wake failed"
+        Say.make ~ko:"Keeper 깨우기 실패" ~en:"Keeper wake failed"
     | Wire_keeper_lifecycle.Keeper_pause ->
-        Say.make ~ko:"키퍼 일시정지 실패" ~en:"Keeper pause failed"
+        Say.make ~ko:"Keeper 일시정지 실패" ~en:"Keeper pause failed"
     | Wire_keeper_lifecycle.Keeper_resume _ ->
-        Say.make ~ko:"키퍼 재개 실패" ~en:"Keeper resume failed"
+        Say.make ~ko:"Keeper 재개 실패" ~en:"Keeper resume failed"
     | Wire_keeper_lifecycle.Keeper_reset ->
-        Say.make ~ko:"키퍼 초기화 실패" ~en:"Keeper reset failed"
+        Say.make ~ko:"Keeper 초기화 실패" ~en:"Keeper reset failed"
   in
   let next =
     m
@@ -189,17 +189,17 @@ let failed ~now ~keeper ~op ~modal_submission_id err m =
   let context =
     match op with
     | Wire_keeper_lifecycle.Keeper_boot ->
-        Say.make ~ko:"키퍼 부팅" ~en:"Keeper boot"
+        Say.make ~ko:"Keeper 부팅" ~en:"Keeper boot"
     | Wire_keeper_lifecycle.Keeper_shutdown ->
-        Say.make ~ko:"키퍼 중지" ~en:"Keeper shutdown"
+        Say.make ~ko:"Keeper 중지" ~en:"Keeper shutdown"
     | Wire_keeper_lifecycle.Keeper_wakeup ->
-        Say.make ~ko:"키퍼 깨우기" ~en:"Keeper wake"
+        Say.make ~ko:"Keeper 깨우기" ~en:"Keeper wake"
     | Wire_keeper_lifecycle.Keeper_pause ->
-        Say.make ~ko:"키퍼 일시정지" ~en:"Keeper pause"
+        Say.make ~ko:"Keeper 일시정지" ~en:"Keeper pause"
     | Wire_keeper_lifecycle.Keeper_resume _ ->
-        Say.make ~ko:"키퍼 재개" ~en:"Keeper resume"
+        Say.make ~ko:"Keeper 재개" ~en:"Keeper resume"
     | Wire_keeper_lifecycle.Keeper_reset ->
-        Say.make ~ko:"키퍼 초기화" ~en:"Keeper reset"
+        Say.make ~ko:"Keeper 초기화" ~en:"Keeper reset"
   in
   let m_modal =
     fail_matching_modal ~keeper ~modal_submission_id ~detail:(fun () -> Msg.http_error_detail err) m

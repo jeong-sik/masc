@@ -108,7 +108,7 @@ let create_keeper form =
   in
   Form.close_and_post form
     (Say.make
-       ~ko:("개인 키퍼 생성 중: " ^ keeper_id)
+       ~ko:("개인 Keeper 생성 중: " ^ keeper_id)
        ~en:("Creating personal keeper: " ^ keeper_id))
     (Cmd.Post_auth_keeper_create { keeper_id })
 
@@ -132,7 +132,7 @@ let turn_already_running ~running_keeper ~keeper_id =
            keeper_id
        else
          Printf.sprintf
-           "다른 키퍼(%s)의 턴이 전송 중입니다 — 완료 후 다시 시도하세요"
+           "다른 Keeper(%s)의 턴이 전송 중입니다 — 완료 후 다시 시도하세요"
            running_keeper)
     ~en:
       (Printf.sprintf
@@ -164,7 +164,7 @@ let send_turn (form : Form.t) ~keeper_id ~expected_conversation_id =
       Form.close_and_post
         { form with m = { form.m with personal_keepers } }
         (Say.make
-           ~ko:("개인 키퍼에 전송 중: " ^ keeper_id)
+           ~ko:("개인 Keeper에 전송 중: " ^ keeper_id)
            ~en:("Sending turn to personal keeper: " ^ keeper_id))
         (Cmd.Post_auth_keeper_turn
            {

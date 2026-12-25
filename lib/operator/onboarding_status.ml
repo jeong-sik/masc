@@ -136,7 +136,7 @@ let persistence_check base_path =
              Keeper_runtime_root_entry.Metadata)))) names in
     match names, refused with
     | [], _ -> check Keeper_persistence Needs_setup
-        "No Keeper has persisted history yet. Create the first one on the Patchbay: masc dashboard --page patchbay."
+        "No Keeper has persisted history yet. Create your first Keeper in Patchbay: masc dashboard --page patchbay."
         [Create_first_keeper]
     | _ :: _, _ :: _ -> check Keeper_persistence Invalid
         ("Keeper metadata this build cannot read: " ^ String.concat ", " refused
@@ -290,7 +290,7 @@ let to_json t =
 
 let heading t =
   match opening t with
-  | Refused_by_boot -> "MASC — a workspace whose config.json no boot accepts"
+  | Refused_by_boot -> "MASC — workspace config.json was rejected at boot"
   | Open_existing_history | Verify_then_patchbay | Needs_journey -> "MASC"
 
 let to_text t =

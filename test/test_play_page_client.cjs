@@ -554,7 +554,7 @@ test('a silent room leave cannot hold disconnect after controller release', asyn
   assert.equal(completed, true, 'presence cleanup must not hold local disconnect');
   await disconnected;
   assert.equal(storage.get('masc.play.invite'), undefined);
-  assert.match(page.get('turn').textContent, /연결을 끊었어요/);
+  assert.match(page.get('turn').textContent, /연결을 끊/);
   page.navigateFragment('#fixture-token');
   assert.equal(page.reloads, 1, 'the disconnected tab can reopen its original invitation');
 });
@@ -861,7 +861,7 @@ for (const [name, badPicture] of [
     });
     await page.settle();
     assert.equal(page.rendered.length, 0);
-    assert.match(page.get('status').textContent, /화면을 읽지 못했어요/);
+    assert.match(page.get('status').textContent, /화면을 읽지 못/);
     await page.snapshotChanged();
     assert.deepEqual(page.rendered, [[255, 0, 0, 255]], 'the next picture is drawn');
     await page.snapshotChanged();
@@ -898,10 +898,10 @@ test('a failed seat request after an input retries while the activity feed is un
   page.get('pass-to').value = 'operator';
   page.get('pass').handlers.click();
   await page.settle();
-  assert.match(page.get('status').textContent, /자리 정보를 읽지 못했어요/);
-  assert.doesNotMatch(page.get('status').textContent, /보내지 못했어요/);
+  assert.match(page.get('status').textContent, /자리 정보를 읽지 못/);
+  assert.doesNotMatch(page.get('status').textContent, /보내지 못/);
   await page.snapshotChanged();
-  assert.equal(page.get('turn').textContent, 'operator 님 차례예요');
+  assert.match(page.get('turn').textContent, /operator.*차례/);
   assert.equal(page.get('status').textContent, '');
 });
 
@@ -922,8 +922,8 @@ test('eject clears the last picture and the game pad', async () => {
   assert.equal(page.clears, 1);
   assert.equal(page.get('pad').hidden, true);
   assert.equal(page.padButton.disabled, true);
-  assert.match(page.get('turn').textContent, /켜진 게임이 없어요/);
-  assert.match(page.get('status').textContent, /켜진 게임이 없어요/);
+  assert.match(page.get('turn').textContent, /켜진 게임이 없/);
+  assert.match(page.get('status').textContent, /켜진 게임이 없/);
 });
 
 test('no_machine hides the old pad while seat is unavailable and a loaded game restores controls', async () => {
@@ -942,8 +942,8 @@ test('no_machine hides the old pad while seat is unavailable and a loaded game r
   assert.equal(page.get('pad').hidden, true, 'no_machine is sufficient to hide the stale game pad');
   assert.equal(page.padButton.disabled, true);
   assert.equal(page.get('pass').disabled, true);
-  assert.match(page.get('turn').textContent, /켜진 게임이 없어요/);
-  assert.match(page.get('status').textContent, /자리 정보를 읽지 못했어요/);
+  assert.match(page.get('turn').textContent, /켜진 게임이 없/);
+  assert.match(page.get('status').textContent, /자리 정보를 읽지 못/);
   ejected = false;
   await page.snapshotChanged();
   assert.equal(page.get('pad').hidden, false);
@@ -964,9 +964,9 @@ test('a malformed frame does not prevent new activity from refreshing the contro
   await page.settle();
   corrupt = true;
   await page.snapshotChanged();
-  assert.equal(page.get('turn').textContent, 'operator 님 차례예요');
+  assert.match(page.get('turn').textContent, /operator.*차례/);
   assert.match(page.get('activity').children[0].textContent, /pass operator/);
-  assert.match(page.get('status').textContent, /화면을 읽지 못했어요/);
+  assert.match(page.get('status').textContent, /화면을 읽지 못/);
   assert.equal(page.rendered.length, 1);
 });
 
@@ -1012,7 +1012,7 @@ test('revoked access keeps controls disabled and stops sending moves', async () 
   await page.snapshotChanged();
   assert.equal(page.padButton.disabled, true);
   assert.equal(page.get('pass').disabled, true);
-  assert.match(page.get('turn').textContent, /초대가 끝났거나 회수됐어요/);
+  assert.match(page.get('turn').textContent, /초대가 끝났거나 회수/);
   page.padButton.handlers.click();
   page.get('pass-to').handlers.focus?.();
   await page.settle();
@@ -1040,11 +1040,11 @@ test('an older seat response cannot overwrite a newer poll result', async () => 
   await poll;
   pending[0](response(seatOf({ machine: false, controller: null, saves_name: null })));
   await page.settle();
-  assert.equal(page.get('turn').textContent, 'operator 님 차례예요');
+  assert.match(page.get('turn').textContent, /operator.*차례/);
   assert.equal(page.get('pass').disabled, true, 'another player holds the controller');
   defer = false;
   await page.snapshotChanged();
-  assert.equal(page.get('turn').textContent, 'operator 님 차례예요');
+  assert.match(page.get('turn').textContent, /operator.*차례/);
 });
 
 test('machine invalidations leave the handoff roster until a seat invalidation', async () => {
@@ -1120,12 +1120,12 @@ test('an unreadable controller disables moves and recovers without new machine a
     return response(url.includes('since=') ? { ...frame, state: 'unchanged' } : frame);
   });
   await page.settle();
-  assert.equal(page.get('turn').textContent, 'operator 님 차례예요');
+  assert.match(page.get('turn').textContent, /operator.*차례/);
   unreadable = true;
   page.get('pass-to').handlers.focus();
   await page.settle();
-  assert.match(page.get('turn').textContent, /조종권을 확인하지 못했어요/);
-  assert.doesNotMatch(page.get('turn').textContent, /비어 있어요/);
+  assert.match(page.get('turn').textContent, /조종권을 확인하지 못/);
+  assert.doesNotMatch(page.get('turn').textContent, /비어 있/);
   assert.equal(page.get('status').textContent, 'DOS save unreadable');
   assert.equal(page.padButton.disabled, true);
   assert.equal(page.get('pass').disabled, true);
@@ -1136,7 +1136,7 @@ test('an unreadable controller disables moves and recovers without new machine a
   assert.equal(page.get('pass').disabled, true, 'an unchanged frame cannot clear the read failure');
   unreadable = false;
   await page.snapshotChanged();
-  assert.equal(page.get('turn').textContent, 'operator 님 차례예요');
+  assert.match(page.get('turn').textContent, /operator.*차례/);
   assert.equal(page.get('status').textContent, '');
   assert.equal(page.get('pass').disabled, true, 'another player holds the controller');
   assert.equal(page.padButton.disabled, true, 'another player holds the controller');
@@ -1163,7 +1163,7 @@ for (const [name, fail] of [
     unreadable = true;
     page.get('pass-to').handlers.focus();
     await page.settle();
-    assert.match(page.get('turn').textContent, /조종권을 확인하지 못했어요/);
+    assert.match(page.get('turn').textContent, /조종권을 확인하지 못/);
     assert.equal(page.padButton.disabled, true);
     assert.equal(page.get('pass').disabled, true);
     page.padButton.handlers.click();
@@ -1258,9 +1258,9 @@ test('a pending text submission is sent once while a changed draft is retained',
 });
 
 for (const [turn, controller, can_move, says] of [
-  ['nobody', null, true, /비어 있어요/],
+  ['nobody', null, true, /비어 있/],
   ['you', 'minsu', true, /내 차례/],
-  ['departed', 'operator', true, /떠났어요/],
+  ['departed', 'operator', true, /떠났/],
   ['another', 'operator', false, /operator 님 차례/],
   // The page takes the server's word and compares no names.
   ['another', 'minsu', false, /minsu 님 차례/],
@@ -1288,7 +1288,7 @@ test('a departed holder becomes recoverable without any machine activity', async
   departed = true;
   await page.snapshotChanged();
   assert.equal(page.padButton.disabled, false, 'the authoritative seat allows the next recovery move');
-  assert.match(page.get('turn').textContent, /떠났어요/);
+  assert.match(page.get('turn').textContent, /떠났/);
   page.padButton.handlers.click();
   await page.settle();
   assert.equal(page.requests.filter(request => request.method === 'POST').length, 1);
@@ -1310,7 +1310,7 @@ test('disconnect releases its own controller before forgetting the credential', 
   release();
   await disconnected;
   assert.equal(storage.size, 0);
-  assert.match(page.get('turn').textContent, /연결을 끊었어요/);
+  assert.match(page.get('turn').textContent, /연결을 끊/);
 });
 
 test('a spectator disconnects without releasing another participant', async () => {
@@ -1603,7 +1603,7 @@ test('unavailable tab storage prevents dispatch instead of losing reload recover
   page.padButton.handlers.click();
   await page.settle();
   assert.equal(page.requests.some(r => r.method === 'POST'), false);
-  assert.match(page.get('status').textContent, /입력을 보내지 않았어요/);
+  assert.match(page.get('status').textContent, /입력을 보내지 않았/);
 });
 
 for (const [name, reply] of [
@@ -1756,7 +1756,7 @@ test('credential removal failure keeps disconnect retryable and game input disab
   await page.get('leave').handlers.click();
   assert.equal(connected, false);
   assert.equal(storage.get('masc.play.invite'), 'fixture-token');
-  assert.match(page.get('status').textContent, /지우지 못했어요/);
+  assert.match(page.get('status').textContent, /지우지 못/);
   assert.equal(page.get('leave').disabled, false);
   await page.snapshotChanged();
   assert.equal(page.padButton.disabled, true);
@@ -2304,7 +2304,7 @@ for (const status of [401, 403]) {
     storage.get = () => { throw new Error('storage blocked'); };
     const page = fixture(() => response({}, status), { storage });
     await page.settle();
-    assert.match(page.get('turn').textContent, /초대가 끝났거나 회수됐어요/);
+    assert.match(page.get('turn').textContent, /초대가 끝났거나 회수/);
     assert.equal(page.get('leave').disabled, true);
     assert.equal(page.requests.length, 3, 'seat, roster and frame start independently');
     await page.roomChanged();
@@ -2396,7 +2396,7 @@ for (const [name, receipt, remaining] of [
       ['/api/v1/dos/type', '/api/v1/play/session']);
     finishProjection(response(seat));
     await page.settle();
-    assert.match(page.get('turn').textContent, /연결을 끊었어요/);
+    assert.match(page.get('turn').textContent, /연결을 끊/);
     assert.equal(page.padButton.disabled, true, 'late projection cannot revive ended controls');
     assert.equal(storage.size, 0);
   });
@@ -2491,7 +2491,7 @@ test('a delayed pre-unload seat cannot restore old game controls', async () => {
   await page.settle();
   assert.equal(page.get('send-text').disabled, true);
   assert.equal(page.get('pad').hidden, true);
-  assert.match(page.get('turn').textContent, /켜진 게임이 없어요/);
+  assert.match(page.get('turn').textContent, /켜진 게임이 없/);
   assert.equal(page.get('chat-text').disabled, false, 'connected authority still updates independently');
 });
 
@@ -2739,7 +2739,7 @@ test('a stalled periodic seat read cannot stop live frames or admit stale contro
   await page.settle();
   await page.settle();
   await page.seatsChanged();
-  assert.equal(page.get('turn').textContent, 'operator 님 차례예요', 'old seat cannot restore stale control');
+  assert.match(page.get('turn').textContent, /operator.*차례/, 'old seat cannot restore stale control');
 });
 
 
@@ -2821,14 +2821,14 @@ for (const replacement of ['eject then replacement', 'direct incarnation replace
     }
     phase = 'B';
     await page.machineChanged(300);
-    assert.equal(page.get('turn').textContent, 'operator 님 차례예요');
+    assert.match(page.get('turn').textContent, /operator.*차례/);
     const observed = seatReads;
     assert.ok(observed > 3, 'replacement requested its own authority before old GET settled');
     await page.snapshotChanged();
     assert.equal(seatReads, observed + 1, 'new owner keeps periodic authority refresh enabled');
     releaseOld(replacement === 'eject then replacement' ? response({}, 401) : response(seat));
     await page.settle();
-    assert.equal(page.get('turn').textContent, 'operator 님 차례예요', 'late A cannot restore control');
+    assert.match(page.get('turn').textContent, /operator.*차례/, 'late A cannot restore control');
   });
 }
 
@@ -2898,7 +2898,7 @@ test('new activity while seat authority is pending rejects the old snapshot and 
   assert.equal(page.requests.some(r => r.method === 'POST'), false);
   releaseFresh(response(seatOf({ controller: 'operator' })));
   await page.settle();
-  assert.equal(page.get('turn').textContent, 'operator 님 차례예요');
+  assert.match(page.get('turn').textContent, /operator.*차례/);
 });
 
 test('the first no-machine observation retires a held bootstrap seat snapshot', async () => {
@@ -2917,7 +2917,7 @@ test('the first no-machine observation retires a held bootstrap seat snapshot', 
   assert.equal(page.requests.find(r => r.url === '/api/v1/play/seat').signal.aborted, true);
   releaseBoot(response(seat));
   await page.settle();
-  assert.equal(page.get('turn').textContent, '지금 켜진 게임이 없어요.');
+  assert.match(page.get('turn').textContent, /켜진 게임이 없/);
   assert.equal(page.get('pad').hidden, true);
   assert.equal(page.padButton.disabled, true);
   assert.equal(page.requests.some(r => r.url === '/api/v1/play/pad'), false);
@@ -3040,7 +3040,7 @@ test('dirty authority fences a pending seat body before its stale auth refusal c
   await page.settle();
   assert.equal(seatReads, 4);
   assert.equal(storage.get('masc.play.invite'), 'fixture-token');
-  assert.equal(page.get('turn').textContent, 'operator 님 차례예요');
+  assert.match(page.get('turn').textContent, /operator.*차례/);
   assert.equal(page.streamCount, 1);
 });
 

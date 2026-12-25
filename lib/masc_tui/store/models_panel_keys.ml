@@ -3,16 +3,16 @@ open Masc_tui_protocol
 open Wire_models
 open Models_binding
 
-let give_up = close ~ko:"그만두기" ~en:"Cancel"
+let give_up = close ~ko:"취소" ~en:"Cancel"
 
 (* {1 Choosing a model} *)
 
 let no_context =
-  Say.make ~ko:"200k, 1M, 262144 처럼 적어 주세요." ~en:"Write it like 200k, 1M or 262144."
+  Say.make ~ko:"200k, 1M, 262144처럼 입력해 주세요." ~en:"Enter a value such as 200k, 1M, or 262144."
 
 let no_tools =
-  Say.make ~ko:"도구를 쓰는 모델인지 Tab으로 골라 주세요."
-    ~en:"Press Tab to say whether it uses tools."
+  Say.make ~ko:"도구 지원 여부를 Tab으로 선택해 주세요."
+    ~en:"Press Tab to choose whether this model supports tools."
 
 (* Saves what was chosen. [then_] is what is open after it. *)
 let choose settings (choice : Models_choice.t) ~then_ : act =
@@ -44,8 +44,8 @@ let saves settings (choice : Models_choice.t) =
   let ko, en =
     match choice.purpose with
     | Change _ | Describe _ -> ("저장", "Save")
-    | Add _ -> ("더하기", "Add")
-    | First_of _ -> ("만들기", "Make it")
+    | Add _ -> ("추가", "Add")
+    | First_of _ -> ("만들기", "Create")
     | Everywhere _ -> ("모두 바꾸기", "Replace all")
   in
   on ~key:Enter "Enter" ~ko ~en (choose settings choice ~then_:Fun.id)
@@ -91,7 +91,7 @@ let turns settings (choice : Models_choice.t) line =
     match Models_choice.values settings choice line with
     | [] -> []
     | _ :: _ ->
-        [ on ~key:Tab "Tab" ~ko:"보내는 값" ~en:"Sent along" (turn Models_choice.turn_values) ]
+        [ on ~key:Tab "Tab" ~ko:"요청 옵션" ~en:"Request options" (turn Models_choice.turn_values) ]
   in
   manners @ accounts @ values
 
@@ -136,13 +136,13 @@ let model settings (choice : Models_choice.t) =
       in
       let images =
         let turn by = change (Model (Models_choice.turn_images settings by choice)) in
-        pair "←→" ~ko:"그림" ~en:"Images" [ (Left, turn (-1)); (Right, turn 1) ]
+        pair "←→" ~ko:"이미지 읽기" ~en:"Images" [ (Left, turn (-1)); (Right, turn 1) ]
       in
       let back =
         match choice.purpose with
         | Describe _ -> give_up
         | Change _ | Add _ | First_of _ | Everywhere _ ->
-            on ~key:Escape "Esc" ~ko:"다른 모델 고르기" ~en:"Choose another model"
+            on ~key:Escape "Esc" ~ko:"다른 모델 선택" ~en:"Choose another model"
               (show (Model (Models_choice.stop_asking choice)))
       in
       List.concat
@@ -177,7 +177,7 @@ let keepers (settings : Wire_models.t)
           else marked @ [ keeper.name ]
         in
         let chosen = Models_pick.move Models_panel.keeper_name 1 finder.chosen items in
-        on ~key:Tab "Tab" ~ko:"여럿 고르기" ~en:"Choose several"
+        on ~key:Tab "Tab" ~ko:"복수 선택" ~en:"Select multiple"
           (change (Keepers { finder with subject = { order; marked }; chosen }))
       in
       List.concat
@@ -209,7 +209,7 @@ let orders settings (finder : Models_panel.orders_for Models_panel.finder) =
            saves ~ko:"여기로 옮기기" ~en:"Move here"
              (Put_keepers { keepers; order = order.name })
        | Users_go removed ->
-           saves ~ko:"여기로 옮기고 지우기" ~en:"Move here and remove"
+           saves ~ko:"여기로 옮기고 삭제" ~en:"Move here and delete"
              (Remove_order { order = removed; keepers_to = Some order.name }))
 
 (* {1 A menu and a value} *)
@@ -227,7 +227,7 @@ let menu settings row chosen =
   | None -> [ close ~ko:"닫기" ~en:"Close" ]
   | Some item ->
       [
-        on ~key:Enter "Enter" ~ko:"고르기" ~en:"Choose" (does settings item);
+        on ~key:Enter "Enter" ~ko:"선택" ~en:"Select" (does settings item);
         close ~ko:"닫기" ~en:"Close";
       ]
 
@@ -242,7 +242,7 @@ let value settings (value : Models_value.t) ~opened_with text =
   in
   let ko, en =
     match value with
-    | Name_of_new_order -> ("첫 모델 고르기", "Choose its first model")
+    | Name_of_new_order -> ("첫 모델 선택", "Choose first model")
     | Name_of_order _ | Context_of_order _ | Context_of_every_order
     | Label_of_account _ | Calls_of_account _ | Answer_of_job _ ->
         ("저장", "Save")

@@ -203,8 +203,8 @@ let voice_verify_cmd ~workspace_published =
           [ "agent" ]
           ~docv:"KEEPER"
           ~doc:
-            "Probe with the voice this keeper is mapped to, rather than the section \
-             default. A voice is resolved per keeper and per endpoint, so a mapping \
+            "Probe with the voice this Keeper is mapped to, rather than the section \
+             default. A voice is resolved per Keeper and per endpoint, so a mapping \
              that names a voice an endpoint does not have is only visible this way.")
   in
   let as_json =

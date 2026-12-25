@@ -86,12 +86,12 @@ let keeper_sandbox ~now
       ~fail:(fun { settle_failed_read } ->
         set ~retain_detail:(sandbox_read_can_retain err)
           (settle_failed_read Observed.unreported))
-      ~source:(Health.Source_sandbox keeper) ~ko:"키퍼 샌드박스 조회"
+      ~source:(Health.Source_sandbox keeper) ~ko:"Keeper 샌드박스 조회"
       ~en:"Keeper sandbox fetch" err m
   in
   let rejected ~retryable message =
     Update_reply_failure.rejected_read ~now ~source:(Health.Source_sandbox keeper)
-      ~summary:(Say.make ~ko:"키퍼 샌드박스 조회 실패" ~en:"Keeper sandbox unavailable")
+      ~summary:(Say.make ~ko:"Keeper 샌드박스 조회 실패" ~en:"Keeper sandbox unavailable")
       ~retryable
       ~fail:(fun failure ->
         set ~retain_detail:retryable
@@ -283,7 +283,7 @@ let workspace_children ~now
       ({ m with infra }, [])
   | Error err ->
       Update_reply_failure.err_reply ~now ~fail:Fun.id ~source:Health.Source_client_http
-        ~ko:"워크스페이스 트리 조회" ~en:"Workspace tree fetch" err m
+        ~ko:"작업 공간 트리 조회" ~en:"Workspace tree fetch" err m
 
 let workspace_files ~now
     ~(scope : Wire_infra.workspace_scope)
@@ -311,7 +311,7 @@ let workspace_files ~now
                      files_catalog = settle_failed_read x.code.files_catalog;
                    };
                })))
-        ~source:Health.Source_client_http ~ko:"워크스페이스 파일 목록 조회"
+        ~source:Health.Source_client_http ~ko:"작업 공간 파일 목록 조회"
         ~en:"Workspace files fetch" err m
 
 let workspace_search ~now

@@ -21,11 +21,11 @@ let length : usage_window -> Say.t option = function
       Some (Say.make ~ko:(Printf.sprintf "%d시간" hours) ~en:(Printf.sprintf "%d hours" hours))
   | Minutes minutes ->
       Some (Say.make ~ko:(Printf.sprintf "%d분" minutes) ~en:(Printf.sprintf "%d min" minutes))
-  | Five_hour_extra -> Some (Say.make ~ko:"5시간 추가 한도" ~en:"5-hour extra allowance")
-  | Seven_day_extra -> Some (Say.make ~ko:"7일 추가 한도" ~en:"7-day extra allowance")
+  | Five_hour_extra -> Some (Say.make ~ko:"5시간 추가 한도" ~en:"5-hour extra limit")
+  | Seven_day_extra -> Some (Say.make ~ko:"7일 추가 한도" ~en:"7-day extra limit")
   | Month -> Some (Say.make ~ko:"월간" ~en:"Month")
   | Whole_plan -> Some (Say.make ~ko:"구독 전체" ~en:"Whole plan")
-  | Current -> Some (Say.make ~ko:"현재 구간" ~en:"Current window")
+  | Current -> Some (Say.make ~ko:"현재 한도 주기" ~en:"Current window")
   | Key_credit -> Some (Say.make ~ko:"키 한도" ~en:"Key limit")
   | Key_spend -> Some (Say.make ~ko:"키 누적 사용액" ~en:"Key spend so far")
   | Session -> Some (Say.make ~ko:"세션 한도" ~en:"Session limit")
@@ -33,7 +33,7 @@ let length : usage_window -> Say.t option = function
   | Purchased_credit -> Some (Say.make ~ko:"구매한 크레딧" ~en:"Purchased credit")
   | Balance -> Some (Say.make ~ko:"잔액" ~en:"Balance")
   | Extra_credit -> Some (Say.make ~ko:"추가 사용 크레딧" ~en:"Extra usage credit")
-  | Free_requests -> Some (Say.make ~ko:"무료 모델 하루 요청" ~en:"Free model requests a day")
+  | Free_requests -> Some (Say.make ~ko:"무료 모델 일일 요청" ~en:"Daily free-model requests")
   | Tool_calls -> Some (Say.make ~ko:"도구 호출 한도" ~en:"Tool call limit")
   | Other_window -> None
 
@@ -71,20 +71,19 @@ let sentence ~clock = function
   | Balance { name; left } ->
       Say.make
         ~ko:(Printf.sprintf "%s %s 남았습니다." name.ko left)
-        ~en:(Printf.sprintf "%s: %s left." name.en left)
-  | Part { name; used; full_again } ->
+        ~en:(Printf.sprintf "%s: %s remaining." name.en left)
+  | Part { name; used; full_again } -> (
       let used = percent used in
-      let back =
-        match full_again with
-        | None -> Say.literal ""
-        | Some at ->
-            let at = Models_words.at clock at in
-            Say.make ~ko:(Printf.sprintf ", %s에 다시 찹니다" at.ko)
-              ~en:(", filled again " ^ at.en)
-      in
-      Say.make
-        ~ko:(Printf.sprintf "%s %d%% 씀%s." name.ko used back.ko)
-        ~en:(Printf.sprintf "%s: %d%% used%s." name.en used back.en)
+      match full_again with
+      | None ->
+          Say.make
+            ~ko:(Printf.sprintf "%s %d%% 사용했습니다." name.ko used)
+            ~en:(Printf.sprintf "%s: %d%% used." name.en used)
+      | Some at ->
+          let at = Models_words.at clock at in
+          Say.make
+            ~ko:(Printf.sprintf "%s %d%% 사용했습니다 (%s 초기화)." name.ko used at.ko)
+            ~en:(Printf.sprintf "%s: %d%% used (resets %s)." name.en used at.en))
 
 let heard ~clock (account : account) =
   let is_said (usage : usage) =
@@ -103,11 +102,11 @@ let heard ~clock (account : account) =
   in
   let says ((at : Say.t), usages) =
     if List.compare_lengths usages said = 0 then
-      Say.make ~ko:(at.ko ^ "에 들은 값") ~en:("Heard " ^ at.en)
+      Say.make ~ko:(at.ko ^ " 기준") ~en:("As of " ^ at.en)
     else
       let names = Say.concat ~sep:", " (List.map name usages) in
       Say.make
-        ~ko:(Printf.sprintf "%s에 들은 값: %s" at.ko names.ko)
-        ~en:(Printf.sprintf "Heard %s: %s" at.en names.en)
+        ~ko:(Printf.sprintf "%s 기준: %s" at.ko names.ko)
+        ~en:(Printf.sprintf "As of %s: %s" at.en names.en)
   in
   List.map says (by_time (List.filter is_earlier said))

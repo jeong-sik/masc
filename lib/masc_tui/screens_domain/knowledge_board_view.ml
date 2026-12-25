@@ -925,7 +925,7 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         | Say.Lang_en -> "Signal Threads · " ^ n_s
       else
         match lang with
-        | Say.Lang_ko -> "전체 보드 · " ^ n_s ^ "건"
+        | Say.Lang_ko -> "전체 Board · " ^ n_s ^ "건"
         | Say.Lang_en -> "All Board · " ^ n_s
     in
     let has_expandable_chain =
@@ -1261,7 +1261,7 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
        | Observed.Value _ ->
            H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp feed_rect) ~theme
              (Say.resolve lang
-                (Say.make ~ko:"조건에 맞는 보드 글이 없습니다"
+                (Say.make ~ko:"조건에 맞는 Board 글이 없습니다"
                    ~en:"No board posts match the current filter"))
        | ( Observed.Loading _
          | Observed.Absent

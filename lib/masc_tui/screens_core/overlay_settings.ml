@@ -11,10 +11,10 @@ let compact_settings_tab_label ~(lang : Say.lang) ~compact tab =
   else
     match tab with
     | Nav.Settings_general_ui -> Say.resolve lang (Say.make ~ko:"일반·UI" ~en:"General")
-    | Nav.Settings_keepers_companies -> Say.resolve lang (Say.make ~ko:"키퍼·조직" ~en:"Keepers")
+    | Nav.Settings_keepers_companies -> Say.resolve lang (Say.make ~ko:"Keeper·조직" ~en:"Keepers")
     | Nav.Settings_sandbox_ssh -> Say.resolve lang (Say.make ~ko:"샌드박스" ~en:"Sandbox")
     | Nav.Settings_voice_integrations -> Say.resolve lang (Say.make ~ko:"음성·연동" ~en:"Voice")
-    | Nav.Settings_board_memory_candle -> Say.resolve lang (Say.make ~ko:"기억·캔들" ~en:"Memory")
+    | Nav.Settings_board_memory_candle -> Say.resolve lang (Say.make ~ko:"기억·Candle" ~en:"Memory")
 
 let settings_tab_number = function
   | Nav.Settings_general_ui -> 1
@@ -1369,23 +1369,23 @@ let render_settings_inspector_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
               ( Typography.anchor ~bg:kbg theme
               , Say.resolve lang
                   (Say.make
-                     ~ko:(Printf.sprintf "새 키퍼 이름: %s_  [Enter] 확정 · [Esc] 취소"
+                     ~ko:(Printf.sprintf "새 Keeper 이름: %s_  [Enter] 확정 · [Esc] 취소"
                             model.config.editing_buffer)
-                     ~en:(Printf.sprintf "New keeper name: %s_  [Enter] Confirm · [Esc] Cancel"
+                     ~en:(Printf.sprintf "New Keeper name: %s_  [Enter] Confirm · [Esc] Cancel"
                             model.config.editing_buffer)) )
             else if String.equal (String.trim model.config.new_keeper_name) "" then
               ( Typography.status ~bg:kbg ~bold:true theme Theme.Status_attention
               , Say.resolve lang
                   (Say.make
-                     ~ko:"△ 새 키퍼 이름 미지정 — [n] 키로 이름을 입력하세요"
-                     ~en:"△ New keeper name unset — press [n] to enter name") )
+                     ~ko:"△ 새 Keeper 이름 미지정 — [n] 키로 이름을 입력하세요"
+                     ~en:"△ New Keeper name unset — press [n] to enter name") )
             else
               ( Typography.status ~bg:kbg ~bold:true theme Theme.Status_ok
               , Say.resolve lang
                   (Say.make
-                     ~ko:(Printf.sprintf "✓ 새 키퍼: %s  ([n] 변경 · [d] 검증 · [Ctrl+S] 생성)"
+                     ~ko:(Printf.sprintf "✓ 새 Keeper: %s  ([n] 변경 · [d] 검증 · [Ctrl+S] 생성)"
                             model.config.new_keeper_name)
-                     ~en:(Printf.sprintf "✓ New keeper: %s  ([n] Rename · [d] Diff · [Ctrl+S] Create)"
+                     ~en:(Printf.sprintf "✓ New Keeper: %s  ([n] Rename · [d] Diff · [Ctrl+S] Create)"
                             model.config.new_keeper_name)) )
           in
           ignore

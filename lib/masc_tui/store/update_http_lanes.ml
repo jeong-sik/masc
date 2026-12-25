@@ -188,7 +188,7 @@ let lane_addons ~now
                 (on_runtime (fun (x : Runtime_state.t) ->
                    { x with lane_addons = settle_failed_read x.lane_addons })))
             ~source:(Health.Source_runtime "lane_addons")
-            ~ko:"애드온 레인 조회" ~en:"Lane addons fetch" err m)
+            ~ko:"Add-on Lane 조회" ~en:"Lane Add-ons fetch" err m)
 
 let lane_addon_asks ~now
     (result : (Wire_lane_addons.lane_addon_ask_row list, Msg.http_error) result) (m : Model.t) =
@@ -223,7 +223,7 @@ let lane_addon_asks ~now
                      lane_addon_asks = settle_failed_read x.lane_addon_asks;
                    })))
             ~source:(Health.Source_runtime "lane_addon_asks")
-            ~ko:"애드온 질문 목록 조회" ~en:"Lane addon asks fetch" err m)
+            ~ko:"Add-on 질문 목록 조회" ~en:"Lane Add-on asks fetch" err m)
 
 let lane_addon_ask_answer ~now ~declaration_id ~ask_id
     (result : (unit, Msg.http_error) result) (m : Model.t) =
@@ -255,7 +255,7 @@ let lane_addon_ask_answer ~now ~declaration_id ~ask_id
       let next =
         { m with nav; ask_modal }
         |> Model.with_toast ~now ~level:Model.Toast_success
-             (Say.make ~ko:"애드온 질문 응답이 기록되었습니다"
+             (Say.make ~ko:"Add-on 질문 응답이 기록되었습니다"
                 ~en:"Lane addon ask answered")
       in
       ( next
@@ -284,7 +284,7 @@ let lane_addon_ask_answer ~now ~declaration_id ~ask_id
       in
       let next, cmds =
         Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "lane_addon_asks")
-          ~context:(Say.make ~ko:"애드온 질문 응답" ~en:"Lane addon ask answer")
+          ~context:(Say.make ~ko:"Add-on 질문 응답" ~en:"Lane Add-on ask answer")
           err { m with ask_modal }
       in
       ( Model.with_toast ~now ~level:Model.Toast_error
@@ -324,8 +324,8 @@ let addon_package_catalog ~now
                  addon_package_catalog =
                    settle_failed_read x.addon_package_catalog;
                })))
-        ~source:Health.Source_client_http ~ko:"애드온 패키지 카탈로그 조회"
-        ~en:"Addon package catalog fetch" err m
+        ~source:Health.Source_client_http ~ko:"Add-on 패키지 카탈로그 조회"
+        ~en:"Add-on package catalog fetch" err m
 
 let addon_package_preview ~now ~manifest_path
     (result : (Wire_lane_addon_packages.addon_package_preview, Msg.http_error) result) (m : Model.t) =
@@ -344,7 +344,7 @@ let addon_package_preview ~now ~manifest_path
       match err with
       | Msg.Workspace_mismatch _ ->
           Update_reply_failure.err_reply ~now ~fail:Fun.id ~source:Health.Source_client_http
-            ~ko:"애드온 패키지 미리보기 조회" ~en:"Addon package preview fetch"
+            ~ko:"Add-on 패키지 미리보기 조회" ~en:"Add-on package preview fetch"
             err m
       | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
           if not (addon_preview_matches_active m manifest_path) then (m, [])
@@ -358,8 +358,8 @@ let addon_package_preview ~now ~manifest_path
                        addon_package_preview =
                          settle_failed_read x.addon_package_preview;
                      })))
-              ~source:Health.Source_client_http ~ko:"애드온 패키지 미리보기 조회"
-              ~en:"Addon package preview fetch" err m)
+              ~source:Health.Source_client_http ~ko:"Add-on 패키지 미리보기 조회"
+              ~en:"Add-on package preview fetch" err m)
 
 let connector_names ~now ~connector ~(scope : Wire_connectors.connector_name_scope)
     (result : (Wire_connectors.connector_names_page, Msg.http_error) result) (m : Model.t) =
@@ -449,7 +449,7 @@ let lane_addon_declaration ~now ~source_path
       let next, cmds =
         Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "addons")
           ~context:
-            (Say.make ~ko:("애드온 선언 읽기: " ^ source_path)
+            (Say.make ~ko:("Add-on 선언 읽기: " ^ source_path)
                ~en:("Read addon declaration: " ^ source_path))
           err { m with runtime }
       in
@@ -467,9 +467,9 @@ let lane_addon_action_status ~now
       let toast =
         Say.make
           ~ko:
-            (Printf.sprintf "애드온 액션 상태: %s [%s]" recp.request_id recp.state)
+            (Printf.sprintf "Add-on 액션 상태: %s [%s]" recp.request_id recp.state)
           ~en:
-            (Printf.sprintf "Addon action status: %s [%s]" recp.request_id
+            (Printf.sprintf "Add-on action status: %s [%s]" recp.request_id
                recp.state)
       in
       ( { m with runtime }
@@ -479,7 +479,7 @@ let lane_addon_action_status ~now
       let next, cmds =
         Update_incident.record_http_incident ~now ~source:Health.Source_client_http
           ~context:
-            (Say.make ~ko:"애드온 액션 상태 조회" ~en:"Addon action status")
+            (Say.make ~ko:"Add-on 액션 상태 조회" ~en:"Add-on action status")
           err m
       in
       ( Model.with_toast ~now ~level:Model.Toast_error
@@ -493,8 +493,8 @@ let lane_addon_slice ~now
       let runtime = Runtime_addons_store.apply_addon_slice ~observed_at:now sl m.runtime in
       let toast =
         Say.make
-          ~ko:(Printf.sprintf "애드온 슬라이스 로드 (%d행)" sl.row_count)
-          ~en:(Printf.sprintf "Addon slice loaded (%d rows)" sl.row_count)
+          ~ko:(Printf.sprintf "Add-on 슬라이스 로드 (%d행)" sl.row_count)
+          ~en:(Printf.sprintf "Add-on slice loaded (%d rows)" sl.row_count)
       in
       ({ m with runtime } |> Model.with_toast ~now ~level:Model.Toast_info toast, [])
   | Error err ->
@@ -503,8 +503,8 @@ let lane_addon_slice ~now
           (fun { settle_failed_read } ->
             (on_runtime (fun (x : Runtime_state.t) ->
                { x with addon_slice = settle_failed_read x.addon_slice })))
-        ~source:(Health.Source_runtime "addons") ~ko:"애드온 슬라이스 조회"
-        ~en:"Addon slice fetch" err m
+        ~source:(Health.Source_runtime "addons") ~ko:"Add-on 슬라이스 조회"
+        ~en:"Add-on slice fetch" err m
 
 let lane_addon_mutation ~now ~(label : Say.t) ~refresh_addons
     (result : (unit, Msg.http_error) result) (m : Model.t) =
@@ -547,10 +547,10 @@ let lane_addon_operator ~now ~instance_id ~mode_label
       let toast =
         Say.make
           ~ko:
-            (Printf.sprintf "애드온 운영자 %s (%s): %s" mode_label instance_id
+            (Printf.sprintf "Add-on 운영자 %s (%s): %s" mode_label instance_id
                preview)
           ~en:
-            (Printf.sprintf "Addon operator %s (%s): %s" mode_label instance_id
+            (Printf.sprintf "Add-on operator %s (%s): %s" mode_label instance_id
                preview)
       in
       ( { m with runtime } |> Model.with_toast ~now ~level:Model.Toast_success toast
@@ -560,8 +560,8 @@ let lane_addon_operator ~now ~instance_id ~mode_label
         Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "addons")
           ~context:
             (Say.make
-               ~ko:(Printf.sprintf "애드온 운영자 %s: %s" mode_label instance_id)
-               ~en:(Printf.sprintf "Addon operator %s: %s" mode_label instance_id))
+               ~ko:(Printf.sprintf "Add-on 운영자 %s: %s" mode_label instance_id)
+               ~en:(Printf.sprintf "Add-on operator %s: %s" mode_label instance_id))
           err m
       in
       ( Model.with_toast ~now ~level:Model.Toast_error

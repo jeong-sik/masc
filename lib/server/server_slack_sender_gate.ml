@@ -22,7 +22,7 @@ type _ verdict =
 
 let mention slack_user_id = "<@" ^ Authz_types.Slack_user_id.to_string slack_user_id ^ ">"
 
-let answers_only_the_allowed = "이 Keeper는 허락받은 사람에게만 답해요."
+let answers_only_the_allowed = "이 Keeper는 허락받은 사람에게만 답합니다."
 
 type asked =
   { givers : Access.givers
@@ -75,12 +75,12 @@ let notice_text = function
   | Linked_by_code { person; link_id = _ } ->
     "이 Slack 계정을 MASC 사용자 "
     ^ Authz_types.User_id.to_string person
-    ^ "에 연결했어요. Keeper와 대화하려면 해당 Keeper의 주인 인증 또는 손님 초대가 필요해요."
+    ^ "에 연결했습니다. Keeper와 대화하려면 해당 Keeper의 주인 인증 또는 손님 초대가 필요합니다."
   | Owner_by_code { person; link_id = _ } ->
     "이 Slack 계정을 MASC 사용자 "
     ^ Authz_types.User_id.to_string person
-    ^ "의 계정으로 이 Keeper의 주인에 등록했어요. 이제 하고 싶은 말을 보내 주세요."
-  | Guest_by_code _ -> "이 Keeper의 손님이 됐어요. 이제 하고 싶은 말을 보내 주세요."
+    ^ "의 계정으로 이 Keeper의 주인에 등록했습니다. 이제 하고 싶은 말을 보내 주세요."
+  | Guest_by_code _ -> "이 Keeper의 손님이 되었습니다. 이제 하고 싶은 말을 보내 주세요."
 ;;
 
 let notice_current ~keeper_name ~app_workspace ~sender_team_id ~user_id = function
@@ -125,35 +125,35 @@ let notice_current ~keeper_name ~app_workspace ~sender_team_id ~user_id = functi
      | Access.No_access_environment | Access.Wrong_installation -> false)
 ;;
 
-let code_link_failed_notice = "연결하지 못했어요. masc 대시보드에서 새 코드를 받아 다시 보내 주세요."
+let code_link_failed_notice = "연결하지 못했습니다. MASC 대시보드에서 새 코드를 받아 다시 보내 주세요."
 
 let owner_code_failed_notice =
-  "주인으로 등록하지 못했어요. masc 대시보드에서 새 코드를 받아 다시 보내 주세요."
+  "주인으로 등록하지 못했습니다. MASC 대시보드에서 새 코드를 받아 다시 보내 주세요."
 ;;
 
 (* The code was spent, so a retry needs a new one. What a new code cannot
    change is said instead. *)
 let owner_not_registered_notice error =
   let module Failure = Slack_link_failure in
-  let with_a_new_code sentence = sentence ^ " 그다음 masc 대시보드에서 새 코드를 받아 보내 주세요." in
+  let with_a_new_code sentence = sentence ^ " 그다음 MASC 대시보드에서 새 코드를 받아 보내 주세요." in
   match Failure.of_callback_error error with
   | Failure.Not_allowed ->
-    "주인으로 등록하지 못했어요. 이 Keeper에 주인을 등록한 적이 있으면 그때의 MASC 사용자와 Slack 계정으로만 다시 \
-     등록할 수 있어요. 처음 등록하는 거라면 코드를 받은 사람이 이 Keeper를 관리하는지 확인해 주세요."
+    "주인으로 등록하지 못했습니다. 이 Keeper에 주인을 등록한 적이 있으면 그때의 MASC 사용자와 Slack 계정으로만 다시 \
+     등록할 수 있습니다. 처음 등록하는 경우라면 코드를 받은 사람이 이 Keeper를 관리하는지 확인해 주세요."
   | Failure.Already_linked ->
     with_a_new_code
-      "주인으로 등록하지 못했어요. 이 Slack 계정은 이미 MASC 계정에 연결돼 있어요. 다른 사람의 MASC 계정이면 그 사람이 \
+      "주인으로 등록하지 못했습니다. 이 Slack 계정은 이미 MASC 계정에 연결되어 있습니다. 다른 사람의 MASC 계정이면 그 사람이 \
        계정 설정에서 연결을 먼저 끊어 주세요."
   | Failure.Signed_out ->
-    "주인으로 등록하지 못했어요. 코드를 받은 로그인이 끝났어요. masc 대시보드에 로그인한 상태로 새 코드를 받아 보내 주세요."
+    "주인으로 등록하지 못했습니다. 코드를 받은 로그인이 끝났습니다. MASC 대시보드에 로그인한 상태로 새 코드를 받아 보내 주세요."
   | Failure.Keeper_app_unavailable ->
-    with_a_new_code "주인으로 등록하지 못했어요. 이 Keeper의 Slack 앱 연결을 먼저 확인해 주세요."
+    with_a_new_code "주인으로 등록하지 못했습니다. 이 Keeper의 Slack 앱 연결을 먼저 확인해 주세요."
   | Failure.Unlink_pending ->
     with_a_new_code
-      "주인으로 등록하지 못했어요. 이 Slack 계정의 연결 끊기가 아직 끝나지 않았어요. 연결했던 사람이 계정 설정에서 먼저 \
+      "주인으로 등록하지 못했습니다. 이 Slack 계정의 연결 끊기가 아직 끝나지 않았습니다. 연결했던 사람이 계정 설정에서 먼저 \
        마쳐 주세요."
   | Failure.Unavailable ->
-    "주인으로 등록하지 못했어요. 지금은 서버가 등록을 받을 수 없어요. 잠시 뒤에 masc 대시보드에서 새 코드를 받아 보내 주세요."
+    "주인으로 등록하지 못했습니다. 지금은 서버가 등록을 받을 수 없습니다. 잠시 뒤에 MASC 대시보드에서 새 코드를 받아 보내 주세요."
   | Failure.Bad_request | Failure.Workspace_differs | Failure.Not_finished | Failure.Another_person
   | Failure.Several_sessions | Failure.Not_configured | Failure.Keeper_login_unavailable
   | Failure.Not_found | Failure.Internal_error | Failure.Bad_gateway ->
@@ -161,10 +161,10 @@ let owner_not_registered_notice error =
 ;;
 
 let guest_code_failed_notice =
-  "손님이 되지 못했어요. 코드를 준 분에게 새 코드를 받아 다시 보내 주세요."
+  "손님이 되지 못했습니다. 코드를 준 분에게 새 코드를 받아 다시 보내 주세요."
 ;;
 
-let not_allowed_notice = "이 Slack 계정에 연결된 masc 계정은 이 Keeper와 대화할 수 없습니다."
+let not_allowed_notice = "이 Slack 계정에 연결된 MASC 계정은 이 Keeper와 대화할 수 없습니다."
 
 (* The notice is made only for the turn path, so whom to ask is looked up
    only for a writer who is told. *)
@@ -548,7 +548,7 @@ let unspent_notice ~place (decision : Access.decision) code =
     | Access.Channel _ when (match code with
                              | Alone Owner | Embedded Owner -> true
                              | Alone (Link | Guest) | Embedded (Link | Guest) -> false) ->
-      "채널에 올린 주인 등록 코드는 다른 사람도 볼 수 있어서 더는 쓸 수 없어요. MASC에서 새 코드를 받아 이 앱의 DM으로 보내 주세요."
+      "채널에 올린 주인 등록 코드는 다른 사람도 볼 수 있어서 더는 쓸 수 없습니다. MASC에서 새 코드를 받아 이 앱의 DM으로 보내 주세요."
     | Access.Channel _ -> "코드는 채널에 올리지 말고 이 앱의 DM으로 보내 주세요."
     | Access.Direct_message _ ->
       match code with
@@ -557,27 +557,27 @@ let unspent_notice ~place (decision : Access.decision) code =
         (match decision with
          | Linked_and_allowed _ | Guest { linked = true; _ } | Guest_refused { linked = true; _ }
          | Linked_not_allowed (Keeper_refuses _ | Lacks_turn_permission _) ->
-           "이 Slack 계정은 이미 MASC에 연결돼 있어요."
+           "이 Slack 계정은 이미 MASC에 연결되어 있습니다."
          | Linked_not_allowed (Link_revocation_pending | Principal_inactive _
                                | Principal_revocation_pending _)
          | Test_operator | No_access_environment | Wrong_installation | Zone_uncertain _ ->
-           "지금은 연결 상태를 확인할 수 없어요. MASC에서 계정 상태를 확인해 주세요."
+           "지금은 연결 상태를 확인할 수 없습니다. MASC에서 계정 상태를 확인해 주세요."
          | Guest { linked = false; _ } | Guest_refused { linked = false; _ } | Not_linked ->
-           "이 연결 코드를 확인하지 못했어요. MASC에서 연결 상태와 코드의 유효 시간을 확인해 주세요.")
+           "이 연결 코드를 확인하지 못했습니다. MASC에서 연결 상태와 코드의 유효 시간을 확인해 주세요.")
       | Alone Owner ->
         (match decision with
-         | Linked_and_allowed _ -> "이미 이 Keeper의 주인이에요."
+         | Linked_and_allowed _ -> "이미 이 Keeper의 주인입니다."
          | Test_operator | No_access_environment | Wrong_installation | Zone_uncertain _
          | Linked_not_allowed _ | Guest _ | Guest_refused _ | Not_linked ->
-           "이 주인 등록 코드를 확인하지 못했어요. 코드를 만든 Keeper의 앱에, 그 앱을 설치한 워크스페이스의 계정으로 보냈는지 확인해 주세요. \
+           "이 주인 등록 코드를 확인하지 못했습니다. 코드를 만든 Keeper의 앱에, 그 앱을 설치한 워크스페이스의 계정으로 보냈는지 확인해 주세요. \
             맞다면 MASC에서 새 코드를 받아 주세요.")
       | Alone Guest ->
         (match decision with
-         | Guest _ -> "이미 이 Keeper의 손님이에요."
-         | Linked_and_allowed _ -> "이미 이 Keeper와 대화할 수 있어요."
+         | Guest _ -> "이미 이 Keeper의 손님입니다."
+         | Linked_and_allowed _ -> "이미 이 Keeper와 대화할 수 있습니다."
          | Test_operator | No_access_environment | Wrong_installation | Zone_uncertain _
          | Linked_not_allowed _ | Guest_refused _ | Not_linked ->
-           "이 초대를 확인하지 못했어요. 초대한 분에게 앱과 초대 상태를 확인해 주세요.")
+           "이 초대를 확인하지 못했습니다. 초대한 분에게 앱과 초대 상태를 확인해 주세요.")
   in
   reason, notice
 ;;
@@ -755,7 +755,7 @@ let judge_presser ~keeper_name ~user_team_id ~user_id =
 
 let approval_refusal_notice = function
   | Slack_tool_approval.Not_an_operator_keeper ->
-    "Slack에서는 Operator Keeper의 도구 승인만 받습니다. 대시보드 또는 TUI에서 승인해 주세요."
+    "Slack에서는 운영 Keeper의 도구 승인만 받습니다. 대시보드 또는 TUI에서 승인해 주세요."
   | Slack_tool_approval.Presser_not_allowed (_ : string) ->
     "이 도구 승인 요청은 이 Keeper에 주인으로 등록한 Slack 계정만 응답할 수 있습니다. 대시보드 또는 TUI에서 승인해 주세요."
   | Slack_tool_approval.No_clicking_user -> "Slack 사용자 정보를 확인할 수 없습니다."

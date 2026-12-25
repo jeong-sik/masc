@@ -10,7 +10,7 @@ let writer_state_badge = function
   | Wire_world_memory.Writer_open ->
       (Glyph.Live_healthy, Theme.Status_ok, Say.make ~ko:"기록 가능" ~en:"Open")
   | Wire_world_memory.Writer_idle ->
-      (Glyph.Live_idle, Theme.Status_ok, Say.make ~ko:"유휴" ~en:"Idle")
+      (Glyph.Live_idle, Theme.Status_ok, Say.make ~ko:"대기 중" ~en:"Idle")
   | Wire_world_memory.Writer_asking ->
       (Glyph.Action_required, Theme.Status_attention, Say.make ~ko:"질문 중" ~en:"Asking")
   | Wire_world_memory.Writer_resting ->
@@ -163,7 +163,7 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
       if footer_h >= 2 && not (Rect.is_empty writer_c) then begin
         Card.draw_hairline ~pad_x:0 ~bg
           ~label:
-            (Ops_common.say model ~ko:"사서 라이터 · 복구 액션"
+            (Ops_common.say model ~ko:"사서 기록기 · 복구 작업"
                ~en:"Librarian Writer & Recovery")
           grid ~rect:writer_c ~y:writer_c.y ~theme;
         let py = writer_c.y + 1 in

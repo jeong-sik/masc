@@ -83,10 +83,10 @@ let draw_kpi_strip ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       match spend_bd.source with
       | Runtime_spend_store.Spend_provider_24h ->
           Say.resolve lang
-            (Say.make ~ko:"24h 프로바이더 지출" ~en:"24h Provider Spend")
+            (Say.make ~ko:"24h 제공자 지출" ~en:"24h Provider Spend")
       | Runtime_spend_store.Spend_keeper_turns_24h ->
           Say.resolve lang
-            (Say.make ~ko:"24h 키퍼 귀속 지출" ~en:"24h Keeper Spend")
+            (Say.make ~ko:"24h Keeper 귀속 지출" ~en:"24h Keeper Spend")
       | Runtime_spend_store.Spend_unreported ->
           Say.resolve lang (Say.make ~ko:"24h 총 지출" ~en:"24h Total Spend")
     in
@@ -97,12 +97,12 @@ let draw_kpi_strip ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       with
       | Runtime_spend_store.Spend_provider_24h, Some kp_usd ->
           Printf.sprintf "%s %s"
-            (Say.resolve lang (Say.make ~ko:"키퍼" ~en:"Kp"))
+            (Say.resolve lang (Say.make ~ko:"Keeper" ~en:"Kp"))
             (Format_val.format_value Format_val.Usd kp_usd)
       | Runtime_spend_store.Spend_provider_24h, None ->
-          Say.resolve lang (Say.make ~ko:"프로바이더" ~en:"Provider")
+          Say.resolve lang (Say.make ~ko:"제공자" ~en:"Provider")
       | Runtime_spend_store.Spend_keeper_turns_24h, _ ->
-          Say.resolve lang (Say.make ~ko:"키퍼 귀속" ~en:"Keeper-only")
+          Say.resolve lang (Say.make ~ko:"Keeper 귀속" ~en:"Keeper-only")
       | Runtime_spend_store.Spend_unreported, _ -> "24h"
     in
     let calls_val, calls_sub =
@@ -172,7 +172,7 @@ let draw_kpi_strip ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         ( Printf.sprintf "%d %s · %d %s" models_n
             (Say.resolve lang (Say.make ~ko:"모델" ~en:"mdl"))
             keepers_n
-            (Say.resolve lang (Say.make ~ko:"키퍼" ~en:"kp"))
+            (Say.resolve lang (Say.make ~ko:"Keeper" ~en:"kp"))
         , if cos > 0 then
             Say.resolve lang
               (Say.make ~ko:(Printf.sprintf "%d 조직" cos)
@@ -191,7 +191,7 @@ let draw_kpi_strip ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           ~label:(Say.resolve lang (Say.make ~ko:"24h 호출 · p95" ~en:"24h Calls & p95"))
           ~value:calls_val ~val_style:(H.anchor_style ~theme ()) ~sub:calls_sub ();
         draw_cell 3 c3
-          ~label:(Say.resolve lang (Say.make ~ko:"활성 모델 · 키퍼" ~en:"Models & Keepers"))
+          ~label:(Say.resolve lang (Say.make ~ko:"활성 모델 · Keeper" ~en:"Models & Keepers"))
           ~value:active_val ~val_style:(H.anchor_style ~theme ()) ~sub:active_sub ()
     | _ -> ()
 
@@ -558,13 +558,13 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
     if group_count > 0 then
       Say.resolve lang
         (Say.make
-           ~ko:(Printf.sprintf "%d개 조직 · 키퍼별 비용 효율" group_count)
+           ~ko:(Printf.sprintf "%d개 조직 · Keeper별 비용 효율" group_count)
            ~en:
              (Printf.sprintf "%d Groups & Per-Keeper Cost Efficiency"
                 group_count))
     else
       Say.resolve lang
-        (Say.make ~ko:"조직 · 키퍼별 비용 효율"
+        (Say.make ~ko:"조직 · Keeper별 비용 효율"
            ~en:"Groups & Per-Keeper Cost Efficiency")
   in
   let monthly_subtitle ~month ~days_covered =
@@ -612,7 +612,7 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
           H.make_badge ~tone:Theme.Status_active
             (Say.resolve lang
                (Say.make
-                  ~ko:(Printf.sprintf "%dh 키퍼 귀속" hrs)
+                  ~ko:(Printf.sprintf "%dh Keeper 귀속" hrs)
                   ~en:(Printf.sprintf "%dh Keeper-Attributed" hrs)))
         in
         (Some badge, groups_subtitle)
@@ -623,7 +623,7 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
       (H.card_spec ~focused:(Pane_focus.body_has_focus model) ?badge:tbl_badge
          ~subtitle:tbl_subtitle
          (Say.resolve lang
-            (Say.make ~ko:"회사 · 키퍼별 비용 효율 표"
+            (Say.make ~ko:"조직 · Keeper별 비용 효율 표"
                ~en:"Company & Keeper Cost Efficiency")))
   in
   if not (Rect.is_empty tbl_inner) then begin
@@ -649,7 +649,7 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
         [
           {
             id = "entity";
-            header = Say.make ~ko:"회사 / 키퍼" ~en:"Company / Keeper";
+            header = Say.make ~ko:"조직 / Keeper" ~en:"Organization / Keeper";
             priority = 0;
             min_width = 18;
             max_width = None;

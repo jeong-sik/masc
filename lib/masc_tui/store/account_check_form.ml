@@ -19,18 +19,18 @@ let to_choose = function
   | Account_store.Offer [] ->
       Error
         (Say.make
-           ~ko:"이 서비스의 모델 가운데 이 계정으로 부를 수 있는 것이 없습니다"
-           ~en:"None of the models of this service can be called with this account")
+           ~ko:"이 제공자의 모델 중 이 계정으로 호출할 수 있는 모델이 없습니다."
+           ~en:"No models from this provider can be called with this account.")
   | Account_store.Offer_no_service ->
       Error
         (Say.make
-           ~ko:"이 계정의 서비스가 이 서버의 설정에서 빠졌습니다"
-           ~en:"The service of this account is no longer set up on this server")
+           ~ko:"이 계정의 제공자가 서버 설정에 없습니다."
+           ~en:"This account's provider is no longer configured on this server.")
   | Account_store.Offer_unread ->
       Error
         (Say.make
-           ~ko:"이 서비스의 모델을 읽지 못했습니다. 계정 화면에서 [r]로 다시 읽으세요"
-           ~en:"The models of this service are not read. Press [r] on the account screen to read them")
+           ~ko:"이 제공자의 모델 목록을 불러오지 못했습니다. 계정 화면에서 [r]로 다시 불러오세요."
+           ~en:"Could not load models for this provider. Press [r] on the Account screen to reload.")
 
 let find ~models name =
   List.find_opt
@@ -50,8 +50,8 @@ let effort_label (entry : Wire_account.person_model) efforts =
         ~en:(Printf.sprintf "Effort (%s)" list)
   | None ->
       Say.make
-        ~ko:(Printf.sprintf "추론 강도 — 이 모델이 받는지 확인되지 않았습니다 (%s)" list)
-        ~en:(Printf.sprintf "Effort — nobody says which ones this model takes (%s)" list)
+        ~ko:(Printf.sprintf "추론 강도 — 이 모델의 지원 여부가 확인되지 않았습니다 (%s)" list)
+        ~en:(Printf.sprintf "Reasoning effort — support unverified for this model (%s)" list)
 
 let field ~key ~label ~required value : Model.modal_form_field =
   { key; label; value; required; secret = false }
@@ -66,7 +66,7 @@ let fields ~models name =
     if entry.thinking_switch then
       [
         field ~key:thinking_key
-          ~label:(Say.make ~ko:"생각하기 (on · off)" ~en:"Thinking (on · off)")
+          ~label:(Say.make ~ko:"사고 모드 (on · off)" ~en:"Thinking (on · off)")
           ~required:false up_to_service;
       ]
     else []
@@ -103,11 +103,11 @@ let chosen ~models modal =
   let thinking = Modal_form.modal_field_value ~key:thinking_key modal in
   let not_offered ~ko ~en = Error (Say.make ~ko ~en) in
   if Option.is_none (find ~models model) then
-    not_offered ~ko:"모델은 [←→]로 고르세요" ~en:"Choose the model with [←→]"
+    not_offered ~ko:"모델은 [←→]로 선택하세요." ~en:"Select the model with [←→]."
   else if not (List.mem effort (choices ~models ~key:effort_key modal)) then
-    not_offered ~ko:"추론 강도는 [←→]로 고르세요" ~en:"Choose the effort with [←→]"
+    not_offered ~ko:"추론 강도는 [←→]로 선택하세요." ~en:"Select reasoning effort with [←→]."
   else if not (List.mem thinking (choices ~models ~key:thinking_key modal)) then
-    not_offered ~ko:"생각하기는 [←→]로 고르세요" ~en:"Choose thinking with [←→]"
+    not_offered ~ko:"사고 모드는 [←→]로 선택하세요." ~en:"Select thinking mode with [←→]."
   else
     Ok
       {

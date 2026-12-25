@@ -60,7 +60,7 @@ let choosing view connections (choosing : Models_connect.choosing) =
   let foot =
     match Models_connect.current connections choosing with
     | None ->
-        [ Models_sentence.urgent ~ko:"맞는 서비스가 없습니다." ~en:"No service matches." ]
+        [ Models_sentence.urgent ~ko:"일치하는 제공자가 없습니다." ~en:"No provider matches." ]
     | Some item ->
         Models_connect.next view.settings connections choosing item
         |> Words.about view.settings item
@@ -70,7 +70,7 @@ let choosing view connections (choosing : Models_connect.choosing) =
     head =
       [
         title view (Say.make ~ko:"모델 계정 연결" ~en:"Connect a model account");
-        written view ~hint:(say view ~ko:"서비스 이름" ~en:"Service name") choosing.query;
+        written view ~hint:(say view ~ko:"제공자 이름" ~en:"Provider name") choosing.query;
       ];
     items;
     cursor = Some cursor;

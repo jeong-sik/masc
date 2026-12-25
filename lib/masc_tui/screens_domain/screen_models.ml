@@ -301,21 +301,21 @@ let draw grid ~rect look (store : Models_store.t) =
         words_alone grid ~rect look
           [
             ( Faint
-            , Say.make ~ko:"모델 설정을 읽는 중입니다." ~en:"Reading the model settings." );
+            , Say.make ~ko:"모델 설정을 불러오는 중입니다." ~en:"Loading model settings." );
           ]
     | Absent ->
         words_alone grid ~rect look
           [
             ( Resting
-            , Say.make ~ko:"모델 설정을 읽지 못했습니다." ~en:"Could not read the model settings." );
+            , Say.make ~ko:"모델 설정을 불러오지 못했습니다." ~en:"Failed to load model settings." );
           ]
     | Failed { reason; _ } ->
         words_alone grid ~rect look
           [
             ( Resting
-            , Say.make ~ko:"모델 설정을 읽지 못했습니다." ~en:"Could not read the model settings." );
+            , Say.make ~ko:"모델 설정을 불러오지 못했습니다." ~en:"Failed to load model settings." );
             (Soft, Say.literal reason);
             (Plain, Say.literal "");
-            (Accent, Say.make ~ko:"r 을 눌러 다시 읽으세요." ~en:"Press r to read again.");
+            (Accent, Say.make ~ko:"r을 눌러 다시 불러오세요." ~en:"Press r to reload.");
           ]
   end

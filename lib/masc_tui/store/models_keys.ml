@@ -34,11 +34,11 @@ let undo (store : Models_store.t) =
       | Unanswered { sent = { action = Change _ | Connect _ | Read_file; _ }; _ } ) ) ->
       let back = Models_store.ask Take_back in
       [
-        (if again then on "u" ~ko:"다시 바꾸기" ~en:"Change again" back
+        (if again then on "u" ~ko:"다시 적용" ~en:"Redo" back
          else on "u" ~ko:"되돌리기" ~en:"Undo" back);
       ]
 
-let read_in = on "r" ~ko:"다시 읽기" ~en:"Read again" Models_store.read_in
+let read_in = on "r" ~ko:"다시 불러오기" ~en:"Reload" Models_store.read_in
 
 (* A change that was not saved is answered before anything else. *)
 let stopped (store : Models_store.t) (settings : Wire_models.t) =
@@ -46,14 +46,14 @@ let stopped (store : Models_store.t) (settings : Wire_models.t) =
   let or_not key ~ko ~en =
     [
       on key ~ko ~en Models_store.go_on;
-      on ~key:Escape "Esc" ~ko:"그만두기" ~en:"Discard" Models_store.let_go;
+      on ~key:Escape "Esc" ~ko:"취소" ~en:"Discard" Models_store.let_go;
     ]
   in
   let again (action : Models_save.action) =
     match action with
-    | Read_file -> or_not "r" ~ko:"다시 읽기" ~en:"Read again"
+    | Read_file -> or_not "r" ~ko:"다시 불러오기" ~en:"Reload"
     | Change _ -> or_not "s" ~ko:"다시 저장" ~en:"Save again"
-    | Take_back -> or_not "s" ~ko:"다시 되돌리기" ~en:"Take it back again"
+    | Take_back -> or_not "s" ~ko:"다시 되돌리기" ~en:"Undo again"
     (* The window it was sent from is where it is sent again. *)
     | Connect _ -> [ close ]
   in
@@ -63,7 +63,7 @@ let stopped (store : Models_store.t) (settings : Wire_models.t) =
       (* The settings are on their way, and say what became of it. *)
       | (Change _ | Take_back | Read_file), Not_read ->
           if Models_store.could_not_read store then
-            [ on "r" ~ko:"다시 읽기" ~en:"Read again" Models_store.go_on; close ]
+            [ on "r" ~ko:"다시 불러오기" ~en:"Reload" Models_store.go_on; close ]
           else [ close ]
       | Connect _, Not_read
       | (Change _ | Connect _ | Take_back | Read_file), (As_before | Moved_on) ->
@@ -72,7 +72,7 @@ let stopped (store : Models_store.t) (settings : Wire_models.t) =
       match action, why with
       | (Change _ | Take_back), (Refused _ | Obstacle _) -> [ close ]
       | Change _, (Overtaken | File_changed) -> or_not "s" ~ko:"저장" ~en:"Save"
-      | Take_back, (Overtaken | File_changed) -> or_not "s" ~ko:"되돌리기" ~en:"Take it back"
+      | Take_back, (Overtaken | File_changed) -> or_not "s" ~ko:"되돌리기" ~en:"Undo"
       | (Change _ | Take_back), Not_saved _
       | ( (Read_file | Connect _)
         , (Refused _ | Overtaken | File_changed | Obstacle _ | Not_saved _) ) ->
@@ -80,8 +80,8 @@ let stopped (store : Models_store.t) (settings : Wire_models.t) =
   | Quiet -> (
       let read ~ko ~en = [ on "r" ~ko ~en (Models_store.ask Read_file) ] in
       match settings.file with
-      | Unread { is_running = true; _ } -> read ~ko:"다시 읽기" ~en:"Read again"
-      | Unread { is_running = false; _ } -> read ~ko:"지금 읽기" ~en:"Read it now"
+      | Unread { is_running = true; _ } -> read ~ko:"다시 불러오기" ~en:"Reload"
+      | Unread { is_running = false; _ } -> read ~ko:"지금 불러오기" ~en:"Load now"
       (* The person corrects the file, and has the server read it. *)
       | Rejected _ -> [ read_in ]
       | Running -> if Models_store.could_not_read store then [ read_in ] else [])
@@ -105,7 +105,7 @@ let anywhere (store : Models_store.t) (settings : Wire_models.t) =
       (show (Models_panel.write settings Name_of_new_order))
   in
   let part =
-    pair "Tab" ~ko:"다음 묶음" ~en:"Next part"
+    pair "Tab" ~ko:"다음 섹션" ~en:"Next section"
       [
         (Tab, quiet (Models_store.jump 1)); (Back_tab, quiet (Models_store.jump (-1)));
       ]

@@ -173,7 +173,7 @@ let palette_entries_with_overflow (m : Model.t) :
             , "/wake"
             , Theme.Status_active
             , Say.make
-                ~ko:(Printf.sprintf "키퍼: 깨우기 / 온라인 (%s)" name)
+                ~ko:(Printf.sprintf "Keeper: 깨우기 / 온라인 (%s)" name)
                 ~en:(Printf.sprintf "Keeper: Wake / Online (%s)" name)
             , "wake online boot up 깨우기 온라인 부팅 " ^ name );
             ( Op_pause
@@ -181,7 +181,7 @@ let palette_entries_with_overflow (m : Model.t) :
             , "/pause"
             , Theme.Status_active
             , Say.make
-                ~ko:(Printf.sprintf "키퍼: 일시정지 (%s)" name)
+                ~ko:(Printf.sprintf "Keeper: 일시정지 (%s)" name)
                 ~en:(Printf.sprintf "Keeper: Pause (%s)" name)
             , "pause 일시정지 " ^ name );
             ( Op_resume
@@ -189,7 +189,7 @@ let palette_entries_with_overflow (m : Model.t) :
             , "/resume"
             , Theme.Status_active
             , Say.make
-                ~ko:(Printf.sprintf "키퍼: 재개 (%s)" name)
+                ~ko:(Printf.sprintf "Keeper: 재개 (%s)" name)
                 ~en:(Printf.sprintf "Keeper: Resume (%s)" name)
             , "resume online 재개 온라인 " ^ name );
             ( Op_shutdown
@@ -197,7 +197,7 @@ let palette_entries_with_overflow (m : Model.t) :
             , "/down"
             , Theme.Status_attention
             , Say.make
-                ~ko:(Printf.sprintf "키퍼: 중지 / 오프라인 (%s)" name)
+                ~ko:(Printf.sprintf "Keeper: 중지 / 오프라인 (%s)" name)
                 ~en:(Printf.sprintf "Keeper: Shutdown (%s)" name)
             , "shutdown down stop offline 중지 오프라인 " ^ name );
           ]
@@ -259,16 +259,16 @@ let palette_entries_with_overflow (m : Model.t) :
            let extra_aliases =
              match it.target with
              | Nav.Menu_infra Nav.Infra_repos_changes ->
-                 [ "workspace"; "워크스페이스"; "repo"; "repos"; "repository";
+                 [ "workspace"; "작업 공간"; "repo"; "repos"; "repository";
                    "저장소"; "git"; "diff"; "변경" ]
              | Nav.Menu_infra Nav.Infra_code ->
-                 [ "workspace"; "워크스페이스"; "code"; "코드"; "files"; "파일";
+                 [ "workspace"; "작업 공간"; "code"; "코드"; "files"; "파일";
                    "tree"; "트리"; "git" ]
              | Nav.Menu_infra Nav.Infra_sandboxes ->
                  [ "sandbox"; "vm"; "ssh"; "docker"; "container"; "샌드박스" ]
              | Nav.Menu_account ->
                  [ "account"; "session"; "token"; "pat"; "provider"; "auth";
-                   "계정"; "세션"; "토큰"; "인증"; "프로바이더" ]
+                   "계정"; "세션"; "토큰"; "인증"; "제공자" ]
              | Nav.Menu_infra Nav.Infra_activity_logs
              | Nav.Menu_pulse
              | Nav.Menu_work _

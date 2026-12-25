@@ -13,7 +13,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
       match Yojson.Safe.from_string raw_binding with
       | `Assoc _ as binding ->
           ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make ~ko:("애드온 연결 중: " ^ manifest_path)
+              (Say.make ~ko:("Add-on 연결 중: " ^ manifest_path)
                  ~en:("Attaching addon: " ^ manifest_path))
               m
           , [
@@ -44,7 +44,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
         (Nav.Addon_detach_confirm { instance_id; title = instance_id })
   | Slash.Addon_observe instance_id ->
       ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make ~ko:("애드온 관측 중: " ^ instance_id)
+          (Say.make ~ko:("Add-on 관측 중: " ^ instance_id)
              ~en:("Observing addon: " ^ instance_id))
           m
       , [
@@ -56,7 +56,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
         ] )
   | Slash.Addon_retain instance_id ->
       ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make ~ko:("애드온 리소스 인수 중: " ^ instance_id)
+          (Say.make ~ko:("Add-on 리소스 인수 중: " ^ instance_id)
              ~en:("Retaining addon: " ^ instance_id))
           m
       , [
@@ -77,7 +77,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
             Runtime_addons_store.next_addon_request_id m.runtime
           in
           ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make ~ko:("애드온 액션 실행 중: " ^ instance_id)
+              (Say.make ~ko:("Add-on 액션 실행 중: " ^ instance_id)
                  ~en:("Running addon action: " ^ instance_id))
               { m with runtime }
           , [
@@ -110,7 +110,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
           , [] ))
   | Slash.Addon_evidence { instance_id; row_ids; keeper_name } ->
       ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make ~ko:("애드온 증거 보존/전달 중: " ^ instance_id)
+          (Say.make ~ko:("Add-on 증거 보존/전달 중: " ^ instance_id)
              ~en:("Submitting addon evidence: " ^ instance_id))
           m
       , [
@@ -133,7 +133,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
         { m.runtime with pending_addon_decl_path = Some source_path }
       in
       ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make ~ko:("애드온 선언 읽는 중: " ^ source_path)
+          (Say.make ~ko:("Add-on 선언 읽는 중: " ^ source_path)
              ~en:("Reading addon declaration: " ^ source_path))
           { m with runtime }
       , [
@@ -159,7 +159,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
         | Some _ | None -> (None, lane_id)
       in
       ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make ~ko:"애드온 슬라이스 조회 중…" ~en:"Fetching addon slice…")
+          (Say.make ~ko:"Add-on 슬라이스 조회 중…" ~en:"Fetching Add-on slice…")
           m
       , [
           Cmd.Http_get
@@ -170,7 +170,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
         ] )
   | Slash.Addon_asks { include_resolved } ->
       ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make ~ko:"애드온 질문 목록 조회 중…"
+          (Say.make ~ko:"Add-on 질문 목록 조회 중…"
              ~en:"Fetching addon asks…")
           m
       , [
@@ -189,7 +189,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
       match decoded with
       | Ok answers ->
           ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make ~ko:("애드온 질문 응답 전송 중: " ^ ask_id)
+              (Say.make ~ko:("Add-on 질문 응답 전송 중: " ^ ask_id)
                  ~en:("Submitting addon ask answer: " ^ ask_id))
               m
           , [
@@ -211,7 +211,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
   | Slash.Addon_status { instance_id; request_id } ->
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make
-             ~ko:(Printf.sprintf "애드온 액션 상태 조회 중: %s (%s)" instance_id request_id)
+             ~ko:(Printf.sprintf "Add-on 액션 상태 조회 중: %s (%s)" instance_id request_id)
              ~en:(Printf.sprintf "Fetching addon action status: %s (%s)" instance_id request_id))
           m
       , [
@@ -224,7 +224,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
         ] )
   | Slash.Addon_operator { instance_id; args_json = None } ->
       ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make ~ko:("애드온 운영자 스키마 조회 중: " ^ instance_id)
+          (Say.make ~ko:("Add-on 운영자 스키마 조회 중: " ^ instance_id)
              ~en:("Describing addon operator control: " ^ instance_id))
           m
       , [
@@ -244,7 +244,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
       match Yojson.Safe.from_string raw with
       | `Assoc _ as args ->
           ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make ~ko:("애드온 운영자 호출 중: " ^ instance_id)
+              (Say.make ~ko:("Add-on 운영자 호출 중: " ^ instance_id)
                  ~en:("Invoking addon operator control: " ^ instance_id))
               m
           , [
@@ -336,8 +336,8 @@ let browser ~now (m : Model.t) (act : Slash.browser_action) =
       | _ ->
           ( Model.with_toast ~now ~level:Model.Toast_warning
               (Say.make
-                 ~ko:"브라우저 클라이언트와 탭을 먼저 선택하세요 (Runtime > Addons & Browser)"
-                 ~en:"Select a browser client and tab first (Runtime > Addons & Browser)")
+                 ~ko:"브라우저 클라이언트와 탭을 먼저 선택하세요 (런타임 > Add-on · 브라우저)"
+                 ~en:"Select a browser client and tab first (Runtime > Add-ons & Browser)")
               m
           , [] ))
   | Slash.Browser_screenshot { client_id; tab_id } -> (

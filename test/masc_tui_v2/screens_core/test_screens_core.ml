@@ -1985,7 +1985,7 @@ let test_setup_key_inline_modal_masks_secret () =
         [
           {
             key = "ma_key_integration";
-            label = Say.make ~ko:"프로바이더 ID" ~en:"Provider ID";
+            label = Say.make ~ko:"제공자 ID" ~en:"Provider ID";
             value = "gemini";
             required = true;
             secret = false;

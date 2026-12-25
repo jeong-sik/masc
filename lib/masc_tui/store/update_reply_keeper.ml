@@ -86,7 +86,7 @@ let checkpoint_delete ~now ~keeper result (m : Model.t) =
       let msg =
         Say.make
           ~ko:
-            (Printf.sprintf "체크포인트 이력 삭제 (%s): 삭제 %d · 누락 %d · 거부 %d"
+            (Printf.sprintf "체크포인트 이력 삭제 (%s): 삭제 %d · 누락 %d · 거절 %d"
                keeper (List.length res.deleted) (List.length res.missing)
                (List.length res.refused))
           ~en:
@@ -150,7 +150,7 @@ let purge ~now ~keeper result (m : Model.t) =
   in
   match result with
   | Error err ->
-      let context = Say.make ~ko:("키퍼 삭제: @" ^ keeper) ~en:("Purge keeper: @" ^ keeper) in
+      let context = Say.make ~ko:("Keeper 삭제: @" ^ keeper) ~en:("Purge Keeper: @" ^ keeper) in
       fail ~now ~keeper ~context matches err m
   | Ok () ->
       let close_modal = Option.exists matches m.inline_modal in
@@ -201,7 +201,7 @@ let purge ~now ~keeper result (m : Model.t) =
       let next =
         { m with nav; drafts; inline_modal }
         |> Model.with_toast ~now ~level:Model.Toast_success
-             (Say.make ~ko:("키퍼 영구 삭제 요청 완료: @" ^ keeper)
+             (Say.make ~ko:("Keeper 영구 삭제 요청 완료: @" ^ keeper)
                 ~en:("Keeper purge accepted: @" ^ keeper))
       in
       (next, [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_keepers_roster } ])

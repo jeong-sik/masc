@@ -157,7 +157,7 @@ let keeper_context_turn_records ~now ~keeper
                   Keeper_context_store.mark_turn_records_failed ~at:now ~keeper
                     ~reason ~retryable:false m.keeper_context;
               })
-            ~source:(Health.Source_keeper keeper) ~ko:"키퍼 턴 기록 조회"
+            ~source:(Health.Source_keeper keeper) ~ko:"Keeper 턴 기록 조회"
             ~en:"Keeper turn records fetch" err m
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ ->
           Update_reply_failure.err_reply ~now
@@ -168,7 +168,7 @@ let keeper_context_turn_records ~now ~keeper
                   Keeper_context_store.mark_turn_records_failed ~at:now ~keeper
                     ~reason ~retryable:true m.keeper_context;
               })
-            ~source:(Health.Source_keeper keeper) ~ko:"키퍼 턴 기록 조회"
+            ~source:(Health.Source_keeper keeper) ~ko:"Keeper 턴 기록 조회"
             ~en:"Keeper turn records fetch" err m)
 
 let keeper_provider_input ~now ~keeper ~turn_ref
@@ -216,7 +216,7 @@ let keeper_provider_input ~now ~keeper ~turn_ref
               (fun { settle_failed_read } ->
                 (on_kc (fun s ->
                    { s with provider_input = settle_failed_read s.provider_input })))
-            ~source:(Health.Source_keeper keeper) ~ko:"프로바이더 입력 조회"
+            ~source:(Health.Source_keeper keeper) ~ko:"제공자 입력 조회"
             ~en:"Provider input fetch" err m)
 
 let keeper_provider_input_part ~now ~keeper ~turn_ref ~index
@@ -513,7 +513,7 @@ let keeper_tool_stats ~now ~keeper
                   m.keeper_context.by_keeper
               in
               { m with keeper_context = { m.keeper_context with by_keeper } })
-            ~source:(Health.Source_keeper keeper) ~ko:"키퍼 도구 통계 조회"
+            ~source:(Health.Source_keeper keeper) ~ko:"Keeper 도구 통계 조회"
             ~en:"Keeper tool stats fetch" err m)
 
 let keeper_tool_calls ~now ~keeper ~turn_ref
@@ -574,7 +574,7 @@ let keeper_tool_calls ~now ~keeper ~turn_ref
               in
               let by_keeper = K.String_map.add keeper st m.keeper_context.by_keeper in
               { m with keeper_context = { m.keeper_context with by_keeper } })
-            ~source:(Health.Source_keeper keeper) ~ko:"키퍼 도구 호출 조회"
+            ~source:(Health.Source_keeper keeper) ~ko:"Keeper 도구 호출 조회"
             ~en:"Keeper tool calls fetch" err m)
 
 let keeper_turn_flow ~now ~generation ~keeper ~turn_ref
@@ -662,7 +662,7 @@ let keeper_checkpoints ~now ~keeper
                     ~reason:(Msg.http_error_detail err)
                     ~retryable:(Msg.http_error_retryable err) m.keeper_context;
               })
-            ~source:(Health.Source_keeper keeper) ~ko:"키퍼 체크포인트 조회"
+            ~source:(Health.Source_keeper keeper) ~ko:"Keeper 체크포인트 조회"
             ~en:"Keeper checkpoints fetch" err m)
 
 let keeper_operator_note_loaded ~now ~keeper ~modal_prefill_id ~(requested_at : Clock.Mono.t)
@@ -758,7 +758,7 @@ let keeper_metrics ~now ~keeper
       in
       let next, cmds =
         Update_incident.record_http_incident ~now ~source:Health.Source_client_http
-          ~context:(Say.make ~ko:"키퍼 지표 조회" ~en:"Keeper metrics fetch")
+          ~context:(Say.make ~ko:"Keeper 지표 조회" ~en:"Keeper metrics fetch")
           err m_failed
       in
       ( Model.with_toast ~now ~level:Model.Toast_error
@@ -795,7 +795,7 @@ let keeper_sandbox_logs ~now ~keeper
       let next, cmds =
         Update_incident.record_http_incident ~now ~source:Health.Source_client_http
           ~context:
-            (Say.make ~ko:"키퍼 샌드박스 로그 조회"
+            (Say.make ~ko:"Keeper 샌드박스 로그 조회"
                ~en:"Keeper sandbox logs fetch")
           err m_failed
       in
@@ -886,5 +886,5 @@ let keeper_waiting_inventory ~now ~keeper
                        keeper_waiting_inventory =
                          settle_failed_read x.keeper_waiting_inventory;
                      })))
-              ~source:(Health.Source_keeper keeper) ~ko:"키퍼 대기 인벤토리 조회"
+              ~source:(Health.Source_keeper keeper) ~ko:"Keeper 대기 인벤토리 조회"
               ~en:"Keeper waiting inventory fetch" err m)

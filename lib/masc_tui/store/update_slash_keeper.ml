@@ -20,14 +20,14 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
   in
   let no_keeper () =
     ( Model.with_toast ~now ~level:Model.Toast_warning
-        (Say.make ~ko:"대상 키퍼를 먼저 선택하거나 이름을 입력하세요"
+        (Say.make ~ko:"대상 Keeper를 먼저 선택하거나 이름을 입력하세요"
            ~en:"Select a target keeper or pass keeper name")
         m
     , [] )
   in
   let no_workspace () =
     ( Model.with_toast ~now ~level:Model.Toast_warning
-        (Say.make ~ko:"서버 워크스페이스 정보가 아직 로드되지 않았습니다"
+        (Say.make ~ko:"서버 작업 공간 정보가 아직 로드되지 않았습니다"
            ~en:"Server workspace identity not loaded yet")
         m
     , [] )
@@ -38,7 +38,7 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
       | None -> no_keeper ()
       | Some keeper ->
           ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make ~ko:("키퍼 부팅 요청 중: " ^ keeper)
+              (Say.make ~ko:("Keeper 부팅 요청 중: " ^ keeper)
                  ~en:("Booting keeper: " ^ keeper))
               m
           , [
@@ -55,7 +55,7 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
       | None -> no_keeper ()
       | Some keeper ->
           ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make ~ko:("키퍼 시작(up) 요청 중: " ^ keeper)
+              (Say.make ~ko:("Keeper 시작(up) 요청 중: " ^ keeper)
                  ~en:("Starting keeper (up): " ^ keeper))
               m
           , [
@@ -96,7 +96,7 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
       | Some _, None -> no_workspace ()
       | Some keeper, Some expected_workspace ->
           ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make ~ko:("키퍼 일시 정지 요청 중: " ^ keeper)
+              (Say.make ~ko:("Keeper 일시정지 요청 중: " ^ keeper)
                  ~en:("Pausing keeper: " ^ keeper))
               m
           , [
@@ -118,7 +118,7 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
       | Some _, None -> no_workspace ()
       | Some keeper, Some expected_workspace ->
           ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make ~ko:("키퍼 기상 요청 중: " ^ keeper)
+              (Say.make ~ko:("Keeper 깨우기 요청 중: " ^ keeper)
                  ~en:("Waking keeper: " ^ keeper))
               m
           , [
@@ -140,7 +140,7 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
       | Some _, None -> no_workspace ()
       | Some keeper, Some expected_workspace ->
           ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make ~ko:("키퍼 재개 요청 중: " ^ keeper)
+              (Say.make ~ko:("Keeper 재개 요청 중: " ^ keeper)
                  ~en:("Resuming keeper: " ^ keeper))
               m
           , [
@@ -335,7 +335,7 @@ let gate ~now (m : Model.t) (gate_act : Slash.gate_action) =
         ( Model.with_toast ~now ~level:Model.Toast_info
             (Say.make
                ~ko:(Printf.sprintf "%s Gate 모드 변경 중: %s"
-                      (if external_lane then "외부 서비스" else "워크스페이스")
+                      (if external_lane then "외부 서비스" else "작업 공간")
                       (Wire_gate.gate_mode_to_string mode))
                ~en:(Printf.sprintf "Updating %s Gate mode: %s"
                       (if external_lane then "external" else "workspace")
@@ -416,7 +416,7 @@ let gate ~now (m : Model.t) (gate_act : Slash.gate_action) =
       | None ->
           ( Model.with_toast ~now ~level:Model.Toast_error
               (Say.make
-                 ~ko:("잘못된 키퍼 승인 모드: " ^ raw_mode ^ " (auto|yolo)")
+                 ~ko:("잘못된 Keeper 승인 모드: " ^ raw_mode ^ " (auto|yolo)")
                  ~en:("Invalid keeper approval mode: " ^ raw_mode ^ " (auto|yolo)"))
               m
           , [] )
@@ -430,7 +430,7 @@ let gate ~now (m : Model.t) (gate_act : Slash.gate_action) =
           in
           ( Model.with_toast ~now ~level:Model.Toast_info
               (Say.make
-                 ~ko:(Printf.sprintf "키퍼 승인 모드 설정 중: %s=%s" keeper
+                 ~ko:(Printf.sprintf "Keeper 승인 모드 설정 중: %s=%s" keeper
                         (Wire_gate.keeper_tool_approval_mode_to_string mode))
                  ~en:(Printf.sprintf "Setting keeper approval mode: %s=%s"
                         keeper

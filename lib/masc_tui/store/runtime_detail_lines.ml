@@ -39,39 +39,38 @@ let preset_runtime_warning_say : Wire_presets.preset_runtime_warning -> Say.t =
   | Preset_disk_unconfirmed detail ->
       let detail = of_server detail in
       Say.make
-        ~ko:("runtime.toml 이 디스크에 남았는지 확인하지 못했습니다: " ^ detail)
-        ~en:("Whether runtime.toml reached the disk is not known: " ^ detail)
+        ~ko:("runtime.toml이 디스크에 저장되었는지 확인하지 못했습니다: " ^ detail)
+        ~en:("Could not verify whether runtime.toml was written to disk: " ^ detail)
   | Preset_commit_warning { code; detail } ->
       Say.literal (Printf.sprintf "%s: %s" code (of_server detail))
   | Preset_jobs_kept reason ->
       let reason = of_server reason in
       Say.make
-        ~ko:("내부 작업은 이전 설정으로 돕니다: " ^ reason)
-        ~en:("Internal jobs go by the settings from before: " ^ reason)
+        ~ko:("내부 작업은 이전 설정으로 실행됩니다: " ^ reason)
+        ~en:("Internal jobs continue with the previous settings: " ^ reason)
   | Preset_jobs_idle reason ->
       let reason = of_server reason in
       Say.make
-        ~ko:("내부 작업은 아직 돌지 않습니다: " ^ reason)
-        ~en:("No internal job runs yet: " ^ reason)
+        ~ko:("내부 작업은 아직 실행되지 않습니다: " ^ reason)
+        ~en:("Internal jobs are not running yet: " ^ reason)
 
 let preset_restored_lines (rep : Wire_presets.preset_restore_report) =
   let runtime, warnings =
     match rep.runtime_outcome with
     | Wire_presets.Preset_runtime_unchanged ->
-        (Say.make ~ko:"그대로" ~en:"unchanged", [])
+        (Say.make ~ko:"변경 없음" ~en:"unchanged", [])
     | Wire_presets.Preset_runtime_committed { comments_lost; warnings } ->
-        ( Say.make ~ko:"바뀜" ~en:"changed"
+        ( Say.make ~ko:"변경됨" ~en:"changed"
         , (if comments_lost then
             [
               ( Detail_text.Line_warn
               , Say.make
                   ~ko:
-                    "다시 쓴 설정 안의 주석은 파일에서 사라졌습니다. 되돌려도 \
-                     돌아오지 않습니다."
+                    "다시 작성된 설정 안의 주석은 파일에서 사라졌습니다. 복원을 되돌려도 \
+                     복구되지 않습니다."
                   ~en:
-                    "Comments inside the settings that were rewritten are gone \
-                     from the file. Taking the restore back does not bring them \
-                     back." );
+                    "Comments inside rewritten settings were removed from the file. Undoing \
+                     the restore will not restore them." );
             ]
           else [])
           @ List.map
@@ -95,7 +94,7 @@ let preset_restored_lines (rep : Wire_presets.preset_restore_report) =
     match rep.skipped with
     | [] -> []
     | _ :: _ as skipped ->
-        (Detail_text.Line_warn, Say.make ~ko:"건너뛴 것:" ~en:"Skipped:")
+        (Detail_text.Line_warn, Say.make ~ko:"건너뛴 항목:" ~en:"Skipped:")
         :: List.map
              (fun (key, reason) ->
                ( Detail_text.Line_warn
@@ -127,8 +126,8 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
       | None ->
           push
             (Say.resolve lang
-               (Say.make ~ko:"선택된 프롬프트가 없습니다"
-                  ~en:"No prompt selected"))
+               (Say.make ~ko:"선택된 프롬프트가 없습니다."
+                  ~en:"No prompt selected."))
       | Some p ->
           let vars =
             if p.template_variables = [] then "none"
@@ -156,7 +155,7 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                  (Say.resolve lang
                     (Say.make
                        ~ko:
-                         (Printf.sprintf "▸ … +%d줄 더 있음 — [Space] 펼치기"
+                         (Printf.sprintf "▸ … +%d줄 더 보기 — [Space] 펼치기"
                             (body_n - 16))
                        ~en:
                          (Printf.sprintf "▸ … +%d more lines — [Space] expand"
@@ -180,8 +179,8 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
       | None ->
           push
             (Say.resolve lang
-               (Say.make ~ko:"선택된 프리셋이 없습니다 ([n]으로 생성)"
-                  ~en:"No preset selected (press [n] to create)"))
+               (Say.make ~ko:"선택된 프리셋이 없습니다 ([n]으로 생성)."
+                  ~en:"No preset selected (press [n] to create)."))
       | Some pm -> (
           push_kv ~prefix:"Preset: "
             (Printf.sprintf "%s (%s)" pm.name pm.created_at);
@@ -205,15 +204,15 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                     [
                       ( Detail_text.Line_warn
                       , Say.make
-                          ~ko:"[a] 를 한 번 더 누르면 복원합니다 · [Esc] 취소"
+                          ~ko:"[a]를 한 번 더 누르면 복원합니다 · [Esc] 취소"
                           ~en:"Press [a] again to restore · [Esc] to cancel" );
                     ]
                 | Runtime_state.Restore_sent ->
                     [
                       ( Detail_text.Line_plain
                       , Say.make
-                          ~ko:"복원하는 중입니다. 서버의 답을 기다립니다"
-                          ~en:"Restoring. Waiting for the server to answer" );
+                          ~ko:"복원하는 중입니다. 서버 응답을 기다리는 중입니다."
+                          ~en:"Restoring. Waiting for server response." );
                     ]
                 | Runtime_state.Restore_failed reason ->
                     [
@@ -226,38 +225,38 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                     [
                       ( Detail_text.Line_warn
                       , Say.make
-                          ~ko:("복원됐는지 알 수 없습니다: " ^ reason)
-                          ~en:("Whether it was restored is not known: " ^ reason) );
+                          ~ko:("복원 여부를 확인할 수 없습니다: " ^ reason)
+                          ~en:("Could not verify restore status: " ^ reason) );
                       ( Detail_text.Line_plain
                       , Say.make
                           ~ko:
-                            ("서버가 아직 복원하는 중일 수 있습니다. [r] 로 다시 \
-                              읽으세요. 아래 saved_settings 가 matches 면 \
-                              복원됐습니다. differs 여도 복원됐을 수 있습니다. \
-                              목록의 _autosave 가 「state before restoring "
+                            ("서버가 아직 복원하는 중일 수 있습니다. [r]로 다시 \
+                              불러오세요. 아래 saved_settings가 matches이면 \
+                              복원되었습니다. differs여도 복원되었을 수 있습니다. \
+                              목록의 _autosave가 「state before restoring "
                             ^ pm.name
-                            ^ "」이고 방금 만들어졌으면 복원은 이미 시작됐습니다. \
-                               그때 또 복원하면 복원 전 상태가 없어집니다")
+                            ^ "」이고 방금 생성되었다면 복원은 이미 시작되었습니다. \
+                               그때 다시 복원하면 복원 전 상태가 덮어씌워집니다.")
                           ~en:
-                            ("The server may still be at work. Press [r] to read \
-                              again. It is restored when saved_settings below \
-                              says matches, and may be when it says differs. If \
-                              _autosave in the list was made just now and is the \
-                              state before restoring "
+                            ("The server may still be restoring. Press [r] to \
+                              reload. If saved_settings below is matches, the \
+                              restore succeeded (it may also have succeeded if \
+                              it shows differs). If _autosave in the list was \
+                              just created for “state before restoring "
                             ^ pm.name
-                            ^ ", the restore has begun, and another one would \
-                               leave nothing of the state from before") );
+                            ^ "”, the restore has already started; restoring \
+                               again would overwrite the prior state.") );
                     ]
                 | Runtime_state.Restore_unread reason ->
                     [
                       ( Detail_text.Line_warn
                       , Say.make
                           ~ko:
-                            ("복원했습니다. 답을 읽지 못해서 무엇을 건너뛰었는지는 \
-                              알 수 없습니다: " ^ reason)
+                            ("복원했습니다. 응답을 읽지 못해 건너뛴 항목은 확인할 수 \
+                              없습니다: " ^ reason)
                           ~en:
-                            ("Restored. What it skipped is not known, since the \
-                              answer could not be read: " ^ reason) );
+                            ("Restored, but could not parse the response to see \
+                              what was skipped: " ^ reason) );
                     ]
                 | Runtime_state.Restore_done report ->
                     preset_restored_lines report)
@@ -285,7 +284,7 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
               | Observed.Value _ | Observed.Absent | Observed.Unreported ->
                   push
                     (Say.resolve lang
-                       (Say.make ~ko:"[Enter]를 눌러 상세 diff 로드"
+                       (Say.make ~ko:"[Enter]를 눌러 상세 diff 불러오기"
                           ~en:"Press [Enter] to load full preset diff")))
           | Some d ->
               push ~tone:Detail_text.Line_section "Saved Settings & Default Comparison";
@@ -321,8 +320,8 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                     (Detail_text.wrap_lines ~width:w
                        (Say.resolve lang
                           (Say.make
-                             ~ko:"  복원하면 이 프리셋에 없는 작업의 설정을 지웁니다:"
-                             ~en:"  a restore takes out the settings of the jobs the preset does not hold:")));
+                             ~ko:"  복원하면 이 프리셋에 없는 작업 설정이 초기화됩니다:"
+                             ~en:"  Restoring will reset settings for jobs not included in this preset:")));
                   List.iter
                     (fun ({ job; on_now; lacks } :
                            Wire_presets.preset_job_back_to_default) ->
@@ -335,29 +334,27 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                         | None, false ->
                             ( Detail_text.Line_warn
                             , Say.make
-                                ~ko:"지금 꺼져 있고, 복원하면 다시 켜집니다"
-                                ~en:"is off now and runs again" )
+                                ~ko:"지금은 꺼져 있으며, 복원하면 다시 켜집니다"
+                                ~en:"currently disabled; will be enabled on restore" )
                         | Some Wire_presets.Lacks_output_limit, (true | false) ->
                             ( Detail_text.Line_warn
                             , Say.make
-                                ~ko:"답 길이 한도가 없어 돌지 않습니다"
-                                ~en:"has no output limit then, so it does not run" )
+                                ~ko:"출력 길이 한도가 없어 실행되지 않습니다"
+                                ~en:"will not run without a max output length" )
                         | Some Wire_presets.Lacks_model, (true | false) ->
                             ( Detail_text.Line_warn
                             , Say.make
-                                ~ko:"따를 기본 순서가 없어 돌지 않습니다"
-                                ~en:
-                                  "has no default order to follow, so it does \
-                                   not run" )
+                                ~ko:"따를 기본 순서가 없어 실행되지 않습니다"
+                                ~en:"will not run without a default order to follow" )
                         | Some Wire_presets.Lacks_able_account, (true | false) ->
                             ( Detail_text.Line_warn
                             , Say.make
                                 ~ko:
-                                  "기본 순서에 이 일을 할 수 있는 계정이 없어 돌지 \
+                                  "기본 순서에 이 작업을 실행할 수 있는 계정이 없어 실행되지 \
                                    않습니다"
                                 ~en:
-                                  "does not run, since no account of the \
-                                   default order can do it" )
+                                  "will not run because no account in the default order can \
+                                   handle it" )
                       in
                       push_all ~tone
                         (Detail_text.wrap_lines ~width:w
@@ -369,8 +366,8 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                     (Detail_text.wrap_lines ~width:w
                        (Say.resolve lang
                           (Say.make
-                             ~ko:"  지금 runtime.toml 로는, 복원하면 기본으로 돌아갈 작업을 알 수 없습니다"
-                             ~en:"  the jobs a restore sends back to the default cannot be told from runtime.toml as it is"))));
+                             ~ko:"  현재 runtime.toml로는 복원 시 기본 순서로 돌아갈 작업을 확인할 수 없습니다."
+                             ~en:"  Cannot determine from the current runtime.toml which jobs will revert to the default order."))));
               List.iter
                 (fun (k, r) ->
                   push_kv ~prefix:"  assign " (Printf.sprintf "@%s -> %s" k r))
@@ -406,14 +403,14 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                 (Detail_text.wrap_lines ~width:w
                    (Say.resolve lang
                       (Say.make
-                         ~ko:"비동기 브로커 미가용 — 활성 요청 수 미보고"
+                         ~ko:"비동기 브로커를 사용할 수 없습니다 — 활성 요청 수 미보고"
                          ~en:
                            "Async broker unavailable — request counts not reported")))
           | Some { state = Wire_async_requests.Async_ready _; _ } | None ->
               push
                 (Say.resolve lang
-                   (Say.make ~ko:"활성 비동기 요청 없음"
-                      ~en:"No active async requests")))
+                   (Say.make ~ko:"활성 비동기 요청이 없습니다."
+                      ~en:"No active async requests.")))
       | Some r ->
           push ~tone:Detail_text.Line_section "Request Detail";
           push_kv ~prefix:"Request ID: " r.request_id;

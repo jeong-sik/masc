@@ -40,13 +40,13 @@ let step (settings : Wire_models.t) ~elsewhere owner step =
            (fun (j : job) -> String.equal j.name name && Models_rows.follows_default j)
            settings.jobs ->
       Some
-        (Say.make ~ko:"이 작업은 이제 기본 순서 대신 이 모델만 부릅니다."
-           ~en:"This job will call only this model, not the default order.")
+        (Say.make ~ko:"이 작업은 이제 기본 순서 대신 이 모델만 호출합니다."
+           ~en:"This job will call only this model instead of the default order.")
   | In_job _ when elsewhere -> None
   | In_job _ ->
       Some
-        (Say.make ~ko:"이 작업이 부르는 모델만 바뀝니다. Keeper의 답은 그대로입니다."
-           ~en:"Only this job calls it. What answers your Keepers stays the same.")
+        (Say.make ~ko:"이 작업이 호출하는 모델만 바뀝니다. Keeper 응답에는 영향이 없습니다."
+           ~en:"Only this job's model changes. Keeper responses stay unchanged.")
   | In_seat which -> (Models_words.seat which).about
   | In_order name -> (
       let count = List.length (Models_rows.walkers settings name) in
@@ -54,23 +54,23 @@ let step (settings : Wire_models.t) ~elsewhere owner step =
       match count, step with
       | 0, _ when Option.equal String.equal settings.spare_order (Some name) ->
           Some
-            (Say.make ~ko:"한 순서의 모델이 모두 안 되면 그 순서의 Keeper가 여기로 넘어옵니다."
-               ~en:"Called when every step of another order fails.")
+            (Say.make ~ko:"다른 순서의 모델이 모두 실패하면 해당 순서의 Keeper가 여기로 넘어옵니다."
+               ~en:"Used as fallback when every model in another order fails.")
       | 0, _ ->
           Some
-            (Say.make ~ko:"이 순서를 쓰는 Keeper가 아직 없습니다."
+            (Say.make ~ko:"이 순서를 사용하는 Keeper가 아직 없습니다."
                ~en:"No Keeper uses this order yet.")
       | _, 0 ->
           Some
             (Say.make
-               ~ko:(who.ko ^ "이 이 모델을 먼저 부릅니다.")
+               ~ko:(who.ko ^ "이 이 모델을 먼저 호출합니다.")
                ~en:(Printf.sprintf "%s %s this model first." who.en (calls count)))
       | _, _ ->
           Some
             (Say.make
-               ~ko:(who.ko ^ "이 앞의 모델이 안 될 때 이 모델을 부릅니다.")
+               ~ko:(who.ko ^ "이 앞 모델이 실패할 때 이 모델을 호출합니다.")
                ~en:
-                 (Printf.sprintf "%s %s this model when the ones before it fail."
+                 (Printf.sprintf "%s %s this model when earlier models fail."
                     who.en (calls count))))
 
 let fusion orders =
@@ -83,7 +83,7 @@ let fusion orders =
       in
       [
         Say.make
-          ~ko:(Printf.sprintf "%s도 %s 씁니다." seats.ko these)
+          ~ko:(Printf.sprintf "%s에서도 %s 사용합니다." seats.ko these)
           ~en:(Printf.sprintf "Also used by %s." seats.en);
       ]
 
@@ -120,10 +120,10 @@ let settles (service : service) =
     [
       Say.make
         ~ko:
-          (Printf.sprintf "%s 계정은 %s 차례로 부르게 정합니다." service.label
+          (Printf.sprintf "%s 제공자 계정은 %s 순서로 호출하도록 설정됩니다." service.label
              (Models_words.joined labels))
         ~en:
-          (Printf.sprintf "The %s accounts will be called in this order: %s."
+          (Printf.sprintf "%s accounts will be called in this order: %s."
              service.label (String.concat ", " labels));
     ]
 
@@ -166,16 +166,14 @@ let replaced settings choice ~service ~model line =
     | 0 -> []
     | 1 ->
         [
-          Say.make ~ko:"똑같아지는 칸 하나가 합쳐집니다."
-            ~en:"One step comes to be the same as another, so the two are made one.";
+          Say.make ~ko:"중복되는 단계 1개가 하나로 합쳐집니다."
+            ~en:"1 duplicate step will be merged.";
         ]
     | count ->
         [
           Say.make
-            ~ko:(Printf.sprintf "똑같아지는 칸 %d개가 합쳐집니다." count)
-            ~en:
-              (Printf.sprintf
-                 "%d steps come to be the same as others, so they are made one." count);
+            ~ko:(Printf.sprintf "중복되는 단계 %d개가 하나로 합쳐집니다." count)
+            ~en:(Printf.sprintf "%d duplicate steps will be merged." count);
         ]
   in
   let is_order = function In_order _ -> true | In_job _ | In_seat _ -> false in
@@ -190,7 +188,7 @@ let replaced settings choice ~service ~model line =
       in
       [
         Say.make
-          ~ko:(Printf.sprintf "%s %s이 씁니다." orders_ko who.ko)
+          ~ko:(Printf.sprintf "%s %s이 사용합니다." orders_ko who.ko)
           ~en:
             (Printf.sprintf "%s %s %s." who.en
                (if walkers = 1 then "uses" else "use")
@@ -207,18 +205,18 @@ let replaced settings choice ~service ~model line =
         let seats = Models_fusion.seats seats in
         [
           Say.make
-            ~ko:(Printf.sprintf "이 순서를 쓰는 %s도 같이 바뀝니다." seats.ko)
-            ~en:(Printf.sprintf "It changes for %s too." seats.en);
+            ~ko:(Printf.sprintf "이 순서를 사용하는 %s 설정도 함께 변경됩니다." seats.ko)
+            ~en:(Printf.sprintf "This also updates %s." seats.en);
         ]
   in
   let line_service = Models_items.service_of line in
   let accounts =
     if String.equal line_service.name service then
-      Say.make ~ko:"계정은 그대로 둡니다." ~en:"The accounts stay as they are."
+      Say.make ~ko:"계정 설정은 그대로 유지됩니다." ~en:"Account settings stay unchanged."
     else
       Say.make
-        ~ko:(line_service.label ^ " 계정 순서를 따릅니다.")
-        ~en:(Printf.sprintf "The %s accounts answer in their order." line_service.label)
+        ~ko:(line_service.label ^ " 제공자 계정 순서를 따릅니다.")
+        ~en:(Printf.sprintf "Follows the %s account order." line_service.label)
   in
   (where :: merged) @ reach @ seats @ followers settings owners @ [ accounts ]
 
@@ -230,8 +228,8 @@ let left_behind settings choice line =
         let values = Models_words.values values in
         [
           Say.make
-            ~ko:(Printf.sprintf "함께 보내던 값(%s)은 새 서비스로 가져가지 않습니다." values)
-            ~en:(Printf.sprintf "The values sent along (%s) do not go to another service." values);
+            ~ko:(Printf.sprintf "추가 요청 옵션(%s)은 다른 제공자로 옮겨지지 않습니다." values)
+            ~en:(Printf.sprintf "Request options (%s) do not carry over to another provider." values);
         ]
   in
   match Models_choice.accounts_left settings choice line with
@@ -242,10 +240,10 @@ let left_behind settings choice line =
       @ [
           Say.make
             ~ko:
-              (Printf.sprintf "칸에 따로 적은 계정(%s)은 새 서비스로 가져가지 않습니다."
+              (Printf.sprintf "단계에 따로 지정한 계정(%s)은 다른 제공자로 옮겨지지 않습니다."
                  (Models_words.joined accounts))
             ~en:
-              (Printf.sprintf "The accounts that steps name (%s) do not go to another service."
+              (Printf.sprintf "Step-specific accounts (%s) do not carry over to another provider."
                  (String.concat ", " accounts));
         ]
 
@@ -265,10 +263,12 @@ let effort_goes settings (choice : Models_choice.t) line =
             Say.make
               ~ko:
                 (Printf.sprintf
-                   "추론 강도를 고를 수 없는 모델입니다. %d곳에 적힌 강도는 지웁니다." count)
+                   "추론 강도 설정을 지원하지 않는 모델입니다. %d곳에 설정된 추론 강도는 삭제됩니다."
+                   count)
               ~en:
                 (Printf.sprintf
-                   "This model has no effort to choose. The effort written in %d %s goes."
+                   "This model does not support reasoning effort. Reasoning effort settings in %d \
+                    %s will be cleared."
                    count
                    (if count = 1 then "place" else "places"));
           ])
@@ -305,7 +305,7 @@ let along (settings : Wire_models.t) edit =
         let move = if walkers + followers = 1 then "moves" else "move" in
         [
           Say.make
-            ~ko:(who.ko ^ " 이 순서로 옮겨 옵니다.")
+            ~ko:(who.ko ^ " 이 순서로 이동합니다.")
             ~en:(Printf.sprintf "%s %s to this order." who.en move);
         ]
   in
@@ -321,15 +321,15 @@ let along (settings : Wire_models.t) edit =
       come_here order (List.filter (fun (k : keeper) -> k.follows_default) settings.keepers)
   | Put_keepers { keepers; _ } when Models_edit.moves_default settings keepers ->
       [
-        Say.make ~ko:"기본을 따르던 Keeper를 모두 옮기므로, 고른 순서가 기본 순서가 됩니다."
-          ~en:"All that follow the default go, so the order you choose becomes the default.";
+        Say.make ~ko:"기본 순서를 따르던 Keeper를 모두 이동하므로, 선택한 순서가 기본 순서가 됩니다."
+          ~en:"All Keepers following the default move here, so this order becomes the default.";
       ]
       @ jobs_change (Models_rows.go_by_default settings)
   | Keep_aside _ -> [ Models_words.only_where_chosen ]
   | Set (Enable_account { enabled = false; _ }) ->
       [
-        Say.make ~ko:"설정은 두고 부르지 않습니다."
-          ~en:"It keeps its settings, and is not called.";
+        Say.make ~ko:"설정은 유지하고 호출만 중지합니다."
+          ~en:"Settings are kept, and calls are paused.";
       ]
   | Put_keepers _
   | Set
@@ -367,13 +367,14 @@ let choice settings (choice : Models_choice.t) line =
           if settings.orders = [] && settings.keepers = [] then
             Say.make
               ~ko:
-                "아직 Keeper가 없습니다. 따로 정하지 않은 Keeper와 내부 작업은 모두 이 순서를 쓰게 됩니다."
+                "아직 Keeper가 없습니다. 따로 지정하지 않은 Keeper와 내부 작업은 모두 이 순서를 \
+                 사용하게 됩니다."
               ~en:
-                "There is no Keeper yet. Every Keeper and internal job without a choice of \
-                 its own will use this order."
+                "There is no Keeper yet. Every Keeper and internal job without a custom order \
+                 will use this order."
           else if settings.orders = [] then
-            Say.make ~ko:"모든 Keeper가 이 순서를 씁니다." ~en:"Every Keeper goes by it."
-          else Say.make ~ko:"다음 모델은 + 로 더합니다." ~en:"Add more with +."
+            Say.make ~ko:"모든 Keeper가 이 순서를 사용합니다." ~en:"Every Keeper uses this order."
+          else Say.make ~ko:"다음 모델은 +로 추가합니다." ~en:"Add more with +."
         in
         [
           Say.make

@@ -279,7 +279,7 @@ let render_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       (H.card_spec ~focused:(Pane_focus.pane_focused model 0) ~subtitle:k_sub
          ~hotkey:(Say.resolve lang (Say.make ~ko:"[↑↓] 스크롤" ~en:"[↑↓] Scroll"))
          (Say.resolve lang
-            (Say.make ~ko:"키퍼 유효 도구 표면" ~en:"Effective Keeper Surface")))
+            (Say.make ~ko:"Keeper 유효 도구 표면" ~en:"Effective Keeper Surface")))
   in
   let lc = H.pad_content ~bp left_inner in
   if not (Rect.is_empty lc) then begin
@@ -288,7 +288,7 @@ let render_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | None ->
              H.draw_empty_notice ~grid ~rect:lc ~theme
                (Say.resolve lang
-                  (Say.make ~ko:"< / > 키퍼를 선택하면 유효 도구 표면이 조회됩니다"
+                  (Say.make ~ko:"< / > Keeper를 선택하면 유효 도구 표면이 조회됩니다"
                      ~en:"Use < / > to select a keeper for effective tool surface"))
     | Some keeper ->
         let surface = Tool_dashboard.surface ~keeper rt.tools_dashboard in
@@ -538,7 +538,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
       {
         H.label =
           Say.resolve lang
-            (Say.make ~ko:"키퍼 표면 · 스킬" ~en:"Keeper Surface & Skills");
+            (Say.make ~ko:"Keeper 표면 · 스킬" ~en:"Keeper Surface & Skills");
         active =
           Runtime_state.equal_tools_subview rt.tools_subview
             Runtime_state.Tools_keeper_skills;
@@ -577,10 +577,10 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
         Say.make ~ko:"[v] 하위뷰 · [Enter] 열람 · /exec"
           ~en:"[v] View · [Enter] Inspect · /exec"
     | Runtime_state.Tools_keeper_skills ->
-        Say.make ~ko:"[v] 하위뷰 · < / > 키퍼 · /exec"
+        Say.make ~ko:"[v] 하위뷰 · < / > Keeper · /exec"
           ~en:"[v] View · < / > Keeper · /exec"
     | Runtime_state.Tools_quality_gate ->
-        Say.make ~ko:"[v] 하위뷰 · < / > 키퍼 · [r] 새로고침"
+        Say.make ~ko:"[v] 하위뷰 · < / > Keeper · [r] 새로고침"
           ~en:"[v] View · < / > Keeper · [r] Refresh"
     | Runtime_state.Tools_prompts_presets ->
         Say.make ~ko:"[v] 하위뷰 · < / > 섹션 · [r] 새로고침"

@@ -52,7 +52,7 @@ let draw_goal_pipeline_stepper grid ~(rect : Rect.t) ~(theme : Theme.t)
         (1, Ops_common.say model ~ko:"검증" ~en:"Verifying");
         (2, Ops_common.say model ~ko:"확정" ~en:"Confirm");
         (3, Ops_common.say model ~ko:"완료" ~en:"Completed");
-        (4, Ops_common.say model ~ko:"캔들" ~en:"Candle");
+        (4, Ops_common.say model ~ko:"Candle" ~en:"Candle");
       ]
     in
     let cx = ref rect.x in
@@ -537,7 +537,7 @@ let render_goal_zoomed ~sel_goal ~(model : Model.t) ~cache ~(rect : Rect.t)
                           | None ->
                               ( Glyph.Action_required
                               , Theme.Status_attention
-                              , Say.make ~ko:"검증대기" ~en:"Pending" )
+                              , Say.make ~ko:"검증 대기" ~en:"Pending" )
                         in
                         let start_x = vlist_r.x + 2 in
                         let avail_w = Int.max 0 (vlist_r.w - 2) in

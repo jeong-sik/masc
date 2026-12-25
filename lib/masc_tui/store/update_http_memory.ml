@@ -15,17 +15,17 @@ let personal_retraction_toast : Wire_personal_memory.retraction_outcome -> _ =
           ~en:"Retraction unconfirmed. Check the journal after recovery" )
   | Wire_personal_memory.Retracted _ ->
       ( Model.Toast_success
-      , Say.make ~ko:"개인 기억 fact를 철회했어요"
+      , Say.make ~ko:"개인 기억 항목을 철회했습니다"
           ~en:"Personal-memory fact retracted" )
   | Wire_personal_memory.Not_current ->
       ( Model.Toast_info
-      , Say.make ~ko:"철회하려던 fact는 Memory에 없었어요"
+      , Say.make ~ko:"철회할 항목이 현재 기억에 없습니다"
           ~en:"The fact was not in Memory" )
   | Wire_personal_memory.Rejected status ->
       ( Model.Toast_error
       , Say.make
           ~ko:
-            (Printf.sprintf "서버가 철회를 거절했어요 (HTTP %d). 쓰지 않았어요"
+            (Printf.sprintf "서버가 철회를 거절했습니다 (HTTP %d). 반영되지 않았습니다"
                status)
           ~en:
             (Printf.sprintf
@@ -33,7 +33,7 @@ let personal_retraction_toast : Wire_personal_memory.retraction_outcome -> _ =
                status) )
   | Wire_personal_memory.Not_taken _ ->
       ( Model.Toast_error
-      , Say.make ~ko:"Memory writer가 철회를 받지 않았어요"
+      , Say.make ~ko:"기억 기록기가 철회를 처리하지 않았습니다"
           ~en:"The Memory writer did not take the retraction" )
   | Wire_personal_memory.Unconfirmed _ ->
       ( Model.Toast_warning
@@ -134,7 +134,7 @@ let memory_health_keeper ~now ~keeper
       let next, cmds =
         Update_incident.record_http_incident ~now ~source:Health.Source_client_http
           ~context:
-            (Say.make ~ko:"키퍼 기억 상태 조회"
+            (Say.make ~ko:"Keeper 기억 상태 조회"
                ~en:"Keeper memory health fetch")
           err m_failed
       in
@@ -181,7 +181,7 @@ let workspace_memory_ledger ~now
           let next, cmds =
             Update_incident.record_http_incident ~now ~source:Health.Source_client_http
               ~context:
-                (Say.make ~ko:"워크스페이스 기억 원장 조회"
+                (Say.make ~ko:"작업 공간 기억 원장 조회"
                    ~en:"Workspace memory ledger fetch")
               err m_failed
           in
@@ -228,7 +228,7 @@ let workspace_memory_context ~now
           let next, cmds =
             Update_incident.record_http_incident ~now ~source:Health.Source_client_http
               ~context:
-                (Say.make ~ko:"워크스페이스 기억 컨텍스트 조회"
+                (Say.make ~ko:"공유 기억 컨텍스트 조회"
                    ~en:"Workspace memory context fetch")
               err m_failed
           in
@@ -312,7 +312,7 @@ let keeper_memory_journal ~now ~keeper
           let next, cmds =
             Update_incident.record_http_incident ~now ~source:Health.Source_client_http
               ~context:
-                (Say.make ~ko:"키퍼 기억 저널 조회"
+                (Say.make ~ko:"Keeper 기억 저널 조회"
                    ~en:"Keeper memory journal fetch")
               err m_failed
           in

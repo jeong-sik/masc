@@ -30,7 +30,7 @@ let dispatch_label say = function
   | Wake_succeeded -> say ~ko:"전달 성공" ~en:"Dispatch accepted"
   | Wake_failed _ -> say ~ko:"전달 실패" ~en:"Dispatch failed"
   | Wake_running -> say ~ko:"전달 시도 중" ~en:"Dispatch running"
-  | Wake_never -> say ~ko:"회차 기록 없음" ~en:"No recorded runs"
+  | Wake_never -> say ~ko:"실행 기록 없음" ~en:"No recorded runs"
 
 (* What the Keeper's event queue holds for a succeeded wake. Reached when the
    reaction ledger recorded nothing past the stimulus, has no row, or could
@@ -39,21 +39,21 @@ let queue_label say row (queue : schedule_queue_status option) =
   match queue with
   | None -> dispatch_label say row.last_disposition, Theme.Status_attention
   | Some Queue_matched_pending ->
-      say ~ko:"Keeper 큐 대기" ~en:"Waiting in Keeper queue", Theme.Status_attention
+      say ~ko:"Keeper 대기열 대기" ~en:"Waiting in Keeper queue", Theme.Status_attention
   | Some (Queue_retained_terminal_wake | Queue_withdrawn_at_cancel | Queue_matched_terminal_cancelled) ->
-      say ~ko:"큐에서 취소" ~en:"Queue cancelled", Theme.Status_historical
+      say ~ko:"대기열에서 취소" ~en:"Queue cancelled", Theme.Status_historical
   | Some Queue_matched_terminal_completed ->
-      say ~ko:"큐 처리 확인" ~en:"Queue ACK recorded", Theme.Status_active
+      say ~ko:"대기열 처리 확인" ~en:"Queue ACK recorded", Theme.Status_active
   | Some Queue_not_found ->
       say ~ko:"전달 성공 · 턴 확인 전" ~en:"Dispatched · turn not yet seen", Theme.Status_attention
   | Some Queue_terminal_projection_pending ->
-      say ~ko:"큐 종료 기록 반영 중" ~en:"Queue close being recorded", Theme.Status_active
+      say ~ko:"대기열 종료 기록 반영 중" ~en:"Queue close being recorded", Theme.Status_active
   | Some Queue_transfer_projection_pending ->
-      say ~ko:"다른 Keeper 로 옮기는 중" ~en:"Moving to another Keeper", Theme.Status_active
+      say ~ko:"다른 Keeper로 옮기는 중" ~en:"Moving to another Keeper", Theme.Status_active
   | Some Queue_evidence_invalid ->
-      say ~ko:"큐 기록 불일치" ~en:"Queue record mismatch", Theme.Status_attention
+      say ~ko:"대기열 기록 불일치" ~en:"Queue record mismatch", Theme.Status_attention
   | Some Queue_read_error ->
-      say ~ko:"큐 조회 실패" ~en:"Queue read failed", Theme.Status_attention
+      say ~ko:"대기열 조회 실패" ~en:"Queue read failed", Theme.Status_attention
   | Some Queue_unrecognized_receipt ->
       say ~ko:"전달 영수증 해석 실패" ~en:"Dispatch receipt unreadable", Theme.Status_attention
 
@@ -85,14 +85,14 @@ let last_run_label ~lang row =
       | Reaction_conflicting_terminal_evidence ->
           say ~ko:"종료 기록 충돌" ~en:"Conflicting records", Theme.Status_attention
       | Reaction_matched_terminal_cancelled ->
-          say ~ko:"큐에서 취소" ~en:"Queue cancelled", Theme.Status_historical
+          say ~ko:"대기열에서 취소" ~en:"Queue cancelled", Theme.Status_historical
       | Reaction_matched_consumed_ack ->
           (match outcome with
           | Some Turn_completed -> turn_label say outcome, Theme.Status_ok
           | Some Turn_failed -> turn_label say outcome, Theme.Status_critical
           | Some (Turn_checkpointed | Turn_input_required | Turn_cancelled | Turn_skipped | Turn_rested) ->
               turn_label say outcome, Theme.Status_attention
-          | None -> say ~ko:"큐 처리 확인" ~en:"Queue ACK recorded", Theme.Status_active)
+          | None -> say ~ko:"대기열 처리 확인" ~en:"Queue ACK recorded", Theme.Status_active)
       | Reaction_matched_turn_finished ->
           turn_label say outcome,
           (match outcome with
@@ -159,11 +159,11 @@ let lines ~lang ~tz_offset_sec ~width ~show_history row work =
           | "previous_occurrence_unconsumed" ->
               say ~ko:"이전 회차 처리 대기 기록" ~en:"Recorded hold for prior run"
           | "target_unread" ->
-              say ~ko:"애드온 선언 읽기 대기" ~en:"Waiting for Add-on declarations"
+              say ~ko:"Add-on 선언 읽기 대기" ~en:"Waiting for Add-on declarations"
           | "no_worker" ->
-              say ~ko:"애드온 워커 대기" ~en:"Waiting for an Add-on worker"
+              say ~ko:"Add-on 워커 대기" ~en:"Waiting for an Add-on worker"
           | "in_queue" ->
-              say ~ko:"애드온에서 차례 대기" ~en:"Waiting for its turn in the Add-on"
+              say ~ko:"Add-on 차례 대기" ~en:"Waiting for its turn in the Add-on"
           | other -> other
         in
         [ Muted, label ]) (Option.bind observation (fun o -> o.hold_reason))
@@ -177,8 +177,8 @@ let lines ~lang ~tz_offset_sec ~width ~show_history row work =
            | Reaction_matched_consumed_ack | Reaction_matched_terminal_cancelled ->
                [ say ~ko:"Keeper 턴 시작" ~en:"Keeper turn started", r.turn_started_at;
                  turn_label say r.outcome, r.turn_finished_at;
-                 say ~ko:"큐 처리 확인" ~en:"Queue ACK recorded", r.acked_at;
-                 say ~ko:"큐 취소" ~en:"Queue cancelled", r.cancelled_at ]
+                 say ~ko:"대기열 처리 확인" ~en:"Queue ACK recorded", r.acked_at;
+                 say ~ko:"대기열 취소" ~en:"Queue cancelled", r.cancelled_at ]
            | Reaction_conflicting_terminal_evidence | Reaction_matched_stimulus
            | Reaction_not_found | Reaction_quarantined | Reaction_read_error
            | Reaction_missing_stimulus_id | Reaction_invalid_stimulus_id

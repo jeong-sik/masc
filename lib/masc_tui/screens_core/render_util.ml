@@ -23,12 +23,35 @@ type sandbox_status = {
   tone : Theme.status_token;
 }
 
-let sandbox_status row =
+let guest_presence_label ~lang = function
+  | Sandboxes_graphql_t.Gp_probe_pending ->
+      Say.resolve lang (Say.make ~ko:"확인 중" ~en:"probe pending")
+  | Sandboxes_graphql_t.Gp_running ->
+      Say.resolve lang (Say.make ~ko:"실행 중" ~en:"running")
+  | Sandboxes_graphql_t.Gp_stopped ->
+      Say.resolve lang (Say.make ~ko:"멈춤" ~en:"stopped")
+  | Sandboxes_graphql_t.Gp_present ->
+      Say.resolve lang (Say.make ~ko:"존재함" ~en:"present")
+  | Sandboxes_graphql_t.Gp_absent ->
+      Say.resolve lang (Say.make ~ko:"없음" ~en:"absent")
+  | Sandboxes_graphql_t.Gp_unavailable ->
+      Say.resolve lang (Say.make ~ko:"조회 불가" ~en:"unavailable")
+
+let ssh_binding_label ~lang = function
+  | Sandboxes_graphql_t.Sb_unbound ->
+      Say.resolve lang (Say.make ~ko:"미연결" ~en:"unbound")
+  | Sandboxes_graphql_t.Sb_endpoint_unknown ->
+      Say.resolve lang (Say.make ~ko:"엔드포인트 모름" ~en:"endpoint unknown")
+  | Sandboxes_graphql_t.Sb_catalog_unavailable ->
+      Say.resolve lang (Say.make ~ko:"목록 조회 불가" ~en:"catalog unavailable")
+
+let sandbox_status ~lang row =
+  let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
   let status ~tag ~backend ?(suffix = "") ?glyph tone state =
     { tag; backend; state; glyph; tone; label = backend ^ suffix }
   in
   let declared ~tag ~backend =
-    status ~tag ~backend Theme.Status_historical "declared"
+    status ~tag ~backend Theme.Status_historical (say ~ko:"선언됨" ~en:"declared")
   in
   let observed = function
   | Wire_infra.Sandbox_microvm g ->
@@ -40,16 +63,16 @@ let sandbox_status row =
         | Gp_unavailable -> Glyph.Missing_unreported, Theme.Status_attention
       in
       status ~tag:"vm" ~backend:g.backend ~glyph tone
-        (Wire_infra.guest_presence_name g.presence)
+        (guest_presence_label ~lang g.presence)
   | Wire_infra.Sandbox_ssh_keeper { pool; _ } ->
       let ssh = status ~tag:"ssh" ~backend:(Wire_keepers_roster.sandbox_profile_label Profile_remote_ssh) in
       (match pool.reachability with
-       | Wire_infra.Ssh_reachable _ -> ssh ~glyph:Glyph.Live_healthy Theme.Status_ok "reachable"
-       | Wire_infra.Ssh_unreachable _ -> ssh ~glyph:Glyph.Live_failing Theme.Status_critical "unreachable"
+       | Wire_infra.Ssh_reachable _ -> ssh ~glyph:Glyph.Live_healthy Theme.Status_ok (say ~ko:"연결 가능" ~en:"reachable")
+       | Wire_infra.Ssh_unreachable _ -> ssh ~glyph:Glyph.Live_failing Theme.Status_critical (say ~ko:"연결 불가" ~en:"unreachable")
        | Wire_infra.Ssh_probe_pending ->
-           ssh ~glyph:Glyph.Transport_reconnecting Theme.Status_active "pending")
+           ssh ~glyph:Glyph.Transport_reconnecting Theme.Status_active (say ~ko:"확인 중" ~en:"pending"))
   | Wire_infra.Sandbox_ssh_unbound u ->
-      let state = Wire_infra.ssh_binding_name u.binding_state in
+      let state = ssh_binding_label ~lang u.binding_state in
       status ~tag:"ssh!" ~backend:u.backend ~suffix:(" (" ^ state ^ ")")
         ~glyph:Glyph.Warning_triangle Theme.Status_attention state
   | Wire_infra.Sandbox_docker d ->
@@ -59,8 +82,9 @@ let sandbox_status row =
   | Infra_store.Reported entry -> observed entry
   | Infra_store.Retained entry ->
       let old = observed entry in
+      let prev = say ~ko:"이전 기록" ~en:"previous" in
       { old with glyph = Some Glyph.Live_idle; tone = Theme.Status_historical;
-        state = "previous"; label = old.label ^ " (previous)"; tag = old.tag ^ "?" }
+        state = prev; label = old.label ^ " (" ^ prev ^ ")"; tag = old.tag ^ "?" }
   | Infra_store.Declared { profile; _ } ->
       let tag = match profile with
         | Wire_keepers_roster.Profile_microvm -> "vm"
@@ -70,11 +94,15 @@ let sandbox_status row =
       in
       declared ~tag ~backend:(Wire_keepers_roster.sandbox_profile_label profile)
 
-let sandbox_socket = function
-  | Wire_infra.Socket_present _ -> Glyph.Live_healthy, Theme.Status_ok, "present"
-  | Wire_infra.Socket_absent _ -> Glyph.Live_idle, Theme.Status_historical, "absent"
-  | Wire_infra.Socket_non_socket _ -> Glyph.Warning_triangle, Theme.Status_attention, "non-socket"
-  | Wire_infra.Socket_unreadable _ -> Glyph.Live_failing, Theme.Status_critical, "unreadable"
+let sandbox_socket ~lang = function
+  | Wire_infra.Socket_present _ ->
+      Glyph.Live_healthy, Theme.Status_ok, Say.resolve lang (Say.make ~ko:"존재함" ~en:"present")
+  | Wire_infra.Socket_absent _ ->
+      Glyph.Live_idle, Theme.Status_historical, Say.resolve lang (Say.make ~ko:"없음" ~en:"absent")
+  | Wire_infra.Socket_non_socket _ ->
+      Glyph.Warning_triangle, Theme.Status_attention, Say.resolve lang (Say.make ~ko:"소켓 아님" ~en:"non-socket")
+  | Wire_infra.Socket_unreadable _ ->
+      Glyph.Live_failing, Theme.Status_critical, Say.resolve lang (Say.make ~ko:"읽기 불가" ~en:"unreadable")
 
 let draw_sandbox_detail_notice grid ~(rect : Rect.t) ~theme ~lang ~keeper ~infra ~fallback =
   if Rect.is_empty rect then 0
@@ -159,7 +187,7 @@ let freshness_pill ~(model : Model.t) ~compact =
     let lbl =
       Say.resolve lang
         (if compact then Say.make ~ko:"불일치" ~en:"MISMATCH"
-         else Say.make ~ko:"워크스페이스 불일치" ~en:"MISMATCH")
+         else Say.make ~ko:"작업 공간 불일치" ~en:"MISMATCH")
     in
     (Glyph.Transport_stale, lbl, Theme.Status_critical)
   else if model.freshness.server_offline then
@@ -170,7 +198,7 @@ let freshness_pill ~(model : Model.t) ~compact =
       let lbl =
         Say.resolve lang
           (if compact then Say.make ~ko:"저하" ~en:"DEGR"
-           else Say.make ~ko:"플리트 저하" ~en:"DEGRADED")
+           else Say.make ~ko:"플릿 저하" ~en:"DEGRADED")
       in
       (Glyph.Transport_stale, lbl, Theme.Status_attention)
     in
@@ -213,7 +241,7 @@ let freshness_pill ~(model : Model.t) ~compact =
               if compact then Say.resolve lang (Say.make ~ko:"지연" ~en:"STALE")
               else
                 Printf.sprintf "%s %s"
-                  (Say.resolve lang (Say.make ~ko:"지연" ~en:"STALE"))
+                  (Say.resolve lang (Say.make ~ko:"응답 지연" ~en:"STALE"))
                   (Format_val.format_duration_s age_sec)
             in
             (Glyph.Transport_stale, lbl, Theme.Status_attention))
@@ -259,7 +287,7 @@ let freshness_pill ~(model : Model.t) ~compact =
               if compact then Say.resolve lang (Say.make ~ko:"지연" ~en:"STALE")
               else
                 Printf.sprintf "%s %s"
-                  (Say.resolve lang (Say.make ~ko:"동기화 지연" ~en:"SYNCED STALE"))
+                  (Say.resolve lang (Say.make ~ko:"응답 지연" ~en:"SYNCED STALE"))
                   (Format_val.format_duration_s age_sec)
             in
             (Glyph.Transport_stale, lbl, Theme.Status_attention))
@@ -321,7 +349,7 @@ let redact_plain_text_secrets = Chat_secrets.scrub_secrets_in_text
 
 let string_of_transport_error ~lang = function
   | Health.Connect_refused ->
-      Say.resolve lang (Say.make ~ko:"연결 거부됨 (서버 중지)" ~en:"Connection refused (server stopped)")
+      Say.resolve lang (Say.make ~ko:"연결할 수 없음 (서버 중지)" ~en:"Connection refused (server stopped)")
   | Health.Timeout ->
       Say.resolve lang (Say.make ~ko:"요청 시간 초과" ~en:"Request timed out")
   | Health.Timeout_detail { phase; after_sec; path } ->
@@ -409,7 +437,7 @@ let draw_locked_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         | Rbac.Requires_admin ->
             Say.resolve lang
               (Say.make
-                 ~ko:"관리자 세션으로 연결하거나 [1-5]의 허용된 워크스페이스를 사용하세요."
+                 ~ko:"관리자 세션으로 연결하거나 [1-5]의 허용된 작업 공간을 사용하세요."
                  ~en:"Connect with an admin session or switch to an allowed workspace ([1-5]).")
         | Rbac.Probing_auth
         | Rbac.Auth_required _

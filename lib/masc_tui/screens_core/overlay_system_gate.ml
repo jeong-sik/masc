@@ -81,7 +81,7 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         if is_mismatch then begin
           let title =
             Say.resolve lang
-              (Say.make ~ko:"워크스페이스 불일치 복구 (409)"
+              (Say.make ~ko:"작업 공간 불일치 복구 (409)"
                  ~en:"Workspace Mismatch Recovery (409)")
           in
           let inner =
@@ -116,7 +116,7 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             | Health.Stale _
             | Health.Disconnected _ ->
                 Say.resolve lang
-                  (Say.make ~ko:"서버 인스턴스가 재시작되었거나 다른 워크스페이스입니다."
+                  (Say.make ~ko:"서버 인스턴스가 재시작되었거나 다른 작업 공간입니다."
                      ~en:"Server restarted or points to a different workspace instance.")
           in
           let state_line =
@@ -139,7 +139,7 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               (whisper_st, "");
               ( ok_st,
                 Say.resolve lang
-                  (Say.make ~ko:"[r] 워크스페이스 핸드셰이크 재시도  ·  [Ctrl+Q] 종료"
+                  (Say.make ~ko:"[r] 작업 공간 핸드셰이크 재시도  ·  [Ctrl+Q] 종료"
                      ~en:"[r] Retry workspace handshake  ·  [Ctrl+Q] Quit") );
             ]
         end
@@ -490,7 +490,7 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | Nav.Media_viewer ->
         let title =
           Say.resolve lang
-            (Say.make ~ko:"미디어 · 아티팩트 뷰어" ~en:"Media & Artifact Viewer")
+            (Say.make ~ko:"미디어 · 산출물 뷰어" ~en:"Media & Artifact Viewer")
         in
         let sel_art = Pane_focus.focused_artifact model in
         let fmt_tok, ext_tok =
@@ -547,7 +547,7 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 [
                   ( whisper_st,
                     Say.resolve lang
-                      (Say.make ~ko:"선택된 미디어 또는 아티팩트가 없습니다."
+                      (Say.make ~ko:"선택된 미디어 또는 산출물이 없습니다."
                          ~en:"No media or artifact selected.") );
                   ( pri_st,
                     Say.resolve lang

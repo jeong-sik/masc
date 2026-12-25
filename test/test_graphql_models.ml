@@ -947,8 +947,9 @@ let test_a_step_the_server_goes_past_says_why () =
   | [ refused; good ] ->
     (match member "refusal" refused with
      | `String reason ->
-       check bool ("the reason says what the model takes: " ^ reason) true
-         (Astring.String.is_infix ~affix:"takes one of" reason)
+       check bool ("the reason lists supported effort values: " ^ reason) true
+         (Astring.String.is_infix ~affix:"claude-opus-5-6" reason
+          && Astring.String.is_infix ~affix:"high" reason)
      | other -> failf "no reason: %s" (Yojson.Safe.to_string other));
     check json "a job that follows the order is told the same" (member "refusal" refused)
       (job_of settings "candle_appraiser" |> member "steps" |> index 0 |> member "refusal");

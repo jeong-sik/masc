@@ -121,7 +121,7 @@ let chat_queue ~now ~keeper ~(requested_at : Clock.Mono.t) ~(operations : Wire_c
          let read =
            Observed.settle
              (Observed.answer_failed
-                (Msg.read_failure ~request:(Say.make ~ko:"채팅 대기열 조회" ~en:"Chat queue fetch")
+                (Msg.read_failure ~request:(Say.make ~ko:"대화 대기열 조회" ~en:"Chat queue fetch")
                    ~at:requested_at err))
              (Fleet_chat_stream.queue_read_slot prior)
          in

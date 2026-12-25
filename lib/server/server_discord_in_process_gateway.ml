@@ -1241,9 +1241,9 @@ let accept_message_create
           match purpose, gate_err with
           | Ordinary_turn, _ | Model_control _, Dispatch_unavailable -> ()
           | Model_control _, Validation _ ->
-            notify "질문을 접수하지 못했어요. 내용을 확인하고 `/모델`로 다시 시작하세요."
+            notify "질문을 접수하지 못했습니다. 내용을 확인하고 `/모델`로 다시 시작하세요."
           | Unconfirmed_question, _ | Model_control _, (Keeper_error _ | Internal _) ->
-            notify "질문이 접수됐는지 확인할 수 없어요. 중복 실행을 피하려면 다시 보내기 전에 운영자에게 이 답글을 보여 주세요.")
+            notify "질문이 접수되었는지 확인할 수 없습니다. 중복 실행을 피하려면 다시 보내기 전에 운영자에게 이 답글을 보여 주세요.")
      | Ok { message_request = Some request; _ } ->
        (* The queue took the message and [content] only says so; the turn posts
           its answer when it runs. The sender's message is marked instead. *)

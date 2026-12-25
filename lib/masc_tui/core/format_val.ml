@@ -137,7 +137,7 @@ let overage_active_label =
   Say.make ~ko:"추가 크레딧 사용 중" ~en:"Overage active"
 
 let overage_ready_label =
-  Say.make ~ko:"추가 크레딧 활성" ~en:"Overage ready"
+  Say.make ~ko:"추가 크레딧 대기" ~en:"Overage ready"
 
 let format_cost state ~lang =
   match state with

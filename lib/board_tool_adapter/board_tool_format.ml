@@ -310,8 +310,8 @@ let join_search_hits ~max_bytes ~header hits =
   let separator_length = String.length search_hit_separator in
   let note shown =
     Printf.sprintf
-      "(본문은 앞의 %d개만 실었어요. 나머지 %d개는 결과 크기 상한 때문에 한 줄로 줄였어요. \
-       본문은 post_id 로 masc_board_post_get 을 불러서 읽어요.)"
+      "(본문은 앞의 %d개만 실었습니다. 나머지 %d개는 결과 크기 상한 때문에 한 줄로 줄였습니다. \
+       본문은 post_id로 masc_board_post_get을 호출해 읽으세요.)"
       shown
       (total - shown)
   in

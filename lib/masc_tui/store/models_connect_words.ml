@@ -28,26 +28,26 @@ let how = function
   | Known (Here { source; login; _ }) -> (
       match source with
       | Own_login { variable = None } ->
-          signed_in ~ko:"로그인돼 있습니다" ~en:"Signed in" login
+          signed_in ~ko:"로그인됨" ~en:"Signed in" login
       | Own_login { variable = Some variable } ->
           Say.make
-            ~ko:("로그인 대신 환경 변수를 씁니다: " ^ variable)
+            ~ko:("로그인 대신 환경 변수 사용: " ^ variable)
             ~en:(Printf.sprintf "Uses %s instead of a login" variable)
-      | Kept_login _ -> signed_in ~ko:"전에 로그인해 두었습니다" ~en:"Signed in before" login
+      | Kept_login _ -> signed_in ~ko:"저장된 로그인 있음" ~en:"Saved login available" login
       | Environment variable ->
-          Say.make ~ko:("환경 변수에 키가 있습니다: " ^ variable) ~en:("Its key is in " ^ variable)
-      | Local_server -> Say.make ~ko:"모델 서버가 켜져 있습니다" ~en:"Its server is running")
+          Say.make ~ko:("환경 변수에 키 있음: " ^ variable) ~en:("Key set in " ^ variable)
+      | Local_server -> Say.make ~ko:"로컬 모델 서버 실행 중" ~en:"Local model server running")
   | Known (Listed { installed = Some false; _ }) ->
-      Say.make ~ko:"이 컴퓨터에 없습니다" ~en:"Not on this computer"
+      Say.make ~ko:"이 컴퓨터에 설치되지 않음" ~en:"Not installed on this machine"
   | Known (Listed { takes_another = false; _ }) ->
-      Say.make ~ko:"이미 연결했습니다" ~en:"Connected already"
+      Say.make ~ko:"이미 연결됨" ~en:"Already connected"
   | Known (Listed { way; _ }) -> (
       match way with
-      | Login -> Say.make ~ko:"브라우저로 로그인" ~en:"Sign in with your browser"
-      | Terminal _ -> Say.make ~ko:"터미널에서 로그인" ~en:"Sign in from a terminal"
-      | Key -> Say.make ~ko:"키 붙여 넣기" ~en:"Paste its key"
-      | Open -> Say.make ~ko:"키 없이 연결" ~en:"Asks for no key")
-  | Own_server _ -> Say.make ~ko:"주소 적기" ~en:"Type its address"
+      | Login -> Say.make ~ko:"브라우저로 로그인" ~en:"Sign in with browser"
+      | Terminal _ -> Say.make ~ko:"터미널에서 로그인" ~en:"Sign in from terminal"
+      | Key -> Say.make ~ko:"API 키 입력" ~en:"Enter API key"
+      | Open -> Say.make ~ko:"키 없이 연결" ~en:"Connect without key")
+  | Own_server _ -> Say.make ~ko:"서버 주소 입력" ~en:"Enter server URL"
 
 let may_be_connected = function
   | Known (Listed { takes_another; installed; _ }) -> takes_another && installed <> Some false
@@ -60,31 +60,31 @@ let connected = function
 (* The server saves no file without an order, and there is no model to begin one. *)
 let needs_an_order =
   Say.make
-    ~ko:"설정 파일에 순서가 없어서 계정만 연결할 수는 없습니다. 「새 순서」부터 만드세요."
+    ~ko:"설정 파일에 모델 순서가 없어 계정만 연결할 수 없습니다. 「새 순서」부터 만드세요."
     ~en:
-      "The settings file has no order, so an account alone cannot be connected. Make a new \
-       order first."
+      "The settings file has no model order, so an account alone cannot be connected. Create a \
+       new order first."
 
 let will_be_called (settings : Wire_models.t) suggested service =
   let callers = List.map (fun (order : order) -> order.name) (callers settings service) in
   match callers, settings.orders, suggested with
   | (_ :: _ as orders), _, _ ->
       Say.make
-        ~ko:(Models_words.joined orders ^ " 순서가 이 계정도 부르게 됩니다.")
+        ~ko:(Models_words.joined orders ^ " 순서가 이 계정도 호출하게 됩니다.")
         ~en:
-          (Printf.sprintf "After this, %s will call it too."
+          (Printf.sprintf "After this, %s will also use this account."
              (String.concat ", " (List.map (Printf.sprintf "“%s”") orders)))
   | [], [], Some model ->
       let model = Models_words.model (Models_edit.plain ~service model) in
       Say.make
         ~ko:
-          (Printf.sprintf "첫 순서를 %s 모델로 만듭니다. 모든 Keeper가 이 순서를 씁니다." model.ko)
+          (Printf.sprintf "첫 순서를 %s 모델로 만듭니다. 모든 Keeper가 이 순서를 사용합니다." model.ko)
         ~en:
-          (Printf.sprintf "%s starts the first order, and every Keeper goes by it." model.en)
+          (Printf.sprintf "%s starts the first order, and every Keeper uses it." model.en)
   | [], [], None -> needs_an_order
   | [], _ :: _, _ ->
-      Say.make ~ko:"새 계정을 부르는 순서는 아직 없습니다. 연결한 뒤 순서에 넣으세요."
-        ~en:"No order would call the new account yet. Put it in one after this."
+      Say.make ~ko:"새 계정을 호출하는 순서가 아직 없습니다. 연결한 뒤 순서에 추가하세요."
+        ~en:"No order uses the new account yet. Add it to an order after connecting."
 
 let same_login settings = function
   | Known (Here { same_login_as = _ :: _ as accounts; _ }) ->
@@ -111,20 +111,21 @@ let not_at_its_command settings
     Say.make
       ~ko:
         (Printf.sprintf
-           "설정 파일에서 %s 계정의 command가 가리키는 자리에 %s가 없습니다. command를 고치세요."
+           "설정 파일에서 %s 계정의 command 경로에 %s 프로그램이 없습니다. command를 수정하세요."
            (Models_words.joined accounts) label)
       ~en:
         (Printf.sprintf
-           "%s is not where command of %s in the settings file points. Correct command." label
+           "%s was not found at the command path for %s in the settings file. Update command."
+           label
            (String.concat ", " (List.map (Printf.sprintf "“%s”") accounts)))
   else
     Say.make
       ~ko:
         (Printf.sprintf
-           "설정 파일의 command가 가리키는 자리에 %s가 없습니다. command를 고치세요." label)
+           "설정 파일의 command 경로에 %s 프로그램이 없습니다. command를 수정하세요." label)
       ~en:
         (Printf.sprintf
-           "%s is not where command in the settings file points. Correct command." label)
+           "%s was not found at the command path in the settings file. Update command." label)
 
 (* A client that is nowhere has to be installed first. *)
 let misdirected settings = function
@@ -149,14 +150,13 @@ let about (settings : Wire_models.t) item (next : next) =
       :: called ()
   | Enters { way = Key _ | Login _; _ } | Signs_in _ -> called ()
   | Page (Placing _ | Choosing _) ->
-      Say.make ~ko:"새 계정을 부르는 순서는 아직 없습니다. 어느 순서에 넣을지 먼저 묻습니다."
-        ~en:"No order would call the new account yet, so you choose one first."
+      Say.make ~ko:"새 계정을 호출하는 순서가 아직 없습니다. 어느 순서에 추가할지 먼저 선택합니다."
+        ~en:"No order uses the new account yet, so choose an order first."
       :: same_login settings item
   | Page (Own _) ->
-      Say.make ~ko:"직접 띄운 모델 서버를 주소로 연결합니다. OpenAI API처럼 답하는 서버여야 합니다."
+      Say.make ~ko:"직접 실행한 모델 서버를 주소로 연결합니다. OpenAI 호환 API를 지원해야 합니다."
         ~en:
-          "A model server you run, connected by its address. It has to answer like the OpenAI \
-           API."
+          "Connect a self-hosted model server by URL. It must support an OpenAI-compatible API."
       :: (if settings.orders = [] then [ needs_an_order ] else [])
   | Not_here { label; page = _ } ->
       [
@@ -165,28 +165,29 @@ let about (settings : Wire_models.t) item (next : next) =
             (Printf.sprintf
                "이 컴퓨터에 %s 프로그램이 없습니다. 설치한 뒤 Tab을 눌러 다시 찾으세요." label)
           ~en:
-            (Printf.sprintf "%s is not on this computer. Install it, then press Tab to look again."
+            (Printf.sprintf
+               "%s is not installed on this machine. Install it, then press Tab to check again."
                label);
       ]
   (* That is all there is to say: nobody can sign in to it either. *)
   | Misdirected _ -> []
   | Only_one _ ->
       [
-        Say.make ~ko:"로그인은 하나만 둘 수 있습니다. 바꾸려면 그 계정에서 다시 로그인하세요."
-          ~en:"It keeps only one login. To change it, sign in again on its account.";
+        Say.make ~ko:"로그인은 하나만 유지할 수 있습니다. 변경하려면 해당 계정에서 다시 로그인하세요."
+          ~en:"Only one login is kept at a time. To switch it, sign in again on that account.";
       ]
   | Already_here ->
-      [ Say.make ~ko:"이 서버는 이미 연결했습니다." ~en:"This server is connected already." ]
+      [ Say.make ~ko:"이 서버는 이미 연결되어 있습니다." ~en:"This server is already connected." ]
 
 (* {1 Where it is called from} *)
 
 let place_title ({ known; _ } : placing) =
   let label = label known in
   Say.make
-    ~ko:(Printf.sprintf "%s 계정을 어느 순서에 넣을까요?" label)
-    ~en:(Printf.sprintf "Which order should call %s?" label)
+    ~ko:(Printf.sprintf "%s 계정을 어느 순서에 추가하시겠습니까?" label)
+    ~en:(Printf.sprintf "Which order should use %s?" label)
 
-let no_order = Say.make ~ko:"아직 넣지 않기" ~en:"None yet"
+let no_order = Say.make ~ko:"나중에 추가" ~en:"None yet"
 
 let place_about settings ({ model; _ } as placing : placing) =
   let is_empty name =
@@ -196,8 +197,8 @@ let place_about settings ({ model; _ } as placing : placing) =
   in
   let says = function
     | No_order ->
-        Say.make ~ko:"연결만 합니다. 순서에 넣기 전에는 아무도 부르지 않습니다."
-          ~en:"It is only connected. Nothing calls it until it is in an order."
+        Say.make ~ko:"연결만 합니다. 순서에 추가하기 전에는 호출되지 않습니다."
+          ~en:"Connects the account only. It will not be called until added to an order."
     | Order name when is_empty name ->
         Say.make
           ~ko:(Printf.sprintf "%s 모델이 「%s」 순서의 첫 모델이 됩니다." model.model name)
@@ -206,11 +207,11 @@ let place_about settings ({ model; _ } as placing : placing) =
         Say.make
           ~ko:
             (Printf.sprintf
-               "「%s」 순서의 맨 끝에 %s 모델을 넣습니다. 앞의 모델이 모두 안 될 때 부릅니다."
+               "「%s」 순서의 맨 끝에 %s 모델을 추가합니다. 앞 모델이 모두 실패할 때 호출합니다."
                name model.model)
           ~en:
             (Printf.sprintf
-               "Adds %s at the end of “%s”. It is called when the ones before it fail."
+               "Adds %s at the end of “%s”. Called when earlier models fail."
                model.model name)
   in
   Option.map says (place settings placing)
@@ -232,22 +233,22 @@ let field_hint own = function
   | Address -> Say.literal "http://127.0.0.1:8000/v1"
   | Label -> (
       match address_of own with
-      | At host -> Say.make ~ko:("비우면 " ^ host) ~en:("Left empty: " ^ host)
+      | At host -> Say.make ~ko:("비워 두면 " ^ host) ~en:("If empty: " ^ host)
       | Not_written | Not_read | Holds_a_password ->
-          Say.make ~ko:"이 화면에서 부를 이름" ~en:"What to call it here")
-  | Key -> Say.make ~ko:"없으면 비워 두세요" ~en:"Leave it empty if it asks for none"
+          Say.make ~ko:"화면에 표시할 이름" ~en:"Display name")
+  | Key -> Say.make ~ko:"필요 없으면 비워 두세요" ~en:"Leave empty if not required"
 
 let about_address own : Models_sentence.t option =
   match address_of own with
   | Not_written | At _ -> None
   | Not_read ->
       Some
-        (Models_sentence.calm ~ko:"http:// 나 https:// 로 시작하는 주소를 적으세요."
-           ~en:"Write an address that starts with http:// or https://.")
+        (Models_sentence.calm ~ko:"http:// 또는 https://로 시작하는 주소를 입력하세요."
+           ~en:"Enter an address starting with http:// or https://.")
   | Holds_a_password ->
       Some
-        (Models_sentence.urgent ~ko:"주소에 비밀번호를 적지 마세요. 키 칸에 적으세요."
-           ~en:"Leave the password out of the address, and write it as the key.")
+        (Models_sentence.urgent ~ko:"주소에 비밀번호를 포함하지 마세요. 키 입력란에 입력하세요."
+           ~en:"Do not include a password in the address; enter it in the key field.")
 
 (* {1 While it is being connected} *)
 
@@ -258,7 +259,7 @@ let joining_title label =
 
 let disconnect_title settings ~account =
   let account = Models_words.account_of settings account in
-  Say.make ~ko:(account.ko ^ " 계정의 연결을 끊을까요?")
+  Say.make ~ko:(account.ko ^ " 계정의 연결을 끊으시겠습니까?")
     ~en:(Printf.sprintf "Disconnect %s?" account.en)
 
 (* Every list with a step that calls the account, each once. *)
@@ -281,13 +282,13 @@ let for_good settings account =
   | Some New_login ->
       Models_sentence.calm
         ~ko:
-          "되돌릴 수 없습니다. 로그인은 이 컴퓨터에 남아서 「모델 계정 연결」에서 다시 고를 수 있습니다."
+          "되돌릴 수 없습니다. 로그인 정보는 이 컴퓨터에 남아 「모델 계정 연결」에서 다시 선택할 수 있습니다."
         ~en:
-          "This cannot be undone. The login stays on this computer, so you can connect it \
-           again under “Connect a model account”."
+          "This cannot be undone. The saved login remains on this machine and can be reconnected \
+           under “Connect a model account”."
   | Some (New_key | Its_environment) | None ->
-      Models_sentence.calm ~ko:"되돌릴 수 없습니다. 다시 쓰려면 새로 연결하세요."
-        ~en:"This cannot be undone. To use it again, connect it again."
+      Models_sentence.calm ~ko:"되돌릴 수 없습니다. 다시 사용하려면 새로 연결하세요."
+        ~en:"This cannot be undone. To use it again, reconnect it."
 
 let left_empty steps =
   let is_of_a_job : Wire_models_write.lone_step -> bool = function
@@ -302,14 +303,14 @@ let left_empty steps =
     [
       (if List.exists is_of_a_job steps then
          [
-           Models_sentence.calm ~ko:"칸이 다 없어진 작업은 기본 순서를 따릅니다."
-             ~en:"A job without steps goes by the default order.";
+           Models_sentence.calm ~ko:"단계가 모두 제거된 작업은 기본 순서를 따릅니다."
+             ~en:"Jobs with no remaining steps follow the default order.";
          ]
        else []);
       (if List.exists is_of_a_seat steps then
          [
-           Models_sentence.calm ~ko:"비게 된 그림 자리는 MASC가 고릅니다."
-             ~en:"MASC picks a model for an empty image seat.";
+           Models_sentence.calm ~ko:"비게 된 이미지 작업은 MASC가 자동으로 모델을 선택합니다."
+             ~en:"MASC selects a model automatically for an empty image slot.";
          ]
        else []);
     ]
@@ -323,12 +324,12 @@ let disconnect_about settings ~account : Models_panel.cost -> Models_sentence.t 
   | Not_asked ->
       let called =
         match List.map Models_words.owner (called_from settings account) with
-        | [] -> Models_sentence.calm ~ko:"부르는 곳이 없습니다." ~en:"Nothing calls it."
+        | [] -> Models_sentence.calm ~ko:"사용하는 곳이 없습니다." ~en:"Not used anywhere."
         | _ :: _ as callers ->
             let callers = Models_words.places ~most:most_names callers in
             Models_sentence.calm
-              ~ko:(Printf.sprintf "부르는 곳: %s." callers.ko)
-              ~en:(Printf.sprintf "Called by %s." callers.en)
+              ~ko:(Printf.sprintf "사용처: %s." callers.ko)
+              ~en:(Printf.sprintf "Used by: %s." callers.en)
       in
       [ for_good settings account; called ]
   | Steps { steps; cursor = _ } ->
@@ -336,9 +337,10 @@ let disconnect_about settings ~account : Models_panel.cost -> Models_sentence.t 
       [
         for_good settings account;
         Models_sentence.urgent
-          ~ko:(Printf.sprintf "이 계정만 부르는 칸도 지웁니다. 모두 %d개입니다." count)
+          ~ko:(Printf.sprintf "이 계정만 사용하는 단계도 함께 제거합니다. 총 %d개입니다." count)
           ~en:
-            (Printf.sprintf "The steps only it answers go with it: %d in all." count);
+            (Printf.sprintf "Steps that rely only on this account will also be removed (%d total)."
+               count);
       ]
   | Whole_orders orders ->
       let names = Models_words.joined orders in
@@ -346,10 +348,10 @@ let disconnect_about settings ~account : Models_panel.cost -> Models_sentence.t 
         Models_sentence.urgent
           ~ko:
             (Printf.sprintf
-               "%s 순서에 부를 모델이 하나도 안 남습니다. 다른 모델을 먼저 넣으세요." names)
+               "%s 순서에 호출할 모델이 하나도 남지 않습니다. 다른 모델을 먼저 추가하세요." names)
           ~en:
             (Printf.sprintf
-               "This would leave %s without a model that can be called. Add another one first."
+               "This would leave %s without any callable model. Add another model first."
                (String.concat ", " (List.map (Printf.sprintf "“%s”") orders)));
       ]
 
@@ -359,25 +361,25 @@ let remove_title ({ found; id = _ } : kept) =
   match found.login with
   | None ->
       Say.make
-        ~ko:(found.label ^ "에 남은 로그인을 지울까요?")
-        ~en:(Printf.sprintf "Remove the login %s left here?" found.label)
+        ~ko:(found.label ^ "에 저장된 로그인을 삭제하시겠습니까?")
+        ~en:(Printf.sprintf "Delete the saved login for %s?" found.label)
   | Some login ->
       Say.make
-        ~ko:(Printf.sprintf "%s에 남은 %s 로그인을 지울까요?" found.label login)
-        ~en:(Printf.sprintf "Remove the %s login of %s?" found.label login)
+        ~ko:(Printf.sprintf "%s에 저장된 %s 로그인을 삭제하시겠습니까?" found.label login)
+        ~en:(Printf.sprintf "Delete the saved %s login for %s?" login found.label)
 
 let remove_about ({ found; id = _ } : kept) ~is_sent =
-  if is_sent then [ Models_sentence.calm ~ko:"지우는 중입니다." ~en:"Removing it." ]
+  if is_sent then [ Models_sentence.calm ~ko:"삭제하는 중입니다." ~en:"Deleting." ]
   else
     let removed =
       Models_sentence.calm
-        ~ko:"이 컴퓨터에 남은 로그인을 지웁니다. 다시 쓰려면 새로 로그인해야 합니다."
-        ~en:"It is removed from this computer. To use it again you have to sign in anew."
+        ~ko:"이 컴퓨터에 저장된 로그인 정보를 삭제합니다. 다시 사용하려면 새로 로그인해야 합니다."
+        ~en:"Deletes the saved login from this machine. You will need to sign in again to use it."
     in
     let stays =
       Models_sentence.calm
-        ~ko:"폴더만 지웁니다. Claude Code가 키체인에 넣은 토큰은 남습니다."
-        ~en:"Only its folder is removed. The token Claude Code put in the keychain stays."
+        ~ko:"폴더만 삭제합니다. Claude Code가 키체인에 저장한 토큰은 그대로 남습니다."
+        ~en:"Only its folder is deleted. The token Claude Code stored in the keychain remains."
     in
     if Wire_model_kept_login.leaves_token ~service:found.service then [ removed; stays ]
     else [ removed ]

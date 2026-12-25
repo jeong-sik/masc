@@ -27,7 +27,7 @@ let draw_task_stepper grid ~(rect : Rect.t) ~(theme : Theme.t)
         (0, Say.resolve model.lang Ops_common.task_todo_word);
         (1, Ops_common.say model ~ko:"배정" ~en:"Claimed");
         (2, Say.resolve model.lang Ops_common.task_in_progress_word);
-        (3, Ops_common.say model ~ko:"검증대기" ~en:"AwaitingVerify");
+        (3, Ops_common.say model ~ko:"검증 대기" ~en:"Awaiting verification");
         (4, Ops_common.say model ~ko:"완료" ~en:"Done");
       ]
     in
@@ -473,7 +473,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
               , Int.to_string active_n
               , Some Theme.Status_active )
           | Work_store.Status_awaiting_verification ->
-              ( Ops_common.say model ~ko:"검증대기" ~en:"AwaitingVerify"
+              ( Ops_common.say model ~ko:"검증 대기" ~en:"Awaiting verification"
               , Int.to_string verify_n
               , Some Theme.Status_attention )
           | Work_store.Status_todo ->
@@ -512,8 +512,8 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
           , is_status Work_store.Status_active
           , Some Theme.Status_active );
           ( (match model.lang with
-             | Say.Lang_ko -> "검증대기 "
-             | Say.Lang_en -> "AwaitingVerify ")
+             | Say.Lang_ko -> "검증 대기 "
+             | Say.Lang_en -> "Awaiting verification ")
             ^ Int.to_string verify_n
           , is_status Work_store.Status_awaiting_verification
           , Some Theme.Status_attention );
@@ -1026,7 +1026,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                            ~y:!y ~max_w:(Int.max 0 (content.w - 2))
                            ~style:(Typography.whisper ~bg:card_bg theme)
                            (Ops_common.say model
-                              ~ko:"목표 미연결 · 완료 시 캔들 미귀속"
+                              ~ko:"Goal 미연결 · 완료 시 Candle 미귀속"
                               ~en:"Unlinked · unattributed Candle on completion"));
                       incr y
                     end);

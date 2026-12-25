@@ -184,7 +184,7 @@ let field_label ~lang (f : Wire_config.schema_field) =
   | "tui.theme" -> Say.resolve lang (Say.make ~ko:"테마 프리셋" ~en:"Theme Preset")
   | "tui.language" -> Say.resolve lang (Say.make ~ko:"UI 언어" ~en:"UI Language")
   | "tui.board_sort" ->
-      Say.resolve lang (Say.make ~ko:"보드 기본 정렬" ~en:"Default Board Sort")
+      Say.resolve lang (Say.make ~ko:"Board 기본 정렬" ~en:"Default Board Sort")
   | "tui.hints_visible" ->
       Say.resolve lang (Say.make ~ko:"하단 단축키 힌트" ~en:"Footer Key Hints")
   | "tui.reduce_motion" ->
@@ -506,7 +506,7 @@ let tree_sections t =
         | None -> (
         match split_table_segments f.table with
         | "fusion" :: _ ->
-            ("fusion", Wire_config.Cat_keepers_companies, "Fusion", "fusion")
+            ("fusion", Wire_config.Cat_keepers_companies, "Panel Deliberation", "fusion")
         | "exec" :: "ssh" :: ("pools" | "endpoints") :: pool :: _
           when not (String.equal pool "") ->
             ( "ssh_pool:" ^ pool

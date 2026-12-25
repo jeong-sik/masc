@@ -611,7 +611,7 @@ let jump_to_task ?zoomed ?return_from (m : Model.t) (task_id : string) =
   | Error `Not_listed ->
       ( Model.with_toast ~now:m.freshness.last_mono ~level:Model.Toast_warning
           (Say.make
-             ~ko:(Printf.sprintf "목록에 없는 태스크라 열지 않았습니다: %s" task_id)
+             ~ko:(Printf.sprintf "목록에 없는 Task여서 열지 않았습니다: %s" task_id)
              ~en:(Printf.sprintf "Task %s is not in the loaded list; not opened" task_id))
           m
       , [] )

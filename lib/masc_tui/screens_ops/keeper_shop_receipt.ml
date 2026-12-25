@@ -53,7 +53,7 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang (book : Work_store.recei
          (match Work_store.selected_receipt book with
           | None ->
               line (Typography.whisper ~bg theme)
-                (say ~ko:"고른 영수증이 없습니다. < > 로 이동하세요." ~en:"Receipt no longer listed. Browse with < >.")
+                (say ~ko:"선택한 영수증이 없습니다. < >로 이동하세요." ~en:"Receipt no longer listed. Browse with < >.")
           | Some r ->
               line (Typography.primary ~bg theme)
                 (Printf.sprintf "#%d  %s  ·  %s" r.seq (Keeper_portrait_item.id r.item) (Format_val.format_milli_candles r.amount_milli));

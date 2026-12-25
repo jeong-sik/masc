@@ -13,7 +13,7 @@ let handle_workspace_mismatch ~now ~expected ~observed ~message (m : Model.t) =
   let exp_s = match expected with Some s -> s | None -> "?" in
   let obs_s = match observed with Some s -> s | None -> "?" in
   let summary =
-    Say.make ~ko:"워크스페이스 불일치 · 재핸드셰이크"
+    Say.make ~ko:"작업 공간 불일치 · 재핸드셰이크"
       ~en:"Workspace mismatch · re-handshake"
   in
   let detail =
@@ -72,7 +72,7 @@ let handle_workspace_mismatch ~now ~expected ~observed ~message (m : Model.t) =
         }
         |> Model.with_toast ~now ~level:Model.Toast_warning
              (Say.make
-                ~ko:"워크스페이스 불일치가 지속됩니다. 새로고침(r)으로 재시도하세요."
+                ~ko:"작업 공간 불일치가 지속됩니다. 새로고침(r)으로 재시도하세요."
                 ~en:"Workspace mismatch persists. Press r to retry handshake.")
       in
       (next, [])

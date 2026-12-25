@@ -1172,7 +1172,7 @@ let apply_internal_agent_runs_changed (m : Model.t)
    every notice (RFC a-notice-names-the-read-that-changed §4.5). Either side
    can be the older one, so the summary asks for one build on both. *)
 let unknown_topic_summary =
-  Say.make ~ko:"서버와 TUI 의 빌드가 다름 · 둘을 같은 빌드로 다시 띄우세요"
+  Say.make ~ko:"서버와 TUI의 빌드가 다릅니다 · 같은 빌드로 다시 시작하세요"
     ~en:"Server and TUI builds differ · restart both from one build"
 
 (* The name comes from the wire, so %S keeps control characters escaped. *)
@@ -1848,7 +1848,7 @@ let steer_outcome_notice = function
         (match reason with
         | Wire_turn_interrupt.Skipped_not_current ->
             Say.make
-              ~ko:"Steer 가 가리킨 턴이 지금 도는 턴이 아니라서 끊지 않았습니다. 메시지는 차례대로 실행됩니다"
+              ~ko:"방향 수정 대상 턴이 현재 실행 중인 턴이 아니므로 중단하지 않았습니다. 메시지는 순서대로 실행됩니다"
               ~en:"The turn you steered at is not the one running: nothing was cut, your message runs in order"
         | Wire_turn_interrupt.Skipped_settling ->
             Say.make
@@ -2142,7 +2142,7 @@ let apply_chat_stream_done ~now ~keeper ~request_id ~is_btw ~result (m : Model.t
       | Some tx ->
           let operation_id = Option.value tx.operation_id ~default:request_id in
           [hist_cmd epoch; get_cmd epoch (Cmd.Get_chat_status { keeper; operation_id })] in
-    let context = Say.make ~ko:"키퍼 대화 전송" ~en:"Keeper chat stream" in
+    let context = Say.make ~ko:"Keeper 대화 전송" ~en:"Keeper chat stream" in
     match result with
     | Ok () ->
         let fleet =

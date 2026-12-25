@@ -1938,7 +1938,7 @@ let keeper_create_name =
 
 let keeper_create_instructions =
   let doc =
-    "What this keeper is for, written verbatim into its TOML declaration."
+    "What this Keeper is for, written verbatim into its TOML declaration."
   in
   Arg.(value & opt string "" & info [ "instructions" ] ~docv:"TEXT" ~doc)
 
@@ -1953,10 +1953,10 @@ let keeper_create_sandbox_profile =
 let keeper_create_sandbox_image =
   let doc =
     Printf.sprintf
-      "Name of the image the keeper's container runs in, from the host's image \
+      "Name of the image the Keeper's container runs in, from the host's image \
        catalog (sandbox-images.toml). Required with --sandbox-profile docker \
-       or microvm: the server refuses a keeper that names none rather than \
-       choosing one for it. %s carries no language toolchain; a keeper that \
+       or microvm: the server refuses a Keeper that names none rather than \
+       choosing one for it. %s carries no language toolchain; a Keeper that \
        builds code names an image that does."
       Keeper_sandbox_image_version.(base_embedded.name)
   in
@@ -1999,8 +1999,8 @@ let keeper_create_remote_endpoint =
 
 let keeper_create_mention_target =
   let doc =
-    "Direct-mention token that wakes this keeper. Repeatable. Omitted \
-     entirely, the server uses the keeper's own name."
+    "Direct-mention token that wakes this Keeper. Repeatable. Omitted \
+     entirely, the server uses the Keeper's own name."
   in
   Arg.(
     value & opt_all string [] & info [ "mention-target" ] ~docv:"TOKEN" ~doc)
@@ -2029,7 +2029,7 @@ let keeper_create_no_skills =
   Arg.(value & flag & info [ "no-skills" ] ~doc)
 
 let keeper_create_max_context_override =
-  let doc = "Absolute context token limit for this keeper. 0 clears it." in
+  let doc = "Absolute context token limit for this Keeper. 0 clears it." in
   Arg.(
     value
     & opt (some int) None
@@ -2192,7 +2192,7 @@ let keeper_up_post ~base_path ~host ~port ~keeper_name ~declaration =
     (* The wait below has no fixed end, so say what it is waiting for. *)
     prerr_endline
       (Printf.sprintf
-         "Waiting for the server to start %s. A remote_ssh keeper waits \
+         "Waiting for the server to start %s. A remote_ssh Keeper waits \
           while the server checks its endpoint."
          keeper_name);
     let outcome =
@@ -2267,7 +2267,7 @@ let keeper_create_cmd_exit base_path host port flags_result edit =
       keeper_up_post ~base_path ~host ~port ~keeper_name ~declaration
 
 let keeper_create_cmd =
-  let doc = "Create a keeper from the command line." in
+  let doc = "Create a Keeper from the command line." in
   let example =
     String.concat
       "\n"
@@ -2282,10 +2282,10 @@ let keeper_create_cmd =
     [ `S Manpage.s_description
     ; `P
         "Sends one create-or-update declaration to a local running server at \
-         --host/--port. The keeper starts immediately: the server boots it \
+         --host/--port. The Keeper starts immediately: the server boots it \
          inside the same call, and a create answers only once its keepalive \
          lane is running. This command waits for that answer: a remote_ssh \
-         keeper can take longer than a usual request while the server checks \
+         Keeper can take longer than a usual request while the server checks \
          its endpoint."
     ; `P
         "--host must be a loopback address (127.0.0.1, localhost, or ::1). \
@@ -2303,7 +2303,7 @@ let keeper_create_cmd =
     ; `P
         "--network-mode is required, on the flags and in the --edit form \
          alike. The server's default for docker and microvm is none, which \
-         gives the guest no network at all, so a keeper whose work is web \
+         gives the guest no network at all, so a Keeper whose work is web \
          search or repository traffic has to say here which network it gets. \
          This command refuses rather than choosing for you. The modes, from \
          the server's own list:"
@@ -2314,14 +2314,14 @@ let keeper_create_cmd =
         (fun (spelling, behaviour) -> `I (spelling, behaviour))
         Masc_cli_keeper_create.network_mode_behaviours
     @ [ `P
-          "Naming a keeper that already exists reconfigures it instead of \
+          "Naming a Keeper that already exists reconfigures it instead of \
            making a second one, and this command says so. Read what the \
            required flags do on that path: --sandbox-profile and \
            --network-mode are sent on every invocation, so they overwrite the \
-           existing keeper's isolation with whatever was typed. --instructions \
+           existing Keeper's isolation with whatever was typed. --instructions \
            is the opposite -- left blank it is not sent, and the existing text \
            stands. To change only the instructions, restate the profile and \
-           the network mode the keeper already has."
+           the network mode the Keeper already has."
       ; `S Manpage.s_examples
       ; `Pre example
       ]
@@ -2666,7 +2666,7 @@ let restart_cmd =
   let accept_store_quarantine =
     Arg.(value & flag & info [ accept_store_quarantine_flag ]
       ~doc:"Start the replacement with this flag: its boot moves aside every file it cannot \
-            decode in the stores boot refuses on, and those keepers start with empty stores. \
+            decode in the stores boot refuses on, and those Keepers start with empty stores. \
             Without it restart leaves the running server in place while such a file exists.")
   in
   let restart base_path port host log_path accept_store_quarantine =
@@ -2780,7 +2780,7 @@ let setup_sandbox_selection sandbox_profile microvm_backend =
 
 let setup_cmd =
   let no_browser = Arg.(value & flag & info ["no-browser"]
-    ~doc:"Leave the browser closed at the end and print the command that opens the Patchbay.") in
+    ~doc:"Leave the browser closed at the end and print the command that opens Patchbay.") in
   let connect =
     Arg.(value & opt (some string) None & info ["connect"] ~docv:"SERVICE"
       ~doc:"Connect this model service with the login or key this computer has, ask it one \
@@ -2833,7 +2833,7 @@ let setup_cmd =
   in
   Cmd.v
     (Cmd.info "setup"
-       ~doc:"Verify the workspace's model, prepare a sandbox image when asked, and open the Patchbay.")
+       ~doc:"Verify the workspace's model, prepare a sandbox image when asked, and open Patchbay.")
     Term.(ret (const run $ run_base_path $ port_argument $ no_browser $ connect $ sandbox_profile
                $ microvm_backend))
 

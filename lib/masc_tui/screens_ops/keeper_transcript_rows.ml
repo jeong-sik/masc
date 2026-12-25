@@ -140,7 +140,7 @@ let delegate_card_spans ~(theme : Theme.t) ~(lang : Say.lang) ~bg ~width
     @ (if del.artifact_count > 0 then
          [
            say_in lang
-             ~ko:(Printf.sprintf "아티팩트 %d" del.artifact_count)
+             ~ko:(Printf.sprintf "산출물 %d" del.artifact_count)
              ~en:(Printf.sprintf "%d artifacts" del.artifact_count);
          ]
        else [])

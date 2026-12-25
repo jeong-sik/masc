@@ -10,10 +10,10 @@
 let usage =
   {|Usage: masc_candle_grant --keeper NAME --amount-milli N --reason TEXT [OPTIONS]
 
-Credit one keeper with an operator gift.
+Credit one Keeper with an operator gift.
 
 Options:
-  --keeper NAME            the keeper credited; parsed with the shared
+  --keeper NAME            the Keeper credited; parsed with the shared
                            portable-name grammar
   --amount-milli N         positive integer milli-Candle credited
   --reason TEXT            non-blank occasion; the duplicate key with --keeper

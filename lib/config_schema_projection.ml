@@ -792,11 +792,11 @@ let classify_entity_metadata ~provider_display_names ~table ~key =
     | "runtime" :: "exact_output_lanes" :: lid :: _ when not (String.equal lid "") ->
       Exact_lane lid, "Exact: " ^ lid, None
     | "runtime" :: "addon_exact_lanes" :: lid :: _ when not (String.equal lid "") ->
-      Addon_lane lid, "Addon: " ^ lid, None
+      Addon_lane lid, "Add-on: " ^ lid, None
     | "runtime" :: "assignments" :: _ ->
       Section "runtime:assignments", "Keeper Assignments", None
     | "runtime" :: _ -> Section "runtime:default", "Default Routing", None
-    | "fusion" :: _ -> Section "fusion", "Fusion", None
+    | "fusion" :: _ -> Section "fusion", "Panel Deliberation", None
     | "exec" :: "ssh" :: ("pools" | "endpoints") :: pool :: _
       when not (String.equal pool "") ->
       Ssh_pool pool, "SSH: " ^ pool, None
@@ -1588,7 +1588,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~orders ~sandbox_
     | Observation_run ->
       field key ~cat:Cat_sandbox_infra ~kind:(enum Sandbox_profile.valid_observation_run_strings)
         ~description:
-          "Box a command runs in before the judge is asked (observe | guest_local). Not for the docker profile"
+          "Sandbox mode for command observation before judging (observe | guest_local). Not for the docker profile"
     | Always_allow ->
       field key ~cat:Cat_sandbox_infra ~kind:Config_field_kind.Boolean
         ~default_value:(Val_bool false)
@@ -1606,7 +1606,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~orders ~sandbox_
     | Tools_attached_allow ->
       field key ~cat:Cat_sandbox_infra ~kind:Config_field_kind.String_list
         ~default_value:(Val_string_list [])
-        ~description:"Explicitly allowed attached connector/addon tools for this Keeper"
+        ~description:"Explicitly allowed attached connector/Add-on tools for this Keeper"
     | Skills_names ->
       field key ~cat:Cat_keepers_autonomy ~kind:Config_field_kind.String_list
         ~default_value:(Val_string_list [])
@@ -1810,7 +1810,7 @@ let group_schema ~base_path ~id =
                   "Instructions shared by every Keeper of the group. They follow each Keeper's own instructions in the system prompt"
                 ~current_value:(Val_string group.Keeper_group_config.instructions) ()
             ; field ~key:"goals" ~kind:Config_field_kind.String_list
-                ~description:"Goal ids the group works on"
+                ~description:"Goal IDs the group works on"
                 ~current_value:(Val_string_list group.Keeper_group_config.goals) ()
             ; field ~table:"requires" ~key:"identity" ~kind:Config_field_kind.String_list
                 ~description:

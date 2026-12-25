@@ -31,8 +31,8 @@ let taken_out settings steps =
   if count > steps_named then
     [
       Say.make
-        ~ko:(Printf.sprintf "이 계정만 부르던 칸 %d개를 뺐습니다." count)
-        ~en:(Printf.sprintf "Took out the %d steps that only it answered." count);
+        ~ko:(Printf.sprintf "이 계정만 사용하던 단계 %d개를 함께 제거했습니다." count)
+        ~en:(Printf.sprintf "Removed %d steps that relied only on this account." count);
     ]
   else
     List.map
@@ -40,8 +40,8 @@ let taken_out settings steps =
         let where = Models_words.owner owner
         and models = Say.concat ~sep:", " (List.map Models_words.model models) in
         Say.make
-          ~ko:(Printf.sprintf "%s에서 %s 모델을 뺐습니다." where.ko models.ko)
-          ~en:(Printf.sprintf "Took %s out of %s." models.en where.en))
+          ~ko:(Printf.sprintf "%s에서 %s 모델을 제거했습니다." where.ko models.ko)
+          ~en:(Printf.sprintf "Removed %s from %s." models.en where.en))
       (by_list settings steps)
 
 (* Also when nobody knows who is signed in. *)
@@ -57,8 +57,8 @@ let leaves_login settings account =
 let stays settings account =
   if leaves_login settings account then
     [
-      Say.make ~ko:"로그인은 이 컴퓨터에 남아 있습니다."
-        ~en:"Its login is still on this computer.";
+      Say.make ~ko:"로그인 정보는 이 컴퓨터에 남아 있습니다."
+        ~en:"The saved login remains on this machine.";
     ]
   else []
 

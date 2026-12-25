@@ -1359,6 +1359,27 @@ let test_writer_rules () =
       (Outside_text_vocabulary.effect_named (Outside_text_vocabulary.effect_name kind) = Some kind))
     Outside_text_vocabulary.askable_effects
 
+(* A rule for a name that no Keeper has would be saved and guard nobody, and
+   an event sent to that name could never be delivered. *)
+let test_a_patch_names_a_keeper_that_can_exist () =
+  let accepted toml =
+    Result.is_ok (Patchbay_toml.parse_toml ~id:"p" (guard_header ^ toml))
+  in
+  let rule keeper =
+    Printf.sprintf
+      "[[outside_text]]\nkeeper = %S\nwriters = [\"guest\"]\nask = [\"hands_off\"]\n"
+      keeper
+  and cable keeper =
+    Printf.sprintf
+      "[[cables]]\nid = \"told\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+       to = \"keeper:%s.in.inbox\"\n"
+      keeper
+  in
+  Alcotest.(check bool) "a rule for desk" true (accepted (rule "desk"));
+  Alcotest.(check bool) "a cable to desk" true (accepted (cable "desk"));
+  Alcotest.(check bool) "a rule for Desk" false (accepted (rule "Desk"));
+  Alcotest.(check bool) "a cable to Desk" false (accepted (cable "Desk"))
+
 let test_refused_cables_only_hold_possible_matches () =
   let module T = Patchbay_toml in
   with_temp_dir (fun config_root ->
@@ -1406,6 +1427,19 @@ when = "writer:linked_person"
     write (guard_header ^ "enabled = \"yes\"\n" ^ broken);
     unread "a header nobody can read" (read `Message);
     absent "a header nobody can read, for another Keeper" (read ~keeper_name:"nova" `Message);
+    write
+      (guard_header
+      ^ {|mounted = ["keeper:Foo"]
+
+[[cables]]
+id = "told"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:Foo.in.inbox"
+|});
+    Alcotest.(check int) "refused for a Keeper that cannot exist" 1
+      (List.length (T.scan_dir ~config_root).refused_patches);
+    absent "such a Keeper's cable holds no request" (read `Message);
+    absent "such a Keeper's cable holds no answer" (read `Answer);
     write (guard_header ^ asks);
     unread "walk law rejected the unpaired cable" (read `Message);
     absent "unpaired request does not name an answer" (read `Answer);
@@ -1791,6 +1825,8 @@ let suites =
             test_outside_text_posture_changes
       ; Alcotest.test_case "approval rules read back and require authority" `Quick
             test_writer_rules
+      ; Alcotest.test_case "a patch names a Keeper that can exist" `Quick
+            test_a_patch_names_a_keeper_that_can_exist
       ; Alcotest.test_case "refused cables only hold possible matches" `Quick
             test_refused_cables_only_hold_possible_matches
       ; Alcotest.test_case "a cable failure keeps its own approval policy" `Quick

@@ -212,8 +212,8 @@ let resolve_template_module (ctx : Patchbay_drop_board.patch_context) (tpl : Pat
   | Patchbay_drop_board.Tpl_keeper ->
       Result.bind (Patchbay_drop_intake.get_string_answer ~required:true "keeper_name" answers)
         (fun name ->
-          match FC.parse_module_addr ("keeper:" ^ name) with
-          | Ok a -> Ok (a, None)
+          match FC.validate_keeper_name name with
+          | Ok name -> Ok (FC.Mod_keeper name, None)
           | Error detail ->
               Error (Patchbay_drop_intake.Invalid_answer { field_id = "keeper_name"; detail }))
   | Patchbay_drop_board.Tpl_group ->

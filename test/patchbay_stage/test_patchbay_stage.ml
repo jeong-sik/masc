@@ -257,6 +257,9 @@ let test_strict_rejection_and_authority () =
   | Error [ FC.Incompatible_module_port _ ] -> ()
   | Ok () | Error _ ->
       Alcotest.fail "reserved addon output 'action_completed:*' must fail");
+  (match FC.validate_in_jack (in_exn "keeper:Foo.in.inbox") with
+  | Error [ FC.Invalid_identifier { context = "keeper name"; value = "Foo"; reason = _ } ] -> ()
+  | Ok () | Error _ -> Alcotest.fail "no cable may end at a Keeper that cannot exist");
   (* Operator authority predicates *)
   Alcotest.(check bool)
     "in.act requires operator authority" true

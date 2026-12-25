@@ -48,9 +48,15 @@ val parse_module_addr : string -> (module_addr, string) result
     Keeper names may contain dots, including the direction markers. *)
 
 val validate_keeper_name : string -> (string, string) result
-(** The rule a [keeper:<name>] address holds its name to: not blank, no
-    whitespace, no ['/'], and neither ["."] nor [".."]. The name is kept
-    verbatim. *)
+(** The rule a patch holds a Keeper's name to at the ends of its cables, in its
+    approval rules, in its walks and where a person types one: the one a Keeper
+    is made by ({!Keeper_id.Keeper_name.of_string}). A name no Keeper can have
+    would guard nobody in an approval rule, and an event for it could never be
+    delivered.
+
+    {!parse_module_addr} reads such a name, and the address is then no
+    Keeper's. It may stand in a line that was written before, and in a patch
+    that is refused for it, which must be read to know whose cables it holds. *)
 
 val equal_module_addr : module_addr -> module_addr -> bool
 

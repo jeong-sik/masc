@@ -176,8 +176,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_keeper_context.keeper_operator_note_saved ~now ~keeper ~modal_submission_id result m
   | Msg.Reply_keeper_run_next { keeper; result; request_id = _ } ->
       Update_http_fleet.keeper_run_next ~now ~keeper result m
-  | Msg.Reply_keeper_control { keeper; label; refresh_roster; result } ->
-      Update_reply_keeper.control ~now ~keeper ~label ~refresh_roster result m
+  | Msg.Reply_keeper_control { keeper; label; result } ->
+      Update_reply_keeper.control ~now ~keeper ~label result m
   | Msg.Reply_keeper_tool_result { keeper; execution_id; result } ->
       Update_http_keeper_context.keeper_tool_result ~now ~keeper ~execution_id result m
   | Msg.Reply_runtime_accounts result ->
@@ -352,8 +352,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_runtime.mcp_tools_list ~now result m
   | Msg.Reply_mcp_tools_call { rpc_id; tool_name; result } ->
       Update_http_runtime.mcp_tools_call ~now ~rpc_id ~tool_name result m
-  | Msg.Reply_gate_mutation { label; refresh_gate; refresh_modes; refresh_late; result } ->
-      Update_http_work.gate_mutation ~now ~label ~refresh_gate ~refresh_modes ~refresh_late result m
+  | Msg.Reply_gate_mutation { label; reread; result } ->
+      Update_http_work.gate_mutation ~now ~label ~reread result m
   | Msg.Reply_skill_editor_sources result ->
       Update_http_settings.skill_editor_sources ~now result m
   | Msg.Reply_skill_editor_tools result ->

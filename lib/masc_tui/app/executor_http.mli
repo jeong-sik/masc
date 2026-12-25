@@ -43,10 +43,11 @@ val post_with_refusals :
   path:string ->
   body:Yojson.Safe.t ->
   decode:(Yojson.Safe.t -> ('a, string) result) ->
-  decode_declined:(Yojson.Safe.t -> ('a, string) result) ->
+  refusal:(int -> (Yojson.Safe.t -> ('a, string) result) option) ->
   ('a, Msg.http_error) result
 (** {!post_and_decode} for a request whose refusal is an answer: the body of a
-    declined one says what was wrong. *)
+    declined one says what was wrong. [refusal] says how to read the body of a
+    status, or [None] when that status is only an error. *)
 
 val post_mcp_and_decode : wait:Masc_tui_store.Cmd.post_wait -> Executor_state.t -> method_:string -> tool_name:string option -> path:string -> body:Yojson.Safe.t -> decode:(Yojson.Safe.t -> ('a, string) result) -> ('a, Masc_tui_store.Msg.http_error) result
 

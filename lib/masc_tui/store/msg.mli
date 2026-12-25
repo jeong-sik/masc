@@ -66,6 +66,9 @@ val write_outcome : http_error -> write_outcome
 
 val read_failure : request:Say.t -> at:Clock.Mono.t -> http_error -> Observed.failure
 
+type gate_read = Gate_requests | Approval_modes | Late_approvals
+(** What a Gate change makes out of date on the screen. *)
+
 type ack_effect =
   | Ack_toast_only
   | Ack_close_modal
@@ -434,7 +437,6 @@ type http_reply =
   | Reply_keeper_control of {
       keeper : string;
       label : Say.t;
-      refresh_roster : bool;
       result : (unit, http_error) result;
     }
   | Reply_keeper_run_next of {
@@ -731,9 +733,7 @@ type http_reply =
     }
   | Reply_gate_mutation of {
       label : Say.t;
-      refresh_gate : bool;
-      refresh_modes : bool;
-      refresh_late : bool;
+      reread : gate_read;
       result : (unit, http_error) result;
     }
   (* Wave 4 Layer 3: Skill Editor, Async Requests, Prompts, Presets *)

@@ -296,6 +296,8 @@ let read_failure ~request ~at err =
   | Some refusal -> Observed.refused ~request refusal ~detail ~retryable ~at
   | None -> Observed.failure ~reason:detail ~retryable ~at
 
+type gate_read = Gate_requests | Approval_modes | Late_approvals
+
 type ack_effect =
   | Ack_toast_only
   | Ack_close_modal
@@ -649,7 +651,6 @@ type http_reply =
   | Reply_keeper_control of {
       keeper : string;
       label : Say.t;
-      refresh_roster : bool;
       result : (unit, http_error) result;
     }
   | Reply_keeper_run_next of {
@@ -941,9 +942,7 @@ type http_reply =
     }
   | Reply_gate_mutation of {
       label : Say.t;
-      refresh_gate : bool;
-      refresh_modes : bool;
-      refresh_late : bool;
+      reread : gate_read;
       result : (unit, http_error) result;
     }
   | Reply_skill_editor_sources of (string list, http_error) result

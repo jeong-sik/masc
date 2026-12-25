@@ -102,18 +102,18 @@ export function buildStageModel(
   const wires: StageWire[] = []
   for (const routed of layout.cables) {
     const cable = cableById.get(routed.cableId)
-    if (cable === undefined) return err(`배치에 있는 연결 ${routed.cableId} 가 패치에 없습니다`)
+    if (cable === undefined) return err(`배치에 있는 연결 ${routed.cableId}이(가) 패치에 없습니다`)
     const fromKey = slotKey(routed.fromBay, routed.fromSlot)
     const toKey = slotKey(routed.toBay, routed.toSlot)
     const fromCard = placedAt.get(fromKey)
     const toCard = placedAt.get(toKey)
     if (fromCard === undefined || toCard === undefined) {
-      return err(`연결 ${routed.cableId} 의 양 끝 카드가 배치에 없습니다`)
+      return err(`연결 ${routed.cableId}의 양 끝 카드가 배치에 없습니다`)
     }
     const from = splitOutJack(cable.fromJack)
     const to = splitInJack(cable.toJack)
     if (from?.module !== fromCard.address || to?.module !== toCard.address) {
-      return err(`연결 ${routed.cableId} 가 배치와 다른 모듈에 꽂혀 있습니다`)
+      return err(`연결 ${routed.cableId}이(가) 배치와 다른 모듈에 꽂혀 있습니다`)
     }
     addCable(outsByCard, fromKey, cable.fromJack, from.port, cable.id)
     addCable(insByCard, toKey, cable.toJack, to.port, cable.id)
@@ -164,9 +164,9 @@ export function stageKindLabel(kind: PatchbayModuleKind): string {
     case 'VERIFIER':
       return '검증'
     case 'FUSION':
-      return 'Fusion'
+      return '패널 심의'
     case 'BOARD':
-      return '보드'
+      return 'Board'
     case 'SCHEDULE':
       return '예약'
     case 'ADDON':

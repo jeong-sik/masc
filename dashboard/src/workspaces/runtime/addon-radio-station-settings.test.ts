@@ -96,5 +96,5 @@ it('holds a number it cannot read and names the key', async () => {
 it('says which add-on to install when the worker has no settings tool', async () => {
   stub(() => ({ status: 'failed_before_effect', result: { code: 'unknown_tool', message: 'Unknown radio tool' } }))
   const screen = await open()
-  expect((await screen.findByRole('alert')).textContent).toBe('방송국 설정을 지원하는 Radio 애드온을 설치해 주세요.')
+  expect((await screen.findByRole('alert')).textContent).toBe('방송국 설정을 지원하는 Radio Add-on을 설치해 주세요.')
 })

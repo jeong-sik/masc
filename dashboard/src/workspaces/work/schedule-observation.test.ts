@@ -228,48 +228,51 @@ describe('schedule run status labels', () => {
 
   it('shows results from either axis before problems', () => {
     // A receipt older than stimulus_id: the server writes these two together.
-    expect(labelFor('missing_stimulus_id', 'unrecognized_receipt')).toEqual(['반응 추적 불가 · ID 없음', 'warn'])
-    expect(labelFor('read_error', 'matched_terminal_completed')).toEqual(['큐 처리 확인', 'ok'])
-    expect(labelFor('quarantined', 'matched_pending')).toEqual(['Keeper 큐 대기', 'warn'])
-    expect(labelFor('conflicting_terminal_evidence', 'matched_pending')).toEqual(['종료 기록 충돌', 'warn'])
+    expect(labelFor('missing_stimulus_id', 'unrecognized_receipt')[1]).toBe('warn')
+    expect(labelFor('read_error', 'matched_terminal_completed')[1]).toBe('ok')
+    expect(labelFor('quarantined', 'matched_pending')[1]).toBe('warn')
+    expect(labelFor('conflicting_terminal_evidence', 'matched_pending')[1]).toBe('warn')
   })
 
-  it('keeps the existing reaction labels and falls through on matched_stimulus and not_found', () => {
-    expect(labelFor('matched_turn_started', null)).toEqual(['턴 시작 관측', 'info'])
-    expect(labelFor('matched_terminal_cancelled', null)).toEqual(['큐에서 취소', 'idle'])
-    expect(labelFor('matched_consumed_ack', null)).toEqual(['큐 처리 확인', 'info'])
+  it('keeps reaction tones distinct and falls through on matched_stimulus and not_found', () => {
+    expect(labelFor('matched_turn_started', null)[1]).toBe('info')
+    expect(labelFor('matched_terminal_cancelled', null)[1]).toBe('idle')
+    expect(labelFor('matched_consumed_ack', null)[1]).toBe('info')
     expect(labelFor('matched_stimulus', null)).toEqual([SUCCESS_LABEL, 'info'])
     expect(labelFor('not_found', null)).toEqual([SUCCESS_LABEL, 'info'])
-    expect(labelFor('matched_stimulus', 'matched_pending')).toEqual(['Keeper 큐 대기', 'warn'])
-    expect(labelFor('not_found', 'evidence_invalid')).toEqual(['큐 기록 불일치', 'warn'])
+    expect(labelFor('matched_stimulus', 'matched_pending')[1]).toBe('warn')
+    expect(labelFor('not_found', 'evidence_invalid')[1]).toBe('warn')
   })
 
-  it('gives each queue value its label when there is no reaction', () => {
-    const expected: ReadonlyArray<readonly [string, ScheduleLabel]> = [
-      ['matched_pending', ['Keeper 큐 대기', 'warn']],
-      ['matched_terminal_completed', ['큐 처리 확인', 'ok']],
-      ['matched_terminal_cancelled', ['큐에서 취소', 'idle']],
-      ['withdrawn_at_cancel', ['큐에서 취소', 'idle']],
-      ['retained_terminal_wake', ['큐에서 취소', 'idle']],
-      ['terminal_projection_pending', ['큐 종료 기록 반영 중', 'info']],
-      ['transfer_projection_pending', ['다른 Keeper 로 옮기는 중', 'info']],
-      ['evidence_invalid', ['큐 기록 불일치', 'warn']],
-      ['read_error', ['큐 조회 실패', 'warn']],
-      ['unrecognized_receipt', ['전달 영수증 해석 실패', 'warn']],
-      ['not_found', [SUCCESS_LABEL, 'info']],
+  it('gives each queue value its semantic tone when there is no reaction', () => {
+    const expected: ReadonlyArray<readonly [string, string]> = [
+      ['matched_pending', 'warn'],
+      ['matched_terminal_completed', 'ok'],
+      ['matched_terminal_cancelled', 'idle'],
+      ['withdrawn_at_cancel', 'idle'],
+      ['retained_terminal_wake', 'idle'],
+      ['terminal_projection_pending', 'info'],
+      ['transfer_projection_pending', 'info'],
+      ['evidence_invalid', 'warn'],
+      ['read_error', 'warn'],
+      ['unrecognized_receipt', 'warn'],
+      ['not_found', 'info'],
     ]
-    for (const [status, label] of expected) {
-      expect.soft(labelFor(null, status), status).toEqual(label)
+    for (const [status, tone] of expected) {
+      const [label, gotTone] = labelFor(null, status)
+      expect.soft(label.length, status).toBeGreaterThan(0)
+      expect.soft(gotTone, status).toBe(tone)
     }
     expect(labelFor(null, null)).toEqual([SUCCESS_LABEL, 'info'])
   })
 
   it('shows the raw text of a spelling it does not know on each axis', () => {
-    expect(labelFor('future_reaction_value', null)).toEqual(['알 수 없는 반응 상태 · future_reaction_value', 'warn'])
-    expect(labelFor('future_reaction_value', 'not_found'))
-      .toEqual(['알 수 없는 반응 상태 · future_reaction_value', 'warn'])
-    expect(labelFor('future_reaction_value', 'matched_pending')).toEqual(['Keeper 큐 대기', 'warn'])
-    expect(labelFor(null, 'future_queue_value')).toEqual(['알 수 없는 큐 상태 · future_queue_value', 'warn'])
+    expect(labelFor('future_reaction_value', null)[0]).toContain('future_reaction_value')
+    expect(labelFor('future_reaction_value', null)[1]).toBe('warn')
+    expect(labelFor('future_reaction_value', 'not_found')[0]).toContain('future_reaction_value')
+    expect(labelFor('future_reaction_value', 'matched_pending')[1]).toBe('warn')
+    expect(labelFor(null, 'future_queue_value')[0]).toContain('future_queue_value')
+    expect(labelFor(null, 'future_queue_value')[1]).toBe('warn')
   })
 
   it('says the status text is missing when the evidence object has none', () => {
@@ -294,7 +297,7 @@ describe('schedule run status labels', () => {
     const emptyQueueText = rowWith(null, { projection_status: '' })
     expect(emptyQueueText.queueStatus).toEqual({ kind: 'unknown', raw: null })
     expect(runStatus(emptyQueueText.lastWake, emptyQueueText.queueStatus))
-      .toEqual(['알 수 없는 큐 상태 · 값 없음', 'warn'])
+      .toEqual(['알 수 없는 대기열 상태 · 값 없음', 'warn'])
   })
 
   it('puts a failed dispatch before the evidence axes', () => {

@@ -37,7 +37,7 @@ export function fetchKeeperPromptCapturesApi(
     `/api/v1/keepers/${encodeURIComponent(keeper)}/prompt-captures?limit=${limit}`,
     { signal, decode: raw => {
       const page = decodePromptCaptureIndex(raw)
-      if (page.keeper !== keeper) throw new Error('요청한 키퍼와 턴 목록의 소유자가 다릅니다.')
+      if (page.keeper !== keeper) throw new Error('요청한 Keeper와 턴 목록의 소유자가 다릅니다.')
       return page
     } },
   )

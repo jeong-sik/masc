@@ -370,9 +370,9 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
     : refresh
 
   return html`
-    <section className="kp-card" aria-label="Personal Memory Facts">
+    <section className="kp-card" aria-label="개인 기억">
       <div className="kp-card-head">
-        <h3>Personal Facts</h3>
+        <h3>개인 기억</h3>
         ${read.received && data?.present && html`
           <span className="kp-pill" data-tone="info">rev ${data.revision} · ${data.facts.length}건</span>
         `}
@@ -381,7 +381,7 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
       ${recovery && html`
         <div role="alert">${recoveryMessage(recovery)}</div>
         <button type="button" className="btn-ghost" disabled=${read.loading} onClick=${() => void verifyRecovery()}>
-          저널 확인 후 개인 기억 다시 읽기
+          저널 확인 후 개인 기억 다시 불러오기
         </button>
       `}
       ${retraction?.kind === 'unconfirmed'
@@ -410,7 +410,7 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
               maxHeight=${360}
               className="kp-mem-facts"
               emptyLabel="개인 fact 없음"
-              caption="Keeper Personal Memory Facts"
+              caption="Keeper 개인 기억"
             />
           `
         : html`<div className="kp-empty">기억이 없습니다</div>`)}

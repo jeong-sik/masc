@@ -71,7 +71,7 @@ export function SaveDock({ isStale, onReadAgain, error, saved, onCloseSaved, err
             <strong>그 사이 설정 파일이 바뀌었습니다.</strong> 다시 읽어도 고치던 값은 그대로 남습니다.
           </div>
           <button type="button" className="btn-primary" onClick=${leaving(onReadAgain)}>
-            바뀐 파일 다시 읽기
+            바뀐 파일 다시 불러오기
           </button>
         </section>
       `}

@@ -108,13 +108,13 @@ function variantOf(schema: Json, action: RowAction): Json | undefined {
 export function fillFromRow(schema: Json, action: RowAction, fields: unknown): RowOffer {
   const variant = variantOf(schema, action)
   if (action.verdict.kind === 'refused' || variant === undefined) {
-    return { kind: 'blocked', reason: '플러그인이 선언한 작업과 입력 형식이 맞지 않습니다.' }
+    return { kind: 'blocked', reason: 'Add-on이 선언한 작업과 입력 형식이 맞지 않습니다.' }
   }
   const locked: [string, unknown][] = Object.entries(action.fixed)
   for (const [member, path] of action.fromRow) {
     const read = rowValue(fields, path)
     if (read.kind === 'absent') return { kind: 'blocked', reason: '지금은 이 항목에서 할 수 없습니다.' }
-    if (read.kind === 'wrong_shape') return { kind: 'blocked', reason: `플러그인이 보낸 값의 형식이 맞지 않습니다: ${path.join('.')}` }
+    if (read.kind === 'wrong_shape') return { kind: 'blocked', reason: `Add-on이 보낸 값의 형식이 맞지 않습니다: ${path.join('.')}` }
     locked.push([member, read.value])
   }
   return { kind: 'ready', variant, locked: Object.fromEntries(locked) }
@@ -179,7 +179,7 @@ export function AddonRowActions({ instance, schema, rows, unavailable, send }: {
   const declared = rowActionsOf(instance)
   if (declared.kind === 'none' || declared.kind === 'waiting') return null
   if (declared.kind === 'unreadable') {
-    return html`<p className="la-notice" role="alert">항목별 작업 정보를 읽을 수 없습니다. 플러그인 버전을 확인하세요.</p>`
+    return html`<p className="la-notice" role="alert">항목별 작업 정보를 읽을 수 없습니다. Add-on 버전을 확인하세요.</p>`
   }
 
   const items = rows

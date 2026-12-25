@@ -98,7 +98,7 @@ export function OrderKeepers({ keepers, jobs, fusions, onNewOrder }: {
       <span className="mdl-keepers-count tnum">${say('쓰는 곳', 'Used by')}: ${[
         ...(keepers.length > 0 ? [`Keeper ${keepers.length}`] : []),
         ...(jobs > 0 ? [say(`내부 작업 ${jobs}`, `Internal jobs ${jobs}`)] : []),
-        ...(fusions > 0 ? [`Fusion ${fusions}`] : []),
+        ...(fusions > 0 ? [say(`패널 심의 ${fusions}`, `Panel deliberation ${fusions}`)] : []),
       ].join(' · ')}</span>
       ${listed.map((keeper) => html`
         <button

@@ -34,7 +34,7 @@ import type { ChatDeliveryState, ChatTranscriptEntry, KeeperRosterItem } from '.
 const STEERED_STREAM = Symbol('steered chat stream')
 
 /** A hidden tab opens no stream, so a message that waits for the control read to end cannot go out. */
-const HIDDEN_BEFORE_SENT = '보내기 전에 채팅 화면이 비활성화되었습니다.'
+const HIDDEN_BEFORE_SENT = '보내기 전에 대화 화면이 비활성화되었습니다.'
 
 /** `queue` waits for the running turn to end. `steer` interrupts it. */
 export type SendIntent = 'queue' | 'steer'
@@ -192,7 +192,7 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
     })
     if (!stillShown() || !isDraftOwned()) return null
     if (!control.ok && (control.error === 'workspace_unconfirmed' || chat.controlToken === null)) {
-      draft.problem.value = 'Keeper 워크스페이스를 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.'
+      draft.problem.value = 'Keeper 작업 공간를 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.'
       return null
     }
     const token = (control.ok ? control.value.controlToken : null) ?? chat.controlToken
@@ -200,7 +200,7 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
     if (token) {
       setControlToken(token)
     } else if (operations.isStreaming() || autonomousTurn !== null) {
-      draft.problem.value = '실행 중인 턴에 끼어들려면 control token 이 필요합니다. 잠시 뒤 다시 시도하거나 Enter 로 보내세요.'
+      draft.problem.value = '실행 중인 턴에 끼어들려면 control token이 필요합니다. 잠시 뒤 다시 시도하거나 Enter로 보내세요.'
       return null
     }
     return { token, autonomousTurn }

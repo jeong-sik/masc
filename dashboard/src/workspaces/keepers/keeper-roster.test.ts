@@ -128,12 +128,12 @@ describe('a roster row', () => {
       hover: 'Execute · 도구 실행 중 · 대기 목록 읽기 실패',
     })
     expect(seen.get('e-turn-words-unread')).toMatchObject({
-      line: '대기 ? · 준비 중 · 작업공간 메모리',
-      parts: ['대기 ? · ', '준비 중 · 작업공간 메모리'],
+      line: '대기 ? · 준비 중 · 공유 기억',
+      parts: ['대기 ? · ', '준비 중 · 공유 기억'],
       waitingUnread: 'true',
       unreadMarker: '대기 목록 읽기 실패: store locked',
       trailingWaiting: null,
-      hover: '준비 중 · 작업공간 메모리 · 대기 목록 읽기 실패',
+      hover: '준비 중 · 공유 기억 · 대기 목록 읽기 실패',
     })
   })
 
@@ -195,8 +195,8 @@ describe('a roster row', () => {
     expect(seen.get('a-no-list')).toMatchObject({ line: '도구 실행 중', words: '도구 실행 중', name: null })
     expect(seen.get('b-thinking')).toMatchObject({ line: '추론 중', words: '추론 중' })
     expect(seen.get('c-preparing')).toMatchObject({
-      line: '준비 중 · 작업공간 메모리 · 대기 2', parts: ['준비 중 · 작업공간 메모리', ' · 대기 2'],
-      hover: '준비 중 · 작업공간 메모리 · 대기 2',
+      line: '준비 중 · 공유 기억 · 대기 2', parts: ['준비 중 · 공유 기억', ' · 대기 2'],
+      hover: '준비 중 · 공유 기억 · 대기 2',
     })
     expect(seen.get('d-step-stopped')).toMatchObject({ line: '도구 준비 중 예외', words: '도구 준비 중 예외' })
     expect(seen.get('e-attempt-failed')).toMatchObject({ line: '시도 실패', words: '시도 실패', name: null })

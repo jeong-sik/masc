@@ -35,7 +35,7 @@ export function acceptedReplyState(state: KeeperOperationState): { readonly deli
 export function providerRetryLabel(retry: ChatProviderRetry, names: CallNames | null): string {
   const seconds = Math.max(1, Math.round(retry.delayMs / 1000))
   return [
-    `공급자 재시도 ${retry.attempt}/${retry.maxRetries}`,
+    `제공자 재시도 ${retry.attempt}/${retry.maxRetries}`,
     retry.errorStatus === null ? '' : `HTTP ${retry.errorStatus}`,
     `${seconds}초 뒤`,
     callWords(names, retry.runtimeId),

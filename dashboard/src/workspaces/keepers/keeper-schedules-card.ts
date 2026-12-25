@@ -288,7 +288,7 @@ export function KeeperSchedulesCard({ keeperName }: { readonly keeperName: strin
       </div>
       ${canRead
         ? html`<${ScheduleList} page=${page} canWrite=${canWrite} onOpen=${open} />`
-        : html`<div className="kp-empty" role="status">예약 조회는 워크스페이스 멤버 로그인 후 사용할 수 있습니다.</div>`}
+        : html`<div className="kp-empty" role="status">예약 조회는 작업 공간 구성원 로그인 후 사용할 수 있습니다.</div>`}
       ${canRead && !canWrite && html`
         <div className="kp-roster-sub" role="note" data-testid="keeper-schedules-read-only">
           ${scheduleReadOnlyNotice(isSharedWorkspaceReadOnly(session))}

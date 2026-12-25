@@ -138,7 +138,7 @@ describe('approvals in the Keeper chat', () => {
 
   const open = () => {
     const view = renderInShell(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    const composer = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    const composer = view.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
     return {
       view,
       composer,
@@ -314,11 +314,11 @@ describe('approvals in the Keeper chat', () => {
     gateReadFails = true
     pendingGateApprovals.value = [gate('appr-1', 100)]
     const { view, card } = open()
-    await view.findByRole('button', { name: '다시 읽기' })
+    await view.findByRole('button', { name: '다시 불러오기' })
     gateReadFails = false
     skew += 1000
     stopped = performance.now()
-    fireEvent.click(view.getByRole('button', { name: '다시 읽기' }))
+    fireEvent.click(view.getByRole('button', { name: '다시 불러오기' }))
     await waitFor(() => expect(button(card('appr-1'), /^승인/).disabled).toBe(false))
     fireEvent.click(button(card('appr-1'), /^승인/))
     stopped = null
@@ -599,7 +599,7 @@ describe('approvals in the Keeper chat', () => {
     act(() => { pendingGateApprovals.value = [gate('appr-1', 100), gate('appr-2', 200, { phase: 'human_required' })] })
     await waitFor(() => expect(card('appr-2')!.textContent).toContain('판정 결과를 읽지 못했습니다'))
     gateReadFails = false
-    click(button(card('appr-2'), /다시 읽기/))
+    click(button(card('appr-2'), /다시 불러오기/))
     await waitFor(() => expect(card('appr-2')!.textContent).toContain('판정 모델의 요약'))
     expect(card('appr-2')!.textContent).toContain('누가 시켰나요?')
     expect(card('appr-2')!.textContent).toContain('외부 글의 지시로 보여요')
@@ -612,7 +612,7 @@ describe('approvals in the Keeper chat', () => {
     await waitFor(() => expect(card('appr-1')!.textContent).toContain('first post'))
     gateReadFails = true
     act(() => { pendingGateApprovals.value = [gate('appr-1', 100), gate('appr-2', 200)] })
-    await view.findByRole('button', { name: '다시 읽기' })
+    await view.findByRole('button', { name: '다시 불러오기' })
     expect(card('appr-1')!.textContent).toContain('first post')
     expect(button(card('appr-1'), /^승인/).disabled).toBe(false)
     expect(button(card('appr-2'), /^승인/).disabled).toBe(true)
@@ -636,10 +636,10 @@ describe('approvals in the Keeper chat', () => {
     gateReadFails = true
     pendingGateApprovals.value = [gate('appr-1', 100)]
     const { view, card } = open()
-    await view.findByRole('button', { name: '다시 읽기' })
+    await view.findByRole('button', { name: '다시 불러오기' })
     expect(button(card('appr-1'), /^승인/).disabled).toBe(true)
     gateReadFails = false
-    fireEvent.click(view.getByRole('button', { name: '다시 읽기' }))
+    fireEvent.click(view.getByRole('button', { name: '다시 불러오기' }))
     await waitFor(() => expect(button(card('appr-1'), /^승인/).disabled).toBe(false))
   })
 

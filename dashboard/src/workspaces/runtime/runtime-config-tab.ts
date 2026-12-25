@@ -33,7 +33,7 @@ export function RuntimeConfigTab() {
   const epoch = sessionEpoch.value
   return canAccessAdmin(session)
     ? html`<${RuntimeTomlEditor} key=${epoch} epoch=${epoch} />`
-    : html`<p className="ap-muted">워크스페이스 관리자만 설정 원문을 열 수 있습니다.</p>`
+    : html`<p className="ap-muted">작업 공간 관리자만 설정 원문을 열 수 있습니다.</p>`
 }
 
 function RuntimeTomlEditor({ epoch }: { epoch: number }) {
@@ -70,7 +70,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
 
   const assertCurrent = (signal: AbortSignal, expectedGeneration: number) => {
     if (signal.aborted || !isEpochCurrent(epoch) || !canEditRuntime()) {
-      throw new Error('편집을 연 워크스페이스와 권한을 다시 확인하세요.')
+      throw new Error('편집을 연 작업 공간과 권한을 다시 확인하세요.')
     }
     if (expectedGeneration !== runtimeTomlSourceGeneration.peek()) {
       throw new Error('설정이 그사이 바뀌었습니다. 파일을 다시 읽으세요.')
@@ -185,7 +185,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
       <p className="ap-muted">설정 화면의 값이 적힌 파일입니다. 글로 고치고 「변경 미리보기」로 확인한 뒤 저장합니다. 저장한 값은 대부분 <code>masc restart</code> 뒤에 적용됩니다. 모델 순서도 이 파일에 있지만, 모델 화면에서 고치면 다음 턴부터 바로 씁니다.</p>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="btn-ghost" disabled=${busy !== null} onClick=${() => void load()}>
-          파일 다시 읽기
+          파일 다시 불러오기
         </button>
         ${base && html`<code className="min-w-0">${base.source_path}</code>`}
         ${dirty && html`<span className="ap-muted">다시 읽어도 고치던 글은 남습니다.</span>`}

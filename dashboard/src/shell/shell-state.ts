@@ -193,7 +193,7 @@ export function mapShellAwaitingGoals(
   for (const ref of refs) {
     const goal = readInlineData<ShellAwaitingGoal_goal$key>(shellAwaitingGoalFragment, ref)
     if (!goal || !goal.phase) {
-      throw new Error('목표 확인 큐 항목에 phase 정보가 없습니다')
+      throw new Error('목표 확인 대기열 항목에 단계 정보가 없습니다')
     }
     const phase = mapRelayPhaseKind(goal.phase.kind)
     if (phase !== 'Awaiting_confirmation') continue
@@ -1199,7 +1199,7 @@ export interface HitlUncheckedSource {
 export const HITL_SOURCE_LABELS: Readonly<Record<HitlSourceKey, string>> = {
   approvals: '도구 승인',
   asks: 'Keeper 질문',
-  gate: 'Channel Gate',
+  gate: '채널 Gate',
   planning: 'Goal 확인',
   verification: '검증 대기',
 }
@@ -1430,7 +1430,7 @@ function fetchSingleHitlSource(
           try {
             const planning = planRes.value?.planning
             if (!planning) {
-              const message = '목표 확인 큐 응답 형식이 올바르지 않습니다'
+              const message = '목표 확인 대기열 응답 형식이 올바르지 않습니다'
               setHitlSourceState('planning', { kind: 'failed', message })
               recordHitlIncidentOnce('planning', 'Goal confirmation queue response invalid', message)
               return
@@ -1442,7 +1442,7 @@ function fetchSingleHitlSource(
               return
             }
             if (planning.__typename !== 'PlanningSnapshot' || !Array.isArray(planning.goals)) {
-              const message = '목표 확인 큐 응답 형식이 올바르지 않습니다'
+              const message = '목표 확인 대기열 응답 형식이 올바르지 않습니다'
               setHitlSourceState('planning', { kind: 'failed', message })
               recordHitlIncidentOnce('planning', 'Goal confirmation queue response invalid', message)
               return
@@ -1454,7 +1454,7 @@ function fetchSingleHitlSource(
           } catch (cause) {
             const message = cause instanceof Error && cause.message.trim()
               ? cause.message.trim()
-              : '목표 확인 큐 응답을 해석하지 못했습니다'
+              : '목표 확인 대기열 응답을 해석하지 못했습니다'
             setHitlSourceState('planning', { kind: 'failed', message })
             recordHitlIncidentOnce('planning', 'Goal confirmation queue response invalid', message)
           }
@@ -1703,7 +1703,7 @@ export async function submitFastToolApproval(
     { fetchImpl, timeoutMs: DEFAULT_POST_TIMEOUT_MS },
   )
   if (!isEpochCurrent(startEpoch)) {
-    return { ok: false, message: '세션 또는 워크스페이스가 변경되어 요청이 취소되었습니다.' }
+    return { ok: false, message: '세션 또는 작업 공간이 변경되어 요청이 취소되었습니다.' }
   }
   const receipt = res.ok && isRecord(res.value) ? res.value : null
   const settled = receipt?.settled === true

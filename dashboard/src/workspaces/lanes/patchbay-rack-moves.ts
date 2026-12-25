@@ -182,7 +182,7 @@ export function rackMoves(input: {
       ? '패널과 심판 배선을 고르고 결과를 받을 잭에 연결하세요.'
       : '모듈 이름은 역할 자리입니다. 실제 Keeper·그룹으로 바꾸고 켠 뒤 저장하세요.'
     pushShellToast(
-      `템플릿 「${template.patch.name || template.templateId}」 을 꺼진 초안 ${opened.id} 로 열었습니다. ${hint}`,
+      `템플릿 「${template.patch.name || template.templateId}」을 꺼진 초안 ${opened.id}(으)로 열었습니다. ${hint}`,
       'info',
     )
   }

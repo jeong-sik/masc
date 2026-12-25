@@ -510,7 +510,7 @@ export function KeeperChatApprovals(props: {
                 ? html`
                     <div className="ap-error" role="alert">
                       ${request ? '판정 결과를' : '요청 내용을'} 읽지 못했습니다: ${readFailure.message}
-                      <button type="button" className="btn-ghost ap-fast-btn" onClick=${loadGateRequests}>다시 읽기</button>
+                      <button type="button" className="btn-ghost ap-fast-btn" onClick=${loadGateRequests}>다시 불러오기</button>
                     </div>
                   `
                 : html`<div className="kp-block-status" role="status">${request ? '판정 결과를' : '요청 내용을'} 읽는 중…</div>`)}

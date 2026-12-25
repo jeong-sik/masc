@@ -92,7 +92,7 @@ export function KeeperReplyWireOrder({ rows, snapshot, omitted, target, selected
         if (expanded && !target) summary.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' })
       }}>
       <summary ref=${summary}>
-        <span>공급자 요청 메시지</span>
+        <span>제공자 요청 메시지</span>
         <span className="tnum">${rows.length.toLocaleString('ko-KR')}개</span>
       </summary>
       ${open && html`

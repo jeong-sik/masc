@@ -56,7 +56,7 @@ function withinKeeperInstance<T extends { readonly observerInstance: string | nu
 ): Result<T, ApiError> {
   if (expected === undefined || !result.ok || result.value.observerInstance === expected) return result
   return err({ kind: 'conflict_cas', status: null, code: 'keeper_observer_changed',
-    message: 'Keeper 목록과 턴을 조회한 워크스페이스가 달라졌습니다.', retryable: false })
+    message: 'Keeper 목록과 턴을 조회한 작업 공간이 달라졌습니다.', retryable: false })
 }
 
 function loadKeeperTurns(reason: FetchReason, expected?: string) {

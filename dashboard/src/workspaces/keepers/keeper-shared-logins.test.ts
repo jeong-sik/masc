@@ -302,7 +302,7 @@ describe('logging in for several Keepers', () => {
     serve({}, 200, () => broken ? json({ keepers: 'none' }) : json({ keepers: choices }))
     const { view, onLogin } = form({ sharing: { provider: 'gmail', keeper: 'alpha', startWith: 'default' } })
     // An answer of another shape is not an empty list.
-    const again = await view.findByRole('button', { name: '목록 다시 읽기' })
+    const again = await view.findByRole('button', { name: '목록 다시 불러오기' })
     fireEvent.click(view.getByRole('button', { name: '로그인' }))
     expect(onLogin).not.toHaveBeenCalled()
     broken = false

@@ -336,7 +336,7 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
     })
 
     // Type text and submit
-    const textarea = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    const textarea = view.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
     fireEvent.input(textarea, { target: { value: '봐줘' } })
     fireEvent.click(view.getByRole('button', { name: '보내기 ↵' }))
 
@@ -505,7 +505,7 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
       expect(view.getByTestId('attachment-chip').getAttribute('data-status')).toBe('error')
     })
 
-    const textarea = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    const textarea = view.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
     fireEvent.input(textarea, { target: { value: '실패한 첨부와 함께 전송 시도' } })
 
     expect(view.getByTestId('attachment-error-blocker').textContent).toContain('재시도하거나 제거')

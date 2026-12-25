@@ -112,7 +112,7 @@ describe('ToolQualityBody', () => {
       win="24h"
       onRetry=${() => { retried += 1; return Promise.resolve(null) }}
     />`)
-    const button = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.includes('다시 읽기'))
+    const button = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.includes('다시 불러오기'))
     expect(button).toBeDefined()
     button?.click()
     expect(retried).toBe(1)

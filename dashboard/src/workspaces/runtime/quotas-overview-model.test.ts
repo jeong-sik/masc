@@ -393,7 +393,7 @@ describe('provider pool grouping and human naming', () => {
     })
     // The drawer's flag line reads the aged-out overage as the badge does:
     // enabled, not known in use.
-    expect(enrich([onOverage])[0]!.creditFlags).toEqual(['추가 크레딧 활성'])
+    expect(enrich([onOverage])[0]!.creditFlags).toEqual(['추가 크레딧 대기'])
     // Ollama's included allowance gates calls while the purchased balance is
     // empty. The allowance aged out: the empty purchased balance does not say
     // the account has nothing.

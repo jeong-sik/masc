@@ -106,7 +106,7 @@ describe('shopkeeper receipt drawer', () => {
     expect((await view.findByRole('alert')).textContent).toContain('영수증 이력을 복구하고 있습니다.')
     expect(view.queryByRole('article')).toBeNull()
     expect(view.queryByText('아직 이 Keeper의 구매 영수증이 없습니다.')).toBeNull()
-    fireEvent.click(view.getByRole('button', { name: '구매 영수증 다시 읽기' }))
+    fireEvent.click(view.getByRole('button', { name: '구매 영수증 다시 불러오기' }))
     await view.findByRole('article', { name: '영수증 7' })
     fireEvent.click(view.getByRole('button', { name: '최근 영수증' }))
     await view.findByRole('article', { name: '영수증 22' })
@@ -196,7 +196,7 @@ describe('shopkeeper receipt drawer', () => {
     const alert = await view.findByRole('alert')
     expect(alert.textContent).toContain('마지막 조회 표시 중')
     expect(view.getByRole('article', { name: '영수증 7' })).toBeTruthy()
-    fireEvent.click(view.getByRole('button', { name: '구매 영수증 다시 읽기' }))
+    fireEvent.click(view.getByRole('button', { name: '구매 영수증 다시 불러오기' }))
     await waitFor(() => {
       expect(view.getByRole('alert').textContent).not.toContain('마지막 조회 표시 중')
       expect(view.queryByRole('article')).toBeNull()

@@ -145,7 +145,7 @@ export function KeeperDeletionRecords({ revision }: KeeperDeletionRecordsProps) 
           </ul>
         `}
         <button type="button" className="btn-ghost" disabled=${retrying !== null} onClick=${() => void load()}>
-          다시 읽기
+          다시 불러오기
         </button>
       </div>
     </details>

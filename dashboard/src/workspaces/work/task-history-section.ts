@@ -277,7 +277,7 @@ export function TaskHistorySection(props: { readonly taskId: string }) {
       </summary>
       <div className="ap-disclosure-body">
         <div className="wk-section-head">
-          <button type="button" className="btn-ghost" onClick=${readFirstPage}>처음부터 다시 읽기</button>
+          <button type="button" className="btn-ghost" onClick=${readFirstPage}>처음부터 다시 불러오기</button>
         </div>
         ${read.kind === 'first_failed' && html`<div className="wk-notice wk-notice--err" role="alert">${read.message}</div>`}
         ${read.kind === 'reading_first' && html`

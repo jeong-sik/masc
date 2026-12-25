@@ -42,7 +42,7 @@ import {
   type Observed,
   type TimeWindow,
 } from '../../core'
-import { RefreshButton, UPlotChart, type UPlotSeriesSpec } from '../../components/primitives'
+import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives'
 import {
   decodeModelsMetricsPayload,
   formatCompactNumber,
@@ -68,6 +68,7 @@ import { canReadOperatorAccounts, loadRuntimeMetrics, readRuntimeMetrics } from 
 import type { OverviewRead } from './quotas-overview-parts'
 import { TokensSection } from './quotas-tokens'
 import { PeriodSwitch } from '../../components/common/period-switch'
+import { ReadAgain } from '../../components/common/read-state'
 import { ChartTotal } from './chart-total'
 import { UsageKeepers, loadKeeperCosts, readKeeperCosts } from './usage-keepers'
 import { decodeFailed } from '../../core/transport'
@@ -320,6 +321,8 @@ export function UsageTab(props: WorkspaceViewProps) {
     }
   }, [win, epoch, session.kind, canReadMember])
 
+  const costsObs = readKeeperCosts()
+  const metricsObs = readRuntimeMetrics()
   const effectiveModels = canReadMember && modelsObs.kind === 'value' ? modelsObs.data : null
   const live = !!stream?.live && stream.value === effectiveModels
   const snapshotError = canReadMember && !effectiveModels ? snapshotUnavailableReason(modelsObs) : null
@@ -360,7 +363,7 @@ export function UsageTab(props: WorkspaceViewProps) {
               style=${{ fontSize: 'var(--fs-11)', color: live ? 'var(--ok-fg)' : 'var(--fg-3)' }}
             >${live ? '● 실시간' : '○ 마지막으로 읽은 값'}</span>
           `}
-          <${RefreshButton} onRefresh=${() => loadSnapshots('manual')} />
+          <${ReadAgain} reads=${[modelsObs, costsObs, metricsObs]} onReread=${() => loadSnapshots('manual')} />
         </div>
       </header>
 
@@ -420,7 +423,7 @@ export function UsageTab(props: WorkspaceViewProps) {
       `}
 
       ${!nothing && canReadOperatorAccounts(session) && html`<${UsageTokens} />`}
-      <${UsageKeepers} costs=${readKeeperCosts()} onNavigate=${props.onNavigate} />
+      <${UsageKeepers} costs=${costsObs} onNavigate=${props.onNavigate} />
     </div>
   `
 }

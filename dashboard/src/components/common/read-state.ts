@@ -44,6 +44,44 @@ function failureOf({ observation, retained = false, problem }: ListRead): Failur
   }
 }
 
+/** The button stays under the person who pressed it: until the read ends, and then for as long as the focus is on it. */
+function useReread(onReread: () => Promise<unknown>) {
+  const strip = useRef<HTMLDivElement>(null)
+  const presses = useRef(0)
+  const [pressed, setPressed] = useState<'no' | 'reading' | 'read'>('no')
+  const reread = async () => {
+    presses.current += 1
+    const press = presses.current
+    setPressed('reading')
+    try {
+      await onReread()
+    } finally {
+      if (press === presses.current) setPressed(strip.current?.contains(document.activeElement) ? 'read' : 'no')
+    }
+  }
+  return { strip, pressed, reread, onBlur: () => { if (pressed === 'read') setPressed('no') } }
+}
+
+/**
+ * The button alone, for a screen whose parts say in their own place what could not be read. It stands while a read
+ * has failed or stays out too long; otherwise the screen follows the server by itself and has nothing to press.
+ */
+export function ReadAgain({ reads, onReread }: {
+  readonly reads: readonly Observed<unknown>[]
+  readonly onReread: () => Promise<unknown>
+}): ReactElement | null {
+  const { strip, pressed, reread, onBlur } = useReread(onReread)
+  const failed = reads.some((read) => read.kind === 'failed' || (read.kind === 'value' && read.refreshError !== undefined))
+  const out = reads.some((read) => read.kind === 'loading' || (read.kind === 'value' && read.stale))
+  const slow = useStayedTrue(out, READ_LATE_AFTER_MS)
+  if (!failed && !slow && pressed === 'no') return null
+  return html`
+    <div ref=${strip} style=${{ display: 'flex' }} data-testid="read-again" onBlur=${onBlur}>
+      <${RefreshButton} label="다시 읽기" onRefresh=${reread} />
+    </div>
+  `
+}
+
 export function ReadState({ reads, onReread }: {
   readonly reads: readonly ListRead[]
   readonly onReread: () => Promise<unknown>
@@ -63,20 +101,7 @@ export function ReadState({ reads, onReread }: {
     else if (read.observation.kind === 'loading') reading.push(read)
     else if (read.late || read.retained) late.push(read.label)
   }
-  // The button stays under the person who pressed it: until the read ends, and then for as long as the focus is on it.
-  const strip = useRef<HTMLDivElement>(null)
-  const presses = useRef(0)
-  const [pressed, setPressed] = useState<'no' | 'reading' | 'read'>('no')
-  const reread = async () => {
-    presses.current += 1
-    const press = presses.current
-    setPressed('reading')
-    try {
-      await onReread()
-    } finally {
-      if (press === presses.current) setPressed(strip.current?.contains(document.activeElement) ? 'read' : 'no')
-    }
-  }
+  const { strip, pressed, reread, onBlur } = useReread(onReread)
 
   // A first read has no time limit of its own, so one that stays out is offered again.
   const slow = useStayedTrue(reading.length > 0, READ_LATE_AFTER_MS)
@@ -90,7 +115,7 @@ export function ReadState({ reads, onReread }: {
       ref=${strip}
       className=${`read-state read-state--${tone}`}
       data-testid="read-state"
-      onBlur=${() => { if (pressed === 'read') setPressed('no') }}
+      onBlur=${onBlur}
     >
       <div className="read-state-words">
         ${[...failed].map(([key, { labels, reason, earlier }]) => html`

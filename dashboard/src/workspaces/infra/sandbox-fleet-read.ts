@@ -14,6 +14,8 @@ import type { SandboxFleet, SandboxFleetRead } from './sandboxes-model'
 
 const SANDBOXES_KEY = 'infra:sandboxes'
 const SANDBOXES_TTL_MS = 15_000
+/** The button of both screens: the server measures anew, which no notice makes it do. */
+export const MEASURE_AGAIN = '다시 재기'
 
 function loadFleet(reason: 'mount' | 'manual'): Promise<unknown> {
   if (!canAccessAdmin(authSession.peek())) return Promise.resolve()
@@ -71,7 +73,7 @@ export function FleetReadState({ reading }: { readonly reading: FleetReading }) 
           ${read.error.kind === 'forbidden'
             ? '관리자만 볼 수 있습니다 (HTTP 403).'
             : read.error.kind === 'timeout'
-              ? '응답 시간이 초과됐습니다. 새로고침으로 다시 시도하세요.'
+              ? `응답 시간이 초과됐습니다. 「${MEASURE_AGAIN}」를 눌러 다시 시도하세요.`
               : `읽지 못했습니다: ${read.error.message}`}
         </div>
       `

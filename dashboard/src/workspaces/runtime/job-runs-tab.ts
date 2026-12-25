@@ -16,7 +16,7 @@ import type {
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, StructuredPayloadView, type DataTableColumn } from '../../components/primitives'
-import { RefreshButton } from '../../components/primitives/refresh-button'
+import { ReadAgain } from '../../components/common/read-state'
 import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { authSession, canAccessAdmin, resourceCache, sessionEpoch } from '../../core'
 import type { FetchReason } from '../../core/resource-cache'
@@ -190,7 +190,7 @@ export function JobRunsTab({ onInspect }: WorkspaceViewProps) {
           <h1>${resolveCopy(NAV_L2_SEGMENT_COPY['job-runs'])}</h1>
           <p className="ov-sub">${say('MASC가 뒤에서 한 일입니다. 최근 것이 위에 있습니다.', 'What MASC did behind the scenes, the latest first.')}</p>
         </div>
-        ${canRead && html`<${RefreshButton} onRefresh=${() => load('manual')} />`}
+        ${canRead && html`<${ReadAgain} reads=${[read]} onReread=${() => load('manual')} />`}
       </header>
       ${!canRead
         ? html`<p className="ap-muted" role="status">${say('관리자만 볼 수 있습니다.', 'Only an admin can see this.')}</p>`

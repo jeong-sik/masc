@@ -214,6 +214,21 @@ function runtimeRow(id: string, providerId: string, overrides: Partial<RuntimeRe
   }
 }
 
+/** The returned function lets a minute pass, longer than any kept read here counts as fresh, and then says that the
+ *  stream skipped something. The screens under test read again. */
+function followResync(): () => void {
+  const listeners = new Set<(reason: string) => void>()
+  vi.spyOn(observer, 'subscribeObserverResync').mockImplementation((listener) => {
+    listeners.add(listener)
+    return () => { listeners.delete(listener) }
+  })
+  return () => {
+    const later = Date.now() + 61_000
+    vi.spyOn(Date, 'now').mockImplementation(() => later)
+    act(() => { for (const listener of listeners) listener('observer_eof') })
+  }
+}
+
 describe('Models metrics cache-pair decoding', () => {
   it('conserves model outcomes by bucket, including rested turns and ledger-only rows', () => {
     const window = { windowMinutes: 1440, bucketMinutes: 60 }
@@ -4943,17 +4958,18 @@ describe('workspaces/runtime', () => {
     )
     const head = () => container.querySelector('[data-testid="quotas-freshness"]')
     const table = () => container.querySelector('[data-testid="qo-gateway-spend"]')
-    const refresh = async () => {
-      await act(() => container.querySelector<HTMLButtonElement>('.refresh-btn[data-label="새로고침"]')!.click())
-    }
+    const resync = followResync()
+    const button = () => container.querySelector<HTMLButtonElement>('[data-testid="read-again"] button')
     showScreen('quotas-limits')
     await vi.waitFor(() => {
       expect(table()?.textContent).toContain('studio-one')
       expect(head()?.textContent).toContain('읽은 시각')
     })
     expect(spendReads).toBe(1)
+    // The screen follows the server by itself: there is nothing to press until a read fails.
+    expect(button()).toBeNull()
     spendDown = true
-    await refresh()
+    resync()
     await vi.waitFor(() => {
       expect(spendReads).toBe(2)
       expect(head()?.textContent).toContain('gateway ledger restarting')
@@ -4964,7 +4980,7 @@ describe('workspaces/runtime', () => {
     expect(head()?.textContent).not.toContain('gateway ledger restarting')
     showScreen('quotas-limits')
     reportsGo = false
-    await refresh()
+    await act(() => button()!.click())
     await vi.waitFor(() => expect(table()).toBeNull())
     expect(head()?.textContent).not.toContain('gateway ledger restarting')
     expect(spendReads).toBe(2)
@@ -5064,6 +5080,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
+    const resync = followResync()
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     // The account row lists the runtime the runtime document holds.
     const acmeRow = () => container.querySelector('[data-testid="qo-now-account-scope-acme"]')?.textContent ?? ''
@@ -5072,8 +5089,7 @@ describe('workspaces/runtime', () => {
     })
 
     resolvedDown = true
-    const refresh = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('새로고침'))!
-    fireEvent.click(refresh)
+    resync()
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="quotas-freshness"]')?.textContent).toContain('runtime document busy')
     })
@@ -5144,6 +5160,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
+    const resync = followResync()
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="usage" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('cost-keeper-a')
@@ -5151,9 +5168,7 @@ describe('workspaces/runtime', () => {
     expect(container.querySelector('[data-testid="usage-keepers-refresh-failed"]')).toBeNull()
 
     costsDown = true
-    const refresh = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === '새로고침')
-    expect(refresh).toBeDefined()
-    refresh!.click()
+    resync()
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="usage-keepers-refresh-failed"]')?.textContent)
         .toContain('마지막 조회 · 갱신 실패')

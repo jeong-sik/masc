@@ -553,8 +553,6 @@ module For_testing = struct
   let input_speaker_of_request = Server_keeper_chat_request.input_speaker_of_request
   let turn_instructions_for_request = Server_keeper_chat_request.turn_instructions_for_request
   let direct_message_of_request = Server_keeper_chat_request.direct_message_of_request
-  let canonical_reply_payload_of_body = Server_keeper_chat_reply.canonical_reply_payload_of_body
-  let projection_failure_issue = Server_keeper_chat_reply.projection_failure_issue
   let surface_context_to_instructions = Server_keeper_chat_request.surface_context_to_instructions
   let keeper_tool_failure_log_details = Server_keeper_chat_reply.keeper_tool_failure_log_details
   type nonrec operation_wire_projection_mode = Server_keeper_chat_operation_runner.operation_wire_projection_mode =

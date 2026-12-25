@@ -64,12 +64,6 @@ type continuation_stage =
   | Runtime_continuation_defer
   | Checkpoint_retain
 
-type reply_contract_field =
-  | Reply_payload
-  | Turn_outcome
-  | Turn_ref
-  | External_effect_target
-
 type failure_site =
   | Stream_dispatch
   | Stream_streaming_call
@@ -130,13 +124,11 @@ type cause =
   | Operator_cancelled
   | Server_not_initialized
   | Server_restarted
-  | Dispatch_unavailable
   | Keeper_meta_unresolved of
       { keeper : string
       ; detail : string
       }
   | Keeper_not_registered of { keeper : string }
-  | Invocation_rejected of { detail : string }
   | Chat_identity_mismatch
   | Turn_resources_unavailable of
       { resource : turn_resource
@@ -154,10 +146,6 @@ type cause =
       ; session_id : string
       ; recovery_id : string
       ; activity : Keeper_internal_error.vendor_session_activity
-      }
-  | Reply_contract_rejected of
-      { field : reply_contract_field
-      ; detail : string
       }
   | No_visible_reply
   | Raised of
@@ -622,14 +610,12 @@ let summary_of_cause = function
     Masc_domain.masc_error_to_string
       (Masc_domain.System Masc_domain.System_error.NotInitialized)
   | Server_restarted -> "the server restarted before this request finished."
-  | Dispatch_unavailable -> "masc_keeper_msg stream dispatch unavailable"
   | Keeper_meta_unresolved { keeper = _; detail } -> one_line detail
   | Keeper_not_registered { keeper } ->
     Printf.sprintf
       "keeper %s is not registered in this server process; retry shortly or start \
        it before sending a message"
       keeper
-  | Invocation_rejected { detail } -> one_line detail
   | Chat_identity_mismatch ->
     "Keeper chat payload identity does not match its direct message"
   | Turn_resources_unavailable { resource; detail } ->
@@ -654,7 +640,6 @@ let summary_of_cause = function
        | Keeper_internal_error.No_activity_observed -> ""
        | Keeper_internal_error.Activity_observed ->
          " A response or tool effect was observed before the refusal.")
-  | Reply_contract_rejected { field = _; detail } -> one_line detail
   | No_visible_reply ->
     "Keeper completed without a visible reply; the runtime returned only \
      thinking or internal state."
@@ -728,7 +713,6 @@ let failure_kind_of_cause = function
   | No_visible_reply -> Failure_kind.No_visible_reply
   | Server_not_initialized
   | Server_restarted
-  | Dispatch_unavailable
   | Turn_resources_unavailable _
   | Runtime_selection_failed _
   | Turn_continuation_unpersisted _
@@ -768,10 +752,8 @@ let failure_kind_of_cause = function
   | Context_overflow _
   | Keeper_meta_unresolved _
   | Keeper_not_registered _
-  | Invocation_rejected _
   | Chat_identity_mismatch
   | Gate_session_full _
-  | Reply_contract_rejected _
   | Raised _ -> Failure_kind.No_answer
 ;;
 
@@ -804,21 +786,6 @@ let continuation_stage_of_string = function
   | "gate_suspend" -> Some Gate_suspend
   | "runtime_continuation_defer" -> Some Runtime_continuation_defer
   | "checkpoint_retain" -> Some Checkpoint_retain
-  | _ -> None
-;;
-
-let reply_contract_field_to_string = function
-  | Reply_payload -> "reply_payload"
-  | Turn_outcome -> "turn_outcome"
-  | Turn_ref -> "turn_ref"
-  | External_effect_target -> "external_effect_target"
-;;
-
-let reply_contract_field_of_string = function
-  | "reply_payload" -> Some Reply_payload
-  | "turn_outcome" -> Some Turn_outcome
-  | "turn_ref" -> Some Turn_ref
-  | "external_effect_target" -> Some External_effect_target
   | _ -> None
 ;;
 
@@ -929,7 +896,6 @@ let cause_to_yojson = function
   | Operator_cancelled -> `Assoc [ "kind", `String "operator_cancelled" ]
   | Server_not_initialized -> `Assoc [ "kind", `String "server_not_initialized" ]
   | Server_restarted -> `Assoc [ "kind", `String "server_restarted" ]
-  | Dispatch_unavailable -> `Assoc [ "kind", `String "dispatch_unavailable" ]
   | Keeper_meta_unresolved { keeper; detail } ->
     `Assoc
       [ "kind", `String "keeper_meta_unresolved"
@@ -938,8 +904,6 @@ let cause_to_yojson = function
       ]
   | Keeper_not_registered { keeper } ->
     `Assoc [ "kind", `String "keeper_not_registered"; "keeper", `String keeper ]
-  | Invocation_rejected { detail } ->
-    `Assoc [ "kind", `String "invocation_rejected"; "detail", `String detail ]
   | Chat_identity_mismatch -> `Assoc [ "kind", `String "chat_identity_mismatch" ]
   | Turn_resources_unavailable { resource; detail } ->
     `Assoc
@@ -965,12 +929,6 @@ let cause_to_yojson = function
       ; "session_id", `String session_id
       ; "recovery_id", `String recovery_id
       ; "activity", `String (Keeper_internal_error.vendor_session_activity_to_string activity)
-      ]
-  | Reply_contract_rejected { field; detail } ->
-    `Assoc
-      [ "kind", `String "reply_contract_rejected"
-      ; "field", `String (reply_contract_field_to_string field)
-      ; "detail", `String detail
       ]
   | No_visible_reply -> `Assoc [ "kind", `String "no_visible_reply" ]
   | Raised { site; exn } ->
@@ -1158,7 +1116,6 @@ let cause_of_yojson (json : Yojson.Safe.t) =
         | "operator_cancelled" -> nullary kind fields Operator_cancelled
         | "server_not_initialized" -> nullary kind fields Server_not_initialized
         | "server_restarted" -> nullary kind fields Server_restarted
-        | "dispatch_unavailable" -> nullary kind fields Dispatch_unavailable
         | "keeper_meta_unresolved" ->
           require kind [ "keeper"; "detail" ] fields (fun () ->
             Result.bind (string_field kind fields "keeper") (fun keeper ->
@@ -1170,8 +1127,6 @@ let cause_of_yojson (json : Yojson.Safe.t) =
             Result.map
               (fun keeper -> Keeper_not_registered { keeper })
               (string_field kind fields "keeper"))
-        | "invocation_rejected" ->
-          detail_only kind fields (fun detail -> Invocation_rejected { detail })
         | "chat_identity_mismatch" -> nullary kind fields Chat_identity_mismatch
         | "turn_resources_unavailable" ->
           require kind [ "resource"; "detail" ] fields (fun () ->
@@ -1207,14 +1162,6 @@ let cause_of_yojson (json : Yojson.Safe.t) =
                               { approval_id; runtime_id; session_id; recovery_id; activity })
                          (labelled kind "activity"
                             Keeper_internal_error.vendor_session_activity_of_string fields))))))
-        | "reply_contract_rejected" ->
-          require kind [ "field"; "detail" ] fields (fun () ->
-            Result.bind
-              (labelled kind "field" reply_contract_field_of_string fields)
-              (fun field ->
-                 Result.map
-                   (fun detail -> Reply_contract_rejected { field; detail })
-                   (string_field kind fields "detail")))
         | "no_visible_reply" -> nullary kind fields No_visible_reply
         | "raised" ->
           require kind [ "site"; "exn" ] fields (fun () ->

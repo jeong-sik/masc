@@ -506,11 +506,11 @@ streaming = false
         ~approval_gate ~on_tool_result_ready ctx message) in
     (match dispatched with
      | Keeper_turn.Turn_failed {failure; _} -> fail (Keeper_request_failure.summary failure)
-     | Keeper_turn.Turn_settled { result; _ } ->
-       if not (Tool_result.is_success result) then fail (Tool_result.message result);
+     | Keeper_turn.Turn_answered answer ->
+       check bool "this turn answers the request" false
+         (Keeper_turn_outcome.answer_comes_later answer.turn_outcome);
        if approved then (
-         check string "the answer of the approved run is kept" final_text
-           Yojson.Safe.Util.(Tool_result.data result |> member "reply" |> to_string);
+         check string "the answer of the approved run is kept" final_text answer.text;
          check bool "the operation owes no approval any more" true
            ((Registry.direct_gate_obligations ~base_path:root ~keeper_name ~operation_id
              |> require "owed approvals") = []);

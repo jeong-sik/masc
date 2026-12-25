@@ -69,11 +69,9 @@ let of_request ({ cause } : Keeper_request_failure.t) =
     | Account_refused _ | Provider_auth_required _ | Provider_key_refused _
     | Provider_quota_exhausted _ | Provider_payment_required _ | Provider_spawn_refused _
     | Configuration_refused _
-    | Server_not_initialized | Dispatch_unavailable | Keeper_meta_unresolved _
+    | Server_not_initialized | Keeper_meta_unresolved _
     | Keeper_not_registered _ | Turn_resources_unavailable _ | Runtime_selection_failed _
     | User_row_unpersisted _ -> Unavailable, No_evidence
-    | Reply_contract_rejected _ -> Unspecified, Uncertain
-    | Core _ | Invocation_rejected _ | Chat_identity_mismatch
-    | Raised _ -> Unspecified, No_evidence
+    | Core _ | Chat_identity_mismatch | Raised _ -> Unspecified, No_evidence
   in
   notice reason prior

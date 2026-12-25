@@ -332,10 +332,8 @@ let every_cause =
   ; Krf.Operator_cancelled
   ; Krf.Server_not_initialized
   ; Krf.Server_restarted
-  ; Krf.Dispatch_unavailable
   ; Krf.Keeper_meta_unresolved { keeper = "aria"; detail = "keeper not found: aria" }
   ; Krf.Keeper_not_registered { keeper = "aria" }
-  ; Krf.Invocation_rejected { detail = "keeper name is empty" }
   ; Krf.Chat_identity_mismatch
   ; Krf.Turn_resources_unavailable
       { resource = Krf.Registry_entry_missing; detail = "no entry" }
@@ -364,11 +362,6 @@ let every_cause =
       ; recovery_id = "00000000-0000-4000-8000-000000000002"
       ; activity = Kie.Activity_observed
       }
-  ; Krf.Reply_contract_rejected { field = Krf.Reply_payload; detail = "not an object" }
-  ; Krf.Reply_contract_rejected { field = Krf.Turn_outcome; detail = "missing" }
-  ; Krf.Reply_contract_rejected { field = Krf.Turn_ref; detail = "invalid" }
-  ; Krf.Reply_contract_rejected
-      { field = Krf.External_effect_target; detail = "unknown target" }
   ; Krf.No_visible_reply
   ; Krf.Raised { site = Krf.Stream_dispatch; exn = "Not_found" }
   ; Krf.Raised { site = Krf.Stream_streaming_call; exn = "Not_found" }

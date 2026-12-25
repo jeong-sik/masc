@@ -42,9 +42,9 @@ let to_label = function
 
 let of_label s = List.find_opt (fun v -> String.equal (to_label v) s) all
 
-let wire_key = "turn_outcome"
-
-let turn_ref_wire_key = "turn_ref"
+let answer_comes_later = function
+  | Continuation_checkpoint | Input_restart | Awaiting_gate_approval | Handed_to_next_turn -> true
+  | Visible_reply | Terminal_effect_settled | No_visible_reply -> false
 
 let of_result_surface ~response_text = function
   | Runtime_agent.Completed _ ->
@@ -53,42 +53,3 @@ let of_result_surface ~response_text = function
   | Runtime_agent.Rolled_over _ ->
     Continuation_checkpoint
   | Runtime_agent.InputRequired _ -> Visible_reply
-
-type decode_error =
-  | Payload_missing
-  | Payload_not_object
-  | Turn_outcome_missing
-  | Turn_outcome_duplicate
-  | Turn_outcome_not_string
-  | Turn_outcome_unknown of string
-
-let decode_error_to_string = function
-  | Payload_missing -> "keeper reply payload is missing"
-  | Payload_not_object -> "keeper reply payload must be an object"
-  | Turn_outcome_missing -> "keeper reply payload is missing turn_outcome"
-  | Turn_outcome_duplicate ->
-    "keeper reply payload contains duplicate turn_outcome fields"
-  | Turn_outcome_not_string ->
-    "keeper reply payload field turn_outcome must be a string"
-  | Turn_outcome_unknown label ->
-    Printf.sprintf "keeper reply payload contains unknown turn_outcome %S" label
-;;
-
-let of_reply_payload payload =
-  match payload with
-  | None -> Error Payload_missing
-  | Some (`Assoc fields) ->
-    (match
-       List.filter_map
-         (fun (key, value) ->
-            if String.equal key wire_key then Some value else None)
-         fields
-     with
-     | [] -> Error Turn_outcome_missing
-     | [ `String label ] ->
-       (match of_label label with
-        | Some outcome -> Ok outcome
-        | None -> Error (Turn_outcome_unknown label))
-     | [ _ ] -> Error Turn_outcome_not_string
-     | _ -> Error Turn_outcome_duplicate)
-  | Some _ -> Error Payload_not_object

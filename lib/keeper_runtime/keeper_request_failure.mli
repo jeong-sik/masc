@@ -30,13 +30,6 @@ type continuation_stage =
   | Runtime_continuation_defer
   | Checkpoint_retain
 
-(** Which part of the reply contract the terminal projection refused. *)
-type reply_contract_field =
-  | Reply_payload
-  | Turn_outcome
-  | Turn_ref
-  | External_effect_target
-
 (** The closed set of places that catch an exception and terminalize the
     request with it. A site is a code path, not a message. *)
 type failure_site =
@@ -144,15 +137,11 @@ type cause =
   | Server_restarted
       (** The server restarted while the request was in flight, so the turn
           that would have answered it died with the process. *)
-  | Dispatch_unavailable
-      (** The keeper message surface returned no dispatch at all. *)
   | Keeper_meta_unresolved of
       { keeper : string
       ; detail : string
       }
   | Keeper_not_registered of { keeper : string }
-  | Invocation_rejected of { detail : string }
-      (** The request naming the keeper was refused before any turn started. *)
   | Chat_identity_mismatch
   | Turn_resources_unavailable of
       { resource : turn_resource
@@ -177,10 +166,6 @@ type cause =
           The continuation may only run in that session, so it ends for good. [recovery_id] names the durable
           session record that says so; that record lets the next ordinary
           turn start a new session. *)
-  | Reply_contract_rejected of
-      { field : reply_contract_field
-      ; detail : string
-      }
   | No_visible_reply
       (** The turn ended with neither words nor media for its reader. *)
   | Raised of

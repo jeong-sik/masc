@@ -6773,7 +6773,7 @@ enum ProviderRuntimeUnread {
 type ProviderUsageHistoryPoint {
   scopeId: String!
   source: String!
-  kind: String!
+  kind: UsageWindowKind!
   limitId: String
   observedAt: Float!
   resetsAt: Float

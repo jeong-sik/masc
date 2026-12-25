@@ -116,7 +116,7 @@ let window_of (window : Usage.window) : window * string option =
   | Seven_day -> Seven_days, None
   | Duration_minutes minutes -> Minutes (Usage.Positive_minutes.to_int minutes), None
   | Provider_label label ->
-    (match Usage.own_limit window with
+    (match Usage.own_limit ~limit_id:window.limit_id window.kind with
      | Some own -> Own own, None
      | None -> Unknown, Some label)
 ;;

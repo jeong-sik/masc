@@ -42,14 +42,13 @@ import {
 } from '../../api/provider-usage-history'
 import { fetchRuntimeMetrics, type RuntimeMetrics24hSnapshot } from '../../api/runtime-metrics'
 import { err, ok, type Result } from '../../lib/result'
-import { knownOwnLimit } from './own-limit-words'
+import { windowKindOf } from './window-kind-read'
 import { OPENCODE_GO_USAGE_SOURCE } from './types'
 import type {
   ProviderCredentialSource,
   ProviderUsageScope,
   ProviderUsageUtilization,
   ProviderUsageWindow,
-  ProviderUsageWindowKind,
   RuntimeAccountsPayload,
   RuntimeCredentialState,
   RuntimeStanding,
@@ -292,34 +291,6 @@ function mapUsageRole(
   }
 }
 
-function mapUsageWindowKind(
-  raw: RelayUsageWindow['window'],
-): Result<ProviderUsageWindowKind, ApiError> {
-  switch (raw.__typename) {
-    case 'UsageWindowKindNamed':
-      switch (raw.name) {
-        case 'FIVE_HOUR':
-          return ok({ kind: 'five_hour' })
-        case 'SEVEN_DAY':
-          return ok({ kind: 'seven_day' })
-        default: {
-          const _: '%future added value' = raw.name
-          return err(runtimeAccountsDecodeError(`알 수 없는 UsageWindowName: ${String(_)}`))
-        }
-      }
-    case 'UsageWindowKindMinutes':
-      return ok({ kind: 'duration_minutes', minutes: raw.minutes })
-    case 'UsageWindowKindLabel': {
-      const limit = knownOwnLimit(raw.limit)
-      return ok(limit === null ? { kind: 'provider_label', label: raw.label } : { kind: 'own_limit', limit, label: raw.label })
-    }
-    default: {
-      const _: '%other' = raw.__typename
-      return err(runtimeAccountsDecodeError(`알 수 없는 UsageWindowKind 분기: ${String(_)}`))
-    }
-  }
-}
-
 function mapUsageUtilization(
   raw: RelayUsageWindow['utilization'],
 ): Result<ProviderUsageUtilization, ApiError> {
@@ -454,8 +425,8 @@ function mapStanding(raw: RelayRuntimeAccount['standing']): Result<RuntimeStandi
 }
 
 function mapUsageWindow(raw: RelayUsageWindow): Result<ProviderUsageWindow, ApiError> {
-  const windowKind = mapUsageWindowKind(raw.window)
-  if (!windowKind.ok) return windowKind
+  const window = windowKindOf(raw.window)
+  if (window === null) return err(runtimeAccountsDecodeError('알 수 없는 UsageWindowKind'))
   const utilization = mapUsageUtilization(raw.utilization)
   if (!utilization.ok) return utilization
   const source = mapUsageSource(raw.source)
@@ -485,7 +456,7 @@ function mapUsageWindow(raw: RelayUsageWindow): Result<ProviderUsageWindow, ApiE
   return ok({
     limit_id: raw.limitId ?? null,
     model_group,
-    window: windowKind.value,
+    window,
     utilization: utilization.value,
     resets_at: raw.resetsAt ?? null,
     observed_at: raw.observedAt,

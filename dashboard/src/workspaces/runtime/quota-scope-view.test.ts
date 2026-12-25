@@ -168,7 +168,7 @@ describe('quota-scope-view', () => {
         {
           scope_id: 'scope-claude-a',
           source: 'claude_code.rate_limit_event',
-          kind: 'seven_day',
+          window: { kind: 'seven_day' },
           limit_id: null,
           observed_at: 1_795_500_000,
           resets_at: 1_796_000_000,
@@ -177,7 +177,7 @@ describe('quota-scope-view', () => {
         {
           scope_id: 'scope-claude-a',
           source: 'claude_code.rate_limit_event',
-          kind: 'seven_day',
+          window: { kind: 'seven_day' },
           limit_id: null,
           observed_at: 1_795_600_000,
           resets_at: 1_796_000_000,
@@ -186,7 +186,7 @@ describe('quota-scope-view', () => {
         {
           scope_id: 'scope-other',
           source: 'zai.quota_limit',
-          kind: 'five_hour',
+          window: { kind: 'five_hour' },
           limit_id: null,
           observed_at: 1_795_600_000,
           resets_at: null,

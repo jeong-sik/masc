@@ -1764,12 +1764,11 @@ let own_limit_of_label label =
     ]
 ;;
 
-let own_limit window =
-  match window.kind with
+let own_limit ~limit_id = function
   | Five_hour | Seven_day | Duration_minutes _ -> None
   | Provider_label label ->
     (* The label of this one is a length in units that Z.AI does not explain. *)
-    if Option.equal String.equal window.limit_id (Some zai_time_limit)
+    if Option.equal String.equal limit_id (Some zai_time_limit)
     then Some Tool_calls
     else own_limit_of_label label
 ;;

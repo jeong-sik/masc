@@ -4,7 +4,7 @@
  */
 import { parseGraphqlRequest } from './graphql-request'
 
-import type { ProviderUsageScope } from '../workspaces/runtime/types'
+import type { ProviderUsageScope, ProviderUsageWindowKind } from '../workspaces/runtime/types'
 
 export const RUNTIME_ACCOUNTS_GQL_OP = 'OperatorAccountsReadRuntimeAccountsQuery'
 
@@ -87,18 +87,7 @@ export function runtimeAccountsGqlBody(
                   windows: row.windows.map((w) => ({
                     limitId: w.limit_id,
                     modelGroup: w.model_group ?? null,
-                    window:
-                      w.window.kind === 'five_hour'
-                        ? { __typename: 'UsageWindowKindNamed', name: 'FIVE_HOUR' }
-                        : w.window.kind === 'seven_day'
-                          ? { __typename: 'UsageWindowKindNamed', name: 'SEVEN_DAY' }
-                          : w.window.kind === 'duration_minutes'
-                            ? { __typename: 'UsageWindowKindMinutes', minutes: w.window.minutes }
-                            : {
-                                __typename: 'UsageWindowKindLabel',
-                                label: w.window.label,
-                                limit: w.window.kind === 'own_limit' ? w.window.limit : null,
-                              },
+                    window: windowKindGql(w.window),
                     utilization:
                       w.utilization.unit === 'fraction'
                         ? { __typename: 'UsageUtilizationFraction', fraction: w.utilization.value }
@@ -177,6 +166,21 @@ export function providerUsageHistoryUnavailableGqlBody(reason: string) {
   }
 }
 
+function windowKindGql(window: ProviderUsageWindowKind) {
+  switch (window.kind) {
+    case 'five_hour':
+      return { __typename: 'UsageWindowKindNamed', name: 'FIVE_HOUR' }
+    case 'seven_day':
+      return { __typename: 'UsageWindowKindNamed', name: 'SEVEN_DAY' }
+    case 'duration_minutes':
+      return { __typename: 'UsageWindowKindMinutes', minutes: window.minutes }
+    case 'own_limit':
+      return { __typename: 'UsageWindowKindLabel', label: window.label, limit: window.limit }
+    case 'provider_label':
+      return { __typename: 'UsageWindowKindLabel', label: window.label, limit: null }
+  }
+}
+
 function historyUnitGql(unit: unknown): string {
   switch (unit) {
     case 'fraction':
@@ -224,7 +228,7 @@ export function providerUsageHistoryReadyGqlBody(raw: Record<string, unknown>) {
           return {
             scopeId: typeof rec.scope_id === 'string' ? rec.scope_id : '',
             source: typeof rec.source === 'string' ? rec.source : '',
-            kind: typeof rec.kind === 'string' ? rec.kind : '',
+            kind: windowKindGql(rec.window as ProviderUsageWindowKind),
             limitId: typeof rec.limit_id === 'string' ? rec.limit_id : null,
             observedAt: typeof rec.observed_at === 'number' ? rec.observed_at : 0,
             resetsAt: typeof rec.resets_at === 'number' ? rec.resets_at : null,

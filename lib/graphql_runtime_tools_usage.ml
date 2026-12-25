@@ -227,7 +227,7 @@ type reported_no_windows_view =
 type history_point_view =
   { hp_scope_id : string
   ; hp_source : string
-  ; hp_kind : string
+  ; hp_kind : Runtime_provider_usage_window.window_kind
   ; hp_limit_id : string option
   ; hp_observed_at : float
   ; hp_resets_at : float option
@@ -264,7 +264,7 @@ let history_point_of_projection
   let base unit =
     { hp_scope_id = point.scope_id
     ; hp_source = point.source
-    ; hp_kind = Runtime_provider_usage_history_projection.kind_to_wire point.kind
+    ; hp_kind = point.kind
     ; hp_limit_id = point.limit_id
     ; hp_observed_at = point.observed_at
     ; hp_resets_at = Option.map float_of_int point.resets_at
@@ -458,9 +458,14 @@ let read_dashboard_tools ~(auth : authorized) ~keeper =
 (* GraphQL schema definitions (polymorphic in 'ctx)                          *)
 (* ------------------------------------------------------------------------- *)
 
-let make_fields (type ctx)
+let make_fields (type ctx window_kind)
     ~(authorize :
-       ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) :
+       ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result)
+    ~(window_kind_typ : (ctx, window_kind) Schema.abstract_typ)
+    ~(window_kind_of :
+       limit_id:string option ->
+       Runtime_provider_usage_window.window_kind ->
+       (ctx, window_kind) Schema.abstract_value) :
     (ctx, unit) Schema.field list =
   let tool_delivery_typ =
     Schema.enum "DashboardToolDelivery"
@@ -808,9 +813,10 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (p : history_point_view) -> p.hp_source)
         ; Schema.field "kind"
-            ~typ:(Schema.non_null Schema.string)
+            ~typ:(Schema.non_null window_kind_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (p : history_point_view) -> p.hp_kind)
+            ~resolve:(fun _ (p : history_point_view) ->
+              window_kind_of ~limit_id:p.hp_limit_id p.hp_kind)
         ; Schema.field "limitId"
             ~typ:Schema.string
             ~args:Arg.[]

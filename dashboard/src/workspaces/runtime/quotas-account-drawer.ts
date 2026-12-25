@@ -424,10 +424,11 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
                     <tbody>
                       ${history.points.slice(0, 14).map((pt, pIdx) => {
                         const ptPct = utilizationToPct(pt.utilization)
+                        const labels = windowLabels(pt, history.points)
                         return html`
-                          <tr key=${`${pt.observed_at}-${pt.kind}-${pt.limit_id ?? pIdx}`}>
+                          <tr key=${pIdx}>
                             <td className="mono tnum" style=${{ whiteSpace: 'nowrap' }} title=${formatPastInstant(pt.observed_at, nowUnix)}>${formatPastClock(pt.observed_at, nowUnix)}</td>
-                            <td className="mono">${pt.kind}${pt.limit_id ? ` (${pt.limit_id})` : ''}</td>
+                            <td className="mono" title=${labels.label}>${labels.displayLabel}</td>
                             <td className="mono tnum" style=${{ color: ptPct !== null && ptPct >= 100 ? 'var(--err-fg)' : 'var(--fg-1)' }}>
                               ${historyPointValueLabel(pt)}
                             </td>

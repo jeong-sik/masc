@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<f139244fb726a67056d76c7c8432ae4f>>
- * @relayHash bb3f890f76233384fe788f621e4a0d5f
+ * @generated SignedSource<<0ce7ff933adbc2498dcaf68358ce4ee8>>
+ * @relayHash acba8f1b57a29512e374e9f5fa0f6114
  * @lightSyntaxTransform
  */
 
@@ -8,10 +8,12 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID c17fce320828973d4ba60278579f45fdf112d5beae49e3b37ac45335c94ec1d6
+// @relayRequestID 136afec9442ce0434576dbb97b965423d4988a09a0677ebe14ad74f1ebce389b
 
 import { ConcreteRequest } from 'relay-runtime';
 export type ProviderUsageUtilizationUnit = "CREDIT_BALANCE" | "CREDIT_OVERAGE" | "CREDIT_UNLIMITED" | "FRACTION" | "PERCENT" | "USD" | "%future added value";
+export type UsageOwnLimit = "BALANCE" | "CURRENT" | "EXTRA_CREDIT" | "FIVE_HOUR_EXTRA" | "FREE_REQUESTS" | "INCLUDED_CREDIT" | "KEY_CREDIT" | "KEY_SPEND" | "MONTH" | "PURCHASED_CREDIT" | "SESSION" | "SEVEN_DAY_EXTRA" | "TOOL_CALLS" | "WHOLE_PLAN" | "%future added value";
+export type UsageWindowName = "FIVE_HOUR" | "SEVEN_DAY" | "%future added value";
 export type ProviderUsageHistoryReadQuery$variables = {
   days?: number | null | undefined;
 };
@@ -23,7 +25,21 @@ export type ProviderUsageHistoryReadQuery$data = {
     readonly points: ReadonlyArray<{
       readonly currency: string | null | undefined;
       readonly inUse: boolean | null | undefined;
-      readonly kind: string;
+      readonly kind: {
+        readonly __typename: "UsageWindowKindLabel";
+        readonly label: string;
+        readonly limit: UsageOwnLimit | null | undefined;
+      } | {
+        readonly __typename: "UsageWindowKindMinutes";
+        readonly minutes: number;
+      } | {
+        readonly __typename: "UsageWindowKindNamed";
+        readonly name: UsageWindowName;
+      } | {
+        // This will never be '%other', but we need some
+        // value in case none of the concrete values match.
+        readonly __typename: "%other";
+      };
       readonly limit: number | null | undefined;
       readonly limitId: string | null | undefined;
       readonly observedAt: number;
@@ -67,17 +83,31 @@ v1 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "scopeId",
+  "name": "__typename",
   "storageKey": null
 },
 v2 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
+  "name": "scopeId",
+  "storageKey": null
+},
+v3 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
   "name": "observedAt",
   "storageKey": null
 },
-v3 = [
+v4 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "limit",
+  "storageKey": null
+},
+v5 = [
   {
     "alias": null,
     "args": [
@@ -92,13 +122,7 @@ v3 = [
     "name": "providerUsageHistory",
     "plural": false,
     "selections": [
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "__typename",
-        "storageKey": null
-      },
+      (v1/*:: as any*/),
       {
         "kind": "InlineFragment",
         "selections": [
@@ -152,8 +176,8 @@ v3 = [
             "name": "reportedNoWindows",
             "plural": true,
             "selections": [
-              (v1/*:: as any*/),
-              (v2/*:: as any*/)
+              (v2/*:: as any*/),
+              (v3/*:: as any*/)
             ],
             "storageKey": null
           },
@@ -165,7 +189,7 @@ v3 = [
             "name": "points",
             "plural": true,
             "selections": [
-              (v1/*:: as any*/),
+              (v2/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -176,8 +200,56 @@ v3 = [
               {
                 "alias": null,
                 "args": null,
-                "kind": "ScalarField",
+                "concreteType": null,
+                "kind": "LinkedField",
                 "name": "kind",
+                "plural": false,
+                "selections": [
+                  (v1/*:: as any*/),
+                  {
+                    "kind": "InlineFragment",
+                    "selections": [
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "name",
+                        "storageKey": null
+                      }
+                    ],
+                    "type": "UsageWindowKindNamed",
+                    "abstractKey": null
+                  },
+                  {
+                    "kind": "InlineFragment",
+                    "selections": [
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "minutes",
+                        "storageKey": null
+                      }
+                    ],
+                    "type": "UsageWindowKindMinutes",
+                    "abstractKey": null
+                  },
+                  {
+                    "kind": "InlineFragment",
+                    "selections": [
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "label",
+                        "storageKey": null
+                      },
+                      (v4/*:: as any*/)
+                    ],
+                    "type": "UsageWindowKindLabel",
+                    "abstractKey": null
+                  }
+                ],
                 "storageKey": null
               },
               {
@@ -187,7 +259,7 @@ v3 = [
                 "name": "limitId",
                 "storageKey": null
               },
-              (v2/*:: as any*/),
+              (v3/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -209,13 +281,7 @@ v3 = [
                 "name": "value",
                 "storageKey": null
               },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "limit",
-                "storageKey": null
-              },
+              (v4/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -261,7 +327,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "ProviderUsageHistoryReadQuery",
-    "selections": (v3/*:: as any*/),
+    "selections": (v5/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -270,19 +336,19 @@ return {
     "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Operation",
     "name": "ProviderUsageHistoryReadQuery",
-    "selections": (v3/*:: as any*/)
+    "selections": (v5/*:: as any*/)
   },
   "params": {
-    "cacheID": "bb3f890f76233384fe788f621e4a0d5f",
-    "id": "c17fce320828973d4ba60278579f45fdf112d5beae49e3b37ac45335c94ec1d6",
+    "cacheID": "acba8f1b57a29512e374e9f5fa0f6114",
+    "id": "136afec9442ce0434576dbb97b965423d4988a09a0677ebe14ad74f1ebce389b",
     "metadata": {},
     "name": "ProviderUsageHistoryReadQuery",
     "operationKind": "query",
-    "text": "query ProviderUsageHistoryReadQuery(\n  $days: Int\n) {\n  providerUsageHistory(days: $days) {\n    __typename\n    ... on ProviderUsageHistoryUnavailable {\n      reason\n    }\n    ... on ProviderUsageHistoryReady {\n      days\n      generatedAt\n      sampling\n      unreadableReports\n      reportedNoWindows {\n        scopeId\n        observedAt\n      }\n      points {\n        scopeId\n        source\n        kind\n        limitId\n        observedAt\n        resetsAt\n        unit\n        value\n        limit\n        currency\n        total\n        remaining\n        inUse\n      }\n    }\n  }\n}\n"
+    "text": "query ProviderUsageHistoryReadQuery(\n  $days: Int\n) {\n  providerUsageHistory(days: $days) {\n    __typename\n    ... on ProviderUsageHistoryUnavailable {\n      reason\n    }\n    ... on ProviderUsageHistoryReady {\n      days\n      generatedAt\n      sampling\n      unreadableReports\n      reportedNoWindows {\n        scopeId\n        observedAt\n      }\n      points {\n        scopeId\n        source\n        kind {\n          __typename\n          ... on UsageWindowKindNamed {\n            name\n          }\n          ... on UsageWindowKindMinutes {\n            minutes\n          }\n          ... on UsageWindowKindLabel {\n            label\n            limit\n          }\n        }\n        limitId\n        observedAt\n        resetsAt\n        unit\n        value\n        limit\n        currency\n        total\n        remaining\n        inUse\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "319d616ddc0be6a59d6afbc9ea29af63";
+(node as any).hash = "37484b4b536d7795a78bed6c3601e852";
 
 export default node;

@@ -18,6 +18,8 @@ import type {
 import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../core/relay-environment'
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
+import type { ProviderUsageWindowKind } from '../workspaces/runtime/types'
+import { windowKindOf } from '../workspaces/runtime/window-kind-read'
 
 export const providerUsageHistoryReadQuery = graphql`
   query ProviderUsageHistoryReadQuery($days: Int) {
@@ -38,7 +40,19 @@ export const providerUsageHistoryReadQuery = graphql`
         points {
           scopeId
           source
-          kind
+          kind {
+            __typename
+            ... on UsageWindowKindNamed {
+              name
+            }
+            ... on UsageWindowKindMinutes {
+              minutes
+            }
+            ... on UsageWindowKindLabel {
+              label
+              limit
+            }
+          }
           limitId
           observedAt
           resetsAt
@@ -71,7 +85,7 @@ export type ProviderUsageUtilization =
 export interface ProviderUsageHistoryPoint {
   readonly scope_id: string
   readonly source: string
-  readonly kind: string
+  readonly window: ProviderUsageWindowKind
   readonly limit_id: string | null
   /** Unix seconds the provider reported this reading. */
   readonly observed_at: number
@@ -97,7 +111,7 @@ export type ProviderUsageHistoryResponse =
       /** Scope-days whose latest report stated no window at all. */
       readonly reported_no_windows: readonly ProviderUsageReportedNoWindows[]
       readonly points: readonly ProviderUsageHistoryPoint[]
-      /** Points this decoder could not read (identity, time or unit). */
+      /** Points this decoder could not read (identity, window, time or unit). */
       readonly undecodable_points: number
     }
 
@@ -168,7 +182,7 @@ function decodeUtilization(pt: RelayPoint): ProviderUsageUtilization | null {
 function decodePoint(pt: RelayPoint): ProviderUsageHistoryPoint | null {
   const scopeId = nonEmpty(pt.scopeId)
   const source = nonEmpty(pt.source)
-  const kind = nonEmpty(pt.kind)
+  const window = windowKindOf(pt.kind)
   const observedAt = finite(pt.observedAt)
   const resetsAt = nullableNumber(pt.resetsAt)
   const utilization = decodeUtilization(pt)
@@ -176,7 +190,7 @@ function decodePoint(pt: RelayPoint): ProviderUsageHistoryPoint | null {
   if (
     scopeId === null
     || source === null
-    || kind === null
+    || window === null
     || observedAt === null
     || !resetsAt.ok
     || utilization === null
@@ -187,7 +201,7 @@ function decodePoint(pt: RelayPoint): ProviderUsageHistoryPoint | null {
   return {
     scope_id: scopeId,
     source,
-    kind,
+    window,
     limit_id: limitId,
     observed_at: observedAt,
     resets_at: resetsAt.value,

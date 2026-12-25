@@ -500,7 +500,7 @@ type own_limit =
   | Tool_calls  (** Z.AI: MCP and tool calls, which a model call does not spend. *)
 [@@deriving enumerate]
 
-val own_limit : window -> own_limit option
+val own_limit : limit_id:string option -> window_kind -> own_limit option
 (** Which limit a window with a {!Provider_label} is. [None] for a window that
     states its length, and for a word of the provider that masc has no words
     for. *)

@@ -16,8 +16,6 @@ import './addon-patch-targets.css'
 
 interface Props {
   readonly module: RackModule
-  readonly outputLabels?: ReadonlyMap<string, string>
-  readonly onOpen?: () => void
   readonly transport?: TargetTransport
 }
 
@@ -47,7 +45,7 @@ function ConnectionPanel(props: PanelProps) {
   return html`
     <section className="apt-panel" aria-label="다음 담당자">
       <button type="button" className="apt-open" aria-expanded=${open === true} aria-controls=${id}
-        onClick=${() => { if (!open) props.onOpen?.(); setOpen(!open) }}>
+        onClick=${() => setOpen(!open)}>
         <span>담당자 연결</span><small>개인 · 팀</small><span aria-hidden="true">${open ? '−' : '+'}</span>
       </button>
       <div id=${id} hidden=${!open}>
@@ -71,7 +69,7 @@ type Notice =
 const patchLink = (id?: string) => html`<a href=${'#' + patchbayPath(id)}>Patchbay 열기 ↗</a>`
 
 function RoutingEditor({
-  module, source, transport = defaultPatchbayTransport, outputLabels, epoch, selection, reload,
+  module, source, transport = defaultPatchbayTransport, epoch, selection, reload,
 }: PanelProps & { readonly selection: PatchSelection; readonly reload: (selection: PatchSelection) => void }) {
   const readOnlyNote = useId()
   const [editor, setEditor] = useState<Editor | null>(null)
@@ -153,7 +151,6 @@ function RoutingEditor({
     && people.filter(p => p.kind === 'personal').length < (snapshot.configuredKeeperNames?.length ?? 0)
   const link = patchLink(base?.id)
   if (!outputs.size) return html`<div className="apt-body"><p>현재 연결할 수 있는 신호가 없습니다.</p>${link}${retry}</div>`
-  const label = (id: string) => outputLabels?.get(id) ?? id
   const managed = draft.cables.filter(c => outputs.has(c.fromJack) && isDispatch(c.toJack))
   const hasOther = draft.cables.some(c => outputs.has(c.fromJack) && !isDispatch(c.toJack))
   const edited = (c: PatchbayCable) => !base?.cables.some(b => cableSignature(c) === cableSignature(b))
@@ -260,10 +257,9 @@ function RoutingEditor({
       ${!readOnly && held && html`<p role="alert" className="apt-error">Patchbay에 저장 전인 편집이 있습니다. 그곳에서 먼저 마무리해 주세요.</p>`}
       <fieldset disabled=${routesLocked} className="apt-routes">
         ${managed.map(c => {
-          const id = outputs.get(c.fromJack)!
-          const name = label(id)
+          const name = outputs.get(c.fromJack)!
           return html`<div key=${c.id} className="apt-line" data-edited=${edited(c)}>
-            <div title=${id}><b>${name}</b>
+            <div><b>${name}</b>
               <small>${wakeOptionsFor(c).find(w => w.mode === c.wake)?.label}
                 ${c.gate || c.whenFilter !== 'any' ? ' · 조건 유지' : ''}</small>
             </div>
@@ -277,7 +273,7 @@ function RoutingEditor({
           <select aria-label="추가할 신호" value=${addFrom}
             onChange=${(e: ChangeEvent<HTMLSelectElement>) => setAddFrom(e.currentTarget.value)}>
             <option value="" disabled>＋ 신호 선택</option>
-            ${Array.from(outputs, ([jack, id]) => html`<option key=${jack} value=${jack}>${label(id)}</option>`)}
+            ${Array.from(outputs, ([jack, id]) => html`<option key=${jack} value=${jack}>${id}</option>`)}
           </select>
           ${policy.kind === 'complex' ? html`<small>전달 조건을 고르려면 Patchbay에서 연결하세요.</small>`
             : targetSelect(addFrom, '추가할 담당자')}

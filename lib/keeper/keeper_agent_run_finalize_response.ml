@@ -115,8 +115,9 @@ let finalize
     | Keeper_turn_outcome.Awaiting_gate_approval
     | Keeper_turn_outcome.No_visible_reply -> false
   in
-  (* A turn nobody asked for keeps its conclusion in replay too. Dropping it
-     made a Keeper say again what it had said ten turns before. *)
+  (* Who started the turn is not among the reasons: a turn nobody asked for
+     keeps its conclusion in replay too. Dropping it made a Keeper say again
+     what it had said ten turns before. *)
   let suppression_reasons =
     Keeper_replay_checkpoint.wire_capture_response_suppression_reasons
       ~control_checkpoint

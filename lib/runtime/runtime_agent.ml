@@ -1237,6 +1237,32 @@ let image_generator_candidates ?active_runtime ?requested_runtime_id () =
   image_generator_candidates_of ~runtimes ~media ?active_runtime ?requested_runtime_id ()
 ;;
 
+(* The walk calls the chosen one first though it is away. That one refuses it, and
+   it goes on to the first healthy one. A refusal of an ACP client does not say
+   whether its work had begun, so the walk ends there
+   ([Keeper_generate_image.classify_official_failure]). *)
+let image_generator_at ~now ?away () =
+  let targets = image_generator_candidates () in
+  let is_away target =
+    Option.equal String.equal away (Some (image_generator_target_label target))
+  in
+  let ends_the_walk target =
+    match (runtime_of_image_target target).execution with
+    | Runtime_execution.Acp _ -> true
+    | Runtime_execution.Agent_core _
+    | Runtime_execution.Codex_app_server _
+    | Runtime_execution.Claude_code _ -> false
+  in
+  if List.exists (fun target -> is_away target && ends_the_walk target) targets
+  then None
+  else
+    List.find_opt
+      (fun target ->
+         (not (is_away target))
+         && runtime_is_healthy_for_media ~now (runtime_of_image_target target))
+      targets
+;;
+
 let image_generators_not_callable ?active_runtime ?requested_runtime_id () =
   let runtimes, media = Runtime.declared_runtimes_and_media () in
   List.filter_map

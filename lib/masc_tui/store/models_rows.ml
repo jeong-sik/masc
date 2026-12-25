@@ -95,8 +95,7 @@ let is_away ({ step; answers_now; seat = _ } : media) =
 let is_undone = function
   | Internal { enabled; lacks; answers_now; _ } ->
       enabled && (Option.is_some lacks || Option.is_none answers_now)
-  | Image_seat ({ seat = Reads_images; _ } as media) -> is_away media
-  | Image_seat { seat = Makes_images; _ } -> false
+  | Image_seat media -> is_away media && Option.is_none media.picked
 
 let is_unfilled (settings : Wire_models.t) ({ seat; step; picked; answers_now = _ } : media) =
   match seat, step, picked with
@@ -113,6 +112,13 @@ let asks settings work =
            (fun (s : step) -> Option.is_some s.refusal)
            (Models_edit.own_steps job)
   | Image_seat media -> is_away media || is_unfilled settings media
+
+let all_run (settings : Wire_models.t) =
+  let is_empty media = is_undone (Image_seat media) || is_unfilled settings media in
+  Option.is_none (halt settings)
+  && List.exists (fun (j : job) -> j.enabled) settings.jobs
+  && (not (List.exists (fun job -> is_undone (Internal job)) settings.jobs))
+  && not (List.exists is_empty settings.media)
 
 let jobs (settings : Wire_models.t) =
   let waits (j : job) =

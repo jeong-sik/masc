@@ -1873,10 +1873,10 @@ supports-image-output = true
   with_temp_dir "gen-review-" @@ fun base_dir ->
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
-  let run ?fetch_remote_url ~generate_endpoint ~args () =
+  let run ?(candidates = [ t1; t2 ]) ?fetch_remote_url ~generate_endpoint ~args () =
     Keeper_generate_image.handle_with_outcome
       ~base_path:base_dir
-      ~candidates:[ t1; t2 ]
+      ~candidates
       ~generate_endpoint
       ?fetch_remote_url
       ~sw
@@ -1886,21 +1886,79 @@ supports-image-output = true
       ~args
       ()
   in
-  (* 1. Pre-dispatch 429 fails over from t1 to t2 and succeeds + reports ignored_options *)
-  let calls = ref 0 in
-  let exec_429 =
-    run
-      ~generate_endpoint:(fun ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _req ->
-        incr calls;
-        if !calls = 1
-        then
-          Error
-            (Llm_provider.Http_error.HttpError
-               { code = 429
-               ; body = Llm_provider.Http_error.Received "rate limited"
-               ; retry_after_header = None
-               })
-        else
+  (* 1. A refusal before any work fails over from t1 to t2, and the result reports ignored_options *)
+  let goes_on_after ?candidates code =
+    let said what = Printf.sprintf "HTTP %d: %s" code what in
+    let calls = ref 0 in
+    let exec =
+      run
+        ?candidates
+        ~generate_endpoint:(fun ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _req ->
+          incr calls;
+          if !calls = 1
+          then
+            Error
+              (Llm_provider.Http_error.HttpError
+                 { code
+                 ; body = Llm_provider.Http_error.Received "refused"
+                 ; retry_after_header = None
+                 })
+          else
+            Ok
+              { Llm_provider.Image_gen.images =
+                  [ { Llm_provider.Image_gen.mime_type = None
+                    ; data_bytes = Some sample_png
+                    ; remote_url = None
+                    ; revised_prompt = None
+                    }
+                  ]
+              ; ignored_options = [ "aspect_ratio" ]
+              })
+        ~args:(`Assoc [ "prompt", `String "sun"; "aspect_ratio", `String "16:9" ])
+        ()
+    in
+    check int (said "goes on to the second candidate") 2 !calls;
+    check bool (said "and that one makes it") true
+      (match exec.disposition with Tool_result.Completed _ -> true | _ -> false);
+    let body = Yojson.Safe.from_string exec.raw_output in
+    check bool (said "ignored_options surfaced in result JSON") true
+      (json_member "ignored_options" body = `List [ `String "aspect_ratio" ]);
+    check int (said "the Keeper is told who refused") 1
+      (match json_member "refused" body with
+       | `List refused -> List.length refused
+       | _ -> 0)
+  in
+  let module Window = Runtime_quota_window in
+  let payment_refused () =
+    match
+      Window.spent
+        ~scope:(Runtime_instance.quota_scope_of_runtime rt1)
+        ~now:(Eio.Time.now (Eio.Stdenv.clock env))
+    with
+    | Some { Window.cause = Window.Refused Window.Payment_refused; _ } -> true
+    | Some
+        { Window.cause = Window.Refused Window.Provider_quota_refused | Window.Usage_read
+        ; _
+        }
+    | None -> false
+  in
+  Window.reset_for_testing ();
+  Fun.protect ~finally:Window.reset_for_testing (fun () ->
+    goes_on_after 429;
+    check bool "HTTP 429 does not say the account must be paid for" false
+      (payment_refused ());
+    goes_on_after 402;
+    check bool "HTTP 402 is written on the account that refused" true
+      (payment_refused ());
+    check bool "and not on the one that made the image" true
+      (Option.is_none
+         (Window.spent
+            ~scope:(Runtime_instance.quota_scope_of_runtime rt2)
+            ~now:(Eio.Time.now (Eio.Stdenv.clock env))));
+    (* The account was paid for: its next image clears what the 402 wrote. *)
+    let paid =
+      run
+        ~generate_endpoint:(fun ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _req ->
           Ok
             { Llm_provider.Image_gen.images =
                 [ { Llm_provider.Image_gen.mime_type = None
@@ -1909,17 +1967,27 @@ supports-image-output = true
                   ; revised_prompt = None
                   }
                 ]
-            ; ignored_options = [ "aspect_ratio" ]
+            ; ignored_options = []
             })
-      ~args:(`Assoc [ "prompt", `String "sun"; "aspect_ratio", `String "16:9" ])
-      ()
-  in
-  check int "429 failed over to second candidate" 2 !calls;
-  check bool "429 failover succeeded" true
-    (match exec_429.disposition with Tool_result.Completed _ -> true | _ -> false);
-  let body_429 = Yojson.Safe.from_string exec_429.raw_output in
-  check bool "ignored_options surfaced in result JSON" true
-    (json_member "ignored_options" body_429 = `List [ `String "aspect_ratio" ]);
+        ~args:(`Assoc [ "prompt", `String "sun" ])
+        ()
+    in
+    check bool "the first candidate makes it" true
+      (match paid.disposition with Tool_result.Completed _ -> true | _ -> false);
+    check bool "an answer clears the refusal" false (payment_refused ());
+    let sibling =
+      Runtime_agent.Derived_sibling_images_endpoint
+        { source_runtime = rt1
+        ; model_id = "gpt-image-2"
+        ; provider_id = "openai"
+        ; request_path = "/images/generations"
+        ; dialect = Llm_provider.Capabilities.Openai_images_v1
+        ; label = "openai.gpt-image-2"
+        }
+    in
+    goes_on_after ~candidates:[ sibling; t2 ] 402;
+    check bool "a borrowed account is not said to refuse its own model" false
+      (payment_refused ()));
 
   (* 2. Terminal 400 does NOT fail over and preserves bounded refusal body *)
   let calls_400 = ref 0 in

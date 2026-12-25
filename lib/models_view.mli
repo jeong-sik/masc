@@ -103,12 +103,13 @@ type seat =
   ; answers_now : position option
     (** The one call of [step], when it is answered now. [None] too while there is no
         [step]. When nobody answers it, nobody reads images, but MASC goes on to
-        another model that makes them. *)
+        [picked] to make them. *)
   ; picked : answerer option
-    (** The model MASC calls first to read images while nobody chose one, as
-        {!Keeper_vision_tool.vision_runtime_ids} orders them. [None] when there
-        is a [step], when no model can be called now, and for the seat that
-        makes images: there it depends on the Keeper that asks. *)
+    (** The model MASC finds by itself. To read images it is the first of
+        {!Keeper_vision_tool.vision_runtime_ids}, while nobody chose one. To make
+        them it is {!Runtime_agent.image_generator_at}, also while the chosen one is
+        away. A Keeper whose own model makes images uses that one before any other.
+        [None] when MASC finds none, and while it does not look for one. *)
   }
 
 type place =

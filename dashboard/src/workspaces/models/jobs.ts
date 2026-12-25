@@ -10,9 +10,10 @@ import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
 import { ShellIcon } from '../../shell/icons'
 import { Chain, StepRefusal } from './chain'
+import { stepKeys } from './chain-edits'
 import type { Edit } from './edit'
 import { InlineField } from './inline-field'
-import { isAway, isUndone, isUnfilled, isVacant, JobGap, stuckWords, waitsForAnOrder } from './job-gap'
+import { allRun, isAway, isUndone, isUnfilled, isVacant, JobGap, stuckWords, waitsForAnOrder } from './job-gap'
 import { setJob, setSeat, type JobSetting } from './job-edits'
 import { callAt, ownSteps, seatName, type ModelJob, type ModelMediaSeat, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
@@ -121,16 +122,25 @@ function JobRow({ job, stuck, isFolded, isLinked }: {
   `
 }
 
+const keyOf = (step: ModelMediaSeat['step']): string | undefined => stepKeys(step ? [step] : [])[0]
+
 /**
- * What reads images while nobody chose a model for it. The server says it of the settings it runs, so
- * nothing is said while a change waits to be saved. What makes images depends on the Keeper that asks.
+ * The model MASC finds for a seat by itself: while nobody chose one, and to make images also while the chosen
+ * one is away. The server says it of the settings it runs, so nothing is said while a change waits to be saved.
  */
-function pickedWords(stored: ModelSettings, kind: ModelMediaSeat['seat']): string | null {
+function pickedWords(stored: ModelSettings, { seat: kind, step }: ModelMediaSeat): string | null {
   const saved = stored.media.find(({ seat }) => seat === kind)
-  if (kind !== 'READS_IMAGES' || !saved || saved.step || !stored.running) return null
-  if (!saved.picked) return say('지금은 부를 수 있는 모델이 없습니다.', 'No model can be called right now.')
-  const [model, account] = [modelWords(saved.picked), accountName(stored, saved.picked.account)]
-  return say(`지금은 ${model.ko}, ${account.ko}입니다.`, `Right now it is ${model.en}, ${account.en}.`)
+  if (!saved || !stored.running || keyOf(saved.step) !== keyOf(step)) return null
+  const named = saved.picked && { model: modelWords(saved.picked), account: accountName(stored, saved.picked.account) }
+  if (!saved.step) {
+    return named
+      ? say(`지금은 ${named.model.ko}, ${named.account.ko}입니다.`, `Right now it is ${named.model.en}, ${named.account.en}.`)
+      : say('지금은 부를 수 있는 모델이 없습니다.', 'No model can be called right now.')
+  }
+  if (kind !== 'MAKES_IMAGES' || !isAway(saved)) return null
+  return named
+    ? say(`지금 대신 부르는 모델은 ${named.model.ko}, ${named.account.ko}입니다.`, `For now ${named.model.en}, ${named.account.en}, is called instead.`)
+    : say('지금은 대신 부르는 모델이 없습니다.', 'No other model is called instead right now.')
 }
 
 function SeatRow({ media, isFolded }: { readonly media: ModelMediaSeat; readonly isFolded: boolean }) {
@@ -140,6 +150,7 @@ function SeatRow({ media, isFolded }: { readonly media: ModelMediaSeat; readonly
   const [open, setOpen] = useState<{ readonly was: StepDraft | null } | null>(null)
   /** `null` for a seat this build does not know. It is shown, and nothing here can write it. */
   const seat = seatName(kind)
+  const found = pickedWords(stored, media)
   const words = seatKindWords(kind)
   const name = resolveCopy(words.name)
   const register = useFocusBack(open !== null)
@@ -158,7 +169,7 @@ function SeatRow({ media, isFolded }: { readonly media: ModelMediaSeat; readonly
                 step=${step} place=${null} answering=${callAt([step], answersNow) ?? null} isOpen=${open !== null} onOpen=${toggle} register=${register}
               /></li>`
             : html`<li className="mdl-unset">
-                <span className="mdl-hint">${say('정하지 않아 MASC가 고릅니다.', 'Not set, so MASC picks one.')} ${pickedWords(stored, kind)}</span>
+                <span className="mdl-hint">${say('정하지 않아 MASC가 고릅니다.', 'Not set, so MASC picks one.')} ${found}</span>
                 ${mayChange && toggle && html`
                   <button
                     ref=${register} type="button" className="btn-ghost btn-sm" aria-expanded=${open ? 'true' : 'false'}
@@ -171,7 +182,7 @@ function SeatRow({ media, isFolded }: { readonly media: ModelMediaSeat; readonly
               </li>`}
         </ol>
         ${step && open === null && html`<${StepRefusal} step=${step} number=${null} />`}
-        ${seat === 'makes_images' && isAway(media) && stored.running && html`<p className="mdl-hint">${say('지금은 MASC가 그림을 만들 수 있는 다른 모델을 찾습니다.', 'For now MASC looks for another model that makes images.')}</p>`}
+        ${step && found && html`<p className="mdl-hint">${found}</p>`}
         ${mayChange && open && seat !== null && html`
           <${StepEditor}
             label=${name} first=${open.was ? [open.was] : []} many=${false}
@@ -250,7 +261,7 @@ export function Jobs({ linked }: {
     <section className="mdl-jobs" aria-labelledby="mdl-jobs-title">
       <header className="mdl-section-head">
         <h2 id="mdl-jobs-title" tabIndex=${-1}>${say('내부 작업', 'Internal jobs')}</h2>
-        <p className="mdl-hint">${say('MASC가 뒤에서 하는 일입니다. 모델을 따로 정할 수 있습니다.', 'What MASC does behind the scenes. Each job can have a model of its own.')}</p>
+        <p className="mdl-hint">${say('MASC가 뒤에서 하는 일입니다. 모델을 따로 정할 수 있습니다.', 'What MASC does behind the scenes. Each job can have a model of its own.')} ${allRun(stored) && say('지금 멈춘 작업은 없습니다.', 'No job is stopped right now.')}</p>
       </header>
       ${idle.length > 0 && html`<p className="mdl-hint">${say(
         `작업 ${idle.length}개는 모델이 없어 아직 돌지 않습니다. 모든 Keeper가 쓰는 순서를 만들면 그 순서를 따릅니다.`,

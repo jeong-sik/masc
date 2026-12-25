@@ -335,9 +335,17 @@ let test_a_job_somebody_does_is_folded () =
     [
       unasked None; unasked (Some { model = "glm-5.4"; effort = None; account = "z-ai" });
     ];
-  let said seat = List.length (Models_headline.everybody (with_seat seat ~answered:false)) in
-  Alcotest.(check int) "another model makes the images meanwhile, and nobody else reads them"
-    (said Makes_images + 1) (said Reads_images)
+  let said ?picked seat =
+    let settings = with_seat seat ~answered:false in
+    let media = List.map (fun (m : media) -> { m with picked }) settings.media in
+    List.length (Models_headline.everybody { settings with media })
+  in
+  let glm : pick = { model = "glm-5.4"; effort = None; account = "z-ai" } in
+  Alcotest.(check (list int)) "a seat is not filled while its model is away, unless MASC finds another"
+    [ 0; 1; 1 ]
+    (let least = said ~picked:glm Makes_images in
+     List.map (fun count -> count - least)
+       [ least; said Makes_images; said Reads_images ])
 
 let test_down_reaches_every_line () =
   let store = opened Fixture.settings in

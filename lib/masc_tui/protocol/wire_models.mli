@@ -271,9 +271,9 @@ type media = {
   answers_now : position option;
       (** The one call of [step], when it is answered now. *)
   picked : pick option;
-      (** What reads images now while nobody chose a model for it. [None] when no
-          model can, and for the seat that makes them: there it depends on the
-          Keeper that asks. *)
+      (** The model MASC finds by itself: while nobody chose one, and to make images
+          also while the chosen one is away. [None] when it finds none, and while it
+          does not look for one. *)
 }
 
 type t = {

@@ -152,7 +152,10 @@ export function seatWords(seat: SeatName): { readonly name: BilingualCopy; reado
     case 'makes_images':
       return {
         name: { ko: '그림 만들기', en: 'Making images' },
-        about: { ko: 'Keeper가 그림을 그릴 때 부릅니다.', en: 'Called when a Keeper draws.' },
+        about: {
+          ko: 'Keeper가 그림을 그릴 때 부릅니다. Keeper의 모델이 직접 그릴 수 있으면 그 모델이 먼저입니다.',
+          en: 'Called when a Keeper draws. The Keeper’s own model comes first when it can.',
+        },
       }
   }
 }

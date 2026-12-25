@@ -512,15 +512,24 @@ let without_uncalled runtime_id (step : step) =
   { step with calls = List.filter is_shown step.calls }
 ;;
 
+let answerer (runtime : Runtime_instance.t) =
+  { service = Runtime_schema.service_of_provider runtime.provider
+  ; model = runtime.model.api_name
+  ; effort = runtime.model.reasoning_effort
+  ; account = runtime.provider.id
+  }
+;;
+
 let answerer_of readings runtime_id =
-  Option.map
-    (fun { runtime; _ } ->
-       { service = Runtime_schema.service_of_provider runtime.provider
-       ; model = runtime.model.api_name
-       ; effort = runtime.model.reasoning_effort
-       ; account = runtime.provider.id
-       })
-    (Hashtbl.find_opt readings runtime_id)
+  Option.map (fun { runtime; _ } -> answerer runtime) (Hashtbl.find_opt readings runtime_id)
+;;
+
+let image_maker (target : Runtime_agent.image_generator_target) =
+  match target with
+  | Runtime_in_turn { runtime; _ } | Runtime_images_endpoint { runtime; _ } -> answerer runtime
+  | Derived_sibling_images_endpoint { source_runtime; model_id; _ }
+  | Derived_sibling_in_turn { source_runtime; model_id; _ } ->
+    { (answerer source_runtime) with model = model_id; effort = None }
 ;;
 
 let seat_views ~now ~step_of readings (media : Runtime_schema.media_overrides) =
@@ -538,12 +547,18 @@ let seat_views ~now ~step_of readings (media : Runtime_schema.media_overrides) =
          |> answer_of ~now readings ~walk:(fun ~now:(_ : float) ids -> ids)
        in
        let picked =
-         match seat, step with
-         | Runtime_schema.Reads_images, None ->
+         match seat, answers_now with
+         | Runtime_schema.Reads_images, None when Option.is_none step ->
            Option.bind
              (List.nth_opt (Keeper_vision_tool.vision_runtime_ids ~now) 0)
              (answerer_of readings)
-         | Reads_images, Some _ | Makes_images, (None | Some _) -> None
+         | Makes_images, None ->
+           Runtime_agent.image_generator_at
+             ~now
+             ?away:(Runtime_schema.runtime_of_seat media seat)
+             ()
+           |> Option.map image_maker
+         | Reads_images, (None | Some _) | Makes_images, Some _ -> None
        in
        { seat; step; answers_now; picked })
     Runtime_schema.all_of_media_seat

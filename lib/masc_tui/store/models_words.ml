@@ -86,8 +86,10 @@ let seat = function
         ~about_en:"Describes images in text for models without vision support."
   | Makes_images ->
       named ~ko:"이미지 만들기" ~en:"Image generation"
-        ~about_ko:"Keeper가 이미지를 생성할 때 호출합니다."
-        ~about_en:"Called when a Keeper generates images."
+        ~about_ko:
+          "Keeper가 이미지를 생성할 때 호출합니다. Keeper의 모델이 직접 만들 수 있으면 그 모델이 먼저입니다."
+        ~about_en:
+          "Called when a Keeper generates images. The Keeper's own model comes first when it can make them."
 
 let billing = function
   | Subscription -> Say.make ~ko:"구독" ~en:"Subscription"

@@ -49,11 +49,11 @@ function lackOf({ followsDefault, lacks }: ModelJob): Gap | null {
 /** Whether nobody does a job now that is on. Where its row does not say why, the card of the default order or the headline does. */
 export const isUndone = ({ enabled, lacks, answersNow }: ModelJob): boolean => enabled && (Boolean(lacks) || !answersNow)
 
-/** Whether the model a person chose for a seat is not called now. MASC finds one for a seat that has none. */
+/** Whether the model a person chose for a seat is not called now. */
 export const isAway = ({ step, answersNow }: ModelMediaSeat): boolean => Boolean(step) && !answersNow
 
-/** Whether nobody fills a seat now. Only the chosen model reads images; while the one that makes them is away, MASC looks for another. */
-export const isVacant = (media: ModelMediaSeat): boolean => media.seat === 'READS_IMAGES' && isAway(media)
+/** Whether nobody does the work of the model a person chose. While the one that makes images is away, MASC finds another. */
+export const isVacant = (media: ModelMediaSeat): boolean => isAway(media) && !media.picked
 
 /** Whether MASC has no model to read images with where a person chose none. Before the first order there is none for anything. */
 export const isUnfilled = ({ running, orders }: ModelSettings, { seat, step, picked }: ModelMediaSeat): boolean =>
@@ -62,6 +62,15 @@ export const isUnfilled = ({ running, orders }: ModelSettings, { seat, step, pic
 /** Before the first order nothing is to be done about a job without a model: the order brings it one. */
 export const waitsForAnOrder = ({ orders }: ModelSettings, { enabled, steps }: ModelJob): boolean =>
   orders.length === 0 && enabled && steps.length === 0
+
+/** How many internal jobs nobody does now, reading and making images among them. */
+export const countUndone = (settings: ModelSettings): number =>
+  settings.jobs.filter((job) => isUndone(job) && !waitsForAnOrder(settings, job)).length + settings.media.filter(isVacant).length
+
+/** Whether some job is on, and somebody does each one that is. */
+export const allRun = (settings: ModelSettings): boolean =>
+  settings.running && settings.jobs.some(({ enabled }) => enabled) && countUndone(settings) === 0
+  && !settings.jobs.some((job) => waitsForAnOrder(settings, job)) && !settings.media.some((media) => isUnfilled(settings, media))
 
 /**
  * Why nobody does a job now that is on: it lacks something, or an account comes

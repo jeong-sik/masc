@@ -202,7 +202,7 @@ let test_what_goes_with_an_account () =
     (true, false)
     (stays "claude-home", stays "glm-home")
 
-let test_what_reads_images () =
+let test_what_masc_finds_for_images () =
   let said ?(file = Running) (media : media) =
     Models_about.picked { settings with file } media
     |> Option.map (Masc_tui_core.Say.resolve Masc_tui_core.Say.Lang_en)
@@ -216,13 +216,18 @@ let test_what_reads_images () =
          (said media))
   in
   is_named "the model MASC picked" true { reads with picked = Some pick };
+  let chosen = List.hd (List.hd settings.orders).steps in
   is_named "not of a seat that has its own" false
-    { reads with step = Some (List.hd (List.hd settings.orders).steps); picked = Some pick };
+    { reads with step = Some chosen; picked = Some pick };
+  let makes = { reads with seat = Makes_images; step = Some chosen } in
+  let answered : position option = Some { step = 0; account = home; runtime_id = "r" } in
+  is_named "what makes them while the chosen one is away" true { makes with picked = Some pick };
+  Alcotest.(check (pair bool bool)) "or that nobody does, and nothing while that one answers"
+    (true, false)
+    (Option.is_some (said makes), Option.is_some (said { makes with answers_now = answered }));
   Alcotest.(check bool) "that nobody can" true (Option.is_some (said reads));
   Alcotest.(check bool) "which nobody knows while no settings run" true
-    (Option.is_none (said ~file:(Rejected "no such effort") reads));
-  Alcotest.(check bool) "nor of what makes images" true
-    (Option.is_none (said { reads with seat = Makes_images }))
+    (Option.is_none (said ~file:(Rejected "no such effort") reads))
 
 let () =
   let case name test = Alcotest.test_case name `Quick test in
@@ -235,5 +240,5 @@ let () =
         ] );
       ("of a turn", [ case "where it goes last" test_where_a_turn_goes_last ]);
       ("of an account", [ case "what goes with it" test_what_goes_with_an_account ]);
-      ("of a seat for images", [ case "what fills it unasked" test_what_reads_images ]);
+      ("of a seat for images", [ case "what fills it unasked" test_what_masc_finds_for_images ]);
     ]

@@ -1253,6 +1253,80 @@ let test_what_reads_images_when_nobody_chose () =
        [])
 ;;
 
+let test_what_makes_images_while_the_chosen_model_is_away () =
+  let account name =
+    Printf.sprintf
+      {|
+[providers.%s]
+protocol = "openai-compatible-http"
+endpoint = "https://%s.example.com/v1"
+
+[runtime.orders.%s]
+steps = [{ service = %S, model = "gpt-image-2" }]
+
+[runtime.services.%s.models.gpt-image-2]
+max-context = 32000
+tools-support = false
+
+[runtime.services.%s.models.gpt-image-2.capabilities]
+supports-image-output = true
+|}
+      name name name name name name
+  in
+  let picked ?(chosen = "") accounts resting =
+    with_settings
+      ~text:(String.concat "" ((settings_text :: List.map account accounts) @ [ chosen ]))
+    @@ fun ~config ~config_path:_ ->
+    List.iter
+      (fun name ->
+         spend ~resets_at:(Unix.gettimeofday () +. 3600.) (name ^ ".gpt-image-2"))
+      resting;
+    settings config
+    |> member "media"
+    |> to_list
+    |> List.find (fun seat -> member "seat" seat = `String "MAKES_IMAGES")
+    |> member "picked"
+  in
+  let by name =
+    `Assoc [ "model", `String "gpt-image-2"; "effort", `Null; "account", `String name ]
+  in
+  let choose service =
+    Printf.sprintf
+      "\n[runtime.media]\nimage_generator = { service = %S, model = \"gpt-image-2\" }\n"
+      service
+  in
+  let chosen = choose "brush" in
+  check json "the first that makes them, when nobody chose one" (by "brush")
+    (picked [ "brush"; "pen" ] []);
+  check json "nothing while the chosen one answers" `Null (picked ~chosen [ "brush"; "pen" ] []);
+  check json "another while that one rests" (by "pen")
+    (picked ~chosen [ "brush"; "pen" ] [ "brush" ]);
+  check json "and nobody when there is no other" `Null (picked ~chosen [ "brush" ] [ "brush" ]);
+  let acp =
+    {|
+[providers.muse]
+protocol = "acp"
+driver = "muse_code"
+command = "/usr/bin/true"
+
+[runtime.orders.muse]
+steps = [{ service = "muse_code", model = "gpt-image-2" }]
+
+[runtime.services.muse_code.models.gpt-image-2]
+max-context = 200000
+
+[runtime.services.muse_code.models.gpt-image-2.capabilities]
+supports-image-output = true
+|}
+  in
+  let chosen = acp ^ choose "muse_code" in
+  check json "an ACP client answers for itself" `Null (picked ~chosen [ "pen" ] []);
+  check json "and nobody after it, since its refusal ends the request" `Null
+    (picked ~chosen [ "pen" ] [ "muse" ]);
+  check json "though one that nobody chose stands in for another" (by "muse")
+    (picked ~chosen:(acp ^ choose "brush") [ "brush" ] [ "brush" ])
+;;
+
 let revision text =
   Runtime_config_projection.config_source_revision_to_string (Runtime_config_projection.config_source_revision_of_text text)
 ;;
@@ -1844,6 +1918,10 @@ let () =
             "what reads images when nobody chose"
             `Quick
             test_what_reads_images_when_nobody_chose
+        ; test_case
+            "what makes images while the chosen model is away"
+            `Quick
+            test_what_makes_images_while_the_chosen_model_is_away
         ; test_case
             "a file changed outside says so"
             `Quick

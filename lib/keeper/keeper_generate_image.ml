@@ -325,7 +325,7 @@ let classify_http_error (err : Llm_provider.Http_error.http_error) : target_fail
     Terminal_no_failover Tool_result.Dependency_unavailable
   | Llm_provider.Http_error.HttpError { code; _ } ->
     (match code with
-     | 401 | 403 | 429 | 503 -> Pre_dispatch_failover
+     | 401 | 402 | 403 | 429 | 503 -> Pre_dispatch_failover
      | 400 | 404 | 422 -> Terminal_no_failover Tool_result.Policy_rejection
      | _ -> Terminal_no_failover Tool_result.Dependency_unavailable)
   | Llm_provider.Http_error.TimeoutError _ ->
@@ -430,6 +430,38 @@ let run_single_target
   let unseal runtime = provider_result (unseal_agent_core ~account runtime) in
   let target_label = Runtime_agent.image_generator_target_label target in
   let timeout_s = Keeper_runtime_resolved.provider_call_deadline_sec () in
+  (* What the provider answered the model of a runtime goes on its account, as for
+     reading an image: an account that asks for payment is shown as one, and the
+     next answer clears it. An official client records its own. A sibling borrows
+     the account of a runtime whose own model is another one, and what it is
+     answered says nothing of that model. *)
+  let note observe =
+    match target with
+    | Runtime_agent.Runtime_images_endpoint { runtime; _ }
+    | Runtime_agent.Runtime_in_turn { runtime; _ } ->
+      observe
+        ~candidate:runtime.Runtime_instance.candidate_backpressure
+        ~quota_scope:(Runtime_instance.quota_scope_of_runtime runtime)
+    | Runtime_agent.Derived_sibling_images_endpoint _
+    | Runtime_agent.Derived_sibling_in_turn _ -> ()
+  in
+  let http_error transport err =
+    note (fun ~candidate ~quota_scope ->
+      Runtime_candidate_standing.observe_http_error
+        ~now:(Eio.Time.now clock)
+        ~candidate
+        ~quota_scope
+        err);
+    map_http_error transport err
+  in
+  let answered ~started_at =
+    note (fun ~candidate ~quota_scope ->
+      Runtime_candidate_standing.observe_at
+        ~now:(Eio.Time.now clock)
+        ~candidate:(Some candidate)
+        ~quota_scope:(Some quota_scope)
+        (Runtime_candidate_standing.Answered { started_at = Some started_at }))
+  in
   let call_endpoint ~config ~dialect =
     let* req = read_request () in
     let unsupported = Llm_provider.Image_gen.unsupported_options ~dialect req in
@@ -448,14 +480,16 @@ let run_single_target
             ~dialect
             req
     in
+    let started_at = Runtime_candidate_backpressure.mark_attempt_started () in
     match fn ~sw ~net ~clock ~config ~dialect req with
     | Ok res ->
+      answered ~started_at;
       let ignored_options =
         if res.ignored_options <> [] then res.ignored_options else unsupported
       in
       Ok { res with ignored_options }
     | Error err ->
-      Error (map_http_error Image_endpoint err)
+      Error (http_error Image_endpoint err)
   in
   let call_in_turn ~config ~contract =
     let config =
@@ -482,7 +516,8 @@ let run_single_target
       let messages = [ Llm_provider.Types.make_message ~role:Llm_provider.Types.User blocks ] in
       Ok (image_options_of_request req, messages, ignored_options)
     in
-    let http_error = map_http_error Image_in_turn in
+    let http_error = http_error Image_in_turn in
+    let started_at = Runtime_candidate_backpressure.mark_attempt_started () in
     let* resp, ignored_options =
       match in_turn_preparation with
       | Before_provider_admission ->
@@ -501,6 +536,7 @@ let run_single_target
             map_target_error (pre_dispatch_error (Provider_http_error.to_message error))
           | Keeper_provider_subcall.Call_failed error -> http_error error)
     in
+    answered ~started_at;
     match extracted_images_of_api_response resp with
     | Ok images -> Ok { Llm_provider.Image_gen.images; ignored_options }
     | Error detail ->
@@ -747,12 +783,14 @@ let handle_with_outcome_for_owner
           failed ~failure_class "no_image_generator_available" detail
         | _ ->
           let resolved_base = resolve_base_path ?base_path () in
-          let rec walk last_err = function
+          let rec walk refused = function
             | [] ->
               failed
                 ~failure_class:Tool_result.Dependency_unavailable
                 "image_generation_failed"
-                (Option.value last_err ~default:"All image generation candidates failed.")
+                (Option.value
+                   (List.nth_opt refused 0)
+                   ~default:"All image generation candidates failed.")
             | target :: rest ->
               let label = Runtime_agent.image_generator_target_label target in
               (match
@@ -776,7 +814,7 @@ let handle_with_outcome_for_owner
                    owner_name
                    label
                    detail;
-                 walk (Some (Printf.sprintf "%s: %s" label detail)) rest
+                 walk (Printf.sprintf "%s: %s" label detail :: refused) rest
                | Error { kind = Terminal_no_failover failure_class; detail } ->
                  Log.Keeper.warn
                    "keeper_generate_image terminal failure (no failover) keeper=%s target=%s: %s"
@@ -838,6 +876,12 @@ let handle_with_outcome_for_owner
                         ]
                       | [] -> []
                     in
+                    let refused_fields =
+                      match refused with
+                      | [] -> []
+                      | _ :: _ ->
+                        [ "refused", `List (List.rev_map (fun why -> `String why) refused) ]
+                    in
                     let ignored_fields =
                       match ignored_options with
                       | [] -> []
@@ -861,6 +905,7 @@ let handle_with_outcome_for_owner
                          ; "attachments", `List attachment_refs
                          ]
                          @ primary_fields
+                         @ refused_fields
                          @ ignored_fields
                          @ partial_fields)
                     in
@@ -886,7 +931,7 @@ let handle_with_outcome_for_owner
                     |> Keeper_tool_execution.with_made_attachments
                          (List.map (fun (meta, _, _) -> meta) persisted)))
           in
-          walk None target_list))
+          walk [] target_list))
 
 let handle_with_outcome
     ?base_path

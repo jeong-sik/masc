@@ -67,6 +67,9 @@ val recorded_numbered : base_path:string -> keeper_name:string -> t option -> st
 
 type previous_keeper =
   | Nothing_left
+  | Removal_given_up
+      (** The Keeper marked as removed is this one: its removal stopped before
+          the Keeper was gone. The volume it last used is still its own. *)
   | Removal_unfinished
       (** A volume of this workspace may hold the removed Keeper's files. It may
           also hold a later Keeper's: a version that does not read the record
@@ -88,6 +91,9 @@ val in_use :
   base_path:string -> created_at:string -> volume:string -> legacy_work:string -> t option -> t
 
 val removing : base_path:string -> t option -> t
+
+val removal_given_up : t option -> t option
+(** The mark of the removal is taken off. The volume last used stays in use. *)
 
 val removed :
   base_path:string ->

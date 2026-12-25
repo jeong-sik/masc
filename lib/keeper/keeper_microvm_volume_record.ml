@@ -230,6 +230,7 @@ let recorded_numbered ~base_path ~keeper_name = function
 
 type previous_keeper =
   | Nothing_left
+  | Removal_given_up
   | Removal_unfinished
   | Record_not_marked of string
 
@@ -238,10 +239,10 @@ let previous_keeper ~base_path ~created_at record =
   | None -> Nothing_left
   | Some { workspace; used; removal; _ } ->
     (match removal, used with
-     | Unfinished, _ ->
-       if String.equal workspace (workspace_of ~base_path)
-       then Removal_unfinished
-       else Nothing_left
+     | Unfinished, _ when not (String.equal workspace (workspace_of ~base_path)) -> Nothing_left
+     | Unfinished, Some { keeper_created_at; _ } when String.equal keeper_created_at created_at ->
+       Removal_given_up
+     | Unfinished, (Some _ | None) -> Removal_unfinished
      | Settled, Some { volume; keeper_created_at }
        when not (String.equal keeper_created_at created_at) -> Record_not_marked volume
      | Settled, (Some _ | None) -> Nothing_left)
@@ -291,6 +292,8 @@ let removing ~base_path record =
     ; leftovers = []
     }
 ;;
+
+let removal_given_up record = Option.map (fun record -> { record with removal = Settled }) record
 
 let removed ~base_path ~deleted ~kept ~legacy_work ~legacy_present record =
   let gone volume = List.exists (String.equal volume) deleted in

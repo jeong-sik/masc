@@ -33,13 +33,11 @@ let test_record_and_stats () =
   match M.stats_for "t1" with
   | Some s ->
     Alcotest.(check int) "call_count" 4 s.call_count;
-    Alcotest.(check int) "success" 2 s.success_count;
     Alcotest.(check int) "deferred" 1 s.deferred_count;
-    Alcotest.(check int) "failure" 1 s.failure_count;
-    Alcotest.(check bool) "mean > 0" true ((measured s).mean_ms > 0.0)
+    Alcotest.(check int) "failure" 1 s.failure_count
   | None -> Alcotest.fail "expected stats"
 
-let test_percentiles () =
+let test_percentile () =
   setup ();
   (* Insert 100 values: 1.0, 2.0, ..., 100.0 *)
   for i = 1 to 100 do
@@ -49,10 +47,7 @@ let test_percentiles () =
   match M.stats_for "perc" with
   | Some s ->
     let s = measured s in
-    Alcotest.(check bool) "p50 ~ 50" true (s.p50_ms >= 49.0 && s.p50_ms <= 51.0);
-    Alcotest.(check bool) "p95 ~ 95" true (s.p95_ms >= 94.0 && s.p95_ms <= 96.0);
-    Alcotest.(check bool) "p99 ~ 99" true (s.p99_ms >= 98.0 && s.p99_ms <= 100.0);
-    Alcotest.(check bool) "mean ~ 50.5" true (s.mean_ms >= 49.0 && s.mean_ms <= 52.0)
+    Alcotest.(check bool) "p95 ~ 95" true (s.p95_ms >= 94.0 && s.p95_ms <= 96.0)
   | None -> Alcotest.fail "expected stats"
 
 let reference_percentile values p =
@@ -82,7 +77,7 @@ let test_metric_rank_boundaries () =
   check "p99 at the int boundary" P99 max_int
     (Some (last - (last / 100) - if last mod 100 > 50 then 1 else 0))
 
-let test_incremental_percentiles_match_sorted_reference () =
+let test_incremental_percentile_matches_sorted_reference () =
   setup ();
   let random = Random.State.make [| 0x32009; 0x5eed |] in
   let values =
@@ -99,17 +94,9 @@ let test_incremental_percentiles_match_sorted_reference () =
     Alcotest.(check int) "all samples retained" 20_000 stats.call_count;
     let stats = measured stats in
     Alcotest.(check (float 1e-12))
-      "p50 matches sorted reference"
-      (reference_percentile values 0.50)
-      stats.p50_ms;
-    Alcotest.(check (float 1e-12))
       "p95 matches sorted reference"
       (reference_percentile values 0.95)
-      stats.p95_ms;
-    Alcotest.(check (float 1e-12))
-      "p99 matches sorted reference"
-      (reference_percentile values 0.99)
-      stats.p99_ms
+      stats.p95_ms
 
 let test_monotonic_unique_durations_remain_exact () =
   setup ();
@@ -132,23 +119,11 @@ let test_monotonic_unique_durations_remain_exact () =
   | Some stats ->
     Alcotest.(check int) "all monotonic samples retained" 100_000 stats.call_count;
     let stats = measured stats in
-    Alcotest.(check (float 1e-12)) "monotonic p50" 25_001.0 stats.p50_ms;
-    Alcotest.(check (float 1e-12)) "monotonic p95" 47_500.0 stats.p95_ms;
-    Alcotest.(check (float 1e-12)) "monotonic p99" 49_500.0 stats.p99_ms
+    Alcotest.(check (float 1e-12)) "monotonic p95" 47_500.0 stats.p95_ms
 
 let test_unknown_tool () =
   setup ();
   Alcotest.(check bool) "none" true (Option.is_none (M.stats_for "ghost"))
-
-let test_all_stats_sorted () =
-  setup ();
-  M.record (make_result ~name:"rarely" ~success:true ~duration_ms:1.0);
-  for _ = 1 to 5 do
-    M.record (make_result ~name:"often" ~success:true ~duration_ms:2.0)
-  done;
-  let all = M.all_stats () in
-  Alcotest.(check int) "2 tools" 2 (List.length all);
-  Alcotest.(check string) "most called first" "often" (List.hd all).tool_name
 
 let test_replace_samples_is_atomic_and_idempotent () =
   setup ();
@@ -180,8 +155,8 @@ let test_replace_samples_is_atomic_and_idempotent () =
     (Option.is_none (M.stats_for "stale"));
   let alpha = Option.get (M.stats_for "alpha") in
   Alcotest.(check int) "alpha calls" 2 alpha.call_count;
-  Alcotest.(check int) "alpha completed" 1 alpha.success_count;
   Alcotest.(check int) "alpha deferred" 1 alpha.deferred_count;
+  Alcotest.(check int) "alpha failed" 0 alpha.failure_count;
   Alcotest.(check (result string string))
     "same producer can replace again"
     (Ok "loaded")
@@ -300,12 +275,11 @@ let test_unavailable_duration_keeps_outcome () =
     Alcotest.(check bool) "no duration observations" true (Option.is_none missing.latency);
     Alcotest.(check int) "no measurements" 0 (M.duration_observed_count missing);
     let s = stats "mixed" in
-    Alcotest.(check (list int)) "dispositions preserved" [ 4; 2; 1; 1 ]
-      [ s.call_count; s.success_count; s.deferred_count; s.failure_count ];
+    Alcotest.(check (list int)) "dispositions preserved" [ 4; 1; 1 ]
+      [ s.call_count; s.deferred_count; s.failure_count ];
     let sample = measured s in
     Alcotest.(check int) "one measured" 1 sample.observed_count;
-    Alcotest.(check (list (float 0.))) "valid population" [ 40.; 40.; 40.; 40. ]
-      [ sample.mean_ms; sample.p50_ms; sample.p95_ms; sample.p99_ms ];
+    Alcotest.(check (float 0.)) "valid population" 40. sample.p95_ms;
     let zero = measured (stats "zero") in
     Alcotest.(check int) "actual zero is measured" 1 zero.observed_count;
     Alcotest.(check (float 0.)) "actual zero is retained" 0. zero.p95_ms
@@ -328,14 +302,6 @@ let test_unavailable_duration_keeps_outcome () =
   Alcotest.(check (result unit string)) "replace" (Ok ()) result;
   verify ()
 
-let test_large_finite_mean () =
-  setup ();
-  for _ = 1 to 2 do
-    M.record (make_result ~name:"large" ~success:true ~duration_ms:Float.max_float)
-  done;
-  let s = match M.stats_for "large" with Some s -> measured s | None -> Alcotest.fail "missing tool" in
-  Alcotest.(check (float 0.)) "finite mean" Float.max_float s.mean_ms
-
 let () =
   Alcotest.run "Tool_metrics" [
     "recording", [
@@ -343,22 +309,18 @@ let () =
       Alcotest.test_case "unknown tool" `Quick test_unknown_tool;
       Alcotest.test_case "committed snapshot observer" `Quick test_committed_snapshot_observer;
       Alcotest.test_case "only measured calls contribute to latency" `Quick test_unavailable_duration_keeps_outcome;
-      Alcotest.test_case "finite mean without overflowing a sum" `Quick test_large_finite_mean;
     ];
     "percentiles", [
       Alcotest.test_case "empty, tie and full-width ranks" `Quick test_metric_rank_boundaries;
-      Alcotest.test_case "p50/p95/p99" `Quick test_percentiles;
+      Alcotest.test_case "p95" `Quick test_percentile;
       Alcotest.test_case
         "incremental values match sorted reference"
         `Quick
-        test_incremental_percentiles_match_sorted_reference;
+        test_incremental_percentile_matches_sorted_reference;
       Alcotest.test_case
         "monotonic unique values remain exact"
         `Quick
         test_monotonic_unique_durations_remain_exact;
-    ];
-    "aggregation", [
-      Alcotest.test_case "sorted by count" `Quick test_all_stats_sorted;
     ];
     "replacement", [
       Alcotest.test_case

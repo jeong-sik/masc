@@ -2352,11 +2352,11 @@ describe('Keeper workspace connector timeline', () => {
     } finally { vi.useRealTimers() }
   })
 
-  it('restores a mixed-case project selection across GitHub argument formats', async () => {
+  it('restores a project selection for a call that writes the GitHub repository in another case', async () => {
     const key = timelinePreferenceKey(authSession.value)!
-    const scopes = [activityScope('project', 'Team/Show', 'github').key]
+    const scopes = [activityScope('project', 'team/show', 'github').key]
     window.localStorage.setItem(key, JSON.stringify({ compact: true, webhooks: 'hidden', filters: { scopes } }))
-    network({ githubInput: { repository_full_name: 'team/show' } })
+    network({ githubInput: { repository_full_name: 'Team/Show' } })
     connectStudio(true)
     resetRouterForTests(records)
     const view = render(html`<${route} />`)

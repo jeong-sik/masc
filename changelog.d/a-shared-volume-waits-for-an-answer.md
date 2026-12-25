@@ -1,0 +1,3 @@
+### Changed
+
+- An Apple container Keeper no longer starts on a work volume whose owner masc cannot tell. When the older volume (`masc-keeper-work-<keeper>`) names another workspace, the workspace folder moved, a removed Keeper of the same name left its volume, a copy did not finish, or the volume is gone, the guest does not start and the operator gets a question: copy the files to a volume of this workspace, start empty, or stay on the volume. Until the answer, sandbox commands end with `microvm_volume_choice_waiting`, and the sandbox status says so. A volume only this workspace uses is used without a question. No answer deletes the original.

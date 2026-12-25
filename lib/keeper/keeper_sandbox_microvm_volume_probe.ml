@@ -452,70 +452,46 @@ type apple_volume_names =
   | `Workspace_scoped of string * string
   ]
 
-(** The one place that decides which work and build volume a Keeper's Apple
-    guest mounts. Boot, the damage watch and the status reads all ask it, so
-    none of them names a volume the guest does not use. The build volume is
-    always this workspace's own: boot deletes and recreates it, and one named
-    without a workspace may be another workspace's. The record names the
-    volumes a removed Keeper may have left, which a new Keeper of that name must
-    not start on: it gets a numbered name when this workspace's own is one of
-    them. *)
-let resolve_apple_volume_names_with ~probe ~base_path ~keeper_name : (apple_volume_names, string) result =
+(** The volumes a guest of this Keeper would mount, for the readers that only
+    look: the damage watch and the status. {!Keeper_microvm_volume_choice.decide}
+    chooses here as it does for the boot, except that the marker of a volume with
+    the older name is not read: that starts a helper container, and says who else
+    uses the volume, not which one it is. The build volume is always this
+    workspace's own: boot deletes and recreates it, and one named without a
+    workspace may be another workspace's. *)
+let resolve_apple_volume_names_with ~list ~base_path ~keeper_name ~created_at
+  : (apple_volume_names, string) result
+  =
+  let module Choice = Keeper_microvm_volume_choice in
   let open Result.Syntax in
-  let* scoped_work =
-    scoped_work_volume_name ~base_path ~keeper_name
-    |> Result.map_error (fun message -> "microvm_work_volume_unnamed: " ^ message)
-  in
-  let* scoped_build =
-    scoped_build_volume_name ~base_path ~keeper_name
-    |> Result.map_error (fun message -> "microvm_build_volume_unnamed: " ^ message)
-  in
-  let* record = Keeper_microvm_volume_record.load ~base_path ~keeper_name in
-  let probe_failed message = Error ("microvm_work_volume_probe_failed: " ^ message) in
-  (* A number no record names may hold files too, so only a free one is taken. *)
-  let rec first_free_number number =
-    let* volume =
-      numbered_work_volume_name ~base_path ~keeper_name ~number
-      |> Result.map_error (fun message -> "microvm_work_volume_unnamed: " ^ message)
-    in
-    if Keeper_microvm_volume_record.left_behind record ~volume
-    then first_free_number (number + 1)
-    else
-      match probe ~volume_name:volume with
-      | Volume_present -> first_free_number (number + 1)
-      | Volume_absent -> Ok (`Workspace_scoped (volume, scoped_build))
-      | Volume_probe_failed message -> probe_failed message
-  in
-  match Keeper_microvm_volume_record.recorded_numbered ~base_path ~keeper_name record with
-  | Some volume when not (Keeper_microvm_volume_record.withheld record ~volume) ->
-    Ok (`Workspace_scoped (volume, scoped_build))
-  | Some _ | None ->
-  match probe ~volume_name:scoped_work with
-  | Volume_present when Keeper_microvm_volume_record.withheld record ~volume:scoped_work ->
-    first_free_number 1
-  | Volume_present ->
-    Ok (`Workspace_scoped (scoped_work, scoped_build))
-  | Volume_probe_failed message -> probe_failed message
-  | Volume_absent ->
-    let* legacy_work =
-      work_volume_name ~keeper_name
-      |> Result.map_error (fun message -> "microvm_work_volume_unnamed: " ^ message)
-    in
-    if Keeper_microvm_volume_record.withheld record ~volume:legacy_work
-    then Ok (`Workspace_scoped (scoped_work, scoped_build))
-    else
-      (match probe ~volume_name:legacy_work with
-       | Volume_present ->
-         Ok (`Legacy (legacy_work, scoped_build))
-       | Volume_probe_failed message -> probe_failed message
-       | Volume_absent ->
-         Ok (`Workspace_scoped (scoped_work, scoped_build)))
+  let unnamed kind = Result.map_error (Printf.sprintf "microvm_%s_volume_unnamed: %s" kind) in
+  let* legacy_work = unnamed "work" (work_volume_name ~keeper_name) in
+  let* build = unnamed "build" (scoped_build_volume_name ~base_path ~keeper_name) in
+  match
+    Choice.decide ~base_path ~keeper_name ~created_at
+      ~record:(Keeper_microvm_volume_record.load ~base_path ~keeper_name)
+      ~listed:(list ())
+      ~legacy_claims:(fun () -> Ok { Choice.paths = []; departed = [] })
+  with
+  | Choice.Use work | Choice.Make work ->
+    Ok
+      (if String.equal work legacy_work
+       then `Legacy (work, build)
+       else `Workspace_scoped (work, build))
+  | Choice.Ask question ->
+    Error
+      (Printf.sprintf
+         "microvm_volume_choice_waiting: the operator has to choose about volume %s before this \
+          Keeper's guest starts"
+         (Choice.source question))
+  | Choice.Unknown detail -> Error ("microvm_volume_unknown: " ^ detail)
 ;;
 
-let resolve_apple_volume_names ~base_path ~keeper_name ~timeout_sec =
+let resolve_apple_volume_names ~base_path ~keeper_name ~created_at ~timeout_sec =
   resolve_apple_volume_names_with
-    ~probe:(fun ~volume_name ->
-      apple_volume_probe ~volume_name ~timeout_sec)
-    ~base_path
-    ~keeper_name
+    ~list:(fun () ->
+      list_apple_volumes
+        ~run:(fun ~timeout_sec argv -> Process_eio.run_argv_with_status_split ~timeout_sec argv)
+        ~timeout_sec)
+    ~base_path ~keeper_name ~created_at
 ;;

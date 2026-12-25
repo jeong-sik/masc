@@ -60,7 +60,7 @@ let record ?used ?copying_to ?(shared_with = []) ?(removal = Record.Settled) ?(l
 let decision_to_string = function
   | Choice.Use volume -> "use " ^ volume
   | Choice.Make volume -> "make " ^ volume
-  | Choice.Gone volume -> "gone " ^ volume
+  | Choice.Ask (Choice.Missing { volume }) -> "missing " ^ volume
   | Choice.Unknown _ -> "unknown"
   | Choice.Ask (Choice.Shared { volume; others }) ->
     Printf.sprintf "shared %s with %s" volume (String.concat "," others)
@@ -123,7 +123,7 @@ let test_the_recorded_volume_is_the_one () =
     check ~here ~record:(on copy) ~listed:[ copy; own; legacy ] "a finished copy"
       (Choice.Use copy);
     check ~here ~record:(on copy) ~listed:[ own; legacy ] "it does not fall back to another"
-      (Choice.Gone copy);
+      (Choice.Ask (Choice.Missing { volume = copy }));
     check ~here ~record:(on legacy) ~listed:[ own; legacy ] ~legacy_claims:(claims [ here; other ])
       "the marker is read again on every boot"
       (Choice.Ask (Choice.Shared { volume = legacy; others = [ other ] }));
@@ -145,7 +145,7 @@ let test_a_moved_or_copied_folder () =
     check ~here ~record:(was ~at:gone old) ~listed:[ old; legacy ] "a moved folder asks"
       (moved old);
     check ~here ~record:(was ~at:gone old) ~listed:[ legacy ] "its volume is gone"
-      (Choice.Gone old);
+      (Choice.Ask (Choice.Missing { volume = old }));
     check ~here ~record:(was ~at:gone ~copying_to:(copy ~base_path:gone 1) old)
       ~listed:[ old; copy ~base_path:gone 1 ]
       "it was copying: the original, not half a copy" (moved old);
@@ -205,7 +205,7 @@ let test_after_a_keeper_was_removed () =
     check ~here ~record:(record ?used:(used own_here) ~removal:Record.Unfinished here)
       ~listed:[ own_here ] "its removal stopped, and it is still here" (Choice.Use own_here);
     check ~here ~record:(record ?used:(used own_here) ~removal:Record.Unfinished here)
-      ~listed:[ legacy ] "its removal stopped after its volume was deleted" (Choice.Gone own_here);
+      ~listed:[ legacy ] "its removal stopped after its volume was deleted" (Choice.Ask (Choice.Missing { volume = own_here }));
     check ~here
       ~record:
         (record ?used:(used ~keeper_created_at:earlier own_here) ~removal:Record.Unfinished here)
@@ -231,6 +231,7 @@ let test_the_answers_that_are_offered () =
   check "a moved folder does not stay on a volume named by its old path"
     [ Record.Copy; Record.Start_empty ]
     (Choice.Moved { volume = legacy; from = "/old" });
+  check "a volume that is gone" [ Record.Start_empty ] (Choice.Missing { volume = legacy });
   check "nor on a removed Keeper's" [ Record.Copy; Record.Start_empty ]
     (Choice.Removed_keeper { volume = legacy; must_copy = true });
   check "a removed Keeper's volume here" [ Record.Keep; Record.Start_empty ]

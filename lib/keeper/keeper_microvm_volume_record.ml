@@ -577,7 +577,8 @@ let in_use ~base_path ~created_at ~volume ~legacy_work record =
   }
 ;;
 
-let copying ~base_path ~created_at ~source ~copy ~given_up record =
+let copying ~base_path ~created_at ~source ~copy ~given_up ~at record =
+  let chosen = Some { answer = Copy; at } in
   let used = { volume = source; keeper_created_at = created_at; state = In_use } in
   match of_this_folder ~base_path record with
   | None ->
@@ -585,7 +586,7 @@ let copying ~base_path ~created_at ~source ~copy ~given_up record =
       { workspace = workspace_of ~base_path
       ; used = Some used
       ; copying_to = Some copy
-      ; chosen = None
+      ; chosen
       ; shared_with = []
       ; leaving = None
       ; removal = Settled
@@ -609,6 +610,7 @@ let copying ~base_path ~created_at ~source ~copy ~given_up record =
         used = Some (Option.value recorded ~default:used)
       ; removal = Settled
       ; copying_to = Some copy
+      ; chosen
       ; leftovers = without copy leftovers
       }
 ;;

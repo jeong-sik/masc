@@ -92,8 +92,13 @@ export interface StreamKeeperChatCallbacks {
   readonly onCancelled?: () => void
   /** The server did not take the message. Without this callback it is an error like any other. */
   readonly onRefused?: (reason: string) => void
+  /** A person stopped the turn. Without this callback it is an error like any other. */
+  readonly onStopped?: () => void
   readonly onError?: (message: string) => void
 }
+
+/** `Keeper_chat_operation.failure_kind` of a request whose turn a person stopped. */
+const TURN_CANCELLED = 'Turn_cancelled'
 
 /** The operator-facing problem of an interrupt-and-send, or `null` when the
  *  interrupt went through or none was asked for. */
@@ -194,13 +199,14 @@ export function createChatStreamFrameDispatcher(params: {
         else callbacks.onFinished?.()
         return
       case 'RUN_ERROR': {
-        const { onRefused, onError } = callbacks
+        const { onRefused, onStopped, onError } = callbacks
         // A response that opens with an error is for a message no run was started for. Unless the code says that the
         // server does not have it, the response ends as a cut one does and the request is looked up.
         const isRefusal = isOpening && onRefused !== undefined
         if (isRefusal && !isMessageRefused(event.code)) return
         terminal = true
-        ;(isRefusal ? onRefused : onError)?.(event.message)
+        if (event.code === TURN_CANCELLED && onStopped) onStopped()
+        else (isRefusal ? onRefused : onError)?.(event.message)
         return
       }
       case 'TEXT_MESSAGE_CONTENT':

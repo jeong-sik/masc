@@ -2,7 +2,6 @@
 
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { createAssistantStream, type AssistantStreamHost, type EntryUpdate } from './chat-assistant-stream'
-import { hasSettledOperation } from './chat-blocks'
 import {
   followedOperation,
   recordFramePosition,
@@ -10,6 +9,7 @@ import {
   type FollowedOperation,
 } from './chat-operations'
 import { pendingSubmission } from './chat-pending-submissions'
+import { hasSettledOperation } from './chat-receipts'
 import type { ChatRead } from './chat-reads'
 import type { ChatMessages } from './keeper-chat-messages'
 import { createChatStreamFrameDispatcher } from './chat-stream-frames'

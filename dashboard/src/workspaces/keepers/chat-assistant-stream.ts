@@ -398,6 +398,19 @@ export function createAssistantStream(host: AssistantStreamHost, opts: {
         toolCalls: toolCallsOf(m),
       }), 'Failed')
     },
+    onStopped: () => {
+      markUserDelivered()
+      const toolCallsOf = settle(settleToolAtRunEnd)
+      updateAssistant((m) => ({
+        ...m,
+        deliveryState: 'Delivered',
+        providerRetry: undefined,
+        // The stop cut the model's stream, which was reported as broken.
+        streamNotices: m.streamNotices?.filter(({ kind }) => kind !== 'protocol_error'),
+        stoppedTurn: true,
+        toolCalls: toolCallsOf(m),
+      }), 'Delivered')
+    },
     onCancelled: () => {
       // Cancelled while queued: before any turn, or a continuation put back
       // in the queue after its turns ran. Those turns' tools settle as at

@@ -12,10 +12,11 @@
 
 import { Marked } from 'marked'
 import { dedupeAttachments, type AttachmentRef } from '../../api/attachments'
-import type { KeeperChatTranscriptSlot } from '../../keeper-delivery-provenance'
 import { formatDisplayJson, parseDisplayJson } from '../../lib/display-json'
 import type { KeeperNativeToolCompletion, KeeperNativeToolProgress } from '../../lib/keeper-chat-stream-contract'
 import { parseToolBlobMarker } from '../../lib/tool-blob-marker'
+import { endedOperationId, operationReceiptId, waitingWordsTurn } from './chat-receipts'
+import { keepWordsSoFar } from './chat-unanswered'
 import { ROUTE_LIMIT_LABEL } from './turn-context'
 import { TURN_ACTIVITY_COPY } from '../../lib/copy'
 import type { ChatToolBlock, ChatTranscriptEntry, TurnActivity } from './types'
@@ -498,7 +499,7 @@ export function shouldRenderChatEntry(
   prefs: Pick<ChatBlockPrefs, 'thinking' | 'tools' | 'internal' | 'broadcast'>,
 ): boolean {
   if (isUnaddressedBroadcast(msg) && prefs.broadcast === 'hidden') return false
-  if (msg.errorDetail || msg.attachments?.length || msg.retainedImages?.length || msg.deliveryState === 'Streaming') return true
+  if (msg.errorDetail || msg.stoppedTurn || msg.attachments?.length || msg.retainedImages?.length || msg.deliveryState === 'Streaming') return true
   if (blocks.isInternalOnly && prefs.internal === 'hidden') return false
   if (blocks.isToolOnly && prefs.tools === 'hidden') return false
   const hasVisibleBody = blocks.bodyText.length > 0
@@ -957,7 +958,7 @@ export function groupTranscriptEntries(
   }
 
   for (const entry of entries) {
-    if (entry.blocks.isToolOnly && !entry.msg.errorDetail && !entry.msg.retainedImages?.length && !entry.msg.attachments?.length) {
+    if (entry.blocks.isToolOnly && !entry.msg.errorDetail && !entry.msg.stoppedTurn && !entry.msg.retainedImages?.length && !entry.msg.attachments?.length) {
       run.push(entry)
     } else {
       flushRun()
@@ -977,41 +978,6 @@ function isUnconfirmedEntry(entry: ChatTranscriptEntry): boolean {
     entry.deliveryState !== undefined
     && entry.deliveryState !== 'Delivered'
     && entry.deliveryState !== 'Cut_recovered'
-  )
-}
-
-function operationReceiptId(
-  entry: ChatTranscriptEntry,
-  ...slots: readonly KeeperChatTranscriptSlot['kind'][]
-): string | undefined {
-  const provenance = entry.deliveryProvenance
-  return provenance?.delivery_key.kind === 'operation' && slots.includes(provenance.transcript_slot.kind)
-    ? provenance.delivery_key.operation_id
-    : undefined
-}
-
-/**
- * The turn whose words the row holds, when the Keeper said them before its
- * request stopped for an approval. The request goes on, so this is no receipt
- * of the request: its answer gets a row of its own.
- */
-export function waitingWordsTurn(entry: ChatTranscriptEntry): string | undefined {
-  const provenance = entry.deliveryProvenance
-  return provenance?.delivery_key.kind === 'operation_native' && provenance.transcript_slot.kind === 'terminal_result'
-    ? entry.turnRef
-    : undefined
-}
-
-/**
- * Returns true when the transcript already contains a persisted server receipt
- * (`terminal_result` or `settled_failure`) for `operationId`.
- */
-export function hasSettledOperation(
-  entries: readonly ChatTranscriptEntry[],
-  operationId: string,
-): boolean {
-  return entries.some(
-    (entry) => operationReceiptId(entry, 'terminal_result', 'settled_failure') === operationId,
   )
 }
 
@@ -1041,6 +1007,8 @@ export function mergeLatestHistoryPage(
   incoming: readonly ChatTranscriptEntry[],
   streaming: { readonly operationId: string; readonly executionId: string } | null = null,
   reconciledObserverOpIds?: ReadonlySet<string>,
+  /** Rows with a turn's last words that are off the screen until their page is read again. */
+  putAside: readonly ChatTranscriptEntry[] = [],
 ): readonly ChatTranscriptEntry[] {
   const isRetiredObserverReply = (entry: ChatTranscriptEntry): boolean =>
     entry.role === 'assistant'
@@ -1061,8 +1029,7 @@ export function mergeLatestHistoryPage(
       && entry.deliveryProvenance === undefined)
     const localUser = localEntries.find((entry) => entry.role === 'user')
     const localReply = localEntries.find((entry) => entry.role === 'assistant')
-    const settledFor = (id: string) => incoming.find((entry) =>
-      operationReceiptId(entry, 'terminal_result', 'settled_failure') === id)
+    const settledFor = (id: string) => incoming.find((entry) => endedOperationId(entry) === id)
     const replyReceipt = settledFor(streaming.operationId) ?? settledFor(streaming.executionId)
     stored = incoming.map((entry) => {
       if (entry === replyReceipt && localReply) return localReply
@@ -1104,6 +1071,7 @@ export function mergeLatestHistoryPage(
   // words and the images the model made. The images of a tool are on its card.
   const withoutStoredWords = (entry: ChatTranscriptEntry): ChatTranscriptEntry =>
     wordsAreStored(entry) ? { ...entry, content: '', retainedImages: undefined } : entry
+  stored = keepWordsSoFar(stored, [...prev.map(withoutStoredWords), ...putAside])
   const firstOverlapIdx = prev.findIndex((m) => loadedIds.has(m.id))
 
   if (firstOverlapIdx >= 0) {

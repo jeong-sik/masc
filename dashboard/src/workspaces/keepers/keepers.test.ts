@@ -287,7 +287,9 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
       { kind: 'text_delta', text: 'answer', owner: { kind: 'observed_response', contentGeneration: 1, streamScope: 0 } },
       { kind: 'run_finished' },
     ])
-    expect(recovered).toEqual({ text: 'final answer', finished: true, error: null, executionId: null })
+    expect(recovered).toEqual({
+      text: 'final answer', finished: true, lastRunFinished: true, error: null, executionId: null,
+    })
 
     // Server journal tag `event_error` must decode as error and fail recovery
     const errPage = decodeChatJournalPage(
@@ -305,6 +307,7 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
     expect(reconstructJournalReply(errPage.events)).toEqual({
       text: '',
       finished: false,
+      lastRunFinished: false,
       error: 'provider_timeout',
       executionId: 'op-batch-leader',
     })
@@ -346,7 +349,7 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
       { kind: 'text_delta', text: 'partial continuation', owner },
       { kind: 'error', detail: 'continuation failed' },
     ])).toEqual({
-      text: 'partial continuation', finished: false, error: 'continuation failed', executionId: null,
+      text: 'partial continuation', finished: false, lastRunFinished: false, error: 'continuation failed', executionId: null,
     })
   })
 

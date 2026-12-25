@@ -236,9 +236,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const liveTurn = useLiveTurn(keeper, props.turnSnapshot)
   const { turn } = liveTurn
   const scroll = useTranscriptScroll()
-  const history = useChatHistory(keeperName, {
-    scope, messages, operations, scroll, currentPrefs: expansion.currentPrefs, report: setProblem,
-  })
   const toolResults = useToolResults(keeper, scope, canReadPrivate)
   const streamHost = useMemo<AssistantStreamHost>(() => ({
     ownership: keeper.ownership,
@@ -247,6 +244,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
     expansion,
     toolResults,
   }), [messages.updateEntry, expansion.setCard, toolResults.request])
+  const history = useChatHistory(keeperName, {
+    scope, messages, operations, scroll, streamHost, currentPrefs: expansion.currentPrefs, report: setProblem,
+  })
   const btw = useBtwQuery(keeper, scope, operations)
   const send = useChatSend(keeper, {
     scope, messages, operations, streamHost, draft, draftScope, controlToken, btw, approvalsRef, composerRef,

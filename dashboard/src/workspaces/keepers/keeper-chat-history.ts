@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { AssistantStreamHost } from './chat-assistant-stream'
 import { dedupeHistoryToolRows, mergeLatestHistoryPage, type ChatBlockPrefs } from './chat-blocks'
 import type { ChatOperations } from './chat-operations'
 import { dropRecordedSubmissions } from './chat-pending-submissions'
 import type { ChatReadRun } from './chat-reads'
+import { recoverCutReplyFromJournal } from './chat-reply-journal'
+import { keepWordsSoFar, lostReplies, withWords } from './chat-unanswered'
 import type { ChatMessages } from './keeper-chat-messages'
 import type { ChatScope } from './keeper-chat-scope'
 import type { TranscriptScroll } from './keeper-chat-scroll'
 import { fetchKeeperChatHistoryPageApi } from './chat-history-api'
+import type { ChatTranscriptEntry } from './types'
+
+type Entries = readonly ChatTranscriptEntry[]
 
 const PAGE_ROWS = 40
 const INITIAL_RENDER_WINDOW = 120
@@ -24,7 +30,7 @@ export interface ChatHistory {
   readonly loadEarlier: () => Promise<void>
   /** Ignores the answer of an older page still being read. */
   readonly dropEarlierRead: () => void
-  /** The next newest page decides again whether older ones exist. */
+  /** The next newest page decides again whether older ones exist. Nothing read before it is kept for it. */
   readonly forgetEarlier: () => void
   readonly markLoading: () => void
   readonly clearCursor: () => void
@@ -38,12 +44,15 @@ export function useChatHistory(keeperName: string, host: {
   readonly messages: ChatMessages
   readonly operations: ChatOperations
   readonly scroll: Pick<TranscriptScroll, 'holdPlace' | 'releasePlace'>
+  readonly streamHost: AssistantStreamHost
   readonly currentPrefs: () => ChatBlockPrefs
   /** Shows why a page could not be read; `null` takes the message away. */
   readonly report: (problem: string | null) => void
 }): ChatHistory {
   const { scope, operations, currentPrefs, report } = host
-  const { write } = host.messages
+  const { write, updateEntry } = host.messages
+  // Changes with the Keeper's owner, whose rights decide what may be read. The roster's own copy changes with every read.
+  const { ownership } = host.streamHost
   const { holdPlace, releasePlace } = host.scroll
   const [cursor, setCursor] = useState<string | null>(null)
   const [hasMore, setHasMore] = useState(false)
@@ -58,6 +67,8 @@ export function useChatHistory(keeperName: string, host: {
   const hasLoadedEarlier = useRef(false)
   const earlierRead = useRef<AbortController | null>(null)
   const earlierSeq = useRef(0)
+  // Rows with a turn's last words that `startOver` took off the screen. They keep the words when their page comes again.
+  const putAside = useRef<Entries>([])
 
   const dropEarlierRead = useCallback(() => {
     earlierSeq.current += 1
@@ -68,6 +79,7 @@ export function useChatHistory(keeperName: string, host: {
 
   const forgetEarlier = useCallback(() => {
     hasLoadedEarlier.current = false
+    putAside.current = []
     dropEarlierRead()
   }, [dropEarlierRead])
 
@@ -83,12 +95,41 @@ export function useChatHistory(keeperName: string, host: {
   }, [forgetEarlier, clearCursor])
 
   const startOver = useCallback(() => {
+    const before = putAside.current
     reset()
     releasePlace()
     setOmitted({ keeperName, head: 0, earlier: 0 })
-    write(keeperName, (entries) => mergeLatestHistoryPage(entries, []))
+    write(keeperName, (entries) => {
+      const rows = entries.filter((entry) => entry.hasLastWords)
+      putAside.current = [...rows, ...before.filter(({ id }) => rows.every((row) => row.id !== id))]
+      return mergeLatestHistoryPage(entries, [])
+    })
     markLoading()
   }, [keeperName, reset, releasePlace, write, markLoading])
+
+  /** Writes the rows, and reads from the journal what a turn without an answer had said. */
+  const writeRead = useCallback((change: (entries: Entries) => Entries) => {
+    let rows: Entries = []
+    write(keeperName, (entries) => (rows = change(entries)))
+    for (const { rowId, operationId } of lostReplies(rows)) {
+      updateEntry(rowId, (row) => ({ ...row, areWordsSettled: true }))
+      void recoverCutReplyFromJournal(keeperName, operationId, { ownership }).then((read) => {
+        const problem = read.ok ? read.value.journalProblem : read.error
+        // One run can answer several requests, and its words go with the request it ran as. A run that came to its end
+        // has a row of its own.
+        const content = read.ok && (read.value.executionId ?? operationId) === operationId && !read.value.lastRunFinished
+          ? read.value.text
+          : ''
+        updateEntry(rowId, (row) => {
+          // A part of the journal does not take the place of words that are there.
+          const isKept = content.trim() === '' || (problem !== null && row.hasLastWords === true)
+          const told = isKept ? row : withWords(row, { content })
+          // The next read of the history asks again.
+          return problem?.retryable ? { ...told, areWordsSettled: undefined } : told
+        })
+      })
+    }
+  }, [keeperName, ownership, write, updateEntry])
 
   const loadLatest = useCallback(async (run: ChatReadRun) => {
     const readSeq = operations.historyReadStarted()
@@ -115,11 +156,12 @@ export function useChatHistory(keeperName: string, host: {
     // An empty page of a conversation that is not empty holds no rows to
     // merge; merging it would drop the rows already loaded.
     if (page.messages.length > 0 || isEmptyConversation) {
-      write(keeperName, (entries) => mergeLatestHistoryPage(
+      writeRead((entries) => mergeLatestHistoryPage(
         entries,
         page.messages,
         operations.streaming(),
         ended.size > 0 ? ended : undefined,
+        putAside.current,
       ))
     }
     if (isEmptyConversation) {
@@ -128,7 +170,7 @@ export function useChatHistory(keeperName: string, host: {
       setHasMore(page.hasMore)
       setCursor(page.nextCursor)
     }
-  }, [keeperName, operations, currentPrefs, report, forgetEarlier, write, clearCursor])
+  }, [keeperName, operations, currentPrefs, report, forgetEarlier, writeRead, clearCursor])
 
   const loadEarlier = async () => {
     if (!cursor || isLoading) return
@@ -153,9 +195,10 @@ export function useChatHistory(keeperName: string, host: {
     setOmitted((previous) => previous.keeperName === keeperName
       ? { ...previous, earlier: previous.earlier + page.omittedBroadcasts }
       : { keeperName, head: 0, earlier: page.omittedBroadcasts })
-    write(keeperName, (entries) => {
+    writeRead((entries) => {
       const known = new Set(entries.map((entry) => entry.id))
-      return dedupeHistoryToolRows([...page.messages.filter((entry) => !known.has(entry.id)), ...entries])
+      const older = keepWordsSoFar(page.messages.filter((entry) => !known.has(entry.id)), putAside.current)
+      return dedupeHistoryToolRows([...older, ...entries])
     })
     setHasMore(page.hasMore)
     setCursor(page.nextCursor)

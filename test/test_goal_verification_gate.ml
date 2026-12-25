@@ -1463,6 +1463,25 @@ let test_verifying_does_not_recreate_an_unknown_request () =
     [Missing; Idle; Stale; Same_revision; Confirmed]
 ;;
 
+(* Writing the Goal's events can wait, and the turn can end meanwhile. A review
+   nobody was asked for then waits until another Goal asks for one. *)
+let test_a_completion_request_asks_for_its_review_first () =
+  with_workspace @@ fun config ->
+  let ctx = workspace_ctx config in
+  let goal_id = create_goal ctx "Reviewed before its events" in
+  let before = goal_events_text config in
+  let when_asked = ref [] in
+  let old = Atomic.exchange Workspace_hooks.goal_verification_pending_fn
+    (fun config ~goal_id:_ -> when_asked := goal_events_text config :: !when_asked) in
+  Fun.protect ~finally:(fun () -> Atomic.set Workspace_hooks.goal_verification_pending_fn old)
+    (fun () ->
+      ignore (must_succeed "request" (transition ctx goal_id "request_complete"));
+      check (list string) "the review is asked for before the events are written"
+        [ before ] !when_asked;
+      check bool "the events are written after it" false
+        (String.equal before (goal_events_text config)))
+;;
+
 let test_verifying_retry_preserves_its_evidence_snapshot () =
   with_workspace @@ fun config ->
   let ctx = workspace_ctx config in
@@ -2835,6 +2854,8 @@ let () =
             test_proof_refuted_returns_to_executing_with_reason
         ; test_case "uncertain verifying proof cannot create a new request" `Quick
             test_verifying_does_not_recreate_an_unknown_request
+        ; test_case "a completion request asks for its review first" `Quick
+            test_a_completion_request_asks_for_its_review_first
         ; test_case "active verification retains its submitted evidence" `Quick
             test_verifying_retry_preserves_its_evidence_snapshot
         ; test_case "retry is bound to the observed proof request" `Quick

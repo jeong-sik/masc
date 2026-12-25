@@ -454,6 +454,53 @@ let test_a_verdict_row_comes_before_its_follow_ups () =
         Alcotest.(check (list int)) "the row is there at the first step" [ 1 ] !at_first_step;
         Alcotest.(check int) "the row is written once" 1 (verdict_rows ())))
 
+(* A rejection that no Keeper can take puts its Task back in the backlog. The
+   review looks at the Task once more right after its verdict, so a delivery
+   that came before the follow-ups would make the review's own verdict look like
+   somebody else's change. The follow-up here is the last one. *)
+let test_a_verdicts_delivery_is_asked_for_last_and_always () =
+  let with_hook hook replacement f =
+    let previous = Atomic.exchange hook replacement in
+    Fun.protect ~finally:(fun () -> Atomic.set hook previous) f
+  in
+  let steps_of_a_rejection ~follow_up =
+    let steps = ref [] in
+    with_test_env (fun config ->
+      let _ = Masc_test_deps.add_task config ~title:"Judged Task" ~priority:1 ~description:"" in
+      let _ = Workspace.bind_session config ~agent_name:test_agent_a ~capabilities:[] () in
+      let _ = Workspace.claim_task_r config ~agent_name:test_agent_a ~task_id:"task-001" () in
+      let _ =
+        Workspace.transition_task_r config ~agent_name:test_agent_a ~task_id:"task-001"
+          ~action:Masc_domain.Submit_for_verification ~notes:"evidence attached" ()
+      in
+      with_hook Workspace_hooks.push_task_event_fn
+        (fun ~event_type:_ ~details:_ ->
+          steps := "follow-up" :: !steps;
+          follow_up ())
+        (fun () ->
+          with_hook Workspace_hooks.rejection_delivery_requested_fn
+            (fun _config ->
+              steps := "delivery" :: !steps;
+              (* The caller still gets its own cancellation. *)
+              failwith "injected failure of the delivery")
+            (fun () ->
+              match
+                Workspace.commit_verdict_r config
+                  ~authority:(Masc_domain.Human_operator { operator_id = "operator-test" })
+                  ~verdict:(Masc_domain.Verdict_rejected { reason = "no evidence"; flaws = None })
+                  ~task_id:"task-001"
+                  ~verification_id:(verification_id_for_task config "task-001")
+                  ()
+              with
+              | (_ : (_, Masc_domain.masc_error) result) -> ()
+              | exception Eio.Cancel.Cancelled Exit -> ())));
+    List.rev !steps
+  in
+  Alcotest.(check (list string)) "after the follow-ups" [ "follow-up"; "delivery" ]
+    (steps_of_a_rejection ~follow_up:ignore);
+  Alcotest.(check (list string)) "also when the caller ends during one" [ "follow-up"; "delivery" ]
+    (steps_of_a_rejection ~follow_up:(fun () -> raise (Eio.Cancel.Cancelled Exit)))
+
 let suites =
   [ ( "verdict"
     , [ Alcotest.test_case "approve completion credits assignee" `Quick
@@ -474,5 +521,7 @@ let suites =
         test_verdict_rejects_blank_rejection_reason
       ; Alcotest.test_case "a verdict row comes before its follow-ups" `Quick
         test_a_verdict_row_comes_before_its_follow_ups
+      ; Alcotest.test_case "a verdict's delivery is asked for last and always" `Quick
+        test_a_verdicts_delivery_is_asked_for_last_and_always
       ] )
   ]

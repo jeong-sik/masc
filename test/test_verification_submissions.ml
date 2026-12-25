@@ -368,21 +368,26 @@ let test_precommit_failure_compensates_only_new_request () =
   Alcotest.(check (list string)) "failed commit schedules no review" [] !scheduled;
   Alcotest.(check (list string)) "failed commit sends no notification" [] !notified
 
-let test_late_raised_cancellation_skips_submission_finalization () =
+let test_late_raised_cancellation_asks_only_for_the_review () =
   with_pending_receipt_task @@ fun config original ->
   let _, _, old_id = receipt_submission original in
   let deleted = ref [] in
   let scheduled = ref [] in
   let notified = ref [] in
-  let cause = Failure "injected late scheduling cancellation" in
+  let cause = Failure "injected cancellation in a step after the commit" in
   with_scoped_hook Workspace_hooks.verification_delete_request_fn
     (fun config ~verification_id ->
       deleted := verification_id :: !deleted;
       real_delete_request config ~verification_id) @@ fun () ->
+  with_scoped_hook Workspace_hooks.activity_emit_fn
+    (fun _ ~actor:_ ?subject:_ ~kind:_ ~payload:_ ~tags:_ () ->
+      raise (Eio.Cancel.Cancelled cause)) @@ fun () ->
+  (* A failure of the authority's own does not take the place of the
+     cancellation that the caller waits for. *)
   with_scoped_hook Workspace_hooks.verification_submitted_fn
     (fun _ ~task:_ ~assignee:_ ~verification_id ->
       scheduled := verification_id :: !scheduled;
-      raise (Eio.Cancel.Cancelled cause)) @@ fun () ->
+      failwith "injected failure of the authority") @@ fun () ->
   with_scoped_hook Workspace_hooks.verification_notify_submit_fn
     (fun _ ~task:_ ~assignee:_ ~verification_id ~claim:_ -> notified := verification_id :: !notified) @@ fun () ->
   (* Deliberately raise the cancellation exception without cancelling the
@@ -394,7 +399,7 @@ let test_late_raised_cancellation_skips_submission_finalization () =
    | Ok _ -> Alcotest.fail "late cancellation must escape the transition");
   let _, _, new_id = receipt_submission (receipt_task config) in
   Alcotest.(check bool) "backlog committed before cancellation" false (new_id = old_id);
-  Alcotest.(check (list string)) "review scheduling preceded cancellation" [new_id] !scheduled;
+  Alcotest.(check (list string)) "the saved submission still gets its review" [new_id] !scheduled;
   Alcotest.(check (list string)) "cancellation runs no compensation or supersede deletion" [] !deleted;
   Alcotest.(check (list string)) "cancellation runs no outside-lock notification" [] !notified;
   Alcotest.(check (list string)) "both requests retain their existing cancellation evidence"
@@ -410,7 +415,7 @@ let suites =
         test_rejected_submission_captures_current_handoff_on_first_retry
       ; Alcotest.test_case "precommit failure compensates only the new request" `Quick
         test_precommit_failure_compensates_only_new_request
-      ; Alcotest.test_case "late raised cancellation skips submission finalization" `Quick
-        test_late_raised_cancellation_skips_submission_finalization
+      ; Alcotest.test_case "late raised cancellation asks only for the review" `Quick
+        test_late_raised_cancellation_asks_only_for_the_review
       ] )
   ]

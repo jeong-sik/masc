@@ -90,7 +90,7 @@ let pending ?(measure=Goal_measure_fixture.done_when "100") config =
   submit_measurement config goal.id 100;
   request_complete config goal.id;
   goal.id
-let prepared config store =
+let prepared ?(installation_id = installation_id) ?(package_id = package_id) config store =
   let goal_id = pending config in
   let authority = get (A.create_goal_review ~config ~goal_id) in
   let original = get (V.prepare ~attempt:0 ~authority) in
@@ -672,6 +672,37 @@ let test_next_attempt_asks_the_parent_question_with_current_authority () =
       | _ -> Alcotest.fail "expected exactly two reviewer entries")) in
   exercise ~operator:false;
   exercise ~operator:true
+
+(* An explicit retry keeps the next attempt and then reads it back. The turn is
+   stopped here as soon as that attempt is on disk. An attempt that nobody was
+   asked to review then waits until something else wakes the verifier. *)
+let test_a_retry_that_is_stopped_still_asks_for_its_review () = with_workspace (fun config store _ ->
+  let authority, retained = prepared ~installation_id:W.host_installation_id
+      ~package_id:W.host_package_id config store in
+  let goal_id = (V.subject (W.original retained)).goal_id in
+  with_reviewer (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_ ~prompt:_
+      ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
+      ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
+    Error (Agent_core.Error.Api (Agent_core.Error.Retry.RateLimited
+      {retry_after=Some 1.; message="definite temporary refusal"}))) (fun () ->
+    ignore (checked (run store retained authority)));
+  let attempts_on_disk () =
+    let directory = List.fold_left Filename.concat (Lane_addon_store.root store)
+      [Lane_addon_store.tool_request_owners_directory; Agent_core_sha256.hex W.scope] in
+    Array.fold_left (fun count name -> if Filename.check_suffix name ".json" then count + 1 else count)
+      0 (Sys.readdir directory) in
+  Alcotest.(check int) "one attempt has ended" 1 (attempts_on_disk ());
+  let asked = ref [] in
+  (* A failure of the verifier's own does not take the place of how the retry
+     ended. *)
+  let old = Atomic.exchange Workspace_hooks.goal_verification_pending_fn
+    (fun _ ~goal_id -> asked := goal_id :: !asked; failwith "injected failure of the verifier") in
+  Fun.protect ~finally:(fun () -> Atomic.set Workspace_hooks.goal_verification_pending_fn old) (fun () ->
+    Eio.Fiber.first
+      (fun () -> request_complete config goal_id)
+      (fun () -> while attempts_on_disk () = 1 do Eio.Fiber.yield () done));
+  Alcotest.(check int) "the next attempt is kept" 2 (attempts_on_disk ());
+  Alcotest.(check (list string)) "and its review is asked for" [goal_id] !asked)
 
 (* Attempt 0 as an earlier build would have left it: the same question with
    another lookup authority, another answer format, or both. *)
@@ -1952,6 +1983,8 @@ let () = match restart_probe with
   Alcotest.test_case "Subdivided parent requires retained unknown child" `Quick test_subdivided_parent_requires_retained_unknown_child;
   Alcotest.test_case "next attempt asks the parent's question with current authority" `Quick
     test_next_attempt_asks_the_parent_question_with_current_authority;
+  Alcotest.test_case "a retry that is stopped still asks for its review" `Quick
+    test_a_retry_that_is_stopped_still_asks_for_its_review;
   Alcotest.test_case "moved authority is refused before dispatch and asked again" `Quick
     test_moved_authority_is_refused_before_dispatch_and_asked_again;
   Alcotest.test_case "agent asks a moved authority again in one processing" `Quick

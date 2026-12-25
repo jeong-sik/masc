@@ -252,7 +252,36 @@ let perform_task_transition
   (* One look at the Task under the backlog lock. [read] is the evidence read
      since the look before, for a submission. *)
   let look read =
+    (* The submission this look began to write, unless the write said that it
+       failed. Its review is asked for as the look ends, however it ends: a turn
+       that is stopped in a step after the save would leave a Task awaiting a
+       review that nobody was asked for. A write that did not land asks in vain,
+       because the authority reviews only a Task that it finds awaiting. *)
+    let submitting = ref None in
+    let ask_for_review () =
+      Option.iter
+        (fun (task, { assignee; verification_id; _ }) ->
+           try
+             (Atomic.get Workspace_hooks.verification_submitted_fn)
+               config
+               ~task
+               ~assignee
+               ~verification_id
+           with
+           | exn ->
+             (* cancel-guard-ok: the hook leaves a note and wakes the authority,
+                so what it raises is its own failure. A cancelled caller keeps
+                its own cancellation. *)
+             Log.TaskState.error
+               "verification authority scheduling degraded after submit commit \
+                task_id=%s verification_id=%s detail=%s"
+               task_id
+               verification_id
+               (Printexc.to_string exn))
+        !submitting
+    in
     Workspace_task_observation.with_backlog_lock config (fun ~record ->
+    Fun.protect ~finally:ask_for_review @@ fun () ->
     let writing = ref false in
     try
       match read_backlog_r config with
@@ -608,17 +637,21 @@ let perform_task_transition
              right after. The producer then has to submit again.) An exception,
              here or further on, may come after the commit. The record then
              stays, because an awaiting Task without one has nothing that an
-             authority could judge. An exception out of the write also skips
-             the steps below that wake the authority, which finds the Task when
-             it next reads the whole backlog, as it does at boot. The record
-             also stays when the fiber is cancelled, because running store I/O
-             inside a cancelled fiber is unsafe. The price is a record that no
-             Task points at: the dashboard shows it, and [decide_verdict]
-             refuses any verdict carrying its id. *)
+             authority could judge, and its review is asked for
+             ([ask_for_review]). The record also stays when the fiber is
+             cancelled, because running store I/O inside a cancelled fiber is
+             unsafe. The price is a record that no Task points at: the dashboard
+             shows it, and [decide_verdict] refuses any verdict carrying its
+             id. *)
           writing := true;
+          submitting :=
+            Option.map
+              (fun (obligation, _) -> backlog_update.transitioned_task, obligation)
+              submitted;
           let* persistence =
             write_backlog_result ?after_primary_commit config committed_backlog
             |> Result.map_error (fun detail ->
+              submitting := None;
               Masc_domain.System (Masc_domain.System_error.IoError detail))
           in
           let submission = match submitted with
@@ -766,28 +799,6 @@ let perform_task_transition
                    ~task_id
                    ~kind:(Event_kind.Task.to_string Event_kind.Task.Submit_for_verification)
                    ~payload));
-                 (match new_status with
-                  | Masc_domain.AwaitingVerification { assignee; verification_id; _ } ->
-                    (try
-                       (Atomic.get Workspace_hooks.verification_submitted_fn)
-                         config
-                         ~task:backlog_update.transitioned_task
-                         ~assignee
-                         ~verification_id
-                     with
-                     | Eio.Cancel.Cancelled _ as exn -> raise exn
-                     | exn ->
-                       Log.TaskState.error
-                         "verification authority scheduling degraded after submit commit \
-                          task_id=%s verification_id=%s detail=%s"
-                         task_id
-                         verification_id
-                         (Printexc.to_string exn))
-                  | Masc_domain.Todo
-                  | Masc_domain.Claimed _
-                  | Masc_domain.InProgress _
-                  | Masc_domain.Done _
-                  | Masc_domain.Cancelled _ -> ());
               (* Done hooks (relation/hebbian) fire for every transition
                  that PRODUCES Done, including a Done produced by an approval verdict.
                  The completer is the Done record's assignee — never the actor, which
@@ -1085,6 +1096,28 @@ let commit_verdict_r
     in
     verdict_fields, authority_fields @ verdict_fields @ evidence_reads_fields
   in
+  (* Whether this call began to write the verdict. Its delivery to the producer
+     is asked for as the call ends, however it ends. A write that did not land
+     asks in vain: the delivery reads what is pending from the backlog. It is
+     asked for last. A rejection that no Keeper can take puts its Task back in
+     the backlog, and the review that gave it looks for it in the Task right
+     after this call. That order is usual, not certain: a delivery takes every
+     rejection that is pending, so one asked for by another verdict can come
+     first. *)
+  let writing = ref false in
+  let ask_for_delivery () =
+    if !writing
+    then (
+      try (Atomic.get Workspace_hooks.rejection_delivery_requested_fn) config with
+      | exn ->
+        (* cancel-guard-ok: the hook sets a flag and wakes the authority, so what
+           it raises is its own failure. A cancelled caller keeps its own
+           cancellation. *)
+        Log.TaskState.error
+          "verdict delivery signal failed; durable obligation remains task_id=%s detail=%s"
+          task_id (Printexc.to_string exn))
+  in
+  Fun.protect ~finally:ask_for_delivery @@ fun () ->
   let committed_result =
     Workspace_task_observation.with_backlog_lock config (fun ~record ->
       try
@@ -1281,6 +1314,7 @@ let commit_verdict_r
                | Some move -> [Workspace_hooks.Transition move; decision] in
              let new_backlog, after_primary_commit =
                Workspace_task_observation.stage_inputs config new_backlog inputs in
+             writing := true;
              write_backlog ?after_primary_commit config new_backlog;
              Option.iter record observation;
              run_post_commit ~authority_actor "producer_task_binding" (fun () ->
@@ -1449,12 +1483,6 @@ let commit_verdict_r
            ; "verification_id", `String verification_id
            ]
            @ verdict_fields));
-    (try (Atomic.get Workspace_hooks.rejection_delivery_requested_fn) config with
-     | Eio.Cancel.Cancelled _ as exn -> raise exn
-     | exn ->
-       Log.TaskState.error
-         "verdict delivery signal failed; durable obligation remains task_id=%s detail=%s"
-         task_id (Printexc.to_string exn));
     Ok
       { message =
           Printf.sprintf

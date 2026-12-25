@@ -433,8 +433,9 @@ let run_single_target
   (* What the provider answered the model of a runtime goes on its account, as for
      reading an image: an account that asks for payment is shown as one, and the
      next answer clears it. An official client records its own. A sibling borrows
-     the account of a runtime whose own model is another one, and what it is
-     answered says nothing of that model. *)
+     the account of a runtime whose own model is another one. A rate limit is not
+     that model's, and an account can be asked to pay for images alone, so what a
+     sibling is answered is only in the result of the tool. *)
   let note observe =
     match target with
     | Runtime_agent.Runtime_images_endpoint { runtime; _ }

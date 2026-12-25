@@ -83,11 +83,6 @@ val vision_runtime_ids : now:float -> string list
     output-token failures advance immediately; transient failures retain the
     configured backoff. There is no tool-owned cumulative deadline. *)
 
-val first_vision_runtime_id : now:float -> (string, string) result
-(** Compatibility helper returning the first entry of {!vision_runtime_ids}, or
-    [Error] when none is configured or every configured one is held; the held
-    error names the earliest stated time. *)
-
 val vision_keepers_dir : ?base_path:string -> unit -> string
 (** The keepers directory the vision stores live under. Workspace-bound callers
     pass their explicit [base_path]; omission uses the process configuration

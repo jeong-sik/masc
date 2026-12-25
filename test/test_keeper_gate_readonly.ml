@@ -813,8 +813,9 @@ let test_auto_judge_allows_script_observation_without_queueing () =
        | Keeper_gate.Human_requested -> "human_requested"
        | Keeper_gate.Judge_requested -> "judge_requested"
        | Keeper_gate.Auto_judge_unavailable detail -> "auto_judge_unavailable: " ^ detail
-       | Keeper_gate.Mode_state_invalid detail -> "mode_state_invalid: " ^ detail)
-  | Keeper_gate.Unavailable _ -> fail "script observation made the queue unavailable"
+       | Keeper_gate.Mode_state_invalid detail -> "mode_state_invalid: " ^ detail
+       | Keeper_gate.Already_asked | Keeper_gate.Cable_handover _ -> "a tool cable answered")
+  | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> fail "script observation made the queue unavailable"
 ;;
 
 let test_auto_judge_allows_observation_without_queueing () =
@@ -834,8 +835,9 @@ let test_auto_judge_allows_observation_without_queueing () =
        | Keeper_gate.Human_requested -> "human_requested"
        | Keeper_gate.Judge_requested -> "judge_requested"
        | Keeper_gate.Auto_judge_unavailable detail -> "auto_judge_unavailable: " ^ detail
-       | Keeper_gate.Mode_state_invalid detail -> "mode_state_invalid: " ^ detail)
-  | Keeper_gate.Unavailable _ -> fail "observation request made the queue unavailable"
+       | Keeper_gate.Mode_state_invalid detail -> "mode_state_invalid: " ^ detail
+       | Keeper_gate.Already_asked | Keeper_gate.Cable_handover _ -> "a tool cable answered")
+  | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> fail "observation request made the queue unavailable"
 ;;
 
 (* Same end-to-end allow for the profile the fleet actually runs: after the
@@ -859,7 +861,7 @@ let test_auto_judge_allows_microvm_observation_without_queueing () =
     failf "microvm observation request allowed through the wrong source: %s"
       (Keeper_gate.authorization_source_to_string source)
   | Keeper_gate.Deferred _ -> fail "microvm observation request was deferred instead of fast-pathed"
-  | Keeper_gate.Unavailable _ -> fail "microvm observation request made the queue unavailable"
+  | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> fail "microvm observation request made the queue unavailable"
 ;;
 
 (* ── the box between the tables and the judge ─────────────────────────── *)
@@ -878,7 +880,9 @@ let deferred_to_the_judge label = function
     failf "%s went to the human queue, not the judge lane" label
   | Keeper_gate.Deferred { reason = Mode_state_invalid detail; _ } ->
     failf "%s: mode_state_invalid: %s" label detail
-  | Keeper_gate.Unavailable _ -> failf "%s made the queue unavailable" label
+  | Keeper_gate.Deferred { reason = Already_asked | Cable_handover _; _ } ->
+    failf "%s: a tool cable answered" label
+  | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> failf "%s made the queue unavailable" label
 ;;
 
 (* Exit 0 in the box is the whole criterion: the kernel refused every write
@@ -905,7 +909,7 @@ let test_auto_judge_allows_a_clean_observe_run () =
     failf "a clean observe run was allowed through the wrong source: %s"
       (Keeper_gate.authorization_source_to_string source)
   | Keeper_gate.Deferred _ -> fail "a clean observe run was deferred"
-  | Keeper_gate.Unavailable _ -> fail "a clean observe run made the queue unavailable"
+  | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> fail "a clean observe run made the queue unavailable"
 ;;
 
 let pending_count base_path =
@@ -940,7 +944,7 @@ let test_git_observation_returns_without_judge_queueing () =
          failf "Git required observation but used %s"
            (Keeper_gate.authorization_source_to_string source)
        | Keeper_gate.Deferred _ -> fail "successful Git observation queued a Judge"
-       | Keeper_gate.Unavailable _ -> fail "successful Git observation made Gate unavailable");
+       | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> fail "successful Git observation made Gate unavailable");
       check int "the box executed once" 1 !asked;
       check int "no Judge request was created" 0 (pending_count base_path))
     git_execution_cases
@@ -969,7 +973,7 @@ let test_git_read_forms_at_the_gate () =
     | Keeper_gate.Allow { source; _ }, asked ->
       failf "%s: %s after %d box runs" (String.concat " " argv)
         (Keeper_gate.authorization_source_to_string source) asked
-    | (Keeper_gate.Deferred _ | Keeper_gate.Unavailable _), _ ->
+    | (Keeper_gate.Deferred _ | Keeper_gate.Refused _ | Keeper_gate.Unavailable _), _ ->
       failf "%s was not answered" (String.concat " " argv)
   in
   let expect label ~boxed forms =
@@ -1155,7 +1159,7 @@ let test_git_refusal_reaches_the_judge_with_the_original_status () =
        check string "original stderr" stderr refusal.observed_stderr
      | Ok _ -> fail "the Git refusal was not recorded on the Judge request"
      | Error error -> fail (Masc.Keeper_approval_queue_result.storage_error_to_string error))
-  | Keeper_gate.Allow _ | Keeper_gate.Unavailable _ -> ()
+  | Keeper_gate.Allow _ | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> ()
 ;;
 
 (* A box that could not be built never started the program. That is not an
@@ -1184,7 +1188,7 @@ let test_a_partly_refused_observe_run_keeps_the_judge_without_an_observation () 
        fail "the row claims nothing started although a stage's box applied"
      | Ok None -> fail "the deferral wrote no row"
      | Error error -> fail (Masc.Keeper_approval_queue_result.storage_error_to_string error))
-  | Keeper_gate.Allow _ | Keeper_gate.Unavailable _ -> ()
+  | Keeper_gate.Allow _ | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> ()
 ;;
 
 let test_auto_judge_defers_a_refused_observe_run () =
@@ -1218,7 +1222,7 @@ let test_auto_judge_defers_a_refused_observe_run () =
      | Ok (Some { observation = None; _ }) -> fail "the row carries no observation"
      | Ok None -> fail "the deferral wrote no row"
      | Error error -> fail (Masc.Keeper_approval_queue_result.storage_error_to_string error))
-  | Keeper_gate.Allow _ | Keeper_gate.Unavailable _ -> ()
+  | Keeper_gate.Allow _ | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> ()
 ;;
 
 (* No box -- a Docker guest, a shim that predates it -- is the world before
@@ -1249,7 +1253,7 @@ let test_the_box_is_asked_only_after_the_tables_decline () =
    | Keeper_gate.Allow { source; _ } ->
      failf "table observation allowed through %s" (Keeper_gate.authorization_source_to_string source)
    | Keeper_gate.Deferred _ -> fail "table observation was deferred"
-   | Keeper_gate.Unavailable _ -> fail "table observation made the queue unavailable");
+   | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> fail "table observation made the queue unavailable");
   match
     Keeper_gate.decide ~keeper_always_allow:true ~observe:never (boxed_request base_path)
   with
@@ -1258,7 +1262,7 @@ let test_the_box_is_asked_only_after_the_tables_decline () =
     failf "an always-allowed keeper was allowed through %s"
       (Keeper_gate.authorization_source_to_string source)
   | Keeper_gate.Deferred _ -> fail "an always-allowed keeper was deferred"
-  | Keeper_gate.Unavailable _ -> fail "an always-allowed keeper made the queue unavailable"
+  | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> fail "an always-allowed keeper made the queue unavailable"
 ;;
 
 (* Remote_ssh is transport-only and inherits the host network, so even an
@@ -1277,7 +1281,9 @@ let test_auto_judge_defers_remote_ssh_observation_to_the_judge () =
     fail "remote_ssh observation went to the human queue, not the judge lane"
   | Keeper_gate.Deferred { reason = Mode_state_invalid detail; _ } ->
     fail ("mode_state_invalid: " ^ detail)
-  | Keeper_gate.Unavailable _ -> fail "remote_ssh observation made the queue unavailable"
+  | Keeper_gate.Deferred { reason = Already_asked | Cable_handover _; _ } ->
+    fail "a tool cable answered"
+  | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> fail "remote_ssh observation made the queue unavailable"
 ;;
 
 (* The whole gate path, not the classifier alone: a web_fetch under
@@ -1295,7 +1301,7 @@ let test_auto_judge_allows_web_fetch_without_queueing () =
     failf "web_fetch allowed through the wrong source: %s"
       (Keeper_gate.authorization_source_to_string source)
   | Keeper_gate.Deferred _ -> fail "web_fetch was deferred instead of fast-pathed"
-  | Keeper_gate.Unavailable _ -> fail "web_fetch made the queue unavailable"
+  | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> fail "web_fetch made the queue unavailable"
 ;;
 
 let test_auto_judge_still_defers_writes_to_the_judge () =
@@ -1315,7 +1321,9 @@ let test_auto_judge_still_defers_writes_to_the_judge () =
     fail "write command went to the human queue, not the judge lane"
   | Keeper_gate.Deferred { reason = Mode_state_invalid detail; _ } ->
     fail ("mode_state_invalid: " ^ detail)
-  | Keeper_gate.Unavailable _ -> fail "write command made the queue unavailable"
+  | Keeper_gate.Deferred { reason = Already_asked | Cable_handover _; _ } ->
+    fail "a tool cable answered"
+  | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> fail "write command made the queue unavailable"
 ;;
 
 let test_interactive_execute_keeps_durable_mode_authority () =
@@ -1358,7 +1366,7 @@ let test_manual_mode_still_asks_the_human () =
   | Keeper_gate.Deferred { reason = Human_requested; _ } -> ()
   | Keeper_gate.Allow _ -> fail "Manual mode must still see even observation requests"
   | Keeper_gate.Deferred _ -> fail "Manual mode deferred for a non-human reason"
-  | Keeper_gate.Unavailable _ -> fail "Manual mode made the queue unavailable"
+  | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> fail "Manual mode made the queue unavailable"
 ;;
 
 let () =

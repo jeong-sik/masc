@@ -150,6 +150,13 @@ type boxed_execution =
   ; result : Masc_exec.Exec_dispatch.dispatch_result
   }
 
+type taken_call =
+  { patch_id : string
+  ; cable_id : string
+  ; judge_id : string
+  ; call_id : string
+  }
+
 type authorization_source =
   | One_shot_resolution of string
   | Exact_always_rule of string
@@ -158,6 +165,7 @@ type authorization_source =
   | Readonly_sandbox
   | Local_output
   | Observed_in_box of boxed_execution
+  | Judged_by_cable of taken_call
 
 (* The closed reading of the shim's refusal, the same type the approval row
    stores. The child names which of its rules could not be installed over the
@@ -188,12 +196,24 @@ type deferred_reason =
   | Judge_requested
   | Auto_judge_unavailable of string
   | Mode_state_invalid of string
+  | Already_asked
+  | Cable_handover of Keeper_approval_queue_rules_types.cable_handover
 
 type unavailable_reason =
   | Human_review_required
   | Queue_storage_unavailable of Keeper_approval_queue_result.storage_error
   | Approval_grant_unavailable of Keeper_approval_queue_result.grant_error
   | Approval_grant_consumption_in_progress of string
+
+type refusal =
+  { taken : taken_call
+  ; stop :
+      ( Patchbay_passage.not_delivered
+        , Patch_walk_laws.block_reason
+        , string
+        , Patchbay_judges.silence )
+        Tool_cable_laws.call_stop
+  }
 
 type decision =
   | Allow of authorization
@@ -203,6 +223,7 @@ type decision =
       ; reason : deferred_reason
       ; audit_receipts : Keeper_approval.Audit.receipt list
       }
+  | Refused of refusal
   | Unavailable of unavailable_reason
 
 type auto_judge_completion_rejection =

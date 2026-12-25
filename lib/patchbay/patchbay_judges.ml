@@ -12,6 +12,11 @@ type silence =
   | Every_model_resting
   | No_verdict
 
+let silence_name = function
+  | Nobody_to_ask -> "nobody_to_ask"
+  | Every_model_resting -> "every_model_resting"
+  | No_verdict -> "no_verdict"
+
 type parse_error =
   | Unknown_key of string
   | Repeated_key of string

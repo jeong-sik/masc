@@ -208,6 +208,7 @@ let every_authorization_source =
   ; Q.Readonly_sandbox
   ; Q.Local_output
   ; Q.Observed_in_box
+  ; Q.Judged_by_cable
   ]
 ;;
 
@@ -216,7 +217,7 @@ let test_authorization_sources_are_distinct () =
   check (list string) "each authority renders as itself"
     [ "one_shot_resolution"; "exact_always_rule"; "keeper_always_allow";
       "workspace_always_allow"; "readonly_sandbox"; "local_output";
-      "observed_in_box" ]
+      "observed_in_box"; "judged_by_cable" ]
     rendered;
   check int "no two authorities share a spelling"
     (List.length rendered)

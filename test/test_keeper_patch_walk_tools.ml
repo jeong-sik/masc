@@ -49,7 +49,8 @@ let test_every_gate_answer_is_decided () =
   runs_as "gate_allowed" (Gate.Would_allow Gate.Keeper_always_allow);
   List.iter (fun reason -> runs_as "walk_declaration" (Gate.Would_ask reason))
     [ Gate.Human_requested; Gate.Judge_requested; Gate.Auto_judge_unavailable "judge down";
-      Gate.Mode_state_invalid "unreadable" ];
+      Gate.Mode_state_invalid "unreadable"; Gate.Already_asked;
+      Gate.Cable_handover Keeper_approval_queue_rules_types.Patches_unread ];
   runs_as "refuse"
     (Gate.Would_be_unavailable
        (Gate.Queue_storage_unavailable

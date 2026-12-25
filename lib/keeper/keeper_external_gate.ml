@@ -7,7 +7,7 @@ type external_gate_block =
 
 type external_gate_non_allow =
   | Gate_deferred of Keeper_gate_deferred_payload.t
-  | Gate_unavailable of external_gate_block
+  | Gate_blocked of external_gate_block
 
 let gate_unavailable reason =
   { payload =
@@ -74,7 +74,13 @@ let gate_decision
             ~reason
             ~audit_receipts
             ()))
-  | Keeper_gate.Unavailable reason -> Error (Gate_unavailable (gate_unavailable reason))
+  | Keeper_gate.Refused refusal ->
+    Error
+      (Gate_blocked
+         { payload = Keeper_gate_refusal.payload refusal
+         ; failure_class = Keeper_gate_refusal.failure_class refusal
+         })
+  | Keeper_gate.Unavailable reason -> Error (Gate_blocked (gate_unavailable reason))
   | Keeper_gate.Allow authorization ->
     Log.Keeper.info
       ~keeper_name:meta.name
@@ -137,11 +143,14 @@ let with_external_gate_tool_result_option
          ~tool_name:operation
          ~start_time:(Tool_timing.start ())
          deferred)
-  | Error (Gate_unavailable blocked) ->
+  | Error (Gate_blocked blocked) ->
     Some
-      (Keeper_types_profile.tool_result_error
+      (Tool_result.make_err
          ~tool_name:operation
          ~class_:blocked.failure_class
+         ~start_time:(Tool_timing.start ())
+         ~data:(`String blocked.payload)
+         ~effect_disposition:Tool_result.Proven_pre_effect
          blocked.payload)
 ;;
 
@@ -176,7 +185,7 @@ let with_gate_execution
     continue authorization.source |> Keeper_tool_execution.with_gate_authorization authorization
   | Error (Gate_deferred deferred) ->
     Keeper_gate_deferred_payload.to_execution deferred
-  | Error (Gate_unavailable blocked) -> execution_of_gate_block blocked
+  | Error (Gate_blocked blocked) -> execution_of_gate_block blocked
 ;;
 
 let with_external_gate_execution = with_gate_execution ~intent:Keeper_tool_execute_typed_input.Auto

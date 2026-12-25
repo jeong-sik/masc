@@ -19,7 +19,8 @@ let decide = function
   | Gate.Would_allow source -> Run (Gate_allowed source)
   | Gate.Would_ask
       (( Gate.Human_requested | Gate.Judge_requested | Gate.Auto_judge_unavailable _
-       | Gate.Mode_state_invalid _ ) as reason) -> Run (Walk_declaration reason)
+       | Gate.Mode_state_invalid _ | Gate.Already_asked | Gate.Cable_handover _ ) as reason) ->
+    Run (Walk_declaration reason)
   | Gate.Would_be_unavailable
       (( Gate.Human_review_required | Gate.Queue_storage_unavailable _ | Gate.Approval_grant_unavailable _
        | Gate.Approval_grant_consumption_in_progress _ ) as reason) -> Refuse reason

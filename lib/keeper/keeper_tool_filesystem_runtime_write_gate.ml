@@ -280,11 +280,12 @@ let declared_root_writes ~config ~meta ?continuation_channel ?gate_context ?gate
     | Some _ ->
       (match decide () with
        | (Keeper_gate.Allow { source = One_shot_resolution _; _ }
+         | Keeper_gate.Refused _
          | Keeper_gate.Unavailable _) as decision -> Ok decision
        | Keeper_gate.Allow
            { source =
                (Exact_always_rule _ | Keeper_always_allow | Workspace_always_allow
-               | Readonly_sandbox | Local_output | Observed_in_box _)
+               | Readonly_sandbox | Local_output | Observed_in_box _ | Judged_by_cable _)
            ; _
            }
        | Keeper_gate.Deferred _ -> Error ())

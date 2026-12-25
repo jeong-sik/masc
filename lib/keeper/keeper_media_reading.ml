@@ -75,6 +75,7 @@ type external_failure =
   | Owner_failed of Keeper_media_reading_owner.error
   | Queue_failed of Keeper_approval_queue_result.storage_error
   | Gate_failed of Keeper_gate.unavailable_reason
+  | Gate_refused of Keeper_gate.refusal
   | Approval_mismatch of Keeper_approval_queue_result.exact_request_lookup
   | Invalid_approval of string
   | Approval_rejected of string
@@ -133,6 +134,7 @@ let external_failure_to_string = function
   | Owner_failed _ -> "reader_owner_unavailable"
   | Queue_failed _ -> "reader_approval_queue_unavailable"
   | Gate_failed _ -> "reader_gate_unavailable"
+  | Gate_refused _ -> "reader_gate_refused"
   | Approval_mismatch _ -> "reader_approval_mismatch"
   | Invalid_approval _ -> "reader_approval_invalid"
   | Approval_rejected _ -> "reader_approval_rejected"

@@ -1422,7 +1422,7 @@ module Media_replay_tests = struct
       let approval_id = match Gate.decide ~intent:Keeper_tool_execute_typed_input.Request_effect
           ~keeper_always_allow:false request with
         | Gate.Deferred value -> value.approval_id
-        | Allow _ -> Alcotest.fail "manual media approval bypassed"
+        | Allow _ | Refused _ -> Alcotest.fail "manual media approval bypassed"
         | Unavailable reason -> Alcotest.fail (Gate.unavailable_reason_to_string reason) in
       let wait = strings (Approval.wait intent ~approval_id
           ~input_hash:(Keeper_approval_request_fingerprint.input_hash (Approval.request intent))) in
@@ -1441,7 +1441,8 @@ module Media_replay_tests = struct
     | Gate.Allow authorization ->
       Alcotest.(check bool) "actual resume spends the exact original approval" true
         (authorization.source = Gate.One_shot_resolution fixture.approval_id)
-    | Deferred _ | Unavailable _ -> Alcotest.fail "approved original did not resume"
+    | Deferred _ | Refused _ | Unavailable _ ->
+      Alcotest.fail "approved original did not resume"
 
   let run ?media_replayer fixture =
     let publication_recovery = {Keeper_publication_recovery_availability.provider=

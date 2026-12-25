@@ -95,6 +95,7 @@ type external_failure =
   | Owner_failed of Keeper_media_reading_owner.error
   | Queue_failed of Keeper_approval_queue_result.storage_error
   | Gate_failed of Keeper_gate.unavailable_reason
+  | Gate_refused of Keeper_gate.refusal
   | Approval_mismatch of Keeper_approval_queue_result.exact_request_lookup
   | Invalid_approval of string
   | Approval_rejected of string

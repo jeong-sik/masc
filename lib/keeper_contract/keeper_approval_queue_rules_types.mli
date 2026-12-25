@@ -264,6 +264,9 @@ type authorization_source =
   | Observed_in_box
       (** The request ran once inside the executor's box and exited 0;
           the kernel, not a table, said it had no effect. *)
+  | Judged_by_cable
+      (** The judge that a patch's tool cable names read the call and let it
+          run. *)
 
 (** An immutable exact Always Allowed rule. Its identity is the workspace-local
     Keeper, opaque operation identity, and complete normalized effect input;

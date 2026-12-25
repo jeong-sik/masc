@@ -36,7 +36,11 @@ let deferred_submission request reason = function
            (match List.assoc_opt approval_id outcome.failures with
             | Some detail -> Auto_judge_unavailable detail
             | None -> Judge_requested))
-      | Human_requested | Auto_judge_unavailable _ | Mode_state_invalid _ -> reason
+      | Human_requested
+      | Auto_judge_unavailable _
+      | Mode_state_invalid _
+      | Already_asked
+      | Cable_handover _ -> reason
     in
     let persist_pre_worker_block ~reason_code detail =
       match
@@ -94,12 +98,21 @@ let deferred_submission request reason = function
         with
         | Ok () -> Deferred { operation = request.operation; approval_id; reason; audit_receipts }
         | Error error -> Unavailable (Queue_storage_unavailable error))
-     | Human_requested | Judge_requested ->
+     | Human_requested | Judge_requested | Already_asked | Cable_handover _ ->
        Deferred { operation = request.operation; approval_id; reason; audit_receipts })
 ;;
 
 let defer ?observation request reason =
-  deferred_submission request reason (submit ?observation request)
+  let cable_handover =
+    match reason with
+    | Cable_handover handover -> Some handover
+    | Human_requested
+    | Judge_requested
+    | Auto_judge_unavailable _
+    | Mode_state_invalid _
+    | Already_asked -> None
+  in
+  deferred_submission request reason (submit ?observation ?cable_handover request)
 ;;
 
 let observe_exact_rule_store_degraded (request : request) error =

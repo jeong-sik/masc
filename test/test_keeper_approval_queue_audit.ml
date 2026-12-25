@@ -78,6 +78,7 @@ let test_audit_store_failure_keeps_defer_committed_and_visible () =
               "audit store failure rolled back the durable pending mutation")
        | Gate.Deferred _ -> Alcotest.fail "defer returned a non-canonical audit receipt set"
        | Gate.Allow _ -> Alcotest.fail "unapproved request bypassed Gate"
+       | Gate.Refused _ -> Alcotest.fail "a tool cable stopped the call"
        | Gate.Unavailable reason ->
          Alcotest.fail (Gate.unavailable_reason_to_string reason))
 ;;
@@ -237,6 +238,7 @@ let test_audit_append_failure_keeps_resolution_rule_and_grant_committed () =
              | Gate.Allow _ ->
                Alcotest.fail "one-shot authorization receipts were incomplete"
              | Gate.Deferred _ -> Alcotest.fail "committed grant did not authorize"
+             | Gate.Refused _ -> Alcotest.fail "a tool cable stopped the call"
              | Gate.Unavailable reason ->
                Alcotest.fail (Gate.unavailable_reason_to_string reason));
             let audit_events =
@@ -330,6 +332,7 @@ let test_cancelled_audit_observation_preserves_committed_allow () =
          match Gate.decide ~keeper_always_allow:true request with
          | Gate.Allow authorization -> authorization
          | Gate.Deferred _ -> Alcotest.fail "Always Allow unexpectedly deferred"
+         | Gate.Refused _ -> Alcotest.fail "a tool cable stopped the call"
          | Gate.Unavailable reason ->
            Alcotest.fail (Gate.unavailable_reason_to_string reason)
        in

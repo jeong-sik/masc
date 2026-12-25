@@ -397,6 +397,7 @@ let test_purge_removes_always_allowed_rules_and_blocks_successor () =
          check string "before purge Gate matches exact rule" purged_rule_a.id rule_id
        | Gate.Allow _ -> fail "before purge Gate used a broader Always Allowed source"
        | Gate.Deferred _ -> fail "before purge Gate unexpectedly deferred"
+       | Gate.Refused _ -> fail "a tool cable stopped the call"
        | Gate.Unavailable reason -> fail (Gate.unavailable_reason_to_string reason));
       purge_exn config purged;
       let find keeper_name input =
@@ -421,12 +422,14 @@ let test_purge_removes_always_allowed_rules_and_blocks_successor () =
        | Gate.Deferred { reason = Gate.Human_requested; _ } -> ()
        | Gate.Deferred _ -> fail "recreated Keeper deferred for unexpected reason"
        | Gate.Allow _ -> fail "recreated Keeper inherited deleted Always Allowed rule"
+       | Gate.Refused _ -> fail "a tool cable stopped the call"
        | Gate.Unavailable reason -> fail (Gate.unavailable_reason_to_string reason));
       (match Gate.decide ~keeper_always_allow:false (gate_request kept input_a) with
        | Gate.Allow { source = Gate.Exact_always_rule rule_id; _ } ->
          check string "other Keeper still passes via exact rule" kept_rule.id rule_id
        | Gate.Allow _ -> fail "other Keeper passed via broader source"
        | Gate.Deferred _ -> fail "other Keeper was unexpectedly deferred"
+       | Gate.Refused _ -> fail "a tool cable stopped the call"
        | Gate.Unavailable reason -> fail (Gate.unavailable_reason_to_string reason));
       (* Retained application receipts still prevent delayed delivery from resurrecting the rule. *)
       (match

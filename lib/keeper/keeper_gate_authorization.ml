@@ -369,6 +369,7 @@ let audit_authorization_source
   | Readonly_sandbox -> Keeper_approval_queue_rules_types.Readonly_sandbox
   | Local_output -> Keeper_approval_queue_rules_types.Local_output
   | Observed_in_box _ -> Keeper_approval_queue_rules_types.Observed_in_box
+  | Judged_by_cable _ -> Keeper_approval_queue_rules_types.Judged_by_cable
 ;;
 
 let audit_allow request ?rule_match ?source_approval_id ?decision_source source =
@@ -380,6 +381,7 @@ let audit_allow request ?rule_match ?source_approval_id ?decision_source source 
       (match source with
        | One_shot_resolution approval_id -> approval_id
        | Exact_always_rule rule_id -> rule_id
+       | Judged_by_cable { call_id; _ } -> call_id
        | Keeper_always_allow
        | Workspace_always_allow
        | Readonly_sandbox
@@ -396,11 +398,27 @@ let audit_allow request ?rule_match ?source_approval_id ?decision_source source 
     ()
 ;;
 
-let submit ?observation request =
+let request_origin (request : request) =
+  match request.causal_context with
+  | Some context -> context.origin
+  | None -> Keeper_approval_origin.unavailable
+;;
+
+let open_request (request : request) =
+  Keeper_approval_queue.open_request
+    ~origin:(request_origin request)
+    ~keeper_name:request.keeper_name
+    ~tool_name:request.operation
+    ~input:request.input
+    ~base_path:request.base_path
+    ?task_id:request.task_id
+    ?continuation_channel:request.continuation_channel
+    ()
+;;
+
+let submit ?observation ?cable_handover request =
   Keeper_approval_queue.submit_pending
-    ~origin:(match request.causal_context with
-      | Some context -> context.origin
-      | None -> Keeper_approval_origin.unavailable)
+    ~origin:(request_origin request)
     ~keeper_name:request.keeper_name
     ~tool_name:request.operation
     ~input:request.input
@@ -409,6 +427,7 @@ let submit ?observation request =
     ?turn_id:(request_turn_id request)
     ?request_context:(Option.map (fun context -> context.snapshot) request.causal_context)
     ?observation
+    ?cable_handover
     ?task_id:request.task_id
     ?continuation_channel:request.continuation_channel
     ()

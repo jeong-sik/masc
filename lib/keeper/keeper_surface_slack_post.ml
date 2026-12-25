@@ -114,7 +114,7 @@ let slack_post_review ~base_path ~keeper_name ~continuation_channel ~channel_id 
      | Some ((Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _), _) ->
        Ordinary_post)
   | Exact_always_rule _ | Keeper_always_allow | Workspace_always_allow | Readonly_sandbox
-  | Local_output | Observed_in_box _ -> Ordinary_post
+  | Local_output | Observed_in_box _ | Judged_by_cable _ -> Ordinary_post
 ;;
 
 let authorize_slack_post ~keeper ~continuation_channel ~ask_id review token =

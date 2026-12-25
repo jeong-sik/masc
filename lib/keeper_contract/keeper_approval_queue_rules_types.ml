@@ -228,6 +228,7 @@ type authorization_source =
   | Readonly_sandbox
   | Local_output
   | Observed_in_box
+  | Judged_by_cable
 
 type approval_rule =
   { id : string
@@ -287,6 +288,7 @@ let authorization_source_to_string = function
   | Readonly_sandbox -> "readonly_sandbox"
   | Local_output -> "local_output"
   | Observed_in_box -> "observed_in_box"
+  | Judged_by_cable -> "judged_by_cable"
 ;;
 
 (* ── What the box refused ────────────────────────────────────────────── *)

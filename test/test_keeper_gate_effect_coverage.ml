@@ -490,7 +490,7 @@ let test_auto_judge_allows_speak_as_local_output_without_a_judge () =
        "speak was allowed through the wrong source: %s"
        (Keeper_gate.authorization_source_to_string source)
    | Keeper_gate.Deferred _ -> fail "speak paid a judge turn under auto_judge"
-   | Keeper_gate.Unavailable _ -> fail "speak made the queue unavailable");
+   | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> fail "speak made the queue unavailable");
   (match Keeper_approval_queue.list_pending_entries_for_workspace ~base_path with
    | Ok [] -> ()
    | Ok pending ->
@@ -507,11 +507,14 @@ let test_auto_judge_allows_speak_as_local_output_without_a_judge () =
     fail "a connector post went to the human queue under auto_judge"
   | Keeper_gate.Deferred { reason = Keeper_gate.Mode_state_invalid detail; _ } ->
     fail ("connector post: mode_state_invalid: " ^ detail)
+  | Keeper_gate.Deferred
+      { reason = (Keeper_gate.Already_asked | Keeper_gate.Cable_handover _); _ } ->
+    fail "a tool cable answered"
   | Keeper_gate.Allow { source; _ } ->
     failf
       "a connector post was allowed without a judge through %s"
       (Keeper_gate.authorization_source_to_string source)
-  | Keeper_gate.Unavailable _ -> fail "a connector post made the queue unavailable"
+  | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> fail "a connector post made the queue unavailable"
 ;;
 
 (* Task-635 (#26058) narrow gap, owner-conditioned, then owner-narrowed:
@@ -598,12 +601,15 @@ let test_observed_refused_still_defers_without_network_isolation () =
          fail "a refused observe went to the human queue under auto_judge"
        | Keeper_gate.Deferred { reason = Keeper_gate.Mode_state_invalid detail; _ } ->
          fail ("refused observe: mode_state_invalid: " ^ detail)
+       | Keeper_gate.Deferred
+           { reason = (Keeper_gate.Already_asked | Keeper_gate.Cable_handover _); _ } ->
+         fail "a tool cable answered"
        | Keeper_gate.Allow { source; _ } ->
          failf
            "a refused observe bypassed the judge via %s — no refusal \
             kind proves the payload was blocked"
            (Keeper_gate.authorization_source_to_string source)
-       | Keeper_gate.Unavailable _ -> fail "the queue was unavailable")
+       | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> fail "the queue was unavailable")
     Keeper_approval_queue_rules_types.observed_refusal_kinds
 ;;
 
@@ -623,12 +629,15 @@ let test_observation_unavailable_always_defers () =
     fail "an unbuildable box went to the human queue under auto_judge"
   | Keeper_gate.Deferred { reason = Keeper_gate.Mode_state_invalid detail; _ } ->
     fail ("observation_unavailable: mode_state_invalid: " ^ detail)
+  | Keeper_gate.Deferred
+      { reason = (Keeper_gate.Already_asked | Keeper_gate.Cable_handover _); _ } ->
+    fail "a tool cable answered"
   | Keeper_gate.Allow { source; _ } ->
     failf
       "an unbuildable box was allowed through %s — no box means no proof \
        of what the request would have reached"
       (Keeper_gate.authorization_source_to_string source)
-  | Keeper_gate.Unavailable _ -> fail "the queue was unavailable"
+  | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> fail "the queue was unavailable"
 ;;
 
 (* Task-1568 (#36032 follow-up, review 5192723206): [Exec_shim] now carries
@@ -658,12 +667,15 @@ let test_user_notif_capability_does_not_change_observed_refused_decision () =
     fail "a refused observe went to the human queue under auto_judge"
   | Keeper_gate.Deferred { reason = Keeper_gate.Mode_state_invalid detail; _ } ->
     fail ("refused observe: mode_state_invalid: " ^ detail)
+  | Keeper_gate.Deferred
+      { reason = (Keeper_gate.Already_asked | Keeper_gate.Cable_handover _); _ } ->
+    fail "a tool cable answered"
   | Keeper_gate.Allow { source; _ } ->
     failf
       "a refused observe bypassed the judge via %s once Exec_shim.user_notif_supported \
        was called in-process — the capability probe must stay unread by decide_after_observation"
       (Keeper_gate.authorization_source_to_string source)
-  | Keeper_gate.Unavailable _ -> fail "the queue was unavailable"
+  | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> fail "the queue was unavailable"
 ;;
 
 let () =

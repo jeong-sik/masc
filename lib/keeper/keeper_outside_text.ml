@@ -514,7 +514,8 @@ let gate review ?(cycle_grants = []) ~causal_context ~on_deferred () =
     Agent_core.Hooks.Block "Waiting for approval. The tool did not run."
   | Error Gate.Authority_unverified ->
     Agent_core.Hooks.Block "Reviewer records could not be verified. The tool did not run."
-  | Ok (Gate.Unavailable _) | Error (Wrong_operation | Approval_not_applicable | Authority_changed) ->
+  | Ok (Gate.Refused _ | Gate.Unavailable _)
+  | Error (Wrong_operation | Approval_not_applicable | Authority_changed) ->
     Agent_core.Hooks.Block "The approval could not be verified. The tool did not run."
 ;;
 

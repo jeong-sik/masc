@@ -109,7 +109,7 @@ let handle_file_write_content_with_outcome
     let write () = while_unchanged continue in
     let gate_unavailable reason =
       Ok
-        (Write_failed
+        (Not_written
            { payload =
                error_json
                  ~fields:
@@ -159,6 +159,17 @@ let handle_file_write_content_with_outcome
                 ~audit_receipts
                 ~context:(`Assoc [ "path", `String (visible_path confined) ])
                 ()))
+      | Keeper_gate.Refused refusal ->
+        Ok
+          (Not_written
+             { payload =
+                 error_json
+                   ~fields:
+                     (("path", `String (visible_path confined))
+                      :: Keeper_gate_refusal.fields refusal)
+                   (Keeper_gate_refusal.message refusal)
+             ; class_ = Keeper_gate_refusal.failure_class refusal
+             })
       | Keeper_gate.Unavailable reason -> gate_unavailable reason
       | Keeper_gate.Allow authorization ->
         Log.Keeper.info

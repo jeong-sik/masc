@@ -259,7 +259,7 @@ let dispatch_error = function
   | Media.Progress_failed error -> Media.Dispatch_progress_failed error
   | Media.Progress_unconfirmed detail -> Media.Dispatch_unconfirmed detail
   | (Media.Declarations_unavailable | Declaration_ambiguous _ | Declaration_changed _
-    | Reader_not_started | Queue_failed _ | Gate_failed _ | Approval_mismatch _
+    | Reader_not_started | Queue_failed _ | Gate_failed _ | Gate_refused _ | Approval_mismatch _
     | Invalid_approval _ | Approval_rejected _ | Endpoint_unavailable _ | Request_refused _
     | Binding_refused _ | Binding_changed | Transport_failed _ | Mcp_failed _
     | Channel_unavailable _ | Catalog_failed _ | Conversion_failed _ | Reply_capture_failed _) as error ->
@@ -365,6 +365,7 @@ let admit t ?grant ?approval_id retained prepared =
         ?cycle_grant:grant ~keeper_always_allow:(Option.value ~default:false t.meta.always_allow)
         (gate_request retained) with
     | Keeper_gate.Unavailable error -> Error (Media.Gate_failed error)
+    | Keeper_gate.Refused refusal -> Error (Media.Gate_refused refusal)
     | Keeper_gate.Deferred { approval_id = id; _ } ->
       let* _, observed = approval_lookup ~approval_id:id retained in
       (match observed with
@@ -378,9 +379,10 @@ let admit t ?grant ?approval_id retained prepared =
         | Some expected, Keeper_gate.One_shot_resolution observed when String.equal expected observed -> Ok ()
         | Some _, (Keeper_gate.One_shot_resolution _ | Exact_always_rule _
             | Keeper_always_allow | Workspace_always_allow | Readonly_sandbox
-            | Local_output | Observed_in_box _) ->
+            | Local_output | Observed_in_box _ | Judged_by_cable _) ->
           invalid "media replay did not consume its exact one-shot approval"
-        | None, (Keeper_gate.Exact_always_rule _ | Keeper_always_allow | Workspace_always_allow) -> Ok ()
+        | None, (Keeper_gate.Exact_always_rule _ | Keeper_always_allow | Workspace_always_allow
+            | Judged_by_cable _) -> Ok ()
         | None, (Keeper_gate.One_shot_resolution _ | Readonly_sandbox | Local_output | Observed_in_box _) ->
           invalid "media invocation received an inapplicable authorization source" in
       let+ retained = invoke t retained prepared in

@@ -63,6 +63,7 @@ let workspace_write ~base_path ~keeper_name =
 let deferred_id label = function
   | Gate.Deferred { approval_id; _ } -> approval_id
   | Gate.Allow _ -> Alcotest.failf "%s was allowed without a decision" label
+  | Gate.Refused _ -> Alcotest.fail "a tool cable stopped the call"
   | Gate.Unavailable reason -> Alcotest.fail (Gate.unavailable_reason_to_string reason)
 ;;
 
@@ -229,7 +230,8 @@ let ask (call : Gate.request) =
   match Gate.decide_review ~authorize call with
   | Ok (Gate.Deferred { approval_id; reason = Gate.Human_requested; _ }) -> approval_id
   | Ok (Unavailable why) -> Alcotest.fail (Gate.unavailable_reason_to_string why)
-  | Ok (Deferred _ | Allow _) | Error _ -> Alcotest.fail "a human decision was required"
+  | Ok (Deferred _ | Allow _ | Refused _) | Error _ ->
+    Alcotest.fail "a human decision was required"
 ;;
 
 let human_grant (call : Gate.request) approval_id =
@@ -730,7 +732,7 @@ let park (call : Gate.request) =
   match Gate.decide_review ~authorize:(fun ~answer:_ ~approved:_ -> Gate.Ineligible) call with
   | Ok (Gate.Deferred { approval_id; _ }) -> approval_id
   | Ok (Unavailable why) -> Alcotest.fail (Gate.unavailable_reason_to_string why)
-  | Ok (Allow _) | Error _ -> Alcotest.fail "the review needs an answer"
+  | Ok (Allow _ | Refused _) | Error _ -> Alcotest.fail "the review needs an answer"
 ;;
 
 let judge_approves ~base_path id =

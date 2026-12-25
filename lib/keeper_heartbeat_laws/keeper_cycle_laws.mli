@@ -23,12 +23,11 @@ type inputs = { source : wake; paused : bool; reactive_enabled : bool;
 val requested : inputs -> bool
 
 type duty =
-| Inspect_backlog
 | Serve_schedule
 | Serve_carried
 | Resume_lane
 
-val duties : bool -> bool -> bool -> bool -> duty list
+val duties : bool -> bool -> bool -> duty list
 
 type refusal =
 | Reactions_disabled

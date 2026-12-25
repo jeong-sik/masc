@@ -73,33 +73,28 @@ Record inputs := {
 
 Definition requested s := queued_schedule s || observed_schedule s.
 
-(** Inspect_backlog asks the adapter for an actual backlog reason, if any.
-    Resume_lane accompanies a reaction. On the autonomous channel it is
+(** Resume_lane accompanies a reaction. On the autonomous channel it is
     instead the leading reason, followed by the ordinary cycle marker. *)
 Inductive duty :=
-| Inspect_backlog
 | Serve_schedule
 | Serve_carried
 | Resume_lane.
 
-Definition duties (backlog due carry resume : bool) : list duty :=
+Definition duties (due carry resume : bool) : list duty :=
   let tail := if resume then [Resume_lane] else [] in
   let tail := if carry then Serve_carried :: tail else tail in
-  let tail := if due then Serve_schedule :: tail else tail in
-  if backlog then Inspect_backlog :: tail else tail.
+  if due then Serve_schedule :: tail else tail.
 
-Theorem duty_membership backlog due carry resume :
-  let work := duties backlog due carry resume in
-  (In Inspect_backlog work <-> backlog = true) /\
+Theorem duty_membership due carry resume :
+  let work := duties due carry resume in
   (In Serve_schedule work <-> due = true) /\
   (In Serve_carried work <-> carry = true) /\
   (In Resume_lane work <-> resume = true).
-Proof. destruct backlog, due, carry, resume; cbn; intuition congruence. Qed.
+Proof. destruct due, carry, resume; cbn; intuition congruence. Qed.
 
-Theorem duties_distinct backlog due carry resume :
-  NoDup (duties backlog due carry resume).
+Theorem duties_distinct due carry resume : NoDup (duties due carry resume).
 Proof.
-  destruct backlog, due, carry, resume; cbn; repeat constructor; cbn; intuition congruence.
+  destruct due, carry, resume; cbn; repeat constructor; cbn; intuition congruence.
 Qed.
 
 Inductive refusal := Reactions_disabled | Autonomy_disabled | No_boundary.
@@ -115,10 +110,9 @@ Arguments Autonomous {A} _ _.
 Arguments Skip {A} _.
 
 Definition reactive_work s :=
-  duties (at_boundary (source s) && proactive_enabled s)
-    (requested s) (carried s) (deferred (source s)).
+  duties (requested s) (carried s) (deferred (source s)).
 
-Definition autonomous_work s := duties true (requested s) (carried s) false.
+Definition autonomous_work s := duties (requested s) (carried s) false.
 
 Definition authorized s :=
   requested s || deferred (source s) ||
@@ -218,9 +212,9 @@ Proof.
   destruct (decide s rs) as [p|h t xs|d xs|why] eqn:E; cbn [work In].
   - apply paused_iff in E. intuition congruence.
   - apply reaction_iff in E as [P [_ [_ ->]]]. unfold reactive_work.
-    rewrite (proj1 (proj2 (duty_membership _ _ _ _))). tauto.
+    rewrite (proj1 (duty_membership _ _ _)). tauto.
   - apply autonomous_iff in E as [P [_ [_ [_ ->]]]]. unfold autonomous_work.
-    rewrite (proj1 (proj2 (duty_membership _ _ _ _))). tauto.
+    rewrite (proj1 (duty_membership _ _ _)). tauto.
   - apply skip_iff in E as [_ [D _]]. unfold authorized in D.
     rewrite !orb_false_iff in D. intuition congruence.
 Qed.
@@ -231,9 +225,9 @@ Theorem carried_iff s rs :
 Proof.
   destruct (decide s rs) as [p|h t xs|d xs|why] eqn:E; cbn [work In runs]; try intuition congruence.
   - apply reaction_iff in E as [_ [_ [_ ->]]]. unfold reactive_work.
-    rewrite (proj1 (proj2 (proj2 (duty_membership _ _ _ _)))). tauto.
+    rewrite (proj1 (proj2 (duty_membership _ _ _))). tauto.
   - apply autonomous_iff in E as [_ [_ [_ [_ ->]]]]. unfold autonomous_work.
-    rewrite (proj1 (proj2 (proj2 (duty_membership _ _ _ _)))). tauto.
+    rewrite (proj1 (proj2 (duty_membership _ _ _))). tauto.
 Qed.
 
 Theorem suppression_preserves_requested_work s h t :

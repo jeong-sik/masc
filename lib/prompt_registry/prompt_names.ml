@@ -360,8 +360,6 @@ let keeper_world_namespace_state_unclaimed_not_offered =
   "keeper.world.namespace_state.unclaimed_not_offered"
 ;;
 
-let keeper_world_namespace_state_failed = "keeper.world.namespace_state.failed"
-
 let keeper_world_autonomous_trigger_heading = "keeper.world.autonomous_trigger.heading"
 
 let keeper_world_autonomous_trigger_scheduler_scheduled =

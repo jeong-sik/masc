@@ -87,7 +87,7 @@ Proof. cbn. intuition discriminate. Qed.
 
 Theorem suppressing_all_work_mutant :
   let s := K.Build_inputs K.Attention false false false true false false in
-  K.decide s [false] = K.Autonomous false [K.Inspect_backlog; K.Serve_schedule] /\
+  K.decide s [false] = K.Autonomous false [K.Serve_schedule] /\
   K.decide s [false] <> K.Skip K.Reactions_disabled.
 Proof. cbn. intuition discriminate. Qed.
 

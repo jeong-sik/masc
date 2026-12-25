@@ -50,10 +50,6 @@ type turn_reason =
   | Deferred_runtime_lane_pending
   | Scheduled_autonomous_turn
   | Scheduled_automation_due
-  | Task_backlog of
-      { unclaimed : int
-      ; failed : int
-      }
   | Never_started
 
 type skip_reason =

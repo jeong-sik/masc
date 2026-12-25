@@ -691,7 +691,7 @@ let test_completion_observation_survives_tool_reply approved () =
     | Ok (Some event) -> event | Ok None | Error _ -> fail "authority event was not projected" in
   let observation : Keeper_world_observation.world_observation =
     {pending_messages=[];pending_board_events=[event];idle_seconds=0;active_goals=Ok [];
-     unclaimed_task_count=0;claimable_tasks=[];failed_task_count=0;
+     unclaimed_task_count=0;claimable_tasks=[];
      scheduled_automation=Keeper_world_observation.empty_scheduled_automation_observation;
      approval_authority={revision=1;state=Approval_authority_complete;pending=[]};
      backlog_revision=Some 1;running_keeper_fiber_count=0;connected_surfaces=[];

@@ -669,17 +669,12 @@ Active Goals 는 `ordered` 의 맨 앞 절이다(`lib/keeper/keeper_context_laye
 | 오래된 7 + 최신 3 나누기, `claimable_task_newly_added_rows`, OCaml 안의 `"  Newly added (most recent):\n"` | `:1201-1203`, `:1799-1818` | 순서가 최근 것 먼저라 따로 뽑을 필요가 없다. 문장은 OCaml 에 있으면 안 된다 |
 | World State 쪽 claim 순서 정렬 | `lib/keeper/keeper_world_observation_inputs.ml:214-226` | §6.2 의 보여 주는 순서로 바뀐다. `claim_next_r` 의 정렬은 그대로 둔다 |
 | Task 에 이어진 Goal 만 고르는 거르기 `active_goal_summaries_for_task` | `lib/keeper/keeper_unified_prompt.ml:1290-1336`, `.mli:96`, `.mli:169`. 부르는 곳: `lib/keeper/keeper_unified_turn.ml:751`, `lib/dashboard/dashboard_http_keeper_snapshot.ml:163`, `test/test_keeper_goal_phase_projection.ml`(8곳) | §6.4 |
-| `turn_reason.Task_backlog` | `lib/keeper_contract/keeper_world_observation_turn_types.ml:79-82`, `lib/keeper/keeper_world_observation.ml:322`, `:1789-1806` 과 이를 매치하는 곳 | 모든 keepalive 에 붙고 턴 여부를 바꾸지 않는다. backlog 는 Namespace State 에 사실로 남는다 |
-| 위를 지운 뒤 부르는 곳이 없는 `claimable_drives_wake`, `failed_drives_wake`, `actionable_signal_present` | `lib/keeper/keeper_world_observation.ml:1608-1620`, `test/test_keeper_raw_task_signal_wake.ml:30` | [사실] `actionable_signal_present` 는 지금도 lib 안에서 부르는 곳이 없고 이 테스트만 부른다 |
 | `Surface_ref.Webhook`, `Keeper_external_attention.Webhook` | `lib/keeper/surface_ref.ml:24`, `:36`, `:64`, `:110`, `lib/keeper/keeper_external_attention.ml:49`, 매치하는 곳(`keeper_input_speaker.ml:216`, `keeper_counterpart_observation.ml:35`, `:65`, `keeper_chat_operation_payload.ml:179`, `keeper_world_observation_message_scope.ml:370`, `:464`) | 만드는 곳이 없다. 이 RFC 는 GitHub 을 읽기로 받는다 |
 | 저장소 기록의 `keepers` 칸 | `lib/repo_manager/repo_manager_types.mli:29`, `lib/repo_manager/repo_store.ml:25`, `:77`, `:127`, `:505`, `lib/server/server_routes_http_routes_repositories.ml:109`, `:255`, `lib/tui_decode.mli:969` | "어느 Keeper 가 어느 저장소를 보나"가 Keeper 쪽 `watch_repositories` 로 옮겨 간다. [사실] `repo_store.ml:77` 이 이 키를 필수로 읽으므로, 라이브 `repositories.toml` 에서 키를 먼저 빼야 한다. 그래서 이 스택과 떼어 별도 PR 로 한다 |
 | TUI 쪽 webhook 표면 | `bin/masc_tui_keeper_chat_history.ml:35`(자체 variant), `:320`, `:355-357`(`"webhook"` decoder). 테스트: `test/test_tui_chat_surface_mirror.ml:33`, `:44`, `test/test_surface_ref.ml:34`, `test/test_tui_keeper_chat_history.ml:980-984`, `test/keeper_continuation_channel/test_keeper_continuation_channel.ml:65` | 서버 쪽을 지운 뒤 남기면 호환 reader 가 된다 |
 
 `Webhook` 근거: [사실] 라이브 저장소 JSON·JSONL 에 `webhook` 값 0건(tool_calls·logs·raw-traces·tool_blobs·turn-records 제외 검색).
 Telegram RFC-0384 도 webhook 방식을 빼고 있다.
-
-`Task_backlog` 를 지우면 system log 의 `keepalive turn scheduled` 사유에서 `task_backlog` 가 사라진다.
-이 문자열을 세는 대시보드나 스크립트가 있으면 같은 PR 에서 고친다.
 
 RFC-0465 는 대체하지 않는다. 그 RFC 의 서버 읽기와 Keeper 귀속 규칙에 소비자를 더 붙이는 것이다.
 TUI 표시 부분은 열린 #38801 이 이미 다른 RFC 로 넘긴다.
@@ -698,7 +693,7 @@ TUI 표시 부분은 열린 #38801 이 이미 다른 RFC 로 넘긴다.
 | S5 | `keeper_pull_requests_list` 도구 | 도구 결과가 같은 스냅숏의 행과 같다. checkout 없는 Keeper 도 모든 행을 읽는다. `Pulls_failed` 는 실패로 돌아온다 |
 | S6a | Task 행 칸과 보여 주는 순서, 순서와 claim 의 차이를 적는 조각 | fixture backlog: 진행 중 Goal 에 이어진 P3 Task, 오래된 P1, 새 P1, `created_at` 을 못 읽는 Task. 목록 순서가 §6.2 대로다. 같은 fixture 에서 `claim_next_r` 은 오래된 P1 을 고른다(바뀌지 않음). Goal 링크 파일을 못 읽는 fixture 에서 모든 행의 `goals` 가 `"unread"` 이고 Goal 순서가 빠진다 |
 | S6b | Goal 을 모두에게, Goal 진행 줄을 Namespace State 로 | Task 없는 Keeper 의 World State 에 진행 중 Goal 이 나온다 |
-| S7 | §7 의 `Task_backlog`, 쓰지 않게 된 함수, `Webhook`(서버·TUI) 제거 | exhaustive match 가 컴파일을 통과한다. 지운 이름이 lib·bin·test 에서 `rg` 로 0건이다 |
+| S7 | §7 의 `Webhook`(서버·TUI) 제거 | exhaustive match 가 컴파일을 통과한다. 지운 이름이 lib·bin·test 에서 `rg` 로 0건이다 |
 | S8 | (D4 가 켜면) 깨우기 기록 저장소, `Pull_request_changed` 자극, `Own_pull_request_changed_pending` | Keeper K 가 커밋한 PR 이 `Checks_failing` 인 스냅숏 → K 에게 자극 1개와 기록 1개. 같은 스냅숏을 다시 넣으면 0개. 넣기를 `Error` 로 만든 경우 기록이 없고, 다음 스냅숏에서 다시 1개. `Pulls_failed` 사이에 끼어도 기록이 지워지지 않는다. 기록을 남긴 채 재시작하면 0개. head 가 바뀌면 1개. PR 이 목록에서 빠지면 그 기록이 지워진다. 다른 Keeper 에게는 0개 |
 
 S1 → S2 → S4 → S5 는 차례로 의존한다. S3a 와 S3b 는 main 기준으로 따로 가고 S4 앞에 병합된다. S3b 는 S1 이 `masc` 쪽으로 옮긴 `github_slug_of_remote` 를 `Github_slug.t` 를 내도록 바꾸므로 S1 뒤다. `Github_slug` 는 S3b 가 새로 만든다(지금 같은 이름의 모듈은 없다). S6a 와 S6b 는 main 기준으로 따로 간다.

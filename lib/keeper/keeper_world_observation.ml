@@ -344,7 +344,6 @@ type world_observation =
   ; active_goals : (string list, Goal_store.unavailable) result
   ; unclaimed_task_count : int
   ; claimable_tasks : Inputs.claimable_task_identity list
-  ; failed_task_count : int
   ; scheduled_automation : scheduled_automation_observation
   ; approval_authority : approval_authority_observation
   ; backlog_revision : int option
@@ -390,10 +389,6 @@ type turn_reason = Keeper_world_observation_turn_types.turn_reason =
   | Deferred_runtime_lane_pending
   | Scheduled_autonomous_turn
   | Scheduled_automation_due
-  | Task_backlog of
-      { unclaimed : int
-      ; failed : int
-      }
   | Never_started
 
 type skip_reason = Keeper_world_observation_turn_types.skip_reason =
@@ -1707,7 +1702,6 @@ let observe
   in
   let unclaimed_task_count = backlog_snapshot.unclaimed_count in
   let claimable_tasks = backlog_snapshot.claimable_tasks in
-  let failed_task_count = backlog_snapshot.failed_count in
   let backlog_revision = backlog_snapshot.revision in
   let running_keeper_fiber_count = count_running_keeper_fibers ~config in
   let idle_seconds = compute_idle_seconds ~meta in
@@ -1721,7 +1715,6 @@ let observe
   ; active_goals
   ; unclaimed_task_count
   ; claimable_tasks
-  ; failed_task_count
   ; scheduled_automation
   ; approval_authority
   ; backlog_revision
@@ -1751,7 +1744,6 @@ let observe_direct_keeper_msg ~(config : Workspace.config) ~(meta : keeper_meta)
   in
   let unclaimed_task_count = backlog_snapshot.unclaimed_count in
   let claimable_tasks = backlog_snapshot.claimable_tasks in
-  let failed_task_count = backlog_snapshot.failed_count in
   let backlog_revision = backlog_snapshot.revision in
   let approval_authority = read_approval_authority_observation ~config ~meta in
   let surface_presence =
@@ -1763,7 +1755,6 @@ let observe_direct_keeper_msg ~(config : Workspace.config) ~(meta : keeper_meta)
   ; active_goals
   ; unclaimed_task_count
   ; claimable_tasks
-  ; failed_task_count
   ; scheduled_automation
   ; approval_authority
   ; backlog_revision
@@ -1780,12 +1771,6 @@ let observe_direct_keeper_msg ~(config : Workspace.config) ~(meta : keeper_meta)
   ; own_recent_actions = Ok []
   }
 ;;
-
-(* Backlog facts are raw wake observations. Whether and how to act is a model
-   decision after wake; local tool-name or mutation semantics must not suppress
-   a signal before the Keeper can observe it. *)
-let claimable_drives_wake claimable_task_count = claimable_task_count > 0
-let failed_drives_wake failed_task_count = failed_task_count > 0
 
 let has_pending_board_activity (observation : world_observation) =
   List.exists is_board_activity_event observation.pending_board_events
@@ -1852,7 +1837,6 @@ let keeper_cycle_decision
       | Work_event_pending
       | Deferred_runtime_lane_pending
       | Scheduled_autonomous_turn
-      | Task_backlog _
       | Never_started -> false)
   in
   let approval_wakes, approval_carried =
@@ -1939,12 +1923,6 @@ let keeper_cycle_decision
     | Cycle.Serve_schedule -> [ Scheduled_automation_due ]
     | Serve_carried -> carried_reasons ~reacting
     | Resume_lane -> [ Deferred_runtime_lane_pending ]
-    | Inspect_backlog ->
-        let unclaimed = claimable_task_count observation in
-        let failed = observation.failed_task_count in
-        if claimable_drives_wake unclaimed || failed_drives_wake failed
-        then [ Task_backlog { unclaimed; failed } ]
-        else []
   in
   let since_last () =
     if meta.runtime.proactive_rt.last_ts <= 0.0

@@ -254,7 +254,6 @@ let append_decision_record
                   (max 0
                      (observation.unclaimed_task_count
                       - claimable_task_count)) );
-              ("failed_task_count", `Int observation.failed_task_count);
               ( "scheduled_automation_active_count",
                 `Int observation.scheduled_automation.active_count );
               ( "scheduled_automation_due_ready_count",

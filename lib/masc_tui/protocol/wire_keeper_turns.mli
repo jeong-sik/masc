@@ -106,7 +106,6 @@ type start_reason =
   | Start_deferred_runtime_lane_pending
   | Start_scheduled_autonomous_turn
   | Start_scheduled_automation_due
-  | Start_task_backlog
   | Start_unknown of string
 
 val start_reason_of_string : string -> start_reason

@@ -318,7 +318,6 @@ let observed_triggers_of_observation
          that should stop waking on a backlog it has already seen is answered
          by what counts as claimable for it, not by how this fact is named. *)
       singleton_when actionable_backlog "claimable_task";
-      singleton_when (observation.failed_task_count > 0) "failed_task";
       singleton_when
         (observation.scheduled_automation.due_ready_count > 0)
         "scheduled_automation_due_ready";
@@ -339,7 +338,6 @@ let observed_affordances_of_observation
        Keeper_world_observation_message_scope.Scope observation.pending_messages
   then add "message_sweep";
   if claim_backlog_actionable observation then add "task_claim";
-  if observation.failed_task_count > 0 then add "task_audit";
   (* No "task_verify" affordance: a verifier is not a Keeper. Completion
      approval belongs to the completion authority, not to a Keeper tool. *)
   if observation.scheduled_automation.due_ready_count > 0 then

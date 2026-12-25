@@ -218,7 +218,14 @@ let real_program ~cli_path =
 ;;
 
 let with_spawned_client ?(on_context_submission = fun _ -> ()) ~mgr ~clock ~cwd ~account config run =
-  let* cli_path = real_program ~cli_path:config.Runtime_codex_config.cli_path in
+  (* A job waits for a free worker, so the wait has the admission bound that a
+     frame [send] writes has. *)
+  let within_admission wait =
+    with_idle_timeout clock config.Runtime_codex_config.admission_timeout_s wait
+  in
+  let* cli_path =
+    within_admission (fun () -> real_program ~cli_path:config.Runtime_codex_config.cli_path)
+  in
   let* full_boundary =
     match config.Runtime_codex_config.full_shell_boundary with
     | None -> Ok None
@@ -237,6 +244,7 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ~mgr ~clock ~cwd 
   in
   (* Both read and parse the config.toml of the home. *)
   let* home_overrides, environment =
+    within_admission @@ fun () ->
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       let* home_overrides = home_overrides ~account config in
       let* environment = client_environment ?isolated_home:config.Runtime_codex_config.isolated_home account in

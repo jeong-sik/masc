@@ -139,4 +139,6 @@ val validate_process_config : config -> (unit, Runtime_claude_error.error) resul
 
 val find_program : command:string -> (string, Runtime_official_cli_install.path_error) result
 
-val with_program : config -> (config, Runtime_claude_error.error) result
+val with_program : clock:_ Eio.Time.clock -> config -> (config, Runtime_claude_error.error) result
+(** [config] with the path {!find_program} finds. The search waits for a free
+    worker, at most [admission_timeout_s], and then fails with [Timeout]. *)

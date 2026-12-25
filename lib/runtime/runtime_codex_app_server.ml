@@ -593,14 +593,21 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
   let result =
     (* The native tools of a turn reach what the user of
        the server process can read, and a multi-account process allows none
-       (plan D3c). Judged before anything starts. *)
-    match Runtime_account_access.authorize_native_for_account account config.Runtime_codex_config.native with
-    | Error refusal ->
-      Error (Runtime_codex_error.Invalid_config (Runtime_account_access.native_refusal_to_string refusal))
-    | Ok () ->
+       (plan D3c). Judged before anything starts. The look for a person's
+       folder waits for a free worker, so it has the admission bound, which
+       the checks of the input found usable. *)
     match validate_turn_input ~dynamic_tools ~thread ~cwd config ~prompt ~images with
     | Error _ as error -> error
     | Ok protocol_cwd ->
+    match
+      with_idle_timeout clock config.Runtime_codex_config.admission_timeout_s (fun () ->
+        Runtime_account_access.authorize_native_for_account account config.Runtime_codex_config.native)
+    with
+    | exception Idle_timeout seconds ->
+      Error (Runtime_codex_error.Timeout (Runtime_timeout_payload.of_codex ~seconds ~turn_accepted:false))
+    | Error refusal ->
+      Error (Runtime_codex_error.Invalid_config (Runtime_account_access.native_refusal_to_string refusal))
+    | Ok () ->
       (* Eight keepers starting a turn in the same second produced eight
          identical lines with nothing to tell them apart (2026-08-22
          01:36:25Z, seven within one second). The thread is the only identity

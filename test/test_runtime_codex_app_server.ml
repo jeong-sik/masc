@@ -3895,7 +3895,7 @@ let test_sleep_item_is_not_a_tool () =
           | _ -> fail "a sleep was projected as a tool"))
 ;;
 
-let test_worker_encoding_wait_is_bounded () =
+let test_a_wait_for_a_worker_is_bounded () =
   let captured = Filename.temp_file "codex-worker-wait-" ".jsonl" in
   Fun.protect ~finally:(fun () -> Sys.remove captured) (fun () ->
     with_fixture ~capture_path:captured
@@ -3924,14 +3924,15 @@ let test_worker_encoding_wait_is_bounded () =
           (fun () -> Eio.Time.with_timeout_exn clock 10.0 (fun () ->
             Eio.Promise.await started;
             List.iter
-              (fun (name, admission_timeout_s) ->
+              (fun (name, thread, native) ->
+                let admission_timeout_s = 0.3 in
                 let sent = ref 0 in
                 let config =
                   { (Runtime_codex_config.default_config ()) with
-                    cli_path = path; admission_timeout_s }
+                    cli_path = path; admission_timeout_s; native }
                 in
                 let outcome = Runtime_codex_app_server.run_turn
-                    ~thread:(Runtime_codex_config.Persistent Runtime_codex_config.Start)
+                    ~thread
                     ~mgr:(Eio.Stdenv.process_mgr env) ~clock
                     ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
                     ~on_prompt_sent:(fun () -> incr sent)
@@ -3947,7 +3948,14 @@ let test_worker_encoding_wait_is_bounded () =
                 check int (name ^ ": no prompt transmission callback") 0 !sent;
                 check string (name ^ ": no request reached the child") ""
                   (In_channel.with_open_bin captured In_channel.input_all))
-              [ "admission", 0.3 ]));
+              (* The first wait of a turn with native tools is the look for a
+                 person's account folder. A turn without them skips that and
+                 waits for the client's program. *)
+              [ "native tools"
+              , Runtime_codex_config.Persistent Runtime_codex_config.Start
+              , Runtime_native_tools.Native_read
+              ; "no native tools", Runtime_codex_config.Ephemeral, Runtime_native_tools.Native_none
+              ]));
         Eio.Promise.await_exn held))
 ;;
 
@@ -9704,9 +9712,9 @@ let () =
             `Quick
             test_sleep_item_is_not_a_tool
         ; test_case
-            "worker encoding wait shares dispatch bounds"
+            "a busy worker does not hold a turn past admission"
             `Quick
-            test_worker_encoding_wait_is_bounded
+            test_a_wait_for_a_worker_is_bounded
         ; test_case
             "worker rejects invalid developer instructions before writing"
             `Quick

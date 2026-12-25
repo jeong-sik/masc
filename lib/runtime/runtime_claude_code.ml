@@ -646,6 +646,8 @@ let run_spawned ~on_protocol_result ?on_spawned ~authorize_input ~mgr ~clock ~cw
     (* One job: the notations walk .masc/accounts, and the arguments carry the
        output schema and the server set as JSON. *)
     let* argv, environment =
+      with_idle_timeout clock config.Runtime_claude_command.admission_timeout_s
+      @@ fun () ->
       Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
         let prompt_notations =
           Runtime_claude_command.prompt_notations account config.Runtime_claude_command.native
@@ -822,7 +824,13 @@ let validate_turn ?(dynamic_tools = []) ?(session_mode = Runtime_claude_turn.Sta
 ;;
 
 let purge_project ~mgr ~clock ~cwd ~account ~cli_path ~timeout_s ~project =
-  match Runtime_claude_command.find_program ~command:cli_path with
+  match
+    with_idle_timeout clock timeout_s (fun () ->
+      Runtime_claude_command.find_program ~command:cli_path)
+  with
+  | exception Idle_timeout seconds ->
+    Runtime_claude_project_purge.Project_not_purged
+      (Printf.sprintf "no worker looked for claude within the %.0f s budget" seconds)
   | Ok cli_path ->
     Runtime_claude_project_purge.purge_project_with_program ~mgr ~clock ~cwd ~account ~cli_path ~timeout_s ~project
   | Error error ->
@@ -840,15 +848,23 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?reasoning_eff
   let result =
     (* The native tools of a turn reach what the user of
        the server process can read, and a multi-account process allows none
-       (plan D3c). Judged before anything starts. *)
-    let* () =
-      Runtime_account_access.authorize_native_for_account account config.Runtime_claude_command.native
-      |> Result.map_error (fun refusal ->
-        Runtime_claude_error.Invalid_config (Runtime_account_access.native_refusal_to_string refusal))
-    in
+       (plan D3c). Judged before anything starts. The look for a person's
+       folder waits for a free worker, so it has the admission bound, which
+       the checks of the input found usable. *)
     let* () = validate_turn ~dynamic_tools ~session_mode config ~prompt ~images in
+    let* () =
+      match
+        with_idle_timeout clock config.Runtime_claude_command.admission_timeout_s (fun () ->
+          Runtime_account_access.authorize_native_for_account account config.Runtime_claude_command.native)
+      with
+      | exception Idle_timeout seconds ->
+        Error (Runtime_claude_error.Timeout (Runtime_timeout_payload.of_seconds seconds))
+      | Ok () -> Ok ()
+      | Error refusal ->
+        Error (Runtime_claude_error.Invalid_config (Runtime_account_access.native_refusal_to_string refusal))
+    in
     let* _ = Runtime_claude_command.reasoning_args reasoning_effort in
-    let* config = Runtime_claude_command.with_program config in
+    let* config = Runtime_claude_command.with_program ~clock config in
     let* subscription =
       match admitted_subscription with
       | Some subscription -> Ok subscription

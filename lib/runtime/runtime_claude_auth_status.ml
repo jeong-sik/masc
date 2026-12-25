@@ -214,7 +214,7 @@ let read_subscription ~mgr ~cwd ~account config =
 
 let probe_subscription ~mgr ~clock ~cwd ~account config =
   let* () = Runtime_claude_command.validate_process_config config in
-  let* config = Runtime_claude_command.with_program config in
+  let* config = Runtime_claude_command.with_program ~clock config in
   try
     with_idle_timeout clock config.Runtime_claude_command.admission_timeout_s (fun () ->
       read_subscription ~mgr ~cwd ~account config)

@@ -4,14 +4,15 @@ type binding =
 
 type t =
   { keeper_name : string
+  ; whole_when_unbound : string
   ; seed : Agent_core.Types.message list
   ; completed_before : int
   ; replay_prefix : Keeper_replay_prefix.projection
   ; mutable binding : binding
   }
 
-let create ~keeper_name ~seed ~completed_before ~replay_prefix =
-  { keeper_name; seed; completed_before; replay_prefix; binding = Unbound }
+let create ~keeper_name ~whole_when_unbound ~seed ~completed_before ~replay_prefix =
+  { keeper_name; whole_when_unbound; seed; completed_before; replay_prefix; binding = Unbound }
 ;;
 
 let binding_error_to_string = function
@@ -26,7 +27,10 @@ let binding_error_to_string = function
     "completed ToolUse sequence differs from the dispatch request"
 ;;
 
-let bind { keeper_name; seed; completed_before; replay_prefix; binding = _ } messages =
+let bind
+      { keeper_name; whole_when_unbound; seed; completed_before; replay_prefix; binding = _ }
+      messages
+  =
   match
     Keeper_message_measurement.offload_model_input_cpu (fun () ->
       Keeper_model_input_demotion.bind_completed_arguments
@@ -39,7 +43,8 @@ let bind { keeper_name; seed; completed_before; replay_prefix; binding = _ } mes
   | Error error ->
     Log.Keeper.warn
       ~keeper_name
-      "model input kept original tool arguments: %s"
+      "model input kept original %s: %s"
+      whole_when_unbound
       (binding_error_to_string error);
     None
 ;;

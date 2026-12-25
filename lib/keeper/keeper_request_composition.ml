@@ -63,6 +63,7 @@ let finished_arguments (ctx : Keeper_attempt_context.try_provider_ctx) ~markers_
     Some
       (Keeper_finished_arguments.create
          ~keeper_name:ctx.turn.keeper_name
+         ~whole_when_unbound:"tool arguments"
          ~seed
          ~completed_before:end_atom
          ~replay_prefix:ctx.argument_replay_prefix)

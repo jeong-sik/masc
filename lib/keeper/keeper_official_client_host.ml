@@ -843,7 +843,8 @@ let create_argument_source ~base_path ~keeper_name ~seed ~replay_prefix ~turn_st
     Some {base_path;keeper_name;completed_before=end_atom;
           addresses=Keeper_model_input_demotion.create_address_memo ();
           arguments=
-            Keeper_finished_arguments.create ~keeper_name ~seed ~completed_before:end_atom
+            Keeper_finished_arguments.create ~keeper_name
+              ~whole_when_unbound:"tool arguments and results" ~seed ~completed_before:end_atom
               ~replay_prefix:(Keeper_replay_prefix.history_only replay_prefix)}
   | None,(Keeper_carried_front.Turn_boundary _ | Turn_boundary_unknown _)
   | Some _,(Keeper_carried_front.Turn_boundary _ | Turn_boundary_unknown _) -> None

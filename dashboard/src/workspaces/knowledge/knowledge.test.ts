@@ -1016,23 +1016,28 @@ describe('workspaces/knowledge', () => {
   })
 
   it('lists no post of the last filter under one that could not be read', async () => {
+    // Of the Hearth picked below: the feed drops a post of another one by itself.
     const post = gqlBoardPostRow({
-      postId: 'any-hearth', title: 'Post of any hearth', body: 'Body', author: 'sangsu',
-      hearth: null, votes: 1, replyCount: 0, createdAtIso: '2026-11-24T05:00:00Z',
+      postId: 'read-before', title: 'Post read before', body: 'Body', author: 'sangsu',
+      hearth: 'architecture', votes: 1, replyCount: 0, createdAtIso: '2026-11-24T05:00:00Z',
     })
+    // Set, a read of the unreachable Hearth waits for it before it fails.
+    let held: Promise<void> | null = null
+    let unreachableReads = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([{ name: 'architecture', count: 1 }])
       if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
       if (gql?.op === 'BoardTabPostQuery') return gqlBoardPostFound(post, [])
       if (gql?.op === 'BoardTabPostsQuery') {
-        return gql.vars.hearth === 'architecture'
-          ? jsonResponse({ error: 'posts are out of reach' }, 503)
-          : gqlBoardPosts([post])
+        if (gql.vars.hearth !== 'architecture') return gqlBoardPosts([post])
+        unreachableReads += 1
+        await held
+        return jsonResponse({ error: 'posts are out of reach' }, 503)
       }
       return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch
-    const rows = () => [...container.querySelectorAll('.kn-row-btn')].filter((row) => row.textContent?.includes('Post of any hearth'))
+    const rows = () => [...container.querySelectorAll('.kn-row-btn')].filter((row) => row.textContent?.includes('Post read before'))
 
     render(
       html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
@@ -1044,6 +1049,19 @@ describe('workspaces/knowledge', () => {
     await pickHearth('architecture')
     await vi.waitFor(() => { expect(readState()?.textContent).toContain('게시글 조회 불가') }, { timeout: 2000 })
     expect(readState()?.textContent).not.toContain('마지막 조회 결과')
+    expect(rows()).toHaveLength(0)
+
+    // Nor while it is read again, nor once that read fails too.
+    let release = () => {}
+    held = new Promise<void>((resolve) => { release = resolve })
+    const readsBefore = unreachableReads
+    await act(async () => { rereadButton().click() })
+    await vi.waitFor(() => { expect(unreachableReads).toBeGreaterThan(readsBefore) }, { timeout: 2000 })
+    await flushUi(4)
+    expect(rows()).toHaveLength(0)
+    expect(hearthSelect().value).toBe('architecture')
+    release()
+    await vi.waitFor(() => { expect(readState()?.textContent).toContain('게시글 조회 불가') }, { timeout: 2000 })
     expect(rows()).toHaveLength(0)
 
     await pickHearth('')

@@ -943,12 +943,9 @@ export function BoardTab(props: WorkspaceViewProps) {
     boardCacheKeyFor(sortBy, signalOnly, selectedHearth).cacheKey,
   ).value
   const boardLate = useLateRead(boardObs)
-  // While other filters are read for the first time, the posts of the last ones stay. When they cannot be read, only
-  // the list of Hearths stays, to choose another by.
+  // While other filters are read for the first time, the posts of the last ones stay. Once they cannot be read, only
+  // the list of Hearths stays, to choose another by, and reading them again brings no post back.
   const lastBundle = useRef(EMPTY_BOARD_BUNDLE)
-  useLayoutEffect(() => {
-    if (boardObs.kind === 'value') lastBundle.current = boardObs.data
-  }, [boardObs])
   const bundle = useMemo<BoardBundle>(() => {
     if (!canReadBoard) return EMPTY_BOARD_BUNDLE
     if (boardObs.kind === 'value') return boardObs.data
@@ -956,6 +953,9 @@ export function BoardTab(props: WorkspaceViewProps) {
     const { hearths, subBoards } = lastBundle.current
     return { ...EMPTY_BOARD_BUNDLE, hearths, subBoards }
   }, [boardObs, canReadBoard])
+  useLayoutEffect(() => {
+    if (boardObs.kind !== 'loading') lastBundle.current = bundle
+  }, [boardObs, bundle])
 
   // Selection & Detail
   const [selectedPostId, setSelectedPostId] = useState<string | null>(

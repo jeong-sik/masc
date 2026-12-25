@@ -7,6 +7,7 @@ describe('matching the words of a search', () => {
   it('finds words that stand apart and in another order', () => {
     expect(matchesEveryWord('간격 저장소', terms)).toBe(true)
     expect(matchesEveryWord('  github   MEMBER ', terms)).toBe(true)
+    expect(matchesEveryWord('간격, 저장소', terms)).toBe(true)
   })
 
   it('needs every word, and none for an empty search', () => {

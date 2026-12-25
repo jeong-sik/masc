@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { fireEvent, render } from '@testing-library/react'
+import { act, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   authSession,
@@ -10,6 +10,7 @@ import {
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
+import { settingsSearchPath } from '../../routes/paths'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { COPY_CONFIG_KEY_FAILURE_MESSAGE } from './use-copy-config-key'
 import type { WorkspaceInspectPayload } from '../types'
@@ -1062,6 +1063,40 @@ describe('workspaces/settings', () => {
     // A page that holds more than settings is found by its name.
     type(SETTINGS_PAGES.find((page) => page.id === 'prompts')!.title.ko)
     expect(container.querySelector('.set-home-page[data-page="prompts"] button')).not.toBeNull()
+  })
+
+  it('opens on the words an address asks for, until a person types', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => jsonResponse(String(input).startsWith('/api/v1/config/schema')
+      ? { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000, data: SAMPLE_SCHEMA } : {})) as typeof fetch
+    resetRouterForTests(settingsSearchPath('level server'))
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+    const box = () => container.querySelector<HTMLInputElement>('input[aria-label="설정 찾기"]')!
+    const rows = () => [...container.querySelectorAll('[data-field-key]')].map((row) => row.getAttribute('data-field-key'))
+    await vi.waitFor(() => expect(rows()).toEqual(['server.log_level']))
+    expect(box().value).toBe('level server')
+
+    fireEvent.input(box(), { target: { value: 'api_key' } })
+    expect(rows()).toEqual(['typesafeai.api_key'])
+    expect(currentRoute.value.query.q).toBeUndefined()
+
+    // The same words asked for again from the command box are searched again.
+    act(() => { navigate(settingsSearchPath('level server')) })
+    expect(rows()).toEqual(['server.log_level'])
+
+    // The way back leaves the search with its address.
+    act(() => { navigate('/settings') })
+    expect(box().value).toBe('')
+    expect(rows()).not.toEqual(['server.log_level'])
+  })
+
+  it('shows its front page at a search address to a person who may not change settings', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    resetRouterForTests('/settings')
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+    const page = () => container.querySelector('.set-page')!.textContent
+    const front = page()
+    act(() => { navigate(settingsSearchPath('level server')) })
+    expect(page()).toBe(front)
   })
 
   // The settings open on a list of pages with the changed values under each. A changed value opens on its own page with focus

@@ -36,7 +36,7 @@ import {
 import { NAV_TRUNK_COPY, currentUiLang, resolveCopy, tCommon } from '../../lib/copy'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { ROUTE, RUNTIME_TOML_PATH, sharedStoragePath } from '../../routes/paths'
-import { SETTINGS_MEMBER_PAGES } from '../../routes/router'
+import { SETTINGS_MEMBER_PAGES, navigate } from '../../routes/router'
 import { EmptyState, ErrorState, LoadingState } from '../../components/common/feedback-state'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { extractCommandTrigger } from '../../components/primitives/command-search'
@@ -73,7 +73,7 @@ import { useCopyConfigKey } from './use-copy-config-key'
 import { ChangeCards, changeValueText, fieldChanges, ReloadPill } from './settings-change-preview'
 import { SettingsExportPanel } from './settings-export-panel'
 import { SettingsImportPanel } from './settings-import-panel'
-import { SettingsSaveBar, whenASaveApplies, type EditNotice } from './settings-save-bar'
+import { SettingsSaveBar, whenASaveApplies, whenEditsApply, type EditNotice } from './settings-save-bar'
 import { besideSearchOrder, rowShowing } from './settings-search-order'
 import { SettingsHome } from './settings-summary'
 import type { TypedNumber } from './settings-number-input'
@@ -134,9 +134,20 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const pageId = settingsPageOf(props.route)?.id ?? null
 
   // What is typed belongs to the page it was typed on, so another page starts with an empty box.
-  const [search, setSearch] = useState<{ readonly page: SettingsPageId | null; readonly text: string }>({ page: pageId, text: '' })
+  // An address may carry the words of a search. It speaks until a person types, and its words leave with it: the way
+  // back to an address without them clears the box, where typed words stay. Only an admin has the box.
+  const asked = adminLocked ? '' : routeQuery.q ?? ''
+  const [search, setSearch] = useState<{ readonly page: SettingsPageId | null; readonly text: string }>({ page: pageId, text: asked })
+  const [lastAsked, setLastAsked] = useState(asked)
+  if (lastAsked !== asked) {
+    setLastAsked(asked)
+    if (asked !== '' || search.text === lastAsked) setSearch({ page: pageId, text: asked })
+  }
   const searchQuery = search.page === pageId ? search.text : ''
-  const setSearchQuery = (text: string) => setSearch({ page: pageId, text })
+  const setSearchQuery = (text: string) => {
+    setSearch({ page: pageId, text })
+    if (asked !== '') navigate(addressOfPage(pageId ?? HOME_ID), { replace: true })
+  }
   const [showKeyPaths, setShowKeyPaths] = useState<boolean>(false)
   const { copiedKey, copyConfigKey } = useCopyConfigKey()
   // Sections a person opened or closed, by page and section.
@@ -250,9 +261,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     }
     return fieldChanges(allFields, changes)
   }, [staged, allFields])
-  const stagedFields = Object.keys(staged).map((key) => allFields.find((field) => field.full_key === key))
-  const editsApply = stagedFields.some((field) => field?.reload_scope === 'restart_required') ? 'after-restart'
-    : hasInvalidNumber || stagedFields.includes(undefined) ? null : 'on-save'
+  // Null while one of the edits cannot be saved or is no longer a known setting.
+  const editsApply = previewChanges.length === drafts.length ? whenEditsApply(previewChanges) : null
   const errorBanner = !failure?.changes || failure.changes === stagedList ? failure?.message : null
   const stagedCount = stagedList.length
   const dryRunResult = preview && !hasInvalidNumber && preview.changes === stagedList
@@ -728,9 +738,23 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const searching = effectiveSearchQuery !== ''
   const heading = (text: string, shown: boolean) => html`<h2 ref=${shown ? pageHeading : undefined} tabIndex=${-1}>${text}</h2>`
   const pageTitle = heading(activePage?.title ?? HOME_TITLE, !searching)
+  const keyPathToggle = html`
+    <button
+      type="button"
+      className="btn-ghost btn-sm set-key-path-toggle"
+      aria-pressed=${showKeyPaths ? 'true' : 'false'}
+      data-testid="settings-toggle-key-paths"
+      title="각 설정이 runtime.toml에 적히는 이름을 함께 보여 줍니다."
+      onClick=${() => setShowKeyPaths((v) => !v)}
+    >
+      설정 파일의 키 이름 보기
+    </button>
+  `
   // These two put their own actions beside the heading and have a search of their own.
   const ownsHead = pageId === 'repositories' || pageId === 'prompts'
-  const panel = pageId === 'repositories' ? html`<${ReposTab} title=${pageTitle} onInspect=${props.onInspect} />`
+  const panel = pageId === 'repositories' ? html`
+      <${ReposTab} title=${pageTitle} actions=${openFields.length > 0 && !searching && keyPathToggle}
+        onRefresh=${() => loadSchema('manual')} onInspect=${props.onInspect} />`
     : pageId === 'prompts' ? html`<${PromptsTab} title=${pageTitle} />`
       : pageId === 'connectors' ? html`
         <${ConnectorsPanel}
@@ -835,19 +859,10 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
       <div className="set-page" data-page=${pageId ?? HOME_ID}>
         ${(searching || !ownsHead) && html`<div className="set-page-head">
-          ${searching ? heading(`「${effectiveSearchQuery}」${found.isNear ? '에 가까운 것' : ''} ${shownCount}개`, true) : pageTitle}
+          ${searching ? heading(`「${effectiveSearchQuery}」${schemaData === null ? ' 찾기' : `${found.isNear ? '에 가까운 것' : ''} ${shownCount}개`}`, true) : pageTitle}
           ${!adminLocked && (pageId === null || searching || openFields.length > 0) && html`
             <div className="set-page-actions">
-              <button
-                type="button"
-                className="btn-ghost btn-sm set-key-path-toggle"
-                aria-pressed=${showKeyPaths ? 'true' : 'false'}
-                data-testid="settings-toggle-key-paths"
-                title="각 설정이 runtime.toml에 적히는 이름을 함께 보여 줍니다."
-                onClick=${() => setShowKeyPaths((v) => !v)}
-              >
-                설정 파일의 키 이름 보기
-              </button>
+              ${keyPathToggle}
               <${RefreshButton} targetLabel="설정" onRefresh=${() => loadSchema('manual')} />
             </div>
           `}
@@ -869,7 +884,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           <${SettingsHome} pages=${pages} onOpenPage=${selectPage} onOpenField=${openField} showKeyPath=${keyPathsVisible} />
         `}
 
-        ${foundPages.length > 0 && html`
+        ${schemaData !== null && foundPages.length > 0 && html`
           <${SettingsHome} pages=${foundPages} onOpenPage=${selectPage} onOpenField=${openField} />
         `}
 

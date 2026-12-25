@@ -65,10 +65,13 @@ function OldestRead(props: { readonly keys: readonly string[] }) {
 interface ReposTabProps {
   /** The heading of the settings page. The actions sit beside it. */
   readonly title: ReactNode
+  /** What the page adds beside them for the settings under the list, and how it reads those again. */
+  readonly actions?: ReactNode
+  readonly onRefresh?: () => Promise<unknown>
   readonly onInspect: WorkspaceViewProps['onInspect']
 }
 
-export function ReposTab({ title, onInspect }: ReposTabProps) {
+export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps) {
   const session = authSession.value
   const readable = canReadRepos(session)
   const admin = canAdminRepos(session)
@@ -180,6 +183,7 @@ export function ReposTab({ title, onInspect }: ReposTabProps) {
     await Promise.all([
       loadRepos('manual'),
       loadPulls('manual'),
+      onRefresh?.(),
       ...(selectedRepo !== null ? [loadGit(selectedRepo.id, 'manual'), loadActivity(selectedRepo.id, 'manual')] : []),
     ])
   }
@@ -315,6 +319,7 @@ export function ReposTab({ title, onInspect }: ReposTabProps) {
         ${title}
         <div className="rp-head-actions">
           <${OldestRead} keys=${readKeys} />
+          ${actions}
           <${RefreshButton} onRefresh=${refreshAll} />
           ${admin && html`
             <button type="button" className="btn-ghost" disabled=${scanning} onClick=${() => void handleScan()}>

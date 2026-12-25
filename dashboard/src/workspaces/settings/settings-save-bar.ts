@@ -1,6 +1,7 @@
 import { useRef, type MouseEvent, type RefObject } from 'react'
 import type { ConfigFieldSpec } from '../../api/config-schema'
 import { html } from '../../lib/html'
+import { variableAfterSave, type FieldChange } from './settings-change-preview'
 
 /** Something to know about one waiting edit before it is saved. */
 export interface EditNotice {
@@ -20,13 +21,35 @@ export function whenASaveApplies(fields: readonly ConfigFieldSpec[]): string | n
   return scopes.size > 1 ? `따로 적지 않은 설정은 저장하고 ${RESTART}.` : `저장하고 ${RESTART}.`
 }
 
+/** How many of the waiting edits each moment puts to use. */
+export interface EditsApply {
+  readonly onSave: number
+  readonly afterRestart: number
+  /** An environment variable decides these, so the server keeps the value it has. */
+  readonly held: number
+}
+
+export function whenEditsApply(edits: readonly FieldChange[]): EditsApply {
+  const used = edits.filter(({ field, change }) => variableAfterSave(field, change.op === 'remove')?.kind !== 'holds')
+  const afterRestart = used.filter(({ field }) => field.reload_scope === 'restart_required').length
+  return { onSave: used.length - afterRestart, afterRestart, held: edits.length - used.length }
+}
+
+function sayWhenEditsApply({ onSave, afterRestart, held }: EditsApply): string {
+  if (onSave + afterRestart === 0) return '환경변수가 정하는 설정이라 저장해도 서버는 지금 값을 씁니다'
+  const used = afterRestart === 0 ? '저장하면 적용됩니다'
+    : onSave === 0 ? `저장하고 ${RESTART}`
+      : `저장하면 ${onSave}개가 바로 적용되고, ${afterRestart}개는 ${RESTART}`
+  return held === 0 ? used : `${used} · ${held}개는 환경변수가 정해서 그대로입니다`
+}
+
 interface SaveBarProps {
   /** Unsaved edits, including ones that do not parse yet. */
   readonly count: number
   /** What the bar says while nothing is edited. Null where the page has no field to edit, or saves above them on its own. */
   readonly resting: string | null
   /** When the waiting edits are used. Null while one of them cannot be saved or is no longer a known setting. */
-  readonly applies: 'on-save' | 'after-restart' | null
+  readonly applies: EditsApply | null
   readonly notices: readonly EditNotice[]
   /** Drops the edit a notice is about. */
   readonly onDrop: (fullKey: string) => void
@@ -62,7 +85,7 @@ export function SettingsSaveBar({
   return html`
     <div className="set-save-bar" role="region" aria-label="설정 저장" data-edited=${count > 0 ? 'true' : undefined} data-testid="settings-save-bar">
       <span className="set-save-bar-text">${count > 0
-        ? `저장하지 않은 변경 ${count}개${applies === 'after-restart' ? ` · 저장하고 ${RESTART}` : applies === 'on-save' ? ' · 저장하면 적용됩니다' : ''}`
+        ? `저장하지 않은 변경 ${count}개${applies === null ? '' : ` · ${sayWhenEditsApply(applies)}`}`
         : resting}</span>
       ${notices.length > 0 ? html`
         <ul className="set-save-bar-notices" aria-label="저장하기 전에 볼 것">

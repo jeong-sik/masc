@@ -858,21 +858,29 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                Knowledge_memory_store.memory_os_internals_for ~keeper model.knowledge
              with
              | Observed.Value { data; _ } ->
+                 (* What MASC stored. A client that compacts its own
+                    conversation leaves no record here, so an empty store does
+                    not say that nothing was ever compacted. *)
                  let compaction =
-                   if data.compaction.present then
-                     let covers =
-                       match data.compaction.covers_through_turn with
-                       | Some turn -> " → " ^ turn
-                       | None -> ""
-                     in
-                     say
-                       ~ko:
-                         (Printf.sprintf "압축 %d회%s"
-                            data.compaction.epoch_count covers)
-                       ~en:
-                         (Printf.sprintf "Compacted %d times%s"
-                            data.compaction.epoch_count covers)
-                   else say ~ko:"압축 없음" ~en:"Never compacted"
+                   match data.compaction.read_error with
+                   | Some (_ : string) ->
+                       say ~ko:"압축 기록 미확인" ~en:"Compaction records unread"
+                   | None when data.compaction.present ->
+                       let covers =
+                         match data.compaction.covers_through_turn with
+                         | Some turn -> " → " ^ turn
+                         | None -> ""
+                       in
+                       say
+                         ~ko:
+                           (Printf.sprintf "저장된 압축 기록 %d건%s"
+                              data.compaction.epoch_count covers)
+                         ~en:
+                           (Printf.sprintf "Stored compaction records: %d%s"
+                              data.compaction.epoch_count covers)
+                   | None ->
+                       say ~ko:"저장된 압축 기록 없음"
+                         ~en:"No stored compaction record"
                  in
                  let reset_age =
                    match
@@ -884,15 +892,21 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                    | Some age -> say ~ko:(" · 최근 " ^ age ^ " 전") ~en:(" · last " ^ age ^ " ago")
                    | None -> ""
                  in
-                 put_body_line ~style:struct_st
-                   (Printf.sprintf "%s%s%s" compaction Typography.sep_dot
-                      (say
+                 let resets =
+                   match data.canonical_turns.read_error with
+                   | Some (_ : string) ->
+                       say ~ko:"이력 초기화 미확인" ~en:"History resets unread"
+                   | None ->
+                       say
                          ~ko:
                            (Printf.sprintf "이력 초기화 %d회%s"
                               data.canonical_turns.history_resets_count reset_age)
                          ~en:
                            (Printf.sprintf "History resets %d%s"
-                              data.canonical_turns.history_resets_count reset_age)))
+                              data.canonical_turns.history_resets_count reset_age)
+                 in
+                 put_body_line ~style:struct_st
+                   (Printf.sprintf "%s%s%s" compaction Typography.sep_dot resets)
              | Observed.Failed { reason; _ } ->
                  put_body_line ~style:crit_st
                    (say ~ko:("압축 기록 조회 실패: " ^ reason)

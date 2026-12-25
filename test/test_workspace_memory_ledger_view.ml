@@ -353,6 +353,30 @@ let test_world_exact_history_uses_public_visibility_at_write_and_read () = with_
   Alcotest.(check bool) "current public visibility cannot prove the private-era captures" true
     (World_store.read_fact_histories_for_reply ~base_path captures |> require_world = [None; None]))
 
+(* The owner in a stored scope was a Keeper's name when the row was written.
+   The rule for those names has refused more of them since. *)
+let test_a_private_fact_of_a_refused_name_fails_no_read () = with_base (fun base_path ->
+  let write ~scope now claim =
+    let fact_id = World.fact_id_of_claim ~scope:(World.scope_of_string scope |> require) ~claim in
+    world_write ~base_path ~fact_id ~scope ~now ~actor:"writer" claim in
+  let shared = write ~scope:"workspace" 1. "what everybody may read" in
+  let own = write ~scope:"keeper:writer" 2. "what one Keeper may read" in
+  let refused = "keeper:docker" in
+  Alcotest.(check bool) "no new fact names this owner" true
+    (Result.is_error (World.scope_of_string refused));
+  change_history_fixture ~base_path
+    (Printf.sprintf "UPDATE world_facts SET scope = '%s' WHERE fact_id = '%s';" refused own.fact_id);
+  let facts = World_store.list_facts ~base_path () |> require_world in
+  let ids keep = List.filter_map (fun (fact : World.world_fact) ->
+    if keep fact.scope then Some fact.fact_id else None) facts in
+  Alcotest.(check (list string)) "the shared fact is read and shared" [ shared.fact_id ]
+    (ids (fun scope -> not (World.is_private_scope scope)));
+  Alcotest.(check (list string)) "the other stays private" [ own.fact_id ]
+    (ids World.is_private_scope);
+  Alcotest.(check bool) "the check before an upgrade refuses no row" true
+    (List.for_all (fun (_, verdict) -> Result.is_ok verdict)
+       (World_store.validate_rows ~base_path |> require_world)))
+
 let test_world_update_and_history_share_one_transaction () = with_base (fun base_path ->
   let scope = "workspace" and claim = "committed observation" in
   let fact_id =
@@ -857,6 +881,8 @@ let () = Alcotest.run "workspace memory ledger view"
         test_world_exact_history_migrates_and_outlives_feed;
       Alcotest.test_case "World history observes event-time and current visibility" `Quick
         test_world_exact_history_uses_public_visibility_at_write_and_read;
+      Alcotest.test_case "a private fact of a refused name fails no read" `Quick
+        test_a_private_fact_of_a_refused_name_fails_no_read;
       Alcotest.test_case "World fact and history roll back together" `Quick
         test_world_update_and_history_share_one_transaction;
       Alcotest.test_case "bounded World history retains endpoints and typed writers" `Quick

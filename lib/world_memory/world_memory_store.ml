@@ -688,7 +688,7 @@ let decode_fact_row stmt =
   let created_seq = Sqlite3.column_int stmt 8 in
   let updated_seq = Sqlite3.column_int stmt 9 in
   let* scope =
-    scope_of_string scope_raw |> Result.map_error (fun e -> Invalid_state e)
+    scope_of_stored scope_raw |> Result.map_error (fun e -> Invalid_state e)
   in
   let* category =
     match Types.category_of_string cat_raw with
@@ -1004,7 +1004,7 @@ let search_fts ~base_path ~query ~limit =
                unreadable private scope into search results. *)
             (match entry_type with
              | Fts_world_fact ->
-                 (match scope_of_string title with
+                 (match scope_of_stored title with
                   | Ok scope -> is_private_scope scope
                   | Error _ -> true)
              | Fts_indexed _ -> false)
@@ -1722,14 +1722,14 @@ let archived_fact_history_rows db ~has_sources (capture : captured_fact_version)
     (fun stmt ->
       let scope_raw = Sqlite3.column_text stmt 3 in
       let* scope =
-        scope_of_string scope_raw |> Result.map_error (fun e -> Invalid_state e)
+        scope_of_stored scope_raw |> Result.map_error (fun e -> Invalid_state e)
       in
       let* previous_scope_raw = optional_history_text stmt 4 in
       let* previous_scope =
         match previous_scope_raw with
         | None -> Ok None
         | Some raw ->
-            (match scope_of_string raw with
+            (match scope_of_stored raw with
              | Ok decoded -> Ok (Some decoded)
              | Error e -> Error (Invalid_state e))
       in
@@ -1853,7 +1853,7 @@ let promotion_writer_on_db db ~can_read_source ~coordinates =
     coordinates
     (fun stmt ->
        let* scope =
-         scope_of_string (Sqlite3.column_text stmt 0)
+         scope_of_stored (Sqlite3.column_text stmt 0)
          |> Result.map_error (fun e -> Invalid_state e)
        in
        let* previous_scope_raw = optional_history_text stmt 1 in
@@ -1861,7 +1861,7 @@ let promotion_writer_on_db db ~can_read_source ~coordinates =
          match previous_scope_raw with
          | None -> Ok None
          | Some raw ->
-             (match scope_of_string raw with
+             (match scope_of_stored raw with
               | Ok decoded -> Ok (Some decoded)
               | Error e -> Error (Invalid_state e))
        in

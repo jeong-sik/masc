@@ -4,8 +4,8 @@ type t =
   | Not_set_up of string
   | Services_failed of string
 
-let of_transcription_error (error : Voice_probe.transcription_error) =
-  let reason = Voice_probe.transcription_error_to_string error in
+let of_transcription_error (error : Voice_bridge.transcription_error) =
+  let reason = Voice_bridge.transcription_error_to_string error in
   match error with
   | Configuration_invalid _ | Not_configured | Stt_not_configured | No_enabled_endpoints ->
     Not_set_up reason

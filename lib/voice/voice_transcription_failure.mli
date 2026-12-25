@@ -10,7 +10,7 @@ type t =
       (** Every enabled service was asked and failed. A service may have
           received the recording. *)
 
-val of_transcription_error : Voice_probe.transcription_error -> t
+val of_transcription_error : Voice_bridge.transcription_error -> t
 
 val code : t -> string
 (** The single ASCII token that names the case. *)

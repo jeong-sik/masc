@@ -12,10 +12,20 @@ type t = offered Names.t
 
 let empty = Names.empty
 
-let use_of (tool : Keeper_identity_tools.offered_tool) =
-  if List.exists (String.equal tool.remote_name) tool.provider.read_tools
+let declared_use (provider : Keeper_oauth_provider.t) ~remote_name =
+  if List.exists (String.equal remote_name) provider.read_tools
   then Declared_read
   else Undeclared
+;;
+
+let use_of (tool : Keeper_identity_tools.offered_tool) =
+  declared_use tool.provider ~remote_name:tool.remote_name
+;;
+
+(* As [Tool_identity_resource]: a query the model chose goes to the service. *)
+let effect_kind = function
+  | Declared_read -> Outside_text_laws.Sends_to_network
+  | Undeclared -> Outside_text_laws.Writes_outside
 ;;
 
 let of_tools ~descriptors tools =

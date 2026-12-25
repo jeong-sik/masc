@@ -940,6 +940,7 @@ let handle_tool_execute_typed
         let gate_request : Keeper_gate.request =
           { keeper_name = meta.name
           ; operation = gate_operation
+          ; effect_kind = Keeper_tool_effect_vocabulary.runs_command
           ; input = gate_input
           ; call_summary = Keeper_tool_execute_input.typed_input_call_summary input
           ; base_path = config.base_path

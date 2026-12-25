@@ -64,6 +64,7 @@ let request ~base_path ~keeper_name ~input : Gate.request =
   { keeper_name
   ; base_path
   ; operation = Gate.tool_execute_gate_operation
+  ; effect_kind = Outside_text_laws.Runs_code
   ; input
   ; call_summary = None
   ; causal_context = None

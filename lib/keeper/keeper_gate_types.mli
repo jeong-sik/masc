@@ -9,6 +9,11 @@ type causal_context =
 type request =
   { keeper_name : string
   ; operation : string
+  ; effect_kind : Outside_text_laws.effect_kind
+      (** What this call does, stated by its producer as {!Keeper_tool_effect}
+          reads the same call. [operation] alone does not say it: a post to the
+          conversation in hand and a post to another channel are both
+          {!connector_post_gate_operation}. *)
   ; input : Yojson.Safe.t
   ; call_summary : string option
       (** The one line this call is about, stated by the producer from its

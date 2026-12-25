@@ -7,6 +7,7 @@ type causal_context =
 type request =
   { keeper_name : string
   ; operation : string
+  ; effect_kind : Outside_text_laws.effect_kind
   ; input : Yojson.Safe.t
   ; call_summary : string option
   ; base_path : string

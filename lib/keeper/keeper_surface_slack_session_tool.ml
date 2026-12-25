@@ -67,6 +67,10 @@ let replay_connector_slack_session_impl
       ~effect_disposition
       (Keeper_surface_post.error_json message)
   in
+  let conversation =
+    Keeper_surface_post.To_slack
+      { channel_id = control.channel_id; thread_ts = Some control.thread_ts; blocks = None }
+  in
   Keeper_external_gate.with_prepared_gate_execution
     ~config
     ~meta
@@ -74,6 +78,7 @@ let replay_connector_slack_session_impl
     ?gate_context
     ?gate_grant
     ~operation:Keeper_gate.connector_slack_session_gate_operation
+    ~effect_kind:(Keeper_tool_effect.post_effect ~continuation:continuation_channel conversation)
     ~input:(Keeper_surface_slack_session.gate_input control)
     ~call_summary:(Some (Keeper_surface_slack_session.call_summary control))
   @@ fun () ->
@@ -90,12 +95,7 @@ let replay_connector_slack_session_impl
     | Keeper_surface_slack_session.Close -> Ok ()
     | Keeper_surface_slack_session.Rename { title } ->
       Keeper_surface_answer_cable.release_text ~release_post
-        (Keeper_surface_answer_cable.conversation_in_hand ~continuation_channel
-           (Keeper_surface_post.To_slack
-              { channel_id = control.channel_id
-              ; thread_ts = Some control.thread_ts
-              ; blocks = None
-              }))
+        (Keeper_surface_answer_cable.conversation_in_hand ~continuation_channel conversation)
         ~text:title ~parts:[]
   in
   fun (_ : Keeper_gate.authorization_source) ->

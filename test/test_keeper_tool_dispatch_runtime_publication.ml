@@ -1515,6 +1515,7 @@ let test_native_filesystem_approval_preserves_producer_boundary () =
       match Masc.Keeper_gate.decide ~keeper_always_allow:false
         { keeper_name = meta.Masc.Keeper_meta_contract.name
         ; operation = Masc.Keeper_gate.filesystem_write_gate_operation
+        ; effect_kind = Outside_text_laws.Persists
         ; input = `Assoc ["path", `String outside]
         ; call_summary = Some "test external filesystem authorization"
         ; sandbox_profile = None; base_path = config.base_path
@@ -1858,6 +1859,7 @@ let test_binary_write_reference_survives_replay () =
      | Ok _ -> () | Error detail -> fail detail);
     let approval_id = match Masc.Keeper_gate.decide ~keeper_always_allow:false
         {keeper_name=meta.name; operation=Masc.Keeper_gate.filesystem_write_gate_operation;
+         effect_kind=Outside_text_laws.Persists;
          input; call_summary=Some "binary artifact replay"; sandbox_profile=None;
          base_path=config.base_path; causal_context=None; task_id=None; continuation_channel=None} with
       | Masc.Keeper_gate.Deferred {approval_id; _} -> approval_id

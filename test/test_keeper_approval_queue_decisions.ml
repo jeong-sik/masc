@@ -388,7 +388,8 @@ let test_expired_rule_reapproval_reaches_gate_and_http_readback () =
         | Error reason -> Alcotest.fail reason);
        let input = `Assoc [ "target", `String "renewed-document" ] in
        let request : Gate.request =
-         { keeper_name; operation = "external-effect"; call_summary = None; input; base_path
+         { keeper_name; operation = "external-effect"
+         ; effect_kind = Outside_text_laws.Writes_outside; call_summary = None; input; base_path
          ; sandbox_profile = None; causal_context = None; task_id = None
          ; continuation_channel = None }
        in
@@ -675,6 +676,7 @@ let test_cycle_grant_uses_exact_effect_and_is_consumed_once () =
        let request ~input ~task_id ~goal_ids : Gate.request =
          { keeper_name
          ; operation = "external-effect"
+         ; effect_kind = Outside_text_laws.Writes_outside
          ; call_summary = None
          ; input
          ; base_path
@@ -854,6 +856,7 @@ let test_default_auto_judge_defers_without_blocking () =
        let request : Gate.request =
          { keeper_name
          ; operation = "external-effect"
+         ; effect_kind = Outside_text_laws.Writes_outside
          ; call_summary = None
          ; input = `Assoc [ "target", `String "auto-judge" ]
          ; base_path
@@ -928,6 +931,7 @@ let test_unavailable_cycle_grant_never_falls_through () =
        let request : Gate.request =
          { keeper_name
          ; operation = "external-effect"
+         ; effect_kind = Outside_text_laws.Writes_outside
          ; call_summary = None
          ; input
          ; base_path

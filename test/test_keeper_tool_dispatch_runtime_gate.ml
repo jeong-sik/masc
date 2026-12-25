@@ -136,7 +136,7 @@ let test_direct_gate_current_history_resume ?(handed_over_by=The_reconciliation)
       let one_shot = Option.is_some one_shot in
       let operation = if human_review then Masc.Keeper_gate.(scoped_review_operation Person_only) else "unreplayed_operation" in
       let one_shot_request : Masc.Keeper_gate.request =
-        {keeper_name; operation; call_summary=None;
+        {keeper_name; operation; effect_kind=Outside_text_laws.Writes_outside; call_summary=None;
          input=`Assoc ["message", `String "Exact one-shot input"];
          base_path; sandbox_profile=None; causal_context=None; task_id=None;
          continuation_channel=None} in

@@ -170,6 +170,12 @@ let network_read_gate_input = function
   | Replay_web_fetch args -> `Assoc [ "capability", `String "web_fetch"; "input", args ]
 ;;
 
+let network_read_effect = function
+  | Replay_web_search (_ : Yojson.Safe.t) ->
+    Keeper_tool_effect_vocabulary.(kind web_search)
+  | Replay_web_fetch (_ : Yojson.Safe.t) -> Keeper_tool_effect_vocabulary.(kind web_fetch)
+;;
+
 let handle_web_search_with_outcome
       ~config
       ~(meta : keeper_meta)
@@ -187,6 +193,7 @@ let handle_web_search_with_outcome
     ?gate_context
     ?gate_grant
     ~operation:network_read_gate_operation
+    ~effect_kind:(network_read_effect replay)
     ~input:(network_read_gate_input replay)
     ~call_summary:(network_read_call_summary replay)
   @@ fun _ ->
@@ -221,6 +228,7 @@ let handle_web_fetch_with_outcome
     ?gate_context
     ?gate_grant
     ~operation:network_read_gate_operation
+    ~effect_kind:(network_read_effect replay)
     ~input:(network_read_gate_input replay)
     ~call_summary:(network_read_call_summary replay)
   @@ fun _ ->
@@ -388,6 +396,7 @@ let handle_voice_with_outcome
       ?gate_context
       ?gate_grant
       ~operation
+      ~effect_kind:Keeper_tool_effect_vocabulary.(kind (voice name))
       ~input
       ~call_summary
       (fun _ -> continue ())
@@ -686,6 +695,7 @@ let code_query_authorize
     ?gate_context
     ?gate_grant
     ~operation:Keeper_gate.code_query_gate_operation
+    ~effect_kind:Keeper_tool_effect_vocabulary.queries_code
     ~input
     ~call_summary
     (fun _ -> continue ())
@@ -940,6 +950,7 @@ let handle_masc_keeper_with_outcome
       ?gate_context
       ?gate_grant
       ~operation
+      ~effect_kind:Keeper_tool_effect_vocabulary.(kind (keeper operation))
       ~input
       ~call_summary:None
       continue

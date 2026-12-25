@@ -17,12 +17,26 @@ type t =
 
 let known effect_kind writers = Known { effect_kind = Before_call effect_kind; writers }
 
+let kind = function
+  | Known { effect_kind = Before_call kind; writers = (_ : Outside_text_writer.identity list known) } ->
+    kind
+  | Known { effect_kind = At_handler; writers = (_ : Outside_text_writer.identity list known) }
+  | Unresolved ->
+    L.tool_effect L.Unresolved
+;;
+
 (* Whose text a result brings in, when the call alone tells. [unknown] is a
    row someone else wrote that keeps no record of its writer's session: a
    Board post, a Task, a memory, a wiki page (§3.5). *)
 let nothing = Before_call []
 let unknown = Before_call [ L.Unknown_writer ]
 let workspace_files = Before_call [ L.Workspace ]
+
+let runs_command = L.Runs_code
+let queries_code = L.Runs_code
+let writes_file = L.Persists
+let starts_thread = L.Posts_elsewhere
+let reads_image = L.Within
 
 let of_name parse classify name =
   match parse name with
@@ -193,8 +207,8 @@ let voice =
 
 let image_read input =
   match Keeper_image_source.sandbox_path input with
-  | Some (_ : string) -> known L.Within workspace_files
-  | None -> known L.Within unknown
+  | Some (_ : string) -> known reads_image workspace_files
+  | None -> known reads_image unknown
 ;;
 
 let web_search = known L.Sends_to_network At_handler

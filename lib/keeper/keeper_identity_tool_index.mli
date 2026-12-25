@@ -15,6 +15,9 @@ type offered =
   | Addon_export of Lane_addon_tool_export.t
       (** What a call does is {!Lane_addon_tool_export.effect_kind}. *)
 
+val declared_use : Keeper_oauth_provider.t -> remote_name:string -> use
+val effect_kind : use -> Outside_text_laws.effect_kind
+
 val empty : t
 val of_tools :
   descriptors:Keeper_tool_descriptor.t list ->

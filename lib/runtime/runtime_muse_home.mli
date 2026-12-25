@@ -27,15 +27,18 @@
     of runtime.toml's [official_clients.muse_permission_profile]
     ({!settings}). *)
 
+val operator_settings_folder : env:string array -> (string, string) result
+(** The folder that holds the operator's [auth.json]: [$XDG_CONFIG_HOME/muse]
+    when [XDG_CONFIG_HOME] is an absolute path, else [$HOME/.config/muse].
+    [Error] when neither variable is an absolute path. Reads no file. *)
+
 type sign_in
 (** Where the operator's sign-in lives, read from the server's environment. *)
 
 val operator_sign_in : env:string array -> (sign_in, string) result
-(** The operator's settings folder is [$XDG_CONFIG_HOME/muse] when
-    [XDG_CONFIG_HOME] is an absolute path, else [$HOME/.config/muse]. Their
-    login keychain is [$HOME/Library/Keychains/login.keychain-db] when that is
-    a file; otherwise the host gets no keychain link. [Error] when neither
-    variable is an absolute path. *)
+(** {!operator_settings_folder}, and the operator's login keychain:
+    [$HOME/Library/Keychains/login.keychain-db] when that is a file; otherwise
+    the host gets no keychain link. *)
 
 val links : sign_in -> (string * string) list
 (** Each link {!prepare} places, as (path under the host's [HOME], target):

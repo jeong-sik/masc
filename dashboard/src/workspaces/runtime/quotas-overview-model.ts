@@ -40,6 +40,8 @@ export type OfficialClientFamily =
   | { readonly kind: 'acp_antigravity'; readonly poolId: 'client:acp:antigravity'; readonly title: 'Antigravity ACP' }
   | { readonly kind: 'acp_kimi_code'; readonly poolId: 'client:acp:kimi_code'; readonly title: 'Kimi Code ACP' }
   | { readonly kind: 'acp_mistral_vibe'; readonly poolId: 'client:acp:mistral_vibe'; readonly title: 'Mistral Vibe' }
+  | { readonly kind: 'acp_muse_code'; readonly poolId: 'client:acp:muse_code'; readonly title: 'Muse Code' }
+  | { readonly kind: 'acp_grok_build'; readonly poolId: 'client:acp:grok_build'; readonly title: 'Grok Build' }
   | { readonly kind: 'other_client'; readonly poolId: string; readonly title: string }
 
 /** Exact wire decoding of `Runtime_quota_window.Source_official_client_home.client`.
@@ -59,6 +61,10 @@ export function parseOfficialClient(rawClient: string): OfficialClientFamily {
       return { kind: 'acp_kimi_code', poolId: 'client:acp:kimi_code', title: 'Kimi Code ACP' }
     case 'acp:mistral_vibe':
       return { kind: 'acp_mistral_vibe', poolId: 'client:acp:mistral_vibe', title: 'Mistral Vibe' }
+    case 'acp:muse_code':
+      return { kind: 'acp_muse_code', poolId: 'client:acp:muse_code', title: 'Muse Code' }
+    case 'acp:grok_build':
+      return { kind: 'acp_grok_build', poolId: 'client:acp:grok_build', title: 'Grok Build' }
     default:
       return trimmed.length > 0
         ? { kind: 'other_client', poolId: `client:${trimmed}`, title: trimmed }

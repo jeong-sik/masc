@@ -400,10 +400,10 @@ let sign_in_in_mac_keychain = function
     (match client with
      (* Antigravity also gets a copy of its sign-in file when there is one.
         Which of the two it reads first is not established. *)
-     | Claude_code_client | Acp_client (Mistral_vibe | Antigravity) -> true
-     (* Codex reads [auth.json] in its home, and Kimi Code the [credentials]
-        and [oauth] folders in its own. The other two have no home scope. *)
-     | Codex_client | Acp_client (Kimi_code | Muse_code | Grok_build) -> false)
+     | Claude_code_client | Acp_client (Mistral_vibe | Antigravity | Muse_code) -> true
+     (* Codex reads [auth.json] in its home, Kimi Code the [credentials] and
+        [oauth] folders in its own, and Grok Build its sign-in file. *)
+     | Codex_client | Acp_client (Kimi_code | Grok_build) -> false)
   | Provider_row _ | Credential_env _ | Credential_file _ | Person_api_key _ -> false
 ;;
 
@@ -473,7 +473,14 @@ let scope_of_acp_client ~driver ~strip_env =
       Option.map
         (fun home -> Filename.concat home ".gemini/antigravity-cli")
         (Env_config_core.raw_value_opt "HOME")
-    | Runtime_acp_driver.Muse_code | Runtime_acp_driver.Grok_build -> None
+    (* A host of these two finds its sign-in from the server's own
+       environment: the one it starts with has the GROK_ names stripped. *)
+    | Runtime_acp_driver.Muse_code ->
+      Result.to_option (Runtime_muse_home.operator_settings_folder ~env:(Unix.environment ()))
+    | Runtime_acp_driver.Grok_build ->
+      Runtime_acp_host_command.operator_grok_auth_path ~env:(Unix.environment ())
+      |> Result.map Filename.dirname
+      |> Result.to_option
   in
   match Option.bind home_opt (fun p -> Result.to_option (Runtime_account_home.of_string p)) with
   | Some home -> intern (Official_client_home (client, home))

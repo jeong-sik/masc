@@ -244,9 +244,9 @@ val official_client_home : scope -> string option
 
 val sign_in_in_mac_keychain : scope -> bool
 (** Whether [scope] is an official client that keeps its sign-in in the Mac's
-    keychain, which a process outside the open Mac login cannot read. Codex
-    keeps its sign-in in a file, so its refusal is about the account. A client
-    whose store is not established answers [false]. *)
+    keychain, which a process outside the open Mac login cannot read. Codex,
+    Kimi Code and Grok Build keep theirs in a file, so their refusal is about
+    the account. *)
 
 (** Where a scope's credential lives, for the admin account read. It names a
     reference (a row id, an environment variable, a file, a client home),
@@ -294,7 +294,9 @@ val scope_of_acp_client : driver:Runtime_acp_driver.driver -> strip_env:string l
     credentials live in the host OS keyring (e.g. Mistral Vibe [vibe-acp])
     rather than an explicit credential file or isolated account home. For
     Kimi Code and Mistral Vibe it names the folder a host started without the
-    variables of [strip_env] signs in from ({!Runtime_acp_home.folder}). *)
+    variables of [strip_env] signs in from ({!Runtime_acp_home.folder}); for
+    Muse Code and Grok Build the folder of the operator's sign-in, which their
+    hosts find from the server's own environment. *)
 (** Official-client quota identity is the selected CLI home, not the provider
     row id. Two rows selecting the same home share observations; selecting a
     different home under the same row id does not reuse prior observations.

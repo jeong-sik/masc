@@ -56,6 +56,14 @@ export function wordDots(text: string, size: number, font: FontOf): Pressed {
   return made
 }
 
+const gapOf = (w: number): number => Math.max(2, Math.round(w * 0.22))
+const colonOf = (thick: number): number => Math.max(2, thick - 1)
+
+/** How wide digits of this size are. */
+export function digitsWide(text: string, w: number, thick: number): number {
+  return [...text].reduce((all, letter) => all + (letter === ':' ? colonOf(thick) : w) + gapOf(w), -gapOf(w))
+}
+
 const SEGMENTS: Readonly<Record<string, string>> = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgedc', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg', '-': 'g' }
 const segments = new Map<string, readonly (readonly [string, number, number])[]>()
 
@@ -92,10 +100,10 @@ export function dotsOf(across: number, down: number): Dots {
       return w
     },
     digits(text, x, y, w, h, thick) {
-      const all = segmentDots(w, h, thick), gap = Math.max(2, Math.round(w * 0.22))
+      const all = segmentDots(w, h, thick), gap = gapOf(w)
       let at = x
       for (const letter of text) {
-        if (letter === ':') { const q = Math.max(2, thick - 1); for (const v of [0.28, 0.64]) for (let i = 0; i < q * q; i++) put(at + i % q, y + Math.round(h * v) + Math.floor(i / q)); at += q + gap; continue }
+        if (letter === ':') { const q = colonOf(thick); for (const v of [0.28, 0.64]) for (let i = 0; i < q * q; i++) put(at + i % q, y + Math.round(h * v) + Math.floor(i / q)); at += q + gap; continue }
         const lit = SEGMENTS[letter] ?? ''
         for (const [name, i, j] of all) put(at + i, y + j, lit.includes(name) ? 'ink' : 'ghost')
         at += w + gap

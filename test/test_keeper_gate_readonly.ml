@@ -82,12 +82,12 @@ let test_observation_table_is_fully_read () =
   passes "git branch listing" [ "git"; "branch"; "-a" ];
   requires_observation "git rev-list count against upstream"
     [ "git"; "-C"; "clone-probe"; "rev-list"; "--count"; "HEAD..origin/main" ];
-  passes "git merge-base" [ "git"; "merge-base"; "origin/main"; "HEAD" ];
-  passes "git cherry" [ "git"; "cherry"; "-v"; "origin/main" ];
+  requires_observation "git merge-base" [ "git"; "merge-base"; "origin/main"; "HEAD" ];
+  requires_observation "git cherry" [ "git"; "cherry"; "-v"; "origin/main" ];
   passes "git tag bare list" [ "git"; "tag" ];
   passes "git remote -v" [ "git"; "remote"; "-v" ];
-  passes "git ls-tree recursive" [ "git"; "ls-tree"; "-r"; "origin/main"; "--name-only" ];
-  passes "git ls-tree through -C" [ "git"; "-C"; "masc"; "ls-tree"; "HEAD" ];
+  requires_observation "git ls-tree recursive" [ "git"; "ls-tree"; "-r"; "origin/main"; "--name-only" ];
+  requires_observation "git ls-tree through -C" [ "git"; "-C"; "masc"; "ls-tree"; "HEAD" ];
   requires_observation "rg plain" [ "rg"; "-n"; "pattern"; "." ];
   requires_observation "rg --pretty executes under observation" [ "rg"; "--pretty"; "x" ];
   passes "grep" [ "grep"; "-r"; "x"; "." ];
@@ -109,10 +109,7 @@ let test_observation_table_is_fully_read () =
   (* A NUL in an argv element is not expressible at the exec boundary. *)
   requires_observation "argv element holds a NUL" [ "ls"; "a\000b" ];
   requires_observation "command holds a NUL" [ "l\000s"; "-la" ];
-  List.iter (fun command -> passes ("table entry " ^ command) [ command ]) Readonly.observation_commands;
-  List.iter
-    (fun sub -> passes ("git table entry " ^ sub) [ "git"; sub ])
-    Readonly.git_read_subcommands
+  List.iter (fun command -> passes ("table entry " ^ command) [ command ]) Readonly.observation_commands
 ;;
 
 (* gh reads the same endpoints git ls-remote already reaches, with the same
@@ -151,7 +148,7 @@ let test_gh_write_shapes_require_observation () =
   requires_observation "base64 --output= writes output file" [ "base64"; "--output=out.bin"; "in.b64" ];
   requires_observation "git describe --dirty refreshes index" [ "git"; "describe"; "--dirty" ];
   requires_observation "git describe --broken refreshes index" [ "git"; "describe"; "--broken=x" ];
-  passes "git describe --tags remains static" [ "git"; "describe"; "--tags" ];
+  requires_observation "git describe --tags" [ "git"; "describe"; "--tags" ];
   (* A field flag alone flips gh api to POST. *)
   requires_observation "api with a method" [ "gh"; "api"; "-X"; "POST"; "repos/x/y/issues" ];
   requires_observation "api with --method=" [ "gh"; "api"; "--method=DELETE"; "x" ];
@@ -270,7 +267,12 @@ let git_execution_cases =
   ; Readonly.Whatchanged, [ "git"; "whatchanged"; "--output=history.txt" ]
   ; Readonly.Blame, [ "git"; "blame"; "--textconv"; "notes.txt" ]
   ; Readonly.Annotate, [ "git"; "annotate"; "--textconv"; "notes.txt" ]
+  ; Readonly.Describe, [ "git"; "describe"; "--tags" ]
+  ; Readonly.Merge_base, [ "git"; "merge-base"; "origin/main"; "HEAD" ]
+  ; Readonly.Cherry, [ "git"; "cherry"; "-v"; "origin/main" ]
   ; Readonly.Ls_files, [ "git"; "ls-files"; "--others"; "--exclude-standard" ]
+  ; Readonly.Ls_tree, [ "git"; "ls-tree"; "-r"; "HEAD" ]
+  ; Readonly.Name_rev, [ "git"; "name-rev"; "HEAD" ]
   ]
 ;;
 
@@ -851,6 +853,72 @@ let test_git_observation_returns_without_judge_queueing () =
     git_execution_cases
 ;;
 
+(* Which git reads the Gate answers at once, and which it answers with the
+   run in the box. Every form is asked, so a failure names all that moved. *)
+let test_git_read_forms_at_the_gate () =
+  with_auto_judge @@ fun base_path ->
+  let ran_in_box argv =
+    let asked = ref 0 in
+    let decision =
+      Keeper_gate.decide
+        ~keeper_always_allow:false
+        ~observe:(fun () ->
+          incr asked;
+          Keeper_gate.Observed_result
+            { run = Keeper_types_profile_sandbox.Observe
+            ; result = { output_files = None; Masc_exec.Exec_dispatch.status = Unix.WEXITED 0; stdout = ""; stderr = "" }
+            })
+        (gate_request ~sandbox_profile:microvm base_path argv)
+    in
+    match decision, !asked with
+    | Keeper_gate.Allow { source = Observed_in_box _; _ }, 1 -> true
+    | Keeper_gate.Allow { source = Readonly_sandbox; _ }, 0 -> false
+    | Keeper_gate.Allow { source; _ }, asked ->
+      failf "%s: %s after %d box runs" (String.concat " " argv)
+        (Keeper_gate.authorization_source_to_string source) asked
+    | (Keeper_gate.Deferred _ | Keeper_gate.Unavailable _), _ ->
+      failf "%s was not answered" (String.concat " " argv)
+  in
+  let expect label ~boxed forms =
+    let moved =
+      List.filter_map
+        (fun form ->
+          if Bool.equal boxed (ran_in_box ("git" :: String.split_on_char ' ' form))
+          then None else Some form)
+        forms
+    in
+    check (list string) label [] moved
+  in
+  expect "answered at once" ~boxed:false
+    [ "rev-parse HEAD"; "rev-parse HEAD~1"; "rev-parse main..HEAD"; "rev-parse HEAD^{tree}"
+    ; "rev-parse --short HEAD"; "rev-parse --short=8 HEAD"
+    ; "rev-parse --abbrev-ref HEAD"; "rev-parse --abbrev-ref=strict HEAD"
+    ; "rev-parse --symbolic-full-name HEAD"
+    ; "rev-parse --verify HEAD"; "rev-parse --verify --quiet HEAD"; "rev-parse -q --verify HEAD"
+    ; "rev-parse --show-toplevel"; "rev-parse --show-prefix"; "rev-parse --show-cdup"
+    ; "rev-parse --git-dir"; "rev-parse --absolute-git-dir"; "rev-parse --git-common-dir"
+    ; "rev-parse --path-format=absolute --git-dir"
+    ; "rev-parse --is-inside-work-tree"; "rev-parse --is-inside-git-dir"
+    ; "rev-parse --is-bare-repository"
+    ; "-C repo rev-parse HEAD"
+    ; "branch --show-current"; "branch -a"; "tag -l"; "remote -v"
+    ];
+  expect "answered with the box run" ~boxed:true
+    [ "rev-parse :a.txt"; "rev-parse :0:a.txt"; "rev-parse --verify :a.txt"; "rev-parse ^:a.txt"
+    ; "rev-parse HEAD..:a.txt"; "rev-parse HEAD:a.txt"; "rev-parse --shared-index-path"
+    ; "rev-parse --show-toplev"; "rev-parse --git-path index"
+    ; "describe"; "describe --tags"; "describe :a.txt"
+    ; "describe --dirty"; "describe --dirt"; "describe --di"; "describe --broken"; "describe --brok"
+    ; "merge-base main HEAD"; "merge-base :a.txt HEAD"
+    ; "cherry -v main"; "cherry :a.txt"
+    ; "ls-files"; "ls-files --others --exclude-standard"
+    ; "ls-tree -r HEAD"; "ls-tree :a.txt"
+    ; "name-rev HEAD"; "name-rev :a.txt"
+    ; "-C repo ls-tree HEAD"
+    ];
+  check int "no Judge request was created" 0 (pending_count base_path)
+;;
+
 let test_option_sensitive_commands_use_execution_evidence () =
   with_auto_judge @@ fun base_path ->
   let cases =
@@ -1245,6 +1313,7 @@ let () =
             "Git observation returns without Judge queueing"
             `Quick
             test_git_observation_returns_without_judge_queueing
+        ; test_case "Git read forms at the gate" `Quick test_git_read_forms_at_the_gate
         ; test_case
             "option-sensitive commands use execution evidence"
             `Quick

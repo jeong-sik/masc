@@ -1801,7 +1801,7 @@
   test_keeper_turn_interrupt
   test_keeper_crash_persistence
   test_config_dir_resolver
-  test_workspace_coverage
+  test_workspace_tasks
   test_dashboard_tool_failure_parity
   test_eval_feed
   test_verification_requests_page
@@ -1929,7 +1929,15 @@
   test_keeper_turn_interrupt
   test_keeper_crash_persistence
   test_config_dir_resolver
-  test_workspace_coverage
+  test_workspace_tasks
+  test_workspace_tasks_archive
+  test_workspace_tasks_claim
+  test_workspace_tasks_events
+  test_workspace_tasks_fixture
+  test_workspace_tasks_gc
+  test_workspace_tasks_links
+  test_workspace_tasks_roster
+  test_workspace_tasks_transition
   test_dashboard_tool_failure_parity
   test_eval_feed
   test_verification_requests_page

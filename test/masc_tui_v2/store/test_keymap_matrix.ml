@@ -6811,7 +6811,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   in
   let old = { sample with rocq = R.Verified {
       verified_at = sample.updated_at; prover = "Rocq"; ocaml = "5.3";
-      inputs_sha256 = String.make 64 'a'; results = [suite, 2] } } in
+      inputs_sha256 = Agent_core_sha256.digest_string "inputs"; results = [suite, 2] } } in
   let newer = { sample with rocq = R.Stale (INPUTS_CHANGED, [suite]) } in
   let pending = deliver (deliver refreshed first (Ok old)) second (Error (Msg.Decode_error "old")) in
   Alcotest.(check bool) "superseded success and failure cannot end the new read" true

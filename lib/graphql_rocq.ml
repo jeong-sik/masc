@@ -72,7 +72,7 @@ let snapshot_type () =
     ; recorded "verifiedAt" (fun run -> run.verified_at)
     ; recorded "prover" (fun run -> run.prover)
     ; recorded "ocaml" (fun run -> run.ocaml)
-    ; recorded "inputsSha256" (fun run -> run.inputs_sha256)
+    ; recorded "inputsSha256" (fun run -> Agent_core_sha256.to_hex run.inputs_sha256)
     ; Schema.field "suites" ~typ:(Schema.non_null (Schema.list (Schema.non_null suite_type)))
         ~args:[] ~resolve:(fun _ s -> entries (Lazy.force s.report)) ]
 ;;

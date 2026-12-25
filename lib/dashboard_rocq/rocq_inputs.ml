@@ -80,8 +80,6 @@ let inventory root =
   visit [] roots
 ;;
 
-let hash bytes = Hash.to_hex (Hash.digest_string bytes)
-
 type capture =
   { root : string
   ; observed : string list
@@ -104,11 +102,11 @@ let capture ~root ~registry suites ~digest =
          else if String.equal name registry_path && not (String.equal row.content registry)
          then Error Changed
          else (
-           Printf.bprintf manifest "%s\t%s\n" name (hash row.content);
+           Printf.bprintf manifest "%s\t%s\n" name (Hash.to_hex (Hash.digest_string row.content));
            collect (remaining - row.snapshot.file_size) ((path, row.snapshot) :: snapshots) rest))
   in
   let* snapshots = collect (32 * 1024 * 1024) [] files in
-  if String.equal (hash (Buffer.contents manifest)) digest
+  if Hash.equal (Hash.digest_string (Buffer.contents manifest)) digest
   then Ok {root; observed; snapshots}
   else Error Changed
 ;;

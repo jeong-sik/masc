@@ -1466,7 +1466,7 @@ let verified_receipt =
       ~extraction:"lib/demo/demo_laws" ~listed:2 |> Result.get_ok in
   { receipt with rocq = Wire_verification.Rocq.Verified {
       verified_at = receipt.updated_at; prover = "The Rocq Prover, version 9.3.1"; ocaml = "5.3.0";
-      inputs_sha256 = String.make 64 'a'; results = [suite, 3] } }
+      inputs_sha256 = Agent_core_sha256.digest_string "inputs"; results = [suite, 3] } }
 ;;
 
 let test_rocq_repeated_reply () =

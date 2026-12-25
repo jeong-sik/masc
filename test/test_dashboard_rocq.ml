@@ -49,7 +49,7 @@ let available () =
     check string "suite" "demo" s.name;
     check (pair int int) "listed and closed counts" (2, 3) (s.listed, closed);
     check string "timestamp" "1970-01-01T00:01:40Z" verified_at;
-    check string "Python digest" digest inputs_sha256
+    check string "Python digest" digest (Agent_core_sha256.to_hex inputs_sha256)
   | R.Stale (_, code) | Unavailable code -> fail (R.problem_code code)
   | _ -> fail "expected a verified result"
 ;;

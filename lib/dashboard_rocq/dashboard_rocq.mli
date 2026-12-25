@@ -15,7 +15,7 @@ type run = private
   { verified_at : string
   ; prover : string
   ; ocaml : string
-  ; inputs_sha256 : string
+  ; inputs_sha256 : Agent_core_sha256.t
   ; results : (suite * int) list
   }
 

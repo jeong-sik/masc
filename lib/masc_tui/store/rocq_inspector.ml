@@ -46,6 +46,6 @@ let show ~lang ~line observation =
       (List.length results) (say ~ko:"묶음" ~en:"suites")
       closed (say ~ko:"검증한 선언" ~en:"closed declarations"));
     line `Normal (verified_at ^ " · " ^ prover ^ " · OCaml " ^ ocaml);
-    line `Normal ("SHA-256 " ^ inputs_sha256);
+    line `Normal ("SHA-256 " ^ Agent_core_sha256.to_hex inputs_sha256);
     List.iter (fun (s, n) -> suite s (Some n)) results
 ;;

@@ -12,7 +12,7 @@ type run =
   { verified_at : string
   ; prover : string
   ; ocaml : string
-  ; inputs_sha256 : string
+  ; inputs_sha256 : Agent_core_sha256.t
   ; results : (suite * int) list
   }
 
@@ -124,9 +124,9 @@ let verify ~now suites raw =
     |> Result.map_error (fun _ -> Invalid_report) in
   let* prover = text (get "prover") in
   let* ocaml = text (get "ocaml") in
-  let* inputs_sha256 = text (get "inputs_sha256") in
-  let* () = require (String.length inputs_sha256 = 64
-    && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) inputs_sha256) in
+  let* inputs = text (get "inputs_sha256") in
+  let* inputs_sha256 = Agent_core_sha256.of_hex inputs
+    |> Result.map_error (fun _ -> Invalid_report) in
   let* entries = match get "suites" with
     | `List entries -> rows [] entries
     | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> Error Invalid_report in

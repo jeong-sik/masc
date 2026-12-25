@@ -64,7 +64,7 @@ let observe f =
 
 let verified = function
   | R.Verified { inputs_sha256; results = [_, 3]; _ } ->
-    check string "actual receipt" F.digest inputs_sha256
+    check string "actual receipt" F.digest (Agent_core_sha256.to_hex inputs_sha256)
   | Stale (_, reason) | Unavailable reason -> fail (R.problem_code reason)
   | _ -> fail "expected verified receipt"
 ;;

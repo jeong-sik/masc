@@ -25,7 +25,7 @@ type capture
 
 val capture :
   root:string -> registry:string -> Rocq_registry.suite list ->
-  digest:string -> (capture, failure) result
+  digest:Agent_core_sha256.t -> (capture, failure) result
 (** Check the complete inventory and hash the bounded file contents.
     Retain file metadata for confirmation, never the source text. *)
 

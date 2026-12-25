@@ -16,7 +16,7 @@ type t =
       { verified_at : string
       ; prover : string
       ; ocaml : string
-      ; inputs_sha256 : string
+      ; inputs_sha256 : Agent_core_sha256.t
       ; results : (suite * int) list
       }
 
@@ -62,9 +62,10 @@ let decode ~observed_at (input : Wire.rocq_snapshot) =
        Ok (Stale (code, suites))
      | NO_REGISTRY | INVALID_REGISTRY -> invalid "problem")
   | VERIFIED, None, Some verified_at, Some prover, Some ocaml, Some inputs_sha256
-    when not (List.is_empty results) && List.for_all present [verified_at; prover; ocaml]
-         && String.length inputs_sha256 = 64
-         && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) inputs_sha256 ->
+    when not (List.is_empty results) && List.for_all present [verified_at; prover; ocaml] ->
+    let* inputs_sha256 = match Agent_core_sha256.of_hex inputs_sha256 with
+      | Ok digest -> Ok digest
+      | Error _ -> invalid "inputsSha256" in
     (* A v1 report is published at a whole UTC second. Check its actual
        spelling so subsecond inputs cannot disappear in float conversion. *)
     (match Time_codec.parse_rfc3339_whole_seconds verified_at with

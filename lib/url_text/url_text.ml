@@ -67,5 +67,6 @@ let resolve ~base text =
 ;;
 
 let readable_server =
-  "a host name cannot start with an IPv4 address, and a port is from 1 to 65535"
+  "a host name is made of ASCII letters, digits, dots and hyphens, it cannot start with an \
+   IPv4 address, and a port is from 1 to 65535"
 ;;

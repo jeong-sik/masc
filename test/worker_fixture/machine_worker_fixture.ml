@@ -132,7 +132,8 @@ memory_bytes = 536870912
 pids = 32
 max_reply_bytes = %d
 |} machine machine (String.concat "," (List.map (Printf.sprintf "%S") names)) max_reply_bytes));
-        let attached = Lane_addon_runtime.dispatch ~access:Masc.Lane_addon_sources.Operator_configuration ~config
+        let attached = Lane_addon_runtime.dispatch ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+          ~access:Masc.Lane_addon_sources.Operator_configuration ~config
           ~operation:Lane_addon_operation.Attach (`Assoc ["manifest_path",`String manifest;
             "run_id",`String "seat";"binding",`Assoc ["sources",`List []]])
           |> Result.map_error Lane_addon_operation.error_to_string |> unwrap in
@@ -155,7 +156,8 @@ max_reply_bytes = %d
         let invoke ~principal ~controller ~name ~arguments =
           call Lane_addon_call_context.tool_name
             (Lane_addon_call_context.to_json_with_controller ~controller ~principal ~tool:name ~arguments) in
-        let detach () = ignore (Lane_addon_runtime.dispatch ~access:Masc.Lane_addon_sources.Operator_configuration
+        let detach () = ignore (Lane_addon_runtime.dispatch ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+          ~access:Masc.Lane_addon_sources.Operator_configuration
           ~config ~operation:Lane_addon_operation.Detach (`Assoc ["instance_id",`String id])
           |> Result.map_error Lane_addon_operation.error_to_string |> unwrap) in
         f ~invoke ~detach))

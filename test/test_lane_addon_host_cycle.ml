@@ -177,7 +177,8 @@ let backend ?action ?deliver_reply ?during_delivery ?before_listing ?page ?expor
   sweep = (fun ~runtime:_ ~is_live_instance:_ -> Ok []) }
 
 let snapshot config =
-  Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_operation.Inspect (`Assoc [])
+  Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+    ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_operation.Inspect (`Assoc [])
   |> Result.map_error Lane_addon_operation.error_to_string |> unwrap
 
 let reconcile config directory =
@@ -277,7 +278,8 @@ let test_submit_in_the_replacement_gap_is_not_sent_and_reaches_the_next_worker (
          still be publishing cleanup; wait for actual removal before the one
          explicit replacement beat used by this service-free fixture. *)
       await clock (fun () ->
-        Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config
+        Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+          ~access:Lane_addon_sources.Operator_configuration ~config
           ~operation:Lane_addon_operation.Inspect (`Assoc [])
         |> Result.map_error Lane_addon_operation.error_to_string |> unwrap
         |> member "instances" |> Yojson.Safe.Util.to_list
@@ -478,7 +480,8 @@ let test_a_declared_count_reaches_the_running_worker () =
       check int "each request was asked once" 2 !(state.resolutions);
       let live_instance () =
         match
-          Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_operation.Inspect (`Assoc [])
+          Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+            ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_operation.Inspect (`Assoc [])
           |> Result.map_error Lane_addon_operation.error_to_string |> unwrap
           |> member "instances" |> Yojson.Safe.Util.to_list
           |> List.filter (fun item -> text "runtime_presence" item = "live")
@@ -680,7 +683,8 @@ let test_category_edit_preserves_original_export_and_worker () =
         | [export] -> Some export | _ -> None in
       await clock (fun () -> Option.is_some (current ()));
       let original = Option.get (current ()) in
-      let snapshot () = Lane_addon_runtime.dispatch ~access ~config ~operation:Lane_addon_operation.Inspect (`Assoc [])
+      let snapshot () = Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+        ~access ~config ~operation:Lane_addon_operation.Inspect (`Assoc [])
         |> Result.map_error Lane_addon_operation.error_to_string |> unwrap in
       let worker () = snapshot () |> member "instances" |> Yojson.Safe.Util.to_list
         |> List.find (fun item -> text "instance_id" item=original.instance_id) in
@@ -1082,7 +1086,8 @@ let test_action_before_repeat_walk ~sampling () =
       let request_id = "queued-during-walk" in
       let fields = ["instance_id", `String instance.instance_id; "request_id", `String request_id] in
       let call operation extra =
-        Lane_addon_runtime.dispatch ~caller:"operator" ~access:Lane_addon_sources.Operator_configuration
+        Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+          ~caller:"operator" ~access:Lane_addon_sources.Operator_configuration
           ~config ~operation (`Assoc (fields @ extra))
         |> Result.map_error Lane_addon_operation.error_to_string |> unwrap
       in
@@ -1162,7 +1167,8 @@ let test_host_cycle_bounds_passes_and_services_queued_action () =
       let request_id = "action-during-long-chain" in
       let fields = ["instance_id", `String instance.instance_id; "request_id", `String request_id] in
       let call operation extra =
-        Lane_addon_runtime.dispatch ~caller:"operator" ~access:Lane_addon_sources.Operator_configuration
+        Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+          ~caller:"operator" ~access:Lane_addon_sources.Operator_configuration
           ~config ~operation (`Assoc (fields @ extra))
         |> Result.map_error Lane_addon_operation.error_to_string |> unwrap in
       let first_delivered, resolve_first = Eio.Promise.create () in
@@ -1360,7 +1366,8 @@ let test_a_manual_attach_with_grants_is_refused () =
                          ; "records", `List [ `Assoc [ "source_id", `String "board"; "kind", `String "board"
                                                      ; "visibilities", `List [ `String "public" ] ] ] ] in
     match
-      Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_operation.Attach
+      Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+        ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_operation.Attach
         (`Assoc [ "manifest_path", `String (Filename.concat root ".masc/package.toml")
                 ; "run_id", `String "manual"; "binding", binding ])
     with
@@ -1651,7 +1658,8 @@ let rest_of_a_retained_result_after_replacement ~manifest answer =
     let marker = result_of "giant-page" worker in
     check string "the page is larger than the frame" "result_exceeds_frame" (text "status" marker);
     let first = match live () with [id] -> id | [] | _ :: _ :: _ -> fail "one worker" in
-    ignore (Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config
+    ignore (Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+      ~access:Lane_addon_sources.Operator_configuration ~config
       ~operation:Lane_addon_operation.Restart (`Assoc ["instance_id", `String first])
       |> Result.map_error Lane_addon_operation.error_to_string |> unwrap);
     await clock (fun () ->
@@ -2397,7 +2405,7 @@ let test_private_state_cannot_become_shared () =
         check bool "private state cannot be mounted by a shared successor" true
           (member "issues" (reconcile ()) |> Yojson.Safe.Util.to_list <> []);
         check bool "old storage authority stops" true (Lane_addon_inventory.storage_installations ~config = []);
-        let public = Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Unauthenticated
+        let public = Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Unresolved_turn ~access:Lane_addon_sources.Unauthenticated
           ~operation:Lane_addon_operation.Inspect ~config (`Assoc [])
           |> Result.map_error Lane_addon_operation.error_to_string |> unwrap in
         let rows = member "declarations" (member "configuration" public) |> Yojson.Safe.Util.to_list in
@@ -2490,7 +2498,8 @@ let test_shared_storage_admission () =
   with_installation ~manifest:storage_manifest (fun _ config _ _ root ->
     check bool "operator marker required before starting" true
       ((Lane_addon_inventory.live_instances ~config) = []);
-    match Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config
+    match Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+      ~access:Lane_addon_sources.Operator_configuration ~config
       ~operation:Lane_addon_operation.Attach
       (`Assoc ["manifest_path", `String (Filename.concat root ".masc/package.toml");
                "run_id", `String "manual"; "binding", `Assoc ["sources", `List []]]) with
@@ -2540,7 +2549,8 @@ let test_shared_storage_host_cycle () =
         | [instance] -> instance.instance_id
         | _ -> fail "expected one running instance"
       in
-      let private_read = Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Unauthenticated ~config
+      let private_read = Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Unresolved_turn
+        ~access:Lane_addon_sources.Unauthenticated ~config
         ~operation:Lane_addon_operation.Inspect (`Assoc []) in
       check bool "storage observations are private from the first turn" true
         (match private_read with Error _ -> true | Ok json -> member "instances" json = `List []);

@@ -1878,6 +1878,7 @@ let run_inspect (auth : authorized) ~scope =
     match
       Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
           Lane_addon_runtime.dispatch ~caller ~access:auth.access
+            ~keeper_caller:(Keeper_access.Caller auth.caller)
             ~config:auth.request.config ~operation args
           |> Result.map decode_inspect_snapshot)
     with
@@ -2301,6 +2302,7 @@ let make_bundle ~receipt_readers ~authorize () =
                   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
                     (fun () ->
                       Lane_addon_runtime.dispatch ~caller ~access:auth.access
+                        ~keeper_caller:(Keeper_access.Caller auth.caller)
                         ~config:auth.request.config
                         ~operation:Lane_addon_operation.Slice args)
                 with

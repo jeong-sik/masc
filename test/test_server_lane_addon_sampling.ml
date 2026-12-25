@@ -458,7 +458,8 @@ max_reply_bytes=4194304
       require (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory);
       Lane_addon_snapshot.configuration_json (Lane_addon_instance.manager config)
         ~access:Lane_addon_sources.Operator_configuration in
-    let inspect () = Lane_addon_runtime.dispatch ~config ~operation:Lane_addon_operation.Inspect (`Assoc [])
+    let inspect () = Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Unresolved_turn
+      ~config ~operation:Lane_addon_operation.Inspect (`Assoc [])
       |> Result.map_error Lane_addon_operation.error_to_string |> require in
     let stable_refusal label =
       List.iter (fun _ ->
@@ -489,7 +490,7 @@ max_reply_bytes=4194304
     check string "runtime update recovers without editing installation TOML" unchanged_declaration
       (In_channel.with_open_bin declaration In_channel.input_all);
     check int "preflight and worker construction invoke no model" 0 !invocations;
-    ignore (Lane_addon_runtime.dispatch ~config ~operation:Lane_addon_operation.Detach
+    ignore (Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Unresolved_turn ~config ~operation:Lane_addon_operation.Detach
       (`Assoc ["instance_id", `String id]) |> Result.map_error Lane_addon_operation.error_to_string |> require);
     await (fun () -> member "instances" (inspect ()) |> Yojson.Safe.Util.to_list
       |> List.for_all (fun item -> text "kind" (member "phase" item) = "detached")))

@@ -25,17 +25,6 @@ let can_read access = function
       | Keeper keeper -> String.equal owner keeper | Unauthenticated -> false)
 let require_read access visibility =
   if can_read access visibility then Ok () else Error "Lane instance is unavailable to this caller"
-let resolve_effective_keeper_caller ~access = function
-  | Some c -> c
-  | None ->
-    (match Runtime_account_access.keeper_access_environment () with
-     | Runtime_account_access.Test_operator_access ->
-       (match access with
-        | Lane_addon_sources.Operator_configuration | Lane_addon_sources.Keeper _ ->
-          Keeper_access.Operator_keeper_turn
-        | Lane_addon_sources.Unauthenticated -> Keeper_access.Unresolved_turn)
-     | Runtime_account_access.Multi_account_zone _
-     | Runtime_account_access.No_keeper_access -> Keeper_access.Unresolved_turn)
 let denied denial = Lane_addon_operation.Policy_rejected (Keeper_access.denial_to_string denial)
 let judge_keeper_visibility ~caller ~scope ~keeper =
   match Keeper_id.Keeper_name.of_string keeper with

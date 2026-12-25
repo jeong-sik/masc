@@ -205,19 +205,18 @@ let split_retained values =
     | Ok binding -> binding :: readable, faults
     | Error fault -> readable, fault :: faults) ([], []) values in
   { readable = List.rev readable; faults = List.rev faults }
-let authorize_retained_read ?keeper_caller ~bindings ~access json =
+let authorize_retained_read ~keeper_caller ~bindings ~access json =
   let* fields = Lane_addon_json.object_ json in
   let* id = Lane_addon_json.text fields "instance_id" in
   match List.filter (function `Assoc f -> List.assoc_opt "instance_id" f = Some (`String id) | _ -> false) bindings with
   | [`Assoc stored] ->
       (match read_authority stored with
        | Ok visibility ->
-           let effective_keeper_caller = Lane_addon_visibility.resolve_effective_keeper_caller ~access keeper_caller in
            Result.map_error
              Lane_addon_operation.error_to_string
              (Lane_addon_visibility.require_visibility_for_caller
                 ~access
-                ~keeper_caller:effective_keeper_caller
+                ~keeper_caller
                 ~scope:Keeper_access_scope.Private_read
                 visibility)
        | Error reason -> Error (retained_fault_message reason))

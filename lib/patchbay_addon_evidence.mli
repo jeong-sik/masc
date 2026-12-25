@@ -12,8 +12,8 @@
     deliberation starts moments after the commit it is about, and the walk
     hashes a short string per step and reads no file.
 
-    Reads are made as the operator's configuration, the access a patch cable
-    runs under.
+    Reads are made as the operator: only a deliberation and a walk read a
+    pointer, and only an operator's patch holds a cable into either.
 
     @stability Evolving *)
 
@@ -22,7 +22,7 @@ type failure =
       (** No retained record is at the pointer's revision. *)
   | Unreadable of string
       (** The Lane store or a record in it could not be read, or the record
-          is not open to the operator's configuration. *)
+          is not open to the operator. *)
 
 val read :
   config:Workspace.config ->

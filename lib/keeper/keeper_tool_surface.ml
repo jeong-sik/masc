@@ -354,7 +354,7 @@ let handle_keeper_sandbox_start ?judged_keeper ctx args : tool_result =
   keeper_sandbox_start_body ?judged_keeper ~config:ctx.config args
 
 (* ctx-free body for keeper_dispatch_ref path. *)
-let keeper_sandbox_stop_body ?keeper_caller ~(config : Workspace.config) args : tool_result =
+let keeper_sandbox_stop_body ~keeper_caller ~(config : Workspace.config) args : tool_result =
   let timeout_sec = get_float args "timeout_sec" nan in
   if (not (Float.is_finite timeout_sec)) || timeout_sec <= 0.0
   then tool_result_error ~class_:Tool_result.Policy_rejection "timeout_sec must be a positive finite number"
@@ -415,10 +415,9 @@ let keeper_sandbox_stop_body ?keeper_caller ~(config : Workspace.config) args : 
     (match parsed_name with
      | Error msg -> policy_err msg
      | Ok keeper_name ->
-       let effective_caller = Keeper_access.default_in_process_caller keeper_caller in
        (match keeper_name with
         | Some k ->
-          (match judge_sandbox_keeper ~caller:effective_caller ~keeper:k with
+          (match judge_sandbox_keeper ~caller:keeper_caller ~keeper:k with
            | Error msg -> policy_err msg
            | Ok () ->
              Keeper_sandbox_control.stop_containers
@@ -431,7 +430,7 @@ let keeper_sandbox_stop_body ?keeper_caller ~(config : Workspace.config) args : 
               denied Keeper_access.Denied_access
             | Runtime_account_access.Test_operator_access
             | Runtime_account_access.Multi_account_zone _ ->
-              (match effective_caller with
+              (match keeper_caller with
                | Keeper_access.Unresolved_turn | Keeper_access.Slack_linked_person _ ->
                  denied Keeper_access.Denied_access
                | Keeper_access.Caller _
@@ -439,7 +438,7 @@ let keeper_sandbox_stop_body ?keeper_caller ~(config : Workspace.config) args : 
                | Keeper_access.Operator_keeper_turn ->
                  if
                    Keeper_access.caller_lacks_own_keeper_pat
-                     ~caller:effective_caller
+                     ~caller:keeper_caller
                      ~scope:Keeper_access_scope.Sandbox_or_stop
                  then
                    denied Keeper_access.Denied_pat_lacks_own_keeper
@@ -454,10 +453,10 @@ let keeper_sandbox_stop_body ?keeper_caller ~(config : Workspace.config) args : 
                   | Error _ -> denied Keeper_access.Denied_access
                   | Ok k ->
                     judge_sandbox_keeper
-                      ~caller:effective_caller
+                      ~caller:keeper_caller
                       ~keeper:(Keeper_id.Keeper_name.to_string k))
                | None ->
-                 if Keeper_access.holds_admin ~caller:effective_caller
+                 if Keeper_access.holds_admin ~caller:keeper_caller
                  then Ok ()
                  else denied Keeper_access.Denied_access
              in
@@ -468,8 +467,8 @@ let keeper_sandbox_stop_body ?keeper_caller ~(config : Workspace.config) args : 
               | Error msg -> policy_err msg
               | Ok stop_result -> respond_stop ~scope ~keeper_name:None stop_result))))
 
-let handle_keeper_sandbox_stop ?keeper_caller ctx args : tool_result =
-  keeper_sandbox_stop_body ?keeper_caller ~config:ctx.config args
+let handle_keeper_sandbox_stop ~keeper_caller ctx args : tool_result =
+  keeper_sandbox_stop_body ~keeper_caller ~config:ctx.config args
 
 (** Keeper tools are scoped to the caller's current base_path.
     Do not retarget requests across other base_path registries. *)
@@ -747,7 +746,7 @@ let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_re
 let handle_keeper_clear ?judged_keeper ctx args : tool_result =
   keeper_clear_body ?judged_keeper ~config:ctx.config args
 
-let dispatch ?invocation_ref ?judged_keeper ?keeper_caller ctx ~name ~args : tool_result option =
+let dispatch ?invocation_ref ?judged_keeper ~keeper_caller ctx ~name ~args : tool_result option =
   let ctx = resolve_ctx ctx ~name in
   (* Routing reads Tool_name.Keeper_name, so a constructor added there is a
      compile error here rather than a tool that is advertised and answers
@@ -757,7 +756,7 @@ let dispatch ?invocation_ref ?judged_keeper ?keeper_caller ctx ~name ~args : too
   | Some keeper_name ->
     (match keeper_name with
     | Keeper_tool_name.Keeper_up -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_up ?judged_keeper ctx args))
-    | Keeper_tool_name.Keeper_status -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_status ?keeper_caller ctx args))
+    | Keeper_tool_name.Keeper_status -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_status ~keeper_caller ctx args))
     | Keeper_tool_name.Keeper_delegate ->
         Some
           (tool_result_with_tool_name
@@ -786,7 +785,7 @@ let dispatch ?invocation_ref ?judged_keeper ?keeper_caller ctx ~name ~args : too
         Some
           (tool_result_with_tool_name ~tool_name:name
              (Keeper_tool_surface_ops.keeper_delegate_status_many_body
-                ?keeper_caller ~config:ctx.config ~caller:ctx.agent_name args))
+                ~keeper_caller ~config:ctx.config ~caller:ctx.agent_name args))
     | Keeper_tool_name.Keeper_delegate_cancel ->
         Some
           (tool_result_with_tool_name ~tool_name:name
@@ -823,7 +822,7 @@ let dispatch ?invocation_ref ?judged_keeper ?keeper_caller ctx ~name ~args : too
       Some
         (tool_result_with_tool_name
            ~tool_name:name
-           (handle_keeper_sandbox_stop ?keeper_caller ctx args))
+           (handle_keeper_sandbox_stop ~keeper_caller ctx args))
     )
 
 let dispatch_keeper_msg ~submitted_by ?continuation_channel ctx ~message : tool_result =

@@ -16,6 +16,12 @@ let with_caller ~caller ~state f =
     (fun () -> Eio.Fiber.with_binding current_key ctx f)
 ;;
 
+let keeper_caller () =
+  match current () with
+  | Some { caller; state = (_ : Authz_state.t) } -> Keeper_access.Caller caller
+  | None -> Keeper_access.Unresolved_turn
+;;
+
 let is_admin_session = Keeper_access.is_admin_session
 
 let is_local_operator_session ~state (caller : Auth_gate.authenticated) =

@@ -445,7 +445,7 @@ let add_routes router =
        "/api/v1/settings/transfer/apply"
        (fun state agent _request reqd ->
          let config = Mcp_server.workspace_config state in
-         let keeper_caller = Server_routes_http_routes_activity.http_keeper_caller () in
+         let keeper_caller = Server_auth_context.keeper_caller () in
          Http.Request.read_body_async reqd (fun body ->
            (* The saves run on this fiber, as they do for their own screens. *)
            Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () -> requested_apply body)

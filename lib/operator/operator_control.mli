@@ -28,7 +28,7 @@ val confirm_error_to_string : confirm_error -> string
 
 val confirm_json :
   ?actor:actor ->
-  ?keeper_caller:Keeper_access.caller ->
+  keeper_caller:Keeper_access.caller ->
   float Eio.Time.clock_ty context ->
   Yojson.Safe.t ->
   (Yojson.Safe.t, confirm_error) result

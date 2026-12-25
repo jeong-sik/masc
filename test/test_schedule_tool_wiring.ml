@@ -131,7 +131,7 @@ let schedule_ctx
 let dispatch_exn ?continuation_channel ?caller config action args =
   let name = schedule_tool_name action in
   match
-    Tool_schedule.dispatch
+    Tool_schedule.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
       (schedule_ctx ?continuation_channel ?caller config)
       ~name
       ~args
@@ -603,7 +603,7 @@ let test_content_edit_preserves_concurrently_changed_due () =
           ~source:original.source ~recurrence:latest_recurrence () with
       | Error error -> Error error
       | Ok _ -> write ()) } in
-  let result = match Tool_schedule.dispatch context
+  let result = match Tool_schedule.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn context
       ~name:(schedule_tool_name Tool_schemas_schedule.Update_request)
       ~args:(`Assoc ["schedule_id",`String schedule_id;
         "keeper_name",`String "schedule-keeper"; "message",`String "after"]) with
@@ -651,7 +651,7 @@ let check_due_edit_keeps_concurrent_recurrence
         (committed.recurrence = latest_recurrence);
       concurrent_instance := Some committed.schedule_instance_id;
       write ()) } in
-  let updated = match Tool_schedule.dispatch context
+  let updated = match Tool_schedule.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn context
       ~name:(schedule_tool_name Tool_schemas_schedule.Update_request)
       ~args:(`Assoc [ "schedule_id", `String schedule_id
                    ; "keeper_name", `String "schedule-keeper"
@@ -1299,7 +1299,7 @@ let test_keeper_wake_target_validation_is_inside_creation_fence () =
     (fun () ->
        let result =
          match
-           Tool_schedule.dispatch
+           Tool_schedule.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
              ctx
              ~name:(schedule_tool_name Tool_schemas_schedule.Create_request)
              ~args:(create_args ~schedule_id:"sched-fenced-validation" ())
@@ -2099,7 +2099,7 @@ let test_recipient_edit_rechecks_the_current_target () =
         (Tool_result.is_success retarget);
       committed := Some (Schedule_store.read_state config);
       write ()) } in
-  let result = match Tool_schedule.dispatch ctx
+  let result = match Tool_schedule.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ctx
       ~name:(schedule_tool_name Tool_schemas_schedule.Update_request)
       ~args:(`Assoc [ "schedule_id", `String schedule_id
                    ; "keeper_name", `String "schedule-keeper"
@@ -2820,7 +2820,7 @@ let append_note_exn config ~schedule_id ~body ~now =
 let list_notes_with ?result_boundary config schedule_id extra =
   let name = schedule_tool_name Tool_schemas_schedule.List_notes in
   match
-    Tool_schedule.dispatch
+    Tool_schedule.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
       (schedule_ctx ?result_boundary config)
       ~name
       ~args:(`Assoc (("schedule_id", `String schedule_id) :: extra))

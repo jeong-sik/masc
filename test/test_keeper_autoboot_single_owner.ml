@@ -70,7 +70,7 @@ let test_delegate_dispatch_does_not_autoboot_configured_peer () =
         }
       in
       let result =
-        Keeper_tool_surface.dispatch
+        Keeper_tool_surface.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
           ctx
           ~name:"masc_keeper_delegate"
           ~args:

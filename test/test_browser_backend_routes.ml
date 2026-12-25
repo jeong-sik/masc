@@ -217,7 +217,7 @@ let run_opening ~opened workers check=
   run_with ~opened workers (fun ~config ~host:_ ~issue:_ ~attached ->
     let own=List.sort compare (List.map (fun (worker:F.attached) -> worker.instance_id) attached) in
     Fun.protect ~finally:(fun () -> List.iter (fun id -> if not (List.mem id own) then
-        ignore (require (Lane_addon_runtime.dispatch ~caller:"backend-routes"
+        ignore (require (Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ~caller:"backend-routes"
           ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_operation.Detach
           (`Assoc ["instance_id",`String id]) |> Result.map_error Lane_addon_operation.error_to_string)))
         (installations ~config))
@@ -392,7 +392,7 @@ let a_space_whose_observation_fails_is_detached () =
       (* Whoever reads an installation may ask it to observe; here the
          operator does. The answer is not read: an observation that was
          already under way may have failed and ended the installation. *)
-      ignore (Lane_addon_runtime.dispatch ~caller:"backend-routes"
+      ignore (Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ~caller:"backend-routes"
         ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_operation.Observe
         (`Assoc ["instance_id",`String opened_id]));
       eventually "the installation whose observation failed is detached" (fun () -> installations ~config=own);
@@ -473,7 +473,7 @@ let a_detach_and_the_start_it_ends_do_not_clean_together () =
         let saved=Fs_compat.save_file_atomic_strict file text in
         if not (Atomic.exchange detach_removes true) then wait_for start_ended;
         saved) in
-      let operate operation id=Lane_addon_runtime.dispatch ~caller:"backend-routes"
+      let operate operation id=Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ~caller:"backend-routes"
         ~access:Lane_addon_sources.Operator_configuration ~config ~operation (`Assoc ["instance_id",`String id])
         |> Result.map_error Lane_addon_operation.error_to_string in
       let id=Lane_addon_runtime.For_testing.with_browser_cleanup cleanup_of_the_start (fun () ->

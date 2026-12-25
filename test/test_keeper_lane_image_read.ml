@@ -201,7 +201,8 @@ let test_accounts_sharing_a_server () =
   refuses "an operator's Keeper reads no person's lane" "lane_instance_unavailable"
     (read ~config owner (lane ~instance_id:persons_lane ~seq:1 persons_uri));
   let without_caller =
-    Lane_addon_snapshot.read_retained_image ~config ~access:(Lane_addon_sources.Keeper owner) ~instance_id
+    Lane_addon_snapshot.read_retained_image ~keeper_caller:Keeper_access.Operator_keeper_turn
+      ~config ~access:(Lane_addon_sources.Keeper owner) ~instance_id
       ~seq:1 ~max_bytes:65536
       (Option.get (Store.png_blob_reference_of_uri uri))
   in

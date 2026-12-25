@@ -357,7 +357,7 @@ let test_wire_bytes () =
     }
   in
   List.iter (fun (case, args) ->
-    match Keeper_tool_surface.dispatch ctx ~name:"masc_keeper_list" ~args with
+    match Keeper_tool_surface.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ctx ~name:"masc_keeper_list" ~args with
     | None -> failf "%s: masc_keeper_list is not a Keeper tool" case
     | Some result ->
       check bool (case ^ " succeeded") true (Tool_result.is_success result);
@@ -484,7 +484,7 @@ let test_stored_name_differs () =
     }
   in
   let mcp detailed =
-    match Keeper_tool_surface.dispatch ctx ~name:"masc_keeper_list"
+    match Keeper_tool_surface.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ctx ~name:"masc_keeper_list"
             ~args:(`Assoc [ "detailed", `Bool detailed; "fresh", `Bool true ]) with
     | Some result when Tool_result.is_success result ->
       Yojson.Safe.from_string (Tool_result.message result)
@@ -567,7 +567,7 @@ let test_not_a_keeper_file_has_no_row () =
         Masc_test_deps.non_runtime_publication_recovery_provider
     }
   in
-  (match Keeper_tool_surface.dispatch ctx ~name:"masc_keeper_list"
+  (match Keeper_tool_surface.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ctx ~name:"masc_keeper_list"
            ~args:(`Assoc [ "detailed", `Bool true; "fresh", `Bool true ]) with
    | Some result when Tool_result.is_success result ->
      let listed = Yojson.Safe.from_string (Tool_result.message result) in
@@ -660,7 +660,7 @@ let test_non_finite_pulse () =
         Masc_test_deps.non_runtime_publication_recovery_provider
     }
   in
-  (match Keeper_tool_surface.dispatch ctx ~name:"masc_keeper_list"
+  (match Keeper_tool_surface.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ctx ~name:"masc_keeper_list"
            ~args:(`Assoc [ "detailed", `Bool true; "fresh", `Bool true ]) with
    | Some result when Tool_result.is_success result -> check_text "MCP" (Tool_result.message result)
    | Some result -> failf "masc_keeper_list failed: %s" (Tool_result.message result)
@@ -867,7 +867,7 @@ let test_filled_ready_row_bytes () =
         Masc_test_deps.non_runtime_publication_recovery_provider
     }
   in
-  (match Keeper_tool_surface.dispatch ctx ~name:"masc_keeper_list"
+  (match Keeper_tool_surface.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ctx ~name:"masc_keeper_list"
            ~args:(`Assoc [ "detailed", `Bool true; "fresh", `Bool true ]) with
    | None -> fail "masc_keeper_list is not a Keeper tool"
    | Some result ->

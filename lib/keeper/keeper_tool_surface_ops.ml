@@ -641,14 +641,14 @@ let keeper_up_body
   with_keeper_startup_gate (fun () -> execute_keeper_up ?judged_keeper keeper_ctx args)
 ;;
 (* ctx-free body for keeper_dispatch_ref path. *)
-let keeper_status_body ?keeper_caller ~(config : Workspace.config) ~(agent_name : string) args : tool_result =
+let keeper_status_body ~keeper_caller ~(config : Workspace.config) ~(agent_name : string) args : tool_result =
   match
     let* prepared_args =
       prepare_passive_keeper_identity_config ~config ~agent_name args
     in
     let result =
       Keeper_status_detail.handle_keeper_status_config
-        ?keeper_caller
+        ~keeper_caller
         ~config
         ~agent_name
         prepared_args
@@ -664,8 +664,8 @@ let keeper_status_body ?keeper_caller ~(config : Workspace.config) ~(agent_name 
   | Ok result -> result
   | Error err -> tool_result_error ~class_:Tool_result.Runtime_failure err
 
-let handle_keeper_status ?keeper_caller ctx args : tool_result =
-  keeper_status_body ?keeper_caller ~config:ctx.config ~agent_name:ctx.agent_name args
+let handle_keeper_status ~keeper_caller ctx args : tool_result =
+  keeper_status_body ~keeper_caller ~config:ctx.config ~agent_name:ctx.agent_name args
 (* ctx-free body for keeper_dispatch_ref path. *)
 let keeper_name_lookup_candidates raw_name =
   let trimmed = String.trim raw_name in
@@ -1337,7 +1337,7 @@ let keeper_delegate_status_body ?judged_keeper ~(config : Workspace.config) ~cal
    not a lookup rejects the call, naming its position. An element that parses
    and cannot be read gets its own error entry. *)
 let keeper_delegate_status_many_body
-      ?keeper_caller
+      ~keeper_caller
       ~(config : Workspace.config)
       ~caller
       args
@@ -1360,12 +1360,11 @@ let keeper_delegate_status_many_body
     (match parse 0 [] elements with
      | Error detail -> rejected detail
      | Ok references ->
-       let effective_caller = Keeper_access.default_in_process_caller keeper_caller in
        let entry index ((keeper_name, _operation_id) as reference) =
          if
            not
              (Keeper_access.check_in_process
-                ~caller:effective_caller
+                ~caller:keeper_caller
                 ~scope:Keeper_access_scope.Private_read
                 ~keeper:keeper_name)
          then

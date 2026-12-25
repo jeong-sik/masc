@@ -18,6 +18,16 @@ let execute_output_keeper ~prefix path =
     if String.equal keeper "" then None else Some keeper
 ;;
 
+(* A [Tool_actor] route runs only for a caller its gate admitted. The action
+   and confirm routes judge that caller, not the name the route is given. *)
+let with_admitted_caller reqd f =
+  match Server_auth_context.current () with
+  | Some { Server_auth_context.caller; state = (_ : Authz_state.t) } -> f caller
+  | None ->
+    Server_auth_context.respond reqd
+      (Server_auth_context.gate_error_answer Auth_gate.Credential_required)
+;;
+
 let handle_execute_output_stream ~sw ~clock _state req inner_reqd =
        let path = Http.Request.path req in
        let keeper =
@@ -287,25 +297,12 @@ let add_routes ~sw ~clock router =
          | Error message ->
              respond_json_value_with_cors ~status:`Bad_request req reqd (operator_error_json message)
        )
-  |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_operator_action" }) "/api/v1/operator/action" (fun state authorized_actor req reqd ->
-         let request = req in
-         let auth_caller =
-           Option.map (fun (ctx : Server_auth_context.caller_context) -> ctx.caller)
-             (Server_auth_context.current ())
-         in
-         let legacy_keeper_caller = legacy_operator_keeper_caller () in
+  |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_operator_action" }) "/api/v1/operator/action" (fun state (_ : string) request reqd ->
+         with_admitted_caller reqd @@ fun caller ->
          Http.Request.read_body_async reqd (fun body_str ->
            try
              let args = Yojson.Safe.from_string body_str in
-             let result =
-               match auth_caller with
-               | Some caller ->
-                 operator_action_for_caller_http_json ~state ~sw ~clock ~caller ~args
-               | None ->
-                 operator_action_http_json
-                   ~keeper_caller:legacy_keeper_caller ~state ~sw ~clock ~authorized_actor req ~args
-             in
-             match result with
+             match operator_action_http_json ~state ~sw ~clock ~caller ~args with
              | Ok json ->
                  respond_json_value_with_cors request reqd json
              | Error message ->
@@ -314,25 +311,12 @@ let add_routes ~sw ~clock router =
              respond_json_value_with_cors ~status:`Bad_request request reqd (operator_error_json (Printf.sprintf "invalid json: %s" msg))
          )
        )
-  |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_operator_confirm" }) "/api/v1/operator/confirm" (fun state authorized_actor req reqd ->
-         let request = req in
-         let auth_caller =
-           Option.map (fun (ctx : Server_auth_context.caller_context) -> ctx.caller)
-             (Server_auth_context.current ())
-         in
-         let legacy_keeper_caller = legacy_operator_keeper_caller () in
+  |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_operator_confirm" }) "/api/v1/operator/confirm" (fun state (_ : string) request reqd ->
+         with_admitted_caller reqd @@ fun caller ->
          Http.Request.read_body_async reqd (fun body_str ->
            try
              let args = Yojson.Safe.from_string body_str in
-             let result =
-               match auth_caller with
-               | Some caller ->
-                 operator_confirm_for_caller_http_json ~state ~sw ~clock ~caller ~args
-               | None ->
-                 operator_confirm_http_json
-                   ~keeper_caller:legacy_keeper_caller ~state ~sw ~clock ~authorized_actor req ~args
-             in
-             match result with
+             match operator_confirm_http_json ~state ~sw ~clock ~caller ~args with
              | Ok json ->
                  respond_json_value_with_cors request reqd json
              | Error (Operator_control.Policy_rejected message) ->

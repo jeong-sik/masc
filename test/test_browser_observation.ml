@@ -90,7 +90,8 @@ let test_runtime_retains_inline_scene_and_log_roots () = with_base (fun base ->
         (Tool_output.normalized_artifact_refs_in_json (Tool_result.to_json result)=[]);
       let generic_read mode =
         let args = read_args mode in
-        match Masc.Tool_misc.dispatch ~browser_principal:(Lane_addon_call_context.Host_actor "reader")
+        match Masc.Tool_misc.dispatch ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+          ~browser_principal:(Lane_addon_call_context.Host_actor "reader")
           { config; agent_name="reader"; help_schemas=[] }
           ~name:"masc_browser_read" ~args with
         | Some result -> result | None -> fail "generic MCP dispatch did not resolve browser read" in
@@ -195,7 +196,8 @@ let test_generic_retention_failure_preserves_read_receipt () = with_base (fun ba
       let root = Tool_blob_store.root_dir (Tool_blob_store.create ~base_path:base) in
       Fs_compat.mkdir_p (Filename.dirname root);
       Out_channel.with_open_bin root (fun out -> output_string out "occupied");
-      let result = match Masc.Tool_misc.dispatch ~browser_principal:(Lane_addon_call_context.Host_actor "reader")
+      let result = match Masc.Tool_misc.dispatch ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+        ~browser_principal:(Lane_addon_call_context.Host_actor "reader")
         {config=Masc.Workspace.default_config base;agent_name="reader";help_schemas=[]}
         ~name:"masc_browser_read"
         ~args:(read_args "scene") with
@@ -227,7 +229,8 @@ let test_external_read_creates_no_hidden_blob () = with_base (fun base ->
     let config=Masc.Workspace.default_config base in
     Browser_addon_fixture.with_worker ~clients:[client] ~env ~config ~respond (fun _browser ->
       let args = read_args "scene" in
-      let result = match Masc.Tool_misc.dispatch ~browser_principal:(Lane_addon_call_context.Host_actor "reader")
+      let result = match Masc.Tool_misc.dispatch ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+        ~browser_principal:(Lane_addon_call_context.Host_actor "reader")
           {config=Masc.Workspace.default_config base;agent_name="reader";help_schemas=[]}
           ~name:"masc_browser_read" ~args with
         | Some result -> result | None -> fail "browser read not dispatched" in

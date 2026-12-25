@@ -61,17 +61,17 @@ let schedule_write_tool_name = function
 
 let schedule_write_handler = function
   | Schedule_create ->
-    fun ?keeper_caller ~tool_name ~start_time ctx args ->
-      Tool_schedule.handle_create ?keeper_caller ~tool_name ~start_time ctx args
+    fun ~keeper_caller ~tool_name ~start_time ctx args ->
+      Tool_schedule.handle_create ~keeper_caller ~tool_name ~start_time ctx args
   | Schedule_update ->
-    fun ?keeper_caller ~tool_name ~start_time ctx args ->
-      Tool_schedule.handle_update ?keeper_caller ~tool_name ~start_time ctx args
+    fun ~keeper_caller ~tool_name ~start_time ctx args ->
+      Tool_schedule.handle_update ~keeper_caller ~tool_name ~start_time ctx args
   | Schedule_lane_act_create ->
-    fun ?keeper_caller ~tool_name ~start_time ctx args ->
-      Tool_schedule.handle_lane_act_create ?keeper_caller ~tool_name ~start_time ctx args
+    fun ~keeper_caller ~tool_name ~start_time ctx args ->
+      Tool_schedule.handle_lane_act_create ~keeper_caller ~tool_name ~start_time ctx args
   | Schedule_lane_act_update ->
-    fun ?keeper_caller ~tool_name ~start_time ctx args ->
-      Tool_schedule.handle_lane_act_update ?keeper_caller ~tool_name ~start_time ctx args
+    fun ~keeper_caller ~tool_name ~start_time ctx args ->
+      Tool_schedule.handle_lane_act_update ~keeper_caller ~tool_name ~start_time ctx args
 ;;
 
 let schedule_failure_status result =
@@ -117,32 +117,11 @@ let schedule_caller ~agent_name : Tool_schedule.caller =
   | Server_auth.No_credential -> Tool_schedule.Unnamed_caller
 ;;
 
-let http_keeper_caller () =
-  match Server_auth_context.current () with
-  | Some { Server_auth_context.caller; _ } -> Keeper_access.Caller caller
-  | None ->
-    (match
-       Runtime_account_access.keeper_access_environment (),
-       Server_auth.request_credential_standing ()
-     with
-     | Runtime_account_access.Test_operator_access, Server_auth.Operator_credential ->
-       Keeper_access.Operator_keeper_turn
-     | ( ( Runtime_account_access.Test_operator_access
-         | Runtime_account_access.Multi_account_zone _
-         | Runtime_account_access.No_keeper_access )
-       , ( Server_auth.Operator_credential
-         | Server_auth.Agent_credential
-         | Server_auth.Player_credential
-         | Server_auth.No_credential ) ) ->
-       Keeper_access.Unresolved_turn)
-;;
-
 let handle_schedule_write_request
       ~tool:schedule_tool
       ~state
-      ~agent_name
-      ?caller
-      ?keeper_caller
+      ~caller
+      ~keeper_caller
       ~request
       reqd
       body_str
@@ -175,18 +154,8 @@ let handle_schedule_write_request
       |> Result.map_error (fun error ->
         Bad_request_detail (Tool_result.message error))
     in
-    let caller =
-      match caller with
-      | Some c -> c
-      | None -> schedule_caller ~agent_name
-    in
     let config = (Mcp_server.workspace_scope state).Mcp_server.config in
     let start_time = Tool_timing.start () in
-    let effective_caller =
-      match keeper_caller with
-      | Some c -> c
-      | None -> http_keeper_caller ()
-    in
     let* () =
       match schedule_tool with
       | Schedule_update ->
@@ -206,7 +175,7 @@ let handle_schedule_write_request
       | Schedule_create ->
         (match
            Keeper_tool_access.judge_tool_call
-             ~config ~caller:effective_caller ~tool_name ~start_time ~args:raw_args
+             ~config ~caller:keeper_caller ~tool_name ~start_time ~args:raw_args
          with
          | Keeper_tool_access.Refused refusal -> Some refusal
          | Keeper_tool_access.Judged_keeper (_ : Keeper_id.Keeper_name.t)
@@ -236,7 +205,7 @@ let handle_schedule_write_request
     let result =
       schedule_write_handler
         schedule_tool
-        ~keeper_caller:effective_caller
+        ~keeper_caller
         ~tool_name
         ~start_time
         context
@@ -586,15 +555,15 @@ let add_routes router =
      refuses a form field that names someone else. *)
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_schedule_create" }) "/api/v1/tools/masc_schedule_create" (fun state agent_name request reqd ->
             let caller = schedule_caller ~agent_name in
-            let keeper_caller = http_keeper_caller () in
+            let keeper_caller = Server_auth_context.keeper_caller () in
             Http.Request.read_body_async reqd
-              (handle_schedule_write_request ~tool:Schedule_create ~state ~agent_name
+              (handle_schedule_write_request ~tool:Schedule_create ~state
                  ~caller ~keeper_caller ~request reqd))
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_schedule_update" }) "/api/v1/tools/masc_schedule_update" (fun state agent_name request reqd ->
             let caller = schedule_caller ~agent_name in
-            let keeper_caller = http_keeper_caller () in
+            let keeper_caller = Server_auth_context.keeper_caller () in
             Http.Request.read_body_async reqd
-              (handle_schedule_write_request ~tool:Schedule_update ~state ~agent_name
+              (handle_schedule_write_request ~tool:Schedule_update ~state
                  ~caller ~keeper_caller ~request reqd))
   (* The Lane action pair. On the create route an operator credential makes
      the operator the schedule's creator; a Lane action scheduled through an
@@ -602,15 +571,15 @@ let add_routes router =
      the stored requester and scheduler, whoever sends it. *)
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_schedule_lane_act_create" }) "/api/v1/tools/masc_schedule_lane_act_create" (fun state agent_name request reqd ->
             let caller = schedule_caller ~agent_name in
-            let keeper_caller = http_keeper_caller () in
+            let keeper_caller = Server_auth_context.keeper_caller () in
             Http.Request.read_body_async reqd
-              (handle_schedule_write_request ~tool:Schedule_lane_act_create ~state ~agent_name
+              (handle_schedule_write_request ~tool:Schedule_lane_act_create ~state
                  ~caller ~keeper_caller ~request reqd))
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_schedule_lane_act_update" }) "/api/v1/tools/masc_schedule_lane_act_update" (fun state agent_name request reqd ->
             let caller = schedule_caller ~agent_name in
-            let keeper_caller = http_keeper_caller () in
+            let keeper_caller = Server_auth_context.keeper_caller () in
             Http.Request.read_body_async reqd
-              (handle_schedule_write_request ~tool:Schedule_lane_act_update ~state ~agent_name
+              (handle_schedule_write_request ~tool:Schedule_lane_act_update ~state
                  ~caller ~keeper_caller ~request reqd))
   (* Schedule cancel from the terminal (#29684). The workspace tool owns the
      argument contract ([Tool_schedule.handle_cancel]: schedule_id, reason)
@@ -619,7 +588,7 @@ let add_routes router =
      operator, who may cancel any schedule. *)
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_schedule_cancel" }) "/api/v1/tools/masc_schedule_cancel" (fun state agent_name request reqd ->
          let caller = schedule_caller ~agent_name in
-         let keeper_caller = http_keeper_caller () in
+         let keeper_caller = Server_auth_context.keeper_caller () in
          Http.Request.read_body_async reqd (fun body_str ->
            try
              let ( let* ) r f =

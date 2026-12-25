@@ -233,7 +233,7 @@ instructions = "Wire fixture"
     }
   in
   let items =
-    match Keeper_tool_surface.dispatch context ~name:"masc_keeper_list"
+    match Keeper_tool_surface.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn context ~name:"masc_keeper_list"
             ~args:(`Assoc [ "detailed", `Bool false ]) with
     | Some (Tool_result.Completed { data; _ }) -> Yojson.Safe.Util.member "items" data
     | Some (Tool_result.Deferred _ | Tool_result.Failed _) | None ->

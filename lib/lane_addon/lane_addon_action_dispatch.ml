@@ -301,9 +301,11 @@ let authorize_patchbay_act (e : Lane_addon_instance.entry) (owner : Lane_addon_r
   | Package_at_revision revision ->
       let* () = if String.equal owner.Lane_addon_retained_binding.revision revision then Ok ()
         else Error (Lane_addon_operation.Policy_rejected "selected Lane package revision changed") in
-      let access = Lane_addon_sources.Operator_configuration in
-      let keeper_caller = Lane_addon_visibility.resolve_effective_keeper_caller ~access None in
-      Lane_addon_visibility.require_visibility_for_caller ~access ~keeper_caller
+      (* The engine sends an act only for a cable of an operator's patch
+         ([Patchbay_engine.Operator_declared]). *)
+      Lane_addon_visibility.require_visibility_for_caller
+        ~access:Lane_addon_sources.Operator_configuration
+        ~keeper_caller:Keeper_access.Operator_keeper_turn
         ~scope:Keeper_access_scope.Private_mutate e.Lane_addon_instance.visibility
   | Host_webhook host ->
       (* Only the exact applied operator declaration grants host transport. *)

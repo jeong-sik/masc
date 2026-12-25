@@ -166,7 +166,8 @@ let keeper_list ?(before_list = fun _ -> ()) ?after_list ?after_list_with_args
             Masc_test_deps.non_runtime_publication_recovery_provider
         }
       in
-      let dispatch args = match Keeper_tool_surface.dispatch ctx ~name:"masc_keeper_list" ~args with
+      let dispatch args = match Keeper_tool_surface.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+        ctx ~name:"masc_keeper_list" ~args with
         | None -> fail "masc_keeper_list did not dispatch"
         | Some result -> result in
       let read_with_args args =

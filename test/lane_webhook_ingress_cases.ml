@@ -678,8 +678,10 @@ sources=[]
         | None -> fail "the Lane evidence tool is not offered to the Keeper" in
       let ctx : Tool_misc.context = {config;agent_name="spoofed-session-name";help_schemas=[]} in
       let lane_access = Lane_addon_sources.Keeper keeper and name = desc.internal_name in
-      match Tool_misc.dispatch ~lane_access ctx ~name ~args with
-      | Some result -> result, snd (Tool_misc.read_lane ~lane_access ctx Tool_misc.Lane_evidence ~name ~args)
+      let keeper_caller = Keeper_access.caller_of_keeper_turn keeper in
+      match Tool_misc.dispatch ~keeper_caller ~lane_access ctx ~name ~args with
+      | Some result -> result, snd (Tool_misc.read_lane ~keeper_caller ~lane_access ctx
+          Tool_misc.Lane_evidence ~name ~args)
       | None -> fail "the Lane evidence tool has no runtime handler" in
     let read_tool keeper = fst (read_lane keeper) in
     let named writers =

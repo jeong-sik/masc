@@ -256,7 +256,7 @@ let sub_readable ~caller raw_keeper =
     (judge_sub_keeper ~caller ~scope:Keeper_access_scope.Private_read raw_keeper)
 let mem_sub target list =
   List.exists (fun item -> compare_subscription item target = 0) list
-let producer ?keeper_caller ~access bindings s =
+let producer ~keeper_caller ~access bindings s =
   let matches value = match get "run_id" text value,field "configuration" value with
     | Ok run,Ok owner when run=s.run_id -> get "id" text owner=Ok s.installation_id
     | Ok _,Ok _ | Ok _,Error _ | Error _,Ok _ | Error _,Error _ -> false in
@@ -271,11 +271,11 @@ let producer ?keeper_caller ~access bindings s =
         | Types.Detached | Types.Detaching -> Ok rest in
   (* Do not parse hidden producer metadata or count it as an ambiguous owner. *)
   let readable = List.filter (fun value ->
-    Result.is_ok (Lane_addon_retained_binding.authorize_retained_read ?keeper_caller ~bindings ~access value)) bindings in
+    Result.is_ok (Lane_addon_retained_binding.authorize_retained_read ~keeper_caller ~bindings ~access value)) bindings in
   let* candidates = live (List.filter matches readable) in
   match candidates with
   | [value] ->
-      let* () = Lane_addon_retained_binding.authorize_retained_read ?keeper_caller ~bindings ~access value in
+      let* () = Lane_addon_retained_binding.authorize_retained_read ~keeper_caller ~bindings ~access value in
       let* instance = get "instance_id" text value in
       let* sequence = get "observation_seq" integer value in
       let* package = field "package" value in
@@ -287,8 +287,8 @@ let producer ?keeper_caller ~access bindings s =
       Ok (instance,sequence,selection,max_bytes)
   | [] -> Error "subscribed installation unavailable"
   | _ -> Error "subscribed installation has multiple owners"
-let notice ~io ?keeper_caller ~access config bindings s =
-  match producer ?keeper_caller ~access bindings s,protect (fun () -> cursor ~io ~verification:Durable config s) with
+let notice ~io ~keeper_caller ~access config bindings s =
+  match producer ~keeper_caller ~access bindings s,protect (fun () -> cursor ~io ~verification:Durable config s) with
   | Ok (instance,latest,_,_),Ok prior ->
       let after,replaced = match prior with
         | None -> 0,false | Some prior when prior.instance_id=instance -> prior.sequence,false
@@ -382,7 +382,7 @@ let render = function
       "Use masc_lane_updates with operation=read for the next retained observation; " ^
       "acknowledge its receipt only after reading. No source bodies are included here.\n" ^ Yojson.Safe.to_string json)
   | Ok _ -> Some "Lane subscription discovery returned an invalid envelope."
-let configuration_snapshot ~io ?keeper_caller ~access ~caller config subscriptions revision =
+let configuration_snapshot ~io ~keeper_caller ~access ~caller config subscriptions revision =
   let subscriptions =
     match Runtime_account_access.keeper_access_environment () with
     | Runtime_account_access.Test_operator_access ->
@@ -393,12 +393,11 @@ let configuration_snapshot ~io ?keeper_caller ~access ~caller config subscriptio
        | Keeper _ | Unauthenticated -> [])
     | Runtime_account_access.No_keeper_access -> []
     | Runtime_account_access.Multi_account_zone _ ->
-      let effective_caller = Keeper_access.default_in_process_caller keeper_caller in
-      (match effective_caller with
+      (match keeper_caller with
        | Keeper_access.Unresolved_turn
        | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) -> []
        | Keeper_access.Caller (_ : Auth_gate.authenticated) ->
-         List.filter (fun s -> sub_readable ~caller:effective_caller s.keeper_name) subscriptions
+         List.filter (fun s -> sub_readable ~caller:keeper_caller s.keeper_name) subscriptions
        | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
        | Keeper_access.Operator_keeper_turn ->
          (match access with
@@ -407,27 +406,26 @@ let configuration_snapshot ~io ?keeper_caller ~access ~caller config subscriptio
             List.filter
               (fun s ->
                 String.equal s.keeper_name keeper
-                && sub_readable ~caller:effective_caller s.keeper_name)
+                && sub_readable ~caller:keeper_caller s.keeper_name)
               subscriptions
           | Lane_addon_sources.Operator_configuration
           | Lane_addon_sources.Unauthenticated ->
-            List.filter (fun s -> sub_readable ~caller:effective_caller s.keeper_name) subscriptions))
+            List.filter (fun s -> sub_readable ~caller:keeper_caller s.keeper_name) subscriptions))
   in
   let bindings = match subscriptions with [] -> Ok []
     | _ -> Store.bindings (Store.of_config config) in
   let reader_states = List.map (fun s ->
-    match protect (fun () -> let* bindings=bindings in notice ~io ?keeper_caller ~access config bindings s) with
+    match protect (fun () -> let* bindings=bindings in notice ~io ~keeper_caller ~access config bindings s) with
     | Ok value -> value
     | Error detail -> `Assoc ["subscription",json s;"unavailable",`String detail]) subscriptions in
   `Assoc ["source_path",`String (config_path config);
     "source_revision",(match revision with None->`Null|Some value->`String value);
     "subscriptions",`List (List.map json subscriptions);"reader_states",`List reader_states]
 
-let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_caller ~config ~caller ~operation args =
+let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ~keeper_caller ~config ~caller ~operation args =
   let result =
   Eio_guard.run_in_systhread ~label:"lane-subscription-dispatch" (fun () ->
   protect_error (fun () -> Mutex.protect mutex (fun () ->
-  let effective_caller = Keeper_access.default_in_process_caller keeper_caller in
   let* subscriptions,revision = load config |> request_error in
   (* Read and Acknowledge differ in the fields they accept and in whether the
      request carries a receipt. The rest is shared. *)
@@ -462,13 +460,13 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
           match matches with
           | [] -> Error (Request_rejected "caller has no matching subscription")
           | [ s ] ->
-            let* () = judge_sub_keeper ~caller:effective_caller ~scope s.keeper_name in
+            let* () = judge_sub_keeper ~caller:keeper_caller ~scope s.keeper_name in
             Ok s
           | _ :: _ :: _ ->
             let allowed, errors =
               List.fold_left
                 (fun (ok_acc, err_acc) s ->
-                  match judge_sub_keeper ~caller:effective_caller ~scope s.keeper_name with
+                  match judge_sub_keeper ~caller:keeper_caller ~scope s.keeper_name with
                   | Ok () -> s :: ok_acc, err_acc
                   | Error detail -> ok_acc, detail :: err_acc)
                 ([], [])
@@ -481,7 +479,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
              | _ :: _ :: _, _ ->
                Error (Request_rejected "matching subscription is ambiguous across Keepers"))
         in
-        (match effective_caller with
+        (match keeper_caller with
          | Keeper_access.Unresolved_turn
          | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
            Error (denied Keeper_access.Denied_access)
@@ -493,7 +491,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
             | Lane_addon_sources.Keeper keeper when not (String.equal keeper caller) ->
               Error (Request_rejected "Authenticated subscription owner required")
             | Lane_addon_sources.Keeper keeper ->
-              let* () = judge_sub_keeper ~caller:effective_caller ~scope keeper in
+              let* () = judge_sub_keeper ~caller:keeper_caller ~scope keeper in
               select_subscription ~caller:keeper args subscriptions |> request_error
             | Lane_addon_sources.Operator_configuration
             | Lane_addon_sources.Unauthenticated ->
@@ -502,7 +500,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
     let store=Store.of_config config in
     let* bindings=Store.bindings store |> request_error in
     let* instance,latest,selection,max_bytes=
-      producer ~keeper_caller:effective_caller ~access bindings s |> request_error in
+      producer ~keeper_caller ~access bindings s |> request_error in
     let* prior=cursor ~io ~verification:Durable config s |> request_error in
     let after=match prior with Some prior when prior.instance_id=instance -> prior.sequence | _ -> 0 in
     let* request=request () in
@@ -555,7 +553,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
   in
   match operation with
   | Inspect -> let* _=Json_decode_fields.object_fields ~context:"subscription inspection" ~required:[] args |> request_error in
-      Ok (configuration_snapshot ~io ~keeper_caller:effective_caller ~access ~caller config subscriptions revision,None)
+      Ok (configuration_snapshot ~io ~keeper_caller ~access ~caller config subscriptions revision,None)
   | Save ->
       let* fields=Json_decode_fields.object_fields ~context:"subscription save" ~required:["subscriptions"]
         ~optional:["expected_source_revision"] args |> request_error in
@@ -578,7 +576,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
           Error (denied Keeper_access.Denied_access)
         | Runtime_account_access.Multi_account_zone _ ->
           let* () =
-            match effective_caller with
+            match keeper_caller with
             | Keeper_access.Unresolved_turn | Keeper_access.Slack_linked_person _ ->
               Error (denied Keeper_access.Denied_access)
             | Keeper_access.Caller _
@@ -586,7 +584,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
             | Keeper_access.Operator_keeper_turn ->
               if
                 Keeper_access.caller_lacks_own_keeper_pat
-                  ~caller:effective_caller
+                  ~caller:keeper_caller
                   ~scope:Keeper_access_scope.Private_mutate
               then Error (denied Keeper_access.Denied_pat_lacks_own_keeper)
               else Ok ()
@@ -596,12 +594,12 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
               | [] -> Ok ()
               | s :: rest ->
                 if List.exists (same_subscription_row s) subscriptions
-                   && sub_readable ~caller:effective_caller s.keeper_name
+                   && sub_readable ~caller:keeper_caller s.keeper_name
                 then check_added rest
                 else
                   let* () =
                     judge_sub_keeper
-                      ~caller:effective_caller
+                      ~caller:keeper_caller
                       ~scope:Keeper_access_scope.Private_mutate
                       s.keeper_name
                   in
@@ -613,11 +611,11 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
               | s :: rest ->
                 if mem_sub s rows
                 then partition_omitted preserved rest
-                else if sub_readable ~caller:effective_caller s.keeper_name
+                else if sub_readable ~caller:keeper_caller s.keeper_name
                 then
                   let* () =
                     judge_sub_keeper
-                      ~caller:effective_caller
+                      ~caller:keeper_caller
                       ~scope:Keeper_access_scope.Private_mutate
                       s.keeper_name
                   in
@@ -627,7 +625,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
             let* preserved = partition_omitted [] subscriptions in
             Ok (preserved @ rows)
           in
-          (match effective_caller with
+          (match keeper_caller with
            | Keeper_access.Unresolved_turn
            | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
              Error (denied Keeper_access.Denied_access)
@@ -641,7 +639,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
                 then
                   let* () =
                     judge_sub_keeper
-                      ~caller:effective_caller ~scope:Keeper_access_scope.Private_mutate keeper
+                      ~caller:keeper_caller ~scope:Keeper_access_scope.Private_mutate keeper
                   in
                   Ok (List.filter (fun s -> not (String.equal s.keeper_name keeper)) subscriptions @ rows)
                 else Error (Request_rejected "Keeper saves may contain only the caller's subscriptions")
@@ -659,7 +657,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
           "wake = " ^ (if s.wake then "true" else "false");""]) rows) in
       let* ()=write (config_path config) bytes |> request_error in
       prune_unreferenced_cursors config rows;
-      Ok (configuration_snapshot ~io ~keeper_caller:effective_caller ~access ~caller config rows (Some (Agent_core_sha256.hex bytes)),None)
+      Ok (configuration_snapshot ~io ~keeper_caller ~access ~caller config rows (Some (Agent_core_sha256.hex bytes)),None)
   | Read ->
       reader ~scope:Keeper_access_scope.Private_read
         ~required:["run_id";"installation_id";"output_id"] ~request:(fun () -> Ok Reading)
@@ -673,8 +671,8 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
    | Save, Ok _ -> notify_save_observer ~config
    | Save, Error _ | (Inspect | Read | Acknowledge), _ -> ());
   result
-let dispatch ?access ?keeper_caller ~config ~caller ~operation args =
-  dispatch_with ~io:real_cursor_io ?access ?keeper_caller ~config ~caller ~operation args
+let dispatch ?access ~keeper_caller ~config ~caller ~operation args =
+  dispatch_with ~io:real_cursor_io ?access ~keeper_caller ~config ~caller ~operation args
   |> Result.map fst
 let add ~access ~keeper_caller ~config ~caller ~replaces subscription =
   let ask operation args = dispatch ~access ~keeper_caller ~config ~caller ~operation args in
@@ -695,18 +693,18 @@ let operation_of_args args = get "operation" (function
     | `String "inspect" -> Ok Inspect | `String "save" -> Ok Save
     | `String "read" -> Ok Read | `String "acknowledge" -> Ok Acknowledge
     | _ -> Error "unknown subscription operation") args
-let handle_with ~io ?access ?keeper_caller ~config ~caller args =
+let handle_with ~io ?access ~keeper_caller ~config ~caller args =
   let* operation = operation_of_args args |> request_error in
   let* fields = object_ args |> request_error in
-  dispatch_with ~io ?access ?keeper_caller ~config ~caller ~operation (`Assoc (List.remove_assoc "operation" fields))
+  dispatch_with ~io ?access ~keeper_caller ~config ~caller ~operation (`Assoc (List.remove_assoc "operation" fields))
 
-let handle_attributed ?access ?keeper_caller ~config ~caller args =
-  handle_with ~io:real_cursor_io ?access ?keeper_caller ~config ~caller args
-let handle ?access ?keeper_caller ~config ~caller args =
-  Result.map fst (handle_attributed ?access ?keeper_caller ~config ~caller args)
+let handle_attributed ?access ~keeper_caller ~config ~caller args =
+  handle_with ~io:real_cursor_io ?access ~keeper_caller ~config ~caller args
+let handle ?access ~keeper_caller ~config ~caller args =
+  Result.map fst (handle_attributed ?access ~keeper_caller ~config ~caller args)
 module For_testing = struct
-  let handle ?access ?keeper_caller ~replace_cursor_file ~sync_file ~sync_parent ~config ~caller args =
-    handle_with ~io:{replace_cursor_file;sync_file;sync_parent} ?access ?keeper_caller ~config ~caller args
+  let handle ?access ~keeper_caller ~replace_cursor_file ~sync_file ~sync_parent ~config ~caller args =
+    handle_with ~io:{replace_cursor_file;sync_file;sync_parent} ?access ~keeper_caller ~config ~caller args
     |> Result.map fst
   let observe ~sync_file ~sync_parent =
     observe_with ~io:{real_cursor_io with sync_file;sync_parent}

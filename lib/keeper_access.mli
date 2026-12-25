@@ -92,12 +92,6 @@ val caller_lacks_own_keeper_pat
   -> scope:Keeper_access_scope.t
   -> bool
 
-(** Resolve an optional [?keeper_caller] for an in-process handler call.
-    Returns [caller] when supplied; when omitted, returns
-    {!Operator_keeper_turn} under [Test_operator_access] and fails closed to
-    {!Unresolved_turn} under [Multi_account_zone] or [No_keeper_access]. *)
-val default_in_process_caller : caller option -> caller
-
 (** Whether [caller] holds [CanAdmin] for naming a not-yet-registered Keeper
     ([masc_schedule_create] with [allow_unregistered_keeper = true]): an Admin
     browser session or [Operator_keeper_turn]. Never a PAT, never a

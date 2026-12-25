@@ -26,10 +26,9 @@ val keeper_exists_config :
     is set; without [Sandbox_or_stop] it leaves out [sandbox_live] and
     [execution_context], and the internal history and evidence paths of
     [storage_paths], whose other paths follow [Private_read]. [withheld] names the parts left
-    out, one inside another as [proactive.last_reason]. A call without a caller
-    is judged by {!Keeper_access.default_in_process_caller}. *)
+    out, one inside another as [proactive.last_reason]. *)
 val handle_keeper_status_config :
-  ?keeper_caller:Keeper_access.caller ->
+  keeper_caller:Keeper_access.caller ->
   config:Workspace.config -> agent_name:string -> Yojson.Safe.t -> tool_result
 
 module For_testing : sig

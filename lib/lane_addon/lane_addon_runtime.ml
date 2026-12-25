@@ -80,8 +80,7 @@ let attach_visibility_multi_account m ~access ~keeper_caller binding =
     in
     Ok (merge current restriction)) (Ok Lane_addon_visibility.Shared) sources
 
-let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_caller ?judged_keeper ~config ~operation json = Eio_context.run_on_owner_domain (fun () ->
-  let effective_keeper_caller = Lane_addon_visibility.resolve_effective_keeper_caller ~access keeper_caller in
+let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~keeper_caller ?judged_keeper ~config ~operation json = Eio_context.run_on_owner_domain (fun () ->
   let* args = Lane_addon_operation.request_result (Lane_addon_json.object_ json) in
   let allowed = match operation with
     | Lane_addon_operation.Attach -> ["manifest_path"; "run_id"; "binding"; "expected_execution_revision"]
@@ -126,7 +125,7 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ?
               let* configuration = Lane_addon_operation.runtime_result (Lane_addon_retained_binding.configuration_of_fields fields) in
               Ok (visibility, Lane_addon_instance.name_installation ~instance_id:id configuration) in
         let* () = Lane_addon_visibility.require_visibility_for_caller
-          ~access ~keeper_caller:effective_keeper_caller ~scope visibility in
+          ~access ~keeper_caller ~scope visibility in
         Ok [installation] in
   let unattributed answer = Result.map (fun data -> data, []) answer in
   match operation with
@@ -177,7 +176,7 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ?
         match destination with
         | To_keeper keeper_name ->
           Keeper_access.judge_named_keeper
-            ~caller:effective_keeper_caller
+            ~caller:keeper_caller
             ~scope:Keeper_access_scope.Private_mutate
             ~allow_unregistered_for_admin:false
             ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)
@@ -194,7 +193,7 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ?
         let* () =
           Lane_addon_visibility.require_visibility_for_caller
             ~access
-            ~keeper_caller:effective_keeper_caller
+            ~keeper_caller
             ~scope:Keeper_access_scope.Private_read
             visibility
         in
@@ -215,7 +214,7 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ?
                | To_broadcast ->
                    let* request_id = Option.to_result ~none:"Broadcast request identity is missing" broadcast_request_id in
                    Lane_addon_fleet_broadcast.prepare_broadcast m ~base_path:config.base_path ~caller ~access
-                     ~keeper_caller:effective_keeper_caller
+                     ~keeper_caller
                      ~instance_id:id ~request_id ~row_ids:ids
                      ~freeze:(fun () -> freeze_with_visibility () |> Result.map_error Lane_addon_operation.error_to_string)
                    |> Result.map (fun (id,evidence) -> Some id,evidence)
@@ -229,7 +228,7 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ?
                | To_keeper keeper_name ->
                    let* handler = match !delivery_handler with
                      | Some handler -> Ok handler | None -> Error "Keeper evidence delivery is unavailable" in
-                   handler ~config ~caller ~keeper_caller:effective_keeper_caller ~keeper_name ~prompt
+                   handler ~config ~caller ~keeper_caller ~keeper_name ~prompt
                | To_broadcast ->
                    let* request_id = match broadcast_request with
                      | Some id -> Ok id | None -> Error "Broadcast request identity is missing" in
@@ -319,7 +318,7 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ?
         | Runtime_account_access.Multi_account_zone _
         | Runtime_account_access.No_keeper_access ->
           attach_visibility_multi_account
-            m ~access:source_access ~keeper_caller:effective_keeper_caller binding
+            m ~access:source_access ~keeper_caller binding
       in
       (* A private attachment reads as its Keeper on every later wake.
          Operator authority may attach the binding, but must not remain the
@@ -420,8 +419,8 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ?
             let* () = Lane_addon_operation.runtime_result (Lane_addon_instance_record.await_settled e) in
             let* outcome = match e.Lane_addon_instance.configuration with None -> Ok Lane_addon_declaration_files.Not_declared | Some owner -> remove owner in
             Ok (answer ~instance_id:e.Lane_addon_instance.instance_id (Lane_addon_instance.entry_fields e) outcome))))
-let dispatch ?caller ?access ?keeper_caller ?judged_keeper ~config ~operation json =
-  Result.map fst (dispatch_attributed ?caller ?access ?keeper_caller ?judged_keeper ~config ~operation json)
+let dispatch ?caller ?access ~keeper_caller ?judged_keeper ~config ~operation json =
+  Result.map fst (dispatch_attributed ?caller ?access ~keeper_caller ?judged_keeper ~config ~operation json)
 
 module For_testing = struct
   type nonrec machine_view = Lane_addon_instance.machine_view

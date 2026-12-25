@@ -36,7 +36,7 @@ let with_workspace f =
 ;;
 
 let keeper_list ctx =
-  match Keeper_tool_surface.dispatch ctx ~name:"masc_keeper_list" ~args:(`Assoc []) with
+  match Keeper_tool_surface.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ctx ~name:"masc_keeper_list" ~args:(`Assoc []) with
   | Some result -> result
   | None -> fail "Keeper list did not dispatch"
 ;;

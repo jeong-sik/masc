@@ -1,7 +1,7 @@
 (** How the saved record of an instance reads: its owner, lifecycle and readers, or why it cannot be read. *)
 
 val authorize_retained_read
-  :  ?keeper_caller:Keeper_access.caller
+  :  keeper_caller:Keeper_access.caller
   -> bindings:Yojson.Safe.t list
   -> access:Lane_addon_sources.access
   -> Yojson.Safe.t
@@ -10,7 +10,7 @@ val authorize_retained_read
     snapshot. The record's own durable [visibility] and [source_access] decide;
     a record that carries neither, or an incarnation that is absent or ambiguous
     in the snapshot, is refused. Under [Multi_account_zone], a [Keeper_only]
-    record is judged with [?keeper_caller] via {!Keeper_access} instead of the
+    record is judged with [keeper_caller] via {!Keeper_access} instead of the
     single-user [access] gate. The supplied access is host-owned; no request
     field can set it. No stored bytes are changed. *)
 

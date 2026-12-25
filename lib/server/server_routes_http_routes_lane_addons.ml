@@ -50,23 +50,10 @@ let respond request reqd = function
       in
       respond_json_value_with_cors ~status request reqd (error_json detail)
 
-let dispatch ?caller ?access ?keeper_caller state operation args =
+let dispatch ?caller ?access ~keeper_caller state operation args =
   Lane_addon_runtime.dispatch
-    ?caller ?access ?keeper_caller
+    ?caller ?access ~keeper_caller
     ~config:(Mcp_server.workspace_config state) ~operation args
-
-let http_keeper_caller () =
-  match Server_auth_context.current () with
-  | Some { Server_auth_context.caller; _ } -> Keeper_access.Caller caller
-  | None ->
-    (match Runtime_account_access.keeper_access_environment () with
-     | Runtime_account_access.Test_operator_access ->
-       (match request_credential_standing () with
-        | Operator_credential -> Keeper_access.Operator_keeper_turn
-        | Agent_credential | Player_credential | No_credential ->
-          Keeper_access.Unresolved_turn)
-     | Runtime_account_access.Multi_account_zone _
-     | Runtime_account_access.No_keeper_access -> Keeper_access.Unresolved_turn)
 
 (* Route errors share [Server_auth.request_error] with the schedule routes. *)
 let source_access caller =
@@ -256,7 +243,7 @@ let get_action = (fun state request reqd ->
         dispatch
           ?caller
           ~access
-          ~keeper_caller:(http_keeper_caller ())
+          ~keeper_caller:(Server_auth_context.keeper_caller ())
           state
           Lane_addon_operation.Action_status
           args in
@@ -712,7 +699,7 @@ let get_live_sound = (fun state request reqd ->
 
 let post ~operation state caller request reqd =
     let access = source_access caller in
-    let keeper_caller = http_keeper_caller () in
+    let keeper_caller = Server_auth_context.keeper_caller () in
     Http.Request.read_body_async reqd (fun body ->
         let result =
           let* args =
@@ -1068,7 +1055,7 @@ let add_routes ~sw ~clock router =
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_updates" }) "/api/v1/lane-addons/subscriptions"
        (fun state caller request reqd ->
          let access = source_access caller in
-         let keeper_caller = http_keeper_caller () in
+         let keeper_caller = Server_auth_context.keeper_caller () in
          Http.Request.read_body_async reqd (fun body ->
              let result =
                let* args =

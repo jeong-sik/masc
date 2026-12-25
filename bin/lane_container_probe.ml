@@ -25,7 +25,7 @@ let list key value = member key value |> Yojson.Safe.Util.to_list
 let write path bytes = Out_channel.with_open_bin path (fun out -> output_string out bytes)
 let json_file path value = write path (Yojson.Safe.pretty_to_string value ^ "\n")
 let dispatch ?caller config operation fields =
-  Lane_addon_runtime.dispatch ?caller ~access:Lane_addon_sources.Operator_configuration
+  Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ?caller ~access:Lane_addon_sources.Operator_configuration
     ~config ~operation (`Assoc fields)
   |> Result.map_error Lane_addon_operation.error_to_string |> require
 let inspect config = dispatch config Lane_addon_operation.Inspect []

@@ -241,7 +241,8 @@ let refresh fx source_text =
 let reconcile fx = ignore (unwrap (Lane_addon_configuration_pass.reconcile_configuration ~config:fx.config ~directory:fx.declarations))
 
 let lane_dispatch fx operation fields =
-  Lane_addon_runtime.dispatch ~access:Masc.Lane_addon_sources.Operator_configuration ~config:fx.config ~operation
+  Lane_addon_runtime.dispatch ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+    ~access:Masc.Lane_addon_sources.Operator_configuration ~config:fx.config ~operation
     (`Assoc fields)
   |> Result.map_error Lane_addon_operation.error_to_string |> unwrap
 

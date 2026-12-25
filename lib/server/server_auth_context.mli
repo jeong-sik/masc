@@ -26,6 +26,11 @@ val with_caller
   -> (unit -> 'a)
   -> 'a
 
+(** Who asks on the current request's fiber, as {!Keeper_access} judges it: the
+    caller the gate admitted, and {!Keeper_access.Unresolved_turn} where the
+    gate admitted none. *)
+val keeper_caller : unit -> Keeper_access.caller
+
 (** [true] ONLY for an active [Admin] principal authenticating with a
     non-PAT binding (browser session). Admin PATs always return [false]. *)
 val is_admin_session : Auth_gate.authenticated -> bool

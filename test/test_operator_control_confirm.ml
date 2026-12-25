@@ -40,7 +40,7 @@ let test_confirm_rejects_expired_token () =
                  ])));
       let ctx = operator_ctx env sw config "operator" in
       match
-        Operator_control.confirm_json ctx
+        Operator_control.confirm_json ~keeper_caller:Keeper_access.Operator_keeper_turn ctx
           (`Assoc [ ("actor", `String "operator"); ("confirm_token", `String "expired-token") ])
       with
       | Ok _ -> Alcotest.fail "expected expired confirmation error"
@@ -103,7 +103,7 @@ let test_confirmed_keeper_message_delegates_by_keeper_name () =
         { (operator_ctx env sw config "operator") with delegated_dispatch = Some capture }
       in
       (match
-         Operator_control.confirm_json ctx
+         Operator_control.confirm_json ~keeper_caller:Keeper_access.Operator_keeper_turn ctx
            (`Assoc [ ("confirm_token", `String "keeper-message-token") ])
        with
        | Ok _ -> ()
@@ -187,7 +187,7 @@ let test_confirm_rejects_unknown_decision () =
       Alcotest.(check bool) "fixture token is pending before the call" true
         (token_still_pending ());
       match
-        Operator_control.confirm_json ctx
+        Operator_control.confirm_json ~keeper_caller:Keeper_access.Operator_keeper_turn ctx
           (`Assoc
             [
               ("actor", `String "operator");

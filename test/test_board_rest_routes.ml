@@ -1353,7 +1353,7 @@ let test_a_submitted_keeper_message_records_its_submitter () =
   in
   let submissions =
     [ "MCP message", 1, (fun () ->
-        match Masc.Keeper_tool_surface.dispatch keeper_ctx ~name:"masc_keeper_msg"
+        match Masc.Keeper_tool_surface.dispatch ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn keeper_ctx ~name:"masc_keeper_msg"
                 ~args:(`Assoc [ "name", `String keeper_name; "message", `String "MCP submission" ]) with
         | Some result -> result
         | None -> fail "masc_keeper_msg was not dispatched")

@@ -12,15 +12,6 @@ type t =
 
 open Result.Syntax
 
-let one_destination channels =
-  let module C = Keeper_continuation_channel in
-  match channels with
-  | [] -> true
-  | None :: rest -> List.for_all Option.is_none rest
-  | Some first :: rest ->
-    C.is_routable first && List.for_all (Option.exists (C.same_route first)) rest
-;;
-
 let operator keeper =
   match Runtime_account_access.engine_keeper_admission keeper with
   | Registered_operator_keeper -> true

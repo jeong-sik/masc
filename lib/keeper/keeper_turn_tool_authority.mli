@@ -29,18 +29,12 @@ val capture :
 (** Every built-in Tool descriptor followed by the descriptors of the Lane
     Add-on exports attached to [keeper_name] now, and the preparation of
     [snapshot] over them. Two captures of the same projection share one
-    preparation. *)
+    preparation. What woke the turn is not asked. *)
 
 val capture_with_exports :
   config:Workspace.config -> keeper_name:string -> snapshot:Skill_catalog_snapshot.t ->
   exports:Lane_addon_tool_export.t list -> t
 (** Reuse the exact export snapshot used for a preview's diagnostics. *)
-
-val capture_for_wake :
-  config:Workspace.config -> keeper_name:string -> snapshot:Skill_catalog_snapshot.t ->
-  wake:Keeper_registry_types.wake_reason -> t
-(** A turn that combines different reply routes cannot select one of
-    them for a fork or control a private fork on their behalf. *)
 
 val bind :
   descriptors:Keeper_tool_descriptor.t list ->

@@ -35,9 +35,10 @@ For private work, pass a nonempty `subject` and `context` to `keeper_fork`.
 The parent chooses the relevant material. Another call with the same
 `resource` waits behind the first call on that key. **Ordering does not
 create a data dependency.** If B needs A's conclusion, submit B after
-reading A and include that conclusion explicitly. Use a parent turn that
-has fork tools. An unaddressed completion by itself does not establish a
-new reply route. Share the source and
+reading A and include that conclusion explicitly. Any turn of a Keeper that
+can fork may start one. A turn that answers several conversations, or none,
+has no reply address: the result of its fork comes back to the Keeper alone,
+so name the conversation in `subject`. Share the source and
 date of factual claims in the snapshot. A fork cannot fetch new evidence.
 
 Use `keeper_fork_status` with no fields to read `occupied` and `pending`.
@@ -47,7 +48,7 @@ conversation. For a single such proposal
 supply its `fork_id`. Its `started_at` is the last claim time.
 `keeper_fork_cancel` takes the same ID. They cannot look up or cancel an
 individual invitation. All three tools appear only while the workspace fork
-scheduler runs and the turn has a single destination. `keeper_fork` also
+scheduler runs. What woke the turn does not matter. `keeper_fork` also
 needs an operator Keeper that can fork. `keeper_fork_status` and
 `keeper_fork_cancel` need only an operator Keeper, so forks started before
 a model change stay reachable. A new tool call creates new work. Replaying
@@ -79,9 +80,11 @@ forks. One check answers this for both the tool list and every new start.
 - Only an authenticated, single-event webhook with a `now` or `steer` wake
   can fork. Batched events, `at_tick` and `carry` stay on the ordinary
   path. A shared cue never grants an invitation.
-- Mixed destinations and unroutable reply addresses cannot start a private
-  branch. The current lifetime and original conversation control who may
-  read and cancel it.
+- A turn whose reply address cannot be used is refused with `unresolved fork
+  destination`. A fork started in a turn without one conversation is private,
+  and only such a turn can read or cancel it. A fork that belongs to a
+  conversation is read and cancelled in that conversation, under the current
+  lifetime.
 - The fork supervisor starts when a fork journal already exists, or when
   some operator Keeper can fork. A workspace without either gets no
   journal. The engine checks at startup and on maintenance. A turn

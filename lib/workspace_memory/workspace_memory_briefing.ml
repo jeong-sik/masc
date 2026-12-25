@@ -1,9 +1,10 @@
 type kind = Claim | Conflict
 type source = { id : string; kind : kind; text : string }
 type summary = { source_ids : string list; text : string }
-type publication = { keys : (string * string) list; text : string; contract : string }
+type key = string * Agent_core_sha256.t
+type publication = { keys : key list; text : string; contract : string }
 type building =
-  { target : (string * string) list
+  { target : key list
   ; remaining : source list
   ; text : string option
   ; contract : string
@@ -11,7 +12,6 @@ type building =
 type t = { published : publication option; building : building option }
 let equal (left : t) right = left = right
 type observation = Missing | Current of summary | Stale of summary
-type key = string * string
 
 (* A source beside its key, so a batch names its entries without hashing them
    again. *)
@@ -43,13 +43,13 @@ let source_json (source : source) = `Assoc
    "text", `String source.text]
 let compare_source_key (id1, h1) (id2, h2) =
   let c = String.compare id1 id2 in
-  if c <> 0 then c else String.compare h1 h2
+  if c <> 0 then c else Agent_core_sha256.compare h1 h2
 let source_key source =
-  source.id, Agent_core_sha256.(digest_string (Yojson.Safe.to_string (source_json source)) |> to_hex)
+  source.id, Agent_core_sha256.digest_string (Yojson.Safe.to_string (source_json source))
 let entry source = { key = source_key source; source }
 let keys_of entries = List.map (fun entry -> entry.key) entries |> List.sort_uniq compare_source_key
 let source_keys sources = keys_of (List.map entry sources)
-module Keys = Set.Make (struct type t = string * string let compare = compare_source_key end)
+module Keys = Set.Make (struct type t = key let compare = compare_source_key end)
 let subset left right = Keys.subset (Keys.of_list left) (Keys.of_list right)
 let summary (publication : publication) =
   { source_ids = List.map fst publication.keys; text = publication.text }
@@ -67,7 +67,7 @@ let input batch = batch.input
 let rendered_prompt batch = batch.rendered_prompt
 let selected_count batch = List.length batch.selected
 let remaining_count (batch : batch) = List.length batch.remaining
-let equal_key (id1, h1) (id2, h2) = String.equal id1 id2 && String.equal h1 h2
+let equal_key (id1, h1) (id2, h2) = String.equal id1 id2 && Agent_core_sha256.equal h1 h2
 let selected_keys batch = List.map (fun entry -> entry.key) batch.selected
 let prepared_state batch = batch.state
 
@@ -193,7 +193,7 @@ let accept batch ~text =
 (* State encoding retains only source identities and not-yet-consumed entries.
    Completed raw prose is represented by the model's semantic summary. *)
 let keys_json keys = `List (List.map (fun (id, digest) ->
-  `Assoc ["id", `String id; "sha256", `String digest]) keys)
+  `Assoc ["id", `String id; "sha256", `String (Agent_core_sha256.to_hex digest)]) keys)
 let option_json encode = function None -> `Null | Some value -> encode value
 let publication_json (p : publication) = `Assoc
   ["sources", keys_json p.keys; "text", `String p.text; "contract", `String p.contract]
@@ -230,9 +230,10 @@ let decode_keys json =
         json in
     let* id = string (List.assoc "id" fields) in
     let* digest = string (List.assoc "sha256" fields) in
-    if not (String_util.is_lowercase_sha256_hex digest)
-    then Error "briefing source identity is not a SHA256 digest"
-    else Ok (id, digest)) json in
+    match Agent_core_sha256.of_hex digest with
+    | Error (_ : Agent_core_sha256.hex_error) ->
+      Error "briefing source identity is not a SHA256 digest"
+    | Ok digest -> Ok (id, digest)) json in
   let ids = List.map fst keys in
   if List.length ids <> List.length (List.sort_uniq String.compare ids)
   then Error "briefing state repeats a source id"

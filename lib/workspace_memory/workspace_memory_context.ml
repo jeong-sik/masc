@@ -157,7 +157,7 @@ let departures ~complete (left : Keeper_memory_left.t) =
           | (Merged | Revised), false ->
             if String_set.mem row.into ended then Some (claim_sha256 row.left.fact.claim)
             else None) left.absorbed in
-      Since_start (List.sort_uniq String.compare (exited @ absorbed))
+      Since_start (List.sort_uniq Agent_core_sha256.compare (exited @ absorbed))
   in
   Available { molted; absorbed; extent }
 ;;
@@ -238,13 +238,14 @@ let fingerprint t =
       match k.departures with
       | Missing | Unavailable _ -> `Null
       | Available { molted; absorbed; extent } ->
-        let id (f : Keeper_memory_os_types.fact) = `String (claim_sha256 f.claim) in
+        let hex digest = `String (Agent_core_sha256.to_hex digest) in
+        let id (f : Keeper_memory_os_types.fact) = hex (claim_sha256 f.claim) in
         `List
           [ `List (List.map id molted)
           ; `List (List.map (fun a -> `List [ id a.earlier; `String a.into ]) absorbed)
           ; (match extent with
              | Full -> `Null
-             | Since_start exits -> `List (List.map (fun digest -> `String digest) exits))
+             | Since_start exits -> `List (List.map hex exits))
           ]
     in
     `List [ keeper_json k; evidence ]

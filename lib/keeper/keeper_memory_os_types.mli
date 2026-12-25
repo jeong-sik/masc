@@ -336,9 +336,9 @@ val short_memory_id : string -> string
 val is_ordinary_memory_id : string -> bool
 (** Recognizes the ordinary ID form used by unscoped Memory views. *)
 
-val ordinary_memory_id_of_digest : string -> string
-(** The ordinary ID of a claim whose SHA-256 hex digest is given, as the
-    shared workspace ledger keeps it. *)
+val ordinary_memory_id_of_digest : Agent_core_sha256.t -> string
+(** The ordinary ID of a claim whose SHA-256 is given, as the shared workspace
+    ledger keeps it. *)
 
 (** The shape {!is_memory_id} accepts, as a noun phrase a refusal can quote:
     stated here so a surface telling a model what it wanted cannot drift

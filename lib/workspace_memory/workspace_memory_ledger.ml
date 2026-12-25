@@ -1,12 +1,12 @@
 type fact_ref =
   | Ordinary of
       { keeper_id : string
-      ; claim_sha256 : string
+      ; claim_sha256 : Agent_core_sha256.t
       }
   | Source_bound of
       { keeper_id : string
       ; path : string
-      ; claim_sha256 : string
+      ; claim_sha256 : Agent_core_sha256.t
       }
 
 type disposition =
@@ -36,7 +36,7 @@ let compare_fact_ref a b =
     (match Int.compare store_a store_b with
      | 0 ->
        (match String.compare path_a path_b with
-        | 0 -> String.compare hash_a hash_b
+        | 0 -> Agent_core_sha256.compare hash_a hash_b
         | order -> order)
      | order -> order)
   | order -> order
@@ -230,12 +230,12 @@ let fact_ref_fields = function
   | Ordinary { keeper_id; claim_sha256 } ->
     [ "keeper_id", `String keeper_id
     ; "store", `String ordinary_store_name
-    ; "claim_sha256", `String claim_sha256 ]
+    ; "claim_sha256", `String (Agent_core_sha256.to_hex claim_sha256) ]
   | Source_bound { keeper_id; path; claim_sha256 } ->
     [ "keeper_id", `String keeper_id
     ; "store", `String source_bound_store_name
     ; "path", `String path
-    ; "claim_sha256", `String claim_sha256 ]
+    ; "claim_sha256", `String (Agent_core_sha256.to_hex claim_sha256) ]
 
 let fact_ref_to_json fact = `Assoc (fact_ref_fields fact)
 
@@ -266,9 +266,13 @@ let nonblank ~what = function
   | `String value when String.trim value <> "" -> Ok value
   | _ -> Error (what ^ " must be a nonblank string")
 
-let sha256_hex ~what = function
-  | `String value when String_util.is_lowercase_sha256_hex value -> Ok value
-  | _ -> Error (what ^ " must be 64 lowercase hex digits")
+let digest ~what json =
+  let refused = what ^ " must be 64 lowercase hex digits" in
+  match json with
+  | `String text ->
+    Agent_core_sha256.of_hex text
+    |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> refused)
+  | _ -> Error refused
 
 let array ~what = function
   | `List values -> Ok values
@@ -334,7 +338,7 @@ let decode_fact_ref_fields ~extra json =
     | _ -> Error "fact store must be ordinary or source_bound"
   in
   let* keeper_id = nonblank ~what:"keeper_id" (List.assoc "keeper_id" fields) in
-  let* claim_sha256 = sha256_hex ~what:"claim_sha256" (List.assoc "claim_sha256" fields) in
+  let* claim_sha256 = digest ~what:"claim_sha256" (List.assoc "claim_sha256" fields) in
   let* fact = fact_of_fields ~keeper_id ~claim_sha256 in
   Ok (fact, fields)
 

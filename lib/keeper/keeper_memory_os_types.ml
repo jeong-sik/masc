@@ -265,7 +265,7 @@ let has_digest ~prefix value =
 ;;
 
 let is_ordinary_memory_id = has_digest ~prefix:memory_id_prefix
-let ordinary_memory_id_of_digest digest = memory_id_prefix ^ digest
+let ordinary_memory_id_of_digest digest = memory_id_prefix ^ Agent_core_sha256.to_hex digest
 
 let is_memory_id value =
   is_ordinary_memory_id value || has_digest ~prefix:personal_id_prefix value

@@ -34,16 +34,19 @@ let molted facts = Context.Available { Context.molted = facts; extent = Full; ab
 let observed claim =
   Os_types.observed ~claim ~category:Os_types.Fact ~now:0. ~origin:{ kind = Os_types.Authored; trace_id = "trace" }
 
-let ordinary_ref keeper_id claim = Ledger.Ordinary { keeper_id; claim_sha256 = sha claim }
-let source_ref keeper_id path claim = Ledger.Source_bound { keeper_id; path; claim_sha256 = sha claim }
+let ordinary_ref keeper_id claim =
+  Ledger.Ordinary { keeper_id; claim_sha256 = Agent_core_sha256.digest_string claim }
+let source_ref keeper_id path claim =
+  Ledger.Source_bound { keeper_id; path; claim_sha256 = Agent_core_sha256.digest_string claim }
 
 let fact_json fact disposition =
+  let hex digest = str (Agent_core_sha256.to_hex digest) in
   let fact_fields = match fact with
     | Ledger.Ordinary { keeper_id; claim_sha256 } ->
-      ["keeper_id", str keeper_id; "store", str "ordinary"; "claim_sha256", str claim_sha256]
+      ["keeper_id", str keeper_id; "store", str "ordinary"; "claim_sha256", hex claim_sha256]
     | Ledger.Source_bound { keeper_id; path; claim_sha256 } ->
       ["keeper_id", str keeper_id; "store", str "source_bound"; "path", str path;
-       "claim_sha256", str claim_sha256]
+       "claim_sha256", hex claim_sha256]
   in
   `Assoc (fact_fields @ ["disposition", disposition])
 
@@ -83,7 +86,8 @@ let test_ordinary_identity_is_the_memory_id () =
   let result = Ledger.reconcile Ledger.empty [keeper "writer" ~ordinary:(Context.Available (ordinary [claim]))] in
   match result.new_facts with
   | [ { fact = Ledger.Ordinary { claim_sha256; _ }; claim = pending_claim } ] ->
-    Alcotest.(check string) "the store's memory_id hash" (Os_types.memory_id fact) ("sha256:" ^ claim_sha256);
+    Alcotest.(check string) "the store's memory_id hash" (Os_types.memory_id fact)
+      ("sha256:" ^ Agent_core_sha256.to_hex claim_sha256);
     Alcotest.(check string) "claim text travels with the fact" claim pending_claim
   | [] | [ { fact = Ledger.Source_bound _; _ } ] | _ :: _ :: _ ->
     Alcotest.fail "expected one ordinary fact"
@@ -501,9 +505,14 @@ let test_same_claim_in_two_files_is_two_facts () =
     (List.map fst (Ledger.dispositions result.ledger))
 
 let test_fact_refs_are_ordered_by_keeper_store_path_then_claim () =
-  let ordinary keeper_id claim_sha256 = Ledger.Ordinary { keeper_id; claim_sha256 } in
-  let bound keeper_id path claim_sha256 =
-    Ledger.Source_bound { keeper_id; path; claim_sha256 }
+  let hash first =
+    Agent_core_sha256.of_hex (first ^ String.make 63 '0') |> Result.get_ok
+  in
+  let ordinary keeper_id first =
+    Ledger.Ordinary { keeper_id; claim_sha256 = hash first }
+  in
+  let bound keeper_id path first =
+    Ledger.Source_bound { keeper_id; path; claim_sha256 = hash first }
   in
   let in_order =
     [ ordinary "a" "1"
@@ -1034,7 +1043,7 @@ let test_departures_after_a_cut_are_per_keeper () =
     keeper name ~ordinary:(Context.Available (ordinary []))
       ~departures:(Context.Available { molted = []; absorbed = []; extent = Since_start exits })
   in
-  let keepers = [partial "alpha" [sha shared]; partial "beta" []] in
+  let keepers = [partial "alpha" [Agent_core_sha256.digest_string shared]; partial "beta" []] in
   Alcotest.(check (list fact_ref)) "same text, different Keeper retains support"
     [ a.fact ] (Ledger.reconcile ledger keepers).vanished;
   Alcotest.(check (list fact_ref)) "inconsistent duplicate inventory keeps both supports"

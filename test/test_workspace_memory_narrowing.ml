@@ -8,15 +8,18 @@ module N = Masc.Workspace_memory_narrowing
 module Ledger = Masc.Workspace_memory_ledger
 module Request = Masc.Workspace_memory_request
 
+(* One claim held by many Keepers, so a fact is known by its Keeper. *)
+let claim_sha256 = Agent_core_sha256.digest_string "claim"
+
 let fact n : Ledger.fact_ref =
-  Ledger.Ordinary { keeper_id = "keeper"; claim_sha256 = Printf.sprintf "f%d" n }
+  Ledger.Ordinary { keeper_id = Printf.sprintf "f%d" n; claim_sha256 }
 ;;
 
 let facts = List.map fact
 
 let name : Ledger.fact_ref -> string = function
-  | Ledger.Ordinary { claim_sha256; keeper_id = _ } -> claim_sha256
-  | Ledger.Source_bound { claim_sha256; keeper_id = _; path = _ } -> claim_sha256
+  | Ledger.Ordinary { keeper_id; claim_sha256 = _ } -> keeper_id
+  | Ledger.Source_bound { keeper_id; claim_sha256 = _; path = _ } -> keeper_id
 ;;
 
 let names list = List.map name list

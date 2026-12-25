@@ -7,20 +7,20 @@
     disposition; a claim's or conflict's members are the facts that name it. *)
 
 (** A fact's identity, following the rule its store uses to keep one row.
-    [claim_sha256] is the lowercase hex SHA-256 of the claim bytes; for an
-    ordinary fact it is the store's [memory_id] without its prefix. A
+    [claim_sha256] is the SHA-256 of the claim bytes; for an ordinary fact its
+    hexadecimal form is the store's [memory_id] without its prefix. A
     source-bound store keeps one row per [path], so two files holding the same
     claim are two facts. *)
 type fact_ref =
   | Ordinary of
       { keeper_id : string
-      ; claim_sha256 : string
+      ; claim_sha256 : Agent_core_sha256.t
       }
 
   | Source_bound of
       { keeper_id : string
       ; path : string
-      ; claim_sha256 : string
+      ; claim_sha256 : Agent_core_sha256.t
       }
 
 val fact_ref_to_json : fact_ref -> Yojson.Safe.t

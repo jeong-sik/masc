@@ -1280,12 +1280,11 @@ let test_world_promotions_join_their_ledger_claim () =
     match WM_types.scope_of_string scope with Ok s -> s | Error e -> fail e
   in
   let memory_id = Types.memory_id_of_claim in
-  let digest claim =
-    let id = memory_id claim in
-    String.sub id (String.length "sha256:") (String.length id - String.length "sha256:")
-  in
   let pending keeper_id claim : Ledger.pending_fact =
-    { fact = Ledger.Ordinary { keeper_id; claim_sha256 = digest claim }; claim }
+    { fact =
+        Ledger.Ordinary { keeper_id; claim_sha256 = Agent_core_sha256.digest_string claim }
+    ; claim
+    }
   in
   let alpha = pending "keeper-alpha" "The nightly job runs at 03:00 KST"
   and beta = pending "keeper-beta" "Nightly batch starts at 03:00 KST"
@@ -1379,12 +1378,11 @@ let test_world_facts_fold_when_the_ledger_classifies () =
     match WM_types.scope_of_string scope with Ok s -> s | Error e -> fail e
   in
   let memory_id = Types.memory_id_of_claim in
-  let digest claim =
-    let id = memory_id claim in
-    String.sub id (String.length "sha256:") (String.length id - String.length "sha256:")
-  in
   let pending keeper_id claim : Ledger.pending_fact =
-    { fact = Ledger.Ordinary { keeper_id; claim_sha256 = digest claim }; claim }
+    { fact =
+        Ledger.Ordinary { keeper_id; claim_sha256 = Agent_core_sha256.digest_string claim }
+    ; claim
+    }
   in
   let gamma = pending "keeper-gamma" "The 03:00 KST nightly job is the only batch"
   and beta = pending "keeper-beta" "Nightly batch starts at 03:00 KST"

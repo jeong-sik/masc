@@ -2,7 +2,7 @@ module Ledger = Masc.Workspace_memory_ledger
 module Request = Masc.Workspace_memory_request
 module Decision = Masc.Workspace_memory_decision
 
-let sha claim = Agent_core_sha256.(digest_string claim |> to_hex)
+let sha claim = Agent_core_sha256.digest_string claim
 let pending keeper claim : Ledger.pending_fact =
   { fact = Ledger.Ordinary { keeper_id = keeper; claim_sha256 = sha claim }; claim }
 let sourced keeper path claim : Ledger.pending_fact =
@@ -22,12 +22,13 @@ let ledger_of json = match Ledger.of_json json with
   | Error detail -> Alcotest.fail detail
 
 let fact_fields (fact : Ledger.pending_fact) =
+  let hex digest = `String (Agent_core_sha256.to_hex digest) in
   match fact.fact with
   | Ledger.Ordinary { keeper_id; claim_sha256 } ->
-    ["keeper_id", `String keeper_id; "store", `String "ordinary"; "claim_sha256", `String claim_sha256]
+    ["keeper_id", `String keeper_id; "store", `String "ordinary"; "claim_sha256", hex claim_sha256]
   | Ledger.Source_bound { keeper_id; path; claim_sha256 } ->
     ["keeper_id", `String keeper_id; "store", `String "source_bound";
-     "path", `String path; "claim_sha256", `String claim_sha256]
+     "path", `String path; "claim_sha256", hex claim_sha256]
 let ledger_member fact kind id_field id =
   `Assoc (fact_fields fact @ ["disposition", `Assoc ["kind", `String kind; id_field, `String id]])
 
@@ -87,7 +88,8 @@ let test_each_fact_and_entry_is_listed_once () =
   List.iter (fun (fact : Ledger.pending_fact) ->
     match fact.fact with
     | Ledger.Ordinary { claim_sha256; _ } | Ledger.Source_bound { claim_sha256; _ } ->
-      Alcotest.(check bool) "ledger hashes stay in the host snapshot" false (contains ~sub:claim_sha256 text))
+      Alcotest.(check bool) "ledger hashes stay in the host snapshot" false
+        (contains ~sub:(Agent_core_sha256.to_hex claim_sha256) text))
     current;
   Alcotest.(check (list string)) "selected facts carry short ids, oldest first" ["f1"; "f2"]
     (List.map fst (Request.selected_ids batch))

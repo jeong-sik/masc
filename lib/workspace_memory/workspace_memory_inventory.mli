@@ -14,7 +14,7 @@ type absorbed = { earlier : Keeper_memory_os_types.fact; into : string }
     positive evidence of a later exit from this Keeper. *)
 type extent =
   | Full
-  | Since_start of string list
+  | Since_start of Agent_core_sha256.t list
 
 (** The ordinary facts that left the Keeper's Memory and still bear on the
     shared ledger (RFC shared-ledger-keeps-support-through-molt-and-revise
@@ -38,13 +38,13 @@ type keeper =
           that a missing claim lost all support. *)
   }
 
-val claim_sha256 : string -> string
+val claim_sha256 : string -> Agent_core_sha256.t
 
 (** A missing Keeper or file is a confirmed absence. An unavailable
     store cannot retire any support. After a cut, ordinary claims
     need positive evidence of departure scoped to this Keeper. *)
 type support
-type source = Ordinary_claim of string | File_claim
+type source = Ordinary_claim of Agent_core_sha256.t | File_claim
 
 val support : keeper list -> support
 val may_retire

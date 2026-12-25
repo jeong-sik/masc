@@ -8066,7 +8066,7 @@ let test_workspace_memory_read_dispatch () =
       let module Ledger = Masc.Workspace_memory_ledger in
       let pending owner claim : Ledger.pending_fact =
         { fact = Ledger.Ordinary { keeper_id = owner;
-            claim_sha256 = Agent_core_sha256.(digest_string claim |> to_hex) }; claim } in
+            claim_sha256 = Agent_core_sha256.digest_string claim }; claim } in
       let writer = pending "writer" "PDF completed" in
       let reviewer = pending "reviewer" "PDF incomplete" in
       let selected = [writer; reviewer] in

@@ -1378,6 +1378,46 @@ let test_sub_board_update_description_keep_set_clear () =
   Alcotest.(check string) "rejected update leaves description" "kept after rejection"
     (stored_description ())
 
+(* Creation stores the slug "Design" as "design". The name it was given has to
+   reach the board afterwards, in every tool that takes one. *)
+let test_sub_board_answers_to_the_slug_it_was_created_with () =
+  with_eio @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  cleanup ();
+  let call tool fields =
+    let ok, message =
+      dispatch ("masc_board_sub_board_" ^ tool) (make_args fields)
+    in
+    Alcotest.(check bool) (Printf.sprintf "%s answers: %s" tool message) true ok;
+    message
+  in
+  let (_ : string) =
+    call "create"
+      [ "slug", `String "Design"; "name", `String "Studio"; "owner", `String "dana" ]
+  in
+  Alcotest.(check bool) "get finds it" true
+    (String_util.contains_substring
+       (call "get" [ "sub_board_id", `String "Design" ])
+       "Owner: dana");
+  let (_ : string) =
+    call "update"
+      [ "sub_board_id", `String " Design "
+      ; "owner", `String "dana"
+      ; "name", `String "Atelier"
+      ]
+  in
+  Alcotest.(check bool) "the update reached the stored board" true
+    (String_util.contains_substring
+       (call "get" [ "sub_board_id", `String "design" ])
+       "Atelier");
+  let (_ : string) =
+    call "delete" [ "sub_board_id", `String "DESIGN"; "owner", `String "dana" ]
+  in
+  let ok, _ =
+    dispatch "masc_board_sub_board_get" (make_args [ "sub_board_id", `String "design" ])
+  in
+  Alcotest.(check bool) "the board is gone" false ok
+
 let test_direct_board_reaction_binds_keeper_identity () =
   with_eio @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -4390,6 +4430,8 @@ let () =
             test_sub_board_update_empty_members_clears_non_owners;
           Alcotest.test_case "sub-board update keeps, sets and clears the description" `Quick
             test_sub_board_update_description_keep_set_clear;
+          Alcotest.test_case "a sub-board answers to the slug it was created with" `Quick
+            test_sub_board_answers_to_the_slug_it_was_created_with;
           Alcotest.test_case "direct Board reaction binds keeper identity" `Quick
             test_direct_board_reaction_binds_keeper_identity;
           Alcotest.test_case

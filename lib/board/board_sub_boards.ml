@@ -70,38 +70,32 @@ let create_sub_board
       ()
   : (sub_board, board_error) Result.t
   =
-  let slug = String.lowercase_ascii (String.trim slug) in
-  if not (Board_sub_board_json.is_valid_sub_board_slug slug)
-  then
-    Error
-      (Validation_error
-         (Printf.sprintf
-            "Invalid sub-board slug %S: must be 1-64 lowercase alphanumeric/-/_"
-            slug))
-  else (
-    match Agent_id.of_string owner with
-    | Error e -> Error e
-    | Ok owner_id ->
-      (match parse_sub_board_members ~owner:owner_id members with
-       | Error e -> Error e
-       | Ok members ->
-         with_persist_lock store (fun () ->
-           let* () = Board_sub_boards_source.require_readable store in
-           let* sb = with_lock store (fun () ->
-             if Hashtbl.mem store.sub_boards_by_slug slug then
-               Error (Already_exists (Printf.sprintf "Sub-board slug %S already exists" slug))
-             else Ok {
-               id = Sub_board_id.generate ();
-               slug; name = String.trim name; description = String.trim description;
-               owner = owner_id; members; access; created_at = Time_compat.now (); post_count = 0 }) in
-           let outcome = Board_sub_boards_source.append store sb in
-           publish_policy store outcome (fun () ->
-             with_lock store (fun () ->
-               Hashtbl.replace store.sub_boards (Sub_board_id.to_string sb.id) sb;
-               Hashtbl.replace store.sub_boards_by_slug slug (Sub_board_id.to_string sb.id);
-               sb)))))
+  let* slug = Sub_board_slug.of_string slug in
+  let slug = (slug :> string) in
+  let* owner_id = Agent_id.of_string owner in
+  let* members = parse_sub_board_members ~owner:owner_id members in
+  with_persist_lock store (fun () ->
+    let* () = Board_sub_boards_source.require_readable store in
+    let* sb = with_lock store (fun () ->
+      if Hashtbl.mem store.sub_boards_by_slug slug then
+        Error (Already_exists (Printf.sprintf "Sub-board slug %S already exists" slug))
+      else Ok {
+        id = Sub_board_id.generate ();
+        slug; name = String.trim name; description = String.trim description;
+        owner = owner_id; members; access; created_at = Time_compat.now (); post_count = 0 }) in
+    let outcome = Board_sub_boards_source.append store sb in
+    publish_policy store outcome (fun () ->
+      with_lock store (fun () ->
+        Hashtbl.replace store.sub_boards (Sub_board_id.to_string sb.id) sb;
+        Hashtbl.replace store.sub_boards_by_slug slug (Sub_board_id.to_string sb.id);
+        sb)))
 ;;
 
+let find_unlocked store =
+  find_sub_board
+    ~board_of_id:(Hashtbl.find_opt store.sub_boards)
+    ~id_of_slug:(Hashtbl.find_opt store.sub_boards_by_slug)
+;;
 
 let update_sub_board
       store
@@ -117,18 +111,9 @@ let update_sub_board
     let* () = Board_sub_boards_source.require_readable store in
     let result =
       with_lock store (fun () ->
-        let sb_opt =
-          match Hashtbl.find_opt store.sub_boards sub_board_id with
-          | Some sb -> Some sb
-          | None ->
-            (match Hashtbl.find_opt store.sub_boards_by_slug sub_board_id with
-             | Some id -> Hashtbl.find_opt store.sub_boards id
-             | None -> None)
-        in
-        match sb_opt with
-        | None ->
-          Error (Invalid_id (Printf.sprintf "Sub-board not found: %s" sub_board_id))
-        | Some sb ->
+        match find_unlocked store sub_board_id with
+        | Error _ as error -> error
+        | Ok sb ->
           let members_result =
             match members with
             | None -> Ok sb.members
@@ -168,18 +153,8 @@ let get_sub_board store ~sub_board_id : (sub_board, board_error) Result.t =
   with_persist_lock store (fun () ->
     with_lock store (fun () ->
       let* () = Board_sub_boards_source.require_readable store in
-      match Hashtbl.find_opt store.sub_boards sub_board_id with
-      | Some sb -> Ok (sub_board_with_post_count_unlocked store sb)
-      | None ->
-        (* fallback: try slug *)
-        (match Hashtbl.find_opt store.sub_boards_by_slug sub_board_id with
-         | Some id ->
-           (match Hashtbl.find_opt store.sub_boards id with
-            | Some sb -> Ok (sub_board_with_post_count_unlocked store sb)
-            | None ->
-              Error (Invalid_id (Printf.sprintf "Sub-board not found: %s" sub_board_id)))
-         | None ->
-           Error (Invalid_id (Printf.sprintf "Sub-board not found: %s" sub_board_id)))))
+      find_unlocked store sub_board_id
+      |> Result.map (sub_board_with_post_count_unlocked store)))
 ;;
 
 let list_sub_boards_unlocked store : sub_board list =

@@ -312,9 +312,10 @@ SubBoard는 보드 내에 독립적인 이름 공간(named namespace)을 제공�
 
 ### 11.1 타입
 
-`Sub_board_id`, `sub_board_access`, `sub_board` 레코드는
+`Sub_board_id`, `Sub_board_slug`, `sub_board_access`, `sub_board` 레코드는
 `lib/board_types/board_types.mli`에 정의돼 있다. `slug`는 `^[a-z0-9][a-z0-9_-]*$`
-모양의 1~64자다(`lib/board/board_sub_boards.ml`). `owner`와 `members`는
+모양의 1~64자다. 만들 때도, 도구가 slug로 찾을 때도 앞뒤 공백을 떼고 소문자로
+바꿔 읽는다. `Design`으로 만든 SubBoard는 `Design`으로 찾는다. `owner`와 `members`는
 `Agent_id.t`이고, `members`는 `Members_only`일 때 게시할 수 있는 에이전트이며
 owner를 항상 포함한다.
 

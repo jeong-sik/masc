@@ -108,15 +108,6 @@ let sub_board_description_field_of_yojson (args : Yojson.Safe.t) =
          ("arguments must be a JSON object, got " ^ Yojson.Safe.to_string other))
 ;;
 
-let valid_sub_board_slug_pattern =
-  Re.Pcre.re {|^[a-z0-9][a-z0-9_-]*$|} |> Re.compile
-;;
-
-let is_valid_sub_board_slug slug =
-  let len = String.length slug in
-  len >= 1 && len <= 64 && Re.execp valid_sub_board_slug_pattern slug
-;;
-
 let sub_board_to_yojson (sb : sub_board) : Yojson.Safe.t =
   `Assoc
     [ "id", `String (Sub_board_id.to_string sb.id)
@@ -210,16 +201,15 @@ let sub_board_of_yojson (json : Yojson.Safe.t) : sub_board option =
          in
          (match
             ( Sub_board_id.of_string id_raw
+            , Sub_board_slug.of_string slug
             , Agent_id.of_string owner_raw
             , sub_board_access_of_string_opt access_raw
             , member_names )
           with
-          | Ok id, Ok owner, Some access, Some member_names
+          | Ok id, Ok canonical_slug, Ok owner, Some access, Some member_names
             when String.equal id_raw (Sub_board_id.to_string id)
-                 && String.equal owner_raw (Agent_id.to_string owner)
-                 && String.length slug >= 1
-                 && String.length slug <= 64
-                 && Re.execp valid_sub_board_slug_pattern slug ->
+                 && String.equal slug (canonical_slug :> string)
+                 && String.equal owner_raw (Agent_id.to_string owner) ->
             (match parse_sub_board_members ~owner member_names with
              | Ok members
                when List.equal
@@ -238,7 +228,8 @@ let sub_board_of_yojson (json : Yojson.Safe.t) : sub_board option =
                  ; post_count = 0
                  }
              | Ok _ | Error _ -> None)
-          | (Ok _ | Error _), (Ok _ | Error _), (Some _ | None), (Some _ | None) ->
+          | ( (Ok _ | Error _), (Ok _ | Error _), (Ok _ | Error _), (Some _ | None)
+            , (Some _ | None) ) ->
             None)
        | _ -> None)
   | _ -> None

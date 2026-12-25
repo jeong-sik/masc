@@ -184,6 +184,8 @@ type machine =
   ; mutable stop : stop
   ; mutable at_helper : Record.t option
   ; mutable free : int
+  ; mutable helper_answers : string
+  ; mutable told : string list
   }
 
 let kibibytes_on_disk = 100
@@ -219,6 +221,17 @@ let run machine ~timeout_sec:_ argv =
     machine.deleted <- name :: machine.deleted;
     exited 0
   | [ "container"; "delete"; "--force"; _ ] -> exited 1
+  | "container" :: "run" :: rest ->
+    let mounted =
+      List.find_map
+        (fun arg ->
+           match String.split_on_char ':' arg with
+           | [ volume; "/masc-claims" ] -> Some volume
+           | _ -> None)
+        rest
+    in
+    machine.told <- Option.to_list mounted @ machine.told;
+    Unix.WEXITED 0, machine.helper_answers, ""
   | argv -> Alcotest.failf "unexpected command: %s" (String.concat " " argv)
 ;;
 
@@ -270,6 +283,8 @@ let with_machine ?(volumes = [ legacy ]) check =
          ; stop = Never
          ; at_helper = None
          ; free = kibibytes_on_disk * 1024
+         ; helper_answers = "left\n"
+         ; told = []
          })
 ;;
 
@@ -291,8 +306,12 @@ let test_the_record_says_first_that_a_copy_is_made () =
       (decide machine = Choice.Use copy);
     Alcotest.(check bool) "the answer is kept" true
       (after.Record.chosen = Some { Record.answer = Record.Copy; at = copied_at });
-    Alcotest.(check (option string)) "the older volume is still to be told" (Some legacy)
-      after.Record.leaving;
+    Alcotest.(check bool) "the older volume is still to be told" true
+      (after.Record.leaving
+       = Some
+           { Record.old_volume = legacy
+           ; because = { Record.answer = Record.Copy; at = copied_at }
+           });
     Alcotest.(check (list string)) "and nothing is deleted" [] machine.deleted)
 ;;
 
@@ -376,8 +395,97 @@ let test_a_guest_elsewhere_does_not_hold_a_volume_with_a_workspace () =
     Alcotest.(check bool) "it is copied" true (List.mem copy machine.volumes);
     let after = record machine in
     Alcotest.(check bool) "the original is a leftover" true (Record.left_behind after ~volume:old);
-    Alcotest.(check (option string)) "with no marker to write" None
-      (Option.bind after (fun record -> record.Record.leaving)))
+    Alcotest.(check bool) "with no marker to write" true
+      (Option.bind after (fun record -> record.Record.leaving) = None))
+;;
+
+let test_the_original_is_told_once () =
+  with_machine (fun machine ->
+    let tell () =
+      Copying.tell_the_original ~run:(run machine) ~timeout_sec:5.0 ~base_path:machine.base_path
+        ~keeper_name ~image:"image"
+    in
+    let copy = ok (copying machine) in
+    machine.helper_answers <- "";
+    Alcotest.(check bool) "a helper that says nothing is a failure" true (Result.is_error (tell ()));
+    Alcotest.(check bool) "and the Keeper still starts on the copy" true
+      (decide machine = Choice.Use copy);
+    machine.helper_answers <- "left\n";
+    machine.told <- [];
+    ok (tell ());
+    Alcotest.(check (list string)) "it is told again" [ legacy ] machine.told;
+    ok (tell ());
+    Alcotest.(check (list string)) "and not a third time" [ legacy ] machine.told)
+;;
+
+module Claims = Masc.Keeper_sandbox_microvm_volume_claims
+module Scripts = Masc.Keeper_sandbox_microvm_volume_claim_scripts
+
+let test_a_workspace_that_left_is_known_until_it_returns () =
+  let root = Filename.temp_dir "masc-volume-left" "" in
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree root)
+    (fun () ->
+       let marker = Filename.concat root ".masc-volume-claims.json" in
+       (* The helper's own environment and payload, over a folder. *)
+       let run argv ~script =
+         let rec environment = function
+           | "--env" :: value :: rest -> value :: environment rest
+           | _ :: rest -> environment rest
+           | [] -> []
+         in
+         let payload = Filename.concat root "payload" and out = Filename.concat root "out" in
+         write payload script;
+         shell
+           (Printf.sprintf "env %s /bin/sh %s > %s"
+              (String.concat " " (List.map Filename.quote (environment argv)))
+              (Filename.quote payload) (Filename.quote out));
+         read out
+       in
+       let volume_name = legacy and image = "image" in
+       let claim claimant =
+         ignore
+           (run (Scripts.apple_volume_claim_add_argv ~keeper_name ~volume_name ~image ~claimant)
+              ~script:(Scripts.volume_claim_add_script_with ~marker))
+       in
+       let leave claimant =
+         Alcotest.(check string) "it says so" "left\n"
+           (run
+              (Scripts.apple_volume_leave_argv ~keeper_name ~volume_name ~image ~claimant
+                 ~reason:"copy" ~at:copied_at)
+              ~script:(Scripts.volume_leave_script_with ~marker))
+       in
+       let workspaces label ~claimed ~left =
+         let found =
+           ok
+             (Claims.volume_workspaces_of_output
+                (run [] ~script:(Scripts.volume_workspaces_read_script_with ~marker)))
+         in
+         Alcotest.(check (list string)) (label ^ ": claimed") claimed found.Claims.claimed;
+         Alcotest.(check (list string)) (label ^ ": left") left
+           (List.sort compare found.Claims.left)
+       in
+       let here = "/work/it's here" and other = "/work/$other" in
+       workspaces "a new volume" ~claimed:[] ~left:[];
+       claim here;
+       claim other;
+       let before = read marker in
+       leave here;
+       leave here;
+       workspaces "one left" ~claimed:[ here; other ] ~left:[ here ];
+       Alcotest.(check string) "the marker an older version reads is the same" before (read marker);
+       leave other;
+       workspaces "both left" ~claimed:[ here; other ] ~left:(List.sort compare [ here; other ]);
+       claim here;
+       workspaces "one returned" ~claimed:[ here; other ] ~left:[ other ];
+       write
+         (Filename.concat root
+            (Filename.concat ".masc-volume-left" (Scripts.volume_left_name ~claimant:here)))
+         "{";
+       Alcotest.(check bool) "an entry cut short is not an answer" true
+         (Result.is_error
+            (Claims.volume_workspaces_of_output
+               (run [] ~script:(Scripts.volume_workspaces_read_script_with ~marker)))))
 ;;
 
 let test_removal_deletes_the_copies_and_not_the_original () =
@@ -430,6 +538,9 @@ let () =
             test_a_guest_elsewhere_does_not_hold_a_volume_with_a_workspace
         ; Alcotest.test_case "removal deletes the copies and not the original" `Quick
             test_removal_deletes_the_copies_and_not_the_original
+        ; Alcotest.test_case "the original is told once" `Quick test_the_original_is_told_once
+        ; Alcotest.test_case "a workspace that left is known until it returns" `Quick
+            test_a_workspace_that_left_is_known_until_it_returns
         ] )
     ]
 ;;

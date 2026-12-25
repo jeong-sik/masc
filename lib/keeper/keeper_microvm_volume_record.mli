@@ -22,9 +22,16 @@ type answer =
   | Start_empty
   | Keep  (** Stay on the volume as it is. *)
 
+val answer_to_string : answer -> string
+
 type chosen =
   { answer : answer
   ; at : string
+  }
+
+type leaving =
+  { old_volume : string
+  ; because : chosen
   }
 
 type removal =
@@ -59,7 +66,7 @@ type t =
   ; shared_with : string list
       (** The workspaces the operator was warned about when they answered
           {!Keep} for a volume of the older name. *)
-  ; leaving : string option
+  ; leaving : leaving option
       (** The volume of the older name this workspace no longer uses, while the
           volume does not say so yet. *)
   ; removal : removal
@@ -152,6 +159,9 @@ val copied :
   t option -> t
 (** [copy] is checked and in use. The volume it was made from goes on the list
     of leftovers, or is {!t.leaving} when it has the older name. *)
+
+val left : volume:string -> t option -> t option
+(** [volume] now says itself that this workspace no longer uses it. *)
 
 val removing : base_path:string -> t option -> t
 

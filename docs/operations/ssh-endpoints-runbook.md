@@ -435,7 +435,8 @@ shared paths. Keepers on one endpoint share the following resources:
   keeper that runs a file another one put there runs it with its own token.
   The shim config therefore refuses a `read_roots` entry, a `path` entry and
   an `env_file` under either. `Read` and `Grep` open `/tmp` without approval,
-  so what one keeper leaves there another can read. They show a file as it is:
+  where a command goes to the Gate first, so what one keeper leaves there
+  another can read. They show a file as it is:
   a token that a command's output would mask is not masked in theirs. The
   session record takes a file read there as text of an `unknown` writer, as it
   takes a command's output. An approval rule asks after such text only when it

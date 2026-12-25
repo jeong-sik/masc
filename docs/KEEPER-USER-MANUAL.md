@@ -611,11 +611,12 @@ has the config keys and the upgrade steps.
 
 The file tools of a `remote_ssh` Keeper take `/tmp` by the name its commands
 use, so `Read` opens a file a command left in `/tmp`. `Read` and `Grep` ask for
-no approval there, and neither does attaching or exporting a file, reading an
-image, or the judge that reads a Task's evidence. `Write` and `Edit` ask the
-Gate, because `/tmp` belongs to everyone on that machine. The file tools leave
-`/tmp` closed on an endpoint whose `remote_root` is spelled inside it. They do
-not notice a link that leads `remote_root` there.
+no approval there, and neither does reading an image or the judge that reads a
+Task's evidence. `Write` and `Edit` ask the Gate, because `/tmp` belongs to
+everyone on that machine. `keeper_artifact_transfer` takes only a path inside
+the Keeper's folder. The file tools leave `/tmp` closed on an endpoint whose
+`remote_root` is spelled inside it. They do not notice a link that leads
+`remote_root` there.
 
 When a microVM sets `observation_run = "guest_local"`, the observation stage
 cannot establish exclusive volume ownership and sends the request to the judge

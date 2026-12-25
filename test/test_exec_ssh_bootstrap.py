@@ -119,9 +119,9 @@ sys.exit(subprocess.run(["/bin/sh", "-c", command], env=env).returncode)
         path.write_text("#!/bin/sh\n" + body)
         path.chmod(0o755)
 
-    def run_bootstrap(self, *args, confirmation="SHA256:fixture\n"):
+    def run_bootstrap(self, *args, confirmation="SHA256:fixture\n", base_path=None):
         return subprocess.run(
-            [BINARY, "--base-path", str(self.root), "--endpoint", "fixture",
+            [BINARY, "--base-path", str(base_path or self.root), "--endpoint", "fixture",
              "--shim", str(self.shim), *args],
             input=confirmation, text=True, capture_output=True, env=self.env)
 
@@ -199,6 +199,19 @@ sys.exit(subprocess.run(["/bin/sh", "-c", command], env=env).returncode)
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("tenant_remote_home", result.stderr)
         self.assertFalse(self.events.exists())
+
+    # The default workspace declares the endpoint, the named one does not.
+    def test_the_endpoint_of_another_workspace_is_not_taken(self):
+        record = self.root / "user-config/masc/default-base-path"
+        record.parent.mkdir(parents=True)
+        record.write_text(f"{self.root}\n")
+        self.env["XDG_CONFIG_HOME"] = str(self.root / "user-config")
+        named = self.root / "named"
+        named.mkdir()
+        result = self.run_bootstrap("--keeper", "keeper-a", base_path=named)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(self.events.exists())
+        self.assertFalse((self.workspace / "keeper-a").exists())
 
     def test_reinstall_keeps_host_tool_environment(self):
         self.config.write_text(

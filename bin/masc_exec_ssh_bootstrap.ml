@@ -944,7 +944,9 @@ let run base_path endpoint_name shim_path replace_host_key tenant corporation
 ;;
 
 (* The endpoint is read below this folder and its keys are written there, so it
-   is the workspace the server serves ([Workspace_root]), not the text typed. *)
+   is the workspace the server serves ([Workspace_root]), not the text typed.
+   It is adopted: where it declares nothing, the reader of the settings takes
+   the workspace of the process, and that must not be the recorded default. *)
 let base_path =
   let doc =
     "Workspace whose .masc/config/runtime.toml declares the endpoint. Without it, the one \
@@ -955,7 +957,9 @@ let base_path =
     ret
       (const (fun requested ->
          match Workspace_root.resolve_current ~flag:requested with
-         | Ok workspace -> `Ok workspace.Workspace_root.root
+         | Ok workspace ->
+           Workspace_root.adopt workspace;
+           `Ok workspace.Workspace_root.root
          | Error error -> `Error (false, Workspace_root.error_message error))
        $ named))
 ;;

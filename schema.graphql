@@ -1410,7 +1410,6 @@ type GateConnector {
   bindings: GateConnectorBindings
   gateway: GateConnectorGateway
   channel: String!
-  connected: Boolean!
   enabled: Boolean!
   configState: GateConnectorConfigState!
   botTokenPresent: Boolean

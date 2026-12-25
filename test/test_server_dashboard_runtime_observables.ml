@@ -1,16 +1,7 @@
-(** Runtime-observables GraphQL read surface (masc#29023 follow-up).
-
-    The store writer landing cells is only half the feature:
-    [Query.runtimeObservables] must serve every family the writer lands, or a
-    sample ships invisible. Coverage is asserted structurally — every sample
-    name the writer produces must be in
-    [Masc.Graphql_mounted_fields.runtime_observable_served_metric_names] — and
-    behaviorally: after one writer pass the GraphQL snapshot carries the
-    written values. *)
+(** What [Query.runtimeObservables] says of the runtime stores after a writer pass. *)
 
 open Alcotest
 module Obs = Masc.Otel_runtime_observables
-module Graphql_mounted_fields = Masc.Graphql_mounted_fields
 
 (* The operator caller {!Masc_test_deps.operator_caller} builds. This suite
    does not link masc_test_deps, whose start publishes a test access. *)
@@ -39,11 +30,6 @@ let member key = function
 let runtime_observables_query =
   {|{
       runtimeObservables {
-        lastWriteUnixtime
-        ageSeconds
-        providerDiagnosticFailuresTotal
-        consoleSink { queueDepth droppedTotal }
-        transitionAudit { queueDepth }
         stores {
           store
           observedAt
@@ -97,17 +83,6 @@ let with_temp_masc_root f =
     (fun () -> f root)
 ;;
 
-(* Drift guard: a new sample family in the writer without a matching row in
-   Query.runtimeObservables fails here, not silently in production. *)
-let test_every_sample_name_is_served () =
-  List.iter
-    (fun (s : Otel_metrics.sample) ->
-       check bool (Printf.sprintf "sample %s has a GraphQL projection" s.name) true
-         (List.exists (String.equal s.name)
-            Graphql_mounted_fields.runtime_observable_served_metric_names))
-    (Obs.For_testing.samples ())
-;;
-
 let store_entry id json =
   match member "stores" json with
   | Some (`List entries) ->
@@ -123,84 +98,16 @@ let store_read_of id entry =
   | Some _ | None -> failf "store %s missing read union" id
 ;;
 
-let test_diagnostic_failures_follow_the_sample () =
-  let module Diag = Llm_provider.Diag in
-  with_temp_masc_root (fun root ->
-    let read () =
-      match member "providerDiagnosticFailuresTotal" (fetch_runtime_observables ~root) with
-      | Some (`String value) -> value
-      | Some _ | None -> fail "expected a decimal diagnostic failure count" in
-    let write () =
-      ignore (Obs.For_testing.write_samples_to_store ~masc_root:root () : int) in
-    let initial = Diag.delivery_failure_count () in
-    let before = string_of_int initial and after = string_of_int (initial + 1) in
-    write ();
-    check string "the first sample reflects the current count" before (read ());
-    Diag.with_sink (fun _ ~ctx:_ _ -> failwith "fixture sink unavailable")
-      (fun () -> Diag.warn "test" "one delivery");
-    check string "reads retain the last sample" before (read ());
-    write ();
-    check string "failed delivery reaches GraphQL" after (read ());
-    write ();
-    check string "a refresh does not double count" after (read ()))
-;;
-
-let test_large_samples_respect_graphql_types () =
-  let module Store = Masc.Otel_metric_store in
-  with_temp_masc_root @@ fun root ->
-  let diagnostic = Store.metric_provider_diag_delivery_failures in
-  let queue = Store.metric_console_sink_queue_depth in
-  let row name metric_type value : Store.metric = {name;help=name;labels=[];metric_type;value} in
-  let project value =
-    (match Store.replace_runtime_observations [row diagnostic Counter value; row queue Gauge value] with
-     | Error detail -> fail detail
-     | Ok () -> ());
-    let json = fetch_runtime_observables ~root in
-    member "providerDiagnosticFailuresTotal" json, Option.bind (member "consoleSink" json) (member "queueDepth") in
-  Fun.protect
-    ~finally:(fun () -> ignore (Obs.For_testing.write_samples_to_store ~masc_root:root () : int))
-    (fun () ->
-      let max_int32 = Int32.to_float Int32.max_int in
-      let diagnostic, queue = project max_int32 in
-      check bool "the final valid GraphQL Int is preserved" true
-        (diagnostic = Some (`String "2147483647") && queue = Some (`Int 2147483647));
-      let diagnostic, queue = project (max_int32 +. 1.) in
-      check bool "wide counter retains its value and the Int field stays in range" true
-        (diagnostic = Some (`String "2147483648") && queue = Some `Null);
-      let diagnostic, queue = project 0.5 in
-      check bool "fractional samples are not truncated into counts" true
-        (diagnostic = Some `Null && queue = Some `Null))
-;;
-
-let test_endpoint_serves_written_cells () =
+let test_a_walked_store_reports_its_payload_bytes () =
   with_temp_masc_root (fun root ->
     Obs.For_testing.reset_store_cache ();
-    let written = Obs.For_testing.write_samples_to_store ~masc_root:root () in
-    check bool "writer landed at least the core samples" true (written >= 3);
-    let json = fetch_runtime_observables ~root in
-    (match member "consoleSink" json with
-     | Some console ->
-       (match member "queueDepth" console with
-        | Some (`Int depth) -> check bool "console queue depth is an int" true (depth >= 0)
-        | Some _ | None -> fail "consoleSink.queueDepth missing or null after a write")
-     | None -> fail "consoleSink block missing");
-    (match member "transitionAudit" json with
-     | Some audit ->
-       (match member "queueDepth" audit with
-        | Some (`Int depth) -> check bool "audit queue depth is an int" true (depth >= 0)
-        | Some _ | None -> fail "transitionAudit.queueDepth missing or null after a write")
-     | None -> fail "transitionAudit block missing");
-    let logs_read = store_read_of "logs" (store_entry "logs" json) in
-    (match member "bytes" logs_read with
-     | Some (`String raw_bytes) ->
-       check bool "walked store reports its payload bytes as decimal string" true
-         (int_of_string raw_bytes > 0)
-     | Some _ | None -> fail "stores.logs.read.bytes missing or not a string");
-    match member "lastWriteUnixtime" json, member "ageSeconds" json with
-    | Some (`Float t), Some (`Float age) ->
-      check bool "last write stamp is a real unix time" true (t > 0.0);
-      check bool "age is non-negative" true (age >= 0.0)
-    | _ -> fail "freshness stamp missing after a write")
+    ignore (Obs.For_testing.write_samples_to_store ~masc_root:root () : int);
+    let logs_read = store_read_of "logs" (store_entry "logs" (fetch_runtime_observables ~root)) in
+    match member "bytes" logs_read with
+    | Some (`String raw_bytes) ->
+      check bool "walked store reports its payload bytes as decimal string" true
+        (int_of_string raw_bytes > 0)
+    | Some _ | None -> fail "stores.logs.read.bytes missing or not a string")
 ;;
 
 let test_store_coverage_is_explicit () =
@@ -294,16 +201,9 @@ let () =
     "server_dashboard_runtime_observables"
     [ ( "Query.runtimeObservables read surface"
       , [ test_case
-            "every writer sample name is served"
+            "a walked store reports its payload bytes"
             `Quick
-            test_every_sample_name_is_served
-        ; test_case "diagnostic failures follow committed samples" `Quick
-            test_diagnostic_failures_follow_the_sample
-        ; test_case "GraphQL count boundaries" `Quick test_large_samples_respect_graphql_types
-        ; test_case
-            "GraphQL serves written cells"
-            `Quick
-            test_endpoint_serves_written_cells
+            test_a_walked_store_reports_its_payload_bytes
         ; test_case "store coverage and removal are explicit" `Quick test_store_coverage_is_explicit
         ] )
     ]

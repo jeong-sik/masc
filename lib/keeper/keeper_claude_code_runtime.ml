@@ -7,6 +7,7 @@ module Host = Keeper_official_client_host
 module Capacity = Keeper_context_overflow.Observation
 module Session_store = Keeper_official_client_session_store
 module Claim = Keeper_official_client_claim
+module Finish = Keeper_official_client_finish
 module Effect_cell = Keeper_official_client_attempt.Effect_cell
 
 let runtime_label = "Claude Code"
@@ -900,23 +901,24 @@ let request_context_of_request_input (input : Runtime_claude_turn.request_input)
   }
 ;;
 
-let completed_turn_response ~latency_ms ~turn_id ~model ~text ~turn_total
-  : Agent_core.Types.api_response
+let answer_of_turn
+      ({ session_id; turn_id; model; text; resumed; usage; _ } : Runtime_claude_turn.turn_result)
+  : Finish.answer
   =
-  { Agent_core.Types.id = turn_id
+  { id = turn_id
   ; model
-  ; unreadable_tool_uses = []
+  ; session_id
+  ; resumed
   ; stop_reason = EndTurn
-  ; content = [ Text text ]
-  ; usage = Option.map api_usage_of_turn_usage turn_total
-  ; telemetry =
-      Some
-        { Agent_core.Types.default_inference_telemetry with
-          request_latency_ms = Some latency_ms
-        ; canonical_model_id = Some model
-        ; reported_cache_usage =
-            Option.map reported_cache_usage_of_turn_usage turn_total
-        }
+  ; content = Finish.content ~text ~images:[]
+  ; usage = Option.map api_usage_of_turn_usage usage.turn_total
+  ; cache = Option.map reported_cache_usage_of_turn_usage usage.turn_total
+  ; usage_scope =
+      (match usage.turn_total with
+       | Some _ -> Runtime_usage_scope.Turn_total
+       | None -> Runtime_usage_scope.Usage_scope_unavailable)
+  ; request_context = Option.map request_context_of_request_input usage.latest_request_input
+  ; context_window = None
   }
 ;;
 
@@ -925,7 +927,7 @@ module For_testing = struct
     claude_error_to_core_error ~account error
   let claude_error_to_core_error error = claude_error_to_core_error error
   let request_context_of_request_input = request_context_of_request_input
-  let completed_turn_response = completed_turn_response
+  let answer_of_turn = answer_of_turn
 
   let host_stop_turn_identity = host_stop_turn_identity
   let session_failure_of_client_error = session_failure_of_client_error
@@ -1576,7 +1578,18 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       tool_surface_bytes
       (List.length upfront_tools)
       upfront_bytes;
-    let started_at = Time_compat.now () in
+    let model = Option.value config.model ~default:runtime_id in
+    let finish : Finish.turn =
+      { runtime_label
+      ; keeper_name
+      ; keeper_turn_id
+      ; runtime_id
+      ; ordinal = turn_count
+      ; turns_used = turn_count
+      ; started_at = Time_compat.now ()
+      ; hooks
+      }
+    in
     let settle_host_stop ~latest_request_input stop =
       match (Claim.held claim).Session_store.phase with
       | Turn_inflight { session_id; turn_id; _ } ->
@@ -1589,35 +1602,10 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
             |> Result.map (fun () -> turn_id)
             |> Result.map_error internal_error
         in
-        let projected =
-          Host.host_stop_result
-            ~keeper_name
-            ?keeper_turn_id
-            ~runtime_id
-            ~model:(Option.value config.model ~default:runtime_id)
-            ~session_id
-            ~turn_id
-            ~provider_turn_ordinal:turn_count
-            ~turns_used:turn_count
-            ~latency_ms:
-              (Some (Int.of_float ((Time_compat.now () -. started_at) *. 1000.0)))
-            ~request_context:
-              (Option.map request_context_of_request_input latest_request_input)
-            stop
-        in
-        let* () =
-          match projected with
-          | Error _ -> Ok ()
-          | Ok result ->
-            Host.invoke_turn_completion_hooks
-              ~runtime_label
-              ~keeper_name
-              ~turn_count
-              ~hooks
-              result.response
-        in
-        let* () = settle_session ~session_id ~turn_id in
-        projected
+        Finish.stopped finish ~model ~session_id ~turn_id
+          ~request_context:(Option.map request_context_of_request_input latest_request_input)
+          ~settle:(fun () -> settle_session ~session_id ~turn_id)
+          stop
       | Ready | Start _ | Active _ | Recovery_required _ | Settled _ ->
         Error
           (internal_error
@@ -1719,14 +1707,10 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         (match client_result with
          | Error (Runtime_claude_error.Stopped_by_host { stop; latest_request_input }) ->
            Claim.fails_as claim (Recovery Host_hook_failed);
-           (match stop, !terminal_error with
-            | Host.Terminal_tool_boundary _, _
-          when Option.is_some on_official_client_tool_boundary ->
-              settle_host_stop ~latest_request_input stop
-            | ( Host.Terminal_tool_boundary _
-              , Some detail ) -> Error (internal_error detail)
-            | ( Host.Terminal_tool_boundary _
-              , None ) -> settle_host_stop ~latest_request_input stop)
+           (match !terminal_error with
+            | Some detail when Option.is_none on_official_client_tool_boundary ->
+              Error (internal_error detail)
+            | Some _ | None -> settle_host_stop ~latest_request_input stop)
          | Error
              (( Runtime_claude_error.Invalid_config _
               | Runtime_claude_error.Spawn_refused _
@@ -1795,21 +1779,9 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
               |> guard_pre_dispatch_phase ~phase:(Claim.held claim).Session_store.phase);
            (match !prompt_sent_at, !terminal_received_at, provider_http_failure_status error with
             | Some sent, Some received, Some status ->
-                let latency_ms =
-                  Int.of_float (Mtime.Span.to_float_ns (Mtime.span sent received) /. 1e6)
-                in
-                let capture =
-                  Runtime_observation.create_attempt_capture
-                    ~runtime_id ~keeper_name ?turn_id:keeper_turn_id ()
-                in
-                Runtime_observation.record_attempt_terminal capture
-                  ~model_id:(Option.value config.model ~default:runtime_id)
-                  ~latency_ms:(Some latency_ms)
-                  ~error:(Some (Printf.sprintf "Claude Code reported HTTP %d" status));
-                on_failed_execution
-                  (Runtime_observation.runtime_observation_of_capture ~selected_model:None
-                     ~capture ~attempt_details_source:"claude_code_http_error"
-                     ~agent_core_internal_runtime_allowed:false ())
+              on_failed_execution
+                (Finish.refused_over_http finish ~source:"claude_code_http_error" ~model ~status
+                   ~sent ~received)
             | None, _, _ | Some _, None, _ | Some _, Some _, None -> ());
            Error (claude_error_to_core_error
              ~response_clock
@@ -1836,68 +1808,10 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
              | None -> Ok ()
              | Some detail -> Error (internal_error detail)
            in
-           let latency_ms =
-             Int.of_float ((Time_compat.now () -. started_at) *. 1000.0)
-           in
-           (* The response usage is what the turn spent, from the result
-              frame; the newest request's input rides apart as the context it
-              occupied. *)
-           let usage_scope =
-             match turn.usage.turn_total with
-             | Some _ -> Runtime_usage_scope.Turn_total
-             | None -> Runtime_usage_scope.Usage_scope_unavailable
-           in
-           let request_context =
-             Option.map request_context_of_request_input turn.usage.latest_request_input
-           in
-           let response =
-             completed_turn_response
-               ~latency_ms
-               ~turn_id:turn.turn_id
-               ~model:turn.model
-               ~text:turn.text
-               ~turn_total:turn.usage.turn_total
-           in
-           let* () =
-             Host.invoke_turn_completion_hooks
-               ~runtime_label
-               ~keeper_name
-               ~turn_count
-               ~hooks
-               response
-           in
-           let* () = settle_session ~session_id:turn.session_id ~turn_id:turn.turn_id in
-           let capture =
-             Runtime_observation.create_attempt_capture
-               ~runtime_id ~keeper_name ?turn_id:keeper_turn_id ()
-           in
-           Runtime_observation.record_attempt_terminal
-             capture
-             ~model_id:turn.model
-             ~latency_ms:(Some latency_ms)
-             ~error:None;
-           let runtime_observation =
-             Runtime_observation.runtime_observation_of_capture
-               ~selected_model:(Some turn.model)
-               ~capture
-               ~attempt_details_source:"claude_code"
-               ~agent_core_internal_runtime_allowed:false
-               ~usage_scope
-               ?request_context
-               ()
-           in
-           Ok
-             { Runtime_agent.response
-             ; checkpoint = None
-             ; session_id = turn.session_id
-             ; session_resumed = None
-             ; turns = turn_count
-             ; trace_ref = None
-             ; run_validation = None
-             ; runtime_observation = Some runtime_observation
-             ; cooperative_boundary = None
-             ; stop_reason = Completed { provider_turn_ordinal = turn_count }
-             }))
+           Finish.completed finish ~source:"claude_code"
+             ~settle:(fun () ->
+               settle_session ~session_id:turn.session_id ~turn_id:turn.turn_id)
+             (answer_of_turn turn)))
     in
     let turn_result =
       let* result = turn_result in

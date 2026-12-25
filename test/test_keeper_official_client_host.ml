@@ -3,6 +3,7 @@ open Masc
 
 module Effort = Llm_provider.Reasoning_effort
 module Host = Keeper_official_client_host
+module Finish = Keeper_official_client_finish
 module Posture = Keeper_native_posture.For_testing
 
 (* A System with no amendments, as a turn without a basis issues it. *)
@@ -397,7 +398,7 @@ let test_scoped_boundary_error_stops_immediately () =
            (String.ends_with
               ~suffix:cause.Keeper_request_failure_core.message
               (Option.value ~default:"" !terminal_error));
-         (match Host.host_stop_result ~keeper_name:"keeper-terminal" ~provider_turn_ordinal:23
+         (match Finish.host_stop_result ~keeper_name:"keeper-terminal" ~provider_turn_ordinal:23
              ~runtime_id:runtime_label ~model:"fixture"
              ~session_id:"session" ~turn_id:"turn" ~turns_used:1
              ~latency_ms:None ~request_context:None stop with
@@ -654,7 +655,7 @@ let test_terminal_media_delivery_failure_keeps_applied_effect () =
            ; detail=Keeper_terminal_effect_detail.Result_delivery_failed
                {message="official-client tool result cannot deliver document content"; _}
            ; _}; _} as stop) ->
-      (match Host.host_stop_result ~keeper_name:"keeper-terminal" ~provider_turn_ordinal:23
+      (match Finish.host_stop_result ~keeper_name:"keeper-terminal" ~provider_turn_ordinal:23
         ~runtime_id:"official-fixture" ~model:"fixture"
         ~session_id:"session-media" ~turn_id:"turn-media" ~turns_used:1
         ~latency_ms:None ~request_context:None stop with
@@ -1011,7 +1012,7 @@ let test_host_stop_carries_request_context_not_spend () =
   in
   let project request_context =
     match
-      Host.host_stop_result ~keeper_name:"keeper-terminal" ~provider_turn_ordinal:23
+      Finish.host_stop_result ~keeper_name:"keeper-terminal" ~provider_turn_ordinal:23
         ~runtime_id:"claude-code"
         ~model:"claude-fixture"
         ~session_id:"session-usage"
@@ -1045,7 +1046,7 @@ let test_host_stop_carries_request_context_not_spend () =
 
 let test_terminal_host_stop_preserves_completed_deferred_and_failed () =
   let project outcome =
-    Host.host_stop_result ~keeper_name:"keeper-terminal" ~provider_turn_ordinal:23
+    Finish.host_stop_result ~keeper_name:"keeper-terminal" ~provider_turn_ordinal:23
       ~runtime_id:"official-client-runtime"
       ~model:"official-client-model"
       ~session_id:"session-terminal"
@@ -1108,7 +1109,7 @@ let test_terminal_host_stop_runs_completion_hooks_in_order () =
     }
   in
   let projected =
-    Host.host_stop_result ~keeper_name:"keeper-terminal" ~provider_turn_ordinal:23
+    Finish.host_stop_result ~keeper_name:"keeper-terminal" ~provider_turn_ordinal:23
       ~runtime_id:"official-client-runtime"
       ~model:"official-client-model"
       ~session_id:"session-terminal"

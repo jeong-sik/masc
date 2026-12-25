@@ -69,13 +69,7 @@ module For_testing : sig
     :  Runtime_claude_turn.request_input
     -> Runtime_observation.request_context
 
-  val completed_turn_response
-    :  latency_ms:int
-    -> turn_id:string
-    -> model:string
-    -> text:string
-    -> turn_total:Runtime_claude_turn.turn_usage option
-    -> Agent_core.Types.api_response
+  val answer_of_turn : Runtime_claude_turn.turn_result -> Keeper_official_client_finish.answer
 end
 
 val run :

@@ -979,35 +979,3 @@ val with_run_lifecycle_events :
 (** Publish the same typed start and terminal lifecycle owned by Agent Core.
     Official clients own their internal model loop, so this host boundary is
     the single MASC owner for those events. *)
-
-val host_stop_result :
-  keeper_name:string ->
-  ?keeper_turn_id:int ->
-  runtime_id:string ->
-  model:string ->
-  session_id:string ->
-  turn_id:string ->
-  provider_turn_ordinal:int ->
-  turns_used:int ->
-  latency_ms:int option ->
-  request_context:Runtime_observation.request_context option ->
-  host_stop ->
-  (Runtime_agent.run_result, Agent_core.Error.t) result
-(** Build the provider-neutral checkpoint terminal after an official-client
-    adapter stops its vendor-owned loop. The external client session is the
-    durable continuation owner, so no Agent Core checkpoint is synthesized.
-    [provider_turn_ordinal] comes from that adapter's claimed turn, the same
-    identity sent to its completion hook; [turns_used] remains an independent
-    client count and is never used to derive the ordinal.
-
-    The turn's spend is not observed: no adapter has a terminal usage frame
-    after a host stop, so the response carries no usage and the scope is
-    unavailable. [request_context] is the context the newest request
-    occupied when the adapter saw one (Claude Code's assistant frames).
-
-    Non-failed stops carry a one-attempt runtime observation (masc#31312)
-    with its terminal log attributed to [keeper_name] and the optional MASC
-    turn number [keeper_turn_id]. [turn_id] identifies the vendor response.
-    The vendor loop did run to reach this boundary, and a [None] observation
-    here made every host-stopped turn classify as [Runtime_not_observed],
-    which the operator disposition surfaced as "unmapped_runtime_state". *)

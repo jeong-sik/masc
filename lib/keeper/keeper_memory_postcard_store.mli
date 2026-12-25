@@ -19,8 +19,8 @@ val scenes_dirname : string
     rendered scene editions in SQLite. *)
 
 val scope : base_path:string -> keeper:string -> memory_id:string -> (t, error) result
-val is_scene_revision : string -> bool
-val scene_scope : base_path:string -> keeper:string -> revision:string -> (t * string, error) result
+val scene_scope :
+  base_path:string -> keeper:string -> revision:Agent_core_sha256.t -> (t * string, error) result
 (** Private raster for one scene moment. Completed scene images share the
     per-Keeper ephemeral media budget. [Scene_retired] preserves the dispatch
     receipt after its pixels have been displaced by newer paintings. *)

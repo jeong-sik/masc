@@ -6,7 +6,7 @@ module Shared = Server_keeper_memory_illustration
 
 let ( let* ) = Result.bind
 
-type view = Scene | Image of string
+type view = Scene | Image of Agent_core_sha256.t
 type target = { keeper : string; scene : Scene.t; view : view }
 let keeper t = t.keeper
 
@@ -18,7 +18,9 @@ let route path =
     | name :: "memory-scenes" :: kind :: tail ->
       (match Scene.of_string kind, tail with
        | Some scene, [] -> Some { keeper = Uri.pct_decode name; scene; view = Scene }
-       | Some scene, [rev; "image"] -> Some { keeper = Uri.pct_decode name; scene; view = Image rev }
+       | Some scene, [rev; "image"] ->
+         Agent_core_sha256.of_hex rev |> Result.to_option
+         |> Option.map (fun revision -> { keeper = Uri.pct_decode name; scene; view = Image revision })
        | _ -> None)
     | _ -> None
 
@@ -61,8 +63,8 @@ let with_moment ~now reqd run =
   | Some moment -> run moment
 
 type source =
-  { revision : string
-  ; source_revision : string
+  { revision : Agent_core_sha256.t
+  ; source_revision : Agent_core_sha256.t
   ; claim : string
   ; equipment : Keeper_portrait_look.equipment
   ; generator : string list
@@ -146,9 +148,10 @@ let current ?(read_equipment = Candle_equipment.read_persisted ~now:Time_compat.
       let canonical = `List [`String "keeper-memory-scenes/v1"; `String target.keeper;
         `String (Scene.to_string target.scene); scene_claims; Keeper_portrait_equipment.to_json equipment;
         strings generator] in
-      let digest json = Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string json))) in
+      let digest json = Agent_core_sha256.digest_string (Yojson.Safe.to_string json) in
       let source_revision = digest canonical in
-      let revision = digest (`List [`String "keeper-memory-moment/v1"; `String source_revision;
+      let revision = digest (`List [`String "keeper-memory-moment/v1";
+                                    `String (Agent_core_sha256.to_hex source_revision);
                                     `String moment.local_time]) in
       let claim = Yojson.Safe.to_string
         (`Assoc ["local_time", `String moment.local_time; "memories", scene_claims]) in
@@ -158,8 +161,9 @@ let current ?(read_equipment = Candle_equipment.read_persisted ~now:Time_compat.
 let descriptor ~now ~moment reqd state source =
   let remaining_ms = Int.max 0 (Int.min quarter_ms (moment.next_quarter - millis_now now)) in
   Shared.respond reqd ~status:`OK
-    (`Assoc ["state", `String state; "revision", `String source.revision;
-             "source_revision", `String source.source_revision; "moment", `Int moment.millis;
+    (`Assoc ["state", `String state; "revision", `String (Agent_core_sha256.to_hex source.revision);
+             "source_revision", `String (Agent_core_sha256.to_hex source.source_revision);
+             "moment", `Int moment.millis;
              "refresh_after_ms", `Int remaining_ms])
 
 let with_source reqd read use =
@@ -168,7 +172,7 @@ let with_source reqd read use =
 let require_current read revision () =
   let* source = read () in
   match source with
-  | Some source when String.equal source.revision revision -> Ok source
+  | Some source when Agent_core_sha256.equal source.revision revision -> Ok source
   | Some _ | None -> Error Shared.Scene_changed
 
 let with_store reqd ~base_path target revision use =
@@ -185,7 +189,7 @@ let handle_get ?(now = Time_compat.now) ?read_memories ?read_equipment ~reauthor
     match target.view, source with
     | Scene, None -> Shared.respond reqd ~status:`OK (`Assoc ["state", `String "empty"])
     | Image _, None -> Shared.source_error reqd Shared.Scene_changed
-    | Image requested, Some { revision; _ } when not (String.equal requested revision) ->
+    | Image requested, Some { revision; _ } when not (Agent_core_sha256.equal requested revision) ->
       Shared.source_error reqd Shared.Scene_changed
     | (Scene | Image _), Some source ->
       let revision = source.revision in
@@ -201,7 +205,8 @@ let handle_get ?(now = Time_compat.now) ?read_memories ?read_equipment ~reauthor
               let state = match status with
                 | Store.Completed _ -> "ready"
                 | Store.Available () | Store.Outcome_unknown when
-                    Shared.in_progress (config.base_path, target.keeper, revision, version_id) -> "in_progress"
+                    Shared.in_progress
+                      (config.base_path, target.keeper, Agent_core_sha256.to_hex revision, version_id) -> "in_progress"
                 | Store.Available () -> "missing"
                 | Store.Outcome_unknown -> "outcome_unknown" in
               descriptor ~now ~moment reqd state source)
@@ -209,6 +214,10 @@ let handle_get ?(now = Time_compat.now) ?read_memories ?read_equipment ~reauthor
           match Store.image store ~version_id with
           | Error e -> with_current (fun () -> Shared.store_error reqd e)
           | Ok (mime_type, bytes) -> Keeper_scene_image_response.send ~with_current reqd ~mime_type ~bytes))
+
+let requested_revision = function
+  | `Assoc ["revision", `String revision] -> Result.to_option (Agent_core_sha256.of_hex revision)
+  | _ -> None
 
 let handle_post ?(now = Time_compat.now) ?render ~reauthorize state reqd target body =
   with_moment ~now reqd @@ fun moment ->
@@ -222,7 +231,10 @@ let handle_post ?(now = Time_compat.now) ?render ~reauthorize state reqd target 
       match Workspace.validate_expected_workspace ~config json with
       | Error Workspace.Invalid_workspace_precondition -> Shared.error reqd `Bad_request "invalid_workspace_precondition"
       | Error Workspace.Workspace_precondition_failed -> Shared.error reqd `Conflict "workspace_precondition_failed"
-      | Ok (`Assoc ["revision", `String revision]) when Store.is_scene_revision revision ->
+      | Ok request ->
+      match requested_revision request with
+      | None -> Shared.error reqd `Bad_request "invalid_revision"
+      | Some revision ->
         let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
         let read () = current ~config ~binding ~reauthorize ~moment target in
         let read_source = require_current read revision in
@@ -239,6 +251,5 @@ let handle_post ?(now = Time_compat.now) ?render ~reauthorize state reqd target 
               | Ok _ -> descriptor ~now ~moment reqd "ready" source
               | Error e -> Shared.store_error reqd e in
             Shared.generate ~kind:`Scene ~render:(Option.value render ~default:configured) ~reauthorize
-              ~base_path:config.base_path ~keeper:target.keeper ~binding ~source_id:revision
-              ~current ~completed reqd store version_id))
-      | Ok _ -> Shared.error reqd `Bad_request "invalid_revision"
+              ~base_path:config.base_path ~keeper:target.keeper ~binding
+              ~source_id:(Agent_core_sha256.to_hex revision) ~current ~completed reqd store version_id))

@@ -642,6 +642,55 @@ let test_script_classification_unit () =
   observation "TZ zone abbreviation stays inert" "TZ=UTC git rev-parse HEAD"
 ;;
 
+(* Text the shell resolves keeps the judge, as a glob does; the same characters
+   inside quotes are plain text. *)
+let test_text_the_shell_reads_keeps_the_judge () =
+  let answered_at_once line = is_static (Readonly.classify_script line) in
+  check (list string) "answered at once" []
+    (List.filter answered_at_once
+    [ "ls [a]b"
+    ; "ls [a]\"b\""
+    ; "ls a[b]'c'"
+    ; "ls \\a"
+    ; "ls a\\ b"
+    ; "echo \\'a; pwd; echo b\\'"
+    ; "ls -l\\\nls"
+    ; "ls <a\\\nls b"
+    ; "LANG=a\\ ls b"
+    ; "echo a >&1b"
+    ; "echo a 2>&1b"
+    ; "echo a >&1'b'"
+    ; "cat <&0b"
+    ; "echo 12>&1"
+    ; "echo 12>/dev/null"
+    ; "echo 02>&1"
+    ; "echo 02>/dev/null"
+    ; "ls # a"
+    ; "ls #'a'"
+    ; "echo a >'/dev/null'b"
+    ; "echo a >\"/dev/null\"b"
+    ]);
+  check (list string) "not answered at once" []
+    (List.filter (fun line -> not (answered_at_once line))
+    [ "printf '[%s]\\n' x"
+    ; "grep '[a-z]' f"
+    ; "grep 'a\\.b' f"
+    ; "grep -n \"a\\|b\" f"
+    ; "grep --include='[a-z].ml' -r x ."
+    ; "find . -name '*.ml'"
+    ; "echo '# title'"
+    ; "echo a#b"
+    ; "LANG=C ls"
+    ; "ls a 2>&1 | head -5"
+    ; "ls a >/dev/null 2>&1"
+    ; "ls a 2>'/dev/null'"
+    ; "ls a 2>\"/dev/null\"; pwd"
+    ; "wc -l <f"
+    ]);
+  check bool "an argv is handed over as it is" true
+    (executes ~operation:"tool_execute" ~sandbox_profile:docker [ "grep"; "[a-z]\\."; "#f" ])
+;;
+
 let test_substitution_children_supply_the_reason () =
   (* A substitution's child stages
      classify first.  A child that needs observation supplies the reason;
@@ -1325,6 +1374,10 @@ let () =
         ] )
     ; ( "script classification"
       , [ test_case "classification unit" `Quick test_script_classification_unit
+        ; test_case
+            "text the shell reads keeps the judge"
+            `Quick
+            test_text_the_shell_reads_keeps_the_judge
         ; test_case
             "substitution children supply the reason"
             `Quick

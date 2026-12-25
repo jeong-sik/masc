@@ -35,7 +35,6 @@ let file_redirect fd target mode =
    never makes one. [Bash.parse_string_then_word] puts it in front of EOF. */
 %token UNKNOWN_WORD
 %token <string> HEREDOC_LITERAL
-%token DEV_NULL
 %token <int * int> FD_REDIRECT
 %token <int * Masc_exec.Redirect_scope.mode> FILE_REDIRECT_OP
 %token PIPE
@@ -54,10 +53,6 @@ let file_redirect fd target mode =
 
 %%
 
-literal_word:
-  | value = WORD { value }
-  | DEV_NULL { "/dev/null", Masc_exec.Shell_ir.default_meta }
-
 (* One shell word is one token: the lexer assembles adjacent pieces
    ([prefix=$DIR] → Concat [Lit "prefix="; Var "DIR"]) because only it
    sees adjacency — whitespace reaches the grammar as nothing at all,
@@ -66,7 +61,7 @@ literal_word:
    holding any expansion arrives as MIXED_WORD, which the redirect
    target below does not accept. *)
 word:
-  | value = literal_word { let text, meta = value in Masc_exec.Shell_ir.Lit (text, meta) }
+  | value = WORD { let text, meta = value in Masc_exec.Shell_ir.Lit (text, meta) }
   | arg = MIXED_WORD { arg }
 
 part:
@@ -78,7 +73,7 @@ part:
   (* The redirect target stays a literal, so the path policy checks the path
      the command will open. A substituted path has no value at parse time.
      [> $OUT] therefore fails to parse rather than passing unchecked. *)
-  | item = FILE_REDIRECT_OP target = literal_word {
+  | item = FILE_REDIRECT_OP target = WORD {
       let fd, mode = item in
       Redirect (file_redirect fd (fst target) mode)
     }

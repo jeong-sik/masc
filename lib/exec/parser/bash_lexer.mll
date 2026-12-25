@@ -42,11 +42,18 @@
   let meta_of_string w =
     let has_star = String.contains w '*' in
     let has_qmark = String.contains w '?' in
-    let has_backslash = String.contains w '\\' in
     { Shell_ir.quoted = false
     ; glob = has_star || has_qmark
-    ; escaped = has_backslash
+    ; shell_reads =
+        String.contains w '\\'
+        || String.contains w '['
+        || String.starts_with ~prefix:"#" w
     }
+  ;;
+
+  (* A quoted piece and the unquoted text in front of it, in one literal. *)
+  let meta_of_prefix prefix =
+    { (meta_of_string prefix) with Shell_ir.quoted = true; glob = false }
   ;;
 
   (* A word is one or more adjacent pieces, and only the lexer can see
@@ -74,6 +81,7 @@
    parser must see structurally. *)
 let digit = ['0'-'9']
 let fd = digit+
+let fd_attached = [^ '0'-'9' ' ' '\t' '\n' '\r' '|' '<' '>' '&' ';' '(' ')']
 
 let word_char = [^ ' ' '\t' '\n' '\r' '|' '<' '>' '&' ';' '(' ')'
                    '\'' '"' '$' '`' '{' '}' '!']
@@ -136,6 +144,12 @@ rule token token_count parse_subst = parse
   | "||"           { incr_tokens token_count; OR_IF }
   | ';'            { incr_tokens token_count; SEMICOLON }
   | '|'            { incr_tokens token_count; PIPE }
+  (* A descriptor is spelled without a leading zero, and the one a redirect
+     joins ends its word. *)
+  | '0' digit+ ("<" | ">" | ">>" | "<&" fd | ">&" fd)
+                    { excluded `Redirect }
+  | fd? ("<&" | ">&") fd fd_attached
+                    { excluded `Redirect }
   | (fd as src) ">&" (fd as dst)
                     { incr_tokens token_count; FD_REDIRECT (int_of_string src, int_of_string dst) }
   | ">&" (fd as dst)
@@ -178,7 +192,7 @@ rule token token_count parse_subst = parse
       incr_tokens token_count;
       word_tail token_count parse_subst
         (Shell_ir.Var
-           (name, { Shell_ir.quoted = false; glob = false; escaped = false }))
+           (name, { Shell_ir.quoted = false; glob = false; shell_reads = false }))
         []
         lexbuf
     }
@@ -218,13 +232,10 @@ rule token token_count parse_subst = parse
   | ')'             { excluded `Subshell }
   | '{'             { excluded `Glob_brace }
   | '}'             { excluded `Glob_brace }
-  | "/dev/null"    { incr_tokens token_count; DEV_NULL }
-  | '\'' "/dev/null" '\'' { incr_tokens token_count; DEV_NULL }
-  | '"' "/dev/null" '"' { incr_tokens token_count; DEV_NULL }
-  | (word_prefix as prefix) '\'' (sq_body as s) '\'' { incr_tokens token_count; word_tail token_count parse_subst (Shell_ir.Lit (prefix ^ s, { Shell_ir.quoted = true; glob = false; escaped = false })) [] lexbuf }
-  | (word_prefix as prefix) '"' (dq_body as s) '"' { incr_tokens token_count; word_tail token_count parse_subst (Shell_ir.Lit (prefix ^ s, { Shell_ir.quoted = true; glob = false; escaped = false })) [] lexbuf }
-  | '\'' (sq_body as s) '\'' { incr_tokens token_count; word_tail token_count parse_subst (Shell_ir.Lit (s, { Shell_ir.quoted = true; glob = false; escaped = false })) [] lexbuf }
-  | '"' (dq_body as s) '"' { incr_tokens token_count; word_tail token_count parse_subst (Shell_ir.Lit (s, { Shell_ir.quoted = true; glob = false; escaped = false })) [] lexbuf }
+  | (word_prefix as prefix) '\'' (sq_body as s) '\'' { incr_tokens token_count; word_tail token_count parse_subst (Shell_ir.Lit (prefix ^ s, meta_of_prefix prefix)) [] lexbuf }
+  | (word_prefix as prefix) '"' (dq_body as s) '"' { incr_tokens token_count; word_tail token_count parse_subst (Shell_ir.Lit (prefix ^ s, meta_of_prefix prefix)) [] lexbuf }
+  | '\'' (sq_body as s) '\'' { incr_tokens token_count; word_tail token_count parse_subst (Shell_ir.Lit (s, { Shell_ir.quoted = true; glob = false; shell_reads = false })) [] lexbuf }
+  | '"' (dq_body as s) '"' { incr_tokens token_count; word_tail token_count parse_subst (Shell_ir.Lit (s, { Shell_ir.quoted = true; glob = false; shell_reads = false })) [] lexbuf }
   (* A double-quoted body the rule above could not close in one piece —
      it holds a [$] or a backtick.  [dq_pieces] reads it piece by piece:
      simple expansions become quoted [Var]s, and the constructs bash
@@ -261,7 +272,7 @@ and word_tail token_count parse_subst first rev_rest = parse
       word_tail token_count parse_subst
         first
         (Shell_ir.Var
-           (name, { Shell_ir.quoted = false; glob = false; escaped = false })
+           (name, { Shell_ir.quoted = false; glob = false; shell_reads = false })
          :: rev_rest)
         lexbuf
     }
@@ -269,7 +280,7 @@ and word_tail token_count parse_subst first rev_rest = parse
       incr_tokens token_count;
       word_tail token_count parse_subst
         first
-        (Shell_ir.Lit (s, { Shell_ir.quoted = true; glob = false; escaped = false })
+        (Shell_ir.Lit (s, { Shell_ir.quoted = true; glob = false; shell_reads = false })
          :: rev_rest)
         lexbuf
     }
@@ -277,7 +288,7 @@ and word_tail token_count parse_subst first rev_rest = parse
       incr_tokens token_count;
       word_tail token_count parse_subst
         first
-        (Shell_ir.Lit (s, { Shell_ir.quoted = true; glob = false; escaped = false })
+        (Shell_ir.Lit (s, { Shell_ir.quoted = true; glob = false; shell_reads = false })
          :: rev_rest)
         lexbuf
     }
@@ -303,7 +314,7 @@ and dq_pieces token_count parse_subst first_opt rev_rest = parse
   | dq_char+ as s {
       incr_tokens token_count;
       let piece =
-        Shell_ir.Lit (s, { Shell_ir.quoted = true; glob = false; escaped = false })
+        Shell_ir.Lit (s, { Shell_ir.quoted = true; glob = false; shell_reads = false })
       in
       (match first_opt with
        | None -> dq_pieces token_count parse_subst (Some piece) rev_rest lexbuf
@@ -312,7 +323,7 @@ and dq_pieces token_count parse_subst first_opt rev_rest = parse
   | '$' (param_name as name) {
       incr_tokens token_count;
       let piece =
-        Shell_ir.Var (name, { Shell_ir.quoted = true; glob = false; escaped = false })
+        Shell_ir.Var (name, { Shell_ir.quoted = true; glob = false; shell_reads = false })
       in
       (match first_opt with
        | None -> dq_pieces token_count parse_subst (Some piece) rev_rest lexbuf
@@ -321,7 +332,7 @@ and dq_pieces token_count parse_subst first_opt rev_rest = parse
   | "${" (param_name as name) "}" {
       incr_tokens token_count;
       let piece =
-        Shell_ir.Var (name, { Shell_ir.quoted = true; glob = false; escaped = false })
+        Shell_ir.Var (name, { Shell_ir.quoted = true; glob = false; shell_reads = false })
       in
       (match first_opt with
        | None -> dq_pieces token_count parse_subst (Some piece) rev_rest lexbuf
@@ -342,7 +353,7 @@ and dq_pieces token_count parse_subst first_opt rev_rest = parse
       | None ->
         word_tail token_count parse_subst
           (Shell_ir.Lit
-             ("", { Shell_ir.quoted = true; glob = false; escaped = false }))
+             ("", { Shell_ir.quoted = true; glob = false; shell_reads = false }))
           rev_rest
           lexbuf
     }

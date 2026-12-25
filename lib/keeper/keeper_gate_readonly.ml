@@ -503,8 +503,11 @@ module Ir = Masc_exec.Shell_ir
    the same closed tables as a real argv. *)
 
 (* The text of a word is [Ir.literal_text]'s: the path judgment reads the
-   same one, so the two cannot take different texts for one word. *)
-let literal_of_arg = Ir.literal_text
+   same one, so the two cannot take different texts for one word. A word the
+   shell resolves keeps the judge here, as a glob does. *)
+let literal_of_arg arg =
+  if Ir.has_text_the_shell_reads arg then None else Ir.literal_text arg
+;;
 
 let rec literals_of_args = function
   | [] -> Some []
@@ -524,19 +527,26 @@ let rec literal_prefix_of_args = function
 
 (* A redirect is observation when nothing lands on a file: an fd joined to
    another fd (2>&1), a file read as stdin, or bytes discarded into the
-   sink. A write or append to any other target is a filesystem effect. *)
+   sink. A write or append to any other target is a filesystem effect. A
+   descriptor of more than one digit is unproven, and so is a path read as
+   stdin that holds a backslash or begins with [#]: it comes here without its
+   quotes. *)
+let is_one_digit fd = fd >= 0 && fd <= 9
+
 let redirect_is_observation = function
-  | Masc_exec.Redirect_scope.Fd_to_fd _ -> true
-  | Masc_exec.Redirect_scope.File { mode = Masc_exec.Redirect_scope.Read; _ } -> true
+  | Masc_exec.Redirect_scope.Fd_to_fd { src; dst = _ } -> is_one_digit src
+  | Masc_exec.Redirect_scope.File { fd; mode = Masc_exec.Redirect_scope.Read; target } ->
+    let path = Masc_exec.Path_scope.raw (Masc_exec.Redirect_scope.target_as_written target) in
+    is_one_digit fd
+    && (not (String.contains path '\\'))
+    && not (String.starts_with ~prefix:"#" path)
   | Masc_exec.Redirect_scope.File
-      { mode = Masc_exec.Redirect_scope.Write | Masc_exec.Redirect_scope.Append
+      { fd
+      ; mode = Masc_exec.Redirect_scope.Write | Masc_exec.Redirect_scope.Append
       ; target
-      ; _
       } ->
-    (match target with
-     | Masc_exec.Redirect_scope.In_command_namespace scope
-     | Masc_exec.Redirect_scope.On_this_host { as_written = scope; _ } ->
-       Masc_exec.Path_scope.is_discard_sink scope)
+    is_one_digit fd
+    && Masc_exec.Path_scope.is_discard_sink (Masc_exec.Redirect_scope.target_as_written target)
   | Masc_exec.Redirect_scope.Literal _ -> false
 ;;
 
@@ -589,7 +599,8 @@ let env_assignments_inert (env : (string * Ir.arg) list) : bool =
   List.for_all
     (fun (name, value) ->
       match value with
-      | Ir.Lit (v, _) -> env_assignment_inert name v
+      | Ir.Lit (v, _) ->
+        (not (Ir.has_text_the_shell_reads value)) && env_assignment_inert name v
       | Ir.Concat _ -> false
       | Ir.Var _ -> false
       (* An unevaluated substitution is not inert; [classify_simple]

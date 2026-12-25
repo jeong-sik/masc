@@ -1,10 +1,10 @@
 type arg_meta = {
   quoted : bool;
   glob : bool;
-  escaped : bool;
+  shell_reads : bool;
 }
 
-let default_meta = { quoted = false; glob = false; escaped = false }
+let default_meta = { quoted = false; glob = false; shell_reads = false }
 
 (* [Sequence] keeps its first command in a separate field so an empty
    sequence is not representable. Each connector decides from the status of
@@ -167,6 +167,12 @@ let rec literal_text = function
          | None -> None)
     in
     join [] parts
+;;
+
+let rec has_text_the_shell_reads = function
+  | Lit (_, { shell_reads; _ }) -> shell_reads
+  | Var _ | Subst _ -> false
+  | Concat parts -> List.exists has_text_the_shell_reads parts
 ;;
 
 let rec subst_children_of_arg = function

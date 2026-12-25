@@ -27,7 +27,9 @@
 type arg_meta = {
   quoted : bool;
   glob : bool;
-  escaped : bool;
+  shell_reads : bool;
+      (** Unquoted text of the piece holds a backslash or a [\[], or begins
+          with [#]: text the shell resolves, as it does a [glob]. *)
 }
 
 val default_meta : arg_meta
@@ -100,6 +102,10 @@ val literal_text : arg -> string option
     line: a literal that is no glob pattern, or adjacent pieces that are all
     such literals, joined (['mkdir '/tmp/x] is [mkdir /tmp/x]). [None] for a
     glob pattern, a variable, a substitution, or a word holding one. *)
+
+val has_text_the_shell_reads : arg -> bool
+(** A piece of this word is marked [shell_reads]. {!literal_text} answers such
+    a word with its text as written. *)
 
 val subst_children_of_arg : arg -> t list
 (** Direct [Subst] children of one arg, [Concat] flattened; children of

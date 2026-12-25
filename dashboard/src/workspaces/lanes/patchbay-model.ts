@@ -387,7 +387,7 @@ export interface PatchbayPatch {
   readonly outsideText?: readonly PatchbayOutsideTextRule[]
   /** Shared only by edits of this file, including across a return to Rack.
    *  The last accepted save advances the base. Observer reads never do. */
-  readonly editBase?: { current: Pick<PatchbayPatch, 'id' | 'revision' | 'outsideText' | 'judges'> | null }
+  readonly editBase?: { current: Pick<PatchbayPatch, 'id' | 'revision' | 'outsideText' | 'judges' | 'cables'> | null }
   readonly clearedOutsideText?: boolean
   readonly clearedJudges?: boolean
   readonly cables: readonly PatchbayCable[]

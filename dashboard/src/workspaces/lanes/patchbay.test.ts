@@ -4186,7 +4186,9 @@ describe('PatchbayRack DOM integration', () => {
     const added = { keeper: 'host', writers: ['web'], ask: ['runs_code'] }
     const duplicate = { keeper: 'host', writers: ['web', 'guest'], ask: ['hands_off', 'persists'] }
     const template = { ...studio, patch: { ...studio.patch, outsideText: [added, duplicate] } }
-    const target = { ...studio.patch, revision: 'bound-base', enabled: true,
+    const toolCable: PatchbayCable = { ...studio.patch.cables[0]!,
+      fromJack: 'keeper:host.out.tool_input', toJack: 'keeper:host.in.tool_run', judge: 'post-check' }
+    const target = { ...studio.patch, revision: 'bound-base', enabled: true, cables: [...studio.patch.cables.slice(1), toolCable],
       judges: [{ id: 'post-check', order: null, instructions: 'Stop a wrong post.' }],
       outsideText: [retained, { keeper: 'separate', writers: ['guest'], ask: ['writes_outside'] }] }
     const { selectInstallation, submit, saved, transport } = await mountBindingSheet(
@@ -4195,6 +4197,7 @@ describe('PatchbayRack DOM integration', () => {
     selectInstallation()
     if (mode === 'overwrite') await act(async () => { fireEvent.click(q('pb-preset-mode-overwrite')!) })
     const summary = q('pb-preset-approval')?.textContent
+    const judgesOff = q('pb-preset-judges-off')
     await act(async () => { fireEvent.click(submit()) })
     expect(saved).toHaveLength(1)
     const toml = saved[0]!.toml
@@ -4207,6 +4210,12 @@ describe('PatchbayRack DOM integration', () => {
       expect(toml).toContain('ask = ["persists", "hands_off"]')
       expect(toml).toContain('keeper = "separate"')
       expect(toml).toContain('[[judges]]\nid = "post-check"')
+      // The judge judges nothing without the cable that takes the calls to it.
+      expect(toml).toContain('from = "keeper:host.out.tool_input"')
+      expect(toml).toContain('judge = "post-check"')
+      const cableIds = [...toml.matchAll(/\[\[cables\]\]\nid = "([^"]+)"/gu)].map(([, id]) => id)
+      expect(cableIds).toHaveLength(new Set(cableIds).size)
+      expect(judgesOff?.textContent).toContain('심판이 도구 호출을 판정하지 않습니다')
       expect(toml.match(/\[\[outside_text\]\]/gu)).toHaveLength(3)
       expect(summary).toContain('separate')
       expect(summary).toContain('기존 승인 규칙도 적용되지 않습니다')
@@ -4214,6 +4223,8 @@ describe('PatchbayRack DOM integration', () => {
       expect(revision).toBeUndefined()
       expect(toml).not.toContain('separate')
       expect(toml).not.toContain('[[judges]]')
+      expect(toml).not.toContain('tool_input')
+      expect(judgesOff).toBeNull()
       expect(toml.match(/\[\[outside_text\]\]/gu)).toHaveLength(2)
       expect(summary).not.toContain('separate')
     }

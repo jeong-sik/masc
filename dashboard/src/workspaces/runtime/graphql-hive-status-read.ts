@@ -182,8 +182,11 @@ function mapSettings(raw: RelayStatus['settings']): GraphqlHiveSettingsState | n
       return 'refused'
     case 'CONFIGURED':
       return 'configured'
-    case '%future added value':
+    default: {
+      const unnamed: '%future added value' = raw
+      void unnamed
       return null
+    }
   }
 }
 

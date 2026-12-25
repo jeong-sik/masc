@@ -21,11 +21,13 @@ describe('Observability › Skills the catalog left out', () => {
       },
       { sourceId: 'workspace', packageId: 'locked', kind: 'DOCUMENT_UNREADABLE', diagnostics: [] },
       { sourceId: 'workspace', packageId: null, kind: 'INVALID_PACKAGE_ID', diagnostics: [] },
+      { sourceId: 'workspace', packageId: 'newer', kind: 'LICENSE_MISSING' as '%future added value', diagnostics: [] },
     ]).querySelectorAll('li')].map((item) => item.textContent)
     expect(items).toEqual([
       'notes · SKILL.md name "note" does not match directory "notes" · SKILL.md compatibility must not be empty',
       'locked · SKILL.md 파일을 읽지 못했습니다.',
       'workspace · 폴더 이름이 스킬 이름 규칙에 맞지 않습니다.',
+      'newer · 이 화면이 모르는 이유입니다.',
     ])
   })
 })

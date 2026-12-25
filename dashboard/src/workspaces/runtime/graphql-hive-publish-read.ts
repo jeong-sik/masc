@@ -62,8 +62,11 @@ function mapOffReason(raw: RelayOff['offReason']): GraphqlHiveOffReason | null {
       return 'no_stamped_commit'
     case 'NOT_STARTED':
       return 'not_started'
-    case '%future added value':
+    default: {
+      const unnamed: '%future added value' = raw
+      void unnamed
       return null
+    }
   }
 }
 
@@ -77,8 +80,11 @@ export function mapRetryReason(raw: RelayRetrying['retryReason']): GraphqlHiveRe
       return 'rate_limited'
     case 'PUBLISH_BUSY':
       return 'publish_busy'
-    case '%future added value':
+    default: {
+      const unnamed: '%future added value' = raw
+      void unnamed
       return null
+    }
   }
 }
 
@@ -98,8 +104,11 @@ export function mapStopReason(raw: RelayStopped['stopReason']): GraphqlHiveStopR
       return 'answer_too_large'
     case 'NOT_SENT':
       return 'not_sent'
-    case '%future added value':
+    default: {
+      const unnamed: '%future added value' = raw
+      void unnamed
       return null
+    }
   }
 }
 
@@ -142,7 +151,9 @@ export function mapGraphqlHivePublish(raw: RelayPublish): Result<GraphqlHivePubl
     }
     case 'GraphqlHivePublishEnded':
       return ok({ kind: 'ended', at: raw.at, detail: raw.detail })
-    case '%other':
-      return err('unknown publish member')
+    default: {
+      const unnamed: '%other' = raw.__typename
+      return err(`unknown publish member ${String(unnamed)}`)
+    }
   }
 }

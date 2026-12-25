@@ -49,9 +49,9 @@ describe('graphql-hive-deployment-read', () => {
   })
 
   it('refuses a member or reason this build does not know', () => {
-    expect(mapGraphqlHiveDeployment({ __typename: '%other' }).ok).toBe(false)
+    expect(mapGraphqlHiveDeployment({ __typename: 'GraphqlHiveDeploymentPaused' as '%other' }).ok).toBe(false)
     expect(mapGraphqlHiveDeployment({
-      __typename: 'GraphqlHiveDeploymentStopped', at: 1, stopReason: '%future added value', httpStatus: null, detail: 'x',
+      __typename: 'GraphqlHiveDeploymentStopped', at: 1, stopReason: 'QUEUE_FULL' as '%future added value', httpStatus: null, detail: 'x',
     }).ok).toBe(false)
   })
 })

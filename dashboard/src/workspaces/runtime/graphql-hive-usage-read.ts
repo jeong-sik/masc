@@ -68,8 +68,11 @@ function mapOffReason(raw: RelayOff['offReason']): GraphqlHiveUsageOffReason | n
       return 'settings'
     case 'NOT_STARTED':
       return 'not_started'
-    case '%future added value':
+    default: {
+      const unnamed: '%future added value' = raw
+      void unnamed
       return null
+    }
   }
 }
 
@@ -87,8 +90,11 @@ function mapMode(raw: RelayRunning['mode']): GraphqlHiveUsageMode | null {
       return 'stopped_until_new_record'
     case 'STOPPED_UNTIL_RESTART':
       return 'stopped_until_restart'
-    case '%future added value':
+    default: {
+      const unnamed: '%future added value' = raw
+      void unnamed
       return null
+    }
   }
 }
 
@@ -110,8 +116,11 @@ function mapFailureReason(raw: RelayFailure['failureReason']): GraphqlHiveUsageF
       return 'unreadable_answer'
     case 'COUNT_MISMATCH':
       return 'count_mismatch'
-    case '%future added value':
+    default: {
+      const unnamed: '%future added value' = raw
+      void unnamed
       return null
+    }
   }
 }
 
@@ -153,7 +162,9 @@ export function mapGraphqlHiveUsage(raw: RelayUsage): Result<GraphqlHiveUsage, s
     }
     case 'GraphqlHiveUsageEnded':
       return ok({ kind: 'ended', at: raw.at, detail: raw.detail })
-    case '%other':
-      return err('unknown usage member')
+    default: {
+      const unnamed: '%other' = raw.__typename
+      return err(`unknown usage member ${String(unnamed)}`)
+    }
   }
 }

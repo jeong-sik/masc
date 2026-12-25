@@ -927,14 +927,15 @@ function readInlineCriterion(ref: GoalsTabCriterion_criterion$key): RelayCriteri
 
 function readInlineVerdict(ref: GoalsTabProofVerdict_verdict$key): RelayVerdictShape {
   const verdict = readInlineData<GoalsTabProofVerdict_verdict$key>(goalsTabProofVerdictFragment, ref)
-  if (verdict.evidence.__typename === '%other') {
-    throw new Error('알 수 없는 증거 참조 타입입니다.')
+  const { evidence } = verdict
+  if (!('reference' in evidence)) {
+    throw new Error(`알 수 없는 증거 참조 타입입니다: ${evidence.__typename}`)
   }
   return {
     requestId: verdict.requestId,
     verificationRunId: verdict.verificationRunId,
     actor: verdict.actor,
-    evidence: { reference: verdict.evidence.reference },
+    evidence: { reference: evidence.reference },
     recordedAt: verdict.recordedAt,
     criterion: readInlineCriterion(verdict.criterion),
   }

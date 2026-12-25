@@ -13,6 +13,6 @@ describe('askReturnNote', () => {
   it('stays silent when the answer goes nowhere an operator must weigh', () => {
     expect(askReturnNote('KEEPER')).toBeNull()
     expect(askReturnNote('ELSEWHERE')).toBeNull()
-    expect(askReturnNote('%future added value')).toBeNull()
+    expect(askReturnNote('TEAMS_CONVERSATION' as '%future added value')).toBeNull()
   })
 })

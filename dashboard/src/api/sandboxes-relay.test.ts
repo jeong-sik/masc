@@ -202,6 +202,22 @@ describe('fetchKeeperSandbox & decodeKeeperSandboxResult', () => {
     expect(mismatch).toMatchObject({ ok: false, error: { kind: 'decode' } })
   })
 
+  it('names a sandbox and a usage answer this build does not know', async () => {
+    const sandbox = decodeKeeperSandboxResult('alpha', {
+      __typename: 'KeeperSandboxFound',
+      keeper: 'alpha',
+      probeState: null,
+      sandbox: { __typename: 'SandboxFirecrackerGuest' as '%other' },
+    })
+    expect(sandbox).toMatchObject({ ok: false, error: { message: expect.stringContaining('SandboxFirecrackerGuest') } })
+
+    const body = keeperSandboxFoundGqlBody({
+      keeper: 'alpha', backend: 'docker', toolMetrics: { __typename: 'SandboxToolPending' },
+    })
+    const usage = await fetchKeeperSandbox('alpha', { fetchImpl: async () => jsonResponse(body) })
+    expect(usage).toMatchObject({ ok: false, error: { kind: 'decode' } })
+  })
+
   it.each(['READ_FAILED', 'NOT_REQUESTED', 'CALLER_OMITTED'])(
     'retains the sandbox without making up usage for %s', async reason => {
       const body = keeperSandboxFoundGqlBody({

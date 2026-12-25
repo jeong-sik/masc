@@ -15,7 +15,11 @@ export function askReturnNote(returnsTo: KeeperAskReturnsTo): string | null {
       return '답하면 Keeper가 질문이 나온 Discord 대화에서 이어 말할 수 있습니다. 그 대화에 있는 사람들이 볼 수 있습니다.'
     case 'KEEPER':
     case 'ELSEWHERE':
-    case '%future added value':
       return null
+    default: {
+      const unnamed: '%future added value' = returnsTo
+      void unnamed
+      return null
+    }
   }
 }

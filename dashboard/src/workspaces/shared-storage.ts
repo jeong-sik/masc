@@ -351,7 +351,11 @@ function volumeTone(level: SharedStorageVolumeLevel): VolumeTone | null {
     case 'ROOMY': return 'ok'
     case 'LOW': return 'warn'
     case 'CRITICAL': return 'bad'
-    case '%future added value': return null
+    default: {
+      const unnamed: '%future added value' = level
+      void unnamed
+      return null
+    }
   }
 }
 

@@ -519,7 +519,11 @@ function projectToolMetrics(ref: SandboxesRelayToolMetrics_usage$key): SandboxTo
         case 'CALLER_OMITTED': return { state: 'unobserved', reason: 'caller_omitted' }
         default: return null
       }
-    case '%other': return null
+    default: {
+      const unnamed: '%other' = observation.__typename
+      void unnamed
+      return null
+    }
   }
 }
 
@@ -760,7 +764,7 @@ export function decodeKeeperSandboxResult(
         return err(decodeFailed('Invalid sandbox observation for this Keeper'))
       }
       const sandbox = result.sandbox
-      if (sandbox.__typename === '%other') return err(decodeFailed('Unsupported sandbox detail'))
+      if (!('keeper' in sandbox)) return err(decodeFailed(`Unsupported sandbox detail: ${sandbox.__typename}`))
       const caller = sandbox.__typename === 'SandboxSshBoundKeeper' ? sandbox.session : sandbox
       if (sandbox.keeper !== keeper || caller.keeper !== keeper) {
         return err(decodeFailed('Sandbox and caller identity must match the requested Keeper'))

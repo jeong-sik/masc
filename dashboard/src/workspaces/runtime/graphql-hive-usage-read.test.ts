@@ -80,10 +80,10 @@ describe('graphql-hive-usage-read', () => {
       .toEqual({ ok: true, value: { kind: 'ended', at: 5, detail: 'Failure("usage")' } })
 
     const unknown = [
-      { __typename: '%other' },
-      { __typename: 'GraphqlHiveUsageOff', offReason: '%future added value' },
-      { ...RUNNING, mode: '%future added value' },
-      { ...RUNNING, lastFailure: { ...RUNNING.lastFailure, failureReason: '%future added value' } },
+      { __typename: 'GraphqlHiveUsagePaused' as '%other' },
+      { __typename: 'GraphqlHiveUsageOff', offReason: 'QUEUE_FULL' as '%future added value' },
+      { ...RUNNING, mode: 'PAUSED' as '%future added value' },
+      { ...RUNNING, lastFailure: { ...RUNNING.lastFailure, failureReason: 'QUEUE_FULL' as '%future added value' } },
     ] as const
     for (const raw of unknown) expect(mapGraphqlHiveUsage(raw).ok).toBe(false)
   })

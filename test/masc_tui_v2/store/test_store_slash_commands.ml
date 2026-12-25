@@ -171,10 +171,10 @@ let test_theme_slash_cycles_all_presets () =
     presets next_in_list
 
 let test_music_command () =
-  let rejected raw =
+  let rejected raw ~names =
     match Slash.parse raw with
     | Error (Slash.Invalid_argument { command; _ }) ->
-        Alcotest.(check string) (raw ^ " names /music") "/music" command
+        Alcotest.(check string) (raw ^ " names " ^ names) names command
     | Ok _ | Error _ -> Alcotest.fail (raw ^ " must be rejected")
   in
   (match Slash.parse "/music" with
@@ -188,9 +188,9 @@ let test_music_command () =
    | Ok (Slash.Music (Slash.Music_open_file path)) ->
        Alcotest.(check string) "Studio receives the whole path" "/tmp/옛 곡.gp5" path
    | Ok _ | Error _ -> Alcotest.fail "/music open PATH opens the file");
-  rejected "/music open";
-  rejected "/music midi";
-  rejected "/music play";
+  rejected "/music open" ~names:"/music open";
+  rejected "/music midi" ~names:"/music midi";
+  rejected "/music play" ~names:"/music";
   Alcotest.(check bool) "the registry lists /music" true
     (List.exists
        (fun (spec : Slash.spec) ->

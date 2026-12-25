@@ -3,4 +3,5 @@
 (library
  (name masc_tui_keymap)
  (wrapped true)
+ (private_modules slash_args)
  (libraries masc_tui_core masc_tui_term))

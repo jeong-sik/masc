@@ -132,13 +132,11 @@ type addon_action =
 
 type browser_action =
   | Browser_scene of {
-      client_id : string option;
       tab_id : int option;
       view : [ `Content | `Regions ];
     }
-  | Browser_screenshot of { client_id : string option; tab_id : int option }
+  | Browser_screenshot of { tab_id : int option }
   | Browser_interact of {
-      client_id : string option;
       tab_id : int option;
       action : string option;
       selector : string option;
@@ -217,19 +215,10 @@ type spec = {
 }
 
 val all : spec list
-(** All 45 canonical slash command specifications in display order. *)
+(** The commands to offer, in display order. *)
 
 val equal_command_id : command_id -> command_id -> bool
 val equal_tools_mode : tools_mode -> tools_mode -> bool
-val equal_keeper_ctl_action : keeper_ctl_action -> keeper_ctl_action -> bool
-val equal_gate_action : gate_action -> gate_action -> bool
-val equal_skill_action : skill_action -> skill_action -> bool
-val equal_prompt_action : prompt_action -> prompt_action -> bool
-val equal_preset_action : preset_action -> preset_action -> bool
-val equal_addon_action : addon_action -> addon_action -> bool
-val equal_browser_action : browser_action -> browser_action -> bool
-val equal_music_action : music_action -> music_action -> bool
-val equal_parsed : parsed -> parsed -> bool
 
 val parse : string -> (parsed, parse_error) result
 (** Strictly parse a slash command string (leading/trailing whitespace trimmed). *)
@@ -255,6 +244,5 @@ val completion_prefix : string -> completion_prefix
     An empty argument starts completion for that command. *)
 
 val complete : prefix:string -> string list
-(** Return matching completion candidates for a partial slash input, including
-    typed argument completions for [/theme], [/lang], [/tools], [/ctl], [/gate],
-    [/skill], [/prompt], and [/preset]. *)
+(** The commands that start with the typed word, or, after a command, the
+    subcommands and names it accepts that start with the typed argument. *)

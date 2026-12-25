@@ -1192,18 +1192,18 @@ module Stdio_request = struct
         }
 
   type carrier_binding =
-    | Process_binding of { argv : string list; env_sha256 : string }
+    | Process_binding of { argv : string list; env_sha256 : Agent_core_sha256.t }
     | Guest_binding of
         { socket : string; uid : int; gid : int; connect_budget_sec : float }
 
   type binding =
     { bound_base_path : string
     ; bound_keeper_name : string
-    ; frame_sha256 : string
+    ; frame_sha256 : Agent_core_sha256.t
     ; frame_bytes : int
     ; payload_argv : string list
     ; bound_carrier : carrier_binding
-    ; endpoint_sha256 : string
+    ; endpoint_sha256 : Agent_core_sha256.t
     ; bound_budget_sec : float
     }
 
@@ -1219,7 +1219,7 @@ module Stdio_request = struct
 
   let strings_json values = `List (List.map (fun value -> `String value) values)
   let optional_strings_json = function None -> `Null | Some values -> strings_json values
-  let sha256 bytes = Agent_core_sha256.(to_hex (digest_string bytes))
+  let sha256 bytes = Agent_core_sha256.digest_string bytes
   let json_sha256 json = sha256 (Yojson.Safe.to_string json)
 
   (* These are endpoint declarations, not a second request-header schema.
@@ -1279,7 +1279,7 @@ module Stdio_request = struct
         ; "connect_timeout_sec", `Int endpoint.connect_timeout_sec
         ; "max_concurrent_sessions", `Int max_concurrent_sessions
         ; "gh_config_dir", `String (keeper endpoint).gh_config_dir
-        ; "injected_env_sha256", `String (json_sha256 injected)
+        ; "injected_env_sha256", `String (Agent_core_sha256.to_hex (json_sha256 injected))
         ])
 
   let capture_binding ~(endpoint : endpoint) ~(request : Exec_ssh_protocol.request)
@@ -1321,7 +1321,7 @@ module Stdio_request = struct
       | Process_binding { argv; env_sha256 } ->
         `Assoc
           [ "kind", `String "process"; "argv", strings_json argv
-          ; "env_sha256", `String env_sha256 ]
+          ; "env_sha256", `String (Agent_core_sha256.to_hex env_sha256) ]
       | Guest_binding { socket; uid; gid; connect_budget_sec } ->
         `Assoc
           [ "kind", `String "guest"; "socket", `String socket
@@ -1332,11 +1332,11 @@ module Stdio_request = struct
       [ "schema", `String binding_schema
       ; "base_path", `String value.bound_base_path
       ; "keeper_name", `String value.bound_keeper_name
-      ; "frame_sha256", `String value.frame_sha256
+      ; "frame_sha256", `String (Agent_core_sha256.to_hex value.frame_sha256)
       ; "frame_bytes", `Int value.frame_bytes
       ; "payload_argv", strings_json value.payload_argv
       ; "carrier", carrier
-      ; "endpoint_sha256", `String value.endpoint_sha256
+      ; "endpoint_sha256", `String (Agent_core_sha256.to_hex value.endpoint_sha256)
       ; "budget_sec", `Float value.bound_budget_sec
       ]
 
@@ -1361,9 +1361,10 @@ module Stdio_request = struct
     if String.trim value = "" then Error (path ^ " must not be blank") else Ok value
 
   let binding_digest ~path json =
-    let* value = binding_text ~path json in
-    if String_util.is_lowercase_sha256_hex value then Ok value
-    else Error (path ^ " must be a lowercase SHA-256 digest")
+    let* text = binding_text ~path json in
+    Agent_core_sha256.of_hex text
+    |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+      path ^ " must be a lowercase SHA-256 digest")
 
   let positive_finite value = Float.is_finite value && Float.compare value 0.0 > 0
 

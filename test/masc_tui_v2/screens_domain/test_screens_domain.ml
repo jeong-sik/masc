@@ -1637,6 +1637,50 @@ let test_infra_all_tabs_and_dives () =
         langs)
     sizes
 
+(* The sandbox panel lists the same logs and events as Activity & Logs. *)
+let test_the_sandbox_panel_hides_secrets () =
+  let m = make_rich_model ~lang:Say.Lang_en ~cols:160 ~rows:50 in
+  let log : Wire_infra.system_log_entry =
+    { seq = 2000
+    ; ts = "2026-11-21T20:12:00Z"
+    ; level = Wire_infra.Log_warn
+    ; source = "sandbox"
+    ; module_name = "ssh"
+    ; message = "refused Bearer secret_log_tok"
+    ; keeper = Some "e-masc-the-leader"
+    ; turn_id = None
+    ; category = None
+    ; details = `Null
+    }
+  in
+  let event : Infra_store.activity_row =
+    { at_unix = now_unix
+    ; kind = Infra_store.Activity_tool_call
+    ; keeper = Some "e-masc-the-leader"
+    ; summary = "asked Bearer secret_event_tok"
+    ; detail = None
+    }
+  in
+  let m =
+    { m with
+      infra =
+        m.infra
+        |> Infra_store.set_tab Nav.Infra_sandboxes
+        |> Infra_store.apply_log_snapshot [ log ]
+        |> Infra_store.push_activity event
+    }
+  in
+  let text =
+    grid_all_text
+      (render_into ~cols:160 ~rows:50 (fun ~cache ~rect g ->
+           Screen_infra.render ~model:m ~cache ~rect g))
+  in
+  let shows needle = contains_sub ~needle ~haystack:text in
+  Alcotest.(check (pair bool bool)) "both lines are on the panel" (true, true)
+    (shows "refused", shows "asked");
+  Alcotest.(check (pair bool bool)) "neither secret is" (false, false)
+    (shows "secret_log_tok", shows "secret_event_tok")
+
 let test_empty_loading_and_failed_observed_states () =
   (* Ensure zero crashes when every Observed.t is Loading / Unreported / Failed *)
   let m_empty = Model.initial ~auth_session:Rbac.admin_session ~cols:90 ~rows:28 ~lang:Say.Lang_en () in
@@ -3452,6 +3496,8 @@ let () =
           Alcotest.test_case
             "3 sub-tabs + 3 dives (structured & [J] Json_tree) at 140x40 & 90x28"
             `Quick test_infra_all_tabs_and_dives;
+          Alcotest.test_case "the sandbox panel hides secrets"
+            `Quick test_the_sandbox_panel_hides_secrets;
           Alcotest.test_case
             "Sandboxes D5 progressive disclosure and empty-column pruning"
             `Quick test_sandbox_d5_progressive_disclosure;

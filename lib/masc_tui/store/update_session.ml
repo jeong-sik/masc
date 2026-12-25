@@ -632,7 +632,8 @@ let retry_server_starting ~now (m : Model.t) =
 
 let start_local_server (m : Model.t) =
   ( { m with
-      server_identity = { m.server_identity with autostart_attempted = true };
+      server_identity =
+        { m.server_identity with autostart_attempted = true; start_failure = None };
       server_starting = Some { Model.step = None; retry_at = None };
     }
   , [ Cmd.Start_local_server ] )

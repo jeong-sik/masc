@@ -449,7 +449,7 @@ let fetch_path_for_mode ~mode ~path ~mime_type =
             ~max_px:halfblock_max_px path
         else path
 
-let prepare t ~sw ~now ~base_path ~endpoint ~fetch_retained ~on_ready
+let prepare t ~sw ~now ?base_path ~endpoint ~fetch_retained ~on_ready
     ?(term_program = None) ?(in_tmux = false) ~(probe : Probe.observation)
     ~theme grid =
   t.retry_deadline <- None;

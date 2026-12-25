@@ -82,7 +82,7 @@ let test_document_preview_transfer_budget () =
   with_cache (fun base_path ->
       let png_path = Filename.concat base_path "diagram.png" in
       let script = Filename.concat base_path "masc-pele" in
-      let cache = Pele.cache_dir ~base_path in
+      let cache = Pele.cache_dir ~base_path:(Some base_path) in
       let original_path = Sys.getenv_opt "PATH" in
       Fun.protect
         ~finally:(fun () ->
@@ -271,7 +271,7 @@ let test_unavailable_chart_carries_the_pele_reason () =
   register 8 4 (Grid.Mermaid "graph TD; A-->B");
   with_cache (fun base_path ->
       let script = Filename.concat base_path "masc-pele" in
-      let cache = Pele.cache_dir ~base_path in
+      let cache = Pele.cache_dir ~base_path:(Some base_path) in
       let original_path = Sys.getenv_opt "PATH" in
       Fun.protect
         ~finally:(fun () ->

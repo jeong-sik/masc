@@ -40,7 +40,7 @@ val prepare :
   t ->
   sw:Eio.Switch.t ->
   now:Masc_tui_core.Clock.Mono.t ->
-  base_path:string ->
+  ?base_path:string ->
   endpoint:Masc_tui_net.Http_client.endpoint ->
   fetch_retained:(Masc_tui_net.Http_client.endpoint -> path:string -> max_body_bytes:int ->
     (string, Masc_tui_net.Http_client.limited_body_error) result) ->

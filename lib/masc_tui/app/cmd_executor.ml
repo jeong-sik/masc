@@ -184,14 +184,6 @@ let rec execute t = function
                    })
           | Ok content -> (
               let save_res =
-                let primary_dir =
-                  Desktop_handoff.resolve_artifact_export_dir ~base_path:t.Executor_state.cli.base_path ()
-                in
-                let fallback_dir =
-                  Filename.concat
-                    (Filename.concat t.Executor_state.cli.base_path Common.masc_dirname)
-                    "exports"
-                in
                 let fname =
                   Desktop_handoff.build_artifact_export_filename ~filename_stem ~id ~ext
                 in
@@ -218,11 +210,9 @@ let rec execute t = function
                            (Unix.error_message code))
                 in
                 let write_res =
-                  match try_write_in primary_dir with
-                  | Ok _ as ok -> ok
-                  | Error _ when not (String.equal primary_dir fallback_dir) ->
-                      try_write_in fallback_dir
-                  | Error _ as err -> err
+                  Desktop_handoff.artifact_export_dirs
+                    ~base_path:(Result.to_option t.Executor_state.cli.base_path) ()
+                  |> Desktop_handoff.save_in_first try_write_in
                 in
                 match write_res with
                 | Ok full_path ->
@@ -370,14 +360,6 @@ let rec execute t = function
                          };
                    })
           | Ok bytes -> (
-              let primary_dir =
-                Desktop_handoff.resolve_artifact_export_dir ~base_path:t.Executor_state.cli.base_path ()
-              in
-              let fallback_dir =
-                Filename.concat
-                  (Filename.concat t.Executor_state.cli.base_path Common.masc_dirname)
-                  "exports"
-              in
               let id_hint = Filename.basename url in
               let fname =
                 Desktop_handoff.build_artifact_export_filename ~filename_stem ~id:id_hint ~ext
@@ -405,11 +387,9 @@ let rec execute t = function
                          (Unix.error_message code))
               in
               let write_res =
-                match try_write_in primary_dir with
-                | Ok _ as ok -> ok
-                | Error _ when not (String.equal primary_dir fallback_dir) ->
-                    try_write_in fallback_dir
-                | Error _ as err -> err
+                Desktop_handoff.artifact_export_dirs
+                  ~base_path:(Result.to_option t.Executor_state.cli.base_path) ()
+                |> Desktop_handoff.save_in_first try_write_in
               in
               let save_res =
                 match write_res with
@@ -572,7 +552,7 @@ let rec execute t = function
               match
                 Eio_unix.run_in_systhread (fun () ->
                     Media_player.play_file t.Executor_state.media_player
-                      ~base_path:t.Executor_state.cli.base_path ~temp_cleanup
+                      ?base_path:(Result.to_option t.Executor_state.cli.base_path) ~temp_cleanup
                       ~mime_type:eff_mime ~label ~path ())
               with
               | Ok (Media_player.Playing shown) ->
@@ -625,7 +605,8 @@ let rec execute t = function
                                         else (
                                           match
                                             Media_player.play_file t.Executor_state.media_player
-                                              ~base_path:t.Executor_state.cli.base_path
+                                              ?base_path:
+                                                (Result.to_option t.Executor_state.cli.base_path)
                                               ~temp_cleanup:true
                                               ~mime_type:"audio/wav" ~label
                                               ~path:wav_path ()

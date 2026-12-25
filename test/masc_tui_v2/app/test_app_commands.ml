@@ -95,7 +95,7 @@ let test_cmd_executor_auth_and_headers () =
           scheme = "http";
           host = "127.0.0.1";
           port = 8935;
-          base_path = tmp;
+          base_path = Ok tmp;
           workspace = "test";
           theme = Theme.Midnight;
           themes_dir = None;
@@ -189,24 +189,6 @@ let test_cmd_executor_auth_and_headers () =
              , Http_client.session_cookie_name ^ "=" ^ fresh_cookie
                ^ "; Path=/; Max-Age=-1" );
            ]);
-      (* Relative base_path resolves local-operator.session cleanly *)
-      let saved_cwd = Sys.getcwd () in
-      Fun.protect
-        ~finally:(fun () -> Sys.chdir saved_cwd)
-        (fun () ->
-          Sys.chdir (Filename.dirname tmp);
-          let rel_base = Filename.basename tmp in
-          Alcotest.(check credential_testable)
-            "relative base_path loads local-operator.session"
-            expected_session
-            (Local_operator_login.load_local_credential ~getenv:empty_env
-               ~base_path:rel_base ());
-          Sys.chdir tmp;
-          Alcotest.(check credential_testable)
-            "'.' base_path loads local-operator.session"
-            expected_session
-            (Local_operator_login.load_local_credential ~getenv:empty_env
-               ~base_path:"." ()));
       (* Hard-linked local-operator.session (st_nlink > 1) is rejected *)
       let hardlink_path = Filename.concat tmp "session-hardlink" in
       Unix.link session_path hardlink_path;
@@ -259,6 +241,55 @@ let test_cmd_executor_mappings_and_url_safety () =
     (Terminal_handoff.editor_file_path ~base_path:"/tmp/base"
        (Cmd.Edit_wiki_page "arch"))
 
+(* A server started on a folder makes it a workspace, so the TUI starts one only
+   for a workspace it found. [masc] on this PATH just leaves a file. *)
+let test_no_workspace_starts_no_server () =
+  let folder = Unix.realpath (make_temp_dir ()) in
+  let bin = make_temp_dir () in
+  let ran = Filename.concat bin "ran" in
+  let masc = Filename.concat bin "masc" in
+  Out_channel.with_open_bin masc (fun oc ->
+      Printf.fprintf oc "#!/bin/sh\n: > %s\n" (Filename.quote ran));
+  Unix.chmod masc 0o700;
+  let path = Sys.getenv_opt "PATH" in
+  Fun.protect
+    ~finally:(fun () ->
+      Unix.putenv "PATH" (Option.value ~default:"" path);
+      rm_rf folder;
+      rm_rf bin)
+    (fun () ->
+      Unix.putenv "PATH" bin;
+      let cli =
+        match Cli_args.parse ~env:empty_env ~cwd:folder [ "--port"; "1" ] with
+        | Cli_args.Run cli -> cli
+        | Cli_args.Info _ | Cli_args.Parse_error _ ->
+            Alcotest.fail "a TUI without a workspace still runs"
+      in
+      Eio_main.run @@ fun env ->
+      Eio.Switch.run @@ fun sw ->
+      let io = Io_domain.start ~sw ~env in
+      let worker = Worker_pool.create ~sw (Eio.Stdenv.domain_mgr env) in
+      let bus = Executor_bus.create_bus () in
+      let exec =
+        Executor_state.create ~sw ~io ~worker ~clock:env#clock ~cli ~bus
+          ~on_quit:ignore ~on_restart:ignore ()
+      in
+      Fun.protect
+        ~finally:(fun () -> Cmd_executor.shutdown exec)
+        (fun () ->
+          Cmd_executor.execute exec Cmd.Start_local_server;
+          let refusals =
+            List.filter
+              (function
+                | Ui_bus.Stream_event (Msg.Server_start_result (Error _)) -> true
+                | _ -> false)
+              (Ui_bus.drain bus)
+          in
+          Alcotest.(check int) "the start is refused at once" 1 (List.length refusals);
+          Alcotest.(check bool) "no server program ran" false (Sys.file_exists ran);
+          Alcotest.(check (array string)) "the folder is as it was" [||]
+            (Sys.readdir folder)))
+
 let test_cmd_executor_dispatch_and_cancellation () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -294,7 +325,7 @@ let test_cmd_executor_dispatch_and_cancellation () =
       scheme = "http";
       host = "127.0.0.1";
       port = 8935;
-      base_path = "/tmp";
+      base_path = Ok "/tmp";
       workspace = "test";
       theme = Theme.Midnight;
       themes_dir = None;
@@ -1590,6 +1621,8 @@ let suites =
             `Quick test_cmd_executor_dispatch_and_cancellation
       ; Alcotest.test_case "a second start joins the one that waits" `Quick
             test_a_second_start_joins_the_first
+      ; Alcotest.test_case "without a workspace no server is started" `Quick
+            test_no_workspace_starts_no_server
       ; Alcotest.test_case
             "GET /health 401/403 anonymous fallback & explicit credential override"
             `Quick test_health_anon_fallback_and_explicit_token_override

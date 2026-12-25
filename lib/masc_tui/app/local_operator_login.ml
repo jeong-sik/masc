@@ -35,18 +35,8 @@ let first_nonblank_line content =
   in
   scan (String.split_on_char '\n' content)
 
-let absolutize_base_path base_path =
-  if Filename.is_relative base_path then
-    match Sys.getcwd () with
-    | cwd ->
-        if String.equal base_path Filename.current_dir_name then cwd
-        else Filename.concat cwd base_path
-    | exception Sys_error _ -> base_path
-  else base_path
-
 let read_local_auth_file ~base_path ~filename =
-  let abs_base = absolutize_base_path base_path in
-  let ownership_root = Common.auth_dir_from_base_path ~base_path:abs_base in
+  let ownership_root = Common.auth_dir_from_base_path ~base_path in
   let path = Filename.concat ownership_root filename in
   match
     Fs_compat.load_owned_regular_file_with_snapshot
@@ -111,9 +101,10 @@ let resolve_startup_credential ?(getenv = Sys.getenv_opt) ?credential
                   Credential_explicit (Http_client.Bearer_token env_tok)
               | None ->
                   Credential_discovered_local
-                    (if allow_local_credential_discovery cli then
-                       load_disk_local_credential ~base_path:cli.base_path
-                     else Http_client.No_credential))))
+                    (match cli.base_path with
+                     | Ok base_path when allow_local_credential_discovery cli ->
+                       load_disk_local_credential ~base_path
+                     | Ok _ | Error _ -> Http_client.No_credential))))
 
 let endpoint_of_cli ?(getenv = Sys.getenv_opt) ?credential ?bearer_token
     (cli : Cli_args.config) =
@@ -126,8 +117,7 @@ let endpoint_of_cli ?(getenv = Sys.getenv_opt) ?credential ?bearer_token
 
 let persist_local_operator_session ~base_path raw_cookie =
   Eio_unix.run_in_systhread (fun () ->
-      let abs_base = absolutize_base_path base_path in
-      let auth_dir = Common.auth_dir_from_base_path ~base_path:abs_base in
+      let auth_dir = Common.auth_dir_from_base_path ~base_path in
       let path = Filename.concat auth_dir local_operator_session_filename in
       match
         Fs_compat.inspect_owned_directory_chain ~ownership_root:auth_dir

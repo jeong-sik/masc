@@ -10,4 +10,5 @@ val execute_start_local_server : Executor_state.t -> unit
     health check, or its process has ended. A call while another waits does
     nothing: that result answers both. A server started earlier that still runs
     is waited for, and none is started beside it, because the workspace takes
-    one server. *)
+    one server. Without a workspace in {!Cli_args.config.base_path}, and after
+    [--no-auto-start], it starts nothing and publishes the reason. *)

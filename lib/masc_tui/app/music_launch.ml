@@ -52,38 +52,47 @@ let lane_executable ~base_path ~executable ~selected
        with Unix.Unix_error (err, fn, _) -> Error (fn ^ ": " ^ Unix.error_message err))
 
 let args ~base_path launch =
-  let roots () =
-    let music_dir =
-      Filename.concat
-        (Common.masc_dir_from_base_path ~base_path)
-        Common.tui_music_dirname
-    in
-    [
-      "--project-root";
-      Filename.concat music_dir projects_dirname;
-      "--session-root";
-      Filename.concat music_dir sessions_dirname;
-    ]
+  let with_roots arguments =
+    match base_path with
+    | Error why -> Error (Workspace_root.error_message why)
+    | Ok base_path ->
+        let music_dir =
+          Filename.concat
+            (Common.masc_dir_from_base_path ~base_path)
+            Common.tui_music_dirname
+        in
+        Ok
+          (arguments
+             [
+               "--project-root";
+               Filename.concat music_dir projects_dirname;
+               "--session-root";
+               Filename.concat music_dir sessions_dirname;
+             ])
   in
   let dimensions = function
     | None -> []
     | Some (width, height) -> ["--cell-width"; string_of_int width; "--cell-height"; string_of_int height]
   in
   match launch with
-  | Workbench cell_pixels -> "--music" :: (roots () @ dimensions cell_pixels)
-  | Studio_file (path, cell_pixels) -> "--studio-file" :: path :: (roots () @ dimensions cell_pixels)
-  | Import_midi path -> "--midi-file" :: path :: roots ()
+  | Workbench cell_pixels ->
+      with_roots (fun roots -> "--music" :: (roots @ dimensions cell_pixels))
+  | Studio_file (path, cell_pixels) ->
+      with_roots (fun roots ->
+          "--studio-file" :: path :: (roots @ dimensions cell_pixels))
+  | Import_midi path -> with_roots (fun roots -> "--midi-file" :: path :: roots)
   | Score { bundle; index; cell_pixels = (width, height) } ->
-      [
-        "--bundle";
-        bundle;
-        "--index";
-        string_of_int index;
-        "--cell-width";
-        string_of_int width;
-        "--cell-height";
-        string_of_int height;
-      ]
+      Ok
+        [
+          "--bundle";
+          bundle;
+          "--index";
+          string_of_int index;
+          "--cell-width";
+          string_of_int width;
+          "--cell-height";
+          string_of_int height;
+        ]
 
 let midi_audio_args ~midi_path ~wav_path =
   [ "--midi-file"; midi_path; "--audio"; wav_path ]

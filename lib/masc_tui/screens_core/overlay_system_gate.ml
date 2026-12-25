@@ -190,16 +190,31 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                    Say.make ~ko:"로컬 MASC 서버를 시작하거나 재연결하세요."
                      ~en:"Start the local MASC server or retry connection.")
           in
+          (* The toast that also says it is one cut line and leaves in seconds. *)
+          let start_failure_lines =
+            match model.server_identity.start_failure with
+            | None -> []
+            | Some reason ->
+                let width = Int.max 1 (inner.w - 6) in
+                (whisper_st, "")
+                :: (Chat_secrets.scrub_secrets_in_text reason
+                   |> String.split_on_char '\n'
+                   |> List.concat_map (fun line ->
+                          Grapheme.wrap_line ~width
+                            (Text_util.sanitize_literal_line line))
+                   |> List.map (fun line -> (attn_st, line)))
+          in
           draw_lines inner ~rail_tone:(Some Theme.Status_critical)
-            [
-              (crit_st, Glyph.to_utf8 Glyph.Live_failing ^ " " ^ reason_line);
-              (whisper_st, autostart_line);
-              (whisper_st, "");
-              ( ok_st,
-                Say.resolve lang
-                  (Say.make ~ko:"[s] 로컬 서버 시작  ·  [r] 재시도  ·  [Ctrl+Q] 종료"
-                     ~en:"[s] Start local server  ·  [r] Retry  ·  [Ctrl+Q] Quit") );
-            ]
+            ([
+               (crit_st, Glyph.to_utf8 Glyph.Live_failing ^ " " ^ reason_line);
+               (whisper_st, autostart_line);
+               (whisper_st, "");
+               ( ok_st,
+                 Say.resolve lang
+                   (Say.make ~ko:"[s] 로컬 서버 시작  ·  [r] 재시도  ·  [Ctrl+Q] 종료"
+                      ~en:"[s] Start local server  ·  [r] Retry  ·  [Ctrl+Q] Quit") );
+             ]
+            @ start_failure_lines)
         end
     | Nav.Auth_gate ->
         let title, badge, detail, remediation =

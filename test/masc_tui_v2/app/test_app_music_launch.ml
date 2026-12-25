@@ -18,18 +18,19 @@ let test_music_launch_args () =
       Filename.concat music_dir "sessions";
     ]
   in
-  Alcotest.(check (list string)) "workbench" ("--music" :: roots)
-    (Music_launch.args ~base_path (Music_launch.Workbench None));
-  Alcotest.(check (list string)) "midi import"
-    ("--midi-file" :: "/tmp/a.mid" :: roots)
-    (Music_launch.args ~base_path (Music_launch.Import_midi "/tmp/a.mid"));
+  Alcotest.(check (result (list string) string)) "workbench" (Ok ("--music" :: roots))
+    (Music_launch.args ~base_path:(Ok base_path) (Music_launch.Workbench None));
+  Alcotest.(check (result (list string) string)) "midi import"
+    (Ok ("--midi-file" :: "/tmp/a.mid" :: roots))
+    (Music_launch.args ~base_path:(Ok base_path) (Music_launch.Import_midi "/tmp/a.mid"));
   Alcotest.(check (list string)) "read-only midi audio synthesis takes no library roots"
     [ "--midi-file"; "/tmp/a.mid"; "--audio"; "/tmp/a.wav" ]
     (Music_launch.midi_audio_args ~midi_path:"/tmp/a.mid" ~wav_path:"/tmp/a.wav");
-  Alcotest.(check (list string)) "score view takes no library roots"
-    [ "--bundle"; "/tmp/s.json"; "--index"; "2"; "--cell-width"; "9";
-      "--cell-height"; "18" ]
-    (Music_launch.args ~base_path
+  Alcotest.(check (result (list string) string)) "score view takes no library roots"
+    (Ok
+       [ "--bundle"; "/tmp/s.json"; "--index"; "2"; "--cell-width"; "9";
+         "--cell-height"; "18" ])
+    (Music_launch.args ~base_path:(Ok base_path)
        (Music_launch.Score
           { bundle = "/tmp/s.json"; index = 2; cell_pixels = (9, 18) }));
   let refused program ~cell_pixels =

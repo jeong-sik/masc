@@ -26,10 +26,13 @@ let refresh_local_session_via_login t =
     if Local_operator_login.allow_local_credential_discovery t.Executor_state.cli then Ok ()
     else Error "local credential discovery disabled"
   in
+  let* base_path =
+    Result.map_error Workspace_root.error_message t.Executor_state.cli.base_path
+  in
   let* endpoint = Account_connection.local_login_endpoint account in
   let* credential =
     Local_operator_login.try_local_login_refresh ~io:t.Executor_state.io ~clock:t.Executor_state.clock
-      ~base_path:t.Executor_state.cli.base_path endpoint
+      ~base_path endpoint
   in
   Account_connection.accept_local_login account credential
 

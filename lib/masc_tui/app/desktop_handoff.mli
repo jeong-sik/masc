@@ -4,15 +4,20 @@ val open_in_browser : Executor_state.t -> string -> unit
 (** Opens an address that {!Masc_tui_core.External_url} read, or a page of the
     connected server. When that fails, a toast says why. *)
 
-val resolve_artifact_export_dir :
+val artifact_export_dirs :
   ?getenv:(string -> string option) ->
   ?is_dir:(string -> bool) ->
-  base_path:string ->
+  base_path:string option ->
   unit ->
-  string
-(** Resolve dynamic local artifact export directory (zero hardcoded home paths):
+  string list
+(** The folders an export may go to, best first:
     [$HOME/Downloads/masc-artifacts] when [$HOME/Downloads] exists and is a
-    directory, otherwise [<base_path>/.masc/exports]. *)
+    directory, then [<base_path>/.masc/exports] when there is a workspace. *)
+
+val save_in_first :
+  (string -> (string, string) result) -> string list -> (string, string) result
+(** Saves in the first folder that takes the file. [Error] is what the last
+    folder answered, or that there is no folder. *)
 
 val build_artifact_export_filename :
   filename_stem:string -> id:string -> ext:string -> string

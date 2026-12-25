@@ -128,6 +128,7 @@ type server_identity = {
   mismatch_state : mismatch_state;
   last_mismatch_epoch : Epoch.t option;
   autostart_attempted : bool;
+  start_failure : string option;
 }
 
 type discord_source = {
@@ -484,6 +485,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
         mismatch_state = Mismatch_none;
         last_mismatch_epoch = None;
         autostart_attempted = false;
+        start_failure = None;
       };
     auth_session;
     last_auth_recheck_mono = None;

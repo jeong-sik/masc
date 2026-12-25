@@ -7,7 +7,7 @@ type config = {
   scheme : string;
   host : string;
   port : int;
-  base_path : string;
+  base_path : (string, Workspace_root.error) result;
   workspace : string;
   theme : Theme.preset;
   themes_dir : string option;
@@ -187,19 +187,18 @@ let take_value flag inline_opt rest =
       | v :: tail -> Ok (v, tail)
       | [] -> Error (Printf.sprintf "option %s requires a value" flag))
 
-let default_cwd () =
-  match Sys.getcwd () with
-  | d -> d
-  | exception Sys_error _ -> "."
-
 (* The same resolver canonicalizes a named root and infers an unnamed one.
-   Without a workspace the TUI can still connect by URL, using cwd as its label. *)
+   [cwd] stands in for the process's own current directory. *)
 let selected_base_path ~env ~cwd requested =
   let flag = Option.map (expand_tilde ~env) requested in
   let observation = Workspace_root.observe ~flag () in
-  match Workspace_root.resolve { observation with Workspace_root.cwd = Some cwd } with
-  | Ok workspace -> workspace.Workspace_root.root
-  | Error (Workspace_root.No_workspace _ | Workspace_root.Unanchored _) -> cwd
+  let observation =
+    match cwd with
+    | None -> observation
+    | Some _ -> { observation with Workspace_root.cwd }
+  in
+  Workspace_root.resolve observation
+  |> Result.map (fun workspace -> workspace.Workspace_root.root)
 
 let short_commit_opt = function
   | None -> None
@@ -325,11 +324,7 @@ let parse ?(version = Build_version.current)
   | Error (`Err msg) -> Parse_error msg
   | Ok d -> (
       let scheme = Option.value ~default:default_scheme d.scheme in
-      let base_path =
-        selected_base_path ~env
-          ~cwd:(match cwd with Some c -> c | None -> default_cwd ())
-          d.base_path
-      in
+      let base_path = selected_base_path ~env ~cwd d.base_path in
       let host_res =
         match d.host with
         | Some h -> Ok h
@@ -349,7 +344,8 @@ let parse ?(version = Build_version.current)
                 | Some "https" -> Ok 443
                 | Some "http" -> Ok 80
                 | Some _ | None ->
-                    Workspace_connection.resolve ~base_path:(Some base_path)
+                    Workspace_connection.resolve
+                      ~base_path:(Result.to_option base_path)
                       ~cli:None ~environment:(env "MASC_HTTP_PORT")
                     |> Result.map Workspace_connection.to_int
                     |> Result.map_error Workspace_connection.error_message))
@@ -358,10 +354,11 @@ let parse ?(version = Build_version.current)
       | Error msg, _ | Ok _, Error msg -> Parse_error msg
       | Ok host, Ok port ->
           let workspace =
-            match d.workspace with
-            | Some w -> w
-            | None ->
-                let bn = Filename.basename base_path in
+            match d.workspace, base_path with
+            | Some w, (Ok _ | Error _) -> w
+            | None, Error (_ : Workspace_root.error) -> "default"
+            | None, Ok root ->
+                let bn = Filename.basename root in
                 if String.equal bn "" || String.equal bn "." || String.equal bn "/"
                 then "default"
                 else bn

@@ -673,6 +673,56 @@ let test_symlinked_wiki_root_and_log_append_are_rejected () =
          (In_channel.with_open_text outside_target In_channel.input_all))
 ;;
 
+(* Keepers write with these tools. The screens that show the Wiki follow the
+   notice. *)
+let test_a_page_a_tool_wrote_is_announced () =
+  let dir = test_dir () in
+  let id = "wiki-tool-writes" in
+  Fun.protect
+    ~finally:(fun () ->
+      Lib.Sse.unsubscribe_external id;
+      rm_rf dir)
+    (fun () ->
+       Eio_main.run @@ fun env ->
+       Fs_compat.set_fs (Eio.Stdenv.fs env);
+       let heard = ref [] in
+       Lib.Sse.subscribe_external ~may_read:(fun _ -> true) ~id
+         ~callback:(fun (event : Lib.Sse.external_event) ->
+           match event.ext_payload with
+           | `Assoc fields ->
+             (match List.assoc_opt "dataset" fields, List.assoc_opt "slug" fields with
+              | Some (`String "wiki"), Some (`String page) -> heard := page :: !heard
+              | _ -> ())
+           | _ -> ())
+         ();
+       let ctx : Lib.Tool_wiki.context = { base_path = dir; agent_name = "alice" } in
+       let create_fails page =
+         match
+           Lib.Tool_wiki.dispatch ctx ~name:"masc_wiki_create"
+             ~args:
+               (`Assoc
+                  [ "page", `String page
+                  ; "title", `String "Fresh"
+                  ; "summary", `String "Written by a Keeper"
+                  ; "source", `String "observation"
+                  ; "body", `String "body"
+                  ])
+         with
+         | Some result -> Option.is_some (Tool_result.failure_class result)
+         | None -> fail "tool not dispatched"
+       in
+       check bool "the first page is written" false (create_fails "first");
+       check (list string) "it is announced" [ "first" ] !heard;
+       check bool "a page that exists is refused" true (create_fails "first");
+       check (list string) "a refusal is not announced" [ "first" ] !heard;
+       let log = Filename.concat (Lib.Tool_wiki.wiki_root ~base_path:dir) "log.md" in
+       Unix.unlink log;
+       Unix.symlink (Filename.concat dir "elsewhere.md") log;
+       check bool "a page without its log line is a failure" true (create_fails "second");
+       check (list string) "the page is on disk, so it is announced"
+         [ "second"; "first" ] !heard)
+;;
+
 let test_embed_tool_feedback_and_lint () =
   let dir = test_dir () in
   Fun.protect
@@ -1059,6 +1109,10 @@ let () =
             "symlinked wiki root and symlinked log.md append are rejected"
             `Quick
             test_symlinked_wiki_root_and_log_append_are_rejected
+        ; test_case
+            "a page a tool wrote is announced"
+            `Quick
+            test_a_page_a_tool_wrote_is_announced
         ; test_case
             "wiki media_refs GC collector and embed tool feedback"
             `Quick

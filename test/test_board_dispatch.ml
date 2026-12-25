@@ -2884,6 +2884,31 @@ let test_sub_board_slug_conflict () =
   | Ok _ -> Alcotest.fail "expected Already_exists for duplicate slug"
   | Error e -> Alcotest.fail ("unexpected error: " ^ Board.show_board_error e))
 
+let test_sub_board_writes_are_announced () =
+  let reader = Masc_board_handlers.Board_access.Operator in
+  let announced = ref [] in
+  Board_dispatch.set_board_sse_hook (fun event -> announced := event :: !announced);
+  let create name =
+    Board_dispatch.create_sub_board ~reader ~slug:"announced" ~name ~description:""
+      ~owner:"agent-1" ()
+  in
+  let sub_board_id =
+    match create "First" with
+    | Ok sb -> Board.Sub_board_id.to_string sb.Board.id
+    | Error e -> Alcotest.fail (Board.show_board_error e)
+  in
+  Alcotest.(check bool) "a new sub-board" true
+    (!announced = [ Board_dispatch.Board_changed ]);
+  (match Board_dispatch.update_sub_board ~reader ~sub_board_id ~name:"Second" () with
+   | Ok _ -> ()
+   | Error e -> Alcotest.fail (Board.show_board_error e));
+  Alcotest.(check bool) "a changed sub-board" true
+    (!announced = [ Board_dispatch.Board_changed; Board_dispatch.Board_changed ]);
+  (match create "Third" with
+   | Ok _ -> Alcotest.fail "expected Already_exists for duplicate slug"
+   | Error _ -> ());
+  Alcotest.(check int) "a refused one is not announced" 2 (List.length !announced)
+
 let test_sub_board_delete () =
   (match Board_dispatch.create_sub_board ~reader:Masc_board_handlers.Board_access.Operator ~slug:"delete-me" ~name:"Temp"
            ~description:"" ~owner:"agent-1" () with
@@ -3768,6 +3793,7 @@ let () =
       Alcotest.test_case "create and get" `Quick (with_eio test_sub_board_create_and_get);
       Alcotest.test_case "list" `Quick (with_eio test_sub_board_list);
       Alcotest.test_case "slug conflict" `Quick (with_eio test_sub_board_slug_conflict);
+      Alcotest.test_case "writes are announced" `Quick (with_eio test_sub_board_writes_are_announced);
       Alcotest.test_case "delete" `Quick (with_eio test_sub_board_delete);
       Alcotest.test_case "persisted create/delete snapshot" `Quick
         (with_eio test_sub_board_create_delete_persisted_snapshot);

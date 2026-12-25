@@ -1714,7 +1714,9 @@ let claim_and_start_keeper_persistence
         ~sw
         ~base_path:workspace_config.base_path
         ~now:Time_compat.now
-        ~on_updated:Mcp_server_eio_resource.notify_world_memory_updated
+        ~on_updated:(fun () ->
+          Workspace_dataset_event.announce Workspace_dataset_event.World_memory;
+          Mcp_server_eio_resource.notify_world_memory_updated ())
     in
     World_memory.Curator.enqueue_index_sync world_curator;
     let ask_env : Librarian_ask.env = { net; clock; base_dir = workspace_config.base_path } in

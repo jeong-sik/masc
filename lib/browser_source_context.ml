@@ -1,5 +1,5 @@
 type kind = Template | Element
-type location = { file : string; line : int; column : int; kind : kind; digest : string }
+type location = { file : string; line : int; column : int; kind : kind; digest : Agent_core_sha256.t }
 type t = Unmapped | Located of location | Invalid of string
 open Result.Syntax
 let parse = function
@@ -23,8 +23,8 @@ let parse = function
       let* kind = match kind with "template" -> Ok Template | "element" -> Ok Element
         | _ -> Error "unknown source location kind" in
       let* digest = string "digest" in
-      let* () = if String_util.is_lowercase_sha256_hex digest
-        then Ok () else Error "source digest must be SHA-256" in
+      let* digest = Agent_core_sha256.of_hex digest
+        |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> "source digest must be SHA-256") in
       Ok {file;line;column;kind;digest}
   | _ -> Error "source context must be an object"
 let of_json = function

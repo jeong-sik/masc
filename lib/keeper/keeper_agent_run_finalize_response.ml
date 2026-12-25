@@ -113,16 +113,21 @@ let save_closing_checkpoint
   let turn_id = Ids.Turn_ref.absolute_turn turn_ref in
   let runtime_id = run.selected_runtime_id in
   let { Runtime_agent.turns; stop_reason; _ } = run.run_result in
+  let last_persisted_checkpoint = Keeper_turn_checkpoint.last_persisted checkpoints in
   let closed =
-    Keeper_replay_checkpoint.checkpoint_for_replay_persistence
-      ~history_messages
-      ~session_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-      ~response_text:reply.text
-      ~suppress_visible_response:(Keeper_turn_reply.withheld reply)
-      ~stop_reason
-      (Keeper_replay_checkpoint.select_finalization_checkpoint
-         ~last_persisted_checkpoint:(Keeper_turn_checkpoint.last_persisted checkpoints)
-         checkpoint)
+    (* The choice encodes both checkpoints without their messages, tool
+       schemas and all, and the replay edit compares the whole history
+       prefix. *)
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      Keeper_replay_checkpoint.checkpoint_for_replay_persistence
+        ~history_messages
+        ~session_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+        ~response_text:reply.text
+        ~suppress_visible_response:(Keeper_turn_reply.withheld reply)
+        ~stop_reason
+        (Keeper_replay_checkpoint.select_finalization_checkpoint
+           ~last_persisted_checkpoint
+           checkpoint))
   in
   match closed with
   | Error detail ->

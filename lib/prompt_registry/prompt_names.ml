@@ -674,6 +674,10 @@ let keeper_tool_filesystem_patch_target_missing =
   "keeper.tool_filesystem.patch_target_missing"
 ;;
 
+let keeper_tool_filesystem_patch_source_changed =
+  "keeper.tool_filesystem.patch_source_changed"
+;;
+
 (* keeper.gate_replay.* — one slot per replay resolution state; composed per
    state arm, never one shared template. *)
 let keeper_gate_replay_resolution_consumed_without_outcome =

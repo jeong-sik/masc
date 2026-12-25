@@ -1325,8 +1325,9 @@ let test_docker_runtime_leaf_swap_preserves_exact_effect () =
     ~expected_moved:"inside-overwrite"
     ~expected_leaf:"replacement"
     ~expected_leaf_kind:`Regular;
+  (* The name no longer holds what the edit was made from. *)
   run_existing_case
-    ~expected_success:true
+    ~expected_success:false
     ~label:"patch"
     ~initial:"let leaf = 1\n"
     ~args:
@@ -1335,8 +1336,8 @@ let test_docker_runtime_leaf_swap_preserves_exact_effect () =
       ; "new_string", `String "let leaf = 2"
       ]
     ~expected_moved:"let leaf = 1\n"
-    ~expected_leaf:"let leaf = 2\n"
-    ~expected_leaf_kind:`Regular;
+    ~expected_leaf:"outside-patch"
+    ~expected_leaf_kind:`Symlink;
   run_existing_case
     ~expected_success:false
     ~label:"append"
@@ -1378,6 +1379,52 @@ let test_docker_runtime_leaf_swap_preserves_exact_effect () =
   Alcotest.(check string) "missing append outside resource unchanged"
     "outside-append-missing"
     (Fs_compat.load_file outside_target)
+
+(* The decision on a call can take a while, and an edit is made from the whole
+   file as it was read. *)
+let test_an_edit_is_not_written_over_a_later_change () =
+  let module Guidance = Masc.Keeper_tool_filesystem_guidance in
+  setup @@ fun ~config ~meta ~playground ~publication_recovery ->
+  let path = Filename.concat playground "shared.txt" in
+  let check label ~while_deciding ~args ~refused ~leaves =
+    Fs_compat.save_file path "one\ntwo\n";
+    let result =
+      Masc.Keeper_tool_filesystem_runtime.For_testing.with_before_write_authorization
+        while_deciding (fun () ->
+          handle_file_write_with_outcome
+            ~turn_sandbox_factory:None
+            ~config
+            ~meta
+            ~publication_recovery
+            ~args:(`Assoc (("path", `String path) :: args))
+            ())
+    in
+    Alcotest.(check (option string)) (label ^ ": what the Keeper reads") refused
+      (parse_error result.raw_output);
+    Alcotest.(check bool) (label ^ ": written") (Option.is_none refused)
+      (parse_ok result.raw_output);
+    Alcotest.(check bool) (label ^ ": a refused edit began nothing") (Option.is_some refused)
+      (result.failure_effect_disposition = Tool_result.Proven_pre_effect);
+    Alcotest.(check (option string)) (label ^ ": what the file holds") leaves
+      (if Fs_compat.file_exists path then Some (Fs_compat.load_file path) else None)
+  in
+  let edit =
+    [ "mode", `String "patch"; "old_string", `String "one"; "new_string", `String "1" ]
+  in
+  check "somebody else wrote the file" ~args:edit
+    ~while_deciding:(fun () -> Fs_compat.save_file path "one\ntwo\nthree\n")
+    ~refused:(Some (Guidance.patch_source_changed_text ()))
+    ~leaves:(Some "one\ntwo\nthree\n");
+  check "somebody else removed the file" ~args:edit
+    ~while_deciding:(fun () -> Unix.unlink path)
+    ~refused:(Some (Guidance.patch_target_missing_text ())) ~leaves:None;
+  check "the same bytes were written again" ~args:edit
+    ~while_deciding:(fun () -> Fs_compat.save_file path "one\ntwo\n")
+    ~refused:None ~leaves:(Some "1\ntwo\n");
+  check "a whole new content is made from nothing"
+    ~args:[ "mode", `String "overwrite"; "content", `String "all\n" ]
+    ~while_deciding:(fun () -> Fs_compat.save_file path "one\ntwo\nthree\n")
+    ~refused:None ~leaves:(Some "all\n")
 
 let check_invalid_mode_json_is_rejected ~label ~mode_json ~expected_error =
   setup @@ fun ~config ~meta ~playground ~publication_recovery ->
@@ -1852,6 +1899,8 @@ let () =
             test_patch_large_replace_all_omits_ranges_but_keeps_exact_count;
           Alcotest.test_case "empty old_string rejected" `Quick
             test_patch_empty_old_string_errors;
+          Alcotest.test_case "an edit is not written over a later change" `Quick
+            test_an_edit_is_not_written_over_a_later_change;
           Alcotest.test_case "missing file rejected" `Quick
             test_patch_missing_file_errors;
           Alcotest.test_case "empty new_string deletes substring" `Quick

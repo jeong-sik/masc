@@ -406,7 +406,9 @@ let handle_content_with_endpoint
             apply_patch application the evidence comes from, so an
             [/occurrences] reference is answered on both lanes, not only on the
             host one. *)
-         let write ~content_mode ~mode_label ~body ~extra_fields ~evidence ~patch =
+         let write ~content_mode ~mode_label ~body ~extra_fields ~evidence ~patch
+               ~while_unchanged
+           =
            let run_write () =
              let argv, declared_roots =
                match remote_target with
@@ -481,7 +483,10 @@ let handle_content_with_endpoint
               with
               | Error () -> approval_input_drifted ~target
               | Ok (Keeper_gate.Allow authorization) ->
-                Keeper_tool_execution.with_gate_authorization authorization (run_write ())
+                (* As on the host: an edit is written only while the file still
+                   holds what the edit was made from. *)
+                while_unchanged run_write
+                |> Keeper_tool_execution.with_gate_authorization authorization
               | Ok (Keeper_gate.Deferred { operation; approval_id; reason; audit_receipts }) ->
                 Keeper_gate_deferred_payload.create
                   ~operation
@@ -511,10 +516,11 @@ let handle_content_with_endpoint
                write ~content_mode:Replace_whole ~mode_label:"overwrite" ~body:(content ())
                  ~extra_fields:[]
                  ~evidence:(Some (Keeper_file_change_evidence.written (content ())))
-                 ~patch:None
+                 ~patch:None ~while_unchanged:(fun write -> write ())
              | Append ->
                write ~content_mode:Append_tail ~mode_label:"append" ~body:(content ())
                  ~extra_fields:[] ~evidence:None ~patch:None
+                 ~while_unchanged:(fun write -> write ())
              | Patch ->
                let old_string = Safe_ops.json_string ~default:"" "old_string" args in
                let new_string = Safe_ops.json_string ~default:"" "new_string" args in
@@ -554,13 +560,49 @@ let handle_content_with_endpoint
                         (Process_exit_text.short status) (Keeper_sandbox_remote.name endpoint)
                         (Exec_policy.truncate_for_log stderr))
                  in
-                 let status, current, stderr =
-                   Masc_exec.Sandbox_target.status_tuple
-                     (run ~stdout_mode:Keeper_sandbox_remote.Binary_bytes ~endpoint
-                        ~cwd:keeper_root ~argv ~stdin:"")
+                 (* Before the edit is made, and again before it is written. *)
+                 let read_source () =
+                   let status, text, stderr =
+                     Masc_exec.Sandbox_target.status_tuple
+                       (run ~stdout_mode:Keeper_sandbox_remote.Binary_bytes ~endpoint
+                          ~cwd:keeper_root ~argv ~stdin:"")
+                   in
+                   match status with
+                   | Unix.WEXITED 0 -> Ok text
+                   | Unix.WEXITED code ->
+                     let module Read = Keeper_sandbox_read_backend in
+                     let refused =
+                       match remote_target with
+                       | Declared_root_target _ -> Read.confined_open_refusal_of_exit code
+                       | Keeper_tree_target _ when code = patch_source_missing_exit ->
+                         Some Read.Path_missing
+                       | Keeper_tree_target _ -> None
+                     in
+                     Error
+                       (match refused with
+                        | Some (Read.Path_missing | Read.Not_a_regular_file) ->
+                          failure ~class_:Tool_result.Workflow_rejection
+                            (Keeper_tool_filesystem_guidance.patch_target_missing_text ())
+                        | Some (Read.Outside_root | Read.Root_moved as reason) ->
+                          failure ~class_:Tool_result.Policy_rejection
+                            (Read.read_error_of_refusal ~profile_label:"remote_ssh"
+                               ~visible_path:target reason
+                             |> Read.read_error_to_string)
+                        | Some (Read.Open_failed | Read.Opened_file_unresolved) | None ->
+                          read_failure status stderr)
+                   | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> Error (read_failure status stderr)
                  in
-                 (match status with
-                  | Unix.WEXITED 0 ->
+                 (match read_source () with
+                  | Error unread -> unread
+                  | Ok current ->
+                    let while_unchanged write =
+                      match read_source () with
+                      | Ok now when String.equal now current -> write ()
+                      | Ok (_ : string) ->
+                        failure ~class_:Tool_result.Workflow_rejection
+                          (Keeper_tool_filesystem_guidance.patch_source_changed_text ())
+                      | Error unread -> unread
+                    in
                     (match
                        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
                          Keeper_tool_patch.apply_patch ~old_string ~new_string ~replace_all
@@ -587,26 +629,7 @@ let handle_content_with_endpoint
                            ; "replace_all", `Bool replace_all
                            ]
                          ~evidence:(Some (Keeper_tool_patch.file_change_evidence application))
-                         ~patch:(Some patch))
-                  | Unix.WEXITED code ->
-                    let module Read = Keeper_sandbox_read_backend in
-                    let refused =
-                      match remote_target with
-                      | Declared_root_target _ -> Read.confined_open_refusal_of_exit code
-                      | Keeper_tree_target _ when code = patch_source_missing_exit -> Some Read.Path_missing
-                      | Keeper_tree_target _ -> None
-                    in
-                    (match refused with
-                     | Some (Read.Path_missing | Read.Not_a_regular_file) ->
-                       failure ~class_:Tool_result.Workflow_rejection
-                         (Keeper_tool_filesystem_guidance.patch_target_missing_text ())
-                     | Some (Read.Outside_root | Read.Root_moved as reason) ->
-                       failure ~class_:Tool_result.Policy_rejection
-                         (Read.read_error_of_refusal ~profile_label:"remote_ssh" ~visible_path:target reason
-                          |> Read.read_error_to_string)
-                     | Some (Read.Open_failed | Read.Opened_file_unresolved) | None ->
-                       read_failure status stderr)
-                  | (Unix.WSIGNALED _ | Unix.WSTOPPED _) -> read_failure status stderr)))
+                         ~patch:(Some patch) ~while_unchanged))))
 ;;
 
 let handle_with_endpoint ~declared_root_writes ~named ~endpoint ~config ~meta ~args =

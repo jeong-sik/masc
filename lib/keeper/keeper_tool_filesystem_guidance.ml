@@ -39,6 +39,7 @@ type t =
   | Path_required
   | Patch_requires_old_string
   | Patch_target_missing
+  | Patch_source_changed
 
 let key = function
   | Offset_not_1_based _ -> Prompt_names.keeper_tool_filesystem_offset_not_1_based
@@ -69,6 +70,7 @@ let key = function
   | Patch_requires_old_string ->
     Prompt_names.keeper_tool_filesystem_patch_requires_old_string
   | Patch_target_missing -> Prompt_names.keeper_tool_filesystem_patch_target_missing
+  | Patch_source_changed -> Prompt_names.keeper_tool_filesystem_patch_source_changed
 ;;
 
 let coordinate_name = function
@@ -110,7 +112,8 @@ let vars = function
   | Gate_record_unavailable
   | Path_required
   | Patch_requires_old_string
-  | Patch_target_missing -> []
+  | Patch_target_missing
+  | Patch_source_changed -> []
 ;;
 
 (* Bare data, never prose written here: the model still gets the payload the
@@ -140,7 +143,8 @@ let fallback guidance =
   | Gate_record_unavailable
   | Path_required
   | Patch_requires_old_string
-  | Patch_target_missing -> key guidance
+  | Patch_target_missing
+  | Patch_source_changed -> key guidance
 ;;
 
 let text guidance =
@@ -155,7 +159,8 @@ let text guidance =
     fallback guidance
 ;;
 
-(* Both lanes render these two no-payload sentences through the accessors
+(* Both lanes render these no-payload sentences through the accessors
    below so an operator override rewrites host and remote results together. *)
 let patch_requires_old_string_text () = text Patch_requires_old_string
 let patch_target_missing_text () = text Patch_target_missing
+let patch_source_changed_text () = text Patch_source_changed

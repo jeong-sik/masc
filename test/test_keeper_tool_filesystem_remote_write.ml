@@ -102,7 +102,11 @@ let stub_main () =
     then (
       save (frame_path ^ ".read") frame;
       let source = frame_path ^ ".source" in
-      if Sys.file_exists source
+      if Sys.file_exists (frame_path ^ ".read-fails")
+      then (
+        write_all Unix.stderr ("cat: read error: Input/output error\n" ^ trailer ~exit:1 ());
+        exit 0)
+      else if Sys.file_exists source
       then (
         write_all Unix.stdout (read_file source);
         write_all Unix.stderr (trailer ~exit:0 ());
@@ -501,7 +505,7 @@ let test_ssh_success_names_the_endpoint_file () =
 
 (* Runs the handler with a Gate that answers [decision] and records what it
    was asked: endpoint, target, mode, bytes, and whether it was a patch. *)
-let handle_declared f ~decision args =
+let handle_declared ?(while_deciding = Fun.id) f ~decision args =
   let asked = ref [] in
   let authorize ~endpoint ~requested_target ~mode ~content_source:_ ~content ~patch =
     asked :=
@@ -511,6 +515,7 @@ let handle_declared f ~decision args =
       , content
       , Option.is_some patch )
       :: !asked;
+    while_deciding ();
     Ok decision
   in
   let result =
@@ -633,6 +638,45 @@ let test_declared_root_patch_asks_with_the_patched_body () =
        ~endpoint_path:"/app/conf.py" ~roots:[ "/app" ])
     request.argv;
   check string "patched body" "a = 2\nb = 1\n" stdin
+;;
+
+(* The file is read again before the write. The Keeper reads what that reading
+   found: another edit settles a change and does not help when the endpoint
+   cannot read the file. *)
+let test_a_declared_root_patch_is_not_written_over_a_later_change () =
+  with_eio @@ fun () ->
+  let module Guidance = Keeper_tool_filesystem_guidance in
+  List.iter
+    (fun (label, meanwhile, class_, says) ->
+      let f = declared_fixture ~mode:"ok" in
+      save (f.frame_path ^ ".source") "a = 1\nb = 1\n";
+      let result, asked =
+        handle_declared f ~decision:allow
+          ~while_deciding:(fun () -> meanwhile f.frame_path)
+          [ "path", `String "/app/conf.py"; "mode", `String "patch"
+          ; "old_string", `String "a = 1"; "new_string", `String "a = 2" ]
+      in
+      check int (label ^ ": the Gate was asked") 1 (List.length asked);
+      check bool (label ^ ": the edit is refused") true (failed_as class_ result);
+      check bool (label ^ ": it says why: " ^ result.raw_output) true
+        (Astring.String.is_infix ~affix:says
+           (Yojson.Safe.Util.to_string (member "error" result)));
+      check bool (label ^ ": nothing took effect") true
+        (nothing_written f
+         && result.failure_effect_disposition = Tool_result.Proven_pre_effect))
+    [ ( "changed"
+      , (fun frame_path -> save (frame_path ^ ".source") "a = 1\nb = 2\n")
+      , Tool_result.Workflow_rejection
+      , Guidance.patch_source_changed_text () )
+    ; ( "gone"
+      , (fun frame_path -> Sys.remove (frame_path ^ ".source"))
+      , Tool_result.Workflow_rejection
+      , Guidance.patch_target_missing_text () )
+    ; ( "unreadable"
+      , (fun frame_path -> save (frame_path ^ ".read-fails") "")
+      , Tool_result.Runtime_failure
+      , "Input/output error" )
+    ]
 ;;
 
 (* Only the endpoint the write runs on can declare a root. A runtime.toml that
@@ -1273,6 +1317,8 @@ let () =
               test_refused_declared_roots_keep_the_playground_jail
           ; test_case "declared root patch asks with the patched body" `Quick
               test_declared_root_patch_asks_with_the_patched_body
+          ; test_case "a declared root patch is not written over a later change" `Quick
+              test_a_declared_root_patch_is_not_written_over_a_later_change
           ; test_case "replaying a patch binds its source before opening it" `Quick
               test_replay_binds_patch_source_before_read
           ; test_case "a guest endpoint declares no roots" `Quick

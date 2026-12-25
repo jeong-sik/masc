@@ -32,6 +32,11 @@ let rec file_write_attempt_to_execution ~config = function
     |> Keeper_tool_execution.with_gate_authorization authorization
   | Write_deferred deferred ->
     Keeper_gate_deferred_payload.to_execution deferred
+  | Not_written { payload; class_ } ->
+    Keeper_tool_execution.failure
+      ~class_
+      ~effect_disposition:Tool_result.Proven_pre_effect
+      payload
   | Write_failed { payload; class_ } -> Keeper_tool_execution.failure ~class_ payload
   | Write_failed_data { message; data; class_ } ->
     Keeper_tool_execution.failure_data ~class_ ~message data

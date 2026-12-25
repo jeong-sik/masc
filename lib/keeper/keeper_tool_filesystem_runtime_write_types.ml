@@ -84,6 +84,10 @@ type file_write_attempt =
       }
   | Write_authorized of Keeper_gate.authorization * file_write_attempt
   | Write_deferred of Keeper_gate_deferred_payload.t
+  | Not_written of
+      { payload : string
+      ; class_ : Tool_result.tool_failure_class
+      }
   | Write_failed of
       { payload : string
       ; class_ : Tool_result.tool_failure_class

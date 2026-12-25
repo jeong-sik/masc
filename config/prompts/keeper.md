@@ -912,6 +912,9 @@ mode=patch requires non-empty old_string. Good: old_string='let x = 1'.
 ### tool_filesystem.patch_target_missing
 patch target file does not exist. Check the path; to create a new file, call Write with its full content instead of patching.
 
+### tool_filesystem.patch_source_changed
+Nothing was written. The file changed after this edit was made from it. Read it again and make the edit on what it holds now.
+
 ### world.recent_work (vars: evidence)
 ### Recent Work Context
 This is an incomplete historical excerpt that the runtime read from this Keeper's trace. Host-only attribution is not included in this excerpt.

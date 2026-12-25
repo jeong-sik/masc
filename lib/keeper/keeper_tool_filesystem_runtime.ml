@@ -99,8 +99,14 @@ let handle_file_write_content_with_outcome
      [Keeper_tool_write_mode.of_args] for why there is no default. *)
   let mode_result = Keeper_tool_write_mode.of_args args in
   let visible_path = docker_path_of_confined ~keeper_name:meta.name in
-  let after_gate ~confined ~target ~input continue =
+  (* An edit is made from the whole file it read, and the decision can take a
+     while. [while_unchanged] goes on only when the file still holds what was
+     read, and otherwise says why not: an edit that may be written is not written
+     over somebody else's, in the Keeper's own folder either, where a command can
+     change the file. A write that is not made from the file always goes on. *)
+  let after_gate ~confined ~target ~input ~while_unchanged continue =
     Option.iter (fun hook -> hook ()) (Eio.Fiber.get before_write_authorization_key);
+    let write () = while_unchanged continue in
     let gate_unavailable reason =
       Ok
         (Write_failed
@@ -130,7 +136,7 @@ let handle_file_write_content_with_outcome
           ~keeper_name:meta.name
           "internal playground write authorized by confined capability path=%s"
           target;
-        continue ())
+        write ())
     else
       match
         decide_file_write
@@ -159,7 +165,7 @@ let handle_file_write_content_with_outcome
           ~keeper_name:meta.name
           "external effect authorized operation=filesystem_write source=%s"
           (Keeper_gate.authorization_source_to_string authorization.source);
-        (match continue () with
+        (match write () with
          | Ok attempt -> Ok (Write_authorized (authorization, attempt))
          | Error message ->
            Ok
@@ -249,7 +255,7 @@ let handle_file_write_content_with_outcome
         ~content:(content ())
         ()
     in
-    after_gate ~confined ~target ~input
+    after_gate ~confined ~target ~input ~while_unchanged:(fun write -> write ())
     @@ fun () ->
     protect_write ~confined ~target
     @@ fun () ->
@@ -618,6 +624,7 @@ let handle_file_write_content_with_outcome
               let target = Keeper_alerting_path.confined_host_path confined in
               let finish_write
                     ~gate_effect
+                    ~while_unchanged
                     ~before
                     ~updated
                     ~occurrence_count
@@ -644,7 +651,7 @@ let handle_file_write_content_with_outcome
                       ~insert_text:text
                       ()
                 in
-                after_gate ~confined ~target ~input
+                after_gate ~confined ~target ~input ~while_unchanged
                 @@ fun () ->
                 protect_write ~confined ~target
                 @@ fun () ->
@@ -764,6 +771,7 @@ let handle_file_write_content_with_outcome
               let patch_current
                     ~parent
                     ~source_resource
+                    ~while_unchanged
                     ~result_file_permissions
                     current
                     write
@@ -804,6 +812,7 @@ let handle_file_write_content_with_outcome
                 in
                 finish_write
                   ~gate_effect
+                  ~while_unchanged
                   ~before:current
                   ~updated:application.updated
                   ~occurrence_count:application.occurrence_count
@@ -814,15 +823,18 @@ let handle_file_write_content_with_outcome
                        publication_recovery_access
                        updated)
               in
-              let missing_target () =
+              let not_written ~class_ message =
                 Ok
-                  (Write_failed
+                  (Not_written
                      { payload =
-                         error_json
-                           ~fields:[ "path", `String (visible_path confined) ]
-                           (fs_guidance_text Patch_target_missing)
-                     ; class_ = Tool_result.Workflow_rejection
+                         error_json ~fields:[ "path", `String (visible_path confined) ] message
+                     ; class_
                      })
+              in
+              let missing_target () =
+                not_written
+                  ~class_:Tool_result.Workflow_rejection
+                  (fs_guidance_text Patch_target_missing)
               in
               let run () =
                 let* () =
@@ -868,6 +880,24 @@ let handle_file_write_content_with_outcome
                                source_resource.kind)
                         else
                           let current = load_open_file source_file in
+                          (* By name, not through the open file: whoever replaced
+                             the file left the open one as it was. Of a link this is
+                             the file it led to at first: one that was turned to
+                             another file meanwhile is not noticed. *)
+                          let while_unchanged write =
+                            match Eio.Path.load Eio.Path.(source_parent_dir / source_leaf) with
+                            | now when String.equal now current -> write ()
+                            | (_ : string) ->
+                              not_written
+                                ~class_:Tool_result.Workflow_rejection
+                                (fs_guidance_text Patch_source_changed)
+                            | exception Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) ->
+                              missing_target ()
+                            | exception (Eio.Io _ as unread) ->
+                              not_written
+                                ~class_:Tool_result.Runtime_failure
+                                (Printexc.to_string unread)
+                          in
                           let* result_file_permissions =
                             replacement_file_permissions ~parent_dir ~leaf
                           in
@@ -880,6 +910,7 @@ let handle_file_write_content_with_outcome
                           patch_current
                             ~parent
                             ~source_resource
+                            ~while_unchanged
                             ~result_file_permissions
                             current
                             (fun ~recovery_target publication_recovery_access updated ->

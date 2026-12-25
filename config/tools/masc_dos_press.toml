@@ -5,8 +5,9 @@ Press keys on the shared DOS machine.
 
 When the program waits for an answer, put all the keys of that answer in one \
 call: ["y"], ["5", "enter"] or ["1", "0", "0", "enter"], and a digit alone \
-where it acts without enter. Pass include_frame=true and read that picture \
-before the next answer.
+where it acts without enter. If you do not know which, send the digit alone \
+once and look. Pass include_frame=true and read that picture before the next \
+answer.
 
 Each key enters the BIOS ring (no hold time). By default, the call returns \
 settled=true once the program has polled an empty keyboard in \

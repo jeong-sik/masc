@@ -35,4 +35,5 @@ val record :
     or as soon as it is not [wanted] any more.
 
     [endings] is the model that speaks them, with addons/radio/weather_voice.py as
-    its script. [warn] hears why there are no endings, or not all. *)
+    its script. When a recording with them cannot be played, the country gets its
+    weather without them. [warn] hears why there are no endings, or not all. *)

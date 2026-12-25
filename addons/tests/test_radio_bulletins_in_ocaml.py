@@ -93,7 +93,8 @@ def speak(code, made):
 
 
 everybody, *places = jobs
-closing = {"good": sound, "short": sound[:5 * frame], "long": sound * 2}.get(plan["closing"])
+closing = {"good": sound, "short": sound[:5 * frame], "long": sound * 2,
+           "broken": bytes(len(sound))}.get(plan["closing"])
 count, shown, heard, said = published(), None, set(), 0
 if plan["held"]:
     wait_for(count + 1)
@@ -211,12 +212,15 @@ WHOLE: dict[str, Json] = {
 
 def some_plan(rng: random.Random, observed: int, codes: list[str]) -> dict[str, Json]:
     plan = dict(WHOLE)
-    match rng.choice(("whole", "whole", "whole", "late", "never", "some", "dies", "withdrawn")):
+    match rng.choice(("whole", "whole", "whole", "late", "never", "broken", "some", "dies", "withdrawn")):
         case "late":
             # In a round with nothing new the program cannot see when the station has looked.
             plan["closing_at"] = rng.randint(1, min(len(codes), 2 * len(weather_kma.AREAS) - 1))
         case "never":
             plan["closing"] = rng.choice(("none", "short", "long"))
+        case "broken":
+            # Before the station has published anything, or after that.
+            plan |= {"closing": "broken", "closing_at": rng.choice((0, len(weather_kma.AREAS) + 1))}
         case "some":
             plan |= {name: rng.sample(codes, rng.randint(1, 5)) for name in ("skipped", "odd")}
         case "dies":

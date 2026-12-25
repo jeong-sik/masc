@@ -33,18 +33,15 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
       path: '/observability/pulse',
       workspace: 'observability',
       subroute: 'pulse',
-      supportsTimeWindow: true,
       defaultProvenance: 'LIVE SSE',
     })
     expect(resolveRoute('#/work/candle')).toMatchObject({
       workspace: 'work',
       subroute: 'candle',
-      supportsTimeWindow: false,
     })
     expect(resolveRoute('/knowledge/memory')).toMatchObject({
       workspace: 'knowledge',
       subroute: 'memory',
-      supportsTimeWindow: true,
     })
     expect(resolveRoute('/keepers/code-reviewer-sister/portrait-candle')).toMatchObject({
       workspace: 'keepers',
@@ -90,7 +87,6 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
       entityTab: 'studio',
       query: { project: 'p1' },
       access: 'admin',
-      supportsTimeWindow: false,
     })
     // Another segment after the installation keeps the installation's own view.
     expect(resolveRoute('/lanes/addons/music-studio/rows')).toMatchObject({
@@ -100,11 +96,11 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     })
     // An address below no screen opens the screen above it.
     expect(resolveRoute('/observability/quotas/music-studio')).toMatchObject({ path: '/observability/quotas', subroute: 'quotas', entityId: undefined })
-    expect(resolveRoute('/observability/quotas/now')).toMatchObject({ path: '/observability/quotas', subroute: 'quotas', access: 'member', supportsTimeWindow: false })
+    expect(resolveRoute('/observability/quotas/now')).toMatchObject({ path: '/observability/quotas', subroute: 'quotas', access: 'member' })
     // Limits show the present; the time window belongs to usage alone.
-    expect(resolveRoute('/observability/quotas/LIMITS')).toMatchObject({ path: '/observability/quotas/limits', subroute: 'quotas-limits', access: 'admin', supportsTimeWindow: false })
+    expect(resolveRoute('/observability/quotas/LIMITS')).toMatchObject({ path: '/observability/quotas/limits', subroute: 'quotas-limits', access: 'admin' })
     for (const address of ['/observability/usage', '/observability/quotas/usage', '/observability/efficiency']) {
-      expect(resolveRoute(address)).toMatchObject({ path: '/observability/usage', subroute: 'usage', access: 'member', supportsTimeWindow: true })
+      expect(resolveRoute(address)).toMatchObject({ path: '/observability/usage', subroute: 'usage', access: 'member' })
     }
     expect(resolveRoute('/observability/unknown/music-studio')).toMatchObject({
       path: '/observability/pulse',

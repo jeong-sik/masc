@@ -17,7 +17,8 @@ import { html } from '../../lib/html'
 import { sessionEpoch } from '../../core/auth'
 import { storeReadOpening, useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
 import { StoreReadBoundary } from '../../core/store-read-boundary'
-import type { TimeWindow } from '../../core/time-window'
+import { TIME_WINDOWS, type TimeWindow } from '../../core/time-window'
+import { PERIOD_WORDS, PeriodSwitch } from '../../components/common/period-switch'
 import { formatDuration } from '../../lib/format-time'
 import { isRecord } from '../../lib/type-guards'
 import { tasksRouteForFilter } from '../../routes/work-tasks-view'
@@ -419,9 +420,10 @@ export function PulseTaskLoopCard(props: {
   }
 
   return html`
-    <section className="pulse-card" aria-label="검증 루프" data-testid="pulse-task-loop">
+    <section className="pulse-card" aria-label="검증 루프" data-testid="pulse-task-loop" data-period=${showing}>
       <div className="pulse-card-head">
-        <h2>검증 루프 <span className="pulse-pill" data-tone="info">${showing}</span></h2>
+        <h2>검증 루프 ${showing !== win && html`<span className="pulse-pill" data-tone="info">${PERIOD_WORDS[showing]} 기록</span>`}</h2>
+        <${PeriodSwitch} choices=${TIME_WINDOWS} of="검증 루프" />
         <button type="button" className="btn-ghost" onClick=${() => onNavigate(tasksRouteForFilter('rejected'))}>
           반려된 Task →
         </button>

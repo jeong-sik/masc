@@ -44,6 +44,11 @@ export function timeWindowDays(win: TimeWindow): number {
   }
 }
 
+/** The chosen window, or the longest one offered where a read cannot reach as far back. */
+export function offeredWindow<W extends TimeWindow>(win: TimeWindow, choices: readonly W[]): W {
+  return choices.find((choice) => choice === win) ?? choices[choices.length - 1]!
+}
+
 export function timeWindowSeconds(win: TimeWindow): number {
   return timeWindowDays(win) * SECONDS_PER_DAY
 }

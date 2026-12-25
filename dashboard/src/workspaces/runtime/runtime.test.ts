@@ -27,6 +27,7 @@ import {
   selectWorkspace,
   setObserverSseInstanceId,
   setTimeWindow,
+  timeWindow,
 } from '../../core'
 import * as observer from '../../core/observer'
 import * as transport from '../../core/transport'
@@ -1046,6 +1047,7 @@ describe('workspaces/runtime', () => {
   it('enforces 2+1 SSE discipline on Usage: live SSE ONLY on 24h, snapshot on 7d/30d, clamps keeper-costs?window=1440', async () => {
     const sseCalls: { url: string; instanceHeader: string | undefined }[] = []
     const keeperCostWindows: unknown[] = []
+    const modelWindows: string[] = []
     const operations = new Set<string | null>()
     authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1063,6 +1065,7 @@ describe('workspaces/runtime', () => {
       }
       if (operation === 'UsageTabModelsMetricsQuery') {
         const params = modelWindow(relay?.vars)
+        modelWindows.push(`${params.windowMinutes}/${params.bucketMinutes}`)
         const first = Date.UTC(2026, 11, 1) / 1000
         return jsonResponse({
           data: {
@@ -1172,7 +1175,11 @@ describe('workspaces/runtime', () => {
     expect(unreadCells[0]!.getAttribute('title')).toContain('턴 기록을 읽지 못했습니다')
 
     // Switch to 7d -> MUST release view-scoped SSE stream, stay snapshot-only, and NEVER request keeper-costs > 1440
-    setTimeWindow('7d')
+    const periods = [...container.querySelectorAll<HTMLButtonElement>('[data-testid="period-switch"] [role="radio"]')]
+    // The server answers seven days at most, so no longer period is offered.
+    expect(periods).toHaveLength(2)
+    act(() => periods[1]!.click())
+    expect(timeWindow.value).toBe('7d')
     await vi.waitFor(() => {
       expect(activeViewStreamKey.value).toBeNull()
       expect(container.querySelector('[data-testid="usage-stream-badge"]')).toBeNull()
@@ -1180,6 +1187,12 @@ describe('workspaces/runtime', () => {
     expect(sseCalls).toHaveLength(1)
     expect(keeperCostWindows.length).toBeGreaterThan(0)
     expect(keeperCostWindows.every(minutes => minutes === 1440)).toBe(true)
+
+    // A month chosen on another screen reads the longest period offered here.
+    act(() => setTimeWindow('30d'))
+    await flushUi(0)
+    expect(periods[1]!.getAttribute('aria-checked')).toBe('true')
+    expect(new Set(modelWindows)).toEqual(new Set(['1440/60', '10080/360']))
   })
 
   it('requires a current metric frame and falls back on malformed or disconnected streams', async () => {

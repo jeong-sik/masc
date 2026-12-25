@@ -2500,12 +2500,12 @@ describe('workspaces/knowledge', () => {
     render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(3)
 
-    // The top bar picks the period; the screen has no second picker, in the list or in the details.
-    const periodButtons = () => [...container.querySelectorAll('button')].filter((button) => /^(24|7|30)(시간|일|h|d)$/.test(button.textContent!.trim()))
-    expect(periodButtons()).toEqual([])
+    // One switch on screen picks the period, in the list and in the details.
+    const periodSwitches = () => [...container.querySelectorAll('[data-testid="period-switch"]')].filter((el) => !el.closest('[hidden]'))
+    expect(periodSwitches()).toHaveLength(1)
     within(container).getByText('관계와 상세', { selector: 'button' }).click()
     await flushUi()
-    expect(periodButtons()).toEqual([])
+    expect(periodSwitches()).toHaveLength(1)
     const diffTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
       .find((b) => b.textContent?.includes('바뀐 기억'))!
     diffTab.click()

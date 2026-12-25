@@ -422,7 +422,6 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       workspace: 'settings',
       subroute: 'connectors',
       access: 'member',
-      supportsTimeWindow: false,
       defaultProvenance: 'SYNCED',
     })
     expect(resolveRoute('#/connectors?connector=discord&keeper=sangsu')).toMatchObject({

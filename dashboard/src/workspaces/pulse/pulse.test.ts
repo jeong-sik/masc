@@ -1492,7 +1492,7 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(view.container.querySelector('[data-testid="pulse-attn-empty"]')).toBeNull()
   })
 
-  it('shows the verification loop of the page window', async () => {
+  it('shows the verification loop of the period chosen on its card', async () => {
     const mockFetch = queueFetch({
       taskLoop: {
         ...QUIET_LOOP,
@@ -1513,14 +1513,15 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(row('submit_to_verdict')).toBe('p50 5분 · p90 30분 (4건)')
     expect(row('after_rejection')).toBe('재제출 0 · 놓음 0 · 취소 0 · 완료 0 · 답 없음 1')
     // The request passes the closed TaskLoopWindow enum variable; the server has no default.
-    const loopCalls = mockFetch.mock.calls
+    const loopWindows = () => mockFetch.mock.calls
       .map(([input]) => String(input))
       .filter((url) => graphqlOperation(url) === 'pulseTaskLoopQuery')
-    expect(loopCalls).toHaveLength(1)
-    expect(JSON.parse(new URL(loopCalls[0]!, 'http://localhost').searchParams.get('variables') ?? '{}'))
-      .toEqual({ window: 'DAY' })
-    fireEvent.click(card()!.querySelector('button')!)
+      .map((url) => JSON.parse(new URL(url, 'http://localhost').searchParams.get('variables') ?? '{}'))
+    expect(loopWindows()).toEqual([{ window: 'DAY' }])
+    fireEvent.click(card()!.querySelector('button:not([role="radio"])')!)
     expect(onNavigate).toHaveBeenCalledWith('/work/tasks?view=rejected')
+    fireEvent.click(card()!.querySelectorAll('[role="radio"]')[1]!)
+    await waitFor(() => expect(loopWindows()).toEqual([{ window: 'DAY' }, { window: 'WEEK' }]))
   })
 
   it('says the window holds no verdict instead of drawing rows of zeros', async () => {

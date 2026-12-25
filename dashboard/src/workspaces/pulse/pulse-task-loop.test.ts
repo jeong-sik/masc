@@ -77,8 +77,8 @@ function startClock(): { readonly advance: (ms: number) => void } {
 
 const verdictsText = (root: HTMLElement) =>
   root.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent
-const windowPill = (root: HTMLElement) =>
-  root.querySelector('.pulse-card-head .pulse-pill')?.textContent
+const shownPeriod = (root: HTMLElement) =>
+  root.querySelector<HTMLElement>('[data-testid="pulse-task-loop"]')?.dataset.period
 
 describe('pulse/pulse-task-loop', () => {
   beforeEach(() => {
@@ -331,7 +331,7 @@ describe('pulse/pulse-task-loop', () => {
     expect(view.container.querySelector('[data-testid="pulse-task-loop-loading"]')).toBeNull()
     expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
       .toBe('승인 6 · 반려 4 (반려 40%)')
-    expect(view.container.querySelector('.pulse-card-head .pulse-pill')?.textContent).toBe('7d')
+    expect(shownPeriod(view.container)).toBe('7d')
 
     resolveMonth(jsonResponse({
       data: { taskLoop: { ...snapshot, windowDays: 30, approved: 20, rejected: 0 } },
@@ -340,7 +340,7 @@ describe('pulse/pulse-task-loop', () => {
     await waitFor(() => {
       expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
         .toBe('승인 20 · 반려 0 (반려 0%)')
-      expect(view.container.querySelector('.pulse-card-head .pulse-pill')?.textContent).toBe('30d')
+      expect(shownPeriod(view.container)).toBe('30d')
     })
   })
 
@@ -530,7 +530,7 @@ describe('pulse/pulse-task-loop', () => {
     await waitFor(() => expect(verdictsText(view.container)).toContain('승인 6'))
     view.rerender(html`<${PulseTaskLoopCard} win="30d" onNavigate=${vi.fn()} />`)
     await waitFor(() => expect(months).toHaveLength(1))
-    expect(windowPill(view.container)).toBe('7d')
+    expect(shownPeriod(view.container)).toBe('7d')
 
     const displayed: Array<[string | null | undefined, string | null | undefined]> = []
     for (const index of [0, 1, 2]) {
@@ -544,7 +544,7 @@ describe('pulse/pulse-task-loop', () => {
       }))
       await waitFor(() => expect(months).toHaveLength(index + 2))
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
-      displayed.push([windowPill(view.container), verdictsText(view.container)])
+      displayed.push([shownPeriod(view.container), verdictsText(view.container)])
     }
     months[3]!(jsonResponse({
       data: { taskLoop: { ...snapshot, windowDays: 30, approved: 23, rejected: 0 } },
@@ -586,13 +586,13 @@ describe('pulse/pulse-task-loop', () => {
     // The first 24h figures are stale: the card keeps the 7d rows under the
     // 7d title until the new 24h answer is in, and never shows the old ones.
     expect(verdictsText(view.container)).toBe('승인 6 · 반려 4 (반려 40%)')
-    expect(windowPill(view.container)).toBe('7d')
+    expect(shownPeriod(view.container)).toBe('7d')
     expect(view.container.textContent).not.toContain('승인 4 · 반려 1')
 
     resolveSecondDay(jsonResponse({ data: { taskLoop: { ...snapshot, windowDays: 1, approved: 11, rejected: 0 } } }))
     await waitFor(() => {
       expect(verdictsText(view.container)).toBe('승인 11 · 반려 0 (반려 0%)')
-      expect(windowPill(view.container)).toBe('24h')
+      expect(shownPeriod(view.container)).toBe('24h')
     })
     expect(requestedWindows).toEqual(['DAY', 'WEEK', 'DAY'])
   })
@@ -627,7 +627,7 @@ describe('pulse/pulse-task-loop', () => {
     // The wait for a current 24h answer is over: 24h is drawn as the store
     // holds it, under its own title, with what became of the read.
     await waitFor(() => {
-      expect(windowPill(view.container)).toBe('24h')
+      expect(shownPeriod(view.container)).toBe('24h')
       expect(verdictsText(view.container)).toBe('승인 4 · 반려 1 (반려 20%)')
       expect(view.container.querySelector('[data-testid="pulse-task-loop-refresh-error"]')?.textContent)
         .toContain('검증 루프 새로고침 실패')
@@ -675,7 +675,7 @@ describe('pulse/pulse-task-loop', () => {
     view.rerender(html`<${PulseTaskLoopCard} win="24h" onNavigate=${vi.fn()} />`)
     await waitFor(() => {
       expect(verdictsText(view.container)).toBe('승인 4 · 반려 1 (반려 20%)')
-      expect(windowPill(view.container)).toBe('24h')
+      expect(shownPeriod(view.container)).toBe('24h')
     })
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
     expect(requestedWindows).toEqual(['DAY', 'WEEK'])
@@ -703,7 +703,7 @@ describe('pulse/pulse-task-loop', () => {
     // The second 24h answer carries the same counts as the first.
     await waitFor(() => {
       expect(verdictsText(view.container)).toBe('승인 6 · 반려 4 (반려 40%)')
-      expect(windowPill(view.container)).toBe('24h')
+      expect(shownPeriod(view.container)).toBe('24h')
     })
 
     act(() => {

@@ -10,6 +10,7 @@ import {
   type SyntheticEvent,
 } from 'react'
 import type { TimeWindow } from '../../core/time-window'
+import { PERIOD_WORDS } from '../../components/common/period-switch'
 import { currentUiLang, type UiLang } from '../../lib/copy'
 import { labelForWorldEdgeKind } from './memory-graph-model'
 import { useChronicleActionFocus, type ChronicleActionFocus } from './world-memory-chronology-focus'
@@ -60,7 +61,6 @@ const CHRONOLOGY_VIEWS = [
   ['lanes', 'Keeper 시간 레인'],
   ['slices', '3D 시간 단면'],
 ] as const
-const WINDOW_LABELS = { '24h': '24시간', '7d': '7일', '30d': '30일' } satisfies Record<TimeWindow, string>
 function chronologyFormats(locale: UiLang) {
   return {
     number: new Intl.NumberFormat(locale),
@@ -156,7 +156,7 @@ export function WorldMemoryClaimDates({ claimId, chronology, status, window, sel
     <section className="wc-claim-dates" aria-label="선택한 기억의 변경일">
       <div className="wc-claim-dates-head">
         <h5 ref=${heading} tabIndex="-1">기억의 변경일</h5>
-        <span>최근 ${WINDOW_LABELS[window]} · ${partialCoverage ? '날짜별 마지막 확인 기록 · 일부 기록' : '날짜별 마지막 변경'}</span>
+        <span>최근 ${PERIOD_WORDS[window]} · ${partialCoverage ? '날짜별 마지막 확인 기록 · 일부 기록' : '날짜별 마지막 변경'}</span>
       </div>
       ${changesByDate.size > 0 ? html`
         <ol>
@@ -528,7 +528,7 @@ export function WorldMemoryChronology({
           <h4 className="wc-title" ref=${heading} tabIndex=${-1}>기억의 연대기</h4>
           ${status === 'ready' && events.length > 0 && html`
             <p className="wc-header-detail">
-              최근 ${WINDOW_LABELS[window]}의 ${partialHistory ? '확인 가능한 변경 기록' : '변경 기록'} <strong>${formats.number.format(events.length)}건</strong>
+              최근 ${PERIOD_WORDS[window]}의 ${partialHistory ? '확인 가능한 변경 기록' : '변경 기록'} <strong>${formats.number.format(events.length)}건</strong>
             </p>
           `}
         </div>

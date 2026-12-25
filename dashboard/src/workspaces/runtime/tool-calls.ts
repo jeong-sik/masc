@@ -16,8 +16,10 @@ import {
   observerSseInstanceId,
   RETAINED_VALUE_NOTE,
   sessionEpoch,
+  TIME_WINDOWS,
   type TimeWindow,
 } from '../../core'
+import { PeriodSwitch } from '../../components/common/period-switch'
 import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives'
 import { ChartTotal } from './chart-total'
 import { ToolQualityPanel, loadToolQuality } from './tool-quality'
@@ -28,12 +30,6 @@ const TOOL_SERIES_SPECS: readonly UPlotSeriesSpec[] = [
   { label: '호출', colorToken: '--info-fg', width: 2, fillAlpha: 0.14 },
   { label: '실패', colorToken: '--err-fg', width: 2, fillAlpha: 0.1 },
 ]
-
-const WINDOW_LABEL: Record<TimeWindow, string> = {
-  '24h': '최근 24시간',
-  '7d': '최근 7일',
-  '30d': '최근 30일',
-}
 
 export function loadToolCalls(win: TimeWindow, reason: 'mount' | 'sse') {
   if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(null)
@@ -84,25 +80,24 @@ export function ToolCallsPanel({ win }: { readonly win: TimeWindow }) {
       ${stream?.error && html`
         <div role="alert" className="ap-error">실시간 갱신이 끊겼습니다: ${stream.error}</div>
       `}
+      <div className="wka-h" style=${{ margin: 0, flexWrap: 'wrap' }}>
+        <h2>호출과 실패</h2>
+        <span
+          className="mono"
+          data-testid="tools-stream-badge"
+          data-live=${live ? 'true' : 'false'}
+          style=${{ marginInlineStart: 'auto', fontSize: 'var(--fs-11)', color: live ? 'var(--ok-fg)' : 'var(--fg-3)' }}
+        >${live ? '● 실시간' : reading ? '○ 마지막으로 읽은 값' : ''}</span>
+        <${PeriodSwitch} choices=${TIME_WINDOWS} of="호출과 실패" />
+      </div>
       <${UPlotChart}
-        heading="h2"
+        heading="h3"
         id="runtime-tools-series"
-        title="시간별 호출과 실패"
-        subtitle=${html`
-          <span style=${{ display: 'inline-flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-            <${ChartTotal}
-              value=${called ? `${formatCompactNumber(called.call_count)}회` : null}
-              period=${WINDOW_LABEL[win]}
-              note=${called ? `실패 ${formatCompactNumber(called.failure_count)} · p95 ${called.p95_ms !== null ? formatMs(called.p95_ms) : '미보고'}` : null}
-            />
-            <span
-              className="mono"
-              data-testid="tools-stream-badge"
-              data-live=${live ? 'true' : 'false'}
-              style=${{ fontSize: 'var(--fs-11)', color: live ? 'var(--ok-fg)' : 'var(--fg-3)' }}
-            >${live ? '● 실시간' : reading ? '○ 마지막으로 읽은 값' : ''}</span>
-          </span>
-        `}
+        title=${win === '24h' ? '시간별' : '날짜별'}
+        subtitle=${called && html`<${ChartTotal}
+          value=${`${formatCompactNumber(called.call_count)}회`}
+          note=${`실패 ${formatCompactNumber(called.failure_count)} · p95 ${called.p95_ms !== null ? formatMs(called.p95_ms) : '미보고'}`}
+        />`}
         data=${chartData}
         series=${TOOL_SERIES_SPECS}
         height=${185}

@@ -15,6 +15,12 @@ Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
 martian.woff2
 Copyright 2021 The Martian Mono Project Authors (https://github.com/evilmartians/mono)
 
+barlow-600.woff2, barlow-700.woff2, barlow-narrow-600.woff2
+Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
+
+gothic-500.woff2, gothic-700.woff2, gothic-800.woff2
+(C) Copyright HanYang I&C Co.,Ltd. All rights reserved.
+
 hahmlet.woff2
 Copyright 2020 The Hahmlet Project Authors (https://github.com/hyper-type/hahmlet)
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fitLines, fitName, spanOf, type Measure } from './words'
+import { fitLines, fitName, spanOf, sumOf, type Measure } from './words'
 
 const measure: Measure = (text, font) => [...text].length * Number(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? 12) * 0.5
 const SIZES = { from: 20, to: 12 }
@@ -30,6 +30,10 @@ describe('fitLines', () => {
     const whole = lines.join(' ').replace(/…$/, '')
     expect(text.replaceAll(' ', '').startsWith(whole.replaceAll(' ', ''))).toBe(true)
   })
+})
+
+it('sumOf never takes what is not known for none', () => {
+  expect([[2, 3], [2, null], [null, null], []].map(sumOf)).toEqual([{ n: 5, least: false }, { n: 2, least: true }, null, { n: 0, least: false }])
 })
 
 it('spanOf counts whole units', () => {

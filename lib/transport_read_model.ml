@@ -20,17 +20,6 @@ let normalize_loopback_base_url base_url =
 
 let protocol_json protocol = `String (Transport.protocol_to_string protocol)
 
-let agent_card_transports_json ~host ~port =
-  let sessions = `Int (Sse.client_count ()) in
-  let sse = protocol_json Transport.Sse in
-  `Assoc
-    [ "host", `String host
-    ; "port", `Int port
-    ; "active_transports", `List [ `Assoc [ "protocol", sse; "name", sse; "sessions", sessions ] ]
-    ; "total_sessions", sessions
-    ]
-;;
-
 let transport_status_json ~base_url =
   let base_url = normalize_loopback_base_url base_url in
   let streamable_auth_policy_present = true in

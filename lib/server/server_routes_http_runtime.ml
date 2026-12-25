@@ -25,84 +25,22 @@ let authority_host host =
 let authority_of_host_port host port =
   Printf.sprintf "%s:%d" (authority_host host) port
 
-let advertised_host_port_authority ~request_authority =
-  let request_host = Server_request_authority.host request_authority in
-  let port_opt = Server_request_authority.port request_authority in
-  let port = Server_request_authority.port_or_default request_authority in
-  let host = Transport_read_model.normalize_advertised_host request_host in
-  let authority =
-    match port_opt with
-    | Some _ -> authority_of_host_port host port
-    | None -> authority_host host
-  in
-  host, port, authority
-
-let advertised_host_port ~request_authority =
-  let host, port, _authority =
-    advertised_host_port_authority ~request_authority
-  in
-  (host, port)
-
 let advertised_base_url ~request_authority _request =
-  let _host, _port, authority =
-    advertised_host_port_authority ~request_authority
+  let host =
+    Transport_read_model.normalize_advertised_host
+      (Server_request_authority.host request_authority)
   in
   Printf.sprintf
     "%s://%s"
     (Server_request_authority.scheme request_authority
      |> Server_request_authority.scheme_to_string)
-    authority
+    (match Server_request_authority.port request_authority with
+     | Some port -> authority_of_host_port host port
+     | None -> authority_host host)
 
 let transport_json ~request_authority request =
   Transport_read_model.transport_status_json
     ~base_url:(advertised_base_url ~request_authority request)
-
-let agent_card_json ~request_authority request =
-  let host, port = advertised_host_port ~request_authority in
-  let base_url = advertised_base_url ~request_authority request in
-  let build = Build_identity.current () in
-  `Assoc
-    [
-      ("schema", `String "masc.agent_card.v1");
-      ("name", `String "MASC");
-      ("description", `String "MASC multi-agent workspace MCP server");
-      ("url", `String base_url);
-      ("version", `String build.release_version);
-      ( "build",
-        `Assoc
-          [
-            ( "commit",
-              Option.fold ~none:`Null ~some:(fun value -> `String value)
-                build.commit );
-            ( "commit_source",
-              Option.fold ~none:`Null ~some:(fun value -> `String value)
-                build.commit_source );
-            ( "binary_commit",
-              Option.fold ~none:`Null ~some:(fun value -> `String value)
-                build.binary_commit );
-            ( "repo_head_commit",
-              Option.fold ~none:`Null ~some:(fun value -> `String value)
-                build.repo_head_commit );
-            ("started_at", `String build.started_at);
-            ("uptime_seconds", `Int build.uptime_seconds);
-          ] );
-      ( "endpoints",
-        `Assoc
-          [
-            ("mcp", `String (base_url ^ "/mcp"));
-            ("health", `String (base_url ^ Server_health_paths.health));
-            ("dashboard", `String (base_url ^ Dashboard_link.under_root));
-          ] );
-      ("transport", Transport_read_model.agent_card_transports_json ~host ~port);
-      ( "capabilities",
-        `Assoc
-          [
-            ("workspace", `Bool true);
-            ("task_backlog", `Bool true);
-            ("keeper_runtime", `Bool true);
-            ("dashboard", `Bool true);
-          ] );
-    ]
 
 (* /health probe building blocks (path diagnostics, uptime, protocol
    negotiation, GC counters) extracted to

@@ -17,8 +17,6 @@
 
 ### REST API
 - /api/v1/status P95 < 150ms
-- /api/v1/tasks P95 < 250ms (limit=50)
-- /api/v1/messages P95 < 250ms (limit=20)
 
 ### SSE
 - 연결 성공 < 1s
@@ -49,5 +47,4 @@ agent core RFC-AC-020이 요구하는 consumer SLO를 추가하려면 agent core
 
 ## 개선 힌트
 - REST 페이지네이션/필터 적극 사용
-- 메시지/태스크 조회는 limit을 낮춘다
 - JSONL hot path를 줄이고 filesystem runtime contract 안에서 compaction/rotation/replay 비용을 낮춘다.

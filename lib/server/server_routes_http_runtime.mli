@@ -39,13 +39,6 @@ val server_start_time : float
     [now - server_start_time].  Pinned as a float because the
     health renderer formats with second precision (no micro). *)
 
-val advertised_host_port :
-  request_authority:Server_request_authority.authority -> string * int
-(** [advertised_host_port ~request_authority] returns the
-    [(canonical_host, port)] pair the server should advertise
-    in JSON projections.  The authority was validated at request entry;
-    this function never reads wire headers. *)
-
 val advertised_base_url :
   request_authority:Server_request_authority.authority ->
   Httpun.Request.t ->
@@ -64,14 +57,6 @@ val transport_json :
 (** [transport_json ~request_authority request] returns the full transport status
     JSON (HTTP + protocol set).  Sub-projection used by
     {!make_health_json}'s [transport] field. *)
-
-val agent_card_json :
-  request_authority:Server_request_authority.authority ->
-  Httpun.Request.t ->
-  Yojson.Safe.t
-(** [agent_card_json ~request_authority request] returns the public well-known MASC server
-    card served from [/.well-known/agent.json].  This route is public
-    discovery metadata; mutable operations still require normal tool auth. *)
 
 (** {1 Health endpoints} *)
 

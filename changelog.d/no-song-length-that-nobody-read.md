@@ -1,8 +1,10 @@
 ### Upgrade notes
 
 - Radio registers a Spotify link without `spotify.toml` only when
-  `radio_media` gives its `duration`, and it leaves out local files whose
-  length `ffprobe` cannot read.
+  `radio_media` gives its `duration`, leaves out local files whose length
+  `ffprobe` cannot read, and needs `yt-dlp` to register YouTube or SoundCloud
+  links through `radio_search` (YouTube links can still be registered with
+  `radio_media` and a `duration`).
 
 ### Fixed
 

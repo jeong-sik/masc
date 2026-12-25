@@ -49,8 +49,10 @@ participating Keepers through Patchbay cables.
   missing from `tracks` can still be there, so search again later.
   The catalog takes a song only with a known length. `unregistered` lists the
   songs that were found without one (`seconds` is null), or whose length is
-  outside 45 to 900 seconds. `radio_media` registers a YouTube or Spotify link
-  with a `duration`, and answers with `unregistered` when nobody knows it.
+  outside 45 to 900 seconds. Without `yt-dlp`, `radio_search` cannot read the
+  length of YouTube or SoundCloud links. `radio_media` registers a YouTube or
+  Spotify link with a `duration`, and answers with `unregistered` when nobody
+  knows it.
 
   Supply a second public artist and title in `compare_with` to run two lookups
   concurrently. Compare `tracks` and `comparison.tracks` under the same channel,

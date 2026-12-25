@@ -427,7 +427,7 @@ Keeper는 `radio_listeners`로 최근 168시간까지 채널별·전체 기록�
 곡은 길이를 알 때만 목록에 등록합니다. `unregistered`에는 찾았지만 길이를 읽지 못한 곡
 (`seconds`가 null)과 길이가 45초보다 짧거나 900초보다 긴 곡이 나옵니다. YouTube와 Spotify 링크는
 `radio_media`에 실제 길이를 `duration`으로 넣어 등록하세요. `spotify.toml`이 없으면 Spotify 링크의
-길이를 읽을 수 없습니다.
+길이를 읽을 수 없고, `yt-dlp`가 없으면 YouTube와 SoundCloud 링크를 `radio_search`로 등록할 수 없습니다.
 
 현재 회차의 진행자는 비교 결과의 `music_context`에서 실제로 끝난 문답, 최근 멘트,
 오늘 방송한 자료와 대기 중인 신청 수를 함께 봅니다. 최근 방송한 멘트에서 검수 중 뺀 곡은

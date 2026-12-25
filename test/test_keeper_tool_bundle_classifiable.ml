@@ -1348,7 +1348,6 @@ let test_bundle_matches_expected_projection () =
         ~keeper_name:"bundle-classifiable"
         ~runtime_id:"test.runtime"
         ~skills_left_out:[]
-        ~official_client_kind:"agent_core"
         ~tool_delivery:Keeper_effective_tool_surface.Tools_delivered
         ~native_posture:None
         ~tool_deny:[]

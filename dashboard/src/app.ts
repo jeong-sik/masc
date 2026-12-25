@@ -623,7 +623,7 @@ function QuickPeekHost(): ReactElement | null {
       <${Suspense} fallback=${null}>
         <${LazyQuickPeekDrawer}
           open=${true}
-          title="Queue & Context"
+          title="대기열과 컨텍스트"
           onClose=${closeActiveOverlay}
         >
           <${LazyQueueContextOverlayBody} />
@@ -637,8 +637,7 @@ function QuickPeekHost(): ReactElement | null {
       <${Suspense} fallback=${null}>
         <${LazyQuickPeekDrawer}
           open=${true}
-          title="Historical Incidents (Ch3)"
-          subtitle="[I] Read-Only · Isolated from Live SSOT"
+          title="장애 기록"
           onClose=${closeActiveOverlay}
         >
           <${LazyIncidentsOverlayBody} />

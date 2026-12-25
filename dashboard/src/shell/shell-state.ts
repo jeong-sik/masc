@@ -286,6 +286,8 @@ export const commandPaletteOpen = signal<boolean>(false)
 export const commandPaletteMounted = signal<boolean>(false)
 export const shortcutHelpOpen = signal<boolean>(false)
 export const shortcutHelpMounted = signal<boolean>(false)
+/** The connection and build panel. It hangs from its sign in the top bar, which shows while something is wrong or this is open. */
+export const connectionPanelOpen = signal<boolean>(false)
 export const mobileMoreOpen = signal<boolean>(false)
 
 /**
@@ -1004,6 +1006,11 @@ export async function probeBuildConnectionInfo(opts: { readonly force?: boolean 
     mismatched: parsed.status === 'mismatched',
     checkedAt: Date.now(),
   }
+}
+
+export function openConnectionPanel(): void {
+  connectionPanelOpen.value = true
+  void probeBuildConnectionInfo({ force: true })
 }
 
 // ── Channel 1 Fast-Path Pending Approvals & Keeper Asks ─────────────────
@@ -1918,6 +1925,7 @@ export function resetShellStateForTests(): void {
     commandPaletteMounted.value = false
     shortcutHelpOpen.value = false
     shortcutHelpMounted.value = false
+    connectionPanelOpen.value = false
     mobileMoreOpen.value = false
     incidentsSignal.value = []
     clearShellNotifications()

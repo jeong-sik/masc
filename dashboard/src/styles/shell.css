@@ -514,12 +514,6 @@
 .ap-top-btn--warn { background-color: var(--warn-soft); color: var(--warn-fg); }
 .ap-top-btn--err { background-color: var(--err-soft); color: var(--err-fg); }
 
-.ap-top-btn[data-quiet="true"] {
-  min-width: 30px;
-  justify-content: center;
-  background-color: var(--button-ghost-bg);
-}
-
 /* A top-bar status that takes no click is a chip (design-system chip-* tokens), not a button. */
 .ap-pill {
   cursor: default;
@@ -560,11 +554,6 @@
   background: var(--bg-1);
   font-family: var(--font-mono);
   font-size: var(--fs-10);
-}
-
-.ap-top-btn[data-zero="true"] .ap-top-count {
-  background: transparent;
-  color: var(--fg-3);
 }
 
 /* Popovers */

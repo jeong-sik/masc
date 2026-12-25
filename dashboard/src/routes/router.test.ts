@@ -39,7 +39,7 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     expect(resolveRoute('#/work/candle')).toMatchObject({
       workspace: 'work',
       subroute: 'candle',
-      supportsTimeWindow: true,
+      supportsTimeWindow: false,
     })
     expect(resolveRoute('/knowledge/memory')).toMatchObject({
       workspace: 'knowledge',

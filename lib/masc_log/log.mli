@@ -50,9 +50,9 @@ val external_signal_of_string_opt : string -> external_signal option
 (** Parse a canonical wire signal name (["SIGTERM"] or ["SIGINT"]) without a
     fallback. Returns [None] for any other input. *)
 
-(** A closed diagnostic classification for entries a dashboard projection
-    re-reads by typed meaning instead of by log wording. Always persisted on
-    the JSONL wire under ["diagnostic_kind"]:
+(** A closed diagnostic classification, so a reader of the log goes by it and
+    not by the wording of the message. Always persisted on the JSONL wire under
+    ["diagnostic_kind"]:
     - [None] encodes as [null]
     - [Some (External_signal signal)] encodes as
       [{"kind":"external_signal","signal":<wire name>}]
@@ -162,11 +162,6 @@ module Ring : sig
     details : Yojson.Safe.t;
     category : category option;
     diagnostic_kind : diagnostic_kind option;
-    diagnostic_recorded : bool;
-    (** [true] for live entries pushed by [Ring.push] and for restored JSONL
-        rows that carried an explicit ["diagnostic_kind"] key ([null] or
-        typed object); [false] for retained pre-upgrade JSONL rows written
-        before ["diagnostic_kind"] existed on the wire. *)
   }
 
   exception Entry_decode_error of string

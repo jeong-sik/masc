@@ -45,9 +45,6 @@ val read
     archive. [Error] is a journal that exists and cannot be read, which is
     not an empty one. *)
 
-val dashboard_surface : string
-(** The route an answer names as its own. *)
-
 val to_json : t -> Yojson.Safe.t
 (** Carries [activity] only when the read projected one. *)
 

@@ -108,11 +108,8 @@ let check_failed_not_forbidden label json =
 let test_dashboard_logs_rbac_and_validation () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let query =
-    "{ dashboardLogs(limit: 5, level: \"INFO\") { dashboardSurface source \
-     returned total ring { startSeq total droppedBefore } retention { scope \
-     buffer keepDays } query { limit level appliedLevel minLevel } entries { \
-     seq ts level source module keeperName message detailsJson \
-     diagnosticRecorded } } }"
+    "{ dashboardLogs(limit: 5, level: \"INFO\") { entries { seq ts level source \
+     module keeperName message detailsJson } } }"
   in
   (* Non-admin Worker is FORBIDDEN *)
   let denied = exec_ok ~config ~caller:(make_worker_caller ()) query in
@@ -121,30 +118,22 @@ let test_dashboard_logs_rbac_and_validation () =
   let ok_json = exec_ok ~config query in
   Alcotest.(check int) "admin dashboardLogs no errors" 0
     (List.length (error_list ok_json));
-  let open Yojson.Safe.Util in
-  let logs = ok_json |> member "data" |> member "dashboardLogs" in
-  Alcotest.(check string) "dashboardSurface" "/api/v1/dashboard/logs"
-    (logs |> member "dashboardSurface" |> to_string);
-  Alcotest.(check string) "source" "MASC_LOG_RING"
-    (logs |> member "source" |> to_string);
-  Alcotest.(check int) "query.limit" 5
-    (logs |> member "query" |> member "limit" |> to_int);
-  Alcotest.(check string) "query.appliedLevel" "INFO"
-    (logs |> member "query" |> member "appliedLevel" |> to_string);
   (* Invalid level rejected *)
   let bad_level =
-    exec_ok ~config "{ dashboardLogs(level: \"TRACE\") { returned } }"
+    exec_ok ~config "{ dashboardLogs(level: \"TRACE\") { entries { seq } } }"
   in
   check_failed_not_forbidden "invalid log level" bad_level;
   (* Invalid category rejected *)
   let bad_cat =
-    exec_ok ~config "{ dashboardLogs(category: [\"no_such_cat\"]) { returned } }"
+    exec_ok ~config
+      "{ dashboardLogs(category: [\"no_such_cat\"]) { entries { seq } } }"
   in
   check_failed_not_forbidden "invalid log category" bad_cat;
   (* Installation conflict rejected *)
   let conflict =
     exec_ok ~config
-      "{ dashboardLogs(installation: \"ego\", module: \"Server\") { returned } }"
+      "{ dashboardLogs(installation: \"ego\", module: \"Server\") { entries { \
+       seq } } }"
   in
   check_failed_not_forbidden "installation conflict" conflict
 
@@ -175,20 +164,15 @@ let test_dashboard_logs_installation_daily_files () =
   let res =
     exec_ok ~config
       "{ dashboardLogs(limit: 10, level: \"INFO\", installation: \"browser-ego\") \
-       { source returned query { installation unreadableRows } entries { seq \
-       message detailsJson } } }"
+       { entries { seq message detailsJson } } }"
   in
   Alcotest.(check int) "installation logs no errors" 0
     (List.length (error_list res));
   let open Yojson.Safe.Util in
-  let logs = res |> member "data" |> member "dashboardLogs" in
-  Alcotest.(check string) "source daily files" "SYSTEM_LOG_DAILY_FILES"
-    (logs |> member "source" |> to_string);
-  Alcotest.(check int) "returned 1 row" 1 (logs |> member "returned" |> to_int);
-  Alcotest.(check (option string)) "query.installation" (Some "browser-ego")
-    (logs |> member "query" |> member "installation" |> to_string_option);
-  Alcotest.(check (option int)) "query.unreadableRows" (Some 1)
-    (logs |> member "query" |> member "unreadableRows" |> to_int_option)
+  Alcotest.(check (list int)) "the whole row, not the torn one" [ 42 ]
+    (res |> member "data" |> member "dashboardLogs" |> member "entries"
+    |> to_list
+    |> List.map (fun entry -> entry |> member "seq" |> to_int))
 
 let auth_session_caller ~trusted ~(fx : Masc_test_rbac_fixture.t) cookie =
   let req : Auth_gate.request =
@@ -235,10 +219,10 @@ let test_keeper_sandbox_logs_authz_and_variants () =
   with_workspace @@ fun ~base_path ~config ->
   let query =
     "{ keeperSandboxLogs(keeper: \"alpha\", tail: 100) { __typename ... on \
-     KeeperSandboxLogsSnapshot { keeper backend state reason reasonCode \
-     kataHostEnvironmentAlignment tail instances { instanceId instanceName \
-     running stdout stderr error } } ... on KeeperSandboxLogsNotFound { keeper \
-     message } ... on KeeperSandboxLogsBackendFailed { keeper message } } }"
+     KeeperSandboxLogsSnapshot { backend state reason reasonCode instances { \
+     instanceId instanceName running stdout stderr error } } ... on \
+     KeeperSandboxLogsNotFound { message } ... on \
+     KeeperSandboxLogsBackendFailed { message } } }"
   in
   (* Fail closed when authz_state is absent *)
   let no_state = exec_ok ~config query in
@@ -312,8 +296,6 @@ let test_keeper_sandbox_logs_authz_and_variants () =
         (node |> member "__typename" |> to_string);
       Alcotest.(check string) "state" "AVAILABLE"
         (node |> member "state" |> to_string);
-      Alcotest.(check (option string)) "kata alignment" (Some "SELECTORS_MATCH")
-        (node |> member "kataHostEnvironmentAlignment" |> to_string_option);
       Alcotest.(check int) "instance count" 1
         (node |> member "instances" |> to_list |> List.length);
       (* Non-owner worker is FORBIDDEN on operator keeper *)
@@ -354,20 +336,19 @@ let test_keeper_sandbox_logs_authz_and_variants () =
 let test_keeper_memory_reads_privacy_and_absent () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let facts_q =
-    "{ keeperMemoryFacts(keeper: \"alpha\") { keeper dashboardSurface ordinary \
-     { __typename ... on KeeperMemoryOrdinaryAbsent { present } } sourceBound \
-     { __typename ... on KeeperMemorySourceBoundAbsent { present } } \
-     searchHistory { source scope status unreadableRows unlinkedSearches } \
-     eventsUnreadableLines eventsReadError } }"
+    "{ keeperMemoryFacts(keeper: \"alpha\") { keeper ordinary { __typename ... \
+     on KeeperMemoryOrdinaryAbsent { present } } sourceBound { __typename ... \
+     on KeeperMemorySourceBoundAbsent { present } } searchHistory { source \
+     scope status } eventsUnreadableLines eventsReadError } }"
   in
   let journal_q =
     "{ keeperMemoryJournal(keeper: \"alpha\", limit: 10, includeActivity: true) \
-     { __typename ... on KeeperMemoryJournalSnapshot { keeper dashboardSurface \
-     returned undecodableLines entries { __typename } activity { limit \
-     journalLines events { identity } notes } } } }"
+     { __typename ... on KeeperMemoryJournalSnapshot { keeper returned \
+     undecodableLines entries { __typename } activity { events { identity } \
+     notes } } } }"
   in
   let internals_q =
-    "{ keeperMemoryOsInternals(keeper: \"alpha\") { keeper dashboardSurface \
+    "{ keeperMemoryOsInternals(keeper: \"alpha\") { keeper \
      compaction { present epochCount archivedTurnsCount anchorBytes \
      observationsCount readError } canonicalTurns { present turnCount \
      historyResetsCount readError } memoryDigest { present bytes factCount \
@@ -435,9 +416,6 @@ let test_keeper_memory_reads_privacy_and_absent () =
   Alcotest.(check string) "journal snapshot" "KeeperMemoryJournalSnapshot"
     (journal_res |> member "data" |> member "keeperMemoryJournal"
     |> member "__typename" |> to_string);
-  Alcotest.(check int) "activity limit" 10
-    (journal_res |> member "data" |> member "keeperMemoryJournal"
-    |> member "activity" |> member "limit" |> to_int);
   let internals_res = exec_ok ~config ~reads_keeper:allow_alpha internals_q in
   Alcotest.(check int) "internals ok" 0 (List.length (error_list internals_res));
   Alcotest.(check string) "writerKind none_in_process" "none_in_process"
@@ -532,8 +510,8 @@ let test_standalone_polymorphic_ctx () =
     }
   in
   let q =
-    "{ dashboardLogs(limit: 1) { source } keeperMemoryHealth { schema keepers \
-     { keeperId } } }"
+    "{ dashboardLogs(limit: 1) { entries { seq } } keeperMemoryHealth { schema \
+     keepers { keeperId } } }"
   in
   match Graphql_parser.parse q with
   | Error err -> Alcotest.failf "parse failed: %s" err

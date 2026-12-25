@@ -287,9 +287,8 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =
   let lang = model.lang in
   let inf = model.infra in
-  let zoomed = Model.is_zoomed_active model in
   let obs = Infra_store.sandbox_observation inf in
-  let wide = H.is_wide_split rect in
+  let wide = Infra_panes.sandbox_cards_fit_beside ~width:rect.w in
   let snap_layout_opt =
     match obs with
     | Observed.Value { data = snap; _ } ->
@@ -301,16 +300,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
     | Observed.Failed _ ->
         None
   in
-  let top_h =
-    Inspection.summary_height ~wide inf
-  in
-  let top_rect, body_rect =
-    if zoomed then (Rect.empty, rect)
-    else
-      match Layout.split_v_bp bp rect [ Layout.Fixed top_h; Layout.Flex 1 ] with
-      | [ a; b ] -> (a, b)
-      | _ -> (Rect.empty, rect)
-  in
+  let panes = Infra_panes.sandboxes ~bp rect model in
   (* Top summary cards with D5 progressive disclosure *)
   (match (obs, snap_layout_opt) with
    | Observed.Value _, Some (snap, catalog_unavailable, layout) ->
@@ -331,13 +321,13 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
          && (not layout.show_ssh_card)
          && (not layout.show_storage_card)
        then
-         draw_quiet_empty_groups grid ~rect:top_rect ~theme ~lang
+         draw_quiet_empty_groups grid ~rect:panes.summary ~theme ~lang
            ~bg:theme.surface_0 ~prefix:quiet_prefix layout.quiet_empty_groups
        else if wide then begin
          let cards_rect, quiet_rect =
-           if layout.quiet_empty_groups = [] || top_rect.h <= 1 then
-             (top_rect, Rect.empty)
-           else Rect.split_v top_rect ~top_h:(top_rect.h - 1)
+           if layout.quiet_empty_groups = [] || panes.summary.h <= 1 then
+             (panes.summary, Rect.empty)
+           else Rect.split_v panes.summary ~top_h:(panes.summary.h - 1)
          in
          let draw_microvm_card c1 =
            let unreported, unavailable =
@@ -713,7 +703,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
        else begin
          (* Compact Pools summary card consuming the same layout plan *)
          let ci =
-           Card.draw ~cache grid ~rect:top_rect ~theme
+           Card.draw ~cache grid ~rect:panes.summary ~theme
              (H.card_spec
                 (Say.resolve lang
                    (Say.make ~ko:"샌드박스 풀 요약" ~en:"Sandbox Pools")))
@@ -901,7 +891,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
      , _ )
    | (Observed.Value _ as obs), None ->
        let ci =
-         Card.draw ~cache grid ~rect:top_rect ~theme
+         Card.draw ~cache grid ~rect:panes.summary ~theme
            (H.card_spec
               (Say.resolve lang (Say.make ~ko:"샌드박스 풀" ~en:"Sandbox Pools")))
          |> H.pad_content ~bp
@@ -917,24 +907,8 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
   let view = Infra_store.sandbox_view ~fleet:model.fleet inf in
   let entries = view.entries in
   let sel_entry = Option.map snd view.selected in
-  let tbl_rect, insp_rect =
-    if zoomed then (Rect.empty, body_rect)
-    else if H.is_wide_split body_rect then
-      match
-        Layout.split_h_bp bp body_rect
-          [
-            Layout.Ratio
-              (Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w
-                 ~base:0.60 model);
-            Layout.Flex 1;
-          ]
-      with
-      | [ l; r ] -> (l, r)
-      | _ -> (body_rect, Rect.empty)
-    else (body_rect, Rect.empty)
-  in
   let tbl_inner =
-    Card.draw ~cache grid ~rect:tbl_rect ~theme
+    Card.draw ~cache grid ~rect:panes.list ~theme
       (H.card_spec ~focused:(Pane_focus.pane_focused model 0)
          ~hotkey:
            (Say.resolve lang
@@ -1029,7 +1003,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
            ~col_gap ~scroll:inf.scroll_offset ?selected:(Option.map fst view.selected)
            ~focused:(Pane_focus.pane_focused model 0) ~columns rows)
   end;
-  if not (Rect.is_empty insp_rect) then
+  if not (Rect.is_empty panes.detail) then
     Infra_sandbox_inspector_view.draw_sandbox_inspector ~scroll:inf.detail_scroll_offset ~grid ~cache
-      ~rect:insp_rect ~theme ~bp ~lang ~model sel_entry (Infra_store.sandbox_observation inf)
+      ~rect:panes.detail ~theme ~bp ~lang ~model sel_entry (Infra_store.sandbox_observation inf)
       ~focused:(Pane_focus.detail_pane_focused ~detail_index:1 model)

@@ -675,13 +675,7 @@ let active_memory_scope_rect (m : Model.t) =
                 let k_body =
                   if body.x = 0 then Layout.inset_body bp body else body
                 in
-                let mem_body =
-                  match
-                    Layout.split_v k_body [ Layout.Fixed 1; Layout.Flex 1 ]
-                  with
-                  | [ _; b ] -> b
-                  | _ -> k_body
-                in
+                let _, mem_body = Pane_split.under_bar k_body in
                 (* Open Memory Diagrams in [3 Knowledge > Memory] expand
                    into the full [mem_body] card across both Keeper scopes
                    and World Memory scope. *)

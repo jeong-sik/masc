@@ -10,24 +10,16 @@ type t = {
 
 let acting_min_width = 104
 
-let panes ~bp (rect : Rect.t) (m : Model.t) =
-  let filters, body =
-    match Layout.split_v rect [ Layout.Fixed 1; Layout.Flex 1 ] with
-    | [ filters; body ] -> (filters, body)
-    | _ -> (Rect.empty, rect)
+let panes ~bp rect (m : Model.t) =
+  let { Pane_split.bar = filters; list; detail } =
+    Pane_split.tab ~bp ~beside:0.62 ~over:0.56 rect m
   in
-  let two () =
-    let left_ratio =
-      Sidebar_layout.effective_split_ratio_for_width ~total_w:body.w ~base:0.62 m
-    in
-    let entries, detail =
-      Layout.adaptive_split_2 ~left_ratio ~top_ratio:0.56 bp body
-    in
-    { filters; entries; detail; acting = None }
-  in
-  if Model.is_zoomed_active m then
-    { filters; entries = Rect.empty; detail = body; acting = None }
-  else if m.infra.acting_rail_open && body.w >= acting_min_width then
+  let two = { filters; entries = list; detail; acting = None } in
+  let _, (body : Rect.t) = Pane_split.under_bar rect in
+  if
+    (not (Model.is_zoomed_active m))
+    && m.infra.acting_rail_open && body.w >= acting_min_width
+  then
     let left, middle =
       Sidebar_layout.activity_logs_three_pane_ratios ~total_w:body.w m
     in
@@ -36,8 +28,8 @@ let panes ~bp (rect : Rect.t) (m : Model.t) =
         [ Layout.Ratio left; Layout.Ratio middle; Layout.Flex 1 ]
     with
     | [ entries; detail; acting ] -> { filters; entries; detail; acting = Some acting }
-    | _ -> two ()
-  else two ()
+    | _ -> two
+  else two
 
 let detail_parts ~bp (inner : Rect.t) =
   let heading_h = if inner.h >= 6 then 2 else 1 in

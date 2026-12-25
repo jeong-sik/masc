@@ -158,24 +158,15 @@ let hotkey ~(model : Model.t) =
 let draw_right ~(model : Model.t) ~cache ~grid ~rect ~theme ~bp =
   let mode = model.infra.code.right_mode in
   let focused = Pane_focus.detail_pane_focused ~detail_index:1 model in
-  let inner =
-    Card.draw ~cache grid ~rect ~theme
-      (H.card_spec ?subtitle:(subtitle ~model) ~focused
-         ~hotkey:(Say.resolve model.lang (hotkey ~model))
-         (Say.resolve model.lang (Infra_store.code_right_mode_label mode)))
-  in
-  let { Rect.x; y; w; h } = H.pad_content ~bp inner in
-  if w > 0 && h > 0 then
-    let pane =
-      {
-        Code_pane.model;
-        grid;
-        theme;
-        focused;
-        header = Rect.make ~x ~y ~w ~h:1;
-        body = Rect.make ~x ~y:(y + 1) ~w ~h:(h - 1);
-      }
-    in
+  ignore
+    (Card.draw ~cache grid ~rect ~theme
+       (H.card_spec ?subtitle:(subtitle ~model) ~focused
+          ~hotkey:(Say.resolve model.lang (hotkey ~model))
+          (Say.resolve model.lang (Infra_store.code_right_mode_label mode)))
+      : Rect.t);
+  let header, body = Infra_panes.code_text ~bp rect in
+  if not (Rect.is_empty header) then
+    let pane = { Code_pane.model; grid; theme; focused; header; body } in
     match mode with
     | Infra_store.Code_file -> Code_file_view.draw ~cache pane
     | Infra_store.Code_search_results -> Code_answers_view.draw_search pane
@@ -190,20 +181,7 @@ let draw_right ~(model : Model.t) ~cache ~grid ~rect ~theme ~bp =
           ~vis_rect:pane.body ~theme
 
 let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~theme ~bp grid =
-  let bar, body =
-    match Layout.split_v rect [ Layout.Fixed 1; Layout.Flex 1 ] with
-    | [ bar; body ] -> (bar, body)
-    | _ -> (Rect.empty, rect)
-  in
-  let left, right =
-    if Model.is_zoomed_active model then (Rect.empty, body)
-    else
-      Layout.adaptive_split_2 ~stack_on_compact:true
-        ~left_ratio:
-          (Sidebar_layout.effective_split_ratio_for_width ~total_w:body.w
-             ~base:0.32 model)
-        ~top_ratio:0.42 bp body
-  in
-  draw_pills ~model ~grid ~rect:bar ~theme;
-  draw_left ~model ~cache ~grid ~rect:left ~theme ~bp;
-  draw_right ~model ~cache ~grid ~rect:right ~theme ~bp
+  let panes = Infra_panes.code ~bp rect model in
+  draw_pills ~model ~grid ~rect:panes.bar ~theme;
+  draw_left ~model ~cache ~grid ~rect:panes.list ~theme ~bp;
+  draw_right ~model ~cache ~grid ~rect:panes.detail ~theme ~bp

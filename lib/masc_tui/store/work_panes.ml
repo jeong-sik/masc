@@ -76,12 +76,7 @@ let unless_zoomed split (rect : Rect.t) m =
 let schedules ~bp =
   unless_zoomed (beside_or_over ~bp ~beside:0.60 ~over:(Layout.Ratio 0.58))
 
-let harness ~bp =
-  unless_zoomed (fun m (rect : Rect.t) ->
-      let left_ratio =
-        Sidebar_layout.effective_split_ratio_for_width ~total_w:rect.w ~base:0.48 m
-      in
-      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio ~top_ratio:0.48 bp rect)
+let harness ~bp = Pane_split.list_and_detail ~bp ~beside:0.48 ~over:0.48
 
 let inbox_rules ~bp =
   unless_zoomed (beside_or_over ~bp ~beside:0.56 ~over:(Layout.Ratio 0.52))

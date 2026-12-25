@@ -170,15 +170,7 @@ let move_inspector ~delta (active : Nav.inspector) (m : Model.t) =
       if m.nav.pane_index = 1 then
         let bp = Surface_frame.ui_bp m in
         let br = Surface_frame.ui_body_rect m in
-        let top_h = Sidebar_layout.tool_inspector_top_height ~body_h:br.h in
-        let series_rect =
-          match
-            Masc_tui_ui.Layout.split_v_bp bp br
-              [ Masc_tui_ui.Layout.Fixed top_h; Masc_tui_ui.Layout.Flex 1 ]
-          with
-          | [ _; b ] -> b
-          | _ -> Rect.empty
-        in
+        let _, series_rect = Runtime_panes.inspected_tool ~bp br in
         let buckets_n =
           Tool_usage.bucket_count (Runtime_tools_store.tool_detail ~name:tool_name m.runtime)
         in

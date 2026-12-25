@@ -204,61 +204,26 @@ let test_a_late_failure_does_not_land_on_another_file () =
   in
   Alcotest.(check bool) "b.ml is not marked failed" false (is_failed m.infra.code.git_diff)
 
-let test_effective_diff_pane_width_and_side_by_side_gate () =
-  (* Wide split (160 cols + docked sidebar): right diff pane is ~84 cols (< 120),
-     so side_by_side stays false and falls back to unified diff. *)
-  let w_160_split =
-    L.effective_diff_pane_width ~viewport_cols:160 ~sidebar_docked:true ()
+let test_a_wide_enough_diff_stands_side_by_side () =
+  let side_by_side ?(zoomed = false) ?(sidebar = true) cols rows =
+    let m = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows () in
+    let m =
+      { m with
+        nav = { m.nav with workspace = Nav.Infra; zoomed; sidebar_open = Some sidebar }
+      ; infra = Infra_store.set_tab Nav.Infra_code m.infra
+      }
+    in
+    L.side_by_side ~cols:(Infra_scroll_limits.code_text_rect m).w
   in
-  Alcotest.(check bool) "160-col split with sidebar stays unified (< min_cols)"
-    false (L.side_by_side ~cols:w_160_split);
-  Alcotest.(check bool) "160-col split diff pane width is strictly narrower than viewport"
-    true (w_160_split > 0 && w_160_split < L.side_by_side_min_cols);
-  (* Zoomed 160-col review fills the full body width (~132 cols >= 120) -> side-by-side *)
-  let w_160_zoomed =
-    L.effective_diff_pane_width ~zoomed:true ~viewport_cols:160
-      ~sidebar_docked:true ()
-  in
-  Alcotest.(check bool) "160-col zoomed with sidebar fits side-by-side"
-    true (L.side_by_side ~cols:w_160_zoomed);
-  (* Ultra-wide 220-col split with docked sidebar has right pane >= 120 -> side-by-side *)
-  let w_220_split =
-    L.effective_diff_pane_width ~viewport_cols:220 ~sidebar_docked:true ()
-  in
-  Alcotest.(check bool) "220-col split with sidebar fits side-by-side"
-    true (L.side_by_side ~cols:w_220_split);
-  (* Closing sidebar widens the effective diff pane *)
-  let w_189_docked =
-    L.effective_diff_pane_width ~viewport_cols:189 ~sidebar_docked:true ()
-  in
-  let w_189_undocked =
-    L.effective_diff_pane_width ~viewport_cols:189 ~sidebar_docked:false ()
-  in
-  Alcotest.(check bool) "undocking sidebar widens effective diff pane"
-    true (w_189_undocked > w_189_docked);
-  Alcotest.(check bool) "189-col split with sidebar stays unified"
-    false (L.side_by_side ~cols:w_189_docked);
-  Alcotest.(check bool) "189-col split without sidebar fits side-by-side"
-    true (L.side_by_side ~cols:w_189_undocked);
-  (* Short wide terminal (130x25) classifies as Compact and stacks vertically
-     with outer_margin=0 and pad_x=1, so the full 126-col diff pane fits
-     side-by-side — matching Screen_infra.render_code. *)
-  let w_130x25 =
-    L.effective_diff_pane_width ~viewport_rows:25 ~viewport_cols:130
-      ~sidebar_docked:false ()
-  in
-  Alcotest.(check int) "130x25 compact stacked diff pane width is 126"
-    126 w_130x25;
-  Alcotest.(check bool) "130x25 compact stacked diff pane fits side-by-side"
-    true (L.side_by_side ~cols:w_130x25);
-  (* Same 130 cols at 30 rows is Standard (horizontal 0.32/0.68 split), so the
-     right diff pane stays narrower than side_by_side_min_cols. *)
-  let w_130x30 =
-    L.effective_diff_pane_width ~viewport_rows:30 ~viewport_cols:130
-      ~sidebar_docked:false ()
-  in
-  Alcotest.(check bool) "130x30 standard split diff pane stays unified"
-    false (L.side_by_side ~cols:w_130x30)
+  let check label expected got = Alcotest.(check bool) label expected got in
+  check "beside the tree" false (side_by_side 160 45);
+  check "zoomed" true (side_by_side ~zoomed:true 160 45);
+  check "beside the tree on a very wide screen" true (side_by_side 220 45);
+  check "beside the tree and the sidebar" false (side_by_side 189 45);
+  check "beside the tree alone" true (side_by_side ~sidebar:false 189 45);
+  (* A short screen puts the diff under the tree, with the whole width. *)
+  check "under the tree" true (side_by_side ~sidebar:false 130 25);
+  check "beside the tree at that width" false (side_by_side ~sidebar:false 130 30)
 
 let () =
   Alcotest.run "code_review"
@@ -267,8 +232,8 @@ let () =
             test_side_by_side_pairs_each_change_block;
           Alcotest.test_case "hunk steps and jump lines" `Quick
             test_hunk_steps_and_jump_lines;
-          Alcotest.test_case "effective diff pane width gates side-by-side" `Quick
-            test_effective_diff_pane_width_and_side_by_side_gate ] );
+          Alcotest.test_case "a wide enough diff stands side by side" `Quick
+            test_a_wide_enough_diff_stands_side_by_side ] );
       ( "store",
         [ Alcotest.test_case "status selects the first change" `Quick
             test_status_selects_the_first_change_and_reads_its_diff;

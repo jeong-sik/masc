@@ -28,10 +28,11 @@ let step_wiki_link ~now ~delta (m : Model.t) =
       Option.map (fun detail -> slug, detail)
         (Observed.to_option (Knowledge_documents_store.wiki_page_for ~slug k)))
   in
+  let bp = Surface_frame.ui_bp m in
   let size =
-    Option.map
-      (fun (r : Rect.t) -> (r.w, r.h))
-      (Knowledge_scroll_limits.wiki_page_markdown_rect ~bp:(Surface_frame.ui_bp m) (Knowledge_scroll_limits.wiki_preview_frame m))
+    Knowledge_panes.wiki ~bp (Surface_frame.ui_body_rect m) m
+    |> Knowledge_scroll_limits.wiki_page_markdown_rect ~bp
+    |> Option.map (fun (r : Rect.t) -> (r.w, r.h))
   in
   match (page, size) with
   | Some (slug, (detail : Wire_wiki.wiki_page_detail)), Some (width, height)

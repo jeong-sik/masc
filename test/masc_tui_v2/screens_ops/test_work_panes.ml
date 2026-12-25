@@ -114,6 +114,35 @@ let ledger ~events : Wire_candle.candle_ledger =
           granted i (if i = events - 1 then last_line else "alpha"));
   }
 
+let gate ~decisions : Wire_gate.gate_snapshot =
+  let decided i : Wire_gate.gate_resolved_row =
+    {
+      id = string_of_int i;
+      event = "resolved";
+      keeper = "alpha";
+      tool = (if i = decisions - 1 then last_line else "tool");
+      decision = "approve";
+      decision_kind = None;
+      decision_reason = None;
+      decision_source = None;
+      authorization_source = None;
+      actor = None;
+      ts = float_of_int (decisions - i);
+    }
+  in
+  {
+    generated_at = None;
+    pending = [];
+    pending_error = None;
+    retry_meta = [];
+    rules = [];
+    rules_error = None;
+    recent_resolved = List.init decisions decided;
+    recent_resolved_error = None;
+    recent_resolved_partial = false;
+    hitl = None;
+  }
+
 let work ?(phase = Wire_goals.Executing) ?(status = Wire_tasks.Todo)
     ?(verifications = []) () =
   Work_store.empty
@@ -121,6 +150,7 @@ let work ?(phase = Wire_goals.Executing) ?(status = Wire_tasks.Todo)
        { goals = [ goal phase ]; tasks = [ task status ] }
   |> Work_store.apply_verifications ~coverage ~observed_at:at verifications
   |> Work_store.apply_candle_ledger ~observed_at:at (ledger ~events:60)
+  |> Work_store.apply_gate_snapshot ~observed_at:at (gate ~decisions:60)
 
 let model tab work ~cols ~rows =
   let m =
@@ -214,6 +244,10 @@ let test_task () =
 let test_candle () =
   check_pane ~pane_of:(fun _ -> 1) Nav.Work_candle_scorecard (work ())
 
+(* With nothing waiting, the inbox lists what was decided before. *)
+let test_past_decisions () =
+  check_pane ~pane_of:(fun _ -> 0) Nav.Work_inbox (work ())
+
 let () =
   Alcotest.run "masc_tui_work_panes"
     [
@@ -222,5 +256,6 @@ let () =
           Alcotest.test_case "Goal detail" `Quick test_goal;
           Alcotest.test_case "Task detail" `Quick test_task;
           Alcotest.test_case "Candle events" `Quick test_candle;
+          Alcotest.test_case "Past decisions" `Quick test_past_decisions;
         ] );
     ]

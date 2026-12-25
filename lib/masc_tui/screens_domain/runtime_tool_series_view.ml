@@ -42,11 +42,7 @@ let draw ~table_focused ~grid ~cache ~observed_at
     summary.total_calls, summary.total_failures, summary.total_deferred, summary.p50_ms, summary.p95_ms
   in
   let fail_pct = failure_percent_text ~calls:total_calls ~failures:total_fail ~deferred:total_def in
-  let strip_rect, main_rect =
-    match Layout.split_v rect [ Layout.Fixed 1; Layout.Flex 1 ] with
-    | [ a; b ] -> (a, b)
-    | _ -> (Rect.empty, rect)
-  in
+  let panes = Runtime_panes.usage ~bp rect model in
   let win_pills =
     List.map
       (fun w ->
@@ -73,21 +69,10 @@ let draw ~table_focused ~grid ~cache ~observed_at
       total_calls total_fail fail_pct total_def p50_s p95_s
   in
   ignore
-    (H.draw_pills ~grid ~rect:strip_rect ~theme ~right_hint:totals_hint
+    (H.draw_pills ~grid ~rect:panes.totals ~theme ~right_hint:totals_hint
        win_pills);
-  let charts_h = if main_rect.h >= 22 then 9 else if main_rect.h >= 14 then 6 else 0 in
-  let charts_rect, bottom_rect =
-    if charts_h > 0 then
-      match
-        Layout.split_v_bp bp main_rect
-          [ Layout.Fixed charts_h; Layout.Flex 1 ]
-      with
-      | [ a; b ] -> (a, b)
-      | _ -> (Rect.empty, main_rect)
-    else (Rect.empty, main_rect)
-  in
   let chart_win = Tool_usage.chart_window (Tool_usage.window rt.tool_usage) in
-  if not (Rect.is_empty charts_rect) then begin
+  if not (Rect.is_empty panes.charts) then begin
     let calls_s = Tool_usage.samples Calls buckets in
     let p95_s_arr = Tool_usage.samples Latency_p95 buckets in
     let draw_curve_card ~rect:cr ~title ~unit ~gradient samples =
@@ -125,9 +110,9 @@ let draw ~table_focused ~grid ~cache ~observed_at
              ~show_title:false spec)
       end
     in
-    if charts_rect.w >= 90 then
+    if panes.charts.w >= 90 then
       match
-        Layout.split_h_bp bp charts_rect
+        Layout.split_h_bp bp panes.charts
           [ Layout.Flex 1; Layout.Flex 1; Layout.Flex 1 ]
       with
       | [ c1; c2; c3 ] ->
@@ -144,7 +129,7 @@ let draw ~table_focused ~grid ~cache ~observed_at
             p95_s_arr
       | _ -> ()
     else
-      match Layout.split_h_bp bp charts_rect [ Layout.Flex 1; Layout.Flex 1 ] with
+      match Layout.split_h_bp bp panes.charts [ Layout.Flex 1; Layout.Flex 1 ] with
       | [ c1; c2 ] ->
           draw_curve_card ~rect:c1
             ~title:(Say.make ~ko:"호출량" ~en:"Calls")
@@ -155,21 +140,8 @@ let draw ~table_focused ~grid ~cache ~observed_at
             p95_s_arr
       | _ -> ()
   end;
-  let tbl_rect, err_rect =
-    if bottom_rect.w >= 86 then
-      let ratio =
-        Sidebar_layout.effective_split_ratio_for_width ~total_w:bottom_rect.w ~base:0.62
-          model
-      in
-      match
-        Layout.split_h_bp bp bottom_rect [ Layout.Ratio ratio; Layout.Flex 1 ]
-      with
-      | [ l; r ] -> (l, r)
-      | _ -> (bottom_rect, Rect.empty)
-    else (bottom_rect, Rect.empty)
-  in
   let tbl_inner =
-    Card.draw ~cache grid ~rect:tbl_rect ~theme
+    Card.draw ~cache grid ~rect:panes.buckets ~theme
       (H.card_spec ~focused:table_focused
          (Say.resolve lang
             (Say.make ~ko:"시간대별 도구 호출 버킷 (최신순)"
@@ -292,9 +264,9 @@ let draw ~table_focused ~grid ~cache ~observed_at
          ~focused:table_focused ~col_gap:(Layout.table_col_gap bp)
          ~scroll:rt.scroll_offset ~columns rows)
   end;
-  if not (Rect.is_empty err_rect) then begin
+  if not (Rect.is_empty panes.failures) then begin
     let err_inner =
-      Card.draw ~cache grid ~rect:err_rect ~theme
+      Card.draw ~cache grid ~rect:panes.failures ~theme
         (H.card_spec
            (Say.resolve lang
               (Say.make ~ko:"실패 원인" ~en:"Failure Classes")))

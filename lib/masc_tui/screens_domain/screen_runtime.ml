@@ -123,14 +123,7 @@ let render_inspector
     match target with
     | `Tool tool_name ->
         let entry_opt = Runtime_tools_store.tool_entry ~name:tool_name rt in
-        let top_h = Sidebar_layout.tool_inspector_top_height ~body_h:body.h in
-        let meta_rect, series_rect =
-          match
-            Layout.split_v_bp bp body [ Layout.Fixed top_h; Layout.Flex 1 ]
-          with
-          | [ a; b ] -> (a, b)
-          | _ -> (body, Rect.empty)
-        in
+        let meta_rect, series_rect = Runtime_panes.inspected_tool ~bp body in
         let badge =
           match entry_opt with
           | Some e ->

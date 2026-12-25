@@ -67,11 +67,6 @@ let keeper_split_left_width ~total_w ~gap m =
       (min (max 28 (split_budget - 36))
          (int_of_float (Float.floor (float_of_int split_budget *. ratio))))
 
-let tool_inspector_top_height ~body_h =
-  if body_h >= 24 then min 14 (body_h * 45 / 100)
-  else if body_h >= 20 then 9
-  else 6
-
 let adjust_sidebar_width ~delta m =
   let sidebar_width_delta =
     clamp_sidebar_width_delta (m.Model.nav.Model.sidebar_width_delta + delta)

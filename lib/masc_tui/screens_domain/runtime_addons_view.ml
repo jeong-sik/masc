@@ -282,8 +282,7 @@ let draw_instances ~(model : Model.t) ~cache
   end
 
 (* The packages that can be attached, and a preview of the selected one. *)
-let draw_catalog ~(model : Model.t) ~cache ~(left_rect : Rect.t)
-    ~(right_rect : Rect.t)
+let draw_catalog ~(model : Model.t) ~cache ~(panes : Pane_split.t)
     ~(theme : Theme.t) ~bp grid =
   let lang = model.lang in
   let rt = model.runtime in
@@ -294,7 +293,7 @@ let draw_catalog ~(model : Model.t) ~cache ~(left_rect : Rect.t)
     | None -> None
   in
   let cat_inner =
-    Card.draw ~cache grid ~rect:left_rect ~theme
+    Card.draw ~cache grid ~rect:panes.list ~theme
       (H.card_spec ?subtitle:dir_sub ~focused:(Pane_focus.pane_focused model 0)
          ~hotkey:
            (Say.resolve lang
@@ -419,7 +418,7 @@ let draw_catalog ~(model : Model.t) ~cache ~(left_rect : Rect.t)
           ~theme ~lang obs
   end;
   let prev_inner =
-    Card.draw ~cache grid ~rect:right_rect ~theme
+    Card.draw ~cache grid ~rect:panes.detail ~theme
       (H.card_spec ~focused:(Pane_focus.detail_pane_focused ~detail_index:1 model)
          ~hotkey:
            (Say.resolve lang
@@ -509,11 +508,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
     | Some bl -> bl.issues
     | None -> []
   in
-  let bar_rect, body_rect =
-    match Layout.split_v rect [ Layout.Fixed 1; Layout.Flex 1 ] with
-    | [ a; b ] -> (a, b)
-    | _ -> (Rect.empty, rect)
-  in
+  let panes = Runtime_panes.addons ~bp rect model in
   let addon_asks_pill =
     match Observed.to_option rt.lane_addon_asks with
     | Some (_ :: _ as xs) ->
@@ -579,7 +574,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
   in
   let zoomed_catalog = rt.addon_catalog_mode && Model.is_zoomed_active model in
   ignore
-    (H.draw_pills ~grid ~rect:bar_rect ~theme
+    (H.draw_pills ~grid ~rect:panes.bar ~theme
        ~right_hint:
          (if zoomed_catalog then
             Say.resolve lang
@@ -594,23 +589,12 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
               (Say.make ~ko:"[n] 부착 · [c] 실행/조작 · [O] 관측/씬 · [p] 카탈로그"
                  ~en:"[n] Attach · [c] Act/Interact · [O] Obs/Scene · [p] Catalog"))
        pills);
-  let left_rect, right_rect =
-    if zoomed_catalog
-    then (Rect.empty, body_rect)
-    else
-      let left_ratio =
-        Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.52
-          model
-      in
-      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
-        ~top_ratio:0.50 bp body_rect
-  in
   if rt.addon_catalog_mode then
-    draw_catalog ~model ~cache ~left_rect ~right_rect ~theme ~bp grid
+    draw_catalog ~model ~cache ~panes ~theme ~bp grid
   else begin
-    draw_instances ~model ~cache ~addons ~rect:left_rect ~theme ~bp grid;
+    draw_instances ~model ~cache ~addons ~rect:panes.list ~theme ~bp grid;
     Runtime_browser_view.draw ~model ~cache ~clients ~tabs ~browser_issues
-      ~rect:right_rect ~theme ~bp grid
+      ~rect:panes.detail ~theme ~bp grid
   end
 
 let render_machine_stream ~(model : Model.t) ~(view : Runtime_state.machine_view)

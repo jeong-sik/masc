@@ -6,23 +6,12 @@ open Masc_tui_store
 
 module H = Domain_helpers
 
-let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
+let render ~(model : Model.t) ~cache ~(panes : Pane_split.t)
     ~(theme : Theme.t) ~bp grid =
   let lang = model.lang in
   let rt = model.runtime in
-  let left_rect, right_rect =
-    if Model.is_zoomed_active model then
-      (Rect.empty, body_rect)
-    else
-      let left_ratio =
-        Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w
-          ~base:0.52 model
-      in
-      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
-        ~top_ratio:0.50 bp body_rect
-  in
   let left_inner =
-    Card.draw ~cache grid ~rect:left_rect ~theme
+    Card.draw ~cache grid ~rect:panes.list ~theme
       (H.card_spec ~focused:(Pane_focus.pane_focused model 0)
          ~hotkey:
            (Say.resolve lang
@@ -140,7 +129,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
     match sel_keeper with Some k -> Some ("@" ^ k) | None -> None
   in
   let right_inner =
-    Card.draw ~cache grid ~rect:right_rect ~theme
+    Card.draw ~cache grid ~rect:panes.detail ~theme
       (H.card_spec ?subtitle:right_sub
          ~focused:(Pane_focus.detail_pane_focused ~detail_index:1 model)
          ~hotkey:

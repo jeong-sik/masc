@@ -1415,48 +1415,48 @@ let keeper_group_kind ~base_path =
   |> choices_or_line
 ;;
 
-let read_keeper_runtime_context ~base_path ~keeper_name_opt =
+(* What runtime.toml says to the settings of a Keeper: nothing without the file,
+   and the reason when nobody can read it. The text of the TOML parser stays out
+   of the reason: it can quote a line that holds a key. *)
+let read_keeper_runtime_config ~base_path =
   let runtime_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
   if not (Sys.file_exists runtime_path)
-  then None, None
+  then Ok None
   else (
     match Fs_compat.load_file runtime_path with
     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-    | exception Sys_error _ -> None, None
+    | exception Sys_error detail -> Error detail
     | raw ->
-      let assigned_runtime_opt =
-        match keeper_name_opt, Keeper_toml_loader.parse_toml raw with
-        | Some name, Ok doc ->
-          (match List.assoc_opt ("runtime.assignments." ^ name) doc with
-           | Some (Keeper_toml_loader.Toml_string s) ->
-             let trimmed = String.trim s in
-             if String.equal trimmed "" then None else Some trimmed
-           | Some
-               ( Keeper_toml_loader.Toml_int _
-               | Keeper_toml_loader.Toml_float _
-               | Keeper_toml_loader.Toml_bool _
-               | Keeper_toml_loader.Toml_string_array _
-               | Keeper_toml_loader.Toml_array _
-               | Keeper_toml_loader.Toml_table _
-               | Keeper_toml_loader.Toml_inline_table _
-               | Keeper_toml_loader.Toml_table_array _
-               | Keeper_toml_loader.Toml_offset_datetime _
-               | Keeper_toml_loader.Toml_local_datetime _
-               | Keeper_toml_loader.Toml_local_date _
-               | Keeper_toml_loader.Toml_local_time _ )
-           | None -> None)
-        | None, _ | Some _, Error _ -> None
-      in
-      assigned_runtime_opt, Result.to_option (Runtime_toml.parse_string raw))
+      (match Runtime_toml.read_text raw with
+       | Ok (config : Runtime_schema.config) -> Ok (Some config)
+       | Error (Runtime_toml.Not_toml (_ : Runtime_toml.parse_error)) ->
+         Error "it is not TOML"
+       | Error (Runtime_toml.Refused errors) ->
+         errors
+         |> List.map (fun ({ path; message } : Runtime_toml.parse_error) ->
+           path ^ ": " ^ message)
+         |> String.concat "; "
+         |> Result.error))
 ;;
 
-let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime ~group_kind ~sandbox_image_kind =
-  let orders, endpoint_kind =
+let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~sandbox_image_kind =
+  (* A file that cannot be read is not a Keeper without an order, so the order
+     says why nobody knows it. The SSH connection is in the Keeper's own file and
+     stays open: only its choices are missing. *)
+  let assigned_runtime_opt, orders, order_problem, endpoint_kind =
     match runtime with
-    | None -> [], Config_field_kind.Line
-    | Some (cfg : Runtime_schema.config) ->
+    | Ok None -> None, [], None, Config_field_kind.Line
+    | Ok (Some (cfg : Runtime_schema.config)) ->
+      let assigned =
+        Option.bind keeper_name_opt (fun name -> List.assoc_opt name cfg.keeper_assignments)
+      in
       let names = List.map (fun (ep : Exec_ssh_endpoint.t) -> ep.name) cfg.exec_ssh_endpoints in
-      Runtime_schema.order_names cfg.orders, choices_or_line names
+      assigned, Runtime_schema.order_names cfg.orders, None, choices_or_line names
+    | Error reason ->
+      ( None
+      , []
+      , Some ("runtime.toml cannot be read, so the order is not known: " ^ reason)
+      , Config_field_kind.Line )
   in
   let lookup full_key = List.assoc_opt full_key doc in
   let prov_of full_key =
@@ -1518,10 +1518,10 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime ~group_k
       ; shipped_value = None
       ; reload_scope = Next_turn
       ; secret = false
-      ; writable = true
+      ; writable = Option.is_none order_problem
       ; description =
           "The order this Keeper's turns follow, stored in runtime.toml [runtime.assignments]"
-      ; problem = None
+      ; problem = order_problem
       ; meta = None
       } )
   in
@@ -1694,9 +1694,7 @@ let keeper_schema ~base_path ~is_create ~keeper_name_opt =
     let file_sha256 = Agent_core_sha256.hex raw_text in
     let by_cat : (config_category, field_spec list) Hashtbl.t = Hashtbl.create 8 in
     List.iter (fun c -> Hashtbl.replace by_cat c []) all_config_categories;
-    let assigned_runtime_opt, runtime =
-      read_keeper_runtime_context ~base_path ~keeper_name_opt
-    in
+    let runtime = read_keeper_runtime_config ~base_path in
     (* A new Keeper picks its image from the names this binary ships, the
        names boot resolves against the host's builds. An existing Keeper keeps
        a free line: its file may name an image this binary no longer ships,
@@ -1719,7 +1717,7 @@ let keeper_schema ~base_path ~is_create ~keeper_name_opt =
            | None -> []
          in
          Hashtbl.replace by_cat cat (spec :: prev))
-      (keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime
+      (keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime
          ~group_kind:(keeper_group_kind ~base_path) ~sandbox_image_kind);
     let categories =
       List.map

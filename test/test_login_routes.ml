@@ -1055,6 +1055,20 @@ let local_login_exchanges_key_for_httponly_cookie_only_on_loopback () =
         let spare = link_of (issue_link ~is_loopback_peer:true ~origin:Q.No_origin valid_body) in
         clock := !clock + Local_login_link.lifetime_ms;
         Alcotest.(check int) "a link past its lifetime" 401 (code (sign_in_with late));
+        (* A link gives no more than the key it was asked with: a new key ends it. *)
+        let of_the_old_key = link_of (issue_link ~is_loopback_peer:true ~origin:Q.No_origin valid_body) in
+        let new_key = Authz_local_operator.draw_key () in
+        (match Authz_local_operator.write_key ~base_path:base new_key with
+         | Ok (_ : string) -> ()
+         | Error error -> Alcotest.fail (Authz_local_operator.write_error_to_string error));
+        Alcotest.(check int) "a link of a replaced key" 401 (code (sign_in_with of_the_old_key));
+        let valid_body = Printf.sprintf {|{"key":%S}|} new_key in
+        Alcotest.(check int)
+          "a link of the new key"
+          200
+          (code
+             (sign_in_with
+                (link_of (issue_link ~is_loopback_peer:true ~origin:Q.No_origin valid_body))));
         Alcotest.(check int)
           "a body that is neither a key nor a link"
           400

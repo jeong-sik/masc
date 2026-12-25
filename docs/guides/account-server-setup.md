@@ -51,7 +51,8 @@ prior authorization log or external high-water store:
   - `local-operator.key` — exchanged on loopback via
     `POST /api/v1/auth/local-login` (which issues an `HttpOnly`
     `__Host-masc_session` cookie via `Set-Cookie` and never echoes the cookie
-    in the JSON response body).
+    in the JSON response body). `masc auth rotate-local-key` replaces it and
+    ends the other sign-ins of the local operator.
   - `local-operator.session` — active loopback Admin session cookie used by
     local CLI commands and `masc-tui`.
 

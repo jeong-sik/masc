@@ -100,7 +100,7 @@ let exchange_local_operator_session ~clock ~origin ~base_path =
         match error with
         | Authz_local_operator.Key_absent ->
           Printf.sprintf
-            "%s; sign in through the dashboard at %s%s"
+            "%s; masc auth rotate-local-key writes one, or sign in through the dashboard at %s%s"
             reason
             origin
             Dashboard_link.(path Account)
@@ -118,9 +118,10 @@ let exchange_local_operator_session ~clock ~origin ~base_path =
     if response.status <> 200
     then
       Error
-        (Printf.sprintf
-           "local-operator sign-in failed (HTTP %d)"
-           response.status)
+        (match Masc.Refusal_sentence.of_body response.body with
+         | Some said ->
+           Printf.sprintf "local-operator sign-in failed (HTTP %d): %s" response.status said
+         | None -> Printf.sprintf "local-operator sign-in failed (HTTP %d)" response.status)
     else
       match session_cookie_of_set_cookie_headers response.headers with
       | None -> Error "local-operator sign-in response omitted a valid session cookie"

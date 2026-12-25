@@ -15,7 +15,7 @@ let test_keeper_costs_query () =
   let counts reported unreported unread : Keeper_cost_view.sample_counts =
     { reported; unreported; unread }
   in
-  let row ?total_input_tokens ?total_output_tokens ?p50_latency_ms
+  let row ?total_input_tokens ?total_output_tokens ?cache_hit_pct ?p50_latency_ms
       ?p95_latency_ms keeper_name ~total_cost_usd ~total_tokens ~cost_samples
       ~tokens_samples ~sample_count : Keeper_cost_view.keeper_row =
     { keeper_name
@@ -24,6 +24,7 @@ let test_keeper_costs_query () =
     ; total_input_tokens
     ; total_output_tokens
     ; total_tokens
+    ; cache_hit_pct
     ; tokens_samples
     ; p50_latency_ms
     ; p95_latency_ms
@@ -35,7 +36,7 @@ let test_keeper_costs_query () =
     Ok
       { Keeper_cost_view.keepers =
           [ row ~total_input_tokens:180 ~total_output_tokens:120
-              ~p50_latency_ms:110.5 ~p95_latency_ms:420.25
+              ~cache_hit_pct:50.0 ~p50_latency_ms:110.5 ~p95_latency_ms:420.25
               "alpha" ~total_cost_usd:(Some 1.5) ~total_tokens:(Some 300)
               ~cost_samples:(counts 2 1 1) ~tokens_samples:(counts 3 1 0)
               ~sample_count:4
@@ -50,7 +51,7 @@ let test_keeper_costs_query () =
   let query =
     "query Q($w: Int!) { keeperCosts(windowMinutes: $w) { windowMinutes \
      generatedAt keepers { keeperName sampleCount totalTokens totalCostUsd \
-     totalInputTokens totalOutputTokens p50LatencyMs p95LatencyMs \
+     totalInputTokens totalOutputTokens p50LatencyMs p95LatencyMs cacheHitPct \
      tokensSamples { reported unreported unread } costSamples { reported \
      unreported unread } } } }"
   in
@@ -91,6 +92,8 @@ let test_keeper_costs_query () =
     (alpha |> member "p50LatencyMs" |> to_float);
   Alcotest.(check (float 0.0)) "a reported p95 latency" 420.25
     (alpha |> member "p95LatencyMs" |> to_float);
+  Alcotest.(check (float 0.0)) "a reported cache hit pct" 50.0
+    (alpha |> member "cacheHitPct" |> to_float);
   Alcotest.(check int) "sample count" 4 (alpha |> member "sampleCount" |> to_int);
   Alcotest.check triple "cost samples keep reported, null and unread apart"
     (2, 1, 1) (counts_of alpha "costSamples");
@@ -109,6 +112,7 @@ let test_keeper_costs_query () =
     ; "totalOutputTokens"
     ; "p50LatencyMs"
     ; "p95LatencyMs"
+    ; "cacheHitPct"
     ];
   Alcotest.check triple "a row of nulls counts them as unreported" (0, 2, 0)
     (counts_of beta "costSamples");

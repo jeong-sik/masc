@@ -195,6 +195,13 @@ let test_adapter_requires_terminal_and_actual_send () = Eio_main.run(fun _ ->
   let result=Keeper_chat_telegram.deliver ~events:bus ~load_blocks:(fun _ -> Ok None) ~send:(fun text -> sent:=text @ !sent;Error "send refused") in
   check (list string) "only canonical terminal sent" ["canonical terminal"] !sent;
   check bool "failed send stays failed" true (Result.is_error result);
+  let bus=Keeper_chat_events.create () in
+  Keeper_chat_events.publish bus (terminal Keeper_turn_outcome.Awaiting_gate_approval "the image waits for approval");
+  Keeper_chat_events.publish bus (Run_finished{run_id="r"});
+  let sent=ref [] in
+  check bool "words before an approval are delivered" true
+    (Result.is_ok(Keeper_chat_telegram.deliver ~events:bus ~load_blocks:(fun _ -> Ok None) ~send:(fun text -> sent:=text;Ok ())));
+  check (list string) "the words are the message" ["the image waits for approval"] !sent;
   let bus=Keeper_chat_events.create () in Keeper_chat_events.publish bus (Run_finished{run_id="r"});
   check bool "missing terminal details not completed" true
     (Result.is_error(Keeper_chat_telegram.deliver ~events:bus ~load_blocks:(fun _ -> Ok None) ~send:(fun _ -> fail "uncommitted send"))))

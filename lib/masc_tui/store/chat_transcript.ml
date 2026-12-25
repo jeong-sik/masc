@@ -93,7 +93,12 @@ let project_transcript ~(model : Model.t) ~keeper =
             | Fleet_state.Thinking_folded | Fleet_state.Thinking_full -> true
           in
           let show_tools = buf.tools <> [] in
-          let show_text = not (String.equal (String.trim buf.text) "") in
+          (* A request that waits for an approval keeps its stream open, so its
+             tools and notices stay here while its words are already a row. *)
+          let show_text =
+            (not (String.equal (String.trim buf.text) ""))
+            && not (Chat_live_phase.waiting_words_already_persisted hist_msgs buf)
+          in
           let show_attachments = buf.attachments <> [] in
           let show_error =
             match buf.last_error with

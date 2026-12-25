@@ -691,6 +691,7 @@ type media_disposition =
 
 type 'a reply_body =
 | Answer_text of 'a
+| Waiting_text of 'a
 | Show_checkpoint
 | Show_approval
 | No_body
@@ -707,7 +708,10 @@ let reply_plan outcome text =
   | Continuation_checkpoint -> (Show_checkpoint, Include_media)
   | Input_restart -> (No_body, Omit_media)
   | Terminal_effect_settled -> (No_body, Omit_media)
-  | Awaiting_gate_approval -> (Show_approval, Omit_media)
+  | Awaiting_gate_approval ->
+    ((match text with
+      | Some value -> Waiting_text value
+      | None -> Show_approval), Include_media)
   | No_visible_reply -> (No_body, Include_media)
 
 (** val retire_settlement :

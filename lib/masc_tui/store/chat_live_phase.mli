@@ -4,6 +4,11 @@ open Masc_tui_core
 open Masc_tui_protocol
 open Masc_tui_ui
 
+val waiting_words_already_persisted :
+  Wire_chat_history.chat_message list -> Fleet_state.chat_stream_buffer -> bool
+(** Whether the words this run said before it stopped for an approval are a
+    row of their own. The run's stream is still open then. *)
+
 val stream_reply_already_persisted :
   Wire_chat_history.chat_message list -> Fleet_state.chat_stream_buffer -> bool
 (** Whether the operation's durable terminal transcript row has arrived. *)

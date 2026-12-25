@@ -7,7 +7,7 @@
  */
 
 import { isEpochCurrent, sessionEpoch } from '../../core/auth'
-import { hasSettledOperation } from './chat-blocks'
+import { hasSettledOperation, waitingWordsTurn } from './chat-blocks'
 import type { ChatRead, ChatReadRun } from './chat-reads'
 import { acceptedReplyState } from './chat-stream-notices'
 import {
@@ -98,7 +98,8 @@ export function projectPendingSubmission(
     && entry.deliveryProvenance.delivery_key.operation_id === operationId
     && entry.deliveryProvenance.transcript_slot.kind === 'accepted_user')
   const visibleUser = messages.some((entry) => entry.id === pending.user.id)
-  const visibleAssistant = messages.some((entry) => entry.id === pending.assistant.id)
+  const visibleAssistant = messages.some((entry) => entry.id === pending.assistant.id
+    || (pending.assistant.turnRef !== undefined && waitingWordsTurn(entry) === pending.assistant.turnRef))
   return [
     ...messages,
     ...(!visibleUser && !alreadyAccepted ? [pending.user] : []),

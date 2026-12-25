@@ -97,7 +97,10 @@ let set_cut_reply ~keeper ~operation_id obs t =
    so it is the operation's delivered reply; a settled failure appended after
    it is a separate fact, not a cut (Keeper_chat_store
    .append_settled_failure_once). One operation can leave two failure rows,
-   a Terminal_result one and a Settled_failure one; the reply is drawn once. *)
+   a Terminal_result one and a Settled_failure one; the reply is drawn once.
+   The words said before the operation stopped for an approval have a row of
+   their own. [Cut_reply] reads the journal to the end of that run, so when the
+   operation fails later its text is those same words. *)
 let cut_reply_rows ~keeper t =
   let messages =
     match Fleet_state.String_map.find_opt keeper t.Fleet_state.chat_histories with
@@ -110,7 +113,12 @@ let cut_reply_rows ~keeper t =
   let replied =
     List.fold_left
       (fun acc (m : Wire_chat_history.chat_message) ->
-        match m.role, Wire_chat_history.terminal_operation m with
+        let said =
+          match Wire_chat_history.terminal_operation m with
+          | Some _ as answered -> answered
+          | None -> Wire_chat_history.waiting_words_operation m
+        in
+        match m.role, said with
         | Wire_chat_history.Role_assistant, Some op -> Fleet_state.String_set.add op acc
         | ( ( Wire_chat_history.Role_user
             | Wire_chat_history.Role_peer _

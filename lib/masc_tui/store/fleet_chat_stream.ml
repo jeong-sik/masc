@@ -629,6 +629,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                   prev with
                   Fleet_state.operation_id = merge_opt_op prev.Fleet_state.operation_id operation_id;
                   run_started = true;
+                  turn_ref = None;
                   text = "";
                   text_ownership = Cut_reply.fresh_ownership;
                   thinking = "";
@@ -645,6 +646,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                   prev with
                   Fleet_state.operation_id = merge_opt_op prev.Fleet_state.operation_id operation_id;
                   run_started = true;
+                  turn_ref = None;
                   text = "";
                   text_ownership = Cut_reply.retire_attempt prev.Fleet_state.text_ownership;
                   thinking = "";

@@ -1,5 +1,9 @@
 type settlement =
   | Runtime_deferred
+  | Words_before_waiting of
+      { content : string
+      ; turn_ref : Ids.Turn_ref.t
+      }
   | Reply of string
   | Request_failed of
       { content : string
@@ -30,15 +34,24 @@ let run_of_claim ~pending ~native_call =
      | Keeper_native_call.No_native_call
      | Keeper_native_call.Terminal_unacknowledged _ -> First_run)
 
+(* JSON framing preserves arbitrary identifiers without ambiguous string
+   concatenation. *)
+let named_run ~operation_id names =
+  let canonical = Yojson.Safe.to_string (`List (List.map (fun s -> `String s) names)) in
+  Agent_core_sha256.(digest_string canonical |> to_hex)
+  |> Keeper_chat_delivery_identity.Request_id.of_string
+  |> Result.map (fun continuation_id ->
+    Keeper_chat_delivery_identity.Operation_native {operation_id; continuation_id})
+
+(* A request can stop for an approval more than once, each time in a turn of
+   its own. *)
+let words_before_waiting_key ~operation_id ~turn_ref =
+  named_run ~operation_id
+    [ Keeper_turn_outcome.to_label Keeper_turn_outcome.Awaiting_gate_approval
+    ; Ids.Turn_ref.to_string turn_ref ]
+
 let tool_delivery_key ~operation_id ~run =
-  let open Result.Syntax in
-  (* JSON framing preserves arbitrary identifiers without ambiguous string
-     concatenation. *)
-  let named_run names =
-    let canonical = Yojson.Safe.to_string (`List (List.map (fun s -> `String s) names)) in
-    let* continuation_id = Keeper_chat_delivery_identity.Request_id.of_string
-      (Agent_core_sha256.(digest_string canonical |> to_hex)) in
-    Ok (Keeper_chat_delivery_identity.Operation_native {operation_id; continuation_id}) in
+  let named_run = named_run ~operation_id in
   match run with
     | First_run -> Ok (Keeper_chat_delivery_identity.Operation operation_id)
     | Reopened call -> named_run [ "native_call"; call.call_id ]
@@ -113,7 +126,7 @@ let persist ~base_dir ~keeper_name ~operation_id ~run ~settlement
       when Ids.Turn_ref.equal receipt.turn_ref row_turn -> Ok ()
     | Some _, Reply _, (Some _ | None) ->
       Error "reply capture does not match the assistant row's turn"
-    | Some _, (Runtime_deferred | Request_failed _), _ ->
+    | Some _, (Runtime_deferred | Words_before_waiting _ | Request_failed _), _ ->
       Error "reply capture requires a terminal assistant reply"
   in
   let delivery_key = Keeper_chat_delivery_identity.Operation operation_id in
@@ -131,6 +144,12 @@ let persist ~base_dir ~keeper_name ~operation_id ~run ~settlement
     append terminal_tools |> Result.map (fun _ -> ()) in
   match settlement with
   | Runtime_deferred -> tools_only ()
+  | Words_before_waiting { content; turn_ref } ->
+    let* () = tools_only () in
+    let* delivery_key = words_before_waiting_key ~operation_id ~turn_ref in
+    Keeper_chat_store.append_assistant_message_once ~base_dir ~keeper_name ~delivery_key
+      ~content ?surface ?conversation_id ?blocks ~turn_ref ?stream_lifecycle ()
+    |> Result.map (fun _ -> ())
   | Reply content ->
     terminal (fun tool_calls ->
       Keeper_chat_store.append_assistant_message_once ~base_dir ~keeper_name ~delivery_key

@@ -33,10 +33,6 @@ val project : t -> reply_to_message_id:string option -> string -> string
 
 type pending = { embeds : int; uploads : int }
 
-val has_files : t -> bool
-(** This attempt holds a local file or a file refusal to mention at
-    approval. Policy exclusions and remote embeds are never announced. *)
-
 val pending : t -> pending option
 (** Counts only. Includes unavailable files, never duplicate aliases.
     No file preparation, network request or access to a media store. *)

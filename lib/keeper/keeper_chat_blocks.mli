@@ -125,7 +125,11 @@ val status_kind_of_label : string -> status_kind option
 (** Inverse of {!status_kind_to_label}; [None] on any other label. *)
 
 type connector_projection =
-  | Connector_text of string
+  | Connector_text of string  (** The answer of the turn. *)
+  | Connector_waiting_text of string
+      (** What the Keeper said before it stopped for an approval. The channel
+          shows it as it shows an answer, but the request is still open: it
+          cannot be rated and it does not complete the request. *)
   | Connector_status of status_block
   | Connector_no_visible_reply
 
@@ -133,8 +137,9 @@ val connector_delivery :
   turn_outcome:Keeper_turn_outcome.t ->
   reply:string option ->
   connector_projection * Connector_laws.media_disposition
-(** The reply and its media permission are one decision. Only the text of
-    a visible answer can pass through, with its whitespace intact. *)
+(** The reply and its media permission are one decision. The text of a visible
+    answer and the text of a turn that stops for an approval pass through with
+    their whitespace intact. No other outcome has text. *)
 
 val connector_projection :
   turn_outcome:Keeper_turn_outcome.t ->
@@ -142,7 +147,7 @@ val connector_projection :
   connector_projection
 (** Project the producer-typed turn outcome onto connector UI. Status remains a
     typed block for transcript persistence; only the connector boundary renders
-    it as text. A nonblank visible reply retains its original whitespace. *)
+    it as text. *)
 
 type trace_tool_status =
   | Trace_tool_pending

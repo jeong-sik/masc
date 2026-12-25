@@ -91,7 +91,6 @@ let turn_end ctx ~text_scope = function
   | Awaiting_gate ->
     [ reply ctx ~text_scope "Waiting for approval to run shell."
         Masc.Keeper_turn_outcome.Awaiting_gate_approval
-    ; E.Status_block { kind = Masc.Keeper_chat_blocks.Awaiting_gate_approval }
     ; E.Text_message_end
     ; E.Run_finished { run_id = ctx.run_id }
     ]

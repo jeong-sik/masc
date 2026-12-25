@@ -5,7 +5,7 @@
     model writes, calls a tool, and writes again in the next response. The
     text before a tool call is narration on the way to the answer. The server
     already names the answer: {!Keeper_chat_events.Reply_details} carries the
-    turn's reply and outcome. Telegram and iMessage send only a visible reply
+    turn's reply and outcome. Telegram and iMessage send only that reply
     ({!Keeper_chat_run_signal.visible_text}). {!Keeper_chat_discord} streams,
     so it also needs a live preview; this module keeps the preview and,
     through {!Keeper_chat_blocks.connector_projection}, the answer or status
@@ -67,7 +67,7 @@ type delivery = private
 val delivery : t -> delivery
 (** Materialize the complete decision at [Run_finished]. An unsettled
     server reply carries no files and no turn rating. A settled checkpoint
-    includes files produced by that run. Restarting retires them. Only nonblank text
+    or approval wait includes files produced by that run. Restarting retires them. Only nonblank text
     can own a response. [prefix_response] also permits the open provider
     response pinned at an unscoped settlement, while it is still current.
     An append-only surface must compare the exact wire prefix before reuse.
@@ -88,8 +88,9 @@ val final : t -> Keeper_chat_blocks.connector_projection option
     without an answer, such as a cancelled stream. *)
 
 val answer_turn : t -> Ids.Turn_ref.t option
-(** The turn whose answer text {!final} leaves. [None] for a status, a turn
-    without an answer, and text the server wrote without {!settle}. *)
+(** The turn whose answer text {!final} leaves. [None] for a status, for what
+    the Keeper said before it stopped for an approval, for a turn without an
+    answer, and for text the server wrote without {!settle}. *)
 
 (** One stream's write budget. Clock readings and provider instructions
     enter at the edge. A local batching interval can only skip previews. *)

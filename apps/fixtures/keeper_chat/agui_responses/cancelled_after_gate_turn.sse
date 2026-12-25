@@ -30,8 +30,8 @@ data: {"type":"CUSTOM","timestamp":1795821563650,"name":"masc.KEEPER_TOOL_APPROV
 id: 9:0
 data: {"type":"CUSTOM","timestamp":1795821563700,"name":"masc.KEEPER_REPLY_DETAILS","value":{"reply":"Waiting for approval to run shell.","turn_outcome":"external_effect_pending","turn_ref":"trace-fixture#1"},"metadata":{"masc":{"threadId":"keeper:imp","runId":"keeper-operation-run-op-1"}}}
 
-id: 12:0
-data: {"type":"CUSTOM","timestamp":1795821563850,"name":"masc.KEEPER_TURN_FINISHED","value":{},"metadata":{"masc":{"threadId":"keeper:imp","runId":"keeper-operation-run-op-1"}}}
+id: 11:0
+data: {"type":"CUSTOM","timestamp":1795821563800,"name":"masc.KEEPER_TURN_FINISHED","value":{},"metadata":{"masc":{"threadId":"keeper:imp","runId":"keeper-operation-run-op-1"}}}
 
-data: {"type":"RUN_FINISHED","timestamp":1795821563950,"threadId":"keeper:imp","runId":"keeper-operation-run-op-1","outcome":{"type":"cancelled"}}
+data: {"type":"RUN_FINISHED","timestamp":1795821563900,"threadId":"keeper:imp","runId":"keeper-operation-run-op-1","outcome":{"type":"cancelled"}}
 

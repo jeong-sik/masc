@@ -5,7 +5,8 @@
     visible surface ([No_visible_reply]), a continuation boundary
     ([Continuation_checkpoint]), a stalled operation that saved nothing and
     goes back to the queue to run again from its input ([Input_restart]),
-    or a completed terminal external delivery ([Terminal_effect_settled]).
+    a completed terminal external delivery ([Terminal_effect_settled]), or a
+    stop for an approval ([Awaiting_gate_approval]).
     Consumers (lane persistence, stream terminal, direct-reply surface,
     dashboard) match on the decoded variant; control state is never
     synthesized into assistant prose.
@@ -15,15 +16,12 @@
     status per attempt piles up under the same message. The answer, or the
     operation's failure once its restarts run out, is what reaches them.
 
-    No turn produces [Awaiting_gate_approval]. A Gate deferral used to end
-    the turn and that ending was this outcome; the deferral now parks the call and lets the turn keep
-    running, so a parked call is said on an approval lifecycle row
-    ({!Keeper_approval_lifecycle.Approval_requested}) instead. The variant stays
-    because chat lanes written before that change carry its label on
-    disk and the store is append-only. {!of_label} is the only way back
-    in, and both of its callers reject an unknown label rather than
-    skipping the row, so dropping the variant would turn those rows into
-    decode failures rather than retiring them. *)
+    [Awaiting_gate_approval] is the end of a run whose request waits for an
+    approval. A tool call that needs one is parked and the run goes on, so the
+    Keeper has often told the person what it waits for by the time the run
+    ends. [reply] is those words, or [""] when it said nothing. They are not
+    the answer of the request: the run that resumes with the decision writes
+    that. {!Keeper_turn} produces it when it suspends the request. *)
 
 (** Re-export the same closed set as the extracted connector plan. *)
 type t = Connector_laws.turn_outcome =
@@ -70,9 +68,10 @@ val of_result_surface : response_text:string -> Runtime_agent.stop_reason -> t
     [Visible_reply].  This keeps hidden read-only/tool-only runtime turns
     from being reported as user-visible replies while preserving the
     explicit continuation checkpoint outcome for control-yield stops.
-    No stop reason maps to [Awaiting_gate_approval]; see the header for
-    why that variant is still decodable. A runtime execution-limit
-    observation does not create a MASC lifecycle gate. *)
+    No stop reason maps to [Awaiting_gate_approval]: a run ends without
+    knowing whether its request waits, and {!Keeper_turn} decides that. A
+    runtime execution-limit observation does not create a MASC lifecycle
+    gate. *)
 
 type decode_error =
   | Payload_missing

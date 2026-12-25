@@ -596,7 +596,7 @@ let check_status_outcome_replaces_the_preface ~turn_outcome kind =
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-status"; thread_id = "thread-status" }
       ; Masc.Keeper_chat_events.Text_delta {text="assistant preface that must not survive"; response=Server_text}
-      ; reply_details ~turn_outcome "assistant preface that must not survive"
+      ; reply_details ~turn_outcome ""
       ; Masc.Keeper_chat_events.Status_block { kind }
       ; Masc.Keeper_chat_events.Text_message_end
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-status" }
@@ -1747,18 +1747,15 @@ let test_uploads_resolve_at_the_keeper_boundary () =
   let status = Masc.Keeper_chat_blocks.status_kind_connector_text in
   let approval = status Masc.Keeper_chat_blocks.Awaiting_gate_approval in
   let waiting = reply_details ~turn_outcome:Outcome.Awaiting_gate_approval "" in
-  let omitted = approval ^ "\n첨부 파일은 보내지 않았습니다. 작업을 승인해도 파일은 자동으로 전송되지 않습니다." in
-  check_single_ok "an embed alone is not a withheld file"
-    (no_upload ~expected:[approval] [remote; waiting]);
   check_single_ok "private captures and incoming files are never announced"
     (no_upload ~expected:[approval] [attach Attachment_user incoming; attach Attachment_tool capture; waiting]);
   let restart = E.Agent_core_runtime_attempt_started { runtime_id = None; attempt_index = Some 1 } in
   check_single_ok "a discarded attempt cannot affect the next approval"
     (no_upload ~expected:[approval] (pending @ [restart; waiting]));
-  List.iter (fun receipt ->
+  List.iter (fun (paused, first_message, receipt) ->
     let sent = ref [] in
     let send what = sent := what :: !sent; Ok () in
-    check_single_ok "a checkpoint publishes this run's files"
+    check_single_ok "a paused run publishes this run's files"
       (run_adapter ~destination:{ base_path; keeper_name = "atlas" } ~base_url
          ~post_message:(fun ~nonce:_ ~content:_ -> fail "unexpected draft")
          ~edit_message:(fun ~message_id:_ ~content:_ -> fail "unexpected edit")
@@ -1767,14 +1764,16 @@ let test_uploads_resolve_at_the_keeper_boundary () =
          ~send_files:(fun ~reply_to_message_id:_ ~files:(first, rest) ->
            send (String.concat "," (List.map Rest.upload_filename (first :: rest))))
          ((reply_started :: pending)
-          @ [reply_details ~turn_outcome:Outcome.Continuation_checkpoint ""] @ receipt
-          @ [reply_finished]));
+          @ [paused] @ receipt @ [reply_finished]));
     check (list string) "each part arrives once"
-      [ status Masc.Keeper_chat_blocks.Continuation_checkpoint; "embed"; "result.png" ]
-      (List.rev !sent);
-    check_single_ok "one approval status explains the omission without releasing files"
-      (no_upload ~expected:[omitted] (pending @ [waiting] @ receipt)))
-    [ []; [completed_post] ];
+      [ first_message; "embed"; "result.png" ] (List.rev !sent))
+    (List.concat_map
+       (fun receipt ->
+         [ reply_details ~turn_outcome:Outcome.Continuation_checkpoint "",
+           status Masc.Keeper_chat_blocks.Continuation_checkpoint, receipt
+         ; waiting, approval, receipt
+         ; reply_details ~turn_outcome:Outcome.Awaiting_gate_approval "초안이에요.", "초안이에요.", receipt ])
+       [ []; [completed_post] ]);
   List.iter (fun notice_delivered ->
     let posts = ref [] and uploads = ref 0 in
     let lost = Rest.Network "private upload failure" in
@@ -1811,9 +1810,10 @@ let test_uploads_resolve_at_the_keeper_boundary () =
     [attach Attachment_tool image; delta; image_block; missing_voice; missing_voice; media_only]);
   check bool "two missing files despite five events" true
     (!groups = [true, 1, Connector_laws.Unshared; true, 1, Unshared]);
+  let unread = "파일 1개를 읽지 못해 올리지 못했습니다." in
   List.iter (fun event ->
-    check_single_ok "an unread file still qualifies for the approval notice"
-      (no_upload ~expected:[omitted] [event; waiting]);
+    check_single_ok "an unread file is told after the approval notice"
+      (no_upload ~expected:[approval; unread] [event; waiting]);
     check_single_ok "a discarded file error is private to its attempt"
       (no_upload ~expected:[approval] [event; restart; waiting]);
     List.iter (fun (details, expected, body) ->
@@ -1831,8 +1831,7 @@ let test_uploads_resolve_at_the_keeper_boundary () =
          | _ -> false);
       check (list (pair bool bool)) "only a delivered body has an answer receipt"
         [body, body] !receipts)
-      (let notice = "파일 1개를 읽지 못해 올리지 못했습니다." in
-       [media_only, [notice], false; reply_details "Here.", ["Here."; notice], true]))
+      [media_only, [unread], false; reply_details "Here.", ["Here."; unread], true])
     [attach Attachment_tool image; delta; missing_voice]
 ;;
 
@@ -2822,6 +2821,24 @@ let test_a_long_answer_splits_only_its_text () =
       failf "expected post, trail edit, head edit and one send, got:\n%s"
         (String.concat "\n" calls)
 
+(* The run that resumes writes the answer. These words are what the person has
+   until then. *)
+let test_words_before_an_approval_stay () =
+  let waiting = reply_details ~turn_outcome:Masc.Keeper_turn_outcome.Awaiting_gate_approval in
+  check (list string) "the draft becomes the Keeper's words"
+    [ "post: Let me draw it. "
+    ; "edit: " ^ read_trail
+    ; "edit: I drew two drafts. The image waits for approval.\n" ^ read_trail
+    ]
+    (discord_calls_of_run
+       [ said 0 "Let me draw it. "
+       ; tool_started 0 "Read"
+       ; tool_ended 0 "Read"
+       ; waiting "I drew two drafts. The image waits for approval."
+       ; Masc.Keeper_chat_events.Text_message_end
+       ; run_finished
+       ])
+
 let test_an_error_replaces_the_draft () =
   check (list string) "the draft becomes the error notice"
     [ "post: first step "; "edit: Keeper error: The Keeper turn failed." ]
@@ -2840,6 +2857,7 @@ let observed scope =
 let draft_final draft =
   match Draft.final draft with
   | Some (Masc.Keeper_chat_blocks.Connector_text text) -> "text: " ^ text
+  | Some (Masc.Keeper_chat_blocks.Connector_waiting_text text) -> "waiting: " ^ text
   | Some (Masc.Keeper_chat_blocks.Connector_status _) -> "status"
   | Some Masc.Keeper_chat_blocks.Connector_no_visible_reply -> "no reply"
   | None -> "none"
@@ -2881,13 +2899,14 @@ let test_connector_delivery_decisions () =
     let label = O.to_label outcome in
     let draft = settle preview outcome body in
     let delivery = Draft.delivery draft in
-    let answer = match projection with
-      | B.Connector_text _ -> true
-      | B.Connector_no_visible_reply | B.Connector_status _ -> false in
+    let speaks, answer = match projection with
+      | B.Connector_text _ -> true, true
+      | B.Connector_waiting_text _ -> true, false
+      | B.Connector_no_visible_reply | B.Connector_status _ -> false, false in
     check bool (label ^ " keeps the public projection") true (delivery.projection = Some projection);
     check bool (label ^ " admits just the intended files") true (delivery.media = media);
-    check bool (label ^ " selects only an answer stream") true
-      (delivery.selected_response = (if answer then Some (observed 2) else None));
+    check bool (label ^ " selects only a stream it keeps") true
+      (delivery.selected_response = (if speaks then Some (observed 2) else None));
     check bool (label ^ " rates only an answer") true
       (delivery.answer_turn = (if answer then Some turn_ref else None));
     let retry = draft |> Draft.attempt_restarted |> Draft.attempt_restarted in
@@ -2908,7 +2927,8 @@ let test_connector_delivery_decisions () =
     ; O.Input_restart, text, B.Connector_no_visible_reply, Omit_media
     ; O.Terminal_effect_settled, text, B.Connector_no_visible_reply, Omit_media
     ; O.Continuation_checkpoint, text, B.Connector_status {kind = Continuation_checkpoint}, Include_media
-    ; O.Awaiting_gate_approval, text, B.Connector_status {kind = Awaiting_gate_approval}, Omit_media ];
+    ; O.Awaiting_gate_approval, text, B.Connector_waiting_text text, Include_media
+    ; O.Awaiting_gate_approval, " \t", B.Connector_status {kind = Awaiting_gate_approval}, Include_media ];
   let server text = Draft.append_text Draft.empty ~response:Masc.Keeper_chat_events.Server_text text in
   let blank = server " \t\n" in
   check bool "a whitespace-only server stream cannot own the answer" true
@@ -2999,7 +3019,7 @@ let test_visible_reply_names_the_answer_turn_only () =
     (answers [ start; reply_details "The answer."; finish ]);
   check (list (option string)) "an answer the channel refused names none" [ None ]
     (answers ~sends:false [ start; reply_details "The answer."; finish ]);
-  check (list (option string)) "a status names none" [ None ]
+  check (list (option string)) "words before an approval name none" [ None ]
     (answers
        [ start
        ; reply_details ~turn_outcome:Masc.Keeper_turn_outcome.Awaiting_gate_approval "held"
@@ -3430,6 +3450,8 @@ let () =
             test_a_tool_only_turn_calls_discord_never
         ; test_case "a long answer splits only its text" `Quick
             test_a_long_answer_splits_only_its_text
+        ; test_case "words before an approval stay" `Quick
+            test_words_before_an_approval_stay
         ; test_case "an error replaces the draft" `Quick
             test_an_error_replaces_the_draft
         ; test_case "retirement skips the preview interval" `Quick

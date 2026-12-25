@@ -41,13 +41,6 @@ let count batch =
     | Alias _ | Omitted | Missing _ | Over_limit -> n)
     batch.entries 0
 
-let has_files batch =
-  By_id.exists (fun _ entry ->
-    match entry with
-    | File _ | Missing _ | Over_limit -> true
-    | Alias _ | Omitted -> false)
-    batch.entries
-
 (* Visit each content key at its earliest reference. A recovered clip can
    point to a hash that also occurs directly, before or after the clip.
    Removing the visited key from this traversal counts it just once. *)
@@ -415,13 +408,3 @@ let load_local_audio_clip ~batch ~base_path ~keeper_name ~message_text token =
             ; title
             ; content_type = Voice_bridge_core.clip_content_type format
             ; bytes })
-
-(* Approval authorizes the pending action, not an extra file share. No bytes
-   or attachment identifiers survive this run for an automatic replay. *)
-let status_text ~has_files kind =
-  let status = Keeper_chat_blocks.status_kind_connector_text kind in
-  match kind, has_files with
-  | Keeper_chat_blocks.Awaiting_gate_approval, true ->
-    status ^ "\n첨부 파일은 보내지 않았습니다. 작업을 승인해도 파일은 자동으로 전송되지 않습니다."
-  | Awaiting_gate_approval, false | Continuation_checkpoint, _ -> status
-;;

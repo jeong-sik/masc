@@ -988,6 +988,27 @@ let test_a_reopened_call_keeps_its_rows_and_answer () =
        [ claimed Keeper_native_call.No_native_call, Runs.Runtime_deferred, "exec-first"
        ; claimed (Keeper_native_call.Active call), Runs.Reply "the answer", "exec-reopened" ])
 
+(* The person reads what the Keeper said before each approval. The answer is a
+   row of its own, and a write that is repeated after a crash adds nothing. *)
+let test_words_before_an_approval_leave_room_for_the_answer () =
+  let module Runs = Server_keeper_operation_transcript in
+  let waiting absolute_turn content =
+    Runs.Words_before_waiting
+      { content; turn_ref = Ids.Turn_ref.make ~trace_id:"approval-wait" ~absolute_turn } in
+  let first = Runs.First_run, waiting 1 "first draft", "exec-first" in
+  let reopened =
+    Runs.run_of_claim ~pending:None ~native_call:(Keeper_native_call.Active (open_native_call ())) in
+  let restarted =
+    Runs.Restarted
+      (Keeper_semantic_execution.input_restart ~attempt:1 ~earliest_start:1. |> Result.get_ok) in
+  check (list string) "each run keeps its words and the answer is saved"
+    [ "exec-first"; "first draft"; "exec-second"; "second draft"; "exec-third"; "the answer" ]
+    (left_by_runs
+       [ first
+       ; first
+       ; reopened, waiting 2 "second draft", "exec-second"
+       ; restarted, Runs.Reply "the answer", "exec-third" ])
+
 (* The process died after a tool answered, and the next start opened the native
    call again. That run restores the call of the cut turn without its execution,
    runs one more, and a person stops it. The settlement reads the journal, which
@@ -2243,6 +2264,8 @@ let () =
             test_a_restart_writes_the_rows_of_the_calls_that_ran
         ; test_case "a request that runs again keeps its rows and its answer" `Quick
             test_a_request_that_runs_again_keeps_its_rows_and_answer
+        ; test_case "words before an approval leave room for the answer" `Quick
+            test_words_before_an_approval_leave_room_for_the_answer
         ; test_case "a reopened call keeps its rows and its answer" `Quick
             test_a_reopened_call_keeps_its_rows_and_answer
         ; test_case "a stopped reopened run writes each call once" `Quick

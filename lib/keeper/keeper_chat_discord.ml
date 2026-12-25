@@ -108,7 +108,6 @@ let edit_message ?clock ~token ~channel_id ~message_id ~content () =
 (* Reserve the closing fence in Discord's unit even for long non-ASCII
    sources. Neither the language nor the source bypasses redaction. *)
 module Rich = Keeper_chat_discord_media
-module Reply_media = Keeper_chat_reply_media
 module Rest = Discord_rest_client
 module Left_out = Keeper_chat_left_out
 
@@ -738,14 +737,14 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
         in
         let terminal_step, reply_text, media_only =
           match projection with
-          | Some (Keeper_chat_blocks.Connector_text text) ->
+          | Some (Keeper_chat_blocks.Connector_text text | Connector_waiting_text text) ->
             let content = match delivery.media with
               | Connector_laws.Omit_media -> text
               | Include_media -> Rich.project !payload ~reply_to_message_id text
             in
             deliver content, Some text, false
           | Some (Keeper_chat_blocks.Connector_status { kind }) ->
-            deliver (Reply_media.status_text ~has_files:(Rich.has_files !payload) kind), None, false
+            deliver (Keeper_chat_blocks.status_kind_connector_text kind), None, false
           | Some Keeper_chat_blocks.Connector_no_visible_reply | None ->
             (* Cleanup is operator evidence only. Never reissue a lost
                preview just to delete it after the nonce may have expired. *)

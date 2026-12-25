@@ -305,6 +305,7 @@ type media_disposition =
 
 type 'a reply_body =
 | Answer_text of 'a
+| Waiting_text of 'a
 | Show_checkpoint
 | Show_approval
 | No_body

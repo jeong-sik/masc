@@ -521,6 +521,14 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
   Alcotest.(check bool)
     "matching operation_id persists Turn 2's 'OK' cleanly"
     true (Chat_live_phase.stream_reply_already_persisted hist_turn2_ok buf_turn2_ok);
+  let waited turn_ref =
+    [ mk_msg ~id:"hist-waited" ~role:Wire_chat_history.Role_assistant ~content:"OK" ~turn_ref
+        ?provenance:(run_provenance "op-ok-2" Terminal_result) 32.0 ] in
+  let paused = { buf_turn2_ok with turn_ref = Some "trace#2" } in
+  Alcotest.(check bool) "words said before an approval are drawn once" true
+    (Chat_live_phase.stream_reply_already_persisted (waited "trace#2") paused);
+  Alcotest.(check bool) "the words of an earlier run do not hide a later one" false
+    (Chat_live_phase.stream_reply_already_persisted (waited "trace#1") paused);
 
   (* BUG-8: Now B starts executing (RUN_STARTED) and takes over chat_streams;
      a late RUN_ERROR from older A MUST NOT clobber B's active stream! *)
@@ -1157,6 +1165,67 @@ let journal_reply ~operation_id ~from result (m : Model.t) =
              { keeper = "alpha"; operation_id; from; result };
        })
 
+(* A request that waits for an approval keeps its stream open. Its words are a
+   row by then. Its tool is not, and neither is what the next run writes. *)
+let test_words_before_an_approval_leave_the_open_stream () =
+  let operation_id = Some "op-wait" and words = "The image waits for approval." in
+  let apply chunk (m : Model.t) =
+    { m with
+      fleet =
+        Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"alpha" ~request_id:"req-wait" chunk
+          m.fleet
+    }
+  in
+  let says delta =
+    Wire_chat_stream.Chunk_text_delta
+      { operation_id; delta; owner = Wire_chat_journal.Server_text }
+  in
+  let live (m : Model.t) =
+    List.find_map
+      (function
+        | Chat_transcript.Section_stream (live : Chat_transcript.stream_projection) ->
+            Some (live.show_text, live.show_tools)
+        | Chat_transcript.Section_history _
+        | Chat_transcript.Section_pending _
+        | Chat_transcript.Section_active_turn _ -> None)
+      (Chat_transcript.project_transcript ~model:m ~keeper:"alpha")
+  in
+  let m0 = in_alpha_chat (Model.initial ~auth_session:Rbac.admin_session ()) in
+  let waiting =
+    { m0 with
+      fleet =
+        Fleet_chat_stream.start_chat_stream ~keeper:"alpha" ~request_id:"req-wait" m0.fleet
+    }
+    |> apply (Wire_chat_stream.Chunk_run_started { operation_id })
+    |> apply
+         (Wire_chat_stream.Chunk_tool_start
+            { operation_id; tool_use_id = "tool-1"; provider_tool_call_id = None
+            ; stream_scope = None; tool_name = "keeper_generate_image"; args_preview = None })
+    |> apply (says words)
+    |> apply
+         (Wire_chat_stream.Chunk_reply_details
+            { operation_id; reply = words; turn_outcome = Some "external_effect_pending"
+            ; turn_ref = Some "trace#1" })
+  in
+  Alcotest.(check (option (pair bool bool))) "the stream draws words that have no row yet"
+    (Some (true, true)) (live waiting);
+  let row : Wire_chat_history.chat_message =
+    chat_row ~id:"a-wait" ~role:Wire_chat_history.Role_assistant
+      ?provenance:(run_provenance "op-wait" Terminal_result) words
+  in
+  let stored, _ =
+    history_reply ~keeper:"alpha" [ { row with turn_ref = Some "trace#1" } ] waiting
+  in
+  Alcotest.(check (option (pair bool bool))) "the row takes the words and leaves the tool"
+    (Some (false, true)) (live stored);
+  let resumed =
+    stored
+    |> apply (Wire_chat_stream.Chunk_run_started { operation_id })
+    |> apply (says "Here is the image.")
+  in
+  Alcotest.(check (option bool)) "the run that goes on draws its own words" (Some true)
+    (Option.map fst (live resumed))
+
 let test_cut_reply_reads_the_operation_journal () =
   let m0 = in_alpha_chat (Model.initial ~auth_session:Rbac.admin_session ()) in
   let history =
@@ -1170,6 +1239,10 @@ let test_cut_reply_reads_the_operation_journal () =
         ?provenance:(operation_provenance "op-done" Terminal_result) "delivered reply";
       (* A failure settled after a delivered reply is not a cut. *)
       failure_row ~id:"f-done" ~operation_id:"op-done";
+      (* The words said before the approval are already a row. *)
+      chat_row ~id:"a-waited" ~role:Wire_chat_history.Role_assistant
+        ?provenance:(run_provenance "op-waited" Terminal_result) "waiting for approval";
+      failure_row ~id:"f-waited" ~operation_id:"op-waited";
     ]
   in
   let m1, cmds1 = history_reply ~keeper:"alpha" history m0 in
@@ -1628,6 +1701,8 @@ let suites =
             `Quick test_busy_enter_queues_and_steer_cuts_only_own_request
       ; Alcotest.test_case "a settled head keeps the stream open until the run's end" `Quick
             test_settled_head_keeps_the_stream_open_until_the_run_end
+      ; Alcotest.test_case "words before an approval leave the open stream" `Quick
+            test_words_before_an_approval_leave_the_open_stream
       ; Alcotest.test_case "a cancelled run settles without an error" `Quick
             test_cancelled_run_settles_without_an_error
       ; Alcotest.test_case

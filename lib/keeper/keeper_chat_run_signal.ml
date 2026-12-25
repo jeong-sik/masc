@@ -52,10 +52,10 @@ let of_event (event : Keeper_chat_events.keeper_chat_event) =
 
 type reply_stage = Intermediate | Final_answer
 
-(* Use the selected projection before review hides its status. Only a
-   checkpoint can carry media while waiting (ConnectorLaws.reply_plan). *)
+(* Use the selected projection before review hides its status. A checkpoint
+   and an approval wait can carry media (ConnectorLaws.reply_plan). *)
 let reply_stage = function
-  | Some (Keeper_chat_blocks.Connector_status _) -> Intermediate
+  | Some (Keeper_chat_blocks.Connector_status _ | Connector_waiting_text _) -> Intermediate
   | None | Some (Keeper_chat_blocks.Connector_text _ | Connector_no_visible_reply) -> Final_answer
 
 let answer_not_sent_notice = "최종 답변을 보내지 못했습니다."
@@ -77,11 +77,9 @@ let read events =
   | Keeper_chat_events.Next event -> of_event event
 
 let visible_text (details : Keeper_chat_events.reply_details) =
-  match details.turn_outcome with
-  | Keeper_turn_outcome.Visible_reply when String.trim details.reply <> "" -> Some details.reply
-  | Keeper_turn_outcome.Visible_reply
-  | Keeper_turn_outcome.Continuation_checkpoint
-  | Keeper_turn_outcome.Input_restart
-  | Keeper_turn_outcome.Terminal_effect_settled
-  | Keeper_turn_outcome.Awaiting_gate_approval
-  | Keeper_turn_outcome.No_visible_reply -> None
+  match
+    Keeper_chat_blocks.connector_projection ~turn_outcome:details.turn_outcome
+      ~reply:(Some details.reply)
+  with
+  | Keeper_chat_blocks.Connector_text text | Connector_waiting_text text -> Some text
+  | Connector_status _ | Connector_no_visible_reply -> None

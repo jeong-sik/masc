@@ -134,6 +134,10 @@ val accepted_input_operation : chat_message -> string option
 
 val terminal_operation : chat_message -> string option
 
+val waiting_words_operation : chat_message -> string option
+(** The operation whose Keeper said the row's words before it stopped for an
+    approval. The operation goes on, so its answer has a row of its own. *)
+
 val tool_operation : chat_message -> string option
 (** Operation identity from the persisted delivery key, slot and row role. *)
 

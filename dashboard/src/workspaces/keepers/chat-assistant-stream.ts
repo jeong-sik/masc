@@ -218,6 +218,8 @@ export function createAssistantStream(host: AssistantStreamHost, opts: {
       updateAssistant((m) => ({
         ...m,
         content: '',
+        // The turn that an earlier run named does not own what this one writes.
+        turnRef: undefined,
         thinking: undefined,
         toolCalls: undefined,
         attachments: undefined,

@@ -18,6 +18,7 @@ import {
   formatTurnLaneLabel,
   formatWaitingSourceLabel,
   groupTranscriptEntries,
+  hasSettledOperation,
   mergeLatestHistoryPage,
   parseChatMessageBlocks,
   shouldRenderChatEntry,
@@ -34,10 +35,11 @@ import {
   parseKeeperLiveObserverEvent,
   streamKeeperChat,
 } from './keepers-api'
+import { createAssistantStream } from './chat-assistant-stream'
 import { screenShortSide, viewportHeight, viewportWidth } from '../../shell/shell-state'
 import { KeeperChatTab } from './keeper-chat-tab'
 import { previewForObservedTurn, retainTurnPreview, type ReceivedTurnPreview } from './chat-turn-progress'
-import type { KeeperActiveTurn, KeeperRosterItem } from './types'
+import type { ChatTranscriptEntry, KeeperActiveTurn, KeeperRosterItem } from './types'
 
 describe('owner-scoped turn progress', () => {
   const sample = (ownerKey: string, revision: number, receivedAt: number): ReceivedTurnPreview => ({
@@ -1341,6 +1343,65 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       new Set(['op-ext-1']),
     )
     expect(reconciled.map((m) => m.id)).toEqual(['m1', 'tool-ext-1', 'obs-asst-op-tui-10'])
+  })
+
+  it('draws the words said before an approval once and leaves the request open', () => {
+    const image = `/api/v1/media/${'a'.repeat(64)}`
+    const live = (turnRef: string) => ({
+      id: 'live-op-wait',
+      role: 'assistant' as const,
+      operationId: 'op-wait',
+      content: 'The image waits for approval.',
+      ts: 101,
+      turnRef,
+      deliveryState: 'Delivered' as const,
+    })
+    const waited = decodeHistoryRow({
+      id: 'a-wait',
+      role: 'assistant',
+      content: 'The image waits for approval.',
+      ts: 102,
+      turn_ref: 'trace#4',
+      delivery_key: { kind: 'operation_native', operation_id: 'op-wait', continuation_id: 'run-1' },
+      transcript_slot: { kind: 'terminal_result' },
+      blocks: [{ t: 'image', src: image }],
+    })!
+    expect(mergeLatestHistoryPage([live('trace#4')], [waited]).map((m) => m.id)).toEqual(['a-wait'])
+    expect(mergeLatestHistoryPage([live('trace#5')], [waited]).map((m) => m.id)).toEqual(['a-wait', 'live-op-wait'])
+    expect(hasSettledOperation([waited], 'op-wait')).toBe(false)
+
+    // The request is open while it waits, and the run that goes on writes in the same bubble.
+    let entries: readonly ChatTranscriptEntry[] = [{
+      ...live('trace#4'),
+      deliveryState: 'Streaming',
+      retainedImages: [{ path: image, workspaceEpoch: 0 }],
+    }]
+    const update = (change: (cur: ChatTranscriptEntry) => ChatTranscriptEntry) => {
+      entries = entries.map((m) => (m.id === 'live-op-wait' ? change(m) : m))
+    }
+    const stream = createAssistantStream({
+      ownership: undefined,
+      updateEntry: () => {},
+      setControlToken: () => {},
+      expansion: { currentPrefs: () => DEFAULT_CHAT_BLOCK_PREFS, currentCards: () => ({}), setCard: () => {}, openGroup: () => {} },
+      toolResults: { current: () => ({}), request: async () => {} },
+    }, {
+      assistantId: 'live-op-wait',
+      userId: 'user-op-wait',
+      initialAcceptedByServer: true,
+      updateAssistant: update,
+      updateExistingAssistant: update,
+    })
+    const drawn = () => entries.map((m) => [m.id, m.content])
+    const imagesDrawn = () => entries.flatMap((m) => (m.retainedImages ?? []).map((shown) => [m.id, shown.path]))
+    entries = mergeLatestHistoryPage(entries, [waited])
+    expect(drawn()).toEqual([['a-wait', 'The image waits for approval.'], ['live-op-wait', '']])
+    expect(imagesDrawn()).toEqual([['a-wait', image]])
+    stream.callbacks.onAttemptStarted?.(null)
+    stream.callbacks.onTextDelta?.('Here is the image.')
+    stream.flushAndCancel()
+    entries = mergeLatestHistoryPage(entries, [waited])
+    expect(drawn()).toEqual([['a-wait', 'The image waits for approval.'], ['live-op-wait', 'Here is the image.']])
   })
 
   it('renders grouped tool activity, accessible delegate jump outside summary, live autonomous preview card, and waiting inventory strip', async () => {

@@ -16,10 +16,6 @@ val empty : batch
 val count : batch -> int
 (** Number of readable files ready to send. *)
 
-val has_files : batch -> bool
-(** Include unavailable attachments when explaining an approval wait.
-    Deliberately excluded references alone do not warrant a notice. *)
-
 type masking_failure = private { count : int; detail : string }
 type preparation = (item list, masking_failure) result
 
@@ -57,7 +53,3 @@ val reply_attachment :
   batch:batch -> base_path:string -> keeper_name:string -> title:string option -> string -> resolution
 val load_local_audio_clip :
   batch:batch -> base_path:string -> keeper_name:string -> message_text:string -> string -> resolution
-
-val status_text : has_files:bool -> Keeper_chat_blocks.status_kind -> string
-(** An approval wait explains files withheld or unavailable this attempt.
-    Includes no names, URLs or private approval details. *)

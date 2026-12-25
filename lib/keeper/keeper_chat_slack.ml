@@ -1123,12 +1123,14 @@ let adapter_loop_with_transport
     stream := Keeper_chat_slack_stream.Open { ts; Keeper_chat_slack_stream.card_ids = List.map Keeper_chat_slack_stream.card_id recarried
                    ; Keeper_chat_slack_stream.has_plan = Option.is_some plan_phase; plan_phase; text_state }
   in
+  (* What the plan says once the turn's last message is out. *)
+  let terminal_plan_phase () =
+    if !awaiting_approval then Keeper_chat_slack_stream.Plan_awaiting_approval else Keeper_chat_slack_stream.Plan_completed
+  in
   (* A reply with no text: a status, or the links and media the turn made. *)
   let deliver_blocks ~blocks =
     if Keeper_chat_slack_stream.stream_has_markdown !stream then discard_stream_for_replacement ();
-    let target_phase =
-      if !awaiting_approval then Keeper_chat_slack_stream.Plan_awaiting_approval else Keeper_chat_slack_stream.Plan_completed
-    in
+    let target_phase = terminal_plan_phase () in
     match stream_transport, !stream with
     | Some transport, Keeper_chat_slack_stream.Open { Keeper_chat_slack_stream.ts; card_ids; has_plan; plan_phase; Keeper_chat_slack_stream.text_state = _ } ->
       let chunks = terminal_plan_chunks ~has_plan ~plan_phase ~target_phase in
@@ -1245,10 +1247,11 @@ let adapter_loop_with_transport
           match recarried with
           | [] -> Keeper_chat_slack_stream.text_chunks target_wire, None
           | _ :: _ ->
-            ( Slack_chat_stream.Plan_update { title = Keeper_chat_slack_stream.plan_title Keeper_chat_slack_stream.Plan_completed }
+            let phase = terminal_plan_phase () in
+            ( Slack_chat_stream.Plan_update { title = Keeper_chat_slack_stream.plan_title phase }
               :: Keeper_chat_slack_stream.task_chunks recarried
               @ Keeper_chat_slack_stream.text_chunks target_wire
-            , Some Keeper_chat_slack_stream.Plan_completed )
+            , Some phase )
         in
         match start_chunks with
         | [] -> Keeper_chat_slack_stream.Head_not_sent Keeper_chat_slack_stream.No_stream
@@ -1277,7 +1280,7 @@ let adapter_loop_with_transport
       in
       let finish_existing transport ~ts ~card_ids ~has_plan ~plan_phase ~text_state =
         let plan_chunks =
-          terminal_plan_chunks ~has_plan ~plan_phase ~target_phase:Keeper_chat_slack_stream.Plan_completed
+          terminal_plan_chunks ~has_plan ~plan_phase ~target_phase:(terminal_plan_phase ())
         in
         match text_state with
         | Keeper_chat_slack_stream.No_text ->
@@ -1535,7 +1538,8 @@ let adapter_loop_with_transport
         (* Approval waits can also end on cancellation or a closed bus. *)
         awaiting_approval :=
           (match settled.projection with
-           | Some (Keeper_chat_blocks.Connector_status { kind = Awaiting_gate_approval }) -> true
+           | Some (Keeper_chat_blocks.Connector_waiting_text _
+                  | Connector_status { kind = Awaiting_gate_approval }) -> true
            | None | Some (Connector_text _ | Connector_no_visible_reply
                         | Connector_status { kind = Continuation_checkpoint }) -> false);
         loop ()
@@ -1547,12 +1551,13 @@ let adapter_loop_with_transport
            can still carry files that only this attempt knows about. *)
         let projection =
           match final.projection with
-          | Some (Keeper_chat_blocks.Connector_status _ | Connector_text _)
+          | Some (Keeper_chat_blocks.Connector_status _ | Connector_text _ | Connector_waiting_text _)
             when reviewing && Option.is_none final.answer_turn -> None
           | Some (Connector_text text) -> Some (Keeper_chat_blocks.Connector_text (Keeper_chat_slack_text.redact text))
+          | Some (Connector_waiting_text text) ->
+            Some (Keeper_chat_blocks.Connector_waiting_text (Keeper_chat_slack_text.redact text))
           | Some (Connector_status _ | Connector_no_visible_reply) | None -> final.projection
         in
-        let has_files = Reply_media.has_files !acc_media in
         let selected_blocks =
           match final.media with
           | Connector_laws.Omit_media ->
@@ -1574,7 +1579,7 @@ let adapter_loop_with_transport
           | None -> Ok ()
           | Some review ->
             let text = match projection with
-              | Some (Keeper_chat_blocks.Connector_text text) -> text
+              | Some (Keeper_chat_blocks.Connector_text text | Connector_waiting_text text) -> text
               | None | Some (Connector_status _ | Connector_no_visible_reply) -> ""
             in
             let items, unprepared =
@@ -1601,7 +1606,7 @@ let adapter_loop_with_transport
         let event_blocks = List.map (fun block -> block.Keeper_chat_slack_blocks.wire) selected_blocks in
         let upload preview =
           (match projection, event_blocks with
-           | Some (Keeper_chat_blocks.Connector_text _ | Connector_status _), _
+           | Some (Keeper_chat_blocks.Connector_text _ | Connector_waiting_text _ | Connector_status _), _
            | (Some Connector_no_visible_reply | None), _ :: _ -> arm_reply preview
            | (Some Connector_no_visible_reply | None), [] -> ());
           match final.media with
@@ -1609,7 +1614,7 @@ let adapter_loop_with_transport
           | Include_media ->
             let required = match projection with
               | None | Some Keeper_chat_blocks.Connector_no_visible_reply -> true
-              | Some (Connector_text _ | Connector_status _) -> false in
+              | Some (Connector_text _ | Connector_waiting_text _ | Connector_status _) -> false in
             flush_pending_media ~prepared ~refusals ~required ~preview ~before_send
         in
         let result, receipt =
@@ -1635,11 +1640,16 @@ let adapter_loop_with_transport
             deliver_reply ~reply ~event_blocks ~feedback ~answer:final.answer_turn
               ~selected:final.prefix_response
               ~upload:(fun preview -> ignore (upload preview : bool)), `Text
+          | Ok (), Some (Keeper_chat_blocks.Connector_waiting_text words) ->
+            (* The request is still open, so there is nothing to rate yet. *)
+            deliver_reply ~reply:words ~event_blocks ~feedback:[] ~answer:None
+              ~selected:final.prefix_response
+              ~upload:(fun preview -> ignore (upload preview : bool)), `Text
           | Ok (), Some (Keeper_chat_blocks.Connector_status status) ->
             (* The status stands in for the turn's text as a block of its
                own. *)
             ignore (upload Connector_laws.No_evidence : bool);
-            deliver_blocks ~blocks:(event_blocks @ [ Keeper_chat_slack_blocks.status_block_json ~has_files status ]), `Status
+            deliver_blocks ~blocks:(event_blocks @ [ Keeper_chat_slack_blocks.status_block_json status ]), `Status
           | Ok (), (Some Keeper_chat_blocks.Connector_no_visible_reply | None) ->
             let uploaded_media = upload Connector_laws.No_evidence in
             (match event_blocks, uploaded_media, !media_error with
@@ -1688,7 +1698,7 @@ let adapter_loop_with_transport
         let result, files_only =
           match projection with
           | Some Keeper_chat_blocks.Connector_no_visible_reply | None -> delivery, true
-          | Some (Connector_text _ | Connector_status _) -> result, false
+          | Some (Connector_text _ | Connector_waiting_text _ | Connector_status _) -> result, false
         in
         (* Only text the channel received in full names the answer; a failed
            or partial send reports its result without it. *)

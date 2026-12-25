@@ -767,7 +767,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
       <div className="kn-pane-head kn-wiki-head">
         <select className="ap-select" aria-label="Wiki 보기" value=${leftView}
           onChange=${(event: SyntheticEvent) => setLeftView((event.currentTarget as HTMLSelectElement).value as WikiLeftView)}>
-          <option value="pages">Pages (${pageCount})</option>
+          <option value="pages">문서 (${pageCount})</option>
           ${canReadDiagnostics && html`<option value="lint">Lint (${wikiIndex?.lint.totalFindings ?? '—'})</option>`}
           ${canReadDiagnostics && html`<option value="log">Log</option>`}
         </select>

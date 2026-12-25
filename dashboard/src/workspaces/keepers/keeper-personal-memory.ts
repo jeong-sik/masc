@@ -294,7 +294,7 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
   const columns = useMemo<readonly DataTableColumn<PersonalMemoryFact>[]>(() => [
     {
       id: 'account',
-      header: 'Account',
+      header: '계정',
       width: '16%',
       accessor: (r) => r.account.user_id,
       cell: (r) => html`<span className="kp-wrap-text">${accountLabel(r)}</span>`,
@@ -302,7 +302,7 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
     },
     {
       id: 'conversation',
-      header: 'Conversation',
+      header: '대화',
       width: '18%',
       cell: (r) => html`<span className="kp-wrap-text">${conversationLabel(r)}</span>`,
     },
@@ -313,13 +313,13 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
     },
     {
       id: 'evidence',
-      header: 'Evidence messages',
+      header: '근거 메시지',
       width: '12%',
       cell: (r) => html`<span className="kp-wrap-text">${r.evidence_message_ids.join(', ')}</span>`,
     },
     {
       id: 'last_seen',
-      header: 'Last seen',
+      header: '마지막 확인',
       width: '6.5rem',
       cell: (r) => html`<${FactSeen} seenAt=${r.last_seen} firstSeenAt=${r.first_seen} />`,
       sortable: true,
@@ -374,7 +374,7 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
       <div className="kp-card-head">
         <h3>Personal Facts</h3>
         ${read.received && data?.present && html`
-          <span className="kp-pill" data-tone="info">rev ${data.revision} · ${data.facts.length} facts</span>
+          <span className="kp-pill" data-tone="info">rev ${data.revision} · ${data.facts.length}건</span>
         `}
         ${!recovery && html`<${RefreshButton} targetLabel="개인 기억" onRefresh=${refreshList} />`}
       </div>
@@ -413,7 +413,7 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
               caption="Keeper Personal Memory Facts"
             />
           `
-        : html`<div className="kp-empty">Memory 스냅샷 없음 (present: false)</div>`)}
+        : html`<div className="kp-empty">기억이 없습니다</div>`)}
       ${!recovery && read.received && postcardId && !facts.some(fact => fact.memory_id === postcardId) && html`
         <p role="status">이 엽서에 연결된 기억을 현재 목록에서 찾을 수 없습니다.</p>
       `}

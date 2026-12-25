@@ -641,7 +641,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
             <span className="kst-status-dot" aria-hidden="true" />
             <span>${statusMeta.label}</span>
           </span>
-          <h3 className="kst-title">Live Sandbox Terminal</h3>
+          <h3 className="kst-title">실시간 출력</h3>
           ${effectiveBackend && html`
             <span className="kst-badge mono" data-testid="kst-backend-badge">sandbox: ${effectiveBackend}</span>
           `}

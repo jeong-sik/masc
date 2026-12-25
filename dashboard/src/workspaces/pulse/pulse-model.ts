@@ -132,8 +132,10 @@ export function isKeeperFailing(keeper: PulseKeeperRow): boolean {
   return keeper.attention.state === 'blocked'
 }
 
+const HERO_LABELS = { keepers: '실행 중인 Keeper', tasks: '24시간 동안 끝낸 Task', turns: '24시간 동안 돈 턴' } as const
+
 /**
- * Builds the Hero Strip for `1 Pulse`: Active Keepers, Tasks and Turns. The
+ * Builds the Hero Strip for `1 Pulse`: Keepers, Tasks and turns. The
  * runtime accounts and the day's cost are the Quotas line under it (RFC
  * quotas D10).
  */
@@ -144,7 +146,7 @@ export function buildPulseKpis(params: {
 }): readonly PulseKpiCard[] {
   const { shell, keepers, costs } = params
 
-  // 1. Active Keepers
+  // 1. Keepers that run
   let activeKpi: PulseKpiCard
   if (keepers.kind === 'value') {
     const total = keepers.data.length
@@ -170,7 +172,7 @@ export function buildPulseKpis(params: {
     if (keepers.refreshError) subParts.unshift(RETAINED_VALUE_NOTE)
     activeKpi = {
       id: 'active_keepers',
-      label: 'Active Keepers',
+      label: HERO_LABELS.keepers,
       value: observedValue(`${active} / ${denom}`),
       exactTooltip: `실행 중 ${active} · 전체 ${total}${configured !== null ? ` · 설정 ${configured}` : ''}${failing > 0 ? ` · 주의 ${failing}` : ''}${resting > 0 ? ` · 모델 휴식 ${resting}` : ''}`,
       secondary: subParts.join(' · '),
@@ -180,7 +182,7 @@ export function buildPulseKpis(params: {
   } else if (keepers.kind === 'loading') {
     activeKpi = {
       id: 'active_keepers',
-      label: 'Active Keepers',
+      label: HERO_LABELS.keepers,
       value: observedLoading(),
       exactTooltip: null,
       secondary: null,
@@ -190,7 +192,7 @@ export function buildPulseKpis(params: {
   } else {
     activeKpi = {
       id: 'active_keepers',
-      label: 'Active Keepers',
+      label: HERO_LABELS.keepers,
       value: keepers.kind === 'failed' ? keepers : observedAbsent(),
       exactTooltip: null,
       secondary: null,
@@ -207,7 +209,7 @@ export function buildPulseKpis(params: {
     if (done === null && awaiting === null) {
       tasksKpi = {
         id: 'tasks_24h',
-        label: 'Tasks Done / Verify',
+        label: HERO_LABELS.tasks,
         value: observedUnreported(),
         exactTooltip: null,
         secondary: null,
@@ -223,7 +225,7 @@ export function buildPulseKpis(params: {
       if (rejected > 0) secParts.push(`거절 ${rejected}`)
       tasksKpi = {
         id: 'tasks_24h',
-        label: 'Tasks Done/24h & Verify',
+        label: HERO_LABELS.tasks,
         value: doneFmt !== null ? observedValue(doneFmt.short) : observedUnreported(),
         exactTooltip: doneFmt !== null
           ? `24h 완료 ${doneFmt.exact}건${awaitFmt ? ` · 검증 대기 ${awaitFmt.exact}건` : ''}${rejected > 0 ? ` · 24h 거절 ${rejected}건` : ''}`
@@ -236,7 +238,7 @@ export function buildPulseKpis(params: {
   } else if (shell.kind === 'loading') {
     tasksKpi = {
       id: 'tasks_24h',
-      label: 'Tasks Done/24h & Verify',
+      label: HERO_LABELS.tasks,
       value: observedLoading(),
       exactTooltip: null,
       secondary: null,
@@ -246,7 +248,7 @@ export function buildPulseKpis(params: {
   } else {
     tasksKpi = {
       id: 'tasks_24h',
-      label: 'Tasks Done/24h & Verify',
+      label: HERO_LABELS.tasks,
       value: shell.kind === 'failed' ? shell : observedAbsent(),
       exactTooltip: null,
       secondary: null,
@@ -290,7 +292,7 @@ export function buildPulseKpis(params: {
   const turnsKpi: PulseKpiCard = turnsTotal === null && (shell.kind === 'loading' || keepers.kind === 'loading')
     ? {
         id: 'turns_24h',
-        label: 'Turns / 24h',
+        label: HERO_LABELS.turns,
         value: observedLoading(),
         exactTooltip: null,
         secondary: null,
@@ -300,7 +302,7 @@ export function buildPulseKpis(params: {
     : turnsTotal === null && shell.kind === 'failed' && keepers.kind === 'failed'
       ? {
           id: 'turns_24h',
-          label: 'Turns / 24h',
+          label: HERO_LABELS.turns,
           value: observedFailed(shell.error),
           exactTooltip: shell.error.message,
           secondary: '조회 실패',
@@ -310,7 +312,7 @@ export function buildPulseKpis(params: {
     : turnsTotal === null
       ? {
           id: 'turns_24h',
-          label: 'Turns / 24h',
+          label: HERO_LABELS.turns,
           value: observedAbsent(),
           exactTooltip: null,
           secondary: null,
@@ -327,7 +329,7 @@ export function buildPulseKpis(params: {
           ].join('')
           return {
             id: 'turns_24h',
-            label: 'Turns / 24h',
+            label: HERO_LABELS.turns,
             value: observedValue(turnsFmt.short),
             exactTooltip: `24h 턴 ${turnsFmt.exact}${tokFmt ? ` · 24h 토큰 ${tokFmt.exact}${tokNote}` : ''}`,
             secondary: tokFmt ? `${tokFmt.short} tokens${tokNote}`

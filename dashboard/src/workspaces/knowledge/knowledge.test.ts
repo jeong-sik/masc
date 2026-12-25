@@ -1702,7 +1702,7 @@ describe('workspaces/knowledge', () => {
 
     // Active Conflicts tab shows side-by-side claims + honest read-only notice
     const conflictsTab = [...container.querySelectorAll('button[role="tab"]')].find((b) =>
-      b.textContent?.includes('Active Conflicts'),
+      b.textContent?.includes('충돌'),
     ) as HTMLButtonElement
     conflictsTab.click()
     await flushUi(2)
@@ -2451,7 +2451,7 @@ describe('workspaces/knowledge', () => {
     await flushUi()
     expect(periodButtons()).toEqual([])
     const diffTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-      .find((b) => b.textContent?.includes('Temporal Diff'))!
+      .find((b) => b.textContent?.includes('바뀐 기억'))!
     diffTab.click()
     await flushUi()
     const diffEntry = container.querySelector<HTMLDetailsElement>('[data-testid="memory-diff-entry"]')

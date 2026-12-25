@@ -183,10 +183,10 @@ function Wardrobe({ route, keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleT
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
 
   const eventColumns = useMemo<readonly DataTableColumn<CandleLedgerEventRow>[]>(() => [
-    { id: 'seq', header: 'Seq', accessor: (r) => r.seq, numeric: true, sortable: true },
-    { id: 'kind', header: 'Kind', accessor: (r) => r.kind, sortable: true },
-    { id: 'summary', header: 'Detail', accessor: (r) => r.summary || '없음' },
-    { id: 'at', header: 'Time', accessor: (r) => r.at_rfc3339 || String(r.at_unix) },
+    { id: 'seq', header: '순서', accessor: (r) => r.seq, numeric: true, sortable: true },
+    { id: 'kind', header: '종류', accessor: (r) => r.kind, sortable: true },
+    { id: 'summary', header: '내용', accessor: (r) => r.summary || '없음' },
+    { id: 'at', header: '시각', accessor: (r) => r.at_rfc3339 || String(r.at_unix) },
   ], [])
 
   const balanceDisplay = formatObserved(formatMilliCandleObserved(wallet?.balance_milli ?? ledger?.balance?.balance_milli))
@@ -199,7 +199,7 @@ function Wardrobe({ route, keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleT
   return html`
     <div className="kp-scroll-pane" data-keeper-tab="portrait-candle">
       <div className="kp-card-head">
-        <h3>Portrait & Candle · ${keeper.name}</h3>
+        <h3>초상화 · Candle</h3>
         <${RefreshButton} reading=${loading} onRefresh=${() => { setSceneRefresh(value => value + 1); return loadAll() }} />
       </div>
 
@@ -436,7 +436,7 @@ function Wardrobe({ route, keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleT
       <!-- Candle Personal History -->
       <section className="kp-card" aria-label="Candle 원장 이력">
         <div className="kp-card-head">
-          <h3>Candle Ledger History (${ledger?.recent_events.length ?? 0})</h3>
+          <h3>Candle 기록 (${ledger?.recent_events.length ?? 0})</h3>
         </div>
         <${DataTable}
           data=${ledger?.recent_events ?? []}
@@ -444,7 +444,7 @@ function Wardrobe({ route, keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleT
           getRowId=${(r: CandleLedgerEventRow) => String(r.seq)}
           maxHeight=${260}
           emptyLabel="Candle 원장 이벤트 없음"
-          caption="Keeper Candle Ledger History"
+          caption="Candle 기록"
         />
       </section>
     </div>

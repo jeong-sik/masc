@@ -225,7 +225,6 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
                       <details className="ap-disclosure kst-sandbox-details" data-testid="keeper-sandbox-details-disclosure">
                         <summary className="ap-disclosure-trigger">
                           <span>샌드박스 세부 동작</span>
-                          <span className="mono kst-host-logs-hint">${sandbox.backend} · ${sandbox.probe_kind}</span>
                         </summary>
                         <div className="ap-disclosure-body">
                           <div className="kp-pill-row">
@@ -233,7 +232,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
                               type="button"
                               className="btn-ghost"
                               onClick=${() => props.onInspect({
-                                title: `Sandbox · ${keeperName}`,
+                                title: `샌드박스 · ${keeperName}`,
                                 subtitle: sandbox.backend,
                                 kind: 'sandbox',
                                 data: sandbox.summary,
@@ -408,15 +407,15 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
         <${KeeperReadNotice} label="도구 호출 통계" read=${statsRead} />
         <${RetainedNotice} observation=${toolStats?.retained} />
         ${statsWarning && html`<p className="kp-roster-sub" role="status">${statsWarning}</p>`}
-        ${statsRead.received && !statsLimited && toolStats?.tools.length === 0 && html`<div className="kp-empty">24h 도구 통계 없음</div>`}
+        ${statsRead.received && !statsLimited && toolStats?.tools.length === 0 && html`<div className="kp-empty">24시간 동안 부른 도구가 없습니다</div>`}
         ${toolStats && toolStats.tools.length > 0 && html`
               <div className="kp-grid-4">
                 ${toolStats.tools.slice(0, 8).map((st) => html`
                   <div key=${st.name} className="kp-kv-box">
                     <span className="kp-kv-k kst-tool-stat-key" title=${st.name}>${st.name}</span>
-                    <span className="kp-kv-v">${st.call_count} calls</span>
+                    <span className="kp-kv-v">${st.call_count}회</span>
                     <span className="kp-roster-sub">
-                      ok ${st.success_count} · fail ${st.failure_count} · p95 ${Math.round(st.p95_duration_ms)}ms
+                      성공 ${st.success_count} · 실패 ${st.failure_count} · p95 ${Math.round(st.p95_duration_ms)}ms
                     </span>
                   </div>
                 `)}
@@ -465,11 +464,11 @@ function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName
   const { data: toolCalls } = callsRead
 
   const toolCallColumns = useMemo<readonly DataTableColumn<KeeperToolCallEntry>[]>(() => [
-    { id: 'tool', header: 'Tool', width: '16rem', accessor: (r) => r.tool, sortable: true },
-    { id: 'kind', header: 'Kind', width: '5.5rem', accessor: (r) => r.record_kind },
+    { id: 'tool', header: '도구', width: '16rem', accessor: (r) => r.tool, sortable: true },
+    { id: 'kind', header: '종류', width: '5.5rem', accessor: (r) => r.record_kind },
     {
       id: 'outcome',
-      header: 'Outcome',
+      header: '결과',
       width: '7rem',
       cell: (r) => html`
         <span className="kp-pill" data-tone=${recordedToolOutcomeTone(r.outcome)}>
@@ -479,13 +478,13 @@ function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName
     },
     {
       id: 'duration',
-      header: 'Duration (ms)',
+      header: '걸린 시간 (ms)',
       width: '8rem',
       accessor: (r) => Math.round(r.duration_ms),
       numeric: true,
       sortable: true,
     },
-    { id: 'turn', header: 'Turn', width: '4.5rem', accessor: (r) => r.turn ?? null, numeric: true },
+    { id: 'turn', header: '턴', width: '4.5rem', accessor: (r) => r.turn ?? null, numeric: true },
   ], [])
 
   const callsWarning = toolSourceWarning(toolCalls)

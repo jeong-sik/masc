@@ -1324,13 +1324,13 @@ export function InboxTab(props: WorkspaceViewProps) {
         summary_attempt_disposition: item.disposition,
       })
       if (!isEpochCurrent(epoch)) return
-      setFeedback({ kind: 'ok', message: `Gate ${item.id} Auto-Judge 재시도를 요청했습니다.` })
+      setFeedback({ kind: 'ok', message: `Gate ${item.id} 판정을 다시 부탁했습니다.` })
       await loadInbox('manual', ['channel_gate'])
     } catch (err) {
       if (!isEpochCurrent(epoch)) return
       setFeedback({
         kind: 'err',
-        message: `Auto-Judge 재시도 실패: ${err instanceof Error ? err.message : String(err)}`,
+        message: `판정을 다시 부탁하지 못함: ${err instanceof Error ? err.message : String(err)}`,
       })
     } finally {
       if (isEpochCurrent(epoch)) setBusy(false)
@@ -1519,7 +1519,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       sortable: true,
     },
     { id: 'keeper', header: 'Keeper', cell: (r) => html`<${KeeperBadge} id=${r.keeper} />` },
-    { id: 'tool', header: 'Tool', accessor: (r) => r.toolName },
+    { id: 'tool', header: '도구', accessor: (r) => r.toolName },
     {
       id: 'decision',
       header: '판정',

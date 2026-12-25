@@ -4614,7 +4614,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(calls.textContent).toContain('retained-call')
     } else {
       expect(stats.textContent).not.toContain('0 calls')
-      expect(stats.textContent).not.toContain('24h 도구 통계 없음')
+      expect(stats.textContent).not.toContain('24시간 동안 부른 도구가 없습니다')
       expect(calls.textContent).not.toContain('Tool Calls (0)')
       expect(calls.textContent).not.toContain('도구 호출 기록 없음')
     }
@@ -4635,7 +4635,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const stats = view.getByRole('region', { name: '도구 호출 통계' })
     expect(stats.textContent).toContain('refresh interrupted')
     expect(stats.textContent).not.toContain('0 calls')
-    expect(stats.textContent).not.toContain('24h 도구 통계 없음')
+    expect(stats.textContent).not.toContain('24시간 동안 부른 도구가 없습니다')
   })
 
   it('does not turn recovered tool coverage gaps into a current failure', async () => {
@@ -4690,7 +4690,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const open = () => render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} />`)
     let view = open()
     fireEvent.click(view.getByRole('button', { name: '자세히 보기' }))
-    fireEvent.click(await view.findByRole('button', { name: 'Retract 선택' }))
+    fireEvent.click(await view.findByRole('button', { name: '철회 선택' }))
     const submit = () => view.getByRole('button', { name: 'Fact 철회' }) as HTMLButtonElement
     fireEvent.click(submit())
     await waitFor(() => expect(writes).toBe(1))
@@ -4698,7 +4698,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       view.unmount()
       view = open()
       fireEvent.click(view.getByRole('button', { name: '자세히 보기' }))
-      expect((await view.findByRole('button', { name: 'Retract 선택' }) as HTMLButtonElement).disabled).toBe(true)
+      expect((await view.findByRole('button', { name: '철회 선택' }) as HTMLButtonElement).disabled).toBe(true)
       const tools = view.getByTestId('memory-tools-disclosure') as HTMLDetailsElement
       tools.open = true
       fireEvent(tools, new Event('toggle'))
@@ -4765,7 +4765,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await view.findByRole('heading', { name: 'Memory Journal (0)' })
     expect(factReads).toBe(1)
 
-    fireEvent.click(view.getByRole('button', { name: 'Retract 선택' }))
+    fireEvent.click(view.getByRole('button', { name: '철회 선택' }))
     fireEvent.click(view.getByRole('button', { name: 'Fact 철회' }))
     expect((view.getByRole('button', { name: '철회 요청 중…' }) as HTMLButtonElement).disabled).toBe(true)
     expect(retractions[0]?.retractions).toEqual([{ memory_id: 'fact-A', reason: 'operator_cleanup' }])

@@ -130,7 +130,7 @@ describe('Keeper memory fact tables', () => {
     const { view, table } = await openTab('Ordinary Memory Facts')
 
     expect(cells(table, 'Claim').map((cell) => cell.textContent?.trim())).toEqual(['seen last', 'seen between', 'seen first'])
-    expect(table.querySelector('th[aria-sort="descending"]')?.textContent).toContain('Last seen')
+    expect(table.querySelector('th[aria-sort="descending"]')?.textContent).toContain('마지막 확인')
     expect(await view.findByText('archived 0 · observations 0')).toBeTruthy()
   })
 
@@ -248,7 +248,7 @@ describe('Keeper memory fact tables', () => {
     await waitFor(() => expect(table.querySelectorAll('.kp-mem-claim[data-open="true"]')).toHaveLength(1))
     const opened = table.querySelector('.kp-mem-claim[data-open="true"]')
     expect(opened?.textContent).toContain('first')
-    expect(table.querySelector('th[aria-sort="descending"]')?.textContent).toContain('First seen')
+    expect(table.querySelector('th[aria-sort="descending"]')?.textContent).toContain('처음 적음')
   })
 
   it('keeps a row with its fact when a search leaves fewer rows', async () => {

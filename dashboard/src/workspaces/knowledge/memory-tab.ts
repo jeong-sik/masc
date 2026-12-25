@@ -141,9 +141,9 @@ function rememberRelationRevision(event: WorldMemoryChronicleEvent): WorldMemory
 const EMPTY_WORLD_EDGES: readonly WorldMemoryEdge[] = []
 
 const MEMORY_FLOW_SERIES: readonly UPlotSeriesSpec[] = [
-  { label: 'Added ▲', colorToken: '--ok-fg', width: 1.75, fillAlpha: 0.14 },
-  { label: 'Retracted ▼', colorToken: '--err-fg', width: 1.75, fillAlpha: 0.12 },
-  { label: 'Net Total', colorToken: '--info-fg', width: 2.0 },
+  { label: '추가 ▲', colorToken: '--ok-fg', width: 1.75, fillAlpha: 0.14 },
+  { label: '철회 ▼', colorToken: '--err-fg', width: 1.75, fillAlpha: 0.12 },
+  { label: '전체', colorToken: '--info-fg', width: 2.0 },
 ]
 
 const WORLD_KEY = 'kn:memory:world'
@@ -558,10 +558,7 @@ function mapWorldMemoryData(
     world: {
       ledgerState,
       claimsCount: claims.length,
-      factsCount: claims.length,
-      classifiedCount: ledgerState === 'available' ? claims.length : null,
       conflictsCount: activeConflicts.length,
-      excludedCount: 0,
       worldMvcc,
       ...(observedRev !== null && { observedRev }),
       claims,
@@ -1269,14 +1266,14 @@ export function MemoryTab(props: WorkspaceViewProps) {
     },
     {
       id: 'stage',
-      header: 'Stage',
+      header: '단계',
       sortable: true,
       accessor: (r) => r.stage,
       cell: (r) => html`<span className="kn-badge">${r.stage}</span>`,
     },
     {
       id: 'supportCount',
-      header: 'Support',
+      header: '지지',
       numeric: true,
       sortable: true,
       sortValue: (r) => r.supportCount,
@@ -1313,7 +1310,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
     },
     {
       id: 'state',
-      header: 'Writer State',
+      header: '상태',
       sortable: true,
       accessor: (r) => r.state,
       cell: (r) => {
@@ -1331,9 +1328,9 @@ export function MemoryTab(props: WorkspaceViewProps) {
     },
     {
       id: 'snapshot',
-      header: 'Snapshot File',
+      header: '스냅샷 파일',
       cell: (r) => r.snapshotFault
-        ? html`<span className="kn-badge kn-badge--err">Fault: ${r.snapshotFault}</span>`
+        ? html`<span className="kn-badge kn-badge--err">읽기 실패: ${r.snapshotFault}</span>`
         : r.snapshotSha
           ? html`<span className="mono kn-sub-id">${r.snapshotSha.slice(0, 12)}… (${formatBytes(r.snapshotBytes)})</span>`
           : html`<span className="dtable-absent">없음</span>`,
@@ -1578,31 +1575,27 @@ export function MemoryTab(props: WorkspaceViewProps) {
               <div className="ov-kpi-v">${world.ledgerState === 'missing' ? '없음' : String(world.claimsCount)}</div>
             </div>
             <div className="ov-kpi">
-              <div className="ov-kpi-k">Facts</div>
-              <div className="ov-kpi-v">${world.ledgerState === 'missing' ? '없음' : String(world.factsCount)}</div>
-            </div>
-            <div className="ov-kpi">
-              <div className="ov-kpi-k">Active Conflicts</div>
+              <div className="ov-kpi-k">충돌</div>
               <div className=${`ov-kpi-v ${world.conflictsCount > 0 ? 'warn' : 'ok'}`}>${String(world.conflictsCount)}</div>
             </div>
           `}
           <div className="ov-kpi">
-            <div className="ov-kpi-k">Window Diff (${activeWin})</div>
+            <div className="ov-kpi-k">바뀐 기억 (${activeWin})</div>
             <div className="ov-kpi-v kn-kpi-compact">
               ${formatObserved(diffObs, diff => `+${diff.counts.added} / ~${diff.counts.updated} / -${diff.counts.retracted}`)}
             </div>
           </div>
           <div className="ov-kpi">
-            <div className="ov-kpi-k">Retrieval Heat (H/W/C/0x)</div>
+            <div className="ov-kpi-k">꺼내 쓴 정도 (최근·자주/가끔/뜸하게/안 씀)</div>
             <div className="ov-kpi-v kn-kpi-compact">
               ${formatObserved(diffObs, ({ retrievalHeat }) => retrievalHeat
                 ? `${retrievalHeat.hot}/${retrievalHeat.warm}/${retrievalHeat.cold}/${retrievalHeat.neverRetrieved}`
-                : 'Retrieval history unavailable')}
+                : '기록을 다 읽지 못함')}
             </div>
           </div>
           ${world?.worldMvcc && html`
             <div className="ov-kpi">
-              <div className="ov-kpi-k">MVCC Rev / Edges</div>
+              <div className="ov-kpi-k">판 번호 · 관계 수</div>
               <div className="ov-kpi-v kn-kpi-compact">
                 r${world.worldMvcc.digestRevision ?? '없음'} · ${world.worldMvcc.edgesCount}
               </div>
@@ -1613,7 +1606,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
 
       ${diffData && html`<${UPlotChart}
           id="world-memory-flow"
-          title=${`Memory Flow (Added ▲ / Retracted ▼${hasFlowTotal ? ' vs Net Total' : ''} · ${activeWin})`}
+          title=${`기억이 늘고 준 흐름 (${activeWin})`}
           subtitle=${html`<span className="mono kn-sub-id">scope=world · window=${activeWin}
             ${!hasFlowTotal && flowChartData[0].length > 0 && ' · 구간 끝 수량을 확인할 수 없어 증감만 표시합니다.'}</span>`}
           data=${flowChartData}
@@ -1630,10 +1623,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
           <div className="kn-section-head">
             <h3 className="kn-section-title">브리핑</h3>
             <div className="kn-chips">
-              <span className=${`kn-badge ${world.briefing.status === 'current' ? 'kn-badge--ok' : world.briefing.status === 'stale' ? 'kn-badge--warn' : 'kn-badge--idle'}`}>
-                ${world.briefing.status}
-              </span>
-              <span className="kn-badge">Sources: ${world.briefing.sourceIdsCount}</span>
+              <span className="kn-badge">출처 ${world.briefing.sourceIdsCount}</span>
               ${world.briefing.buildingTarget !== null && html`
                 <span className="kn-badge kn-badge--info">
                   ${world.briefing.buildingRemaining === null
@@ -1660,11 +1650,11 @@ export function MemoryTab(props: WorkspaceViewProps) {
               같은 Board 글
             </button>
             <button type="button" ...${sectionTabs.tab('conflicts')} className="btn-ghost btn-sm" onClick=${() => setSection('conflicts')}>
-              Active Conflicts <span className="kn-count">${world.activeConflicts.length}</span>
+              충돌 <span className="kn-count">${world.activeConflicts.length}</span>
             </button>
           `}
           <button type="button" ...${sectionTabs.tab('diff')} className="btn-ghost btn-sm" onClick=${() => setSection('diff')}>
-            Temporal Diff (${activeWin})
+            바뀐 기억 (${activeWin})
           </button>
           ${world && html`<button type="button" ...${sectionTabs.tab('writers')} className="btn-ghost btn-sm" onClick=${() => setSection('writers')}>
             Librarian Writers <span className="kn-count">${world.writers.length}</span>
@@ -1734,7 +1724,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
                           <div className="kn-row-meta mono">
                             <span>sha:${cc.claimSha256.slice(0, 10)}</span>
                             ${cc.path && html`<span>${cc.path}</span>`}
-                            ${cc.resolved && html`<span className="kn-badge kn-badge--ok">resolved</span>`}
+                            ${cc.resolved && html`<span className="kn-badge kn-badge--ok">해결됨</span>`}
                           </div>
                         </article>
                       `)}
@@ -1819,7 +1809,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
               <h3 className="kn-section-title">Librarian Writer 상태 · 메모리 복구</h3>
               <div className="kn-chips">
                 <span className=${`kn-badge ${world.writersMode === 'running' ? 'kn-badge--ok' : 'kn-badge--idle'}`}>
-                  ${world.writersMode}
+                  ${world.writersMode === 'running' ? '도는 중' : '이 서버에서 돌지 않음'}
                 </span>
                 <span className="kn-badge kn-badge--err">Errors: ${world.writersErrorCount}</span>
                 <span className="kn-badge kn-badge--warn">Warns: ${world.writersWarnCount}</span>

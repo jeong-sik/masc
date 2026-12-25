@@ -1915,7 +1915,6 @@ describe('PulseWorkspace DOM Integration', () => {
         source: 'world_memory_db',
         ledger_state: 'available',
         claims_count: 3,
-        facts_count: 3,
         conflicts_count: 1,
         briefing_status: 'current',
         briefing_text: 'World briefing',

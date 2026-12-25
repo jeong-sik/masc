@@ -2,7 +2,7 @@ import { keeperGroupLabel } from '../../lib/keeper-group'
 /**
  * Workspace 1: `1 Pulse` (`/pulse`)
  *
- * - Hero Strip (`Active Keepers`, `Tasks Done/24h & Verify`, `Turns/24h`),
+ * - Hero Strip (Keepers at work, Tasks done and turns in 24 hours),
  *   zero empty `0.000 Candle` box.
  * - Quotas line (open turns, usable and blocked accounts, 24h cost) under the
  *   strip, counted as 「지금 실행」 counts them (RFC quotas D10).
@@ -66,6 +66,7 @@ import {
   unansweredRejectionCount,
 } from './pulse-unanswered-rejections'
 import { KeeperForksFleetStrip } from '../keepers/keeper-forks-fleet-strip'
+import { keeperPhaseLabel } from '../keepers/keeper-health'
 import { PulseTaskLoopCard } from './pulse-task-loop'
 import { PulseFailedTurnsPanel } from './pulse-failed-turns'
 import { readTaskLoopAfterChange, refreshTaskLoop } from './pulse-task-loop-reads'
@@ -135,7 +136,7 @@ function PulseReadWarning({ observation, late }: { observation: Observed<unknown
 
 const SPARKLINE_SERIES: readonly UPlotSeriesSpec[] = [
   {
-    label: 'Turns',
+    label: '턴',
     colorToken: '--brass-1',
     width: 1.75,
     fillAlpha: 0.16,
@@ -813,16 +814,16 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                 <span className="pulse-fleet-group-name">${groupLabel}</span>
                                 <div className="pulse-header-meta">
                                   <span className="pulse-pill" data-tone=${group.activeCount > 0 ? 'ok' : 'default'}>
-                                    ${group.activeCount}/${group.keepers.length} active
+                                    ${group.keepers.length}명 중 ${group.activeCount}명 활동
                                   </span>
                                   ${group.failingCount > 0 && html`
                                     <span className="pulse-pill" data-tone="bad">
-                                      ⚠ ${group.failingCount} fault
+                                      ⚠ 실패 ${group.failingCount}명
                                     </span>
                                   `}
                                   ${restingCount > 0 && html`
                                     <span className="pulse-pill" data-tone="warn">
-                                      ⏸ ${restingCount} rest
+                                      ⏸ 쉼 ${restingCount}명
                                     </span>
                                   `}
                                   ${failedTurns > 0 && html`
@@ -844,7 +845,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                         })
                                       }}
                                     >
-                                      ✕ ${formatCompactCount(failedTurns).short} fail
+                                      ✕ 실패 턴 ${formatCompactCount(failedTurns).short}
                                     </button>
                                   `}
                                   <span
@@ -852,7 +853,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                     data-tone="brass"
                                     title=${`24h 턴 총 ${turnFmt.exact} (성공 ${okTurns} · 휴식 ${restedTurns} · 실패 ${failedTurns})`}
                                   >
-                                    ${turnFmt.short} turns/24h
+                                    24시간 ${turnFmt.short}턴
                                   </span>
                                   <button
                                     type="button"
@@ -902,9 +903,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                     ? `⚠ ${k.attention.summary}`
                                     : resting
                                       ? `⏸ 휴식${k.runtime_path_rest?.runtime_id ? ` · ${k.runtime_path_rest.runtime_id}` : ''}`
-                                      : k.paused
-                                        ? 'paused'
-                                        : k.phase
+                                      : keeperPhaseLabel(k.paused ? 'paused' : k.phase)
                                   return html`
                                     <button
                                       key=${k.name}
@@ -1194,10 +1193,6 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                         <div className="pulse-kv">
                           <span className="pulse-kv-k">Claims</span>
                           <span className="pulse-kv-v">${formatCompactCount(worldMemory.claims_count).short}</span>
-                        </div>
-                        <div className="pulse-kv">
-                          <span className="pulse-kv-k">Facts</span>
-                          <span className="pulse-kv-v">${formatCompactCount(worldMemory.facts_count).short}</span>
                         </div>
                         <div className="pulse-kv">
                           <span className="pulse-kv-k">Conflicts</span>

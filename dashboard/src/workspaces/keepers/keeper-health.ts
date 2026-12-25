@@ -43,5 +43,25 @@ export function keeperHealthTone(raw: string): 'ok' | 'bad' | 'default' {
   }
 }
 
+/** The phases a Keeper goes through, as the server names them. */
+export const KEEPER_PHASES = ['offline', 'running', 'draining', 'paused', 'stopped', 'crashed', 'restarting'] as const
+type KeeperPhase = (typeof KEEPER_PHASES)[number]
+
+const PHASE_WORDS: Record<KeeperPhase, string> = {
+  offline: '꺼짐',
+  running: '켜짐',
+  draining: '멈추는 중',
+  paused: '일시정지',
+  stopped: '꺼짐',
+  crashed: '오류로 멈춤',
+  restarting: '다시 켜지는 중',
+}
+
+/** The short words for a raw phase. A phase outside the set is shown as sent. */
+export function keeperPhaseLabel(raw: string): string {
+  const phase = KEEPER_PHASES.find((known) => known === raw)
+  return phase === undefined ? raw : PHASE_WORDS[phase]
+}
+
 /** A Keeper that is written down and was never started. */
 export const NOT_STARTED_LABEL = '시작 안 함'

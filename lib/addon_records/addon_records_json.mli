@@ -47,6 +47,10 @@ val digest : Yojson.Safe.t -> (string, unwritable) result
     body. Floats are digested: a page's records carry the host's float
     times. *)
 
+val digest_of_values : Yojson.Safe.t list -> (string, string) result
+(** {!digest} of these values in one array, with the refusal as text. The radio
+    names what belongs together so ([identity] in addons/radio/models.py). *)
+
 val float_repr : float -> string
 (** Python's [repr] of a finite float: the shortest digits that read back
     as the same float; fixed notation from 1e-4 up to 1e16, otherwise an

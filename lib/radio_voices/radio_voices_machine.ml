@@ -25,7 +25,7 @@ let stations_own = [ "station"; "default" ]
 let style speaker =
   if List.mem speaker stations_own then Ok styles.(0)
   else
-    let+ digest = Radio_store.Signal.digest [ `String "supertonic-style"; `String speaker ] in
+    let+ digest = Addon_records.Json.digest_of_values [ `String "supertonic-style"; `String speaker ] in
     styles.(int_of_string ("0x" ^ String.sub digest 0 8) mod Array.length styles)
 
 let preset env { python; script; model } ~seconds ~threads ~style ~language words =

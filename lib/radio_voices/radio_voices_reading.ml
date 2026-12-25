@@ -93,17 +93,17 @@ let file digest =
   Option.to_result ~none:"a recording has no such name" (Voice.of_string (digest ^ ".mp3"))
 
 let recorded_file (line : line) =
-  file (Radio_store.Signal.digest
+  file (Json.digest_of_values
     [ `String "radio-voice-v3"; `String line.speaker; `String line.about; `String line.language; `String line.words ])
 
 let live_file route (line : line) ~about =
-  file (Radio_store.Signal.digest
+  file (Json.digest_of_values
     [ `String "radio-dialogue-v1"; `String (Config.route_name route); `String (Master.filter line.timing);
       `String line.speaker; `String about; `String line.words; `String line.language ])
 
 (* Two voices of one speaker must not share a recording. *)
 let own_about ~preset ~voice ~version (line : line) =
-  Radio_store.Signal.digest
+  Json.digest_of_values
     [ `String "radio-speaker-plan"; or_null preset; voice; or_null version; `String line.about ]
 
 (* The number that the first of these names has. *)
@@ -151,10 +151,14 @@ let candidates numbers plan (line : line) =
     List.map (shared numbers line ~care:Master.Play_as_it_is ~timing:Master.Normal ~threads:None file)
       (Laws.by_default None)
   | Own routes -> Masc_result_list.map (own numbers line) routes
-  | Live C_preset -> Result.map (fun one -> [ one ]) (own numbers line (Supertonic None))
-  | Live (C_flash | C_turbo | C_masc as choice) ->
-    let+ file = live_file (route_of choice) line ~about:line.about in
-    List.map (shared numbers line ~care:Master.Refuse ~timing:line.timing ~threads:None file)
+  | Live choice ->
+    let* about, threads = match choice with
+      | C_preset ->
+        let+ about = own_about line ~preset:None ~voice:`Null ~version:None in
+        about, Some few_threads
+      | C_flash | C_turbo | C_masc -> Ok (line.about, None) in
+    let+ file = live_file (route_of choice) line ~about in
+    List.map (shared numbers line ~care:Master.Refuse ~timing:line.timing ~threads file)
       (Laws.by_default (Some choice))
 
 (* -- Asking it. -- *)

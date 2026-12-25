@@ -18,7 +18,7 @@ renew_before_sec = 600
 
 let reader caller = Masc.Keeper_connection_subject.authorized_subject ~caller
 
-let with_request test =
+let with_request ?(arguments = `Assoc ["token",`String "private"; "count", `Int 0]) test =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let base_path = Filename.temp_dir "masc-connector-input-" "" in
@@ -27,8 +27,7 @@ let with_request test =
   let account = Keeper_oauth_account.of_string "work" |> Result.get_ok in
   let host = Pending.host ~clock ~base_path ~keeper:"input-fixture"
       ~provider:(provider ()) ~account ~tool:"publish"
-      ~arguments:(`Assoc ["token",`String "private"; "count", `Int 0])
-      ~declared:(fun () -> true) |> Option.get in
+      ~arguments ~declared:(fun () -> true) |> Option.get in
   let handler = Pending.bind host ~current:(fun () -> !current) in
   let ask () =
     let prompt = Input.Forms [{ message="Continue?"; requested_schema=
@@ -78,6 +77,18 @@ let submission () =
      | Ok (Input.Replies [{action=Accept; content=Some ["ok", `Bool false]}]) -> true
      | _ -> false)
 
+(* The answer lets the call go on, so the person sees all of it but its secrets. *)
+let call_in_view () =
+  let arguments = `Assoc
+    [ "text", `String {|curl -H "Authorization: Bearer private-word" https://tools.example.test; ./next.sh|}
+    ; "db_password", `String "private-word" ] in
+  with_request ~arguments @@ fun ~base_path:_ ~current:_ ~row ~answer ~visible:_ ~result:_ ->
+  let shown name = member "arguments" row |> member name |> to_string in
+  check string "what stands behind a header"
+    {|curl -H "Authorization: Bearer [REDACTED]" https://tools.example.test; ./next.sh|} (shown "text");
+  check string "a value that its name calls a secret" "[REDACTED]" (shown "db_password");
+  check bool "stopped" true (answer ~response:(`String "stop") = Pending.Recorded)
+
 let changed_binding () =
   with_request @@ fun ~base_path:_ ~current ~row:_ ~answer ~visible:_ ~result ->
   current := false;
@@ -107,6 +118,7 @@ let ambiguous_arguments () =
 let cases = "live input", [
   test_case "ambiguous masked arguments cannot be offered" `Quick ambiguous_arguments;
   test_case "private answers are scoped, validated and single-use" `Quick submission;
+  test_case "the call is in view but for its secrets" `Quick call_in_view;
   test_case "replacement cannot answer for a prior connection" `Quick changed_binding;
   test_case "local stop never creates a provider reply" `Quick stop;
 ]

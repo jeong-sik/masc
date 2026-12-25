@@ -185,10 +185,8 @@ let handle_ask ?source_turn_ref ?continuation_channel ?discord_origin ?post_to_s
      masked before that. A person decides on it, so it is masked as an approval
      is: what stands around a secret stays in view. *)
   let arguments =
-    let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
-    Approval_text_mask.redact_strings
-      ~on_string:(Keeper_secret_redaction.redact_approval_text redaction)
-      ctx.arguments
+    Keeper_secret_redaction.redact_approval_json
+      (Keeper_secret_redaction.snapshot ~base_path ~keeper_name) ctx.arguments
   in
   match prepare_ask ~base_path ~keeper_name ~continuation_channel arguments with
   | Error detail -> reject detail

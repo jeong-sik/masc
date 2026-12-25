@@ -1228,18 +1228,26 @@ let redact_stream_finish state =
    Doing both here rather than in one caller means every boundary that reaches
    for the redactor gets the same policy; the alternative left two of three
    callers redacting values only, without saying so. *)
-let rec redact_json_exact t = function
-  | `String s -> `String (redact_text t s)
+let rec redact_json_exact t ~on_string = function
+  | `String s -> `String (on_string s)
   | `Assoc fields ->
       `Assoc
         (List.map
-           (fun (key, value) -> (redact_text t key, redact_json_exact t value))
+           (fun (key, value) -> (redact_text t key, redact_json_exact t ~on_string value))
            fields)
-  | `List items -> `List (List.map (redact_json_exact t) items)
+  | `List items -> `List (List.map (redact_json_exact t ~on_string) items)
   | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _) as json -> json
 
 let redact_json t json =
-  json |> redact_json_exact t |> Observability_redact.redact_json_strings
+  json
+  |> redact_json_exact t ~on_string:(redact_text t)
+  |> Observability_redact.redact_json_strings
+
+let redact_approval_json t json =
+  Secret_key_name.mask_json json
+  |> redact_json_exact t ~on_string:(redact_values t)
+  |> Approval_text_mask.redact_json ~redact_text:Secret_patterns.redact_text
+  |> Command_secret_mask.redact_json
 
 module For_testing = struct
   let shares_compiled_patterns a b = a.patterns == b.patterns

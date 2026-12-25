@@ -137,6 +137,12 @@ val redact_json : t -> Yojson.Safe.t -> Yojson.Safe.t
     shape. A secret can be the key -- a header name, or a parameter a tool used
     as a dict key -- so a leaves-only traversal emits it (#22941). *)
 
+val redact_approval_json : t -> Yojson.Safe.t -> Yojson.Safe.t
+(** {!redact_approval_text} for the arguments of a call that a person decides on,
+    keys included. A value goes when its key names a secret
+    ({!Secret_key_name.mask_json}) and when a command is given it
+    ({!Command_secret_mask.redact_json}). *)
+
 module For_testing : sig
   val shares_compiled_patterns : t -> t -> bool
   (** Physical equality of the two snapshots' compiled pattern lists: true

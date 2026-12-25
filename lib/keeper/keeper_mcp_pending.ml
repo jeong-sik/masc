@@ -113,7 +113,7 @@ let host ~clock ~base_path ~keeper ~(provider : Keeper_oauth_provider.t)
              collapse, making a decision ambiguous and breaking the JSON
              envelope for every other live question. Check the masked copy
              recursively without rewriting its order or numbers. *)
-          let masked = Keeper_secret_redaction.redact_json redaction arguments in
+          let masked = Keeper_secret_redaction.redact_approval_json redaction arguments in
           let publishable = match masked with
             | `Assoc _ -> Result.is_ok (Lane_addon_json.canonical masked)
             | `Null | `String _ | `Bool _ | `List _ | `Int _ | `Intlit _ | `Float _ -> false in

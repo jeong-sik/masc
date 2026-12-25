@@ -9,6 +9,8 @@ import { currentRoute, navigate, resetRouterForTests } from '../routes/router'
 import { makeSignedInSession } from '../test-support/auth-session'
 import { gqlKeeperAsk, gqlKeeperAsksListData, isKeeperAsksOpenRead } from '../test-support/gate-graphql'
 import { stillClock } from '../test-support/still-clock'
+import { EMPTY_ASK_DRAFT } from '../workspaces/work/ask-answer'
+import { AskQuestionEditor } from '../workspaces/work/ask-question-editor'
 import { FastApprovalStrip } from './fast-approval-strip'
 import {
   asksOnStage,
@@ -36,6 +38,11 @@ const question = (over: Record<string, unknown> = {}) => ({
 })
 const ask = (over: Record<string, unknown> = {}) => gqlKeeperAsk({ questions: [question()], pushedToOperator: null, ...over })
 const secondAsk = ask({ askId: 'ask-2', keeperName: 'writer' })
+const APPROVAL = {
+  approvalId: 'ap-1', keeper: 'librarian', toolCallId: 'tc-1', tool: 'bash', args: '{}', question: 'Run it?',
+  because: '', askedAt: 1_700_000_000, timeoutSec: 300, workspaceId: 'default', pushedToOperator: null,
+  viewerCanAnswer: true, revision: 'ap-1:1',
+}
 const CHOSE_FIRST = { question_id: 'q1', response: { kind: 'chose', choice_ids: ['c1'] } }
 
 const json = (payload: unknown, status = 200) =>
@@ -551,13 +558,7 @@ describe('a question on the line under the top bar', () => {
     const panel = await openForm()
     await press(button('배포', panel))
     const clock = stillClock()
-    act(() => {
-      pendingApprovals.value = [{
-        approvalId: 'ap-1', keeper: 'librarian', toolCallId: 'tc-1', tool: 'bash', args: '{}', question: 'Run it?',
-        because: '', askedAt: 1_700_000_000, timeoutSec: 300, workspaceId: 'default', pushedToOperator: null,
-        viewerCanAnswer: true, revision: 'ap-1:1',
-      }]
-    })
+    act(() => { pendingApprovals.value = [APPROVAL] })
     expect(line()?.textContent).toContain('bash')
     expect(form()).toBe(panel)
     clock.pass(1_000)
@@ -573,6 +574,18 @@ describe('a question on the line under the top bar', () => {
     expect(pendingApprovals.value).toEqual([])
     expect(form()).toBe(panel)
     expect(button('배포', panel)?.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('takes no letter pressed at a question in the Inbox for the approval', async () => {
+    await show(ask())
+    const { askId, questions } = pendingAsks.value[0]!
+    inboxShows(askId)
+    render(h(AskQuestionEditor, { questions, draft: EMPTY_ASK_DRAFT, locked: false, onAnswer: vi.fn() }))
+    const clock = stillClock()
+    act(() => { pendingApprovals.value = [APPROVAL] })
+    clock.pass(1_000)
+    await key(screen.getByRole('button', { name: '배포' }), { key: 'y', code: 'KeyY' })
+    expect(posted).toEqual([])
   })
 
   it('leaves the questions to a look that shows them, keeps the approvals, and has all back when the look is gone', async () => {

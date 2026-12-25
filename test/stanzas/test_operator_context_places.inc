@@ -4,4 +4,4 @@
 (test
  (name test_operator_context_places)
  (modules test_operator_context_places)
- (libraries alcotest unix masc.operator_context))
+ (libraries alcotest unix masc.agent_core.digest masc.operator_context))

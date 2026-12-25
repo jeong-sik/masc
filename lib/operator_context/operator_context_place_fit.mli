@@ -26,18 +26,12 @@ type fit =
   | Overlapping  (** [d - accuracy <= r < d + accuracy] *)
   | Outside  (** [r < d - accuracy] *)
 
-type digest
-
-val digest : Operator_context_places.place -> digest
+val digest : Operator_context_places.place -> Agent_core_sha256.t
 (** A SHA-256 of the place's centre and radius. It stays on the server. *)
-
-val digest_to_hex : digest -> string
-val digest_of_hex : string -> digest option
-(** [None] unless 64 lowercase hex characters. *)
 
 type judged_place = private
   { name : string
-  ; place_digest : digest
+  ; place_digest : Agent_core_sha256.t
   }
 
 type judgement = private
@@ -49,7 +43,8 @@ type judgement = private
 
 val judge : Operator_context_places.place list -> position -> judgement
 
-val stored_judgement : fits:(string * digest * fit) list -> accuracy_m:float -> judgement option
+val stored_judgement :
+  fits:(string * Agent_core_sha256.t * fit) list -> accuracy_m:float -> judgement option
 (** A judgement read back from where it was kept. [None] when a name could
     not be a place's name (blank, not trimmed, not UTF-8) or the accuracy is
     negative or not finite. *)

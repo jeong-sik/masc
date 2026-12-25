@@ -28,32 +28,15 @@ type fit =
   | Overlapping
   | Outside
 
-type digest = string
-
-let digest_hex_length = 64
-
 let digest (place : Operator_context_places.place) =
   (* Hex floats are exact, so equal places give equal text. *)
-  Printf.sprintf "%h %h %h" place.latitude place.longitude place.radius_m
-  |> Digestif.SHA256.digest_string
-  |> Digestif.SHA256.to_hex
-;;
-
-let digest_to_hex digest = digest
-
-let digest_of_hex text =
-  let lower_hex = function
-    | '0' .. '9' | 'a' .. 'f' -> true
-    | (_ : char) -> false
-  in
-  if String.length text = digest_hex_length && String.for_all lower_hex text
-  then Some text
-  else None
+  Agent_core_sha256.digest_string
+    (Printf.sprintf "%h %h %h" place.latitude place.longitude place.radius_m)
 ;;
 
 type judged_place =
   { name : string
-  ; place_digest : digest
+  ; place_digest : Agent_core_sha256.t
   }
 
 type judgement =
@@ -124,7 +107,7 @@ let same_fits left right =
   List.equal
     (fun (left_place, left_fit) (right_place, right_fit) ->
       String.equal left_place.name right_place.name
-      && String.equal left_place.place_digest right_place.place_digest
+      && Agent_core_sha256.equal left_place.place_digest right_place.place_digest
       && same_fit left_fit right_fit)
     left.fits right.fits
 ;;
@@ -143,7 +126,9 @@ let read judgement places =
         with
         | None -> Not_judged_new
         | Some (judged, fit) ->
-          if String.equal judged.place_digest (digest place) then Judged fit else Not_judged_changed
+          if Agent_core_sha256.equal judged.place_digest (digest place)
+          then Judged fit
+          else Not_judged_changed
       in
       place.name, read)
     places

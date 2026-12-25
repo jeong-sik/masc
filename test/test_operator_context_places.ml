@@ -210,8 +210,8 @@ let test_encode_reads_back () =
   let equator = place ~name:"equator" ~latitude:(-0.0) ~longitude:(-0.0) ~radius_m:1.0 in
   (match parsed (Places.encode [ equator ]) with
    | [ back ] ->
-     Alcotest.(check string) "-0.0 keeps its digest after a save"
-       (Fit.digest_to_hex (Fit.digest equator)) (Fit.digest_to_hex (Fit.digest back))
+     Alcotest.(check bool) "-0.0 keeps its digest after a save" true
+       (Agent_core_sha256.equal (Fit.digest equator) (Fit.digest back))
    | (_ : Places.place list) -> Alcotest.fail "one place did not read back as one");
   Alcotest.check places "integers are numbers and the inline list is the same list"
     [ place ~name:"office" ~latitude:10.0 ~longitude:20.0 ~radius_m:150.0 ]

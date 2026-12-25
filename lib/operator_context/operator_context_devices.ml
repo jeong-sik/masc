@@ -92,7 +92,7 @@ let encode_judgement (judgement : Fit.judgement) =
              (fun ((place : Fit.judged_place), fit) ->
                `Assoc
                  [ "name", `String place.name
-                 ; "digest", `String (Fit.digest_to_hex place.place_digest)
+                 ; "digest", `String (Agent_core_sha256.to_hex place.place_digest)
                  ; "fit", `String (fit_text fit)
                  ])
              judgement.fits) )
@@ -264,7 +264,7 @@ let decode_judgement ~where json =
            let* fit_field = fields ~where [ "name"; "digest"; "fit" ] fit_json in
            let* name = string ~where (fit_field "name") in
            let* digest_hex = string ~where (fit_field "digest") in
-           let* place_digest = parsed ~where (Fit.digest_of_hex digest_hex) in
+           let* place_digest = parsed ~where (Result.to_option (Agent_core_sha256.of_hex digest_hex)) in
            let* fit_name = string ~where (fit_field "fit") in
            let* fit = fit_of_text ~where fit_name in
            Ok (name, place_digest, fit))

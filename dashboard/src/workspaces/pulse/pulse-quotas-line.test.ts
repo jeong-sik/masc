@@ -100,12 +100,11 @@ const part = (parts: readonly PulseQuotasPart[], key: PulseQuotasPart['key']) =>
 describe('Pulse Quotas line (RFC quotas D10)', () => {
   it('counts the open turns, the usable and blocked accounts of a lane, and the day cost', () => {
     const parts = pulseQuotasLine(TWO_OPEN, operator(), ON_TIME)
-    expect(text(parts)).toBe(`턴 열림 2 · 쓸 수 있는 계정 2 · 막힘 1 · 24h 비용 ${formatUsd(1.75)}`)
+    expect(text(parts)).toBe(`턴 열림 2 · 쓸 수 있는 계정 3 · 막힘 1 · 24h 비용 ${formatUsd(1.75)}`)
     expect(part(parts, 'blocked_accounts').tone).toBe('warn')
-    // No account usable is what 「지금 실행」 shows too: after a restart every
-    // account is 미확인 until a call succeeds, so the line does not alarm.
-    const none = pulseQuotasLine(TWO_OPEN, operator({ accounts: observedValue(accounts([SCOPES[3]!])) }), ON_TIME)
-    expect(part(none, 'usable_accounts')).toMatchObject({ text: '0', tone: 'plain' })
+    // After a restart no account has answered yet, and each is called all the same.
+    const restarted = pulseQuotasLine(TWO_OPEN, operator({ accounts: observedValue(accounts([SCOPES[3]!])) }), ON_TIME)
+    expect(part(restarted, 'usable_accounts')).toMatchObject({ text: '1', tone: 'plain' })
   })
 
   it('shows a member the open turns alone', () => {
@@ -139,7 +138,7 @@ describe('Pulse Quotas line (RFC quotas D10)', () => {
       ON_TIME,
     )
     expect(part(parts, 'usable_accounts')).toMatchObject({
-      text: '1',
+      text: '2',
       tone: 'warn',
       note: '내부 작업의 모델을 읽지 못해 Keeper가 쓰는 순서만 비교했습니다 · registry offline',
     })
@@ -150,7 +149,7 @@ describe('Pulse Quotas line (RFC quotas D10)', () => {
       accounts: retained(accounts(SCOPES)),
       metrics: retained(metrics([2])),
     }), ON_TIME)
-    expect(part(failedRefresh, 'usable_accounts')).toMatchObject({ text: '2', mark: '갱신 실패', note: 'boom' })
+    expect(part(failedRefresh, 'usable_accounts')).toMatchObject({ text: '3', mark: '갱신 실패', note: 'boom' })
     expect(part(failedRefresh, 'blocked_accounts').mark).toBe('갱신 실패')
     expect(part(failedRefresh, 'cost_24h')).toMatchObject({ text: formatUsd(2), mark: '갱신 실패', note: 'boom' })
     expect(part(failedRefresh, 'open_turns').mark).toBeNull()
@@ -180,8 +179,8 @@ describe('Pulse Quotas line against 「지금 실행」', () => {
     }
   })
 
-  // The now tab draws one row per account in its 확인됨 and 막힘 groups; the
-  // line's counts are the lengths of those groups.
+  // The now tab draws one row per account in its groups. The line counts the
+  // ones that are called, seen to answer or not yet, and the ones that are 막힘.
   const nowTabCounts = (resolvedDoc: RuntimeResolvedPayload) => {
     const target = document.createElement('div')
     document.body.appendChild(target)
@@ -211,7 +210,7 @@ describe('Pulse Quotas line against 「지금 실행」', () => {
     // testids of their own under the same prefix.
     const rows = (group: string) =>
       target.querySelectorAll(`[data-testid="qo-now-${group}"] .qo-now-acct`).length
-    return { usable: String(rows('verified')), blocked: String(rows('blocked')) }
+    return { usable: String(rows('verified') + rows('unverified')), blocked: String(rows('blocked')) }
   }
 
   it.each([

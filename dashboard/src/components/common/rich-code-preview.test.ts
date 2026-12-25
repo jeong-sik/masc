@@ -330,6 +330,16 @@ describe('Structured charts (line / bar / area / pie) & markdown-blocks fence pa
     expect(shown({ series: [chart.series[0], { label: 'p99' }] })).toBe('source')
     expect(shown({ type: 'scatter' })).toBe('source')
     expect(shown({ title: undefined })).toBe('source')
+    expect(shown({ labels: ['월', null, '수'] })).toBe('source')
+  })
+
+  it('reads the type under each of its names, and a number as a label', () => {
+    const fence = (fields: Record<string, unknown>) => parseChartFenceJson(JSON.stringify({
+      title: '연도별 주문', labels: [2025, 0.5], series: [{ label: '주문', values: [3, 5] }], ...fields,
+    }))
+    for (const name of ['type', 'chart_type', 'chartType', 'kind']) {
+      expect(fence({ [name]: 'bar' })).toMatchObject({ chartType: 'bar', labels: ['2025', '0.5'] })
+    }
   })
 
   it('renders line, bar, area, and pie charts with negative/decimal ticks, X labels, and interactive hover readout', () => {

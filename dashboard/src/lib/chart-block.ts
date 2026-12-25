@@ -9,7 +9,7 @@
  */
 
 import type { ChatChartBlock, ChatChartSeries } from '../types/core'
-import { isRecord, isStringArray } from './type-guards'
+import { isRecord } from './type-guards'
 
 function firstString(record: Record<string, unknown>, ...keys: string[]): string | undefined {
   return keys.map(key => record[key]).find(value => typeof value === 'string')
@@ -18,6 +18,17 @@ function firstString(record: Record<string, unknown>, ...keys: string[]): string
 function chartType(raw: string): ChatChartBlock['chartType'] | null {
   const name = raw.trim().toLowerCase()
   return name === 'line' || name === 'bar' || name === 'area' || name === 'pie' ? name : null
+}
+
+/** The names under the points. A year or a temperature is often written as a number. */
+function parseLabels(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null
+  const labels: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string' && !isFiniteNumber(item)) return null
+    labels.push(String(item))
+  }
+  return labels
 }
 
 const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
@@ -33,10 +44,10 @@ function parseSeries(value: unknown): ChatChartSeries | null {
 
 export function parseChart(value: unknown): ChatChartBlock | null {
   if (!isRecord(value) || typeof value.title !== 'string' || !Array.isArray(value.series) || !value.series.length) return null
-  const kind = chartType(firstString(value, 'chart_type', 'type', 'kind') ?? 'line')
-  const labels = value.labels
+  const kind = chartType(firstString(value, 'chart_type', 'chartType', 'type', 'kind') ?? 'line')
+  const labels = value.labels === undefined ? undefined : parseLabels(value.labels)
   const yMax = value.yMax !== undefined ? value.yMax : value.y_max
-  if (!kind || (labels !== undefined && !isStringArray(labels)) || (yMax !== undefined && !isFiniteNumber(yMax))) return null
+  if (!kind || labels === null || (yMax !== undefined && !isFiniteNumber(yMax))) return null
   const series: ChatChartSeries[] = []
   for (const item of value.series) {
     const line = parseSeries(item)
@@ -47,7 +58,7 @@ export function parseChart(value: unknown): ChatChartBlock | null {
   const yLabel = firstString(value, 'yLabel', 'y_label')
   return {
     t: 'chart', chartType: kind, title: value.title, series,
-    ...(labels && { labels: [...labels] }),
+    ...(labels && { labels }),
     ...(xLabel !== undefined && { xLabel }),
     ...(yLabel !== undefined && { yLabel }),
     ...(yMax !== undefined && { yMax }),

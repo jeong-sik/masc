@@ -425,10 +425,10 @@ export function RichCodePreviewCard({
       return html`
         <div className="rich-code-card is-error" data-kind="chart" data-testid="chart-error-card">
           <div className="rich-code-toolbar">
-            <span className="rich-code-badge">CHART · JSON 오류</span>
+            <span className="rich-code-badge">CHART · 형식 오류</span>
           </div>
           <div className="rich-code-error" role="alert">
-            차트로 읽을 수 없는 내용입니다. <code>title</code>과 <code>series</code>가 있어야 하고, 계열마다 <code>label</code>과 빠진 값이 없는 숫자 <code>values</code>가 있어야 합니다. 원본 코드를 표시합니다.
+            차트로 읽을 수 없는 내용입니다. <code>title</code>과 <code>series</code>가 있어야 하고, 계열마다 <code>label</code>과 빠진 값이 없는 숫자 <code>values</code>가 있어야 합니다. <code>type</code>은 line·bar·area·pie 가운데 하나입니다. 원본 코드를 표시합니다.
           </div>
           <pre className="rich-code-source-fallback"><code>${source}</code></pre>
         </div>

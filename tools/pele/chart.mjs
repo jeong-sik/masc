@@ -99,7 +99,7 @@ function parseChartSpec(source) {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new TypeError('Chart JSON must be an object');
   }
-  const chartTypeRaw = String(raw.type ?? raw.chart_type ?? raw.kind ?? 'line').trim().toLowerCase();
+  const chartTypeRaw = String(raw.chart_type ?? raw.chartType ?? raw.type ?? raw.kind ?? 'line').trim().toLowerCase();
   const validTypes = new Set(['line', 'bar', 'area', 'pie']);
   if (!validTypes.has(chartTypeRaw)) {
     throw new TypeError(`Unsupported chart type "${chartTypeRaw}" (expected line, bar, area, or pie)`);

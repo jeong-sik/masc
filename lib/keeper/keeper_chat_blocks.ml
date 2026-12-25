@@ -735,6 +735,19 @@ let chart_series_of_yojson = function
   | _ -> None
 ;;
 
+(* A year or a temperature is often written as a number. *)
+let chart_labels_of_yojson = function
+  | `List items ->
+    list_all_map
+      (function
+        | `String text -> Some text
+        | `Int value -> Some (Int.to_string value)
+        | `Float value when Float.is_finite value -> Some (Printf.sprintf "%.15g" value)
+        | _ -> None)
+      items
+  | _ -> None
+;;
+
 let chart_block_of_fields fields =
   let get_str key =
     match List.assoc_opt key fields with
@@ -748,7 +761,7 @@ let chart_block_of_fields fields =
     | Some value -> Option.map Option.some (chart_number value)
   in
   let chart_type_res =
-    match get_first_str [ "chart_type"; "type"; "kind" ] with
+    match get_first_str [ "chart_type"; "chartType"; "type"; "kind" ] with
     | None -> Ok None
     | Some raw ->
       (match chart_kind_of_string raw with
@@ -770,7 +783,7 @@ let chart_block_of_fields fields =
                 match List.assoc_opt "labels" fields with
                 | None -> Ok None
                 | Some json ->
-                  (match string_list_of_yojson json with
+                  (match chart_labels_of_yojson json with
                    | Some xs -> Ok (Some xs)
                    | None -> Error ())
               in

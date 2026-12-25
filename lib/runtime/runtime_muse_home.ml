@@ -55,23 +55,24 @@ let is_file path =
   | exception Unix.Unix_error _ -> false
 ;;
 
+let operator_settings_folder ~env =
+  match absolute_variable ~env "XDG_CONFIG_HOME", absolute_variable ~env "HOME" with
+  | Some config_home, (Some _ | None) -> Ok (Filename.concat config_home muse_folder)
+  | None, Some home -> Ok (Filename.concat home host_settings_folder)
+  | None, None ->
+    Error
+      "ACP driver muse_code needs an absolute XDG_CONFIG_HOME or HOME in the server's \
+       environment to find the operator's sign-in"
+;;
+
 let operator_sign_in ~env =
-  let home = absolute_variable ~env "HOME" in
-  let* settings_parent =
-    match absolute_variable ~env "XDG_CONFIG_HOME", home with
-    | Some config_home, (Some _ | None) -> Ok config_home
-    | None, Some home -> Ok (Filename.concat home ".config")
-    | None, None ->
-      Error
-        "ACP driver muse_code needs an absolute XDG_CONFIG_HOME or HOME in the server's \
-         environment to find the operator's sign-in"
-  in
+  let* settings_folder = operator_settings_folder ~env in
   let login_keychain =
-    Option.bind home (fun home ->
+    Option.bind (absolute_variable ~env "HOME") (fun home ->
       let path = Filename.concat home keychain_relative_path in
       if is_file path then Some path else None)
   in
-  Ok { settings_folder = Filename.concat settings_parent muse_folder; login_keychain }
+  Ok { settings_folder; login_keychain }
 ;;
 
 let links sign_in =

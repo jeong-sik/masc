@@ -867,6 +867,37 @@ max-context = 100000
       check (option string) "a host started without the variable signs in under HOME"
         (Some "/fixture/home/.kimi-code")
         (kimi_folder ~strip_env:[ "KIMI_CODE_HOME" ])));
+  (* Muse and Grok hosts find the operator's sign-in from the server's own
+     environment, so their scopes name that folder too. *)
+  let scope driver = Runtime_quota_window.scope_of_acp_client ~driver ~strip_env:[] in
+  let place driver = Runtime_quota_window.official_client_home (scope driver) in
+  let with_env changes f =
+    List.fold_right
+      (fun (name, value) next () -> Masc_test_deps.with_process_env name value next)
+      changes f ()
+  in
+  with_env
+    [ "HOME", Some "/fixture/home"
+    ; "XDG_CONFIG_HOME", None
+    ; "GROK_HOME", None
+    ; "GROK_AUTH_PATH", None
+    ]
+    (fun () ->
+       check (option string) "Muse signs in from its settings folder"
+         (Some "/fixture/home/.config/muse") (place Runtime_acp_driver.Muse_code);
+       check (option string) "Grok signs in from its own home"
+         (Some "/fixture/home/.grok") (place Runtime_acp_driver.Grok_build);
+       with_env
+         [ "XDG_CONFIG_HOME", Some "/fixture/config"; "GROK_HOME", Some "/fixture/grok" ]
+         (fun () ->
+            check (option string) "Muse follows XDG_CONFIG_HOME"
+              (Some "/fixture/config/muse") (place Runtime_acp_driver.Muse_code);
+            check (option string) "Grok follows GROK_HOME"
+              (Some "/fixture/grok") (place Runtime_acp_driver.Grok_build));
+       check bool "Muse's token is in the Mac's keychain" true
+         (Runtime_quota_window.sign_in_in_mac_keychain (scope Runtime_acp_driver.Muse_code));
+       check bool "Grok's sign-in is a file" false
+         (Runtime_quota_window.sign_in_in_mac_keychain (scope Runtime_acp_driver.Grok_build)));
   check bool "kimi and vibe ACP scopes are distinct" false
     (Runtime_quota_window.scope_equal (scope_of "kimi_scope.m") (scope_of "vibe_scope.m"))
 ;;

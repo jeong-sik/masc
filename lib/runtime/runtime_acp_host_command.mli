@@ -30,13 +30,16 @@ val grok_home_env : string
 
 val grok_sessions_dir : string
 
+val operator_grok_auth_path : env:string array -> (string, string) result
+(** The operator's Grok sign-in file: [GROK_AUTH_PATH], else
+    [$GROK_HOME/auth.json], else [$HOME/.grok/auth.json]. [Error] when none is
+    set or the path is relative. *)
+
 val grok_home_environment :
   env:string array -> isolated_home:string -> ((string * string) list, string) result
 (** The [HOME], [GROK_HOME] and [GROK_AUTH_PATH] a Grok Build host is
-    spawned with: [isolated_home], [isolated_home/.grok], and the
-    operator's sign-in file from [env] ([GROK_AUTH_PATH], else
-    [$GROK_HOME/auth.json], else [$HOME/.grok/auth.json]). [Error] when
-    none is set or the path is relative. *)
+    spawned with: [isolated_home], [isolated_home/.grok], and
+    {!operator_grok_auth_path} of [env]. *)
 
 val grok_agent_args : profile_path:string -> string list -> (string list, string) result
 (** [args] with [--no-leader --agent-profile profile_path] right after the

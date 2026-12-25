@@ -18,7 +18,6 @@ val group_fields : group -> (string * Yojson.Safe.t) list
     group the same way. *)
 (** What every declaration row says about the runtime it does not have yet:
     never registered, no keepalive, nothing failed. *)
-val runtime_class : string
 val status : string
 val phase : Keeper_state_machine.phase
 val attention : Keeper_status_bridge_blocker.attention

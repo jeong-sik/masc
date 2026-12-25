@@ -158,13 +158,6 @@ val unreadable_message : unreadable -> string
 (** The [effective_meta_error] message. A differing stored name reads
     [stored meta names "X", listed as "Y"], both JSON-quoted. *)
 
-(** The [effective_meta_error] an unreadable row carries beside its message:
-    always this terminal reason, severity and next action, and always an
-    operator action. *)
-val unreadable_terminal_reason : string
-val unreadable_severity : string
-val unreadable_next_action : string
-
 val path_rest_to_json : path_rest -> Yojson.Safe.t
 
 val walk_rest_to_json : Keeper_walk_rest.walk_rest -> Yojson.Safe.t

@@ -71,11 +71,10 @@ let default_service_name = "agent-sdk"
 let otel_endpoint_env_var = "OTEL_EXPORTER_OTLP_ENDPOINT"
 let default_config = { service_name = default_service_name; endpoint = None }
 
-let default_config_from_env
-      ?(getenv = fun name -> Llm_provider.Cli_common_env.get name)
-      ()
-  =
-  { default_config with endpoint = getenv otel_endpoint_env_var }
+let default_config_from_env ?(getenv = Sys.getenv_opt) () =
+  { default_config with
+    endpoint = Option.bind (getenv otel_endpoint_env_var) String_util.trim_nonempty
+  }
 ;;
 
 (* -- Metric types ----------------------------------------------------- *)

@@ -1216,7 +1216,7 @@ let test_a_host_of_an_abandoned_turn_ends_without_the_grace () =
   let tmp = Filename.temp_dir "acp-abandoned-" "" in
   let script = Filename.concat tmp "mock_acp.py" in
   write_initialize_only_agent ~ignore_term:true script;
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
       let proc_mgr =

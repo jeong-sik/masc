@@ -80,7 +80,11 @@ if [[ ! -f "$repo_root/assets/dashboard/index.html" ]]; then
   chmod 600 "$dashboard_fixture_path"
 fi
 
+# This smoke starts the binary it was given. With the OCaml toolchain on PATH,
+# start-masc.sh has Dune build over that binary, and release-build.yml packages
+# the file afterwards.
 if ! env -u OLLAMA_CLOUD_API_KEY \
+  PATH=/usr/bin:/bin:/usr/sbin:/sbin \
   MASC_SKIP_DASHBOARD_BUILD=1 \
   MASC_RUNTIME_EVENTS=0 \
   MASC_QUICKSTART_HEALTH_TIMEOUT=60 \

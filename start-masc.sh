@@ -1,6 +1,6 @@
 #!/bin/bash
 # MASC MCP Server (OCaml) - Shared/full-runtime start script (HTTP/SSE default)
-# Usage: ./start-masc.sh [--stdio] [--http] [--host HOST] [--port PORT] [--base-path PATH|--path PATH]
+# Usage: ./start-masc.sh [--stdio] [--http] [--host HOST] [--port PORT] [--base-path PATH|--path PATH] [--build-only]
 # For dir-local local-dev startup, prefer scripts/run-local.sh.
 
 set -e
@@ -15,13 +15,17 @@ set -e
 # server then sets neither, so name both: OCAMLRUNPARAM='s=4M,o=100' is a
 # minor heap of 4M words (32 MiB) with the same space_overhead.
 
+# A relative --base-path is relative to the folder this script is called in.
+CALLER_DIR="$PWD"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
 # Optional: load OPAM environment if available (must never be fatal for MCP startup)
+# In the checkout, because opam finds a switch made with `opam switch create .`
+# from the current folder.
 if command -v opam >/dev/null 2>&1; then
     eval "$(opam env 2>/dev/null)" >/dev/null 2>/dev/null || true
 fi
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR"
 
 # Build concurrency limit: use half of available cores to prevent system freeze
 # when multiple worktrees trigger simultaneous dune builds.
@@ -41,7 +45,16 @@ _masc_cleanup_lock() {
         _MASC_LOCK_HELD=""
     fi
 }
-trap '_masc_cleanup_lock' EXIT
+ENV_FILE_BEING_READ=""
+_masc_on_exit() {
+    _masc_cleanup_lock
+    if [ -n "$ENV_FILE_BEING_READ" ]; then
+        echo "Error: could not load $ENV_FILE_BEING_READ; the server was not started." >&2
+        # bash 3.2 ends with status 0 when a sourced file has a syntax error.
+        exit 1
+    fi
+}
+trap '_masc_on_exit' EXIT
 acquire_build_lock() {
     if mkdir "$MASC_BUILD_LOCK" 2>/dev/null; then
         echo $$ > "$MASC_BUILD_LOCK/pid"
@@ -185,48 +198,17 @@ is_truthy() {
     esac
 }
 
-# Resolve a path to its git-root equivalent (worktree-aware). The server
-# receives the result as --base-path.
+# The absolute path of the named folder, created when it does not exist yet. The
+# server receives it as --base-path.
 resolve_base_path() {
     local path="$1"
-    local abs_path=""
-
-    if [ -d "$path" ]; then
-        abs_path="$(cd "$path" && pwd -P)"
-    fi
-
-    if [ -f "$path/.git" ]; then
-        local gitdir
-        gitdir="$(sed -n 's/^gitdir: //p' "$path/.git")"
-        if [ -n "$gitdir" ]; then
-            case "$gitdir" in
-                */.git/worktrees/*)
-                    echo "${gitdir%/.git/worktrees/*}"
-                    return
-                    ;;
-                */.git)
-                    echo "${gitdir%/.git}"
-                    return
-                    ;;
-            esac
-        fi
-    fi
-
-    if [ -d "$path/.git" ]; then
-        echo "${abs_path:-$path}"
-        return
-    fi
-
-    if command -v git >/dev/null 2>&1; then
-        local git_root
-        git_root="$(git -C "$path" rev-parse --show-toplevel 2>/dev/null || true)"
-        if [ -n "$git_root" ]; then
-            echo "$(cd "$git_root" && pwd -P)"
-            return
-        fi
-    fi
-
-    echo "${abs_path:-$path}"
+    case "$path" in
+        # A quoted ~ arrives here as it was typed; the server expands it too.
+        \~|\~/*) path="${HOME:?}${path#\~}" ;;
+        /*) ;;
+        *) path="$CALLER_DIR/$path" ;;
+    esac
+    mkdir -p "$path" && (cd "$path" && pwd -P)
 }
 
 build_dashboard_spa() {
@@ -272,94 +254,6 @@ build_dashboard_spa() {
     else
         echo "[dashboard] Background SPA build started (log: $log_file)." >&2
     fi
-}
-
-ask_config_bootstrap() {
-    local config_dir="$1"
-
-    # Skip if MASC_CONFIG_BOOTSTRAP is already set (non-interactive override)
-    if [ -n "${MASC_CONFIG_BOOTSTRAP:-}" ]; then
-        return 0
-    fi
-
-    # Skip if not a TTY (CI, pipe, background)
-    if [ ! -t 0 ]; then
-        export MASC_CONFIG_BOOTSTRAP="auto"
-        return 0
-    fi
-
-    # Skip if config dir already exists
-    if [ -d "$config_dir" ]; then
-        return 0
-    fi
-
-    echo "" >&2
-    echo "Config directory not found: $config_dir" >&2
-    echo "How would you like to proceed?" >&2
-    echo "  [1] Bootstrap from repo config (excludes keepers)" >&2
-    echo "  [2] Create empty config (no keepers)" >&2
-    echo "  [3] Cancel" >&2
-    printf "Choose [1]: " >&2
-    read -r choice </dev/tty
-    case "${choice:-1}" in
-        1)
-            export MASC_CONFIG_BOOTSTRAP="auto"
-            echo "[startup] Will bootstrap from repo config (keepers excluded)." >&2
-            ;;
-        2)
-            export MASC_CONFIG_BOOTSTRAP="empty"
-            echo "[startup] Will create empty config." >&2
-            ;;
-        3|q|n)
-            echo "[startup] Cancelled." >&2
-            exit 0
-            ;;
-        *)
-            export MASC_CONFIG_BOOTSTRAP="auto"
-            echo "[startup] Unknown choice; defaulting to repo bootstrap." >&2
-            ;;
-    esac
-}
-
-bootstrap_base_path_config() {
-    local base_path="$1"
-    local local_masc_dir="$base_path/.masc"
-    local local_config_dir="$local_masc_dir/config"
-
-    if [ -d "$local_config_dir" ]; then
-        return 0
-    fi
-
-    local mode="${MASC_CONFIG_BOOTSTRAP:-auto}"
-    mkdir -p "$local_masc_dir"
-    case "$mode" in
-        empty)
-            mkdir -p "$local_config_dir/keepers" "$local_config_dir/prompts"
-            echo "[startup] Created empty config: $local_config_dir" >&2
-            ;;
-        skip)
-            echo "[startup] Config bootstrap skipped." >&2
-            ;;
-        auto|*)
-            if [ -d "$SCRIPT_DIR/config" ]; then
-                # Copy config excluding keepers/ (matches OCaml copy_missing_config_root_seed)
-                mkdir -p "$local_config_dir"
-                for item in "$SCRIPT_DIR/config"/*; do
-                    local name
-                    name="$(basename "$item")"
-                    if [ "$name" = "keepers" ]; then
-                        mkdir -p "$local_config_dir/keepers"
-                    else
-                        cp -R "$item" "$local_config_dir/$name"
-                    fi
-                done
-                echo "[startup] Bootstrapped config into $local_config_dir (keepers excluded)" >&2
-            else
-                mkdir -p "$local_config_dir"
-                echo "[startup] Repo config/ missing; created empty $local_config_dir" >&2
-            fi
-            ;;
-    esac
 }
 
 resolve_repo_env_root() {
@@ -419,7 +313,15 @@ default_port_for_path() {
 load_env_file() {
     local path="$1"
     if [ -f "$path" ]; then
-        set -a; source "$path" 2>/dev/null || true; set +a
+        # A failing line ends the script here. Behind `||` bash 5 would go on
+        # and start the server without that setting. The trap runs just before
+        # set -e takes effect: it notes the line, but lets the status of the file
+        # itself pass, because a file may end with a false condition.
+        ENV_FILE_BEING_READ="$path"
+        trap 'if [ "${FUNCNAME[0]}" = load_env_file ]; then set +e; else ENV_FILE_BEING_READ="${BASH_SOURCE[0]} near line $LINENO"; fi' ERR
+        set -a; source "$path"; set +a
+        trap - ERR; set -e
+        ENV_FILE_BEING_READ=""
     fi
 }
 
@@ -501,6 +403,7 @@ PORT="${MASC_HTTP_PORT:-}"
 PORT_EXPLICIT=0
 WORKTREE_PORT_HINT=""
 HTTP_MODE="true"
+BUILD_ONLY="false"
 BASE_PATH=""
 HOST="${MASC_HOST:-127.0.0.1}"
 
@@ -532,9 +435,13 @@ while [[ $# -gt 0 ]]; do
             BASE_PATH="$2"
             shift 2
             ;;
+        --build-only)
+            BUILD_ONLY="true"
+            shift
+            ;;
         *)
             echo "Unknown option: $1" >&2
-            echo "Usage: $0 [--stdio] [--http] [--host HOST] [--port PORT] [--base-path PATH|--path PATH]" >&2
+            echo "Usage: $0 [--stdio] [--http] [--host HOST] [--port PORT] [--base-path PATH|--path PATH] [--build-only]" >&2
             echo "Dir-local local-dev launcher: scripts/run-local.sh" >&2
             exit 1
             ;;
@@ -560,136 +467,15 @@ fi
 
 raise_open_file_limit
 
-# Fast preflight: fail before build/init if requested port is already occupied.
-check_port_in_use() {
-    local check_port="$1"
-    local name="$2"
-    local max_wait="${MASC_PORT_PREFLIGHT_WAIT_MAX_SEC:-2}"
-    local waited=0
-    while [ -n "$check_port" ] && lsof -iTCP:"$check_port" -sTCP:LISTEN -t >/dev/null 2>&1 && [ "${MASC_ALLOW_PORT_REUSE:-0}" != "1" ]; do
-        if [ "$waited" -lt "$max_wait" ]; then
-            echo "⏳ $name Port $check_port in use, waiting before build/init... (${waited}s/${max_wait}s)" >&2
-            sleep 1
-            waited=$((waited + 1))
-            continue
-        fi
-        local listener_pid="$(lsof -iTCP:"$check_port" -sTCP:LISTEN -t 2>/dev/null | head -n 1)"
-        local listener_cmd=""
-        if [ -n "$listener_pid" ]; then
-            listener_cmd="$(ps -p "$listener_pid" -o command= 2>/dev/null || true)"
-        fi
-        echo "❌ $name Port $check_port already in use; refusing startup before build/init." >&2
-        if [ -n "$listener_pid" ]; then
-            echo "   Existing listener: pid=$listener_pid ${listener_cmd}" >&2
-        fi
-        echo "   Stop the existing server, choose another --port, or set MASC_ALLOW_PORT_REUSE=1." >&2
-        exit 1
-    done
-}
-
-if [ "$HTTP_MODE" = "true" ]; then
-    check_port_in_use "$PORT" "HTTP"
-fi
-
-# Dashboard SPA build (Vite) — routed through the shared helper script.
-# HTTP mode starts it in the background by default; stdio skips it entirely.
-build_dashboard_spa
-
-# Resolve executable path: local build first, then the workspace build.
-WORKSPACE_EIO_EXE="$SCRIPT_DIR/../_build/default/masc/bin/main_eio.exe"
-LOCAL_EIO_EXE="$SCRIPT_DIR/_build/default/bin/main_eio.exe"
-WORKSPACE_STDIO_EIO_EXE="$SCRIPT_DIR/../_build/default/masc/bin/main_stdio_eio.exe"
-LOCAL_STDIO_EIO_EXE="$SCRIPT_DIR/_build/default/bin/main_stdio_eio.exe"
-MASC_EIO_EXE=""
-MASC_STDIO_EIO_EXE=""
-
-if [ -x "$LOCAL_EIO_EXE" ]; then
-    MASC_EIO_EXE="$LOCAL_EIO_EXE"
-elif [ -x "$WORKSPACE_EIO_EXE" ]; then
-    MASC_EIO_EXE="$WORKSPACE_EIO_EXE"
-fi
-
-if [ -x "$LOCAL_STDIO_EIO_EXE" ]; then
-    MASC_STDIO_EIO_EXE="$LOCAL_STDIO_EIO_EXE"
-elif [ -x "$WORKSPACE_STDIO_EIO_EXE" ]; then
-    MASC_STDIO_EIO_EXE="$WORKSPACE_STDIO_EIO_EXE"
-fi
-
-# Build the server when no executable was found.
-if [ "$HTTP_MODE" = "true" ] && [ -z "$MASC_EIO_EXE" ]; then
-    echo "Building MASC MCP server from source..." >&2
-    if ! command -v dune >/dev/null 2>&1; then
-        echo "Error: dune not found. Install dune first." >&2
-        exit 1
-    fi
-    if build_dune_target_with_lock "bin/main_eio.exe" "main_eio.exe"; then
-        :
-    else
-        build_status=$?
-        echo "Error: build failed (status=$build_status)." >&2
-        exit "$build_status"
-    fi
-    if [ -x "$LOCAL_EIO_EXE" ]; then
-        MASC_EIO_EXE="$LOCAL_EIO_EXE"
-    else
-        echo "Error: build failed." >&2
-        exit 1
-    fi
-fi
-
-if [ "$HTTP_MODE" = "false" ] && [ -z "$MASC_STDIO_EIO_EXE" ]; then
-    echo "Building MASC MCP stdio server from source..." >&2
-    if ! command -v dune >/dev/null 2>&1; then
-        echo "Error: dune not found. Cannot build stdio server." >&2
-        exit 1
-    fi
-    if ! build_dune_target_with_lock "bin/main_stdio_eio.exe" "main_stdio_eio.exe"; then
-        echo "Error: failed to build stdio server." >&2
-        exit 1
-    fi
-    if [ -x "$LOCAL_STDIO_EIO_EXE" ]; then
-        MASC_STDIO_EIO_EXE="$LOCAL_STDIO_EIO_EXE"
-    elif [ -x "$WORKSPACE_STDIO_EIO_EXE" ]; then
-        MASC_STDIO_EIO_EXE="$WORKSPACE_STDIO_EIO_EXE"
-    else
-        echo "Error: failed to build stdio server." >&2
-        exit 1
-    fi
-fi
-
-# Rebuild when sources are newer than the executable (avoids stale binary runs)
-if [ "$HTTP_MODE" = "true" ] && [ -n "$MASC_EIO_EXE" ] \
-    && command -v dune >/dev/null 2>&1; then
-    if find "$SCRIPT_DIR/bin" "$SCRIPT_DIR/lib" \
-        -type f \( -name '*.ml' -o -name '*.mli' -o -name 'dune' \) \
-        -newer "$MASC_EIO_EXE" 2>/dev/null | head -n 1 | grep -q .; then
-        echo "Rebuilding MASC MCP server (stale executable detected)..." >&2
-        if build_dune_target_with_lock "bin/main_eio.exe" "main_eio.exe"; then
-            :
-        else
-            build_status=$?
-            echo "Error: rebuild failed (status=$build_status)." >&2
-            exit "$build_status"
-        fi
-
-        if [ -x "$LOCAL_EIO_EXE" ]; then
-            MASC_EIO_EXE="$LOCAL_EIO_EXE"
-        elif [ -x "$WORKSPACE_EIO_EXE" ]; then
-            MASC_EIO_EXE="$WORKSPACE_EIO_EXE"
-        fi
-    fi
-fi
-
-RESOLVED_BASE_PATH="$(resolve_base_path "$BASE_PATH")"
-ask_config_bootstrap "$RESOLVED_BASE_PATH/.masc/config"
-bootstrap_base_path_config "$RESOLVED_BASE_PATH"
 # Wait for port to become available.
 # Default behavior is fail-fast on conflict to prevent duplicate server startup.
 # To preserve legacy behavior, set MASC_ALLOW_PORT_REUSE=1.
 wait_for_port() {
-    local port="$1" max_wait=10 waited=0
+    local port="$1" max_wait="$2" waited=0
     while lsof -iTCP:"$port" -sTCP:LISTEN -t >/dev/null 2>&1; do
-        if [ "$waited" -ge "$max_wait" ]; then
+        # Not -ge: with a wait that is no whole number either comparison fails,
+        # and the loop has to end then.
+        if ! [ "$waited" -lt "$max_wait" ]; then
             local listener_pid listener_cmd
             listener_pid="$(lsof -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null | head -n 1)"
             listener_cmd=""
@@ -715,28 +501,93 @@ wait_for_port() {
         waited=$((waited + 1))
     done
 }
-if [ "$HTTP_MODE" = "true" ] && [ -n "$PORT" ]; then
-    if ! wait_for_port "$PORT"; then
+
+# A taken port is refused before the build, which can take minutes.
+if [ "$HTTP_MODE" = "true" ] && [ -n "$PORT" ] && [ "${MASC_ALLOW_PORT_REUSE:-0}" != "1" ]; then
+    wait_for_port "$PORT" "${MASC_PORT_PREFLIGHT_WAIT_MAX_SEC:-2}"
+fi
+
+# Dashboard SPA build (Vite) — routed through the shared helper script.
+# HTTP mode starts it in the background by default; stdio skips it entirely.
+build_dashboard_spa
+
+# Resolve executable path: local build first, then the workspace build.
+WORKSPACE_EIO_EXE="$SCRIPT_DIR/../_build/default/masc/bin/main_eio.exe"
+LOCAL_EIO_EXE="$SCRIPT_DIR/_build/default/bin/main_eio.exe"
+WORKSPACE_STDIO_EIO_EXE="$SCRIPT_DIR/../_build/default/masc/bin/main_stdio_eio.exe"
+LOCAL_STDIO_EIO_EXE="$SCRIPT_DIR/_build/default/bin/main_stdio_eio.exe"
+MASC_STDIO_EIO_EXE=""
+
+if [ -x "$LOCAL_STDIO_EIO_EXE" ]; then
+    MASC_STDIO_EIO_EXE="$LOCAL_STDIO_EIO_EXE"
+elif [ -x "$WORKSPACE_STDIO_EIO_EXE" ]; then
+    MASC_STDIO_EIO_EXE="$WORKSPACE_STDIO_EIO_EXE"
+fi
+
+# Dune knows every input of the server, packages and embedded files included,
+# so it decides at each start whether there is anything to build.
+if [ "$HTTP_MODE" = "true" ]; then
+    if command -v dune >/dev/null 2>&1; then
+        echo "Bringing the MASC MCP server build up to date..." >&2
+        if build_dune_target_with_lock "bin/main_eio.exe" "main_eio.exe"; then
+            MASC_EIO_EXE="$LOCAL_EIO_EXE"
+        else
+            build_status=$?
+            echo "Error: build failed (status=$build_status)." >&2
+            exit "$build_status"
+        fi
+        if [ ! -x "$MASC_EIO_EXE" ]; then
+            echo "Error: the build left no $MASC_EIO_EXE." >&2
+            exit 1
+        fi
+    else
+        if [ -x "$LOCAL_EIO_EXE" ]; then
+            MASC_EIO_EXE="$LOCAL_EIO_EXE"
+        elif [ -x "$WORKSPACE_EIO_EXE" ]; then
+            MASC_EIO_EXE="$WORKSPACE_EIO_EXE"
+        else
+            echo "Error: dune not found. Install dune first." >&2
+            exit 1
+        fi
+        echo "dune not found; using the server that was built earlier." >&2
+    fi
+fi
+
+if [ "$HTTP_MODE" = "false" ] && [ -z "$MASC_STDIO_EIO_EXE" ]; then
+    echo "Building MASC MCP stdio server from source..." >&2
+    if ! command -v dune >/dev/null 2>&1; then
+        echo "Error: dune not found. Cannot build stdio server." >&2
         exit 1
     fi
+    if ! build_dune_target_with_lock "bin/main_stdio_eio.exe" "main_stdio_eio.exe"; then
+        echo "Error: failed to build stdio server." >&2
+        exit 1
+    fi
+    if [ -x "$LOCAL_STDIO_EIO_EXE" ]; then
+        MASC_STDIO_EIO_EXE="$LOCAL_STDIO_EIO_EXE"
+    elif [ -x "$WORKSPACE_STDIO_EIO_EXE" ]; then
+        MASC_STDIO_EIO_EXE="$WORKSPACE_STDIO_EIO_EXE"
+    else
+        echo "Error: failed to build stdio server." >&2
+        exit 1
+    fi
+fi
+
+# Everything a start builds is there once the dashboard's background build ends.
+if [ "$BUILD_ONLY" = "true" ]; then
+    wait
+    exit 0
+fi
+
+RESOLVED_BASE_PATH="$(resolve_base_path "$BASE_PATH")"
+if [ "$HTTP_MODE" = "true" ] && [ -n "$PORT" ]; then
+    wait_for_port "$PORT" 10
 fi
 
 if [ "$HTTP_MODE" = "true" ]; then
     SELECTED_EXE="$MASC_EIO_EXE"
 else
     SELECTED_EXE="$MASC_STDIO_EIO_EXE"
-fi
-
-# Port guard: abort if another process already holds the port (unless MASC_ALLOW_PORT_REUSE=1).
-if [ "$HTTP_MODE" = "true" ] && [ -n "$PORT" ] && [ "${MASC_ALLOW_PORT_REUSE:-0}" != "1" ]; then
-    existing_pid=$(lsof -ti "tcp:$PORT" -sTCP:LISTEN 2>/dev/null | head -1)
-    if [ -n "$existing_pid" ]; then
-        existing_cmd=$(ps -p "$existing_pid" -o comm= 2>/dev/null || echo "unknown")
-        echo "Error: port $PORT already in use by PID $existing_pid ($existing_cmd)." >&2
-        echo "  Kill it first:  kill $existing_pid" >&2
-        echo "  Or use another port:  MASC_HTTP_PORT=8936 $0" >&2
-        exit 1
-    fi
 fi
 
 launch_from_base_path() {

@@ -307,6 +307,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const createReqIdRef = useRef(0)
   const createRunListId = useId()
   const createManifestListId = useId()
+  const createRunsOnHostHintId = useId()
   // A declared install asks before Detach, because Detach deletes its declaration file (#57322).
   const [detachConfirm, setDetachConfirm] = useState<DetachTarget | null>(null)
   // A restart request cannot be withdrawn, so the tab asks first (RFC §3.6).
@@ -1100,7 +1101,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     const runId = options.runId?.trim() || selectedModule?.runId || 'default'
     const carriedPackage = options.kind === 'carried' ? (options.packageName ?? CARRIED_PACKAGES[0]) : CARRIED_PACKAGES[0]
     const source: DeclarationPackageRef = options.kind === 'manifest_path'
-      ? { kind: 'manifest_path', manifestPath: options.manifestPath }
+      ? { kind: 'manifest_path', manifestPath: options.manifestPath, runsOnHost: false }
       : { kind: 'package', packageName: carriedPackage }
     const baseId = options.kind === 'manifest_path' ? options.baseId : carriedPackage
     const id = suggestedInstallationId(baseId, takenDeclarationIds)
@@ -1625,7 +1626,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                       ...prev,
                       id: nextId,
                       fileName: prev.fileNameEditedByHand ? prev.fileName : declarationFileNameOf(nextId),
-                      source: { kind: 'manifest_path', manifestPath: prev.lastManifestPath },
+                      source: { kind: 'manifest_path', manifestPath: prev.lastManifestPath, runsOnHost: false },
                     }
                   })
                 }}
@@ -1678,7 +1679,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
                           ...prev,
                           lastManifestPath: manifestPath,
                           lastManifestBaseId: readyPackages.find(entry => entry.manifest_path === manifestPath)?.id ?? null,
-                          source: { kind: 'manifest_path', manifestPath },
+                          // The operator allowed the file named before, not this one.
+                          source: { kind: 'manifest_path', manifestPath, runsOnHost: false },
                         }))
                       }}
                       style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
@@ -1687,6 +1689,25 @@ export function AddonsTab(props: WorkspaceViewProps) {
                       ${readyPackages.filter((entry) => entry.carried === undefined).map((entry) => html`<option key=${entry.manifest_path} value=${entry.manifest_path}></option>`)}
                     </datalist>
                   </label>
+                  <div style=${{ gridColumn: '1 / -1' }}>
+                    <label style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-1)' }}>
+                      <input
+                        type="checkbox"
+                        data-testid="addon-create-runs-on-host"
+                        aria-describedby=${createRunsOnHostHintId}
+                        checked=${createDraft.source.runsOnHost}
+                        disabled=${createBusy}
+                        onChange=${(e: SyntheticEvent) => {
+                          const runsOnHost = (e.currentTarget as HTMLInputElement).checked
+                          updateCreateDraft((prev) => prev.source.kind === 'manifest_path'
+                            ? { ...prev, source: { ...prev.source, runsOnHost } }
+                            : prev)
+                        }}
+                      />
+                      <span>이 컴퓨터에서 직접 실행하도록 허용</span>
+                    </label>
+                    <p id=${createRunsOnHostHintId} className="la-instructions">컨테이너 없이 실행하는 패키지(host_process)는 이 칸을 켜야 시작합니다. 켜면 이 설명 파일이 가리키는 프로그램이 서버를 켠 사람의 권한으로 실행됩니다. Keeper가 고칠 수 없는 파일일 때만 켜세요.</p>
+                  </div>
                 `}
             <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
               <span>설치 ID</span>

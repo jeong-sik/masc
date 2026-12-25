@@ -140,11 +140,11 @@ describe('declaration creation helpers', () => {
     }
   })
 
-  it('builds initial declaration TOML, with operator_authority for a carried package only', () => {
+  it('builds initial declaration TOML, with operator_authority only for a package that may run on this computer', () => {
     expect(buildInitialDeclarationToml({
       id: 'alpha-2',
       runId: 'bundle-1',
-      source: { kind: 'manifest_path', manifestPath: '/ws/packages/alpha/lane.toml' },
+      source: { kind: 'manifest_path', manifestPath: '/ws/packages/alpha/lane.toml', runsOnHost: false },
     })).toBe([
       'id = "alpha-2"',
       'run_id = "bundle-1"',
@@ -154,6 +154,13 @@ describe('declaration creation helpers', () => {
       'sources = []',
       '',
     ].join('\n'))
+
+    // Below `[binding]` the line would be a key of that table, and the server would not see it.
+    expect(buildInitialDeclarationToml({
+      id: 'alpha-2',
+      runId: 'bundle-1',
+      source: { kind: 'manifest_path', manifestPath: '/ws/packages/alpha/lane.toml', runsOnHost: true },
+    }).split('[binding]')[0]).toContain('operator_authority = true\n')
 
     const carriedToml = buildInitialDeclarationToml({
       id: 'appraiser',
@@ -169,7 +176,7 @@ describe('declaration creation helpers', () => {
     const escaped = buildInitialDeclarationToml({
       id: 'a"b\\c\x7f\uD800😀',
       runId: 'r-1',
-      source: { kind: 'manifest_path', manifestPath: '/ws/lane.toml' },
+      source: { kind: 'manifest_path', manifestPath: '/ws/lane.toml', runsOnHost: false },
     })
     expect(escaped).toContain('id = "a\\"b\\\\c\\u007f\uFFFD😀"')
   })
@@ -246,15 +253,14 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     resetAuthStateForTests()
   })
 
-  it('names the carried package instead of the folder that holds it', async () => {
-    const folder = '/ws/.masc/packages/camera-0.2.0-0123456789ab/lane.toml'
+  function serveCatalogPackage(entry: Record<string, unknown>) {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.startsWith('/api/v1/lane-addons/package-catalog')) {
         return jsonRes({
           root: '/ws/.masc/packages',
           entries: [
-            { kind: 'package', manifest_path: folder, id: 'camera', title: 'Camera', revision: '0.2.0', description: null, carried: 'camera' },
+            { kind: 'package', description: null, ...entry },
           ],
         })
       }
@@ -271,6 +277,13 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) return jsonRes({ ok: false, error: 'not attached' }, 503)
       return jsonRes({})
     }) as typeof fetch
+  }
+
+  it('names the carried package instead of the folder that holds it', async () => {
+    serveCatalogPackage({
+      manifest_path: '/ws/.masc/packages/camera-0.2.0-0123456789ab/lane.toml',
+      id: 'camera', title: 'Camera', revision: '0.2.0', carried: 'camera',
+    })
 
     const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const browse = await vi.waitFor(() => {
@@ -294,6 +307,35 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     expect(packages.value).toBe('camera')
     fireEvent.change(packages, { target: { value: 'candle-appraiser' } })
     expect(Array.from(packages.options, (option) => option.value)).toContain('camera')
+  })
+
+  it('allows only the file it names to run on this computer', async () => {
+    serveCatalogPackage({ manifest_path: '/ws/.masc/packages/alpha/lane.toml', id: 'alpha', title: 'Alpha', revision: '1.0.0' })
+
+    const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    fireEvent.click(await within(container).findByRole('button', { name: '패키지 탐색' }))
+    fireEvent.click(await within(container).findByTestId('addon-catalog-create-declaration'))
+
+    const box = () => container.querySelector<HTMLInputElement>('[data-testid="addon-create-runs-on-host"]')
+    const allowed = () => container.querySelector<HTMLTextAreaElement>('[data-testid="addon-create-declaration-toml"]')!
+      .value.includes('operator_authority = true')
+    const kind = container.querySelector<HTMLSelectElement>('select[aria-label="패키지 지정 방식"]')!
+    expect([box()?.checked, allowed()]).toEqual([false, false])
+
+    fireEvent.click(box()!)
+    expect([box()?.checked, allowed()]).toEqual([true, true])
+    fireEvent.click(box()!)
+    expect([box()?.checked, allowed()]).toEqual([false, false])
+
+    fireEvent.click(box()!)
+    fireEvent.input(container.querySelector('input[aria-label="매니페스트 경로"]')!, { target: { value: '/ws/.masc/packages/beta/lane.toml' } })
+    expect([box()?.checked, allowed()]).toEqual([false, false])
+
+    fireEvent.click(box()!)
+    fireEvent.change(kind, { target: { value: 'package' } })
+    expect([box(), allowed()]).toEqual([null, true])
+    fireEvent.change(kind, { target: { value: 'manifest_path' } })
+    expect([box()?.checked, allowed()]).toEqual([false, false])
   })
 
   it('prefills from catalog, preserves draft on 409/422 refusal, posts mode=create, toasts, closes, and selects new module', async () => {

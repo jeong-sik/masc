@@ -69,8 +69,9 @@ export function visibleMachineStreamSources(
  * The list of installed packages opens the form for the others. */
 export const CARRIED_PACKAGES = ['candle-appraiser'] as const
 
+/** `runsOnHost`: the operator allowed this file to run directly on this computer. It holds for the named path only. */
 export type DeclarationPackageRef =
-  | { readonly kind: 'manifest_path'; readonly manifestPath: string }
+  | { readonly kind: 'manifest_path'; readonly manifestPath: string; readonly runsOnHost: boolean }
   | { readonly kind: 'package'; readonly packageName: string }
 
 export interface InitialDeclarationInput {
@@ -125,20 +126,23 @@ export function declarationFileNameOf(id: string): string {
 
 /**
  * Build a minimal valid declaration TOML for `POST /api/v1/lane-addons/declaration` (`mode: 'create'`).
- * Emits either `manifest_path` or carried `package` (never both). A carried package runs on the host, which
- * the server allows only with `operator_authority`. A `manifest_path` declaration omits it (RFC 6.3).
+ * Emits either `manifest_path` or carried `package` (never both). The server runs a program directly on this
+ * computer only with `operator_authority`: a carried package always has the line, a manifest path has it when
+ * the operator allowed that file to run here.
  * Neither has `binding.records`, so non-operator-owned declarations remain valid.
  */
 export function buildInitialDeclarationToml(input: InitialDeclarationInput): string {
   const id = input.id.trim()
   const runId = input.runId.trim() || 'default'
-  const sourceLines = input.source.kind === 'manifest_path'
-    ? [`manifest_path = ${tomlBasicString(input.source.manifestPath.trim())}`]
-    : ['operator_authority = true', `package = ${tomlBasicString(input.source.packageName)}`]
+  const runsOnHost = input.source.kind === 'package' || input.source.runsOnHost
+  const sourceLine = input.source.kind === 'manifest_path'
+    ? `manifest_path = ${tomlBasicString(input.source.manifestPath.trim())}`
+    : `package = ${tomlBasicString(input.source.packageName)}`
   return [
     `id = ${tomlBasicString(id)}`,
     `run_id = ${tomlBasicString(runId)}`,
-    ...sourceLines,
+    ...(runsOnHost ? ['operator_authority = true'] : []),
+    sourceLine,
     '',
     '[binding]',
     'sources = []',

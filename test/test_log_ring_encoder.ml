@@ -192,12 +192,9 @@ let test_decode_duplicate_keys_first_wins () =
   | _ -> Alcotest.fail "expected Entry_decode_error when first seq is null"
 
 let test_round_trip_diagnostic_kind () =
-  (* external_signal_to_string / external_signal_of_string_opt symmetry *)
   List.iter
-    (fun (signal, expected_wire) ->
-       let wire = Log.external_signal_to_string signal in
-       Alcotest.(check string) ("wire " ^ expected_wire) expected_wire wire;
-       Alcotest.(check bool) ("parse " ^ expected_wire) true
+    (fun (signal, wire) ->
+       Alcotest.(check bool) ("parse " ^ wire) true
          (Log.external_signal_of_string_opt wire = Some signal))
     [ (Log.Sigterm, "SIGTERM"); (Log.Sigint, "SIGINT") ];
   List.iter

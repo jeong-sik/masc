@@ -40,9 +40,11 @@ let firstn n =
 
 (** val concat : 'a1 list list -> 'a1 list **)
 
-let rec concat = function
-| [] -> []
-| x :: l0 -> app x (concat l0)
+let concat l =
+  let rec concat0 = function
+  | [] -> []
+  | x :: l1 -> app x (concat0 l1)
+  in concat0 l
 
 (** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
 

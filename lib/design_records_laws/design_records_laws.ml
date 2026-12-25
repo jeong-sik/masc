@@ -5,9 +5,20 @@ let negb = function
 | true -> false
 | false -> true
 
-
+type comparison =
+| Eq
+| Lt
+| Gt
 
 module Nat =
+ struct
+ end
+
+module Pos =
+ struct
+ end
+
+module Z =
  struct
  end
 
@@ -31,6 +42,25 @@ let number same =
 
 type share = { parts : int; whole : int }
 
+(** val too_large : int **)
+
+let too_large =
+  ((fun p->2*p) ((fun p->2*p) ((fun p->2*p) ((fun p->2*p) ((fun p->2*p)
+    ((fun p->2*p) ((fun p->2*p) ((fun p->2*p) ((fun p->2*p) ((fun p->2*p)
+    ((fun p->2*p) ((fun p->2*p) ((fun p->2*p) ((fun p->2*p) ((fun p->2*p)
+    ((fun p->2*p) ((fun p->2*p) ((fun p->2*p) ((fun p->2*p) ((fun p->2*p)
+    ((fun p->2*p) ((fun p->2*p) ((fun p->2*p) ((fun p->2*p) ((fun p->2*p)
+    ((fun p->2*p) ((fun p->2*p) ((fun p->2*p) ((fun p->2*p) ((fun p->2*p)
+    ((fun p->2*p) 1)))))))))))))))))))))))))))))))
+
+(** val fits : share -> bool **)
+
+let fits one =
+  (&&)
+    ((&&) ((&&) ((<=) 0 one.parts) ((<) one.parts too_large))
+      ((<=) 1 one.whole))
+    ((<) one.whole too_large)
+
 (** val at_most : share -> share -> bool **)
 
 let at_most one other =
@@ -40,6 +70,7 @@ type verdict =
 | Kept
 | Broken of int list
 | Not_measured
+| Not_comparable
 
 (** val inside : share option -> share option -> share -> bool **)
 
@@ -61,14 +92,29 @@ let rec places_outside low high place = function
   then places_outside low high (Stdlib.Int.succ place) rest
   else place :: (places_outside low high (Stdlib.Int.succ place) rest)
 
+(** val bounds_fit : share option -> share option -> bool **)
+
+let bounds_fit low high =
+  match low with
+  | Some least ->
+    (match high with
+     | Some most -> (&&) (fits least) (fits most)
+     | None -> fits least)
+  | None -> (match high with
+             | Some most -> fits most
+             | None -> false)
+
 (** val held : share option -> share option -> share list -> verdict **)
 
-let held low high readings = match readings with
-| [] -> Not_measured
-| _ :: _ ->
-  (match places_outside low high 0 readings with
-   | [] -> Kept
-   | first :: others -> Broken (first :: others))
+let held low high readings =
+  if (&&) (bounds_fit low high) (Stdlib.List.for_all fits readings)
+  then (match readings with
+        | [] -> Not_measured
+        | _ :: _ ->
+          (match places_outside low high 0 readings with
+           | [] -> Kept
+           | first :: others -> Broken (first :: others)))
+  else Not_comparable
 
 type release_kind =
 | First

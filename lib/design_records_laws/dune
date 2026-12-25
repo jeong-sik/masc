@@ -1,6 +1,8 @@
 ;; Pure Rocq-extracted rules for the records of the design studio: the number of
 ;; a draft, whether a promise is kept, and the version of a release
-;; (proofs/design_records/DesignRecordsLaws.v).
+;; (proofs/design_records/DesignRecordsLaws.v). [number] and [next] go by what the
+;; caller wrote down last: the highest number and the last version that the design
+;; ever had, kept outside of a file that can be begun anew.
 (include_subdirs no)
 
 (library

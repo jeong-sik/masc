@@ -9,7 +9,7 @@
     The RFC "keepers draw designs and people choose them" says what each answer
     is for: D1 the number, D3 and D6 the promises, D7 the versions. *)
 
-From Stdlib Require Import QArith_base Pnat Znat Arith Bool Lia List Permutation Sorted.
+From Stdlib Require Import QArith_base BinInt Znat Arith Bool Lia List Permutation Sorted.
 Import ListNotations.
 Open Scope nat_scope.
 
@@ -176,7 +176,8 @@ Proof.
 Qed.
 
 (** So a lost answer costs nothing. Whoever asks again gets the draft that the
-    call made, whatever was drawn since. *)
+    call made, whatever was drawn since, as long as that draft is in the list: a
+    studio that goes on with another file gives the call a new number. *)
 Theorem a_call_keeps_its_number_for_ever : forall used now later before after draft asked,
   grows_into used [] now before -> In (draft, asked) before -> grows_into now before later after ->
   number later after asked = Already draft.
@@ -194,35 +195,44 @@ End Numbers.
 
 (** So many parts of a whole. 5% is 5 of 100, a contrast of 4.5 is 45 of 10,
     and an area is the painted pixels of all pixels, as they were counted. *)
-Record share := A_share { parts : nat; whole : nat }.
+Record share := A_share { parts : Z; whole : Z }.
 
-(** Parts of nothing are no share. The worker lets none in. *)
-Definition sound (one : share) : Prop := 1 <= whole one.
+(** Products of two numbers below this end before 2^62, where OCaml stops counting. *)
+Definition too_large : Z := 2147483648.
 
-Definition fraction (one : share) : Q := Qmake (Z.of_nat (parts one)) (Pos.of_nat (whole one)).
+(** Parts of nothing are no share. Whatever two numbers come in, this tells
+    whether they are one that can be compared. *)
+Definition fits (one : share) : bool :=
+  ((0 <=? parts one) && (parts one <? too_large) && (1 <=? whole one) && (whole one <? too_large))%Z.
+
+Definition fraction (one : share) : Q := Qmake (parts one) (Z.to_pos (whole one)).
 
 (** Nothing is divided, so nothing is rounded. *)
-Definition at_most (one other : share) : bool := parts one * whole other <=? parts other * whole one.
+Definition at_most (one other : share) : bool := (parts one * whole other <=? parts other * whole one)%Z.
+
+Lemma fits_iff : forall one,
+  fits one = true <-> (0 <= parts one < too_large /\ 1 <= whole one < too_large)%Z.
+Proof. intros one. unfold fits. rewrite !andb_true_iff, !Z.leb_le, !Z.ltb_lt. lia. Qed.
 
 Theorem shares_are_compared_as_fractions : forall one other,
-  sound one -> sound other -> (at_most one other = true <-> (fraction one <= fraction other)%Q).
+  fits one = true -> fits other = true -> (at_most one other = true <-> (fraction one <= fraction other)%Q).
 Proof.
-  assert (Same : forall some, sound some -> Z.pos (Pos.of_nat (whole some)) = Z.of_nat (whole some)).
-  { intros some S. unfold sound in S. rewrite <- positive_nat_Z, Nat2Pos.id by lia. reflexivity. }
-  intros one other S T. unfold at_most, fraction, Qle. cbn [Qnum Qden].
-  rewrite Nat.leb_le, (Same _ S), (Same _ T), <- !Nat2Z.inj_mul, <- Nat2Z.inj_le. reflexivity.
+  intros one other F G. apply fits_iff in F, G. unfold at_most, fraction, Qle. cbn [Qnum Qden].
+  rewrite Z.leb_le, !Z2Pos.id by lia. reflexivity.
 Qed.
 
-(** OCaml counts to 2^62 - 1. The worker lets in no share with 2^31 parts or a
-    whole of 2^31, so its products are the ones that are meant here. *)
+(** So OCaml finds the products that are meant here. *)
 Theorem no_product_is_too_large : forall one other,
-  parts one < 2 ^ 31 -> whole other < 2 ^ 31 -> parts one * whole other < 2 ^ 62.
+  fits one = true -> fits other = true -> (0 <= parts one * whole other < 2 ^ 62)%Z.
 Proof.
-  intros one other P W. change 62 with (31 + 31). rewrite Nat.pow_add_r. apply Nat.mul_lt_mono; assumption.
+  intros one other F G. apply fits_iff in F, G. unfold too_large in F, G.
+  change (2 ^ 62)%Z with (2147483648 * 2147483648)%Z. split; [apply Z.mul_nonneg_nonneg; lia|].
+  apply Z.mul_lt_mono_nonneg; lia.
 Qed.
 
-(** [Broken]: the places in the list of readings, from 0. *)
-Inductive verdict := Kept | Broken (places : list nat) | Not_measured.
+(** [Broken]: the places in the list of readings, from 0. [Not_comparable]: there
+    is no bound, or one of the numbers is no share or too large. *)
+Inductive verdict := Kept | Broken (places : list nat) | Not_measured | Not_comparable.
 
 Definition inside (low high : option share) (reading : share) : bool :=
   match low with None => true | Some least => at_most least reading end &&
@@ -237,30 +247,61 @@ Fixpoint places_outside (low high : option share) (place : nat) (readings : list
     else place :: places_outside low high (S place) rest
   end.
 
+Definition bounds_fit (low high : option share) : bool :=
+  match low, high with
+  | None, None => false
+  | Some least, None => fits least
+  | None, Some most => fits most
+  | Some least, Some most => fits least && fits most
+  end.
+
 (** [readings]: one for each place where there was something to measure. *)
 Definition held (low high : option share) (readings : list share) : verdict :=
-  match readings with
-  | [] => Not_measured
-  | _ :: _ =>
-    match places_outside low high 0 readings with
-    | [] => Kept
-    | first :: others => Broken (first :: others)
+  if bounds_fit low high && forallb fits readings then
+    match readings with
+    | [] => Not_measured
+    | _ :: _ =>
+      match places_outside low high 0 readings with
+      | [] => Kept
+      | first :: others => Broken (first :: others)
+      end
     end
-  end.
+  else Not_comparable.
 
 (** A bound that is not there excludes nothing. *)
 Definition lies_inside (low high : option share) (reading : share) : Prop :=
   (forall least, low = Some least -> (fraction least <= fraction reading)%Q) /\
   (forall most, high = Some most -> (fraction reading <= fraction most)%Q).
 
-Definition all_sound (low high : option share) (readings : list share) : Prop :=
-  (forall bound, low = Some bound \/ high = Some bound -> sound bound) /\ forall one, In one readings -> sound one.
+(** There is a bound, and every number is a share that is not too large. *)
+Definition comparable (low high : option share) (readings : list share) : Prop :=
+  (low <> None \/ high <> None) /\
+  (forall bound, low = Some bound \/ high = Some bound -> fits bound = true) /\
+  (forall one, In one readings -> fits one = true).
+
+Lemma comparable_iff : forall low high readings,
+  bounds_fit low high && forallb fits readings = true <-> comparable low high readings.
+Proof.
+  intros low high readings. unfold comparable. rewrite andb_true_iff, forallb_forall.
+  assert (B : bounds_fit low high = true <->
+              (low <> None \/ high <> None) /\ forall bound, low = Some bound \/ high = Some bound -> fits bound = true).
+  { unfold bounds_fit. destruct low as [least|], high as [most|]; rewrite ?andb_true_iff; split.
+    - intros [L H]. split; [left; discriminate|]. intros bound [E|E]; injection E as <-; assumption.
+    - intros [_ All]. split; apply All; [left | right]; reflexivity.
+    - intros L. split; [left; discriminate|]. intros bound [E|E]; [injection E as <-; exact L | discriminate E].
+    - intros [_ All]. apply All. left. reflexivity.
+    - intros H. split; [right; discriminate|]. intros bound [E|E]; [discriminate E | injection E as <-; exact H].
+    - intros [_ All]. apply All. right. reflexivity.
+    - discriminate.
+    - intros [[N|N] _]; destruct (N eq_refl). }
+  rewrite B. split; [intros [[A C] D] | intros (A & C & D)]; repeat split; assumption.
+Qed.
 
 Lemma inside_iff : forall low high readings reading,
-  all_sound low high readings -> In reading readings ->
+  comparable low high readings -> In reading readings ->
   (inside low high reading = true <-> lies_inside low high reading).
 Proof.
-  intros low high readings reading [Bounds All] I. specialize (All _ I). unfold inside, lies_inside.
+  intros low high readings reading (_ & Bounds & All) I. specialize (All _ I). unfold inside, lies_inside.
   rewrite andb_true_iff. split.
   - intros [L H]. split; intros bound E; subst.
     + apply shares_are_compared_as_fractions; [apply Bounds; left; reflexivity | exact All | exact L].
@@ -302,57 +343,75 @@ Proof.
   intros place K. apply places_outside_iff in K. destruct K as (ahead & _ & E & _). lia.
 Qed.
 
-Theorem not_measured_means_no_reading : forall low high readings,
-  held low high readings = Not_measured <-> readings = [].
+(** One answer for each case, whatever comes in: these four leave none out. *)
+Theorem not_comparable_means_no_bound_or_no_share : forall low high readings,
+  held low high readings = Not_comparable <-> ~ comparable low high readings.
 Proof.
-  intros low high readings. unfold held. destruct readings as [|first rest]; [split; reflexivity|].
-  destruct (places_outside low high 0 (first :: rest)); split; discriminate.
+  intros low high readings. rewrite <- comparable_iff. unfold held.
+  destruct (bounds_fit low high && forallb fits readings); [|split; [discriminate | reflexivity]].
+  split; [|intros N; destruct (N eq_refl)]. intros E. exfalso. revert E.
+  destruct readings as [|first rest]; [discriminate|]. destruct (places_outside low high 0 (first :: rest)); discriminate.
 Qed.
 
-Theorem kept_means_that_every_reading_lies_inside : forall low high readings, all_sound low high readings ->
-  (held low high readings = Kept <-> readings <> [] /\ forall one, In one readings -> lies_inside low high one).
+Theorem not_measured_means_no_reading : forall low high readings,
+  held low high readings = Not_measured <-> comparable low high readings /\ readings = [].
 Proof.
-  intros low high readings Sound. unfold held. destruct readings as [|first rest].
-  - split; [discriminate | intros [N _]; destruct (N eq_refl)].
-  - destruct (places_outside low high 0 (first :: rest)) as [|place others] eqn:E.
-    + split; [|reflexivity]. intros _. split; [discriminate|]. intros one K. apply (inside_iff _ _ _ _ Sound K).
-      destruct (inside low high one) eqn:O; [reflexivity|]. apply In_nth_error in K. destruct K as [ahead K].
-      assert (Out : In ahead (places_outside low high 0 (first :: rest))).
-      { apply places_outside_iff. exists ahead, one. split; [reflexivity|]. split; [exact K | exact O]. }
-      rewrite E in Out. destruct Out.
-    + split; [discriminate|]. intros [_ All].
-      assert (Out : In place (places_outside low high 0 (first :: rest))) by (rewrite E; left; reflexivity).
-      apply places_outside_iff in Out. destruct Out as (ahead & one & _ & K & O).
-      apply nth_error_In in K. pose proof (proj2 (inside_iff _ _ _ _ Sound K) (All _ K)) as Inside.
-      rewrite Inside in O. discriminate O.
+  intros low high readings. rewrite <- comparable_iff. unfold held.
+  destruct (bounds_fit low high && forallb fits readings); [|split; [discriminate | intros [E _]; discriminate E]].
+  destruct readings as [|first rest]; [split; [split; reflexivity | reflexivity]|].
+  destruct (places_outside low high 0 (first :: rest)); split; [discriminate | intros [_ E]; discriminate E | discriminate | intros [_ E]; discriminate E].
+Qed.
+
+Theorem kept_means_that_every_reading_lies_inside : forall low high readings,
+  held low high readings = Kept <->
+  comparable low high readings /\ readings <> [] /\ forall one, In one readings -> lies_inside low high one.
+Proof.
+  intros low high readings. unfold held. destruct (bounds_fit low high && forallb fits readings) eqn:C.
+  - apply comparable_iff in C. destruct readings as [|first rest].
+    + split; [discriminate | intros (_ & N & _); destruct (N eq_refl)].
+    + destruct (places_outside low high 0 (first :: rest)) as [|place others] eqn:E.
+      * split; [|reflexivity]. intros _. split; [exact C|]. split; [discriminate|]. intros one K. apply (inside_iff _ _ _ _ C K).
+        destruct (inside low high one) eqn:O; [reflexivity|]. apply In_nth_error in K. destruct K as [ahead K].
+        assert (Out : In ahead (places_outside low high 0 (first :: rest))).
+        { apply places_outside_iff. exists ahead, one. split; [reflexivity|]. split; [exact K | exact O]. }
+        rewrite E in Out. destruct Out.
+      * split; [discriminate|]. intros (_ & _ & All).
+        assert (Out : In place (places_outside low high 0 (first :: rest))) by (rewrite E; left; reflexivity).
+        apply places_outside_iff in Out. destruct Out as (ahead & one & _ & K & O).
+        apply nth_error_In in K. pose proof (proj2 (inside_iff _ _ _ _ C K) (All _ K)) as Inside.
+        rewrite Inside in O. discriminate O.
+  - split; [discriminate|]. intros [K _]. apply comparable_iff in K. rewrite K in C. discriminate C.
 Qed.
 
 (** Every place where the reading lies outside is named, and no other, from the
     first to the last. *)
-Theorem broken_names_the_places_outside : forall low high readings places, all_sound low high readings ->
+Theorem broken_names_the_places_outside : forall low high readings places,
   held low high readings = Broken places ->
-  places <> [] /\ StronglySorted lt places /\
+  comparable low high readings /\ places <> [] /\ StronglySorted lt places /\
   forall place, In place places <-> exists one, nth_error readings place = Some one /\ ~ lies_inside low high one.
 Proof.
-  intros low high readings places Sound H. unfold held in H. destruct readings as [|first rest]; [discriminate H|].
+  intros low high readings places H. unfold held in H.
+  destruct (bounds_fit low high && forallb fits readings) eqn:C; [|discriminate H]. apply comparable_iff in C.
+  destruct readings as [|first rest]; [discriminate H|].
   assert (E : places_outside low high 0 (first :: rest) = places /\ places <> []).
   { destruct (places_outside low high 0 (first :: rest)); [discriminate H|]. injection H as <-.
     split; [reflexivity | discriminate]. }
-  destruct E as [E N]. split; [exact N|]. subst places. split; [apply places_go_up|]. intros place.
+  destruct E as [E N]. split; [exact C|]. split; [exact N|]. subst places. split; [apply places_go_up|]. intros place.
   rewrite places_outside_iff. split.
   - intros (ahead & one & -> & K & O). exists one. split; [exact K|].
-    rewrite <- (inside_iff _ _ _ _ Sound (nth_error_In _ _ K)), O. discriminate.
+    rewrite <- (inside_iff _ _ _ _ C (nth_error_In _ _ K)), O. discriminate.
   - intros (one & K & O). exists place, one. split; [reflexivity|]. split; [exact K|].
-    rewrite <- (inside_iff _ _ _ _ Sound (nth_error_In _ _ K)) in O. apply not_true_iff_false. exact O.
+    rewrite <- (inside_iff _ _ _ _ C (nth_error_In _ _ K)) in O. apply not_true_iff_false. exact O.
 Qed.
 
-Theorem one_reading_outside_breaks_a_promise : forall low high readings one, all_sound low high readings ->
+Theorem one_reading_outside_breaks_a_promise : forall low high readings one, comparable low high readings ->
   In one readings -> ~ lies_inside low high one -> exists places, held low high readings = Broken places.
 Proof.
-  intros low high readings one Sound I O. destruct (held low high readings) as [|places|] eqn:H.
-  - apply (kept_means_that_every_reading_lies_inside _ _ _ Sound) in H. destruct (O (proj2 H one I)).
+  intros low high readings one C I O. destruct (held low high readings) as [|places| |] eqn:H.
+  - apply kept_means_that_every_reading_lies_inside in H. destruct (O (proj2 (proj2 H) one I)).
   - exists places. reflexivity.
-  - apply not_measured_means_no_reading in H. subst readings. destruct I.
+  - apply not_measured_means_no_reading in H. destruct H as [_ ->]. destruct I.
+  - apply not_comparable_means_no_bound_or_no_share in H. destruct (H C).
 Qed.
 
 (** ---- The version of a release ---- *)
@@ -362,10 +421,10 @@ Inductive release_kind := First | Same | Patch | Minor | Major.
 
 Record version := Version { major : nat; minor : nat; patch : nat }.
 
-(** [last]: the version of the last release, if there was one. [None] when
-    there is nothing new to release. [kind] says [First] only without a last
-    release. If the two are read apart and disagree, nothing is known of what
-    the last one had, so the first number goes up. *)
+(** [last]: the last version that was written down for the design, if there was
+    one. [None] when there is nothing new to release. [kind] says [First] when
+    the studio has no release to look at. When a version was written down all
+    the same, nothing is known of what it had, so the first number goes up. *)
 Definition next (last : option version) (how : release_kind) : option version :=
   match last with
   | None =>
@@ -732,32 +791,22 @@ Qed.
 
 (** ---- One release after another ---- *)
 
-(** The releases of a design, newest first. A release is written with the
-    version that [next] gives, in one step with the look at the last one. *)
-Inductive released : list (version * list (piece key text)) -> Prop :=
-  | Nothing_released : released []
-  | One_more_release before now number :
-      released before ->
-      next (option_map fst (hd_error before)) (kind (option_map snd (hd_error before)) now) = Some number ->
-      released ((number, now) :: before).
-
-Lemma released_before : forall later earlier, released (later ++ earlier) -> released earlier.
-Proof.
-  induction later as [|one later IH]; intros earlier R; [exact R|].
-  inversion R as [|before now number R' _ E]. exact (IH _ R').
-Qed.
-
-(** So no version is given twice. *)
-Theorem every_release_is_newer_than_all_before : forall later new now earlier old was,
-  released (later ++ (new, now) :: earlier) -> In (old, was) earlier -> older old new.
-Proof.
-  intros later new now earlier old was R I. apply released_before in R. clear later.
-  revert new now R I. induction earlier as [|[last between] earlier IH]; intros new now R I; [destruct I|].
-  inversion R as [|before now' number R' E Q]. cbn [hd_error option_map fst snd] in E.
-  pose proof (every_version_is_newer_than_the_last _ _ _ E) as New. destruct I as [I|I].
-  - injection I as <- _. exact New.
-  - exact (proj1 (proj2 versions_stand_in_one_line) _ _ _ (IH last between R' I) New).
-Qed.
+(** The releases of a design as time goes by, all of them newest first. [last]:
+    the version that was written down last. [kept]: the releases that the studio
+    can look at. [all]: every release that there was. One is made at a time: its
+    version is written down first, and then the release. *)
+Inductive released :
+  option version -> list (version * list (piece key text)) -> list (version * list (piece key text)) -> Prop :=
+  | Nothing_released : released None [] []
+  | One_more_release last kept all now number :
+      released last kept all -> next last (kind (option_map snd (hd_error kept)) now) = Some number ->
+      released (Some number) ((number, now) :: kept) ((number, now) :: all)
+  (** The studio stopped between the two. *)
+  | One_release_left_out last kept all now number :
+      released last kept all -> next last (kind (option_map snd (hd_error kept)) now) = Some number ->
+      released (Some number) kept all
+  (** The studio goes on with another file, and what was written down stays. *)
+  | Another_file last kept all : released last kept all -> released last [] all.
 
 Lemma going_on : forall one two three, goes_on_with one two -> goes_on_with two three -> goes_on_with one three.
 Proof.
@@ -768,25 +817,90 @@ Proof.
   - intros it K. rewrite (B it K). exact (D it K).
 Qed.
 
+Lemma going_on_with_itself : forall one, goes_on_with one one.
+Proof. intros one. split; [intros it I _; exact (it_is_there it one I) | intros it _; reflexivity]. Qed.
+
+(** What holds at any time: no release is newer than the version written down
+    last, and those with its first number can be replaced by the one that the
+    studio looks at. *)
+Definition in_order (last : option version) (kept all : list (version * list (piece key text))) : Prop :=
+  match last with
+  | None => all = []
+  | Some latest => forall old was, In (old, was) all ->
+      ~ older latest old /\ forall top, hd_error kept = Some top -> major old = major latest -> goes_on_with was (snd top)
+  end.
+
+Lemma not_older : forall latest old, ~ older latest old -> older old latest \/ old = latest.
+Proof.
+  intros latest old N. destruct (proj2 (proj2 versions_stand_in_one_line) old latest) as [O|[E|O]];
+    [left; exact O | right; exact E | destruct (N O)].
+Qed.
+
+Lemma a_step_forward : forall last kept all now number,
+  in_order last kept all -> next last (kind (option_map snd (hd_error kept)) now) = Some number ->
+  forall old was, In (old, was) all ->
+    older old number
+    /\ (major old = major number -> goes_on_with was now /\ forall top, hd_error kept = Some top -> goes_on_with was (snd top)).
+Proof.
+  intros last kept all now number O N old was I. destruct last as [latest|]; [|cbn [in_order] in O; subst all; destruct I].
+  destruct (O old was I) as [Not Goes]. pose proof (every_version_is_newer_than_the_last _ _ _ N) as New.
+  assert (Older : older old number).
+  { destruct (not_older _ _ Not) as [Old| ->]; [exact (proj1 (proj2 versions_stand_in_one_line) _ _ _ Old New) | exact New]. }
+  split; [exact Older|]. intros M.
+  assert (E : major number = major latest /\ major old = major latest).
+  { destruct (not_older _ _ Not) as [Old| ->]; unfold older in *; lia. }
+  destruct E as [E E']. apply (the_first_number_tells_the_kind _ _ _ N) in E.
+  destruct (hd_error kept) as [top|]; cbn [option_map] in *; [|destruct E as [E|E]; discriminate E].
+  pose proof (Goes top eq_refl E') as To. split; [|intros other K; injection K as <-; exact To].
+  apply (going_on _ (snd top)); [exact To|]. apply unless_it_is_major_nothing_breaks.
+  destruct E as [-> | ->]; discriminate.
+Qed.
+
+Lemma always_in_order : forall last kept all, released last kept all -> in_order last kept all.
+Proof.
+  intros last kept all R. induction R as [|last kept all now number R IH N|last kept all now number R IH N|last kept all R IH].
+  - reflexivity.
+  - intros old was [I|I].
+    + injection I as <- <-. split; [apply (proj1 versions_stand_in_one_line)|]. intros top E _.
+      cbn [hd_error] in E. injection E as <-. apply going_on_with_itself.
+    + destruct (a_step_forward _ _ _ _ _ IH N old was I) as [Old Goes]. split.
+      * intros Back. exact (proj1 versions_stand_in_one_line _ (proj1 (proj2 versions_stand_in_one_line) _ _ _ Old Back)).
+      * intros top E M. cbn [hd_error] in E. injection E as <-. exact (proj1 (Goes M)).
+  - intros old was I. destruct (a_step_forward _ _ _ _ _ IH N old was I) as [Old Goes]. split.
+    + intros Back. exact (proj1 versions_stand_in_one_line _ (proj1 (proj2 versions_stand_in_one_line) _ _ _ Old Back)).
+    + intros top E M. exact (proj2 (Goes M) top E).
+  - destruct last as [latest|]; [|exact IH]. intros old was I. split; [exact (proj1 (IH old was I)) | intros top E; discriminate E].
+Qed.
+
+(** What was there when a release was made. *)
+Lemma when_it_was_made : forall last kept all, released last kept all -> forall later new now earlier,
+  all = later ++ (new, now) :: earlier -> exists before kept_then,
+    in_order before kept_then earlier /\ next before (kind (option_map snd (hd_error kept_then)) now) = Some new.
+Proof.
+  intros last kept all R. induction R as [|last kept all now number R IH N|last kept all now number R IH N|last kept all R IH];
+    intros later new made earlier E; [destruct later; discriminate E| |exact (IH _ _ _ _ E)|exact (IH _ _ _ _ E)].
+  destruct later as [|one later]; cbn [app] in E.
+  - injection E as <- <- <-. exists last, kept. split; [exact (always_in_order _ _ _ R) | exact N].
+  - injection E as _ E. exact (IH _ _ _ _ E).
+Qed.
+
+(** No version is given twice, whether the studio stopped halfway or goes on in
+    another file. *)
+Theorem every_release_is_newer_than_all_before : forall last kept later new now earlier old was,
+  released last kept (later ++ (new, now) :: earlier) -> In (old, was) earlier -> older old new.
+Proof.
+  intros last kept later new now earlier old was R I. destruct (when_it_was_made _ _ _ R later new now earlier eq_refl) as (before & then_kept & O & N).
+  exact (proj1 (a_step_forward _ _ _ _ _ O N old was I)).
+Qed.
+
 (** What a version tells whoever uses a release: while the first number stays,
     every later release can take its place, however many came between. *)
-Theorem while_the_first_number_stays_nothing_breaks : forall later old was earlier new now,
-  released (later ++ (old, was) :: earlier) -> In (new, now) later -> major new = major old -> goes_on_with was now.
+Theorem while_the_first_number_stays_nothing_breaks : forall last kept later new now earlier old was,
+  released last kept (later ++ (new, now) :: earlier) -> In (old, was) earlier -> major new = major old -> goes_on_with was now.
 Proof.
-  induction later as [|top later IH]; intros old was earlier new now R I M; [destruct I|].
-  cbn [app] in R. inversion R as [|before now' number R' E Q]. subst.
-  destruct I as [I|I]; [|exact (IH _ _ _ _ _ R' I M)]. injection I as -> ->.
-  assert (Step : forall last between,
-    next (Some last) (kind (Some between) now) = Some new -> major new = major last -> goes_on_with between now).
-  { intros last between E' M'. apply (the_first_number_tells_the_kind _ _ _ E') in M'.
-    apply unless_it_is_major_nothing_breaks. destruct M' as [->| ->]; discriminate. }
-  destruct later as [|[last between] later]; cbn [app hd_error option_map fst snd] in E; [exact (Step _ _ E M)|].
-  assert (Old : older old last).
-  { apply (every_release_is_newer_than_all_before [] last between (later ++ (old, was) :: earlier) old was R').
-    apply in_elt. }
-  pose proof (every_version_is_newer_than_the_last _ _ _ E) as New. unfold older in Old, New.
-  apply going_on with (two := between); [|apply (Step _ _ E); lia].
-  apply (IH old was earlier last between R' (or_introl eq_refl)). lia.
+  intros last kept later new now earlier old was R I M.
+  destruct (when_it_was_made _ _ _ R later new now earlier eq_refl) as (before & then_kept & O & N).
+  exact (proj1 (proj2 (a_step_forward _ _ _ _ _ O N old was I) (eq_sym M))).
 Qed.
 
 End Releases.

@@ -1,9 +1,20 @@
 
 val negb : bool -> bool
 
-
+type comparison =
+| Eq
+| Lt
+| Gt
 
 module Nat :
+ sig
+ end
+
+module Pos :
+ sig
+ end
+
+module Z :
  sig
  end
 
@@ -16,17 +27,24 @@ val number :
 
 type share = { parts : int; whole : int }
 
+val too_large : int
+
+val fits : share -> bool
+
 val at_most : share -> share -> bool
 
 type verdict =
 | Kept
 | Broken of int list
 | Not_measured
+| Not_comparable
 
 val inside : share option -> share option -> share -> bool
 
 val places_outside :
   share option -> share option -> int -> share list -> int list
+
+val bounds_fit : share option -> share option -> bool
 
 val held : share option -> share option -> share list -> verdict
 

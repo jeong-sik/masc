@@ -10,6 +10,7 @@ Print Assumptions one_call_has_one_number.
 Print Assumptions a_call_keeps_its_number_for_ever.
 Print Assumptions shares_are_compared_as_fractions.
 Print Assumptions no_product_is_too_large.
+Print Assumptions not_comparable_means_no_bound_or_no_share.
 Print Assumptions not_measured_means_no_reading.
 Print Assumptions kept_means_that_every_reading_lies_inside.
 Print Assumptions broken_names_the_places_outside.

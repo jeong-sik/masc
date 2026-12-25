@@ -157,23 +157,6 @@ let verification_rocq_query_field =
               Ok Graphql_rocq.{ generated_at; report })
           |> Result.map_error Gql_field_error.failed)
 
-let goal_verification_runs_query_field =
-  Schema.io_field "goalVerificationRuns"
-    ~typ:(Schema.non_null Graphql_verification_run_lists.goal_verification_runs_snapshot_typ)
-    ~args:Arg.[]
-    ~resolve:(fun info () ->
-      match
-        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query"
-          ~field:"goalVerificationRuns"
-      with
-      | Error msg -> Error msg
-      | Ok live ->
-          Ok
-            {
-              Graphql_verification_run_lists.gvr_generated_at = Masc_domain.now_iso ();
-              gvr_rows = (Graphql_request_context.load_goal_verification_runs_memoized live).Graphql_request_context.mgvr_rows;
-            })
-
 let mcp_clients_query_field =
   Schema.io_field "mcpClients"
     ~typ:(Schema.non_null Graphql_mcp_clients.mcp_clients_snapshot_typ)
@@ -1063,7 +1046,6 @@ let execution =
         ; keeper_groups_query_field
         ; verification_runs_query_field
         ; verification_rocq_query_field
-        ; goal_verification_runs_query_field
         ; mcp_clients_query_field
         ; keeper_tool_approvals_query_field
         ; keeper_tool_approval_modes_query_field
@@ -1157,7 +1139,6 @@ let execution =
                          vs_fd_observation = Keeper_fd_pressure.observation ();
                        }))
     ; Graphql_mounted_fields.world_memory_and_skills_fields.verification_requests_field
-    ; goal_verification_runs_query_field
     ; lane_runs_query_field
     ; lane_runs_page_query_field
     ; lane_run_query_field

@@ -233,7 +233,6 @@ class ReactionKind(StrEnum):
 
 
 class SignalKind(StrEnum):
-    STUDIO_CUE = "radio_studio_cue"
     SCRIPT_REVIEW = "radio_script_review"
     SCRIPT_CHANGES = "radio_script_changes"
     SCRIPT_QUEUED = "radio_script_queued"
@@ -1031,32 +1030,6 @@ class SpeechProfile:
 
 
 @dataclass(frozen=True)
-class StudioPort:
-    """A private work description. Only Patchbay knows the person receiving it."""
-    binding: str
-    label: str
-    direction: str | None
-
-    @classmethod
-    def parse_all(cls, table: dict) -> dict[str, "StudioPort"]:
-        if not isinstance(table, dict):
-            raise ValueError("[studio] must contain named role tables")
-        result = {}
-        bindings = set()
-        for role, entry in table.items():
-            binding = binding_id("studio", slug(role, "studio role"))
-            if binding in bindings:
-                raise ValueError(f"Duplicate studio output: {binding}")
-            if not isinstance(entry, dict) or "label" not in entry:
-                raise ValueError(f"studio.{role} needs a label")
-            _strict_keys(entry, {"label", "direction"}, f"studio.{role}")
-            result[role] = cls(binding, plain(entry["label"], 80),
-                               spoken(entry["direction"], 480) if "direction" in entry else None)
-            bindings.add(binding)
-        return result
-
-
-@dataclass(frozen=True)
 class StationConfig:
     name: str = "MASC Radio"
     motto: str = ""
@@ -1125,7 +1098,6 @@ class StationConfig:
     allow_open_hosting: bool = False
     default_host: str | None = None
     credits: dict[str, str] = field(default_factory=dict)
-    studio: dict[str, StudioPort] = field(default_factory=dict)
     speech: dict[str, SpeechProfile] = field(default_factory=dict)
     local_voices: dict[str, LocalVoiceEngine] = field(default_factory=dict)
     hosts: tuple[str, ...] = ()
@@ -1544,7 +1516,7 @@ class StationConfig:
 
     @classmethod
     def _parse_station_doc(cls, raw: dict) -> "StationConfig":
-        _strict_keys(raw, {"station", "participants", "channels", "shows", "recordings", "local_voices", "studio"}, "station.toml")
+        _strict_keys(raw, {"station", "participants", "channels", "shows", "recordings", "local_voices"}, "station.toml")
 
         st = raw.get("station", {})
         if not isinstance(st, dict):
@@ -1872,7 +1844,6 @@ class StationConfig:
             max_consecutive_spots=max_spots, auto_dj_enabled=auto_dj, one_song_ahead=one_song_ahead,
             trust_cf_headers=trust_cf,
             allow_open_hosting=allow_open, default_host=default_host,
-            studio=StudioPort.parse_all(raw.get("studio", {})),
             credits=credits, speech=speech, local_voices=local_voices, hosts=hosts, panelists=panelists,
             standby_hosts=standby_hosts, newsroom=newsroom, channels=ch_tuple,
             calendar_editor=editor("calendar_editor"), news_editor=editor("news_editor"),
@@ -1908,8 +1879,6 @@ class StationConfig:
             snapshot.pop("decide_timeout_seconds")
         if excerpt_hours is None:
             snapshot.pop("fallback_excerpt_cooldown_hours")
-        if not cfg.studio:
-            snapshot.pop("studio")
         if not unavailable:
             snapshot.pop("unavailable_youtube_embeds")
         if not local_voices:

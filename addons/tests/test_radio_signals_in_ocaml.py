@@ -39,7 +39,7 @@ REASONS = ("idle", "station_fill", "prepare_script", "pre_break", "pre_break_rem
            "panel_unavailable", "stage_open")
 BRIEFS = ("music_research", "day_plan", "reserve_needed", "news_review")
 OTHERS = tuple(SignalKind(kind) for kind in (
-    "radio_studio_cue", "radio_script_review", "radio_script_changes", "radio_script_queued", "radio_shift_start",
+    "radio_script_review", "radio_script_changes", "radio_script_queued", "radio_shift_start",
     "radio_shift_closing", "radio_shift_invite", "radio_listener_request"))
 
 type Request = records.Request

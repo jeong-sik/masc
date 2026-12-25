@@ -8,7 +8,6 @@ module Nat :
  end
 
 type kind =
-| Studio_cue
 | Script_review
 | Script_changes
 | Script_queued

@@ -53,9 +53,6 @@ let voice_engine (engine : Config.voice_engine) =
   `Assoc [ "label", text engine.label; "voices", texts_by_name engine.voices; "version", text engine.version;
            "timeout_seconds", whole engine.timeout_seconds ]
 
-let studio_port (port : Config.studio_port) =
-  `Assoc [ "binding", text port.binding; "label", text port.label; "direction", optional port.direction ]
-
 let recording (recording : Config.recording) =
   let id = Radio_station_track.to_string in
   let pins = List.map (fun (track, sha256) -> id track, sha256) recording.local_sha256 in
@@ -118,7 +115,6 @@ let to_json (station : Config.t) =
      @ (match station.fallback_excerpt_cooldown_hours with
         | None -> []
         | Some hours -> [ "fallback_excerpt_cooldown_hours", whole hours ])
-     @ unless [] (named studio_port) "studio" station.studio
      @ unless [] texts "unavailable_youtube_embeds" station.unavailable_youtube_embeds
      @ unless [] (named voice_engine) "local_voices" station.local_voices
      @ unless [] (named speech) "speech" station.speech

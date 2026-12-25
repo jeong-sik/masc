@@ -8,7 +8,6 @@
 From Stdlib Require Import Bool Arith Lia.
 
 Inductive kind :=
-| Studio_cue
 | Script_review
 | Script_changes
 | Script_queued
@@ -86,7 +85,7 @@ Definition priority (k : kind) : nat :=
   | Newsroom_brief => 7
   | Shift_invite => 6
   | Listener_request => 5
-  | Studio_cue | Break_due => 1
+  | Break_due => 1
   end.
 
 (** A call that means something only at its time. *)
@@ -94,7 +93,7 @@ Definition live_call (k : kind) : bool :=
   match k with
   | Break_due | Break_reminder | Standby_offer | Shift_prepare | Shift_start
   | Shift_closing | Panel_ask | Panel_reply => true
-  | Studio_cue | Script_review | Script_changes | Script_queued | Shift_invite
+  | Script_review | Script_changes | Script_queued | Shift_invite
   | Newsroom_brief | Listener_request => false
   end.
 
@@ -102,7 +101,7 @@ Definition live_call (k : kind) : bool :=
 Definition live_only (k : kind) : bool :=
   match k with
   | Script_review | Listener_request | Newsroom_brief => true
-  | Studio_cue | Script_changes | Script_queued | Break_due | Break_reminder
+  | Script_changes | Script_queued | Break_due | Break_reminder
   | Shift_prepare | Shift_start | Shift_closing | Shift_invite | Standby_offer
   | Panel_ask | Panel_reply => live_call k
   end.

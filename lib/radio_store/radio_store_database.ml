@@ -81,10 +81,9 @@ let folder path =
   if there.st_kind = Unix.S_DIR && there.st_uid = Unix.geteuid () && there.st_perm land of_others = 0 then Ok ()
   else Error (path ^ " must be a folder that only its owner can use")
 
-(* The station plays at once, and its studio is empty. *)
+(* The station plays at once. *)
 let first_rows =
-  "INSERT OR IGNORE INTO meta(key, value) VALUES('mode', 'live'); \
-   INSERT OR IGNORE INTO radio_studio(desk, nonce) VALUES(1, lower(hex(randomblob(32))))"
+  "INSERT OR IGNORE INTO meta(key, value) VALUES('mode', 'live')"
 
 (* Whether the file has tables, which must then be those of this station. *)
 let made db =

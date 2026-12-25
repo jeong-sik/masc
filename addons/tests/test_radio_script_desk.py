@@ -8823,8 +8823,7 @@ frequency = "FM 98.7"
         opted = [t["name"] for t in self.worker.tools
                  if t["inputSchema"].get("x-io.github.jeong-sik/masc.webhook-recipient") is True]
         self.assertCountEqual(opted, ["radio_inbox", "radio_panel_reply", "radio_script_review",
-                                     "radio_scripts", "radio_studio_cue",
-                                     "radio_studio_turn", "radio_studio_review"])
+                                     "radio_scripts"])
 
     def author_signal(self, ref, kind):
         signal, = [s for s in self.store.due_signals(self.now, limit=50)

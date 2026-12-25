@@ -861,11 +861,6 @@ def _render_outputs_and_cables(
         output(b)
         cable(b, b, f"keeper:{name}.in.inbox", wake)
 
-    # No implicit connection to the broadcast microphones. A role can stay
-    # unpatched until the operator connects its jack in the rack.
-    for port in station.studio.values():
-        output(port.binding)
-
     for index, target in enumerate(dict.fromkeys(review_to), 1):
         cable(f"review-route-{index}", "script_review", plain(target))
 
@@ -1453,8 +1448,6 @@ def install_radio(args) -> dict:
         "patch_preserved": preserve_patch,
         "channels": [ch.id for ch in station.channels],
         "webhooks": bindings,
-        "studio_outputs": {role: f"addon:{installation}/{installation}.out.{port.binding}"
-                           for role, port in station.studio.items()},
         "declaration_toml": declaration_toml,
         "patch_toml": patch_toml,
     }

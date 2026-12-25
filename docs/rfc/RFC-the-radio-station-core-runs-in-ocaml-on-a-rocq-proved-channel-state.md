@@ -274,7 +274,7 @@ L12 의 「마지막으로 나간 회차」는 지금도 DB 에 있다. `station
 
 | 맡는 쪽 | 모듈 |
 |---|---|
-| OCaml 핵심 `masc-radio-addon-worker` | 시계와 저장: `air` `store` `models` `inputs` `station_breaks` `programme_music` `reserve_music` `readings` `reading_clock` `chapter_break` `song_rotation` `audio_files`. Keeper 업무: `script_desk` `programme_briefs` `studio_desk` `studio_editor` `reserve_desk` `editorial` `shift_log` `airplay` `music_research` `panel_mix`. 입구와 출구: `worker` `radio_mcp` `station_service` `web` `voice_buffer` `listening` `listener_tally` `patchbay_signal` |
+| OCaml 핵심 `masc-radio-addon-worker` | 시계와 저장: `air` `store` `models` `inputs` `station_breaks` `programme_music` `reserve_music` `readings` `reading_clock` `chapter_break` `song_rotation` `audio_files`. Keeper 업무: `script_desk` `programme_briefs` `reserve_desk` `editorial` `shift_log` `airplay` `music_research` `panel_mix`. 입구와 출구: `worker` `radio_mcp` `station_service` `web` `voice_buffer` `listening` `listener_tally` `patchbay_signal` |
 | Python 자식 프로세스 | 목소리와 소리 처리: `voice` `local_voice` `voice_server` `voice_meari` `voice_voxtream` `voice_desk` `voice_config` `say_live` `spot_mix` `spotify_bridge`. 바깥에서 가져오기: `news_wire` `weather_*`(5개) `traffic` `search` `report_excerpt`. 보관함: `hub` `media_vault` `stage`. 하루 정리: `daily_studio` `daily_page` `daily_view` |
 | 따로 도는 수신기 | `public_receiver` `receiver_breaks` |
 

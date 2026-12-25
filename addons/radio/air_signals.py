@@ -194,8 +194,6 @@ class AirSignalsMixin:
     def receipt_current(self, sig: dict) -> bool:
         """Use the same assignment as the pump, including the original role before steering."""
         try:
-            if sig["kind"] == SignalKind.STUDIO_CUE:
-                return self.studio.current(sig["id"])
             now = self.clock()
             payload = json.loads(sig["payload_json"])
             if sig.get("return_binding"):

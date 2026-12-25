@@ -60,8 +60,8 @@ let another_makes_them view (media : media) =
   | Makes_images
     when Models_rows.is_away media && Option.is_none (Models_rows.halt view.settings) ->
       note view
-        (Say.make ~ko:"그동안에는 MASC가 그림을 만들 수 있는 다른 모델을 찾습니다."
-           ~en:"Until then MASC looks for another model that makes images.")
+        (Say.make ~ko:"지금은 MASC가 그림을 만들 수 있는 다른 모델을 찾습니다."
+           ~en:"For now MASC looks for another model that makes images.")
   | Makes_images | Reads_images -> []
 
 let seat view columns ({ seat; step; answers_now } as media : media) =

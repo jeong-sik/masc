@@ -158,7 +158,7 @@ function SeatRow({ media, isFolded }: { readonly media: ModelMediaSeat; readonly
               </li>`}
         </ol>
         ${step && open === null && html`<${StepRefusal} step=${step} number=${null} />`}
-        ${seat === 'makes_images' && isAway(media) && stored.running && html`<p className="mdl-hint">${say('그동안에는 MASC가 그림을 만들 수 있는 다른 모델을 찾습니다.', 'Until then MASC looks for another model that makes images.')}</p>`}
+        ${seat === 'makes_images' && isAway(media) && stored.running && html`<p className="mdl-hint">${say('지금은 MASC가 그림을 만들 수 있는 다른 모델을 찾습니다.', 'For now MASC looks for another model that makes images.')}</p>`}
         ${mayChange && open && seat !== null && html`
           <${StepEditor}
             label=${name} first=${open.was ? [open.was] : []} many=${false}

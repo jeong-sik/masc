@@ -243,6 +243,11 @@ val current : unit -> (t, publication_error) result
     a replacement reservation fences new acquisitions, and
     [Registry_not_published] before bootstrap has published one. *)
 
+val await_current : unit -> (t, publication_error) result
+(** {!current} for a caller that asks once, and now: while a replacement fences
+    new acquisitions, which lasts as long as its write, the calling fiber waits.
+    Never [Publication_busy]. *)
+
 val rejected_slots : t -> rejected_slot list
 
 val rejected_target_bindings
@@ -281,6 +286,15 @@ val resolve_lane : t -> lane_id:string -> (resolved_lane, lane_resolution_error)
     exact flow. Slot declaration order is preserved. [Exact_lane_off] refuses
     new acquisitions from a disabled declaration. Earlier registry and run
     snapshots remain valid until their existing work finishes. *)
+
+val admit_slot
+  :  t
+  -> string
+  -> (selected_slot, Agent_core.Exact_output.target_catalog_admission_error) result
+(** The HTTP slot of this id, as a lane with no output budget of its own holds
+    it. For a question that has no lane here and chooses its models when it is
+    asked ({!Runtime_order_slots}). [Error] for an id {!publish} would leave out
+    of a lane as a {!rejected_slot}. *)
 
 val catalog_generation_fingerprint : t -> string
 (** Opaque identity of the frozen catalog generation. This exposes neither

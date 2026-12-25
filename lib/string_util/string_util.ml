@@ -460,6 +460,17 @@ let escape_xml s =
     done;
     Buffer.contents buf
 
+let escape_xml_text s =
+  let buf = Buffer.create (String.length s + 16) in
+  String.iter
+    (function
+      | '&' -> Buffer.add_string buf "&amp;"
+      | '<' -> Buffer.add_string buf "&lt;"
+      | '>' -> Buffer.add_string buf "&gt;"
+      | c -> Buffer.add_char buf c)
+    s;
+  Buffer.contents buf
+
 let compact_text ?(max_len = 160) raw =
   let normalized =
     if not (String.contains raw '\n') then String.trim raw

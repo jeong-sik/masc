@@ -14,6 +14,13 @@ val judge_board : string
 val judge_effect : string
 (** Approve, deny, or escalate one exact Keeper external effect. *)
 
+val judge_tool_call : string
+(** What a patch's judge is told before it judges one tool call. Variable:
+    [instructions], the judge's own. *)
+
+val judge_tool_call_message : string
+(** The call that a patch's judge is asked about. Variables: [turn], [call]. *)
+
 val verification_system : string
 (** Shared managed system contract for Task and Goal completion authorities. *)
 

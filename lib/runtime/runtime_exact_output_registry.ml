@@ -147,6 +147,9 @@ let active_reservation : reservation option ref = ref None
    fence's end is what lets it in again, whatever the write's outcome. *)
 let busy_reader_refused = ref false
 
+(* Broadcast as a fence closes, for {!await_current}. *)
+let fence_closed = Eio.Condition.create ()
+
 type lane_subscription = { lane_id : string; wake : unit -> unit }
 let lane_subscriptions : lane_subscription list ref = ref []
 
@@ -493,6 +496,18 @@ let current () =
      | None -> Error Registry_not_published)
 ;;
 
+let await_current () =
+  Eio.Condition.loop_no_mutex fence_closed (fun () ->
+    match current () with
+    | Error Publication_busy -> None
+    | ( Ok _
+      | Error
+          ( Registry_not_published | Replacement_base_changed | Duplicate_lane_id _ | Empty_lane _
+          | Blank_lane_slot _ | Duplicate_lane_slot _ | Invalid_lane_slot _
+          | Required_lane_unavailable _ | Required_lane_disabled _
+          | Resolver_snapshot_rejected _ | Targets_refused _ ) ) as settled -> Some settled)
+;;
+
 let reserve candidate =
   let reservation = { identity = ref (); candidate } in
   active_reservation := Some reservation;
@@ -571,10 +586,12 @@ let same_reservation left right = left.identity == right.identity
 (* The subscribers to wake as a fence closes: those whose lane the commit
    changed, or every subscriber when a reader was refused during the fence,
    since [current] cannot say which lane that reader asked about. Called under
-   the publication lock; it reads and resets the refusal. *)
+   the publication lock, once the reservation is gone; it reads and resets the
+   refusal, and lets the readers in [await_current] look again. *)
 let fence_close_subscribers changed =
   let refused = !busy_reader_refused in
   busy_reader_refused := false;
+  Eio.Condition.broadcast fence_closed;
   if refused then !lane_subscriptions else changed
 ;;
 
@@ -664,6 +681,18 @@ let catalog_absent_assignments resolver_snapshot ~(assignments :
     assignments
 ;;
 
+let selected_slot registry ~slot_id admitted_target : selected_slot =
+  { slot_id
+  ; admitted_target
+  ; runtime_observation = String_map.find_opt slot_id registry.http_observations
+  }
+;;
+
+let admit_slot registry slot_id =
+  Exact_output.admit_target_ref registry.resolver_snapshot slot_id
+  |> Result.map (selected_slot registry ~slot_id)
+;;
+
 let resolve_lane registry ~lane_id =
   match
     List.find_opt
@@ -689,10 +718,7 @@ let resolve_lane registry ~lane_id =
                    max_tokens
                | None -> slot.admitted_target
              in
-             Http
-               ({ slot_id = slot.slot_id; admitted_target;
-                  runtime_observation = String_map.find_opt slot.slot_id registry.http_observations }
-                : selected_slot)
+             Http (selected_slot registry ~slot_id:slot.slot_id admitted_target)
       in
       Ok { slots = List.map slot_of lane.slots }
 ;;

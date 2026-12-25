@@ -91,7 +91,7 @@ the product.
 | [`turn_phase`](turn_phase/) | `lib/keeper_registry/keeper_registry_types_turn_phase.ml`, `keeper_registry_types_decision.ml` |
 | [`chat_operation_reducer`](chat_operation_reducer/) | `lib/keeper_chat_operations/keeper_chat_operation_reducer.ml`, `keeper_chat_operation.ml` |
 | [`keeper_heartbeat`](keeper_heartbeat/) | `lib/keeper/keeper_stimulus_wake_policy.ml`, `lib/keeper/keeper_keepalive_signal.ml`, `lib/keeper/keeper_task_cancellation_wake.ml` |
-| [`keeper_cycle`](keeper_cycle/) | `lib/keeper/keeper_world_observation.ml`, `lib/keeper/keeper_heartbeat_loop.ml`, `lib/keeper/keeper_keepalive_signal.ml` |
+| [`keeper_cycle`](keeper_cycle/) | [`lib/keeper/keeper_world_observation.ml`](../docs/guides/KEEPER-CYCLE-MODEL-CORRESPONDENCE.md), `lib/keeper/keeper_heartbeat_loop.ml`, `lib/keeper/keeper_keepalive_signal.ml` |
 | [`server_state_product`](server_state_product/) | `lib/server_state_product.ml` |
 | [`tool_dispatch`](tool_dispatch/) | `lib/tool/dispatch_outcome.ml`, `lib/tool/tool_dispatch.ml`, `packages/agent_core/lib/llm_provider/stop_reason_wire.ml`. The rows of tool calls: `lib/keeper/keeper_stream_tool_accum.ml` when a stream ends, `lib/keeper/keeper_chat_agent_core_stream_bridge.ml` for the live view of the same stream, `lib/keeper/keeper_chat_store_message_append.ml` when a failed request is settled from its journal |
 | [`tool_batch`](tool_batch/) | `packages/agent_core/lib/agent/agent_tool_batch_plan.ml`, `packages/agent_core/lib/agent/agent_tools.ml` and `packages/agent_core/lib/pipeline/pipeline_execution_resume.ml` |

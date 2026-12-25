@@ -1,6 +1,6 @@
 ### Upgrade notes
 
-- The older Apple container build volumes (`masc-keeper-build-<name>`) are no longer used and are not deleted, so they stay on disk. `masc_sandbox_volume_gc` still lists one as kept while a Keeper of that name is registered. To get the space back, remove one by hand after checking that no other workspace on the machine runs a Keeper of the same name on an older masc; `docs/guides/DUNE-CACHE-MAINTENANCE.md` says what to check.
+- The older Apple container build volumes (`masc-keeper-build-<name>`) are no longer used and are not deleted, so they stay on disk. `masc_sandbox_volume_gc` still lists one as kept while a Keeper of that name is registered. To get the space back, remove one by hand after checking that no other workspace on the machine runs a Keeper of the same name on an older masc; `docs/MICROVM-REMOTE-RUNBOOK.md` says what to check.
 - An Apple container guest that was started with the older work and build volumes keeps both after the upgrade. Until its next boot, the volume check looks for the new build volume: the status can say that it could not be read, and an error in the older build volume is not reported.
 - After going back to 0.91.0, a Keeper on an older work volume boots a new guest, and that boot deletes and recreates `masc-keeper-build-<name>` again. Removing such a Keeper on 0.91.0 also leaves its workspace on the work volume's list of users.
 

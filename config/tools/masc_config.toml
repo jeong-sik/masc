@@ -1,9 +1,14 @@
 name = "masc_config"
 domain = "operation"
 description = """
-Return the effective runtime configuration.
+Read the server's settings: the value each one has now and what sets it.
 
-Each setting carries its source attribution: env var or default. Sensitive values (tokens, passwords) are masked. Use to inspect or verify the server config without restarting. Pass category to filter results to a single section."""
+`key` is the runtime.toml key that sets the value, or null when no key does. \
+`env` is the process variable the server also reads for it, or null when it \
+reads none: exporting a variable then changes nothing. `value` is the value in \
+use, or null for a variable that is not set, and `source` says where it came \
+from: toml, env or default. A setting the server cannot read carries `error`. \
+A credential shows only whether it is set. Pass category to read one section."""
 
 
 # Held back from the request until the model asks for it by name.

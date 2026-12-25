@@ -1,20 +1,9 @@
-(** Env_setting — the declared environment knobs, as closed vocabularies.
+(** Env_setting — knobs whose names a closed type holds, so a reader names a
+    constructor and never a string.
 
-    A knob is a constructor whose wire name, default, operator-facing category
-    and description come from one exhaustive match. Reading goes through the
-    constructor and {!rows_in} reports it, so a knob cannot be readable by the
-    process and absent from [masc_config].
-
-    Adding a constructor is a compile error at its [spec], and {!all_rows}
-    picks it up from [@@deriving enumerate] without a second list to keep in
-    step. *)
-
-type row =
-  { env_name : string
-  ; default_display : string
-  ; category : string
-  ; description : string
-  }
+    What the operator sees of an {!Int_knob} or a {!Float_knob} is its row in
+    {!Keeper_runtime_setting_registry}. The {!String_opt_knob} variables are
+    the ones {!Env_config_imessage} reads behind the [\[imessage\]] table. *)
 
 module Int_knob : sig
   type t =
@@ -59,9 +48,3 @@ module String_opt_knob : sig
   val get : t -> string option
   (** The trimmed value, or [None] when the variable is unset or blank. *)
 end
-
-val all_rows : row list
-(** Every declared knob, bool knobs first. *)
-
-val rows_in : category:string -> row list
-(** {!all_rows} restricted to one operator-facing category. *)

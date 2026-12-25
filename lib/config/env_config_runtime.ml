@@ -411,17 +411,13 @@ module Transport = struct
 
   type h2_resolution =
     { value : h2_mode
-    ; source : Env_config_snapshot_core.effective_source
+    ; source : Config_boot_overrides.source
     }
 
   let resolve_h2_env () =
     match Sys.getenv_opt h2_env_name with
-    | None ->
-      { value = h2_default; source = Env_config_snapshot_core.Default }
-    | Some raw ->
-      { value = h2_mode_of_string raw
-      ; source = Env_config_snapshot_core.Environment
-      }
+    | None -> { value = h2_default; source = Config_boot_overrides.Default }
+    | Some raw -> { value = h2_mode_of_string raw; source = Config_boot_overrides.Env }
 
   let configured_h2 = Atomic.make None
 
@@ -441,14 +437,9 @@ module Transport = struct
 
   let effective_h2_mode () = (effective_h2_resolution ()).value
 
-  let h2_snapshot_entry =
-    Env_config_snapshot_collector.effective_entry
-      ~default:(h2_mode_to_string h2_default)
-      ~read:(fun () ->
-        let resolution = effective_h2_resolution () in
-        h2_mode_to_string resolution.value, resolution.source)
-      h2_env_name
-      h2_description
+  let h2_setting () =
+    let resolution = effective_h2_resolution () in
+    resolution.value, resolution.source
 
   let startup_stall_env = "MASC_STARTUP_STALL_SEC"
   let startup_stall_toml_key = "bootstrap.startup_stall_sec"

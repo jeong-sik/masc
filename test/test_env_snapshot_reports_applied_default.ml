@@ -1,103 +1,77 @@
-(** Pins the operator surface to the value the server actually applies.
-
-    [Env_config_snapshot] is what [masc_config_*] introspection, the H2 gateway
-    and the dashboard answer with when asked what a knob defaults to.
-
-    These tests compare the applied defaults with the JSON the operator
-    receives. *)
+(** The rows the [masc_config] tool answers with, compared with the settings
+    the server reads. *)
 
 open Alcotest
 
-let entry_default ~env_name =
+let rows () =
   Env_config_snapshot.all_categories ()
-  |> List.concat_map (fun (_category, entries) ->
-    match entries with
-    | `List entries -> entries
-    | _ -> [])
-  |> List.filter_map (function
-    | `Assoc fields ->
-      (match List.assoc_opt "env" fields, List.assoc_opt "default" fields with
-       | Some (`String name), Some (`String default) when String.equal name env_name ->
-         Some default
-       | _ -> None)
-    | _ -> None)
+  |> List.concat_map (fun (category, rows) ->
+    List.map (fun row -> category, row) (Yojson.Safe.Util.to_list rows))
 ;;
 
-(* Every knob [Env_setting] declares must reach this JSON.
+let text name row = Yojson.Safe.Util.(row |> member name |> to_string_option)
 
-   The first shape of this tried a registry filled at declaration time. OCaml
-   links only the modules a binary references, so this executable never linked
-   the declaring module and the catalogue reported nothing -- this case is what
-   caught it. The declarations are a closed vocabulary now, which is why the
-   list is complete regardless of what a binary happens to link. *)
-let reported_env_names () =
-  Env_config_snapshot.all_categories ()
-  |> List.concat_map (fun (_category, entries) ->
-    match entries with
-    | `List entries -> entries
-    | _ -> [])
-  |> List.filter_map (function
-    | `Assoc fields ->
-      (match List.assoc_opt "env" fields with
-       | Some (`String name) -> Some name
-       | _ -> None)
-    | _ -> None)
+(* What an operator would type: the runtime.toml key, else the variable. *)
+let label row =
+  match text "key" row, text "env" row with
+  | Some name, _ | None, Some name -> name
+  | None, None -> fail "a row names neither a key nor a variable"
 ;;
 
-(* A knob moved into [Env_setting] whose hand-written row was not deleted is
-   reported twice. Writing this slice did exactly that: MASC_WEB_SEARCH_* were
-   already declared in Keeper_runtime_setting_registry, and declaring them again
-   put two rows in front of the operator. Arithmetic caught it -- nine
-   declarations moved the gap by seven -- which is not a check. *)
-let test_no_declaration_is_reported_twice () =
-  let reported = reported_env_names () in
-  let counted name = List.length (List.filter (String.equal name) reported) in
-  let duplicated =
-    Env_setting.all_rows
-    |> List.filter_map (fun (row : Env_setting.row) ->
-      let n = counted row.env_name in
-      if n > 1 then Some (Printf.sprintf "%s x%d" row.env_name n) else None)
+let row_of name =
+  match List.filter (fun (_, row) -> String.equal (label row) name) (rows ()) with
+  | [ (_, row) ] -> row
+  | found -> failf "%s has %d rows" name (List.length found)
+;;
+
+let setting_label (setting : Keeper_runtime_setting_registry.setting) =
+  Option.value (Keeper_runtime_setting_registry.toml_key_opt setting) ~default:setting.env_name
+;;
+
+let reported () = List.map (fun (_, row) -> label row) (rows ())
+
+(* A knob the server reads and the registry does not hold would be missing
+   here. *)
+let test_every_knob_is_reported () =
+  let reported = reported () in
+  let missing =
+    List.map Env_setting.Int_knob.toml_key Env_setting.Int_knob.all
+    @ List.map Env_setting.Float_knob.toml_key Env_setting.Float_knob.all
+    |> List.filter (fun key -> not (List.mem key reported))
   in
-  check (list string) "declared knobs the snapshot reports more than once" [] duplicated
+  check (list string) "knobs missing from the rows" [] missing
 ;;
 
-(* [reported_env_names] answers what is reported; this answers where, and with
-   what default, because that is what duplicated rows disagree about. *)
-let reported_rows () =
-  Env_config_snapshot.all_categories ()
-  |> List.concat_map (fun (category, entries) ->
-    match entries with
-    | `List entries ->
-      entries
-      |> List.filter_map (function
-        | `Assoc fields ->
-          (match List.assoc_opt "env" fields with
-           | Some (`String name) ->
-             let default =
-               match List.assoc_opt "default" fields with
-               | Some (`String d) -> d
-               | _ -> ""
-             in
-             Some (category, name, default)
-           | _ -> None)
-        | _ -> None)
-    | _ -> [])
+(* Every runtime setting registry row reaches the operator once. The snapshot
+   used to pick registry rows by an env-name prefix and restate others by hand:
+   the three MASC_H2_* rows were never listed, and the HTTPS, TLS and OTel rows
+   were written a second time with their own wording. *)
+let test_every_registry_row_is_reported_once () =
+  let reported = reported () in
+  let wrong =
+    Keeper_runtime_setting_registry.all
+    |> List.filter_map (fun (setting : Keeper_runtime_setting_registry.setting) ->
+      let name = setting_label setting in
+      match List.length (List.filter (String.equal name) reported) with
+      | 1 -> None
+      | n -> Some (Printf.sprintf "%s x%d" name n))
+  in
+  check (list string) "registry rows not reported exactly once" [] wrong
 ;;
 
-(* The check above walks [Env_setting.all_rows] only, so a knob that reaches the
-   catalogue by module constant or by the feature-flag registry could be listed
-   twice without failing anything. Four log/telemetry knobs were: two hand
-   lists landed in the "runtime" category, so an operator read the same row
-   twice in one section. *)
+(* The check above walks the registry, so a hand-written row could be listed
+   twice without failing it. Four log/telemetry knobs were: two hand lists
+   landed in the "runtime" category, so an operator read the same row twice in
+   one section. *)
 let test_no_category_lists_a_knob_twice () =
-  let rows = reported_rows () in
+  let rows = List.map (fun (category, row) -> category, label row) (rows ()) in
   let duplicated =
     rows
-    |> List.filter_map (fun (category, name, _) ->
+    |> List.filter_map (fun (category, name) ->
       let n =
         List.length
           (List.filter
-             (fun (c, e, _) -> String.equal c category && String.equal e name)
+             (fun (c, l) -> String.equal c category && String.equal l name)
              rows)
       in
       if n > 1 then Some (Printf.sprintf "%s in %s x%d" name category n) else None)
@@ -110,147 +84,127 @@ let test_no_category_lists_a_knob_twice () =
    leave this unset" differently in each. MASC_LOG_LEVEL said "(auto)" in one row
    and "(none)" in the other while the reader leaves the level at info. *)
 let test_shared_knobs_agree_on_default () =
-  let rows = reported_rows () in
-  let names = rows |> List.map (fun (_, n, _) -> n) |> List.sort_uniq String.compare in
+  let rows = List.map (fun (_, row) -> label row, text "default" row) (rows ()) in
   let disagreeing =
-    names
-    |> List.filter_map (fun name ->
-      let defaults =
-        rows
-        |> List.filter_map (fun (_, n, d) ->
-          if String.equal n name then Some d else None)
-        |> List.sort_uniq String.compare
-      in
-      match defaults with
-      | _ :: _ :: _ ->
-        Some (Printf.sprintf "%s: %s" name (String.concat " | " defaults))
-      | _ -> None)
+    rows
+    |> List.map fst
+    |> List.sort_uniq String.compare
+    |> List.filter (fun name ->
+      List.length
+        (List.sort_uniq
+           (Option.compare String.compare)
+           (List.filter_map
+              (fun (n, default) -> if String.equal n name then Some default else None)
+              rows))
+      > 1)
   in
   check (list string) "knobs reported with more than one default" [] disagreeing
 ;;
 
-(* Every runtime setting registry row reaches the operator once. The snapshot
-   used to pick registry rows by an env-name prefix and restate others by hand:
-   the three MASC_H2_* rows were never listed, and the HTTPS, TLS and OTel rows
-   were written a second time with their own wording. *)
-let test_every_registry_row_is_reported_once () =
-  let reported = reported_env_names () in
-  let wrong =
-    Keeper_runtime_setting_registry.all
-    |> List.filter_map (fun (row : Keeper_runtime_setting_registry.setting) ->
-      match List.length (List.filter (String.equal row.env_name) reported) with
-      | 1 -> None
-      | n -> Some (Printf.sprintf "%s x%d" row.env_name n))
-  in
-  check (list string) "registry rows not reported exactly once" [] wrong
+(* A Keeper read a variable's name here and set it, and nothing changed: the
+   server reads that setting from runtime.toml alone. A row names a variable
+   only where exporting one does something. *)
+let test_a_file_only_setting_names_no_variable () =
+  let module Heartbeat = Env_config_keeper.KeeperRuntime in
+  Masc_test_deps.with_process_env Heartbeat.snapshot_sec_env (Some "600") (fun () ->
+    Masc_test_deps.with_file_owned_values
+      [ Heartbeat.snapshot_sec_env, "120" ]
+      (fun () ->
+         let row = row_of Heartbeat.snapshot_sec_toml_key in
+         check (option string) "no variable is named" None (text "env" row);
+         check (option string) "the file's value" (Some "120") (text "value" row);
+         check (option string) "from the file" (Some "toml") (text "source" row)))
 ;;
 
-let test_declarations_reach_the_operator_surface () =
-  let declared = Env_setting.all_rows in
-  check bool "at least one knob is declared" true (declared <> []);
-  let reported = reported_env_names () in
-  let missing =
-    declared
-    |> List.filter (fun (row : Env_setting.row) ->
-      not (List.exists (String.equal row.env_name) reported))
-    |> List.map (fun (row : Env_setting.row) -> row.env_name)
+let test_a_setting_that_reads_a_variable_names_it () =
+  let module Otel = Env_config_runtime.Otel in
+  let row value =
+    Masc_test_deps.with_process_env Otel.enabled_env value (fun () ->
+      Masc_test_deps.with_saved_value Otel.enabled_env "true" (fun () ->
+        row_of Otel.enabled_toml_key))
   in
-  check (list string) "declared knobs the snapshot omits" [] missing
+  let exported = row (Some "false") in
+  check (option string) "the variable" (Some Otel.enabled_env) (text "env" exported);
+  check (option string) "the exported value wins" (Some "false") (text "value" exported);
+  check (option string) "from the variable" (Some "env") (text "source" exported);
+  let saved = row None in
+  check (option string) "else the file's value" (Some "true") (text "value" saved);
+  check (option string) "from the file" (Some "toml") (text "source" saved)
 ;;
 
-let test_base_path_lease_directory_is_visible () =
-  match entry_default ~env_name:"MASC_BASE_PATH_LEASE_DIR" with
-  | [ reported ] ->
-    check
-      string
-      "the snapshot reports the lease root beside the BasePath"
-      "<base path>/.masc-owner"
-      reported
-  | [] -> fail "MASC_BASE_PATH_LEASE_DIR is absent from the operator snapshot"
-  | many -> failf "MASC_BASE_PATH_LEASE_DIR appears %d times" (List.length many)
+(* The value shown is the one the server uses, so a value it refuses is not
+   shown as though it were in use. *)
+let test_a_refused_value_is_an_error () =
+  let module Keepalive = Env_config_keeper.KeeperKeepalive in
+  Masc_test_deps.with_file_owned_values [ Keepalive.interval_sec_env, "0" ] (fun () ->
+    let row = row_of Keepalive.interval_sec_toml_key in
+    check (option string) "no value" None (text "value" row);
+    check bool "the reason" true (Option.is_some (text "error" row)))
 ;;
 
-let test_collector_reads_environment_once () =
-  let reads = ref 0 in
-  let getenv name =
-    incr reads;
-    if String.equal name "MASC_TEST_SNAPSHOT_VALUE" then Some "  resolved  " else None
-  in
-  let collector =
-    Env_config_snapshot_collector.entry
-      ~getenv
-      ~default:"fallback"
-      "MASC_TEST_SNAPSHOT_VALUE"
-      "test value"
-  in
-  let json = Env_config_snapshot_collector.to_json collector in
-  check int "one boundary read" 1 !reads;
-  check
-    string
-    "pure projection receives the trimmed observed value"
-    "resolved"
-    Yojson.Safe.Util.(json |> member "value" |> to_string)
-;;
-
-let test_pure_projection_redacts_explicit_observation () =
-  let spec =
-    Env_config_snapshot_core.make_spec
-      ~sensitive:true
-      ~default:"(none)"
-      "MASC_TEST_SNAPSHOT_TOKEN"
-      "test token"
-  in
-  let json =
-    Env_config_snapshot_core.to_json
-      spec
-      (Env_config_snapshot_core.Applied_value
-         { value = "secret-value"; source = Env_config_snapshot_core.Environment })
-  in
-  check
-    string
-    "core redacts the supplied value"
-    "[REDACTED]"
-    Yojson.Safe.Util.(json |> member "value" |> to_string);
-  check
-    string
-    "core preserves applied provenance"
-    "env"
-    Yojson.Safe.Util.(json |> member "source" |> to_string)
-;;
-
-(* The shell that started the server does not change what a file-owned setting
-   runs, so the operator surface must not report the shell's value as the
-   server's. *)
-let test_a_file_owned_name_is_answered_from_the_file () =
-  let name = "MASC_SNAPSHOT_FILE_OWNED_PROBE" in
-  Config_boot_overrides.reset_for_tests ();
-  Config_boot_overrides.declare_file_owned [ name ];
-  Config_boot_overrides.set name "from the file";
-  let previous = Sys.getenv_opt name in
-  Unix.putenv name "from the shell";
-  Fun.protect
-    ~finally:(fun () ->
-      (match previous with
-       | Some value -> Unix.putenv name value
-       | None -> Unix.unsetenv name);
-      Config_boot_overrides.reset_for_tests ())
+let test_a_credential_shows_only_that_it_is_set () =
+  let name = "BRAVE_SEARCH_API_KEY" in
+  Masc_test_deps.with_process_env name (Some "a-secret") (fun () ->
+    check (option string) "set" (Some "(set)") (text "value" (row_of name)));
+  Masc_test_deps.with_process_env name None (fun () ->
+    check (option string) "not set" (Some "(none)") (text "value" (row_of name)));
+  Masc_test_deps.with_process_env
+    (Env_setting.String_opt_knob.env_name Imessage_self_chat_guid)
+    (Some "a-chat-handle")
     (fun () ->
-      let json =
-        Env_config_snapshot_collector.(to_json (entry ~default:"none" name "probe"))
-      in
-      let open Yojson.Safe.Util in
-      check string "the value is the file's" "from the file"
-        (json |> member "value" |> to_string);
-      check string "the source is the runtime file, not the environment" "runtime"
-        (json |> member "source" |> to_string);
-      check bool "no environment variable is claimed" false
-        (json |> member "provenance" |> member "raw_env_present" |> to_bool);
-      Config_boot_overrides.clear name;
-      let unset =
-        Env_config_snapshot_collector.(to_json (entry ~default:"none" name "probe"))
-      in
-      check string "without a file value the default shows" "default"
-        (unset |> member "source" |> to_string))
+       check
+         (option string)
+         "a chat handle"
+         (Some "(set)")
+         (text "value" (row_of "imessage.self_chat_guid")))
+;;
+
+(* The other way round from a registry setting: the connector takes its
+   variable only for a key the file leaves out. *)
+let test_an_imessage_setting_comes_from_the_file_first () =
+  let module Imessage = Env_config_imessage in
+  let previous = Imessage.runtime_config () in
+  Fun.protect
+    ~finally:(fun () -> Imessage.configure_runtime_config previous)
+    (fun () ->
+       Masc_test_deps.with_process_env
+         (Env_setting.String_opt_knob.env_name Imessage_cursor_path)
+         (Some "/from/the/shell")
+         (fun () ->
+            let value_and_source config =
+              Imessage.configure_runtime_config config;
+              let row = row_of "imessage.cursor_path" in
+              text "value" row, text "source" row
+            in
+            check
+              (pair (option string) (option string))
+              "the file names it"
+              (Some "/from/the/file", Some "toml")
+              (value_and_source
+                 { Imessage.empty_runtime_config with
+                   cursor_path = Some "/from/the/file"
+                 });
+            check
+              (pair (option string) (option string))
+              "the file leaves it out"
+              (Some "/from/the/shell", Some "env")
+              (value_and_source Imessage.empty_runtime_config)))
+;;
+
+let test_one_category_is_read_alone () =
+  let categories json =
+    Yojson.Safe.Util.(json |> member "categories" |> to_assoc |> List.map fst)
+  in
+  check
+    (list string)
+    "the one asked for"
+    [ "keeper" ]
+    (categories (Env_config_snapshot.to_json ~cat:"keeper" ()));
+  check
+    (list string)
+    "every category"
+    Env_config_snapshot.valid_config_category_strings
+    (categories (Env_config_snapshot.to_json ()))
 ;;
 
 let () =
@@ -258,33 +212,13 @@ let () =
     "env snapshot reports the applied default"
     [ ( "operator snapshot"
       , [ test_case
-            "base path lease directory is visible"
+            "every knob the server reads is reported"
             `Quick
-            test_base_path_lease_directory_is_visible
-        ; test_case
-            "collector reads environment once"
-            `Quick
-            test_collector_reads_environment_once
-        ; test_case
-            "pure projection redacts explicit observations"
-            `Quick
-            test_pure_projection_redacts_explicit_observation
-        ; test_case
-            "a file-owned name is answered from the file"
-            `Quick
-            test_a_file_owned_name_is_answered_from_the_file
-        ; test_case
-            "declarations reach the operator surface"
-            `Quick
-            test_declarations_reach_the_operator_surface
+            test_every_knob_is_reported
         ; test_case
             "every registry row is reported once"
             `Quick
             test_every_registry_row_is_reported_once
-        ; test_case
-            "no declaration is reported twice"
-            `Quick
-            test_no_declaration_is_reported_twice
         ; test_case
             "no category lists a knob twice"
             `Quick
@@ -293,6 +227,24 @@ let () =
             "knobs shared by two sections agree on the default"
             `Quick
             test_shared_knobs_agree_on_default
+        ; test_case
+            "a setting only the file sets names no variable"
+            `Quick
+            test_a_file_only_setting_names_no_variable
+        ; test_case
+            "a setting that reads a variable names it"
+            `Quick
+            test_a_setting_that_reads_a_variable_names_it
+        ; test_case "a refused value is an error" `Quick test_a_refused_value_is_an_error
+        ; test_case
+            "a credential shows only that it is set"
+            `Quick
+            test_a_credential_shows_only_that_it_is_set
+        ; test_case
+            "an iMessage setting comes from the file first"
+            `Quick
+            test_an_imessage_setting_comes_from_the_file_first
+        ; test_case "one category is read alone" `Quick test_one_category_is_read_alone
         ] )
     ]
 ;;

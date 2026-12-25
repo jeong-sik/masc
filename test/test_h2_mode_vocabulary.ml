@@ -11,9 +11,10 @@ let snapshot_entry () =
   |> List.assoc "transport"
   |> Yojson.Safe.Util.to_list
   |> List.find (fun json ->
-    String.equal
-      (json |> Yojson.Safe.Util.member "env" |> Yojson.Safe.Util.to_string)
-      "MASC_USE_H2")
+    Option.equal
+      String.equal
+      (json |> Yojson.Safe.Util.member "env" |> Yojson.Safe.Util.to_string_option)
+      (Some "MASC_USE_H2"))
 ;;
 
 let accepted_spellings () =
@@ -83,12 +84,7 @@ let configured_value_drives_the_snapshot () =
     check string "snapshot value" "h1_only"
       (snapshot |> Yojson.Safe.Util.member "value" |> Yojson.Safe.Util.to_string);
     check string "snapshot source" "env"
-      (snapshot |> Yojson.Safe.Util.member "source" |> Yojson.Safe.Util.to_string);
-    let provenance = snapshot |> Yojson.Safe.Util.member "provenance" in
-    check bool "applied env remains present" true
-      (provenance |> Yojson.Safe.Util.member "raw_env_present" |> Yojson.Safe.Util.to_bool);
-    check bool "post-boot env is not reread as blank" false
-      (provenance |> Yojson.Safe.Util.member "raw_env_blank" |> Yojson.Safe.Util.to_bool))
+      (snapshot |> Yojson.Safe.Util.member "source" |> Yojson.Safe.Util.to_string))
 ;;
 
 let () =

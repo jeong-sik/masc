@@ -116,9 +116,9 @@ describe('a changed value on one line', () => {
         about: '실행 환경의 크기를 정합니다.',
         fields: [{
           ...pages[0]!.fields[0]!,
-          table: 'exec.ssh.pools.build',
+          table: 'exec.ssh.endpoints.build',
           key: 'host',
-          full_key: 'exec.ssh.pools.build.host',
+          full_key: 'exec.ssh.endpoints.build.host',
           label: 'Host',
           kind: { type: 'string' as const },
           current_value: 'build-2.example',
@@ -129,7 +129,7 @@ describe('a changed value on one line', () => {
       onOpenPage=${onOpenPage}
       onOpenField=${onOpen}
     />`)
-    expect(poolView.container.querySelector('.set-change-category')?.textContent).toBe('ssh · pools · build')
+    expect(poolView.container.querySelector('.set-change-category')?.textContent).toBe('ssh · endpoints · build')
     expect(poolView.container.querySelector('.set-change-key')).toBeNull()
   })
 

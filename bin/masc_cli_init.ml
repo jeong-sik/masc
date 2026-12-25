@@ -202,8 +202,7 @@ let init_cmd =
   let doc =
     "Seed default .masc/config/ from binary-embedded assets. Writes runtime \
      settings, prompts, tool definitions, connector declarations and first-party \
-     Skills in .masc/skills/, and puts one Keeper in keepers/ for you to edit \
-     -- it does not autoboot, so it waits until a model and a sandbox exist. \
+     Skills in .masc/skills/. \
      The same split the server makes when it creates a config root itself. \
      Existing config files are kept unless --force. Builtin Skill packages are \
      reconciled with this binary: missing ones are installed, unmodified recorded \

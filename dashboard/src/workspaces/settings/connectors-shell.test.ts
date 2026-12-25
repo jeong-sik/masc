@@ -32,7 +32,6 @@ import {
   fetchConnectorAuditApi,
   fetchConnectorRosterApi,
   formatTriggerPolicy,
-  isKnownTriggerPolicy,
   parseTriggerPolicy,
   triggerPolicyLabelKo,
   useConnectorNameDirectory,
@@ -466,23 +465,13 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(buildPaletteCommands(player).find((cmd) => cmd.id === 'route:settings-connectors')?.locked).toBe(true)
   })
 
-  it('parses, validates, formats, and labels trigger policies without inventing wire values', () => {
-    expect(isKnownTriggerPolicy('mention_or_thread')).toBe(true)
-    expect(isKnownTriggerPolicy('mention_only')).toBe(true)
-    expect(isKnownTriggerPolicy('all')).toBe(true)
-    expect(isKnownTriggerPolicy('user_only:123456789012345678')).toBe(true)
-    expect(isKnownTriggerPolicy('user_only:')).toBe(false)
-    expect(isKnownTriggerPolicy('user_only:   ')).toBe(false)
-    expect(isKnownTriggerPolicy('custom_policy')).toBe(false)
-    expect(isKnownTriggerPolicy('')).toBe(false)
-    expect(isKnownTriggerPolicy(null)).toBe(false)
-    expect(isKnownTriggerPolicy(undefined)).toBe(false)
-
+  it('parses, formats, and labels trigger policies without inventing wire values', () => {
     expect(parseTriggerPolicy('mention_or_thread')).toEqual({ mode: 'mention_or_thread', userId: '' })
     expect(parseTriggerPolicy('mention_only')).toEqual({ mode: 'mention_only', userId: '' })
     expect(parseTriggerPolicy('all')).toEqual({ mode: 'all', userId: '' })
     expect(parseTriggerPolicy('user_only: 123456789012345678 ')).toEqual({ mode: 'user_only', userId: '123456789012345678' })
-    expect(parseTriggerPolicy('unknown_policy')).toEqual({ mode: 'mention_or_thread', userId: '' })
+    expect(parseTriggerPolicy('user_only:   ')).toEqual({ mode: 'user_only', userId: '' })
+    expect(parseTriggerPolicy('unknown_policy')).toBeNull()
 
     expect(formatTriggerPolicy('mention_or_thread', '')).toBe('mention_or_thread')
     expect(formatTriggerPolicy('mention_only', '')).toBe('mention_only')
@@ -495,7 +484,6 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(triggerPolicyLabelKo('all')).toBe('모든 글')
     expect(triggerPolicyLabelKo('user_only:123456789012345678')).toBe('지정 사용자만 (123456789012345678)')
     expect(triggerPolicyLabelKo('custom_policy')).toBe('custom_policy')
-    expect(triggerPolicyLabelKo(null)).toBe('미설정')
   })
 
   it('renders read-only Connectors view for non-admin members with zero config/schema fetches and only the pages a member may open in the menu', async () => {

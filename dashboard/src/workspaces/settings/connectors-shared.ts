@@ -38,26 +38,16 @@ export function invalidStoredDiscordUser(raw: string): boolean {
   return raw.startsWith(USER_ONLY_PREFIX) && !isDiscordSnowflake(raw.slice(USER_ONLY_PREFIX.length))
 }
 
-export function isKnownTriggerPolicy(raw: string | null | undefined): boolean {
-  const trimmed = (raw ?? '').trim()
+/** Null for a policy this screen does not know. A stored `user_only` can name nobody: its user is then blank. */
+export function parseTriggerPolicy(raw: string): ParsedTriggerPolicy | null {
+  const trimmed = raw.trim()
   if (trimmed === 'mention_or_thread' || trimmed === 'mention_only' || trimmed === 'all') {
-    return true
+    return { mode: trimmed, userId: '' }
   }
-  if (trimmed.startsWith(USER_ONLY_PREFIX)) {
-    return trimmed.slice(USER_ONLY_PREFIX.length).trim().length > 0
-  }
-  return false
-}
-
-export function parseTriggerPolicy(raw: string | null | undefined): ParsedTriggerPolicy {
-  const trimmed = (raw ?? '').trim()
-  if (trimmed === 'mention_or_thread') return { mode: 'mention_or_thread', userId: '' }
-  if (trimmed === 'mention_only') return { mode: 'mention_only', userId: '' }
-  if (trimmed === 'all') return { mode: 'all', userId: '' }
   if (trimmed.startsWith(USER_ONLY_PREFIX)) {
     return { mode: 'user_only', userId: trimmed.slice(USER_ONLY_PREFIX.length).trim() }
   }
-  return { mode: 'mention_or_thread', userId: '' }
+  return null
 }
 
 export function formatTriggerPolicy(mode: TriggerPolicyMode, userId: string): string | null {
@@ -73,11 +63,9 @@ export function formatTriggerPolicy(mode: TriggerPolicyMode, userId: string): st
   }
 }
 
-export function triggerPolicyLabelKo(raw: string | null | undefined): string {
-  const trimmed = (raw ?? '').trim()
-  if (!trimmed) return '미설정'
-  if (!isKnownTriggerPolicy(trimmed)) return trimmed
-  const parsed = parseTriggerPolicy(trimmed)
+export function triggerPolicyLabelKo(raw: string): string {
+  const parsed = parseTriggerPolicy(raw)
+  if (parsed === null) return raw
   switch (parsed.mode) {
     case 'mention_or_thread':
       return '@멘션 + 스레드'

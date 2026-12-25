@@ -4,7 +4,7 @@
  * Exhaustively handles all 5 closed `AuthSession` states:
  * - `probing`: session boot status
  * - `signed_out`: Google OIDC / GitHub OAuth sign-in gate + loopback Local Operator key sign-in (`POST /api/v1/auth/local-login`)
- * - `signed_in`: Profile & Sessions, Personal Access Tokens and Model Accounts (Admin/Worker), Slack links (everyone), and Admin-only Members/Permission Sets/Invites/Allowlist/Access Changes
+ * - `signed_in`: Profile & Sessions, Personal Access Tokens and Model Accounts (Admin/Worker), Slack links (everyone), and Admin-only Members/Sign-ins & Tokens/Permission Sets/Invites/Allowlist/Access Changes
  * - `account_changed`: cross-tab session-switch safety guard (sends zero mutations until reloaded)
  * - `unavailable`: explicit error & retry bootstrap
  */
@@ -29,6 +29,7 @@ import { pushShellToast } from '../../shell/shell-state'
 import type { WorkspaceViewProps } from '../types'
 import { AllowlistTab } from './allowlist-tab'
 import { ChangesTab } from './changes-tab'
+import { CredentialsTab } from './credentials-tab'
 import { InvitesTab } from './invites-tab'
 import { MembersTab } from './members-tab'
 import { PatsTab } from './pats-tab'
@@ -308,6 +309,8 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
                   ? html`<${SlackLinksTab} key=${epoch} />`
                 : activeTab === 'members'
                   ? html`<${MembersTab} key=${epoch} />`
+                : activeTab === 'credentials'
+                  ? html`<${CredentialsTab} key=${epoch} />`
                   : activeTab === 'permission-sets'
                     ? html`<${PermissionSetsTab} key=${epoch} />`
                     : activeTab === 'invites'

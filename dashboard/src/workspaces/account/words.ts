@@ -1,5 +1,6 @@
 import type { ApiError } from '../../core/transport'
 import { SERVER_BOOTING_CODE } from '../../core/server-boot'
+import type { EndedCredentials, StandingStatus } from './credentials-wire'
 import {
   formatIdentity,
   type AccessChange,
@@ -9,6 +10,7 @@ import {
   type ChangeMode,
   type ChangeSubject,
   type ChangeThrough,
+  type CredentialUse,
   type InviteStatus,
   type MemberRole,
   type PatStatus,
@@ -34,6 +36,17 @@ export function patStatusWords(status: PatStatus): string {
     case 'expired': return '만료됨'
     case 'revoked': return '해지됨'
     case 'unknown': return '알 수 없음'
+    case 'revocation_pending': return '해지 대기'
+    case 'unrecognised': return '알 수 없는 상태'
+  }
+}
+
+/** The state of a session, a Service credential or a guest's, or null for an open one: a list of what still stands
+ *  need not say that of each. */
+export function standingStatusWords(status: StandingStatus): string | null {
+  switch (status) {
+    case 'open': return null
+    case 'revocation_pending': return '끝내기 대기'
     case 'unrecognised': return '알 수 없는 상태'
   }
 }
@@ -93,7 +106,7 @@ function joinedWords(through: ChangeThrough): string {
 }
 
 /** The subject of a revocation, named by its kind. */
-const SUBJECT_WORDS: Readonly<Record<PlainSubjectKind, string>> = Object.freeze({
+export const SUBJECT_WORDS: Readonly<Record<PlainSubjectKind, string>> = Object.freeze({
   grant: 'Grant',
   credential: '제공자 계정',
   human: '사용자',
@@ -108,10 +121,28 @@ const SUBJECT_WORDS: Readonly<Record<PlainSubjectKind, string>> = Object.freeze(
   policy: 'Policy',
 })
 
-/** A time to the minute, in UTC. The word says so: the other Account tabs show UTC without it, and a reader in
- *  another zone would take the log for an hour that is not theirs. */
-export function formatChangeTime(ms: number): string {
-  return `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`
+/** A time to the minute, in UTC. The word says so: a reader in another zone would take it for an hour that is not
+ *  theirs. The cut is from the end, because a year after 9999 is longer than four digits. */
+export function formatUtcTime(ms: number): string {
+  return `${new Date(ms).toISOString().slice(0, -':00.000Z'.length).replace('T', ' ')} UTC`
+}
+
+/** When a credential was last used. The server knows only the uses since it began to record them, so one without a
+ *  use reads as "not used since then", never as "never used". */
+export function lastUseWords(lastUse: CredentialUse | null, recordedSinceMs: number | null): string {
+  if (lastUse !== null) return `마지막 사용 ${formatUtcTime(lastUse.atMs)}`
+  return recordedSinceMs === null ? '마지막 사용 기록 없음' : `${formatUtcTime(recordedSinceMs)} 이후 쓴 적 없음`
+}
+
+/** What a list says of the end of one session or token. */
+export const END_WORDS = Object.freeze({
+  session: { done: '로그인을 끝냈습니다.', already: '이미 끝난 로그인입니다.', failed: '로그인을 끝내지 못했습니다' },
+  pat: { done: '토큰을 해지했습니다.', already: '이미 끝난 토큰입니다.', failed: '토큰을 해지하지 못했습니다' },
+})
+
+/** What a request that ends the sessions and tokens of a person ended. */
+export function endedWords({ sessions, pats }: EndedCredentials): string {
+  return `로그인 ${sessions}개, 토큰 ${pats}개`
 }
 
 /**
@@ -121,7 +152,7 @@ export function formatChangeTime(ms: number): string {
 export function changeWords(change: AccessChange): string {
   switch (change.kind) {
     case 'mode_changed': return MODE_WORDS[change.mode]
-    case 'invite_issued': return `${ROLE_WORDS[change.role]} 초대를 만들었습니다 (만료 ${formatChangeTime(change.expiresAtMs)})`
+    case 'invite_issued': return `${ROLE_WORDS[change.role]} 초대를 만들었습니다 (만료 ${formatUtcTime(change.expiresAtMs)})`
     case 'invite_revoked': return '초대를 해지했습니다'
     case 'person_joined': return `${joinedWords(change.through)} (${formatIdentity(change.identity)})`
     case 'admin_granted': return '관리자로 올렸습니다'
@@ -138,6 +169,8 @@ export function changeWords(change: AccessChange): string {
     case 'permission_set_detached': return '구성원에게서 권한 묶음을 뗐습니다'
     case 'permission_revoked': return change.subject.kind === 'unrecognised' ? '권한을 회수했습니다 (알 수 없는 대상)' : '권한을 회수했습니다'
     case 'block_cancelled': return change.subject.kind === 'unrecognised' ? '중단된 회수로 막힌 대상을 풀었습니다 (알 수 없는 대상)' : '중단된 회수로 막힌 대상을 풀었습니다'
+    case 'session_ended': return '로그인을 끝냈습니다'
+    case 'pat_revoked': return '토큰을 해지했습니다'
     case 'recovery_recorded': return '로컬 복구를 기록했습니다'
     case 'unrecognised': return UNKNOWN_CHANGE_WORDS
   }
@@ -198,6 +231,10 @@ export function changeRefs(change: AccessChange): readonly ChangeRef[] {
     case 'permission_set_detached': return [{ label: MEMBER_LABEL, id: change.userId }]
     case 'permission_revoked': return subjectRefs(change.subject)
     case 'block_cancelled': return subjectRefs(change.subject)
+    case 'session_ended':
+      return [{ label: MEMBER_LABEL, id: change.userId }, { label: SUBJECT_WORDS.session, id: change.sessionId }]
+    case 'pat_revoked':
+      return [{ label: MEMBER_LABEL, id: change.userId }, { label: SUBJECT_WORDS.pat, id: change.patId }]
     case 'recovery_recorded': return []
     case 'unrecognised': return []
   }

@@ -22,7 +22,7 @@ import {
   useAccountSlashSearchFocus,
 } from './account-keyboard'
 import { ShortId } from '../../components/common/short-id'
-import { authorWords, changeRefs, changeWords, formatChangeTime } from './words'
+import { authorWords, changeRefs, changeWords, formatUtcTime } from './words'
 import { listChanges, type ChangeEntry, type ChangesHead } from './wire'
 
 function ChangeRow({ entry, isCursor }: { readonly entry: ChangeEntry; readonly isCursor: boolean }): ReactElement {
@@ -36,7 +36,7 @@ function ChangeRow({ entry, isCursor }: { readonly entry: ChangeEntry; readonly 
     >
       <div>
         <div className="ap-acct-row-top">
-          <span className="ap-muted mono">${formatChangeTime(entry.atMs)}</span>
+          <span className="ap-muted mono">${formatUtcTime(entry.atMs)}</span>
           <span>${author.label}</span>
           ${author.id !== null && html`<${ShortId} value=${author.id} what="작성자 ID" />`}
         </div>

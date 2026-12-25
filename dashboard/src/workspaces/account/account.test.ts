@@ -59,13 +59,17 @@ describe('Unified /account wire parsers & workspace surface', () => {
   })
 
   it('decodes PATs, Members (including local_operator), Invites, Allowlist (OAuth-only) and enforces strict closed-sum revoke-admin cause', async () => {
-    const pats = decodePatsList({
+    const { pats } = decodePatsList({
+      recorded_since_ms: 1_700_000_000_000,
       pats: [{
         pat_id: 'pat-1',
+        name: 'laptop',
         scope: { runtimes: 'all', channels: ['direct'], allowed_effects: ['read_state'] },
         issued_at_ms: 1_700_000_000_000,
         expires_at_ms: null,
         status: 'open',
+        last_used_at_ms: null,
+        client: null,
       }],
     })
     expect(pats).toHaveLength(1)
@@ -402,7 +406,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
 
     // Unrecognised member status renders neither Disable nor Enable
     const rowUnknown = container.querySelector('[data-member-id="u-unknown-status"]')!
-    expect(rowUnknown.querySelector('[data-action="disable"]')).toBeNull()
+    expect(rowUnknown.querySelector('[data-action="open-disable"]')).toBeNull()
     expect(rowUnknown.querySelector('[data-action="enable"]')).toBeNull()
   })
 
@@ -736,7 +740,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
       fireEvent.submit(labelInput.closest('form')!)
     })
     expect(workspaceTargets.value.some((t) => t.id === 'cross-origin')).toBe(false)
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('이 사이트 안의 주소만')
+    expect(labelInput.closest('section')!.querySelector('[role="alert"]')?.textContent).toContain('이 사이트 안의 주소만')
 
     // Add a same-origin path prefix target & switch to it -> bumps sessionEpoch
     const beforeEpoch = sessionEpoch.value
@@ -800,7 +804,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
 
     expect(workspaceTargets.value.some((t) => t.id === 'off-host')).toBe(false)
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('이 사이트 안의 주소만')
+    expect(labelInput.closest('section')!.querySelector('[role="alert"]')?.textContent).toContain('이 사이트 안의 주소만')
   })
 
   it('suppresses false empty copy on PAT read failure and aborts in-flight PAT reads on unmount', async () => {
@@ -887,7 +891,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
       csrfToken: 'csrf-alice',
       authMethods: AUTH_METHODS,
     })
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonResp({ error: 'unauthorized' }, 401))
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResp({ error: 'unauthorized' }, 401))
 
     await act(async () => {
       render(routed(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })

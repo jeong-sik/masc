@@ -2045,7 +2045,9 @@ describe('Proposal A+ Shell components', () => {
         onInspect: vi.fn(),
       }), { container })
     })
-    expect(container.querySelectorAll('[data-testid="account-l2-bar"] [role="radio"]')).toHaveLength(5)
+    // The menu keeps its own list of these screens, so a new one can be left out of it.
+    expect([...container.querySelectorAll<HTMLElement>('[data-testid="account-l2-bar"] [role="radio"]')].map((tab) => tab.dataset.testid))
+      .toEqual(ACCOUNT_SUBROUTES.filter((screen) => screen.access === 'admin').map((screen) => `account-l2-${screen.id}`))
   })
 
   it('leaves the Keeper L2 bar to the Keeper header on a wide screen, translates Connector Timeline, and hides rail kbd from SR', async () => {

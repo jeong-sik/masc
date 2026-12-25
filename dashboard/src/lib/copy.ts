@@ -81,7 +81,7 @@ export const NAV_TRUNK_SHORT_COPY = Object.freeze({
   account: { ko: '계정', en: 'Acct' },
 } as const satisfies Record<string, BilingualCopy>)
 
-/** Grouped L1 TopBar subtab labels (`Observability` 10→4, `Account` 9→2). */
+/** Grouped L1 TopBar subtab labels (`Observability` 10→4, `Account` 10→2). */
 export const NAV_SUBTAB_COPY = Object.freeze({
   workflows: { ko: 'Workflows', en: 'Workflows' },
   addons: { ko: 'Add-on', en: 'Add-ons' },
@@ -118,6 +118,7 @@ export const NAV_L2_SEGMENT_COPY = Object.freeze({
   providers: { ko: '내 모델 계정', en: 'My Model Accounts' },
   slack: { ko: 'Slack', en: 'Slack' },
   members: { ko: '구성원', en: 'Members' },
+  credentials: { ko: '로그인과 토큰', en: 'Sign-ins & Tokens' },
   'permission-sets': { ko: '권한 묶음', en: 'Permission Sets' },
   invites: { ko: '초대', en: 'Invites' },
   allowlist: { ko: '허용 목록', en: 'Allowlist' },
@@ -217,10 +218,6 @@ export const COMMON_COPY = Object.freeze({
   readOnlyInAccountServer: {
     ko: '계정 서버에서는 읽기 전용입니다.',
     en: 'Read-only on account servers.',
-  },
-  localOperatorAuthDesc: {
-    ko: '호스트 로컬 운영자 모드입니다. masc login의 ?token=을 인식해 URL 기록에서 제거하며, 토큰은 탭 범위 sessionStorage에만 보관합니다(localStorage 미사용).',
-    en: 'Local host operator mode. Accepts ?token= from masc login (stripped from URL history) and keeps the bearer in tab-scoped sessionStorage (never localStorage).',
   },
 } as const satisfies Record<string, BilingualCopy>)
 

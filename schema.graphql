@@ -1356,7 +1356,6 @@ type EvidenceTask {
 
 type EvidenceUnresolvable {
   reference: String!
-  text: String!
 }
 
 enum ExactSlotKind {

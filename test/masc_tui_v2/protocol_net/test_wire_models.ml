@@ -68,7 +68,7 @@ let answer =
     "resumesAt": null, "skipped": [], "lastAnswered": null
   }],
   "jobs": [{
-    "name": "verifier_exact", "required": true, "enabled": true,
+    "name": "verifier_exact", "description": null, "required": true, "enabled": true,
     "maxOutputTokens": null, "followsDefault": true,
     "steps": [
       { "service": "workshop", "model": "inkling-2-mini", "effort": null,
@@ -77,7 +77,7 @@ let answer =
     ],
     "lacks": null, "answersNow": null, "resumesAt": null
   }, {
-    "name": "librarian_memory", "required": false, "enabled": true,
+    "name": "librarian_memory", "description": null, "required": false, "enabled": true,
     "maxOutputTokens": null, "followsDefault": false, "steps": [],
     "lacks": "OUTPUT_LIMIT", "answersNow": null, "resumesAt": null
   }],

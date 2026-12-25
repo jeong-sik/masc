@@ -26,7 +26,7 @@ let package : Types.package =
   ; directory = "/nonexistent"; skills_directory = None; action_tool = None
   ; state_storage = Types.Ephemeral; tool_invocation = Types.Direct; replacement_check = None; tool_hooks = []; worker_service = Types.Mcp_tools; exported_tools = []; read_tools = []; outputs = []
   ; refresh_policy = Types.Every_hint; model_access = Types.Model_disabled
-  ; exact_outputs = [ { Types.name = "author"; schema; request_schema=Types.Package_schema_only } ]; operator_asks = false; web_search = false
+  ; exact_outputs = [ { Types.name = "author"; description = None; schema; request_schema=Types.Package_schema_only } ]; operator_asks = false; web_search = false
   ; shared_storage = false; host_request_listing = Types.One_answer
   ; binding_schema = None; presentation = Lane_addon_presentation.empty
   ; execution = Types.Container { runtime = Types.Docker; image = "unused"
@@ -1040,7 +1040,7 @@ let test_a_slot_is_sent_the_request_under_another_schema () =
       let package =
         { package with
           exact_outputs =
-            [ { Types.name = "author"; schema = other_schema; request_schema = Types.Package_schema_only } ] }
+            [ { Types.name = "author"; description = None; schema = other_schema; request_schema = Types.Package_schema_only } ] }
       in
       open_after_a_refusal "the slot is sent the request under the other schema"
         (run_request ~package ~base_path ~store "skip5");
@@ -1545,7 +1545,7 @@ let test_requested_shape_advances_http_without_replacing_baseline () =
     publish ~base_path [{F.id="wrong";base_url=wrong.base_url};{F.id="right";base_url=right.base_url}];
     let baseline=`Assoc ["type",`String "object";"properties",`Assoc ["question",`Assoc ["type",`String "string"]];
       "additionalProperties",`Bool false] in
-    let package={package with exact_outputs=[{Types.name="author";schema=baseline;request_schema=Types.Consumer_request_schema}]} in
+    let package={package with exact_outputs=[{Types.name="author"; description = None;schema=baseline;request_schema=Types.Consumer_request_schema}]} in
     let requested=`Assoc ["$schema",`String "https://json-schema.org/draft/2020-12/schema";
       "type",`String "object";"required",`List [`String "question"];
       "properties",`Assoc ["question",`Assoc ["anyOf",`List [
@@ -1581,7 +1581,7 @@ let test_consumer_act_answer_survives_host_proof action_kind () =
       | Null_action -> `Null in
     let answer=match Lane_addon_action.canonical (`Assoc ["action",action;"twoStep",`Bool false]) with
       | Ok answer -> answer | Error detail -> fail detail in
-    let output={Types.name="author";schema=baseline;request_schema=Types.Consumer_request_schema} in
+    let output={Types.name="author"; description = None;schema=baseline;request_schema=Types.Consumer_request_schema} in
     let package={package with exact_outputs=[output]} in
     let original=request ~schema:requested "object-or-null-act" in
     List.iter (fun malformed ->

@@ -29,6 +29,9 @@ type named = {
 val job : string -> named
 (** An internal job by its id. An Add-on's job is shown by its own name. *)
 
+val about_job : job -> Say.t list
+(** What its Add-on says of it, and what [(job name).about] says. *)
+
 val seat : media_seat -> named
 
 val billing : billing -> Say.t

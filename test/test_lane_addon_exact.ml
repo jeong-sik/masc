@@ -54,7 +54,7 @@ let package : Types.package =
   ; directory = "/nonexistent"; skills_directory = None; action_tool = None
   ; state_storage = Types.Ephemeral; tool_invocation = Types.Direct; replacement_check = None; tool_hooks = []; worker_service = Types.Mcp_tools; exported_tools = []; read_tools = []; outputs = []
   ; refresh_policy = Types.Every_hint; model_access = Types.Model_disabled
-  ; exact_outputs = [ { Types.name = "author"; schema; request_schema=Types.Package_schema_only } ]; operator_asks = false; web_search = false
+  ; exact_outputs = [ { Types.name = "author"; description = None; schema; request_schema=Types.Package_schema_only } ]; operator_asks = false; web_search = false
   ; shared_storage = false; host_request_listing = Types.One_answer
   ; binding_schema = None; presentation = Masc.Lane_addon_presentation.empty
   ; execution = Types.Container { runtime = Types.Docker; image = "unused"
@@ -311,7 +311,7 @@ let test_an_undeclared_output_is_not_allowed () =
     let restarted = Store.create ~root in
     check bool "a denied id cannot be reused for a permitted output" true
       (run_request restarted runner (request "r6") = Exact.Final Exact.Request_id_reused);
-    let allowed = {package with exact_outputs = [{Types.name="grade";schema;request_schema=Types.Package_schema_only}]} in
+    let allowed = {package with exact_outputs = [{Types.name="grade"; description = None;schema;request_schema=Types.Package_schema_only}]} in
     check bool "the same denied request retains its final after permission changes" true
       (match require (Exact.run ~store:restarted ~declaration_id ~package:allowed ~runner (request ~output:"grade" "r6")) with
        | Exact.Final (Exact.Not_allowed _) -> true | _ -> false);
@@ -409,7 +409,7 @@ let test_a_retained_answer_is_checked_against_the_schema_declared_now () =
     let changed =
       { package with
         exact_outputs =
-          [ { Types.name = "author"
+          [ { Types.name = "author"; description = None
             ; request_schema=Types.Package_schema_only
             ; schema =
                 `Assoc
@@ -1016,7 +1016,7 @@ let consumer_schema = `Assoc ["$schema",`String "https://json-schema.org/draft/2
   "properties",`Assoc ["question",`Assoc ["anyOf",`List [
     `Assoc ["type",`String "string"];`Assoc ["type",`String "null"]]]]]
 let consumer_package = {package with exact_outputs=[{
-  Types.name="author";schema;request_schema=Types.Consumer_request_schema}]}
+  Types.name="author"; description = None;schema;request_schema=Types.Consumer_request_schema}]}
 let consumer_run store runner request = require (Exact.run ~store ~declaration_id
   ~package:consumer_package ~runner request)
 
@@ -1062,7 +1062,7 @@ let test_request_schema_is_provider_requirement_not_baseline_replacement () =
     check int "one call" 1 !sends)
 
 let accepts_consumer_value ?dialect ~property value =
-  let output = { Types.name = "author"; request_schema = Types.Consumer_request_schema;
+  let output = { Types.name = "author"; description = None; request_schema = Types.Consumer_request_schema;
     schema = `Assoc [ "type", `String "object"; "properties", `Assoc [];
                       "additionalProperties", `Bool true ] } in
   let version = match dialect with None -> [] | Some uri -> ["$schema", `String uri] in
@@ -1165,7 +1165,7 @@ let test_wide_consumer_limit_survives_proof_roundtrip () =
     let store = Store.create ~root in
     let baseline = `Assoc ["type", `String "object"; "properties", `Assoc [];
                            "additionalProperties", `Bool true] in
-    let output = { Types.name = "author"; schema = baseline;
+    let output = { Types.name = "author"; description = None; schema = baseline;
                    request_schema = Types.Consumer_request_schema } in
     let package = { package with exact_outputs = [output] } in
     let schema = Yojson.Safe.from_string

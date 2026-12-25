@@ -189,7 +189,7 @@ let query =
         nextAfter { order step account runtimeId }
         skipped { order step account standing { state cause } }
         lastAnswered { runtimeId service model effort account at } }
-      jobs { name required enabled maxOutputTokens followsDefault lacks resumesAt
+      jobs { name description required enabled maxOutputTokens followsDefault lacks resumesAt
         steps { refusal calls { account runtimeId } }
         answersNow { step account runtimeId } }
       media { seat step { refusal calls { account runtimeId } }
@@ -1141,6 +1141,59 @@ let test_the_jobs_of_masc_and_of_its_add_ons () =
     (member "answersNow" grade)
 ;;
 
+(* The server has read the declaration of [quiz], whose package says what one of
+   its models does. *)
+let declare_quiz (config : Workspace.config) =
+  let base = config.base_path in
+  let package = Filename.concat base "quiz-package" in
+  let directory = Filename.concat base "quiz-declarations" in
+  List.iter Fs_compat.mkdir_p [ package; directory ];
+  write (Filename.concat package "grade.json")
+    {|{"type":"object","properties":{},"additionalProperties":false}|};
+  write (Filename.concat package "lane.toml")
+    {|id = "quiz-package"
+revision = "1"
+title = "Quiz"
+image = "quiz:1"
+command = ["quiz"]
+contributions = ["observe"]
+[resources]
+cpus = 0.5
+memory_bytes = 134217728
+pids = 16
+max_reply_bytes = 4194304
+[world]
+exact_protocol = 1
+[world.exact_outputs.grade]
+description = "Grades the answer"
+schema = "grade.json"
+|};
+  write (Filename.concat directory "quiz.toml")
+    {|id = "quiz"
+run_id = "study"
+manifest_path = "../quiz-package/lane.toml"
+[binding]
+sources = [{ source_id = "machine", kind = "msx_capture" }]
+|};
+  let snapshot =
+    Lane_addon_config.load ~packages:(Filename.concat base "packages") ~workspace:base ~directory
+  in
+  check (list string) "the declaration loads" []
+    (List.map (fun (issue : Lane_addon_config.issue) -> issue.message) snapshot.issues);
+  (Lane_addon_instance.manager config).Lane_addon_instance.configuration_status
+  <- Some { Lane_addon_instance.directory; snapshot; issues = []; superseded = None }
+;;
+
+let test_an_add_on_says_what_its_job_does () =
+  with_jobs
+  @@ fun config ->
+  let says name = job_of (settings config) name |> member "description" in
+  check json "nothing before its declaration is read" `Null (says "quiz/grade");
+  declare_quiz config;
+  check json "the words of the package" (`String "Grades the answer") (says "quiz/grade");
+  check json "a job of MASC is left to the screens" `Null (says "verifier_exact")
+;;
+
 let test_the_media_seats () =
   let seats ?(is_spent = false) reader =
     with_settings
@@ -1759,6 +1812,7 @@ let () =
             "the jobs of MASC and of its add-ons"
             `Quick
             test_the_jobs_of_masc_and_of_its_add_ons
+        ; test_case "an add-on says what its job does" `Quick test_an_add_on_says_what_its_job_does
         ; test_case "the media seats" `Quick test_the_media_seats
         ; test_case
             "a file changed outside says so"

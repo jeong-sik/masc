@@ -259,6 +259,18 @@ let test_a_job_waits_for_an_order () =
   Alcotest.(check bool) "a limit is not asked for while the server would refuse it" false
     (opens_something memory)
 
+let test_an_add_on_speaks_for_its_job () =
+  let own = "Grades the answer" in
+  let said description =
+    { (List.hd Fixture.settings.jobs) with name = "quiz/grade"; description }
+    |> Models_words.about_job
+    |> List.map (Masc_tui_core.Say.resolve Masc_tui_core.Say.Lang_en)
+  in
+  let without = said None in
+  Alcotest.(check bool) "the Add-on is named" true (without <> []);
+  Alcotest.(check (list string)) "after its own words, when it has them" (own :: without)
+    (said (Some own))
+
 let test_a_job_somebody_does_is_folded () =
   let stuck = "librarian_exact" and passed_over = "verifier_exact" in
   let change (j : job) =
@@ -458,6 +470,7 @@ let () =
           case "a question over the list" test_a_question_is_about_the_line_it_was_asked_of;
           case "a menu item that is gone" test_a_menu_item_that_is_gone;
           case "a job before its order" test_a_job_waits_for_an_order;
+          case "a job of an Add-on" test_an_add_on_speaks_for_its_job;
           case "a job somebody does" test_a_job_somebody_does_is_folded;
         ] );
     ]

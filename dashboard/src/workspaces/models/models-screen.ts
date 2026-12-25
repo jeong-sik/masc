@@ -142,6 +142,7 @@ export const modelsScreenQueryNode = graphql`
       }
       jobs {
         name
+        description
         required
         enabled
         maxOutputTokens

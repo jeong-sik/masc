@@ -1,5 +1,5 @@
 id = "trpg-table"
-revision = "0.9.0"
+revision = "0.9.1"
 title = "TRPG table"
 ui_category = "analysis"
 runtime = "host_process"
@@ -29,12 +29,14 @@ operator = true
 # Each request carries the schema with the ranges of its campaign's ruleset
 # (lib/trpg_table/trpg_narrate.ml). The host checks an answer against both.
 [world.exact_outputs.narrate]
+description = "역할극의 다음 장면과 선택지를 씁니다."
 schema = "schemas/narrate.json"
 request_schema = true
 
 # The picture of a scene, asked beside the narration in a campaign opened with
 # pictures (lib/trpg_table/trpg_picture.ml). Every request is read by this file alone.
 [world.exact_outputs.draw]
+description = "역할극의 장면을 그림으로 그립니다."
 schema = "schemas/draw.json"
 
 [world.skills]

@@ -1,5 +1,5 @@
 id = "operator-quiz"
-revision = "0.7.2"
+revision = "0.7.3"
 title = "Operator quiz"
 ui_category = "memory_judgment"
 runtime = "host_process"
@@ -19,9 +19,11 @@ mode = "persistent"
 operator = true
 
 [world.exact_outputs.author]
+description = "운영자에게 낼 문제를 만듭니다."
 schema = "schemas/author.json"
 
 [world.exact_outputs.grade]
+description = "운영자의 답을 채점합니다."
 schema = "schemas/grade.json"
 
 [world.outputs.quiz]

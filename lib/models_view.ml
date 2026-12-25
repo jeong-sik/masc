@@ -44,6 +44,7 @@ type job_lack =
 
 type job =
   { name : string
+  ; description : string option
   ; required : bool
   ; enabled : bool
   ; max_output_tokens : int option
@@ -419,6 +420,7 @@ let job_view
       ~now
       ~step_of
       ~called
+      ~described
       readings
       settings
       (job : Runtime_schema.exact_output_lane_decl)
@@ -439,6 +441,14 @@ let job_view
     |> answer_of ~now readings ~walk:(fun ~now -> walk_of_a_job ~now readings job.owner)
   in
   { name
+  ; description =
+      (match job.owner with
+       | Builtin _ -> None
+       | Addon lane ->
+         List.find_map
+           (fun (of_lane, words) ->
+              if Runtime_schema.equal_addon_lane lane of_lane then Some words else None)
+           described)
   ; required = is_required job.owner
   ; enabled = job.enabled
   ; max_output_tokens = job.max_output_tokens
@@ -477,7 +487,7 @@ let job_lacks settings ~called =
     (jobs_of settings)
 ;;
 
-let job_views ~now ~step_of readings settings =
+let job_views ~now ~step_of ~described readings settings =
   (* The server leaves out of a job what cannot do it, so what the file lists
      can be more than what the job calls. While the registry cannot be read, no
      job can start either. *)
@@ -488,7 +498,7 @@ let job_views ~now ~step_of readings settings =
   in
   List.map
     (fun job ->
-       job_view ~now ~step_of ~called readings settings job (Runtime_schema.steps_of_job job))
+       job_view ~now ~step_of ~called ~described readings settings job (Runtime_schema.steps_of_job job))
     (jobs_of settings)
 ;;
 
@@ -693,7 +703,7 @@ let file_of
   | None, Error why -> Refused why
 ;;
 
-let load ~now ~(config : Workspace.config) =
+let load ~now ~(config : Workspace.config) ~described =
   let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
   let on_disk = Runtime_config_file.load_config_observation () in
   let* revision, settings = source snapshot on_disk in
@@ -756,7 +766,7 @@ let load ~now ~(config : Workspace.config) =
                 ~spare
                 ~readings
                 ~positions)
-    ; jobs = job_views ~now ~step_of readings settings
+    ; jobs = job_views ~now ~step_of ~described readings settings
     ; media = seat_views ~now ~step_of readings settings.media
     }
 ;;

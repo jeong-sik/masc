@@ -1,5 +1,5 @@
 id = "candle-appraiser"
-revision = "0.2.0"
+revision = "0.2.1"
 title = "Candle appraisal worker"
 ui_category = "memory_judgment"
 runtime = "host_process"
@@ -19,14 +19,17 @@ invocation = "host_context"
 hooks = ["validate_input", "validate_output"]
 
 [world.exact_outputs.grade]
+description = "끝난 목표에 등급을 매깁니다."
 schema = "schemas/grade.json"
 request_schema = true
 
 [world.exact_outputs.relation]
+description = "작업이 그 목표와 관련 있는지 봅니다."
 schema = "schemas/relation.json"
 request_schema = true
 
 [world.exact_outputs.weights]
+description = "작업마다 목표에 얼마나 기여했는지 정합니다."
 schema = "schemas/weights.json"
 request_schema = true
 

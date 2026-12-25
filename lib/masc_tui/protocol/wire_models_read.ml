@@ -224,6 +224,7 @@ let job path (j : G.job) : (job, string) result =
   Ok
     {
       name = j.name;
+      description = j.description;
       required = j.required;
       enabled = j.enabled;
       max_output_tokens = j.max_output_tokens;

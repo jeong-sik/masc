@@ -903,6 +903,16 @@ schema = "schemas/author.json"
   let edited = unwrap (load_declaration ~path) in
   check bool "editing a schema file changes the configuration identity" false
     (declared.revision = edited.revision);
+  with_outputs {|[world.exact_outputs.grade]
+description = "Grades the answer"
+schema = "schemas/grade.json"
+[world.exact_outputs.author]
+schema = "schemas/author.json"
+|};
+  check (list (pair string (option string))) "an output says what its model does, or nothing"
+    ["author", None; "grade", Some "Grades the answer"]
+    (List.map (fun (output : Lane_addon_types.exact_output) -> output.name, output.description)
+      (unwrap (load_declaration ~path)).package.exact_outputs);
   write manifest (package ());
   check string "removing the table returns to the first identity" initial.revision
     (unwrap (load_declaration ~path)).revision;
@@ -923,6 +933,9 @@ schema = "schemas/author.json"
       "a name starting with a digit", "[world.exact_outputs.2nd]\nschema = \"schemas/author.json\"\n";
       "a key beside schema", "[world.exact_outputs.author]\nschema = \"schemas/author.json\"\nmodel = \"x\"\n";
       "no schema", "[world.exact_outputs.author]\n";
+      "a blank description", "[world.exact_outputs.author]\nschema = \"schemas/author.json\"\ndescription = \" \"\n";
+      "a description of two lines", "[world.exact_outputs.author]\nschema = \"schemas/author.json\"\ndescription = \"one\\ntwo\"\n";
+      "a description that is no string", "[world.exact_outputs.author]\nschema = \"schemas/author.json\"\ndescription = 1\n";
       "non-boolean schema grant", "[world.exact_outputs.author]\nschema = \"schemas/author.json\"\nrequest_schema = \"true\"\n";
       "an empty table", "[world.exact_outputs]\n";
       "a parent path", "[world.exact_outputs.author]\nschema = \"../outside.json\"\n";

@@ -71,6 +71,9 @@ type job_lack =
 
 type job =
   { name : string  (** As {!Runtime_schema.exact_lane_key}. *)
+  ; description : string option
+    (** What the add-on of the job says its model does. [None] for a job of
+        MASC itself, which the screens have words for. *)
   ; required : bool  (** MASC does not run without it. *)
   ; enabled : bool
   ; max_output_tokens : int option
@@ -194,5 +197,9 @@ val settings : unit -> (Runtime_schema.config, string) result
 (** What {!load} shows: the settings the server runs, or before it runs any,
     the ones on disk. [Error] says why neither can be read. *)
 
-val load : now:float -> config:Workspace.config -> (t, string) result
+val load :
+  now:float ->
+  config:Workspace.config ->
+  described:(Runtime_schema.addon_lane * string) list ->
+  (t, string) result
 (** {!settings}, with who answers now. *)

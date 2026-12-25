@@ -112,7 +112,7 @@ export function setReviewers(stored: ModelSettings, called: Called, seats: reado
     gone: misfit ?? undefined,
     draw: (settings) => misfit ? null : seats.reduce<ModelSettings>((drawn, seat) => {
       const asks = { followsDefault: false, steps: chosen.map((draft) => drawStep(drawn, draft)), lacks: null, answersNow: null, resumesAt: null }
-      const job: ModelJob = { name: seat.job, required: false, enabled: true, maxOutputTokens: limitOf(seat), ...jobNamed(drawn, seat.job), ...asks }
+      const job: ModelJob = { name: seat.job, description: null, required: false, enabled: true, maxOutputTokens: limitOf(seat), ...jobNamed(drawn, seat.job), ...asks }
       return { ...drawn, jobs: jobNamed(drawn, seat.job) ? drawn.jobs.map((entry) => (entry.name === seat.job ? job : entry)) : [...drawn.jobs, job] }
     }, drawDescribed(settings, chosen)),
     changes: (drawn, before) => [

@@ -265,6 +265,7 @@ let types ~standing ~failed_attempt ~request_value ~job_lack =
     Schema.obj "ModelJob"
       ~fields:
         [ field "name" (req string) (fun (job : View.job) -> job.name)
+        ; field "description" string (fun (job : View.job) -> job.description)
         ; field "required" (req bool) (fun (job : View.job) -> job.required)
         ; field "enabled" (req bool) (fun (job : View.job) -> job.enabled)
         ; field "maxOutputTokens" int (fun (job : View.job) -> job.max_output_tokens)

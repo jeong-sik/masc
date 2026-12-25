@@ -95,6 +95,7 @@ function JobRow({ job, stuck, isFolded, isLinked }: {
     <li ref=${row} className="mdl-job" data-testid="models-job" data-undone=${isUndone(job) || undefined} hidden=${isFolded} data-off=${job.enabled ? undefined : 'true'}>
       <div>
         <h3>${resolveCopy(words.name)}</h3>
+        ${job.description && html`<p className="mdl-hint">${job.description}</p>`}
         ${words.about && html`<p className="mdl-hint">${resolveCopy(words.about)}</p>`}
       </div>
       <div className="mdl-job-body">

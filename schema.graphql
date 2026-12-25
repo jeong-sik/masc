@@ -1646,8 +1646,6 @@ type GoalActivityObserved {
   source: GoalActivitySource!
   lastActivityAt: String!
   stagnationSeconds: Int!
-  latestKeeperRef: String
-  latestTurnRef: Int
 }
 
 enum GoalActivitySource {
@@ -1902,44 +1900,30 @@ type GoalCriterion {
 union GoalCriterionReview = GoalCriterionReviewDeferred | GoalCriterionReviewDispatching | GoalCriterionReviewExecutionUnknown | GoalCriterionReviewJudgmentPending | GoalCriterionReviewNeedsRevision | GoalCriterionReviewPending | GoalCriterionReviewSuperseded | GoalCriterionReviewUnavailable | GoalCriterionReviewUnchecked | GoalCriterionReviewViable
 
 type GoalCriterionReviewDeferred {
-  requestId: String!
-  criterionRevision: String!
   detail: String
 }
 
 type GoalCriterionReviewDispatching {
-  requestId: String!
-  criterionRevision: String!
   dispatching: Boolean!
 }
 
 type GoalCriterionReviewExecutionUnknown {
-  requestId: String!
-  criterionRevision: String!
   detail: String
 }
 
 type GoalCriterionReviewJudgmentPending {
-  requestId: String!
-  criterionRevision: String!
   judgmentPending: Boolean!
 }
 
 type GoalCriterionReviewNeedsRevision {
-  requestId: String!
-  criterionRevision: String!
   reason: String!
 }
 
 type GoalCriterionReviewPending {
-  requestId: String!
-  criterionRevision: String!
   detail: String
 }
 
 type GoalCriterionReviewSuperseded {
-  requestId: String!
-  criterionRevision: String!
   superseded: Boolean!
 }
 
@@ -1952,8 +1936,6 @@ type GoalCriterionReviewUnchecked {
 }
 
 type GoalCriterionReviewViable {
-  requestId: String!
-  criterionRevision: String!
   reason: String!
 }
 
@@ -1993,11 +1975,7 @@ type GoalHumanConfirmed {
 type GoalLinkedTaskSummary {
   total: Int!
   done: Int!
-  open: Int!
-  terminal: Int!
   awaitingVerification: Int!
-  cancelled: Int!
-  unassigned: Int!
 }
 
 union GoalMeasure = GoalCountMeasure | GoalDoneWhenMeasure | GoalQuantityMeasure
@@ -2014,7 +1992,6 @@ type GoalMeasurementNotRecorded {
 }
 
 type GoalMeasurementReported {
-  measurementId: String!
   criterionRevision: String!
   observedValue: String!
   evidence: EvidenceReference!
@@ -2023,13 +2000,7 @@ type GoalMeasurementReported {
 }
 
 type GoalMeasurementUnavailable {
-  reason: GoalMeasurementUnavailableReason!
   detail: String!
-}
-
-enum GoalMeasurementUnavailableReason {
-  SOURCE_UNAVAILABLE
-  EVIDENCE_UNRESOLVABLE
 }
 
 enum GoalMirrorStatusKind {
@@ -2081,7 +2052,6 @@ type GoalProofVerdict {
   criterion: GoalCriterion!
   verificationRunId: String!
   verificationRun: GoalVerificationReviewRunResult!
-  authorityKind: CompletionAuthorityKind!
   actor: String!
   evidence: EvidenceReference!
   recordedAt: String!
@@ -2172,9 +2142,7 @@ type GoalVerificationOutcomeSuperseded {
 }
 
 type GoalVerificationRecord {
-  updatedAt: String!
   completion: GoalCompletionState!
-  submittedEvidenceCount: Int!
 }
 
 union GoalVerificationResult = GoalVerificationLedgerError | GoalVerificationRecord

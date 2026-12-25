@@ -1,0 +1,1157 @@
+open Masc_tui_core
+open Masc_tui_keymap
+open Masc_tui_protocol
+open Masc_tui_store
+open Test_store_fixture
+
+let test_memory_explorer_store_fetches_reading_and_sse () =
+  let t0 = Clock.Mono.of_ns 5_000_000_000L in
+  let get_paths cmds =
+    List.filter_map
+      (function
+        | Cmd.Http_get { req; _ } -> Some (Cmd.get_request_path req)
+        | Cmd.Batch _
+        | Cmd.Http_post _
+        | Cmd.Http_put _ | Cmd.Http_delete _
+        | Cmd.Http_post_stream _
+        | Cmd.Sync_streams _
+        | Cmd.Open_keeper_gift_windows _
+        | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
+        | Cmd.Voice_cmd _
+        | Cmd.Copy_clipboard _
+        | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Hang_up_models
+        | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _
+        | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _
+        | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback
+        | Cmd.Open_memory_postcard _
+        | Cmd.Open_external_url _
+        | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _
+        | Cmd.Start_local_server
+        | Cmd.Restart_tui
+        | Cmd.Quit _ ->
+            None)
+      (Cmd.flatten cmds)
+  in
+  let has_path p paths = List.exists (String.equal p) paths in
+  (* 1. Fix 3 -> 기억 dead set_memory_diff_keeper bug: selecting writer in pane 0 scopes + fetches all 5 endpoints *)
+  let wm : Wire_world_memory.world_memory =
+    {
+      ledger_state = Wire_world_memory.World_ledger_available;
+      ledger_sha256 = Some "sha-wm";
+      claims_count = 3;
+      facts_count = 10;
+      conflicts_count = 0;
+      claims = [];
+      edges = [];
+      active_conflicts = [];
+      briefing =
+        {
+          status = Wire_world_memory.Briefing_current;
+          text = Some "world ok";
+          source_ids_count = 1;
+        };
+      librarian_writers =
+        Wire_world_memory.Writers_running
+          {
+            error_count = 0;
+            warn_count = 0;
+            keepers =
+              [
+                {
+                  keeper = "alpha";
+                  state = Wire_world_memory.Writer_idle;
+                  available_act_tokens = [];
+                  snapshot_file = None;
+                };
+                {
+                  keeper = "beta";
+                  state = Wire_world_memory.Writer_open;
+                  available_act_tokens = [ "resume" ];
+                  snapshot_file = None;
+                };
+              ];
+          };
+    }
+  in
+  let m0 =
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
+    {
+      base with
+      nav = { base.nav with workspace = Nav.Knowledge; pane_index = 0 };
+      knowledge =
+        base.knowledge
+        |> Knowledge_store.set_tab Nav.Knowledge_memory
+        |> Knowledge_memory_store.apply_world_memory ~observed_at:t0 wm;
+    }
+  in
+  Alcotest.(check (option string)) "initial scope is World (None)" None
+    m0.knowledge.memory_diff_keeper;
+  (* Move Down from World Memory (idx 0) -> writer alpha (idx 1) *)
+  let m1, cmds1 = Update.step ~now:t0 m0 (Msg.Key_event (char_key "j")) in
+  Alcotest.(check (option string)) "Down onto alpha sets memory_diff_keeper"
+    (Some "alpha") m1.knowledge.memory_diff_keeper;
+  let paths1 = get_paths cmds1 in
+  Alcotest.(check bool) "fetches alpha memory-facts" true
+    (has_path "/api/v1/keepers/alpha/memory-facts" paths1);
+  Alcotest.(check bool) "fetches alpha memory-journal?activity=1&limit=50" true
+    (has_path "/api/v1/keepers/alpha/memory-journal?activity=1&limit=50" paths1);
+  Alcotest.(check bool) "fetches alpha memory-diff" true
+    (has_path "/api/v1/memory/diff?scope=keeper&keeper=alpha&window=24h" paths1);
+  Alcotest.(check bool) "fetches alpha memory-os-internals" true
+    (has_path "/api/v1/keepers/alpha/memory-os-internals" paths1);
+  Alcotest.(check bool) "fetches fleet keeper-memory-health" true
+    (has_path "/api/v1/dashboard/keeper-memory-health" paths1);
+  (* Move Up back to World Memory (idx 0) resets memory_diff_keeper to None *)
+  let m_world, cmds_w = Update.step ~now:t0 m1 (Msg.Key_event (char_key "k")) in
+  Alcotest.(check (option string)) "Up back to idx 0 restores World scope" None
+    m_world.knowledge.memory_diff_keeper;
+  Alcotest.(check bool) "fetches world memory diff" true
+    (has_path "/api/v1/memory/diff?scope=world&window=24h" (get_paths cmds_w));
+  (* Move Down onto alpha and press Enter -> scopes + focuses pane 1 *)
+  let m_enter_pane, _ =
+    Update.step ~now:t0 m1
+      (Msg.Key_event { Keymap.Input.key = Keymap.Input.Enter; mods = Keymap.Input.no_mods })
+  in
+  Alcotest.(check int) "Enter on writer row focuses pane 1" 1
+    m_enter_pane.nav.pane_index;
+  Alcotest.(check (option string)) "Enter keeps alpha scope" (Some "alpha")
+    m_enter_pane.knowledge.memory_diff_keeper;
+
+  (* 2. Populate activity + facts + health; verify PR 2 selected_activity_event hook, modes, sort, and reading *)
+  let ev1 : Wire_keeper_memory.memory_activity_event =
+    {
+      identity = "ev-1";
+      recorded_at_unix = 1795252001.0;
+      revision = 4;
+      kind = Wire_keeper_memory.Activity_created;
+      before = [];
+      after = [ { memory_id = "m-1"; claim = Some "First claim" } ];
+      reason = None;
+    }
+  in
+  let ev2 : Wire_keeper_memory.memory_activity_event =
+    {
+      identity = "ev-2";
+      recorded_at_unix = 1795252002.0;
+      revision = 5;
+      kind = Wire_keeper_memory.Activity_revised;
+      before = [ { memory_id = "m-1"; claim = Some "First claim" } ];
+      after = [ { memory_id = "m-2"; claim = Some "Revised claim" } ];
+      reason = Some "Updated after test";
+    }
+  in
+  let act_data : Wire_keeper_memory.keeper_memory_activity =
+    {
+      keeper = "alpha";
+      limit = 50;
+      journal_lines = 2;
+      undecodable_lines = 0;
+      events = [ ev1; ev2 ];
+      notes = [];
+    }
+  in
+  let f_recent_low : Wire_keeper_memory.keeper_ordinary_fact =
+    {
+      memory_id = "f-rec";
+      claim = "Recent but unretrieved";
+      category = Wire_keeper_memory.Cat_fact;
+      origin = Wire_keeper_memory.Origin_authored;
+      basis = Wire_keeper_memory.Basis_observed;
+      first_seen_unix = 1795251000.0;
+      last_seen_unix = 1795252000.0;
+      merged_from = [];
+      events = { retrieval = Wire_keeper_memory.Never_retrieved; search_turns = []; retracted_count = 0; revised_from = [] };
+    }
+  in
+  let f_older_hot : Wire_keeper_memory.keeper_ordinary_fact =
+    {
+      memory_id = "f-hot";
+      claim = "Older but retrieved 9x";
+      category = Wire_keeper_memory.Cat_lesson;
+      origin = Wire_keeper_memory.Origin_authored;
+      basis = Wire_keeper_memory.Basis_observed;
+      first_seen_unix = 1795200000.0;
+      last_seen_unix = 1795210000.0;
+      merged_from = [];
+      events =
+        {
+          retrieval =
+            Wire_keeper_memory.Retrieved
+              { count = 9; distinct_days = 4; last_at_unix = 1795251900.0 };
+          search_turns = [];
+          retracted_count = 0;
+          revised_from = [ "f-old" ];
+        };
+    }
+  in
+  let facts_data : Wire_keeper_memory.keeper_memory_facts =
+    {
+      keeper = "alpha";
+      ordinary =
+        Wire_keeper_memory.Memory_store_present
+          {
+            revision = 5;
+            snapshot_sha256 = "sha5";
+            updated_at_unix = 1795252000.0;
+            facts = [ f_recent_low; f_older_hot ];
+            support_invalidations = [];
+          };
+      source_bound = Wire_keeper_memory.Memory_store_absent;
+      events_unreadable_lines = 0;
+      search_history = None;
+      events_read_error = None;
+    }
+  in
+  let m_loaded, _ =
+    Update.step ~now:t0 m_enter_pane
+      (Msg.Http_reply
+         {
+           epoch = m_enter_pane.epoch;
+           reply =
+             Msg.Reply_keeper_memory_activity
+               { keeper = "alpha"; result = Ok act_data };
+         })
+  in
+  let m_loaded, _ =
+    Update.step ~now:t0 m_loaded
+      (Msg.Http_reply
+         {
+           epoch = m_loaded.epoch;
+           reply =
+             Msg.Reply_keeper_memory_facts
+               { keeper = "alpha"; result = Ok facts_data };
+         })
+  in
+  let capture n ids : Wire_prompt_capture.prompt_index_entry =
+    { pie_turn_ref = "trace#" ^ string_of_int n; pie_trace_id = "trace";
+      pie_absolute_turn = n; pie_captured_at_unix = Float.of_int n;
+      pie_total_block_bytes = 0; pie_assembled_bytes = 0; pie_has_assembled = false;
+      pie_system_prompt_bytes = 0; pie_has_system_prompt = false;
+      pie_ordinary_memory_ids = ids; pie_blocks = [] } in
+  let entries = List.init 11 (fun i -> capture (11 - i) (if i = 0 then Some ["f-hot"] else None)) in
+  let index : Wire_prompt_capture.prompt_capture_index =
+    {pci_keeper = "alpha"; pci_skipped_rows = 0; pci_entries = entries} in
+  let searched trace turn count : Wire_keeper_memory.memory_search_turn =
+    {search_turn_ref = Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:turn;
+     search_recorded_at = Float.of_int turn; search_count = count} in
+  let fact = { f_older_hot with events = { f_older_hot.events with search_turns =
+    [searched "other" 11 8; searched "trace" 6 2; searched "trace" 1 1] } } in
+  let scoped = {facts_data with search_history = Some Search_available; ordinary =
+    (match facts_data.ordinary with
+     | Wire_keeper_memory.Memory_store_present s -> Memory_store_present {s with facts = [f_recent_low; fact]}
+     | _ -> Alcotest.fail "missing ordinary test store")} in
+  let accepted model reply = fst (Update.step ~now:t0 model
+    (Msg.Http_reply { epoch = model.epoch; reply })) in
+  let m_scene = accepted m_loaded (Msg.Reply_keeper_memory_facts {keeper = "alpha"; result = Ok scoped}) in
+  let enter model = Update.step ~now:t0 model
+    (Msg.Key_event { Keymap.Input.key = Keymap.Input.Enter; mods = Keymap.Input.no_mods }) in
+  (* A fact can be opened before the capture index has arrived. The index
+     then changes the list order while the detail retains its own identity. *)
+  let early, _ = enter m_scene in
+  let index_for_both = {index with pci_entries =
+    List.map (fun (e : Wire_prompt_capture.prompt_index_entry) -> if e.pie_absolute_turn = 8
+      then {e with pie_ordinary_memory_ids = Some ["f-rec"]} else e) index.pci_entries} in
+  let captures model keeper idx = Update.step ~now:t0 model
+    (Msg.Http_reply {epoch = model.Model.epoch; reply = Msg.Reply_keeper_prompt_captures {keeper; result = Ok idx}}) in
+  let wrong, wrong_cmds = captures early "beta" {index_for_both with pci_keeper = "beta"} in
+  Alcotest.(check bool) "another keeper's captures never start a transcript" false
+    (has_path (Wire_turn_records.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#8") (get_paths wrong_cmds));
+  let late_data, late_cmds = captures wrong "alpha" index_for_both in
+  Alcotest.(check bool) "late captures request the opened fact's original turn" true
+    (has_path (Wire_turn_records.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#8") (get_paths late_cmds));
+  let diagram, _ = Update.step ~now:t0 late_data (Msg.Key_event (char_key ".")) in
+  Alcotest.(check bool) "relationship dive stays on the open fact after the list reorders" true
+    (match diagram.knowledge.memory_diagram with
+     | Some {source = Knowledge_state.Diagram_source_category_graph (Some "f-rec"); _} -> true | _ -> false);
+  let m_scene = accepted m_scene (Msg.Reply_keeper_prompt_captures {keeper = "alpha"; result = Ok index}) in
+  let kept, _ = enter m_scene in
+  Alcotest.(check bool) "Enter opens the same highlighted fact after a later capture promotes another fact" true
+    (match kept.knowledge.memory_reading with
+     | Some (Knowledge_state.Reading_ordinary_fact {fact; _}) -> String.equal fact.memory_id "f-rec"
+     | _ -> false);
+  let remaining = {scoped with ordinary =
+    (match scoped.ordinary with
+     | Wire_keeper_memory.Memory_store_present store -> Memory_store_present {store with facts = [fact]}
+     | _ -> Alcotest.fail "missing ordinary store")} in
+  let removed = accepted m_scene (Msg.Reply_keeper_memory_facts {keeper = "alpha"; result = Ok remaining}) in
+  let fallback, _ = enter removed in
+  Alcotest.(check bool) "when the highlighted fact is removed Enter opens the nearest surviving row" true
+    (match fallback.knowledge.memory_reading with
+     | Some (Knowledge_state.Reading_ordinary_fact {fact; _}) -> String.equal fact.memory_id "f-hot"
+     | _ -> false);
+  (* The promoted fact is now the preceding row. *)
+  let m_scene, _ = Update.step ~now:t0 m_scene (Msg.Key_event (char_key "k")) in
+  let opened, requests = Update.step ~now:t0 m_scene
+    (Msg.Key_event { Keymap.Input.key = Keymap.Input.Enter; mods = Keymap.Input.no_mods }) in
+  let turns model = match model.Model.knowledge.memory_reading with
+    | Some (Knowledge_state.Reading_ordinary_fact {turns; _}) ->
+        List.map (fun (turn : Memory_turns.t) -> turn.turn_ref, turn.included, turn.searches) turns
+    | _ -> Alcotest.fail "expected ordinary fact reading" in
+  Alcotest.(check (list (triple string bool int))) "same turn number in another trace never joins"
+    ["trace#11", true, 0; "trace#6", false, 2] (turns opened);
+  Alcotest.(check bool) "opens exact most recent turn"
+    true (has_path (Wire_turn_records.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#11") (get_paths requests));
+  let later, requests = Update.step ~now:t0 opened (Msg.Key_event (char_key "t")) in
+  Alcotest.(check bool) "cycling requests the search turn"
+    true (has_path (Wire_turn_records.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#6") (get_paths requests));
+  let retained, repeats = captures later "alpha" index_for_both in
+  Alcotest.(check bool) "a refreshed list preserves the selected full turn reference" true
+    (match Option.bind retained.knowledge.memory_reading Knowledge_memory_reading.reading_turn with
+     | Some ("alpha", turn) -> String.equal turn.turn_ref "trace#6" | _ -> false);
+  Alcotest.(check bool) "preserving a selected turn avoids a duplicate transcript request" false
+    (has_path (Wire_turn_records.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#6") (get_paths repeats));
+  let reply ref_ : Wire_turn_records.turn_transcript =
+    {keeper = "alpha"; turn_ref = ref_; found = true; user = [];
+     assistant = [{role = "assistant"; ts_unix = 1.; content = "original answer"}]} in
+  let receive model turn_ref =
+    accepted model (Msg.Reply_keeper_turn_transcript {keeper = "alpha"; turn_ref; result = Ok (reply turn_ref)}) in
+  let late = receive later "trace#11" in
+  (match late.knowledge.memory_reading with
+   | Some (Reading_ordinary_fact {transcript = Turn_loading; _}) -> ()
+   | _ -> Alcotest.fail "stale turn transcript replaced active reading");
+  (match (receive late "trace#6").knowledge.memory_reading with
+   | Some (Reading_ordinary_fact {transcript = Turn_read {turn_ref = "trace#6"; _}; _}) -> ()
+   | _ -> Alcotest.fail "missing exact transcript");
+  let wide, _ = Update.step ~now:t0 m_scene (Msg.Key_event (char_key "w")) in
+  let wide, _ = Update.step ~now:t0 wide
+    (Msg.Key_event { Keymap.Input.key = Keymap.Input.Enter; mods = Keymap.Input.no_mods }) in
+  Alcotest.(check int) "100-capture window includes historical search" 3 (List.length (turns wide));
+  let change seq id who text : Wire_memory_diff.world_change_entry =
+    {seq; batch_id = "batch"; fact_id = id; claim_id = Some id; author_keeper = Some who;
+     recorded_at = "2026-12-04T10:00:00Z"; claim_text = Some text; summary = text; payload = `Null} in
+  let published : Wire_memory_diff.memory_diff =
+    { scope = Scope_world;
+      range = {window = Some "24h"; from_rev = None; to_rev = None; end_total = None; from_unix = None; to_unix = None};
+      retrieval_heat = None;
+      body = World_diff {counts = {total_claims_now = 1; added = 2; updated = 0; retracted = 1;
+                                   incomplete_batches = 0; aborted_batches = 0};
+                         history = None; unparseable_timestamps = 0; revisions = [];
+                         added = [change 2 "A" "alpha" "earlier"; change 4 "B" "gamma" "newer"];
+                         retracted = [change 3 "A" "beta" "withdrawn"]; updated = []} } in
+  let world = Knowledge_memory_store.set_memory_diff ~keeper:None ~window:Window_24h
+    (Observed.known ~observed_at:t0 published) Knowledge_state.empty in
+  let world_claims state = List.map (fun (s : Knowledge_state.world_story) ->
+    s.claim, s.changes, Knowledge_state.String_set.cardinal s.authors) (Knowledge_memory_store.world_stories state) in
+  Alcotest.(check (list (triple string int int))) "world timeline groups each memory across public change kinds"
+    ["newer",1,1; "withdrawn",2,2] (world_claims world);
+  Alcotest.(check (list (triple string int int))) "a new claim alone does not rank among revisions"
+    ["withdrawn",1,1] (world_claims (Knowledge_memory_store.cycle_world_order world));
+  let support kind = `Assoc ["kind", `String kind] in
+  let joined = {(change 6 "X" "alpha" "Supported claim") with payload = support "claim_joined"} in
+  let shrank : Wire_memory_diff.world_updated_entry =
+    {seq = 7; fact_id = "legacy-X"; claim_id = Some "X"; author_keeper = Some "beta"; summary = "Fewer supporters";
+     recorded_at = "2026-12-04T12:00:00Z"; before_text = None; claim_text = Some "Supported claim";
+     before = `Null; after = support "claim_shrank"} in
+  let support_diff = match published.body with
+    | World_diff d -> {published with body = World_diff {d with
+        added = joined :: (change 8 "new" "alpha" "Joined claim") :: d.added; updated = [shrank]}}
+    | Keeper_diff _ -> Alcotest.fail "expected world history" in
+  let supported = Knowledge_memory_store.set_memory_diff ~keeper:None ~window:Window_24h
+    (Observed.known ~observed_at:t0 support_diff) world |> Knowledge_memory_store.cycle_world_order in
+  Alcotest.(check (list (triple string int int))) "support gain and loss rank the same claim from recorded evidence"
+    ["Supported claim",2,2; "withdrawn",1,1] (world_claims supported);
+  let current id supporters : Wire_world_memory.world_claim = {claim_id = id; claim = "current " ^ id; stage = "canonical";
+    supporting_keepers = supporters; support_count = List.length supporters;
+    category = "uncategorized"; scope = "unreported"} in
+  let participants = Knowledge_memory_store.apply_world_memory ~observed_at:t0
+    {wm with claims = [current "A" ["now"]; current "Z" ["five"; "four"; "three"; "two"; "one"]]} world
+    |> Knowledge_memory_store.cycle_world_order |> Knowledge_memory_store.cycle_world_order in
+  Alcotest.(check (list string)) "current support ranks ahead of period writers and excludes retired claims"
+    ["current Z"; "current A"] (List.map (fun (story : Knowledge_state.world_story) -> story.claim)
+       (Knowledge_memory_store.world_stories participants));
+  (* The default opens a fact. The Evolution shortcut owns its own cursor. *)
+  let m_loaded, _ = Update.step ~now:t0 m_loaded (Msg.Key_event (char_key "e")) in
+
+  Alcotest.(check (option string)) "selected_activity_event initially ev-1"
+    (Some "ev-1")
+    (Option.map (fun (e : Wire_keeper_memory.memory_activity_event) -> e.identity)
+       (Knowledge_memory_store.selected_activity_event m_loaded.knowledge));
+  let m_ev2, _ = Update.step ~now:t0 m_loaded (Msg.Key_event (char_key "j")) in
+  Alcotest.(check (option string)) "selected_activity_event moves to ev-2"
+    (Some "ev-2")
+    (Option.map (fun (e : Wire_keeper_memory.memory_activity_event) -> e.identity)
+       (Knowledge_memory_store.selected_activity_event m_ev2.knowledge));
+  (* Enter opens full reading without opening an inspector; Esc closes reading *)
+  let m_read, _ =
+    Update.step ~now:t0 m_ev2
+      (Msg.Key_event { Keymap.Input.key = Keymap.Input.Enter; mods = Keymap.Input.no_mods })
+  in
+  Alcotest.(check bool) "Enter opens Reading_activity" true
+    (match m_read.knowledge.memory_reading with
+    | Some (Knowledge_state.Reading_activity { event; _ }) ->
+        String.equal event.identity "ev-2"
+    | _ -> false);
+  Alcotest.(check bool) "inspector not opened" true (Option.is_none m_read.nav.inspector);
+  (* Short entry does NOT overshoot scroll past its exact projected line bound;
+     long multi-line entry scrolls cleanly up to exact projected max_scroll (< 200) and stops. *)
+  let m_read_short_scr, _ = Update.step ~now:t0 m_read (Msg.Key_event (char_key "j")) in
+  Alcotest.(check int) "short reading clamps at exact max_scroll (0)" 0
+    m_read_short_scr.knowledge.memory_reading_scroll;
+  let long_claim =
+    String.concat "\n" (List.init 45 (fun i -> Printf.sprintf "Long reading paragraph line %02d" i))
+  in
+  let long_entry =
+    Knowledge_state.Reading_ordinary_fact
+      {
+        keeper = "alpha";
+        revision = 5;
+        fact = { f_recent_low with claim = long_claim };
+        turns = []; turn_index = 0; transcript = Turn_loading;
+      }
+  in
+  let m_read_long =
+    { m_read with knowledge = Knowledge_memory_store.open_memory_reading long_entry m_read.knowledge }
+  in
+  let m_read_scr, _ = Update.step ~now:t0 m_read_long (Msg.Key_event (char_key "j")) in
+  Alcotest.(check int) "j scrolls memory_reading_scroll on overflowing entry" 1
+    m_read_scr.knowledge.memory_reading_scroll;
+  let m_read_end, _ =
+    Update.step ~now:t0 m_read_scr
+      (Msg.Key_event { Keymap.Input.key = Keymap.Input.End; mods = Keymap.Input.no_mods })
+  in
+  Alcotest.(check bool) "End lands on positive exact bound (< 200)" true
+    (m_read_end.knowledge.memory_reading_scroll > 5
+     && m_read_end.knowledge.memory_reading_scroll < 100);
+  let m_read_end_dn, _ = Update.step ~now:t0 m_read_end (Msg.Key_event (char_key "j")) in
+  Alcotest.(check int) "j at End does not overshoot exact max_scroll"
+    m_read_end.knowledge.memory_reading_scroll
+    m_read_end_dn.knowledge.memory_reading_scroll;
+  let m_closed, _ =
+    Update.step ~now:t0 m_read_scr
+      (Msg.Key_event { Keymap.Input.key = Keymap.Input.Escape; mods = Keymap.Input.no_mods })
+  in
+  Alcotest.(check bool) "Esc closes memory_reading" true
+    (Option.is_none m_closed.knowledge.memory_reading);
+
+  (* Mode switch (t, f, d, e) & Facts sort toggle (s) *)
+  let m_facts, _ = Update.step ~now:t0 m_closed (Msg.Key_event (char_key "f")) in
+  Alcotest.(check bool) "f switches to View_facts" true
+    (Knowledge_state.equal_memory_view_mode m_facts.knowledge.memory_view_mode
+       Knowledge_state.View_facts);
+  let first_id st =
+    match Knowledge_memory_store.filtered_memory_fact_rows ~keeper:"alpha" st with
+    | Knowledge_state.Fact_ordinary { fact; _ } :: _ -> Some fact.memory_id
+    | _ -> None
+  in
+  Alcotest.(check (option string)) "Recency sort puts f-rec first" (Some "f-rec")
+    (first_id m_facts.knowledge);
+  let m_facts_sorted, _ = Update.step ~now:t0 m_facts (Msg.Key_event (char_key "s")) in
+  Alcotest.(check (option string)) "s toggles Retrieved sort putting f-hot first"
+    (Some "f-hot") (first_id m_facts_sorted.knowledge);
+  let m_diff_mode, _ = Update.step ~now:t0 m_facts_sorted (Msg.Key_event (char_key "t")) in
+  Alcotest.(check bool) "t cycles Facts -> Diff" true
+    (Knowledge_state.equal_memory_view_mode m_diff_mode.knowledge.memory_view_mode
+       Knowledge_state.View_diff);
+
+  (* 3. Separate Observed.t isolation: failed health fetch NEVER overwrites facts/activity *)
+  let m_health_err, _ =
+    Update.step ~now:t0 m_loaded
+      (Msg.Http_reply
+         {
+           epoch = m_loaded.epoch;
+           reply =
+             Msg.Reply_keeper_memory_health
+               (Error (Msg.Transport Health.Timeout));
+         })
+  in
+  Alcotest.(check bool) "health becomes Failed" true
+    (match m_health_err.knowledge.keeper_memory_health with
+    | Observed.Failed { retryable = true; _ } -> true
+    | _ -> false);
+  Alcotest.(check bool) "facts stay Value" true
+    (Observed.is_value
+       (Knowledge_memory_store.keeper_memory_facts_for ~keeper:"alpha"
+          m_health_err.knowledge));
+  Alcotest.(check bool) "activity stays Value" true
+    (Observed.is_value
+       (Knowledge_memory_store.keeper_memory_activity_for ~keeper:"alpha"
+          m_health_err.knowledge));
+
+  (* 4. SSE invalidation: Keeper_memory_journal_appended & a memory_health notice refetch scoped keeper *)
+  let m_sse1, cmds_sse1 =
+    Update.step ~now:t0 m_loaded
+      (Msg.Sse_event
+         {
+           epoch = m_loaded.epoch;
+           event =
+             Msg.Sse_observer_delivery
+               {
+                 cursor = Some 10;
+                 decoded =
+                   Wire_observer.Event
+                     (Wire_observer.Keeper_memory_journal_appended
+                        { keeper = "alpha"; at_unix = 1795252050.0 });
+               };
+         })
+  in
+  Alcotest.(check bool) "activity marked stale on journal append" true
+    (Observed.is_stale
+       (Knowledge_memory_store.keeper_memory_activity_for ~keeper:"alpha"
+          m_sse1.knowledge));
+  let sse_paths = get_paths cmds_sse1 in
+  Alcotest.(check bool) "journal append refetches activity" true
+    (has_path "/api/v1/keepers/alpha/memory-journal?activity=1&limit=50" sse_paths);
+  Alcotest.(check bool) "journal append refetches facts" true
+    (has_path "/api/v1/keepers/alpha/memory-facts" sse_paths);
+  Alcotest.(check bool) "journal append refetches health" true
+    (has_path "/api/v1/dashboard/keeper-memory-health" sse_paths);
+
+  (* 5. Keepers Focus Mode Keeper_memory: Enter opens reading without opening an inspector; Esc closes reading first *)
+  let m_dive =
+    {
+      m_loaded with
+      fleet =
+        m_loaded.fleet
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory;
+      nav =
+        {
+          m_loaded.nav with
+          workspace = Nav.Keepers;
+          zoomed = true;
+        };
+    }
+  in
+  let m_dive_read, _ =
+    Update.step ~now:t0 m_dive
+      (Msg.Key_event { Keymap.Input.key = Keymap.Input.Enter; mods = Keymap.Input.no_mods })
+  in
+  Alcotest.(check bool) "Enter in Keeper_memory Focus Mode keeps inspector = None" true
+    (Option.is_none m_dive_read.nav.inspector);
+  Alcotest.(check bool) "Enter in Keeper_memory Focus Mode opens full reading" true
+    (Option.is_some m_dive_read.knowledge.memory_reading);
+  let m_dive_esc1, _ =
+    Update.step ~now:t0 m_dive_read
+      (Msg.Key_event { Keymap.Input.key = Keymap.Input.Escape; mods = Keymap.Input.no_mods })
+  in
+  Alcotest.(check bool) "First Esc closes reading" true
+    (Option.is_none m_dive_esc1.knowledge.memory_reading);
+  Alcotest.(check bool) "First Esc keeps Keepers Focus Mode zoomed" true
+    m_dive_esc1.nav.zoomed;
+  let m_dive_esc2, _ =
+    Update.step ~now:t0 m_dive_esc1
+      (Msg.Key_event { Keymap.Input.key = Keymap.Input.Escape; mods = Keymap.Input.no_mods })
+  in
+  Alcotest.(check bool) "Second Esc exits Keepers Focus Mode" false
+    m_dive_esc2.nav.zoomed;
+
+  (* 6. Issue #54520: Per-keeper facts/activity maps isolate each keeper's values,
+        404s, and errors: late replies for alpha land on alpha's own slot without
+        touching beta, non-retryable failures on beta stay on beta's slot without
+        poisoning alpha or gamma, and switching alpha -> beta -> alpha preserves
+        alpha's cached facts & activity without unnecessary refetching. *)
+  let m_beta =
+    {
+      m_loaded with
+      knowledge = Knowledge_memory_store.set_memory_diff_keeper (Some "beta") m_loaded.knowledge;
+    }
+  in
+  let late_alpha_404 =
+    Msg.Http_reply
+      {
+        epoch = m_beta.epoch;
+        reply =
+          Msg.Reply_keeper_memory_facts
+            {
+              keeper = "alpha";
+              result =
+                Error
+                  (Msg.Http_error
+                     { status = 404; body = "not found"; api_error = None });
+            };
+      }
+  in
+  let m_after_late_404, _ = Update.step ~now:t0 m_beta late_alpha_404 in
+  Alcotest.(check bool) "late alpha 404 lands on alpha slot only" true
+    (match
+       Knowledge_memory_store.keeper_memory_facts_for ~keeper:"alpha"
+         m_after_late_404.knowledge
+     with
+    | Observed.Absent -> true
+    | _ -> false);
+  Alcotest.(check bool) "late alpha 404 leaves beta slot Unreported" true
+    (match
+       Knowledge_memory_store.keeper_memory_facts_for ~keeper:"beta"
+         m_after_late_404.knowledge
+     with
+    | Observed.Unreported -> true
+    | _ -> false);
+  let late_alpha_err =
+    Msg.Http_reply
+      {
+        epoch = m_beta.epoch;
+        reply =
+          Msg.Reply_keeper_memory_activity
+            {
+              keeper = "alpha";
+              result = Error (Msg.Decode_error "stale decode failure");
+            };
+      }
+  in
+  let m_after_late_err, _ = Update.step ~now:t0 m_after_late_404 late_alpha_err in
+  Alcotest.(check bool) "late alpha decode error keeps alpha's previous value stale (not wiped)" true
+    (Observed.is_value
+       (Knowledge_memory_store.keeper_memory_activity_for ~keeper:"alpha"
+          m_after_late_err.knowledge)
+     && Observed.is_stale
+          (Knowledge_memory_store.keeper_memory_activity_for ~keeper:"alpha"
+             m_after_late_err.knowledge));
+  Alcotest.(check bool) "late alpha decode error records incident even while viewing beta" true
+    (Incidents.count m_after_late_err.incidents > Incidents.count m_after_late_404.incidents);
+  Alcotest.(check bool) "late alpha decode error leaves beta activity Unreported" true
+    (match
+       Knowledge_memory_store.keeper_memory_activity_for ~keeper:"beta"
+         m_after_late_err.knowledge
+     with
+    | Observed.Unreported -> true
+    | _ -> false);
+  (* Non-retryable Failed on beta stays strictly on beta's slot; switching to
+     gamma still fetches gamma, and returning to alpha keeps alpha's cached value. *)
+  let m_beta_failed, _ =
+    Update.step ~now:t0 m_beta
+      (Msg.Http_reply
+         {
+           epoch = m_beta.epoch;
+           reply =
+             Msg.Reply_keeper_memory_facts
+               { keeper = "beta"; result = Error (Msg.Decode_error "bad beta json") };
+         })
+  in
+  Alcotest.(check bool) "beta facts marked Failed(retryable=false)" true
+    (match
+       Knowledge_memory_store.keeper_memory_facts_for ~keeper:"beta"
+         m_beta_failed.knowledge
+     with
+    | Observed.Failed { retryable = false; _ } -> true
+    | _ -> false);
+  let m_gamma =
+    {
+      m_beta_failed with
+      knowledge =
+        Knowledge_memory_store.set_memory_diff_keeper (Some "gamma")
+          m_beta_failed.knowledge;
+    }
+  in
+  Alcotest.(check bool) "gamma slot stays Unreported despite beta non-retryable failure" true
+    (match
+       Knowledge_memory_store.keeper_memory_facts_for ~keeper:"gamma" m_gamma.knowledge
+     with
+    | Observed.Unreported -> true
+    | _ -> false);
+  let gamma_fetch_paths = get_paths (View_fetches.fetches_for_current_view m_gamma) in
+  Alcotest.(check bool) "gamma facts fetched cleanly after beta non-retryable failure" true
+    (has_path "/api/v1/keepers/gamma/memory-facts" gamma_fetch_paths);
+  let m_back_alpha =
+    {
+      m_beta_failed with
+      knowledge =
+        Knowledge_memory_store.set_memory_diff_keeper (Some "alpha")
+          m_beta_failed.knowledge;
+    }
+  in
+  Alcotest.(check bool) "switching alpha -> beta -> alpha preserves alpha's cached facts" true
+    (Observed.is_value
+       (Knowledge_memory_store.keeper_memory_facts_for ~keeper:"alpha"
+          m_back_alpha.knowledge)
+     && not
+          (Observed.is_stale
+             (Knowledge_memory_store.keeper_memory_facts_for ~keeper:"alpha"
+                m_back_alpha.knowledge)));
+  let alpha_refetch_paths = get_paths (View_fetches.fetches_for_current_view m_back_alpha) in
+  Alcotest.(check bool) "returning to cached alpha does not needlessly refetch facts" false
+    (has_path "/api/v1/keepers/alpha/memory-facts" alpha_refetch_paths);
+  (* World scope ignores stale keeper diff & returns None for selected_activity_event *)
+  let keeper_diff : Wire_memory_diff.memory_diff =
+    {
+      scope = Wire_memory_diff.Scope_keeper "alpha";
+      range =
+        {
+          window = Some "24h";
+          from_rev = Some 1;
+          to_rev = Some 5;
+          end_total = None;
+          from_unix = None;
+          to_unix = None;
+        };
+      retrieval_heat =
+        Some {
+          hot = 1;
+          warm = 0;
+          cold = 0;
+          never_retrieved = 0;
+          total_events = 1;
+          unreadable_event_lines = 0;
+        };
+      body =
+        Wire_memory_diff.Keeper_diff
+          {
+            counts =
+              {
+                total_facts_now = 1;
+                added = 1;
+                updated = 0;
+                retracted = 0;
+                invalidated = 0;
+                journal_failures_in_window = 0;
+                journal_quarantines_in_window = 0;
+                undecodable_journal_lines = 0;
+                history_coverage = None;
+              };
+            revisions = [];
+            added =
+              [
+                {
+                  event_order = None;
+                  added_at_rev = Some 5;
+                  memory_id = "md-1";
+                  category = "fact";
+                  origin = "authored";
+                  text = "Alpha diff entry";
+                  first_seen_unix = 1795252000.0;
+                  last_seen_unix = Some 1795252000.0;
+                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = Some 1795252000.0; heat = Wire_memory_diff.Heat_hot };
+                };
+              ];
+            updated = [];
+            retracted = [];
+            invalidated = [];
+            writer_status = None;
+          };
+    }
+  in
+  let m_with_kdiff =
+    {
+      m_loaded with
+      knowledge =
+        Knowledge_memory_store.set_memory_diff ~keeper:(Some "alpha")
+          ~window:Knowledge_state.Window_24h
+          (Observed.known ~observed_at:t0 keeper_diff)
+          m_loaded.knowledge;
+    }
+  in
+  let k_world = Knowledge_memory_store.set_memory_diff_keeper None m_with_kdiff.knowledge in
+  Alcotest.(check int) "World scope filtered_memory_diff_items ignores stale keeper diff" 0
+    (List.length (Knowledge_memory_store.filtered_memory_diff_items k_world));
+  Alcotest.(check bool) "World scope selected_activity_event is None" true
+    (Option.is_none (Knowledge_memory_store.selected_activity_event k_world));
+
+  (* 7. P1 #2: memory_reading closes on workspace switch, Keepers c hotkey, set_filter;
+        stale reading never hijacks Esc outside Memory view *)
+  let m_ws_switched, _ = Update.step ~now:t0 m_read (Msg.Key_event (char_key "1")) in
+  Alcotest.(check bool) "switch_workspace closes memory_reading" true
+    (Option.is_none m_ws_switched.knowledge.memory_reading);
+  let m_filtered =
+    { m_read with knowledge = Knowledge_store.set_filter "foo" m_read.knowledge }
+  in
+  Alcotest.(check bool) "set_filter closes memory_reading" true
+    (Option.is_none m_filtered.knowledge.memory_reading);
+  let m_dive_c, _ = Update.step ~now:t0 m_dive_read (Msg.Key_event (char_key "c")) in
+  Alcotest.(check bool) "Keepers c hotkey closes memory_reading" true
+    (Option.is_none m_dive_c.knowledge.memory_reading);
+  (* Even if a reading remained set on a non-memory tab, Esc unzooms / does NOT hijack *)
+  let m_stale_on_other_dive =
+    {
+      m_dive_read with
+      fleet =
+        Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox m_dive_read.fleet;
+    }
+  in
+  let m_esc_other, _ =
+    Update.step ~now:t0 m_stale_on_other_dive
+      (Msg.Key_event { Keymap.Input.key = Keymap.Input.Escape; mods = Keymap.Input.no_mods })
+  in
+  Alcotest.(check bool) "Esc on Keeper_sandbox unzooms instead of hijacking stale reading" false
+    m_esc_other.nav.zoomed;
+
+  (* 8. P1 #4: Zoomed (z) 3->기억 scrolls right pane (not hidden left pane);
+        Zoomed 4->Keepers->기억 accepts e/f/d mode hotkeys *)
+  let m_zoomed_mem =
+    {
+      m_loaded with
+      nav = { m_loaded.nav with pane_index = 0; zoomed = true };
+    }
+  in
+  let m_zoomed_j, _ = Update.step ~now:t0 m_zoomed_mem (Msg.Key_event (char_key "j")) in
+  Alcotest.(check (option string)) "zoomed 3->기억 j keeps alpha scope" (Some "alpha")
+    m_zoomed_j.knowledge.memory_diff_keeper;
+  Alcotest.(check int) "zoomed 3->기억 j advances right-pane activity cursor" 1
+    m_zoomed_j.knowledge.selected_activity_index;
+  let m_keepers_zoomed =
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
+    let fleet =
+      base.fleet
+      |> Fleet_roster.apply_keepers ~observed_at:t0
+           [ sample_keeper "alpha"; sample_keeper "beta" ]
+      |> Fleet_roster.select_keeper "alpha"
+      |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory
+    in
+    {
+      base with
+      nav = { base.nav with workspace = Nav.Keepers; pane_index = 0; zoomed = true };
+      fleet;
+      knowledge = Knowledge_memory_store.set_memory_diff_keeper (Some "alpha") base.knowledge;
+    }
+  in
+  let m_kz_f, _ = Update.step ~now:t0 m_keepers_zoomed (Msg.Key_event (char_key "f")) in
+  Alcotest.(check bool) "zoomed 4->Keepers->기억 f switches to View_facts" true
+    (Knowledge_state.equal_memory_view_mode m_kz_f.knowledge.memory_view_mode
+       Knowledge_state.View_facts);
+  (* Embedded 4->Keepers pane-0 keeper switch closes memory_reading & syncs memory_diff_keeper *)
+  let m_emb_read =
+    {
+      m_keepers_zoomed with
+      nav = { m_keepers_zoomed.nav with zoomed = false; pane_index = 0 };
+      knowledge =
+        Knowledge_memory_store.open_memory_reading
+          (Knowledge_state.Reading_activity { keeper = "alpha"; event = ev1; notes = [] })
+          m_keepers_zoomed.knowledge;
+    }
+  in
+  let m_emb_switched, _ = Update.step ~now:t0 m_emb_read (Msg.Key_event (char_key "j")) in
+  Alcotest.(check (option string)) "embedded Keepers pane-0 j syncs memory_diff_keeper to beta"
+    (Some "beta") m_emb_switched.knowledge.memory_diff_keeper;
+  Alcotest.(check bool) "embedded Keepers pane-0 j closes alpha memory_reading" true
+    (Option.is_none m_emb_switched.knowledge.memory_reading);
+  (* Embedded 4->Keepers sub-tab cycle away from Keeper_memory closes memory_reading *)
+  let m_emb_tab_read =
+    {
+      m_emb_read with
+      nav = { m_emb_read.nav with pane_index = 1 };
+    }
+  in
+  let m_emb_tab_away, _ =
+    Update.step ~now:t0 m_emb_tab_read (Msg.Key_event (char_key "]"))
+  in
+  Alcotest.(check bool) "embedded Keepers sub-tab cycle closes memory_reading" true
+    (Option.is_none m_emb_tab_away.knowledge.memory_reading);
+
+  (* 9. P2 #5: Pinned Window_revs in Knowledge > Memory opens Reading_diff_item on Enter
+     even when originally in View_evolution (pin switches to View_diff and reads the Window_revs slot). *)
+  let dive_window = Knowledge_state.Window_revs { from_rev = 1; to_rev = 5 } in
+  let m_diff_pin =
+    {
+      m_loaded with
+      nav =
+        {
+          m_loaded.nav with
+          workspace = Nav.Knowledge;
+          zoomed = true;
+          pane_index = 0;
+        };
+      knowledge =
+        m_loaded.knowledge
+        |> Knowledge_store.set_tab Nav.Knowledge_memory
+        |> Knowledge_memory_store.pin_memory_diff_revs ~keeper:(Some "alpha")
+             ~from_rev:1 ~to_rev:5
+        |> Knowledge_memory_store.set_memory_diff ~keeper:(Some "alpha")
+             ~window:dive_window
+             (Observed.known ~observed_at:t0 keeper_diff);
+    }
+  in
+  let m_dd_enter, _ =
+    Update.step ~now:t0 m_diff_pin
+      (Msg.Key_event { Keymap.Input.key = Keymap.Input.Enter; mods = Keymap.Input.no_mods })
+  in
+  Alcotest.(check bool) "Pinned Window_revs Enter opens Reading_diff_item" true
+    (match m_dd_enter.knowledge.memory_reading with
+    | Some (Knowledge_state.Reading_diff_item { keeper = Some "alpha"; item = Knowledge_state.Keeper_added f }) ->
+        String.equal f.memory_id "md-1"
+    | _ -> false);
+
+  (* 9b. Pinned Window_revs Down moves the cursor over the pinned slot, keeps
+     the pinned window and keeper, and Enter then opens the second item. *)
+  let keeper_diff_two : Wire_memory_diff.memory_diff =
+    {
+      scope = Wire_memory_diff.Scope_keeper "alpha";
+      range =
+        {
+          window = Some "24h";
+          from_rev = Some 1;
+          to_rev = Some 5;
+          end_total = None;
+          from_unix = None;
+          to_unix = None;
+        };
+      retrieval_heat =
+        Some {
+          hot = 2;
+          warm = 0;
+          cold = 0;
+          never_retrieved = 0;
+          total_events = 2;
+          unreadable_event_lines = 0;
+        };
+      body =
+        Wire_memory_diff.Keeper_diff
+          {
+            counts =
+              {
+                total_facts_now = 2;
+                added = 2;
+                updated = 0;
+                retracted = 0;
+                invalidated = 0;
+                journal_failures_in_window = 0;
+                journal_quarantines_in_window = 0;
+                undecodable_journal_lines = 0;
+                history_coverage = None;
+              };
+            revisions = [];
+            added =
+              [
+                {
+                  event_order = None;
+                  added_at_rev = Some 4;
+                  memory_id = "md-1";
+                  category = "fact";
+                  origin = "authored";
+                  text = "Alpha diff entry";
+                  first_seen_unix = 1795252000.0;
+                  last_seen_unix = Some 1795252000.0;
+                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = Some 1795252000.0; heat = Wire_memory_diff.Heat_hot };
+                };
+                {
+                  event_order = None;
+                  added_at_rev = Some 5;
+                  memory_id = "md-2";
+                  category = "fact";
+                  origin = "authored";
+                  text = "Alpha second diff entry";
+                  first_seen_unix = 1795252100.0;
+                  last_seen_unix = Some 1795252100.0;
+                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = Some 1795252100.0; heat = Wire_memory_diff.Heat_hot };
+                };
+              ];
+            updated = [];
+            retracted = [];
+            invalidated = [];
+            writer_status = None;
+          };
+    }
+  in
+  let m_diff_pin_two =
+    {
+      m_diff_pin with
+      knowledge =
+        Knowledge_memory_store.set_memory_diff ~keeper:(Some "alpha")
+          ~window:dive_window
+          (Observed.known ~observed_at:t0 keeper_diff_two)
+          m_diff_pin.knowledge;
+    }
+  in
+  let m_dd_down, _ =
+    Update.step ~now:t0 m_diff_pin_two
+      (Msg.Key_event { Keymap.Input.key = Keymap.Input.Down; mods = Keymap.Input.no_mods })
+  in
+  Alcotest.(check int) "Pinned Window_revs Down moves the cursor over the pinned slot" 1
+    m_dd_down.knowledge.selected_diff_index;
+  Alcotest.(check bool) "Pinned Window_revs Down keeps the pinned window and keeper" true
+    (Knowledge_state.equal_memory_diff_window
+       m_dd_down.knowledge.memory_diff_window
+       m_diff_pin_two.knowledge.memory_diff_window
+    && Option.equal String.equal m_dd_down.knowledge.memory_diff_keeper
+         m_diff_pin_two.knowledge.memory_diff_keeper);
+  let m_dd_down_enter, _ =
+    Update.step ~now:t0 m_dd_down
+      (Msg.Key_event { Keymap.Input.key = Keymap.Input.Enter; mods = Keymap.Input.no_mods })
+  in
+  Alcotest.(check bool) "Pinned Window_revs Enter opens the item under the cursor" true
+    (match m_dd_down_enter.knowledge.memory_reading with
+    | Some (Knowledge_state.Reading_diff_item { keeper = Some "alpha"; item = Knowledge_state.Keeper_added f }) ->
+        String.equal f.memory_id "md-2"
+    | _ -> false);
+
+  (* 10. P2 #6: Cross-keeper SSE events do NOT mark alpha's loaded slots stale *)
+  let m_sse_other_health, _ =
+    Update.step ~now:t0 m_loaded
+      (Msg.Sse_event
+         {
+           epoch = m_loaded.epoch;
+           event =
+             Msg.Sse_observer_delivery
+               {
+                 cursor = Some 11;
+                 decoded =
+                   Wire_observer.Event
+                     (Wire_observer.Dataset_changed
+                        { dataset = `Memory_health; keeper = Some "other" });
+               };
+         })
+  in
+  Alcotest.(check bool) "other-keeper memory_health notice keeps alpha facts fresh" false
+    (Observed.is_stale
+       (Knowledge_memory_store.keeper_memory_facts_for ~keeper:"alpha"
+          m_sse_other_health.knowledge));
+  let m_sse_other_journal, _ =
+    Update.step ~now:t0 m_loaded
+      (Msg.Sse_event
+         {
+           epoch = m_loaded.epoch;
+           event =
+             Msg.Sse_observer_delivery
+               {
+                 cursor = Some 12;
+                 decoded =
+                   Wire_observer.Event
+                     (Wire_observer.Keeper_memory_journal_appended
+                        { keeper = "other"; at_unix = 1795252060.0 });
+               };
+         })
+  in
+  Alcotest.(check bool) "other-keeper journal append keeps alpha activity fresh" false
+    (Observed.is_stale
+       (Knowledge_memory_store.keeper_memory_activity_for ~keeper:"alpha"
+          m_sse_other_journal.knowledge));
+  Alcotest.(check bool) "other-keeper journal append keeps alpha facts fresh" false
+    (Observed.is_stale
+       (Knowledge_memory_store.keeper_memory_facts_for ~keeper:"alpha"
+          m_sse_other_journal.knowledge))
+
+let test_agent_core_activity_skips_provider_lifecycle () =
+  let deliver ?tool kind (m : Model.t) =
+    let ev : Wire_observer.agent_core_event =
+      {
+        kind;
+        agent = Some "alpha";
+        tool;
+        task = None;
+        turn = None;
+        tool_use_id = None;
+        at_unix = 1795252090.0;
+        run_id = None;
+        execution_id = None;
+      }
+    in
+    fst
+      (Update.step ~now:t0 m
+         (Msg.Sse_event
+            {
+              epoch = m.epoch;
+              event =
+                Msg.Sse_observer_delivery
+                  {
+                    cursor = Some 1;
+                    decoded = Wire_observer.Event (Wire_observer.Agent_core ev);
+                  };
+            }))
+  in
+  let core_rows (m : Model.t) =
+    List.length
+      (List.filter
+         (fun (row : Infra_store.activity_row) ->
+           match row.kind with
+           | Infra_store.Activity_agent_core -> true
+           | _ -> false)
+         m.infra.activity_events)
+  in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
+  let m1 = deliver Wire_observer.Telemetry m0 in
+  Alcotest.(check int) "telemetry adds no activity row" (core_rows m0)
+    (core_rows m1);
+  let m2 = deliver (Wire_observer.Agent_completed { elapsed_s = 3.5 }) m1 in
+  Alcotest.(check int) "agent_completed adds one [CORE] row" (core_rows m1 + 1)
+    (core_rows m2);
+  let m3 =
+    List.fold_left (fun m kind -> deliver kind m) m2
+      Wire_observer.[ Turn_started; Turn_ready; Turn_completed ]
+  in
+  Alcotest.(check int) "one provider call adds no activity rows" (core_rows m2)
+    (core_rows m3);
+  let m4 = deliver ~tool:"read_file" Wire_observer.Tool_completed m3 in
+  Alcotest.(check int) "tool completion still adds one [CORE] row"
+    (core_rows m3 + 1) (core_rows m4)
+
+let suites =
+  [ ( "memory"
+    , [ Alcotest.test_case "Memory explorer: set_memory_diff_keeper, 5 fetches, modes/sort, reading, Observed isolation & SSE"
+            `Quick test_memory_explorer_store_fetches_reading_and_sse
+      ; Alcotest.test_case "Agent-core activity skips provider lifecycle" `Quick
+            test_agent_core_activity_skips_provider_lifecycle
+      ; Alcotest.test_case
+            "prompt, artifact, and memory commands enforce credential permissions"
+            `Quick
+            (fun () ->
+              let admin_reads =
+                [
+                  ( "prompt captures",
+                    Cmd.Get_keeper_prompt_captures
+                      { keeper = "k1"; limit = 20 } );
+                  ( "prompt capture",
+                    Cmd.Get_keeper_prompt_capture
+                      { keeper = "k1"; turn_ref = "t-1" } );
+                  ( "prompt diff",
+                    Cmd.Get_keeper_prompt_diff
+                      { keeper = "k1"; from_ref = "t-1"; to_ref = "t-2" } );
+                  ("artifact checks", Cmd.Get_artifact_checks);
+                ]
+              in
+              let world_reads =
+                [
+                  ("world memory", Cmd.Get_world_memory);
+                  ( "world memory diff",
+                    Cmd.Get_memory_diff
+                      { keeper = None; window = Knowledge_state.Window_24h } );
+                ]
+              in
+              let keeper_diff =
+                Cmd.Get_memory_diff
+                  { keeper = Some "k1"; window = Knowledge_state.Window_24h }
+              in
+              let memory_reads = world_reads @ [ ("keeper memory diff", keeper_diff) ] in
+              let artifact_check =
+                Cmd.Post_artifact_check
+                  {
+                    expected_workspace = None;
+                    id = "art-1";
+                    revision = 1;
+                    body_sha256 = String.make 64 'a';
+                    checked = true;
+                    expected_change_id = None;
+                  }
+              in
+              let epoch = Epoch.initial in
+              let reads =
+                List.map
+                  (fun (_, req) -> Cmd.Http_get { epoch; req })
+                  (admin_reads @ memory_reads)
+              in
+              let batch = [ Cmd.Batch (reads @ [ Cmd.Http_post { epoch; req = artifact_check } ]) ] in
+              let check_verdict label expected actual =
+                Alcotest.(check bool) label true
+                  (Rbac.equal_access_verdict expected actual)
+              in
+              let check_reads actor session expected =
+                List.iter (fun (name, request) ->
+                  check_verdict (actor ^ " " ^ name) expected
+                    (Rbac_policy.decide_get session request))
+              in
+              let check_batch actor session expected =
+                Alcotest.(check int) (actor ^ " permitted commands") expected
+                  (List.length (Cmd.flatten (Rbac_policy.filter_cmds session batch)))
+              in
+              let cases =
+                [
+                  ("admin session", Rbac.admin_session, Rbac.Allowed, Rbac.Allowed, 8);
+                  ("admin PAT", Rbac.admin_pat, Rbac.Denied Rbac.Pat_cannot_admin, Rbac.Allowed, 3);
+                  ("worker session", Rbac.worker_session, Rbac.Denied Rbac.Requires_admin, Rbac.Allowed, 3);
+                  ( "player session",
+                    Rbac.player_session,
+                    Rbac.Denied Rbac.Requires_admin,
+                    Rbac.Denied Rbac.Requires_worker_or_admin,
+                    0 );
+                ]
+              in
+              List.iter (fun (actor, session, admin, memory, count) ->
+                check_reads actor session admin admin_reads;
+                check_reads actor session memory memory_reads;
+                check_verdict (actor ^ " post artifact check") admin
+                  (Rbac_policy.decide_post session artifact_check);
+                check_batch actor session count)
+                cases;
+              check_reads "service worker" Rbac.service_worker Rbac.Allowed world_reads;
+              check_verdict "service worker keeper memory diff"
+                (Rbac.Denied Rbac.Human_credential_required)
+                (Rbac_policy.decide_get Rbac.service_worker keeper_diff);
+              check_batch "service worker" Rbac.service_worker 2)
+      ] )
+  ]

@@ -680,13 +680,15 @@ let test_publish_does_not_drop_the_named_title () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   with_temp_dir @@ fun base_path ->
-  let content = "# Original\n" in
+  (* No final newline: this is byte for byte what the draft renders. *)
+  let content = "# Original" in
   let art, rev = publish_doc ~base_path ~format:"markdown" ~content in
   let view =
     match Store.open_draft ~base_path ~actor:"alice" ~artifact_id:art.id ~revision:rev.revision () with
     | Ok v -> v
     | Error err -> Alcotest.fail (Store.open_error_message err)
   in
+  Alcotest.(check string) "the draft renders the published body" content view.content;
   (* Someone else keeps the body and changes only the title. *)
   let renamed =
     Artifact.request_of_json

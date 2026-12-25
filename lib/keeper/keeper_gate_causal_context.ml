@@ -1,7 +1,8 @@
+(* [bytes] is the length of [json] as text, once a snapshot has asked for it.
+   A finished call never changes, and every later call of the turn asks. *)
 type completed_call =
-  { operation : string
-  ; input : Yojson.Safe.t
-  ; disposition : string
+  { json : Yojson.Safe.t
+  ; bytes : int option Atomic.t
   }
 
 type t =
@@ -25,12 +26,6 @@ let rec record_completed t call =
   then record_completed t call
 ;;
 
-let record_tool_result t ~operation ~input result =
-  record_completed
-    t
-    { operation; input; disposition = Tool_result.string_of_disposition result }
-;;
-
 (* The payload a tool returned is not recorded. The judge is the only
    consumer, its question is "may this next call proceed", and
    config/prompts/judge.md, slot effect asks it to weigh the operation identity and
@@ -50,12 +45,29 @@ let record_tool_result t ~operation ~input result =
    failed, which is the part the judgment turns on. A judgment that needs to
    inspect what a tool returned is a different contract than this one and would
    have to be stated in judge.md, slot effect first. *)
-let completed_call_to_yojson call =
-  `Assoc
-    [ "operation", `String call.operation
-    ; "input", call.input
-    ; "disposition", `String call.disposition
-    ]
+let completed_call ~operation ~input result =
+  { json =
+      `Assoc
+        [ "operation", `String operation
+        ; "input", input
+        ; "disposition", `String (Tool_result.string_of_disposition result)
+        ]
+  ; bytes = Atomic.make None
+  }
+;;
+
+(* Two snapshots that ask at once find the same length. *)
+let bytes_of call =
+  match Atomic.get call.bytes with
+  | Some bytes -> bytes
+  | None ->
+    let bytes = String.length (Yojson.Safe.to_string call.json) in
+    Atomic.set call.bytes (Some bytes);
+    bytes
+;;
+
+let record_tool_result t ~operation ~input result =
+  record_completed t (completed_call ~operation ~input result)
 ;;
 
 (* #26081 bounded [initial.history_messages] against a measured "~41 KB
@@ -79,11 +91,10 @@ let completed_calls_within_budget newest_first =
   let rec take budget kept = function
     | [] -> kept, 0
     | call :: older ->
-      let json = completed_call_to_yojson call in
-      let size = String.length (Yojson.Safe.to_string json) in
+      let size = bytes_of call in
       if size > budget
       then kept, List.length older + 1
-      else take (budget - size) (json :: kept) older
+      else take (budget - size) (call.json :: kept) older
   in
   take evidence_budget_bytes [] newest_first
 ;;

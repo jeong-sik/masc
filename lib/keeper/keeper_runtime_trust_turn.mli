@@ -3,10 +3,9 @@
     The caller retains the unfiltered rows for inspection. *)
 
 val latest_activity :
-  config:Workspace.config -> keeper_name:string -> (float * int option) option
-(** Time of the latest turn or tool call recorded by this Keeper.
-    Only a turn can supply a Keeper turn ID. Shares the read that supplies
-    {!latest_decision_json}. *)
+  config:Workspace.config -> keeper_name:string -> float option
+(** Time of the latest turn or tool call recorded by this Keeper. Shares the
+    read that supplies {!latest_decision_json}. *)
 
 val latest_decision_result :
   config:Workspace.config -> keeper_name:string ->

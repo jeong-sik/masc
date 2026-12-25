@@ -2339,7 +2339,7 @@ describe('Proposal A+ Shell components', () => {
     const playerCmds = buildPaletteCommands(playerSession)
     expect(playerCmds.find((c) => c.id === 'action:operator-snapshot-check')!.locked).toBe(true)
     expect(playerCmds.find((c) => c.id === 'account:pats')!.locked).toBe(true)
-    expect(playerCmds.find((c) => c.id === 'action:refresh-hitl')).toBeUndefined()
+    expect(playerCmds.find((c) => c.id === 'action:reread')).toBeUndefined()
     await playerCmds.find((c) => c.id === 'action:operator-snapshot-check')!.run()
     await refreshPendingHitl(fetchSpy as unknown as typeof fetch)
     // The boot watch asks the public /health/ready when the stubbed session

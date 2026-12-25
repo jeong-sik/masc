@@ -46,6 +46,7 @@ import type {
   PromptsTabCatalogQuery$data,
 } from '../../__generated__/PromptsTabCatalogQuery.graphql'
 import { apiMutate, authSession, canAccessAdmin, canAccessMemberWorkspace, resourceCache, sessionEpoch, type ApiError, type Observed } from '../../core'
+import { useUnnamedReads } from '../../core/followed-reads'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
 import { MasterDetail } from '../../components/primitives/master-detail'
@@ -268,7 +269,7 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
     if (!canReadPrompts) return
     void loadPromptCatalog('mount')
   }, [epoch, canReadPrompts])
-
+  useUnnamedReads(() => { if (canReadPrompts) void loadPromptCatalog('mount') })
 
   const catalog = catalogObs.kind === 'value' ? catalogObs.data : null
   const attentionCount = useMemo(

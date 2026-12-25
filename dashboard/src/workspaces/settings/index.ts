@@ -33,6 +33,7 @@ import {
   resourceCache,
   sessionEpoch,
 } from '../../core'
+import { useUnnamedReads } from '../../core/followed-reads'
 import { NAV_TRUNK_COPY, currentUiLang, resolveCopy, tCommon } from '../../lib/copy'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { ROUTE, RUNTIME_TOML_PATH, sharedStoragePath } from '../../routes/paths'
@@ -224,6 +225,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   useEffect(() => {
     if (!adminLocked) void loadSchema('mount')
   }, [epoch, adminLocked])
+  useUnnamedReads(() => { void loadSchema('mount') })
 
   const schemaData = schemaObs.kind === 'value' ? schemaObs.data : null
 

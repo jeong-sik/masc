@@ -38,12 +38,12 @@ import { VerificationSubmission } from './verification-submission'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { MasterDetail } from '../../components/primitives/master-detail'
-import { RefreshButton } from '../../components/primitives/refresh-button'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import { isMobileViewport, isPhoneOnItsSide, pushShellToast, rereadHitlAfterDecision } from '../../shell/shell-state'
-import { createButtonFace, refreshIcon } from '../../components/common/list-head-buttons'
-import { renderWorkSyncPill, sourceAlert, useWorkRefresh } from './work-read'
+import { createButtonFace } from '../../components/common/list-head-buttons'
+import { ReadState } from '../../components/common/read-state'
+import { useFollowedReads } from '../../core/followed-reads'
 import {
   callMcpToolViaCore,
   checkTaskGoalLinkable,
@@ -489,7 +489,7 @@ export function TasksTab(props: TasksTabProps) {
   useEffect(() => {
     if (tasksCurrent) markViewSynced()
   }, [planningObs, executionObs, tasksCurrent])
-  useWorkRefresh(VERIFICATION_READS, () => setVerifRefreshTick(tick => tick + 1))
+  useFollowedReads(VERIFICATION_READS, () => setVerifRefreshTick(tick => tick + 1))
 
   const counts = useMemo(() => computeTaskFilterCounts(tasks), [tasks])
   // The list filter matches loaded rows only. What was typed can still be the
@@ -868,36 +868,25 @@ export function TasksTab(props: TasksTabProps) {
     { id: 'cancelled', label: TASK_STATUS_COPY.Cancelled.ko, count: taskCountLabel(counts.cancelled) },
   ]
 
-  const tasksSyncPill = renderWorkSyncPill([
-    { label: '계획 목록', observation: planningObs, late: planningLate },
-    { label: '실행 Task', observation: executionObs, late: executionLate, retained: execution?.retained },
-  ])
-
-  // A phone names the list by its tab above and puts these buttons in the search row.
-  const mobile = isMobileViewport.value
-  const createFace = createButtonFace(mobile, showCreateTask, '새 Task')
-  const headButtons = html`
-    ${canWriteTasks && html`<button type="button" className=${createFace.className} aria-label=${createFace.ariaLabel} onClick=${() => setShowCreateTask((v) => !v)}>${createFace.content}</button>`}
-    <${RefreshButton} onRefresh=${() => loadTaskSources('manual')} icon=${refreshIcon(mobile)} />
-  `
-  const syncSlot = html`
-    <div className="wk-pane-status-slot" data-testid="tasks-sync-slot">
-      ${tasksSyncPill}
-    </div>
+  // The server lists only the latest of the finished Tasks, which matters to a filter that lists them.
+  const omittedHere = chip === 'all' || chip === 'done' || chip === 'cancelled' ? execution?.omitted ?? 0 : 0
+  const createFace = createButtonFace(isMobileViewport.value, showCreateTask, '새 Task')
+  const readState = html`
+    <${ReadState}
+      reads=${[
+        { label: '계획 목록', observation: planningObs, late: planningLate },
+        { label: '실행 Task', observation: executionObs, late: executionLate, retained: execution?.retained },
+      ]}
+      onReread=${() => loadTaskSources('manual')}
+    />
   `
 
   const masterPane = html`
     <div className="wk-pane-col">
-      ${mobile ? html`<h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.tasks)}</h1>` : html`
-        <div className="wk-pane-head">
-          <h1 className="wk-pane-title">${resolveCopy(NAV_SUBTAB_COPY.tasks)}</h1>
-          ${syncSlot}
-          <div className="wk-actions">${headButtons}</div>
-        </div>
-      `}
+      <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.tasks)}</h1>
 
       <div className="wk-filter-bar">
-        <div className=${mobile ? 'list-head-row' : 'wk-filter-row'}>
+        <div className="list-head-row">
           <select
             className="ap-select"
             data-testid="tasks-status-filter"
@@ -913,15 +902,15 @@ export function TasksTab(props: TasksTabProps) {
             type="search"
             data-shortcut-search="true"
             className="wk-input wk-filter-search"
-            placeholder=${mobile ? 'Task 검색' : 'Task 제목, ID, 담당 Keeper, Goal ID 검색…'}
+            placeholder="Task 검색"
+            title="제목, ID, 담당 Keeper, Goal ID에서 찾습니다"
             value=${query}
             onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
             onKeyDown=${handleSearchKeyDown}
             aria-label="Task 검색"
           />
-          ${mobile && headButtons}
+          ${canWriteTasks && html`<button type="button" className=${createFace.className} aria-label=${createFace.ariaLabel} onClick=${() => setShowCreateTask((v) => !v)}>${createFace.content}</button>`}
         </div>
-        ${mobile && syncSlot}
       </div>
 
       ${canWriteTasks && showCreateTask && html`
@@ -1016,13 +1005,7 @@ export function TasksTab(props: TasksTabProps) {
         </form>
       `}
 
-      ${sourceAlert('계획 목록', planningObs)}
-      ${sourceAlert('실행 Task', executionObs)}
-      ${execution !== null && execution.omitted > 0 && html`
-        <div className="wk-notice wk-inset" role="note">
-          끝난 Task ${execution.omitted}건 생략
-        </div>
-      `}
+      ${omittedHere > 0 && html`<div className="wk-notice wk-inset" role="note">끝난 Task ${omittedHere}건 생략</div>`}
         <${VirtualList}
           scrollParent=${isPhoneOnItsSide.value}
           items=${filteredTasks}
@@ -1032,33 +1015,31 @@ export function TasksTab(props: TasksTabProps) {
           keyboardNavigation=${true}
           getItemKey=${(t: TaskItem) => t.id}
           selectedKey=${selectedTaskKey}
-          empty=${tasksCurrent
-            ? html`
-                <div className="wk-detail-pad">
-                  <span className="dtable-absent">${(execution?.omitted ?? 0) > 0
-                    ? '표시 범위에 해당하는 Task가 없습니다.'
-                    : '조건에 맞는 Task가 없습니다.'}</span>
-                  ${idQuery !== '' && html`
-                    <div className="wk-actions wk-mt-1">
-                      <button
-                        type="button"
-                        className="btn-ghost wk-btn-compact"
-                        data-testid="task-find-by-id"
-                        data-opens-detail
-                        onClick=${() => {
-                          // The route can already name this id while another row is
-                          // selected, and navigating to the same path changes nothing.
-                          setSelectedTaskId(idQuery)
-                          props.onNavigate(entityPath(ROUTE.workTasks, idQuery))
-                        }}
-                      >
-                        「${idQuery}」를 Task ID 로 보관함까지 찾기
-                      </button>
-                    </div>
-                  `}
+          empty=${tasksCurrent && html`
+            <div className="wk-detail-pad">
+              <span className="dtable-absent">${omittedHere > 0
+                ? '표시 범위에 해당하는 Task가 없습니다.'
+                : '조건에 맞는 Task가 없습니다.'}</span>
+              ${idQuery !== '' && html`
+                <div className="wk-actions wk-mt-1">
+                  <button
+                    type="button"
+                    className="btn-ghost wk-btn-compact"
+                    data-testid="task-find-by-id"
+                    data-opens-detail
+                    onClick=${() => {
+                      // The route can already name this id while another row is
+                      // selected, and navigating to the same path changes nothing.
+                      setSelectedTaskId(idQuery)
+                      props.onNavigate(entityPath(ROUTE.workTasks, idQuery))
+                    }}
+                  >
+                    「${idQuery}」를 Task ID 로 보관함까지 찾기
+                  </button>
                 </div>
-              `
-            : null}
+              `}
+            </div>
+          `}
           renderItem=${(t: TaskItem) => html`
             <button
               type="button"
@@ -1081,6 +1062,7 @@ export function TasksTab(props: TasksTabProps) {
             </button>
           `}
         />
+      ${readState}
     </div>
   `
 

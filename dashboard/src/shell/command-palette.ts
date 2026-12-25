@@ -29,7 +29,7 @@ import {
   canManageWorkspaceContent,
   type AuthSession,
 } from '../core/auth'
-import { startObserverStream } from '../core/observer'
+import { rereadMountedViews, startObserverStream } from '../core/observer'
 import { apiGet, apiMutate } from '../core/transport'
 import {
   createCommandSearcher,
@@ -69,7 +69,6 @@ import {
   openConnectionPanel,
   pushShellToast,
   recordIncident,
-  readPendingHitlNow,
   toggleHighContrast,
   toggleIncidentsOverlay,
   toggleNotificationsOverlay,
@@ -414,18 +413,15 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     },
     ...(canAccessMemberWorkspace(session)
       ? [{
-          id: 'action:refresh-hitl',
-          label: '승인과 질문 새로고침',
+          id: 'action:reread',
+          label: '화면 다시 읽기',
           category: resolveCopy(GROUP_NAME.Action),
-          keywords: ['pending', 'refresh', 'approval', 'ask', 'inbox', '승인', '새로고침'],
+          keywords: ['refresh', 'reload', 'reread', '새로고침', '갱신'],
           group: 'Action' as const,
-          run: async () => {
-            if (!canAccessMemberWorkspace(authSession.peek())) {
-              pushShellToast('로그인된 멤버 세션에서만 승인 대기열을 새로고침할 수 있습니다.', 'info')
-              return
-            }
-            await readPendingHitlNow()
-            pushShellToast('승인 및 질문 대기열을 새로고침했습니다.', 'info')
+          run: () => {
+            if (!canAccessMemberWorkspace(authSession.peek())) return
+            rereadMountedViews()
+            pushShellToast('화면을 다시 읽습니다.', 'info')
           },
         }]
       : []),

@@ -130,6 +130,11 @@
   contain: content;
 }
 
+/* Without rows a list may be as tall as what it says in their place. */
+.vlist[data-empty] {
+  contain: content;
+}
+
 .vlist :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
@@ -788,10 +793,10 @@
   border-radius: 50%;
 }
 
-/* A phone's list head: the filters, the search and the list's buttons in one
-   row (list-head-buttons.ts). The search takes the width the others leave,
-   and keeps at least 5rem: a button that then has no room (refresh, on a
-   320px phone) wraps to a line below, at its end. */
+/* A list's head: the filters, the search and the list's buttons in one row
+   (list-head-buttons.ts). The tab above names the list. The search takes the
+   width the others leave, and keeps at least 5rem: a button that then has no
+   room wraps to a line below, at its end. */
 .list-head-row {
   display: flex;
   flex-wrap: wrap;
@@ -814,6 +819,41 @@
 .list-head-row > :is(.btn-icon, .refresh-btn) {
   flex: none;
   min-width: var(--btn-h, 32px);
+}
+
+/* What the reads behind a list came to (components/common/read-state.ts). It
+   stays in view at the foot of a list that scrolls with its pane. */
+.read-state {
+  --read-state-tint: transparent;
+  flex: none;
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  background: linear-gradient(var(--read-state-tint), var(--read-state-tint)), var(--bg-2);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.read-state--warn { --read-state-tint: var(--warn-soft); color: var(--warn-fg); }
+.read-state--err { --read-state-tint: var(--err-soft); color: var(--err-fg); }
+
+.read-state-words {
+  display: grid;
+  gap: var(--sp-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.read-state-words > p {
+  margin: 0;
+}
+
+.read-state > .refresh-btn {
+  flex: none;
 }
 
 :where(.btn-primary, .btn-ghost, .btn-danger, .btn-subtle, .btn-ok, .btn-warn):disabled {

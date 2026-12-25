@@ -472,6 +472,7 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
       aria-label=${showEmpty ? undefined : props.ariaLabel}
       aria-keyshortcuts=${props.keyboardNavigation && props.items.length > 0 ? 'ArrowUp ArrowDown Home End j k' : undefined}
       data-scroll-parent=${scrollParent ? 'true' : undefined}
+      data-empty=${showEmpty ? 'true' : undefined}
       style=${containerStyle}
       onKeyDown=${props.keyboardNavigation ? onRowKeyDown : undefined}
       onFocus=${props.keyboardNavigation ? onRowFocusIn : undefined}

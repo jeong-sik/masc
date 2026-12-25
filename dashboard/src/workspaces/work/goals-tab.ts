@@ -54,11 +54,11 @@ import { formatDuration, formatRelativeTime } from '../../lib/format-time'
 import { reviewObservationDetail, reviewObservationLabel } from '../../lib/review-observation'
 import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
 import { PopoverMenu } from '../../components/primitives/popover-menu'
-import { RefreshButton } from '../../components/primitives/refresh-button'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import { isMobileViewport, isPhoneOnItsSide, pushShellToast, rereadHitlAfterDecision } from '../../shell/shell-state'
-import { createButtonFace, refreshIcon } from '../../components/common/list-head-buttons'
+import { createButtonFace } from '../../components/common/list-head-buttons'
+import { ReadState } from '../../components/common/read-state'
 import {
   GOAL_PHASES,
   availableGoalActions,
@@ -366,17 +366,6 @@ interface SyncPillState {
   readonly text: string
 }
 
-/** `late` is `useLateRead` of the same observation. */
-function readSyncPill(label: string, observation: Observed<unknown>, late: boolean): SyncPillState | null {
-  if (observation.kind === 'loading') {
-    return { tone: 'info', text: `${label} 불러오는 중…` }
-  }
-  if (late) {
-    return { tone: 'warn', text: `${label} · 마지막 조회` }
-  }
-  return null
-}
-
 function renderSyncPill(pill: SyncPillState | null) {
   if (!pill) return null
   return html`
@@ -385,22 +374,6 @@ function renderSyncPill(pill: SyncPillState | null) {
       <span className="wk-status-pill-text">${pill.text}</span>
     </span>
   `
-}
-
-function showReadAlert(label: string, observation: Observed<unknown>, retained: boolean) {
-  switch (observation.kind) {
-    case 'loading':
-    case 'value':
-      return null
-    case 'failed':
-    case 'unreported':
-    case 'absent': {
-      const detail = observation.kind === 'failed' ? observation.error.message : observation.reason
-      return html`<div className="wk-notice wk-notice--err" role="alert">
-        ${label} 조회 불가${retained ? ' · 마지막 조회 표시 중' : ''}${detail ? ` · ${detail}` : ''}
-      </div>`
-    }
-  }
 }
 
 function actionLabel(action: GoalAction): string {
@@ -535,8 +508,8 @@ export function GoalsTab(props: GoalsTabProps) {
   // Verification verdict state
   const [verdictReasonByReq, setVerdictReasonByReq] = useState<Record<string, string>>({})
 
-  // Both reads start together. The promise ends when both have ended: the
-  // refresh button waits on it.
+  // Both reads start together. The promise ends when both have ended: a press
+  // of 다시 읽기 waits on it.
   const loadData = useCallback((reason: FetchReason): Promise<unknown> => {
     if (!isEpochCurrent(epoch)) return Promise.resolve()
     return startGoalsTabReads(reason)
@@ -877,8 +850,6 @@ export function GoalsTab(props: GoalsTabProps) {
   const relatedVerificationsKnown = verificationsCurrent && goalsCurrent
     && !verificationRead?.incomplete && !taskLinksIncomplete
 
-  const goalSyncPill = readSyncPill('목표 목록', goalObservation, goalsLate)
-  const verifSyncPill = canReadVerificationList ? readSyncPill('검증 목록', verificationObservation, verificationsLate) : null
   const confirmationSyncPill: SyncPillState | null = canReadMember && currentConfirmation !== null
     ? selectedConfirmationRead?.kind === 'loading'
       ? { tone: 'info', text: '증거 확인 중…' }
@@ -887,38 +858,27 @@ export function GoalsTab(props: GoalsTabProps) {
         : null
     : null
 
-  // A phone names the list by its tab above and puts these buttons in the search row.
-  const mobile = isMobileViewport.value
-  const goalCount = goalCountsKnown ? filteredGoals.length : '—'
-  const createFace = createButtonFace(mobile, showCreate, '새 목표')
-  const headButtons = html`
-    ${canWriteGoals && html`
-      <button type="button" className=${createFace.className} aria-label=${createFace.ariaLabel} onClick=${() => setShowCreate((v) => !v)}>
-        ${createFace.content}
-      </button>
-    `}
-    <${RefreshButton} onRefresh=${() => loadData('manual')} icon=${refreshIcon(mobile)} />
-  `
-  const syncSlot = html`
-    <div className="wk-pane-status-slot">
-      ${renderSyncPill(goalSyncPill)}
-    </div>
+  const createFace = createButtonFace(isMobileViewport.value, showCreate, '새 목표')
+  const readState = html`
+    <${ReadState}
+      reads=${[{
+        label: '목표 목록',
+        observation: goalObservation,
+        late: goalsLate,
+        retained: goalObservation.kind !== 'value' && goalRead !== null,
+      }]}
+      onReread=${() => loadData('manual')}
+    />
   `
 
   const masterPane = html`
     <div className="wk-pane-col">
-      ${mobile ? html`<h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.goals)} (${goalCount})</h1>` : html`
-        <div className="wk-pane-head">
-          <h1 className="wk-pane-title">${resolveCopy(NAV_SUBTAB_COPY.goals)} <span className="wk-chip-count">(${goalCount})</span></h1>
-          ${syncSlot}
-          <div className="wk-actions">${headButtons}</div>
-        </div>
-      `}
+      <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.goals)} (${goalCountsKnown ? filteredGoals.length : '—'})</h1>
 
       <div className="wk-filter-bar">
-        <div className=${mobile ? 'list-head-row' : 'wk-filter-row'}>
+        <div className="list-head-row">
           <${PopoverMenu}
-            triggerLabel=${html`<span className=${mobile ? 'sr-only' : undefined}>단계: </span>${phaseFilterLabel(phaseFilter)} (${goalCountsKnown ? phaseCounts[phaseFilter] : '—'}) ▾`}
+            triggerLabel=${html`<span className="sr-only">단계: </span>${phaseFilterLabel(phaseFilter)} (${goalCountsKnown ? phaseCounts[phaseFilter] : '—'}) ▾`}
             triggerClassName="btn-ghost"
             triggerTestId="goals-phase-filter"
             popoverTestId="goals-phase-filter-menu"
@@ -951,15 +911,19 @@ export function GoalsTab(props: GoalsTabProps) {
             type="search"
             data-shortcut-search="true"
             className="wk-input wk-filter-search"
-            placeholder=${mobile ? '목표 검색' : '목표 제목, ID, 측정 조건 검색…'}
+            placeholder="목표 검색"
+            title="제목, ID, 측정 조건에서 찾습니다"
             value=${query}
             onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
             onKeyDown=${handleSearchKeyDown}
             aria-label="목표 검색"
           />
-          ${mobile && headButtons}
+          ${canWriteGoals && html`
+            <button type="button" className=${createFace.className} aria-label=${createFace.ariaLabel} onClick=${() => setShowCreate((v) => !v)}>
+              ${createFace.content}
+            </button>
+          `}
         </div>
-        ${mobile && syncSlot}
         ${goalRead && goalRead.rejectedCount > 0 && html`
           <div className="wk-notice wk-notice--warn" role="status">
             형식이 올바르지 않은 목표 ${goalRead.rejectedCount}건을 읽지 못했습니다.
@@ -1080,9 +1044,7 @@ export function GoalsTab(props: GoalsTabProps) {
         </form>
       `}
 
-      ${showReadAlert('목표 목록', goalObservation, goalRead !== null)}
-
-      ${goalRead && html`
+      ${goalRead !== null && html`
             <${VirtualList}
               scrollParent=${isPhoneOnItsSide.value}
               items=${filteredGoals}
@@ -1130,6 +1092,7 @@ export function GoalsTab(props: GoalsTabProps) {
               `}
             />
           `}
+      ${readState}
     </div>
   `
 
@@ -1482,19 +1445,21 @@ export function GoalsTab(props: GoalsTabProps) {
           <section className="wk-section" aria-label="연결 Task 검증 판정">
             <div className="wk-section-head">
               <h3 className="wk-section-title">Verification Verdicts <span className="wk-chip-count">(${relatedVerificationsKnown ? relatedVerifications.length : '—'})</span></h3>
-              <div className="wk-pane-status-slot">
-                ${renderSyncPill(verifSyncPill)}
-              </div>
-              ${canReadVerificationList && html`
-                <button type="button" className="btn-ghost" onClick=${() => void refreshVerificationList('manual')}>검증 다시 읽기</button>
-              `}
             </div>
             ${!canReadVerificationList
               ? html`<div className="wk-notice wk-notice--info">${sharedReadOnly
                 ? '이 서버는 검증 대기열을 제공하지 않습니다.'
                 : '워크스페이스 구성원(Admin/Worker)만 검증 대기열을 조회할 수 있습니다.'}</div>`
               : html`
-                  ${showReadAlert('검증 목록', verificationObservation, verificationRead !== null)}
+                  <${ReadState}
+                    reads=${[{
+                      label: '검증 목록',
+                      observation: verificationObservation,
+                      late: verificationsLate,
+                      retained: verificationObservation.kind !== 'value' && verificationRead !== null,
+                    }]}
+                    onReread=${() => refreshVerificationList('manual')}
+                  />
                   ${verificationRead?.recovery && html`
                     <div className="wk-notice wk-notice--warn" role="status">현재 검증 목록 조회 불가 · 복구 스냅샷 표시 중</div>
                   `}

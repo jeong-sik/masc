@@ -15,26 +15,7 @@
 .wk-schedule-split > .md-master { container: schedule-master / inline-size; }
 .wk-schedule-split > .md-detail { container: schedule-detail / inline-size; }
 
-.wk-schedule-split .wk-pane-head {
-  flex-wrap: wrap;
-  padding: var(--sp-4);
-  background: transparent;
-}
-
-.wk-schedule-split .wk-pane-head > .wk-actions {
-  flex: 0 1 auto;
-  flex-wrap: wrap;
-}
-
-.wk-schedule-split .wk-pane-title {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  font-size: var(--fs-20);
-  letter-spacing: -.035em;
-}
-
-.wk-schedule-split :is(.wk-pane-title, .wk-schedule-history h3, .wk-schedule-payload h3) .ap-icon {
+.wk-schedule-split :is(.wk-schedule-history h3, .wk-schedule-payload h3) .ap-icon {
   flex: none;
   color: var(--info-fg);
 }
@@ -48,6 +29,11 @@
   max-width: 20rem;
   min-width: 0;
   border-radius: var(--radius-lg);
+}
+
+/* Two filters and a search need two rows in a narrow pane, broken between them. */
+.wk-schedule-split .list-head-row > input[type="search"] {
+  flex-basis: 10rem;
 }
 
 .wk-schedule-switch {

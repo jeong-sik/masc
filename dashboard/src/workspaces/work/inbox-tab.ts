@@ -18,7 +18,6 @@ import { isDismissEscape, isEditableTarget, isImeComposing, preventRepeatedEnter
 import { useSettled } from '../../lib/settled-press'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import {
-  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -29,7 +28,7 @@ import {
   type SyntheticEvent,
 } from 'react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
-import { refreshIcon } from '../../components/common/list-head-buttons'
+import { ReadState, type ListRead } from '../../components/common/read-state'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { graphql } from 'relay-runtime'
 import { fetchRelayQuery } from '../../core/relay-environment'
@@ -99,7 +98,6 @@ import type {
 import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
-import { RefreshButton } from '../../components/primitives/refresh-button'
 import { ApprovalInputPreview, GateInputPreview } from './approval-input-preview'
 import { approvalRuleLabel } from '../lanes/patchbay-approval-labels'
 import { SettingsLink } from '../settings/settings-link'
@@ -743,41 +741,6 @@ function isStaleValue(observation: Observed<unknown>): boolean {
   return observation.kind === 'value' && observation.stale
 }
 
-function renderSourceAlert(label: string, observation: Observed<unknown>, problem?: string | null, inset = true) {
-  if (observation.kind === 'loading') return null
-  const reason = observation.kind === 'failed' ? observation.error.message
-    : observation.kind === 'absent' || observation.kind === 'unreported' ? observation.reason : problem
-  if (reason || observation.kind !== 'value') {
-    return html`<div className=${inset ? 'wk-notice wk-notice--err wk-inset' : 'wk-notice wk-notice--err'} role="alert">${label} 조회 불가${reason ? ` · ${reason}` : ''}</div>`
-  }
-  return null
-}
-
-/** Each source's `late` is `useLateRead` of its observation. */
-function renderSourceSyncPill(sources: readonly { label: string; observation: Observed<unknown>; late: boolean; problem?: string | null }[]) {
-  const loadingLabels: string[] = []
-  const staleLabels: string[] = []
-  for (const s of sources) {
-    if (s.observation.kind === 'loading') {
-      loadingLabels.push(s.label)
-    } else if (s.late && s.problem == null) {
-      staleLabels.push(s.label)
-    }
-  }
-  const parts: string[] = []
-  if (loadingLabels.length > 0) parts.push(`${loadingLabels.join(', ')} 불러오는 중…`)
-  if (staleLabels.length > 0) parts.push(`${staleLabels.join(', ')} · 마지막 조회 결과`)
-  if (parts.length === 0) return null
-  const text = parts.join(' · ')
-  const tone = staleLabels.length > 0 ? 'warn' : 'info'
-  return html`
-    <span className=${`wk-status-pill wk-status-pill--${tone}`} role="status" title=${text}>
-      ${loadingLabels.length > 0 && html`<${InlineSpinner} />`}
-      <span className="wk-status-pill-text">${text}</span>
-    </span>
-  `
-}
-
 /** Whether [session] may decide [entry], as the route its decision posts to does. */
 function canDecideInboxEntry(entry: InboxEntry, session: AuthSession): boolean {
   switch (entry.kind) {
@@ -941,7 +904,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   // What the list shows. The cache marks a value stale while a re-read of it
   // is out, and the Inbox's sources are re-read every few seconds, each for
   // about half a second: the counts and the empty line keep the last value
-  // until a re-read is late, when the sync pill says so. Deciding an item,
+  // until a re-read is late, when `ReadState` says so. Deciding an item,
   // marking the view synced and calling a linked item gone still wait for a
   // value that is not stale at all (`current`).
   // `late` counts from when this view opened. A value already stale then went
@@ -1511,11 +1474,6 @@ export function InboxTab(props: WorkspaceViewProps) {
 
   const wsId = activeWorkspaceId.value
   const actionDisabled = (selectedEntry !== null && !canDecideInboxEntry(selectedEntry, session)) || busy || (selectedEntry !== null && !current[selectedEntry.kind])
-  const refreshVisibleSources = () => {
-    if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve()
-    if (filter === 'all') return loadInbox('manual')
-    return loadInbox('manual', [filter === 'audit' ? 'channel_gate' : filter])
-  }
   const chips: readonly { id: InboxFilter; label: string; count: number; ready: boolean }[] = [
     { id: 'all', label: '전체 대기', count: entries.length, ready: allShown },
     { id: 'tool_approval', label: '도구 승인', count: approvals.length, ready: shown.tool_approval },
@@ -1539,6 +1497,25 @@ export function InboxTab(props: WorkspaceViewProps) {
     ? `${filteredAudit.length} / ${audit.length}`
     : `${filteredEntries.length} / ${baseEntries.length}`
 
+  const searchField = html`
+    <input
+      type="search"
+      data-shortcut-search="true"
+      data-testid="inbox-search"
+      className="wk-input wk-filter-search"
+      aria-label=${`${resolveCopy(NAV_SUBTAB_COPY.inbox)} 찾기`}
+      placeholder="찾기"
+      title="Keeper, 도구, 질문, 목표, 사유에서 찾습니다"
+      value=${searchQuery}
+      onInput=${(e: SyntheticEvent) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
+      onKeyDown=${handleSearchKeyDown}
+    />
+    ${normalizedSearch !== '' && html`
+      <span className="mono tnum" data-testid="inbox-filter-count" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', whiteSpace: 'nowrap' }}>
+        ${filterCountLabel}
+      </span>
+    `}
+  `
   const chipsBar = html`
     <div className="wk-toolbar">
       <div className="wk-chips" role="group" aria-label=${`${resolveCopy(NAV_SUBTAB_COPY.inbox)} 거르기`}>
@@ -1548,29 +1525,9 @@ export function InboxTab(props: WorkspaceViewProps) {
           </button>
         `)}
       </div>
-      <div className="wk-toolbar-end">
-        ${decisionPill}
-        <${RefreshButton} onRefresh=${refreshVisibleSources} icon=${refreshIcon(mobile)} />
-      </div>
+      ${(!mobile || decisionPill) && html`<div className="wk-toolbar-end">${decisionPill}${!mobile && searchField}</div>`}
     </div>
-    <div className="wk-inbox-search-row">
-      <input
-        type="search"
-        data-shortcut-search="true"
-        data-testid="inbox-search"
-        className="wk-input wk-filter-search"
-        aria-label=${`${resolveCopy(NAV_SUBTAB_COPY.inbox)} 찾기`}
-        placeholder=${mobile ? '찾기' : 'Keeper, 도구, 질문, 목표, 사유로 찾기'}
-        value=${searchQuery}
-        onInput=${(e: SyntheticEvent) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
-        onKeyDown=${handleSearchKeyDown}
-      />
-      ${normalizedSearch !== '' && html`
-        <span className="mono tnum" data-testid="inbox-filter-count" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', whiteSpace: 'nowrap' }}>
-          ${filterCountLabel}
-        </span>
-      `}
-    </div>
+    ${mobile && html`<div className="wk-inbox-search-row">${searchField}</div>`}
   `
 
   const accessNotice = !canReadMember
@@ -1629,21 +1586,11 @@ export function InboxTab(props: WorkspaceViewProps) {
   }, [filter, filteredEntries, selectedKey, selectedEntry, linkedKey, props.onNavigate])
 
   if (filter === 'audit') {
-    const auditSyncPill = renderSourceSyncPill([
-      { label: 'Channel Gate 결정 이력', observation: gateObs, late: lateReads.channel_gate, problem: gate?.auditError },
-    ])
     return html`
       <div ref=${inboxRootRef} className="wk-scroll-body">
         ${chipsBar}
         ${decisionErrorNotice}
-        <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.inbox)}</h1>
-        <div className="wk-pane-head">
-          <h2 className="wk-pane-title">24시간 결정 <span className="wk-chip-count">(${shown.audit && !gate?.auditPartial ? audit.length : '—'})</span></h2>
-          <div className="wk-pane-status-slot" data-testid="inbox-audit-sync-slot">
-            ${auditSyncPill}
-          </div>
-        </div>
-        ${renderSourceAlert('Channel Gate 결정 이력', gateObs, gate?.auditError, false)}
+        <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.inbox)} · 24시간 결정</h1>
         ${gate?.auditPartial && html`
           <div className="wk-notice wk-notice--warn" role="note">조회 범위 제한으로 최근 24시간의 결정 이력이 일부만 표시됩니다.</div>
         `}
@@ -1659,41 +1606,30 @@ export function InboxTab(props: WorkspaceViewProps) {
               : gate?.auditPartial ? '조회된 범위에 결정 기록이 없습니다.' : '최근 24시간 내 처리된 결정 기록이 없습니다.'}
           />
         `}
+        ${canReadMember && html`
+          <${ReadState}
+            reads=${[{ label: 'Channel Gate 결정 이력', observation: gateObs, late: lateReads.channel_gate, problem: gate?.auditError }]}
+            onReread=${() => loadInbox('manual', ['channel_gate'])}
+          />
+        `}
       </div>
     `
   }
 
   const shownSources = filter === 'all' ? availableSources : [filter]
-  const queueSyncPill = renderSourceSyncPill(
-    shownSources.map((source) => ({
-      label: inboxReads[source].label,
-      observation: observations[source],
-      late: lateReads[source],
-      problem: source === 'channel_gate' ? gate?.queueError : null,
-    })),
-  )
-  // A phone names the list by its tab above; the sync state keeps a line only when it has one.
-  const queueCount = filterShown ? filteredEntries.length : '—'
-  const syncSlot = html`
-    <div className="wk-pane-status-slot" data-testid="inbox-queue-sync-slot">
-      ${queueSyncPill}
-    </div>
-  `
+  // A viewer who may not read the Inbox has no read out.
+  const reads = canReadMember
+    ? shownSources.map((source): ListRead => ({
+        label: inboxReads[source].label,
+        observation: observations[source],
+        late: lateReads[source],
+        problem: source === 'channel_gate' ? gate?.queueError : null,
+      }))
+    : []
+  const readState = html`<${ReadState} reads=${reads} onReread=${() => loadInbox('manual', shownSources)} />`
   const masterPane = html`
     <div className="wk-pane-col">
-      ${mobile ? html`
-        <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.inbox)} (${queueCount})</h1>
-        ${syncSlot}
-      ` : html`
-        <div className="wk-pane-head">
-          <h1 className="wk-pane-title">${resolveCopy(NAV_SUBTAB_COPY.inbox)}
-            <span className="wk-chip-count">(${queueCount})</span>
-          </h1>
-          ${syncSlot}
-        </div>
-      `}
-      ${shownSources.map((source) => html`<${Fragment} key=${source}>${renderSourceAlert(inboxReads[source].label,
-        observations[source], source === 'channel_gate' ? gate?.queueError : null)}<//>`)}
+      <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.inbox)} (${filterShown ? filteredEntries.length : '—'})</h1>
       <${VirtualList}
         scrollParent=${mobile}
         items=${filteredEntries}
@@ -1703,11 +1639,9 @@ export function InboxTab(props: WorkspaceViewProps) {
         keyboardNavigation=${true}
         getItemKey=${(e: InboxEntry) => e.key}
         selectedKey=${selectedKey}
-        empty=${filterShown
-          ? html`<div className="wk-detail-pad"><span className="dtable-absent">${normalizedSearch !== '' && baseEntries.length > 0
-              ? '검색 조건에 맞는 항목이 없습니다.'
-              : '처리가 필요한 항목이 없습니다.'}</span></div>`
-          : null}
+        empty=${filterShown && html`<div className="wk-detail-pad"><span className="dtable-absent">${normalizedSearch !== '' && baseEntries.length > 0
+          ? '검색 조건에 맞는 항목이 없습니다.'
+          : '처리가 필요한 항목이 없습니다.'}</span></div>`}
         renderItem=${(entry: InboxEntry) => {
           const badgeLabel = entry.kind === 'tool_approval'
             ? 'Tool Approval'
@@ -1762,6 +1696,7 @@ export function InboxTab(props: WorkspaceViewProps) {
           `
         }}
       />
+      ${readState}
     </div>
   `
 

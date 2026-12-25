@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { rereadMountedViews } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { currentRoute, navigate, resetRouterForTests, resolveRoute, routeAddress } from '../../routes/router'
 import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
@@ -136,8 +137,9 @@ it('reads the linked instance outside the first page, retaining it read-only unt
   expect(calls.some((c) => c.raw.includes('/dashboard/execution') || c.raw.includes('/api/v1/dashboard/scheduled-automation'))).toBe(false)
   let finish!: (reply: Response) => void
   readDetail = () => new Promise(resolve => { finish = resolve })
-  fireEvent.click(view.getByRole('button', { name: '새로고침' }))
+  act(() => rereadMountedViews())
   await waitFor(() => expect(edit.disabled).toBe(true))
+  await waitFor(() => expect(detailCallsFor(linked.schedule_id)).toHaveLength(2))
   expect(view.container.querySelector('.md-detail')?.textContent).toContain('Meeting')
   await act(async () => finish(detail(linked)))
   await waitFor(() => expect(edit.disabled).toBe(false))

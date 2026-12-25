@@ -1,7 +1,6 @@
 /**
- * The buttons of a list pane's head (Tasks, Goals, Board…). A wide screen
- * shows their words. A phone puts them at the end of the search row, where
- * only icons fit; the words become their names.
+ * The buttons at the end of a list's search row (Tasks, Goals, Board…). A wide
+ * screen shows their words. On a phone only icons fit; the words become their names.
  */
 import type { ReactNode } from 'react'
 import { html } from '../../lib/html'

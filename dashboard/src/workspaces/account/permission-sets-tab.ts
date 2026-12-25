@@ -24,6 +24,7 @@ import {
 } from 'react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { useUnnamedReads } from '../../core/followed-reads'
 import { pushShellToast } from '../../shell/shell-state'
 import './account-ux.css'
 import {
@@ -391,6 +392,7 @@ export function PermissionSetsTab(): ReactElement {
       loadAbortRef.current?.abort()
     }
   }, [reload, epoch])
+  useUnnamedReads(() => { void reload() })
 
   const sets = list?.sets ?? []
   const editor = edited ?? (list === null ? null : emptyEditor(list))

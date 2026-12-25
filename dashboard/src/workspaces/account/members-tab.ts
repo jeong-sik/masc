@@ -23,6 +23,7 @@ import {
 } from 'react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { useUnnamedReads } from '../../core/followed-reads'
 import { pushShellToast } from '../../shell/shell-state'
 import { ShortId } from '../../components/common/short-id'
 import './account-ux.css'
@@ -144,6 +145,7 @@ export function MembersTab(): ReactElement {
       loadAbortRef.current?.abort()
     }
   }, [reload, epoch])
+  useUnnamedReads(() => { void reload() })
 
   const runAction = async (userId: string, label: string, fn: () => Promise<{ readonly ok: boolean; readonly error?: { readonly message: string } }>) => {
     const startEpoch = currentSessionEpoch()

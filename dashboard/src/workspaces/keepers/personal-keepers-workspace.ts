@@ -62,7 +62,7 @@ import {
 import { PersonalKeeperChatPanel } from './personal-keeper-chat'
 import { askedName } from '../provider-credentials/account-facts'
 import { INTEGRATIONS_KEY, loadIntegrations } from '../provider-credentials/integrations-read'
-import { useFollowReads } from '../provider-credentials/stream-refresh'
+import { useFollowedReads } from '../../core/followed-reads'
 import { PROVIDER_ACCOUNTS_READS } from '../account/provider-accounts-read'
 import type { MultiAccountIntegrationsResponse } from '../runtime/types'
 import { heldRuntime, menuChoices, runtimeList, type RuntimeMenu } from './personal-runtime-choices'
@@ -223,7 +223,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
     void refreshAll()
   }, [refreshAll])
   // The Runtimes a Keeper can be put on come from this list.
-  useFollowReads(PROVIDER_ACCOUNTS_READS, () => void loadProviderAccounts())
+  useFollowedReads(PROVIDER_ACCOUNTS_READS, () => void loadProviderAccounts())
 
   // Subscribe cleanly to shared `GET /api/v1/auth/events` keeper chat/preview/lifecycle events.
   useEffect(() => {

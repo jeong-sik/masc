@@ -14,6 +14,7 @@ import { matchesEveryWord } from '../../lib/match-words'
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { useUnnamedReads } from '../../core/followed-reads'
 import './account-ux.css'
 import {
   AccountFilterBar,
@@ -56,6 +57,8 @@ function ChangeRow({ entry, isCursor }: { readonly entry: ChangeEntry; readonly 
 export function ChangesTab(): ReactElement {
   const epoch = sessionEpoch.value
   const [changes, setChanges] = useState<readonly ChangeEntry[]>([])
+  const changesRef = useRef(changes)
+  changesRef.current = changes
   const [head, setHead] = useState<ChangesHead | null>(null)
   const [more, setMore] = useState(false)
   const [older, setOlder] = useState(false)
@@ -81,10 +84,17 @@ export function ChangesTab(): ReactElement {
     const res = await listChanges(undefined, undefined, ctrl.signal)
     if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
     if (res.ok) {
-      setChanges(res.value.changes)
-      setHead(res.value.head)
-      setMore(res.value.more)
-      setOlder(res.value.older)
+      const newest = res.value
+      // The older pages that are open stay, if the newest page reaches down to them.
+      const shown = changesRef.current
+      const reached = shown.findIndex((entry) => entry.seq === newest.changes.at(-1)?.seq)
+      const below = reached === -1 ? [] : shown.slice(reached + 1)
+      setChanges([...newest.changes, ...below])
+      setHead(newest.head)
+      if (below.length === 0) {
+        setMore(newest.more)
+        setOlder(newest.older)
+      }
       setLoadedOnce(true)
     } else if (res.error.kind !== 'epoch_stale' && res.error.kind !== 'aborted') {
       setError(res.error.message)
@@ -131,6 +141,7 @@ export function ChangesTab(): ReactElement {
       loadAbortRef.current?.abort()
     }
   }, [reload, epoch])
+  useUnnamedReads(() => { void reload() })
 
   const lastSeq = changes.length === 0 ? null : changes[changes.length - 1]?.seq ?? null
   const filteredChanges = changes.filter((entry) => {

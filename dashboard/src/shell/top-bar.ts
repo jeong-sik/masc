@@ -38,6 +38,7 @@ import {
 import {
   observerConnected,
   observerLastEventId,
+  rereadMountedViews,
   resolveObserverEndpoint,
   startObserverStream,
   viewProvenance,
@@ -64,6 +65,7 @@ import {
 import { KeeperSegmentBar } from './keeper-segment-bar'
 import './shell-ux.css'
 import { PopoverMenu } from '../components/primitives/popover-menu'
+import { RefreshButton } from '../components/primitives/refresh-button'
 import { preloadWorkspaceSubroute } from '../workspaces/registry'
 import { LaneAddonCategoryTitled } from './lane-addon-category-glyph'
 import { laneAddonMenu } from './lane-addon-menu'
@@ -491,9 +493,9 @@ function ProvenancePill({ besideRef }: { readonly besideRef: RefObject<HTMLButto
                 void probeBuildConnectionInfo({ force: true })
               }}
             >
-              <${ShellIcon} name="refresh" size=${13} />
               실시간 다시 연결
             </button>
+            <${RefreshButton} label="화면 다시 읽기" onRefresh=${async () => rereadMountedViews()} />
           </div>
         </div>
       `}

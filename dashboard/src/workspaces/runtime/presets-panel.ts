@@ -37,6 +37,7 @@ import type {
   PresetsPanelListingQuery$data,
 } from '../../__generated__/PresetsPanelListingQuery.graphql'
 import { apiMutate, authSession, canAccessAdmin, canAccessMemberWorkspace, resourceCache, sessionEpoch, type ApiError, type Observed } from '../../core'
+import { useUnnamedReads } from '../../core/followed-reads'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
 import { MasterDetail } from '../../components/primitives/master-detail'
@@ -165,6 +166,7 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
     if (!canReadPresets) return
     void loadPresetListing('mount')
   }, [epoch, canReadPresets])
+  useUnnamedReads(() => { if (canReadPresets) void loadPresetListing('mount') })
 
   // An answer reads the preset on screen then, not the one when it left.
   useLayoutEffect(() => {

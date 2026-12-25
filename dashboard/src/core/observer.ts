@@ -252,6 +252,15 @@ export function subscribeObserverResync(listener: ResyncListener): () => void {
   }
 }
 
+/** Reads again whatever is on screen, as a stream that may have lost frames does when it comes back. */
+export function rereadMountedViews(): void {
+  resourceCache.invalidateAll()
+  const listeners = getReconnectListenersSnapshot()
+  for (let i = 0; i < listeners.length; i++) {
+    try { listeners[i]!() } catch { /* isolate listener */ }
+  }
+}
+
 export function subscribeObserverReconnect(listener: ReconnectListener): () => void {
   reconnectListeners.add(listener)
   reconnectListenersSnapshot = null
@@ -529,13 +538,7 @@ export async function startObserverStream(
           provenanceSignal.value =
             readersMayBeBehind && reconnectListeners.size > 0 ? 'SYNCED' : 'LIVE SSE'
 
-          if (readersMayBeBehind) {
-            resourceCache.invalidateAll()
-            const listeners = getReconnectListenersSnapshot()
-            for (let i = 0; i < listeners.length; i++) {
-              try { listeners[i]!() } catch { /* isolate listener */ }
-            }
-          }
+          if (readersMayBeBehind) rereadMountedViews()
         })
 
         let frames: ObserverFrame[] = []

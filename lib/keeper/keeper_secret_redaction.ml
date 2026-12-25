@@ -1231,24 +1231,32 @@ let redact_stream_finish state =
    Doing both here rather than in one caller means every boundary that reaches
    for the redactor gets the same policy; the alternative left two of three
    callers redacting values only, without saying so. *)
-let rec redact_json_exact t ~on_string = function
+let rec redact_json_exact t ~on_string ~on_number = function
   | `String s -> `String (on_string s)
   | `Assoc fields ->
       `Assoc
         (List.map
-           (fun (key, value) -> (redact_text t key, redact_json_exact t ~on_string value))
+           (fun (key, value) ->
+              (redact_text t key, redact_json_exact t ~on_string ~on_number value))
            fields)
-  | `List items -> `List (List.map (redact_json_exact t ~on_string) items)
-  | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _) as json -> json
+  | `List items -> `List (List.map (redact_json_exact t ~on_string ~on_number) items)
+  | (`Int _ | `Intlit _ | `Float _) as number -> on_number number
+  | (`Null | `Bool _) as json -> json
 
 let redact_json t json =
   json
-  |> redact_json_exact t ~on_string:(redact_text t)
+  |> redact_json_exact t ~on_string:(redact_text t) ~on_number:Fun.id
   |> Observability_redact.redact_json_strings
+
+(* No number can hold a mask, so a text takes the place of one that is a secret. *)
+let mask_number t number =
+  let printed = Yojson.Safe.to_string number in
+  let masked = redact_values t printed in
+  if String.equal masked printed then number else `String masked
 
 let redact_approval_json t json =
   Secret_key_name.mask_json json
-  |> redact_json_exact t ~on_string:(redact_values t)
+  |> redact_json_exact t ~on_string:(redact_values t) ~on_number:(mask_number t)
   |> Approval_text_mask.redact_json ~redact_text:Secret_patterns.redact_text
   |> Command_secret_mask.redact_json
 

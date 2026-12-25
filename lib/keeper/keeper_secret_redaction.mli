@@ -146,7 +146,8 @@ val redact_approval_json : t -> Yojson.Safe.t -> Yojson.Safe.t
 (** {!redact_approval_text} for the arguments of a call that a person decides on,
     keys included. A value goes when its key names a secret
     ({!Secret_key_name.mask_json}) and when a command is given it
-    ({!Command_secret_mask.redact_json}). *)
+    ({!Command_secret_mask.redact_json}). A number that is a secret of the Keeper
+    becomes the text [[REDACTED]]. *)
 
 module For_testing : sig
   val shares_compiled_patterns : t -> t -> bool

@@ -878,10 +878,13 @@ let handle_tool_execute_typed
             ~effect_disposition:Tool_result.Proven_pre_effect
             (error_json ~fields text)
         | Ok (command_cwd, ir) ->
-        let cmd_for_log =
-          Exec_policy.sanitize_command_for_log_of_ir ~fallback_cmd:cmd ir
-          |> Exec_policy.truncate_for_log
+        (* Every word goes through every secret pattern, and a script can be
+           long. *)
+        let sanitized_command =
+          Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+            Exec_policy.sanitize_command_for_log_of_ir ~fallback_cmd:cmd ir)
         in
+        let cmd_for_log = Exec_policy.truncate_for_log sanitized_command in
         let message_for_log s =
           String.map
             (function
@@ -1111,7 +1114,7 @@ let handle_tool_execute_typed
           in
           let stream_id = Atomic.fetch_and_add execute_stream_counter 1 in
           let command =
-            Exec_policy.sanitize_command_for_log_of_ir ~fallback_cmd:cmd ir
+            sanitized_command
             |> redact_execute_text output_redaction
             |> Exec_policy.truncate_for_log
           in

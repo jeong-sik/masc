@@ -5,9 +5,26 @@
 
     Decisions: docs/rfc/RFC-a-volume-without-a-known-owner-is-not-guessed.md. *)
 
+type state =
+  | Making
+      (** An empty volume of this name is to be made. No Keeper started on it
+          here, though a version that does not read the record may have. *)
+  | In_use
+
 type used =
   { volume : string
   ; keeper_created_at : string
+  ; state : state
+  }
+
+type answer =
+  | Copy
+  | Start_empty
+  | Keep  (** Stay on the volume as it is. *)
+
+type chosen =
+  { answer : answer
+  ; at : string
   }
 
 type removal =
@@ -21,6 +38,7 @@ type leftover_kind =
   | Superseded
       (** A Keeper of this name used it before, and a new one does not start
           on it. *)
+  | Partial_copy  (** A copy that did not finish. No Keeper started on it. *)
   | Removed_keeper_legacy
       (** The volume of the older name, which was there when a Keeper of this
           name was removed. Another workspace may use it too. *)
@@ -33,9 +51,20 @@ type leftover =
 type t =
   { workspace : string  (** The folder's path when the record was written. *)
   ; used : used option
+  ; copying_to : string option
+      (** The copy being made of [used]. [used] stays the volume copied from
+          until the copy is checked, so a version that does not read this field
+          starts on the original and not on half a copy. *)
+  ; chosen : chosen option  (** [None] when nothing was asked about [used]. *)
+  ; shared_with : string list
+      (** The workspaces the operator was warned about when they answered
+          {!Keep} for a volume of the older name. *)
   ; removal : removal
   ; leftovers : leftover list
   }
+
+val workspace_of : base_path:string -> string
+(** The path a record written now names. *)
 
 val path : base_path:string -> keeper_name:string -> string
 

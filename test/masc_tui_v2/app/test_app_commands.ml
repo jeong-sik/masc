@@ -423,7 +423,7 @@ let test_health_anon_fallback_and_explicit_token_override () =
   let base_ep : Http_client.endpoint =
     {
       scheme = "http";
-      host = "127.0.0.1";
+      host = Host_address.(url_host_of_string loopback_peer);
       port = 8935;
       credential = Http_client.Bearer_token "tok-initial";
       guard = Http_client.no_guard;
@@ -994,7 +994,8 @@ let test_account_credentials () =
       let worker = Worker_pool.create ~sw env#domain_mgr in
       (* try_local_login_refresh refuses non-loopback endpoints *)
       let remote_ep =
-        Http_client.make_endpoint ~scheme:"https" ~host:"remote.example" ~port:443 ()
+        Http_client.make_endpoint ~scheme:"https"
+          ~host:(Host_address.url_host_of_string "remote.example") ~port:443 ()
       in
       Alcotest.(check bool) "try_local_login_refresh refuses non-loopback host" true
         (Result.is_error

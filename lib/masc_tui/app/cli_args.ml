@@ -95,82 +95,32 @@ let has_whitespace_or_ctl s =
   in
   loop 0
 
-let parse_host_port authority =
-  let len = String.length authority in
-  if len = 0 then Error "URL host must not be empty"
-  else if Char.equal authority.[0] '[' then
-    match String.index_opt authority ']' with
-    | None -> Error "unterminated IPv6 host in --url"
-    | Some close_idx ->
-        if close_idx <= 1 then Error "URL host must not be empty"
-        else
-          let host = String.sub authority 0 (close_idx + 1) in
-          if close_idx + 1 = len then Ok (host, None)
-          else if Char.equal authority.[close_idx + 1] ':' then
-            let port_str =
-              String.sub authority (close_idx + 2) (len - close_idx - 2)
-            in
-            match parse_port port_str with
-            | Ok p -> Ok (host, Some p)
-            | Error _ ->
-                Error
-                  (Printf.sprintf "invalid port %S in --url: expected 1..65535"
-                     port_str)
-          else Error "unexpected characters after IPv6 host in --url"
-  else
-    match String.rindex_opt authority ':' with
-    | None -> Ok (authority, None)
-    | Some colon_idx ->
-        let host = String.sub authority 0 colon_idx in
-        let port_str =
-          String.sub authority (colon_idx + 1) (len - colon_idx - 1)
-        in
-        if String.equal host "" then Error "URL host must not be empty"
-        else if String.contains host ':' then
-          Error
-            (Printf.sprintf
-               "invalid host %S in --url: enclose IPv6 literals in brackets"
-               host)
-        else
-          match parse_port port_str with
-          | Ok p -> Ok (host, Some p)
-          | Error _ ->
-              Error
-                (Printf.sprintf "invalid port %S in --url: expected 1..65535"
-                   port_str)
+(* The host alone, by the rule [--url] reads its host with. No port can follow
+   it here, so an IPv6 address may come without its brackets. *)
+let parse_host ~source raw =
+  let spelled =
+    Host_address.(url_host_to_string (url_host_of_string (String.trim raw)))
+  in
+  match Http_origin.parse_strict_host_port spelled with
+  | Some { Http_origin.host; port = None } -> Ok host
+  | Some { Http_origin.port = Some _; _ } | None ->
+      Error
+        (Printf.sprintf
+           "invalid %s %S: expected an IP address or a host name alone; give a port with --port, or a whole address with --url"
+           source raw)
 
 let parse_url raw =
-  let trimmed = Host_address.trim_trailing_slashes (String.trim raw) in
-  if String.equal trimmed "" || has_whitespace_or_ctl trimmed then
-    Error (Printf.sprintf "invalid --url %S" raw)
-  else
-    let scheme_and_rest =
-      if String.starts_with ~prefix:"http://" trimmed then
-        Ok ("http", String.sub trimmed 7 (String.length trimmed - 7))
-      else if String.starts_with ~prefix:"https://" trimmed then
-        Ok ("https", String.sub trimmed 8 (String.length trimmed - 8))
-      else
-        Error
-          (Printf.sprintf "invalid --url %S: scheme must be http:// or https://"
-             raw)
-    in
-    match scheme_and_rest with
-    | Error _ as err -> err
-    | Ok (scheme, authority) -> (
-        if
-          String.contains authority '/'
-          || String.contains authority '?'
-          || String.contains authority '#'
-          || String.contains authority '@'
-        then
-          Error
-            (Printf.sprintf
-               "invalid --url %S: path, query, fragment, or userinfo is not allowed in server base URL"
-               raw)
-        else
-          match parse_host_port authority with
-          | Ok (host, port_opt) -> Ok (scheme, host, port_opt)
-          | Error _ as err -> err)
+  match
+    Http_origin.parse (Host_address.trim_trailing_slashes (String.trim raw))
+  with
+  | Ok { Http_origin.authority = { Http_origin.port = Some 0; _ }; _ }
+  | Error `Malformed ->
+      Error
+        (Printf.sprintf
+           "invalid --url %S: expected http://host[:port] or https://host[:port], with an IPv6 host in brackets and no path, query, fragment or user"
+           raw)
+  | Ok { Http_origin.scheme; authority = { Http_origin.host; port } } ->
+      Ok (Http_origin.scheme_to_string scheme, host, port)
 
 let expand_tilde ~env path =
   let len = String.length path in
@@ -291,11 +241,10 @@ let parse ?(version = Build_version.current)
         | "--host" -> (
             match take_value flag inline_opt rest with
             | Error msg -> Error (`Err msg)
-            | Ok (raw, tail) ->
-                let h = String.trim raw in
-                if String.equal h "" || has_whitespace_or_ctl h then
-                  Error (`Err (Printf.sprintf "invalid --host %S" raw))
-                else loop { acc with host = Some h } tail)
+            | Ok (raw, tail) -> (
+                match parse_host ~source:flag raw with
+                | Ok host -> loop { acc with host = Some host } tail
+                | Error msg -> Error (`Err msg)))
         | "--url" -> (
             match take_value flag inline_opt rest with
             | Error msg -> Error (`Err msg)
@@ -384,10 +333,8 @@ let parse ?(version = Build_version.current)
         match d.host with
         | Some h -> Ok h
         | None -> (
-            match nonblank_opt (env "MASC_HOST") with
-            | Some h when has_whitespace_or_ctl h ->
-                Error (Printf.sprintf "invalid MASC_HOST %S" h)
-            | Some h -> Ok h
+            match nonblank_opt (env Env_config_core.host_env_key) with
+            | Some raw -> parse_host ~source:Env_config_core.host_env_key raw
             | None -> Ok default_host)
       in
       let port_res =

@@ -318,8 +318,8 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
             (match !previous_observer_endpoint with
             | Some (prev : Http_client.endpoint)
               when not (Http_client.equal_credential prev.credential ep.credential
-                        && String.equal prev.scheme ep.scheme && String.equal prev.host ep.host
-                        && Int.equal prev.port ep.port && prev.guard = ep.guard) ->
+                        && String.equal (Http_client.build_origin prev) (Http_client.build_origin ep)
+                        && prev.guard = ep.guard) ->
                 Atomic.set cursor_ref None;
                 Atomic.set instance_id_ref None;
                 Atomic.set revision_ref 0;

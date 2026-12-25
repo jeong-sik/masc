@@ -32,7 +32,7 @@ val load_local_credential :
 val allow_local_credential_discovery : Cli_args.config -> bool
 (** [true] iff auto-discovering local credentials under
     [<base_path>/.masc/auth/] is permitted
-    for [cli]: requires {!is_local_host} [cli.host], and refuses explicit
+    for [cli]: requires that {!endpoint_of_cli} names a loopback host, and refuses explicit
     [--url] targets unless [--base-path] was also explicitly supplied. Never
     gates explicit [--token] or [$MASC_TOKEN]. *)
 
@@ -56,11 +56,6 @@ val try_local_login_refresh :
     persist it atomically with mode [0600] to {!local_operator_session_path},
     and return the resulting {!Http_client.Session_cookie} credential.
     Refuses non-loopback hosts without reading disk or sending HTTP traffic. *)
-
-val is_local_host : string -> bool
-(** [true] iff [host] refers to the local loopback interface
-    (["127.0.0.1"], ["localhost"], ["::1"], or ["[::1]"], case-insensitive
-    after trimming). *)
 
 val nonblank_trimmed : string -> string option
 

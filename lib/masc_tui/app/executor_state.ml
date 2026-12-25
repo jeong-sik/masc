@@ -78,8 +78,8 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
   let clock = (clock :> float Eio.Time.clock_ty Eio.Resource.t) in
   let credential = Local_operator_login.resolve_startup_credential ?credential ?bearer_token cli in
   let initial_ep =
-    Http_client.make_endpoint ~scheme:cli.scheme ~host:cli.host ~port:cli.port
-      ~credential:(Local_operator_login.credential_value credential) ()
+    Local_operator_login.endpoint_of_cli
+      ~credential:(Local_operator_login.credential_value credential) cli
   in
   let sse_hub = Sse_hub.create ~io ~clock ~endpoint:initial_ep in
   let account =

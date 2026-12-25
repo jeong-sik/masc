@@ -48,7 +48,7 @@ val parse_set_session_cookie : (string * string) list -> string option
 
 type endpoint = {
   scheme : string;
-  host : string;
+  host : Host_address.url_host;
   port : int;
   credential : credential;
   guard : workspace_guard;
@@ -56,7 +56,7 @@ type endpoint = {
 
 val make_endpoint :
   ?scheme:string ->
-  host:string ->
+  host:Host_address.url_host ->
   port:int ->
   ?credential:credential ->
   ?bearer_token:string ->

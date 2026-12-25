@@ -5,19 +5,7 @@ open Masc_tui_app
 open Test_app_fixture
 
 let test_remote_editor_escape_hatch_blocked () =
-  (* 1. Pure loopback host check. *)
-  List.iter
-    (fun h ->
-      Alcotest.(check bool) ("local host " ^ h) true
-        (Local_operator_login.is_local_host h))
-    [ "127.0.0.1"; "localhost"; "LOCALHOST"; "::1"; "[::1]"; "  127.0.0.1  " ];
-  List.iter
-    (fun h ->
-      Alcotest.(check bool) ("remote host " ^ h) false
-        (Local_operator_login.is_local_host h))
-    [ "remote.example"; "10.0.0.5"; "192.168.1.20"; ""; "127.0.0.2" ];
-
-  (* 2. Remote --url refuses a local Keeper file edit before terminal handoff. *)
+  (* 1. Remote --url refuses a local Keeper file edit before terminal handoff. *)
   let tmp = make_temp_dir () in
   Fun.protect
     ~finally:(fun () -> rm_rf tmp)
@@ -197,7 +185,7 @@ let test_remote_editor_escape_hatch_blocked () =
       Alcotest.(check string) "and saving creates the file" "written in the editor"
         (In_channel.with_open_bin keeper_path In_channel.input_all));
 
-  (* 3. Settings Target_keeper_create + Open_external refuses cleanly with a
+  (* 2. Settings Target_keeper_create + Open_external refuses cleanly with a
      toast instead of falling back to Edit_runtime_toml. *)
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_en () in
   let m_settings =

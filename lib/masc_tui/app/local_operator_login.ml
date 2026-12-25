@@ -55,13 +55,12 @@ let read_local_auth_file ~base_path ~filename =
   | Ok (Some contents) -> first_nonblank_line contents.content
   | Ok None | Error _ -> None
 
-let is_local_host host =
-  match String.lowercase_ascii (String.trim host) with
-  | "127.0.0.1" | "localhost" | "::1" | "[::1]" -> true
-  | _ -> false
+let dialed_host (cli : Cli_args.config) =
+  Host_address.url_host_of_string cli.host
 
 let allow_local_credential_discovery (cli : Cli_args.config) =
-  is_local_host cli.host && ((not cli.url_explicit) || cli.base_path_explicit)
+  Host_address.url_host_is_loopback (dialed_host cli)
+  && ((not cli.url_explicit) || cli.base_path_explicit)
 
 type credential_source =
   | Credential_explicit of Http_client.credential
@@ -122,7 +121,7 @@ let endpoint_of_cli ?(getenv = Sys.getenv_opt) ?credential ?bearer_token
     credential_value
       (resolve_startup_credential ~getenv ?credential ?bearer_token cli)
   in
-  Http_client.make_endpoint ~scheme:cli.scheme ~host:cli.host ~port:cli.port
+  Http_client.make_endpoint ~scheme:cli.scheme ~host:(dialed_host cli) ~port:cli.port
     ~credential:cred ()
 
 let persist_local_operator_session ~base_path raw_cookie =
@@ -147,7 +146,7 @@ let persist_local_operator_session ~base_path raw_cookie =
 
 let try_local_login_refresh ~io ~clock ?(timeout_sec = 5.0) ~base_path
     (ep : Http_client.endpoint) =
-  if not (is_local_host ep.host) then
+  if not (Host_address.url_host_is_loopback ep.host) then
     Error "local-login is restricted to loopback hosts"
   else
     let key_opt =

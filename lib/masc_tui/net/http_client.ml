@@ -130,7 +130,7 @@ let parse_set_session_cookie headers =
 
 type endpoint = {
   scheme : string;
-  host : string;
+  host : Host_address.url_host;
   port : int;
   credential : credential;
   guard : workspace_guard;
@@ -254,13 +254,8 @@ let has_credential ep =
   | Session_cookie { raw_value; _ } ->
       Option.is_some (nonblank_opt (Some raw_value))
 
-let format_authority_host host =
-  if String.contains host ':' && not (String.starts_with ~prefix:"[" host) then
-    "[" ^ host ^ "]"
-  else host
-
 let build_origin ep =
-  let host = format_authority_host ep.host in
+  let host = Host_address.url_host_to_string ep.host in
   let is_default_port =
     (String.equal ep.scheme "http" && ep.port = 80)
     || (String.equal ep.scheme "https" && ep.port = 443)
@@ -272,7 +267,7 @@ let build_url ep ~path =
   let clean_path =
     if String.length path > 0 && path.[0] = '/' then path else "/" ^ path
   in
-  let host = format_authority_host ep.host in
+  let host = Host_address.url_host_to_string ep.host in
   Printf.sprintf "%s://%s:%d%s" ep.scheme host ep.port clean_path
 
 (* RFC the-registry-knows-who-reads-each-field §3.4: the server names the
@@ -609,9 +604,7 @@ let equal_workspace_guard a b =
   && Option.equal String.equal a.expected_workspace b.expected_workspace
 
 type raw_cache_key = {
-  rk_scheme : string;
-  rk_host : string;
-  rk_port : int;
+  rk_origin : string;
   rk_credential : credential;
   rk_guard : workspace_guard;
   rk_path : string;
@@ -622,9 +615,7 @@ module Raw_cache_key = struct
   type t = raw_cache_key
 
   let equal a b =
-    String.equal a.rk_scheme b.rk_scheme
-    && String.equal a.rk_host b.rk_host
-    && a.rk_port = b.rk_port
+    String.equal a.rk_origin b.rk_origin
     && equal_credential a.rk_credential b.rk_credential
     && equal_workspace_guard a.rk_guard b.rk_guard
     && String.equal a.rk_path b.rk_path
@@ -899,9 +890,7 @@ let get_raw ~io ~clock ?(timeout_sec = default_raw_timeout_sec)
   else
     let cache = raw_etag_cache_for io in
     let key = {
-      rk_scheme = ep.scheme;
-      rk_host = ep.host;
-      rk_port = ep.port;
+      rk_origin = build_origin ep;
       rk_credential = ep.credential;
       rk_guard = ep.guard;
       rk_path = path;

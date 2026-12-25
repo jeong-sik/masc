@@ -15,7 +15,7 @@ let test_observer_reconnect_after_session_change () =
   let endpoint label =
     let raw_value = label ^ "." ^ String.make 64 'a' in
     let credential = Http_client.Session_cookie { raw_value; csrf_token = "fixture" } in
-    Http_client.make_endpoint ~host:"127.0.0.1" ~port ~credential ()
+    Http_client.make_endpoint ~host:Host_address.(url_host_of_string loopback_peer) ~port ~credential ()
   in
   let first = endpoint "first" and second = endpoint "second" in
   let io = Io_domain.start ~sw ~env in
@@ -158,7 +158,7 @@ let test_machine_stream_pins_view_scope () =
       accept () in
     accept ());
   let io = Io_domain.start ~sw ~env in
-  let endpoint = Http_client.make_endpoint ~host:"127.0.0.1" ~port () in
+  let endpoint = Http_client.make_endpoint ~host:Host_address.(url_host_of_string loopback_peer) ~port () in
   let hub = Sse_hub.create ~io ~clock:env#clock ~endpoint in
   let module Machine = Masc_tui_protocol.Wire_machine_stream in
   let frames = Atomic.make [] in
@@ -235,7 +235,7 @@ let test_sse_hub_stops_on_permanent_4xx () =
       in
       accept ());
   let io = Io_domain.start ~sw ~env in
-  let endpoint = Http_client.make_endpoint ~host:"127.0.0.1" ~port () in
+  let endpoint = Http_client.make_endpoint ~host:Host_address.(url_host_of_string loopback_peer) ~port () in
   let hub = Sse_hub.create ~io ~clock:env#clock ~endpoint in
   let run_and_expect spec expected_status =
     let stopped, resolve_stopped = Eio.Promise.create () in

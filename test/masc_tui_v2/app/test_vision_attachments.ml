@@ -662,7 +662,7 @@ let test_document_graphics_all_protocols () =
     g
   in
   let endpoint =
-    Masc_tui_net.Http_client.make_endpoint ~host:"localhost" ~port:1 ()
+    Masc_tui_net.Http_client.make_endpoint ~host:(Host_address.Host_name "localhost") ~port:1 ()
   in
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -2978,7 +2978,7 @@ let test_html_artifact_workspace_images_and_graphics () =
     (Document_graphics.is_safe_retained_path (media_path ^ " evil"));
 
   let endpoint =
-    Masc_tui_net.Http_client.make_endpoint ~host:"localhost" ~port:1 ()
+    Masc_tui_net.Http_client.make_endpoint ~host:(Host_address.Host_name "localhost") ~port:1 ()
   in
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->

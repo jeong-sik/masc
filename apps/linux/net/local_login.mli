@@ -33,8 +33,7 @@ val key_path : workspace:string -> string
 (** [<workspace>/.masc/auth/local-operator.key]. *)
 
 val is_loopback : Uri.t -> bool
-(** The host is [127.0.0.1], [localhost] or [::1], the TUI's
-    [is_local_host]. *)
+(** The host is [127.0.0.1], [localhost] or [::1]. *)
 
 val sign_in :
   Eio_unix.Stdenv.base ->

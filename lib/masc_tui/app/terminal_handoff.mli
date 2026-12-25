@@ -8,7 +8,7 @@ val editor_file_path : base_path:string -> Cmd.editor_target -> string option
 
     {b Local-only invariant}: Direct local TOML editing via [$EDITOR] is
     strictly gated in {!execute_editor_escape_hatch} to local loopback hosts
-    ({!Local_operator_login.is_local_host}) or
+    ({!Host_address.url_host_is_loopback}) or
     an owned local server. When attached to a remote [--url] host, local TOML
     [$EDITOR] execution is refused without touching local files and an error
     {!Msg.Reply_action_ack} directs the operator to Settings

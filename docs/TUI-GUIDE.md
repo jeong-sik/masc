@@ -53,7 +53,7 @@ Run `masc-tui --help` for the exact CLI flags (`lib/masc_tui/app/cli_args.ml`):
 | Flag | Default / Purpose |
 |---|---|
 | `--port <int>` | MASC server port (`1..65535`; without it: `MASC_HTTP_PORT`, then the port saved for the workspace, then `8935`) |
-| `--host <host>` | MASC server host (default `127.0.0.1`, falls back to `MASC_HOST`) |
+| `--host <host>` | MASC server host, an IP address or a name alone (without it: `MASC_HOST`, then `127.0.0.1`) |
 | `--url <http(s)://host[:port]>` | Full server base URL (no path or query) |
 | `--base-path <path>` (`--base`) | Workspace base path containing `.masc/` (without it: a current directory holding `.masc/config`, then the recorded default; with neither, the current directory) |
 | `--workspace <name>` | Workspace display label (defaults to basename of `--base-path`) |

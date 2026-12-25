@@ -86,6 +86,8 @@ let url_host_to_string = function
   | Ip_address (Ipaddr.V6 address) -> "[" ^ Ipaddr.V6.to_string address ^ "]"
   | Host_name name -> name
 
+let url_host_is_loopback host = is_loopback_host (url_host_to_string host)
+
 let http_origin ~address ~port =
   Printf.sprintf "http://%s:%d" (url_host_to_string (Ip_address address)) port
 

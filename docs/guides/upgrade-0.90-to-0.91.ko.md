@@ -40,7 +40,7 @@
 SSH 기기(`runtime.toml`의 `[exec.ssh.endpoints.…]`)가 없으면 이 절은 건너뜁니다. microVM의 shim은 설치기가
 서버와 함께 바꿉니다.
 
-**서버를 올리기 전에 기기의 shim을 먼저 봅니다** (#PRNUM). 0.91.0은 shim이 `effect_box`를 할 수 있다고 답한
+**서버를 올리기 전에 기기의 shim을 먼저 봅니다** (#62864). 0.91.0은 shim이 `effect_box`를 할 수 있다고 답한
 기기에만 명령을 보냅니다. 0.83.17까지의 shim은 이 답을 하지 않습니다. 그런 기기에서는 파일을 바꿀 수 있는
 명령이 모두 `remote_ssh_effect_box_missing`으로 거절됩니다.
 

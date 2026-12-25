@@ -392,7 +392,6 @@ type task_inspection_found_view =
 
 type task_inspection_deletion_view =
   { tid_task_id : string
-  ; tid_deletion_id : string
   ; tid_requested_at : string
   ; tid_cleanup : task_deletion_cleanup_enum
   }
@@ -555,7 +554,6 @@ let read_task_inspection ~(config : Workspace.config) ~task_id =
       in
       Tio_deletion_recorded
         { tid_task_id = trimmed
-        ; tid_deletion_id = receipt.deletion_id
         ; tid_requested_at = receipt.requested_at
         ; tid_cleanup
         }
@@ -1847,9 +1845,7 @@ let make_fields (type ctx)
   let task_inspection_backlog_typ =
     Schema.obj "TaskInspectionBacklog"
       ~fields:
-        [ Schema.field "schema" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (_ : task_inspection_found_view) -> "masc.task-inspection/v1")
-        ; Schema.field "taskId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+        [ Schema.field "taskId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
             ~resolve:(fun _ (v : task_inspection_found_view) -> v.tif_task_id)
         ; Schema.field "task" ~typ:(Schema.non_null task_typ) ~args:Arg.[]
             ~resolve:(fun _ (v : task_inspection_found_view) -> v.tif_task)
@@ -1858,9 +1854,7 @@ let make_fields (type ctx)
   let task_inspection_archive_typ =
     Schema.obj "TaskInspectionArchive"
       ~fields:
-        [ Schema.field "schema" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (_ : task_inspection_found_view) -> "masc.task-inspection/v1")
-        ; Schema.field "taskId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+        [ Schema.field "taskId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
             ~resolve:(fun _ (v : task_inspection_found_view) -> v.tif_task_id)
         ; Schema.field "task" ~typ:(Schema.non_null task_typ) ~args:Arg.[]
             ~resolve:(fun _ (v : task_inspection_found_view) -> v.tif_task)
@@ -1869,12 +1863,8 @@ let make_fields (type ctx)
   let task_inspection_deletion_typ =
     Schema.obj "TaskInspectionDeletionRecorded"
       ~fields:
-        [ Schema.field "schema" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (_ : task_inspection_deletion_view) -> "masc.task-inspection/v1")
-        ; Schema.field "taskId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+        [ Schema.field "taskId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
             ~resolve:(fun _ (v : task_inspection_deletion_view) -> v.tid_task_id)
-        ; Schema.field "deletionId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (v : task_inspection_deletion_view) -> v.tid_deletion_id)
         ; Schema.field "requestedAt" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
             ~resolve:(fun _ (v : task_inspection_deletion_view) -> v.tid_requested_at)
         ; Schema.field "cleanup" ~typ:(Schema.non_null task_deletion_cleanup_typ) ~args:Arg.[]
@@ -1884,9 +1874,7 @@ let make_fields (type ctx)
   let task_inspection_not_observed_typ =
     Schema.obj "TaskInspectionNotObserved"
       ~fields:
-        [ Schema.field "schema" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (_ : string) -> "masc.task-inspection/v1")
-        ; Schema.field "taskId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+        [ Schema.field "taskId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
             ~resolve:(fun _ (task_id : string) -> task_id)
         ]
   in

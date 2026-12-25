@@ -12,6 +12,7 @@ module Keeper_walk_order = Masc.Keeper_walk_order
 module Keeper_walk_rest = Masc.Keeper_walk_rest
 module Keeper_lane_walk = Masc.Keeper_lane_walk
 module Keeper_turn_driver = Masc.Keeper_turn_driver
+module Keeper_attempt_admission = Masc.Keeper_attempt_admission
 module Media = Masc.Keeper_turn_media
 module Progress = Masc.Keeper_checkpoint_progress
 module Attempt_checkpoint = Masc.Keeper_attempt_checkpoint
@@ -4357,7 +4358,7 @@ let continuation_walk ~continuation_runtime_id ~original_attempt candidates =
       ~run_attempt:(fun ~idx:_ ~runtime_id candidate ->
         attempts := !attempts @ [ runtime_id ];
         let admitted =
-          Keeper_turn_driver.For_testing.official_continuation_admission
+          Keeper_attempt_admission.continuation
             ~continuation_runtime_id:(Some continuation_runtime_id)
             ~attempt_runtime_id:candidate
             ~checkpoint_owner:Runtime_execution.Official_client
@@ -4394,19 +4395,19 @@ let test_continuation_admission_names_other_runtime () =
   in
   Alcotest.(check bool) "another runtime is refused as bound to another runtime" true
     (refusal_of
-       (Keeper_turn_driver.For_testing.official_continuation_admission
+       (Keeper_attempt_admission.continuation
           ~continuation_runtime_id:(Some "claude.original_model")
           ~attempt_runtime_id:"codex.other_model"
           ~checkpoint_owner:Runtime_execution.Official_client)
      = Some Keeper_official_client_session_refusal.Continuation_on_other_runtime);
   Alcotest.(check bool) "the original runtime is admitted" true
-    (Keeper_turn_driver.For_testing.official_continuation_admission
+    (Keeper_attempt_admission.continuation
        ~continuation_runtime_id:(Some "claude.original_model")
        ~attempt_runtime_id:"claude.original_model"
        ~checkpoint_owner:Runtime_execution.Official_client
      = Ok ());
   Alcotest.(check bool) "a turn without a continuation is admitted" true
-    (Keeper_turn_driver.For_testing.official_continuation_admission
+    (Keeper_attempt_admission.continuation
        ~continuation_runtime_id:None
        ~attempt_runtime_id:"codex.other_model"
        ~checkpoint_owner:Runtime_execution.Masc_agent_core
@@ -4415,7 +4416,7 @@ let test_continuation_admission_names_other_runtime () =
     "the original id now running Agent Core is not a refusal the walk passes"
     true
     (refusal_of
-       (Keeper_turn_driver.For_testing.official_continuation_admission
+       (Keeper_attempt_admission.continuation
           ~continuation_runtime_id:(Some "claude.original_model")
           ~attempt_runtime_id:"claude.original_model"
           ~checkpoint_owner:Runtime_execution.Masc_agent_core)

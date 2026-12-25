@@ -95,6 +95,11 @@ module Effect_cell : sig
       effect the reading is [Observation_unavailable]. *)
 
   val read : t -> Keeper_provider_attempt_effect.t
+
+  val watch_text :
+    t -> (Agent_core.Types.sse_event -> unit) -> Agent_core.Types.sse_event -> unit
+  (** Hands the event on, and reports {!text_shown} when it carries text. For a
+      stream whose reader sees the text as it comes. *)
 end
 
 val may_start_smaller :

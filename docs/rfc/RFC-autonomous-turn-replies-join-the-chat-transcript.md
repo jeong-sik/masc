@@ -99,7 +99,7 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 
 행은 receipt 를 쓴 턴만 쓴다. receipt 를 썼다는 것은 `Keeper_agent_run_receipt.finalize`(`keeper_agent_run.ml:2351`)를 지났다는 뜻이다. TurnRecord(`:2665`)도 그 뒤에 쓰이므로, 행은 "기록에 남은 턴"을 따라간다.
 
-- 이 경계는 "provider 에 요청이 나갔다"와 다르다. `run_named` 안에서 요청 전에 거절된 시도(공식 client 의 pre-turn 인증 확인 실패, guidance 준비 실패, 요청 전 `InvalidConfig`·`Media` 거절, `Keeper_attempt_dispatch.Rejected_before_dispatch`)도 `finalize` 를 지나 receipt 를 남긴다. Agent Core 는 요청 전 거절도 실패 관측으로 남길 수 있다(`keeper_turn_driver_try_provider.ml` 의 `observe_uncaptured_failure`). 공식 client 는 prompt 를 보내기 전 거절에 관측을 만들지 않는다(`keeper_turn_driver.ml` 의 `official_client_observation`). 두 경우 모두 receipt 생성 여부로 행을 결정한다.
+- 이 경계는 "provider 에 요청이 나갔다"와 다르다. `run_named` 안에서 요청 전에 거절된 시도(공식 client 의 pre-turn 인증 확인 실패, guidance 준비 실패, 요청 전 `InvalidConfig`·`Media` 거절, `Keeper_attempt_dispatch.Rejected_before_dispatch`)도 `finalize` 를 지나 receipt 를 남긴다. Agent Core 는 요청 전 거절도 실패 관측으로 남길 수 있다(`keeper_turn_driver_try_provider.ml` 의 `observe_uncaptured_failure`). 공식 client 는 prompt 를 보내기 전 거절에 관측을 만들지 않는다(`Keeper_official_client_candidate.observation`). 두 경우 모두 receipt 생성 여부로 행을 결정한다.
 - 이런 턴은 D1 표의 다른 `Error` 갈래와 똑같이 다룬다. rest 나 deferred lane 이 아니면 실패 행을 쓴다. 인증·설정 문제는 운영자가 고칠 실패이므로 대화에 보인다.
 - 같은 원인이 깨어날 때마다 반복되면 실패 행도 턴마다 붙는다. 출처가 `turn_ref` 라서 행 수는 턴 수를 넘지 않는다. 묶거나 줄이는 장치(dedup·cap)는 두지 않는다. 반복은 원인을 고쳐 멈춘다.
 - "요청이 나갔다"를 경계로 삼는 안(시도 단위 `Keeper_attempt_dispatch` 를 settlement 까지 올림)은 고르지 않았다. 새 연결 코드가 들고, 운영자가 고칠 인증·설정 실패가 대화에서 빠진다.

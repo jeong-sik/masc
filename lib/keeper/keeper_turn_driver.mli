@@ -4,11 +4,9 @@
     entry points. Its errors are {!Keeper_internal_error}'s; provider- and
     model-shaped runner helpers stay behind the modules it calls. *)
 
-type output_contract = Provider_default | Tool_verdict
-(** [Tool_verdict] leaves final prose unconstrained: API response_format is
-    cleared and official clients use their ordinary tool-call channel. It does
-    not suppress arbitrary provider transforms or validate tool arguments; the
-    caller owns the typed verdict protocol. *)
+type output_contract = Keeper_attempt_admission.output_contract =
+  | Provider_default
+  | Tool_verdict
 
 type named_run_result =
   { run_result : Runtime_agent.run_result
@@ -547,16 +545,6 @@ module For_testing : sig
       [Runtime_attempt_fsm.should_try_next]. The route/walk agreement test
       calls this instead of re-typing the predicate chain, so a predicate
       added to the chain is part of the comparison without a test edit. *)
-
-  val official_continuation_admission :
-    continuation_runtime_id:string option ->
-    attempt_runtime_id:string ->
-    checkpoint_owner:Runtime_execution.checkpoint_owner ->
-    (unit, Agent_core.Error.t) result
-  (** Whether a lane candidate may take an official-client Gate or checkpoint
-      continuation: another runtime than the continuation's is refused with
-      {!Keeper_official_client_session_refusal.Continuation_on_other_runtime},
-      which the walk moves past (#38402). *)
 
   val past_input_limit_of_deferral :
     Keeper_lane_walk.runtime_retry_deferral option ->

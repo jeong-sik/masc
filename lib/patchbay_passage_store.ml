@@ -195,12 +195,6 @@ type cable_lines = {
   total : int;
 }
 
-let lines_of_tally (tally : P.tally) =
-  List.fold_left
-    (fun sum (count : P.undelivered_count) -> sum + count.lines)
-    (tally.delivered + tally.already_held)
-    tally.undelivered
-
 (* A day file is in the order it was written, so consing leaves the day's
    newest line first. *)
 let take_cable_line ~patch_id ~cable_id ~ends found entry =
@@ -232,13 +226,12 @@ let cable_lines_filtered ~masc_root ~now ~patch_id ~cable_id ~ends ~limit =
           ~f:(fun newer (day : Days.day) (file : reading) ->
             match tally_of_file file with
             | None -> newer
-            | Some tally -> (
-                let count = lines_of_tally tally in
+            | Some (tally : P.tally) -> (
                 match newer with
                 | ((newest : Days.day), counted) :: older
                   when String.equal newest.date day.date ->
-                    (newest, counted + count) :: older
-                | [] | _ :: _ -> (day, count) :: newer))
+                    (newest, counted + tally.total) :: older
+                | [] | _ :: _ -> (day, tally.total) :: newer))
       in
       (* A day that is read whole is counted from what was read, so a line
          appended since the tally is in the total too. *)

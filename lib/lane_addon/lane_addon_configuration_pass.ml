@@ -39,20 +39,9 @@ let configuration_event_packages m previous (current : Lane_addon_instance.confi
       reading.Lane_addon_instance.snapshot.declarations in
   List.filter (fun package_id -> match previous with
     | None -> true | Some before -> identity package_id before <> identity package_id current) candidates
-(* The patchbay rack also names the files the load refused
-   ([Graphql_patchbay_snapshot.refused_addons] reads [snapshot.issues]), and a file
-   that does not parse names no package, so [configuration_event_packages]
-   cannot see it. Reconciliation notices live in [reading.issues], not in the
-   load's, and the rack does not show them. *)
-let configuration_load_changed previous (current : Lane_addon_instance.configuration_reading) =
-  match previous with
-  | None -> current.Lane_addon_instance.snapshot.issues <> [] || not current.Lane_addon_instance.snapshot.complete
-  | Some (before : Lane_addon_instance.configuration_reading) ->
-      before.Lane_addon_instance.snapshot.complete <> current.Lane_addon_instance.snapshot.complete
-      || before.Lane_addon_instance.snapshot.issues <> current.Lane_addon_instance.snapshot.issues
-(* Whether what stopped a declaration from being applied changed: the Add-ons
-   screen shows those reasons beside the declarations. Before the first
-   reading it has none to show. *)
+(* Whether the reasons a declaration was not applied changed, the load's own
+   refusals included: the Add-ons screen shows them beside the declarations.
+   Before the first reading it has none to show. *)
 let configuration_notices_changed previous (current : Lane_addon_instance.configuration_reading) =
   match previous with
   | None -> true
@@ -60,7 +49,7 @@ let configuration_notices_changed previous (current : Lane_addon_instance.config
       before.Lane_addon_instance.issues <> current.Lane_addon_instance.issues
 let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain (fun () ->
   let m = Lane_addon_instance.manager config in
-  let* (changed,load_changed,notices_changed),removal=Eio.Mutex.use_ro m.Lane_addon_instance.configuration_mutex (fun () ->
+  let* (changed,notices_changed),removal=Eio.Mutex.use_ro m.Lane_addon_instance.configuration_mutex (fun () ->
     let snapshot = Lane_addon_instance.offload (fun () -> Lane_addon_config.load ~packages:(Lane_addon_instance.carried_packages m) ~workspace:m.Lane_addon_instance.base_path ~directory) in
     let desired_visibility visiting d =
       Lane_addon_binding_visibility.declaration_desired_visibility snapshot.declarations visiting d in
@@ -510,20 +499,17 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
           | Ok () -> () | Error message -> add_issue directory message));
     let reading={Lane_addon_instance.directory;snapshot;issues=List.rev !issues;superseded;cleanup_failed = !cleanup_failed} in
     let changed=configuration_event_packages m m.Lane_addon_instance.configuration_status reading in
-    let load_changed=configuration_load_changed m.Lane_addon_instance.configuration_status reading in
     let notices_changed=configuration_notices_changed m.Lane_addon_instance.configuration_status reading in
     m.Lane_addon_instance.configuration_status <- Some reading;
     Eio.Condition.broadcast m.Lane_addon_instance.installations_changed;
-    Ok ((changed,load_changed,notices_changed),records.removal)) in
+    Ok ((changed,notices_changed),records.removal)) in
   (* The patchbay rack reads the declarations each time it is asked
      ([Patchbay_offered_jacks.load_addon_config]): which add-ons it offers,
-     their jacks, whether they ring and which files were refused follow them.
-     [changed] names every package whose declarations this reading found
-     different; [load_changed] says the refused files or the load's
-     completeness did. It goes out first: the reading is already stored, so
-     a later step that raised would leave the next reconcile finding nothing
-     changed. *)
-  let declared_changed = load_changed || not (List.is_empty changed) in
+     their jacks and whether they ring follow them. [changed] names every
+     package whose declarations this reading found different. It goes out
+     first: the reading is already stored, so a later step that raised would
+     leave the next reconcile finding nothing changed. *)
+  let declared_changed = not (List.is_empty changed) in
   if declared_changed then Workspace_dataset_event.announce Workspace_dataset_event.Patchbay;
   if declared_changed || notices_changed
   then Workspace_dataset_event.announce Workspace_dataset_event.Lane_addon_declarations;

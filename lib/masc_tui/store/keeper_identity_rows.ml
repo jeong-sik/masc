@@ -298,9 +298,13 @@ let keeper_identity_lines ~width ~name (m : Model.t) : Detail_text.styled_line l
     push ~tone:Detail_text.Line_warn
       "  [CanAdmin required] GitHub identity endpoint returned 401/403"
   else (
-    match Observed.to_option ks.github_identity with
-    | None -> push "  (loading /api/v1/keepers/:name/github-identity...)"
-    | Some g ->
+    match ks.github_identity with
+    | Observed.Failed { reason; _ } ->
+        push_all ~tone:Detail_text.Line_warn
+          (Detail_text.wrap_lines ~width:w ("  read error: " ^ reason))
+    | Observed.Loading _ | Observed.Unreported | Observed.Absent ->
+        push "  (loading /api/v1/keepers/:name/github-identity...)"
+    | Observed.Value { data = g; _ } ->
         push
           (Printf.sprintf "  Host: %s · Scope: %s" g.hostname
              g.effective_probe_scope);

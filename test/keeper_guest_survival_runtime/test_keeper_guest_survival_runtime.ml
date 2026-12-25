@@ -1431,11 +1431,16 @@ let test_unconfirmed_claim_blocks_guest_and_retains_evidence () = with_fixture @
     (status = Unix.WEXITED 2
      && Astring.String.is_infix ~affix:"microvm_volume_claim_unconfirmed" stderr);
   let work = value (Microvm.work_volume_name ~keeper_name:keeper) in
-  let build = value (Microvm.build_volume_name ~keeper_name:keeper) in
+  let builds =
+    [ value (Microvm.build_volume_name ~keeper_name:keeper)
+    ; value (Microvm.scoped_build_volume_name ~base_path:root ~keeper_name:keeper) ]
+  in
   let attempted = calls root in
   check int "no guest starts on an unconfirmed claim" 0 (count_guest_runs root);
   check bool "no build volume operation follows the failed claim" false
-    (List.exists (function "volume" :: _operation :: rest -> List.mem build rest | [] | _ :: _ -> false) attempted);
+    (List.exists (function
+      | "volume" :: _operation :: rest -> List.exists (fun build -> List.mem build rest) builds
+      | [] | _ :: _ -> false) attempted);
   check bool "the ensured work volume is not rolled back" true
     (Sys.file_exists (Filename.concat root (work ^ ".img")));
   check bool "no work-volume deletion is issued" false
@@ -2460,6 +2465,27 @@ let test_unverified_work_mount_blocks_handoff () =
     ["work-mount-absent", "microvm_work_volume_not_mounted:"
     ; "work-mount-unverified", "microvm_work_volume_probe_unverified:"]
 
+let guest_volume_at root destination =
+  let mounts =
+    match json (Filename.concat root "guest.json") |> field "configuration" |> field "mounts" with
+    | `List mounts -> mounts
+    | _ -> fail "fixture guest mounts are not an array"
+  in
+  let rec find = function
+    | [] -> None
+    | mount :: rest ->
+      (match field "destination" mount with
+       | `String name when name = destination ->
+         (match field "type" mount with
+          | `Assoc ["volume", `Assoc volume] ->
+            (match List.assoc_opt "name" volume with
+             | Some (`String name) -> Some name
+             | Some _ | None -> None)
+          | _ -> None)
+       | _ -> find rest)
+  in
+  find mounts
+
 (* With no pre-existing volume, a fresh Apple boot resolves to the
    workspace-scoped names and mounts only those. This pins the fresh-host
    default; the mount-probe fixture accepts either naming form, so without
@@ -2475,28 +2501,7 @@ let test_plain_boot_mounts_only_the_scoped_workspace_volumes () =
   in
   let legacy_work = value (Microvm.work_volume_name ~keeper_name:keeper) in
   let legacy_build = value (Microvm.build_volume_name ~keeper_name:keeper) in
-  let guest = json (Filename.concat root "guest.json") in
-  let mounts =
-    match field "configuration" guest |> field "mounts" with
-    | `List mounts -> mounts
-    | _ -> fail "fixture guest mounts are not an array"
-  in
-  let mount_name destination =
-    let rec find = function
-      | [] -> None
-      | mount :: rest ->
-        (match field "destination" mount with
-         | `String name when name = destination ->
-           (match field "type" mount with
-            | `Assoc ["volume", `Assoc volume] ->
-              (match List.assoc_opt "name" volume with
-               | Some (`String name) -> Some name
-               | Some _ | None -> None)
-            | _ -> None)
-         | _ -> find rest)
-    in
-    find mounts
-  in
+  let mount_name = guest_volume_at root in
   check (option string) "the work mount uses the workspace-scoped name"
     (Some scoped_work) (mount_name (Microvm.work_volume_guest_root));
   check (option string) "the build mount uses the workspace-scoped name"
@@ -2512,6 +2517,35 @@ let test_plain_boot_mounts_only_the_scoped_workspace_volumes () =
     (List.mem legacy_work created);
   check bool "the legacy build volume is never created" false
     (List.mem legacy_build created)
+
+(* A Keeper whose work is on the legacy volume keeps it. Boot empties the build
+   volume, and the legacy name may be another workspace's, so the build volume
+   is this workspace's own and the legacy one keeps its bytes. *)
+let test_legacy_work_boots_with_the_workspace_build_volume () =
+  with_fixture @@ fun root ->
+  seed_legacy_volumes ~discard_absent:false root;
+  let legacy_work = value (Microvm.work_volume_name ~keeper_name:keeper) in
+  let legacy_build = value (Microvm.build_volume_name ~keeper_name:keeper) in
+  let scoped_build =
+    value (Microvm.scoped_build_volume_name ~base_path:root ~keeper_name:keeper)
+  in
+  let legacy_build_image = Filename.concat root (legacy_build ^ ".img") in
+  let before = Agent_core_sha256.hex (read legacy_build_image) in
+  boot root;
+  check (option string) "the work mount keeps the legacy volume"
+    (Some legacy_work) (guest_volume_at root Microvm.work_volume_guest_root);
+  check (option string) "the build mount carries the workspace"
+    (Some scoped_build) (guest_volume_at root Microvm.build_volume_guest_root);
+  let original = read (Filename.concat root "guest.json") in
+  check bool "a later process adopts the same guest" true
+    (step root "turn" = Unix.WEXITED 0);
+  check string "the guest is not replaced" original
+    (read (Filename.concat root "guest.json"));
+  check int "one boot in total" 1 (count_guest_runs root);
+  check bool "no call names the legacy build volume" false
+    (List.exists (List.exists (Astring.String.is_infix ~affix:legacy_build)) (calls root));
+  check string "the legacy build volume keeps its bytes" before
+    (Agent_core_sha256.hex (read legacy_build_image))
 
 let () =
   match Array.to_list Sys.argv with
@@ -2560,6 +2594,7 @@ let () =
         test_case "real build warnings reach the actual scan path" `Quick test_real_build_warning_on_the_actual_scan_path;
         test_case "invalid or oversized scan dispatches no link effects" `Quick test_invalid_or_oversized_scan_never_dispatches_link_effects;
         test_case "plain boot mounts only the scoped workspace volumes" `Quick test_plain_boot_mounts_only_the_scoped_workspace_volumes;
+        test_case "a legacy work volume boots with the workspace's build volume" `Quick test_legacy_work_boots_with_the_workspace_build_volume;
         test_case "forgotten guest rejects old scan completion" `Quick test_forgotten_guest_rejects_old_scan_completion;
         test_case "helper uncertainty preserves guest on adopt and replace" `Quick test_helper_uncertainty_preserves_guest_on_adopt_and_replace;
         test_case "wrapped image adopts without relabelling or boot effects" `Quick test_wrapped_image_adopts_without_relabelling_or_boot_effects;

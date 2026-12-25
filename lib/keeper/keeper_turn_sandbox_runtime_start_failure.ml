@@ -177,6 +177,30 @@ let microvm_start_failure_cause failure =
   | Boot_command_failed _ -> Sandbox_unavailable detail
 ;;
 
+(* A running guest keeps the volumes it was booted with. Before the build
+   volume always carried the workspace, a guest on a legacy work volume was
+   booted with the legacy build volume too, and it is still adopted. *)
+let observed_apple_volume_names ~base_path ~keeper_name mounts =
+  let module Plan = Keeper_microvm_boot_plan in
+  let mounted_at guest_root names =
+    let names = List.filter_map Result.to_option names in
+    List.find_map
+      (function
+        | Plan.Named_volume { name; destination }
+          when String.equal destination guest_root && List.mem name names -> Some name
+        | Plan.Named_volume _ | Plan.Tmpfs _ | Plan.Host_dir _ -> None)
+      mounts
+  in
+  ( mounted_at Keeper_sandbox_microvm.work_volume_guest_root
+      [ Keeper_sandbox_microvm.scoped_work_volume_name ~base_path ~keeper_name
+      ; Keeper_sandbox_microvm.work_volume_name ~keeper_name
+      ]
+  , mounted_at Keeper_sandbox_microvm.build_volume_guest_root
+      [ Keeper_sandbox_microvm.scoped_build_volume_name ~base_path ~keeper_name
+      ; Keeper_sandbox_microvm.build_volume_name ~keeper_name
+      ] )
+;;
+
 (* The same immutable request drives comparison and Boot argv. Volume names,
    mount sources and stable labels are projections here; provisioning and
    policy route discovery belong to the Boot execution. An Apple guest's first
@@ -193,7 +217,10 @@ let requested_apple_plan ?work_volume_name ?build_volume_name (t : t) ~image ~gu
   let* build_volume_name =
     match build_volume_name with
     | Some name -> Ok name
-    | None -> volume_name (Keeper_sandbox_microvm.build_volume_name ~keeper_name:t.meta.name)
+    | None ->
+      volume_name
+        (Keeper_sandbox_microvm.scoped_build_volume_name
+           ~base_path:t.config.base_path ~keeper_name:t.meta.name)
   in
   let* shim_config_host_dir = volume_name (microvm_shim_config_host_dir t) in
   let module Plan = Keeper_microvm_boot_plan in

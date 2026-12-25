@@ -442,7 +442,9 @@ type apple_volume_names =
 
 (** The one place that decides which work and build volume a Keeper's Apple
     guest mounts. Boot, the damage watch and the status reads all ask it, so
-    none of them names a volume the guest does not use. *)
+    none of them names a volume the guest does not use. The build volume is
+    always this workspace's own: boot deletes and recreates it, and one named
+    without a workspace may be another workspace's. *)
 let resolve_apple_volume_names_with ~probe ~base_path ~keeper_name : (apple_volume_names, string) result =
   let open Result.Syntax in
   let* scoped_work =
@@ -463,13 +465,9 @@ let resolve_apple_volume_names_with ~probe ~base_path ~keeper_name : (apple_volu
       work_volume_name ~keeper_name
       |> Result.map_error (fun message -> "microvm_work_volume_unnamed: " ^ message)
     in
-    let* legacy_build =
-      build_volume_name ~keeper_name
-      |> Result.map_error (fun message -> "microvm_build_volume_unnamed: " ^ message)
-    in
     (match probe ~volume_name:legacy_work with
      | Volume_present ->
-       Ok (`Legacy (legacy_work, legacy_build))
+       Ok (`Legacy (legacy_work, scoped_build))
      | Volume_probe_failed message ->
        Error ("microvm_work_volume_probe_failed: " ^ message)
      | Volume_absent ->

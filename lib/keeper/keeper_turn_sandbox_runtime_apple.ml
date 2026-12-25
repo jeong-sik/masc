@@ -291,22 +291,8 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
   let adoption_work_volume_name, adoption_build_volume_name =
     match observation with
     | Apple_running (Plan.Facts facts) ->
-      (match
-         Keeper_sandbox_microvm.scoped_work_volume_name
-           ~base_path:t.config.base_path ~keeper_name:t.meta.name,
-         Keeper_sandbox_microvm.scoped_build_volume_name
-           ~base_path:t.config.base_path ~keeper_name:t.meta.name
-       with
-       | Ok scoped_work, Ok scoped_build
-         when List.exists
-                (function
-                  | Plan.Named_volume { name; destination } ->
-                    String.equal destination Keeper_sandbox_microvm.work_volume_guest_root
-                    && String.equal name scoped_work
-                  | Plan.Tmpfs _ | Plan.Host_dir _ -> false)
-                facts.mounts ->
-         Some scoped_work, Some scoped_build
-       | Ok _, Ok _ | Error _, _ | _, Error _ -> None, None)
+      observed_apple_volume_names
+        ~base_path:t.config.base_path ~keeper_name:t.meta.name facts.mounts
     | Apple_absent | Apple_stopped _ | Apple_running (Plan.Unreadable _) -> None, None
   in
   let* plan =

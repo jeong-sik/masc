@@ -35,9 +35,9 @@ let volume_name ~base_path kind keeper =
   let result =
     match kind, String.equal keeper scoped_keeper with
     | Watch.Work, false -> Keeper_sandbox_microvm.work_volume_name ~keeper_name:keeper
-    | Watch.Build, false -> Keeper_sandbox_microvm.build_volume_name ~keeper_name:keeper
     | Watch.Work, true -> Keeper_sandbox_microvm.scoped_work_volume_name ~base_path ~keeper_name:keeper
-    | Watch.Build, true -> Keeper_sandbox_microvm.scoped_build_volume_name ~base_path ~keeper_name:keeper
+    | Watch.Build, (true | false) ->
+      Keeper_sandbox_microvm.scoped_build_volume_name ~base_path ~keeper_name:keeper
   in
   match result with Ok name -> name | Error detail -> fail detail
 ;;

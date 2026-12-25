@@ -189,7 +189,12 @@ let remove_apple_keeper_volumes_for_workspace_with
   let present_scoped =
     List.filter (fun name -> List.mem name listed) [ scoped_work; scoped_build ]
   in
-  let has_legacy_work = List.mem legacy_work listed in
+  (* Boot takes the workspace-scoped work volume first, so beside one the
+     legacy volume is another workspace's. A scoped build volume says nothing
+     here: a Keeper on the legacy work volume has one too. *)
+  let uses_legacy_work =
+    List.mem legacy_work listed && not (List.mem scoped_work listed)
+  in
   let scoped_result =
     match present_scoped with
     | [] -> Ok ()
@@ -215,7 +220,7 @@ let remove_apple_keeper_volumes_for_workspace_with
            ~volume_names)
   in
   let legacy_result =
-    if present_scoped <> [] || not has_legacy_work
+    if not uses_legacy_work
     then Ok ()
     else
       match sandbox_image with

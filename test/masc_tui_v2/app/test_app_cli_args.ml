@@ -218,6 +218,8 @@ let test_cli_rejects_invalid_inputs () =
           Alcotest.fail ("expected Parse_error for MASC_HOST=" ^ raw))
     [ "localhost:9000"; "http://localhost" ]
 
+(* [--host] and [MASC_HOST] say what a server listens on. The server answers no
+   request sent to a wildcard, so the client calls it on this computer. *)
 let test_cli_calls_a_server_where_it_answers () =
   let from_flag host =
     Cli_args.parse ~env:empty_env ~cwd:"/tmp/cwd" [ "--port"; "9123"; "--host"; host ]
@@ -247,6 +249,8 @@ let test_cli_calls_a_server_where_it_answers () =
                 (Local_operator_login.allow_local_credential_discovery cfg))
         [ ("--host", from_flag); ("MASC_HOST", from_env) ])
     [
+      ("0.0.0.0", "0.0.0.0", "http://127.0.0.1:9123/health", true);
+      ("::", "::", "http://[::1]:9123/health", true);
       ("::1", "::1", "http://[::1]:9123/health", true);
       ("[::1]", "::1", "http://[::1]:9123/health", true);
       ("LOCALHOST", "localhost", "http://localhost:9123/health", true);

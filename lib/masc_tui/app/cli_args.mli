@@ -18,6 +18,9 @@ open Masc_tui_core
 type config = {
   scheme : string;
   host : string;
+  (** The host as it was written, which a server started here is told to listen
+      on. A wildcard is no address to send a request to:
+      {!Local_operator_login.endpoint_of_cli} says where requests go. *)
   port : int;
   base_path : string;
   workspace : string;

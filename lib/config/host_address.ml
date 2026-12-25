@@ -88,6 +88,18 @@ let url_host_to_string = function
 
 let url_host_is_loopback host = is_loopback_host (url_host_to_string host)
 
+(* An IPv6 wildcard listener may answer at 127.0.0.1 as well, but another
+   process can bind that address at the same port and take what is sent there.
+   [::1] stays with the listener, so a client that sends a credential dials it
+   and not what [advertised_bind_address] answers. *)
+let dialed_host = function
+  | Ip_address (Ipaddr.V4 address) when Ipaddr.V4.compare address Ipaddr.V4.any = 0 ->
+    Ip_address (Ipaddr.V4 Ipaddr.V4.localhost)
+  | Ip_address (Ipaddr.V6 address)
+    when Ipaddr.V6.compare address Ipaddr.V6.unspecified = 0 ->
+    Ip_address (Ipaddr.V6 Ipaddr.V6.localhost)
+  | (Ip_address (Ipaddr.V4 _ | Ipaddr.V6 _) | Host_name _) as host -> host
+
 let http_origin ~address ~port =
   Printf.sprintf "http://%s:%d" (url_host_to_string (Ip_address address)) port
 

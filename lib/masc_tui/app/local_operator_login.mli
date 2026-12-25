@@ -42,6 +42,8 @@ val endpoint_of_cli :
   ?bearer_token:string option ->
   Cli_args.config ->
   Http_client.endpoint
+(** The server that [cli] names, at an address that answers: when [cli.host] is
+    a wildcard, at the one {!Host_address.dialed_host} gives for it. *)
 
 val try_local_login_refresh :
   io:Io_domain.t ->

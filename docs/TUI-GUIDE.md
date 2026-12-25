@@ -53,7 +53,7 @@ Run `masc-tui --help` for the exact CLI flags (`lib/masc_tui/app/cli_args.ml`):
 | Flag | Default / Purpose |
 |---|---|
 | `--port <int>` | MASC server port (`1..65535`; without it: `MASC_HTTP_PORT`, then the port saved for the workspace, then `8935`) |
-| `--host <host>` | MASC server host, an IP address or a name alone (without it: `MASC_HOST`, then `127.0.0.1`) |
+| `--host <host>` | MASC server host, an IP address or a name alone (without it: `MASC_HOST`, then `127.0.0.1`). A server that listens on every interface is called on this computer: `0.0.0.0` at `127.0.0.1`, `::` at `::1` |
 | `--url <http(s)://host[:port]>` | Full server base URL (no path or query) |
 | `--base-path <path>` (`--base`) | Workspace base path containing `.masc/` (without it: a current directory holding `.masc/config`, then the recorded default; with neither, the current directory) |
 | `--workspace <name>` | Workspace display label (defaults to basename of `--base-path`) |
@@ -988,7 +988,7 @@ within your permissions. Observer SSE requires a session cookie.
 
 - **Auto-start**: when `/health` fails with connection refused on initial boot
   (and `--no-auto-start` was not passed), the TUI attempts to start a local
-  server once per session (`masc start --base-path <base> --host 127.0.0.1
+  server once per session (`masc start --base-path <base> --host <host>
   --port <port>`). That TUI-owned server is stopped via `SIGTERM` on `Ctrl+Q` /
   `/quit` (preserved across `/restart`), whereas a server started separately
   with `masc start` or `masc setup` stays running after the TUI exits. While

@@ -56,7 +56,7 @@ let read_local_auth_file ~base_path ~filename =
   | Ok None | Error _ -> None
 
 let dialed_host (cli : Cli_args.config) =
-  Host_address.url_host_of_string cli.host
+  Host_address.(dialed_host (url_host_of_string cli.host))
 
 let allow_local_credential_discovery (cli : Cli_args.config) =
   Host_address.url_host_is_loopback (dialed_host cli)

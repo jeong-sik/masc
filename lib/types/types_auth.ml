@@ -1,4 +1,3 @@
-open Ids
 include Masc_error
 
 type rate_limit_config = Masc_error.rate_limit_config = {
@@ -35,17 +34,6 @@ let agent_role_to_string = function
   | Player -> "player"
 
 let all_agent_roles = [ Worker; Admin; Player ]
-
-(** The credential [Auth_gate] names for an admitted caller. *)
-type agent_credential = {
-  id: Credential_id.t option; [@default None]
-  agent_id: Agent_id.t option; [@default None]
-  agent_name: string;
-  token: string;        (* the id of the binding the gate admitted *)
-  role: agent_role;
-  created_at: string;
-  expires_at: string option; [@default None]
-}
 
 type account_mode =
   | Multi_account

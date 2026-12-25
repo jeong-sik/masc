@@ -24,9 +24,7 @@ type runtime = {
     ?mcp_session_id:string ->
     ?otel_mcp_protocol_version:string ->
     ?otel_transport_context:Otel_dispatch_hook.transport_context ->
-    principal:Auth.request_principal ->
-    ?keeper_caller:Keeper_access.caller ->
-    ?auth_token:string ->
+    principal:Request_principal.t ->
     Mcp_request_body.t ->
     Yojson.Safe.t;
   clear_resource_subscriptions_for_session : string -> unit;
@@ -40,6 +38,5 @@ type deps = {
   get_runtime_result : unit -> (runtime, string) result;
   get_base_path : unit -> string;
   get_server_state : unit -> Mcp_server.server_state option;
-  principal : Auth.request_principal;
-  keeper_caller : Keeper_access.caller option;
+  principal : Request_principal.t;
 }

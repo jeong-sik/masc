@@ -150,13 +150,6 @@ val judge_named_keeper
   -> keeper:string
   -> (unit, denial) result
 
-(** Fallback [caller] derived from an admitted {!Auth.request_principal} when a
-    direct in-process caller (such as a unit test) invokes MCP dispatch without
-    an explicit [?keeper_caller]. Preserves [role], [pat_binding], and
-    [narrowing]. Production HTTP and stdio doors always pass the real
-    {!Auth_gate.authenticated} record via [Caller]. *)
-val caller_of_request_principal : Auth.request_principal -> caller
-
 (** Resolve the {!caller} representing a running turn of the Keeper whose
     engine name is [keeper_name].
     - Under [Test_operator_access]: {!Operator_keeper_turn}.

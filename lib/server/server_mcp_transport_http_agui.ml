@@ -21,7 +21,6 @@ let handle_ag_ui_events ~deps ~may_read request reqd =
   let protocol_version = get_protocol_version_for_session ~session_id request in
   let last_event_id = Server_mcp_transport_http_headers.get_last_event_id request in
   let principal = deps.principal in
-      let credential = principal.Auth.credential in
       (match last_event_id with
       | Error error ->
           respond_mcp_error ~code:Mcp_error_code.Invalid_request ~deps
@@ -40,7 +39,7 @@ let handle_ag_ui_events ~deps ~may_read request reqd =
               let owned_info : sse_conn_info option Atomic.t = Atomic.make None in
               let disconnected = Atomic.make false in
               (match
-                 Sse.register ~kind:Sse.Observer ~may_read ~credential session_id
+                 Sse.register ~kind:Sse.Observer ~may_read ~principal session_id
                    ~last_event_id:(Option.value ~default:0 last_event_id)
                    ~on_disconnect:(fun removal ->
                      Atomic.set disconnected true;
@@ -123,7 +122,6 @@ let handle_presence_events ~deps ~may_read request reqd =
     get_protocol_version_for_session ~session_id:raw_session_id request
   in
   let principal = deps.principal in
-      let credential = principal.Auth.credential in
       (match check_sse_connect_guard session_id with
       | Error (reason, retry_after_s) ->
           respond_sse_rate_limited ~deps ~origin ~session_id:(Some session_id)
@@ -134,7 +132,7 @@ let handle_presence_events ~deps ~may_read request reqd =
           let owned_info : sse_conn_info option Atomic.t = Atomic.make None in
           let disconnected = Atomic.make false in
           (match
-             Sse.register ~kind:Sse.Presence ~may_read ~credential session_id ~last_event_id:0
+             Sse.register ~kind:Sse.Presence ~may_read ~principal session_id ~last_event_id:0
                ~on_disconnect:(fun removal ->
                  Atomic.set disconnected true;
                  stop_removed_sse_conn ~session_id owned_info removal)

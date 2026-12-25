@@ -84,6 +84,7 @@ let test_status_resource_read_keeps_state_writable () =
       let read_resource uri =
         let response =
           Mcp_server_eio_resource.handle_read_resource_eio
+            ~sender:Masc_test_deps.operator_principal
             server
             (`Int 1)
             (Some (`Assoc [ "uri", `String uri ]))

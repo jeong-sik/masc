@@ -1365,7 +1365,7 @@ let test_recall_and_secondary_reads_follow_writer_binding () =
   let server_state = Masc.Mcp_server_eio.For_testing.create_state ~base_path () in
   let read_mcp uri =
     let response =
-      Resource.handle_read_resource_eio ~caller:Resource.Operator_admin server_state (`Int 1)
+      Resource.handle_read_resource_eio ~sender:Masc_test_deps.operator_principal server_state (`Int 1)
         (Some (`Assoc [ "uri", `String uri ]))
     in
     response |> member "result" |> member "contents" |> to_list |> List.hd |> member "text"

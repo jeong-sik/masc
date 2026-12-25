@@ -44,7 +44,7 @@ related: ["keeper-events-reach-their-readers"]
 
 ### 1.1 도구 층
 
-- 사람의 역할은 `Server_auth_context.effective_tool_role` 이 정한다. Admin 이 PAT 로 오면 Worker(=Member)로 내려간다(`lib/server/server_auth_context.ml:51`).
+- 사람의 역할은 `Auth_gate.tool_role` 이 정한다. Admin 이 PAT 로 오면 Worker(=Member)로 내려간다(`lib/auth_gate.ml`).
 - 역할마다 권한 목록이 고정돼 있다(`lib/types/types_auth.ml` `permissions_for_role`).
   - Member(`Worker`): `CanReadState`, `CanAddTask`, `CanClaimTask`, `CanCompleteTask`, `CanBroadcast`, `CanVote`, `CanPlayMachine`.
   - Admin: Member 의 7개에 `CanInit`, `CanReset`, `CanAdmin` 을 더한다.
@@ -53,7 +53,7 @@ related: ["keeper-events-reach-their-readers"]
 - PAT 는 이 위에서 좁히기만 한다. 권한을 effect 로 옮겨 PAT 범위의 `allowed_effects` 에 있는지 본다(`Auth.pat_effect_of_permission`). `CanInit`·`CanReset`·`CanAdmin` 은 PAT 로는 못 쓴다.
 - 사람의 역할로 권한을 보는 자리는 넷이다(main `e8d47b81609` 에서 `git grep has_permission` 으로 센 9곳 중 판정하는 자리). 넷 다 `Masc_domain.has_permission 역할 권한` 을 부른다.
   - HTTP 경로(Dashboard·TUI): `Auth_gate.holds`(`lib/auth_gate.ml`). `Auth_gate.need_of` 가 경로마다 필요한 권한을 정하고 이 함수가 판정한다. 운영자 Keeper 읽기(`Server_auth_context.in_operator_keeper_pool`)도 이 함수로 `CanReadState` 를 본다.
-  - MCP 도구: `Auth.authorize_permission_for_role` 와 `Auth.authorize_tool_for_principal`(`lib/mcp_server_eio_execute.ml`, `lib/mcp_server_eio_protocol.ml`). 이 경로의 `Auth.request_principal` 은 `Auth_gate.authenticated` 에서 만든다(`Auth.request_principal_of_auth_gate`).
+  - MCP 도구: `Auth.authorize_permission_for_role` 와 `Auth.authorize_tool_for_principal`(`lib/mcp_server_eio_execute.ml`, `lib/mcp_server_eio_protocol.ml`). 이 경로의 `Request_principal.t` 는 `Auth_gate.authenticated` 를 담는다(`Request_principal.of_caller`).
   - 여러 계정 Dashboard binding: `Server_auth_context.multi_account_binding_active` 가 authz 상태에서 역할을 다시 정해 판정한다(machine stream, provider dispatch).
   - 놀이방 접속·갱신·행동: `Play_room_presence.permitted`(`lib/play/play_room_presence.ml`)가 `CanPlayMachine` 을 역할로 본다. 부르는 곳은 `Server_play_room_events.connect`·`renew`(SSE 클라이언트의 역할을 넘긴다)와 `Server_routes_http_routes_play_room.perform_http`(`~role`)다. Member 경로만 묶음과 닿는다. Player 에는 묶음을 붙이지 않는다.
 - 판정이 아닌 자리도 하나 있다. L1 보기 API 의 `held` 표시(`lib/auth/login_member_routes.ml`)는 권한마다 역할이 가졌는지를 보여 준다. L3 에서 이 표시도 같은 집합을 읽는다(§4).
@@ -116,7 +116,7 @@ end
 - Admin 에게는 붙이지 않는다. Admin 을 좁히고 싶으면 관리자를 거두고 Member 로 붙인다. 마지막 Admin 이 스스로 갇히는 길을 만들지 않으려는 것이다.
 - Player 는 권한이 `CanPlayMachine` 하나라 좁힐 것이 없다. 붙이기를 거절한다.
 - 붙인 뒤 역할이 바뀌면(운영자 결정, 12-06):
-  - 묶음은 저장된 역할이 Member 인 동안만 쓴다. `effective_tool_role` 이 PAT 때문에 Admin 을 Worker 로 내린 경우는 Member 로 세지 않는다.
+  - 묶음은 저장된 역할이 Member 인 동안만 쓴다. `Auth_gate.tool_role` 이 PAT 때문에 Admin 을 Worker 로 내린 경우는 Member 로 세지 않는다.
   - `grant-admin` 으로 올려도 붙이기는 그대로 남는다. Admin 인 동안에는 쓰지 않는다. 그래서 「읽기만」 묶음이 붙은 사람을 올려도 그 Admin 은 `CanAdmin` 을 잃지 않고, 스스로 묶음을 뗄 수 있다.
   - `revoke-admin` 으로 거두면 남아 있던 묶음을 다시 쓴다.
   - `grant-admin`·`revoke-admin` 은 묶음 기록을 쓰지 않는다. 역할 기록과 붙이기 기록이 각자 하나의 사실만 담는다.
@@ -125,7 +125,7 @@ end
 ### 2.3 계산
 
 - 도구 층: 저장된 역할이 Member 이고 묶음이 붙어 있으면 `허용 = permissions_for_role 역할 ∩ 묶음.permissions` 이다. 그 밖에는 지금과 같다(`permissions_for_role 역할`).
-  - 이 집합은 요청을 인증할 때 한 번 만든다. `Auth_gate.authenticated` 가 그 집합을 담고, `Auth.request_principal` 은 만들 때 옮겨 받는다. 호출마다 묶음을 찾지 않는다.
+  - 이 집합은 요청을 인증할 때 한 번 만든다. `Auth_gate.authenticated` 가 그 집합을 담고, `Request_principal.t` 가 그 값을 그대로 담는다. 호출마다 묶음을 찾지 않는다.
   - 만드는 함수는 하나다. authz 상태, principal, 저장된 역할을 받아 집합을 낸다. `multi_account_binding_active` 도 이 함수를 부른다.
   - §1.1 의 네 자리는 `has_permission 역할 권한` 대신 이 집합을 읽는다. 놀이방은 `role` 대신 인증한 사람의 집합을 받는다. 한 자리만 바꾸면 그 길만 좁혀진다. 예를 들어 MCP 만 바꾸면 「읽기만」 묶음이 붙은 사람이 Dashboard 에서 Task 를 그대로 만든다.
 - PAT 는 지금처럼 그 위에서 effect 로 한 번 더 좁힌다.

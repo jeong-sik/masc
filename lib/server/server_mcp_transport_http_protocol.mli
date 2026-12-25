@@ -44,8 +44,7 @@ type deps = Server_mcp_transport_http_types.deps = {
     unit -> (Server_mcp_transport_http_types.runtime, string) result;
   get_base_path : unit -> string;
   get_server_state : unit -> Mcp_server.server_state option;
-  principal : Auth.request_principal;
-  keeper_caller : Keeper_access.caller option;
+  principal : Request_principal.t;
 }
 (** Transparent alias of {!Server_mcp_transport_http_types.deps}.
     Re-declared here so runtime consumers see the record fields

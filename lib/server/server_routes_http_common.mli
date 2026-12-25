@@ -128,8 +128,7 @@ val handle_presence_events :
 (** {1 Misc helpers} *)
 
 val mcp_transport_http_deps :
-  admitted:Auth.request_principal ->
-  ?keeper_caller:Keeper_access.caller ->
+  caller:Auth_gate.authenticated ->
   ?handle_request_override:
     (profile:Server_mcp_transport_http.tool_profile ->
      default:(Mcp_request_body.t -> Yojson.Safe.t) ->
@@ -137,6 +136,6 @@ val mcp_transport_http_deps :
      Yojson.Safe.t) ->
   unit ->
   Server_mcp_transport_http.deps
-(** The transport dependencies for one request. [admitted] is the caller
+(** The transport dependencies for one request. [caller] is the one
     [Auth_gate] authenticated; the transport serves it without authenticating
     again. *)

@@ -72,7 +72,7 @@ let invoke_response ~config ~who ~name ~args =
     in
     match Server_auth_context.current () with
     | Some { Server_auth_context.caller; _ } ->
-      (match Server_auth_context.effective_tool_role caller with
+      (match Auth_gate.tool_role caller with
        | Masc_domain.Admin | Masc_domain.Player ->
          Machine_addon_host.call_shared_for_account_seat ~config ~who ~name ~arguments:args
        | Masc_domain.Worker -> call_as_actor ())

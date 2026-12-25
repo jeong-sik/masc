@@ -35,7 +35,8 @@ let write path content =
 
 let read_resource state uri =
   let params = `Assoc [ "uri", `String uri ] in
-  Lib.Mcp_server_eio_resource.handle_read_resource_eio state (`Int 1) (Some params)
+  Lib.Mcp_server_eio_resource.handle_read_resource_eio
+    ~sender:Masc_test_deps.operator_principal state (`Int 1) (Some params)
 ;;
 
 (* The handler answers either with contents or with a JSON-RPC error, so a

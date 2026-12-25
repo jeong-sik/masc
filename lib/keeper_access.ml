@@ -304,56 +304,6 @@ let judge_named_keeper ~caller ~scope ~allow_unregistered_for_admin ~keeper =
           judge ~state ~caller ~scope ~keeper))
 ;;
 
-let fallback_user_id =
-  match Authz_types.User_id.of_string "request-principal" with
-  | Ok id -> id
-  | Error (_ : Authz_id.error) -> assert false
-;;
-
-let fallback_session_id =
-  match Authz_types.Session_id.of_string "request-principal-session" with
-  | Ok id -> id
-  | Error (_ : Authz_id.error) -> assert false
-;;
-
-let fallback_pat_id =
-  match Authz_types.Pat_id.of_string "request-principal-pat" with
-  | Ok id -> id
-  | Error (_ : Authz_id.error) -> assert false
-;;
-
-let caller_of_request_principal (p : Auth.request_principal) =
-  let user_id =
-    match Authz_types.User_id.of_string p.Auth.agent_name with
-    | Ok id -> id
-    | Error (_ : Authz_id.error) -> fallback_user_id
-  in
-  let binding =
-    match p.Auth.pat_binding with
-    | Authz_types.Pat_binding.Not_pat ->
-      let sid =
-        match Authz_types.Session_id.of_string p.Auth.credential.Masc_domain.token with
-        | Ok id -> id
-        | Error (_ : Authz_id.error) -> fallback_session_id
-      in
-      Auth_gate.Session sid
-    | Authz_types.Pat_binding.Pat (_ : Authz_types.Pat_scope.t) ->
-      let pid =
-        match Authz_types.Pat_id.of_string p.Auth.credential.Masc_domain.token with
-        | Ok id -> id
-        | Error (_ : Authz_id.error) -> fallback_pat_id
-      in
-      Auth_gate.Pat pid
-  in
-  Caller
-    { Auth_gate.principal = Authz_types.Principal.Human user_id
-    ; binding
-    ; pat_binding = p.Auth.pat_binding
-    ; role = p.Auth.role
-    ; narrowing = p.Auth.narrowing
-    }
-;;
-
 let caller_of_keeper_turn keeper_name =
   match Runtime_account_access.keeper_access_environment () with
   | Runtime_account_access.Test_operator_access -> Operator_keeper_turn

@@ -91,15 +91,3 @@ module Keeper_id : sig
   val to_yojson : t -> Yojson.Safe.t
   val of_yojson : Yojson.Safe.t -> (t, string) result
 end
-
-(** Credential identifier — random UUIDv4. *)
-module Credential_id : sig
-  type t
-  val of_string : string -> t
-  val to_string : t -> string
-  val equal : t -> t -> bool
-  val pp : Format.formatter -> t -> unit
-  val generate : unit -> t
-  val to_yojson : t -> Yojson.Safe.t
-  val of_yojson : Yojson.Safe.t -> (t, string) result
-end

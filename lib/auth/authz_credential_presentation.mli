@@ -47,7 +47,7 @@ type t =
           refused until the layer that binds it to a session (plan C5). *)
   | Legacy_bearer
       (** Any other bearer, and the internal token header: the workspace
-          secret, an [agent_credential] token, or a Keeper internal token.
+          secret, an agent's bearer, or a Keeper internal token.
           Multi-account mode refuses them ([Legacy_credential_forbidden],
           design 5.3). *)
   | Query_credential  (** Multi-account mode reads no credential from a query string. *)

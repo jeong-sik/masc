@@ -53,21 +53,6 @@ let validate_origin ~request_authority (request : Httpun.Request.t) =
   | Malformed_origin ->
     false
 
-let binding_id_of_caller (caller : Auth_gate.authenticated) =
-  match caller.Auth_gate.binding with
-  | Auth_gate.Session id -> Authz_types.Session_id.to_string id
-  | Auth_gate.Pat id -> Authz_types.Pat_id.to_string id
-  | Auth_gate.Service_credential id -> Authz_types.Service_credential_id.to_string id
-  | Auth_gate.Player_credential id -> Authz_types.Player_credential_id.to_string id
-
-let principal_of_auth_gate_caller (caller : Auth_gate.authenticated) =
-  Auth.request_principal_of_auth_gate
-    ~agent_name:(Server_auth_context.actor_of_principal caller.Auth_gate.principal)
-    ~role:(Server_auth_context.effective_tool_role caller)
-    ~pat_binding:caller.Auth_gate.pat_binding
-    ~narrowing:caller.Auth_gate.narrowing
-    ~binding_id:(binding_id_of_caller caller)
-
 let mcp_profile_access = function
   | Server_mcp_transport_http.Full | Server_mcp_transport_http.Managed_agent ->
     Route_access.Read_auth
@@ -167,9 +152,9 @@ let reply_person_mcp (inst : Server_person_mcp.installation) reqd = function
           (Printexc.to_string exn);
         Http_reqd.report_exn reqd exn)
 
-(* [admitted] is the caller [Auth_gate] authenticated for this request; the
+(* [caller] is the one [Auth_gate] authenticated for this request; the
    transport serves it and does not authenticate again. *)
-let mcp_transport_http_deps ~admitted ?keeper_caller ?handle_request_override ()
+let mcp_transport_http_deps ~caller ?handle_request_override ()
     : Server_mcp_transport_http.deps =
   {
     get_origin =
@@ -207,17 +192,11 @@ let mcp_transport_http_deps ~admitted ?keeper_caller ?handle_request_override ()
                     ?mcp_session_id
                     ?otel_mcp_protocol_version
                     ?otel_transport_context
-                    ~principal ?keeper_caller:call_keeper_caller ?auth_token request_body =
-                  let effective_keeper_caller =
-                    match call_keeper_caller with
-                    | Some _ as c -> c
-                    | None -> keeper_caller
-                  in
+                    ~principal request_body =
                   Mcp_server_eio.handle_request ~clock ~sw ~profile
                     ?mcp_session_id ?otel_mcp_protocol_version
                     ?otel_transport_context
-                    ~sender:principal ?keeper_caller:effective_keeper_caller
-                    ?auth_token state request_body
+                    ~sender:principal state request_body
                 in
                 let handle_request =
                   match handle_request_override with
@@ -227,14 +206,13 @@ let mcp_transport_http_deps ~admitted ?keeper_caller ?handle_request_override ()
                         ?mcp_session_id
                         ?otel_mcp_protocol_version
                         ?otel_transport_context
-                        ~principal ?keeper_caller:call_keeper_caller ?auth_token request_body ->
+                        ~principal request_body ->
                       wrap
                         ~profile
                         ~default:(fun body ->
                           default_handle ~profile ?mcp_session_id
                             ?otel_mcp_protocol_version ?otel_transport_context
-                            ~principal ?keeper_caller:call_keeper_caller
-                            ?auth_token body)
+                            ~principal body)
                         request_body
                 in
                 Ok
@@ -254,8 +232,7 @@ let mcp_transport_http_deps ~admitted ?keeper_caller ?handle_request_override ()
         | Some state -> (Mcp_server.workspace_config state).base_path
         | None -> Server_mcp_transport_http.default_base_path ());
     get_server_state = current_server_state_opt;
-    principal = admitted;
-    keeper_caller;
+    principal = Request_principal.of_caller caller;
   }
 
 (* [may_read] judges the request this gate admitted again on every call
@@ -275,11 +252,9 @@ let with_multi_account_mcp_gate ~access request reqd ~on_authorized =
       (fun allowed authz_state admission ->
         match allowed with
         | Auth_gate.Authenticated caller ->
-          let principal = principal_of_auth_gate_caller caller in
-          let keeper_caller = Keeper_access.Caller caller in
           let may_read = Server_keeper_event_readers.may_read admission in
           Server_auth_context.with_caller ~caller ~state:authz_state (fun () ->
-            on_authorized ~principal ~keeper_caller ~may_read)
+            on_authorized ~caller ~may_read)
         | Auth_gate.Anonymous | Auth_gate.Judged_by_route ->
           Server_auth_context.respond
             reqd
@@ -291,8 +266,8 @@ let handle_get_mcp ?(profile = Server_mcp_transport_http.Full) ?sse_kind
     ~access:(mcp_profile_access profile)
     request
     reqd
-    ~on_authorized:(fun ~principal ~keeper_caller ~may_read ->
-      let deps = mcp_transport_http_deps ~admitted:principal ~keeper_caller () in
+    ~on_authorized:(fun ~caller ~may_read ->
+      let deps = mcp_transport_http_deps ~caller () in
       Server_mcp_transport_http.handle_get_mcp ~deps ~may_read ~profile ?sse_kind request reqd)
 
 let handle_unified_post_mcp
@@ -339,7 +314,7 @@ let handle_unified_post_mcp
              if not engine_ready then (
                match profile, person_installation with
                | Server_mcp_transport_http.Full, Some inst ->
-                 let principal = principal_of_auth_gate_caller caller in
+                 let principal = Request_principal.of_caller caller in
                  Http.Request.read_body_async_with_limit
                    reqd
                    ~max_bytes:Server_person_mcp.max_message_bytes
@@ -348,8 +323,7 @@ let handle_unified_post_mcp
                      let respond_startup_error ~status message =
                        let startup_deps =
                          mcp_transport_http_deps
-                           ~admitted:principal
-                           ~keeper_caller:(Keeper_access.Caller caller)
+                           ~caller
                            ()
                        in
                        let protocol_version =
@@ -406,8 +380,7 @@ let handle_unified_post_mcp
                           | Error failure ->
                             let startup_deps =
                               mcp_transport_http_deps
-                                ~admitted:principal
-                                ~keeper_caller:(Keeper_access.Caller caller)
+                                ~caller
                                 ()
                             in
                             let protocol_version =
@@ -466,7 +439,7 @@ let handle_unified_post_mcp
                               | None -> answer
                               | Some response_json ->
                                 Server_mcp_transport_http.remember_protocol_version_if_initialize_succeeded
-                                  ~owner:principal.Auth.agent_name
+                                  ~owner:principal.agent_name
                                   session_id
                                   ~request_body:body
                                   ~response_json;
@@ -512,7 +485,6 @@ let handle_unified_post_mcp
                  | Server_mcp_transport_http.Seat ), (Some _ | None) ->
                  Server_auth_gate_wrappers.respond_engine_starting reqd)
              else (
-               let principal = principal_of_auth_gate_caller caller in
                let handle_request_override ~profile:call_profile ~default request_body =
                  Server_auth_context.with_caller ~caller ~state:authz_state (fun () ->
                    match jsonrpc_call_of_body request_body with
@@ -546,8 +518,7 @@ let handle_unified_post_mcp
                in
                let deps =
                  mcp_transport_http_deps
-                   ~admitted:principal
-                   ~keeper_caller:(Keeper_access.Caller caller)
+                   ~caller
                    ~handle_request_override
                    ()
                in
@@ -578,8 +549,8 @@ let handle_delete_mcp ?(profile = Server_mcp_transport_http.Full) request reqd =
     ~access:(mcp_profile_access profile)
     request
     reqd
-    ~on_authorized:(fun ~principal ~keeper_caller ~may_read:(_ : Sse.About.t -> bool) ->
-      let deps = mcp_transport_http_deps ~admitted:principal ~keeper_caller () in
+    ~on_authorized:(fun ~caller ~may_read:(_ : Sse.About.t -> bool) ->
+      let deps = mcp_transport_http_deps ~caller () in
       Server_mcp_transport_http.handle_delete_mcp ~deps ~profile request reqd)
 
 let handle_ag_ui_events request reqd =
@@ -587,8 +558,8 @@ let handle_ag_ui_events request reqd =
     ~access:Route_access.Read_auth
     request
     reqd
-    ~on_authorized:(fun ~principal ~keeper_caller ~may_read ->
-      let deps = mcp_transport_http_deps ~admitted:principal ~keeper_caller () in
+    ~on_authorized:(fun ~caller ~may_read ->
+      let deps = mcp_transport_http_deps ~caller () in
       Server_mcp_transport_http.handle_ag_ui_events ~deps ~may_read request reqd)
 
 let handle_presence_events request reqd =
@@ -596,6 +567,6 @@ let handle_presence_events request reqd =
     ~access:Route_access.Read_auth
     request
     reqd
-    ~on_authorized:(fun ~principal ~keeper_caller ~may_read ->
-      let deps = mcp_transport_http_deps ~admitted:principal ~keeper_caller () in
+    ~on_authorized:(fun ~caller ~may_read ->
+      let deps = mcp_transport_http_deps ~caller () in
       Server_mcp_transport_http.handle_presence_events ~deps ~may_read request reqd)

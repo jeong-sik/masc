@@ -101,9 +101,7 @@ val handle_request :
   ?mcp_session_id:string ->
   ?otel_mcp_protocol_version:string ->
   ?otel_transport_context:Otel_dispatch_hook.transport_context ->
-  sender:Auth.request_principal ->
-  ?keeper_caller:Keeper_access.caller ->
-  ?auth_token:string ->
+  sender:Request_principal.t ->
   server_state ->
   Mcp_request_body.t ->
   Yojson.Safe.t
@@ -118,8 +116,7 @@ val execute_tool_eio :
   ?profile:tool_profile ->
   ?mcp_session_id:string ->
   ?invocation_ref:Tool_invocation_ref.t ->
-  bearer:Auth.request_principal ->
-  ?keeper_caller:Keeper_access.caller ->
+  bearer:Request_principal.t ->
   ?on_caller_resolved:(Mcp_server_eio_caller_identity.t -> unit) ->
   server_state ->
   name:string ->

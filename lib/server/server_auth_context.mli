@@ -42,11 +42,6 @@ val is_local_operator_session : state:Authz_state.t -> Auth_gate.authenticated -
     caller with too. *)
 val actor_of_principal : Authz_types.Principal.t -> string
 
-(** Effective role passed to downstream workspace tools/MCP dispatch:
-    downgrades Admin PATs to [Worker] so downstream role checks can never grant
-    [CanAdmin] to a PAT. *)
-val effective_tool_role : Auth_gate.authenticated -> Masc_domain.agent_role
-
 (** Engine names owned by this human, including when they are also an
     administrator. Excludes operator and shared-by-others Keepers. *)
 val owned_keeper_names : state:Authz_state.t -> Auth_gate.authenticated -> string list

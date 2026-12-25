@@ -24,47 +24,10 @@ module Method = Mcp_transport_protocol.Method
 
 let has_unique_jsonrpc_fields = Mcp_transport_protocol.has_unique_jsonrpc_fields
 
-(** {1 Authentication gate}
-
-    Every JSON-RPC method declares its requirement via {!Auth_requirement.t}.
-    The gate is the single enforcement point: handlers receive the raw bearer
-    token only after it has been verified against the workspace credential
-    store.  When authentication is disabled in the workspace config the gate
-    still runs, but it allows all requests so the behavior is controlled by
-    configuration rather than bypassed by code paths. *)
-
-module Auth_requirement = struct
-  type t =
-    | Public
-    | Requires_auth
-end
-
-(* The dispatcher's gate (RFC a-request-reads-its-bearer-once-at-the-door, D3).
-   [Auth_gate] admitted the caller before the request reached the
-   dispatcher, so every method passes: a public method with the request's
-   own token, and a method that requires auth with the principal's token and
-   the credential the gate's verdict names. *)
-let require_auth ~requirement ~(sender : Auth.request_principal) ?auth_token () =
-  match requirement with
-  | Auth_requirement.Public -> auth_token, None
-  | Auth_requirement.Requires_auth -> Some sender.Auth.token, Some sender.Auth.credential
-;;
-
 (* A protocol task belongs to the workspace and the agent the gate admitted;
    another bearer's poll answers as if the id was never issued. *)
-let mcp_task_owner ~base_path (sender : Auth.request_principal) =
-  { Mcp_task_store.workspace = base_path; agent_name = sender.Auth.agent_name }
-
-let with_required_auth ~requirement ~sender ?auth_token f =
-  f (fst (require_auth ~requirement ~sender ?auth_token ()))
-;;
-
-(* The credential the gate verified, [None] for a public method. A handler
-   that needs the caller's name reads it here; the bearer is a secret and
-   never names anyone. *)
-let with_required_credential ~requirement ~sender ?auth_token f =
-  f (snd (require_auth ~requirement ~sender ?auth_token ()))
-;;
+let mcp_task_owner ~base_path (sender : Request_principal.t) =
+  { Mcp_task_store.workspace = base_path; agent_name = sender.agent_name }
 
 let unavailable_tool_message name =
   Printf.sprintf "Tool '%s' is not available on this MCP endpoint." name
@@ -318,10 +281,10 @@ let profile_instructions = function
 
 (* The seat door answers only what a player needs: the handshake (initialize,
    or server/discover on the stateless protocol), ping, its tool list and its
-   tool calls. The other methods here admit any valid credential
-   (Requires_auth), and a seat's credential is an invitee's, so they are not
-   reachable through it. A method not named here is refused on this
-   door, so a method added to the dispatcher stays off the seat until named. *)
+   tool calls. The other methods here admit any valid credential, and a seat's
+   credential is an invitee's, so they are not reachable through it. A method
+   not named here is refused on this door, so a method added to the dispatcher
+   stays off the seat until named. *)
 let method_allowed_in_profile profile method_ =
   match profile with
   | Full | Managed_agent | Operator_remote -> true
@@ -367,19 +330,13 @@ let public_tool_help_schemas () = Config.visible_tool_schemas ()
 
 (* Which Add-on tools this caller may see and call
    (RFC a-request-reads-its-bearer-once-at-the-door, step 3b). The caller
-   [Auth_gate] admitted brings its credential and role, so the listing reads
+   [Auth_gate] admitted brings its name and role, so the listing reads
    neither again. *)
-let addon_exports_for_request ~profile ~(bearer : Auth.request_principal) state =
+let addon_exports_for_request ~profile ~(bearer : Request_principal.t) state =
   let config = Mcp_server.workspace_config state in
   let reserved = List.map (fun (schema : Masc_domain.tool_schema) -> schema.name)
       Config.raw_all_tool_schemas in
-  let permitted
-      ~agent_name
-      ~principal
-      ~role
-      ?(pat_binding = Authz_types.Pat_binding.Not_pat)
-      ?(narrowing = Auth.Unnarrowed)
-      access =
+  let permitted ~principal access =
       let reading = Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved in
       (* One role and permission-set narrowing, from the gate, answer every name below. *)
       (* Retained tool metadata owns known permissions even when execution is
@@ -396,7 +353,11 @@ let addon_exports_for_request ~profile ~(bearer : Auth.request_principal) state 
         profile_permits
         && Result.is_ok
              (Auth.authorize_tool_for_principal
-                ~agent_name ~role ~pat_binding ~narrowing ~tool_name:permission_tool) in
+                ~agent_name:bearer.agent_name
+                ~role:bearer.role
+                ~pat_binding:bearer.caller.pat_binding
+                ~narrowing:bearer.caller.narrowing
+                ~tool_name:permission_tool) in
       let exports = List.filter (fun (export : Lane_addon_exports.tool_export) ->
         permits export.tool.name) reading.exports in
       (* An installation that cannot serve keeps only the tools this caller
@@ -409,26 +370,24 @@ let addon_exports_for_request ~profile ~(bearer : Auth.request_principal) state 
         permits conflict.name) reading.conflicts in
       access, principal, reserved,
       ({ exports; conflicts; unready } : Lane_addon_exports.export_snapshot) in
-  let credentialed (credential : Masc_domain.agent_credential) ~role ~pat_binding ~narrowing =
-    let access = match credential.role with
+  let admitted () =
+    let access = match bearer.role with
       | Masc_domain.Admin -> Lane_addon_sources.Operator_configuration
       | Masc_domain.Worker ->
-          (match Keeper_meta_store.read_meta_resolved config credential.agent_name with
+          (match Keeper_meta_store.read_meta_resolved config bearer.agent_name with
            | Ok (Some (keeper, _)) -> Lane_addon_sources.Keeper keeper
            | Ok None | Error _ -> Lane_addon_sources.Unauthenticated)
       | Masc_domain.Player -> Lane_addon_sources.Unauthenticated in
     let principal = match access with
       | Lane_addon_sources.Keeper keeper -> Lane_addon_call_context.Keeper keeper
       | Operator_configuration | Unauthenticated ->
-          Lane_addon_call_context.Authenticated_agent credential.agent_name in
-    permitted ~agent_name:credential.agent_name ~principal ~role ~pat_binding ~narrowing access in
+          Lane_addon_call_context.Authenticated_agent bearer.agent_name in
+    permitted ~principal access in
   match profile with
   | Managed_agent | Operator_remote ->
       (Lane_addon_sources.Unauthenticated, Lane_addon_call_context.Anonymous, reserved,
         ({ exports = []; conflicts = []; unready = [] } : Lane_addon_exports.export_snapshot))
-  | Full | Seat ->
-      let { Auth.credential; role; pat_binding; narrowing; _ } = bearer in
-      credentialed credential ~role ~pat_binding ~narrowing
+  | Full | Seat -> admitted ()
 ;;
 
 (* The worker SDK still models 2025 tool execution hints and a legacy [icon].
@@ -450,8 +409,7 @@ let handle_list_tools_eio
       ?(include_hidden = false)
       ?(include_usage = false)
       ?cursor
-      ?agent_id
-      ~bearer
+      ~(bearer : Request_principal.t)
       state
       id
   =
@@ -480,18 +438,14 @@ let handle_list_tools_eio
       | Some wanted -> List.filter (fun (name, _) -> List.mem name wanted))
     |> List.sort (fun (a, _) (b, _) -> String.compare a b)
   in
-  (match agent_id with
-   | Some aid ->
-     let tool_names = List.map fst tools in
-     let profile_str = Mcp_server_eio_types.tool_profile_to_string profile in
-     ignore
-       (Tool_assignment_telemetry.emit_assigned
-          ~agent_id:aid
-          ~profile:profile_str
-          ~tool_list:tool_names
-          ~reason:"mcp tools/list response"
-          ())
-   | None -> ());
+  (* The same name tools/call looks the assignment up by. *)
+  ignore
+    (Tool_assignment_telemetry.emit_assigned
+       ~agent_id:bearer.agent_name
+       ~profile:(Mcp_server_eio_types.tool_profile_to_string profile)
+       ~tool_list:(List.map fst tools)
+       ~reason:"mcp tools/list response"
+       ());
   let total_count = List.length tools in
   match TP.page_items_with_cursor ~kind:"tools" tools cursor with
   | Error msg -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params msg
@@ -728,19 +682,6 @@ let mcp_tool_call_log_details ?outcome ~phase ~profile ~tool_name ~id ?mcp_sessi
      | None -> [])
 ;;
 
-(* Who reads a resource: the caller [Auth_gate] admitted, by its role. *)
-let resource_caller_for (sender : Auth.request_principal)
-  : Mcp_server_eio_resource.resource_caller
-  =
-  match sender.Auth.role with
-  | Masc_domain.Admin -> Mcp_server_eio_resource.Operator_admin
-  | Masc_domain.Worker | Masc_domain.Player ->
-    Mcp_server_eio_resource.Authenticated_reader
-      { agent_name = sender.Auth.agent_name
-      ; board_reader = Masc_board_handlers.Board_access.named sender.Auth.agent_name
-      }
-;;
-
 let request_protocol_error_response = Mcp_request_admission.protocol_error
 
 (* Run one [tools/call]. A client that declared the task extension on this
@@ -786,15 +727,10 @@ let handle_request
       ?mcp_session_id
       ?otel_mcp_protocol_version
       ?otel_transport_context
-      ~sender
-      ?keeper_caller
-      ?auth_token
+      ~(sender : Request_principal.t)
       state
       request_body
   =
-  (* Every method below asks the gate with this request's [sender]. *)
-  let with_required_auth = with_required_auth ~sender in
-  let with_required_credential = with_required_credential ~sender in
   try
     match
       Mcp_request_admission.admit
@@ -810,168 +746,101 @@ let handle_request
       (try
               match req.method_ with
               | "server/discover" ->
-                with_required_auth
-                  ~requirement:Auth_requirement.Public
-                  ?auth_token
-                  (fun _auth_token -> handle_server_discover_eio ~profile id)
+                handle_server_discover_eio ~profile id
               | "initialize" ->
-                with_required_auth
-                  ~requirement:Auth_requirement.Public
-                  ?auth_token
-                  (fun _auth_token -> handle_initialize_eio ~profile id req.params)
+                handle_initialize_eio ~profile id req.params
               | "ping" ->
-                with_required_auth
-                  ~requirement:Auth_requirement.Public
-                  ?auth_token
-                  (fun _auth_token ->
-                    let valid_params =
-                      match req.params with
-                      | None -> true
-                      | Some (`Assoc fields) ->
-                        (match List.filter_map
-                                 (fun (key, value) -> if String.equal key "_meta" then Some value else None)
-                                 fields with
-                         | [] -> true
-                         | [ `Assoc meta ] ->
-                           (match List.filter_map
-                                    (fun (key, value) -> if String.equal key "progressToken" then Some value else None)
-                                    meta with
-                            | [] | [ `String _ ] | [ `Int _ ] | [ `Intlit _ ] -> true
-                            | [ `Float value ] -> Float.is_finite value && Float.floor value = value
-                            | _ -> false)
-                         | _ -> false)
-                      | Some _ -> false
-                    in
-                    if valid_params then
-                      `Assoc [ "jsonrpc", `String "2.0"; "id", id; "result", `Assoc [] ]
-                    else
-                      Mcp_error_code.response ~id Mcp_error_code.Invalid_params
-                        "Ping params or progress metadata are invalid")
+                let valid_params =
+                  match req.params with
+                  | None -> true
+                  | Some (`Assoc fields) ->
+                    (match List.filter_map
+                             (fun (key, value) -> if String.equal key "_meta" then Some value else None)
+                             fields with
+                     | [] -> true
+                     | [ `Assoc meta ] ->
+                       (match List.filter_map
+                                (fun (key, value) -> if String.equal key "progressToken" then Some value else None)
+                                meta with
+                        | [] | [ `String _ ] | [ `Int _ ] | [ `Intlit _ ] -> true
+                        | [ `Float value ] -> Float.is_finite value && Float.floor value = value
+                        | _ -> false)
+                     | _ -> false)
+                  | Some _ -> false
+                in
+                if valid_params then
+                  `Assoc [ "jsonrpc", `String "2.0"; "id", id; "result", `Assoc [] ]
+                else
+                  Mcp_error_code.response ~id Mcp_error_code.Invalid_params
+                    "Ping params or progress metadata are invalid"
               | "notifications/initialized" ->
-                with_required_auth
-                  ~requirement:Auth_requirement.Public
-                  ?auth_token
-                  (fun _auth_token -> make_response ~id `Null)
+                make_response ~id `Null
               | "resources/list" ->
-                with_required_auth
-                  ~requirement:Auth_requirement.Requires_auth
-                  ?auth_token
-                  (fun _auth_token ->
-                     match TP.parse_cursor_only_params req.params with
-                     | Error msg -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params msg
-                     | Ok { cursor } ->
-                       handle_list_resources_eio ~base_path id cursor)
+                (match TP.parse_cursor_only_params req.params with
+                 | Error msg -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params msg
+                 | Ok { cursor } ->
+                   handle_list_resources_eio ~base_path id cursor)
               | "resources/read" ->
-                with_required_auth
-                  ~requirement:Auth_requirement.Requires_auth
-                  ?auth_token
-                  (fun _auth_token ->
-                     let caller = resource_caller_for sender in
-                     let effective_keeper_caller =
-                       match keeper_caller with
-                       | Some c -> c
-                       | None -> Keeper_access.caller_of_request_principal sender
-                     in
-                     handle_read_resource_eio
-                       ?caller:(Some caller)
-                       ?keeper_caller:(Some effective_keeper_caller)
-                       state id req.params)
+                handle_read_resource_eio ~sender state id req.params
               | "resources/templates/list" ->
-                with_required_auth
-                  ~requirement:Auth_requirement.Requires_auth
-                  ?auth_token
-                  (fun _auth_token ->
-                     match TP.parse_cursor_only_params req.params with
-                     | Error msg -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params msg
-                     | Ok { cursor } -> handle_list_resource_templates_eio id cursor)
+                (match TP.parse_cursor_only_params req.params with
+                 | Error msg -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params msg
+                 | Ok { cursor } -> handle_list_resource_templates_eio id cursor)
               | "subscriptions/listen" ->
-                with_required_auth
-                  ~requirement:Auth_requirement.Requires_auth
-                  ?auth_token
-                  (fun _auth_token ->
-                     match Mcp_transport_protocol.validate_subscription_filter_params req.params with
-                     | Error message ->
-                       Mcp_error_code.response ~id Mcp_error_code.Invalid_params message
-                     | Ok _filter ->
-                       (* The transport opens the long-lived stream only after
-                          this common admission succeeds. *)
-                       make_response
-                         ~id
-                         (`Assoc
-                           [ ( "_meta"
-                             , `Assoc
-                                 [ ( Mcp_transport_protocol
-                                     .subscription_id_meta_key
-                                   , id )
-                                 ] )
-                           ]))
+                (match Mcp_transport_protocol.validate_subscription_filter_params req.params with
+                 | Error message ->
+                   Mcp_error_code.response ~id Mcp_error_code.Invalid_params message
+                 | Ok _filter ->
+                   (* The transport opens the long-lived stream only after
+                      this common admission succeeds. *)
+                   make_response
+                     ~id
+                     (`Assoc
+                       [ ( "_meta"
+                         , `Assoc
+                             [ ( Mcp_transport_protocol
+                                 .subscription_id_meta_key
+                               , id )
+                             ] )
+                       ]))
               | "resources/subscribe" ->
-                with_required_auth
-                  ~requirement:Auth_requirement.Requires_auth
-                  ?auth_token
-                  (fun _auth_token ->
-                     handle_resources_subscribe_eio id ?mcp_session_id req.params)
+                handle_resources_subscribe_eio id ?mcp_session_id req.params
               | "resources/unsubscribe" ->
-                with_required_auth
-                  ~requirement:Auth_requirement.Requires_auth
-                  ?auth_token
-                  (fun _auth_token ->
-                     handle_resources_unsubscribe_eio id ?mcp_session_id req.params)
+                handle_resources_unsubscribe_eio id ?mcp_session_id req.params
               | "prompts/list" ->
-                with_required_auth
-                  ~requirement:Auth_requirement.Requires_auth
-                  ?auth_token
-                  (fun _auth_token ->
-                     match TP.parse_cursor_only_params req.params with
-                     | Error msg -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params msg
-                     | Ok { cursor } -> handle_list_prompts_eio id cursor)
+                (match TP.parse_cursor_only_params req.params with
+                 | Error msg -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params msg
+                 | Ok { cursor } -> handle_list_prompts_eio id cursor)
               | "prompts/get" ->
-                with_required_auth
-                  ~requirement:Auth_requirement.Requires_auth
-                  ?auth_token
-                  (fun _auth_token -> handle_get_prompt_eio state id req.params)
+                handle_get_prompt_eio state id req.params
               | "tools/list" ->
-                with_required_credential
-                  ~requirement:Auth_requirement.Requires_auth
-                  ?auth_token
-                  (fun credential ->
-                     match TP.requested_tool_list_params req.params with
-                     | Error msg -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params msg
-                     | Ok { include_usage = true; _ } when profile = Seat ->
-                       (* Usage telemetry counts every agent's calls and names
-                          the host path it is read from. *)
-                       Mcp_error_code.response
-                         ~id
-                         Mcp_error_code.Invalid_params
-                         "include_usage is not available on the seat endpoint"
-                     | Ok { names; include_hidden; include_usage; cursor }
-                       ->
-                       let list_profile =
-                         match profile with
-                         | Managed_agent | Operator_remote | Seat -> profile
-                         | Full -> Full
-                       in
-                       handle_list_tools_eio
-                         ~profile:list_profile
-                         ~bearer:sender
-                         ?names
-                         ~include_hidden
-                         ~include_usage
-                         ?cursor
-                         (* The same name tools/call looks the assignment
-                            up by. *)
-                         ?agent_id:
-                           (Option.map
-                              (fun (credential : Masc_domain.agent_credential) ->
-                                 credential.agent_name)
-                              credential)
-                         state
-                         id)
+                (match TP.requested_tool_list_params req.params with
+                 | Error msg -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params msg
+                 | Ok { include_usage = true; _ } when profile = Seat ->
+                   (* Usage telemetry counts every agent's calls and names
+                      the host path it is read from. *)
+                   Mcp_error_code.response
+                     ~id
+                     Mcp_error_code.Invalid_params
+                     "include_usage is not available on the seat endpoint"
+                 | Ok { names; include_hidden; include_usage; cursor }
+                   ->
+                   let list_profile =
+                     match profile with
+                     | Managed_agent | Operator_remote | Seat -> profile
+                     | Full -> Full
+                   in
+                   handle_list_tools_eio
+                     ~profile:list_profile
+                     ~bearer:sender
+                     ?names
+                     ~include_hidden
+                     ~include_usage
+                     ?cursor
+                     state
+                     id)
               | "tools/call" ->
-                let handle_tools_call ~sw auth_token =
-                  let operation_start_time = Eio.Time.now clock in
-                  (* The executor takes the caller the gate admitted. *)
-                  let bearer = sender in
+                let operation_start_time = Eio.Time.now clock in
                 let otel_context =
                   otel_tool_request_context
                     ~id
@@ -1019,7 +888,7 @@ let handle_request
                         if Config.is_raw_tool_name name then None, None
                         else
                           let access, principal, reserved, (reading : Lane_addon_exports.export_snapshot) =
-                            addon_exports_for_request ~profile:call_profile ~bearer state in
+                            addon_exports_for_request ~profile:call_profile ~bearer:sender state in
                           Option.map (fun export -> access, principal, reserved, export)
                             (List.find_opt (fun (export : Lane_addon_exports.tool_export) ->
                               String.equal export.tool.name name) reading.exports),
@@ -1041,7 +910,7 @@ let handle_request
                       | Some (access, principal, reserved, export), _ ->
                           let wire_result = ref None in
                           let execute ~sw:_ ~clock:_ ~workspace_scope ?profile:_ ?mcp_session_id
-                              ?invocation_ref:_ ~bearer ?keeper_caller:_ ?on_caller_resolved state ~name ~arguments =
+                              ?invocation_ref:_ ~bearer ?on_caller_resolved state ~name ~arguments =
                             let config = workspace_scope.Mcp_server.config in
                             let identity = Client_registry_eio.get_or_create_identity ?mcp_session_id arguments in
                             let caller = Mcp_server_eio_caller_identity.resolve ~config ~tool_name:name ~arguments
@@ -1084,7 +953,7 @@ let handle_request
                             Mcp_server_eio_call_tool.handle_call_tool_eio
                               ~execute_tool_eio:execute ~maybe_emit_resource_notifications
                               ~broadcast_tools_list_changed ~wire_result:(fun () -> !wire_result)
-                              ~protocol ~sw ~clock ~profile:call_profile ?mcp_session_id ~bearer
+                              ~protocol ~sw ~clock ~profile:call_profile ?mcp_session_id ~bearer:sender
                               state id call)
                       | None, None ->
                       if
@@ -1103,21 +972,20 @@ let handle_request
                           | Mcp_transport_protocol.Stateless_protocol _ -> true
                           | Mcp_transport_protocol.Legacy_protocol -> false
                         in
-                        let { Auth.agent_name = audit_agent; role; pat_binding; narrowing; credential; _ } =
-                          sender
-                        in
                         let elicitation_owner, authorization =
                           if stateless && Mcp_elicitation.needs_confirmation name
                           then
                             ( Some (Mcp_elicitation.owner
                                 ~workspace:base_path
                                 ~profile:(Mcp_server_eio_types.tool_profile_to_string call_profile)
-                                ~agent_name:audit_agent
+                                ~agent_name:sender.agent_name
                                 (* The id of the session, PAT or service
                                    credential the gate admitted. *)
-                                ~credential:credential.Masc_domain.token)
+                                ~credential:(Request_principal.credential_id sender))
                             , Auth.authorize_tool_for_principal
-                                ~agent_name:audit_agent ~role ~pat_binding ~narrowing
+                                ~agent_name:sender.agent_name ~role:sender.role
+                                ~pat_binding:sender.caller.pat_binding
+                                ~narrowing:sender.caller.narrowing
                                 ~tool_name:name )
                           else None, Ok ()
                         in
@@ -1139,7 +1007,7 @@ let handle_request
                         let audit_elicitation ~action ~outcome ~state_id =
                           Audit_log.log_action
                             (Mcp_server.workspace_config state)
-                            ~agent_id:audit_agent
+                            ~agent_id:sender.agent_name
                             ~action:(Audit_log.Custom action)
                             ~details:
                               (`Assoc
@@ -1184,8 +1052,7 @@ let handle_request
                                    ~profile
                                    ~protocol
                                    ?mcp_session_id
-                                   ~bearer
-                                   ?keeper_caller
+                                   ~bearer:sender
                                    state
                                    id
                                    call)
@@ -1314,66 +1181,32 @@ let handle_request
 	                        (Printf.sprintf
 	                           "managed agent tool translation failed: %s"
 	                           reason)))
-                in
-                with_required_auth
-                  ~requirement:Auth_requirement.Requires_auth
-                  ?auth_token
-                  (handle_tools_call ~sw)
-              | method_ when Mcp_sdk_adapter_masc.handles_method method_ ->
-                with_required_auth
-                  ~requirement:Auth_requirement.Requires_auth
-                  ?auth_token
-                  (fun _auth_token ->
-                     match
-                       Mcp_sdk_adapter_masc.dispatch_request
-                         ~handle_call_tool_eio
-                         ~state
-                         ~profile
-                         ~sw
-                         ~clock
-                         ?mcp_session_id
-                         json
-                     with
-                     | Some response -> response
-                     | None -> `Null)
               | ("tasks/get" | "tasks/update" | "tasks/cancel") as method_name ->
-                with_required_auth
-                  ~requirement:Auth_requirement.Requires_auth
-                  ?auth_token
-                  (fun _auth_token ->
-                     match Mcp_task_methods.method_of_string method_name with
-                     | None ->
-                       Mcp_error_code.response ~id Mcp_error_code.Method_not_found
-                         ("Method not found: " ^ method_name)
-                     | Some task_method ->
-                       Mcp_task_methods.handle
-                         ~base_path
-                         ~owner:(mcp_task_owner ~base_path sender)
-                         ~now:Masc_domain.now_iso
-                         ~id
-                         task_method
-                         req.params)
+                (match Mcp_task_methods.method_of_string method_name with
+                 | None ->
+                   Mcp_error_code.response ~id Mcp_error_code.Method_not_found
+                     ("Method not found: " ^ method_name)
+                 | Some task_method ->
+                   Mcp_task_methods.handle
+                     ~base_path
+                     ~owner:(mcp_task_owner ~base_path sender)
+                     ~now:Masc_domain.now_iso
+                     ~id
+                     task_method
+                     req.params)
               | ("skills/list" | "skills/get") as method_name ->
-                with_required_auth
-                  ~requirement:Auth_requirement.Requires_auth
-                  ?auth_token
-                  (fun _auth_token ->
-                     match Mcp_skill_methods.method_of_string method_name with
-                     | None ->
-                       Mcp_error_code.response ~id Mcp_error_code.Method_not_found
-                         ("Method not found: " ^ method_name)
-                     | Some skill_method ->
-                       Mcp_skill_methods.handle ~base_path ~id skill_method
-                         req.params)
+                (match Mcp_skill_methods.method_of_string method_name with
+                 | None ->
+                   Mcp_error_code.response ~id Mcp_error_code.Method_not_found
+                     ("Method not found: " ^ method_name)
+                 | Some skill_method ->
+                   Mcp_skill_methods.handle ~base_path ~id skill_method
+                     req.params)
               | method_ ->
-                with_required_auth
-                  ~requirement:Auth_requirement.Public
-                  ?auth_token
-                  (fun _auth_token ->
-                     Mcp_error_code.response
-                       ~id
-                       Mcp_error_code.Method_not_found
-                       ("Method not found: " ^ method_))
+                Mcp_error_code.response
+                  ~id
+                  Mcp_error_code.Method_not_found
+                  ("Method not found: " ^ method_)
             with
             | Workspace.Not_initialized ->
               Mcp_error_code.response

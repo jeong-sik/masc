@@ -428,10 +428,10 @@ let check_sse_connect_guard session_id =
   check_connect_guard_at ~now:(Time_compat.now ()) (Connect_guard_key.Session session_id)
 
 let check_standalone_observer_connect_guard_at ~now ~observer_instance_id
-    ~(credential : Masc_domain.agent_credential) =
+    ~(principal : Request_principal.t) =
   check_connect_guard_at ~now
     (Connect_guard_key.Standalone_observer
-       { instance_id = observer_instance_id; agent_name = credential.agent_name })
+       { instance_id = observer_instance_id; agent_name = principal.agent_name })
 
-let check_standalone_observer_connect_guard ~observer_instance_id ~credential =
-  check_standalone_observer_connect_guard_at ~now:(Time_compat.now ()) ~observer_instance_id ~credential
+let check_standalone_observer_connect_guard ~observer_instance_id ~principal =
+  check_standalone_observer_connect_guard_at ~now:(Time_compat.now ()) ~observer_instance_id ~principal

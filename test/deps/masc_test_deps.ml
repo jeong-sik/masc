@@ -757,46 +757,49 @@ let ensure_rng_initialized () =
     Mirage_crypto_rng_unix.use_default ()
 
 
-(** The principal [Auth_gate] admits for [agent_name] holding [role], built
-    the way the gate builds every MCP principal. A test names the caller it
-    means; no token is minted or read. [binding_id] is the session, PAT or
-    service credential it came with. *)
-let gate_principal ?(role = Masc_domain.Worker)
-    ?(pat_binding = Authz_types.Pat_binding.Not_pat) ?binding_id agent_name =
+(** The caller [Auth_gate] admits for the person [agent_name] holding [role] (a
+    Worker unless named), built the way the gate builds one. A test names the
+    caller it means; no token is minted or read. [binding_id] is the session or
+    PAT it came with. *)
+let gate_caller ?(role = Masc_domain.Worker)
+    ?(pat_binding = Authz_types.Pat_binding.Not_pat)
+    ?(narrowing = Auth.Unnarrowed) ?binding_id agent_name
+  : Masc.Auth_gate.authenticated =
+  let id label = function
+    | Ok id -> id
+    | Error err -> failwith (label ^ ": " ^ Authz_id.error_to_string err)
+  in
   let binding_id =
     Option.value binding_id ~default:("test-binding:" ^ agent_name)
   in
-  Auth.request_principal_of_auth_gate ~agent_name ~role ~pat_binding
-    ~narrowing:Auth.Unnarrowed ~binding_id
+  { Masc.Auth_gate.principal =
+      Authz_types.Principal.Human
+        (id "user id" (Authz_types.User_id.of_string agent_name))
+  ; binding =
+      (match pat_binding with
+       | Authz_types.Pat_binding.Not_pat ->
+         Masc.Auth_gate.Session
+           (id "session id" (Authz_types.Session_id.of_string binding_id))
+       | Authz_types.Pat_binding.Pat (_ : Authz_types.Pat_scope.t) ->
+         Masc.Auth_gate.Pat (id "PAT id" (Authz_types.Pat_id.of_string binding_id)))
+  ; pat_binding
+  ; role
+  ; narrowing
+  }
 
-(** The credential the gate admits for [agent_name] holding [role] (a Worker
-    unless named), as the transport hands it to {!Masc.Sse.register}. *)
-let sse_credential ?(role = Masc_domain.Worker) agent_name =
-  (gate_principal ~role agent_name).Auth.credential
-
-(** An Admin the gate admitted, for a test that does not care who calls:
-    Admin holds every permission. *)
-let operator_principal = gate_principal ~role:Masc_domain.Admin "test-operator"
+(** {!gate_caller} as the transport and the dispatcher take it. *)
+let gate_principal ?role ?pat_binding ?narrowing ?binding_id agent_name =
+  Masc.Request_principal.of_caller
+    (gate_caller ?role ?pat_binding ?narrowing ?binding_id agent_name)
 
 (** The caller the gate admits for an operator's browser session: an Admin,
     not a PAT, with no permission set narrowing it, so it holds [CanAdmin].
     A GraphQL request names its caller; a test that does not test who calls
     names this one. *)
-let operator_caller () : Masc.Auth_gate.authenticated =
-  let id label = function
-    | Ok id -> id
-    | Error err -> failwith (label ^ ": " ^ Authz_id.error_to_string err)
-  in
-  { Masc.Auth_gate.principal =
-      Authz_types.Principal.Human
-        (id "user id" (Authz_types.User_id.of_string "test-operator"))
-  ; binding =
-      Masc.Auth_gate.Session
-        (id "session id" (Authz_types.Session_id.of_string "test-operator-session"))
-  ; pat_binding = Authz_types.Pat_binding.Not_pat
-  ; role = Masc_domain.Admin
-  ; narrowing = Auth.Unnarrowed
-  }
+let operator_caller () = gate_caller ~role:Masc_domain.Admin "test-operator"
+
+(** {!operator_caller} for an MCP request. *)
+let operator_principal = Masc.Request_principal.of_caller (operator_caller ())
 
 (* Which sandbox a fixture's keeper runs in.
 

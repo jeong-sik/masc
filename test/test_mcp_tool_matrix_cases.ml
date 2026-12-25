@@ -49,7 +49,6 @@ type fixture = {
   base_path : string;
   sid : string;
   agent_name : string;
-  auth_token : string;
   clock : float Eio.Time.clock_ty Eio.Resource.t;
   sw : Eio.Switch.t;
   state : Mcp_eio.server_state;
@@ -356,15 +355,11 @@ let make_fixture sw ~proc_mgr ~fs ~net ~mono_clock clock ~base_path init_mode =
   | Error err ->
       failwith (Masc.Server_startup_state.state_ready_error_to_string err));
   seed_keeper_config base_path tool_matrix_agent_name;
-  (* The bearer the matrix's requests carry. [Auth_gate] admitted the
-     matrix agent as an Admin for it before the dispatcher runs. *)
-  let auth_token = Auth.generate_token () in
   let fixture =
     {
       base_path;
       sid = "mcp-tool-matrix";
       agent_name = tool_matrix_agent_name;
-      auth_token;
       clock;
       sw;
       state;
@@ -999,8 +994,7 @@ let call_tool_json fixture (schema : Masc_domain.tool_schema) arguments =
   in
   Mcp_eio.handle_request ~clock:fixture.clock ~sw:fixture.sw
     ~mcp_session_id:fixture.sid
-    ~sender:matrix_principal
-    ~auth_token:fixture.auth_token fixture.state
+    ~sender:matrix_principal fixture.state
     (Mcp_request_body.parse request)
 
 let run_case sw ~proc_mgr ~fs ~net ~mono_clock clock

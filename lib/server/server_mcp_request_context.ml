@@ -1,19 +1,18 @@
 type t = {
   session_id : string;
   session_was_provided : bool;
-  auth_token : string option;
   protocol_version : string;
   origin : string;
   base_path : string;
 }
 
-let make ~session_id_opt ~generated_session_id ~auth_token ~protocol_version
-    ~origin ~base_path =
+let make ~session_id_opt ~generated_session_id ~protocol_version ~origin
+    ~base_path =
   let session_was_provided = Option.is_some session_id_opt in
   (* NDT-OK: HTTP ingress supplies [generated_session_id] only when the client
      omitted Mcp-Session-Id; persisted state still records the resolved value. *)
   let session_id = Option.value ~default:generated_session_id session_id_opt in
-  { session_id; session_was_provided; auth_token; protocol_version; origin; base_path }
+  { session_id; session_was_provided; protocol_version; origin; base_path }
 
 type post_body_decision = {
   body : Mcp_request_body.t;

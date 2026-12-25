@@ -87,39 +87,6 @@ let authorize_permission_for_role
             }))
 ;;
 
-(* Who a request is: the caller [Auth_gate] admitted, as the MCP transport
-   and the dispatcher read it (RFC-a-request-reads-its-bearer-once-at-the-door).
-   The type is private, so a value always stands for an admission the gate
-   made. [credential] is the agent credential the gate's verdict names.
-   [token] stays empty: the gate does not hand the raw bearer on. *)
-type request_principal =
-  { agent_name : string
-  ; role : agent_role
-  ; pat_binding : Authz_types.Pat_binding.t
-  ; narrowing : permission_narrowing
-  ; credential : agent_credential
-  ; token : string
-  }
-
-let request_principal_of_auth_gate
-    ~agent_name
-    ~role
-    ~pat_binding
-    ~narrowing
-    ~binding_id =
-  let credential =
-    { id = None
-    ; agent_id = None
-    ; agent_name
-    ; token = binding_id
-    ; role
-    ; created_at = ""
-    ; expires_at = None
-    }
-  in
-  { agent_name; role; pat_binding; narrowing; credential; token = "" }
-;;
-
 let pat_effect_of_permission : permission -> Authz_types.Effect.t option = function
   | CanReadState -> Some Authz_types.Effect.Read_state
   | CanAddTask

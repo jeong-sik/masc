@@ -43,13 +43,13 @@ let may_read reader about =
 
 let calls readers = List.fold_left (fun total reader -> total + Atomic.get reader.calls) 0 readers
 
-let register_exn ~credential ~kind ~may_read session_id =
+let register_exn ~principal ~kind ~may_read session_id =
   (* Pre-create the MCP session so registration validates an existing
      session rather than auto-bootstrapping one (security/sse-auth-validation). *)
   let (_ : Session.McpSessionStore.mcp_session) =
     Session.McpSessionStore.get_or_create ~id:session_id ()
   in
-  match Sse.register ~kind ~may_read ~on_disconnect:ignore ~credential session_id ~last_event_id:0 with
+  match Sse.register ~kind ~may_read ~on_disconnect:ignore ~principal session_id ~last_event_id:0 with
   | Ok (_client_id, stream) -> stream
   | Error error ->
     Alcotest.failf "Sse.register failed: %s" (Sse.registration_error_to_string error)
@@ -66,7 +66,7 @@ let rec drain stream taken =
 
 let tags = Alcotest.(list string)
 
-let test_live_keeper_and_operators_events ~credential () =
+let test_live_keeper_and_operators_events ~principal () =
   let keeper = engine_name "op-topic-live" in
   let a = reader (admits_keeper keeper)
   and b = reader admits_operators
@@ -77,9 +77,9 @@ let test_live_keeper_and_operators_events ~credential () =
   Fun.protect
     ~finally:(fun () -> List.iter Sse.unregister [ session_a; session_b; session_p ])
     (fun () ->
-      let stream_a = register_exn ~credential ~kind:Sse.Observer ~may_read:(may_read a) session_a in
-      let stream_b = register_exn ~credential ~kind:Sse.Observer ~may_read:(may_read b) session_b in
-      let stream_p = register_exn ~credential ~kind:Sse.Presence ~may_read:(may_read p) session_p in
+      let stream_a = register_exn ~principal ~kind:Sse.Observer ~may_read:(may_read a) session_a in
+      let stream_b = register_exn ~principal ~kind:Sse.Observer ~may_read:(may_read b) session_b in
+      let stream_p = register_exn ~principal ~kind:Sse.Presence ~may_read:(may_read p) session_p in
       Sse.broadcast_to ~about:(Sse.About.Keeper keeper) Sse.Observers (event "keeper");
       Sse.broadcast_to ~about:Sse.About.Operators Sse.Observers (event "operators");
       Sse.broadcast_presence ~about:(Sse.About.Keeper keeper) (event "presence-keeper");
@@ -94,14 +94,14 @@ let test_live_keeper_and_operators_events ~credential () =
       Alcotest.(check int) "each session's reader was asked once per topic event" 6
         (calls [ a; b; p ]))
 
-let test_workspace_event_reaches_every_session ~credential () =
+let test_workspace_event_reaches_every_session ~principal () =
   let a = reader refuses_every_topic and b = reader refuses_every_topic in
   let session_a = "keeper-topics-workspace-a" and session_b = "keeper-topics-workspace-b" in
   Fun.protect
     ~finally:(fun () -> List.iter Sse.unregister [ session_a; session_b ])
     (fun () ->
-      let stream_a = register_exn ~credential ~kind:Sse.Observer ~may_read:(may_read a) session_a in
-      let stream_b = register_exn ~credential ~kind:Sse.Observer ~may_read:(may_read b) session_b in
+      let stream_a = register_exn ~principal ~kind:Sse.Observer ~may_read:(may_read a) session_a in
+      let stream_b = register_exn ~principal ~kind:Sse.Observer ~may_read:(may_read b) session_b in
       Sse.broadcast_to ~about:Sse.About.Workspace Sse.Observers (event "workspace");
       Alcotest.check tags "a session that refuses every topic reads the Workspace event"
         [ "workspace" ] (delivery_tags (drain stream_a []));
@@ -151,16 +151,16 @@ let () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let workspace = Masc_test_deps.setup_test_workspace () in
-  let credential = Masc_test_deps.sse_credential "sse-keeper-topics-agent" in
+  let principal = Masc_test_deps.gate_principal "sse-keeper-topics-agent" in
   Fun.protect
     ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace workspace)
     (fun () ->
       Alcotest.run "sse-keeper-topics"
         [ ( "sessions"
           , [ Alcotest.test_case "Keeper and Operators events reach the admitting sessions"
-                `Quick (test_live_keeper_and_operators_events ~credential)
+                `Quick (test_live_keeper_and_operators_events ~principal)
             ; Alcotest.test_case "a Workspace event reaches every session, no reader asked"
-                `Quick (test_workspace_event_reaches_every_session ~credential)
+                `Quick (test_workspace_event_reaches_every_session ~principal)
             ] )
         ; ( "replay"
           , [ Alcotest.test_case "replay keeps what the reader admits" `Quick

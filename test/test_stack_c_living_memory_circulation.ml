@@ -147,7 +147,7 @@ let asked_id =
 
 let read_mcp_json ~state ~uri =
   let response =
-    Resource.handle_read_resource_eio ~caller:Resource.Operator_admin state (`Int 1)
+    Resource.handle_read_resource_eio ~sender:Masc_test_deps.operator_principal state (`Int 1)
       (Some (`Assoc [ "uri", `String uri ]))
   in
   let open Yojson.Safe.Util in
@@ -664,7 +664,7 @@ let test_full_living_memory_circulation () =
    check bool "keeper_workspace_memory_read filters out Superseded fact" false
      (dead_json |> member "workspace_memory" |> member "found" |> to_bool));
   (let dead_mcp =
-     Resource.handle_read_resource_eio ~caller:Resource.Operator_admin server_state (`Int 2)
+     Resource.handle_read_resource_eio ~sender:Masc_test_deps.operator_principal server_state (`Int 2)
        (Some (`Assoc [ "uri", `String ("masc://world-memory/facts/" ^ dead_id) ]))
    in
    check int "MCP world-memory/facts filters out Superseded fact (-32602)" (-32602)
@@ -1501,7 +1501,7 @@ let test_world_reader_selection () =
    | Ok () -> ());
   let index = `Assoc ["view", `String "index"] in
   let resource uri =
-    Resource.handle_read_resource_eio ~caller:Resource.Operator_admin state (`Int 1)
+    Resource.handle_read_resource_eio ~sender:Masc_test_deps.operator_principal state (`Int 1)
       (Some (`Assoc ["uri", `String uri]))
   in
   let claims = "masc://world-memory/claims" and log = "masc://world-memory/log" in

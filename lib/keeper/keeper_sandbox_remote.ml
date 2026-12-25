@@ -117,8 +117,6 @@ type lane_report =
   ; last_dispatch : dispatch_record option
   }
 
-type dispatch_scope = Endpoint_dispatch | Keeper_dispatch of string
-
 (* What one answered [--probe] said, kept whole so that no reader sees a
    protocol major from one probe beside a release from another. [observed_at]
    is when this process got the answer: the answer is kept for the life of the
@@ -159,12 +157,6 @@ type probe_completion =
   ; result : (Exec_ssh_protocol.major, preflight_failure) result
   }
 
-(* Who sent a dispatch: one Keeper's lane, or a group check run. No Keeper
-   owns a check run, so check runs share one entry. *)
-type dispatcher =
-  | Keeper_dispatcher of string
-  | Check_dispatcher
-
 type shared_state =
   { semaphore : Eio.Semaphore.t
   ; probe_lock : Cross_context_mutex.t
@@ -194,9 +186,8 @@ type shared_state =
     (* One atomic latest result, plus the last comparable boot observation.
        Failures do not erase the last boot, and cannot be hidden by the
        separate protocol-negotiation cache. *)
-  ; last_dispatches : (dispatcher * dispatch_record) list Atomic.t
-    (* One most recent dispatch per Keeper and one for check runs, newest
-       endpoint dispatch first. *)
+  ; last_dispatches : (string * dispatch_record) list Atomic.t
+    (* Each Keeper's most recent dispatch, under the Keeper's name. *)
   }
 
 (* Runner values are rebuilt per typed dispatch, while the active-request
@@ -1078,13 +1069,11 @@ let ask_probe t =
 
 let run_probe t = Result.map_error preflight_failure_text (ask_probe t)
 
-let rec record_dispatch (shared : shared_state) ~dispatcher record =
+let rec record_dispatch (shared : shared_state) ~keeper_name record =
   let previous = Atomic.get shared.last_dispatches in
-  let remaining =
-    List.filter (fun (sender, _) -> sender <> dispatcher) previous
-  in
-  if not (Atomic.compare_and_set shared.last_dispatches previous ((dispatcher, record) :: remaining))
-  then record_dispatch shared ~dispatcher record
+  let remaining = List.remove_assoc keeper_name previous in
+  if not (Atomic.compare_and_set shared.last_dispatches previous ((keeper_name, record) :: remaining))
+  then record_dispatch shared ~keeper_name record
 ;;
 
 (* A request that was not sent and a transport failure are the endpoint not
@@ -1101,48 +1090,51 @@ let lane_standing_of_dispatch ~endpoint = function
      | Shim_refused | Remote_timeout | Trailer_disagreement -> Lane_answering { at })
 ;;
 
-let dispatcher_of : type lane. lane remote -> dispatcher =
-  fun t ->
-  match t.principal with
-  | Keeper_principal keeper -> Keeper_dispatcher keeper.keeper_name
-  | Check_principal -> Check_dispatcher
-;;
-
-let record_dispatch_for t record =
-  record_dispatch t.shared ~dispatcher:(dispatcher_of t) record;
+(* No Keeper owns a check run, so nothing keeps its dispatch. *)
+let record_dispatch_for : type lane. lane remote -> dispatch_record -> unit =
+  fun t record ->
+  (match t.principal with
+   | Keeper_principal keeper ->
+     record_dispatch t.shared ~keeper_name:keeper.keeper_name record
+   | Check_principal -> ());
   set_lane_standing_for t (lane_standing_of_dispatch ~endpoint:t.name record)
 ;;
 
-let report_shared ~scope ~lane ~endpoint (shared : shared_state) =
-  let probe = (Atomic.get shared.probe_observations).latest in
-  let dispatches = Atomic.get shared.last_dispatches in
-  let last_dispatch =
-    match scope with
-    | Endpoint_dispatch ->
-      (match dispatches with [] -> None | (_, record) :: _ -> Some record)
-    | Keeper_dispatch keeper_name ->
-      List.find_opt (fun (sender, _) -> sender = Keeper_dispatcher keeper_name) dispatches
-      |> Option.map snd
-  in
-  { lane; endpoint; probe; last_dispatch }
+let latest_probe (shared : shared_state) =
+  (Atomic.get shared.probe_observations).latest
+;;
+
+let report_shared ~keeper_name ~lane ~endpoint (shared : shared_state) =
+  { lane
+  ; endpoint
+  ; probe = latest_probe shared
+  ; last_dispatch = List.assoc_opt keeper_name (Atomic.get shared.last_dispatches)
+  }
 ;;
 
 let report (t : t) =
-  report_shared ~scope:(Keeper_dispatch (keeper t).keeper_name)
+  report_shared ~keeper_name:(keeper t).keeper_name
     ~lane:(lane_prefix t.transport) ~endpoint:t.name t.shared
 ;;
 
-let report_openssh ~scope ~base_path (o : openssh) =
+let observed_openssh ~base_path (o : openssh) =
   let identity = openssh_identity ~base_path o in
-  let shared =
-    Stdlib.Mutex.protect shared_states_mu (fun () -> Hashtbl.find_opt shared_states identity)
-  in
-  match shared with
+  Stdlib.Mutex.protect shared_states_mu (fun () -> Hashtbl.find_opt shared_states identity)
+;;
+
+let report_openssh ~keeper_name ~base_path (o : openssh) =
+  match observed_openssh ~base_path o with
   | Some shared ->
-    report_shared ~scope ~lane:"remote_ssh" ~endpoint:o.endpoint.name shared
+    report_shared ~keeper_name ~lane:"remote_ssh" ~endpoint:o.endpoint.name shared
   | None ->
     { lane = "remote_ssh"; endpoint = o.endpoint.name
     ; probe = Probe_not_asked; last_dispatch = None }
+;;
+
+let openssh_probe ~base_path (o : openssh) =
+  match observed_openssh ~base_path o with
+  | Some shared -> latest_probe shared
+  | None -> Probe_not_asked
 ;;
 
 (* Whether to ask this endpoint's shim for the acceptance frame: only a shim

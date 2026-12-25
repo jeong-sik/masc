@@ -124,7 +124,6 @@ type ssh_pool =
   ; sp_active_sessions : int option
   ; sp_reachability : ssh_reachability
   ; sp_shim_probe : shim_probe_report
-  ; sp_last_dispatch : dispatch_record option
   ; sp_accounts : ssh_account list
   ; sp_keeper_sessions : ssh_keeper_session list
   ; sp_tool_metrics_24h : tool_metrics_24h

@@ -253,8 +253,7 @@ let own_lane_fields ~(config : Workspace.config) ~(meta : keeper_meta) =
       ~base_path:config.base_path ~keeper_name:meta.name
     |> Result.map (fun endpoint ->
       Keeper_sandbox_ssh.openssh_configuration ~base_path:config.base_path ~endpoint ()
-      |> Keeper_sandbox_remote.report_openssh
-           ~scope:(Keeper_sandbox_remote.Keeper_dispatch meta.name)
+      |> Keeper_sandbox_remote.report_openssh ~keeper_name:meta.name
            ~base_path:config.base_path)
     |> Result.map_error (fun detail -> detail, Declared_endpoint)
     |> remote_report_fields
@@ -290,8 +289,7 @@ let endpoint_list_fields ~(config : Workspace.config) ~(meta : keeper_meta) =
                    ~base_path:config.base_path
                    ~endpoint:item.endpoint
                    ()
-                 |> Keeper_sandbox_remote.report_openssh
-                      ~scope:(Keeper_sandbox_remote.Keeper_dispatch meta.name)
+                 |> Keeper_sandbox_remote.report_openssh ~keeper_name:meta.name
                       ~base_path:config.base_path
                in
                `Assoc

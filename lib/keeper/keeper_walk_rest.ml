@@ -157,21 +157,17 @@ let response_deadline ~observed_at ~retry_class ~retry_after =
     ~cap_sec ~retry_class ~retry_after_hint:retry_after
 ;;
 
-let quota_deadline ~observed_at ~quota_reset_at source retry_after =
-  let module Route = Keeper_runtime_failure_route in
-  let stated = match source with
-    | Route.Provider_quota_refused -> quota_reset_at
-    | Route.Payment_refused -> None in
+let quota_deadline ~observed_at ~quota_reset_at retry_after =
   let relative = Option.map (fun delay -> observed_at +. delay)
-    (Route.usable_retry_after retry_after) in
+    (Keeper_runtime_failure_route.usable_retry_after retry_after) in
   Runtime_standing_laws.Publication.quota_deadline
-    (fun a b -> Float.compare a b < 0) observed_at stated relative
+    (fun a b -> Float.compare a b < 0) observed_at quota_reset_at relative
 ;;
 
 let failure_deadline ~observed_at ~quota_reset_at = function
   | Keeper_runtime_failure_route.Retry_after_observed
-      { retry_class = Hard_quota source as retry_class; retry_after } ->
-    Some (match quota_deadline ~observed_at ~quota_reset_at source retry_after with
+      { retry_class = Hard_quota _ as retry_class; retry_after } ->
+    Some (match quota_deadline ~observed_at ~quota_reset_at retry_after with
       | Some until -> until
       | None -> response_deadline ~observed_at ~retry_class ~retry_after)
   | Retry_after_observed { retry_class = Rate_limited; retry_after } ->

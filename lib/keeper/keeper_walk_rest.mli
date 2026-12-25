@@ -196,8 +196,10 @@ val seat_contention_rest_of_failure :
 val runtime_path_rest : now:float -> Runtime_instance.t -> path_rest
 
 val quota_deadline :
-  observed_at:Float.t -> quota_reset_at:Float.t option ->
-  Keeper_runtime_failure_route.hard_quota_source -> float option -> Float.t option
+  observed_at:Float.t -> quota_reset_at:Float.t option -> float option -> Float.t option
+(** When the refused account is called again: the date the provider stated, if
+    it is still to come, and otherwise the wait it stated. [None] if it stated
+    neither. *)
 
 val failure_deadline :
   observed_at:Float.t -> quota_reset_at:Float.t option -> Keeper_runtime_failure_route.route ->

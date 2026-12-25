@@ -479,7 +479,7 @@ let attempt_runtime_candidates
             scope already carried ([Runtime_quota_window]), leaving the scope
             looking available. The rule for reading a hint is the one
             [path_rest_sec] and [route_resumes_on_same_path] read. *)
-         let resets_at = Keeper_walk_rest.quota_deadline ~observed_at ~quota_reset_at source retry_after in
+         let resets_at = Keeper_walk_rest.quota_deadline ~observed_at ~quota_reset_at retry_after in
          observe_standing (Runtime_candidate_standing.Hard_quota {source; resets_at})
        in
        let note_rate_limit retry_after =

@@ -4744,6 +4744,19 @@ let test_official_protocol_time () =
   Alcotest.(check (option (float 0.))) "the last return replaces both fields"
     None recovered.quota_reset_at
 
+let test_a_stated_date_dates_every_refusal_of_the_account () =
+  let module Route = Keeper_runtime_failure_route in
+  let a_day = 86_400. in
+  let observed_at = 1_000. in
+  let stated = observed_at +. (5. *. a_day) in
+  List.iter
+    (fun (label, source) ->
+       Alcotest.(check (option (float 0.))) label (Some stated)
+         (Keeper_walk_rest.failure_deadline ~observed_at ~quota_reset_at:(Some stated)
+            (Route.Retry_after_observed
+               { retry_class = Route.Hard_quota source; retry_after = Some a_day })))
+    [ "a spent limit", Route.Provider_quota_refused; "an unpaid account", Route.Payment_refused ]
+
 let test_preparation_marker_requires_no_prior_dispatch () =
   let module Internal = Keeper_internal_error in
   let error = Internal.guidance_preparation_unavailable ~field:"managed.guidance" "missing asset" in
@@ -13510,6 +13523,8 @@ let () =
           Alcotest.test_case "a turn cancelled during the read still records the refusal"
             `Quick
             test_a_turn_cancelled_during_the_read_still_records_the_refusal;
+          Alcotest.test_case "a stated date dates every refusal of the account" `Quick
+            test_a_stated_date_dates_every_refusal_of_the_account;
           Alcotest.test_case "a usage observer cannot move the response clock" `Quick
             test_usage_observer_preserves_the_response_clock;
           Alcotest.test_case "the read after a 403 skips and contains its failures" `Quick

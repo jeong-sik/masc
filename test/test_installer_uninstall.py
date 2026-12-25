@@ -1,6 +1,7 @@
 """Real installer uninstall against disposable files; dependency/network calls forbidden."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -29,7 +30,8 @@ class Uninstall(unittest.TestCase):
             stub = self.blocked / command
             stub.write_text('#!/bin/sh\necho forbidden-tool >&2\nexit 91\n')
             stub.chmod(0o755)
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith('MASC_')}
+        self.env = {k: v for k, v in os.environ.items()
+                    if not k.startswith('MASC_') and k != 'ZDOTDIR'}
         self.env.update(PATH=str(self.blocked) + ':/usr/bin:/bin', HOME=str(self.root),
                         XDG_CONFIG_HOME=str(self.root / '.config'))
 
@@ -57,6 +59,59 @@ class Uninstall(unittest.TestCase):
         self.assertEqual((self.prefix / 'unrelated-tool').read_text(), 'keep')
         self.assertEqual((self.base / '.masc' / 'operator-data').read_text(), 'keep')
         self.assertTrue(self.prefix.is_dir())
+
+    def test_uninstall_takes_what_a_source_checkout_installed(self):
+        share = self.root / 'share/masc'
+        for name in ('masc-dos-addon-worker', 'masc-msx-addon-worker', 'masc-pele'):
+            (self.prefix / name).write_text('program')
+        viewer = share / 'alphatex/revision/viewer.mjs'
+        viewer.parent.mkdir(parents=True)
+        viewer.write_text('viewer')
+        (self.prefix / 'masc-alphatex').symlink_to('../share/masc/alphatex/revision/viewer.mjs')
+        for folder in (self.prefix / 'assets/dashboard', self.prefix / 'assets/other',
+                       share / 'pele', share / 'vst-env', share / 'other'):
+            folder.mkdir(parents=True)
+            (folder / 'file').write_text('content')
+        (self.prefix / 'assets/dashboard/.build-identity.json').write_text(
+            '{"schema": "masc.dashboard-build.v1"}')
+        profile = self.root / '.zshrc'
+        lines = 'alias a=b\n# >>> MASC PATH >>>\nexport PATH\n# <<< MASC PATH <<<\n'
+        profile.write_text(lines)
+        gone = [self.prefix / name for name in
+                ('masc-dos-addon-worker', 'masc-msx-addon-worker', 'masc-pele',
+                 'masc-alphatex', 'assets/dashboard')]
+        gone += [share / name for name in ('pele', 'alphatex', 'vst-env')]
+        listed = self.run_installer('--uninstall', '--dry-run')
+        self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
+        for path in gone:
+            self.assertTrue(os.path.lexists(path), path)
+        for _ in range(2):
+            result = self.run_installer('--uninstall')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for path in gone:
+            self.assertFalse(os.path.lexists(path), path)
+        self.assertEqual((self.prefix / 'assets/other/file').read_text(), 'content')
+        self.assertEqual((share / 'other/file').read_text(), 'content')
+        self.assertEqual(profile.read_text(), lines)
+        self.assertIn(str(profile), result.stdout)
+
+    def test_uninstall_leaves_what_another_install_or_a_person_owns(self):
+        kept = [self.root / 'share/masc/pele/file', self.root / 'share/masc/alphatex/file',
+                self.root / 'share/masc/vst-env/file', self.root / 'checkout/dashboard/file',
+                self.prefix / 'assets/dashboard/file']
+        for path in kept:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('content')
+        self.assertEqual(self.run_installer('--uninstall').returncode, 0)
+        for path in kept:
+            self.assertEqual(path.read_text(), 'content')
+        shutil.rmtree(self.prefix / 'assets')
+        checkout = self.root / 'checkout'
+        (checkout / 'dashboard/.build-identity.json').write_text(
+            '{"schema": "masc.dashboard-build.v1"}')
+        (self.prefix / 'assets').symlink_to(checkout)
+        self.assertEqual(self.run_installer('--uninstall').returncode, 0)
+        self.assertEqual((checkout / 'dashboard/file').read_text(), 'content')
 
     def test_explicit_purge_removes_only_selected_workspace(self):
         other = self.root / 'other'

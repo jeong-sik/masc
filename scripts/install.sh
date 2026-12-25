@@ -450,6 +450,30 @@ uninstall_masc() {
     targets+=("$target")
   done
   targets+=("$uninstall_prefix/.masc-releases")
+  # What the installers of a source checkout add: install-local-build.sh,
+  # install-pele.sh and install-alphatex.sh. Every folder beside this prefix
+  # shares ../share/masc, so a runtime goes only when its launcher is in this
+  # prefix, and before the launcher, so that a run that stops can be repeated.
+  if [ -e "$uninstall_prefix/masc-pele" ]; then
+    targets+=("$uninstall_prefix/../share/masc/pele")
+  fi
+  if [ -e "$uninstall_prefix/masc-alphatex" ] || [ -L "$uninstall_prefix/masc-alphatex" ]; then
+    targets+=("$uninstall_prefix/../share/masc/alphatex" "$uninstall_prefix/../share/masc/vst-env")
+  fi
+  for name in masc-dos-addon-worker masc-msx-addon-worker masc-pele masc-alphatex; do
+    target="$uninstall_prefix/$name"
+    [ ! -d "$target" ] || [ -L "$target" ] || die "refusing to remove unexpected executable directory: $target"
+    targets+=("$target")
+  done
+  # The source installer writes no Dashboard through a linked assets folder,
+  # and every Dashboard it writes says which build made it.
+  target="$uninstall_prefix/assets/dashboard"
+  if [ ! -L "$uninstall_prefix/assets" ] &&
+     grep -qsF '"masc.dashboard-build.v1"' "$target/.build-identity.json"; then
+    targets+=("$target")
+  elif [ -e "$target" ]; then
+    log "left in place, not an installed Dashboard: $target"
+  fi
   if [ "$PURGE_DATA" -eq 1 ]; then
     case "$uninstall_base" in /*) ;; *) uninstall_base="$PWD/$uninstall_base" ;; esac
     targets+=("$uninstall_base/.masc")
@@ -477,6 +501,11 @@ uninstall_masc() {
       # No trailing slash: rm removes a symlink itself, never its target tree.
       rm -rf -- "$target" || die "could not remove: $target"
       log "removed: $target"
+    fi
+  done
+  for target in "${ZDOTDIR:-$HOME}/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+    if [ -f "$target" ] && [ -r "$target" ] && grep -qF '# >>> MASC PATH >>>' "$target"; then
+      log "PATH lines left in $target: other programs in the same folder may need them. To drop them, delete the lines from '# >>> MASC PATH >>>' to '# <<< MASC PATH <<<'."
     fi
   done
   [ "$PURGE_DATA" -eq 1 ] || log "workspace .masc data preserved (use --purge-data --base-path PATH to remove it)"

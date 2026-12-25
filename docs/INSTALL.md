@@ -884,7 +884,11 @@ The `Release` workflow publishes the verified candidate assets and
 Stop the running MASC server and TUI, then use the latest installer
 downloaded from the release. The default uninstall deletes only the programs
 and the dashboard, and preserves configuration, Keepers, records, and the
-Homebrew dependencies.
+Homebrew dependencies. The programs that a source checkout installs into the
+same folder (DOS and MSX workers, Pele, AlphaTex) go too, and so do the folders
+that Pele and AlphaTex use: `pele`, `alphatex` and `vst-env` in `share/masc`
+beside the prefix. PATH lines in your shell startup file stay, and the
+uninstaller names the file.
 
 ```bash
 bash /tmp/masc-install.sh --uninstall --dry-run

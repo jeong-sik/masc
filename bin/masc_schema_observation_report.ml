@@ -29,7 +29,7 @@ let raise_if_reserved (error, backtrace) ~other =
 let raise_both ~served ~report =
   raise_if_reserved served ~other:report;
   match served with
-  | (Unix.Unix_error (Unix.EINTR, _, _) as error), backtrace ->
+  | (Unix.Unix_error (code, _, _) as error), backtrace when code = Unix.EINTR ->
     log_other report;
     Printexc.raise_with_backtrace error backtrace
   | _ ->

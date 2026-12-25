@@ -12,7 +12,7 @@ import asyncio
 from collections import Counter
 from collections.abc import Iterator
 import contextlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -235,6 +235,27 @@ def steps(rng: random.Random) -> list[Step]:
     return made
 
 
+def edges(step: Step) -> list[tuple[bool, Step]]:
+    """An answer that is taken, almost changed: whether it still is, and the step."""
+    kind = str(step.question[0])
+    most = MOST[kind]
+
+    def with_page(*, size: int, manner: str = "whole", **headers: str) -> Step:
+        page = replace(step.page, manner=manner, headers=step.page.headers | headers)
+        sized(page, size)
+        return Step(step.question, page)
+
+    size = len(step.page.body)
+    found = [(True, with_page(size=most)), (False, with_page(size=most + 1)),
+             (False, with_page(size=most + 1, manner="in pieces"))]
+    if kind != "search":
+        # The half that comes has all the words. addons/radio does not notice that in a search.
+        found.append((False, with_page(size=2 * size + 1, manner="half")))
+    if kind == "traffic":
+        found += [(True, with_page(size=size, Age="60")), (False, with_page(size=size, Age="61"))]
+    return found
+
+
 @contextlib.contextmanager
 def instead_of_everybody(here: str, patience: float) -> Iterator[None]:
     """The Python station asks the server of the test."""
@@ -328,6 +349,14 @@ class OutsideInOcaml(unittest.TestCase):
         made = steps(random.Random(71_000))
         server = self.everybody([step.page for step in made])
         expected = [said_by_python(server, number, step) for number, step in enumerate(made)]
+        for kind, most in MOST.items():
+            taken = next(step for step, wanted in zip(made, expected)
+                         if step.question[0] == kind and wanted is not None and len(step.page.body) < most // 2)
+            for still, step in edges(taken):
+                server.pages.append(step.page)
+                expected.append(said_by_python(server, len(made), step))
+                made.append(step)
+                self.assertEqual(expected[-1] is not None, still, step.question)
         said = said_by_ocaml(self.folder(), server, made)
         done: Counter[str] = Counter()
         for number, (step, wanted, answer) in enumerate(zip(made, expected, said, strict=True)):
@@ -369,6 +398,7 @@ class OutsideInOcaml(unittest.TestCase):
             (program(folder, "dies", "echo half; kill -9 $$"), [], LONG, None),
             (program(folder, "waits", f"echo half; echo $$ > '{started}'; exec sleep {LONG:.0f}"), [], 1.0, None),
             (program(folder, "never-ends", "exec yes"), [], LONG, None),
+            (program(folder, "writes-too-much", "exec head -c 17000000 /dev/zero"), [], LONG, None),
             (program(folder, "not-a-program", "echo done", 0o600), [], LONG, None),
             (str(folder / "missing"), [], LONG, None),
         ]

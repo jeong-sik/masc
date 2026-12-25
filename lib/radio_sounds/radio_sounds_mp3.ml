@@ -14,6 +14,8 @@ let kbits_1 = [| 32; 40; 48; 56; 64; 80; 96; 112; 128; 160; 192; 224; 256; 320 |
 let kbits_2 = [| 8; 16; 24; 32; 40; 48; 56; 64; 80; 96; 112; 128; 144; 160 |]
 let hertz = [| 44_100; 48_000; 32_000 |]
 
+(* In MPEG 1. The other versions have half as many. *)
+let samples_of_a_frame = 1152
 let live_kbits = 128
 let live_hertz = 44_100
 
@@ -40,7 +42,7 @@ let frame ~live audio at =
     match version ((second lsr 3) land 3) with
     | Some version when 0 <= rate && rate < Array.length kbits_1 && speed < Array.length hertz ->
       let kbits, hertz, samples = match version with
-        | Mpeg_1 -> kbits_1.(rate), hertz.(speed), 1152
+        | Mpeg_1 -> kbits_1.(rate), hertz.(speed), samples_of_a_frame
         | Mpeg_2 -> kbits_2.(rate), hertz.(speed) / 2, 576
         | Mpeg_2_5 -> kbits_2.(rate), hertz.(speed) / 4, 576 in
       if live && not (kbits = live_kbits && hertz = live_hertz) then Error "a frame is not 44.1 kHz at 128 kbit/s"
@@ -106,3 +108,15 @@ let seconds ~live audio =
     let said = Option.value declared ~default:{ frames = None; bytes = None } in
     if frames > 0 && agrees said.frames frames && agrees said.bytes bytes then Ok seconds
     else Error "the file has not what it says"
+
+let fewest_frames = 2
+
+let beginning audio ~seconds =
+  let shortest = float_of_int (fewest_frames * samples_of_a_frame) /. float_of_int live_hertz in
+  let enough = Float.max seconds shortest in
+  let rec take at heard =
+    if at >= String.length audio || heard >= enough then Ok (String.sub audio 0 (min at (String.length audio)), heard)
+    else
+      let* next = frame ~live:true audio at in
+      take (at + next.size) (heard +. next.seconds) in
+  take 0 0.

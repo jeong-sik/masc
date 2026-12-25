@@ -8,5 +8,6 @@
 (library
  (name radio_voices)
  (public_name masc.radio_voices)
- (libraries base64 eio eio.unix unix yojson masc.addon_records masc.fs_compat masc.http_client masc.radio_outside
-  masc.radio_sounds masc.radio_station masc.radio_voices_laws masc.result_list masc.wss_connection))
+ (libraries base64 digestif eio eio.unix unix yojson masc.addon_records masc.fs_compat masc.http_client
+  masc.radio_outside masc.radio_sounds masc.radio_station masc.radio_voices_laws masc.result_list
+  masc.wss_connection))

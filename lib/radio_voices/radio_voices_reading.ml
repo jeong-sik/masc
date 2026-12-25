@@ -231,30 +231,23 @@ let seconds sound = match Radio_sounds.Mp3.seconds ~live:false sound with
   | Error (_ : string) ->
     Float.max shortest_guess (Float.min longest_guess (Float.of_int (String.length sound) /. bytes_per_second))
 
-let path t file = Filename.concat t.voices.folder (file : Voice.t :> string)
-
 let kept t file = match Voice.look ~folder:t.voices.folder file with
   | Ok (Some _) -> true
   | Ok None | Error _ -> false
 
 (* Old recordings are deleted by their time, and this one is in use again. *)
 let use_again t file =
-  (try Unix.utimes (path t file) 0. 0. with Unix.Unix_error _ -> ());
+  (try Unix.utimes (Filename.concat t.voices.folder (file : Voice.t :> string)) 0. 0. with Unix.Unix_error _ -> ());
   match Voice.read ~folder:t.voices.folder file ~most:Voice.most_bytes with
   | Ok (Some { content; _ }) -> Ok content
   | Ok None -> Error (Laws.N_here, "the recording is gone")
   | Error reason -> Error (Laws.N_here, reason)
 
-let save t file sound =
-  match Fs_compat.mkdir_p t.voices.folder with
-  | () -> Fs_compat.save_file_atomic_rename_only (path t file) sound
-  | exception (Sys_error reason | Unix.Unix_error (_, reason, _)) -> Error reason
-
 let record t limits line candidate =
   if kept t candidate.file then use_again t candidate.file
   else
     let* sound = ask t limits line candidate in
-    let+ () = here (save t candidate.file sound) in
+    let+ () = here (Voice.save ~folder:t.voices.folder candidate.file sound) in
     sound
 
 (* -- Whose turn it is. -- *)

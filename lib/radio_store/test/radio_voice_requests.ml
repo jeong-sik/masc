@@ -6,6 +6,8 @@ module Laws = Radio_voices_laws
 module Master = Radio_voices.Master
 module Mp3 = Radio_sounds.Mp3
 module Reading = Radio_voices.Reading
+module Tones = Radio_voices.Tones
+module Voice = Radio_sounds.Voice
 
 open Result.Syntax
 
@@ -180,6 +182,28 @@ let cut_short env ~folder ~log ~ffmpeg =
     Eio.Fiber.first make goes_away;
     !ended)
 
+(* -- Sounds without words. -- *)
+
+let reply value = match value with
+  | Ok value -> `Assoc [ "ok", value ]
+  | Error reason -> `Assoc [ "refused", `String reason ]
+
+let chime env ~folder ~ffmpeg question =
+  let* { sound; seconds } = Tones.chime env ~ffmpeg in
+  let* id = Tones.chime_id ~question in
+  let* file = Tones.chime_file ~question in
+  let+ () = Voice.save ~folder file sound in
+  `List [ `String id; `String (file :> string); `Float seconds ]
+
+let handover env ~folder ~ffmpeg lengths =
+  let* sound = Tones.handover env ~ffmpeg in
+  let cut length =
+    let* seconds = match length with `Float seconds -> Ok seconds | _ -> Error "not a length" in
+    let* sound, seconds = Mp3.beginning sound ~seconds in
+    let+ file = Tones.keep_handover ~folder sound in
+    `List [ `String (file :> string); `Float seconds ] in
+  Result.map (fun all -> `List all) (Masc_result_list.map cut lengths)
+
 let act db = function
   | `List [ `String "how long"; `Bool live; `String path ] ->
     Result.map (fun seconds -> `Float seconds) (Mp3.seconds ~live (file path))
@@ -190,4 +214,10 @@ let act db = function
           read_aloud env settings lines)))
   | `List [ `String "cut short"; `String folder; `String log; `String ffmpeg ] ->
     Ok (`String (Eio_main.run (fun env -> cut_short env ~folder ~log ~ffmpeg)))
+  | `List [ `String "tones"; `String folder; `String ffmpeg; `String question; `List lengths ] ->
+    Eio_main.run (fun env ->
+      Ok (`List [ reply (chime env ~folder ~ffmpeg question); reply (handover env ~folder ~ffmpeg lengths) ]))
+  | `List [ `String "is a handover"; `String folder; `String name ] ->
+    let+ file = Option.to_result ~none:"no such name" (Voice.of_string name) in
+    `Bool (Tones.is_handover ~folder file)
   | request -> Radio_call_requests.act db request

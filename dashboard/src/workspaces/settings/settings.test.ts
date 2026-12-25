@@ -883,8 +883,7 @@ describe('workspaces/settings', () => {
     }) as typeof fetch
     resetRouterForTests('/settings?section=records')
     render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await vi.waitFor(() => expect(container.querySelector('[data-section^="records/"] button')).not.toBeNull(), { timeout: 3000 })
-    for (const heading of container.querySelectorAll<HTMLButtonElement>('.set-section h3 button[aria-expanded="false"]')) fireEvent.click(heading)
+    await vi.waitFor(() => expect(container.querySelector('[data-field-key="otel.token"]')).not.toBeNull(), { timeout: 3000 })
     const row = (key: string) => container.querySelector(`[data-field-key="${key}"]`)!
     expect(row('otel.token').querySelector('.set-field-readonly')?.querySelector('code')?.textContent).toBe('OTEL_TOKEN')
     expect(row('otel.parts').querySelector<HTMLAnchorElement>('.set-field-readonly a')?.textContent).toBe('「설정 파일」에서 고치기')

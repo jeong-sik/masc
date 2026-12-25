@@ -100,16 +100,20 @@ let gate_history_slice ~first_message messages =
   gate_history_slice_measured ~first_message ~measure:measure_gate_history_message messages
 ;;
 
+(* The message that opened the turn says who sent it as a message of the history
+   does, so a judge does not have to take that from the text. *)
 let gate_causal_initial
       ~gate_history
       ~gate_history_omitted
       ~user_message
+      ~input_speaker
       ~dynamic_context
   =
   `Assoc
     [ "history_messages", `List gate_history
     ; "history_messages_omitted", `Int gate_history_omitted
     ; "user_message", `String user_message
+    ; "user_message_metadata", `Assoc (Keeper_input_speaker.metadata input_speaker)
     ; "dynamic_context", `String dynamic_context
     ]
 ;;
@@ -236,6 +240,7 @@ let prepare_agent_setup
       ~(session : Keeper_types.session_context)
       ~(turn_system : Keeper_turn_system.t)
       ~(user_message : string)
+      ~(input_speaker : Keeper_input_speaker.t)
       ~(dynamic_context : string)
       ~(history_messages : Agent_core.Types.message list)
       ~(shared_context : Agent_core.Context.t)
@@ -334,6 +339,7 @@ let prepare_agent_setup
            ~gate_history
            ~gate_history_omitted
            ~user_message
+           ~input_speaker
            ~dynamic_context)
   in
   (* The tools a run is offered are the ones its turn captured: every

@@ -582,6 +582,7 @@ let run_turn
       ~session
       ~turn_system
       ~user_message
+      ~input_speaker
       ~dynamic_context
       ~history_messages
       ~shared_context

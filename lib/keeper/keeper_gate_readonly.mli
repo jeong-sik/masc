@@ -4,7 +4,9 @@
     may answer it without a Judge. Unsupported syntax and runtime profiles
     retain their ordinary Gate path. No command is executed by this module. *)
 
-type git_command = Status | Diff | Log | Show | Grep | Reflog | Whatchanged | Blame | Annotate
+type git_command =
+  | Status | Diff | Log | Show | Grep | Reflog | Whatchanged | Blame | Annotate
+  | Describe | Merge_base | Cherry | Ls_files | Ls_tree | Name_rev
 
 type prior_judgment_command =
   | File
@@ -78,5 +80,4 @@ val classify_argv : string list -> classification
 
 val observation_network_capabilities : string list
 val observation_commands : string list
-val git_read_subcommands : string list
 (** Existing static command inventories, exposed for coverage of that policy. *)

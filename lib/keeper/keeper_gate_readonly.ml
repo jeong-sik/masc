@@ -9,7 +9,10 @@
     This bounded Git correction retains the established policy for other
     commands; it is not a complete effect proof for every Unix/Git option. *)
 
-type git_command = Status | Diff | Log | Show | Grep | Reflog | Whatchanged | Blame | Annotate [@@deriving enumerate]
+type git_command =
+  | Status | Diff | Log | Show | Grep | Reflog | Whatchanged | Blame | Annotate
+  | Describe | Merge_base | Cherry | Ls_files | Ls_tree | Name_rev
+[@@deriving enumerate]
 
 type prior_judgment_command =
   | File
@@ -39,6 +42,12 @@ let git_command_name = function
   | Whatchanged -> "whatchanged"
   | Blame -> "blame"
   | Annotate -> "annotate"
+  | Describe -> "describe"
+  | Merge_base -> "merge-base"
+  | Cherry -> "cherry"
+  | Ls_files -> "ls-files"
+  | Ls_tree -> "ls-tree"
+  | Name_rev -> "name-rev"
 ;;
 
 let prior_judgment_command_name = function
@@ -98,14 +107,6 @@ let observation_commands =
        (4), [jq] has no builtin that writes a file (2), [id] and [uptime]
        print (1 each). None takes an argument that writes. *)
   ; "true"; "false"; "base64"; "jq"; "id"; "uptime"
-  ]
-
-(* The existing static Git policy outside this correction. Diff-family,
-   helper-capable and reflog commands are handled separately below, never
-   admitted by this table merely because their command name sounds like a read. *)
-let git_read_subcommands =
-  [ "describe"; "rev-parse"; "merge-base"; "cherry"
-  ; "ls-files"; "ls-tree"; "name-rev"
   ]
 
 (* git-status may execute the repository-configured core.fsmonitor hook.
@@ -284,13 +285,6 @@ let base64_writes_to_file flag =
       && String.contains flag 'o')
 ;;
 
-let git_describe_touches_worktree flag =
-  String.equal flag "--dirty"
-  || String.starts_with ~prefix:"--dirty=" flag
-  || String.equal flag "--broken"
-  || String.starts_with ~prefix:"--broken=" flag
-;;
-
 let sets_system_time flag =
   String.equal flag "-s" || String.equal flag "--set" || String.starts_with ~prefix:"--set=" flag
 ;;
@@ -331,6 +325,22 @@ let rec git_prior_judgment_command = function
   | [] | _ :: _ -> None
 ;;
 
+(* The everyday [git rev-parse] forms keep their fast path: a name without
+   [:], and the options listed here in full. Any other form is answered like
+   the other git reads. *)
+let git_rev_parse_everyday_word word =
+  (not (String.contains word ':'))
+  && ((not (String.starts_with ~prefix:"-" word))
+      ||
+      match option_name word with
+      | "--short" | "--abbrev-ref" | "--symbolic-full-name"
+      | "--verify" | "--quiet" | "-q"
+      | "--show-toplevel" | "--show-prefix" | "--show-cdup"
+      | "--git-dir" | "--absolute-git-dir" | "--git-common-dir" | "--path-format"
+      | "--is-inside-work-tree" | "--is-inside-git-dir" | "--is-bare-repository" -> true
+      | _ -> false)
+;;
+
 let classify_git_argv argv =
   let rec globals = function
     | "-c" :: _ -> Needs_observation Git_configuration_override
@@ -351,8 +361,8 @@ let classify_git_argv argv =
             | "tag" ->
               List.for_all (fun flag -> String.equal flag "-l" || String.equal flag "--list" || String.starts_with ~prefix:"-n" flag) rest
             | "remote" -> rest = [] || rest = [ "-v" ] || rest = [ "--verbose" ]
-            | "describe" -> not (List.exists git_describe_touches_worktree rest)
-            | sub -> List.mem sub git_read_subcommands))
+            | "rev-parse" -> List.for_all git_rev_parse_everyday_word rest
+            | _ -> false))
     | [] -> Needs_observation Unproven_request
   in
   globals argv

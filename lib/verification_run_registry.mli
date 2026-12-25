@@ -28,11 +28,11 @@ type outcome =
           all — the run stayed Running in memory and vanished on the next
           replay (lane audit W6). *)
   | Superseded_by of { authority : string }
-      (** The reviewer's verdict arrived after another authority — typically a
-          HITL human confirmation — had already closed the Task. The late
-          verdict is recorded as superseded rather than committed, so the run
-          does not read as a commit failure and no [Stalled] board post is
-          raised for it. *)
+      (** The Task had moved on when the reviewer's verdict arrived: it was
+          closed, sent back, released or submitted again. [authority] is the
+          state in which the Task was found. The late verdict is recorded as
+          superseded rather than committed, so the run does not read as a
+          commit failure and nobody is asked to act. *)
 
 type tool_observation =
   { tool_name : string

@@ -9,7 +9,12 @@ open Result.Syntax
 let authority = Masc_domain.System_llm_agent {
   agent_run_id=Standalone_lane.to_id Standalone_lane.Verifier}
 
-let terminal_authority_of_conflict ~task_id observed =
+(* The Task that the look found is neither the one that was reviewed nor the
+   one that the verdict leaves, and it never waits for this review again
+   (proofs/request_progress/Composition.v). Only a store that was changed by
+   hand can still await this verification with another submission, and then no
+   verdict comes. *)
+let superseding_state ~task_id ~verification_id observed =
   let* task = match observed with
     | `Assoc [("conflicting_task", json)] -> Masc_domain.task_of_yojson json
     | _ -> Error "retained commit conflict does not contain one authoritative Task" in
@@ -20,8 +25,13 @@ let terminal_authority_of_conflict ~task_id observed =
   match status with
   | Masc_domain.Done {assignee; _} -> Ok (Printf.sprintf "Done (producer=%s)" assignee)
   | Cancelled {cancelled_by; _} -> Ok (Printf.sprintf "Cancelled by %s" cancelled_by)
-  | Todo | Claimed _ | InProgress _ | AwaitingVerification _ ->
-    Error "retained commit conflicts with a nonterminal Task"
+  | AwaitingVerification {verification_id=awaited; _} when String.equal awaited verification_id ->
+    Error "the Task still awaits this verification with another submission than the reviewed one"
+  | AwaitingVerification {assignee; verification_id=awaited; _} ->
+    Ok (Printf.sprintf "Submitted again (producer=%s, verification=%s)" assignee awaited)
+  | InProgress {assignee; _} -> Ok (Printf.sprintf "InProgress (producer=%s)" assignee)
+  | Claimed {assignee; _} -> Ok (Printf.sprintf "Claimed (producer=%s)" assignee)
+  | Todo -> Ok "Todo"
 
 let owner_error = function
   | O.Not_found -> "retained review original is absent"
@@ -113,7 +123,8 @@ let terminal_expected retained =
   let* commit,outcome = match P.phase (O.progress retained),execution.status with
     | P.Finished commit,R.Completed {outcome;_} -> Ok (commit,outcome)
     | Conflicted (commit,observed),R.Completed _ ->
-      let outcome=match terminal_authority_of_conflict ~task_id:execution.task_id observed with
+      let outcome=match superseding_state ~task_id:execution.task_id
+          ~verification_id:execution.verification_id observed with
         | Ok authority -> R.Superseded_by {authority}
         | Error detail -> R.Commit_failed {detail} in
       Ok (commit,outcome)

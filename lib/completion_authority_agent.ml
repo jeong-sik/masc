@@ -964,13 +964,13 @@ let commit_verdict_with_effects ~observe_original ~apply_original
     | Another_change -> from_record (Error "the record keeps another change than the one its judgment asks for")
     | Not_judged -> from_record (Error "domain commit lacks original retained judgment")
     | Superseded {commit=_; observed} ->
-      let* terminal_authority = from_record
-        (Verifier_review_publication.terminal_authority_of_conflict ~task_id:task.id observed) in
+      let* state = from_record
+        (Verifier_review_publication.superseding_state ~task_id:task.id ~verification_id observed) in
       Log.Misc.info
-        "completion authority superseded task_id=%s verification_id=%s terminal=%s verdict=%s"
-        task.id verification_id terminal_authority verdict_label;
-      Ok (Superseded_by {authority=terminal_authority},
-        Verification_run_registry.Superseded_by {authority=terminal_authority}) in
+        "completion authority superseded task_id=%s verification_id=%s task=%s verdict=%s"
+        task.id verification_id state verdict_label;
+      Ok (Superseded_by {authority=state},
+        Verification_run_registry.Superseded_by {authority=state}) in
   match operation () with
   | Ok outcome -> outcome
   | Error cause ->

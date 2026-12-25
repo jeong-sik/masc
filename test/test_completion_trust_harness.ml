@@ -746,11 +746,11 @@ let test_legitimate_claim_succeeds () =
     | Some assignee -> check string "claimed task is owned by the caller" meta.name assignee
     | None -> fail "task-001 must be Claimed/InProgress after a legitimate claim")
 
-let test_late_verdict_respects_actual_terminal_authority () =
-  let exercise terminal = with_ws "completion_terminal_race"
+let test_late_verdict_leaves_what_the_task_became () =
+  let exercise meanwhile = with_ws "completion_late_verdict"
     (fun ~sw:_ ~net:_ ~clock:_ ~config ~meta ~publication_recovery ~ctx_work ->
-      ignore (Workspace.add_task config ~title:"terminal commit race" ~priority:1
-        ~description:"An operator acts while the system reviewer is answering.");
+      ignore (Workspace.add_task config ~title:"late verdict" ~priority:1
+        ~description:"Somebody acts while the system reviewer is answering.");
       ignore (claim_via_dispatch ~config ~meta ~publication_recovery ~ctx_work ~task_id:"task-001");
       let old_hook = Atomic.get Workspace_hooks.verification_submitted_fn in
       Fun.protect ~finally:(fun () -> Atomic.set Workspace_hooks.verification_submitted_fn old_hook)
@@ -759,9 +759,11 @@ let test_late_verdict_respects_actual_terminal_authority () =
              complete review+settlement synchronously so a registry write
              cannot be mistaken for completion of the later notification. *)
           Atomic.set Workspace_hooks.verification_submitted_fn (fun _ ~task:_ ~assignee:_ ~verification_id:_ -> ());
-          let submitted = attempt_done ~config ~meta ~publication_recovery ~ctx_work
-            ~task_id:"task-001" ~result:"ready for the controlled authority race" () in
-          check string "submission is accepted" "success" (outcome_label submitted.KTE.disposition);
+          let submit result =
+            let submitted = attempt_done ~config ~meta ~publication_recovery ~ctx_work
+              ~task_id:"task-001" ~result () in
+            check string "submission is accepted" "success" (outcome_label submitted.KTE.disposition) in
+          submit "ready for the late verdict";
           let task, verification_id = match find_task config "task-001" with
             | Some ({task_status=Masc_domain.AwaitingVerification {verification_id;_}; _} as task) -> task,verification_id
             | Some _ | None -> fail "race fixture never reached AwaitingVerification" in
@@ -772,25 +774,26 @@ let test_late_verdict_respects_actual_terminal_authority () =
             let commit verdict = Workspace.commit_verdict_r config
               ~authority:(Masc_domain.Human_operator {operator_id="race-operator"})
               ~task_id:task.id ~verification_id ~verdict () in
-            let acted = match terminal with
-              | `Cancelled -> Workspace.cancel_task_as_operator_r config ~operator_id:"race-operator"
-                  ~task_id:task.id ~reason:"cancelled while review is in flight" ()
-              | `Done -> commit Masc_domain.Verdict_approved
-              | `Rejected -> commit (Masc_domain.Verdict_rejected { reason="operator requests repair"; flaws = None }) in
-            (match acted with Ok _ -> () | Error error -> fail (Masc_domain.masc_error_to_string error));
+            let operator = function
+              | Ok _ -> () | Error error -> fail (Masc_domain.masc_error_to_string error) in
+            (match meanwhile with
+             | `Cancelled -> operator (Workspace.cancel_task_as_operator_r config ~operator_id:"race-operator"
+                 ~task_id:task.id ~reason:"cancelled while review is in flight" ())
+             | `Done -> operator (commit Masc_domain.Verdict_approved)
+             | `Rejected ->
+               operator (commit (Masc_domain.Verdict_rejected { reason="operator requests repair"; flaws = None }))
+             | `Submitted_again -> submit "ready after one more look");
             Ok {AR.selected_runtime_id=evaluator_runtime; evaluator_execution = None; verdict=Some (AR.Approve "late model approval")} in
           Fun.protect ~finally:(fun () -> Atomic.set AR.run_llm_reviewer_fn previous) (fun () ->
             Atomic.set AR.run_llm_reviewer_fn racing_reviewer;
             check bool "actual review and outcome consumer returned" true
               (Masc.Completion_authority_agent.For_testing.process_active_task
                 ~task_id:task.id ~verification_id));
-          let is_terminal = terminal <> `Rejected in
           let row = match Masc.Verification_run_registry.get (Masc.Verification_run_registry.global ()) ~verification_id with
             | Some row -> row | None -> fail "actual system review did not publish its run" in
           (match row.status with
-           | Completed {outcome=Superseded_by _; _} when is_terminal -> ()
-           | Completed {outcome=Commit_failed _; _} when not is_terminal -> ()
-           | Running | Completed _ -> fail "run did not distinguish terminal supersession from a nonterminal refusal");
+           | Completed {outcome=Superseded_by _; _} -> ()
+           | Running | Completed _ -> fail "a verdict that its Task did not take was not recorded as superseded");
           let store=Masc.Lane_addon_store.create
             ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") in
           let installation_id="masc.completion-authority"
@@ -814,12 +817,14 @@ let test_late_verdict_respects_actual_terminal_authority () =
           check bool "no shared retry batch was armed" false
             (Masc.Completion_authority_agent.For_testing.retry_pending ~task_id:task.id ~verification_id);
           match find_task config task.id with
-          | Some {task_status;_} -> check bool "late verdict preserves the operator decision" true
-              (match terminal,task_status with
+          | Some {task_status;_} -> check bool "the late verdict leaves what the Task became" true
+              (match meanwhile,task_status with
                | `Done,Masc_domain.Done _ | `Cancelled,Cancelled _ | `Rejected,InProgress _ -> true
+               | `Submitted_again,AwaitingVerification {verification_id=awaited; _} ->
+                 not (String.equal awaited verification_id)
                | _ -> false)
           | None -> fail "authoritative final Task state is unavailable")) in
-  List.iter exercise [`Done; `Cancelled; `Rejected]
+  List.iter exercise [`Done; `Cancelled; `Rejected; `Submitted_again]
 
 module V = Masc.Verifier_review_original
 module O = Masc.Verifier_review_owner
@@ -1268,8 +1273,8 @@ let () =
             `Quick test_unavailable_evaluator_keeps_task_active
         ; test_case "legitimate self-claim is accepted (selectivity control)" `Quick
             test_legitimate_claim_succeeds
-        ; test_case "late verdict respects the actual terminal authority" `Quick
-            test_late_verdict_respects_actual_terminal_authority
+        ; test_case "a late verdict leaves what the Task became" `Quick
+            test_late_verdict_leaves_what_the_task_became
         ; test_case "a moved authority is asked again in the same processing" `Quick
             test_moved_authority_is_asked_again_in_the_same_processing
         ; test_case "an attempt left by an ended run is asked again in the same processing" `Quick

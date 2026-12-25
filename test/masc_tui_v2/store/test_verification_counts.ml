@@ -84,8 +84,8 @@ let test_a_review_that_stopped_is_counted () =
     (Work_store.count_verification_outcomes requests)
 
 let test_a_superseded_review_is_not_a_stopped_one () =
-  (* Another authority closed the Task and the reviewer's verdict came late:
-     nothing waits, so the request must not raise the stopped count. *)
+  (* The Task moved on and the reviewer's verdict came late: nothing waits for
+     it, so the request must not raise the stopped count. *)
   Alcotest.check counts "superseded"
     { Work_store.no_verifications with superseded = 1 }
     (Work_store.count_verification_outcomes

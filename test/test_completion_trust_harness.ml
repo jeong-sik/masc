@@ -918,7 +918,7 @@ let test_moved_authority_is_asked_again_in_the_same_processing () =
   with_unreviewed_submission "completion_moved_authority" (fun ~clock:_ ~config ~meta ~submit ->
     reviewer_response := Reviewer_verdict (AR.Approve "asked again with the current authority");
     let verification_id = submit "ready for review under a moved authority" in
-    let stale_digest = String.make 64 'b' in
+    let stale_digest = Agent_core_sha256.digest_string "an earlier authority" in
     let store, current, stale =
       retain_first_attempt ~authority_of:(fun _ -> stale_digest) ~config ~meta ~verification_id () in
     take_turn ~verification_id ();
@@ -928,9 +928,9 @@ let test_moved_authority_is_asked_again_in_the_same_processing () =
        let format = V.output_contract stale in
        check bool "the refusal names the moved authority" true
          (Result.map Option.some (Change.of_json evidence)
-          = Change.between ~retained_authority:stale_digest
+          = Ok (Change.between ~retained_authority:stale_digest
               ~current_authority:current.V.authority_digest
-              ~retained_format:format ~current_format:format)
+              ~retained_format:format ~current_format:format))
      | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
      | Commit_unknown _ | Finished _ | Conflicted _ | Rejected _ | Subdividing _
      | Subdivided ({stage=P.Execution;_},_) ->
@@ -938,7 +938,8 @@ let test_moved_authority_is_asked_again_in_the_same_processing () =
     let next = O.original (load_attempt ~store ~verification_id 1) in
     check bool "the next attempt asks the retained question" true (V.is_successor_of ~parent:stale next);
     check string "the next attempt holds the current authority"
-      current.V.authority_digest (V.authority_binding next);
+      (Agent_core_sha256.to_hex current.V.authority_digest)
+      (Agent_core_sha256.to_hex (V.authority_binding next));
     check_done config)
 
 (* The run that dispatched attempt 0 ended: inside an official client's

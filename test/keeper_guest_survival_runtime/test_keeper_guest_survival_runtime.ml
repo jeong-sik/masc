@@ -9,6 +9,11 @@ module Microvm = Keeper_sandbox_microvm
 module Backend = Keeper_microvm_backend
 module Profile = Keeper_types_profile_sandbox
 
+let sha256 =
+  testable
+    (fun ppf digest -> Format.pp_print_string ppf (Agent_core_sha256.to_hex digest))
+    Agent_core_sha256.equal
+
 (* The shipped catalog's layouts: a started server writes one shim config
    for each (RFC guest-shim-config-follows-its-image D3). *)
 let shipped_images () =
@@ -230,7 +235,7 @@ let process_step root operation =
         let legacy_binding = value (Lane_addon_action.canonical legacy_review)
           |> Yojson.Safe.to_string |> Lane_addon_store.digest in
         check string "review authority binding matches the pre-change projection"
-          legacy_binding (A.task_review_authority_binding old);
+          legacy_binding (Agent_core_sha256.to_hex (A.task_review_authority_binding old));
         let request : AR.review_request =
           {task_title="T"; task_description="D"; completion_notes="N"; agent_name=keeper;
            task_id; evidence_refs=[]; evidence_images=[]} in
@@ -280,9 +285,9 @@ let process_step root operation =
           check string "credential refresh does not change the legacy projection"
             (Yojson.Safe.to_string first_projection) (Yojson.Safe.to_string second_projection);
           let second = authority () in
-          check string "reconstructed authority retains the legacy binding"
+          check sha256 "reconstructed authority retains the legacy binding"
             (A.task_review_authority_binding old) (A.task_review_authority_binding second);
-          check string "reconstructed authority asks the same question"
+          check sha256 "reconstructed authority asks the same question"
             (A.task_review_question_binding old) (A.task_review_question_binding second);
           (* Equality here does not establish which revision the original
              carried; that durable binding gap is tracked separately. *)
@@ -364,9 +369,9 @@ let process_step root operation =
         let before_capture = call_count () in
         let before_requests = request_count () in
         let prepared = authority () in
-        check string "guest availability does not change a retained binding"
+        check sha256 "guest availability does not change a retained binding"
           (A.task_review_authority_binding old) (A.task_review_authority_binding prepared);
-        check string "guest availability does not change the question"
+        check sha256 "guest availability does not change the question"
           (A.task_review_question_binding old) (A.task_review_question_binding prepared);
         value (A.validate_task_review old);
         value (A.validate_task_review prepared);

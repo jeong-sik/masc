@@ -2,7 +2,7 @@
 
 open Result.Syntax
 
-type pair = { before : string; after : string }
+type pair = { before : Agent_core_sha256.t; after : Agent_core_sha256.t }
 
 type t =
   | Authority of pair
@@ -11,30 +11,25 @@ type t =
 
 let schema = "verifier_review_authority_change/v1"
 
-let answer_format_digest = Lane_addon_store.digest
+let answer_format_digest text = Agent_core_sha256.digest_string text
 
-let moved pair = not (String.equal pair.before pair.after)
+let moved pair = not (Agent_core_sha256.equal pair.before pair.after)
 
 let between ~retained_authority ~current_authority ~retained_format ~current_format =
-  if not (String_util.is_lowercase_sha256_hex retained_authority
-          && String_util.is_lowercase_sha256_hex current_authority)
-  then Error "lookup authority values are not digests"
-  else (
-    let authority = { before = retained_authority; after = current_authority } in
-    let output_contract =
-      { before = answer_format_digest retained_format; after = answer_format_digest current_format }
-    in
-    Ok
-      (match moved authority, moved output_contract with
-       | true, true -> Some (Both { authority; output_contract })
-       | true, false -> Some (Authority authority)
-       | false, true -> Some (Output_contract output_contract)
-       | false, false -> None))
+  let authority = { before = retained_authority; after = current_authority } in
+  let output_contract =
+    { before = answer_format_digest retained_format; after = answer_format_digest current_format }
+  in
+  match moved authority, moved output_contract with
+  | true, true -> Some (Both { authority; output_contract })
+  | true, false -> Some (Authority authority)
+  | false, true -> Some (Output_contract output_contract)
+  | false, false -> None
 ;;
 
 let begins_at ~authority ~answer_format t =
-  let from_authority pair = String.equal pair.before authority in
-  let from_format pair = String.equal pair.before (answer_format_digest answer_format) in
+  let from_authority pair = Agent_core_sha256.equal pair.before authority in
+  let from_format pair = Agent_core_sha256.equal pair.before (answer_format_digest answer_format) in
   match t with
   | Authority pair -> from_authority pair
   | Output_contract pair -> from_format pair
@@ -42,7 +37,12 @@ let begins_at ~authority ~answer_format t =
     from_authority moved_authority && from_format output_contract
 ;;
 
-let pair_to_json pair = `Assoc [ "before", `String pair.before; "after", `String pair.after ]
+let pair_to_json pair =
+  `Assoc
+    [ "before", `String (Agent_core_sha256.to_hex pair.before)
+    ; "after", `String (Agent_core_sha256.to_hex pair.after)
+    ]
+;;
 
 let to_json t =
   let authority, output_contract =
@@ -75,16 +75,19 @@ let pair_of_json ~what = function
         ~required:[ "before"; "after" ]
         fields
     in
-    let* before = field ~what "before" fields in
-    let* after = field ~what "after" fields in
-    (match before, after with
-     | `String before, `String after
-       when String_util.is_lowercase_sha256_hex before
-            && String_util.is_lowercase_sha256_hex after ->
-       if String.equal before after
-       then Error (Printf.sprintf "%s did not move" what)
-       else Ok (Some { before; after })
-     | _ -> Error (Printf.sprintf "%s values are not digests" what))
+    let not_digests = Printf.sprintf "%s values are not digests" what in
+    let digest key =
+      let* value = field ~what key fields in
+      match value with
+      | `String text ->
+        Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> not_digests) (Agent_core_sha256.of_hex text)
+      | _ -> Error not_digests
+    in
+    let* before = digest "before" in
+    let* after = digest "after" in
+    if Agent_core_sha256.equal before after
+    then Error (Printf.sprintf "%s did not move" what)
+    else Ok (Some { before; after })
   | _ -> Error (Printf.sprintf "%s must be an object or null" what)
 ;;
 

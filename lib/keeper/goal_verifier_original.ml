@@ -10,8 +10,8 @@ type t = {
   attempt : int;
   submitted_evidence : Evidence.submitted_evidence_item list;
   measurement : Goal_measurement.observation;
-  question_binding : string;
-  authority_binding : string;
+  question_binding : Agent_core_sha256.t;
+  authority_binding : Agent_core_sha256.t;
   lookup_schemas : string list;
   root_layout : string list;
   prompt : string;
@@ -84,7 +84,7 @@ let question_matches t authority =
   && Goal_store.criterion_equal t.subject.criterion other.criterion
   && String.equal t.base_path (A.goal_review_base_path authority)
   && Yojson.Safe.equal (evidence_json t.submitted_evidence) (evidence_json (A.goal_review_evidence authority))
-  && String.equal t.question_binding (A.goal_review_question_binding authority)
+  && Agent_core_sha256.equal t.question_binding (A.goal_review_question_binding authority)
 
 let authority_change t authority =
   Verifier_review_authority_change.between ~retained_authority:t.authority_binding
@@ -101,8 +101,8 @@ let to_json t =
     "attempt", `Int t.attempt;
     "submitted_evidence", evidence_json t.submitted_evidence;
     "measurement", Goal_measurement.observation_to_yojson t.measurement;
-    "question_binding", `String t.question_binding;
-    "authority_binding", `String t.authority_binding;
+    "question_binding", `String (Agent_core_sha256.to_hex t.question_binding);
+    "authority_binding", `String (Agent_core_sha256.to_hex t.authority_binding);
     "lookup_schemas", Json_util.json_string_list t.lookup_schemas;
     "root_layout", Json_util.json_string_list t.root_layout;
     "prompt", `String t.prompt;
@@ -120,8 +120,9 @@ let of_json json =
   let text key = Json_util.require_field_string ~surface key fields in
   let digest key =
     let* value = text key in
-    if String_util.is_lowercase_sha256_hex value then Ok value
-    else Error (surface ^ "." ^ key ^ " is not a canonical digest") in
+    Agent_core_sha256.of_hex value
+    |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+      surface ^ "." ^ key ^ " is not a canonical digest") in
   let* version = text "schema" in
   let* () = if String.equal version schema then Ok () else Error "Unknown Goal verifier original schema" in
   let* base_path = text "base_path" in
@@ -208,4 +209,4 @@ let is_successor_of ~parent child =
   && Yojson.Safe.equal (evidence_json child.submitted_evidence) (evidence_json parent.submitted_evidence)
   && Yojson.Safe.equal (Goal_measurement.observation_to_yojson child.measurement)
        (Goal_measurement.observation_to_yojson parent.measurement)
-  && String.equal child.question_binding parent.question_binding
+  && Agent_core_sha256.equal child.question_binding parent.question_binding

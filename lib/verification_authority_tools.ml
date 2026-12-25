@@ -1004,8 +1004,8 @@ type task_review =
   ; subject : Workspace_verification_store.request_header
   ; layout : Task.Anti_rationalization.lookup_root
   ; route : Yojson.Safe.t
-  ; question_binding : string
-  ; authority_binding : string
+  ; question_binding : Agent_core_sha256.t
+  ; authority_binding : Agent_core_sha256.t
   }
 
 let keeper_review_route (meta : Keeper_meta_contract.keeper_meta) route =
@@ -1045,7 +1045,7 @@ let captured_review_route t =
 let projection_digest projection =
   let open Result.Syntax in
   let* canonical = Lane_addon_action.canonical projection in
-  Ok (Lane_addon_store.digest (Yojson.Safe.to_string canonical))
+  Ok (Agent_core_sha256.digest_string (Yojson.Safe.to_string canonical))
 
 let create_task_review ~config ~verification_id ~task_id ~producer ~evidence_access =
   let open Result.Syntax in
@@ -1113,8 +1113,8 @@ type goal_review = {
   goal_subject : goal_subject;
   goal_measurement : Goal_measurement.observation;
   goal_layout : string list;
-  goal_question_binding : string;
-  goal_authority_binding : string;
+  goal_question_binding : Agent_core_sha256.t;
+  goal_authority_binding : Agent_core_sha256.t;
 }
 
 let create_goal_review ~config ~goal_id =

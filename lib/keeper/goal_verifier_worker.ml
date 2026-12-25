@@ -876,12 +876,11 @@ let run ?on_tool_result ?sw ~store ~retained ~authority ~provider_rest () =
        keeps only what moved; the next attempt asks the same question with the
        current authority, so the old grants never reach a reviewer. *)
     let* () = match V.authority_change retained.original authority with
-      | Error detail -> invalid detail
-      | Ok (Some change) ->
+      | Some change ->
         let* _ = advance ~store retained
           (Progress.Refused {stage=Progress.Before_dispatch; evidence=Change.to_json change}) in
         Error (Authority_changed change)
-      | Ok None ->
+      | None ->
         (* The same authority digest names the same tools, so other names mean
            the retained original disagrees with its own digest. *)
         if V.lookup_schemas retained.original = List.map (fun (tool : Types_core.tool_schema) -> tool.name)

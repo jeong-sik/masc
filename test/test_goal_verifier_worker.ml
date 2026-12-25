@@ -113,8 +113,10 @@ let load store original =
 let run store retained authority =
   W.run ~store ~retained ~authority ~provider_rest:(fun _ -> AR.No_stated_rest) ()
 let admits original authority =
-  V.question_matches original authority && V.authority_change original authority = Ok None
-let bindings authority = A.goal_review_question_binding authority, A.goal_review_authority_binding authority
+  V.question_matches original authority && V.authority_change original authority = None
+let bindings authority =
+  Agent_core_sha256.to_hex (A.goal_review_question_binding authority),
+  Agent_core_sha256.to_hex (A.goal_review_authority_binding authority)
 let next_attempt authority original = match V.successor ~authority original with
   | Ok child -> child
   | Error V.Question_changed -> Alcotest.fail "the fixture authority asks another question"
@@ -649,11 +651,13 @@ let test_next_attempt_asks_the_parent_question_with_current_authority () =
       Alcotest.(check int) "one next attempt" (V.attempt parent + 1) (V.attempt next);
       Alcotest.(check string) "the next attempt keeps its fixed run" fixed_run.run_id (W.run_identity child).run_id;
       Alcotest.(check string) "the next attempt asks the parent's question digest"
-        (V.question_binding parent) (V.question_binding next);
+        (Agent_core_sha256.to_hex (V.question_binding parent))
+        (Agent_core_sha256.to_hex (V.question_binding next));
       Alcotest.(check bool) "the next attempt keeps the parent's report" true
         (V.measurement next = V.measurement parent);
       Alcotest.(check string) "the next attempt takes the current authority digest"
-        (A.goal_review_authority_binding current) (V.authority_binding next);
+        (Agent_core_sha256.to_hex (A.goal_review_authority_binding current))
+        (Agent_core_sha256.to_hex (V.authority_binding next));
       Alcotest.(check (list string)) "the next attempt takes the current lookup tools"
         (List.map (fun (tool : Types_core.tool_schema) -> tool.name) (A.goal_review_lookup current).schemas)
         (V.lookup_schemas next);
@@ -799,9 +803,10 @@ let test_refusal_from_another_authority_opens_no_attempt () = with_workspace (fu
   ignore (checked (W.retain ~store ~installation_id ~package_id
     ~run:{W.run_id="foreign/" ^ request_id; started_at=Time_compat.now ()} stale));
   let format = V.output_contract stale in
-  let foreign = match get (Change.between ~retained_authority:(String.make 64 'd')
+  let foreign = match Change.between
+      ~retained_authority:(Agent_core_sha256.digest_string "another original's authority")
       ~current_authority:(A.goal_review_authority_binding authority)
-      ~retained_format:format ~current_format:format) with
+      ~retained_format:format ~current_format:format with
     | Some change -> change | None -> Alcotest.fail "the fixture change must move" in
   let record = match get (Lane_addon_tool_request_owner.load_scope ~store ~scope:W.scope
       |> Result.map_error Lane_addon_tool_request_owner.error_to_string) with

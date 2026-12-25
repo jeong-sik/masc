@@ -902,8 +902,8 @@ let test_task_review_digests_name_the_question_and_the_authority () =
     | Ok review -> review
     | Error detail -> Alcotest.failf "task review unavailable: %s" detail
   in
-  let question = VAT.task_review_question_binding in
-  let authority = VAT.task_review_authority_binding in
+  let question review = Agent_core_sha256.to_hex (VAT.task_review_question_binding review) in
+  let authority review = Agent_core_sha256.to_hex (VAT.task_review_authority_binding review) in
   with_surface ~sandbox_profile:"docker" (fun config _surface ->
     let first = review config "merged and checked" in
     let again = review config "merged and checked" in

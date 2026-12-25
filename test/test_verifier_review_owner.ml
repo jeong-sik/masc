@@ -46,8 +46,8 @@ let sample_schemas = [ "lookup_read" ]
 let sample_lookup : V.lookup =
   { V.granted_root = sample_root
   ; granted_tools = sample_schemas
-  ; question_digest = String.make 64 'a'
-  ; authority_digest = String.make 64 'b'
+  ; question_digest = Agent_core_sha256.digest_string "question"
+  ; authority_digest = Agent_core_sha256.digest_string "authority"
   }
 
 let prepare_original ~request ~verification_id ~attempt =
@@ -280,7 +280,7 @@ let current_lookup : V.lookup =
   { V.granted_root = AR.Producer_namespace { root = "/current" }
   ; granted_tools = [ "lookup_read"; "lookup_grep" ]
   ; question_digest = sample_lookup.question_digest
-  ; authority_digest = String.make 64 'c'
+  ; authority_digest = Agent_core_sha256.digest_string "current authority"
   }
 
 (* A definite execution refusal that names one runtime to review again. *)
@@ -335,8 +335,8 @@ let test_retry_successor_asks_with_current_lookup () =
   assert (!prepared = 1);
   let child = loaded_or_fail (O.load ~store ~verification_id:"vrf-next" ~attempt:1) in
   assert (V.is_successor_of ~parent child);
-  assert (String.equal (V.question_binding child) (V.question_binding parent));
-  assert (String.equal (V.authority_binding child) current_lookup.authority_digest);
+  assert (Agent_core_sha256.equal (V.question_binding child) (V.question_binding parent));
+  assert (Agent_core_sha256.equal (V.authority_binding child) current_lookup.authority_digest);
   assert (V.lookup_schemas child = current_lookup.granted_tools);
   assert (V.lookup_root child = current_lookup.granted_root);
   (* the next wake restores attempt 1 without preparing authority again *)
@@ -346,7 +346,7 @@ let test_retry_with_a_changed_question_opens_nothing () =
   with_workspace @@ fun base_path ->
   let store = tmp_store base_path in
   ignore (refused_first ~store ~verification_id:"vrf-moved");
-  let moved = { current_lookup with V.question_digest = String.make 64 'd' } in
+  let moved = { current_lookup with V.question_digest = Agent_core_sha256.digest_string "another question" } in
   (match next_with ~lookup:(fun () -> Ok moved) store "vrf-moved" with
    | Error O.Question_changed -> ()
    | Ok _ | Error (O.Load _ | O.Lookup_unavailable _) ->
@@ -478,8 +478,8 @@ let authority_moved ?(from = sample_lookup.authority_digest) () =
   let format = V.canonical_output_contract () in
   match Change.between ~retained_authority:from ~current_authority:current_lookup.authority_digest
       ~retained_format:format ~current_format:format with
-  | Ok (Some change) -> Change.to_json change
-  | Ok None | Error _ -> failwith "the change fixture moved nothing"
+  | Some change -> Change.to_json change
+  | None -> failwith "the change fixture moved nothing"
 
 let test_before_dispatch_refusal_opens_the_next_attempt_with_current_lookup () =
   with_workspace @@ fun base_path ->
@@ -488,7 +488,7 @@ let test_before_dispatch_refusal_opens_the_next_attempt_with_current_lookup () =
   assert (next_with ~lookup:(fun () -> Ok current_lookup) store "vrf-moved" = Ok 1);
   let child = loaded_or_fail (O.load ~store ~verification_id:"vrf-moved" ~attempt:1) in
   assert (V.is_successor_of ~parent child);
-  assert (String.equal (V.authority_binding child) current_lookup.authority_digest);
+  assert (Agent_core_sha256.equal (V.authority_binding child) current_lookup.authority_digest);
   assert (V.lookup_schemas child = current_lookup.granted_tools);
   let refused = loaded_or_fail
     (O.load_retained ~store ~verification_id:"vrf-moved" ~attempt:0 ~installation_id:"i" ~package_id:"p") in
@@ -515,7 +515,7 @@ let test_before_dispatch_refusal_from_another_original_opens_nothing () =
   with_workspace @@ fun base_path ->
   let store = tmp_store base_path in
   ignore (refused_before_dispatch ~store ~verification_id:"vrf-foreign"
-    (authority_moved ~from:(String.make 64 'e') ()));
+    (authority_moved ~from:(Agent_core_sha256.digest_string "another original's authority") ()));
   (match next_with ~lookup:(fun () -> Ok current_lookup) store "vrf-foreign" with
    | Error (O.Load (O.Corrupt_original _)) -> ()
    | Ok _ | Error (O.Load (O.Not_found | O.Load_store_unavailable _) | O.Lookup_unavailable _
@@ -741,7 +741,7 @@ let test_a_review_starts_again_at_a_missing_record () =
   expect_sweep store [verification_id] 0;
   assert (selected_next store verification_id = Ok 0);
   ignore (refused_first ~store ~verification_id);
-  let moved = { current_lookup with V.authority_digest = String.make 64 'd' } in
+  let moved = { current_lookup with V.authority_digest = Agent_core_sha256.digest_string "another authority" } in
   next_refused "another original at the next number"
     (next_with ~lookup:(fun () -> Ok moved) store verification_id);
   let still = loaded_or_fail (O.load_retained ~store ~verification_id ~attempt:1

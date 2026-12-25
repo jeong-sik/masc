@@ -276,7 +276,7 @@ let run_attempt_with ~advance_events ?prepare_observer_registration ?on_verdict 
     if String.equal subject.id verification_id
       && String.equal subject.task_id req.AR.task_id
       && String.equal subject.worker req.agent_name
-      && String.equal (V.question_binding original) current.V.question_digest
+      && Agent_core_sha256.equal (V.question_binding original) current.V.question_digest
     then Ok () else Error Question_changed in
   let* () = Authority.validate_task_review authority
     |> Result.map_error (fun detail -> Authority_unavailable detail) in
@@ -284,10 +284,9 @@ let run_attempt_with ~advance_events ?prepare_observer_registration ?on_verdict 
      format is not the current one is refused before dispatch. The refusal
      keeps only what moved; the next attempt asks the same question with the
      current authority, so the old grants never reach a reviewer. *)
-  let* moved = Change.between ~retained_authority:(V.authority_binding original)
+  let moved = Change.between ~retained_authority:(V.authority_binding original)
       ~current_authority:current.V.authority_digest
-      ~retained_format:(V.output_contract original) ~current_format:(V.canonical_output_contract ())
-    |> Result.map_error (fun detail -> Original_corrupt detail) in
+      ~retained_format:(V.output_contract original) ~current_format:(V.canonical_output_contract ()) in
   let* () =
     match moved with
     | Some change ->

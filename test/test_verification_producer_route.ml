@@ -189,9 +189,10 @@ let review_recovery = with_task (fun config ->
   snapshot config owner;
   let restored = note_review ~producer:owner config id in
   check string "same frozen submission"
-    (Review.task_review_question_binding review) (Review.task_review_question_binding restored);
+    (Agent_core_sha256.to_hex (Review.task_review_question_binding review))
+    (Agent_core_sha256.to_hex (Review.task_review_question_binding restored));
   check bool "new attempt has its own authority" false
-    (String.equal (Review.task_review_authority_binding review)
+    (Agent_core_sha256.equal (Review.task_review_authority_binding review)
        (Review.task_review_authority_binding restored));
   let live = Review.task_review_lookup restored in
   check bool "new attempt can read" true

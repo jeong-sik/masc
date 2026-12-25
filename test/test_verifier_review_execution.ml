@@ -34,8 +34,8 @@ let model_id = "review-execution-fixture"
 let fixture_lookup : V.lookup =
   { V.granted_root = AR.Producer_namespace {root="/declared/producer"}
   ; granted_tools = ["tool_read_file"]
-  ; question_digest = String.make 64 'a'
-  ; authority_digest = String.make 64 'b'
+  ; question_digest = Agent_core_sha256.digest_string "question"
+  ; authority_digest = Agent_core_sha256.digest_string "authority"
   }
 let current_lookup () = Ok fixture_lookup
 

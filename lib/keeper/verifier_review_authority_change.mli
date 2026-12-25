@@ -7,9 +7,8 @@
     authority change and never produces this value. Only {!between} and
     {!of_json} build a value, so every value names something that moved. *)
 
-type pair = private { before : string; after : string }
-(** The retained digest first, then the current one. Both are canonical
-    SHA-256 text and they differ. *)
+type pair = private { before : Agent_core_sha256.t; after : Agent_core_sha256.t }
+(** The retained digest first, then the current one. They differ. *)
 
 type t = private
   | Authority of pair
@@ -22,17 +21,16 @@ type t = private
 val schema : string
 (** The wire schema name carried by {!to_json}. *)
 
-val answer_format_digest : string -> string
+val answer_format_digest : string -> Agent_core_sha256.t
 (** The digest an answer format pair records for one answer format text. *)
 
 val between :
-  retained_authority:string -> current_authority:string ->
-  retained_format:string -> current_format:string -> (t option, string) result
-(** The two lookup authority digests must be canonical SHA-256 text. The two
-    answer format texts are recorded as their digests. [Ok None] when neither
-    moved. *)
+  retained_authority:Agent_core_sha256.t -> current_authority:Agent_core_sha256.t ->
+  retained_format:string -> current_format:string -> t option
+(** The two answer format texts are recorded as their digests. [None] when
+    neither moved. *)
 
-val begins_at : authority:string -> answer_format:string -> t -> bool
+val begins_at : authority:Agent_core_sha256.t -> answer_format:string -> t -> bool
 (** [true] when every moved value starts at this retained lookup authority
     digest and answer format text, so the change belongs to that original. *)
 

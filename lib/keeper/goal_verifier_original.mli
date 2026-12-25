@@ -28,9 +28,9 @@ val attempt : t -> int
 val submitted_evidence : t -> Workspace_verification_store.submitted_evidence_item list
 val measurement : t -> Goal_measurement.observation
 (** The reported measurement this attempt was asked with. *)
-val question_binding : t -> string
+val question_binding : t -> Agent_core_sha256.t
 (** The canonical question digest of the host-built Goal review surface. *)
-val authority_binding : t -> string
+val authority_binding : t -> Agent_core_sha256.t
 (** The canonical lookup authority digest of the host-built Goal review surface. *)
 val lookup_schemas : t -> string list
 val root_layout : t -> string list
@@ -46,9 +46,9 @@ val question_matches : t -> Verification_authority_tools.goal_review -> bool
 
 val authority_change :
   t -> Verification_authority_tools.goal_review ->
-  (Verifier_review_authority_change.t option, string) result
+  Verifier_review_authority_change.t option
 (** What moved between this original's lookup authority digest and answer
-    format and the current ones. [Ok None] when neither moved. *)
+    format and the current ones. [None] when neither moved. *)
 
 val to_json : t -> Yojson.Safe.t
 val of_json : Yojson.Safe.t -> (t, string) result

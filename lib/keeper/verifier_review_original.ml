@@ -80,8 +80,8 @@ let system_prompt ~lookup_schemas ~question ~lookup_root req =
 type lookup =
   { granted_root : AR.lookup_root
   ; granted_tools : string list
-  ; question_digest : string
-  ; authority_digest : string
+  ; question_digest : Agent_core_sha256.t
+  ; authority_digest : Agent_core_sha256.t
   }
 
 let lookup_of_authority authority =
@@ -102,10 +102,10 @@ type content =
   ; review_request : AR.review_request
   ; generator_runtime : string option
   ; question : AR.verdict_question
-  ; question_binding : string
+  ; question_binding : Agent_core_sha256.t
   ; lookup_root : AR.lookup_root
   ; lookup_schemas : string list
-  ; authority_binding : string
+  ; authority_binding : Agent_core_sha256.t
   ; system_prompt : string
   ; system_instructions : string
   ; output_contract : string
@@ -146,10 +146,6 @@ let prepare_checked ~generator_runtime ~verification_id ~attempt ~question ~look
   then Error (Invalid_input "verifier review original requires a non-blank verification_id")
   else if attempt < 0
   then Error (Invalid_input "verifier review original attempt must be a non-negative integer")
-  else if not (String_util.is_lowercase_sha256_hex lookup.question_digest)
-  then Error (Invalid_input "verifier review original requires a canonical question digest")
-  else if not (String_util.is_lowercase_sha256_hex lookup.authority_digest)
-  then Error (Invalid_input "verifier review original requires a canonical authority digest")
   else if not (compatible_tools lookup.granted_root lookup.granted_tools)
   then Error (Invalid_input "incompatible tools for evidence-only review")
   else if lookup.granted_tools = []
@@ -502,10 +498,10 @@ let content_to_json t =
     ; "generator_runtime", Json_util.string_opt_to_json t.generator_runtime
     ; "review_request", review_request_to_json t.review_request
     ; "question", verdict_question_to_json t.question
-    ; "question_binding", `String t.question_binding
+    ; "question_binding", `String (Agent_core_sha256.to_hex t.question_binding)
     ; "lookup_root", lookup_root_to_json t.lookup_root
     ; "lookup_schemas", lookup_schemas_to_json t.lookup_schemas
-    ; "authority_binding", `String t.authority_binding
+    ; "authority_binding", `String (Agent_core_sha256.to_hex t.authority_binding)
     ; "system_instructions", `String t.system_instructions
     ; "system_prompt", `String t.system_prompt
     ; "output_contract", `String t.output_contract
@@ -558,8 +554,9 @@ let of_json json =
       let* verification_id = text "verification_id" in
       let digest_field key what =
         let* value = text key in
-        if String_util.is_lowercase_sha256_hex value then Ok value
-        else Error (Printf.sprintf "verifier review original %s digest is invalid" what) in
+        Agent_core_sha256.of_hex value
+        |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+          Printf.sprintf "verifier review original %s digest is invalid" what) in
       let* question_binding = digest_field "question_binding" "question" in
       let* authority_binding = digest_field "authority_binding" "authority" in
       let* system_prompt = text "system_prompt" in
@@ -623,7 +620,7 @@ type successor_error =
    come from the parent. A [lookup] built for another question is refused,
    never adopted. *)
 let successor ~lookup { content = parent; digest = _ } =
-  if not (String.equal lookup.question_digest parent.question_binding)
+  if not (Agent_core_sha256.equal lookup.question_digest parent.question_binding)
   then Error Question_changed
   else if parent.attempt = Int.max_int
   then Error (Successor_unavailable "verifier attempt identity exhausted")
@@ -647,7 +644,7 @@ let question_projection { content = t; digest = _ } =
     ; "generator_runtime", Json_util.string_opt_to_json t.generator_runtime
     ; "review_request", review_request_to_json t.review_request
     ; "question", verdict_question_to_json t.question
-    ; "question_binding", `String t.question_binding
+    ; "question_binding", `String (Agent_core_sha256.to_hex t.question_binding)
     ]
 ;;
 

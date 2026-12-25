@@ -254,7 +254,7 @@ module Change = Masc.Verifier_review_authority_change
 
 (* An attempt retained for the same question under another lookup authority
    or answer format, as an earlier build or tool description left it. *)
-let stale_digest = String.make 64 'b'
+let stale_digest = Agent_core_sha256.digest_string "an earlier authority"
 let with_output_contract contract original =
   match V.to_json original with
   | `Assoc fields -> get (V.of_json (`Assoc (List.map (fun (key,value) ->
@@ -277,8 +277,8 @@ let before_dispatch_refusal store attempt =
 let expected_change ~retained_authority ~retained_format (current : V.lookup) =
   match Change.between ~retained_authority ~current_authority:current.V.authority_digest
       ~retained_format ~current_format:(V.canonical_output_contract ()) with
-  | Ok (Some change) -> change
-  | Ok None | Error _ -> Alcotest.fail "the change fixture moved nothing"
+  | Some change -> change
+  | None -> Alcotest.fail "the change fixture moved nothing"
 
 let test_moved_authority_is_refused_and_asked_again () = with_workspace (fun config store ->
   let a=authority config in

@@ -54,8 +54,10 @@ let original authority = get (V.prepare ~attempt:0 ~authority)
 (* The current authority admits a retained original as it is: the same
    question, and neither the lookup authority nor the answer format moved. *)
 let admits original authority =
-  V.question_matches original authority && V.authority_change original authority = Ok None
-let bindings authority = A.goal_review_question_binding authority, A.goal_review_authority_binding authority
+  V.question_matches original authority && V.authority_change original authority = None
+let bindings authority =
+  Agent_core_sha256.to_hex (A.goal_review_question_binding authority),
+  Agent_core_sha256.to_hex (A.goal_review_authority_binding authority)
 
 let test_fresh_goal_without_keeper_or_manual_playground () =
   with_initialized_workspace (fun config ->
@@ -344,7 +346,7 @@ let test_successor_asks_the_same_question_with_the_current_authority () =
     let current = authority config goal_id in
     Alcotest.(check bool) "the stale attempt asks the current question" true (V.question_matches stale current);
     Alcotest.(check bool) "the stale attempt holds another lookup authority" true
-      (match V.authority_change stale current with Ok (Some _) -> true | Ok None | Error _ -> false);
+      (Option.is_some (V.authority_change stale current));
     match V.successor ~authority:current stale with
     | Error (V.Question_changed | V.Prompt_unavailable _ | V.Successor_unavailable _) ->
       Alcotest.fail "the same question must open its next attempt"
@@ -352,7 +354,8 @@ let test_successor_asks_the_same_question_with_the_current_authority () =
       Alcotest.(check int) "the next attempt" 1 (V.attempt child);
       Alcotest.(check bool) "the child asks the parent's question" true (V.is_successor_of ~parent:stale child);
       Alcotest.(check string) "the child holds the current lookup authority"
-        (A.goal_review_authority_binding current) (V.authority_binding child);
+        (Agent_core_sha256.to_hex (A.goal_review_authority_binding current))
+        (Agent_core_sha256.to_hex (V.authority_binding child));
       Alcotest.(check (list string)) "the child holds the current tools"
         (V.lookup_schemas (original current)) (V.lookup_schemas child);
       check_prompt_observation "the child asks with the parent's report, not the newer one" child

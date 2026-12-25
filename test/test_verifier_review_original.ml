@@ -33,8 +33,8 @@ let sample_schemas = [ "lookup_read"; "lookup_list" ]
 let sample_lookup : V.lookup =
   { V.granted_root = sample_root
   ; granted_tools = sample_schemas
-  ; question_digest = String.make 64 'a'
-  ; authority_digest = String.make 64 'b'
+  ; question_digest = Agent_core_sha256.digest_string "question"
+  ; authority_digest = Agent_core_sha256.digest_string "authority"
   }
 
 let successor_or_fail ~lookup parent =
@@ -65,8 +65,8 @@ let test_round_trip_preserves_lookup_and_image () =
   assert (V.generator_runtime restored = Some "captured-producer");
   assert (V.generator_runtime (successor_or_fail ~lookup:sample_lookup restored) = Some "captured-producer");
   (* both digests survive the round trip *)
-  assert (String.equal (V.question_binding restored) sample_lookup.question_digest);
-  assert (String.equal (V.authority_binding restored) sample_lookup.authority_digest);
+  assert (Agent_core_sha256.equal (V.question_binding restored) sample_lookup.question_digest);
+  assert (Agent_core_sha256.equal (V.authority_binding restored) sample_lookup.authority_digest);
   (* lookup grants survive the round trip *)
   (match V.lookup_root restored with
    | AR.Producer_tree paths -> assert (paths = [ "repos/masc/lib"; "repos/masc/test" ])
@@ -304,12 +304,7 @@ let test_digest_fields_are_strict () =
     match V.of_json bad with
     | Ok _ -> failwith (key ^ " must be a canonical digest")
     | Error _ -> ())
-    [ "question_binding"; "authority_binding" ];
-  match V.prepare ~generator_runtime:None ~verification_id:"vrf-digest" ~attempt:0
-    ~question:sample_question ~lookup:{ sample_lookup with V.question_digest = "short" }
-    sample_request with
-  | Ok _ -> failwith "a non-canonical question digest must be rejected"
-  | Error _ -> ()
+    [ "question_binding"; "authority_binding" ]
 
 let test_successor_asks_the_parent_question_with_current_lookup () =
   let parent = make_original ~verification_id:"vrf-next" ~attempt:0 in
@@ -317,7 +312,7 @@ let test_successor_asks_the_parent_question_with_current_lookup () =
     { V.granted_root = AR.Producer_namespace {root = "/current/root"}
     ; granted_tools = [ "lookup_read"; "lookup_grep"; "lookup_list" ]
     ; question_digest = V.question_binding parent
-    ; authority_digest = String.make 64 'c'
+    ; authority_digest = Agent_core_sha256.digest_string "current authority"
     }
   in
   let child = successor_or_fail ~lookup:current parent in
@@ -327,9 +322,9 @@ let test_successor_asks_the_parent_question_with_current_lookup () =
   assert (V.review_request child = V.review_request parent);
   assert (V.question child = V.question parent);
   assert (V.generator_runtime child = V.generator_runtime parent);
-  assert (String.equal (V.question_binding child) (V.question_binding parent));
+  assert (Agent_core_sha256.equal (V.question_binding child) (V.question_binding parent));
   (* the lookup grants, prompt and answer format are the current ones *)
-  assert (String.equal (V.authority_binding child) current.authority_digest);
+  assert (Agent_core_sha256.equal (V.authority_binding child) current.authority_digest);
   assert (V.lookup_root child = current.granted_root);
   assert (V.lookup_schemas child = current.granted_tools);
   assert (String.equal (V.output_contract child) (V.canonical_output_contract ()));
@@ -345,7 +340,7 @@ let test_successor_asks_the_parent_question_with_current_lookup () =
 
 let test_successor_refuses_a_changed_question () =
   let parent = make_original ~verification_id:"vrf-moved" ~attempt:0 in
-  match V.successor ~lookup:{ sample_lookup with V.question_digest = String.make 64 'd' } parent with
+  match V.successor ~lookup:{ sample_lookup with V.question_digest = Agent_core_sha256.digest_string "another question" } parent with
   | Error V.Question_changed -> ()
   | Error (V.Prompt_unavailable detail | V.Successor_unavailable detail) ->
     failwith ("a changed question must be Question_changed: " ^ detail)
@@ -361,27 +356,27 @@ let test_is_successor_of_compares_only_the_question () =
     | Error detail -> failwith detail
   in
   let regranted =
-    { sample_lookup with V.granted_tools = [ "lookup_read" ]; authority_digest = String.make 64 'e' }
+    { sample_lookup with V.granted_tools = [ "lookup_read" ]
+    ; authority_digest = Agent_core_sha256.digest_string "another authority" }
   in
   assert (V.is_successor_of ~parent (child regranted));
   assert (not (V.is_successor_of ~parent (child ~generator_runtime:(Some "another-producer") sample_lookup)));
   assert (not (V.is_successor_of ~parent (child ~attempt:2 sample_lookup)));
   assert (not (V.is_successor_of ~parent
-    (child { sample_lookup with V.question_digest = String.make 64 'f' })));
+    (child { sample_lookup with V.question_digest = Agent_core_sha256.digest_string "another question" })));
   assert (not (V.is_successor_of ~parent
     (child ~question:{ sample_question with AR.required_evidence = [ "another proof" ] } sample_lookup)))
 
 module Change = Masc.Verifier_review_authority_change
 
 let test_authority_change_is_closed_and_strict () =
-  let a = String.make 64 'a' and b = String.make 64 'b' in
+  let a = Agent_core_sha256.digest_string "retained authority"
+  and b = Agent_core_sha256.digest_string "current authority" in
   let retained_format = "earlier answer format" and current_format = "current answer format" in
   let retained_digest = Change.answer_format_digest retained_format
   and current_digest = Change.answer_format_digest current_format in
   let between current_authority current_format =
-    match Change.between ~retained_authority:a ~current_authority ~retained_format ~current_format with
-    | Ok change -> change
-    | Error detail -> failwith ("between refused two digests: " ^ detail) in
+    Change.between ~retained_authority:a ~current_authority ~retained_format ~current_format in
   (* What moved, as (before, after) for the authority and the answer format. *)
   let values (p : Change.pair) = p.Change.before, p.Change.after in
   let moved = function
@@ -394,9 +389,6 @@ let test_authority_change_is_closed_and_strict () =
           = Some (None, Some (retained_digest, current_digest)));
   assert (Option.map moved (between b current_format)
           = Some (Some (a, b), Some (retained_digest, current_digest)));
-  (* Only digests name an authority. *)
-  assert (Result.is_error (Change.between ~retained_authority:"not-a-digest" ~current_authority:b
-    ~retained_format ~current_format));
   (* A change belongs to the original whose authority and answer format it
      moved away from. *)
   (match between b current_format with
@@ -405,8 +397,8 @@ let test_authority_change_is_closed_and_strict () =
      assert (not (Change.begins_at ~authority:b ~answer_format:retained_format change));
      assert (not (Change.begins_at ~authority:a ~answer_format:current_format change))
    | None -> failwith "the authority and the answer format both moved");
-  (* The round trip passes only because both pairs hold SHA-256 digests: the
-     evidence keeps the digests of the two answer formats, not their text. *)
+  (* The evidence keeps the digests of the two answer formats, not their
+     text. *)
   List.iter (fun change -> assert (Change.of_json (Change.to_json change) = Ok change))
     (List.filter_map Fun.id
        [ between b retained_format; between a current_format; between b current_format ]);

@@ -46,8 +46,8 @@ val canonical_output_contract : unit -> string
 type lookup =
   { granted_root : Task.Anti_rationalization.lookup_root
   ; granted_tools : string list
-  ; question_digest : string
-  ; authority_digest : string
+  ; question_digest : Agent_core_sha256.t
+  ; authority_digest : Agent_core_sha256.t
   }
 (** What one attempt captures from a host-built task review surface: the
     lookup root, the tool names the reviewer holds and the two canonical
@@ -66,9 +66,9 @@ val prepare
   -> lookup:lookup
   -> Task.Anti_rationalization.review_request
   -> (t, string) result
-(** Capture the original of one review attempt. Both digests must be canonical
-    SHA-256 text and the tool names non-empty. This does not mutate the
-    request, bind a lane or call a model. *)
+(** Capture the original of one review attempt. The list of tool names must
+    not be empty. This does not mutate the request, bind a lane or call a
+    model. *)
 
 val verification_id : t -> string
 val attempt : t -> int
@@ -76,11 +76,11 @@ val review_request : t -> Task.Anti_rationalization.review_request
 val generator_runtime : t -> string option
 (** Captured producer runtime evidence, never rebuilt from a later runtime alias. *)
 val question : t -> Task.Anti_rationalization.verdict_question
-val question_binding : t -> string
+val question_binding : t -> Agent_core_sha256.t
 (** The canonical question digest of the host-built task review surface. *)
 val lookup_root : t -> Task.Anti_rationalization.lookup_root
 val lookup_schemas : t -> string list
-val authority_binding : t -> string
+val authority_binding : t -> Agent_core_sha256.t
 (** The canonical authority digest of the host-built task review surface. *)
 val system_prompt_text : t -> string
 val system_instructions : t -> string

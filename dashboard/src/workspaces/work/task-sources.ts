@@ -15,10 +15,19 @@ import type { TaskSourcesPlanningQuery } from '../../__generated__/TaskSourcesPl
 import type { TaskSourcesTask_task$data, TaskSourcesTask_task$key } from '../../__generated__/TaskSourcesTask_task.graphql'
 import { mapRelayPhaseKind, relayGoalStoreUnavailableError } from './planning-relay'
 import {
-  asNonEmptyString, asSafeInt,
-  type CompletionAuthorityKind, type GoalItem, type RejectionDelivery, type TaskFlaw, type TaskFlawProgress,
-  type TaskFlawRejection, type TaskFlawRejections, type TaskItem, type TaskStatus, type UnansweredRejection,
+  type CompletionAuthorityKind,
+  type GoalItem,
+  type RejectionDelivery,
+  type TaskFlaw,
+  type TaskFlawProgress,
+  type TaskFlawRejection,
+  type TaskFlawRejections,
+  type TaskItem,
+  type TaskStatus,
+  type UnansweredRejection,
 } from './types'
+import { asNonEmptyString, asSafeInt } from '../../lib/json-coerce'
+import { decodeFailed } from '../../core/transport'
 
 const taskSourcesGoalFragment = graphql`
   fragment TaskSourcesGoal_goal on Goal @inline {
@@ -403,13 +412,7 @@ async function fetchPlanningTasks(signal: AbortSignal): Promise<Result<PlanningT
       }
       default: {
         const _exhaustive: '%other' = planning.__typename
-        return err({
-          kind: 'decode',
-          status: 200,
-          code: 'invalid_planning_union',
-          message: `계획 목록 응답 형식이 잘못되었습니다 (${String(_exhaustive)}).`,
-          retryable: false,
-        })
+        return err(decodeFailed(`계획 목록 응답 형식이 잘못되었습니다 (${String(_exhaustive)}).`, 'invalid_planning_union'))
       }
     }
   } catch (cause) {
@@ -430,13 +433,7 @@ async function fetchExecutionTasks(signal: AbortSignal): Promise<Result<Executio
   if (!res.ok) return res
   const tasksResult = res.value.tasks
   if (!tasksResult || typeof tasksResult !== 'object') {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'decode_failed',
-      message: 'Task 목록 응답 형식이 잘못되었습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('Task 목록 응답 형식이 잘못되었습니다.'))
   }
   switch (tasksResult.__typename) {
     case 'TasksBacklogUnavailable':
@@ -449,13 +446,7 @@ async function fetchExecutionTasks(signal: AbortSignal): Promise<Result<Executio
       })
     case 'TasksSnapshot': {
       if (!Array.isArray(tasksResult.currentTasks)) {
-        return err({
-          kind: 'decode',
-          status: 200,
-          code: 'decode_failed',
-          message: 'Task 목록 응답 형식이 잘못되었습니다.',
-          retryable: false,
-        })
+        return err(decodeFailed('Task 목록 응답 형식이 잘못되었습니다.'))
       }
       const tasks: TaskItem[] = []
       for (const row of tasksResult.currentTasks) {
@@ -476,13 +467,7 @@ async function fetchExecutionTasks(signal: AbortSignal): Promise<Result<Executio
     }
     default: {
       const _exhaustive: '%other' = tasksResult.__typename
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'invalid_tasks_union',
-        message: `실행 Task 목록 응답 형식이 잘못되었습니다 (${String(_exhaustive)}).`,
-        retryable: false,
-      })
+      return err(decodeFailed(`실행 Task 목록 응답 형식이 잘못되었습니다 (${String(_exhaustive)}).`, 'invalid_tasks_union'))
     }
   }
 }

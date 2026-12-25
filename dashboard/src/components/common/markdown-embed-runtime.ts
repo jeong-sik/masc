@@ -39,6 +39,8 @@ import {
   type WorkspaceMediaObjectUrlLease,
 } from '../../lib/workspace-media-cache'
 import { ROUTE } from '../../routes/paths'
+import { asNonEmptyString } from '../../lib/json-coerce'
+import { decodeFailed } from '../../core/transport'
 
 const MEDIA_OBSERVER_ROOT_MARGIN = '200px'
 const DEFAULT_MEDIA_ALT = '워크스페이스 이미지'
@@ -54,22 +56,6 @@ type EmbedMetadata =
 
 export function clearEmbedMetadataCache(): void {
   resourceCache.invalidateKey(ARTIFACT_EMBED_META_KEY)
-}
-
-function nonEmptyStr(v: unknown): string | null {
-  if (typeof v !== 'string') return null
-  const trimmed = v.trim()
-  return trimmed.length > 0 ? trimmed : null
-}
-
-function decodeError(message: string): ApiError {
-  return {
-    kind: 'decode',
-    status: 200,
-    code: 'decode',
-    message,
-    retryable: false,
-  }
 }
 
 const markdownEmbedRuntimeArtifactsQuery = graphql`
@@ -122,19 +108,19 @@ async function loadArtifactIndexMetaMap(signal: AbortSignal): Promise<Result<Map
   if (!res.ok) return res
   const listing = res.value?.publishedArtifacts
   if (!listing) {
-    return err(decodeError('Invalid publishedArtifacts GraphQL payload'))
+    return err(decodeFailed('Invalid publishedArtifacts GraphQL payload', 'decode'))
   }
   switch (listing.__typename) {
     case 'PublishedArtifactsListing': {
       const map = new Map<string, EmbedMetadata>()
       for (const row of listing.publishedArtifacts) {
-        const id = nonEmptyStr(row.artifactId)
+        const id = asNonEmptyString(row.artifactId)
         if (!id) continue
         const latest = row.latestRevision
         const format = formatEmbedArtifactLabel(latest.format)
         if (!format) continue
-        const title = nonEmptyStr(latest.title) ?? id
-        const summary = nonEmptyStr(latest.summary)
+        const title = asNonEmptyString(latest.title) ?? id
+        const summary = asNonEmptyString(latest.summary)
         const rev = typeof latest.revision === 'number' && Number.isFinite(latest.revision)
           ? `rev ${latest.revision}`
           : null
@@ -153,7 +139,7 @@ async function loadArtifactIndexMetaMap(signal: AbortSignal): Promise<Result<Map
       })
     default: {
       const unnamed: '%other' = listing.__typename
-      return err(decodeError(`Unknown publishedArtifacts GraphQL union member: ${String(unnamed)}`))
+      return err(decodeFailed(`Unknown publishedArtifacts GraphQL union member: ${String(unnamed)}`, 'decode'))
     }
   }
 }
@@ -197,8 +183,8 @@ async function fetchWikiEmbedMetaMap(
       continue
     }
     const row = readInlineData<WikiEmbedCard_page$key>(wikiEmbedCardFragment, pageRef)
-    const title = nonEmptyStr(row.title) ?? slug
-    const summary = nonEmptyStr(row.summary)
+    const title = asNonEmptyString(row.title) ?? slug
+    const summary = asNonEmptyString(row.summary)
     const rev = Number.isFinite(row.revision) ? `rev ${row.revision}` : null
     const meta = rev ? `${ROUTE.knowledgeWiki}/${slug} · ${rev}` : `${ROUTE.knowledgeWiki}/${slug}`
     metadata.set(slug, { status: 'found', title, summary, meta })

@@ -1,4 +1,5 @@
 import type { GraphBounds, GraphEdgePath, GraphNodeBox } from './memory-graph-model'
+import { intersects } from './memory-graph-scene'
 
 export const ATLAS_EDGE_LABEL_BASELINE = -5
 
@@ -14,10 +15,6 @@ function labelBounds({ labelX, labelY }: GraphEdgePath, text: string): GraphBoun
   for (const char of text) halfWidth += char.charCodeAt(0) <= 0x7e ? 3.5 : 6
   const baseline = labelY + ATLAS_EDGE_LABEL_BASELINE
   return { left: labelX - halfWidth, top: baseline - 14, right: labelX + halfWidth, bottom: baseline + 5 }
-}
-
-function overlaps(a: GraphBounds, b: GraphBounds): boolean {
-  return a.left <= b.right && a.right >= b.left && a.top <= b.bottom && a.bottom >= b.top
 }
 
 export function planAtlasEdgeLabels(
@@ -38,7 +35,7 @@ export function planAtlasEdgeLabels(
       const bounds = labelBounds(edge, label)
       if (bounds.left < viewport.left || bounds.right > viewport.right
         || bounds.top < viewport.top || bounds.bottom > viewport.bottom) continue
-      if (occupied.some((occupiedLabel) => overlaps(occupiedLabel, bounds)) || visibleNodes(bounds).length > 0) continue
+      if (occupied.some((occupiedLabel) => intersects(occupiedLabel, bounds)) || visibleNodes(bounds).length > 0) continue
       labels.set(edge.id, label)
       occupied.push(bounds)
       break

@@ -1,7 +1,7 @@
 import { CircleAlert, CircleCheck, ScanLine } from 'lucide-react'
 import { html } from '../../lib/html'
 import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
-import { isRecord } from '../../lib/type-guards'
+import { isCount, isRecord } from '../../lib/type-guards'
 import type { KeeperAttachedAccount } from '../keepers/types'
 import { ActivityTime } from './connector-activity'
 import { commonCheckIssues, useConnectionCheck } from './use-connection-check'
@@ -23,10 +23,6 @@ const issues = {
 type Target = { keeper: string; provider: string; account: string }
 type Listing = { status: 'listed'; date: Date; protocol: string; stored: number; live: number; added: number; removed: number }
 type Result = Listing | { status: keyof typeof issues; date: Date }
-
-function isCount(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
-}
 
 export function decodeCatalogCheck(raw: unknown, target: Target): Result {
   if (isRecord(raw) && raw.schema === 'masc.mcp_catalog_check.v1'

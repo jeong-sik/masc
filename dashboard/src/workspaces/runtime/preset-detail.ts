@@ -26,7 +26,7 @@ import { createTwoFilesPatch } from 'diff'
 import { graphql } from 'relay-runtime'
 import { resourceCache, sessionEpoch } from '../../core'
 import { fetchRelayQuery } from '../../core/relay-environment'
-import type { ApiError } from '../../core/transport'
+import { decodeFailed, type ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import type {
   PresetDetailQuery,
@@ -116,10 +116,6 @@ export const presetDetailQuery = graphql`
   }
 `
 
-function decodeError(message: string): ApiError {
-  return { kind: 'decode', status: null, code: 'decode', message, retryable: false }
-}
-
 type Found = Extract<PresetDetailQuery$data['preset'], { readonly __typename: 'PresetDetailFound' }>
 type FoundPreset = Found['preset']
 type FoundStep = NonNullable<FoundPreset['lanes'][number]['steps']>[number]
@@ -186,12 +182,12 @@ export function mapPresetDetailResult(
           break
         case 'UNAVAILABLE':
           if (typeof result.savedSettings.reason !== 'string') {
-            return err(decodeError('PresetSavedSettings.reason is required when status is UNAVAILABLE'))
+            return err(decodeFailed('PresetSavedSettings.reason is required when status is UNAVAILABLE'))
           }
           savedSettings = { status: 'unavailable', reason: result.savedSettings.reason }
           break
         default:
-          return err(decodeError(`Unknown PresetSavedSettingsStatus: ${String(result.savedSettings.status)}`))
+          return err(decodeFailed(`Unknown PresetSavedSettingsStatus: ${String(result.savedSettings.status)}`))
       }
       let defaultPrompts: DefaultPrompts
       switch (result.defaultPrompts.status) {
@@ -212,12 +208,12 @@ export function mapPresetDetailResult(
           }
           break
         default:
-          return err(decodeError(`Unknown PresetDefaultPromptsStatus: ${String(result.defaultPrompts.status)}`))
+          return err(decodeFailed(`Unknown PresetDefaultPromptsStatus: ${String(result.defaultPrompts.status)}`))
       }
       const jobsBackToDefault: JobBackToDefault[] = []
       for (const { job, onNow, lacks } of result.jobsBackToDefault ?? []) {
         const known = mapLack(lacks)
-        if (known === undefined) return err(decodeError(`Unknown ModelJobLack: ${String(lacks)}`))
+        if (known === undefined) return err(decodeFailed(`Unknown ModelJobLack: ${String(lacks)}`))
         jobsBackToDefault.push({ job, on_now: onNow, lacks: known })
       }
       return ok({
@@ -255,7 +251,7 @@ export function mapPresetDetailResult(
       })
     }
     default:
-      return err(decodeError(`Unknown PresetDetailResult variant: ${String(result.__typename)}`))
+      return err(decodeFailed(`Unknown PresetDetailResult variant: ${String(result.__typename)}`))
   }
 }
 

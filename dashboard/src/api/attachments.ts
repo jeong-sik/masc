@@ -34,6 +34,8 @@ import {
 import { parseUrl } from '../lib/parse-url'
 import { err, ok, type Result } from '../lib/result'
 import { formatBytes } from '../workspaces/settings/settings-number-format'
+import { isRecord } from '../lib/type-guards'
+import { asFiniteNumber, asNonEmptyString } from '../lib/json-coerce'
 
 export type AttachmentKind = 'image' | 'audio' | 'video' | 'document'
 
@@ -165,20 +167,6 @@ export interface AttachmentRef {
   readonly tool_call_id?: string | null
 }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
-}
-
-function asNonEmptyStr(v: unknown): string | null {
-  if (typeof v !== 'string') return null
-  const t = v.trim()
-  return t.length > 0 ? t : null
-}
-
-function asFiniteNum(v: unknown): number | null {
-  return typeof v === 'number' && Number.isFinite(v) ? v : null
-}
-
 function asPositiveInt(v: unknown): number | null {
   return typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : null
 }
@@ -202,9 +190,9 @@ export function inferAttachmentKind(mimeType: string | null | undefined, declare
 export function decodeAttachmentRef(raw: unknown): AttachmentRef | null {
   if (!isRecord(raw)) return null
 
-  const explicitAttId = asNonEmptyStr(raw.attachment_id)
-  const explicitId = asNonEmptyStr(raw.id)
-  const rawUrl = asNonEmptyStr(raw.url) ?? asNonEmptyStr(raw.src) ?? asNonEmptyStr(raw.media_ref)
+  const explicitAttId = asNonEmptyString(raw.attachment_id)
+  const explicitId = asNonEmptyString(raw.id)
+  const rawUrl = asNonEmptyString(raw.url) ?? asNonEmptyString(raw.src) ?? asNonEmptyString(raw.media_ref)
 
   let url: string | null = null
   let id: string | null = null
@@ -222,19 +210,19 @@ export function decodeAttachmentRef(raw: unknown): AttachmentRef | null {
 
   const attachmentId = explicitAttId ?? (isWorkspaceAttachmentId(id) ? id : extractAttachmentIdFromPath(url) ?? id)
   const sha256FromId = attachmentId.startsWith('att_') ? attachmentId.slice(4) : ''
-  const sha256 = asNonEmptyStr(raw.sha256) ?? sha256FromId
-  const rawMime = asNonEmptyStr(raw.mime_type) ?? asNonEmptyStr(raw.media_type)
+  const sha256 = asNonEmptyString(raw.sha256) ?? sha256FromId
+  const rawMime = asNonEmptyString(raw.mime_type) ?? asNonEmptyString(raw.media_type)
   const mimeType = rawMime ?? (raw.t === 'image' ? 'image/png' : 'application/octet-stream')
   const kind = inferAttachmentKind(mimeType, raw.kind ?? (raw.t === 'image' ? 'image' : undefined))
-  const bytes = Math.max(0, Math.trunc(asFiniteNum(raw.bytes) ?? asFiniteNum(raw.size) ?? 0))
+  const bytes = Math.max(0, Math.trunc(asFiniteNumber(raw.bytes) ?? asFiniteNumber(raw.size) ?? 0))
   const width = asPositiveInt(raw.width)
   const height = asPositiveInt(raw.height)
-  const filename = asNonEmptyStr(raw.filename) ?? asNonEmptyStr(raw.name)
-  const origin = asNonEmptyStr(raw.origin) ?? undefined
-  const createdAtUnix = asFiniteNum(raw.created_at_unix) ?? undefined
-  const retention = asNonEmptyStr(raw.retention) ?? undefined
-  const caption = asNonEmptyStr(raw.caption) ?? asNonEmptyStr(raw.cap) ?? asNonEmptyStr(raw.alt)
-  const toolCallId = asNonEmptyStr(raw.tool_call_id) ?? asNonEmptyStr(raw.toolCallId)
+  const filename = asNonEmptyString(raw.filename) ?? asNonEmptyString(raw.name)
+  const origin = asNonEmptyString(raw.origin) ?? undefined
+  const createdAtUnix = asFiniteNumber(raw.created_at_unix) ?? undefined
+  const retention = asNonEmptyString(raw.retention) ?? undefined
+  const caption = asNonEmptyString(raw.caption) ?? asNonEmptyString(raw.cap) ?? asNonEmptyString(raw.alt)
+  const toolCallId = asNonEmptyString(raw.tool_call_id) ?? asNonEmptyString(raw.toolCallId)
 
   return {
     id: explicitId ?? attachmentId,
@@ -813,8 +801,8 @@ export const DOCUMENT_RENDERER_MISSING_MESSAGE = '문서 변환기가 설치되�
 function decodePageBox(raw: unknown): DocumentPageBox | null {
   if (!isRecord(raw)) return null
   const index = asPositiveInt(raw.index)
-  const widthPt = asFiniteNum(raw.width_pt)
-  const heightPt = asFiniteNum(raw.height_pt)
+  const widthPt = asFiniteNumber(raw.width_pt)
+  const heightPt = asFiniteNumber(raw.height_pt)
   if (index === null || widthPt === null || heightPt === null || widthPt <= 0 || heightPt <= 0) {
     return null
   }
@@ -824,7 +812,7 @@ function decodePageBox(raw: unknown): DocumentPageBox | null {
 function decodePageImage(raw: unknown): DocumentPageImage | null {
   if (!isRecord(raw)) return null
   const index = asPositiveInt(raw.index)
-  const pngSha256 = asNonEmptyStr(raw.png_sha256)
+  const pngSha256 = asNonEmptyString(raw.png_sha256)
   const widthPx = asPositiveInt(raw.width_px)
   const heightPx = asPositiveInt(raw.height_px)
   if (index === null || pngSha256 === null || widthPx === null || heightPx === null) {
@@ -836,8 +824,8 @@ function decodePageImage(raw: unknown): DocumentPageImage | null {
 function decodeRendererInfo(raw: unknown): DocumentRendererInfo | null {
   if (!isRecord(raw)) return null
   const runtime = raw.runtime === 'docker' || raw.runtime === 'apple_container' ? raw.runtime : null
-  const imageDigest = asNonEmptyStr(raw.image_digest)
-  const revision = asNonEmptyStr(raw.revision)
+  const imageDigest = asNonEmptyString(raw.image_digest)
+  const revision = asNonEmptyString(raw.revision)
   if (!runtime || !imageDigest || !revision) return null
   return { runtime, image_digest: imageDigest, revision }
 }
@@ -872,7 +860,7 @@ function decodeDocumentPages(raw: unknown): DocumentPages | null {
 function decodeDocumentPdfStatus(raw: unknown): DocumentPdfStatus | null {
   if (!isRecord(raw)) return null
   if (raw.kind === 'ready') {
-    const sha256 = asNonEmptyStr(raw.sha256)
+    const sha256 = asNonEmptyString(raw.sha256)
     return sha256 ? { kind: 'ready', sha256 } : null
   }
   if (raw.kind === 'on_request') return { kind: 'on_request' }
@@ -882,7 +870,7 @@ function decodeDocumentPdfStatus(raw: unknown): DocumentPdfStatus | null {
 function decodeDocumentTextSource(raw: unknown): DocumentTextSource | null {
   if (!isRecord(raw)) return null
   if (raw.kind === 'extracted') {
-    const sha256 = asNonEmptyStr(raw.sha256)
+    const sha256 = asNonEmptyString(raw.sha256)
     return sha256 ? { kind: 'extracted', sha256 } : null
   }
   if (raw.kind === 'builtin_pdf_reader') return { kind: 'builtin_pdf_reader' }
@@ -891,7 +879,7 @@ function decodeDocumentTextSource(raw: unknown): DocumentTextSource | null {
 
 function decodeDocumentRendition(raw: unknown): DocumentRendition | null {
   if (!isRecord(raw)) return null
-  const sourceSha256 = asNonEmptyStr(raw.source_sha256)
+  const sourceSha256 = asNonEmptyString(raw.source_sha256)
   const renderer = decodeRendererInfo(raw.renderer)
   const format = parseDocumentFormat(raw.format)
   const pageCount = asPositiveInt(raw.page_count)
@@ -924,7 +912,7 @@ function decodeDocumentRefusal(raw: unknown): DocumentRefusal | null {
     case 'empty_document':
       return { kind: 'empty_document' }
     case 'output_too_large': {
-      const bytes = asFiniteNum(raw.bytes)
+      const bytes = asFiniteNumber(raw.bytes)
       return bytes !== null && bytes >= 0 ? { kind: 'output_too_large', bytes: Math.trunc(bytes) } : null
     }
     default:
@@ -942,7 +930,7 @@ function decodeDocumentUnavailable(raw: unknown): DocumentUnavailable | null {
         : null
     }
     case 'image_missing': {
-      const setupCommand = asNonEmptyStr(raw.setup_command)
+      const setupCommand = asNonEmptyString(raw.setup_command)
       return setupCommand ? { kind: 'image_missing', setup_command: setupCommand } : null
     }
     case 'spawn_failed':

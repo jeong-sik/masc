@@ -13,10 +13,7 @@ import type {
   KeeperWaitingSummary,
   KeeperWaitingUnavailable,
 } from './types'
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
-}
+import { isRecord } from '../../lib/type-guards'
 
 function nonBlank(v: unknown): string | null {
   return typeof v === 'string' && v.trim() !== '' ? v.trim() : null

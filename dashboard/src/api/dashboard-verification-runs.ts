@@ -13,6 +13,7 @@ import type {
   DashboardVerificationRunsQuery,
   DashboardVerificationRunsQuery$data,
 } from '../__generated__/DashboardVerificationRunsQuery.graphql'
+import { decodeFailed } from '../core/transport'
 
 const dashboardVerificationRunsQuery = graphql`
   query DashboardVerificationRunsQuery {
@@ -159,13 +160,7 @@ export interface RelayVerificationToolObservationShape {
 }
 
 function protocolError(message: string): never {
-  throw new RelayTransportError({
-    kind: 'decode',
-    status: 200,
-    code: 'invalid_verification_runs',
-    message: `Invalid verification runs response: ${message}`,
-    retryable: false,
-  })
+  throw new RelayTransportError(decodeFailed(`Invalid verification runs response: ${message}`, 'invalid_verification_runs'))
 }
 
 function nonEmptyString(value: unknown, context: string): string {

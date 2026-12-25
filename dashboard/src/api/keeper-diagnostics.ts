@@ -4,6 +4,7 @@
 
 import { observedAbsent, observedValue, type Observed } from '../core/resource-cache'
 import { isRecord } from '../lib/type-guards'
+import { asFiniteNumber, asNonEmptyString } from '../lib/json-coerce'
 
 export interface SharedKeeperPathRest {
   readonly status: 'serving' | 'resting'
@@ -24,18 +25,10 @@ export interface SharedKeeperLaneFailure {
   readonly network_kind: string | null
 }
 
-function asStr(v: unknown): string | null {
-  return typeof v === 'string' && v.trim().length > 0 ? v.trim() : null
-}
-
-function asNum(v: unknown): number | null {
-  return typeof v === 'number' && Number.isFinite(v) ? v : null
-}
-
 function formatUnixOrIso(v: unknown): string | null {
-  const s = asStr(v)
+  const s = asNonEmptyString(v)
   if (s) return s
-  const n = asNum(v)
+  const n = asFiniteNumber(v)
   if (n === null) return null
   const ms = n < 1_000_000_000_000 ? n * 1000 : n
   const d = new Date(ms)
@@ -44,38 +37,38 @@ function formatUnixOrIso(v: unknown): string | null {
 
 export function decodeKeeperPathRest(raw: unknown): SharedKeeperPathRest | null {
   if (!isRecord(raw)) return null
-  const st = asStr(raw.status)?.toLowerCase()
+  const st = asNonEmptyString(raw.status)?.toLowerCase()
   if (st !== 'serving' && st !== 'resting') return null
   return {
     status: st,
-    runtime_id: asStr(raw.runtime_id),
+    runtime_id: asNonEmptyString(raw.runtime_id),
     release_at: formatUnixOrIso(raw.release_at) ?? formatUnixOrIso(raw.release_at_unix),
-    release_basis: asStr(raw.release_basis),
+    release_basis: asNonEmptyString(raw.release_basis),
   }
 }
 
 export function decodeSingleKeeperLaneFailure(row: unknown): SharedKeeperLaneFailure | null {
   if (!isRecord(row)) return null
   const failureCause = isRecord(row.failure) && isRecord(row.failure.cause) ? row.failure.cause : null
-  const summary = asStr(row.summary)
-    ?? (failureCause ? asStr(failureCause.detail) : null)
-    ?? asStr(row.detail)
+  const summary = asNonEmptyString(row.summary)
+    ?? (failureCause ? asNonEmptyString(failureCause.detail) : null)
+    ?? asNonEmptyString(row.detail)
   if (!summary) return null
   const faultKind = isRecord(row.api_candidate_fault)
-    ? asStr(row.api_candidate_fault.fact) ?? asStr(row.api_candidate_fault.kind)
+    ? asNonEmptyString(row.api_candidate_fault.fact) ?? asNonEmptyString(row.api_candidate_fault.kind)
     : failureCause
-      ? asStr(failureCause.kind)
+      ? asNonEmptyString(failureCause.kind)
       : null
   return {
-    runtime_id: asStr(row.runtime_id),
+    runtime_id: asNonEmptyString(row.runtime_id),
     summary,
     fault_kind: faultKind,
     attempt: typeof row.attempt === 'number' && Number.isFinite(row.attempt) ? Math.trunc(row.attempt) : null,
-    dispatch: asStr(row.dispatch),
-    failure_kind: failureCause ? asStr(failureCause.kind) : null,
-    failure_detail: failureCause ? asStr(failureCause.detail) : null,
-    provider: failureCause ? asStr(failureCause.provider) : null,
-    network_kind: failureCause ? asStr(failureCause.network_kind) : null,
+    dispatch: asNonEmptyString(row.dispatch),
+    failure_kind: failureCause ? asNonEmptyString(failureCause.kind) : null,
+    failure_detail: failureCause ? asNonEmptyString(failureCause.detail) : null,
+    provider: failureCause ? asNonEmptyString(failureCause.provider) : null,
+    network_kind: failureCause ? asNonEmptyString(failureCause.network_kind) : null,
   }
 }
 
@@ -88,7 +81,7 @@ export function decodeKeeperLaneFailures(raw: unknown): readonly SharedKeeperLan
     const parsed = decodeSingleKeeperLaneFailure(row)
     if (parsed) out.push(parsed)
   }
-  if (isRecord(evidence.terminal) && asStr(evidence.terminal.kind) === 'candidate') {
+  if (isRecord(evidence.terminal) && asNonEmptyString(evidence.terminal.kind) === 'candidate') {
     const term = decodeSingleKeeperLaneFailure(evidence.terminal)
     if (term && !out.some((f) => f.runtime_id === term.runtime_id && f.summary === term.summary)) {
       out.push(term)
@@ -111,9 +104,9 @@ export function decodeKeeperTerminalFailure(raw: unknown): KeeperTerminalFailure
   if (!isRecord(terminal) || terminal.kind !== 'candidate') return null
   const failure = terminal.failure
   if (!isRecord(failure) || !isRecord(failure.cause)) return null
-  const kind = asStr(failure.cause.kind)
-  const runtime = asStr(terminal.runtime_id)
-  const endedAt = asStr(raw.turn.ended_at)
+  const kind = asNonEmptyString(failure.cause.kind)
+  const runtime = asNonEmptyString(terminal.runtime_id)
+  const endedAt = asNonEmptyString(raw.turn.ended_at)
   if (!kind || !runtime || !endedAt || !Number.isFinite(Date.parse(endedAt))) return null
   return { kind, runtime, endedAt }
 }
@@ -190,7 +183,7 @@ export function keeperOperatorAction(row: KeeperActionSource) {
   return {
     kind,
     label: kind === EFFECT_REVIEW ? '실행 결과 확인' : kind.trim() || 'unknown',
-    reason: currentReview ? null : asStr(row.operator_disposition_reason),
+    reason: currentReview ? null : asNonEmptyString(row.operator_disposition_reason),
   }
 }
 

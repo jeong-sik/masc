@@ -1,7 +1,7 @@
 import { html } from '../../lib/html'
 import { useEffect, useId, useMemo, useState } from 'react'
 import { decodeCapturedWorldFactVersion, type AutomaticWorldRecall, type CapturedWorldFactVersion } from '../../api/dashboard-provider-input'
-import { isRecord } from '../../components/common/normalize'
+import { isRecord } from '../../lib/type-guards'
 import { apiGet } from '../../core/transport'
 import { useMemoryDisclosure, type CapturedReply, type MemoryOpenRequest } from './keeper-reply-memory-formation'
 import { WorldFactActions } from './keeper-reply-world-history'

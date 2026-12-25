@@ -26,7 +26,7 @@ import { expectOptionalRecordArrayField, expectWireRecord } from '../../lib/wire
 import type { ReposReadsRepositoriesQuery } from '../../__generated__/ReposReadsRepositoriesQuery.graphql'
 import type { ReposReadsRepositoryPullsQuery } from '../../__generated__/ReposReadsRepositoryPullsQuery.graphql'
 import { decodeGitStatus, type RepoGitState } from './repos-git-model'
-import { count, type RepoStatus } from './repos-model'
+import { type RepoStatus } from './repos-model'
 import type {
   PullChecks,
   PullFailure,
@@ -42,6 +42,7 @@ import type {
   TokenFileError,
 } from './repos-pulls-model'
 import type { InfraRepository, RepoActivityChange, RepoActivityData } from './types'
+import { asCount } from '../../lib/json-coerce'
 
 const reposReadsRepositoriesQuery = graphql`
   query ReposReadsRepositoriesQuery {
@@ -318,7 +319,7 @@ function mapRelayPullHeadReview(value: RelayPullRequest['headReview']): PullHead
 
 function mapRelayPull(raw: RelayPullRequest): RepoPull | null {
   if (!raw || typeof raw !== 'object') return null
-  const number = count(raw.number)
+  const number = asCount(raw.number)
   const checks = mapRelayPullChecks(raw.checks)
   const review = mapRelayPullReview(raw.review)
   const mergeable = mapRelayPullMergeable(raw.mergeable)
@@ -350,12 +351,12 @@ function mapRelayPullsFailure(failure: RelayPullsFailure): PullFailure {
       }
       return { kind: 'rate_limited', resetAt: failure.resetAt }
     case 'PullsForbidden': {
-      const status = count(failure.status)
+      const status = asCount(failure.status)
       if (status === null) throw new Error('pulls: failure.status is not a number')
       return { kind: 'forbidden', status }
     }
     case 'PullsHttpStatus': {
-      const status = count(failure.status)
+      const status = asCount(failure.status)
       if (status === null) throw new Error('pulls: failure.status is not a number')
       return { kind: 'http_status', status }
     }
@@ -385,7 +386,7 @@ function mapRelayRepoPullsState(state: RelayPullsState): RepoPullsState {
     case 'PullsRead': {
       if (typeof state.observedAt !== 'number') throw new Error('pulls: observedAt is not a number')
       if (!Array.isArray(state.pulls)) throw new Error('pulls: read state has no pulls list')
-      const serverUnreadable = count(state.undecodable)
+      const serverUnreadable = asCount(state.undecodable)
       if (serverUnreadable === null) throw new Error('pulls: undecodable is not a count')
       const parsed = state.pulls.map(mapRelayPull)
       const pulls = parsed.filter((pull): pull is RepoPull => pull !== null)

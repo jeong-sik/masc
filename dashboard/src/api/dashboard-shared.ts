@@ -1,7 +1,8 @@
 // MASC Dashboard — shared feed/telemetry types and decoders.
 // Consumed across logs, execution, tool-stats, and telemetry domains.
 
-import { isRecord, asBoolean, asNumber, asNullableString, asRecordArray, asString } from '../components/common/normalize'
+import { asBoolean, asNonEmptyString, asNumber, asRecordArray, asString } from '../lib/json-coerce'
+import { isRecord } from '../lib/type-guards'
 
 export type TelemetryFreshnessMetadata = {
   source?: string
@@ -66,12 +67,12 @@ function decodeDashboardSurfaceEnvelope(raw: unknown): DashboardSurfaceEnvelope 
   const cache = isRecord(raw.cache)
     ? {
         state: asString(raw.cache.state),
-        key: asNullableString(raw.cache.key),
+        key: asNonEmptyString(raw.cache.key),
         ttl_s: asNumber(raw.cache.ttl_s),
         stale: asBoolean(raw.cache.stale),
-        stale_reason: asNullableString(raw.cache.stale_reason),
+        stale_reason: asNonEmptyString(raw.cache.stale_reason),
         latest_age_s: asNumber(raw.cache.latest_age_s),
-        health: asNullableString(raw.cache.health),
+        health: asNonEmptyString(raw.cache.health),
       }
     : undefined
   return {
@@ -89,16 +90,16 @@ function decodeTelemetryCoverageGap(raw: unknown): TelemetryCoverageGap | null {
   return {
     schema: asString(raw.schema),
     ts: asNumber(raw.ts),
-    ts_iso: asNullableString(raw.ts_iso),
+    ts_iso: asNonEmptyString(raw.ts_iso),
     source: asString(raw.source),
     producer: asString(raw.producer),
     durable_store: asString(raw.durable_store),
     dashboard_surface: asString(raw.dashboard_surface),
     stale_reason: asString(raw.stale_reason),
-    keeper_name: asNullableString(raw.keeper_name),
-    trace_id: asNullableString(raw.trace_id),
-    error: asNullableString(raw.error),
-    error_class: asNullableString(raw.error_class),
+    keeper_name: asNonEmptyString(raw.keeper_name),
+    trace_id: asNonEmptyString(raw.trace_id),
+    error: asNonEmptyString(raw.error),
+    error_class: asNonEmptyString(raw.error_class),
   }
 }
 
@@ -114,10 +115,10 @@ export function decodeTelemetryFreshnessMetadata(raw: Record<string, unknown>): 
     dashboard_surface_envelope: decodeDashboardSurfaceEnvelope(raw.dashboard_surface_envelope),
     freshness_slo_s: asNumber(raw.freshness_slo_s),
     latest_ts_unix: asNumber(raw.latest_ts_unix),
-    latest_ts_iso: asNullableString(raw.latest_ts_iso),
+    latest_ts_iso: asNonEmptyString(raw.latest_ts_iso),
     latest_age_s: asNumber(raw.latest_age_s),
     health: asString(raw.health),
-    stale_reason: asNullableString(raw.stale_reason),
+    stale_reason: asNonEmptyString(raw.stale_reason),
     entry_count: asNumber(raw.entry_count),
     exists: asBoolean(raw.exists),
     coverage_gaps: coverageGaps,

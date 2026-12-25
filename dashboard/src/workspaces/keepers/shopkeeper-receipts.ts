@@ -7,11 +7,11 @@ import { PORTRAIT_ITEM_LABELS, type PortraitSlot } from '../../lib/keeper-portra
 import shopPortrait from '../../assets/candle/shopkeeper-wall.webp'
 import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
-import { formatCandleMilli } from './keepers-api'
 import { ShopReceiptItemMark } from './shop-receipt-item-mark'
 import { readShopReceipts, type ShopReceipt } from './shopkeeper-receipts-api'
 import type { KeeperRosterItem } from './types'
 import './shopkeeper-receipts.css'
+import { formatMilliCandleObserved } from '../../api/keeper-diagnostics'
 
 type Buyer = Pick<KeeperRosterItem, 'name' | 'ownership'>
 
@@ -130,7 +130,7 @@ function PrintedReceipt({ keeper, receipt }: { readonly keeper: string; readonly
     <p className="kp-shop-receipt-details">구매자 ${keeper} · <time dateTime=${receipt.at}>${printedDate.format(Date.parse(receipt.at))}</time></p>
     <div className="kp-shop-receipt-sale">
       <strong>${PORTRAIT_ITEM_LABELS[receipt.item]}</strong>
-      <span aria-label="결제 금액">${formatObserved(formatCandleMilli(receipt.amount_milli))} C</span>
+      <span aria-label="결제 금액">${formatObserved(formatMilliCandleObserved(receipt.amount_milli))} C</span>
     </div>
     <figure className="kp-shop-receipt-print">
       <div className="kp-shop-receipt-press">

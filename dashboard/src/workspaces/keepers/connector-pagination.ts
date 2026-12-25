@@ -1,5 +1,6 @@
 import { asRecord, asString } from '../../lib/json-coerce'
-import { isCount, recordedArgs, type Service, type Row, type ListResult } from './connector-model'
+import { recordedArgs, type Service, type Row, type ListResult } from './connector-model'
+import { isCount } from '../../lib/type-guards'
 
 function hasLaterPage(current: unknown, pages: unknown) {
   return isCount(current) && current > 0 && isCount(pages) && current < pages

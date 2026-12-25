@@ -20,6 +20,7 @@ import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
 import type { ProviderUsageWindowKind } from '../workspaces/runtime/types'
 import { windowKindOf } from '../workspaces/runtime/window-kind-read'
+import { asFiniteNumber } from '../lib/json-coerce'
 
 export const providerUsageHistoryReadQuery = graphql`
   query ProviderUsageHistoryReadQuery($days: Int) {
@@ -126,10 +127,6 @@ function fail(message: string): never {
   throw new Error(`Invalid provider usage history response: ${message}`)
 }
 
-function finite(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null
-}
-
 function nonEmpty(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null
 }
@@ -138,7 +135,7 @@ type NullableNumber = { readonly ok: true; readonly value: number | null } | { r
 
 function nullableNumber(value: unknown): NullableNumber {
   if (value === null || value === undefined) return { ok: true, value: null }
-  const n = finite(value)
+  const n = asFiniteNumber(value)
   return n === null ? { ok: false } : { ok: true, value: n }
 }
 
@@ -146,21 +143,21 @@ function decodeUtilization(pt: RelayPoint): ProviderUsageUtilization | null {
   const unit: ProviderUsageUtilizationUnit = pt.unit
   switch (unit) {
     case 'FRACTION': {
-      const value = finite(pt.value)
+      const value = asFiniteNumber(pt.value)
       return value === null ? null : { unit: 'fraction', value }
     }
     case 'PERCENT': {
-      const value = finite(pt.value)
+      const value = asFiniteNumber(pt.value)
       return value === null ? null : { unit: 'percent', value }
     }
     case 'USD': {
-      const value = finite(pt.value)
+      const value = asFiniteNumber(pt.value)
       const limit = nullableNumber(pt.limit)
       return value === null || !limit.ok ? null : { unit: 'usd', value, limit: limit.value }
     }
     case 'CREDIT_BALANCE': {
       const currency = nonEmpty(pt.currency)
-      const remaining = finite(pt.remaining)
+      const remaining = asFiniteNumber(pt.remaining)
       const total = nullableNumber(pt.total)
       if (currency === null || remaining === null || !total.ok) return null
       return { unit: 'credit_balance', currency, total: total.value, remaining }
@@ -183,7 +180,7 @@ function decodePoint(pt: RelayPoint): ProviderUsageHistoryPoint | null {
   const scopeId = nonEmpty(pt.scopeId)
   const source = nonEmpty(pt.source)
   const window = windowKindOf(pt.kind)
-  const observedAt = finite(pt.observedAt)
+  const observedAt = asFiniteNumber(pt.observedAt)
   const resetsAt = nullableNumber(pt.resetsAt)
   const utilization = decodeUtilization(pt)
   const limitId = pt.limitId === null || pt.limitId === undefined ? null : nonEmpty(pt.limitId)
@@ -211,7 +208,7 @@ function decodePoint(pt: RelayPoint): ProviderUsageHistoryPoint | null {
 
 function decodeReportedNoWindows(row: RelayReportedNoWindows, index: number): ProviderUsageReportedNoWindows {
   const scopeId = nonEmpty(row.scopeId)
-  const observedAt = finite(row.observedAt)
+  const observedAt = asFiniteNumber(row.observedAt)
   if (scopeId === null || observedAt === null) {
     fail(`reportedNoWindows[${index}] needs scopeId and observedAt`)
   }
@@ -228,8 +225,8 @@ export function decodeProviderUsageHistoryResult(
       return { state: 'unavailable', reason }
     }
     case 'ProviderUsageHistoryReady': {
-      const days = finite(result.days)
-      const generatedAt = finite(result.generatedAt)
+      const days = asFiniteNumber(result.days)
+      const generatedAt = asFiniteNumber(result.generatedAt)
       const sampling = nonEmpty(result.sampling)
       const unreadable = result.unreadableReports
       if (days === null || generatedAt === null || sampling === null) {

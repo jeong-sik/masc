@@ -1,6 +1,6 @@
 import { authSession, canManageWorkspaceContent, isEpochCurrent, resolveWorkspaceUrl } from '../../core/auth'
 import { apiMutate } from '../../core/transport'
-import { isJsonRecord } from '../../lib/wire-decode'
+import { isRecord } from '../../lib/type-guards'
 
 const port = '/api/v1/lane-addons/operator'
 export function currentAdmin(epoch: number) {
@@ -14,5 +14,5 @@ export async function callOperator(
 ) {
   if (signal.aborted || !currentAdmin(epoch)) return null
   const result = await apiMutate<unknown>('POST', port, { ...body, ...address }, { signal, cache: 'no-store' })
-  return !signal.aborted && currentAdmin(epoch) && result.ok && isJsonRecord(result.value) ? result.value : null
+  return !signal.aborted && currentAdmin(epoch) && result.ok && isRecord(result.value) ? result.value : null
 }

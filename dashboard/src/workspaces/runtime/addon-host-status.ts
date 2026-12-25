@@ -1,12 +1,12 @@
 import { html } from '../../lib/html'
-import { isJsonRecord } from '../../lib/wire-decode'
 import type { LaneAddonInstanceRow } from './types'
 import './addon-overview.css'
+import { isRecord } from '../../lib/type-guards'
 
 // This is the last host cycle for a plugin. It cannot tell which question
 // was affected or whether a provider ran. Details can quote private input.
 function problem(issue: unknown) {
-  if (!isJsonRecord(issue)) return null
+  if (!isRecord(issue)) return null
   switch (issue.kind) {
     case 'listing_refused':
       return 'MASC가 플러그인의 요청 목록을 받아들이지 못했어요. 새 요청이 모델에 전달되지 않았을 수 있어요. 실행 중인 MASC와 플러그인의 버전이 맞는지 확인해 주세요.'
@@ -53,11 +53,11 @@ export function AddonHostStatus({ instance, refresh }: { instance: LaneAddonInst
     ? '플러그인 실행 중 오류가 났어요. 실행 상태가 돌아오면 기존 작업의 마지막 단계를 확인해 주세요.'
     : problem(host?.issue)
   const waiting: unknown = host?.waiting
-  const requests = Array.isArray(waiting) ? waiting.filter(isJsonRecord) : []
+  const requests = Array.isArray(waiting) ? waiting.filter(isRecord) : []
   if (!notice && !requests.length) return null
   const groups = new Map<string, string[]>()
   for (const item of requests) {
-    const reason = waitingReason(isJsonRecord(item.reason) ? item.reason.reason : undefined)
+    const reason = waitingReason(isRecord(item.reason) ? item.reason.reason : undefined)
     const ids = groups.get(reason) ?? []
     ids.push(typeof item.request_id === 'string' ? item.request_id : '번호 미확인')
     groups.set(reason, ids)

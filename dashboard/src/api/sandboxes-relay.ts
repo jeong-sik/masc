@@ -33,6 +33,7 @@ import {
   type SandboxFleetRead,
 } from '../workspaces/infra/sandboxes-model'
 import type { KeeperSandboxData, SandboxToolObservation } from '../workspaces/keepers/types'
+import { decodeFailed } from '../core/transport'
 
 export const sandboxesRelayFleetQuery = graphql`
   query SandboxesRelayFleetQuery {
@@ -361,16 +362,6 @@ export type KeeperSandboxRelayResult = SandboxesRelayKeeperQuery$data['keeperSan
 type FoundSandbox = Extract<KeeperSandboxRelayResult, { readonly __typename: 'KeeperSandboxFound' }>['sandbox']
 type MicrovmSandbox = Extract<FoundSandbox, { readonly __typename: 'SandboxMicrovmGuest' }>
 type SshBoundSandbox = Extract<FoundSandbox, { readonly __typename: 'SandboxSshBoundKeeper' }>
-
-function decodeError(message: string): ApiError {
-  return {
-    kind: 'decode',
-    status: null,
-    code: 'decode_error',
-    message,
-    retryable: false,
-  }
-}
 
 function probeKindWire(kind: SandboxProbeKind | null | undefined): string {
   if (kind == null) return 'unknown'
@@ -766,19 +757,19 @@ export function decodeKeeperSandboxResult(
       })
     case 'KeeperSandboxFound': {
       if (result.keeper !== keeper) {
-        return err(decodeError('Invalid sandbox observation for this Keeper'))
+        return err(decodeFailed('Invalid sandbox observation for this Keeper'))
       }
       const sandbox = result.sandbox
-      if (sandbox.__typename === '%other') return err(decodeError('Unsupported sandbox detail'))
+      if (sandbox.__typename === '%other') return err(decodeFailed('Unsupported sandbox detail'))
       const caller = sandbox.__typename === 'SandboxSshBoundKeeper' ? sandbox.session : sandbox
       if (sandbox.keeper !== keeper || caller.keeper !== keeper) {
-        return err(decodeError('Sandbox and caller identity must match the requested Keeper'))
+        return err(decodeFailed('Sandbox and caller identity must match the requested Keeper'))
       }
       const toolMetrics = projectToolMetrics(caller.toolMetrics24h)
-      if (!toolMetrics) return err(decodeError('Invalid sandbox tool observation'))
+      if (!toolMetrics) return err(decodeFailed('Invalid sandbox tool observation'))
       const projected = projectKeeperSandboxDetail(sandbox, toolMetrics)
       if (projected === null) {
-        return err(decodeError(`Unsupported KeeperSandboxDetail variant: ${result.sandbox.__typename}`))
+        return err(decodeFailed(`Unsupported KeeperSandboxDetail variant: ${result.sandbox.__typename}`))
       }
       return ok({
         keeper,
@@ -789,13 +780,11 @@ export function decodeKeeperSandboxResult(
       })
     }
     case '%other':
-      return err(decodeError(`Unsupported KeeperSandboxResult variant: ${result.__typename}`))
+      return err(decodeFailed(`Unsupported KeeperSandboxResult variant: ${result.__typename}`))
     default: {
       const exhaustive: never = result
       return err(
-        decodeError(
-          `Unsupported KeeperSandboxResult variant: ${String((exhaustive as { readonly __typename?: unknown }).__typename ?? 'unknown')}`,
-        ),
+        decodeFailed(`Unsupported KeeperSandboxResult variant: ${String((exhaustive as { readonly __typename?: unknown }).__typename ?? 'unknown')}`),
       )
     }
   }
@@ -823,7 +812,7 @@ export async function fetchSandboxFleet(
         retryable: true,
       })
     case 'decode_error':
-      return err(decodeError(decoded.message))
+      return err(decodeFailed(decoded.message))
   }
 }
 

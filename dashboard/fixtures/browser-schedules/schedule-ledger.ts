@@ -8,8 +8,9 @@ import {
   gqlScheduledAutomationPageData,
   gqlScheduleRequestFromRest,
 } from '../../src/test-support/gate-graphql'
-import { isRecord, asNonEmptyString } from '../../src/workspaces/work/types'
 import { clock, schedules } from './examples'
+import { isRecord } from '../../src/lib/type-guards'
+import { asNonEmptyString } from '../../src/lib/json-coerce'
 
 function initialRows(): Entry[] {
   const now = new Date()

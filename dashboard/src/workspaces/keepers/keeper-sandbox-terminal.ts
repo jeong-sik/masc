@@ -26,6 +26,8 @@ import { isSseResponse, readSse } from '../../lib/sse-reader'
 import { parseAnsiSgr, stripAnsi, type AnsiSpan } from '../../lib/ansi-sgr'
 import { pushShellToast } from '../../shell/shell-state'
 import '../infra/infra.css'
+import { isRecord } from '../../lib/type-guards'
+import { asFiniteNumber, asNonEmptyString } from '../../lib/json-coerce'
 
 export const MAX_TERMINAL_LINES = 2_000
 
@@ -78,18 +80,6 @@ const HEIGHT_PRESET_PX: Readonly<Record<TerminalHeightPreset, number>> = {
   tall: 520,
 }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
-}
-
-function asStr(v: unknown): string | null {
-  return typeof v === 'string' && v.trim().length > 0 ? v.trim() : null
-}
-
-function asNum(v: unknown): number | null {
-  return typeof v === 'number' && Number.isFinite(v) ? v : null
-}
-
 export function formatExitStatus(status: unknown): {
   readonly label: string
   readonly code: number | null
@@ -108,15 +98,15 @@ export function formatExitStatus(status: unknown): {
     return { label: t, code: null, ok: t === 'ok' || t === '0' ? true : null }
   }
   if (isRecord(status)) {
-    const exited = asNum(status.exited) ?? asNum(status.code) ?? asNum(status.exit_code)
+    const exited = asFiniteNumber(status.exited) ?? asFiniteNumber(status.code) ?? asFiniteNumber(status.exit_code)
     if (exited !== null) {
       return { label: `exit ${exited}`, code: exited, ok: exited === 0 }
     }
-    const signaled = asNum(status.signaled) ?? asNum(status.signal)
+    const signaled = asFiniteNumber(status.signaled) ?? asFiniteNumber(status.signal)
     if (signaled !== null) {
       return { label: `signal ${signaled}`, code: signaled, ok: false }
     }
-    const kind = asStr(status.kind) ?? asStr(status.status)
+    const kind = asNonEmptyString(status.kind) ?? asNonEmptyString(status.status)
     if (kind) return { label: kind, code: null, ok: kind === 'ok' ? true : false }
   }
   return { label: 'closed', code: null, ok: null }
@@ -157,14 +147,14 @@ function normalizeStreamKind(raw: unknown): TerminalLineStream {
 function decodeLineObject(raw: unknown): TerminalLine | null {
   if (!isRecord(raw)) return null
   if (typeof raw.text !== 'string') return null
-  const seq = asNum(raw.seq)
+  const seq = asFiniteNumber(raw.seq)
   const stream = normalizeStreamKind(raw.stream)
   return {
     id: seq !== null ? `seq-${seq}` : nextSyntheticId(stream),
     seq,
     stream,
     text: raw.text,
-    tsMs: asNum(raw.ts_ms),
+    tsMs: asFiniteNumber(raw.ts_ms),
   }
 }
 
@@ -191,24 +181,24 @@ function pickActiveCommand(rec: Record<string, unknown>): ActiveTerminalCommand 
   for (let i = streams.length - 1; i >= 0; i -= 1) {
     const item = streams[i]
     if (!isRecord(item)) continue
-    const cmd = asStr(item.command)
+    const cmd = asNonEmptyString(item.command)
     if (!cmd) continue
     return {
-      streamId: asNum(item.stream_id),
-      taskId: asStr(item.task_id),
+      streamId: asFiniteNumber(item.stream_id),
+      taskId: asNonEmptyString(item.task_id),
       command: cmd,
-      cwd: asStr(item.cwd) ?? asStr(rec.cwd),
-      sandboxProfile: asStr(item.sandbox_profile) ?? asStr(rec.sandbox_profile),
+      cwd: asNonEmptyString(item.cwd) ?? asNonEmptyString(rec.cwd),
+      sandboxProfile: asNonEmptyString(item.sandbox_profile) ?? asNonEmptyString(rec.sandbox_profile),
     }
   }
-  const directCmd = asStr(rec.command)
+  const directCmd = asNonEmptyString(rec.command)
   if (directCmd) {
     return {
-      streamId: asNum(rec.stream_id),
-      taskId: asStr(rec.task_id),
+      streamId: asFiniteNumber(rec.stream_id),
+      taskId: asNonEmptyString(rec.task_id),
       command: directCmd,
-      cwd: asStr(rec.cwd),
-      sandboxProfile: asStr(rec.sandbox_profile),
+      cwd: asNonEmptyString(rec.cwd),
+      sandboxProfile: asNonEmptyString(rec.sandbox_profile),
     }
   }
   return null
@@ -220,12 +210,12 @@ export function reduceTerminalEvent(
   cap = MAX_TERMINAL_LINES,
 ): TerminalStreamState {
   if (!isRecord(rawEvent)) return state
-  const type = asStr(rawEvent.type) ?? asStr(rawEvent.kind)
+  const type = asNonEmptyString(rawEvent.type) ?? asNonEmptyString(rawEvent.kind)
   if (!type) return state
 
-  const eventSandboxProfile = asStr(rawEvent.sandbox_profile) ?? state.sandboxProfile
-  const droppedOut = asNum(rawEvent.bytes_dropped_stdout)
-  const droppedErr = asNum(rawEvent.bytes_dropped_stderr)
+  const eventSandboxProfile = asNonEmptyString(rawEvent.sandbox_profile) ?? state.sandboxProfile
+  const droppedOut = asFiniteNumber(rawEvent.bytes_dropped_stdout)
+  const droppedErr = asFiniteNumber(rawEvent.bytes_dropped_stderr)
 
   const mergeDrops = (g: TerminalGapNotice): TerminalGapNotice => ({
     ...g,
@@ -243,10 +233,10 @@ export function reduceTerminalEvent(
       }
       // The server sends only its newest rows and counts the older rows it
       // still holds but left out in `lines_omitted`.
-      const capped = appendCapped([], decodedLines, asNum(rawEvent.lines_omitted) ?? 0, cap)
+      const capped = appendCapped([], decodedLines, asFiniteNumber(rawEvent.lines_omitted) ?? 0, cap)
       const activeCommand = pickActiveCommand(rawEvent)
-      const firstRetained = asNum(rawEvent.first_retained_seq)
-      const lastSeq = asNum(rawEvent.last_seq) ?? decodedLines.at(-1)?.seq ?? state.lastSeq
+      const firstRetained = asFiniteNumber(rawEvent.first_retained_seq)
+      const lastSeq = asFiniteNumber(rawEvent.last_seq) ?? decodedLines.at(-1)?.seq ?? state.lastSeq
       return {
         lines: capped.lines,
         headDroppedCount: capped.headDroppedCount,
@@ -272,7 +262,7 @@ export function reduceTerminalEvent(
 
     case 'task_opened': {
       const cmd = pickActiveCommand(rawEvent)
-      const seq = asNum(rawEvent.seq)
+      const seq = asFiniteNumber(rawEvent.seq)
       const incoming: TerminalLine[] = []
       if (cmd?.command) {
         incoming.push({
@@ -314,7 +304,7 @@ export function reduceTerminalEvent(
     }
 
     case 'task_closed': {
-      const seq = asNum(rawEvent.seq)
+      const seq = asFiniteNumber(rawEvent.seq)
       const exitInfo = formatExitStatus(rawEvent.status)
       const statusLine: TerminalLine = {
         id: seq !== null ? `close-${seq}` : nextSyntheticId('status'),
@@ -325,7 +315,7 @@ export function reduceTerminalEvent(
         exitOk: exitInfo.ok,
       }
       const capped = appendCapped(state.lines, [statusLine], state.headDroppedCount, cap)
-      const closedStreamId = asNum(rawEvent.stream_id)
+      const closedStreamId = asFiniteNumber(rawEvent.stream_id)
       const stillActive =
         state.activeCommand !== null
         && closedStreamId !== null
@@ -350,9 +340,9 @@ export function reduceTerminalEvent(
         ...state,
         gap: mergeDrops({
           ...state.gap,
-          missingFromSeq: asNum(rawEvent.missing_from_seq) ?? state.gap.missingFromSeq,
-          missingToSeq: asNum(rawEvent.missing_to_seq) ?? state.gap.missingToSeq,
-          missingCount: asNum(rawEvent.missing_count) ?? state.gap.missingCount,
+          missingFromSeq: asFiniteNumber(rawEvent.missing_from_seq) ?? state.gap.missingFromSeq,
+          missingToSeq: asFiniteNumber(rawEvent.missing_to_seq) ?? state.gap.missingToSeq,
+          missingCount: asFiniteNumber(rawEvent.missing_count) ?? state.gap.missingCount,
         }),
       }
     }

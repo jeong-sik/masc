@@ -54,13 +54,13 @@ import { pushShellToast } from '../../shell/shell-state'
 import {
   buildCandleTrendSeries,
   formatMilliCandles,
-  isRecord,
   readWorkspacePrecondition,
   type CandleBalanceRow,
   type CandleLedgerData,
   type ExpectedWorkspace,
   type WorkspaceViewProps,
 } from './types'
+import { isRecord } from '../../lib/type-guards'
 
 function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
   const action = sharedListNavDelta(event)

@@ -1,5 +1,5 @@
 import { err, ok, type Result } from '../../lib/result'
-import { isJsonRecord } from '../../lib/wire-decode'
+import { isCount, isRecord } from '../../lib/type-guards'
 
 /** One row of a worker's recent-action feed: who did what, and when (unix seconds). */
 export type MachineAction = { readonly at: number; readonly who: string; readonly action: string }
@@ -18,7 +18,7 @@ export function decodeActionFeed(value: unknown): ActionFeed {
   if (!Array.isArray(value)) return { kind: 'unreadable' }
   const entries: MachineAction[] = []
   for (const entry of value) {
-    if (!isJsonRecord(entry)) return { kind: 'unreadable' }
+    if (!isRecord(entry)) return { kind: 'unreadable' }
     const { at, who, action } = entry
     // A time a Date cannot hold would throw when the row is drawn.
     if (typeof at !== 'number' || Number.isNaN(new Date(at * 1000).getTime())
@@ -55,7 +55,7 @@ export type Seat =
     }
 
 export function decodeSeat(value: unknown): Seat {
-  if (!isJsonRecord(value)) return { kind: 'unreadable' }
+  if (!isRecord(value)) return { kind: 'unreadable' }
   const { name, controller, connected } = value
   const turn = value.turn === null ? null : TURNS.find(known => known === value.turn)
   if (typeof name !== 'string' || turn === undefined || typeof connected !== 'boolean'
@@ -114,7 +114,7 @@ export function screenFit(available: number, frameWidth: number, shown = 0): { r
  * worker's activity row changes `machine_live` and the server says so.
  */
 export function isSeatChange(data: unknown): boolean {
-  if (!isJsonRecord(data) || data.type !== 'workspace_dataset_changed') return false
+  if (!isRecord(data) || data.type !== 'workspace_dataset_changed') return false
   return (data.dataset === 'machine_live' && data.machine === 'dos')
     || data.dataset === 'play_seats' || data.dataset === 'clients'
 }
@@ -153,9 +153,6 @@ function hasExactly(record: Record<string, unknown>, keys: readonly string[]): b
   return names.length === keys.length && names.every((name, index) => name === keys[index])
 }
 
-const isCount = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
-
 function decodeRange(record: Record<string, unknown>): SoundRange | null {
   const { origin, first_sample: firstSample, samples, rate } = record
   if (!isCount(origin) || !isCount(firstSample) || !isCount(samples) || !isCount(rate) || rate === 0) return null
@@ -163,7 +160,7 @@ function decodeRange(record: Record<string, unknown>): SoundRange | null {
 }
 
 export function decodeMachineSound(value: unknown): MachineSound {
-  if (!isJsonRecord(value)) return UNREADABLE_SOUND
+  if (!isRecord(value)) return UNREADABLE_SOUND
   switch (value.kind) {
     case 'off':
       return hasExactly(value, ['kind']) ? { kind: 'off' } : UNREADABLE_SOUND
@@ -174,7 +171,7 @@ export function decodeMachineSound(value: unknown): MachineSound {
     case 'clip': {
       const range = hasExactly(value, CLIP_KEYS) ? decodeRange(value) : null
       const { wav } = value
-      if (range === null || range.samples === 0 || !isJsonRecord(wav) || !hasExactly(wav, WAV_KEYS)) {
+      if (range === null || range.samples === 0 || !isRecord(wav) || !hasExactly(wav, WAV_KEYS)) {
         return UNREADABLE_SOUND
       }
       const { uri, sha256 } = wav

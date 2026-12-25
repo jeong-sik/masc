@@ -8,7 +8,8 @@
  */
 
 import { apiMutate, apiReadOnce } from '../core/transport'
-import { asString, isRecord } from '../components/common/normalize'
+import { asString } from '../lib/json-coerce'
+import { isRecord } from '../lib/type-guards'
 
 /** `Settings_item.to_string`, in the order an import writes them. */
 export const SETTINGS_ITEMS = [

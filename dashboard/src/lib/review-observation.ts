@@ -1,3 +1,6 @@
+import { isRecord } from './type-guards'
+import { asNonEmptyString } from './json-coerce'
+
 // What the server last saw of a verification request's review.
 //
 // A row of `Query.verificationRequests` carries `review_observation`:
@@ -49,19 +52,11 @@ export type ReviewObservation =
   /** A state this build does not know. Kept as sent, not folded into a known one. */
   | { readonly kind: 'unrecognized'; readonly state: string; readonly detail: string | null }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
-}
-
-function nonEmpty(v: unknown): string | null {
-  return typeof v === 'string' && v.trim().length > 0 ? v.trim() : null
-}
-
 export function decodeReviewObservation(raw: unknown): ReviewObservation {
   if (!isRecord(raw)) return { kind: 'absent' }
-  const state = nonEmpty(raw.state)
+  const state = asNonEmptyString(raw.state)
   if (state === null) return { kind: 'absent' }
-  const detail = nonEmpty(raw.detail)
+  const detail = asNonEmptyString(raw.detail)
   switch (state) {
     case 'unobserved':
     case 'running':

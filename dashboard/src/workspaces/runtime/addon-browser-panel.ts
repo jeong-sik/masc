@@ -9,12 +9,17 @@ import {
 import { html } from '../../lib/html'
 import { formatDateTimeKo, formatTimeHms } from '../../lib/format-time'
 import {
-  expectOptionalRecordArrayField, expectRecordElements, expectRequiredArrayField,
-  expectRequiredStringField, expectWireRecord, expectOptionalStringArrayField, isJsonRecord,
+  expectOptionalRecordArrayField,
+  expectRecordElements,
+  expectRequiredArrayField,
+  expectRequiredStringField,
+  expectWireRecord,
+  expectOptionalStringArrayField,
 } from '../../lib/wire-decode'
 import { readLaneAddons } from './addon-address'
 import { browserConnection, isRunning, modulesOf, rackOf, type BrowserConnection, type BrowserWorker, type RackModule } from './addon-rack'
 import type { BrowserClientRow, BrowserClientsPayload, BrowserTabRow, WorkspaceViewProps } from './types'
+import { isRecord } from '../../lib/type-guards'
 
 const CLIENTS_PATH = '/api/v1/dashboard/browser-lane/clients'
 const READ_PATH = '/api/v1/dashboard/browser-lane/read'
@@ -59,7 +64,7 @@ function decodeTabs(raw: unknown, status: number, target: BrowserConnection): Ta
   const data = expectWireRecord(rec.data, READ_PATH)
   const space = data.browserSpace
   if (data.clientId !== target.clientId || (target.space === null
-    ? space !== undefined : !isJsonRecord(space) || space.id !== target.space.id)) {
+    ? space !== undefined : !isRecord(space) || space.id !== target.space.id)) {
     throw new Error('응답의 브라우저 연결이 선택한 작업 공간과 다릅니다.')
   }
   const tabs = expectRecordElements<BrowserTabRow>(expectRequiredArrayField(data, 'tabs', READ_PATH), 'tabs', READ_PATH)

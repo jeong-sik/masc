@@ -79,7 +79,7 @@ function discordCredentialBadgeOf(row: GateConnectorRow): StatusBadge {
   }
 }
 
-function hasWhitespace(value: string): boolean {
+export function hasWhitespace(value: string): boolean {
   return /\s/.test(value)
 }
 
@@ -228,7 +228,7 @@ function scopeWordKo(scope: DiscordScope): string {
   return scope === 'server' ? '서버' : '채널'
 }
 
-function auditActionLabelKo(action: string): string {
+export function auditActionLabelKo(action: string): string {
   switch (action) {
     case 'bind':
       return '연결'

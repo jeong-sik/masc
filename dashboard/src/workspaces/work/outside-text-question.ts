@@ -1,4 +1,5 @@
-import { asNonEmptyString, isRecord } from './types'
+import { isRecord } from '../../lib/type-guards'
+import { asNonEmptyString } from '../../lib/json-coerce'
 
 /** A call an `[[outside_text]]` rule of the Patchbay holds. The Gate queues it
  *  under an operation of its own; the tool it holds is inside the request. */

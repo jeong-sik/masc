@@ -3,7 +3,8 @@ import { type RefObject, useEffect, useRef, useState } from 'react'
 import { apiGetV2 } from '../../core/transport'
 import type { WorldMemoryReplyLink } from '../../routes/world-memory-link'
 import { buildWorldMemoryChronology, type WorldMemoryChronicleEvent } from './world-memory-chronology-model'
-import { decodeWorldDiff, isRecord, type WorldClaimRow, type WorldDiffViewModel } from './types'
+import { decodeWorldDiff, type WorldClaimRow, type WorldDiffViewModel } from './types'
+import { isRecord } from '../../lib/type-guards'
 
 function findLinkedChange(diff: WorldDiffViewModel | null, claims: readonly WorldClaimRow[], link: WorldMemoryReplyLink): WorldMemoryChronicleEvent | null {
   if (diff?.sourceKind !== 'world_memory_db' || !link.version) return null

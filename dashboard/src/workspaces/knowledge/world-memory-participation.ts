@@ -1,4 +1,5 @@
-import { asNonEmptyString, type WorldClaimRow } from './types'
+import { type WorldClaimRow } from './types'
+import { asNonEmptyString } from '../../lib/json-coerce'
 
 /** Index Keeper participation recorded on the visible World Memory claims. */
 export function indexWorldMemoryParticipation(claims: readonly WorldClaimRow[]): {

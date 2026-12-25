@@ -1,7 +1,7 @@
 import { html } from '../../lib/html'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { AutomaticMemoryDigest } from '../../api/dashboard-provider-input'
-import { isRecord } from '../../components/common/normalize'
+import { isRecord } from '../../lib/type-guards'
 import { apiGet } from '../../core/transport'
 
 export interface CapturedReply {

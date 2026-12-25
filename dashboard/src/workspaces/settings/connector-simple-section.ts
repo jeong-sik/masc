@@ -28,6 +28,7 @@ import {
   type ConnectorAuditEntry,
   type ConnectorSectionProps,
 } from './connectors-shared'
+import { auditActionLabelKo, hasWhitespace } from './connector-discord-section'
 
 type SimpleConnectorKind = 'telegram' | 'imessage' | 'generic'
 type SimpleSubTab = 'bindings' | 'audit'
@@ -48,10 +49,6 @@ const IMESSAGE_REPLY_MODE_OPTIONS: readonly { readonly value: string; readonly l
   { value: 'self-chat', label: 'self-chat — 나와의 채팅에 답장' },
   { value: 'source-chat', label: 'source-chat — 같은 대화방에 답장' },
 ]
-
-function hasWhitespace(value: string): boolean {
-  return /\s/.test(value)
-}
 
 function simpleConnectorKindOf(connectorId: string): SimpleConnectorKind {
   switch (connectorId) {
@@ -102,17 +99,6 @@ function channelPlaceholderOf(kind: SimpleConnectorKind): string {
       return '예: +821012345678 또는 friend@icloud.com (그룹은 chat42)'
     case 'generic':
       return '대화방(채널) ID'
-  }
-}
-
-function auditActionLabelKo(action: string): string {
-  switch (action) {
-    case 'bind':
-      return '연결'
-    case 'unbind':
-      return '연결 해제'
-    default:
-      return action
   }
 }
 

@@ -3,6 +3,7 @@ import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { toolFailurePercent, validToolCounts, validToolLatency } from '../../lib/tool-series'
 import { parseToolBoundary, type ToolBoundary } from './tool-boundary-badge'
+import { decodeFailed } from '../../core/transport'
 
 export const TOOLS_CATALOG_KEY = 'runtime:dashboard-tools'
 
@@ -30,7 +31,7 @@ export const EMPTY_DASHBOARD_TOOLS_CATALOG: DashboardToolsCatalog = {
 }
 
 function invalid(message: string): Result<DashboardToolsCatalog, ApiError> {
-  return err({ kind: 'decode', status: 200, code: 'invalid_dashboard_tools', message, retryable: false })
+  return err(decodeFailed(message, 'invalid_dashboard_tools'))
 }
 
 export function mapDashboardToolsCatalog(

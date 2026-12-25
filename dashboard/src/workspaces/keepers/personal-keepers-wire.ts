@@ -39,8 +39,9 @@ import {
   expectRequiredNumberField,
   expectRequiredStringField,
   expectWireRecord,
-  isJsonRecord,
 } from '../../lib/wire-decode'
+import { isRecord } from '../../lib/type-guards'
+import { asNonEmptyString } from '../../lib/json-coerce'
 
 /** Where a person keeps their own subscriptions and keys, as the menu says it. */
 const MY_ACCOUNTS = menuPath(ROUTE.accountProviders)
@@ -861,10 +862,6 @@ export function decodeDeletedPersonalConversation(
 
 // ── Multi-Account Observer SSE Frame Decoder (`GET /api/v1/auth/events`) ──
 
-function trimOrNull(value: unknown): string | null {
-  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null
-}
-
 /**
  * Decodes a Keeper event delivered on `GET /api/v1/auth/events`
  * (`server_account_dashboard_bridge.ml`, `observer_event_visible_to`) when it
@@ -877,40 +874,40 @@ export function decodePersonalKeeperObserverFrame(
   frame: ObserverFrame,
   keeperIdOfEngine: ReadonlyMap<string, string>,
 ): PersonalKeeperObserverSignal | null {
-  if (!isJsonRecord(frame.data)) return null
+  if (!isRecord(frame.data)) return null
   const data = frame.data
-  const payload = isJsonRecord(data.payload)
+  const payload = isRecord(data.payload)
     ? data.payload
-    : isJsonRecord(data.params)
+    : isRecord(data.params)
       ? data.params
       : data
 
-  const rawType = trimOrNull(payload.type) ?? trimOrNull(data.type) ?? trimOrNull(frame.event)
+  const rawType = asNonEmptyString(payload.type) ?? asNonEmptyString(data.type) ?? asNonEmptyString(frame.event)
   if (!rawType || !MA_KEEPER_OBSERVER_EVENT_SET.has(rawType)) return null
   const eventType = rawType as MaKeeperObserverEventType
 
   const engineName =
-    trimOrNull(payload.name)
-    ?? trimOrNull(payload.keeper)
-    ?? trimOrNull(payload.keeper_name)
-    ?? trimOrNull(data.name)
-    ?? trimOrNull(data.keeper)
-    ?? trimOrNull(data.keeper_name)
+    asNonEmptyString(payload.name)
+    ?? asNonEmptyString(payload.keeper)
+    ?? asNonEmptyString(payload.keeper_name)
+    ?? asNonEmptyString(data.name)
+    ?? asNonEmptyString(data.keeper)
+    ?? asNonEmptyString(data.keeper_name)
   const keeperId = engineName === null ? undefined : keeperIdOfEngine.get(engineName)
   if (keeperId === undefined) return null
 
-  const observation = isJsonRecord(payload.observation) ? payload.observation : null
-  const preview = observation && isJsonRecord(observation.preview)
+  const observation = isRecord(payload.observation) ? payload.observation : null
+  const preview = observation && isRecord(observation.preview)
     ? observation.preview
-    : isJsonRecord(payload.preview)
+    : isRecord(payload.preview)
       ? payload.preview
       : null
 
-  const statusText = (preview && trimOrNull(preview.status_text)) ?? trimOrNull(payload.status_text)
-  const activity = (preview && trimOrNull(preview.activity)) ?? trimOrNull(payload.activity)
-  const textTail = (preview && trimOrNull(preview.text_tail)) ?? trimOrNull(payload.text_tail)
-  const toolName = trimOrNull(payload.tool) ?? trimOrNull(payload.tool_name)
-  const stateLabel = trimOrNull(payload.state) ?? trimOrNull(payload.phase)
+  const statusText = (preview && asNonEmptyString(preview.status_text)) ?? asNonEmptyString(payload.status_text)
+  const activity = (preview && asNonEmptyString(preview.activity)) ?? asNonEmptyString(payload.activity)
+  const textTail = (preview && asNonEmptyString(preview.text_tail)) ?? asNonEmptyString(payload.text_tail)
+  const toolName = asNonEmptyString(payload.tool) ?? asNonEmptyString(payload.tool_name)
+  const stateLabel = asNonEmptyString(payload.state) ?? asNonEmptyString(payload.phase)
 
   const summaryParts = [
     statusText,

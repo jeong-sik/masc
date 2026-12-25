@@ -14,6 +14,9 @@ import { decodeAttachmentRef, dedupeAttachments, type AttachmentRef } from '../.
 import { boardTypedMedia, normalizeBoardAttachments, type BoardTypedMedia } from '../../api/board'
 import type { TimeWindow } from '../../core/time-window'
 import { err, ok, type Result } from '../../lib/result'
+import { isRecord } from '../../lib/type-guards'
+import { asFiniteNumber, asNonBlankStrings, asNonEmptyString, asSafeInt, asString } from '../../lib/json-coerce'
+import { firstLineTitle } from '../../lib/first-line-title'
 
 export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
 
@@ -26,33 +29,6 @@ export function normalizeKnowledgeSubroute(raw: string): KnowledgeSubroute {
 }
 
 // ── Safe Guards & Formatters ──────────────────────────────────────────────
-
-export function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
-}
-
-export function asNonEmptyString(v: unknown): string | null {
-  if (typeof v !== 'string') return null
-  const t = v.trim()
-  return t.length > 0 ? t : null
-}
-
-export function asString(v: unknown, fallback = ''): string {
-  return typeof v === 'string' ? v : fallback
-}
-
-export function asFiniteNumber(v: unknown): number | null {
-  return typeof v === 'number' && Number.isFinite(v) ? v : null
-}
-
-export function asSafeInt(v: unknown): number | null {
-  return typeof v === 'number' && Number.isSafeInteger(v) ? v : null
-}
-
-export function asStringArray(v: unknown): string[] {
-  if (!Array.isArray(v)) return []
-  return v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
-}
 
 export function formatBytes(bytes: number | null | undefined): string {
   if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) return '없음'
@@ -236,7 +212,7 @@ export function decodeBoardAudience(raw: unknown): BoardAudience | null {
   if (!isRecord(raw)) return null
   const kind = asNonEmptyString(raw.kind)?.toLowerCase()
   if (kind === 'targets') {
-    const targets = asStringArray(raw.targets)
+    const targets = asNonBlankStrings(raw.targets)
     return { kind: 'targets', targets }
   }
   if (kind === 'broadcast') return { kind: 'broadcast' }
@@ -252,12 +228,6 @@ function wireTimestampToIso(val: unknown): string {
     return new Date(ms).toISOString()
   }
   return ''
-}
-
-function firstLineTitleFallback(body: string): string {
-  const nl = body.indexOf('\n')
-  const firstLine = (nl === -1 ? body : body.slice(0, nl)).trim()
-  return firstLine.length > 0 ? firstLine.slice(0, 80) : '제목 없음'
 }
 
 function decodeBoardAttachments(raw: Record<string, unknown>): readonly AttachmentRef[] {
@@ -279,7 +249,7 @@ export function decodeBoardPost(raw: unknown): BoardPostItem | null {
   const author = asNonEmptyString(raw.author)
   if (!id || !author) return null
   const body = asString(raw.body, '')
-  const title = asNonEmptyString(raw.title) ?? firstLineTitleFallback(body)
+  const title = asNonEmptyString(raw.title) ?? firstLineTitle(body)
   const rawKind = asString(raw.post_kind, '').toLowerCase()
   const postKind =
     rawKind === 'human' || rawKind === 'direct' ? 'direct'
@@ -338,9 +308,9 @@ export function decodeBoardPost(raw: unknown): BoardPostItem | null {
     commentCount: asFiniteNumber(raw.comment_count) ?? asFiniteNumber(raw.reply_count) ?? 0,
     createdAt: wireTimestampToIso(createdRaw),
     updatedAt: wireTimestampToIso(updatedRaw),
-    tags: asStringArray(raw.tags),
+    tags: asNonBlankStrings(raw.tags),
     reactions,
-    supportedReactionEmojis: asStringArray(raw.supported_reaction_emojis),
+    supportedReactionEmojis: asNonBlankStrings(raw.supported_reaction_emojis),
     attachments: decodeBoardAttachments(raw),
     typedMedia: boardTypedMedia(normalizeBoardAttachments(isRecord(raw.meta) ? raw.meta.attachments : undefined)),
     closed,
@@ -558,7 +528,7 @@ export type WorldClaimProvenance =
 function decodeWorldClaimProposal(raw: unknown): WorldClaimProposal | null {
   if (!isRecord(raw)) return null
   const keeperId = asNonEmptyString(raw.keeper_id)
-  return keeperId ? { keeperId, sourceFactIds: asStringArray(raw.source_fact_ids) } : null
+  return keeperId ? { keeperId, sourceFactIds: asNonBlankStrings(raw.source_fact_ids) } : null
 }
 
 function decodeWorldClaimProvenance(raw: unknown): WorldClaimProvenance | null {
@@ -698,12 +668,12 @@ export function decodeWorldMemory(raw: unknown): Result<WorldMemoryViewModel, st
         claimId,
         claim: asString(c.claim, ''),
         stage: asString(c.stage, 'unknown'),
-        supportingKeepers: asStringArray(c.supporting_keepers),
+        supportingKeepers: asNonBlankStrings(c.supporting_keepers),
         supportCount: asSafeInt(c.support_count) ?? 0,
         hasSourceBound: c.has_source_bound === true,
         category: asNonEmptyString(c.category),
         scope: asNonEmptyString(c.scope),
-        facets: asStringArray(c.facets),
+        facets: asNonBlankStrings(c.facets),
         revision: asSafeInt(c.revision),
         provenance: decodeWorldClaimProvenance(c.provenance),
       })
@@ -758,7 +728,7 @@ export function decodeWorldMemory(raw: unknown): Result<WorldMemoryViewModel, st
         keeper,
         state: asString(row.state, 'unknown'),
         stopReason: asNonEmptyString(row.stop) ?? asNonEmptyString(row.stop_reason) ?? asNonEmptyString(row.stopped),
-        availableActs: asStringArray(row.available_acts),
+        availableActs: asNonBlankStrings(row.available_acts),
         snapshotSha: sf ? asNonEmptyString(sf.sha) : null,
         snapshotBytes: sf ? asSafeInt(sf.bytes) : null,
         snapshotFault: sf ? asNonEmptyString(sf.fault) : null,

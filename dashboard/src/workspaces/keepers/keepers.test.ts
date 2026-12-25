@@ -65,7 +65,6 @@ import {
   fetchKeeperProviderInputApi,
   fetchKeeperTurnRecordsApi,
   filterAndSortRoster,
-  formatCandleMilli,
   formatChatSurfaceLabel,
   formatContextDetail,
   isKeeperPathResting,
@@ -103,6 +102,7 @@ import { KeeperPromptTab } from './keeper-prompt-tab'
 import { KeepersWorkspace } from './index'
 import type { KeeperRosterItem, KeeperToolCallEntry, TurnActivity } from './types'
 import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
+import { formatMilliCandleObserved } from '../../api/keeper-diagnostics'
 
 // EOF changes connection state and which turn the mounted views can display.
 async function finishObserver(
@@ -532,7 +532,7 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
       back: 'bare_back',
     })
 
-    expect(formatObserved(formatCandleMilli('987654321000'))).toBe('987,654,321.000')
+    expect(formatObserved(formatMilliCandleObserved('987654321000'))).toBe('987,654,321.000')
   })
 })
 

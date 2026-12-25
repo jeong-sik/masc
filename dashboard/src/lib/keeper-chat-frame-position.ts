@@ -7,6 +7,8 @@
 // observer stream spells a position as integer fields `seq` and `frame_index`,
 // both or neither; the TUI reads them with the same rule.
 
+import { isCount } from './type-guards'
+
 export interface ChatFramePosition {
   readonly seq: number
   readonly index: number
@@ -15,9 +17,6 @@ export interface ChatFramePosition {
 export type ObserverFramePosition =
   | { readonly ok: true; readonly position: ChatFramePosition | null }
   | { readonly ok: false; readonly field: 'seq' | 'frame_index'; readonly reason: string }
-
-const isPositionPart = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
 /** Reads the observer's `seq` and `frame_index`. A missing or null field is
  * absent; a frame without a position carries neither. One field alone, or a
@@ -28,8 +27,8 @@ export function observerFramePosition(seq: unknown, frameIndex: unknown): Observ
   if (!hasSeq && !hasIndex) return { ok: true, position: null }
   if (!hasIndex) return { ok: false, field: 'frame_index', reason: 'seq without frame_index' }
   if (!hasSeq) return { ok: false, field: 'seq', reason: 'frame_index without seq' }
-  if (!isPositionPart(seq)) return { ok: false, field: 'seq', reason: 'seq must be an integer >= 0' }
-  if (!isPositionPart(frameIndex)) return { ok: false, field: 'frame_index', reason: 'frame_index must be an integer >= 0' }
+  if (!isCount(seq)) return { ok: false, field: 'seq', reason: 'seq must be an integer >= 0' }
+  if (!isCount(frameIndex)) return { ok: false, field: 'frame_index', reason: 'frame_index must be an integer >= 0' }
   return { ok: true, position: { seq, index: frameIndex } }
 }
 

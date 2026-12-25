@@ -5,7 +5,9 @@
  * Pure. A payload this build cannot read is a decode error, never a clean tree.
  */
 
-import { count, formatCount, isRecord, splitDir, type Fact } from './repos-model'
+import { formatCount, splitDir, type Fact } from './repos-model'
+import { isRecord } from '../../lib/type-guards'
+import { asCount } from '../../lib/json-coerce'
 
 export type GitHead =
   | { readonly kind: 'branch'; readonly name: string }
@@ -34,8 +36,8 @@ function parseUpstream(raw: unknown): GitUpstream {
   if (raw === null) return { kind: 'none' }
   if (!isRecord(raw) || typeof raw.name !== 'string') throw new Error('git status: upstream is not an object with a name')
   if (raw.ahead === null && raw.behind === null) return { kind: 'gone', name: raw.name }
-  const ahead = count(raw.ahead)
-  const behind = count(raw.behind)
+  const ahead = asCount(raw.ahead)
+  const behind = asCount(raw.behind)
   if (ahead === null || behind === null) throw new Error('git status: upstream ahead/behind are not counts')
   return { kind: 'tracking', name: raw.name, ahead, behind }
 }

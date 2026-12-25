@@ -59,7 +59,7 @@ function cannotWords({ ko, en }: BilingualCopy, use: StepUse): string {
 /** The use that none of them serves, which says the most of why they are left out. */
 const lackOf = (offers: readonly ModelOffer[], uses: readonly StepUse[]): StepUse => uses.find((use) => offers.every((offer) => !canServe(offer, use))) ?? 'job'
 
-const plain = (text: string): string => text.toLowerCase().replace(/[-._]/g, '')
+export const plain = (text: string): string => text.toLowerCase().replace(/[-._]/g, '')
 
 function finds(query: string, service: ModelService, model: string): boolean {
   const text = plain(`${model} ${service.name} ${service.label}`)

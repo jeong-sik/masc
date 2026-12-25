@@ -2,9 +2,23 @@ import { googleCollection, googleRows, googleSingle } from './connector-google'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
 import {
-  collection, date, hasError, isCount, list, recordedArgs, meta, nonnegativeInt, operations, serviceLink, single,
-  type ConnectorFile, type ConnectorItem, type Registration, type Row, type Template,
+  collection,
+  date,
+  hasError,
+  list,
+  recordedArgs,
+  meta,
+  nonnegativeInt,
+  operations,
+  serviceLink,
+  single,
+  type ConnectorFile,
+  type ConnectorItem,
+  type Registration,
+  type Row,
+  type Template,
 } from './connector-model'
+import { isCount } from '../../lib/type-guards'
 
 const gmailLabels = new Map([
   ['INBOX', '받은편지함'], ['SENT', '보낸편지함'], ['DRAFT', '임시보관'], ['IMPORTANT', '중요'],

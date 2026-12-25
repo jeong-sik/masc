@@ -79,6 +79,7 @@ import {
 } from './types'
 import { aggregateModelBuckets, cacheBucketCoverageLabel, matchesModelWindow, pairedCacheCoverage, reportedCost } from './efficiency-model'
 import { keeperPath } from '../../routes/paths'
+import { decodeFailed } from '../../core/transport'
 
 type KeeperQuickFilter = 'all' | 'spend'
 
@@ -165,13 +166,7 @@ function mapModelsMetricsData(
 ): Result<ModelsMetricsPayload, ApiError> {
   if (!data || !Array.isArray(data.models)
     || data.models.some(m => !m || !Array.isArray(m.buckets) || m.buckets.includes(null))) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'invalid_models_metrics',
-      message: 'Query.modelsMetrics: "models" 는 배열이어야 합니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('Query.modelsMetrics: "models" 는 배열이어야 합니다.', 'invalid_models_metrics'))
   }
   const snapshot: ModelsMetricsPayload = {
     window_minutes: data.windowMinutes,
@@ -210,23 +205,14 @@ function mapModelsMetricsData(
     })),
   }
   if (matchesModelWindow(snapshot, expected)) return ok(snapshot)
-  return err({
-    kind: 'decode', status: 200, code: 'invalid_models_metrics',
-    message: '요청한 기간과 모델별 구간 집계가 맞지 않습니다.', retryable: false,
-  })
+  return err(decodeFailed('요청한 기간과 모델별 구간 집계가 맞지 않습니다.', 'invalid_models_metrics'))
 }
 
 function mapKeeperEfficiencyData(
   data: EfficiencyTabKeeperEfficiencyQuery$data['keeperEfficiency'] | null | undefined,
 ): Result<KeeperEfficiencyPayload, ApiError> {
   if (!data || !Array.isArray(data.keepers)) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'invalid_keeper_efficiency',
-      message: 'Query.keeperEfficiency: "keepers" 는 배열이어야 합니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('Query.keeperEfficiency: "keepers" 는 배열이어야 합니다.', 'invalid_keeper_efficiency'))
   }
   return ok({
     keepers: data.keepers.map((k) => ({
@@ -268,13 +254,7 @@ function mapEfficiencyKeeperCosts(
   data: EfficiencyTabKeeperCostsQuery$data['keeperCosts'] | null | undefined,
 ): Result<KeeperCostsPayload, ApiError> {
   if (!data || !Array.isArray(data.keepers)) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'invalid_keeper_costs',
-      message: 'Query.keeperCosts: "keepers" 는 배열이어야 합니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('Query.keeperCosts: "keepers" 는 배열이어야 합니다.', 'invalid_keeper_costs'))
   }
   return ok({
     window_minutes: data.windowMinutes,

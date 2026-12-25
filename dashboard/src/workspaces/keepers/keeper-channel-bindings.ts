@@ -25,6 +25,7 @@ import { fetchRelayQuery } from '../../core/relay-environment'
 import { observedAbsent, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
+import { decodeFailed } from '../../core/transport'
 
 export const keeperChannelBindingsQuery = graphql`
   query KeeperChannelBindingsQuery {
@@ -180,10 +181,6 @@ export function decodeKeeperChannelBindings(payload: Payload): Result<KeeperChan
     }
   }
   return ok({ byKeeper, unread })
-}
-
-function decodeFailed(message: string): ApiError {
-  return { kind: 'decode', status: 200, code: 'decode_failed', message, retryable: false }
 }
 
 /**

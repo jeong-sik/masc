@@ -13,7 +13,6 @@ import { html } from '../../lib/html'
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
-import type { ApiError } from '../../core/transport'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   listSlackLinks,
@@ -25,6 +24,7 @@ import {
   type SlackLinks,
 } from './slack-links-wire'
 import { SLACK_LINK_WORDS as words, slackLinkFailureWords } from './words'
+import { isMoot } from '../../core/transport'
 
 type Read =
   | { readonly kind: 'loading' }
@@ -36,11 +36,6 @@ type Busy =
   | { readonly kind: 'connecting' }
   | { readonly kind: 'taking-code' }
   | { readonly kind: 'unlinking'; readonly linkId: string }
-
-/** An answer that a newer read or another session made moot: nothing to tell the person. */
-function isMoot(error: ApiError): boolean {
-  return error.kind === 'aborted' || error.kind === 'epoch_stale'
-}
 
 /** Leaves the dashboard for Slack. The same tab goes, so the transaction cookie the start set goes with it. */
 function leaveFor(url: string): void {

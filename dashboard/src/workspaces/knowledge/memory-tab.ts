@@ -48,7 +48,7 @@ import { useLateRead } from '../../core/late-read'
 import { formatObserved, observedValue, resourceCache } from '../../core/resource-cache'
 import { TIME_WINDOW_PARAM, timeWindow, type TimeWindow } from '../../core/time-window'
 import { fetchRelayQuery } from '../../core/relay-environment'
-import { apiGetV2, apiMutate, type ApiError } from '../../core/transport'
+import { type ApiError, apiGetV2, apiMutate, decodeFailed } from '../../core/transport'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -90,11 +90,9 @@ import {
   hasWorldMemoryFilter,
   projectWorldMemoryScope,
   reconcileWorldMemoryScope,
-  toggleWorldMemorySelection,
   WorldMemoryScopePanel,
 } from './world-memory-scope'
 import {
-  asNonEmptyString,
   buildMemoryFlowSeries,
   buildMemoryRecoveryPayload,
   buildWorldMemoryDiffUrl,
@@ -111,6 +109,8 @@ import {
   type WorldMemoryViewModel,
   type WorkspaceViewProps,
 } from './types'
+import { asNonEmptyString } from '../../lib/json-coerce'
+import { toggled } from '../settings/toggled'
 
 type MemorySection = 'claims' | 'posts' | 'conflicts' | 'diff' | 'writers'
 type RecoveryActKind = 'resume' | 'adopt' | 'restart_reading' | 'skip_item' | 'skip_line'
@@ -241,13 +241,7 @@ type RelayWorldEdge = RelayWorldMemory['edges'][number]
 type RelayWorldWriter = NonNullable<RelayWorldMemory['writers']>['keepers'][number]
 
 function worldMemoryDecodeError(detail: string): ApiError {
-  return {
-    kind: 'decode',
-    status: 200,
-    code: 'invalid_world_memory',
-    message: `Query.worldMemory: ${detail}`,
-    retryable: false,
-  }
+  return decodeFailed(`Query.worldMemory: ${detail}`, 'invalid_world_memory')
 }
 
 function mapWorldMemoryState(
@@ -1566,7 +1560,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
           worldScope=${graphScope}
           pinnedClaimIds=${graphScope.pinned}
           onTogglePinnedClaim=${(id: string) => setGraphScope((current) => {
-            const pinned = toggleWorldMemorySelection(current.pinned, id)
+            const pinned = toggled(current.pinned, id)
             return { ...current, pinned, pinnedOnly: current.pinnedOnly && pinned.size > 0 }
           })}
           focusRequest=${memorySelection === storedSelection ? focusClaimReq : null}

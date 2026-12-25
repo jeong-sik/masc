@@ -27,7 +27,7 @@ import {
 } from './patchbay-model'
 import { diagramLinks, type DiagramCable } from './patchbay-diagram-links'
 import { cableGateExpr } from './patchbay-rack-status'
-import { stageCardName } from './patchbay-stage-model'
+import { slotKey, stageCardName } from './patchbay-stage-model'
 
 /** The ASCII characters a quoted Mermaid label keeps as they are. Every other ASCII character is written as a
  *  `#<code>;` reference, which Pele reads back as that character. Characters past ASCII stay as they are. */
@@ -128,8 +128,6 @@ function edgeText(id: string, from: string, to: string, line: EdgeLine, label: s
       return `${from} ${id}@== ${text} ==> ${to}`
   }
 }
-
-const slotKey = (bay: number, slot: number) => `${bay}:${slot}`
 
 /** The k-th edge id, which names the k-th cable of the layout. */
 export const diagramEdgeId = (index: number) => `c${index}`

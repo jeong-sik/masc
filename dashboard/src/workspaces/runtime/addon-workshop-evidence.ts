@@ -1,5 +1,5 @@
-import { isJsonRecord } from '../../lib/wire-decode'
 import { modelIdentity, type ModelIdentityIndex } from './addon-role-plan'
+import { isCount, isRecord } from '../../lib/type-guards'
 
 const schema = 'masc.lane.workshop-checks.v1'
 export interface CheckPointer {
@@ -10,13 +10,12 @@ export interface CheckPointer {
 }
 const digest = (x: unknown): x is string => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x)
 const line = (x: unknown): x is string => typeof x === 'string' && !!x.trim() && !/\p{Cc}/u.test(x)
-const count = (x: unknown): x is number => typeof x === 'number' && Number.isSafeInteger(x) && x >= 0
 const finite = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
 function one<const T extends readonly string[]>(x: unknown, list: T): x is T[number] {
   return typeof x === 'string' && list.includes(x)
 }
 export function checkPointer(x: unknown): CheckPointer | undefined {
-  if (!isJsonRecord(x) || x.schema !== schema || !digest(x.revision) || typeof x.draft !== 'boolean'
+  if (!isRecord(x) || x.schema !== schema || !digest(x.revision) || typeof x.draft !== 'boolean'
     || typeof x.models !== 'boolean' || (!x.draft && !x.models)) return
   return { schema, revision: x.revision, draft: x.draft, models: x.models }
 }
@@ -72,37 +71,37 @@ function box(x: unknown): x is Rect {
     && finite(right - left) && finite(bottom - top)
 }
 function layout(x: unknown): x is Layout {
-  return isJsonRecord(x) && Array.isArray(x.size) && x.size.length === 2 && x.size.every(n => finite(n) && n > 0)
+  return isRecord(x) && Array.isArray(x.size) && x.size.length === 2 && x.size.every(n => finite(n) && n > 0)
     && finite(x.size[0] / x.size[1]) && box(x.main) && Array.isArray(x.furniture) && x.furniture.every(box)
     && (x.overlap === null || (Array.isArray(x.overlap) && x.overlap.length === 2 && x.overlap.every(n => finite(n) && n >= 0)))
 }
 function finding(x: unknown): x is Finding {
-  return isJsonRecord(x) && digest(x.id) && line(x.title) && line(x.step) && line(x.tip)
+  return isRecord(x) && digest(x.id) && line(x.title) && line(x.step) && line(x.tip)
     && (x.viewport === null || (line(x.viewport) && /^[1-9]\d*x[1-9]\d*$/.test(x.viewport)))
     && Array.isArray(x.actions) && x.actions.every(line) && (x.layout === null || layout(x.layout))
     && (x.labels === undefined || (Array.isArray(x.labels) && x.labels.length === x.actions.length
       && x.labels.every(v => v === null || line(v))))
 }
 function change(x: unknown): x is Change {
-  if (!isJsonRecord(x)) return false
+  if (!isRecord(x)) return false
   if (x.change === 'found') return x.before === null && finding(x.after)
   if (x.change === 'missing') return finding(x.before) && x.after === null
   return one(x.change, ['new', 'repeated', 'cleared']) && finding(x.before) && finding(x.after)
     && x.before.id === x.after.id && x.before.viewport === x.after.viewport && x.before.step === x.after.step
 }
 function scan(x: unknown): Scan | null {
-  if (!isJsonRecord(x) || !digest(x.source) || !count(x.steps) || !x.steps || !count(x.faults)
+  if (!isRecord(x) || !digest(x.source) || !isCount(x.steps) || !x.steps || !isCount(x.faults)
     || x.ok !== (x.faults === 0)) return null
   const s = x.spread
   let spread: Scan['spread'] = null
   if (s !== null) {
-    if (!isJsonRecord(s) || !count(s.total) || !s.total || !count(s.passed) || s.passed > s.total
+    if (!isRecord(s) || !isCount(s.total) || !s.total || !isCount(s.passed) || s.passed > s.total
       || s.total - s.passed > x.faults) return null
     spread = { total: s.total, passed: s.passed }
   }
   // A retained screenshot is optional. Its absence cannot erase a measured issue or a vote.
   const frames: Record<string, string> = {}
-  if (isJsonRecord(x.frames)) for (const [size, id] of Object.entries(x.frames)) {
+  if (isRecord(x.frames)) for (const [size, id] of Object.entries(x.frames)) {
     if (/^[1-9]\d*x[1-9]\d*$/.test(size) && digest(id)) frames[size] = id
   }
   return { source: x.source, steps: x.steps, ok: x.ok, faults: x.faults, spread,
@@ -116,9 +115,9 @@ function movements(x: unknown, prior: Scan | null, current: Scan) {
   const rows: Movement[] = []
   const seen = new Set<string>()
   for (const row of x) {
-    if (!isJsonRecord(row) || !line(row.viewport) || !/^[1-9]\d*x[1-9]\d*$/.test(row.viewport)
+    if (!isRecord(row) || !line(row.viewport) || !/^[1-9]\d*x[1-9]\d*$/.test(row.viewport)
       || !row.viewport.split('x').every(n => Number.isSafeInteger(Number(n))) || seen.has(row.viewport)
-      || !count(row.total) || !count(row.before) || !count(row.after) ||
+      || !isCount(row.total) || !isCount(row.before) || !isCount(row.after) ||
       row.before > row.total || row.after >= row.before) return
     seen.add(row.viewport)
     rows.push({ viewport: row.viewport, before: row.before, after: row.after, total: row.total })
@@ -126,7 +125,7 @@ function movements(x: unknown, prior: Scan | null, current: Scan) {
   return rows
 }
 function comparison(x: unknown): Comparison | null {
-  if (!isJsonRecord(x) || !Array.isArray(x.changes) || !x.changes.every(change)) return null
+  if (!isRecord(x) || !Array.isArray(x.changes) || !x.changes.every(change)) return null
   const current = scan(x.current), prior = scan(x.previous)
   if (!current || (x.previous !== null && !prior)) return null
   const before = x.changes.filter(c => c.before && c.change !== 'new').length
@@ -159,10 +158,10 @@ export interface Review {
 }
 
 function vote(x: unknown): x is Vote {
-  return isJsonRecord(x) && one(x.role, ['direction', 'reader', 'editor']) &&
+  return isRecord(x) && one(x.role, ['direction', 'reader', 'editor']) &&
     one(x.verdict, ['accept', 'revise', 'partial', 'pending', 'blocked'])
     && [x.model, x.slot, x.plate, x.note].every(v => v === null || line(v))
-    && (x.width === null || (count(x.width) && x.width > 0))
+    && (x.width === null || (isCount(x.width) && x.width > 0))
     && (x.verdict === 'pending' ? x.slot === null : x.verdict === 'blocked' || x.slot !== null)
 }
 
@@ -193,9 +192,9 @@ export function matchesOrder(required: unknown, votes: readonly Vote[], identiti
   }
   const missing = new Set(votes.map(seat))
   for (const row of required) {
-    if (!isJsonRecord(row) || !one(row.role, ['reader', 'editor', 'direction'])
+    if (!isRecord(row) || !one(row.role, ['reader', 'editor', 'direction'])
       || (row.plate !== null && !line(row.plate)) || (row.model !== null && !line(row.model))
-      || (row.width !== null && !count(row.width)) ||
+      || (row.width !== null && !isCount(row.width)) ||
       !missing.delete(seat({ plate: row.plate, width: row.width, model: row.model, role: row.role }))) return false
   }
   return missing.size === 0
@@ -247,10 +246,10 @@ function completePage(votes: readonly Vote[]) {
 }
 
 function review(x: unknown, identities?: ModelIdentityIndex): x is Review {
-  if (!isJsonRecord(x) || !digest(x.revision) || !one(x.stage, ['design', 'storyboard', 'page'])
+  if (!isRecord(x) || !digest(x.revision) || !one(x.stage, ['design', 'storyboard', 'page'])
     || !one(x.decision, ['accept', 'revise', 'cross_check', 'pending', 'blocked'])
     || (x.keeper !== null && !one(x.keeper, ['accept', 'revise', 'missing']))
-    || typeof x.archived !== 'boolean' || !count(x.retries) || !Array.isArray(x.votes) || !x.votes.every(vote)) return false
+    || typeof x.archived !== 'boolean' || !isCount(x.retries) || !Array.isArray(x.votes) || !x.votes.every(vote)) return false
   if (x.stage !== 'page' && (x.keeper !== null || x.decision === 'cross_check')) return false
   const resolved = x.decision === 'accept' || x.decision === 'cross_check'
   if (x.keeper !== null && !resolved) return false
@@ -280,8 +279,8 @@ export interface Evidence {
 export function decodeEvidence(x: unknown, run: string, expected: CheckPointer, identities?: ModelIdentityIndex): Evidence | null {
   const actual = checkPointer(x)
   if (!actual || actual.revision !== expected.revision || actual.draft !== expected.draft || actual.models !== expected.models
-    || !isJsonRecord(x) || x.run !== run || !one(x.phase, phases)
-    || !count(x.omitted)
+    || !isRecord(x) || x.run !== run || !one(x.phase, phases)
+    || !isCount(x.omitted)
     || typeof x.panels_unavailable !== 'boolean' || !Array.isArray(x.panels) || !x.panels.every(item => review(item, identities))) return null
   const report = comparison(x.scan)
   if ((x.scan !== null && !report) || expected.draft !== (!!report || x.phase !== 'history') ||
@@ -291,7 +290,7 @@ export function decodeEvidence(x: unknown, run: string, expected: CheckPointer, 
   const target = x.owner
   let owner: Evidence['owner'] = null
   if (target != null) {
-    if (!isJsonRecord(target) || !line(target.keeper) || (target.model !== null && !line(target.model))
+    if (!isRecord(target) || !line(target.keeper) || (target.model !== null && !line(target.model))
       || !one(target.session, ['build', 'repair-gate', 'repair-review'])
       || !one(x.phase, ['edit', 'ready', 'unavailable', 'changed'])) return null
     owner = { keeper: target.keeper, model: target.model, session: target.session }

@@ -1,7 +1,21 @@
 import { portraitSource, resultImage } from './connector-media'
 import { asRecord, asString } from '../../lib/json-coerce'
-import { hasError, isCount, list, markdownBody, meta, operations, recordedArgs, serviceLink, single, type ConnectorItem, type ItemDecoder,
-  type Registration, type Row, type Template } from './connector-model'
+import {
+  hasError,
+  list,
+  markdownBody,
+  meta,
+  operations,
+  recordedArgs,
+  serviceLink,
+  single,
+  type ConnectorItem,
+  type ItemDecoder,
+  type Registration,
+  type Row,
+  type Template,
+} from './connector-model'
+import { isCount } from '../../lib/type-guards'
 
 // Protobuf JSON can omit an empty repeated field. Accept that only when
 // the rest of this response is empty or consists of declared companions.

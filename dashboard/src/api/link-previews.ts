@@ -7,6 +7,7 @@
 import { DEFAULT_POST_TIMEOUT_MS } from '../config/constants'
 import { currentSessionEpoch } from '../core/auth'
 import { apiReadOnce } from '../core/transport'
+import { isRecord } from '../lib/type-guards'
 
 export interface LinkPreview {
   /** The URL the message showed. */
@@ -22,10 +23,6 @@ export const LINK_PREVIEW_PATH = '/api/v1/dashboard/link-previews'
 /** Only http(s) URLs are previewed; anything else keeps its plain link. */
 export function isHttpUrl(url: string): boolean {
   return /^https?:\/\/\S+$/i.test(url)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function nullableString(value: unknown): string | null {

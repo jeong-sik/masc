@@ -1,12 +1,7 @@
 import type { WorldEdgeKind, WorldMemoryEdge } from './memory-graph-model'
-import {
-  asFiniteNumber,
-  asNonEmptyString,
-  asSafeInt,
-  isRecord,
-  type WorldClaimRow,
-  type WorldDiffViewModel,
-} from './types'
+import { type WorldClaimRow, type WorldDiffViewModel } from './types'
+import { isRecord } from '../../lib/type-guards'
+import { asFiniteNumber, asNonEmptyString, asSafeInt } from '../../lib/json-coerce'
 
 const CLAIM_KINDS = ['added', 'updated', 'retracted'] as const
 type ClaimKind = typeof CLAIM_KINDS[number]

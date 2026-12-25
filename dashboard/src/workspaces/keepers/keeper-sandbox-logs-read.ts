@@ -13,6 +13,7 @@ import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../../core/rela
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
+import { decodeFailed } from '../../core/transport'
 
 /** Lines asked of each instance's stdout and stderr. */
 const SANDBOX_LOGS_TAIL = 200
@@ -72,10 +73,6 @@ type SnapshotAnswer = Extract<SandboxLogsAnswer, { readonly __typename: 'KeeperS
 
 const UNREADABLE = '호스트 샌드박스 로그 응답 형식을 해석하지 못했습니다.'
 
-function decodeFailure(message: string): ApiError {
-  return { kind: 'decode', status: 200, code: 'decode_failed', message, retryable: false }
-}
-
 function sandboxLogsState(state: SnapshotAnswer['state']): SandboxLogsState | null {
   switch (state) {
     case 'AVAILABLE':
@@ -96,10 +93,10 @@ function decodeKeeperSandboxLogs(answer: SandboxLogsAnswer): Result<SandboxLogsP
   switch (answer.__typename) {
     case 'KeeperSandboxLogsSnapshot': {
       const instances: unknown = answer.instances
-      if (!Array.isArray(instances) || !instances.every(isRecord)) return err(decodeFailure(UNREADABLE))
+      if (!Array.isArray(instances) || !instances.every(isRecord)) return err(decodeFailed(UNREADABLE))
       const state = sandboxLogsState(answer.state)
       if (state === null) {
-        return err(decodeFailure(`${UNREADABLE} (상태: ${String(answer.state)})`))
+        return err(decodeFailed(`${UNREADABLE} (상태: ${String(answer.state)})`))
       }
       return ok({
         backend: answer.backend ?? null,
@@ -135,11 +132,11 @@ function decodeKeeperSandboxLogs(answer: SandboxLogsAnswer): Result<SandboxLogsP
         retryable: true,
       })
     case '%other':
-      return err(decodeFailure(UNREADABLE))
+      return err(decodeFailed(UNREADABLE))
     default: {
       const exhaustive: never = answer
       void exhaustive
-      return err(decodeFailure(UNREADABLE))
+      return err(decodeFailed(UNREADABLE))
     }
   }
 }
@@ -158,7 +155,7 @@ export async function readKeeperSandboxLogs(
   // The check reads an `unknown` alias so the decoder keeps the generated union.
   const answered: unknown = res.value.keeperSandboxLogs
   if (!isRecord(answered) || typeof answered.__typename !== 'string') {
-    return err(decodeFailure(UNREADABLE))
+    return err(decodeFailed(UNREADABLE))
   }
   return decodeKeeperSandboxLogs(res.value.keeperSandboxLogs)
 }

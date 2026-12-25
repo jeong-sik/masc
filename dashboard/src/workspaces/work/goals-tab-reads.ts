@@ -37,14 +37,9 @@ import { err, ok, type Result } from '../../lib/result'
 import type { ReviewObservation } from '../../lib/review-observation'
 import { relayGoalStoreUnavailableError } from './planning-relay'
 import { preloadWorkspaceMaterials } from './workspace-materials-preload'
-import {
-  asNonEmptyString,
-  asSafeInt,
-  asString,
-  type VerificationLines,
-  type VerificationRequestItem,
-  type WorkspaceViewProps,
-} from './types'
+import { type VerificationLines, type VerificationRequestItem, type WorkspaceViewProps } from './types'
+import { asNonEmptyString, asSafeInt, asString } from '../../lib/json-coerce'
+import { decodeFailed } from '../../core/transport'
 
 export const goalListKey = 'work:goals:list'
 export const verificationListKey = 'work:goals:verification'
@@ -119,7 +114,7 @@ sessionEpoch.subscribe(() => {
 
 export function unreadableGoalsAnswer(code: string, message: string, cause?: unknown): ApiError {
   return cause === undefined
-    ? { kind: 'decode', status: 200, code, message, retryable: false }
+    ? decodeFailed(message, code)
     : { kind: 'decode', status: 200, code, message, retryable: false, cause }
 }
 
@@ -285,31 +280,13 @@ function mapVerificationListResponse(
 ): Result<VerificationListRead, ApiError> {
   const vr = data?.verificationRequests
   if (!vr) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'decode_failed',
-      message: '검증 목록 응답 형식이 잘못되었습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('검증 목록 응답 형식이 잘못되었습니다.'))
   }
   if (vr.backlogError !== undefined && vr.backlogError !== null) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'verification_backlog_error',
-      message: asNonEmptyString(vr.backlogError) ?? 'Task 대기열을 읽지 못했습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed(asNonEmptyString(vr.backlogError) ?? 'Task 대기열을 읽지 못했습니다.', 'verification_backlog_error'))
   }
   if (!Array.isArray(vr.requests as unknown)) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'decode_failed',
-      message: '응답에서 검증 목록을 확인할 수 없습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('응답에서 검증 목록을 확인할 수 없습니다.'))
   }
   const items: VerificationRequestItem[] = []
   for (const row of vr.requests) {

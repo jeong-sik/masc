@@ -4,6 +4,7 @@ import { err, ok, type Result } from '../../lib/result'
 import { keeperOwnershipKey } from './keeper-access'
 import type { KeeperListing } from './keepers-api'
 import type { KeeperRosterItem } from './types'
+import { decodeFailed } from '../../core/transport'
 
 export function sameKeeperListingScope(a: KeeperListing, b: KeeperListing): boolean {
   return a.observerInstance === b.observerInstance && a.hasCandleProjection === b.hasCandleProjection
@@ -14,10 +15,7 @@ export const listingScopeChanged: ApiError = {
   message: 'Keeper 목록 조회 범위가 변경되었습니다.', retryable: false,
 }
 
-const changed: ApiError = {
-  kind: 'decode', status: 200, code: 'keeper_roster_page_changed', retryable: false,
-  message: '조회 중 Keeper 목록이나 조회 범위가 달라졌습니다. 목록을 다시 불러오세요.',
-}
+const changed: ApiError = decodeFailed('조회 중 Keeper 목록이나 조회 범위가 달라졌습니다. 목록을 다시 불러오세요.', 'keeper_roster_page_changed')
 
 export interface KeeperRosterPageSlice {
   readonly listing: KeeperListing

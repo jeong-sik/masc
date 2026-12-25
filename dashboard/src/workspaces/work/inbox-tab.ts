@@ -32,7 +32,7 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { graphql } from 'relay-runtime'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
-import { err, type Result } from '../../lib/result'
+import { err, ok, type Result } from '../../lib/result'
 import type { DashboardGateQuery } from '../../__generated__/DashboardGateQuery.graphql'
 import type { DashboardGateReadModeStatus_mode$data } from '../../__generated__/DashboardGateReadModeStatus_mode.graphql'
 import type { InboxGoalConfirmationsQuery } from '../../__generated__/InboxGoalConfirmationsQuery.graphql'
@@ -50,8 +50,7 @@ import { markViewSynced, subscribeObserverFrames } from '../../core/observer'
 import { followReads, noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { useLateRead } from '../../core/late-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
-import { apiGet, apiMutate } from '../../core/transport'
-import { ok } from '../../lib/result'
+import { apiGet, apiMutate, decodeFailed } from '../../core/transport'
 import { decodeScheduleFailures, scheduleFailuresPath } from './schedule-observation'
 import { isMobileViewport, refreshPendingHitl, rereadHitlAfterDecision, visibleInboxAsk } from '../../shell/shell-state'
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
@@ -108,11 +107,7 @@ import { answersOf, AskQuestionEditor, EMPTY_ASK_DRAFT, withAnswer, type AskAnsw
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import {
-  asFiniteNumber,
-  asNonEmptyString,
-  asSafeInt,
   decodeGoalConfirmation,
-  isRecord,
   readWorkspacePrecondition,
   type GatePendingItem,
   type GateResolvedAuditRow,
@@ -125,6 +120,8 @@ import {
   type WorkspaceViewProps,
 } from './types'
 import { ROUTE, entityPath, inboxItemPath } from '../../routes/paths'
+import { isRecord } from '../../lib/type-guards'
+import { asFiniteNumber, asNonEmptyString, asSafeInt } from '../../lib/json-coerce'
 
 type InboxSource = InboxEntry['kind']
 type InboxFilter = 'all' | InboxSource | 'audit'
@@ -564,13 +561,7 @@ async function readAwaitingGoalsRelay(signal: AbortSignal): Promise<Result<GoalI
       })
     }
     if (planning.__typename !== 'PlanningSnapshot') {
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'invalid_planning_union',
-        message: '계획 응답에서 Goal 목록을 확인할 수 없습니다.',
-        retryable: false,
-      })
+      return err(decodeFailed('계획 응답에서 Goal 목록을 확인할 수 없습니다.', 'invalid_planning_union'))
     }
     const goals: GoalItem[] = []
     for (const ref of planning.goals) {

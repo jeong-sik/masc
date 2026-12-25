@@ -16,6 +16,7 @@ import { memoryDateKey, memoryInstant } from './memory-time'
 import type uPlot from 'uplot'
 import type { UPlotBrushRange } from '../../components/primitives/uplot-chart'
 import type { MemoryConflictRow, WorldClaimProvenance, WorldClaimRow } from './types'
+import { asFiniteNumber, asNonEmptyString } from '../../lib/json-coerce'
 
 export type ActivityEventKind =
   | 'created'
@@ -253,16 +254,6 @@ function asRecord(v: unknown): Record<string, unknown> | null {
   return v !== null && typeof v === 'object' && !Array.isArray(v)
     ? (v as Record<string, unknown>)
     : null
-}
-
-function asNonEmptyString(v: unknown): string | null {
-  if (typeof v !== 'string') return null
-  const trimmed = v.trim()
-  return trimmed.length > 0 ? trimmed : null
-}
-
-function asFiniteNumber(v: unknown): number | null {
-  return typeof v === 'number' && Number.isFinite(v) ? v : null
 }
 
 export function normalizeCategory(raw: string): string {

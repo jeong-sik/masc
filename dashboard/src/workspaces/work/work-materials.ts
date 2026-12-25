@@ -25,10 +25,12 @@ import { attachmentUrlForId, extractAttachmentIdFromPath, isValidPublishedArtifa
 import {
   PUBLISHED_ARTIFACTS_LIST_KEY, readPublishedArtifactsList, type ArtifactListBundle,
 } from '../knowledge/artifact-observations'
-import { asSafeInt, isRecord, type PublishedArtifactItem } from '../knowledge/types'
+import { type PublishedArtifactItem } from '../knowledge/types'
 import { readWorkspacePrecondition } from './types'
 import './work-materials.css'
 import { ROUTE, entityPath } from '../../routes/paths'
+import { isRecord } from '../../lib/type-guards'
+import { asSafeInt } from '../../lib/json-coerce'
 
 type MaterialTarget = { readonly kind: 'goal' | 'task'; readonly id: string }
 type Publication = 'idle' | 'publishing' | 'unconfirmed'

@@ -2,7 +2,9 @@ import {
   parseQueueStatus, parseReactionStatus, parseScheduleStatus, type QueueStatus, type ReactionStatus,
   type ScheduleStatus, type UnknownStatus,
 } from './schedule-status'
-import { asNonEmptyString, asSafeInt, asStringArray, isRecord, type ScheduleFailureItem } from './types'
+import { type ScheduleFailureItem } from './types'
+import { isRecord } from '../../lib/type-guards'
+import { asNonBlankStrings, asNonEmptyString, asSafeInt } from '../../lib/json-coerce'
 
 const schedulePath = '/api/v1/dashboard/scheduled-automation'
 export const scheduleFailuresPath = schedulePath + '/failures'
@@ -334,7 +336,7 @@ export function decodeSchedulesResponse(raw: unknown): ScheduleProjection {
     state: 'available', rows, totalCount: asSafeInt(raw.request_count) ?? rows.length,
     truncated: raw.truncated === true, nextCursor: asNonEmptyString(raw.next_cursor),
     keeperTargets: Array.isArray(raw.keeper_targets)
-      ? asStringArray(raw.keeper_targets)
+      ? asNonBlankStrings(raw.keeper_targets)
       : rows.flatMap((row) => row.keeperName === null ? [] : [row.keeperName]),
     counts: {
       active: asSafeInt(fsm?.active_count), due: asSafeInt(counts?.due),

@@ -103,6 +103,7 @@ import {
   preloadToolsTabMcpClients,
   readMcpClientsAfterChange,
 } from './mcp-clients-reads'
+import { decodeFailed } from '../../core/transport'
 
 type ToolsSubSection = 'calls' | 'catalog' | 'skills' | 'clients'
 
@@ -419,24 +420,12 @@ function mapSkillsCatalogData(
   data: ToolsTabSkillsQuery$data['skills'] | null | undefined,
 ): Result<SkillsApiPayload, ApiError> {
   if (!data) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'invalid_skills_catalog',
-      message: 'Query.skills 응답이 비었습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('Query.skills 응답이 비었습니다.', 'invalid_skills_catalog'))
   }
   switch (data.__typename) {
     case 'SkillCatalogReady': {
       if (!Array.isArray(data.surfaces)) {
-        return err({
-          kind: 'decode',
-          status: 200,
-          code: 'invalid_skills_catalog',
-          message: 'Query.skills: "surfaces" 는 배열이어야 합니다.',
-          retryable: false,
-        })
+        return err(decodeFailed('Query.skills: "surfaces" 는 배열이어야 합니다.', 'invalid_skills_catalog'))
       }
       const skills: SkillSummaryItem[] = []
       for (const surface of data.surfaces) {
@@ -467,13 +456,7 @@ function mapSkillsCatalogData(
             break
           default: {
             const _: '%other' = surface.__typename
-            return err({
-              kind: 'decode',
-              status: 200,
-              code: 'invalid_skills_catalog',
-              message: `알 수 없는 SkillSurface 분기: ${String(_)}`,
-              retryable: false,
-            })
+            return err(decodeFailed(`알 수 없는 SkillSurface 분기: ${String(_)}`, 'invalid_skills_catalog'))
           }
         }
       }
@@ -500,26 +483,14 @@ function mapSkillsCatalogData(
           break
         default: {
           const _: '%future added value' = data.state
-          return err({
-            kind: 'decode',
-            status: 200,
-            code: 'invalid_skills_catalog',
-            message: `알 수 없는 SkillCatalogUnreadyState 값: ${String(_)}`,
-            retryable: false,
-          })
+          return err(decodeFailed(`알 수 없는 SkillCatalogUnreadyState 값: ${String(_)}`, 'invalid_skills_catalog'))
         }
       }
       return ok({ state })
     }
     default: {
       const _: '%other' = data.__typename
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'invalid_skills_catalog',
-        message: `알 수 없는 SkillCatalog 분기: ${String(_)}`,
-        retryable: false,
-      })
+      return err(decodeFailed(`알 수 없는 SkillCatalog 분기: ${String(_)}`, 'invalid_skills_catalog'))
     }
   }
 }

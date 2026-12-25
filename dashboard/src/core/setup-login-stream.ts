@@ -17,6 +17,7 @@ import { apiMutate, ssePostHeaders, type ApiError } from './transport'
 import type { Result } from '../lib/result'
 import { isSseResponse, readSse } from '../lib/sse-reader'
 import { isRecord } from '../lib/type-guards'
+import { asNonEmptyString } from '../lib/json-coerce'
 
 export interface SetupLoginReceipt {
   readonly loginId: string
@@ -66,10 +67,6 @@ export function parseHttpsUrl(raw: unknown): string | null {
   }
 }
 
-function asNonEmptyStr(v: unknown): string | null {
-  return typeof v === 'string' && v.trim().length > 0 ? v.trim() : null
-}
-
 export function decodeSetupLoginReceipt(
   raw: unknown,
   fallbackIntegrationId: string,
@@ -78,15 +75,15 @@ export function decodeSetupLoginReceipt(
   const rec = isRecord(raw) ? raw : {}
   const account = isRecord(rec.account) ? rec.account : null
   const accountRef =
-    asNonEmptyStr(rec.account_ref)
-    ?? asNonEmptyStr(rec.provider_account_id)
-    ?? (account ? (asNonEmptyStr(account.reference) ?? asNonEmptyStr(account.account_ref)) : null)
+    asNonEmptyString(rec.account_ref)
+    ?? asNonEmptyString(rec.provider_account_id)
+    ?? (account ? (asNonEmptyString(account.reference) ?? asNonEmptyString(account.account_ref)) : null)
   return {
-    loginId: asNonEmptyStr(rec.login_id) ?? fallbackLoginId,
-    integrationId: asNonEmptyStr(rec.integration_id) ?? fallbackIntegrationId,
-    status: asNonEmptyStr(rec.status) ?? 'running',
+    loginId: asNonEmptyString(rec.login_id) ?? fallbackLoginId,
+    integrationId: asNonEmptyString(rec.integration_id) ?? fallbackIntegrationId,
+    status: asNonEmptyString(rec.status) ?? 'running',
     accountRef,
-    authentication: asNonEmptyStr(rec.authentication),
+    authentication: asNonEmptyString(rec.authentication),
   }
 }
 
@@ -167,7 +164,7 @@ export async function streamSetupAccountLogin(params: {
       return
     }
     if (eventName === 'device_code' && isRecord(parsed)) {
-      const code = asNonEmptyStr(parsed.code)
+      const code = asNonEmptyString(parsed.code)
       const url = parseHttpsUrl(parsed.verification_uri) ?? announcedUrl
       if (url && url !== announcedUrl) {
         announcedUrl = url
@@ -193,7 +190,7 @@ export async function streamSetupAccountLogin(params: {
     }
     if (eventName === 'error') {
       const rec = isRecord(parsed) ? parsed : {}
-      const msg = asNonEmptyStr(rec.message) ?? asNonEmptyStr(rec.error) ?? 'CLI OAuth 로그인이 완료되지 않았습니다.'
+      const msg = asNonEmptyString(rec.message) ?? asNonEmptyString(rec.error) ?? 'CLI OAuth 로그인이 완료되지 않았습니다.'
       const receipt = isRecord(parsed) && (rec.login_id || rec.status)
         ? decodeSetupLoginReceipt(parsed, params.integrationId, currentLoginId ?? '')
         : null
@@ -228,7 +225,7 @@ export async function streamSetupAccountLogin(params: {
           json = null
         }
         if (isRecord(json)) {
-          msg = asNonEmptyStr(json.error) ?? asNonEmptyStr(json.message) ?? msg
+          msg = asNonEmptyString(json.error) ?? asNonEmptyString(json.message) ?? msg
         } else if (text.trim()) {
           msg = text.trim()
         }

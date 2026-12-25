@@ -15,7 +15,9 @@ import type {
   SandboxProbeKind,
   SandboxSshBindingState,
 } from '../../__generated__/SandboxesRelayFleetQuery.graphql'
-import { isJsonRecord, readCode, type CodeRead } from '../../lib/wire-decode'
+import { readCode, type CodeRead } from '../../lib/wire-decode'
+import { isRecord } from '../../lib/type-guards'
+import { asFiniteNumber } from '../../lib/json-coerce'
 
 // ── Codes the server writes ─────────────────────────────────────────────
 
@@ -179,12 +181,8 @@ function text(raw: unknown): string | null {
   return trimmed === '' ? null : trimmed
 }
 
-function finite(raw: unknown): number | null {
-  return typeof raw === 'number' && Number.isFinite(raw) ? raw : null
-}
-
 function record(raw: unknown): Record<string, unknown> | null {
-  return isJsonRecord(raw) ? raw : null
+  return isRecord(raw) ? raw : null
 }
 
 /** Each name once, in the order first seen; blank names dropped. */
@@ -363,7 +361,7 @@ function decodeReachability(reach: RelayPool['reachability']): Reachability {
     case 'SandboxSshProbePending':
       return { status: knownCode('probe_pending'), rttMs: null, detail: null }
     case 'SandboxSshReachable':
-      return { status: knownCode('reachable'), rttMs: finite(reach.rttMs), detail: null }
+      return { status: knownCode('reachable'), rttMs: asFiniteNumber(reach.rttMs), detail: null }
     case 'SandboxSshUnreachable':
       return { status: knownCode('unreachable'), rttMs: null, detail: text(reach.detail) }
     case '%other':
@@ -382,14 +380,14 @@ function decodeVolumeGc(raw: Record<string, unknown>): VolumeGcReport {
   const reported = outcome.kind === 'known' && outcome.code === 'reported'
   return {
     outcome,
-    observedAt: finite(raw.observed_at),
+    observedAt: asFiniteNumber(raw.observed_at),
     reason: text(raw.reason),
     counts: reported && summary !== null
       ? {
-          kept: finite(summary.kept),
-          reclaimCandidates: finite(summary.reclaim_candidates),
-          reclaimed: finite(summary.reclaimed),
-          reclaimFailed: finite(summary.reclaim_failed),
+          kept: asFiniteNumber(summary.kept),
+          reclaimCandidates: asFiniteNumber(summary.reclaim_candidates),
+          reclaimed: asFiniteNumber(summary.reclaimed),
+          reclaimFailed: asFiniteNumber(summary.reclaim_failed),
         }
       : null,
   }
@@ -416,7 +414,7 @@ function expectRelayObjectArray<T>(raw: readonly T[] | unknown, field: string): 
     throw new Error(`Query.sandboxes ${field} must be an array`)
   }
   for (let i = 0; i < raw.length; i += 1) {
-    if (!isJsonRecord(raw[i])) {
+    if (!isRecord(raw[i])) {
       throw new Error(`Query.sandboxes ${field}[${i}] must be an object`)
     }
   }
@@ -465,10 +463,10 @@ export function decodeSandboxFleetResult(
         data: {
           probe: {
             kind: decodeProbeKind(result.probeState.kind),
-            measuredAt: finite(result.probeState.measuredAtUnix),
+            measuredAt: asFiniteNumber(result.probeState.measuredAtUnix),
             error: text(result.probeState.error),
           },
-          sshKeepers: finite(result.summary.sshKeepers),
+          sshKeepers: asFiniteNumber(result.summary.sshKeepers),
           shim: decodeShimParity(result.shimParity),
           guests: rawGuests.map((guest) => ({
             keeper: text(guest.keeper),
@@ -478,18 +476,18 @@ export function decodeSandboxFleetResult(
             shim: decodeShimParity(guest.shimParity),
             backend: readCode(guest.backend, MICROVM_BACKENDS),
             network: decodeNetworkMode(guest.networkMode),
-            cpus: finite(guest.guestSize.cpus),
-            memoryMib: finite(guest.guestSize.memoryMib),
+            cpus: asFiniteNumber(guest.guestSize.cpus),
+            memoryMib: asFiniteNumber(guest.guestSize.memoryMib),
           })),
           pools: rawPools.map((pool) => ({
             name: text(pool.poolName),
             host: text(pool.host),
-            port: finite(pool.port),
+            port: asFiniteNumber(pool.port),
             user: text(pool.unixUser),
             remoteRoot: text(pool.remoteRoot),
             note: text(pool.note),
-            maxSessions: finite(pool.maxSessions),
-            activeSessions: finite(pool.activeSessions),
+            maxSessions: asFiniteNumber(pool.maxSessions),
+            activeSessions: asFiniteNumber(pool.activeSessions),
             reachability: decodeReachability(pool.reachability),
             keepers: distinctNames(pool.keeperSessions.map((session) => session.keeper)),
           })),

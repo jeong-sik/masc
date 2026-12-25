@@ -13,8 +13,9 @@ import type { WebhookProtocol } from './webhook-protocols'
 
 import { apiMutate } from '../../core'
 import { err, ok, type Result } from '../../lib/result'
-import { expectRequiredStringField, expectWireRecord, isJsonRecord } from '../../lib/wire-decode'
+import { expectRequiredStringField, expectWireRecord } from '../../lib/wire-decode'
 import { decodeInput, decodeRecord, modulesOf, RECORD_KINDS, type Rack, type RackInput, type RackRecord, type RackRecordKind, type RackSourceKind, type RackVisibility } from './addon-rack'
+import { isRecord } from '../../lib/type-guards'
 
 export const DECLARATION_EDIT_PATH = '/api/v1/lane-addons/declaration/edit'
 
@@ -31,14 +32,14 @@ export interface InputRow {
 /** One value with its object keys in order, so two entries with the same fields read the same. */
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical)
-  if (!isJsonRecord(value)) return value
+  if (!isRecord(value)) return value
   return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]))
 }
 
 const entryOf = (raw: unknown): string => JSON.stringify(canonical(raw))
 
 function sourcesOf(what: string, binding: unknown): Result<readonly unknown[], string> {
-  if (!isJsonRecord(binding)) return err(`${what} binding is not an object`)
+  if (!isRecord(binding)) return err(`${what} binding is not an object`)
   return Array.isArray(binding.sources) ? ok(binding.sources) : err(`${what} binding.sources is not a list`)
 }
 
@@ -74,7 +75,7 @@ export function inputRowsOf(fileBinding: unknown, workerBinding: unknown): Resul
 export function fileEntryOf(fileBinding: unknown, sourceId: string): string | null {
   const sources = sourcesOf('the file\'s', fileBinding)
   if (!sources.ok) return null
-  const held = sources.value.find((raw) => isJsonRecord(raw) && raw.source_id === sourceId)
+  const held = sources.value.find((raw) => isRecord(raw) && raw.source_id === sourceId)
   return held === undefined ? null : entryOf(held)
 }
 
@@ -86,7 +87,7 @@ export interface RecordRow {
 }
 
 function recordsOf(what: string, binding: unknown): Result<readonly unknown[], string> {
-  if (!isJsonRecord(binding)) return err(`${what} binding is not an object`)
+  if (!isRecord(binding)) return err(`${what} binding is not an object`)
   // Mirrors `Lane_addon_records.grants_of_binding`: absent `records` key is no grant.
   if (binding.records === undefined) return ok([])
   return Array.isArray(binding.records) ? ok(binding.records) : err(`${what} binding.records is not a list`)
@@ -124,7 +125,7 @@ export function recordRowsOf(fileBinding: unknown, workerBinding: unknown): Resu
 export function fileRecordEntryOf(fileBinding: unknown, sourceId: string): string | null {
   const records = recordsOf('the file\'s', fileBinding)
   if (!records.ok) return null
-  const held = records.value.find((raw) => isJsonRecord(raw) && raw.source_id === sourceId)
+  const held = records.value.find((raw) => isRecord(raw) && raw.source_id === sourceId)
   return held === undefined ? null : entryOf(held)
 }
 
@@ -269,7 +270,7 @@ export function sourceSpecFromEntry(entry: string): SourceSpec | null {
   } catch {
     return null
   }
-  if (!isJsonRecord(raw) || typeof raw.kind !== 'string') return null
+  if (!isRecord(raw) || typeof raw.kind !== 'string') return null
   switch (raw.kind) {
     case 'lane_output': {
       if (typeof raw.installation_id !== 'string') return null
@@ -368,7 +369,7 @@ export function recordSpecFromEntry(entry: string): RecordSpec | null {
   } catch {
     return null
   }
-  if (!isJsonRecord(raw) || typeof raw.kind !== 'string') return null
+  if (!isRecord(raw) || typeof raw.kind !== 'string') return null
   switch (raw.kind) {
     case 'board': {
       if (!hasOnlyKeys(raw, ['source_id', 'kind', 'visibilities'])) return null

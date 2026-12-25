@@ -1,7 +1,6 @@
 /** What a plugin wrote down of its reviewers, and what the server calls for each of them now. */
 
 import { resourceCache } from '../../core/resource-cache'
-import { isJsonRecord } from '../../lib/wire-decode'
 import { say } from '../models/words'
 import { callOperator, currentAdmin } from './addon-operator'
 import type { RackModule } from './addon-rack'
@@ -13,6 +12,7 @@ import {
   isServingWorker, loadRuntimeResolved, RUNTIME_RESOLVED_KEY, RUNTIME_RESOLVED_NOTICES, RUNTIME_RESOLVED_TTL_MS,
   type RuntimeResolution, type RuntimeResolvedPayload,
 } from './types'
+import { isRecord } from '../../lib/type-guards'
 
 export { currentAdmin }
 
@@ -55,8 +55,8 @@ async function operator({ target, epoch }: Owner, body: Record<string, unknown>)
 async function askPanel(owner: Owner, save?: { expected_revision: string; plan: ReviewPlan }): Promise<{ readonly result: unknown } | null> {
   if (!save) {
     const { schema } = await operator(owner, { mode: 'describe' })
-    const tool = isJsonRecord(schema) && isJsonRecord(schema.properties) ? schema.properties.tool : undefined
-    if (!isJsonRecord(tool) || !Array.isArray(tool.enum) || !tool.enum.includes('review_panel_v1')) {
+    const tool = isRecord(schema) && isRecord(schema.properties) ? schema.properties.tool : undefined
+    if (!isRecord(tool) || !Array.isArray(tool.enum) || !tool.enum.includes('review_panel_v1')) {
       return null
     }
   }
@@ -64,7 +64,7 @@ async function askPanel(owner: Owner, save?: { expected_revision: string; plan: 
     tool: 'review_panel_v1', arguments: save ? { operation: 'save', ...save } : { operation: 'read' },
   } })
   if (reply.status !== 'confirmed') {
-    const why = isJsonRecord(reply.result) && typeof reply.result.message === 'string' ? ` ${reply.result.message}` : ''
+    const why = isRecord(reply.result) && typeof reply.result.message === 'string' ? ` ${reply.result.message}` : ''
     throw new RoleError(save
       ? say(`플러그인이 명단을 받지 않았습니다.${why}`, `The plugin did not take the list.${why}`)
       : say('플러그인이 검수자 명단을 알려 주지 않았습니다.', 'The plugin did not give its reviewers.'))

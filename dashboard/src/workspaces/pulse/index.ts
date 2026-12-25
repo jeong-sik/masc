@@ -18,7 +18,7 @@ import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { goalPhaseSemanticTone, parseCanonicalGoalPhase } from '../../lib/goal-phase-tone'
 import { formatRelativeTime, formatTimestampKo, unixSecondsToDate } from '../../lib/format-time'
-import { contextSeverityTone, EFFECT_REVIEW, EFFECT_REVIEW_STEP, keeperOperatorAction } from '../../api/keeper-diagnostics'
+import { contextSeverityTone, EFFECT_REVIEW, EFFECT_REVIEW_STEP, formatMilliCandleObserved, keeperOperatorAction } from '../../api/keeper-diagnostics'
 import { formatObserved, resourceCache, type Observed } from '../../core/resource-cache'
 import { followReads } from '../../core/observer-notice'
 import {
@@ -92,7 +92,6 @@ import {
   buildPulseKpis,
   buildTeamHandoffPulse,
   formatCompactCount,
-  formatMilliCandle,
   isKeeperActive,
   isKeeperFailing,
   isKeeperPathResting,
@@ -1230,7 +1229,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                       <div className="pulse-kv">
                         <span className="pulse-kv-k">유통량</span>
                         <span className="pulse-kv-v">
-                          ${formatObserved(formatMilliCandle(candleDigest.circulating_milli))} C
+                          ${formatObserved(formatMilliCandleObserved(candleDigest.circulating_milli))} C
                         </span>
                       </div>
                       <div className="pulse-kv">

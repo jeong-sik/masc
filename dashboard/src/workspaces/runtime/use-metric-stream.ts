@@ -1,8 +1,8 @@
 import { resourceCache } from '../../core/resource-cache'
 import { useEffect, useMemo, useState } from 'react'
 import { acquireViewStream } from '../../core/view-stream-slot'
-import { isJsonRecord } from '../../lib/wire-decode'
 import { openViewSseStream } from './types'
+import { isRecord } from '../../lib/type-guards'
 
 interface Stream<T> {
   readonly view: string
@@ -36,7 +36,7 @@ export function useMetricStream<T>(
       const clear = () => setReading(prior => prior?.owner === owner ? null : prior)
       const fail = (error: string) => setReading({ owner, error, value: null, live: false })
       const receive = (data: unknown) => {
-        if (isJsonRecord(data) && typeof data.error === 'string' && data.error.trim()) {
+        if (isRecord(data) && typeof data.error === 'string' && data.error.trim()) {
           fail(data.error.trim())
           return
         }

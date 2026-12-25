@@ -15,6 +15,7 @@ import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import type { TimelineEntry, TimelineLevel } from './types'
+import { decodeFailed } from '../../core/transport'
 
 /** Rows asked of the live ring. */
 export const LOGS_SNAPSHOT_LIMIT = 200
@@ -44,10 +45,6 @@ export interface LogsSnapshotRequest {
 }
 
 type LogRow = LogsReadQuery['response']['dashboardLogs']['entries'][number]
-
-function decodeFailure(message: string): ApiError {
-  return { kind: 'decode', status: 200, code: 'decode_failed', message, retryable: false }
-}
 
 function timelineLevel(level: LogRow['level']): TimelineLevel | null {
   switch (level) {
@@ -79,11 +76,11 @@ function detailsOf(detailsJson: string): Readonly<Record<string, unknown>> {
 function timelineEntryOf(row: LogRow): Result<TimelineEntry, ApiError> {
   const level = timelineLevel(row.level)
   if (level === null) {
-    return err(decodeFailure(`로그 ${row.seq}번의 수준(${String(row.level)})을 알 수 없습니다.`))
+    return err(decodeFailed(`로그 ${row.seq}번의 수준(${String(row.level)})을 알 수 없습니다.`))
   }
   const at = Date.parse(row.ts)
   if (!Number.isFinite(at)) {
-    return err(decodeFailure(`로그 ${row.seq}번의 시각(${row.ts})을 읽을 수 없습니다.`))
+    return err(decodeFailed(`로그 ${row.seq}번의 시각(${row.ts})을 읽을 수 없습니다.`))
   }
   return ok({
     id: `log:${row.seq}`,
@@ -113,7 +110,7 @@ export async function readLogsSnapshot(
   // check reads an `unknown` alias so the loop below keeps the generated type.
   const answered: unknown = res.value.dashboardLogs
   if (!isRecord(answered) || !Array.isArray(answered.entries) || !answered.entries.every(isRecord)) {
-    return err(decodeFailure('로그 응답에서 행 목록을 확인할 수 없습니다.'))
+    return err(decodeFailed('로그 응답에서 행 목록을 확인할 수 없습니다.'))
   }
   const rows: TimelineEntry[] = []
   for (const row of res.value.dashboardLogs.entries) {

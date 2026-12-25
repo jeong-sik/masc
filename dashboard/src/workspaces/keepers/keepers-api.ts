@@ -59,7 +59,6 @@ import {
   decodeKeeperTerminalFailure,
   decodeKeeperPathRest,
   decodeKeeperAttention,
-  formatMilliCandleObserved,
 } from '../../api/keeper-diagnostics'
 import { err, ok, type Result } from '../../lib/result'
 import { readRetractionRecovery, recoveryMessage, type RetractionRecovery } from './keeper-retraction-recovery'
@@ -76,9 +75,10 @@ import {
 } from '../../core/auth'
 import { fetchRelayQuery, fetchRelaySnapshot } from '../../core/relay-environment'
 import {
+  type ApiError,
   apiGet,
   apiMutate,
-  type ApiError,
+  decodeFailed,
 } from '../../core/transport'
 import { keeperRosterSources } from '../../core/observer'
 import { followReads } from '../../core/observer-notice'
@@ -113,7 +113,6 @@ import {
 import { randomUuid } from '../../lib/uuid'
 import { decodeTelemetryFreshnessMetadata } from '../../api/dashboard-shared'
 import { fetchKeeperCandleLedger } from '../../api/candle-relay'
-import { asSafeInt } from '../work/types'
 import {
   decodeAttachmentRef,
   dedupeAttachments,
@@ -173,11 +172,9 @@ import type {
   KeeperToolResultResponse,
   KeeperWaitingInventoryData,
   KeeperWaitingRow,
-  KeeperLaneFailure,
   KeeperLinkedTasksData,
   KeeperOperatorNoteData,
   KeeperOwnership,
-  KeeperPathRest,
   KeeperPreparationRequirement,
   KeeperRetainedProjection,
   KeeperRosterItem,
@@ -195,24 +192,10 @@ import type {
   RawTraceTurnItem,
   RosterMode,
 } from './types'
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
-}
-
-function asStr(v: unknown): string | null {
-  return typeof v === 'string' && v.trim().length > 0 ? v.trim() : null
-}
-
-function asNum(v: unknown): number | null {
-  return typeof v === 'number' && Number.isFinite(v) ? v : null
-}
+import { isRecord } from '../../lib/type-guards'
+import { asFiniteNumber, asNonEmptyString, asSafeInt, parseJsonOrNull } from '../../lib/json-coerce'
 
 // ── Shared Formatters ────────────────────────────────────────────────────
-
-export function formatCandleMilli(raw: string | number | null | undefined): Observed<string> {
-  return formatMilliCandleObserved(raw)
-}
 
 export function observeRosterContextPct(item: KeeperRosterItem): Observed<number> {
   if (typeof item.context_ratio === 'number' && Number.isFinite(item.context_ratio)) {
@@ -324,14 +307,6 @@ interface TurnListItem {
   readonly waiting: KeeperWaitingSummary | KeeperWaitingUnavailable | null
 }
 
-function decodePathRest(raw: unknown): KeeperPathRest | null {
-  return decodeKeeperPathRest(raw)
-}
-
-function decodeLaneFailures(raw: unknown): readonly KeeperLaneFailure[] {
-  return decodeKeeperLaneFailures(raw)
-}
-
 // The stream spelling of [Keeper_turn_preview.activity_to_json]. A value this
 // dashboard does not know leaves the preview unread.
 function streamTurnActivity(raw: unknown): TurnActivity | null {
@@ -351,12 +326,12 @@ function decodeTurnPreview(raw: unknown): KeeperActiveTurnPreview | null {
   if (!isRecord(raw)) return null
   if (typeof raw.status_text !== 'string') return null
   const activity = streamTurnActivity(raw.activity)
-  const updatedAt = asNum(raw.updated_at_unix)
+  const updatedAt = asFiniteNumber(raw.updated_at_unix)
   if (activity === null || updatedAt === null) return null
   const statusText = raw.status_text
   const textTail = typeof raw.text_tail === 'string' ? raw.text_tail : ''
-  const lastTool = asStr(raw.last_tool)
-  const revision = asNum(raw.revision)
+  const lastTool = asNonEmptyString(raw.last_tool)
+  const revision = asFiniteNumber(raw.revision)
   return {
     status_text: statusText,
     activity,
@@ -365,8 +340,8 @@ function decodeTurnPreview(raw: unknown): KeeperActiveTurnPreview | null {
     work_context: decodeTurnWorkContext(raw.work_context),
     text_tail: textTail,
     last_tool: lastTool,
-    last_failure: asStr(raw.last_failure),
-    runtime_id: asStr(raw.runtime_id),
+    last_failure: asNonEmptyString(raw.last_failure),
+    runtime_id: asNonEmptyString(raw.runtime_id),
     updated_at_unix: updatedAt,
     revision: revision !== null && Number.isInteger(revision) && revision >= 1 ? revision : null,
   }
@@ -662,19 +637,6 @@ const keepersApiTurnsQuery = graphql`
   }
 `
 
-function decodeError(code: string, message: string): ApiError {
-  return { kind: 'decode', status: 200, code, message, retryable: false }
-}
-
-function parseJsonStringOrNull(raw: string | null | undefined): unknown {
-  if (typeof raw !== 'string' || raw.trim().length === 0) return null
-  try {
-    return JSON.parse(raw) as unknown
-  } catch {
-    return null
-  }
-}
-
 export function mapRelayOwnership(
   raw: { readonly kind: 'OPERATOR' | 'PERSON' | 'UNKNOWN' | '%future added value'; readonly ownerAccountId: string | null | undefined },
 ): Result<KeeperOwnership, ApiError> {
@@ -682,14 +644,14 @@ export function mapRelayOwnership(
     case 'OPERATOR':
       return ok(OPERATOR_OWNERSHIP)
     case 'PERSON': {
-      const ownerAccountId = asStr(raw.ownerAccountId)
+      const ownerAccountId = asNonEmptyString(raw.ownerAccountId)
       return ok(ownerAccountId ? { kind: 'person', ownerAccountId } : UNKNOWN_OWNERSHIP)
     }
     case 'UNKNOWN':
       return ok(UNKNOWN_OWNERSHIP)
     default: {
       const unknownKind: '%future added value' = raw.kind
-      return err(decodeError('invalid_keeper_roster', `Query.keepers: 알 수 없는 KeeperOwnershipKind 값: ${String(unknownKind)}`))
+      return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperOwnershipKind 값: ${String(unknownKind)}`, 'invalid_keeper_roster'))
     }
   }
 }
@@ -706,7 +668,7 @@ function mapRelayAttention(
       return ok(decodeKeeperAttention({ state: 'blocked', summary: raw.summary }))
     default: {
       const unknownState: '%future added value' = raw.state
-      return err(decodeError('invalid_keeper_roster', `Query.keepers: 알 수 없는 KeeperAttentionState 값: ${String(unknownState)}`))
+      return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperAttentionState 값: ${String(unknownState)}`, 'invalid_keeper_roster'))
     }
   }
 }
@@ -723,7 +685,7 @@ function mapRelayContextProvenance(
       return ok('unavailable')
     default: {
       const unknownProv: '%future added value' = raw
-      return err(decodeError('invalid_keeper_roster', `Query.keepers: 알 수 없는 KeeperContextProvenance 값: ${String(unknownProv)}`))
+      return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperContextProvenance 값: ${String(unknownProv)}`, 'invalid_keeper_roster'))
     }
   }
 }
@@ -738,7 +700,7 @@ function mapRelayPathRestStatus(
       return ok('resting')
     default: {
       const unknownStatus: '%future added value' = raw
-      return err(decodeError('invalid_keeper_roster', `Query.keepers: 알 수 없는 KeeperPathRestStatus 값: ${String(unknownStatus)}`))
+      return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperPathRestStatus 값: ${String(unknownStatus)}`, 'invalid_keeper_roster'))
     }
   }
 }
@@ -755,7 +717,7 @@ function mapRelayPreparationRequirement(
       return ok('declaration_invalid')
     default: {
       const unknownReq: '%future added value' = raw
-      return err(decodeError('invalid_keeper_roster', `Query.keepers: 알 수 없는 KeeperPreparationRequirement 값: ${String(unknownReq)}`))
+      return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperPreparationRequirement 값: ${String(unknownReq)}`, 'invalid_keeper_roster'))
     }
   }
 }
@@ -773,7 +735,7 @@ function mapRelayPortrait(
       return ok(null)
     default: {
       const unknownPortrait: '%other' = portrait.__typename
-      return err(decodeError('invalid_keeper_roster', `Query.keepers: 알 수 없는 KeeperPortraitReading 분기: ${String(unknownPortrait)}`))
+      return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperPortraitReading 분기: ${String(unknownPortrait)}`, 'invalid_keeper_roster'))
     }
   }
 }
@@ -790,7 +752,7 @@ function mapRelayTurnLane(
       return ok('maintenance')
     default: {
       const unknownLane: '%future added value' = raw
-      return err(decodeError('invalid_keeper_turns', `Query.keeperTurns: 알 수 없는 KeeperTurnLane 값: ${String(unknownLane)}`))
+      return err(decodeFailed(`Query.keeperTurns: 알 수 없는 KeeperTurnLane 값: ${String(unknownLane)}`, 'invalid_keeper_turns'))
     }
   }
 }
@@ -811,7 +773,7 @@ function mapRelayTurnActivity(
       return ok('failed')
     default: {
       const unknownActivity: '%future added value' = raw
-      return err(decodeError('invalid_keeper_turns', `Query.keeperTurns: 알 수 없는 KeeperTurnActivity 값: ${String(unknownActivity)}`))
+      return err(decodeFailed(`Query.keeperTurns: 알 수 없는 KeeperTurnActivity 값: ${String(unknownActivity)}`, 'invalid_keeper_turns'))
     }
   }
 }
@@ -840,7 +802,7 @@ function mapRelayPreparationPhase(
       return ok('wiki')
     default: {
       const unknownPhase: '%future added value' = raw
-      return err(decodeError('invalid_keeper_turns', `Query.keeperTurns: 알 수 없는 KeeperTurnPreparationPhase 값: ${String(unknownPhase)}`))
+      return err(decodeFailed(`Query.keeperTurns: 알 수 없는 KeeperTurnPreparationPhase 값: ${String(unknownPhase)}`, 'invalid_keeper_turns'))
     }
   }
 }
@@ -861,7 +823,7 @@ function mapRelayPreparationState(
       return ok('cancelled')
     default: {
       const unknownState: '%future added value' = raw
-      return err(decodeError('invalid_keeper_turns', `Query.keeperTurns: 알 수 없는 KeeperTurnPreparationState 값: ${String(unknownState)}`))
+      return err(decodeFailed(`Query.keeperTurns: 알 수 없는 KeeperTurnPreparationState 값: ${String(unknownState)}`, 'invalid_keeper_turns'))
     }
   }
 }
@@ -880,7 +842,7 @@ function mapRelayWaitingState(
       return ok('deferred')
     default: {
       const unknownState: '%future added value' = raw
-      return err(decodeError('invalid_keeper_turns', `Query.keeperTurns: 알 수 없는 KeeperTurnWaitingState 값: ${String(unknownState)}`))
+      return err(decodeFailed(`Query.keeperTurns: 알 수 없는 KeeperTurnWaitingState 값: ${String(unknownState)}`, 'invalid_keeper_turns'))
     }
   }
 }
@@ -922,7 +884,7 @@ function mapRelayTurnPreview(raw: RelayTurnPreview | null | undefined): Result<K
   if (!raw) return ok(null)
   const activityRes = mapRelayTurnActivity(raw.activity)
   if (!activityRes.ok) return activityRes
-  const updatedAt = asNum(raw.updatedAtUnix)
+  const updatedAt = asFiniteNumber(raw.updatedAtUnix)
   if (typeof raw.statusText !== 'string' || updatedAt === null) return ok(null)
 
   const openWire: Record<string, unknown>[] = []
@@ -952,7 +914,7 @@ function mapRelayTurnPreview(raw: RelayTurnPreview | null | undefined): Result<K
             break
           default: {
             const unknownChannel: '%future added value' = entry.channel
-            return err(decodeError('invalid_keeper_turns', `Query.keeperTurns: 알 수 없는 KeeperTurnResponseChannel 값: ${String(unknownChannel)}`))
+            return err(decodeFailed(`Query.keeperTurns: 알 수 없는 KeeperTurnResponseChannel 값: ${String(unknownChannel)}`, 'invalid_keeper_turns'))
           }
         }
         openWire.push({
@@ -975,7 +937,7 @@ function mapRelayTurnPreview(raw: RelayTurnPreview | null | undefined): Result<K
             break
           default: {
             const unknownStage: '%future added value' = entry.stage
-            return err(decodeError('invalid_keeper_turns', `Query.keeperTurns: 알 수 없는 KeeperTurnToolStage 값: ${String(unknownStage)}`))
+            return err(decodeFailed(`Query.keeperTurns: 알 수 없는 KeeperTurnToolStage 값: ${String(unknownStage)}`, 'invalid_keeper_turns'))
           }
         }
         openWire.push({
@@ -998,7 +960,7 @@ function mapRelayTurnPreview(raw: RelayTurnPreview | null | undefined): Result<K
       }
       default: {
         const unknownOpen: '%other' = entry.__typename
-        return err(decodeError('invalid_keeper_turns', `Query.keeperTurns: 알 수 없는 KeeperTurnOpenActivity 분기: ${String(unknownOpen)}`))
+        return err(decodeFailed(`Query.keeperTurns: 알 수 없는 KeeperTurnOpenActivity 분기: ${String(unknownOpen)}`, 'invalid_keeper_turns'))
       }
     }
   }
@@ -1023,7 +985,7 @@ function mapRelayTurnPreview(raw: RelayTurnPreview | null | undefined): Result<K
       })
     : null
 
-  const revision = asNum(raw.revision)
+  const revision = asFiniteNumber(raw.revision)
   return ok({
     status_text: raw.statusText,
     activity: activityRes.value,
@@ -1031,9 +993,9 @@ function mapRelayTurnPreview(raw: RelayTurnPreview | null | undefined): Result<K
     preparation,
     work_context: workContext,
     text_tail: typeof raw.textTail === 'string' ? raw.textTail : '',
-    last_tool: asStr(raw.lastTool),
-    last_failure: asStr(raw.lastFailure),
-    runtime_id: asStr(raw.runtimeId),
+    last_tool: asNonEmptyString(raw.lastTool),
+    last_failure: asNonEmptyString(raw.lastFailure),
+    runtime_id: asNonEmptyString(raw.runtimeId),
     updated_at_unix: updatedAt,
     revision: revision !== null && Number.isInteger(revision) && revision >= 1 ? revision : null,
   })
@@ -1044,7 +1006,7 @@ export function mapRelayKeeperTurnsSnapshot(
   readOrder: number,
 ): Result<KeeperTurns, ApiError> {
   if (!snapshot || !Array.isArray(snapshot.keepers as unknown) || !Array.isArray(snapshot.waitingErrors as unknown)) {
-    return err(decodeError('invalid_keeper_turns', 'Query.keeperTurns 응답 형식이 잘못되었습니다.'))
+    return err(decodeFailed('Query.keeperTurns 응답 형식이 잘못되었습니다.', 'invalid_keeper_turns'))
   }
   const waitingUnavailable = decodeWaitingUnavailable(
     snapshot.waitingErrors.map((entry) => ({
@@ -1058,11 +1020,11 @@ export function mapRelayKeeperTurnsSnapshot(
   const map = new Map<string, TurnListItem>()
   for (const row of snapshot.keepers) {
     if (!isRecord(row)) {
-      return err(decodeError('invalid_keeper_turns', 'Query.keeperTurns: Keeper 턴 행 형식이 잘못되었습니다.'))
+      return err(decodeFailed('Query.keeperTurns: Keeper 턴 행 형식이 잘못되었습니다.', 'invalid_keeper_turns'))
     }
     switch (row.__typename) {
       case 'KeeperTurnReady': {
-        const name = asStr(row.keeperName)
+        const name = asNonEmptyString(row.keeperName)
         if (!name) continue
         let active: KeeperActiveTurn | null = null
         let autonomousInterruptToken: string | null = null
@@ -1073,14 +1035,14 @@ export function mapRelayKeeperTurnsSnapshot(
           if (!previewRes.ok) return previewRes
           active = {
             lane: laneRes.value,
-            turn_ref: asStr(row.turn.turnRef),
-            owner_key: asStr(row.turn.ownerKey),
-            preview_observed_through: asNum(row.turn.previewObservedThrough),
-            started_at_unix: asNum(row.turn.startedAtUnix) ?? 0,
+            turn_ref: asNonEmptyString(row.turn.turnRef),
+            owner_key: asNonEmptyString(row.turn.ownerKey),
+            preview_observed_through: asFiniteNumber(row.turn.previewObservedThrough),
+            started_at_unix: asFiniteNumber(row.turn.startedAtUnix) ?? 0,
             preview: previewRes.value,
           }
           if (laneRes.value === 'autonomous') {
-            autonomousInterruptToken = asStr(row.turn.interruptToken)
+            autonomousInterruptToken = asNonEmptyString(row.turn.interruptToken)
           }
         }
         const waitingRes = waitingUnavailable
@@ -1090,7 +1052,7 @@ export function mapRelayKeeperTurnsSnapshot(
         map.set(name, {
           keeper_name: name,
           status: 'ok',
-          chat_control_token: asStr(row.chatControlToken),
+          chat_control_token: asNonEmptyString(row.chatControlToken),
           active,
           autonomous_interrupt_token: autonomousInterruptToken,
           waiting: waitingRes.value,
@@ -1098,7 +1060,7 @@ export function mapRelayKeeperTurnsSnapshot(
         break
       }
       case 'KeeperTurnUnavailable': {
-        const name = asStr(row.keeperName)
+        const name = asNonEmptyString(row.keeperName)
         if (!name) continue
         const waitingRes = waitingUnavailable
           ? ok(waitingUnavailable)
@@ -1116,12 +1078,12 @@ export function mapRelayKeeperTurnsSnapshot(
       }
       default: {
         const unknownRow: '%other' = row.__typename
-        return err(decodeError('invalid_keeper_turns', `Query.keeperTurns: 알 수 없는 KeeperTurnEntry 분기: ${String(unknownRow)}`))
+        return err(decodeFailed(`Query.keeperTurns: 알 수 없는 KeeperTurnEntry 분기: ${String(unknownRow)}`, 'invalid_keeper_turns'))
       }
     }
   }
   return ok({
-    observerInstance: asStr(snapshot.observerInstanceId),
+    observerInstance: asNonEmptyString(snapshot.observerInstanceId),
     rows: map,
     readOrder,
   })
@@ -1132,7 +1094,7 @@ export function mapRelayKeeperRosterPage(
   readOrder: number,
 ): Result<KeeperRosterPageSlice, ApiError> {
   if (!page || !Array.isArray(page.members as unknown)) {
-    return err(decodeError('invalid_keeper_roster', 'Query.keepers 응답 형식이 잘못되었습니다.'))
+    return err(decodeFailed('Query.keepers 응답 형식이 잘못되었습니다.', 'invalid_keeper_roster'))
   }
   let hasCandleProjection = false
   if (page.candle !== null && page.candle !== undefined) {
@@ -1144,7 +1106,7 @@ export function mapRelayKeeperRosterPage(
         break
       default: {
         const unknownCandle: '%other' = page.candle.__typename
-        return err(decodeError('invalid_keeper_roster', `Query.keepers: 알 수 없는 KeeperCandleObservation 분기: ${String(unknownCandle)}`))
+        return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperCandleObservation 분기: ${String(unknownCandle)}`, 'invalid_keeper_roster'))
       }
     }
   }
@@ -1152,7 +1114,7 @@ export function mapRelayKeeperRosterPage(
   const rows: KeeperRosterItem[] = []
   for (const keeper of page.members) {
     if (!isRecord(keeper) || !isRecord(keeper.observation)) {
-      return err(decodeError('invalid_keeper_roster', 'Query.keepers: Keeper 행 형식이 잘못되었습니다.'))
+      return err(decodeFailed('Query.keepers: Keeper 행 형식이 잘못되었습니다.', 'invalid_keeper_roster'))
     }
     const { name, observation: row } = keeper
     switch (row.__typename) {
@@ -1167,8 +1129,8 @@ export function mapRelayKeeperRosterPage(
         if (!restStatusRes.ok) return restStatusRes
         const portraitRes = mapRelayPortrait(row.portrait)
         if (!portraitRes.ok) return portraitRes
-        const lf = row.lastFailure && asStr(row.lastFailure.cause)
-          ? { cause: asStr(row.lastFailure.cause)!, at_unix: asNum(row.lastFailure.atUnix) }
+        const lf = row.lastFailure && asNonEmptyString(row.lastFailure.cause)
+          ? { cause: asNonEmptyString(row.lastFailure.cause)!, at_unix: asFiniteNumber(row.lastFailure.atUnix) }
           : null
         const turnsBreakdown = row.recentTurns
           ? decodeRecentTurns({
@@ -1189,44 +1151,44 @@ export function mapRelayKeeperRosterPage(
         const turns24h = turnsBreakdown === null
           ? null
           : turnsBreakdown.ok + turnsBreakdown.rested + turnsBreakdown.failed
-        const laneObs = parseJsonStringOrNull(row.runtimeLaneObservationJson)
+        const laneObs = parseJsonOrNull(row.runtimeLaneObservationJson)
         rows.push({
           name,
           declaration: null,
           ownership: ownershipRes.value,
-          status: asStr(row.status) ?? 'unknown',
-          phase: asStr(row.phase) ?? 'idle',
-          health: asStr(row.health) ?? 'unknown',
+          status: asNonEmptyString(row.status) ?? 'unknown',
+          phase: asNonEmptyString(row.phase) ?? 'idle',
+          health: asNonEmptyString(row.health) ?? 'unknown',
           paused: row.paused === true,
           keepalive_running: row.keepaliveRunning === true,
-          activation_mode: asStr(row.activationMode),
-          runtime_id: asStr(row.runtimeId),
-          sandbox_profile: asStr(row.meta.sandboxProfile),
+          activation_mode: asNonEmptyString(row.activationMode),
+          runtime_id: asNonEmptyString(row.runtimeId),
+          sandbox_profile: asNonEmptyString(row.meta.sandboxProfile),
           group: keeperGroupName(row.group),
-          context_ratio: asNum(row.context.contextRatio),
-          context_tokens: asNum(row.context.contextTokens),
-          context_max: asNum(row.context.contextMax),
+          context_ratio: asFiniteNumber(row.context.contextRatio),
+          context_tokens: asFiniteNumber(row.context.contextTokens),
+          context_max: asFiniteNumber(row.context.contextMax),
           context_provenance: provRes.value,
-          estimated_context_ratio: asNum(row.context.estimatedContextRatio),
-          context_unavailable_reason: asStr(row.context.metricsUnavailableReason),
+          estimated_context_ratio: asFiniteNumber(row.context.estimatedContextRatio),
+          context_unavailable_reason: asNonEmptyString(row.context.metricsUnavailableReason),
           attention: attRes.value,
-          runtime_blocker_summary: asStr(row.runtimeBlockerSummary),
-          runtime_blocker_signature: asStr(row.runtimeBlockerSignature),
-          runtime_path_rest: decodePathRest({
+          runtime_blocker_summary: asNonEmptyString(row.runtimeBlockerSummary),
+          runtime_blocker_signature: asNonEmptyString(row.runtimeBlockerSignature),
+          runtime_path_rest: decodeKeeperPathRest({
             status: restStatusRes.value,
             runtime_id: row.runtimePathRest.runtimeId,
             release_at: row.runtimePathRest.releaseAt,
             release_basis: row.runtimePathRest.releaseBasis,
           }),
-          operator_disposition: asStr(row.operatorDisposition),
-          operator_disposition_reason: asStr(row.operatorDispositionReason),
+          operator_disposition: asNonEmptyString(row.operatorDisposition),
+          operator_disposition_reason: asNonEmptyString(row.operatorDispositionReason),
           receipt_disposition: row.receiptDisposition == null ? null : {
             kind: row.receiptDisposition.kind.toLowerCase(),
             reason: row.receiptDisposition.reason.toLowerCase(),
           },
-          failing_since: asNum(row.failingSince),
-          next_action: asStr(row.nextAction),
-          runtime_lane_failures: decodeLaneFailures(laneObs),
+          failing_since: asFiniteNumber(row.failingSince),
+          next_action: asNonEmptyString(row.nextAction),
+          runtime_lane_failures: decodeKeeperLaneFailures(laneObs),
           last_terminal_failure: decodeKeeperTerminalFailure(laneObs),
           last_failure: lf,
           directory_issue: null,
@@ -1258,8 +1220,8 @@ export function mapRelayKeeperRosterPage(
           name,
           declaration: { requirements },
           ownership: ownershipRes.value,
-          status: asStr(row.status) ?? 'unknown',
-          phase: asStr(row.phase) ?? 'idle',
+          status: asNonEmptyString(row.status) ?? 'unknown',
+          phase: asNonEmptyString(row.phase) ?? 'idle',
           health: 'unknown',
           paused: false,
           keepalive_running: row.keepaliveRunning === true,
@@ -1301,7 +1263,7 @@ export function mapRelayKeeperRosterPage(
         if (!ownershipRes.ok) return ownershipRes
         const portraitRes = mapRelayPortrait(row.portrait)
         if (!portraitRes.ok) return portraitRes
-        const issue = asStr(row.effectiveMetaError.message)
+        const issue = asNonEmptyString(row.effectiveMetaError.message)
         rows.push({
           name,
           declaration: null,
@@ -1311,9 +1273,9 @@ export function mapRelayKeeperRosterPage(
           health: issue ? 'failing' : 'unknown',
           paused: false,
           keepalive_running: row.keepaliveRunning === true,
-          activation_mode: asStr(row.persistedActivationMode),
+          activation_mode: asNonEmptyString(row.persistedActivationMode),
           runtime_id: null,
-          sandbox_profile: row.persistedMeta ? asStr(row.persistedMeta.sandboxProfile) : null,
+          sandbox_profile: row.persistedMeta ? asNonEmptyString(row.persistedMeta.sandboxProfile) : null,
           group: keeperGroupName(row.group),
           context_ratio: null,
           context_tokens: null,
@@ -1346,7 +1308,7 @@ export function mapRelayKeeperRosterPage(
       }
       default: {
         const unknownRow: '%other' = row.__typename
-        return err(decodeError('invalid_keeper_roster', `Query.keepers: 알 수 없는 KeeperRosterRow 분기: ${String(unknownRow)}`))
+        return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperRosterRow 분기: ${String(unknownRow)}`, 'invalid_keeper_roster'))
       }
     }
   }
@@ -1356,7 +1318,7 @@ export function mapRelayKeeperRosterPage(
     rows,
     total: total !== null && total >= 0 ? total : undefined,
     truncated: typeof page.truncated === 'boolean' ? page.truncated : undefined,
-    observerInstance: asStr(page.observerInstanceId),
+    observerInstance: asNonEmptyString(page.observerInstanceId),
     hasCandleProjection,
     readOrder,
   }
@@ -1505,7 +1467,7 @@ export function readKeeperRosterSources() {
 
 export function keeperRowName(data: unknown): string | null {
   const payload = observerEventPayload(data)
-  return payload ? asStr(payload.name) : null
+  return payload ? asNonEmptyString(payload.name) : null
 }
 
 export function keeperMemoryEvidenceChanged(event: string, data: unknown, keeper: string): boolean {
@@ -1710,16 +1672,6 @@ const keepersApiToolApprovalModesQuery = graphql`
   }
 `
 
-function relayDecodeFailed(message: string): ApiError {
-  return {
-    kind: 'decode',
-    status: 200,
-    code: 'decode_failed',
-    message,
-    retryable: false,
-  }
-}
-
 type RelayToolApprovalMode = KeepersApiToolApprovalModesQuery$data['keeperToolApprovalModes']['defaultMode']
 
 function mapToolApprovalMode(mode: RelayToolApprovalMode): KeeperToolApprovalMode | null {
@@ -1749,7 +1701,7 @@ export function decodeToolApprovalModes(
   const overrides: Record<string, KeeperToolApprovalMode> = {}
   for (const row of raw.overrides) {
     if (row == null || typeof row !== 'object') return err('도구 승인 모드 override 항목이 객체가 아닙니다.')
-    const k = asStr(row.keeper)
+    const k = asNonEmptyString(row.keeper)
     const m = mapToolApprovalMode(row.mode)
     if (!k || m === null) {
       return err(`유효하지 않은 도구 승인 모드 override 항목입니다: ${String(row.keeper)}`)
@@ -1759,7 +1711,7 @@ export function decodeToolApprovalModes(
   return ok({
     defaultMode,
     overrides,
-    restoreError: asStr(raw.restoreError),
+    restoreError: asNonEmptyString(raw.restoreError),
   })
 }
 
@@ -1781,7 +1733,7 @@ export async function loadKeeperToolApprovalModes(
       )
       if (!res.ok) return res
       const decoded = decodeToolApprovalModes(res.value.keeperToolApprovalModes)
-      return decoded.ok ? decoded : err(relayDecodeFailed(decoded.error))
+      return decoded.ok ? decoded : err(decodeFailed(decoded.error))
     },
     {
       ttlMs: 15_000,
@@ -1892,7 +1844,7 @@ function decodeHistoryBlocks(rawBlocks: unknown): {
 
   for (const block of rawBlocks) {
     if (!isRecord(block)) continue
-    const t = asStr(block.t)
+    const t = asNonEmptyString(block.t)
     if (t === 'thinking') {
       if (block.redacted !== true && typeof block.content === 'string' && block.content.trim()) {
         thinking.push(block.content.trim())
@@ -1903,7 +1855,7 @@ function decodeHistoryBlocks(rawBlocks: unknown): {
     } else if (t === 'trace' && Array.isArray(block.trace)) {
       for (const step of block.trace) {
         if (!isRecord(step)) continue
-        const kind = asStr(step.kind)
+        const kind = asNonEmptyString(step.kind)
         if (kind === 'think') {
           if (step.content_withheld !== true && typeof step.text === 'string' && step.text.trim()) {
             thinking.push(step.text.trim())
@@ -1914,18 +1866,18 @@ function decodeHistoryBlocks(rawBlocks: unknown): {
           const combined = [text, detail].filter(Boolean).join('\n')
           if (combined) thinking.push(combined)
         } else if (kind === 'tool') {
-          const name = asStr(step.name) ?? 'tool'
+          const name = asNonEmptyString(step.name) ?? 'tool'
           const stepAtts = decodeAttachmentArray(step.attachments)
           if (stepAtts.length > 0) attachments.push(...stepAtts)
           toolCalls.push({
-            id: asStr(step.tool_call_id) ?? undefined,
-            executionId: asStr(step.execution_id) ?? undefined,
+            id: asNonEmptyString(step.tool_call_id) ?? undefined,
+            executionId: asNonEmptyString(step.execution_id) ?? undefined,
             name,
             args: stringifyPayloadField(step.args),
             result: stringifyPayloadField(step.result),
-            ...(asStr(step.execution_id) && step.result != null ? { tracePreview: true as const } : {}),
-            status: mapTraceToolStatus(asStr(step.status)),
-            duration: asStr(step.dur) ?? undefined,
+            ...(asNonEmptyString(step.execution_id) && step.result != null ? { tracePreview: true as const } : {}),
+            status: mapTraceToolStatus(asNonEmptyString(step.status)),
+            duration: asNonEmptyString(step.dur) ?? undefined,
             ...(stepAtts.length > 0 ? { attachments: stepAtts } : {}),
           })
         }
@@ -1940,31 +1892,31 @@ function decodeToolBlocks(raw: Record<string, unknown>): readonly ChatToolBlock[
   if (Array.isArray(raw.tool_calls)) {
     for (const tc of raw.tool_calls) {
       if (!isRecord(tc)) continue
-      const name = asStr(tc.name) ?? asStr(tc.tool_name) ?? asStr(tc.tool) ?? 'tool'
+      const name = asNonEmptyString(tc.name) ?? asNonEmptyString(tc.tool_name) ?? asNonEmptyString(tc.tool) ?? 'tool'
       const argsVal = tc.args ?? tc.input ?? tc.arguments
       const resVal = tc.result ?? tc.output
       out.push({
-        id: asStr(tc.id) ?? asStr(tc.tool_call_id) ?? undefined,
-        executionId: asStr(tc.execution_id) ?? undefined,
+        id: asNonEmptyString(tc.id) ?? asNonEmptyString(tc.tool_call_id) ?? undefined,
+        executionId: asNonEmptyString(tc.execution_id) ?? undefined,
         name,
         args: stringifyPayloadField(argsVal),
         result: stringifyPayloadField(resVal),
-        status: mapTraceToolStatus(asStr(tc.status) ?? asStr(tc.outcome)),
-        duration: asStr(tc.dur) ?? undefined,
+        status: mapTraceToolStatus(asNonEmptyString(tc.status) ?? asNonEmptyString(tc.outcome)),
+        duration: asNonEmptyString(tc.dur) ?? undefined,
       })
     }
   } else {
-    const toolName = asStr(raw.tool_call_name) ?? asStr(raw.tool_name)
+    const toolName = asNonEmptyString(raw.tool_call_name) ?? asNonEmptyString(raw.tool_name)
     if (toolName && (raw.tool_input !== undefined || raw.tool_output !== undefined || raw.tool_result !== undefined)) {
       const argsVal = raw.tool_input ?? raw.args
       const resVal = raw.tool_output ?? raw.tool_result ?? raw.output
       out.push({
-        id: asStr(raw.tool_call_id) ?? undefined,
-        executionId: asStr(raw.execution_id) ?? undefined,
+        id: asNonEmptyString(raw.tool_call_id) ?? undefined,
+        executionId: asNonEmptyString(raw.execution_id) ?? undefined,
         name: toolName,
         args: stringifyPayloadField(argsVal),
         result: stringifyPayloadField(resVal),
-        status: mapTraceToolStatus(asStr(raw.status)),
+        status: mapTraceToolStatus(asNonEmptyString(raw.status)),
       })
     }
   }
@@ -2170,9 +2122,9 @@ function decodeHistoryMentions(raw: unknown): readonly string[] | undefined {
 
 export function decodeHistoryRow(raw: unknown): ChatTranscriptEntry | null {
   if (!isRecord(raw)) return null
-  const id = asStr(raw.id)
+  const id = asNonEmptyString(raw.id)
   if (!id) return null
-  const roleRaw = asStr(raw.role)
+  const roleRaw = asNonEmptyString(raw.role)
   const role: ChatTranscriptEntry['role'] =
     roleRaw === 'user' || roleRaw === 'assistant' || roleRaw === 'system' || roleRaw === 'tool' || roleRaw === 'request_failure'
       ? roleRaw
@@ -2180,13 +2132,13 @@ export function decodeHistoryRow(raw: unknown): ChatTranscriptEntry | null {
   const content = typeof raw.content === 'string' ? raw.content : ''
   const retainedImages = Array.isArray(raw.blocks) ? raw.blocks.flatMap((block) =>
     isRecord(block) && block.t === 'image' && isWorkspaceMediaPath(block.src)
-      ? [{ path: block.src, caption: asStr(block.cap) ?? undefined, workspaceEpoch: currentSessionEpoch() }] : [],
+      ? [{ path: block.src, caption: asNonEmptyString(block.cap) ?? undefined, workspaceEpoch: currentSessionEpoch() }] : [],
   ) : []
-  const ts = asNum(raw.ts) ?? Date.now() / 1000
+  const ts = asFiniteNumber(raw.ts) ?? Date.now() / 1000
   const decodedBlocks = decodeHistoryBlocks(raw.blocks)
   const directAttachments = decodeAttachmentArray(raw.attachments)
   const mergedAttachments = dedupeAttachments([...directAttachments, ...decodedBlocks.attachments])
-  const rawThinking = asStr(raw.thinking) ?? asStr(raw.reasoning) ?? asStr(raw.reasoning_content) ?? undefined
+  const rawThinking = asNonEmptyString(raw.thinking) ?? asNonEmptyString(raw.reasoning) ?? asNonEmptyString(raw.reasoning_content) ?? undefined
   const thinkingParts: string[] = []
   if (rawThinking) thinkingParts.push(rawThinking)
   for (const part of decodedBlocks.thinking) {
@@ -2218,9 +2170,9 @@ export function decodeHistoryRow(raw: unknown): ChatTranscriptEntry | null {
   const autonomousTurn =
     raw.autonomous === true
     || isRecord(raw.autonomous_turn)
-    || asStr(raw.source) === 'autonomous'
-    || asStr(raw.turn_kind) === 'autonomous'
-    || (isRecord(raw.metadata) && (raw.metadata.autonomous === true || asStr(raw.metadata.turn_kind) === 'autonomous'))
+    || asNonEmptyString(raw.source) === 'autonomous'
+    || asNonEmptyString(raw.turn_kind) === 'autonomous'
+    || (isRecord(raw.metadata) && (raw.metadata.autonomous === true || asNonEmptyString(raw.metadata.turn_kind) === 'autonomous'))
   const rawMemory = Array.isArray(raw.memory_recall)
     ? raw.memory_recall
     : Array.isArray(raw.recalled_facts)
@@ -2235,7 +2187,7 @@ export function decodeHistoryRow(raw: unknown): ChatTranscriptEntry | null {
         })
         .filter(Boolean)
     : undefined
-  const kindRaw = asStr(raw.kind)
+  const kindRaw = asNonEmptyString(raw.kind)
   const kind: ChatEntryKind | undefined =
     kindRaw === 'tool_call' || kindRaw === 'tool_result' || kindRaw === 'memory_recall' || kindRaw === 'autonomous' || kindRaw === 'system_internal' || kindRaw === 'chat'
       ? kindRaw
@@ -2246,7 +2198,7 @@ export function decodeHistoryRow(raw: unknown): ChatTranscriptEntry | null {
           : role === 'tool'
             ? 'tool_result'
             : undefined
-  const speakerAuthorityRaw = asStr(raw.speaker_authority)?.toLowerCase()
+  const speakerAuthorityRaw = asNonEmptyString(raw.speaker_authority)?.toLowerCase()
   const speakerAuthority: ChatSpeakerAuthority | null =
     speakerAuthorityRaw === 'owner'
       || speakerAuthorityRaw === 'keeper'
@@ -2254,8 +2206,8 @@ export function decodeHistoryRow(raw: unknown): ChatTranscriptEntry | null {
       || speakerAuthorityRaw === 'agent_session'
       ? speakerAuthorityRaw
       : null
-  const speakerName = asStr(raw.speaker_name)
-  const speakerId = asStr(raw.speaker_id)
+  const speakerName = asNonEmptyString(raw.speaker_name)
+  const speakerId = asNonEmptyString(raw.speaker_id)
   const speakerLabel = role === 'user'
     ? speakerName ?? speakerId ?? (speakerAuthority === 'owner' ? 'Operator' : undefined)
     : undefined
@@ -2270,9 +2222,9 @@ export function decodeHistoryRow(raw: unknown): ChatTranscriptEntry | null {
     thinking,
     ts,
     deliveryProvenance: decodeKeeperChatDeliveryProvenance(raw.delivery_key, raw.transcript_slot).value ?? undefined,
-    turnRef: asStr(raw.turn_ref) ?? undefined,
-    executionId: asStr(raw.execution_id) ?? undefined,
-    toolName: asStr(raw.tool_call_name) ?? asStr(raw.tool_name) ?? undefined,
+    turnRef: asNonEmptyString(raw.turn_ref) ?? undefined,
+    executionId: asNonEmptyString(raw.execution_id) ?? undefined,
+    toolName: asNonEmptyString(raw.tool_call_name) ?? asNonEmptyString(raw.tool_name) ?? undefined,
     kind,
     toolCalls,
     memoryItems: memoryItems && memoryItems.length > 0 ? memoryItems : undefined,
@@ -2304,28 +2256,28 @@ export function fetchKeeperWaitingInventoryApi(
         const rows: KeeperWaitingRow[] = []
         for (const item of rowsRaw) {
           if (!isRecord(item)) continue
-          const source = asStr(item.source)
-          const waitingOn = asStr(item.waiting_on)
+          const source = asNonEmptyString(item.source)
+          const waitingOn = asNonEmptyString(item.waiting_on)
           if (!source || !waitingOn) continue
           rows.push({
-            keeper_name: asStr(item.keeper_name),
+            keeper_name: asNonEmptyString(item.keeper_name),
             source,
             waiting_on: waitingOn,
             what: typeof item.what === 'string' ? item.what : '',
-            wake_producer: asStr(item.wake_producer) ?? '',
-            since: asNum(item.since),
-            due_at: asNum(item.due_at),
+            wake_producer: asNonEmptyString(item.wake_producer) ?? '',
+            since: asFiniteNumber(item.since),
+            due_at: asFiniteNumber(item.due_at),
             next_action: typeof item.next_action === 'string' ? item.next_action : '',
             detail_lines: waitingRowDetailLines(item.detail),
           })
         }
         return {
-          schema: asStr(body.schema) ?? 'masc.keeper_waiting_inventory',
-          keeper_count: asNum(body.keeper_count) ?? 0,
-          waiting_keeper_count: asNum(body.waiting_keeper_count) ?? 0,
-          row_count: asNum(body.row_count) ?? rows.length,
-          total_row_count: asNum(body.total_row_count) ?? rows.length,
-          oldest_age_seconds: asNum(body.oldest_age_seconds),
+          schema: asNonEmptyString(body.schema) ?? 'masc.keeper_waiting_inventory',
+          keeper_count: asFiniteNumber(body.keeper_count) ?? 0,
+          waiting_keeper_count: asFiniteNumber(body.waiting_keeper_count) ?? 0,
+          row_count: asFiniteNumber(body.row_count) ?? rows.length,
+          total_row_count: asFiniteNumber(body.total_row_count) ?? rows.length,
+          oldest_age_seconds: asFiniteNumber(body.oldest_age_seconds),
           rows,
         }
       },
@@ -2361,7 +2313,7 @@ function observerEventPayload(data: unknown): Record<string, unknown> | null {
 }
 
 function observerEventKeeper(payload: Record<string, unknown>): string | null {
-  return asStr(payload.keeper_name) ?? asStr(payload.keeper) ?? asStr(payload.name) ?? asStr(payload.agent_name)
+  return asNonEmptyString(payload.keeper_name) ?? asNonEmptyString(payload.keeper) ?? asNonEmptyString(payload.name) ?? asNonEmptyString(payload.agent_name)
 }
 
 export interface KeeperTurnPreviewEvent {
@@ -2393,7 +2345,7 @@ export function parseKeeperLiveObserverEvent(
 ): KeeperObserverChatSignal | null {
   const payload = observerEventPayload(data)
   const eventType =
-    (payload ? (asStr(payload.type) ?? asStr(payload.event_type) ?? asStr(payload.event)) : null)
+    (payload ? (asNonEmptyString(payload.type) ?? asNonEmptyString(payload.event_type) ?? asNonEmptyString(payload.event)) : null)
     ?? (eventName !== 'message' ? eventName : null)
   if (!eventType) return null
 
@@ -2413,16 +2365,16 @@ export function parseKeeperLiveObserverEvent(
     return { kind: 'chat_appended' }
   }
   if (eventType === 'keeper_chat_operation_event' && payload) {
-    const operationId = asStr(payload.operation_id)
+    const operationId = asNonEmptyString(payload.operation_id)
     const agUiEvent = isRecord(payload.ag_ui_event) ? payload.ag_ui_event : null
-    if (!operationId || !agUiEvent || !asStr(agUiEvent.type)) return null
+    if (!operationId || !agUiEvent || !asNonEmptyString(agUiEvent.type)) return null
     const position = observerFramePosition(payload.seq, payload.frame_index)
     if (!position.ok) return null
     return { kind: 'chat_operation_event', operationId, position: position.position, agUiEvent }
   }
   if (eventType === 'keeper_turn_succeeded' && payload) {
-    const elapsedMs = asNum(payload.elapsed_ms)
-    const atUnix = asNum(payload.ts_unix)
+    const elapsedMs = asFiniteNumber(payload.elapsed_ms)
+    const atUnix = asFiniteNumber(payload.ts_unix)
     if (elapsedMs === null || !Number.isInteger(elapsedMs) || elapsedMs < 0
       || atUnix === null || atUnix <= 0 || !Number.isFinite(new Date(atUnix * 1000).getTime())) return null
     return { kind: 'turn_succeeded', elapsedMs, atUnix }
@@ -2435,7 +2387,7 @@ export function parseKeeperLiveObserverEvent(
       ?? (isRecord(payload.preview) ? payload.preview : null)
     const preview = decodeTurnPreview(previewRaw)
     if (preview) {
-      const ownerKey = (obs ? asStr(obs.owner_key) : null) ?? asStr(payload.owner_key)
+      const ownerKey = (obs ? asNonEmptyString(obs.owner_key) : null) ?? asNonEmptyString(payload.owner_key)
       return { kind: 'turn_preview', ownerKey, preview }
     }
     return null
@@ -2483,7 +2435,7 @@ export function fetchKeeperToolResultApi(
       decode: (raw) => {
         const body = isRecord(raw) && isRecord(raw.data) ? raw.data : raw
         if (!isRecord(body)) throw new Error('Invalid tool-result payload')
-        const state = asStr(body.state)
+        const state = asNonEmptyString(body.state)
         if (body.keeper !== keeper || body.execution_id !== executionId) {
           throw new Error('다른 Keeper 또는 실행의 결과가 반환되었습니다.')
         }
@@ -2500,17 +2452,17 @@ export function fetchKeeperToolResultApi(
         if (state === 'page' && isRecord(body.page)) {
           if (body.page.ok === false) throw new Error('Original result page is not successful')
           const rawContent = typeof body.page.content === 'string' ? body.page.content : ''
-          const encoding = asStr(body.page.encoding) ?? 'utf-8'
-          const recordedBytes = asNum(body.recorded_bytes) ?? rawContent.length
+          const encoding = asNonEmptyString(body.page.encoding) ?? 'utf-8'
+          const recordedBytes = asFiniteNumber(body.recorded_bytes) ?? rawContent.length
           const offset = body.page.offset
           if (offset !== (requestedOffset ?? 0)) throw new Error('요청한 결과 페이지의 위치가 다릅니다.')
           if (params.has('source_id') && body.source_id !== opts?.sourceId) {
             throw new Error('요청한 원본 결과가 변경되었습니다.')
           }
-          const totalBytes = asNum(body.page.total_bytes) ?? recordedBytes
-          const nextOffset = asNum(body.page.next_offset) ?? (offset + rawContent.length)
-          const sourceId = asStr(body.source_id) ?? undefined
-          const bodySha256 = asStr(body.body_sha256) ?? asStr(body.page.sha256) ?? undefined
+          const totalBytes = asFiniteNumber(body.page.total_bytes) ?? recordedBytes
+          const nextOffset = asFiniteNumber(body.page.next_offset) ?? (offset + rawContent.length)
+          const sourceId = asNonEmptyString(body.source_id) ?? undefined
+          const bodySha256 = asNonEmptyString(body.body_sha256) ?? asNonEmptyString(body.page.sha256) ?? undefined
           const content =
             encoding === 'base64'
               ? `[binary/base64 · ${recordedBytes.toLocaleString('en-US')}B]`
@@ -2581,9 +2533,9 @@ function decodeQueuedChatOperation(raw: unknown): QueuedChatOperation {
   if (!isRecord(raw) || raw.schema !== 'masc.keeper_chat_operation.v1' || raw.state !== 'Queued') {
     throw new Error('Expected a queued Keeper chat operation')
   }
-  const operationId = asStr(raw.operation_id)
-  const sequence = asStr(raw.sequence)
-  const createdAt = asNum(raw.created_at)
+  const operationId = asNonEmptyString(raw.operation_id)
+  const sequence = asNonEmptyString(raw.sequence)
+  const createdAt = asFiniteNumber(raw.created_at)
   const input = raw.input
   if (
     !operationId || sequence === null || !/^\d+$/.test(sequence)
@@ -2656,8 +2608,8 @@ export function runQueuedChatOperationNext(
 
 function decodeResponseOwner(raw: unknown): ResponseOwner | null {
   if (!isRecord(raw)) return null
-  const contentGeneration = asNum(raw.content_generation)
-  const streamScope = asNum(raw.stream_scope)
+  const contentGeneration = asFiniteNumber(raw.content_generation)
+  const streamScope = asFiniteNumber(raw.stream_scope)
   return contentGeneration !== null && Number.isSafeInteger(contentGeneration) && contentGeneration >= 0
     && streamScope !== null && Number.isSafeInteger(streamScope) && streamScope >= 0
     ? { contentGeneration, streamScope }
@@ -2687,17 +2639,17 @@ export function decodeChatJournalPage(raw: unknown, operationId: string): ChatJo
   for (const item of raw.events) {
     if (!isRecord(item)) continue
     const ev = isRecord(item.event) ? item.event : item
-    const type = asStr(ev.type) ?? asStr(item.kind) ?? ''
+    const type = asNonEmptyString(ev.type) ?? asNonEmptyString(item.kind) ?? ''
     if (type === 'RUN_STARTED' || type === 'run_started') {
       events.push({ kind: 'run_started' })
     } else if (type === 'batch_bound') {
-      const executionId = asStr(ev.execution_id)
-      if (executionId && asStr(ev.operation_id) === operationId) {
+      const executionId = asNonEmptyString(ev.execution_id)
+      if (executionId && asNonEmptyString(ev.operation_id) === operationId) {
         events.push({ kind: 'batch_bound', executionId })
       }
     } else if (
       type === 'agent_core_runtime_attempt_started'
-      || (type === 'CUSTOM' && asStr(ev.name) === 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED')
+      || (type === 'CUSTOM' && asNonEmptyString(ev.name) === 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED')
     ) {
       events.push({ kind: 'runtime_attempt_started' })
     } else if (type === 'TEXT_MESSAGE_CONTENT' || type === 'text_delta') {
@@ -2706,14 +2658,14 @@ export function decodeChatJournalPage(raw: unknown, operationId: string): ChatJo
     } else if (type === 'RUN_FINISHED' || type === 'run_finished') {
       events.push({ kind: 'run_finished' })
     } else if (type === 'RUN_ERROR' || type === 'error' || type === 'event_error') {
-      events.push({ kind: 'error', detail: asStr(ev.message) ?? asStr(ev.detail) ?? 'stream error' })
+      events.push({ kind: 'error', detail: asNonEmptyString(ev.message) ?? asNonEmptyString(ev.detail) ?? 'stream error' })
     } else {
       events.push({ kind: 'other' })
     }
   }
   const hasMore = raw.has_more === true
-  const nextSeq = asNum(raw.next_since_seq)
-  const nextOffset = asNum(raw.next_since_offset)
+  const nextSeq = asFiniteNumber(raw.next_since_seq)
+  const nextOffset = asFiniteNumber(raw.next_since_offset)
   const next: ChatJournalCursor | null = hasMore && nextSeq !== null && nextOffset !== null
     ? { lastSeq: nextSeq, nextOffset }
     : null
@@ -2856,10 +2808,10 @@ function decodeRecoveredChatOperation(
     case 'Cancelled':
       return {
         state: raw.state,
-        failureDetail: asStr(raw.failure_detail),
+        failureDetail: asNonEmptyString(raw.failure_detail),
         // A successful Keeper operation records the turn of its committed reply.
-        turnRef: raw.state === 'Succeeded' ? asStr(raw.outcome_ref) : null,
-        executionId: asStr(raw.batch_execution_id),
+        turnRef: raw.state === 'Succeeded' ? asNonEmptyString(raw.outcome_ref) : null,
+        executionId: asNonEmptyString(raw.batch_execution_id),
       }
     default:
       throw new Error('Unknown Keeper chat operation state')
@@ -3206,8 +3158,8 @@ function runOutcomeOf(frame: Record<string, unknown>): KeeperRunOutcome | null {
 }
 
 function extractToolOccurrenceKey(rec: Record<string, unknown>): string | undefined {
-  const scope = asNum(rec.toolStreamScope)
-  const blockIndex = asNum(rec.toolCallBlockIndex)
+  const scope = asFiniteNumber(rec.toolStreamScope)
+  const blockIndex = asFiniteNumber(rec.toolCallBlockIndex)
   if (scope !== null && blockIndex !== null && Number.isInteger(scope) && Number.isInteger(blockIndex)) {
     return `occ:${scope}:${blockIndex}`
   }
@@ -3223,10 +3175,10 @@ function prefixNativeToolCallId(id: string | null): string | undefined {
 }
 
 function extractThinkingBlockKey(val: Record<string, unknown>): string {
-  const idx = asNum(val.index) ?? 0
+  const idx = asFiniteNumber(val.index) ?? 0
   const resp = isRecord(val.response) ? val.response : null
-  const cg = resp ? (asNum(resp.content_generation) ?? 0) : 0
-  const ss = resp ? (asNum(resp.stream_scope) ?? 0) : 0
+  const cg = resp ? (asFiniteNumber(resp.content_generation) ?? 0) : 0
+  const ss = resp ? (asFiniteNumber(resp.stream_scope) ?? 0) : 0
   return `${cg}:${ss}:${idx}`
 }
 
@@ -3314,14 +3266,14 @@ export async function enqueueKeeperChat(params: {
       } catch {
         return
       }
-      const evType = asStr(ev.type)
+      const evType = asNonEmptyString(ev.type)
       if (evType === 'RUN_ERROR') {
         result = {
           accepted: false,
           rejected: true,
           state: null,
           controlToken: null,
-          error: asStr(ev.message) ?? '전송 오류',
+          error: asNonEmptyString(ev.message) ?? '전송 오류',
         }
         return
       }
@@ -3414,7 +3366,7 @@ export function createChatStreamFrameDispatcher(params: {
     // The stream fields ride in metadata.masc; the readers below take them
     // from the top, where keeperChatEventFields puts them.
     const parsed = keeperChatEventFields(frame)
-    const type = asStr(parsed.type)
+    const type = asNonEmptyString(parsed.type)
     if (type === 'RUN_STARTED') {
       // The response head: how the server took the request. Only a direct
       // response has one; the observer gets the operation's frames.
@@ -3446,18 +3398,18 @@ export function createChatStreamFrameDispatcher(params: {
       params.callbacks.onThinkingDelta?.(parsed.delta, extractThinkingBlockKey(thought))
     } else if (type === 'TOOL_CALL_START') {
       params.callbacks.onToolStart?.(
-        asStr(parsed.toolCallName) ?? 'tool',
-        asStr(parsed.toolCallId) ?? undefined,
+        asNonEmptyString(parsed.toolCallName) ?? 'tool',
+        asNonEmptyString(parsed.toolCallId) ?? undefined,
         extractToolOccurrenceKey(parsed),
       )
     } else if (type === 'TOOL_CALL_ARGS') {
       if (typeof parsed.delta === 'string') {
         params.callbacks.onToolArgsDelta?.(
-          asStr(parsed.toolCallId) ?? '', parsed.delta, extractToolOccurrenceKey(parsed))
+          asNonEmptyString(parsed.toolCallId) ?? '', parsed.delta, extractToolOccurrenceKey(parsed))
       }
     } else if (type === 'TOOL_CALL_END') {
       params.callbacks.onToolEnd?.(
-        asStr(parsed.toolCallId) ?? undefined,
+        asNonEmptyString(parsed.toolCallId) ?? undefined,
         extractToolOccurrenceKey(parsed),
       )
     } else if (type === 'TOOL_CALL_RESULT') {
@@ -3467,7 +3419,7 @@ export function createChatStreamFrameDispatcher(params: {
           ? JSON.stringify(parsed.result, null, 2)
           : ''
       params.callbacks.onToolResult?.(
-        asStr(parsed.toolCallId) ?? '',
+        asNonEmptyString(parsed.toolCallId) ?? '',
         rawContent,
         extractToolOccurrenceKey(parsed),
       )
@@ -3480,9 +3432,9 @@ export function createChatStreamFrameDispatcher(params: {
       else params.callbacks.onFinished?.()
     } else if (type === 'RUN_ERROR') {
       terminal = true
-      params.callbacks.onError?.(asStr(parsed.message) ?? 'Turn error')
+      params.callbacks.onError?.(asNonEmptyString(parsed.message) ?? 'Turn error')
     } else if (type === 'CUSTOM') {
-      const name = asStr(parsed.name)
+      const name = asNonEmptyString(parsed.name)
       const val = isRecord(parsed.value) ? parsed.value : null
       if (name !== null && CONTRACT_NOTICE_EVENTS.has(name)) {
         if (name === 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED') mediaOwnership = retireAttempt(mediaOwnership)
@@ -3495,7 +3447,7 @@ export function createChatStreamFrameDispatcher(params: {
       } else if (name === 'masc.KEEPER_STREAM_MESSAGE_START' && val) {
         admitResponse(decodeResponseOwner(val))
       } else if (name === 'masc.KEEPER_MODEL_CONTENT_ACTIVITY' && val) {
-        const ch = asStr(val.channel)
+        const ch = asNonEmptyString(val.channel)
         if (ch === 'thinking' || ch === 'text') {
           params.callbacks.onModelActivity?.(ch)
         }
@@ -3506,38 +3458,38 @@ export function createChatStreamFrameDispatcher(params: {
         // The value names the call as TOOL_CALL_ARGS's metadata.masc does; the
         // provider's id is the one the tool rows carry.
         params.callbacks.onToolArgsSnapshot?.(
-          asStr(val.providerToolCallId) ?? '', val.snapshot, extractToolOccurrenceKey(val))
+          asNonEmptyString(val.providerToolCallId) ?? '', val.snapshot, extractToolOccurrenceKey(val))
       } else if (name === 'masc.KEEPER_TOOL_CALL_ADMITTED' && val) {
-        const admittedName = asStr(val.toolCallName)
+        const admittedName = asNonEmptyString(val.toolCallName)
         if (admittedName) {
           params.callbacks.onToolAdmitted?.(
             admittedName,
-            asStr(val.toolCallId) ?? undefined,
+            asNonEmptyString(val.toolCallId) ?? undefined,
             extractToolOccurrenceKey(val),
           )
         }
       } else if (name === 'masc.KEEPER_TOOL_RESULT_READY' && val) {
-        const executionId = asStr(val.executionId) ?? asStr(val.execution_id)
+        const executionId = asNonEmptyString(val.executionId) ?? asNonEmptyString(val.execution_id)
         if (executionId) {
           params.callbacks.onToolResultReady?.({
             executionId,
-            toolCallId: asStr(val.toolCallId) ?? undefined,
+            toolCallId: asNonEmptyString(val.toolCallId) ?? undefined,
             streamKey: extractToolOccurrenceKey(val),
             isError: typeof val.isError === 'boolean' ? val.isError : undefined,
           })
         }
       } else if (name === 'masc.KEEPER_NATIVE_TOOL_START' && val) {
         params.callbacks.onToolStart?.(
-          asStr(val.toolCallName) ?? 'native_tool',
-          prefixNativeToolCallId(asStr(val.toolCallId)),
+          asNonEmptyString(val.toolCallName) ?? 'native_tool',
+          prefixNativeToolCallId(asNonEmptyString(val.toolCallId)),
           prefixNativeStreamKey(extractToolOccurrenceKey(val)),
         )
       } else if (name === 'masc.KEEPER_NATIVE_TOOL_PROGRESS' && val && isRecord(val.progress)) {
         const progressLabel = formatNativeProgressLabel(val.progress)
         if (progressLabel) {
           params.callbacks.onNativeToolProgress?.({
-            toolName: asStr(val.toolCallName) ?? undefined,
-            toolCallId: prefixNativeToolCallId(asStr(val.toolCallId)),
+            toolName: asNonEmptyString(val.toolCallName) ?? undefined,
+            toolCallId: prefixNativeToolCallId(asNonEmptyString(val.toolCallId)),
             streamKey: prefixNativeStreamKey(extractToolOccurrenceKey(val)),
             progressLabel,
           })
@@ -3545,34 +3497,34 @@ export function createChatStreamFrameDispatcher(params: {
       } else if (name === 'masc.KEEPER_NATIVE_TOOL_END' && val) {
         const completion = isRecord(val.completion) ? formatNativeCompletionSummary(val.completion) : { status: 'completed' as const }
         params.callbacks.onNativeToolEnd?.({
-          toolName: asStr(val.toolCallName) ?? undefined,
-          toolCallId: prefixNativeToolCallId(asStr(val.toolCallId)),
+          toolName: asNonEmptyString(val.toolCallName) ?? undefined,
+          toolCallId: prefixNativeToolCallId(asNonEmptyString(val.toolCallId)),
           streamKey: prefixNativeStreamKey(extractToolOccurrenceKey(val)),
           status: completion.status,
           summary: completion.summary,
         })
       } else if (name === 'masc.KEEPER_TOOL_APPROVAL_REQUESTED' && val) {
-        const tcId = asStr(val.tool_call_id) ?? ''
+        const tcId = asNonEmptyString(val.tool_call_id) ?? ''
         params.callbacks.onToolApprovalRequested?.({
           toolCallId: tcId,
-          toolName: asStr(val.tool_call_name) ?? 'tool',
+          toolName: asNonEmptyString(val.tool_call_name) ?? 'tool',
           args: typeof val.args === 'string' && val.args.trim() ? val.args : undefined,
-          question: asStr(val.question) ?? undefined,
-          because: asStr(val.because) ?? undefined,
+          question: asNonEmptyString(val.question) ?? undefined,
+          because: asNonEmptyString(val.because) ?? undefined,
         })
       } else if (name === 'masc.KEEPER_TOOL_APPROVAL_SETTLED' && val) {
-        const tcId = asStr(val.tool_call_id) ?? ''
-        const outcome = asStr(val.outcome) ?? ''
+        const tcId = asNonEmptyString(val.tool_call_id) ?? ''
+        const outcome = asNonEmptyString(val.outcome) ?? ''
         if (outcome) {
           params.callbacks.onToolApprovalSettled?.({
             toolCallId: tcId,
-            toolName: asStr(val.tool_call_name) ?? undefined,
+            toolName: asNonEmptyString(val.tool_call_name) ?? undefined,
             outcome,
           })
         }
       } else if (name === 'masc.KEEPER_CHAT_BATCH_BOUND' && val) {
-        const operationId = asStr(val.operation_id)
-        const executionId = asStr(val.execution_id)
+        const operationId = asNonEmptyString(val.operation_id)
+        const executionId = asNonEmptyString(val.execution_id)
         if (operationId && executionId) params.callbacks.onBatchBound?.(operationId, executionId)
       } else if (name === 'masc.KEEPER_ATTACHMENT' && val) {
         const attachment = decodeAttachmentRef(val)
@@ -3580,11 +3532,11 @@ export function createChatStreamFrameDispatcher(params: {
           const hasResponseOwner = isRecord(val.response)
           const ownerAdmitted = !hasResponseOwner || admitResponse(decodeResponseOwner(val.response))
           if (ownerAdmitted) {
-            const roleRaw = asStr(val.role)
+            const roleRaw = asNonEmptyString(val.role)
             const role: 'user' | 'assistant' | 'tool' | undefined =
               roleRaw === 'user' || roleRaw === 'assistant' || roleRaw === 'tool' ? roleRaw : undefined
-            const toolCallId = asStr(val.tool_call_id) ?? asStr(val.toolCallId) ?? undefined
-            const blockIndexRaw = asNum(val.block_index)
+            const toolCallId = asNonEmptyString(val.tool_call_id) ?? asNonEmptyString(val.toolCallId) ?? undefined
+            const blockIndexRaw = asFiniteNumber(val.block_index)
             const blockIndex = blockIndexRaw !== null && Number.isSafeInteger(blockIndexRaw) && blockIndexRaw >= 0
               ? blockIndexRaw
               : undefined
@@ -3598,7 +3550,7 @@ export function createChatStreamFrameDispatcher(params: {
       } else if (name === 'masc.KEEPER_MEDIA_DELTA' && val
         && isWorkspaceMediaPath(val.media_ref) && isWorkspaceRasterMime(val.media_type)
         && val.source_type === 'base64') {
-        const index = asNum(val.index)
+        const index = asFiniteNumber(val.index)
         const owner = decodeResponseOwner(val.response)
         if (index !== null && Number.isSafeInteger(index) && index >= 0
           && owner !== null && admitResponse(owner)) {
@@ -3611,7 +3563,7 @@ export function createChatStreamFrameDispatcher(params: {
       } else if (name === 'masc.KEEPER_EXTERNAL_EFFECT_COMPLETED') {
         params.callbacks.onExternalEffectCompleted?.()
       } else if (name === 'masc.KEEPER_REPLY_DETAILS' && val && typeof val.reply === 'string') {
-        params.callbacks.onReplyDetails?.(val.reply, asStr(val.turn_ref), asStr(val.turn_outcome))
+        params.callbacks.onReplyDetails?.(val.reply, asNonEmptyString(val.turn_ref), asNonEmptyString(val.turn_outcome))
       }
     }
     return { terminal }
@@ -3783,7 +3735,7 @@ export function fetchKeeperTurnRecordApi(keeper: string, turnRef: string): Promi
 function retainedProjection(raw: Record<string, unknown>): KeeperRetainedProjection | null {
   const diagnostics = raw.projection_diagnostics
   if (!isRecord(diagnostics) || diagnostics.cache_state !== 'stale') return null
-  return { lastSuccessAt: asStr(diagnostics.last_success_at), reason: asStr(diagnostics.stale_reason) }
+  return { lastSuccessAt: asNonEmptyString(diagnostics.last_success_at), reason: asNonEmptyString(diagnostics.stale_reason) }
 }
 
 function decodeToolSource(raw: Record<string, unknown>): KeeperToolSource {
@@ -3817,32 +3769,32 @@ export function fetchKeeperToolCallsApi(
           if (!isRecord(item)) continue
           const rk = item.record_kind
           entries.push({
-            ts: asNum(item.ts) ?? 0,
+            ts: asFiniteNumber(item.ts) ?? 0,
             record_kind: rk === 'composition_run' || rk === 'lifecycle_event' ? rk : 'tool_call',
-            keeper: asStr(item.keeper) ?? keeper,
-            tool: asStr(item.tool) ?? 'unknown',
-            duration_ms: asNum(item.duration_ms) ?? 0,
+            keeper: asNonEmptyString(item.keeper) ?? keeper,
+            tool: asNonEmptyString(item.tool) ?? 'unknown',
+            duration_ms: asFiniteNumber(item.duration_ms) ?? 0,
             outcome: readRecordedToolOutcome(item.outcome),
-            failure_class: asStr(item.failure_class) ?? undefined,
-            execution_id: asStr(item.execution_id) ?? undefined,
+            failure_class: asNonEmptyString(item.failure_class) ?? undefined,
+            execution_id: asNonEmptyString(item.execution_id) ?? undefined,
             ...(item.has_mcp_view === true && { hasMcpView: true }),
-            trace_id: asStr(item.trace_id) ?? undefined,
-            turn: asNum(item.turn) ?? undefined,
+            trace_id: asNonEmptyString(item.trace_id) ?? undefined,
+            turn: asFiniteNumber(item.turn) ?? undefined,
             keeper_turn_id: typeof item.keeper_turn_id === 'number' && Number.isSafeInteger(item.keeper_turn_id)
               ? item.keeper_turn_id : undefined,
-            input_fingerprint: asStr(item.input_fingerprint) ?? undefined,
-            task_id: asStr(item.task_id) ?? undefined,
-            model: asStr(item.model) ?? undefined,
-            result_bytes: asNum(item.result_bytes) ?? undefined,
-            truncated_to: asNum(item.truncated_to) ?? undefined,
+            input_fingerprint: asNonEmptyString(item.input_fingerprint) ?? undefined,
+            task_id: asNonEmptyString(item.task_id) ?? undefined,
+            model: asNonEmptyString(item.model) ?? undefined,
+            result_bytes: asFiniteNumber(item.result_bytes) ?? undefined,
+            truncated_to: asFiniteNumber(item.truncated_to) ?? undefined,
             input: item.input,
             output: item.output,
           })
         }
         const window = readCallWindow(rec.window, period)
         return {
-          keeper: asStr(rec.keeper) ?? keeper,
-          count: asNum(rec.count) ?? entries.length,
+          keeper: asNonEmptyString(rec.keeper) ?? keeper,
+          count: asFiniteNumber(rec.count) ?? entries.length,
           ...decodeToolSource(rec),
           entries,
           ...(window && { window }),
@@ -3861,17 +3813,17 @@ export function fetchKeeperToolStatsApi(keeper: string, windowHours = 24, signal
         if (!isRecord(raw) || !Array.isArray(raw.tools)) throw new Error('도구 통계 응답에 tools가 없습니다.')
         const rec = raw
         const tools = raw.tools.filter(isRecord).map((t) => ({
-          name: asStr(t.name) ?? 'unknown',
-          call_count: asNum(t.call_count) ?? 0,
-          success_count: asNum(t.success_count) ?? 0,
-          failure_count: asNum(t.failure_count) ?? 0,
-          avg_duration_ms: asNum(t.avg_duration_ms) ?? 0,
-          p95_duration_ms: asNum(t.p95_duration_ms) ?? 0,
+          name: asNonEmptyString(t.name) ?? 'unknown',
+          call_count: asFiniteNumber(t.call_count) ?? 0,
+          success_count: asFiniteNumber(t.success_count) ?? 0,
+          failure_count: asFiniteNumber(t.failure_count) ?? 0,
+          avg_duration_ms: asFiniteNumber(t.avg_duration_ms) ?? 0,
+          p95_duration_ms: asFiniteNumber(t.p95_duration_ms) ?? 0,
         }))
         return {
-          keeper: asStr(rec.keeper) ?? keeper,
-          window_hours: asNum(rec.window_hours) ?? windowHours,
-          total_entries: asNum(rec.total_entries) ?? tools.reduce((total, tool) => total + tool.call_count, 0),
+          keeper: asNonEmptyString(rec.keeper) ?? keeper,
+          window_hours: asFiniteNumber(rec.window_hours) ?? windowHours,
+          total_entries: asFiniteNumber(rec.total_entries) ?? tools.reduce((total, tool) => total + tool.call_count, 0),
           ...decodeToolSource(rec),
           tools,
         }
@@ -3988,11 +3940,11 @@ export function fetchKeeperRawTracesApi(keeper: string, limit = 15): Promise<Res
         return list.filter(isRecord).map((t) => {
           const census = isRecord(t.census) ? t.census : null
           return {
-            file: asStr(t.file) ?? '',
-            trace_id: asStr(t.trace_id),
-            bytes: asNum(t.bytes) ?? 0,
-            records: census && census.state === 'whole_file' ? asNum(census.records) : null,
-            modified_at: asNum(t.modified_at) ?? 0,
+            file: asNonEmptyString(t.file) ?? '',
+            trace_id: asNonEmptyString(t.trace_id),
+            bytes: asFiniteNumber(t.bytes) ?? 0,
+            records: census && census.state === 'whole_file' ? asFiniteNumber(census.records) : null,
+            modified_at: asFiniteNumber(t.modified_at) ?? 0,
           }
         }).filter((t) => t.file.length > 0)
       },
@@ -4015,19 +3967,19 @@ export function fetchKeeperCheckpointsApi(keeper: string): Promise<Result<Checkp
         const rec = isRecord(raw) ? raw : {}
         const mapSnap = (s: unknown) => {
           if (!isRecord(s)) return null
-          const sid = asStr(s.snapshot_id)
+          const sid = asNonEmptyString(s.snapshot_id)
           if (!sid) return null
           return {
             snapshot_id: sid,
-            message_count: asNum(s.message_count) ?? 0,
-            created_at: asNum(s.created_at) ?? 0,
-            latest_preview: asStr(s.latest_preview),
+            message_count: asFiniteNumber(s.message_count) ?? 0,
+            created_at: asFiniteNumber(s.created_at) ?? 0,
+            latest_preview: asNonEmptyString(s.latest_preview),
           }
         }
         const st = rec.current_status
         return {
-          keeper: asStr(rec.keeper) ?? keeper,
-          trace_id: asStr(rec.trace_id) ?? '',
+          keeper: asNonEmptyString(rec.keeper) ?? keeper,
+          trace_id: asNonEmptyString(rec.trace_id) ?? '',
           current_status: st === 'available' || st === 'unavailable' ? st : 'missing',
           current: mapSnap(rec.current),
           history: Array.isArray(rec.history)
@@ -4221,13 +4173,13 @@ function mapLinkedTaskLifecycle(
     case 'TaskTodo':
       return ok({ status: 'Todo', assignee: null })
     case 'TaskClaimed':
-      return ok({ status: 'Claimed', assignee: asStr(lifecycle.assigneeName) })
+      return ok({ status: 'Claimed', assignee: asNonEmptyString(lifecycle.assigneeName) })
     case 'TaskInProgress':
-      return ok({ status: 'InProgress', assignee: asStr(lifecycle.assigneeName) })
+      return ok({ status: 'InProgress', assignee: asNonEmptyString(lifecycle.assigneeName) })
     case 'TaskAwaitingVerification':
-      return ok({ status: 'AwaitingVerification', assignee: asStr(lifecycle.assigneeName) })
+      return ok({ status: 'AwaitingVerification', assignee: asNonEmptyString(lifecycle.assigneeName) })
     case 'TaskDone':
-      return ok({ status: 'Done', assignee: asStr(lifecycle.assigneeName) })
+      return ok({ status: 'Done', assignee: asNonEmptyString(lifecycle.assigneeName) })
     case 'TaskCancelled':
       return ok({ status: 'Cancelled', assignee: null })
     default: {
@@ -4242,30 +4194,30 @@ export function decodeKeeperLinkedTasks(
   keeper: string,
 ): Result<KeeperLinkedTasksData, ApiError> {
   if (payload == null || typeof payload !== 'object') {
-    return err(relayDecodeFailed('작업 목록 응답 형식이 올바르지 않습니다.'))
+    return err(decodeFailed('작업 목록 응답 형식이 올바르지 않습니다.'))
   }
   switch (payload.__typename) {
     case 'TasksSnapshot': {
       if (!Array.isArray(payload.currentTasks)) {
-        return err(relayDecodeFailed('작업 목록 응답에 currentTasks가 없습니다.'))
+        return err(decodeFailed('작업 목록 응답에 currentTasks가 없습니다.'))
       }
       const tasks: KeeperLinkedTasksData['tasks'][number][] = []
       for (const task of payload.currentTasks) {
         if (task == null || typeof task !== 'object') {
-          return err(relayDecodeFailed('작업 항목 형식이 올바르지 않습니다.'))
+          return err(decodeFailed('작업 항목 형식이 올바르지 않습니다.'))
         }
         const lifecycle = mapLinkedTaskLifecycle(task.lifecycle)
-        if (!lifecycle.ok) return err(relayDecodeFailed(lifecycle.error))
+        if (!lifecycle.ok) return err(decodeFailed(lifecycle.error))
         if (lifecycle.value.assignee !== keeper) continue
-        const taskId = asStr(task.taskId)
+        const taskId = asNonEmptyString(task.taskId)
         if (!taskId) continue
         tasks.push({
           id: taskId,
           title: typeof task.title === 'string' ? task.title : '',
           status: lifecycle.value.status,
-          priority: asNum(task.priority) ?? 0,
-          goal_id: asStr(task.goalId),
-          updated_at: asStr(task.lastTransitionAt),
+          priority: asFiniteNumber(task.priority) ?? 0,
+          goal_id: asNonEmptyString(task.goalId),
+          updated_at: asNonEmptyString(task.lastTransitionAt),
         })
       }
       const backlog = payload.backlog
@@ -4295,12 +4247,12 @@ export function decodeKeeperLinkedTasks(
         kind: 'server',
         status: 503,
         code: 'tasks_backlog_unavailable',
-        message: asStr(payload.detail) ?? '작업 백로그를 읽을 수 없습니다.',
+        message: asNonEmptyString(payload.detail) ?? '작업 백로그를 읽을 수 없습니다.',
         retryable: true,
       })
     default: {
       const _: '%other' = payload.__typename
-      return err(relayDecodeFailed(`알 수 없는 TasksResult 분기입니다: ${String(_)}`))
+      return err(decodeFailed(`알 수 없는 TasksResult 분기입니다: ${String(_)}`))
     }
   }
 }
@@ -4327,9 +4279,9 @@ function decodeKeeperOperatorNote(raw: unknown, keeper: string): KeeperOperatorN
     keeper,
     pending: raw.pending,
     text: raw.note.text,
-    created_by: asStr(raw.note.created_by) ?? '',
-    created_at: asNum(raw.note.created_at) ?? 0,
-    consumed_turn: asNum(raw.note.consumed_turn),
+    created_by: asNonEmptyString(raw.note.created_by) ?? '',
+    created_at: asFiniteNumber(raw.note.created_at) ?? 0,
+    consumed_turn: asFiniteNumber(raw.note.consumed_turn),
   }
 }
 
@@ -4371,9 +4323,9 @@ function unixSeconds(value: unknown): number | undefined {
 function decodeKeeperAttachedAccounts(raw: unknown): readonly KeeperAttachedAccount[] {
   if (!Array.isArray(raw)) return []
   return raw.filter(isRecord).flatMap((entry): KeeperAttachedAccount[] => {
-    const account = asStr(entry.account)
+    const account = asNonEmptyString(entry.account)
     if (!account) return []
-    const problem = asStr(entry.problem)
+    const problem = asNonEmptyString(entry.problem)
     const loginEndedAt = unixSeconds(entry.login_ended_at)
     if (problem) return [{ kind: 'unreadable', account, problem, loginEndedAt }]
     return typeof entry.tool_count === 'number' && Number.isInteger(entry.tool_count) && entry.tool_count >= 0
@@ -4385,12 +4337,12 @@ function decodeKeeperAttachedAccounts(raw: unknown): readonly KeeperAttachedAcco
 function decodeSharedLogins(raw: unknown): readonly SharedLogin[] {
   if (!Array.isArray(raw)) return []
   return raw.filter(isRecord).flatMap((entry): SharedLogin[] => {
-    const account = asStr(entry.account)
+    const account = asNonEmptyString(entry.account)
     if (!account) return []
     const loginEndedAt = unixSeconds(entry.login_ended_at)
     return Array.isArray(entry.keepers)
       ? [{ kind: 'known', account, loginEndedAt, keepers: entry.keepers.filter((x): x is string => typeof x === 'string') }]
-      : [{ kind: 'unreadable', account, loginEndedAt, problem: asStr(entry.problem) ?? '쓰는 Keeper를 읽지 못했습니다.' }]
+      : [{ kind: 'unreadable', account, loginEndedAt, problem: asNonEmptyString(entry.problem) ?? '쓰는 Keeper를 읽지 못했습니다.' }]
   })
 }
 
@@ -4399,8 +4351,8 @@ function decodeKeeperAttachedProviders(raw: unknown): readonly KeeperAttachedPro
   return list.filter(isRecord).map((p) => {
     const cb = isRecord(p.callback) ? p.callback : null
     return {
-      provider: asStr(p.provider) ?? '',
-      provider_label: asStr(p.provider_label) ?? asStr(p.provider) ?? '',
+      provider: asNonEmptyString(p.provider) ?? '',
+      provider_label: asNonEmptyString(p.provider_label) ?? asNonEmptyString(p.provider) ?? '',
       keywords: Array.isArray(p.keywords)
         ? p.keywords.filter((x): x is string => typeof x === 'string')
         : undefined,
@@ -4410,21 +4362,21 @@ function decodeKeeperAttachedProviders(raw: unknown): readonly KeeperAttachedPro
         ? p.tools.filter((x): x is string => typeof x === 'string')
         : undefined,
       accounts: decodeKeeperAttachedAccounts(p.accounts),
-      accounts_problem: asStr(p.accounts_problem) ?? undefined,
-      problem: asStr(p.problem) ?? undefined,
-      switch_problem: asStr(p.switch_problem) ?? undefined,
-      callback_url: cb ? (asStr(cb.url) ?? undefined) : undefined,
-      callback_problem: cb ? (asStr(cb.problem) ?? undefined) : undefined,
-      mcp_url: asStr(p.mcp_url) ?? undefined,
+      accounts_problem: asNonEmptyString(p.accounts_problem) ?? undefined,
+      problem: asNonEmptyString(p.problem) ?? undefined,
+      switch_problem: asNonEmptyString(p.switch_problem) ?? undefined,
+      callback_url: cb ? (asNonEmptyString(cb.url) ?? undefined) : undefined,
+      callback_problem: cb ? (asNonEmptyString(cb.problem) ?? undefined) : undefined,
+      mcp_url: asNonEmptyString(p.mcp_url) ?? undefined,
       client_setup: decodeOAuthClientSetup(p.client_setup),
-      client_group: asStr(p.client_group) ?? undefined,
+      client_group: asNonEmptyString(p.client_group) ?? undefined,
       registration_client_names: registrationClientNames(p.registration_client_names),
       several_accounts: p.several_accounts === true,
       login_kept_here: p.login_kept_here === true,
       shared_logins: decodeSharedLogins(p.shared_logins),
-      shared_logins_problem: asStr(p.shared_logins_problem) ?? undefined,
+      shared_logins_problem: asNonEmptyString(p.shared_logins_problem) ?? undefined,
       apps: decodeProviderApps(p.apps),
-      apps_problem: asStr(p.apps_problem) ?? undefined,
+      apps_problem: asNonEmptyString(p.apps_problem) ?? undefined,
     }
   }).filter((p) => p.provider.length > 0)
 }
@@ -4444,7 +4396,7 @@ export function fetchKeeperOAuthAttachedToolsApi(
         return {
           keeper: isRecord(raw) && typeof raw.keeper === 'string' ? raw.keeper : undefined,
           providers: decodeKeeperAttachedProviders(raw),
-          callbackUrl: callback ? asStr(callback.url) : null,
+          callbackUrl: callback ? asNonEmptyString(callback.url) : null,
         }
       },
     },

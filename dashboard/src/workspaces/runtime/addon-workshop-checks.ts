@@ -2,7 +2,6 @@ import { useId, useLayoutEffect, useState } from 'react'
 import { authSession, canManageWorkspaceContent } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
-import { isJsonRecord } from '../../lib/wire-decode'
 import { callOperator, currentAdmin } from './addon-operator'
 import {
   buildModelIdentityIndex, buildModelLabelIndex, type ModelIdentityIndex, type ModelLabelIndex,
@@ -17,6 +16,7 @@ import {
   RUNTIME_RESOLVED_TTL_MS, type RuntimeResolvedPayload,
 } from './types'
 import './addon-workshop-checks.css'
+import { isRecord } from '../../lib/type-guards'
 
 interface Props {
   readonly target: QuestionTarget
@@ -55,7 +55,7 @@ async function load(
       reason,
     }),
   ])
-  if (!response || !isJsonRecord(response.result)) return 'unavailable'
+  if (!response || !isRecord(response.result)) return 'unavailable'
   if (response.status === 'failed_before_effect') {
     if (response.result.code === 'stale_checks') return 'stale'
     if (response.result.code === 'checks_too_large') return 'large'

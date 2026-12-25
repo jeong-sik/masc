@@ -8,11 +8,11 @@ import { apiGet, apiMutate } from '../../core/transport'
 import { formatTimeHms } from '../../lib/format-time'
 import { isObserverInstance, OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
 import { isSseResponse, readSse, scheduleSseRetry } from '../../lib/sse-reader'
-import { isJsonRecord } from '../../lib/wire-decode'
 import {
   decodeActionFeed, decodeMachineSound, decodeSeat, isSeatChange, readWav, screenFit, seatLine, SHOWN_ACTIONS,
   wavChannel, type ActionFeed, type MachineSound, type Seat, type WavClip,
 } from './machine-spectator-facts'
+import { isRecord } from '../../lib/type-guards'
 
 export const machineStreamSources = [
   { id: 'dos', label: 'DOS', addonId: 'dos-machine', captureKind: 'dos_capture' },
@@ -32,13 +32,13 @@ type Frame =
 
 // A frame event names the screen's PNG blob and size; it carries no pixels.
 function decodeFrame(value: unknown, source: MachineStreamSource): Frame {
-  if (isJsonRecord(value) && value.source_kind === source.captureKind) {
+  if (isRecord(value) && value.source_kind === source.captureKind) {
     // The feed outlives an eject, so the watcher still sees who ejected.
     if (value.state === 'no_machine') return { kind: value.state, feed: decodeActionFeed(value.activity) }
     const { state, change_count: count, incarnation, screen } = value
     if (state === 'changed' && typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
-      && typeof incarnation === 'string' && incarnation.length > 0 && isJsonRecord(screen)
-      && screen.format === 'png' && isJsonRecord(screen.png)) {
+      && typeof incarnation === 'string' && incarnation.length > 0 && isRecord(screen)
+      && screen.format === 'png' && isRecord(screen.png)) {
       return {
         kind: state, feed: decodeActionFeed(value.activity), mark: { count, incarnation },
         sound: decodeMachineSound(value.sound),

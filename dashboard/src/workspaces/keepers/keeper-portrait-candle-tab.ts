@@ -28,12 +28,7 @@ import { kSigil } from '../../components/keeper-badge'
 import { ShopkeeperPortrait } from './shopkeeper-receipts'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import {
-  buildPortraitPreviewUrl,
-  fetchKeeperCandleLedgerApi,
-  fetchKeeperItemsApi,
-  formatCandleMilli,
-} from './keepers-api'
+import { buildPortraitPreviewUrl, fetchKeeperCandleLedgerApi, fetchKeeperItemsApi } from './keepers-api'
 import type {
   CandleLedgerEventRow,
   KeeperCandleLedgerData,
@@ -41,6 +36,7 @@ import type {
   KeeperRosterItem,
   PortraitSlot,
 } from './types'
+import { formatMilliCandleObserved } from '../../api/keeper-diagnostics'
 
 export interface KeeperPortraitCandleTabProps {
   /** The address the Keepers screen is drawn for. */
@@ -192,9 +188,9 @@ function Wardrobe({ route, keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleT
     { id: 'at', header: 'Time', accessor: (r) => r.at_rfc3339 || String(r.at_unix) },
   ], [])
 
-  const balanceDisplay = formatObserved(formatCandleMilli(wallet?.balance_milli ?? ledger?.balance?.balance_milli))
+  const balanceDisplay = formatObserved(formatMilliCandleObserved(wallet?.balance_milli ?? ledger?.balance?.balance_milli))
   const decayedDisplay = ledger?.balance
-    ? formatObserved(formatCandleMilli(ledger.balance.decayed_milli))
+    ? formatObserved(formatMilliCandleObserved(ledger.balance.decayed_milli))
     : '없음'
 
   const giftLink = route.workspace === 'keepers' && route.entityId === keeper.name
@@ -352,7 +348,7 @@ function Wardrobe({ route, keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleT
               <div className="kp-kv-box">
                 <span className="kp-kv-k">전체 유통량</span>
                 <span className="kp-kv-v">
-                  ${ledger?.supply ? `${formatObserved(formatCandleMilli(ledger.supply.circulating_milli))} C` : '미확인'}
+                  ${ledger?.supply ? `${formatObserved(formatMilliCandleObserved(ledger.supply.circulating_milli))} C` : '미확인'}
                 </span>
               </div>
               <div className="kp-kv-box">
@@ -385,14 +381,14 @@ function Wardrobe({ route, keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleT
                       ? price - BigInt(wallet.balance_milli) : null
                     const worn = equipped?.[cat.slot] === cat.id
                     const have = wallet.owned_items.includes(cat.id)
-                    const priceText = price === null ? '가격 미설정' : price === 0n ? '무료' : `${formatObserved(formatCandleMilli(cat.price_milli))} C`
+                    const priceText = price === null ? '가격 미설정' : price === 0n ? '무료' : `${formatObserved(formatMilliCandleObserved(cat.price_milli))} C`
                     return html`
                       <div key=${cat.id} className="kp-field-row">
                         <div>
                           <div className="kp-roster-name">${PORTRAIT_ITEM_LABELS[cat.id]}</div>
                           <div className="kp-roster-sub">${SLOT_NAMES[cat.slot]} · ${priceText}
                             ${have ? ' · 보유' : shortfall !== null && shortfall > 0n
-                              ? ` · ${formatObserved(formatCandleMilli(shortfall.toString()))} C 부족` : shortfall !== null ? ' · 구매 가능' : ''}
+                              ? ` · ${formatObserved(formatMilliCandleObserved(shortfall.toString()))} C 부족` : shortfall !== null ? ' · 구매 가능' : ''}
                             ${worn ? ' · 착용 중' : ''}
                           </div>
                         </div>

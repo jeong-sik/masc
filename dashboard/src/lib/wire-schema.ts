@@ -2,6 +2,7 @@
 // Replaces `effect/Schema` with strict excess-property checking and structured path issues.
 
 import { Either, Option, ok, err, type Result } from './result'
+import { isRecord } from './type-guards'
 
 export interface SchemaIssue {
   readonly path: ReadonlyArray<PropertyKey>
@@ -88,10 +89,6 @@ function makeSchema<A>(
     },
   }
   return schema
-}
-
-function isPlainRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
 // Preserve optionality cleanly for Option-returning optionalWith fields
@@ -235,7 +232,7 @@ export const Schema = {
 
   Record<K extends string, V>(spec: { readonly key: WireSchema<K>; readonly value: WireSchema<V> }): WireSchema<Readonly<Record<K, V>>> {
     return makeSchema((input, path, opts) => {
-      if (!isPlainRecord(input)) return iErr(path, 'Expected an object')
+      if (!isRecord(input)) return iErr(path, 'Expected an object')
       const out: Record<string, V> = {}
       const issues: SchemaIssue[] = []
       for (const [k, v] of Object.entries(input)) {
@@ -304,7 +301,7 @@ export const Schema = {
     const fieldKeys = Object.keys(fields)
     const allowed = new Set(fieldKeys)
     return makeSchema((input, path, opts) => {
-      if (!isPlainRecord(input)) return iErr(path, 'Expected an object')
+      if (!isRecord(input)) return iErr(path, 'Expected an object')
       const out: Record<string, unknown> = {}
       const issues: SchemaIssue[] = []
 

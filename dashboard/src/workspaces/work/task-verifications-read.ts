@@ -9,12 +9,9 @@ import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import type { ReviewObservation } from '../../lib/review-observation'
 import type { VerificationCoverage } from '../../lib/verification-coverage'
-import {
-  asNonEmptyString,
-  asString,
-  type VerificationLines,
-  type VerificationRequestItem,
-} from './types'
+import { type VerificationLines, type VerificationRequestItem } from './types'
+import { asCount, asNonEmptyString, asString } from '../../lib/json-coerce'
+import { decodeFailed } from '../../core/transport'
 
 export interface TaskVerificationReport {
   readonly rows: readonly VerificationRequestItem[]
@@ -62,10 +59,6 @@ export type RelayTaskVerificationReview =
 
 function isStringArray(v: unknown): v is readonly string[] {
   return Array.isArray(v) && v.every((item) => typeof item === 'string')
-}
-
-function safeNonNegInt(v: unknown): number | null {
-  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null
 }
 
 function decodeVerificationLines(
@@ -164,9 +157,9 @@ function mapVerificationCoverage(vr: RelayTaskVerificationResult): VerificationC
   return {
     backlogError: asNonEmptyString(vr.backlogError),
     backlogRecovery: asNonEmptyString(vr.backlogRecovery),
-    unreadableTotal: safeNonNegInt(vr.unreadableTotal),
-    unresolvedTotal: safeNonNegInt(vr.awaitingUnresolvedTotal),
-    total: safeNonNegInt(vr.total),
+    unreadableTotal: asCount(vr.unreadableTotal),
+    unresolvedTotal: asCount(vr.awaitingUnresolvedTotal),
+    total: asCount(vr.total),
     truncated: vr.truncated === true,
   }
 }
@@ -177,13 +170,7 @@ export function mapTaskVerificationsResponse(
 ): Result<TaskVerificationReport, ApiError> {
   const vr = data?.verificationRequests
   if (!vr || typeof vr !== 'object' || !Array.isArray(vr.requests as unknown)) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'decode_failed',
-      message: '응답에 검증 이력이 없습니다',
-      retryable: false,
-    })
+    return err(decodeFailed('응답에 검증 이력이 없습니다'))
   }
   const rows: VerificationRequestItem[] = []
   for (const row of vr.requests) {

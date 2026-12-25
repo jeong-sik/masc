@@ -2,7 +2,8 @@
 
 import { decodeRequestObservations, type RequestObservation } from './request-observation'
 import { get, type AbortableRequestOptions } from './core'
-import { isRecord, asBoolean, asNumber } from '../components/common/normalize'
+import { asBoolean, asNumber } from '../lib/json-coerce'
+import { isRecord } from '../lib/type-guards'
 import { type TelemetryFreshnessMetadata } from './dashboard-shared'
 
 /** `Prompt_block_id.to_string` (lib/types/prompt_block_id.ml), in declaration order. Turn records and

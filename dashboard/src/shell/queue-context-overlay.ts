@@ -42,6 +42,7 @@ import { ROUTE } from '../routes/paths'
 import { menuPath, openScreenLabel } from '../routes/screen-name'
 import type { ScheduleRow } from '../workspaces/work/schedule-observation'
 import { fetchScheduledAutomationPage } from '../workspaces/work/schedule-relay'
+import { asFiniteNumber } from '../lib/json-coerce'
 
 interface ShellQueueSummary {
   readonly keepers: number | null
@@ -83,10 +84,6 @@ interface QuickPeekScheduleState {
   readonly error: string | null
 }
 
-function asNumberOrNull(v: unknown): number | null {
-  return typeof v === 'number' && Number.isFinite(v) ? v : null
-}
-
 const queueContextOverlayShellQuery = graphql`
   query QueueContextOverlayShellQuery {
     dashboardShell {
@@ -110,9 +107,9 @@ async function fetchQueueContextShellSummary(
   if (!res.ok) return res
   const counts = res.value.dashboardShell?.counts
   return ok({
-    keepers: asNumberOrNull(counts?.keepers),
-    tasks: asNumberOrNull(counts?.tasks),
-    agents: asNumberOrNull(counts?.agents),
+    keepers: asFiniteNumber(counts?.keepers),
+    tasks: asFiniteNumber(counts?.tasks),
+    agents: asFiniteNumber(counts?.agents),
     pendingApprovals: pendingApprovals.peek().length,
     pendingAsks: pendingAsks.peek().length,
   })

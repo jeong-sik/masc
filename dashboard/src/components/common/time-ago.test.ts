@@ -2,14 +2,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render } from '@testing-library/react'
 import { html } from '../../lib/html'
-import {
-  TimeAgo,
-  toMs,
-  toIsoDatetime,
-  toAccessibleLabel,
-  pickDisplayText,
-  toHumanTooltip,
-} from './time-ago'
+import { TimeAgo, toMs, toIsoDatetime, pickDisplayText, toHumanTooltip } from './time-ago'
 
 const flushUi = async () => {
   for (let i = 0; i < 4; i++) await Promise.resolve()
@@ -49,7 +42,7 @@ describe('toIsoDatetime', () => {
 describe('toAccessibleLabel', () => {
   it('contains both a relative and absolute portion', () => {
     const recent = Date.now() - 60_000 // 1 minute ago
-    const label = toAccessibleLabel(recent)
+    const label = toHumanTooltip(recent)
     // Relative part should mention "분 전" (minutes ago in ko)
     expect(label).toMatch(/분 전|초 전/)
     // Absolute part is in parens
@@ -187,14 +180,6 @@ describe('TimeAgo component', () => {
 })
 
 describe('toHumanTooltip (pure)', () => {
-  it('matches the aria-label shape (relative + absolute) for hover/SR parity', () => {
-    // The tooltip and the aria-label must tell the same story — a
-    // mouse user hovering and a screen-reader user arrowing should
-    // both get \"2분 전 (04. 17. 18:30)\", not two different strings.
-    const t = '2026-04-18T00:01:00.000Z'
-    expect(toHumanTooltip(t)).toBe(toAccessibleLabel(t))
-  })
-
   it('is NOT the raw ISO string (GitHub/Linear pattern: humans get ko-KR, dev tools get ISO via datetime attr)', () => {
     // Regression guard: a well-meaning refactor might "simplify" by
     // passing the ISO to both datetime= and title=, regressing the
@@ -246,7 +231,7 @@ describe('<TimeAgo/> title attribute (integration)', () => {
     expect(toIsoDatetime(Number.NaN)).toBe('')
     expect(toIsoDatetime(Number.POSITIVE_INFINITY)).toBe('')
     expect(pickDisplayText('not-a-date', 'both')).toBe('—')
-    expect(toAccessibleLabel('not-a-date')).toBe('—')
+    expect(toHumanTooltip('not-a-date')).toBe('—')
     render(html`<${TimeAgo} timestamp=${'not-a-date'} />`, { container })
     const el = container.querySelector('time')
     expect(el).toBeTruthy()

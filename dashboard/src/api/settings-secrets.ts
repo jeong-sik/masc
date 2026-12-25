@@ -4,7 +4,7 @@
  */
 
 import { apiMutate, apiReadOnce } from '../core/transport'
-import { isRecord } from '../components/common/normalize'
+import { isRecord } from '../lib/type-guards'
 import { decodeList, decodeOutcome, decodeText, type Outcome } from './settings-transfer'
 
 export const SECRET_GROUPS = ['keeper_values', 'provider_keys', 'connector_tokens'] as const

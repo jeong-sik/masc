@@ -1,4 +1,6 @@
 import { del, post } from './core'
+import { isRecord } from '../lib/type-guards'
+import { asFiniteNumber } from '../lib/json-coerce'
 
 export type RepoStatus = 'active' | 'paused' | 'cloning' | 'error' | 'unknown'
 
@@ -126,24 +128,16 @@ export function repositoryRows(raw: unknown): unknown[] {
   return []
 }
 
-function isRecord(raw: unknown): raw is Record<string, unknown> {
-  return raw !== null && typeof raw === 'object' && !Array.isArray(raw)
-}
-
-function finiteNumber(raw: unknown): number | null {
-  return typeof raw === 'number' && Number.isFinite(raw) ? raw : null
-}
-
 export function normalizeRepositoryGitStatus(raw: unknown): RepositoryGitStatus | null {
   if (!isRecord(raw)) return null
   const source = typeof raw.source === 'string' ? raw.source : ''
   const state = typeof raw.state === 'string' ? raw.state : ''
   if (state === 'available') {
-    const changed_files = finiteNumber(raw.changed_files)
-    const staged_files = finiteNumber(raw.staged_files)
-    const unstaged_files = finiteNumber(raw.unstaged_files)
-    const untracked_files = finiteNumber(raw.untracked_files)
-    const conflicted_files = finiteNumber(raw.conflicted_files)
+    const changed_files = asFiniteNumber(raw.changed_files)
+    const staged_files = asFiniteNumber(raw.staged_files)
+    const unstaged_files = asFiniteNumber(raw.unstaged_files)
+    const untracked_files = asFiniteNumber(raw.untracked_files)
+    const conflicted_files = asFiniteNumber(raw.conflicted_files)
     if (
       typeof raw.dirty === 'boolean'
       && changed_files !== null

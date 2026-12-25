@@ -51,6 +51,8 @@ import type { ReviewObservation } from '../lib/review-observation'
 import { KEEPER_ANSWER_LOCKED } from '../lib/gate-approval-labels'
 import type { WorkspaceInspectPayload } from '../workspaces/types'
 import { clearShellNotifications } from './notifications/store'
+import { isRecord } from '../lib/type-guards'
+import { asFiniteNumber, asNonEmptyString } from '../lib/json-coerce'
 
 const shellAwaitingGoalFragment = graphql`
   fragment ShellAwaitingGoal_goal on Goal @inline {
@@ -534,10 +536,6 @@ export interface DiskPressureSummary {
   readonly detail: string
 }
 
-function asFiniteNumber(v: unknown): number | null {
-  return typeof v === 'number' && Number.isFinite(v) ? v : null
-}
-
 export function decodeDiskObservation(raw: unknown): HostDiskObservation | null {
   if (!isRecord(raw)) return null
   const fsRaw = isRecord(raw.filesystem) ? raw.filesystem : null
@@ -913,14 +911,6 @@ function clearBuildConnectionInfo(): void {
   buildConnectionProbe?.abort()
   buildConnectionProbe = null
   buildConnectionInfo.value = { ...UNCHECKED_BUILD_CONNECTION_INFO }
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
-}
-
-function asNonEmptyString(v: unknown): string | null {
-  return typeof v === 'string' && v.trim().length > 0 ? v.trim() : null
 }
 
 interface ParsedHealthRecord {

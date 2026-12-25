@@ -7,6 +7,7 @@ import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import { fetchRelaySnapshot } from '../core/relay-environment'
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
+import { decodeFailed } from '../core/transport'
 
 const keeperRosterNamesQuery = graphql`
   query KeeperRosterNamesQuery($withOwnership: Boolean!) {
@@ -37,13 +38,7 @@ export function mapRelayKeeperRosterNames(
   page: KeeperRosterNamesQuery$data['keepers'] | null | undefined,
 ): Result<readonly string[], ApiError> {
   if (!page || !Array.isArray(page.members as unknown)) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'invalid_keeper_roster',
-      message: 'Query.keepers 응답 형식이 잘못되었습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('Query.keepers 응답 형식이 잘못되었습니다.', 'invalid_keeper_roster'))
   }
   return ok(page.members.map(keeper => keeper.name))
 }

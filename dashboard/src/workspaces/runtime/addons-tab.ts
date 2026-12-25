@@ -43,11 +43,7 @@ import {
 import { followReads, noticeNamesFor } from '../../core/observer-notice'
 import { MasterDetail, RefreshButton, StructuredPayloadView, VirtualList } from '../../components/primitives'
 import type { VirtualListHandle } from '../../components/primitives/virtual-list'
-import {
-  expectOptionalRecordArrayField,
-  expectWireRecord,
-  isJsonRecord,
-} from '../../lib/wire-decode'
+import { expectOptionalRecordArrayField, expectWireRecord } from '../../lib/wire-decode'
 import { pushShellToast } from '../../shell/shell-state'
 import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, type PackagePreview } from './addon-attach'
 import { decodeDeclarationReceipt, type DeclarationReceipt } from './addon-declaration'
@@ -136,6 +132,7 @@ import { isServingWorker, KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY,
 import { EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskAnswers, type AskDraft } from '../work/ask-question-editor'
 import { installationAddressOf, readLaneAddons } from './addon-address'
 import { ADDON_SETTINGS_VIEW, addonSettingsPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
+import { isRecord } from '../../lib/type-guards'
 
 const AddonRolePatch = lazy(async () => ({ default: (await import('./addon-role-panel')).AddonRolePatch }))
 
@@ -1229,7 +1226,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // While viewing a browser, keep the shared cache invalidated, and read those
   // rows when selected. New workers, lifecycle changes and asks still refresh.
   const needsRackRead = useEffectEvent((data: unknown) => {
-    if (rackError || browser === null || !isJsonRecord(data) || data.type !== 'workspace_dataset_changed'
+    if (rackError || browser === null || !isRecord(data) || data.type !== 'workspace_dataset_changed'
       || data.dataset !== 'lane_addons' || typeof data.instance_id !== 'string') return true
     const changed = modules.find((item) => item.instance?.instance_id === data.instance_id)
     return changed === undefined || !isRunning(changed) || changed.browser !== null

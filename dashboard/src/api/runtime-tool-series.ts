@@ -7,6 +7,7 @@ import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
 import { matchesToolSeries, toolSeriesWindow, type ToolMetricsSeriesPayload, type ToolSeriesWindow } from '../lib/tool-series'
 import { readToolSeriesStat } from './tool-series-stat'
+import { decodeFailed } from '../core/transport'
 
 const query = graphql`
   query RuntimeToolSeriesQuery($bucket: ToolSeriesWidth!, $sinceHours: Int!, $utcOffsetMin: Int!) {
@@ -23,13 +24,7 @@ function project(
   request: ToolSeriesWindow,
   data: RuntimeToolSeriesQuery$data['toolSeries'],
 ): Result<ToolMetricsSeriesPayload, ApiError> {
-  const invalid = () => err({
-    kind: 'decode' as const,
-    status: 200,
-    code: 'invalid_tool_series',
-    message: '도구 시계열의 조회 기간, 집계 또는 구간별 호출 수가 맞지 않습니다.',
-    retryable: false,
-  })
+  const invalid = () => err(decodeFailed('도구 시계열의 조회 기간, 집계 또는 구간별 호출 수가 맞지 않습니다.', 'invalid_tool_series'))
   if (!data?.total || !Array.isArray(data.buckets)) return invalid()
   const total = readToolSeriesStat(data.total)
   if (!total) return invalid()

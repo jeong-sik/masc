@@ -1,7 +1,7 @@
 import type { KeeperToolApprovalRow } from '../../api/keeper-tool-approvals'
 import type { DashboardGateResponse, KeeperApprovalQueueItem, KeeperResolvedApprovalItem } from '../../types/gate'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
-import { isRecord } from '../../lib/type-guards'
+import { isNonBlank, isRecord } from '../../lib/type-guards'
 import type { InputRequest } from './connector-input'
 import type { TimelineAsk } from './connector-questions'
 import { calendarDay, normalizeActivity } from './connector-timeline-model'
@@ -64,12 +64,8 @@ function row(source: DecisionSource, decision: Decision, keeper: string, request
   }
 }
 
-function named(s: unknown): s is string {
-  return typeof s === 'string' && s.trim() !== ''
-}
-
 function unique(ids: readonly string[]) {
-  return ids.every(named) && new Set(ids).size === ids.length
+  return ids.every(isNonBlank) && new Set(ids).size === ids.length
 }
 
 export function inputRow(item: InputRequest): TimelineDecision {
@@ -79,12 +75,12 @@ export function inputRow(item: InputRequest): TimelineDecision {
 }
 
 export function askRow(ask: TimelineAsk): TimelineDecision | null {
-  if (!named(ask.keeperName) || !named(ask.askId) || !Number.isFinite(ask.askedAt)
+  if (!isNonBlank(ask.keeperName) || !isNonBlank(ask.askId) || !Number.isFinite(ask.askedAt)
     || !ask.questions?.length || !unique(ask.questions.map(q => q.questionId))
-    || !ask.questions.every(q => named(q.header) && named(q.prompt)
+    || !ask.questions.every(q => isNonBlank(q.header) && isNonBlank(q.prompt)
       && (q.mode === 'SINGLE' || q.mode === 'MULTI') && typeof q.freeText?.allowed === 'boolean'
       && Array.isArray(q.choices) && unique(q.choices.map(c => c.choiceId))
-      && q.choices.every(c => named(c.label)) && (q.freeText.allowed || q.choices.length > 0))) return null
+      && q.choices.every(c => isNonBlank(c.label)) && (q.freeText.allowed || q.choices.length > 0))) return null
   const askEvent = (ts: number, outcome: TimelineDecision['outcome']) =>
     row('asks', { kind: 'ask', item: ask }, ask.keeperName, ask.askId, ts, ask.questions[0]!.header,
       outcome, { task: ask.taskId, goal: ask.goalId }, ['질문', ask.context,
@@ -102,8 +98,8 @@ export function askRow(ask: TimelineAsk): TimelineDecision | null {
 }
 
 export function approvalRow(item: KeeperToolApprovalRow): TimelineDecision | null {
-  if (!named(item.keeper) || !named(item.approvalId) || !named(item.toolCallId)
-    || !named(item.tool) || !Number.isFinite(item.askedAt) || typeof item.args !== 'string'
+  if (!isNonBlank(item.keeper) || !isNonBlank(item.approvalId) || !isNonBlank(item.toolCallId)
+    || !isNonBlank(item.tool) || !Number.isFinite(item.askedAt) || typeof item.args !== 'string'
     || typeof item.question !== 'string') return null
   return row('approvals', { kind: 'approval', item }, item.keeper, item.approvalId, item.askedAt,
     item.tool, 'waiting', null, [item.question, item.because])
@@ -129,11 +125,11 @@ export function settlementPage(raw: unknown, readers: ReadonlySet<string>, befor
   const seen = new Set<string>()
   // Server visibility may exceed the mounted roster. Keep the server's
   // cursor above, but do not flag intentionally excluded rows as invalid.
-  const visible = raw.entries.filter(entry => !isRecord(entry) || !named(entry.keeper) || readers.has(entry.keeper))
+  const visible = raw.entries.filter(entry => !isRecord(entry) || !isNonBlank(entry.keeper) || readers.has(entry.keeper))
   const rows = visible.map((entry): TimelineDecision | null => {
-    if (!isRecord(entry) || !named(entry.id) || !/^[a-f0-9]{64}$/.test(entry.id)
-      || entry.id === before || seen.has(entry.id) || !named(entry.keeper)
-      || !named(entry.approval_id) || !named(entry.tool) || !named(entry.outcome)
+    if (!isRecord(entry) || !isNonBlank(entry.id) || !/^[a-f0-9]{64}$/.test(entry.id)
+      || entry.id === before || seen.has(entry.id) || !isNonBlank(entry.keeper)
+      || !isNonBlank(entry.approval_id) || !isNonBlank(entry.tool) || !isNonBlank(entry.outcome)
       || !Object.hasOwn(settlementLabels, entry.outcome)
       || ![entry.asked_at, entry.ts].every(ts => typeof ts === 'number' && ts > 0 && Number.isFinite(new Date(ts * 1000).getTime()))) return null
     seen.add(entry.id)
@@ -192,10 +188,10 @@ const gateOriginals = (raw: unknown, violations?: readonly { index: number }[]) 
 // identities from a truncated preview, a nested argument or the prompt.
 function identityOperations(raw: unknown) {
   const label = (s: unknown): s is string =>
-    named(s) && !/[^A-Za-z0-9_.-]/u.test(s) && !isSecretJsonValue(s)
+    isNonBlank(s) && !/[^A-Za-z0-9_.-]/u.test(s) && !isSecretJsonValue(s)
   const indexed = new Map<string, IdentityOperation | undefined>()
   if (Array.isArray(raw)) for (const record of raw) {
-    if (!isRecord(record) || !named(record.keeper) || !named(record.approval_id)) continue
+    if (!isRecord(record) || !isNonBlank(record.keeper) || !isNonBlank(record.approval_id)) continue
     const key = JSON.stringify([record.keeper, record.approval_id])
     indexed.set(key, indexed.has(key) || !label(record.provider_id) || !label(record.remote_name)
       ? undefined : { provider: record.provider_id, name: record.remote_name })

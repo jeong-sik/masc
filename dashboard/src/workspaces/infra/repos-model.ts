@@ -115,14 +115,6 @@ export function lastSyncFact(clock: RepoSyncClock, nowSec: number): Fact {
 
 // ── Shared by the tab's decoders and wordings ───────────────────────────
 
-export function isRecord(raw: unknown): raw is Record<string, unknown> {
-  return raw !== null && typeof raw === 'object' && !Array.isArray(raw)
-}
-
-export function count(raw: unknown): number | null {
-  return typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0 ? raw : null
-}
-
 const NUMBER_KO = new Intl.NumberFormat('ko-KR')
 
 export function formatCount(value: number): string {

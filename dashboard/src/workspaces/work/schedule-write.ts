@@ -8,7 +8,8 @@ import { apiMutate } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { scheduleCancelFailure } from './schedule-cancel-failure'
 import type { ScheduleRow } from './schedule-observation'
-import { asNonEmptyString, isRecord } from './types'
+import { isRecord } from '../../lib/type-guards'
+import { asNonEmptyString } from '../../lib/json-coerce'
 
 export type ScheduleWriteKind = 'create' | 'edit' | 'cancel'
 

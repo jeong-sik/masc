@@ -18,6 +18,7 @@ import { parseToolBlobMarker } from '../../lib/tool-blob-marker'
 import { ROUTE_LIMIT_LABEL } from './turn-context'
 import { TURN_ACTIVITY_COPY } from '../../lib/copy'
 import type { ChatToolBlock, ChatTranscriptEntry, TurnActivity } from './types'
+import { asNonEmptyString } from '../../lib/json-coerce'
 
 export type ThinkingViewMode = 'hidden' | 'collapsed' | 'expanded'
 export type ToolsViewMode = 'hidden' | 'summary' | 'full'
@@ -792,10 +793,6 @@ export interface DelegateCardInfo {
   readonly targetTurnAgeSec: number | null
 }
 
-function asNonBlankStr(v: unknown): string | null {
-  return typeof v === 'string' && v.trim().length > 0 ? v.trim() : null
-}
-
 /**
  * Extracts structured Keeper Delegate fields from `masc_keeper_delegate*` tool
  * calls (including `masc_keeper_delegate_status_many` `operations` batches) so
@@ -817,10 +814,10 @@ export function extractDelegateCardInfo(tb: ChatToolBlock): DelegateCardInfo | n
     if (!obj) return null
     if (typeof obj.target === 'object' && obj.target !== null && !Array.isArray(obj.target)) {
       const t = obj.target as Record<string, unknown>
-      const name = asNonBlankStr(t.name)
+      const name = asNonEmptyString(t.name)
       if (name) return name
     }
-    return asNonBlankStr(obj.target) ?? asNonBlankStr(obj.keeper_name) ?? asNonBlankStr(obj.delegate)
+    return asNonEmptyString(obj.target) ?? asNonEmptyString(obj.keeper_name) ?? asNonEmptyString(obj.delegate)
   }
 
   const targetSet = new Set<string>()
@@ -842,7 +839,7 @@ export function extractDelegateCardInfo(tb: ChatToolBlock): DelegateCardInfo | n
       const t = extractTarget(rec)
       if (t) targetSet.add(t)
       if (!firstBatchOpId) {
-        firstBatchOpId = asNonBlankStr(rec.operation_id) ?? asNonBlankStr(rec.request_id)
+        firstBatchOpId = asNonEmptyString(rec.operation_id) ?? asNonEmptyString(rec.request_id)
       }
     }
   }
@@ -850,18 +847,18 @@ export function extractDelegateCardInfo(tb: ChatToolBlock): DelegateCardInfo | n
   const targetKeepers = Array.from(targetSet)
   const targetKeeper = targetKeepers[0] ?? null
   const prompt =
-    (argsObj ? (asNonBlankStr(argsObj.prompt) ?? asNonBlankStr(argsObj.message)) : null)
-    ?? (resObj ? asNonBlankStr(resObj.prompt) : null)
+    (argsObj ? (asNonEmptyString(argsObj.prompt) ?? asNonEmptyString(argsObj.message)) : null)
+    ?? (resObj ? asNonEmptyString(resObj.prompt) : null)
   const operationId =
-    (argsObj ? (asNonBlankStr(argsObj.operation_id) ?? asNonBlankStr(argsObj.request_id)) : null)
-    ?? (resObj ? (asNonBlankStr(resObj.operation_id) ?? asNonBlankStr(resObj.request_id)) : null)
+    (argsObj ? (asNonEmptyString(argsObj.operation_id) ?? asNonEmptyString(argsObj.request_id)) : null)
+    ?? (resObj ? (asNonEmptyString(resObj.operation_id) ?? asNonEmptyString(resObj.request_id)) : null)
     ?? firstBatchOpId
   if (operationCount === 0 && operationId) operationCount = 1
   const artifactCount =
     argsObj && Array.isArray(argsObj.artifacts) ? argsObj.artifacts.length : 0
   const delegateState =
-    (resObj ? (asNonBlankStr(resObj.state) ?? asNonBlankStr(resObj.status)) : null)
-    ?? (argsObj ? asNonBlankStr(argsObj.state) : null)
+    (resObj ? (asNonEmptyString(resObj.state) ?? asNonEmptyString(resObj.status)) : null)
+    ?? (argsObj ? asNonEmptyString(argsObj.state) : null)
   const targetTurnAgeSec =
     resObj && typeof resObj.target_turn_age_s === 'number' && Number.isFinite(resObj.target_turn_age_s)
       ? Math.max(0, Math.round(resObj.target_turn_age_s))

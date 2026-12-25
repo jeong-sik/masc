@@ -21,6 +21,7 @@ import {
 import './slack-guests-card.css'
 import { slackGuestStatus } from './slack-guests-status'
 import { SLACK_GUEST_WORDS as words, slackGuestFailureWords, guestChangeFailure, type SlackGuestAct } from './slack-guests-words'
+import { isMoot } from '../../core/transport'
 
 export interface SlackGuestsCardProps {
   readonly keeperName: string
@@ -42,11 +43,6 @@ type Busy =
   | { readonly kind: 'taking-owner-code' }
   | { readonly kind: 'registering' }
   | Removal
-
-/** An answer that a newer read or another session made moot: nothing to tell the person. */
-function isMoot(error: ApiError): boolean {
-  return error.kind === 'aborted' || error.kind === 'epoch_stale'
-}
 
 const invitationReference = (id: string) => html`
   <div className="kp-wrap-text">${words.invitationId} <span className="mono">${id}</span></div>

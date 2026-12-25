@@ -1,4 +1,4 @@
-import { isRecord } from '../../components/common/normalize'
+import { isRecord } from '../../lib/type-guards'
 import { placeWorldTerritories } from './memory-dependency-layout'
 import {
   matchesWorldAtlasEndpoints, prepareWorldAtlasTopology, prepareWorldRelationGraph, worldAtlasClaimTitle, worldAtlasGraphNode, worldAtlasSubtitle,

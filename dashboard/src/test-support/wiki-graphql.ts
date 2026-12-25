@@ -1,8 +1,6 @@
-type Fixture = Record<string, unknown>
+import { isRecord } from '../lib/type-guards'
 
-function isRecord(value: unknown): value is Fixture {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
+type Fixture = Record<string, unknown>
 
 function pageNode(input: Fixture): Fixture {
   const {

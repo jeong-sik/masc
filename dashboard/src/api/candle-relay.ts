@@ -45,8 +45,6 @@ import type {
 } from '../workspaces/keepers/types'
 import type { PulseCandleDigest } from '../workspaces/pulse/types'
 import {
-  asNonEmptyString,
-  isRecord,
   parseCandleMilli,
   type CandleBalanceRow as WorkCandleBalanceRow,
   type CandleDiagnosticItem,
@@ -54,6 +52,9 @@ import {
   type CandleLedgerData,
 } from '../workspaces/work/types'
 import { formatMilliCandleObserved } from './keeper-diagnostics'
+import { isRecord } from '../lib/type-guards'
+import { asNonEmptyString } from '../lib/json-coerce'
+import { decodeFailed } from '../core/transport'
 
 const candleTabLedgerQuery = graphql`
   query CandleTabLedgerQuery($limit: Int) {
@@ -250,16 +251,6 @@ const keeperCandleLedgerQuery = graphql`
     }
   }
 `
-
-function decodeError(code: string, message: string): ApiError {
-  return {
-    kind: 'decode',
-    status: 200,
-    code,
-    message,
-    retryable: false,
-  }
-}
 
 function ledgerUnavailableError(reason: string): ApiError {
   return {
@@ -532,19 +523,19 @@ export function mapRelayCandleTabLedger(
     case 'CandleLedgerReady': {
       const ledgerState = mapLedgerState(result.ledgerState)
       if (!ledgerState) {
-        return err(decodeError('candle_decode_error', `알 수 없는 ledgerState: ${String(result.ledgerState)}`))
+        return err(decodeFailed(`알 수 없는 ledgerState: ${String(result.ledgerState)}`, 'candle_decode_error'))
       }
       const configuration = mapConfigurationState(result.policy.configuration)
       if (!configuration) {
-        return err(decodeError('candle_decode_error', `알 수 없는 policy.configuration: ${String(result.policy.configuration)}`))
+        return err(decodeFailed(`알 수 없는 policy.configuration: ${String(result.policy.configuration)}`, 'candle_decode_error'))
       }
       const pricingMode = mapPricingMode(result.policy.pricingMode)
       if (!pricingMode) {
-        return err(decodeError('candle_decode_error', `알 수 없는 policy.pricingMode: ${String(result.policy.pricingMode)}`))
+        return err(decodeFailed(`알 수 없는 policy.pricingMode: ${String(result.policy.pricingMode)}`, 'candle_decode_error'))
       }
       const halfLifeMode = mapHalfLifeMode(result.policy.halfLife.mode)
       if (!halfLifeMode) {
-        return err(decodeError('candle_decode_error', `알 수 없는 policy.halfLife.mode: ${String(result.policy.halfLife.mode)}`))
+        return err(decodeFailed(`알 수 없는 policy.halfLife.mode: ${String(result.policy.halfLife.mode)}`, 'candle_decode_error'))
       }
 
       const issuedMilliRaw = validateDecimalMilliString(result.supply.issuedMilli)
@@ -552,7 +543,7 @@ export function mapRelayCandleTabLedger(
       const circulatingMilliRaw = validateDecimalMilliString(result.supply.circulatingMilli)
       const totalSupplyMilliRaw = validateDecimalMilliString(result.supply.totalSupplyMilli)
       if (!issuedMilliRaw || !burnedMilliRaw || !circulatingMilliRaw || !totalSupplyMilliRaw) {
-        return err(decodeError('candle_decode_error', 'Candle supply milli 값이 올바른 10진 문자열이 아닙니다.'))
+        return err(decodeFailed('Candle supply milli 값이 올바른 10진 문자열이 아닙니다.', 'candle_decode_error'))
       }
 
       const balances: WorkCandleBalanceRow[] = []
@@ -562,7 +553,7 @@ export function mapRelayCandleTabLedger(
         const balanceMilliRaw = validateDecimalMilliString(row.balanceMilli)
         const decayedMilliRaw = validateDecimalMilliString(row.decayedMilli)
         if (!balanceMilliRaw || !decayedMilliRaw) {
-          return err(decodeError('candle_decode_error', `Keeper ${keeper}의 Candle 잔액 형식이 잘못되었습니다.`))
+          return err(decodeFailed(`Keeper ${keeper}의 Candle 잔액 형식이 잘못되었습니다.`, 'candle_decode_error'))
         }
         balances.push({
           keeper,
@@ -589,13 +580,13 @@ export function mapRelayCandleTabLedger(
         if (!goalId) continue
         const kind = mapDiagnosticKind(item.kind)
         if (!kind) {
-          return err(decodeError('candle_decode_error', `알 수 없는 diagnostic kind: ${String(item.kind)}`))
+          return err(decodeFailed(`알 수 없는 diagnostic kind: ${String(item.kind)}`, 'candle_decode_error'))
         }
         let reason: string | null = null
         if (item.reason !== null && item.reason !== undefined) {
           reason = mapUnattributedReason(item.reason)
           if (!reason) {
-            return err(decodeError('candle_decode_error', `알 수 없는 diagnostic reason: ${String(item.reason)}`))
+            return err(decodeFailed(`알 수 없는 diagnostic reason: ${String(item.reason)}`, 'candle_decode_error'))
           }
         }
         diagItems.push({
@@ -616,7 +607,7 @@ export function mapRelayCandleTabLedger(
       for (const ev of result.recentEvents) {
         const kind = mapEventKind(ev.kind)
         if (!kind) {
-          return err(decodeError('candle_decode_error', `알 수 없는 Candle event kind: ${String(ev.kind)}`))
+          return err(decodeFailed(`알 수 없는 Candle event kind: ${String(ev.kind)}`, 'candle_decode_error'))
         }
         recentEvents.push({
           seq: ev.seq,
@@ -667,7 +658,7 @@ export function mapRelayCandleTabLedger(
     }
     default: {
       const unknown: '%other' = result.__typename
-      return err(decodeError('candle_decode_error', `알 수 없는 CandleLedgerResult: ${String(unknown)}`))
+      return err(decodeFailed(`알 수 없는 CandleLedgerResult: ${String(unknown)}`, 'candle_decode_error'))
     }
   }
 }
@@ -722,47 +713,32 @@ export function mapRelayGoalCandleObservation(
     case 'GoalCandleObserved': {
       if (result.goalId !== expectedGoalId) {
         return err(
-          decodeError(
-            'goal_candle_mismatch',
-            '요청한 Goal의 Candle 지급 상태를 확인할 수 없습니다.',
-          ),
+          decodeFailed('요청한 Goal의 Candle 지급 상태를 확인할 수 없습니다.', 'goal_candle_mismatch'),
         )
       }
       const configuration = mapConfigurationState(result.configuration)
       if (!configuration) {
         return err(
-          decodeError(
-            'goal_candle_decode_error',
-            `알 수 없는 GoalCandle configuration: ${String(result.configuration)}`,
-          ),
+          decodeFailed(`알 수 없는 GoalCandle configuration: ${String(result.configuration)}`, 'goal_candle_decode_error'),
         )
       }
       const executionState = mapGoalExecutionState(result.executionState)
       if (!executionState) {
         return err(
-          decodeError(
-            'goal_candle_decode_error',
-            `알 수 없는 GoalCandle executionState: ${String(result.executionState)}`,
-          ),
+          decodeFailed(`알 수 없는 GoalCandle executionState: ${String(result.executionState)}`, 'goal_candle_decode_error'),
         )
       }
       const ledgerState = mapGoalLedgerState(result.ledger.state)
       if (!ledgerState) {
         return err(
-          decodeError(
-            'goal_candle_decode_error',
-            `알 수 없는 GoalCandle ledger.state: ${String(result.ledger.state)}`,
-          ),
+          decodeFailed(`알 수 없는 GoalCandle ledger.state: ${String(result.ledger.state)}`, 'goal_candle_decode_error'),
         )
       }
       if (result.ledger.unavailableReason !== null && result.ledger.unavailableReason !== undefined) {
         const mappedReason = mapGoalUnavailableReason(result.ledger.unavailableReason)
         if (!mappedReason) {
           return err(
-            decodeError(
-              'goal_candle_decode_error',
-              `알 수 없는 GoalCandle unavailableReason: ${String(result.ledger.unavailableReason)}`,
-            ),
+            decodeFailed(`알 수 없는 GoalCandle unavailableReason: ${String(result.ledger.unavailableReason)}`, 'goal_candle_decode_error'),
           )
         }
       }
@@ -771,10 +747,7 @@ export function mapRelayGoalCandleObservation(
         const payoutState = mapGoalPayoutState(result.ledger.payout.state)
         if (!payoutState) {
           return err(
-            decodeError(
-              'goal_candle_decode_error',
-              `알 수 없는 GoalCandle payout.state: ${String(result.ledger.payout.state)}`,
-            ),
+            decodeFailed(`알 수 없는 GoalCandle payout.state: ${String(result.ledger.payout.state)}`, 'goal_candle_decode_error'),
           )
         }
         let origin: 'stored' | 'derived_candidates' | null = null
@@ -782,10 +755,7 @@ export function mapRelayGoalCandleObservation(
           origin = mapGoalHoldOrigin(result.ledger.payout.origin)
           if (!origin) {
             return err(
-              decodeError(
-                'goal_candle_decode_error',
-                `알 수 없는 GoalCandle payout.origin: ${String(result.ledger.payout.origin)}`,
-              ),
+              decodeFailed(`알 수 없는 GoalCandle payout.origin: ${String(result.ledger.payout.origin)}`, 'goal_candle_decode_error'),
             )
           }
         }
@@ -803,18 +773,12 @@ export function mapRelayGoalCandleObservation(
         parsedData = JSON.parse(result.observationJson) as unknown
       } catch {
         return err(
-          decodeError(
-            'goal_candle_decode_error',
-            'Goal Candle 관측 JSON을 해석할 수 없습니다.',
-          ),
+          decodeFailed('Goal Candle 관측 JSON을 해석할 수 없습니다.', 'goal_candle_decode_error'),
         )
       }
       if (!isRecord(parsedData) || parsedData.goal_id !== result.goalId) {
         return err(
-          decodeError(
-            'goal_candle_decode_error',
-            '요청한 Goal의 Candle 지급 상태를 확인할 수 없습니다.',
-          ),
+          decodeFailed('요청한 Goal의 Candle 지급 상태를 확인할 수 없습니다.', 'goal_candle_decode_error'),
         )
       }
 
@@ -829,10 +793,7 @@ export function mapRelayGoalCandleObservation(
     default: {
       const unknown: '%other' = result.__typename
       return err(
-        decodeError(
-          'goal_candle_decode_error',
-          `알 수 없는 GoalCandleResult: ${String(unknown)}`,
-        ),
+        decodeFailed(`알 수 없는 GoalCandleResult: ${String(unknown)}`, 'goal_candle_decode_error'),
       )
     }
   }
@@ -866,25 +827,25 @@ export function mapRelayPulseCandleDigest(
     case 'CandleLedgerReady': {
       const ledgerState = mapLedgerState(result.ledgerState)
       if (!ledgerState) {
-        return err(decodeError('candle_decode_error', `알 수 없는 ledgerState: ${String(result.ledgerState)}`))
+        return err(decodeFailed(`알 수 없는 ledgerState: ${String(result.ledgerState)}`, 'candle_decode_error'))
       }
       const configuration = mapConfigurationState(result.policy.configuration)
       if (!configuration) {
-        return err(decodeError('candle_decode_error', `알 수 없는 policy.configuration: ${String(result.policy.configuration)}`))
+        return err(decodeFailed(`알 수 없는 policy.configuration: ${String(result.policy.configuration)}`, 'candle_decode_error'))
       }
       const pricingMode = mapPricingMode(result.policy.pricingMode)
       if (!pricingMode) {
-        return err(decodeError('candle_decode_error', `알 수 없는 policy.pricingMode: ${String(result.policy.pricingMode)}`))
+        return err(decodeFailed(`알 수 없는 policy.pricingMode: ${String(result.policy.pricingMode)}`, 'candle_decode_error'))
       }
       const halfLifeMode = mapHalfLifeMode(result.policy.halfLife.mode)
       if (!halfLifeMode) {
-        return err(decodeError('candle_decode_error', `알 수 없는 policy.halfLife.mode: ${String(result.policy.halfLife.mode)}`))
+        return err(decodeFailed(`알 수 없는 policy.halfLife.mode: ${String(result.policy.halfLife.mode)}`, 'candle_decode_error'))
       }
       const issuedMilli = validateDecimalMilliString(result.supply.issuedMilli)
       const burnedMilli = validateDecimalMilliString(result.supply.burnedMilli)
       const circulatingMilli = validateDecimalMilliString(result.supply.circulatingMilli)
       if (!issuedMilli || !burnedMilli || !circulatingMilli) {
-        return err(decodeError('candle_decode_error', 'Candle supply milli 값이 올바른 10진 문자열이 아닙니다.'))
+        return err(decodeFailed('Candle supply milli 값이 올바른 10진 문자열이 아닙니다.', 'candle_decode_error'))
       }
       return ok({
         ledger_state: ledgerState,
@@ -901,7 +862,7 @@ export function mapRelayPulseCandleDigest(
     }
     default: {
       const unknown: '%other' = result.__typename
-      return err(decodeError('candle_decode_error', `알 수 없는 CandleLedgerResult: ${String(unknown)}`))
+      return err(decodeFailed(`알 수 없는 CandleLedgerResult: ${String(unknown)}`, 'candle_decode_error'))
     }
   }
 }
@@ -954,19 +915,19 @@ export function mapRelayKeeperCandleLedger(
     case 'CandleLedgerReady': {
       const ledgerState = mapLedgerState(result.ledgerState)
       if (!ledgerState) {
-        return err(decodeError('candle_decode_error', `알 수 없는 ledgerState: ${String(result.ledgerState)}`))
+        return err(decodeFailed(`알 수 없는 ledgerState: ${String(result.ledgerState)}`, 'candle_decode_error'))
       }
       const configuration = mapConfigurationState(result.policy.configuration)
       if (!configuration) {
-        return err(decodeError('candle_decode_error', `알 수 없는 policy.configuration: ${String(result.policy.configuration)}`))
+        return err(decodeFailed(`알 수 없는 policy.configuration: ${String(result.policy.configuration)}`, 'candle_decode_error'))
       }
       const pricingMode = mapPricingMode(result.policy.pricingMode)
       if (!pricingMode) {
-        return err(decodeError('candle_decode_error', `알 수 없는 policy.pricingMode: ${String(result.policy.pricingMode)}`))
+        return err(decodeFailed(`알 수 없는 policy.pricingMode: ${String(result.policy.pricingMode)}`, 'candle_decode_error'))
       }
       const halfLifeMode = mapHalfLifeMode(result.policy.halfLife.mode)
       if (!halfLifeMode) {
-        return err(decodeError('candle_decode_error', `알 수 없는 policy.halfLife.mode: ${String(result.policy.halfLife.mode)}`))
+        return err(decodeFailed(`알 수 없는 policy.halfLife.mode: ${String(result.policy.halfLife.mode)}`, 'candle_decode_error'))
       }
 
       const balanceError = asNonEmptyString(result.balanceError)
@@ -974,7 +935,7 @@ export function mapRelayKeeperCandleLedger(
       const burnedMilli = validateDecimalMilliString(result.supply.burnedMilli)
       const circulatingMilli = validateDecimalMilliString(result.supply.circulatingMilli)
       if (!issuedMilli || !burnedMilli || !circulatingMilli) {
-        return err(decodeError('candle_decode_error', 'Candle supply milli 값이 올바른 10진 문자열이 아닙니다.'))
+        return err(decodeFailed('Candle supply milli 값이 올바른 10진 문자열이 아닙니다.', 'candle_decode_error'))
       }
 
       const balRaw = result.balances.find((b) => b.keeper === keeper) ?? null
@@ -982,7 +943,7 @@ export function mapRelayKeeperCandleLedger(
       if (balRaw && !balanceError) {
         const decayedMilli = validateDecimalMilliString(balRaw.decayedMilli)
         if (!decayedMilli) {
-          return err(decodeError('candle_decode_error', `Keeper ${keeper}의 decayedMilli 형식이 잘못되었습니다.`))
+          return err(decodeFailed(`Keeper ${keeper}의 decayedMilli 형식이 잘못되었습니다.`, 'candle_decode_error'))
         }
         balance = {
           keeper: balRaw.keeper,
@@ -997,7 +958,7 @@ export function mapRelayKeeperCandleLedger(
       for (const ev of result.recentEvents) {
         const kind = mapEventKind(ev.kind)
         if (!kind) {
-          return err(decodeError('candle_decode_error', `알 수 없는 Candle event kind: ${String(ev.kind)}`))
+          return err(decodeFailed(`알 수 없는 Candle event kind: ${String(ev.kind)}`, 'candle_decode_error'))
         }
         recentEvents.push({
           seq: ev.seq,
@@ -1029,7 +990,7 @@ export function mapRelayKeeperCandleLedger(
     }
     default: {
       const unknown: '%other' = result.__typename
-      return err(decodeError('candle_decode_error', `알 수 없는 CandleLedgerResult: ${String(unknown)}`))
+      return err(decodeFailed(`알 수 없는 CandleLedgerResult: ${String(unknown)}`, 'candle_decode_error'))
     }
   }
 }

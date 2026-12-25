@@ -25,6 +25,7 @@ import type {
   KeeperMemoryJournalEntrySummary,
   KeeperMemoryJournalGraphData,
 } from './keeper-memory-graph-data'
+import { decodeFailed } from '../../core/transport'
 
 const keeperMemoryJournalReadQuery = graphql`
   query KeeperMemoryJournalReadQuery($keeper: String!, $limit: Int, $includeActivity: Boolean) {
@@ -99,10 +100,6 @@ type EventAnswer = ActivityAnswer['events'][number]
 type FactRefAnswer = EventAnswer['before'][number]
 
 const UNREADABLE = '메모리 저널 응답의 형식을 해석하지 못했습니다.'
-
-function decodeFailure(message: string): ApiError {
-  return { kind: 'decode', status: 200, code: 'decode_failed', message, retryable: false }
-}
 
 function sourceKind(kind: CommittedEntry['source']['kind']): string | null {
   switch (kind) {
@@ -204,7 +201,7 @@ function entryOf(
     case 'KeeperMemoryJournalCommittedEntry': {
       const source = sourceKind(entry.source.kind)
       if (source === null) {
-        return err(decodeFailure(`${UNREADABLE} (저널 ${entry.structuralId}의 출처: ${String(entry.source.kind)})`))
+        return err(decodeFailed(`${UNREADABLE} (저널 ${entry.structuralId}의 출처: ${String(entry.source.kind)})`))
       }
       noteCategories(categories, entry.change.added)
       noteCategories(categories, entry.change.removed)
@@ -230,11 +227,11 @@ function entryOf(
       return ok(undecodable)
     }
     case '%other':
-      return err(decodeFailure(UNREADABLE))
+      return err(decodeFailed(UNREADABLE))
     default: {
       const exhaustive: never = entry
       void exhaustive
-      return err(decodeFailure(UNREADABLE))
+      return err(decodeFailed(UNREADABLE))
     }
   }
 }
@@ -254,12 +251,12 @@ function decodeKeeperMemoryJournal(
       })
     case 'KeeperMemoryJournalSnapshot': {
       if (answer.keeper !== keeper) {
-        return err(decodeFailure('요청한 키퍼와 기억 저널의 소유자가 다릅니다.'))
+        return err(decodeFailed('요청한 키퍼와 기억 저널의 소유자가 다릅니다.'))
       }
       const factCategories = new Map<string, string>()
       const entries: KeeperMemoryJournalEntrySummary[] = []
       for (const entry of answer.entries) {
-        if (!isRecord(entry)) return err(decodeFailure(UNREADABLE))
+        if (!isRecord(entry)) return err(decodeFailed(UNREADABLE))
         const decoded = entryOf(entry, factCategories)
         if (!decoded.ok) return decoded
         entries.push(decoded.value)
@@ -274,11 +271,11 @@ function decodeKeeperMemoryJournal(
       })
     }
     case '%other':
-      return err(decodeFailure(UNREADABLE))
+      return err(decodeFailed(UNREADABLE))
     default: {
       const exhaustive: never = answer
       void exhaustive
-      return err(decodeFailure(UNREADABLE))
+      return err(decodeFailed(UNREADABLE))
     }
   }
 }
@@ -299,7 +296,7 @@ export async function readKeeperMemoryJournal(
   const answered: unknown = res.value.keeperMemoryJournal
   if (!isRecord(answered) || typeof answered.__typename !== 'string'
     || (answered.__typename === 'KeeperMemoryJournalSnapshot' && !Array.isArray(answered.entries))) {
-    return err(decodeFailure(UNREADABLE))
+    return err(decodeFailed(UNREADABLE))
   }
   return decodeKeeperMemoryJournal(res.value.keeperMemoryJournal, keeper)
 }

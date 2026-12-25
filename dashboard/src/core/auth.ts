@@ -18,6 +18,7 @@
 
 import { batch, computed, signal } from '@preact/signals-react'
 import { readObserverCursor, type ObserverCursor } from '../lib/observer-protocol'
+import { asNonEmptyString } from '../lib/json-coerce'
 
 export type UserRole = 'admin' | 'worker' | 'player'
 
@@ -278,7 +279,7 @@ function parseRole(raw: unknown): UserRole | null {
 function readAccountMarker(): string | null {
   try {
     if (typeof localStorage === 'undefined') return null
-    return nonEmptyString(localStorage.getItem(ACCOUNT_MARKER_STORAGE_KEY))
+    return asNonEmptyString(localStorage.getItem(ACCOUNT_MARKER_STORAGE_KEY))
   } catch {
     return null
   }
@@ -308,10 +309,6 @@ interface AuthWhoamiWirePayload {
   readonly role?: unknown
   readonly binding?: unknown
   readonly workspace_id?: unknown
-}
-
-function nonEmptyString(value: unknown): string | null {
-  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null
 }
 
 async function withBootstrapTimeout<T>(
@@ -426,8 +423,8 @@ async function readBrowserSession(
     }
     const sessionBody = (await res.json().catch(() => null)) as AuthSessionWirePayload | null
     if (!isCurrent()) return authSession.peek()
-    const userId = nonEmptyString(sessionBody?.user_id)
-    const csrfToken = nonEmptyString(sessionBody?.csrf_token)
+    const userId = asNonEmptyString(sessionBody?.user_id)
+    const csrfToken = asNonEmptyString(sessionBody?.csrf_token)
     const rawShared = sessionBody?.reads_shared_source
     if (sessionBody === null || userId === null || csrfToken === null) {
       activeCsrfToken = null
@@ -491,7 +488,7 @@ async function readBrowserSession(
       return { kind: 'unavailable', reason: 'GET /api/v1/auth/whoami returned malformed payload' }
     }
     const principalKind = whoBody.principal?.kind
-    const principalId = nonEmptyString(whoBody.principal?.id)
+    const principalId = asNonEmptyString(whoBody.principal?.id)
     if (principalKind !== 'human' || principalId === null) {
       activeCsrfToken = null
       return { kind: 'unavailable', reason: 'GET /api/v1/auth/whoami did not return a human principal' }
@@ -515,7 +512,7 @@ async function readBrowserSession(
     if (!isCurrent()) return authSession.peek()
     activeCsrfToken = csrfToken
     const prevWorkspaceId = activeWorkspaceId.peek()
-    const serverWorkspaceId = nonEmptyString(whoBody.workspace_id) ?? nonEmptyString(sessionBody.workspace_id)
+    const serverWorkspaceId = asNonEmptyString(whoBody.workspace_id) ?? asNonEmptyString(sessionBody.workspace_id)
     const workspaceId = serverWorkspaceId ?? prevWorkspaceId
     // Bootstrap commits its workspace with the session and stream position.
     // An earlier epoch notification would start a fresh stream without them.
@@ -951,7 +948,7 @@ export function scheduleForbiddenRoleRecheck(
     const whoBody = (await whoRes.json().catch(() => null)) as AuthWhoamiWirePayload | null
     if (!isEpochCurrent(startEpoch) || whoBody === null) return
     const principalKind = whoBody.principal?.kind
-    const principalId = nonEmptyString(whoBody.principal?.id)
+    const principalId = asNonEmptyString(whoBody.principal?.id)
     if (principalKind !== 'human' || principalId === null) return
     if (principalId !== cur.accountId) {
       activeCsrfToken = null

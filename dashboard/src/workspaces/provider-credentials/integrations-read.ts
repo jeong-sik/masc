@@ -10,10 +10,11 @@ import type {
   IntegrationsReadQuery,
   IntegrationsReadQuery$data,
 } from '../../__generated__/IntegrationsReadQuery.graphql'
-import { resourceCache, type ApiError, type Observed } from '../../core'
+import { resourceCache, type Observed } from '../../core'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
 import type { MultiAccountIntegration, MultiAccountIntegrationsResponse, PersonIntegrationCalls, PersonIntegrationRefusal, PersonModel } from '../runtime/types'
+import { decodeFailed } from '../../core/transport'
 
 export const INTEGRATIONS_KEY = 'runtime:auth-integrations'
 
@@ -45,16 +46,6 @@ type RelayIntegrationRow = IntegrationsReadQuery$data['personIntegrations'][numb
 type RelayConnectMethod = RelayIntegrationRow['connect'][number]
 type RelayCalls = RelayIntegrationRow['calls']
 type RelayRefusal = Extract<RelayCalls, { readonly __typename: 'PersonIntegrationCallsRefused' }>['refusal']
-
-function decodeFailed(message: string): ApiError {
-  return {
-    kind: 'decode',
-    status: 200,
-    code: 'decode_failed',
-    message,
-    retryable: false,
-  }
-}
 
 function mapConnectMethod(method: RelayConnectMethod): Result<'login' | 'key', string> {
   switch (method) {

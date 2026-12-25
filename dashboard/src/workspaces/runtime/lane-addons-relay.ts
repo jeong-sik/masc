@@ -18,6 +18,7 @@ import type {
   LaneAddonInstanceRow,
   LaneAddonsPayload,
 } from './types'
+import { decodeFailed } from '../../core/transport'
 
 const laneAddonsRelayQuery = graphql`
   query LaneAddonsRelayQuery($includeRetained: Boolean) {
@@ -225,13 +226,7 @@ export async function fetchLaneAddonsRelay(
     })
   }
   if (root.__typename !== 'LaneAddonsSnapshot') {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'decode_failed',
-      message: '애드온 응답 형식을 확인할 수 없습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('애드온 응답 형식을 확인할 수 없습니다.'))
   }
   try {
     const instances = root.instances.map((item, idx) =>
@@ -273,12 +268,6 @@ export async function fetchLaneAddonsRelay(
       coverage,
     })
   } catch (error) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'decode_failed',
-      message: error instanceof Error ? error.message : '애드온 응답을 해석할 수 없습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed(error instanceof Error ? error.message : '애드온 응답을 해석할 수 없습니다.'))
   }
 }

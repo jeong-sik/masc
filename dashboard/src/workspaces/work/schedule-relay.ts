@@ -40,7 +40,9 @@ import type {
   ScheduleRow,
   ScheduleRun,
 } from './schedule-observation'
-import { asNonEmptyString, asSafeInt, asStringArray, isRecord } from './types'
+import { isRecord } from '../../lib/type-guards'
+import { asNonBlankStrings, asNonEmptyString, asSafeInt } from '../../lib/json-coerce'
+import { decodeFailed } from '../../core/transport'
 
 export interface ScheduledAutomationPageVars {
   readonly activeOnly: boolean
@@ -933,7 +935,7 @@ export function mapRelaySchedulePageResult(
         truncated: result.truncated === true,
         nextCursor: asNonEmptyString(result.nextCursor),
         keeperTargets: Array.isArray(result.keeperTargets as unknown)
-          ? asStringArray(result.keeperTargets)
+          ? asNonBlankStrings(result.keeperTargets)
           : rows.flatMap((row) => (row.keeperName === null ? [] : [row.keeperName])),
         counts: {
           active: asSafeInt(result.fsm?.activeCount),
@@ -1001,26 +1003,14 @@ export function mapRelayScheduleFeedResult(
     })
   }
   if (!result || result.__typename !== 'ScheduledAutomationPage' || !Array.isArray(result.requests as unknown)) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'decode_failed',
-      message: '예약 목록 응답 형식이 잘못되었습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('예약 목록 응답 형식이 잘못되었습니다.'))
   }
   if (
     result.payloadTargetSelector != null
     || result.pageCursor != null
     || result.activeOnlySelector !== true
   ) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'schedule_scope_mismatch',
-      message: '요청한 활성 예약 목록과 응답 범위가 다릅니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('요청한 활성 예약 목록과 응답 범위가 다릅니다.', 'schedule_scope_mismatch'))
   }
   const size = projection.rows.length
   const complete = result.requests.length === size
@@ -1049,13 +1039,7 @@ export function mapRelayScheduleDetailResult(
   instanceId: string,
 ): Result<ScheduleDetail, ApiError> {
   if (!result) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'decode_failed',
-      message: '회차 원장 응답 형식이 잘못되었습니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('회차 원장 응답 형식이 잘못되었습니다.'))
   }
   switch (result.__typename) {
     case 'ScheduledAutomationDetail': {
@@ -1065,33 +1049,15 @@ export function mapRelayScheduleDetailResult(
         || request?.scheduleId !== scheduleId
         || request.scheduleInstanceId !== instanceId
       ) {
-        return err({
-          kind: 'decode',
-          status: 200,
-          code: 'schedule_instance_mismatch',
-          message: '예약이 바뀌었습니다. 목록을 다시 읽어 주세요.',
-          retryable: false,
-        })
+        return err(decodeFailed('예약이 바뀌었습니다. 목록을 다시 읽어 주세요.', 'schedule_instance_mismatch'))
       }
       if (!Array.isArray(result.wakes as unknown)) {
-        return err({
-          kind: 'decode',
-          status: 200,
-          code: 'decode_failed',
-          message: '응답에 회차 원장이 없습니다.',
-          retryable: false,
-        })
+        return err(decodeFailed('응답에 회차 원장이 없습니다.'))
       }
       const wakes: ScheduleRun[] = []
       for (const wake of result.wakes) {
         if (wake.scheduleId !== scheduleId || wake.scheduleInstanceId !== instanceId) {
-          return err({
-            kind: 'decode',
-            status: 200,
-            code: 'schedule_wake_mismatch',
-            message: '회차의 예약 식별자가 일치하지 않습니다.',
-            retryable: false,
-          })
+          return err(decodeFailed('회차의 예약 식별자가 일치하지 않습니다.', 'schedule_wake_mismatch'))
         }
         wakes.push(mapRelayWake(wake))
       }
@@ -1103,13 +1069,7 @@ export function mapRelayScheduleDetailResult(
             || !asNonEmptyString(wake.scheduleInstanceId)
             || wake.scheduleInstanceId === instanceId
           ) {
-            return err({
-              kind: 'decode',
-              status: 200,
-              code: 'schedule_prior_wake_mismatch',
-              message: '이전 회차의 예약 식별자가 일치하지 않습니다.',
-              retryable: false,
-            })
+            return err(decodeFailed('이전 회차의 예약 식별자가 일치하지 않습니다.', 'schedule_prior_wake_mismatch'))
           }
           priorWakes.push(mapRelayWake(wake))
         }
@@ -1147,22 +1107,10 @@ export function mapRelayScheduleDetailResult(
         retryable: true,
       })
     case 'ScheduledAutomationPage':
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'decode_failed',
-        message: '회차 원장 응답 형식이 잘못되었습니다.',
-        retryable: false,
-      })
+      return err(decodeFailed('회차 원장 응답 형식이 잘못되었습니다.'))
     default: {
       const unnamed: '%other' = result.__typename
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'invalid_schedule_union',
-        message: `회차 원장 응답 형식이 잘못되었습니다: ${String(unnamed)}`,
-        retryable: false,
-      })
+      return err(decodeFailed(`회차 원장 응답 형식이 잘못되었습니다: ${String(unnamed)}`, 'invalid_schedule_union'))
     }
   }
 }

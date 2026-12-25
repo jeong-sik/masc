@@ -20,7 +20,7 @@ function boundsOfRect({ x, y, w, h }: { x: number; y: number; w: number; h: numb
   return { left: x, top: y, right: x + w, bottom: y + h }
 }
 
-function intersects(a: GraphBounds, b: GraphBounds): boolean {
+export function intersects(a: GraphBounds, b: GraphBounds): boolean {
   return a.left <= b.right && a.right >= b.left && a.top <= b.bottom && a.bottom >= b.top
 }
 

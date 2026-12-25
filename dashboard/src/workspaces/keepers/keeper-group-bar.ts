@@ -9,6 +9,7 @@ import { defaultPatchbayTransport, type PatchbayTransport } from '../lanes/patch
 import { canAdminOperatorKeeper } from './keeper-access'
 import { KeeperGroupSettings, type GroupSettingsTransport } from './keeper-group-settings'
 import type { KeeperRosterItem } from './types'
+import { needsRosterAttention } from './keepers-api'
 
 export type KeeperGroupFilter = { readonly group: KeeperGroupObservation } | null
 
@@ -57,12 +58,6 @@ export const collapsedGroupNames = persistentSignal<readonly string[]>({
   },
 })
 
-// A group counts the Keepers a person has to look at. A Keeper whose next
-// attempt clears its fault is not one of them.
-function isKeeperFaulted(k: KeeperRosterItem): boolean {
-  return k.attention.state === 'blocked'
-}
-
 function isKeeperActive(k: KeeperRosterItem): boolean {
   return k.keepalive_running || k.active_turn !== null
 }
@@ -95,7 +90,7 @@ export function buildKeeperGroupSummaries(
       group,
       memberCount: members.length + (configuredOnly.get(group) ?? 0),
       activeCount: members.filter(isKeeperActive).length,
-      faultCount: members.filter(isKeeperFaulted).length,
+      faultCount: members.filter(needsRosterAttention).length,
       members,
     })
   }

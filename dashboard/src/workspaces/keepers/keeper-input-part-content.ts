@@ -1,6 +1,6 @@
 import { html } from '../../lib/html'
 import type { ProviderInputPart } from '../../api/dashboard-provider-input'
-import { isRecord } from '../../components/common/normalize'
+import { isCount, isRecord } from '../../lib/type-guards'
 import { parseUniqueJson } from '../../lib/json-unique'
 import { KeeperReplyMemoryFormation, type CapturedReply } from './keeper-reply-memory-formation'
 import { capturedWorldFact, KeeperReplyWorldMemory, type CapturedWorldFact } from './keeper-reply-world-memory'
@@ -127,10 +127,6 @@ function isSearchScope(value: unknown): value is keyof typeof SEARCH_SCOPES {
 
 function isSearchMatchReason(value: unknown): value is SearchMatchReason {
   return typeof value === 'string' && Object.hasOwn(SEARCH_MATCH_REASONS, value)
-}
-
-function isCount(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
 function readSearchSelection(

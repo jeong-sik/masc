@@ -16,7 +16,6 @@ import {
   canAccessMemberWorkspace,
   resourceCache,
   sessionEpoch,
-  type ApiError,
   type Observed,
 } from '../../core'
 import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
@@ -30,6 +29,7 @@ import type {
   MultiAccountProviderAccount,
   MultiAccountProviderAccountsResponse,
 } from '../runtime/types'
+import { decodeFailed } from '../../core/transport'
 
 export const PROVIDER_ACCOUNTS_KEY = 'account:provider-accounts'
 /** The list of provider accounts, read again when a notice names it (RFC a-notice-names-the-read-that-changed §3.7). */
@@ -56,16 +56,6 @@ const providerAccountsReadQuery = graphql`
 type RelayProviderAccountsPayload = ProviderAccountsReadQuery$data['providerAccounts']
 type RelayAccountKind = RelayProviderAccountsPayload['accounts'][number]['kind']
 type RelayAccountBlocked = NonNullable<RelayProviderAccountsPayload['accounts'][number]['blocked']>
-
-function decodeFailed(message: string): ApiError {
-  return {
-    kind: 'decode',
-    status: 200,
-    code: 'decode_failed',
-    message,
-    retryable: false,
-  }
-}
 
 function mapAccountKind(
   kind: RelayAccountKind,

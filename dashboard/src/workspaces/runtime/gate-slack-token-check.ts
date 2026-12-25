@@ -1,12 +1,10 @@
 // A refused or unverified assignment leaves the existing Keeper app intact.
 
+import { isRecord } from '../../lib/type-guards'
+
 type SlackTokenCheck =
   | { readonly outcome: 'refused'; readonly token: 'app' | 'bot'; readonly detail: string }
   | { readonly outcome: 'no_answer'; readonly token: 'app' | 'bot'; readonly detail: string }
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function decodeSlackTokenCheck(body: unknown): SlackTokenCheck | null {
   if (!isRecord(body) || !isRecord(body.token_check)) return null

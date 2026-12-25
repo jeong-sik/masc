@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react'
 import { useFragment, usePreloadedQuery, useQueryLoader, useRelayEnvironment, type PreloadedQuery } from 'react-relay'
 import { graphql } from 'relay-runtime'
 import { accessLost, type ApiError } from '../../core/transport'
-import { isJsonRecord } from '../../lib/wire-decode'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import type { MergedActivityRelayQuery } from '../../__generated__/MergedActivityRelayQuery.graphql'
 import activityNextQuery, { type MergedActivityRelayNextQuery } from '../../__generated__/MergedActivityRelayNextQuery.graphql'
@@ -11,6 +10,7 @@ import type {
   MergedActivityRelay_query$key,
   MergedActivitySource,
 } from '../../__generated__/MergedActivityRelay_query.graphql'
+import { isRecord } from '../../lib/type-guards'
 
 export type ActivitySource = Exclude<MergedActivitySource, '%future added value'>
 export type ActivityConnection = MergedActivityRelay_query$data['mergedActivityConnection']
@@ -124,19 +124,19 @@ function nullableString(value: unknown): boolean {
 // Validate the containers that are read by the list and count effect. A
 // malformed data envelope must never take down the surrounding Logs screen.
 function readable(connection: ActivityConnection): boolean {
-  return isJsonRecord(connection)
+  return isRecord(connection)
     && Number.isFinite(connection.generatedAt)
     && Number.isInteger(connection.totalLoaded)
     && Array.isArray(connection.sourceCounts)
-    && connection.sourceCounts.every(count => isJsonRecord(count)
+    && connection.sourceCounts.every(count => isRecord(count)
       && typeof count.source === 'string' && Number.isInteger(count.count))
     && Array.isArray(connection.degradedSources)
     && connection.degradedSources.every(source => typeof source === 'string')
-    && isJsonRecord(connection.pageInfo)
+    && isRecord(connection.pageInfo)
     && typeof connection.pageInfo.hasNextPage === 'boolean'
     && (!connection.pageInfo.hasNextPage || typeof connection.pageInfo.endCursor === 'string')
     && Array.isArray(connection.edges)
-    && connection.edges.every(edge => isJsonRecord(edge) && isJsonRecord(edge.node)
+    && connection.edges.every(edge => isRecord(edge) && isRecord(edge.node)
       && typeof edge.node.entryId === 'string'
       && typeof edge.node.source === 'string'
       && typeof edge.node.severity === 'string'

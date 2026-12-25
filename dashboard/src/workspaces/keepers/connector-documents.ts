@@ -2,9 +2,24 @@ import { resultImage } from './connector-media'
 import { textPage, textReaders } from './connector-text-documents'
 import { asRecord, asString } from '../../lib/json-coerce'
 import {
-  collection, date, hasError, isCount, markdownBody, meta, operations, recordedArgs, serviceLink, single,
-  type ConnectorItem, type DocumentPage, type DocumentResult, type Registration, type Row, type Service, type Template,
+  collection,
+  date,
+  hasError,
+  markdownBody,
+  meta,
+  operations,
+  recordedArgs,
+  serviceLink,
+  single,
+  type ConnectorItem,
+  type DocumentPage,
+  type DocumentResult,
+  type Registration,
+  type Row,
+  type Service,
+  type Template,
 } from './connector-model'
+import { isCount } from '../../lib/type-guards'
 
 function storedFile(service: 'dropbox' | 'microsoft' | 'icloud') {
   return (row: Row): ConnectorItem | null => {

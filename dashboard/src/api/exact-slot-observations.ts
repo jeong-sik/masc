@@ -1,4 +1,4 @@
-import { isRecord } from '../components/common/normalize'
+import { isRecord } from '../lib/type-guards'
 import { parseUsage, type ExactLaneUsage } from './exact-lane-wire'
 
 export interface SlotHttpBinding {

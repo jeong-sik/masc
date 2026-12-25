@@ -3,11 +3,27 @@ import { asRecord, asString } from '../../lib/json-coerce'
 import { readInstantMs } from '../../lib/format-time'
 import { parseUniqueJson } from '../../lib/json-unique'
 import {
-  collection, date, hasError, isCount, list, markdownBody, meta, nonnegativeInt, operations, secretDescriptor, serviceLink, single,
-  type ConnectorItem, type ConnectorPerson, type ConnectorResult, type Registration, type Row, type Template,
+  collection,
+  date,
+  hasError,
+  list,
+  markdownBody,
+  meta,
+  nonnegativeInt,
+  operations,
+  secretDescriptor,
+  serviceLink,
+  single,
+  type ConnectorItem,
+  type ConnectorPerson,
+  type ConnectorResult,
+  type Registration,
+  type Row,
+  type Template,
 } from './connector-model'
 import { portraitSource, resultImage } from './connector-media'
 import { projectionAudience } from './connector-mcp'
+import { isCount } from '../../lib/type-guards'
 
 export function datadogTruncated(source: string | Row): boolean {
   if (typeof source !== 'string') return source.is_truncated === true || asRecord(source.metadata)?.is_truncated === true

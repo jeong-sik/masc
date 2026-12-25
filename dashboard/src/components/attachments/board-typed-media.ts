@@ -43,6 +43,7 @@ import { MusicOpenButton } from '../common/music-open'
 import { MidiScorePlayer } from '../common/alphatab-score'
 import { YoutubeEmbedCard } from './attachment-cards'
 import { formatAttachmentBytes } from './validation'
+import { formatAudioTime } from './audio-waveform'
 
 // Decoding draws the whole file into PCM memory, so stored audio above this
 // budget keeps the plain player. URL audio is never fetched by us, and MIDI
@@ -108,13 +109,6 @@ async function decodeWaveformPeaks(buffer: ArrayBuffer): Promise<number[] | null
     // A file the browser cannot decode keeps the plain player, quietly.
     return null
   }
-}
-
-function formatWaveTime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return '0:00'
-  const minutes = Math.floor(seconds / 60)
-  const rest = Math.floor(seconds % 60)
-  return `${minutes}:${String(rest).padStart(2, '0')}`
 }
 
 async function fetchMediaBytes(source: BoardTypedMedia['source'], signal: AbortSignal): Promise<ArrayBuffer> {
@@ -356,7 +350,7 @@ function BoardTypedMediaCard({
           aria-valuemax=${seekable ? (playback?.duration ?? 0) : undefined}
           aria-valuenow=${seekable ? (playback?.current ?? 0) : undefined}
           aria-valuetext=${seekable && playback
-            ? `${formatWaveTime(playback.current)} / ${formatWaveTime(playback.duration)}`
+            ? `${formatAudioTime(playback.current)} / ${formatAudioTime(playback.duration)}`
             : undefined}
           data-testid="board-typed-waveform"
           onClick=${seekable ? onWaveClick : undefined}
@@ -369,7 +363,7 @@ function BoardTypedMediaCard({
           />`)}
         </div>
         ${playback && playback.duration > 0 && html`
-          <div className="att-wave-time mono">${formatWaveTime(playback.current)} / ${formatWaveTime(playback.duration)}</div>
+          <div className="att-wave-time mono">${formatAudioTime(playback.current)} / ${formatAudioTime(playback.duration)}</div>
         `}
       `}
       ${playable && bytes && html`<${MidiScorePlayer} bytes=${bytes} title=${label} />`}

@@ -96,6 +96,7 @@ import {
   type WorkspaceViewProps,
 } from './types'
 import { ROUTE } from '../../routes/paths'
+import { decodeFailed } from '../../core/transport'
 
 /** Distinct from Efficiency's `'runtime:keeper-costs:24h'` cache key so
  *  Quotas's narrower `Query.keeperCosts` selection (without `p95_latency_ms`)
@@ -129,13 +130,7 @@ function mapQuotasKeeperCosts(
   data: QuotasTabKeeperCostsQuery$data['keeperCosts'] | null | undefined,
 ): Result<KeeperCostsPayload, ApiError> {
   if (!data || !Array.isArray(data.keepers)) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'invalid_keeper_costs',
-      message: 'Query.keeperCosts: "keepers" 는 배열이어야 합니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('Query.keeperCosts: "keepers" 는 배열이어야 합니다.', 'invalid_keeper_costs'))
   }
   return ok({
     window_minutes: data.windowMinutes,
@@ -184,13 +179,7 @@ function mapQuotasKeeperGatewaySpend(
   data: QuotasTabKeeperGatewaySpendQuery$data['keeperGatewaySpend'] | null | undefined,
 ): Result<KeeperGatewaySpendPayload, ApiError> {
   if (!data || !Array.isArray(data.rows)) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'invalid_keeper_gateway_spend',
-      message: 'Query.keeperGatewaySpend: "rows" 는 배열이어야 합니다.',
-      retryable: false,
-    })
+    return err(decodeFailed('Query.keeperGatewaySpend: "rows" 는 배열이어야 합니다.', 'invalid_keeper_gateway_spend'))
   }
   return ok({
     first_day: data.firstDay,

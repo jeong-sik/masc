@@ -1,7 +1,7 @@
 import { graphql } from 'relay-runtime'
 import { exactFields, fail, number, parseUsage, type ExactLaneUsage } from './exact-lane-wire'
 export type { ExactLaneUsage } from './exact-lane-wire'
-import { isRecord } from '../components/common/normalize'
+import { isRecord } from '../lib/type-guards'
 import { fetchRelayQuery } from '../core/relay-environment'
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'

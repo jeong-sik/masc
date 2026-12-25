@@ -7,6 +7,7 @@ import type { WorkspaceRasterMime } from '../../lib/keeper-media'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { isSecretJsonKey, isSecretJsonValue } from '../../components/primitives/structured-payload'
 import { parseUrl } from '../../lib/parse-url'
+import { isCount } from '../../lib/type-guards'
 
 // A service here names a result schema, never an account or a grant.
 export const serviceName = {
@@ -308,10 +309,6 @@ export function collection(key: string, decode: ItemDecoder): Template['decode']
 
 export function single(decode: ItemDecoder): Template['decode'] {
   return (value, envelope) => list([value], decode, envelope)
-}
-
-export function isCount(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
 export function nonnegativeInt(value: unknown): string | undefined {

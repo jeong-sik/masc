@@ -2,9 +2,25 @@ import { asRecord, asString } from '../../lib/json-coerce'
 import { googleCollection, googleSingle } from './connector-google'
 import { resultImage } from './connector-media'
 import {
-  collection, date, hasError, isCount, isSheetCell, list, meta, nonnegativeInt, operations, recordedArgs, serviceLink,
-  type ConnectorItem, type ConnectorPerson, type Registration, type Row, type SheetCell, type SheetResult, type Template,
+  collection,
+  date,
+  hasError,
+  isSheetCell,
+  list,
+  meta,
+  nonnegativeInt,
+  operations,
+  recordedArgs,
+  serviceLink,
+  type ConnectorItem,
+  type ConnectorPerson,
+  type Registration,
+  type Row,
+  type SheetCell,
+  type SheetResult,
+  type Template,
 } from './connector-model'
+import { isCount } from '../../lib/type-guards'
 
 function sheet(_: unknown, envelope: Row | null): SheetResult | null {
   const range = asString(envelope?.range)

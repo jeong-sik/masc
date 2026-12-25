@@ -4,7 +4,8 @@ import { useState, type SyntheticEvent } from 'react'
 import { resolveCopy, type BilingualCopy } from '../../../lib/copy'
 import { html } from '../../../lib/html'
 import { ContextDropLine, dropWith, type ContextDrop } from '../context-drop'
-import { orderNamed, type ModelSettings } from '../model-types'
+import { inShownOrder, orderNamed, type ModelOrder, type ModelSettings } from '../model-types'
+import { foldedOrders } from '../unused-orders'
 import { effortWords, say } from '../words'
 import { Press, showWhole } from './connect-parts'
 import { FIRST_ORDER, planWords, type CallPlan, type Picked, type Placeable } from './connect-plan'
@@ -19,7 +20,8 @@ type Changed = SyntheticEvent<HTMLSelectElement>
 function PlanChoice({ settings, placeable, plan, picked, onPick }: PlanLineProps) {
   const placed = plan.kind === 'join' || plan.kind === 'begin' ? plan.first : null
   const first = placed ?? picked?.first ?? placeable.suggested
-  const orders = settings.orders.map(({ name }) => name)
+  const { inSight, folded } = foldedOrders(settings, inShownOrder(settings))
+  const option = ({ name }: ModelOrder) => html`<option key=${name} value=${name}>${name}</option>`
   if (first === null) return null
   const place = (order: string, model: FirstModel) => onPick({ order: order === NONE ? null : order, first: model })
   const order = plan.kind === 'join' ? plan.order : plan.kind === 'begin' ? FIRST_ORDER : NONE
@@ -36,10 +38,11 @@ function PlanChoice({ settings, placeable, plan, picked, onPick }: PlanLineProps
       <label>
         <span className="mdl-label">${say('순서', 'Order')}</span>
         <select className="ap-select" autoFocus value=${order} onChange=${(event: Changed) => place(event.currentTarget.value, first)}>
-          ${orders.length === 0
+          ${settings.orders.length === 0
             ? html`<option value=${FIRST_ORDER}>${say('첫 순서 만들기', 'Make the first order')}</option>`
-            : orders.map((name) => html`<option key=${name} value=${name}>${name}</option>`)}
+            : inSight.map(option)}
           <option value=${NONE}>${say('아직 넣지 않기', 'Not yet')}</option>
+          ${folded.length > 0 && html`<optgroup label=${say('쓰는 Keeper가 없는 순서', 'Orders nobody uses')}>${folded.map(option)}</optgroup>`}
         </select>
       </label>
       ${placed && html`

@@ -1519,7 +1519,7 @@ let holds_input ~now (m : Model.t) msg =
 (* The one place that sees a text field close under the operator's hands: a
    message that was not theirs took away a state where typed keys were text.
    The field's own code is not asked. *)
-let step ~now (m : Model.t) msg =
+let step_past_typing_guard ~now (m : Model.t) msg =
   let arrival = arrival_of_msg msg in
   let was_typing = Pane_focus.is_typing_text m in
   match Typing_guard.admit ~now ~typing:was_typing m.typing_guard arrival with
@@ -1551,3 +1551,42 @@ let step ~now (m : Model.t) msg =
           else next
         in
         (next, cmds)
+
+let hand_of_msg msg : Answer_guard.hand =
+  (match msg with
+   | Msg.Key_event key -> Answer_guard.Key key
+   | _ -> (
+       match arrival_of_msg msg with
+       | Typing_guard.Machine -> Answer_guard.Nobody
+       | Typing_guard.Escape_key | Typing_guard.Command_key | Typing_guard.Typed
+       | Typing_guard.Pointer_press | Typing_guard.Pointer_move ->
+           Answer_guard.Other_input))
+  [@warning "-4"]
+
+let answer_guard_notice =
+  Say.make
+    ~ko:"방금 올라온 요청이라 누른 것을 받지 않았습니다. 확인하고 다시 누르세요"
+    ~en:
+      "This request has only just come up, so that press was not taken. Check \
+       it and press again"
+
+(* The one place an answer leaves. It asks which request was answered, not with
+   which key, so [Y], [a] and Enter are held alike. *)
+let step ~now (m : Model.t) msg =
+  let next, cmds = step_past_typing_guard ~now m msg in
+  let hand = hand_of_msg msg in
+  let answered = Attention_answers.answered cmds in
+  match Answer_guard.refuse ~now ~answered m.answer_guard hand with
+  | Some answer_guard ->
+      ( Model.with_toast ~now ~level:Model.Toast_warning answer_guard_notice
+          { m with answer_guard }
+      , [] )
+  | None ->
+      let answer_guard =
+        Answer_guard.settle ~now ~answered
+          ~before:(Attention_answers.in_front m)
+          ~after:(Attention_answers.in_front next)
+          m.answer_guard hand
+      in
+      if Answer_guard.equal answer_guard next.answer_guard then (next, cmds)
+      else ({ next with answer_guard }, cmds)

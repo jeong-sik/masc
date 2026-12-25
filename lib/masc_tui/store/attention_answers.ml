@@ -308,6 +308,49 @@ let fast_deny_top ~now (m : Model.t) =
               next
           , cmds ))
 
+let in_front (m : Model.t) : Answer_guard.front option =
+  match m.ask_modal with
+  | Some modal
+    when Option.equal Nav.equal_overlay m.nav.overlay (Some Nav.Ask_answer) ->
+      if modal.submitting then None
+      else
+        Some
+          {
+            request = Answer_guard.Question modal.ask.ask_id;
+            window_page = Some modal.question_idx;
+          }
+  | Some _ | None -> (
+      let row request : Answer_guard.front option =
+        Some { request; window_page = None }
+      in
+      match fst (Rbac_policy.fast_approval_target m) with
+      | None -> None
+      | Some entry -> (
+          match entry.payload with
+          | Attention.Payload_tool_approval approval ->
+              row (Answer_guard.Tool_approval approval.approval_id)
+          | Attention.Payload_gate gate -> row (Answer_guard.Gate gate.id)
+          | Attention.Payload_ask ask -> row (Answer_guard.Question ask.ask_id)
+          | Attention.Payload_goal_confirmation _ -> None))
+
+let answered cmds =
+  List.filter_map
+    ((function
+      | Cmd.Http_post { req = Cmd.Post_tool_approval { approval_id; _ }; _ } ->
+          Some (Answer_guard.Tool_approval approval_id)
+      | Cmd.Http_post { req = Cmd.Post_gate_resolution { id; _ }; _ } ->
+          Some (Answer_guard.Gate id)
+      | Cmd.Http_post
+          { req =
+              ( Cmd.Post_ask_answer { ask_id; _ }
+              | Cmd.Post_lane_addon_ask_answer { ask_id; _ } )
+          ; _
+          } ->
+          Some (Answer_guard.Question ask_id)
+      | _ -> None)
+     [@warning "-4"])
+    (Cmd.flatten cmds)
+
 let focus_attention_entry_in_inbox (m : Model.t) (entry : Attention.entry) =
   let work0 =
     m.work |> Work_store.set_tab Nav.Work_inbox

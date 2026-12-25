@@ -16,6 +16,15 @@ val fast_approve_top : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 
 val fast_deny_top : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 
+val in_front : Model.t -> Answer_guard.front option
+(** What one key would answer now: the question in an open question window, or
+    the request that [Y] and [N] decide. [None] while an answer is on its way,
+    so a request comes up again when sending fails, and for a goal, which [Y]
+    only opens. *)
+
+val answered : Cmd.t list -> Answer_guard.request list
+(** The requests that these commands answer. *)
+
 val teleport_blocked : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 
 val active_attention_query : Model.t -> string

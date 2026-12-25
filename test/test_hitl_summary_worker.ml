@@ -729,7 +729,7 @@ let test_host_context_reports_a_missing_durable_task_link () =
     ~finally:(fun () -> ignore (Masc.Workspace.reset config))
     (fun () ->
        ignore
-         (Masc.Workspace.add_task
+         (Masc_test_deps.add_task
             config
             ~title:"Context task"
             ~priority:1

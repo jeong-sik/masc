@@ -584,7 +584,7 @@ let test_snapshot_has_expected_sections () =
       let config = Workspace.default_config base_dir in
       ignore (Workspace.init config ~agent_name:(Some "owner"));
       ignore (Workspace.bind_session config ~agent_name:"owner" ~capabilities:[] ());
-      ignore (Workspace.add_task config ~title:"operator backlog" ~priority:2 ~description:"");
+      ignore (Masc_test_deps.add_task config ~title:"operator backlog" ~priority:2 ~description:"");
       ignore (Workspace.broadcast ~audience:Workspace_broadcast.System_record config ~from_agent:"owner" ~content:"operator snapshot seed");
       let json = Operator_control.snapshot_json config in
       let root = Yojson.Safe.Util.member "workspace" json in

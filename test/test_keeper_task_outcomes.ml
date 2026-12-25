@@ -83,7 +83,7 @@ let test_keeper_broadcast_forwards_typed_cache_signal () =
             ());
        let subject = Masc.Workspace.resolve_agent_name config meta.name in
        ignore
-         (Masc.Workspace.add_task
+         (Masc_test_deps.add_task
             config
             ~title:"Terminal cache fixture"
             ~priority:1
@@ -204,7 +204,7 @@ let test_tasks_list_completed_census_omits_receipts () =
     (fun () ->
        let config = Masc.Workspace.default_config base_path in
        ignore (Masc.Workspace.init config ~agent_name:(Some "operator"));
-       ignore (Masc.Workspace.add_task config ~title:"completed census"
+       ignore (Masc_test_deps.add_task config ~title:"completed census"
                  ~priority:3 ~description:"body");
        let backlog = Workspace_backlog.read_backlog_r config |> Result.get_ok in
        let seed = List.hd backlog.tasks in
@@ -690,7 +690,7 @@ let test_tasks_list_targeted_queries () =
     (fun () ->
        let config = Masc.Workspace.default_config base_path in
        ignore (Masc.Workspace.init config ~agent_name:(Some "operator"));
-       ignore (Masc.Workspace.add_task config ~title:"seed" ~priority:3 ~description:"");
+       ignore (Masc_test_deps.add_task config ~title:"seed" ~priority:3 ~description:"");
        let backlog = Workspace_backlog.read_backlog_r config |> Result.get_ok in
        let seed = List.hd backlog.tasks in
        let working assignee = Masc_domain.InProgress
@@ -989,7 +989,7 @@ let test_tasks_list_recovery_is_degraded_and_never_unchanged () =
        let config = Masc.Workspace.default_config base_path in
        ignore (Masc.Workspace.init config ~agent_name:(Some "operator"));
        ignore
-         (Masc.Workspace.add_task
+         (Masc_test_deps.add_task
             config
             ~title:"Recovery-only task snapshot"
             ~priority:2
@@ -1030,7 +1030,7 @@ let test_tasks_list_revision_covers_projected_contents () =
        let config = Masc.Workspace.default_config base_path in
        ignore (Masc.Workspace.init config ~agent_name:(Some "operator"));
        ignore
-         (Masc.Workspace.add_task
+         (Masc_test_deps.add_task
             config
             ~title:"First workspace task"
             ~priority:1
@@ -1232,7 +1232,7 @@ let test_contract_done_submits_for_verification () =
        let agent_name = "task-create-test" in
        ignore (Masc.Workspace.init config ~agent_name:(Some "operator"));
        ignore
-         (Masc.Workspace.add_task
+         (Masc_test_deps.add_task
             config
             ~contract:peer_review_contract
             ~title:"Evidence-bearing completion"
@@ -1288,7 +1288,7 @@ let test_done_receipt_is_bound_to_the_captured_request () =
     cleanup_dir base_path) (fun () ->
     let config = Masc.Workspace.default_config base_path in
     ignore (Masc.Workspace.init config ~agent_name:(Some "operator"));
-    ignore (Masc.Workspace.add_task config ~title:"captured evidence" ~priority:1 ~description:"");
+    ignore (Masc_test_deps.add_task config ~title:"captured evidence" ~priority:1 ~description:"");
     let meta = keeper_meta () in
     let agent_name = "task-create-test" in
     ignore (Masc.Workspace.bind_session config ~agent_name ~capabilities:[] ());
@@ -1349,7 +1349,7 @@ let test_default_done_is_terminal () =
        let agent_name = "task-create-test" in
        ignore (Masc.Workspace.init config ~agent_name:(Some "operator"));
        ignore
-         (Masc.Workspace.add_task
+         (Masc_test_deps.add_task
             config
             ~title:"Advisory completion"
             ~priority:1
@@ -1455,7 +1455,7 @@ let check_done_notes ~notes_fields ~expected_notes () =
        let agent_name = "task-create-test" in
        ignore (Masc.Workspace.init config ~agent_name:(Some "operator"));
        ignore
-         (Masc.Workspace.add_task
+         (Masc_test_deps.add_task
             config
             ~title:"Notes parameter passthrough"
             ~priority:2
@@ -1566,7 +1566,7 @@ let test_done_submits_three_rendered_pages () =
        let agent_name = "task-create-test" in
        ignore (Masc.Workspace.init config ~agent_name:(Some "operator"));
        ignore
-         (Masc.Workspace.add_task
+         (Masc_test_deps.add_task
             config
             ~title:"Three rendered pages"
             ~priority:2
@@ -1692,9 +1692,9 @@ let with_release_fixture f =
             ~capabilities:[ "test" ]
             ());
        ignore
-         (Masc.Workspace.add_task config ~title:"Held work" ~priority:1 ~description:"");
+         (Masc_test_deps.add_task config ~title:"Held work" ~priority:1 ~description:"");
        ignore
-         (Masc.Workspace.add_task config ~title:"Other work" ~priority:1 ~description:"");
+         (Masc_test_deps.add_task config ~title:"Other work" ~priority:1 ~description:"");
        let call name args =
          Yojson.Safe.from_string (Task.handle_keeper_task_tool ~config ~meta ~name ~args)
        in
@@ -1750,7 +1750,7 @@ let test_release_sources_reach_the_next_owner () =
             ignore (Masc.Workspace.bind_session config ~agent_name:name
               ~capabilities:[ "test" ] ()))
          [ owner.name; successor.name ];
-       ignore (Masc.Workspace.add_task config ~title:"Finish the handoff report"
+       ignore (Masc_test_deps.add_task config ~title:"Finish the handoff report"
          ~priority:1 ~description:"Retain the outgoing owner's sources");
        let call meta name args =
          Yojson.Safe.from_string (Task.handle_keeper_task_tool ~config ~meta ~name ~args)
@@ -1817,13 +1817,13 @@ let test_keeper_task_claim_handler_and_tool_task_forbid_silent_fallback () =
        ignore (Masc.Workspace.init config ~agent_name:(Some "operator"));
        let meta = keeper_meta () in
        ignore
-         (Masc.Workspace.add_task
+         (Masc_test_deps.add_task
             config
             ~title:"High priority backlog task"
             ~priority:1
             ~description:"must stay todo when explicit or malformed claim is rejected");
        ignore
-         (Masc.Workspace.add_task
+         (Masc_test_deps.add_task
             config
             ~title:"Lower priority backlog task"
             ~priority:3

@@ -499,7 +499,7 @@ let test_tasks_list_refuses_an_undeclared_owner () =
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
        ignore (Workspace.init config ~agent_name:None);
        ignore
-         (Workspace.add_task config ~created_by:"dispatch-observation-test"
+         (Masc_test_deps.add_task config ~created_by:"dispatch-observation-test"
             ~title:"listed task" ~priority:3 ~description:"");
        let invoke input =
          execute_call_on_full_surface
@@ -3054,10 +3054,10 @@ let test_keeper_task_claim_accepts_specific_task_id () =
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
       ignore (Workspace.init config ~agent_name:(Some meta.name));
       ignore
-        (Workspace.add_task config ~title:"higher priority task" ~priority:1
+        (Masc_test_deps.add_task config ~title:"higher priority task" ~priority:1
            ~description:"should not be claimed by explicit task_id");
       ignore
-        (Workspace.add_task config ~title:"requested task" ~priority:3
+        (Masc_test_deps.add_task config ~title:"requested task" ~priority:3
            ~description:"must be claimed by explicit task_id");
       let result =
         execute_call_on_full_surface
@@ -3098,13 +3098,13 @@ let test_keeper_task_claim_explicit_unclaimable_rejects_without_auto_claim () =
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
       ignore (Workspace.init config ~agent_name:(Some meta.name));
       ignore
-        (Workspace.add_task config ~title:"higher priority unclaimed task" ~priority:1
+        (Masc_test_deps.add_task config ~title:"higher priority unclaimed task" ~priority:1
            ~description:"must stay todo when an explicit claim is rejected");
       ignore
-        (Workspace.add_task config ~title:"already claimed task" ~priority:3
+        (Masc_test_deps.add_task config ~title:"already claimed task" ~priority:3
            ~description:"owned by another keeper");
       ignore
-        (Workspace.add_task config ~title:"pending verification task" ~priority:3
+        (Masc_test_deps.add_task config ~title:"pending verification task" ~priority:3
            ~description:"awaiting verdict");
       (match Workspace.claim_task_r config ~agent_name:"other-keeper" ~task_id:"task-002" () with
        | Ok _ -> ()
@@ -3179,10 +3179,10 @@ let test_keeper_task_claim_omitted_task_id_auto_claims_highest_priority () =
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
       ignore (Workspace.init config ~agent_name:(Some meta.name));
       ignore
-        (Workspace.add_task config ~title:"higher priority task" ~priority:1
+        (Masc_test_deps.add_task config ~title:"higher priority task" ~priority:1
            ~description:"must be auto-claimed when task_id is omitted");
       ignore
-        (Workspace.add_task config ~title:"lower priority task" ~priority:3
+        (Masc_test_deps.add_task config ~title:"lower priority task" ~priority:3
            ~description:"must remain todo");
       let result =
         execute_call_on_full_surface
@@ -7969,7 +7969,7 @@ let test_tasks_list_pages_through_dispatch () =
        let empty = invoke (`Assoc []) in
        check (list string) "empty producer snapshot" []
          (empty |> member "snapshot" |> to_list |> List.map (fun row -> row |> member "id" |> to_string));
-       List.iter (fun title -> ignore (Workspace.add_task config
+       List.iter (fun title -> ignore (Masc_test_deps.add_task config
          ~created_by:"dispatch-observation-test" ~title ~priority:3 ~description:""))
          [ "first alternative"; "second alternative" ];
        let first = invoke (`Assoc [ "limit", `Int 1 ]) in

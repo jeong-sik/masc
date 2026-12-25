@@ -1241,7 +1241,7 @@ let test_reconcile_closes_only_an_attempt_that_can_no_longer_answer () =
       Masc_test_deps.with_workspace base_path (fun () ->
         let config = Workspace_core.default_config base_path in
         ignore (Workspace_core.init config ~agent_name:None);
-        ignore (Workspace_core.add_task config ~title:"T" ~description:"D" ~priority:1);
+        ignore (Masc_test_deps.add_task config ~title:"T" ~description:"D" ~priority:1);
         let backlog = Workspace_backlog.read_backlog_r config |> get in
         Workspace_core.write_backlog
           config

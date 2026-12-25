@@ -314,7 +314,7 @@ let test_completion_denied_for_non_owner () =
     (fun ~sw:_ ~net:_ ~clock:_ ~config ~meta ~publication_recovery ~ctx_work ->
     ignore (Workspace.init config ~agent_name:(Some meta.name));
     ignore
-      (Workspace.add_task config ~title:"foreign-owned task" ~priority:1
+      (Masc_test_deps.add_task config ~title:"foreign-owned task" ~priority:1
          ~description:"claimed by another agent");
     let foreign = "other-keeper" in
     (match Workspace.claim_task_r config ~agent_name:foreign ~task_id:"task-001" () with
@@ -363,7 +363,7 @@ let test_completion_denied_when_unclaimed () =
     (fun ~sw:_ ~net:_ ~clock:_ ~config ~meta ~publication_recovery ~ctx_work ->
     ignore (Workspace.init config ~agent_name:(Some meta.name));
     ignore
-      (Workspace.add_task config ~title:"never claimed" ~priority:1
+      (Masc_test_deps.add_task config ~title:"never claimed" ~priority:1
          ~description:"still in the backlog");
     (* task-001 is Todo; nobody claimed it. *)
     let result =
@@ -402,7 +402,7 @@ let test_short_notes_follow_llm_approval () =
     reviewer_response := Reviewer_verdict (AR.Approve "");
     ignore (Workspace.init config ~agent_name:(Some meta.name));
     ignore
-      (Workspace.add_task config ~title:"caller's own task" ~priority:1
+      (Masc_test_deps.add_task config ~title:"caller's own task" ~priority:1
          ~description:"the LLM reviews even a short completion claim");
     let claim =
       claim_via_dispatch ~config ~meta ~publication_recovery ~ctx_work
@@ -487,7 +487,7 @@ let test_rendered_image_reaches_verifier_http_request () =
       Fun.protect ~finally:(fun () -> Atomic.set AR.run_llm_reviewer_fn previous)
         (fun () ->
           Atomic.set AR.run_llm_reviewer_fn http_reviewer;
-          ignore (Workspace.add_task config ~title:"rendered image evidence"
+          ignore (Masc_test_deps.add_task config ~title:"rendered image evidence"
             ~priority:1 ~description:"Verify attachment transport, not image semantics");
           ignore (claim_via_dispatch ~config ~meta ~publication_recovery ~ctx_work
             ~task_id:"task-001");
@@ -547,7 +547,7 @@ let test_completion_with_evidence_refs_succeeds () =
     reviewer_response := Reviewer_verdict (AR.Approve "");
     ignore (Workspace.init config ~agent_name:(Some meta.name));
     ignore
-      (Workspace.add_task config ~title:"complete with evidence refs" ~priority:1
+      (Masc_test_deps.add_task config ~title:"complete with evidence refs" ~priority:1
          ~description:"claimed by the caller and completed with trusted proof");
     let claim =
       claim_via_dispatch ~config ~meta ~publication_recovery ~ctx_work
@@ -587,7 +587,7 @@ let test_completion_with_evidence_refs_succeeds () =
 let test_rejection_delivery_then_changed_submission_completes () =
   with_ws "completion_llm_reject_then_approve"
     (fun ~sw:_ ~net:_ ~clock ~config ~meta ~publication_recovery ~ctx_work ->
-    ignore (Workspace.add_task config ~title:"Reviewed completion" ~priority:1
+    ignore (Masc_test_deps.add_task config ~title:"Reviewed completion" ~priority:1
       ~description:"completion follows the evaluator verdict");
     let claim = claim_via_dispatch ~config ~meta ~publication_recovery ~ctx_work
       ~task_id:"task-001" in
@@ -682,7 +682,7 @@ let test_unavailable_evaluator_keeps_task_active () =
     (fun ~sw:_ ~net:_ ~clock ~config ~meta ~publication_recovery ~ctx_work ->
     ignore (Workspace.init config ~agent_name:(Some meta.name));
     ignore
-      (Workspace.add_task config ~title:"unavailable evaluator" ~priority:1
+      (Masc_test_deps.add_task config ~title:"unavailable evaluator" ~priority:1
          ~description:"must stay active without an LLM verdict");
     let claim =
       claim_via_dispatch ~config ~meta ~publication_recovery ~ctx_work
@@ -734,7 +734,7 @@ let test_legitimate_claim_succeeds () =
     (fun ~sw:_ ~net:_ ~clock:_ ~config ~meta ~publication_recovery ~ctx_work ->
     ignore (Workspace.init config ~agent_name:(Some meta.name));
     ignore
-      (Workspace.add_task config ~title:"claimable task" ~priority:1
+      (Masc_test_deps.add_task config ~title:"claimable task" ~priority:1
          ~description:"unowned backlog work");
     let result =
       claim_via_dispatch ~config ~meta ~publication_recovery ~ctx_work
@@ -749,7 +749,7 @@ let test_legitimate_claim_succeeds () =
 let test_late_verdict_leaves_what_the_task_became () =
   let exercise meanwhile = with_ws "completion_late_verdict"
     (fun ~sw:_ ~net:_ ~clock:_ ~config ~meta ~publication_recovery ~ctx_work ->
-      ignore (Workspace.add_task config ~title:"late verdict" ~priority:1
+      ignore (Masc_test_deps.add_task config ~title:"late verdict" ~priority:1
         ~description:"Somebody acts while the system reviewer is answering.");
       ignore (claim_via_dispatch ~config ~meta ~publication_recovery ~ctx_work ~task_id:"task-001");
       let old_hook = Atomic.get Workspace_hooks.verification_submitted_fn in
@@ -856,7 +856,7 @@ let with_unreviewed_submissions name fn =
         (fun () ->
           Atomic.set Workspace_hooks.verification_submitted_fn (fun _ ~task:_ ~assignee:_ ~verification_id:_ -> ());
           let claim task_id =
-            ignore (Workspace.add_task config ~title:"retained review" ~priority:1
+            ignore (Masc_test_deps.add_task config ~title:"retained review" ~priority:1
               ~description:"An earlier run left an attempt of this review.");
             ignore (claim_via_dispatch ~config ~meta ~publication_recovery ~ctx_work ~task_id) in
           let submit ?(task_id = "task-001") result =

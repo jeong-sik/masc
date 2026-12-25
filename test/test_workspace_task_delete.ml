@@ -19,7 +19,7 @@ let test_delete_uses_canonical_locked_store () =
   with_temp_config (fun config ->
     ignore (Workspace.init config ~agent_name:(Some "tester"));
     let _ =
-      Workspace.add_task
+      Masc_test_deps.add_task
         config
         ~title:"locked task"
         ~priority:3

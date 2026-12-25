@@ -1136,7 +1136,7 @@ let test_runtime_mcp_keeper_log_context_loads_current_task_contract () =
   ignore (Masc.Workspace.init config ~agent_name:(Some keeper_name));
   let contract = empty_contract in
   ignore
-    (Masc.Workspace.add_task
+    (Masc_test_deps.add_task
        ~contract
        config
        ~title:"Needs execution tools"

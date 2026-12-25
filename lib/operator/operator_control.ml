@@ -94,7 +94,9 @@ let execute_task_inject (ctx : 'a context) (request : action_request) =
   let description =
     get_string request.payload "description" "Injected by operator action"
   in
-  Ok (`String (Workspace.add_task ctx.config ~title ~priority ~description))
+  Workspace.add_task_with_result ctx.config ~title ~priority ~description
+  |> Result.map (fun (created : Workspace.add_task_success) -> `String created.summary)
+  |> Result.map_error Workspace.add_task_error_to_string
 
 let execute_keeper_probe (ctx : 'a context) (request : action_request) =
   let* name = require_target_id request in
@@ -446,7 +448,12 @@ let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
               | Workspace_hooks.Browser_admin, Workspace_hooks.Other_actor ->
                 Masc_domain.External_request
             in
-            let* executed, result_status = execute_action ctx ~sender_origin request |> req in
+            let outcome = execute_action ctx ~sender_origin request in
+            let result_status =
+              match outcome with
+              | Ok (_, result_status) -> result_status
+              | Error _ -> ActionError
+            in
             let latency_ms = int_of_float ((Unix.gettimeofday () -. started_at) *. 1000.0) in
             append_action_log ctx.config
               {
@@ -467,6 +474,7 @@ let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
               ~agent_id:entry.actor ~trace_id:entry.trace_id
               ~decision:Audit_log.Gate_confirm ~action_type:entry.action_type
               ~confirmation_state:(confirmation_state_to_string Confirmed) ();
+            let* executed, _ = outcome |> req in
             let fields =
               [ ("trace_id", `String entry.trace_id)
               ; ("decision", `String "confirm")

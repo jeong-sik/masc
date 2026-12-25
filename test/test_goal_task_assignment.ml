@@ -52,7 +52,7 @@ let make_goal config ~id =
 (* Create a single goalless task and return its minted id. A fresh workspace
    mints sequential ids, so the just-added task is the only backlog entry. *)
 let make_unassigned_task config ~title =
-  let _ = Workspace.add_task config ~title ~priority:3 ~description:"" in
+  let _ = Masc_test_deps.add_task config ~title ~priority:3 ~description:"" in
   match Workspace.get_tasks_safe config with
   | (t : task) :: _ -> t.id
   | [] -> fail "task was not created"

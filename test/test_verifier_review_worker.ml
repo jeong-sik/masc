@@ -488,7 +488,7 @@ let task_in_backlog config =
 
 let prepare_domain config =
   ignore (Workspace_core.init config ~agent_name:None);
-  ignore (Workspace_core.add_task config ~title:"T" ~description:"D" ~priority:1);
+  ignore (Masc_test_deps.add_task config ~title:"T" ~description:"D" ~priority:1);
   let backlog=get (Workspace_backlog.read_backlog_r config) in
   Workspace_core.write_backlog config {backlog with tasks=List.map (fun (task:Masc_domain.task) ->
     {task with task_status=Masc_domain.AwaitingVerification {assignee=producer;

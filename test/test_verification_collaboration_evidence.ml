@@ -85,7 +85,7 @@ let restored items =
   | _ -> fail "snapshot array"
 
 let new_task config ~title ~description =
-  ignore (Workspace.add_task config ~title ~priority:1 ~description);
+  ignore (Masc_test_deps.add_task config ~title ~priority:1 ~description);
   let backlog = Workspace.read_backlog_r config |> require "primary backlog" in
   List.find (fun (task : Masc_domain.task) -> task.title = title) backlog.tasks
 
@@ -342,7 +342,7 @@ let test_goal_request_freezes_sources () = with_fixture (fun config ->
 
 let test_task_request_persists_snapshot () = with_fixture (fun config ->
   let p = post ~author:"producer" ~visibility:Board.Internal "Submitted body" in
-  ignore (Workspace.add_task config ~title:"Submission source" ~priority:1 ~description:"");
+  ignore (Masc_test_deps.add_task config ~title:"Submission source" ~priority:1 ~description:"");
   let task = List.hd (Workspace.read_backlog config).tasks in
   check bool "fixture has no contract" true (Option.is_none task.contract);
   let since_seq = (Log.Ring.bounds ()).total - 1 in

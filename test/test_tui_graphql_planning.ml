@@ -202,7 +202,7 @@ let test_live_graphql_snapshot_roundtrip () =
       pending_events = []; measurement_revision_bound = None;
     };
   ignore
-    (Workspace.add_task config ~title:"TUI backlog task" ~priority:2
+    (Masc_test_deps.add_task config ~title:"TUI backlog task" ~priority:2
        ~description:"stage 4 parity");
   Graphql_planning.invalidate_planning_cache ~base_path ();
   let t0 = Clock.Mono.now () in

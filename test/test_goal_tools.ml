@@ -1315,7 +1315,7 @@ let test_goal_completion_ignores_open_task_count () =
     | Error error -> fail (Goal_store.write_error_to_string error)
   in
   ignore
-    (Workspace_task.add_task
+    (Masc_test_deps.add_task
        ~goal_id:goal.id
        config
        ~title:"Still open"

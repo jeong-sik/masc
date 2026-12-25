@@ -106,7 +106,7 @@ let rec execute t = function
           match
             Executor_http.fetch_and_decode_get ~timeout_sec:Cmd.heavy_timeout_sec t ~path
               ~decode:Wire_artifacts.decode_published_artifact_detail_read
-              |> Cmd_reads.artifact_read_result
+              |> Cmd_read_answer.artifact
           with
           | Ok detail ->
               Ui_bus.publish_snapshot t.Executor_state.bus ~key:(Executor_bus.Key_get (epoch, path))
@@ -152,7 +152,7 @@ let rec execute t = function
                 match
                   Executor_http.fetch_and_decode_get ~timeout_sec:Cmd.heavy_timeout_sec t ~path
                     ~decode:Wire_artifacts.decode_published_artifact_detail_read
-                    |> Cmd_reads.artifact_read_result
+                    |> Cmd_read_answer.artifact
                 with
                 | Ok detail ->
                     Ui_bus.publish_snapshot t.Executor_state.bus ~key:(Executor_bus.Key_get (epoch, path))

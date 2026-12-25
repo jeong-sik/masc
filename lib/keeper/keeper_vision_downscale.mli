@@ -5,8 +5,7 @@
     preserved at full resolution; only the provider request payload is scaled.
     If an image fits within the maximum dimension (default 1568px), or if header
     dimensions cannot be determined, or if every external scaler fails, the
-    function returns the original bytes and says so in the status. A media
-    type this module cannot read is refused before any process is spawned. *)
+    function returns the original bytes and says so in the status. *)
 
 type dimensions =
   { width : int
@@ -83,8 +82,6 @@ type attempt =
 val attempt_to_string : attempt -> string
 
 type failure_reason =
-  | Unsupported_media_type of string
-      (** The media type as the caller gave it; no process was spawned. *)
   | Scalers_exhausted of attempt list
       (** Every planned scaler, in the order tried, with why each fell short. *)
   | Scaler_exception of string
@@ -113,10 +110,10 @@ val detect_dimensions : string -> dimensions option
 val downscale_with_status
   :  ?max_dimension:int
   -> ?plans:(max_dim:int -> in_file:string -> out_file:string -> Image_format.t -> scaler_plan list)
-  -> media_type:string
+  -> media_type:Image_format.t
   -> bytes:string
   -> unit
-  -> (string * string) * downscale_status
+  -> (Image_format.t * string) * downscale_status
 (** Attempt downscaling. Returns [((media_type, bytes), status)].
     Original [(media_type, bytes)] is preserved on any failure or when bounds
     are met. [plans] defaults to {!scaler_plans}; a test passes its own to run
@@ -124,8 +121,8 @@ val downscale_with_status
 
 val downscale_if_needed
   :  ?max_dimension:int
-  -> media_type:string
+  -> media_type:Image_format.t
   -> bytes:string
   -> unit
-  -> string * string
+  -> Image_format.t * string
 (** Shorthand returning [(media_type, bytes)]. *)

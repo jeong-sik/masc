@@ -134,7 +134,7 @@ let with_fixture mode test =
     | Ok () -> () | Error detail -> fail detail in
   let run ?runtime_id () = V.run_vision ~base_path:root ?runtime_id
     ~sw ~net:env#net ~clock:env#clock ~query
-    ~media_type:"image/png" ~bytes:(Base64.decode_exn png) () in
+    ~image:(Result.get_ok (V.readable_image (Base64.decode_exn png))) () in
   let execute () =
     let meta = match Masc_test_deps.meta_of_json_fixture (`Assoc ["name", `String "vision-fixture"]) with
       | Ok meta -> meta | Error detail -> fail detail in

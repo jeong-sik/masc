@@ -206,7 +206,7 @@ let extraction_query () =
    in front of labelled ones only cannot be erased (warning 16), and a new
    caller of the read boundary should have to decide what its walk already
    spent rather than inherit an empty set by default. *)
-let eager_read ~base_path ~exclude_runtime_ids ~media_type ~bytes
+let eager_read ~base_path ~exclude_runtime_ids image
   : (string, string) result option
   =
   match
@@ -226,8 +226,7 @@ let eager_read ~base_path ~exclude_runtime_ids ~media_type ~bytes
             ~clock
             ~net
             ~query
-            ~media_type
-            ~bytes
+            ~image
             ()
         with
         | Keeper_vision_tool.Vo_ok reading -> Some (Ok (truncate_read_text reading.text))
@@ -235,6 +234,16 @@ let eager_read ~base_path ~exclude_runtime_ids ~media_type ~bytes
            | Some reason -> Some (Error reason)
            | None -> Some (Error "eager_read_failed"))))
   | _ -> None
+;;
+
+(* The size and the format of the bytes, asked once for both intakes below. The
+   type that a sender declared beside the bytes is not read. *)
+let judged_image bytes =
+  Keeper_vision_tool.readable_image bytes
+  |> Result.map_error (function
+    | Keeper_vision_tool.Too_large _ -> Image_too_large, "image too large"
+    | Keeper_vision_tool.Unknown_format ->
+      Invalid_media_type, "unsupported image media type")
 ;;
 
 (* Replace one stored image with a text placeholder: its bytes go to the
@@ -254,62 +263,56 @@ let evict_stored_image ?base_path ~media_store ~read ~mode ~keeper_name ~eager_b
        Agent_core.Types.Text
          (image_store_failed_placeholder ~reason:"image bytes unavailable"))
   | Ok bytes ->
-    (match Keeper_vision_tool.validate_image_size bytes with
-     | Error _ ->
-       record_error_eviction ?base_path ~keeper_name ~mode ~reason:Image_too_large ();
-       Agent_core.Types.Text
-         (image_store_failed_placeholder ~reason:"image too large")
-     | Ok () ->
-       (match Keeper_vision_tool.validate_media_type media_type with
+    (match judged_image bytes with
+     | Error (reason, said) ->
+       record_error_eviction ?base_path ~keeper_name ~mode ~reason ();
+       Agent_core.Types.Text (image_store_failed_placeholder ~reason:said)
+     | Ok (image : Keeper_vision_tool.readable_image) ->
+       let media_type = Image_format.wire_mime image.format in
+       (match
+          Keeper_vision_tool.store_kept ?base_path ~keeper_name image.bytes
+        with
         | Error _ ->
-          record_error_eviction ?base_path ~keeper_name ~mode ~reason:Invalid_media_type ();
+          record_error_eviction ?base_path ~keeper_name ~mode ~reason:Store_failed ();
           Agent_core.Types.Text
-            (image_store_failed_placeholder ~reason:"unsupported image media type")
-        | Ok media_type ->
-          (match
-             Keeper_vision_tool.store_kept ?base_path ~keeper_name bytes
-           with
-           | Error _ ->
-             record_error_eviction ?base_path ~keeper_name ~mode ~reason:Store_failed ();
+            (image_store_failed_placeholder ~reason:"artifact store failed")
+        | Ok { Keeper_vision_tool.handle; attachment = _ } ->
+          (match mode with
+           | Store_only ->
+             record_ok_eviction ?base_path ~keeper_name ~mode ~reason:Stored ();
              Agent_core.Types.Text
-               (image_store_failed_placeholder ~reason:"artifact store failed")
-           | Ok { Keeper_vision_tool.handle; attachment = _ } ->
-             (match mode with
-              | Store_only ->
-                record_ok_eviction ?base_path ~keeper_name ~mode ~reason:Stored ();
+               (image_unread_placeholder ~handle ~media_type ~reason:"not read")
+           | Eager when !eager_budget > 0 ->
+             (* An interrupted provider read has no result to cache or
+                charge. Leave the allowance available for its retry. *)
+             let outcome = read image in
+             decr eager_budget;
+             (match outcome with
+              | Some (Ok read_text) ->
+                record_ok_eviction ?base_path ~keeper_name ~mode ~reason:Eager_read ();
                 Agent_core.Types.Text
-                  (image_unread_placeholder ~handle ~media_type ~reason:"not read")
-              | Eager when !eager_budget > 0 ->
-                (* An interrupted provider read has no result to cache or
-                   charge. Leave the allowance available for its retry. *)
-                let outcome = read ~media_type ~bytes in
-                decr eager_budget;
-                (match outcome with
-                 | Some (Ok read_text) ->
-                   record_ok_eviction ?base_path ~keeper_name ~mode ~reason:Eager_read ();
-                   Agent_core.Types.Text
-                     (image_read_placeholder ~handle ~media_type ~read_text)
-                 | Some (Error reason) ->
-                   record_eviction ?base_path ~keeper_name ~mode ~result:Eviction_error ~reason ();
-                   Agent_core.Types.Text
-                     (image_unread_placeholder
-                        ~handle
-                        ~media_type
-                        ~reason:"vision read failed")
-                 | None ->
-                   record_ok_eviction ?base_path ~keeper_name ~mode ~reason:Stored_unread ();
-                   Agent_core.Types.Text
-                     (image_unread_placeholder
-                        ~handle
-                        ~media_type
-                        ~reason:"not yet read"))
-              | Eager ->
-                record_ok_eviction ?base_path ~keeper_name ~mode ~reason:Eager_budget_exhausted ();
+                  (image_read_placeholder ~handle ~media_type ~read_text)
+              | Some (Error reason) ->
+                record_eviction ?base_path ~keeper_name ~mode ~result:Eviction_error ~reason ();
                 Agent_core.Types.Text
                   (image_unread_placeholder
                      ~handle
                      ~media_type
-                     ~reason:"not read")))))
+                     ~reason:"vision read failed")
+              | None ->
+                record_ok_eviction ?base_path ~keeper_name ~mode ~reason:Stored_unread ();
+                Agent_core.Types.Text
+                  (image_unread_placeholder
+                     ~handle
+                     ~media_type
+                     ~reason:"not yet read"))
+           | Eager ->
+             record_ok_eviction ?base_path ~keeper_name ~mode ~reason:Eager_budget_exhausted ();
+             Agent_core.Types.Text
+               (image_unread_placeholder
+                  ~handle
+                  ~media_type
+                  ~reason:"not read"))))
 ;;
 
 (* Masc Board p-67dd816b: an official-client tool
@@ -327,7 +330,7 @@ let evict_tool_result_images ?base_path ~keeper_name blocks =
   List.map
     (fun (block : Llm_provider.Types.content_block) ->
        match block with
-       | Llm_provider.Types.Image { media_type; source = Llm_provider.Types.Base64 data } ->
+       | Llm_provider.Types.Image { source = Llm_provider.Types.Base64 data; _ } ->
          let refused reason =
            Llm_provider.Types.Text (image_store_failed_placeholder ~reason)
          in
@@ -337,19 +340,13 @@ let evict_tool_result_images ?base_path ~keeper_name blocks =
               ~reason:Media_unavailable ();
             refused "image bytes unavailable"
           | Ok bytes ->
-            (match Keeper_vision_tool.validate_image_size bytes with
-             | Error _ ->
-               record_error_eviction ?base_path ~keeper_name ~mode:Store_only
-                 ~reason:Image_too_large ();
-               refused "image too large"
-             | Ok () ->
-               (match Keeper_vision_tool.validate_media_type media_type with
-                | Error _ ->
-                  record_error_eviction ?base_path ~keeper_name ~mode:Store_only
-                    ~reason:Invalid_media_type ();
-                  refused "unsupported image media type"
-                | Ok media_type ->
-                  (match Keeper_vision_tool.store_kept ?base_path ~keeper_name bytes with
+            (match judged_image bytes with
+             | Error (reason, said) ->
+               record_error_eviction ?base_path ~keeper_name ~mode:Store_only ~reason ();
+               refused said
+             | Ok (image : Keeper_vision_tool.readable_image) ->
+                  let media_type = Image_format.wire_mime image.format in
+                  (match Keeper_vision_tool.store_kept ?base_path ~keeper_name image.bytes with
                    | Error _ ->
                      record_error_eviction ?base_path ~keeper_name ~mode:Store_only
                        ~reason:Store_failed ();
@@ -358,7 +355,7 @@ let evict_tool_result_images ?base_path ~keeper_name blocks =
                      record_ok_eviction ?base_path ~keeper_name ~mode:Store_only
                        ~reason:Stored ();
                      Llm_provider.Types.Text
-                       (image_unread_placeholder ~handle ~media_type ~reason:"not read")))))
+                       (image_unread_placeholder ~handle ~media_type ~reason:"not read"))))
        (* Url and file-id carriers are references, not payloads: they pass
           through unchanged and the caller's capability gate refuses them
           fail-closed (the artifact-only analyze_image tool cannot fetch

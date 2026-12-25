@@ -130,15 +130,10 @@ let store_image meta bytes =
   | Ok () -> handle
   | Error msg -> failwith msg
 
-let artifact_args ?media_type artifact =
-  let fields =
-    [ "artifact", `String artifact; "query", `String "describe" ]
-    @
-    match media_type with
-    | None -> []
-    | Some value -> [ "media_type", value ]
-  in
-  `Assoc fields
+let readable bytes = Result.get_ok (Vt.readable_image bytes)
+
+let artifact_args artifact =
+  `Assoc [ "artifact", `String artifact; "query", `String "describe" ]
 
 let complete_should_not_run
     ~sw:_
@@ -326,36 +321,6 @@ let test_missing_eio_context_is_runtime_failure () =
   assert (String.equal (assoc_string "error" json) "eio_context_unavailable");
   assert (String.equal (assoc_string "failure_class" json) "runtime_failure")
 
-let test_invalid_media_type_is_policy_rejection () =
-  with_temp_base (fun _ ->
-    let meta = make_meta "vision-media-type" in
-    let bytes = "\x89PNG\r\n\x1a\nraw" in
-    let handle = store_image meta bytes in
-    let metric_labels =
-      [ "result", "error"; "reason", "invalid_media_type" ]
-    in
-    let before =
-      metric_value Keeper_metrics.VisionAnalyze ~labels:metric_labels
-    in
-    let raw =
-      Eio_main.run (fun env ->
-        Eio.Switch.run (fun sw ->
-          Vt.handle
-            ~sw
-            ~clock:(Eio.Stdenv.clock env)
-            ~net:(Eio.Stdenv.net env)
-            ~meta
-            ~args:(artifact_args ~media_type:(`String "text/plain") handle)
-            ()))
-    in
-    let json = json_of_output raw in
-    assert (String.equal (assoc_string "error" json) "invalid_media_type");
-    assert (String.equal (assoc_string "failure_class" json) "policy_rejection");
-    assert_metric_increment
-      "vision_analyze invalid_media_type"
-      before
-      (metric_value Keeper_metrics.VisionAnalyze ~labels:metric_labels))
-
 let test_missing_clock_is_runtime_failure_without_provider_call () =
   with_temp_base (fun _ ->
     let meta = make_meta "vision-missing-clock" in
@@ -374,30 +339,16 @@ let test_missing_clock_is_runtime_failure_without_provider_call () =
     assert (String.equal (assoc_string "error" json) "eio_context_unavailable");
     assert (String.equal (assoc_string "failure_class" json) "runtime_failure"))
 
-let test_non_string_media_type_is_policy_rejection () =
-  with_temp_base (fun _ ->
-    let meta = make_meta "vision-media-type-non-string" in
-    let handle = store_image meta "\x89PNG\r\n\x1a\nraw" in
-    let raw =
-      Eio_main.run (fun env ->
-        Eio.Switch.run (fun sw ->
-          Vt.handle
-            ~complete:complete_should_not_run
-            ~sw
-            ~clock:(Eio.Stdenv.clock env)
-            ~net:(Eio.Stdenv.net env)
-            ~meta
-            ~args:(artifact_args ~media_type:(`Int 123) handle)
-            ()))
-    in
-    let json = json_of_output raw in
-    assert (String.equal (assoc_string "error" json) "invalid_media_type");
-    assert (String.equal (assoc_string "failure_class" json) "policy_rejection"))
-
 let test_unknown_magic_bytes_are_policy_rejection () =
   with_temp_base (fun _ ->
     let meta = make_meta "vision-unknown-magic" in
     let handle = store_image meta "definitely not an image" in
+    let metric_labels =
+      [ "result", "error"; "reason", "invalid_media_type" ]
+    in
+    let before =
+      metric_value Keeper_metrics.VisionAnalyze ~labels:metric_labels
+    in
     let raw =
       Eio_main.run (fun env ->
         Eio.Switch.run (fun sw ->
@@ -412,7 +363,11 @@ let test_unknown_magic_bytes_are_policy_rejection () =
     in
     let json = json_of_output raw in
     assert (String.equal (assoc_string "error" json) "invalid_media_type");
-    assert (String.equal (assoc_string "failure_class" json) "policy_rejection"))
+    assert (String.equal (assoc_string "failure_class" json) "policy_rejection");
+    assert_metric_increment
+      "vision_analyze invalid_media_type"
+      before
+      (metric_value Keeper_metrics.VisionAnalyze ~labels:metric_labels))
 
 let test_oversize_image_is_runtime_failure_before_provider_call () =
   with_temp_base (fun _ ->
@@ -660,8 +615,7 @@ let test_uncapped_vision_fallback_reaches_provider () =
             ~clock:(Eio.Stdenv.clock env)
             ~net:(Eio.Stdenv.net env)
             ~query:"describe"
-            ~media_type:"image/png"
-            ~bytes:"\x89PNG\r\n\x1a\nraw"
+            ~image:(readable "\x89PNG\r\n\x1a\nraw")
             ()))
     in
     assert (!provider_calls = 1);
@@ -746,14 +700,55 @@ let test_run_vision_invalid_structured_response_is_typed () =
             ~clock:(Eio.Stdenv.clock env)
             ~net:(Eio.Stdenv.net env)
             ~query:"describe"
-            ~media_type:"image/png"
-            ~bytes:"\x89PNG\r\n\x1a\nraw"
+            ~image:(readable "\x89PNG\r\n\x1a\nraw")
             ()))
     in
     match outcome with
     | Vt.Vo_invalid_structured_response detail ->
       assert (String_util.contains_substring detail "Structured output parse error")
     | _ -> failwith "expected Vo_invalid_structured_response")
+
+let test_request_names_the_format_of_the_bytes () =
+  with_temp_runtime_toml single_vision_runtime_toml (fun () ->
+    with_temp_base (fun _ ->
+      let meta = make_meta "vision-format-of-the-bytes" in
+      let jpeg = "\xff\xd8\xff\xe0raw" in
+      let handle = store_image meta jpeg in
+      let sent = ref [] in
+      let complete ~sw:_ ~net:_ ~clock:_ ~config:_ ~messages ?tools:_ () =
+        sent :=
+          List.concat_map
+            (fun (message : Llm_provider.Types.message) ->
+              List.filter_map
+                (function
+                  | Llm_provider.Types.Image
+                      { media_type; source = Llm_provider.Types.Base64 data } ->
+                    Some (media_type, Base64.decode_exn data)
+                  | _ -> None)
+                message.content)
+            messages;
+        Ok (ok_response "a photo")
+      in
+      let raw =
+        Eio_main.run (fun env ->
+          Eio.Switch.run (fun sw ->
+            Vt.handle
+              ~complete
+              ~sw
+              ~clock:(Eio.Stdenv.clock env)
+              ~net:(Eio.Stdenv.net env)
+              ~meta
+              ~args:
+                (`Assoc
+                  [ "artifact", `String handle
+                  ; "query", `String "describe"
+                  ; "media_type", `String "image/png"
+                  ])
+              ()))
+      in
+      assert (String.equal (assoc_string "text" (json_of_output raw)) "a photo");
+      assert (!sent = [ "image/jpeg", jpeg ])))
+;;
 
 let test_failed_vision_candidates_keep_private_response_evidence () =
   with_temp_runtime_toml vision_failover_runtime_toml (fun () ->
@@ -768,8 +763,7 @@ let test_failed_vision_candidates_keep_private_response_evidence () =
       let outcome = Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
         Vt.run_vision ~base_path ~complete ~tool_use_id:"original-image-call"
           ~trace_id:"original-image-trace" ~sw ~clock:env#clock ~net:env#net
-          ~query:"describe" ~media_type:"image/png"
-          ~bytes:"\x89PNG\r\n\x1a\nraw" ())) in
+          ~query:"describe" ~image:(readable "\x89PNG\r\n\x1a\nraw") ())) in
       let detail = match outcome with
         | Vt.Vo_invalid_structured_response detail -> detail
         | _ -> failwith "both invalid candidate responses must remain failures" in
@@ -1072,7 +1066,7 @@ let with_vision_standing ?(runtime_text=vision_failover_runtime_toml) f =
           Vt.run_vision ?runtime_id ?exclude_runtime_ids ~complete ~sw
             ~clock:(Eio.Stdenv.clock env)
             ~net:(Eio.Stdenv.net env) ~query:"read the screenshot"
-            ~media_type:"image/png" ~bytes:"\x89PNG\r\n\x1a\nraw" () in
+            ~image:(readable "\x89PNG\r\n\x1a\nraw") () in
         f ~a ~b ~run))))
 
 let vision_rate_error = Llm_provider.Http_error.HttpError
@@ -1235,7 +1229,7 @@ let test_vision_every_runtime_held_answers_held () =
               let clock = Eio.Stdenv.clock env and net = Eio.Stdenv.net env in
               let outcome =
                 Vt.run_vision ~complete ~sw ~clock ~net ~query:"read the screenshot"
-                  ~media_type:"image/png" ~bytes:"\x89PNG\r\n\x1a\nraw" () in
+                  ~image:(readable "\x89PNG\r\n\x1a\nraw") () in
               outcome, Vt.handle ~complete ~sw ~clock ~net ~meta ~args:(artifact_args handle) ()))
         in
         Alcotest.(check int) "no held runtime is called" 0 !calls;
@@ -1435,8 +1429,7 @@ let test_capacity_failover_preserves_image () =
             Eio.Switch.run (fun sw ->
               Vt.run_vision ~complete ~sw
                 ~clock:(Eio.Stdenv.clock env) ~net:(Eio.Stdenv.net env)
-                ~query:"read the screenshot" ~media_type:"image/png"
-                ~bytes:"\x89PNG\r\n\x1a\nraw" ()))
+                ~query:"read the screenshot" ~image:(readable "\x89PNG\r\n\x1a\nraw") ()))
         in
         assert (List.rev !calls = [ "vision-a"; "vision-b" ]);
         (match outcome with
@@ -1462,8 +1455,7 @@ let test_capacity_exhaustion_retains_size_failure () =
         Eio.Switch.run (fun sw ->
           Vt.run_vision ~complete ~sw
             ~clock:(Eio.Stdenv.clock env) ~net:(Eio.Stdenv.net env)
-            ~query:"read the screenshot" ~media_type:"image/png"
-            ~bytes:"\x89PNG\r\n\x1a\nraw" ()))
+            ~query:"read the screenshot" ~image:(readable "\x89PNG\r\n\x1a\nraw") ()))
     in
     assert (!calls = 2);
     match outcome with
@@ -1760,7 +1752,7 @@ let test_fallback_read_receives_the_walks_excluded_runtimes () =
       | Error error -> failwith (Agent_core.Error.to_string (Agent_core.Error.Media error))
     in
     let seen = ref [] in
-    let read ~exclude_runtime_ids ~media_type:_ ~bytes:_ =
+    let read ~exclude_runtime_ids (_ : Vt.readable_image) =
       seen := exclude_runtime_ids :: !seen;
       Some (Ok "reading")
     in
@@ -1784,9 +1776,9 @@ let test_fallback_semantic_read_is_cached_after_completion () =
     let image = Agent_core.Types.image_block ~media_type:"image/png"
         ~source:((stored_source ~media_type:"image/png" bytes)) in
     let calls = ref 0 in
-    let read ~exclude_runtime_ids:_ ~media_type ~bytes:received =
+    let read ~exclude_runtime_ids:_ (image : Vt.readable_image) =
       incr calls;
-      assert (media_type = "image/png" && received = bytes);
+      assert (String.equal image.bytes bytes);
       Some (Ok "The screenshot says deployment failed, code 413.")
     in
     let project = Vi.For_testing.fallback_projector ~media_store:test_media_store ~read ~keeper_name () in
@@ -1818,7 +1810,7 @@ let test_cancelled_fallback_read_can_retry_without_cached_failure () =
         ~source:((stored_source ~media_type:"image/png" "\x89PNG\r\n\x1a\nretry-fixture")) in
     let cancelled = Eio.Cancel.Cancelled (Failure "cancel image reading") in
     let calls = ref 0 in
-    let read ~exclude_runtime_ids:_ ~media_type:_ ~bytes:_ =
+    let read ~exclude_runtime_ids:_ (_ : Vt.readable_image) =
       incr calls;
       if !calls = 1 then raise cancelled;
       Some (Ok "The retried image contains a green checkmark.")
@@ -1850,8 +1842,7 @@ let test_vision_candidate_cancellation_does_not_failover () =
        Eio_main.run (fun env ->
          Eio.Switch.run (fun sw ->
            ignore (Vt.run_vision ~complete ~sw ~clock:env#clock ~net:env#net
-                     ~query:"inspect" ~media_type:"image/png"
-                     ~bytes:"\x89PNG\r\n\x1a\nprovider-cancel" ())));
+                     ~query:"inspect" ~image:(readable "\x89PNG\r\n\x1a\nprovider-cancel") ())));
        failwith "provider cancellation was swallowed"
      with
      | Eio.Cancel.Cancelled _ as observed -> assert (observed == cancelled));
@@ -1921,7 +1912,7 @@ let test_candidate_rows_join_parent_tool_call () =
               Vt.run_vision ~complete ~sw ~clock:(Eio.Stdenv.clock env)
                 ~net:(Eio.Stdenv.net env) ~tool_use_id:"call-vision-join"
                 ~trace_id:"trace-vision-join" ~query:"read the screenshot"
-                ~media_type:"image/png" ~bytes:"\x89PNG\r\n\x1a\nraw" ()))
+                ~image:(readable "\x89PNG\r\n\x1a\nraw") ()))
         in
         (match outcome with
          | Vt.Vo_ok reading -> assert (reading.runtime_id = "p2.vision-b")
@@ -1996,8 +1987,7 @@ let test_cancelled_candidate_leaves_start_and_cancelled_rows () =
                    in
                    ignore (Vt.run_vision ~complete ~sw ~clock:env#clock ~net:env#net
                              ~tool_use_id:"call-vision-cancel"
-                             ~query:"inspect" ~media_type:"image/png"
-                             ~bytes:"\x89PNG\r\n\x1a\nprovider-cancel" ())))));
+                             ~query:"inspect" ~image:(readable "\x89PNG\r\n\x1a\nprovider-cancel") ())))));
          failwith "provider cancellation was swallowed"
        with
        | Eio.Cancel.Cancelled _ -> ());
@@ -2039,32 +2029,36 @@ let test_fallback_reference_projection_is_explicitly_unread () =
    | _ -> failwith "reference fallback must retain an honest unread reference");
   assert (Runtime_agent.For_testing.required_modalities_of_content_blocks original = [ "image" ])
 
-let test_delegate_eviction_rejects_invalid_media_type_before_store () =
+let test_delegate_eviction_reads_the_bytes_not_the_declared_type () =
   with_temp_base (fun _ ->
-    let keeper_name = "vision-ingest-invalid-media" in
-    let bytes = "\x89PNG\r\n\x1a\ninline-image" in
+    let evict bytes =
+      (Vi.fallback_projector ~media_store:test_media_store
+         ~keeper_name:"vision-ingest-declared-type" ()
+         ~mode:Vi.Store_only
+         [ Agent_core.Types.Image
+             { media_type = "image/png"
+             ; source = (stored_source ~media_type:"image/png" bytes)
+             }
+         ]).blocks
+    in
+    (match evict "\xff\xd8\xff\xe0inline-image" with
+     | [ Agent_core.Types.Text placeholder ] ->
+       assert (String_util.contains_substring placeholder "media_type:image/jpeg")
+     | _ -> failwith "a JPEG must be kept whatever type the block declares");
     let metric_labels =
       [ "mode", "store_only"; "result", "error"; "reason", "invalid_media_type" ]
     in
     let before =
       metric_value Keeper_metrics.VisionIngestEvictions ~labels:metric_labels
     in
-    match
-      (Vi.fallback_projector ~media_store:test_media_store ~keeper_name ()
-         ~mode:Vi.Store_only
-         [ Agent_core.Types.Image
-             { media_type = "text/plain"
-             ; source = (stored_source ~media_type:"text/plain" bytes)
-             }
-         ]).blocks
-    with
+    match evict "not an image" with
     | [ Agent_core.Types.Text placeholder ] ->
-      assert (String_util.contains_substring placeholder "unsupported image media type");
+      assert (not (String_util.contains_substring placeholder "artifact:"));
       assert_metric_increment
         "vision_ingest invalid_media_type"
         before
         (metric_value Keeper_metrics.VisionIngestEvictions ~labels:metric_labels)
-    | _ -> failwith "invalid media type must surface as a text placeholder")
+    | _ -> failwith "bytes of no image format must surface as a text placeholder")
 
 let test_delegate_eviction_rejects_oversize_before_store () =
   with_env "MASC_KEEPER_VISION_MAX_IMAGE_BYTES" "8" (fun () ->
@@ -2196,7 +2190,7 @@ let test_max_tokens_failover_preserves_image_and_candidate_wire_limits () =
             Eio.Switch.run (fun sw ->
               Vt.run_vision ~complete ~sw ~clock:(Eio.Stdenv.clock env)
                 ~net:(Eio.Stdenv.net env) ~query:"read the screenshot"
-                ~media_type:"image/png" ~bytes:"\x89PNG\r\n\x1a\nraw" ()))
+                ~image:(readable "\x89PNG\r\n\x1a\nraw") ()))
         in
         assert (List.rev !calls = [ "vision-a"; "vision-b" ]);
         assert_metric_increment "one output limit despite duplicate configured candidate"
@@ -2248,7 +2242,7 @@ let test_non_length_response_does_not_trigger_vision_failover () =
             Eio.Switch.run (fun sw ->
               Vt.run_vision ~complete ~sw ~clock:(Eio.Stdenv.clock env)
                 ~net:(Eio.Stdenv.net env) ~query:"read the screenshot"
-                ~media_type:"image/png" ~bytes:"\x89PNG\r\n\x1a\nraw" ()))
+                ~image:(readable "\x89PNG\r\n\x1a\nraw") ()))
         in
         assert (!calls = 1);
         match outcome with
@@ -2271,7 +2265,7 @@ let test_end_turn_broken_json_walks_and_exhaustion_reports_typed_failure () =
         Eio.Switch.run (fun sw ->
           Vt.run_vision ~complete ~sw ~clock:(Eio.Stdenv.clock env)
             ~net:(Eio.Stdenv.net env) ~query:"read the screenshot"
-            ~media_type:"image/png" ~bytes:"\x89PNG\r\n\x1a\nraw" ()))
+            ~image:(readable "\x89PNG\r\n\x1a\nraw") ()))
     in
     assert (!calls = 2);
     match outcome with
@@ -2301,7 +2295,7 @@ let test_length_failover_preserves_candidate_http_recovery () =
               Eio.Switch.run (fun sw ->
                 Vt.run_vision ~complete ~sw ~clock:(Eio.Stdenv.clock env)
                   ~net:(Eio.Stdenv.net env) ~query:"read the screenshot"
-                  ~media_type:"image/png" ~bytes:"\x89PNG\r\n\x1a\nraw" ()))
+                  ~image:(readable "\x89PNG\r\n\x1a\nraw") ()))
           in
           assert (!calls = 2);
           (match outcome with
@@ -2695,8 +2689,7 @@ let test_missing_vision_guidance_never_calls_provider () =
             failwith "missing guidance reached provider" in
           let result = Vt.run_vision ~complete ~sw ~clock:(Eio.Stdenv.clock env)
             ~net:(Eio.Stdenv.net env) ~query:"Read the image"
-            ~media_type:"image/png"
-            ~bytes:(Base64.decode_exn "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=") () in
+            ~image:(readable (Base64.decode_exn "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")) () in
           assert (!calls = 0);
           match result with
           | Vt.Vo_provider {failure_class=Tool_result.Runtime_failure;detail} ->
@@ -2771,8 +2764,6 @@ let test_generated_sandbox_image_reaches_vision () =
         assert (!calls = 2);
         let bad_query = invoke (`Assoc ["path", `String "generated.png"; "query", `Int 7]) in
         assert (assoc_string "error" (json_of_output bad_query.raw_output) = "invalid_args");
-        let bad_mime = invoke (`Assoc ["path", `String "generated.png"; "query", `String "read generated image"; "media_type", `String "text/plain"]) in
-        assert (assoc_string "error" (json_of_output bad_mime.raw_output) = "invalid_media_type");
         let invalid = invoke (`Assoc ["artifact", `String handle; "path", `String source; "query", `String "read generated image"]) in
         assert (assoc_string "error" (json_of_output invalid.raw_output) = "invalid_args");
         let escaped = invoke (`Assoc ["path", `String "/etc/passwd"; "query", `String "read generated image"]) in
@@ -3063,8 +3054,7 @@ let test_acp_failure_advances_timeout_standing_and_exception_handling () =
       Eio_main.run (fun env ->
         Eio.Switch.run (fun sw ->
           Vt.run_vision ~complete ~sw ~clock:(Eio.Stdenv.clock env)
-            ~net:(Eio.Stdenv.net env) ~query:"read" ~media_type:"image/png"
-            ~bytes:"\x89PNG\r\n\x1a\nraw" ()))
+            ~net:(Eio.Stdenv.net env) ~query:"read" ~image:(readable "\x89PNG\r\n\x1a\nraw") ()))
     in
     assert (List.rev !calls = [ "vision-a"; "vision-b" ]);
     (match outcome with
@@ -3078,7 +3068,7 @@ let test_acp_failure_advances_timeout_standing_and_exception_handling () =
             ~complete:(fun ~sw:_ ~net:_ ~clock:_ ~config:_ ~messages:_ ?tools:_ () ->
               failwith "synthetic_vision_boom")
             ~sw ~clock:(Eio.Stdenv.clock env) ~net:(Eio.Stdenv.net env)
-            ~query:"read" ~media_type:"image/png" ~bytes:"\x89PNG\r\n\x1a\nraw" ()))
+            ~query:"read" ~image:(readable "\x89PNG\r\n\x1a\nraw") ()))
     in
     (match outcome_fail with
      | Vt.Vo_provider { detail; _ } ->
@@ -3094,7 +3084,7 @@ let test_acp_failure_advances_timeout_standing_and_exception_handling () =
                  ~complete:(fun ~sw:_ ~net:_ ~clock:_ ~config:_ ~messages:_ ?tools:_ () ->
                    raise Sys.Break)
                  ~sw ~clock:(Eio.Stdenv.clock env) ~net:(Eio.Stdenv.net env)
-                 ~query:"read" ~media_type:"image/png" ~bytes:"\x89PNG\r\n\x1a\nraw" ())));
+                 ~query:"read" ~image:(readable "\x89PNG\r\n\x1a\nraw") ())));
         false
       with
       | Sys.Break -> true
@@ -3207,9 +3197,7 @@ let run_all () =
   test_max_image_bytes_reads_env_config ();
   test_vision_env_knobs_are_bounded ();
   test_missing_eio_context_is_runtime_failure ();
-  test_invalid_media_type_is_policy_rejection ();
   test_missing_clock_is_runtime_failure_without_provider_call ();
-  test_non_string_media_type_is_policy_rejection ();
   test_unknown_magic_bytes_are_policy_rejection ();
   test_oversize_image_is_runtime_failure_before_provider_call ();
   test_temp_runtime_toml_restores_runtime_cache ();
@@ -3218,6 +3206,7 @@ let run_all () =
   test_uncapped_vision_fallback_reaches_provider ();
   test_invalid_structured_vision_response_is_runtime_failure ();
   test_run_vision_invalid_structured_response_is_typed ();
+  test_request_names_the_format_of_the_bytes ();
   test_failed_vision_candidates_keep_private_response_evidence ();
   test_explicit_vision_runtime_selection ();
   test_retryable_provider_error_tries_next_runtime ();
@@ -3242,7 +3231,7 @@ let run_all () =
   test_vision_candidate_cancellation_does_not_failover ();
   test_candidate_rows_join_parent_tool_call ();
   test_cancelled_candidate_leaves_start_and_cancelled_rows ();
-  test_delegate_eviction_rejects_invalid_media_type_before_store ();
+  test_delegate_eviction_reads_the_bytes_not_the_declared_type ();
   test_delegate_eviction_rejects_oversize_before_store ();
   test_projected_blocks_have_no_image_modality ();
   test_vision_candidates_follow_quota_window ();

@@ -2,7 +2,8 @@
 
     A stored image becomes a text placeholder whose handle keys the raw bytes
     in the per-keeper {!Multimodal.Vision_artifact_store}, so the Keeper can
-    read the pixels later with [keeper_analyze_image].
+    read the pixels later with [keeper_analyze_image]. The placeholder names the
+    format of the bytes, not the type that the block declared.
 
     - {!fallback_projector} projects the content of one request while a lane is
       walked. [Eager] input runs at most one bounded [analyze_image] vision
@@ -78,7 +79,7 @@ module For_testing : sig
     media_store:Agent_core.History.media_store ->
     read:
       (exclude_runtime_ids:string list ->
-       media_type:string -> bytes:string -> (string, string) result option) ->
+       Keeper_vision_tool.readable_image -> (string, string) result option) ->
     keeper_name:string -> unit -> mode:mode ->
     Agent_core.Types.content_block list -> image_projection
   (** Replace only the vision provider boundary; artifact storage and cache

@@ -139,7 +139,7 @@ TOML 은 지금 키를 그대로 두고 `owner` 하나를 더한다. 파서가 �
 지금 디스크에 있는 패치 파일은 `owner` 가 없으므로 그대로 읽힌다. 옮기는 코드도, 다시 쓰는 일도 없다.
 
 GraphQL `Patch` 의 `operatorAuthority: Boolean!` 은 interface `authority: PatchbayPatchAuthority!` 로 바꾼다.
-구현 타입은 `PatchbayOperatorPatch`, `PatchbayOwnedPatch { owner, mine }`, `PatchbaySharedPatch` 셋이다.
+구현 타입은 `PatchbayOperatorPatch`, `PatchbayOwnedPatch`, `PatchbaySharedPatch` 셋이다.
 부르는 쪽이 고칠 수 있는지는 셋이 같이 가진 `editable` 로 준다. GraphQL 은 필드 없는 object type 을 받지 않아 union 으로 하지 않는다.
 편집기가 보내는 초안은 `owner` 줄이 없다. 초안의 권한은 저장된 같은 id 의 패치에 대어 저장 법칙으로 정한다.
 
@@ -394,7 +394,7 @@ L2a 를 처음 순서(L3)에서 L2b 아래로 내렸다. 처음 순서대로 L2b
 - **L2b:** 사람 A 가 새 패치를 저장하면 파일에 `owner = A` 가 있다. B 의 저장과 지우기는 거절된다.
   A 가 `owner = B` 를 적어 보내면 거절된다. 서비스의 새 패치는 `Shared` 다. 운영자는 A 의 패치를 지울 수 있고 고칠 수 없다.
   엔진은 켜진 A 의 패치를 A 의 Keeper 에 보증해 넘기고, B 의 Keeper 에는 `owner mismatch` 로 막는다. 꺼진 A 의 패치는 모든 Keeper 에서 막힌다.
-- **L2c:** 주인과 다른 사람, 운영자가 저장된 패치와 주인 줄 없는 초안을 읽을 때 `mine`·`editable` 이 저장 법칙과 같다.
+- **L2c:** 주인과 다른 사람, 운영자가 저장된 패치와 주인 줄 없는 초안을 읽을 때 `editable` 이 저장 법칙과 같다.
 - **L3:** 시나리오 시험 하나가 다섯을 본다.
   A 의 패치 → A 의 개인 Keeper 큐에 bool 참인 줄이 들어가고 턴이 열린다.
   B 의 패치 → A 의 개인 Keeper 에 넣지 않고 `owner_mismatch` 가 남는다.

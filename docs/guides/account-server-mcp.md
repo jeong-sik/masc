@@ -290,7 +290,7 @@ document, the same document the Patchbay screen edits.
   with `authority` (`operator`, `shared` or `owned`), the `owner` and `mine`
   of an owned one, and `editable`: whether a save of it, unchanged, would
   pass for you. A token without `use_tool` saves nothing, so it reads
-  `mine` and `editable` as false on every patch, as GraphQL answers.
+  `mine` and `editable` as false on every patch.
   `refused_patches` lists what the server does not read: a file that does
   not parse, a patch set aside for a cycle or a walk law, and the patches
   folder when it cannot be read. Each comes by id or file name and reason,

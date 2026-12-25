@@ -1633,7 +1633,7 @@ let signed_prefix_replays_the_first_mixed_storage_outcome () =
                 tool_message ~id:"earlier" result_body] in
   let signed = stamp_signed_call ~config ~prefix ~id:"signed" (`Assoc []) in
   let source = prefix @ [signed; tool_message ~id:"signed" "done"] in
-  let result_sha = Agent_core_sha256.(to_hex (digest_string result_body)) in
+  let result_sha = Agent_core_sha256.hex result_body in
   let result_target = Filename.concat
       (Filename.concat (Tool_blob_store.root_dir store) (String.sub result_sha 0 2)) result_sha in
   (* Only this result's exact blob filename is a directory. Other addresses,
@@ -2488,7 +2488,7 @@ let pointer_to_the_first =
   Masc.Keeper_same_turn_result_stub.encode
     ~first_tool_use_id:"read-1"
     ~bytes:(String.length repeated_body)
-    ~sha256:Agent_core_sha256.(digest_string repeated_body |> to_hex)
+    ~sha256:(Agent_core_sha256.hex repeated_body)
 ;;
 
 let a_repeat_in_the_running_turn_leaves_as_a_pointer () =

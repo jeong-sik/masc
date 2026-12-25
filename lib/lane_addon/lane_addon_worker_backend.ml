@@ -29,7 +29,7 @@ let backend ~store ~artifact_store () = match !override with
   | None ->
     let clock = Eio_context.get_clock_opt () in
     let control_timeout_sec = Env_config_runtime.Lane_addon_control.command_timeout_sec () in
-    let scope = Lane_addon_store.digest (Lane_addon_store.root store) in
+    let scope = Agent_core_sha256.hex (Lane_addon_store.root store) in
     {
       Lane_addon_instance.start = (fun ~sw ~state_owner ~instance_id ~installation_id ~package ~binding ~on_authority ~is_live_instance ~on_created ->
         match package.execution with

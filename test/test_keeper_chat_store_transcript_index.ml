@@ -883,7 +883,7 @@ let test_a_new_process_refuses_a_prefix_edited_by_hand () =
     ; inode = 2
     ; end_offset = String.length contents
     ; row_count = 1
-    ; prefix_sha256 = Agent_core_sha256.(to_hex (digest_string contents))
+    ; prefix_sha256 = Agent_core_sha256.hex contents
     }
   in
   let refused label = function

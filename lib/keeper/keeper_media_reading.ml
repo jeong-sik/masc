@@ -230,7 +230,7 @@ let extract_pdf ~base_path ~bytes =
 ;;
 
 let extract_document ~document_runner ~base_path ~format ~bytes =
-  let source_sha256 = Agent_core_sha256.(to_hex (digest_string bytes)) in
+  let source_sha256 = Agent_core_sha256.hex bytes in
   match
     Document_renderer.get_extracted_text
       ~runner:document_runner
@@ -467,7 +467,7 @@ let record_path ~base_path ~keeper_name ~kind ~media_type ~source ~reader =
     (`Assoc [ "media_type", `String media_type
             ; "source_bytes", `Int source.Agent_core.History.bytes
             ; "reader", identity_json reader ]) in
-  let key_digest = Agent_core_sha256.(to_hex (digest_string key)) in
+  let key_digest = Agent_core_sha256.hex key in
   Filename.concat
     (Filename.concat
        (Filename.concat (Common.masc_dir_from_base_path ~base_path) store_dirname)

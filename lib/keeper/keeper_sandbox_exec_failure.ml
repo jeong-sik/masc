@@ -14,7 +14,7 @@ let docker_exec_error ~head_program ~status ~output =
       | Read_text out -> Keeper_sandbox_runtime.docker_failure_output_for_log out
       | Read_bytes bytes ->
         Printf.sprintf "binary_bytes=%d sha256=%s" (String.length bytes)
-          Agent_core_sha256.(digest_string bytes |> to_hex)
+          (Agent_core_sha256.hex bytes)
     in
     Printf.sprintf "docker_%s_failed: exit=%d output=%s" head_program code detail
   | Unix.WSIGNALED signal -> Printf.sprintf "docker_%s_signaled: signal=%d" head_program signal

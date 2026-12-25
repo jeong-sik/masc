@@ -105,12 +105,6 @@ type hearth_filter_resolution =
 let signal_scan_cap = 2000
 let chain_scan_cap = 2000
 
-let trim_non_blank = function
-  | None -> None
-  | Some raw ->
-      let trimmed = String.trim raw in
-      if String.equal trimmed "" then None else Some trimmed
-
 let unwrap_current_vote = function
   | None -> None
   | Some dir_opt -> dir_opt
@@ -144,7 +138,7 @@ let scan_signal_page ~exclude_automation ~offset ~limit fetch : signal_page =
         (not exhausted) && kept_len < needed && scan_limit >= effective_cap
       in
       {
-        sp_paged = kept |> Server_utils.drop offset |> Server_utils.take limit;
+        sp_paged = kept |> List.drop offset |> List.take limit;
         sp_filtered_out_count = max 0 (raw_len - kept_len);
         sp_has_more = kept_len > offset + limit;
         sp_signal_scan_truncated;
@@ -238,7 +232,7 @@ let read_succession_chains ~reader =
   in
   let scope, source =
     if List.length chain_posts > chain_scan_cap then
-      (Chain_scope_bounded, Server_utils.take chain_scan_cap chain_posts)
+      (Chain_scope_bounded, List.take chain_scan_cap chain_posts)
     else (Chain_scope_full, chain_posts)
   in
   (scope, compute_succession_chains source)
@@ -304,7 +298,7 @@ let build_comment_request ~comment_offset ~comment_limit =
 
 let resolve_hearth_filter ~reader ~hearth ~sub_board :
     (hearth_filter_resolution, string) result =
-  match (trim_non_blank hearth, trim_non_blank sub_board) with
+  match (String_util.option_trim hearth, String_util.option_trim sub_board) with
   | Some _, Some _ -> Error "Cannot pass both subBoard and hearth filters"
   | Some h, None -> Ok (Filter_hearth h)
   | None, None -> Ok Filter_none
@@ -1312,7 +1306,7 @@ let make_bundle ~authorize =
                   (post_result_as_invalid_page
                      (Board.Comment_page.request_error_to_string err))
             | Ok comment_request ->
-                let focused_comment = trim_non_blank comment_focus in
+                let focused_comment = String_util.option_trim comment_focus in
                 Ok
                   (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
                      (fun () ->
@@ -1478,8 +1472,8 @@ let make_bundle ~authorize =
               Option.value ~default:0 offset
               |> Server_utils.clamp ~min_v:0 ~max_v:5000
             in
-            let author_filter = trim_non_blank author in
-            let text_query = trim_non_blank query in
+            let author_filter = String_util.option_trim author in
+            let text_query = String_util.option_trim query in
             Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                 let build_page ~effective_hearth =
                   let fetch ~exclude_system ~exclude_automation fetch_limit =
@@ -1515,8 +1509,8 @@ let make_bundle ~authorize =
                       let fetched_len = List.length posts in
                       let has_more = fetched_len > offset + limit in
                       ( posts
-                        |> Server_utils.drop offset
-                        |> Server_utils.take limit
+                        |> List.drop offset
+                        |> List.take limit
                       , has_more
                       , (if has_more then None else Some fetched_len)
                       , 0

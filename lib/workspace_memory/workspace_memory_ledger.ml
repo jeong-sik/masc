@@ -260,7 +260,7 @@ let to_json t =
           `Assoc (fact_ref_fields fact @ ["disposition", disposition_json disposition]))
           (dispositions t)) ) ]
 
-let sha256 t = Agent_core_sha256.(digest_string (Yojson.Safe.to_string (to_json t)) |> to_hex)
+let sha256 t = Agent_core_sha256.hex (Yojson.Safe.to_string (to_json t))
 
 let nonblank ~what = function
   | `String value when String.trim value <> "" -> Ok value
@@ -580,7 +580,7 @@ let observe_world_memory ~base_path =
                   ; text = d.rendered
                   }) )
          | None ->
-           ( Agent_core_sha256.(digest_string "world_memory_empty" |> to_hex)
+           ( Agent_core_sha256.hex "world_memory_empty"
            , Ok Workspace_memory_briefing.Missing )
        in
        Available
@@ -658,7 +658,7 @@ let observe ~base_path =
 (* Reconciliation *)
 
 module Inventory = Workspace_memory_inventory
-let claim_sha256 = Inventory.claim_sha256
+let claim_sha256 = Agent_core_sha256.hex
 
 let facts_of_observation observation facts =
   match observation with
@@ -924,7 +924,7 @@ let apply_error_to_string = function
   | Invalid_result detail -> "workspace curator ledger result: " ^ detail
 
 let id_of_text ~kind text =
-  kind ^ "-" ^ Agent_core_sha256.(digest_string text |> to_hex)
+  kind ^ "-" ^ Agent_core_sha256.hex text
 
 let apply t ~selected assignments =
   let selected_refs = List.map (fun (pending : pending_fact) -> pending.fact) selected in

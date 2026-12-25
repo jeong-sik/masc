@@ -177,12 +177,6 @@ module For_testing = struct
     record_mcp_server_operation_duration_sample
 end
 
-let nonempty_string_opt = function
-  | Some value ->
-      let trimmed = String.trim value in
-      if trimmed = "" then None else Some trimmed
-  | None -> None
-
 type keeper_runtime_mcp_log_context = {
   keeper_name : string;
   agent_name : string option;
@@ -211,7 +205,7 @@ let runtime_mcp_keeper_log_context_of_entry
     match Json_util.get_string_nonempty arguments "session_id" with
     | Some _ as session_id -> session_id
     | None ->
-        (match nonempty_string_opt mcp_session_id with
+        (match String_util.option_trim mcp_session_id with
          | Some _ as session_id -> session_id
          | None -> Some trace_id)
   in
@@ -261,7 +255,7 @@ let runtime_mcp_keeper_tool_call_sse_payload
     [
       ("type", `String "keeper_tool_call");
       ("name", `String keeper_name);
-      ("keeper_turn_id", Json_util.int_opt_to_json keeper_turn_id);
+      ("keeper_turn_id", Json_encode.int_opt keeper_turn_id);
       ("tool_name", `String tool_name);
       ("duration_ms", `Int duration_ms);
       ("disposition", `String (Tool_result.string_of_disposition disposition));
@@ -709,12 +703,12 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications
     Mcp_transport_protocol.request_id_to_yojson request_id
   in
   let request_id_trace_fallback = Yojson.Safe.to_string request_id_json in
-  let mcp_session_detail = Json_util.string_opt_to_json mcp_session_id in
+  let mcp_session_detail = Json_encode.string_opt mcp_session_id in
 
   let telemetry_session_id =
     match Json_util.get_string_nonempty arguments "session_id" with
     | Some _ as session_id -> session_id
-    | None -> nonempty_string_opt mcp_session_id
+    | None -> String_util.option_trim mcp_session_id
   in
   let telemetry_operation_id = Json_util.get_string_nonempty arguments "operation_id" in
   let telemetry_worker_run_id = Json_util.get_string_nonempty arguments "worker_run_id" in
@@ -861,7 +855,7 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications
     match assignment_id_opt with
     | Some aid ->
         let args_hash =
-          Agent_core_sha256.(digest_string (Yojson.Safe.to_string arguments) |> to_hex)
+          Agent_core_sha256.hex (Yojson.Safe.to_string arguments)
         in
         Tool_assignment_telemetry.emit_called
           ~agent_id:agent_name

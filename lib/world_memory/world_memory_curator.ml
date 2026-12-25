@@ -142,7 +142,7 @@ let collect_index_inputs_off_domain ~base_path : Store.index_sync_input list =
            match Tool_wiki.load_regular_page path with
            | Error _ -> None
            | Ok raw ->
-             let sha = Agent_core_sha256.(digest_string raw |> to_hex) in
+             let sha = Agent_core_sha256.hex raw in
              let title, summary, facets =
                match Tool_wiki.parse_frontmatter raw with
                | Ok fm ->

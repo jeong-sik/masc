@@ -156,9 +156,6 @@ val free_tool_ordinals :
 (** Each call, in order, with a tool ordinal that no row of [delivery_key]
     has. *)
 
-val content_sha256 : string -> string
-(** Lowercase hex sha256, the digest a [user_row] keeps. *)
-
 val find_indexed_user_row :
   provenance_index -> row_id:string -> (user_row option, string) result
 (** The user row [row_id], whoever wrote it: [Ok None] when no user row has

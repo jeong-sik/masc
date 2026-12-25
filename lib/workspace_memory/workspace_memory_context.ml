@@ -17,7 +17,7 @@ let rec canonical = function
   | `List values -> `List (List.map canonical values)
   | value -> value
 
-let hash value = Agent_core_sha256.(digest_string (Yojson.Safe.to_string (canonical value)) |> to_hex)
+let hash value = Agent_core_sha256.hex (Yojson.Safe.to_string (canonical value))
 let observation_json snapshot_json = function
   | Missing -> `Assoc ["status", `String "missing"]
   | Unavailable detail -> `Assoc ["status", `String "unavailable"; "detail", `String detail]
@@ -142,7 +142,7 @@ let departures ~complete (left : Keeper_memory_left.t) =
           match row.why with
           | Molted _ -> None
           | Dropped _ | Retracted _ | Support_lost _ ->
-            Some (claim_sha256 row.left.fact.claim)) left.dropped in
+            Some (Agent_core_sha256.hex row.left.fact.claim)) left.dropped in
       let ended =
         List.fold_left (fun ids (row : Keeper_memory_left.dropped) ->
           match row.why with
@@ -153,9 +153,9 @@ let departures ~complete (left : Keeper_memory_left.t) =
       let absorbed =
         List.filter_map (fun (row : Keeper_memory_left.absorbed) ->
           match row.how, row.into_current with
-          | Superseded, _ | (Merged | Revised), true -> Some (claim_sha256 row.left.fact.claim)
+          | Superseded, _ | (Merged | Revised), true -> Some (Agent_core_sha256.hex row.left.fact.claim)
           | (Merged | Revised), false ->
-            if String_set.mem row.into ended then Some (claim_sha256 row.left.fact.claim)
+            if String_set.mem row.into ended then Some (Agent_core_sha256.hex row.left.fact.claim)
             else None) left.absorbed in
       Since_start (List.sort_uniq String.compare (exited @ absorbed))
   in
@@ -238,7 +238,7 @@ let fingerprint t =
       match k.departures with
       | Missing | Unavailable _ -> `Null
       | Available { molted; absorbed; extent } ->
-        let id (f : Keeper_memory_os_types.fact) = `String (claim_sha256 f.claim) in
+        let id (f : Keeper_memory_os_types.fact) = `String (Agent_core_sha256.hex f.claim) in
         `List
           [ `List (List.map id molted)
           ; `List (List.map (fun a -> `List [ id a.earlier; `String a.into ]) absorbed)

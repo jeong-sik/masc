@@ -55,10 +55,10 @@ let fact_json { fact; observation; account_name; server_name; channel_name } =
   `Assoc
     [ "memory_id", `String (Types.memory_id fact)
     ; "account", Connector_account_ref.to_json account
-    ; "account_name", Json_util.string_opt_to_json account_name
+    ; "account_name", Json_encode.string_opt account_name
     ; "conversation", Connector_memory_scope.destination_to_json observation.scope
-    ; "server_name", Json_util.string_opt_to_json server_name
-    ; "channel_name", Json_util.string_opt_to_json channel_name
+    ; "server_name", Json_encode.string_opt server_name
+    ; "channel_name", Json_encode.string_opt channel_name
     ; "claim", `String fact.claim
     ; "first_seen", `Float fact.first_seen
     ; "last_seen", `Float fact.last_seen

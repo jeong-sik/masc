@@ -1225,7 +1225,8 @@
  ;; test_fact_retention_reachability reads a thread as a call outside a turn,
  ;; whose principal is the proved laws' Nobody.
  masc.outside_text_laws
- masc.agent_core))
+ masc.agent_core
+ masc.json_encode))
 
 
 (test
@@ -2101,7 +2102,8 @@
   ; test_server_startup_takeover plants v2 lease files whose name is the
   ; digest of the directory's own (st_dev, st_ino) identity.
   masc.agent_core.digest
-  masc.tool_metrics_store)
+  masc.tool_metrics_store
+  masc.json_encode)
  (deps ../bin/main_eio.exe fixtures/skill-ledger-async-actions.json
   (source_tree %{workspace_root}/config/prompts)))
 
@@ -2122,7 +2124,8 @@
   masc.embedded_config
   ; a boot whose port is not announced records no port
   masc.workspace_connection
-  bigstringaf)
+  bigstringaf
+  masc.json_encode)
  (deps ../bin/main_eio.exe)
   (action
    (setenv MASC_MAIN_EIO_EXE %{dep:../bin/main_eio.exe} (run %{test}))))
@@ -4779,13 +4782,14 @@
  (name test_lane_addon_request_discovery)
  (modules test_lane_addon_request_discovery)
  (libraries alcotest yojson masc masc.fs_compat masc_process
-  eio eio_main eio.unix threads unix))
+  masc.agent_core.digest eio eio_main eio.unix threads unix))
 
 (test
  (name test_lane_addon_request_progress)
  (modules test_lane_addon_request_progress)
  (libraries alcotest yojson masc masc.masc_core masc.fs_compat
-  masc.keeper_contract masc.keeper_runtime eio eio_main unix))
+  masc.keeper_contract masc.keeper_runtime eio eio_main unix
+  masc.agent_core.digest))
 
 (test
  (name test_lane_addon_superseded)
@@ -4963,7 +4967,7 @@
 (test
  (name test_lane_addon_store_query)
  (modules test_lane_addon_store_query)
- (libraries alcotest yojson unix masc masc.masc_compression masc.masc_tool_blob_store))
+ (libraries alcotest yojson unix masc masc.masc_compression masc.masc_tool_blob_store masc.agent_core.digest))
 
 (test
  (name test_lane_addon_resource_events)
@@ -5161,7 +5165,7 @@
 (test
  (name test_lane_addon_subscription)
  (modules test_lane_addon_subscription)
- (libraries masc_test_host_access alcotest yojson unix eio eio_main masc masc.config masc.masc_core masc.masc_types masc.tool_types masc.fs_compat))
+ (libraries masc_test_host_access alcotest yojson unix eio eio_main masc masc.config masc.masc_core masc.masc_types masc.tool_types masc.fs_compat masc.agent_core.digest))
 
 (test
  (name test_lane_addon_catalog)

@@ -142,7 +142,7 @@ let entry_to_json ?(result_max_len = default_result_truncation)
                    |> String_util.to_string)
               else `String r) );
        ("duration_ms", `Int e.duration_ms);
-       ("error", Json_util.string_opt_to_json e.error);
+       ("error", Json_encode.string_opt e.error);
      ]
     @ (match e.execution_id with
        | Some id -> [ ("execution_id", `String id) ]
@@ -182,7 +182,7 @@ let trajectory_line_to_json ?(result_max_len = default_result_truncation) = func
 
 let trajectory_to_json (t : trajectory) : Yojson.Safe.t =
   `Assoc [
-    ("scenario_id", Json_util.string_opt_to_json t.scenario_id);
+    ("scenario_id", Json_encode.string_opt t.scenario_id);
     ("keeper_name", `String t.keeper_name);
     ("trace_id", `String t.trace_id);
     ("started_at", `Float t.started_at);
@@ -190,7 +190,7 @@ let trajectory_to_json (t : trajectory) : Yojson.Safe.t =
     ("total_turns", `Int t.total_turns);
     ("total_tool_calls", `Int t.total_tool_calls);
     ("outcome", outcome_to_json t.outcome);
-    ("task_id", Json_util.string_opt_to_json t.task_id);
+    ("task_id", Json_encode.string_opt t.task_id);
     ("entries", `List (List.map entry_to_json t.entries));
   ]
 
@@ -577,7 +577,7 @@ let summary_to_json (traj : trajectory) =
     ("total_turns", `Int traj.total_turns);
     ("total_tool_calls", `Int traj.total_tool_calls);
     ("outcome", outcome_to_json traj.outcome);
-    ("task_id", Json_util.string_opt_to_json traj.task_id);
+    ("task_id", Json_encode.string_opt traj.task_id);
     ("started_at", `Float traj.started_at);
     ("ended_at", `Float traj.ended_at);
   ]
@@ -1109,11 +1109,6 @@ let rec read_activity_file ~now_wall ~retain_since path previous =
          the ordinary read, while only a verified read can advance the cursor. *)
       read_activity_fallback path ~f:add, previous, false
 
-let rec take_summaries n = function
-  | [] -> []
-  | _ when n <= 0 -> []
-  | x :: rest -> x :: take_summaries (n - 1) rest
-
 let lookup_activity_summary summaries ~files ~since =
   if not (Float.is_finite since) then None
   else
@@ -1139,7 +1134,7 @@ let record_activity_summary cache ~files ~retained_since ~excluded_max_ts ~inclu
   let rec update () =
     let current = Atomic.get cache.summaries in
     let same_files = List.filter (fun (e : cached_activity_summary) -> e.cas_files == files) current in
-    let next = entry :: take_summaries (keeper_summary_cache_max - 1) same_files in
+    let next = entry :: List.take (keeper_summary_cache_max - 1) same_files in
     if not (Atomic.compare_and_set cache.summaries current next) then update ()
   in
   update ()

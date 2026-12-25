@@ -87,7 +87,7 @@ let reaction_kind_of_string = function
    The digest feeds the id readers compare, so the storage generation advances
    with it: rows written under v6 stay in the v6 namespace and are not read. *)
 let digest_id prefix payload =
-  prefix ^ ":" ^ Agent_core_sha256.(digest_string payload |> to_hex)
+  prefix ^ ":" ^ Agent_core_sha256.hex payload
 ;;
 let event_queue_transition_event_id
       (receipt : Keeper_event_queue_state.transition_receipt)

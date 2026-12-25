@@ -1,7 +1,5 @@
 (** The Gate's connectors: connection, directory, targets, bindings, and the names they know. *)
 
-val non_blank : string -> string option
-
 val gate_connector_typ :
   (Graphql_request_context.ctx, Channel_gate_connector.reading option) Gql_field_error.Schema.typ
 

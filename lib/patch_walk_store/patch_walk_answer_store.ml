@@ -108,13 +108,13 @@ let read ~masc_dir r =
       match Fs_compat.load_file_opt path with
       | None -> Error (E.Answer_missing { path })
       | Some raw ->
-        let actual = K.sha256_hex raw in
+        let actual = Agent_core_sha256.hex raw in
         if String.equal actual r.digest
         then decode ~path r raw
         else Error (E.Digest_mismatch { path; expected = r.digest; actual }))
 
 let write ~masc_dir ~key ~input_rev ~policy ~body ~review =
-  if J.is_blank input_rev
+  if String_util.is_blank input_rev
   then Error (E.Bad_input "walk answer input_rev must not be blank")
   else if not (review_fits ~policy review)
   then
@@ -124,7 +124,7 @@ let write ~masc_dir ~key ~input_rev ~policy ~body ~review =
           and Unreviewed for one that names none")
   else
     let bytes = encode ~key ~input_rev ~policy ~body ~review in
-    let r = { key; digest = K.sha256_hex bytes } in
+    let r = { key; digest = Agent_core_sha256.hex bytes } in
     let path = answer_path ~masc_dir r in
     let* created = Patch_walk_store_write.create ~path bytes in
     match created with

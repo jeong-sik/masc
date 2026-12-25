@@ -144,5 +144,5 @@ let of_json json =
 
 let digest t =
   let* canonical = Lane_addon_action.canonical (to_json t) in
-  Ok (Lane_addon_store.digest (Yojson.Safe.to_string canonical))
+  Ok (Agent_core_sha256.hex (Yojson.Safe.to_string canonical))
 ;;

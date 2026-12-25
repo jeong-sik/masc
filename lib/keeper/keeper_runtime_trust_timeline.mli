@@ -8,8 +8,6 @@ val json_string_opt_member : string -> Yojson.Safe.t -> string option
 
 val json_bool_opt_member : string -> Yojson.Safe.t -> bool option
 
-val take : int -> 'a list -> 'a list
-
 val goal_ids_of_json : Yojson.Safe.t -> string list
 
 val keeper_turn_id_of_json : Yojson.Safe.t -> int option

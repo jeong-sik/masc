@@ -141,7 +141,7 @@ let interrupted_stream () = fixture (fun root ->
     Alcotest.(check bool) "missing, foreign or mismatched receipt stays an error" true
       (Result.is_error (fst (run ~lookup:(fun _ -> answer) ~expect_reads:1 ~chunks:[] disconnected))))
     [Error "workspace offline"; Ok (replace "request_id" (Receipt.id_to_string (Receipt.fresh_id ())));
-     Ok (replace "input_sha256" (Agent_core_sha256.to_hex (Agent_core_sha256.digest_string "other")))];
+     Ok (replace "input_sha256" (Agent_core_sha256.hex "other"))];
   List.iter (fun (chunks, reply) ->
     Alcotest.(check bool) "refusal or invalid stream stays an error" true
       (Result.is_error (fst (run ~expect_reads:0 ~chunks reply))))

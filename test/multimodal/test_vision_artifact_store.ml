@@ -18,7 +18,7 @@ let ok = function
 
 (* Write [bytes] under the name [load] looks for. *)
 let put ~dir bytes =
-  let handle = Agent_core_sha256.(digest_string bytes |> to_hex) in
+  let handle = Agent_core_sha256.hex bytes in
   Fs_compat.mkdir_p dir;
   Out_channel.with_open_bin (Filename.concat dir handle) (fun oc -> output_string oc bytes);
   S.of_string handle

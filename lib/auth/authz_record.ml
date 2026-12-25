@@ -291,7 +291,7 @@ let unsigned_text ~seq ~previous_hash ~at_ms ~author ~kind ~body ~closes =
 let hash_domain = "masc-authz-record-v1\n"
 
 let hash_of unsigned : Hash.t =
-  Agent_core_sha256.to_hex (Agent_core_sha256.digest_string (hash_domain ^ unsigned ^ "}"))
+  Agent_core_sha256.hex (hash_domain ^ unsigned ^ "}")
 ;;
 
 type make_error =

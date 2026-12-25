@@ -73,7 +73,7 @@ let commit ~before_replay ~base_dir ~keeper_name ~still_current ~receipt
     Lines.{transcript_slot;row_id;line=lazy (render ~message_id:row_id ~provenance)} in
   let speaker : Chat.speaker =
     {speaker_authority=External;speaker_id=Some s.channel_user_id;
-     speaker_name=Env_config_core.trim_opt (Some s.channel_user_name)} in
+     speaker_name=String_util.option_trim (Some s.channel_user_name)} in
   let content = scrub message in
   let user = line Accepted_user (fun ~message_id ~provenance ->
     Codec.encode_line ~role:User ~message_id ~ts ~content ~provenance

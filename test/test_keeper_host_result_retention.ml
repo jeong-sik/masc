@@ -86,7 +86,7 @@ let test_screenshot_receipt_names_bytes_by_address () = with_workspace (fun base
   check int "the result is retained" 1 (List.length (Outbox.receipt_ids pending));
   let context = String.concat "\n" (Outbox.developer_context pending) in
   let contains = String_util.contains_substring context in
-  let address bytes = Agent_core_sha256.(digest_string bytes |> to_hex) in
+  let address bytes = Agent_core_sha256.hex bytes in
   let store = blob_store base_path in
   check bool "no base64 payload rides in the receipt" false (contains payload);
   check bool "no text body rides in the receipt" false (contains screen);
@@ -644,7 +644,7 @@ let test_host_invocation_index_validation () =
     let invalid = `Assoc (index_fields @ fields) in
     (* Recompute the real digest so schema validation, not a filename mismatch,
        refuses this committed receipt. Keep the valid seed beside it. *)
-    let name = Agent_core_sha256.(digest_string (Yojson.Safe.to_string invalid) |> to_hex) ^ ".json" in
+    let name = Agent_core_sha256.hex (Yojson.Safe.to_string invalid) ^ ".json" in
     Fs_compat.save_file (Filename.concat directory name) (Yojson.Safe.to_string invalid);
     match Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt with
     | Error _ -> () | Ok _ -> fail "malformed physical invocation index was accepted"))
@@ -698,7 +698,7 @@ let check_reduction message expected actual =
 
 let unreached ~refusal:_ = fail "the memory hook runs only when the carrier step is unchanged"
 
-let sha256_hex text = Agent_core_sha256.(digest_string text |> to_hex)
+let sha256_hex text = Agent_core_sha256.hex text
 
 let outbox_directory ~keeper_name base_path =
   let session = get (Keeper_official_client_session_store.path ~base_path ~keeper_name) in

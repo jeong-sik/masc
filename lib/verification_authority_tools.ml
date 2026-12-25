@@ -57,7 +57,7 @@ let submitted_text : Workspace_verification_store.submitted_evidence_item -> sub
   | Evidence_artifact { reference; content; bytes = _ } ->
     Some
       { reference
-      ; sha256 = Agent_core_sha256.(digest_string content |> to_hex)
+      ; sha256 = Agent_core_sha256.hex content
       ; held = Some content
       }
   | Evidence_artifact_body { reference; blob } ->
@@ -971,7 +971,7 @@ let media_result t tool ~name ~args ~start_time =
                let data = `Assoc
                  [ "path", `String path; "media_type", `String media_type
                  ; "bytes", `Int size
-                 ; "sha256", `String Agent_core_sha256.(digest_string bytes |> to_hex)
+                 ; "sha256", `String (Agent_core_sha256.hex bytes)
                  ; "visual_input", `Bool true ] in
                Some (Tool_result.make_ok ~tool_name:name ~start_time ~data
                  ~content_blocks:
@@ -995,7 +995,7 @@ let dispatch t ~name ~args =
                   ; "tool", `String name
                   ; "output_bytes", `Int (String.length bytes)
                   ; "output_sha256",
-                    `String Agent_core_sha256.(digest_string bytes |> to_hex)
+                    `String (Agent_core_sha256.hex bytes)
                   ; "error",
                     `String "The lookup returned non-UTF-8 bytes, not readable text. No text content was delivered. Binary file bytes are not a visual inspection."
                   ])
@@ -1109,7 +1109,7 @@ let captured_review_route t =
 let projection_digest projection =
   let open Result.Syntax in
   let* canonical = Lane_addon_action.canonical projection in
-  Ok (Lane_addon_store.digest (Yojson.Safe.to_string canonical))
+  Ok (Agent_core_sha256.hex (Yojson.Safe.to_string canonical))
 
 let create_task_review ~config ~verification_id ~task_id ~producer ~evidence_access =
   let open Result.Syntax in
@@ -1137,7 +1137,7 @@ let create_task_review ~config ~verification_id ~task_id ~producer ~evidence_acc
         "base_path", `String config.Workspace.base_path;
         "submitted_evidence", `List (List.map Workspace_verification_store.submitted_evidence_item_to_yojson items)]) in
       let* authority_binding = projection_digest (`Assoc ["purpose", `String "task_review_authority";
-        "ownership_root", Json_util.string_opt_to_json (ownership_root review_tools);
+        "ownership_root", Json_encode.string_opt (ownership_root review_tools);
         "route", route;
         "read_authority", (match review_tools.read_authority with None -> `Null
           | Some authority -> Keeper_sandbox_remote_lane.read_authority_identity authority);
@@ -1204,7 +1204,7 @@ let create_goal_review ~config ~goal_id =
       "submitted_evidence", `List (List.map
         Workspace_verification_store.submitted_evidence_item_to_yojson submitted_evidence)]) in
     let* goal_authority_binding = projection_digest (`Assoc ["purpose", `String "goal_proof_review_authority";
-      "ownership_root", Json_util.string_opt_to_json (ownership_root goal_tools);
+      "ownership_root", Json_encode.string_opt (ownership_root goal_tools);
       "schemas", `List (List.map tool_json (schemas goal_tools))]) in
     (* The report is context, not a grant. A retained original keeps the
        report it was asked with; an updated report cannot revoke that

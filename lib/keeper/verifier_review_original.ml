@@ -461,8 +461,6 @@ let lookup_root_of_json (json : Yojson.Safe.t) : (AR.lookup_root, string) result
   | _ -> Error "lookup_root must be an object"
 ;;
 
-let lookup_schemas_to_json (schemas : string list) : Yojson.Safe.t =
-  `List (List.map (fun name -> `String name) schemas)
 ;;
 
 let lookup_schemas_of_json (json : Yojson.Safe.t) : (string list, string) result =
@@ -499,12 +497,12 @@ let content_to_json t =
     [ "schema", `String schema
     ; "verification_id", `String t.verification_id
     ; "attempt", `Int t.attempt
-    ; "generator_runtime", Json_util.string_opt_to_json t.generator_runtime
+    ; "generator_runtime", Json_encode.string_opt t.generator_runtime
     ; "review_request", review_request_to_json t.review_request
     ; "question", verdict_question_to_json t.question
     ; "question_binding", `String t.question_binding
     ; "lookup_root", lookup_root_to_json t.lookup_root
-    ; "lookup_schemas", lookup_schemas_to_json t.lookup_schemas
+    ; "lookup_schemas", Json_encode.string_list t.lookup_schemas
     ; "authority_binding", `String t.authority_binding
     ; "system_instructions", `String t.system_instructions
     ; "system_prompt", `String t.system_prompt
@@ -519,7 +517,7 @@ let seal content =
   let digest =
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       let* canonical = Lane_addon_action.canonical (content_to_json content) in
-      Ok (Lane_addon_store.digest (Yojson.Safe.to_string canonical)))
+      Ok (Agent_core_sha256.hex (Yojson.Safe.to_string canonical)))
   in
   { content; digest }
 ;;
@@ -644,7 +642,7 @@ let successor ~lookup { content = parent; digest = _ } =
 let question_projection { content = t; digest = _ } =
   `Assoc
     [ "verification_id", `String t.verification_id
-    ; "generator_runtime", Json_util.string_opt_to_json t.generator_runtime
+    ; "generator_runtime", Json_encode.string_opt t.generator_runtime
     ; "review_request", review_request_to_json t.review_request
     ; "question", verdict_question_to_json t.question
     ; "question_binding", `String t.question_binding

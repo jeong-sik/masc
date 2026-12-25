@@ -476,7 +476,7 @@ let make_instruction_skill_tool
                        [ "kind", `String "skill_body"
                        ; "bytes", `Int (String.length skill.body)
                        ; ( "sha256"
-                         , `String Agent_core_sha256.(digest_string skill.body |> to_hex) )
+                         , `String (Agent_core_sha256.hex skill.body) )
                        ]
                    | Some relative_path ->
                      (match skill.resource_location with
@@ -526,7 +526,7 @@ let make_instruction_skill_tool
                              Skill_resource_path.to_string relative_path
                            in
                            let sha256 =
-                             Agent_core_sha256.(digest_string contents |> to_hex)
+                             Agent_core_sha256.hex contents
                            in
                            return_content
                              ~kind:"skill_resource"

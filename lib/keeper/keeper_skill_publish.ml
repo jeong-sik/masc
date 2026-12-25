@@ -96,7 +96,7 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
       []
   | Ok request ->
     let identity =
-      [ "source_sha256", `String Agent_core_sha256.(digest_string request.source_text |> to_hex)
+      [ "source_sha256", `String (Agent_core_sha256.hex request.source_text)
       ; "package_id", `String (Skill_reference.package_id_to_string request.package_id)
       ; ( "evidence"
         , `List

@@ -147,14 +147,14 @@ let turn_event_bus_manifest_decision ~(coverage : Turn_fsm_laws.ToolBus.coverage
   =
   `Assoc
     [
-      ("correlation_id", Json_util.string_opt_to_json summary.correlation_id);
-      ("run_id", Json_util.string_opt_to_json summary.run_id);
-      ("caused_by", Json_util.string_opt_to_json summary.caused_by);
+      ("correlation_id", Json_encode.string_opt summary.correlation_id);
+      ("run_id", Json_encode.string_opt summary.run_id);
+      ("caused_by", Json_encode.string_opt summary.caused_by);
       ("pending_tool_count", `Int coverage.pending_calls);
       ("dropped_event_count", `Int coverage.dropped_events);
       ("unmatched_tool_completion", `Bool coverage.orphan_return);
       ("event_count", `Int summary.event_count);
-      ("payload_kinds", Json_util.json_string_list summary.payload_kinds);
+      ("payload_kinds", Json_encode.string_list summary.payload_kinds);
     ]
 ;;
 

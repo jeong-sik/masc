@@ -169,7 +169,7 @@ let test_prompt_metrics_follow_request_tool_projection () =
   let check_metric text =
     check (option (float 0.)) "world bytes describe returned request body"
       (Some (Float.of_int (String.length text))) (world_bytes ());
-    let hex = Agent_core_sha256.(digest_string (system_prompt ^ text ^ user_message) |> to_hex) in
+    let hex = Agent_core_sha256.hex (system_prompt ^ text ^ user_message) in
     let expected = Int32.to_float (Int32.of_string ("0x" ^ String.sub hex 0 8)) in
     check (option (float 0.)) "instruction hash describes returned request body"
       (Some expected) (instruction_hash ());

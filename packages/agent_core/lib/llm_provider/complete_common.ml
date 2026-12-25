@@ -786,7 +786,7 @@ type serialized_http_request =
 let seal_serialized ~http_codec ~body ~output_token_receipt ~message_rows =
   { http_codec
   ; body
-  ; body_sha256 = Agent_core_sha256.(to_hex (digest_string body))
+  ; body_sha256 = Agent_core_sha256.hex body
   ; output_token_receipt
   ; message_rows
   }
@@ -1051,7 +1051,7 @@ let%test "the final request carries the digest of the bytes it sends" =
          Bool.equal streams stream
          && String.equal
               serialized.body_sha256
-              Agent_core_sha256.(to_hex (digest_string serialized.body))
+              (Agent_core_sha256.hex serialized.body)
          && (serialization_observation ~capture_id:None ~config ~stream serialized)
             = Request_wire_observer.observation
                 ~capture_id:None
@@ -1075,7 +1075,7 @@ let with_request_metadata ~body run =
        | [`List entries as tools] ->
          let json = Yojson.Safe.to_string tools in
          Tools_member {wire_entries=List.length entries;json_bytes=String.length json;
-           json_sha256=Agent_core_sha256.(digest_string json |> to_hex)}
+           json_sha256=Agent_core_sha256.hex json}
        | [_] | _ :: _ :: _ -> Tools_unavailable in
       let components =
         if not (String.equal (Yojson.Safe.to_string json) body) then Components_unavailable
@@ -1085,7 +1085,7 @@ let with_request_metadata ~body run =
             { name;
               wire_bytes=String.length (Yojson.Safe.to_string (`Assoc [name,value])) - 2;
               value_json_bytes=String.length json;
-              value_json_sha256=Agent_core_sha256.(digest_string json |> to_hex) }) fields in
+              value_json_sha256=Agent_core_sha256.hex json }) fields in
           let framing_bytes = match members with [] -> 2 | _ :: _ -> List.length members + 1 in
           Json_object_members {members;framing_bytes} in
       {tool_inventory;components}

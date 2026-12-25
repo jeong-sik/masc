@@ -11,22 +11,20 @@ type package_status = Lane_action_laws.package_status =
 type package_result = { status : package_status; result : Yojson.Safe.t; output : Lane_addon_types.output option }
 let state_name = function Queued -> "queued" | Running -> "running" | Confirmed -> "confirmed"
   | Failed_before_effect -> "failed_before_effect" | Outcome_unknown -> "outcome_unknown"
-let optional f = Option.fold ~none:`Null ~some:f
 let to_json (r : receipt) = `Assoc ["instance_id", `String r.instance_id;
   "incarnation", `String r.incarnation; "request_id", `String r.request_id;
-  "requester", `String r.requester; "executor", optional Lane_addon_lifecycle.resource_to_json r.executor;
+  "requester", `String r.requester; "executor", Json_encode.option Lane_addon_lifecycle.resource_to_json r.executor;
   "input_sha256", `String r.input_sha256; "action", r.action;
-  "state", `String (state_name r.state); "result", optional Fun.id r.result;
-  "detail", optional (fun value -> `String value) r.detail]
+  "state", `String (state_name r.state); "result", Json_encode.option Fun.id r.result;
+  "detail", Json_encode.option (fun value -> `String value) r.detail]
 let text fields key = match List.assoc_opt key fields with
   | Some (`String value) when String.trim value <> "" -> Ok value
   | _ -> Error ("missing non-blank " ^ key)
 let object_ = function `Assoc fields -> Ok fields | _ -> Error "expected an object"
 let unique = Lane_addon_json.unique
 let exact ~context required = Json_decode_fields.object_fields ~context ~required
-let traverse = Lane_addon_json.traverse
 let canonical = Lane_addon_json.canonical
-let input_digest json = Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string json)))
+let input_digest json = Agent_core_sha256.hex (Yojson.Safe.to_string json)
 let context instance_id = `Assoc ["instance_id", `String instance_id; "incarnation", `String instance_id]
 let arguments ~instance_id ~request_id ~action = `Assoc ["context", context instance_id;
   "request_id", `String request_id; "action", action]
@@ -110,7 +108,7 @@ let rec schema_node ~object_policy schema =
         | Some _ | None -> Error "object schema requires an explicit additionalProperties policy" in
       let* () = match List.assoc_opt "required" fields with
         | None -> Ok ()
-        | Some (`List values) -> let* names = traverse (function
+        | Some (`List values) -> let* names = Masc_result_list.map (function
             | `String name when List.mem_assoc name properties -> Ok name
             | _ -> Error "schema required must name declared properties") values in
             if List.length names = List.length (List.sort_uniq String.compare names) then Ok ()

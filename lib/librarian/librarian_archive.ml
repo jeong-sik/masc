@@ -352,7 +352,7 @@ let memory_id_counts history = (lineage history).counts
    the last new removal of each still absent fact. Binding the count
    to these rows also catches a moved boundary or a reordered sidecar. *)
 let witness_digest since rows =
-  let hash json = Agent_core_sha256.(digest_string (Yojson.Safe.to_string json) |> to_hex) in
+  let hash json = Agent_core_sha256.hex (Yojson.Safe.to_string json) in
   List.fold_left (fun prior row -> hash (`List [`String prior; left_to_json row]))
     (hash (`Int since)) rows
 ;;

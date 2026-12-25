@@ -47,7 +47,9 @@
   masc.failure_progress_laws
   masc_core
   masc_string_util
-  uuidm)
+  uuidm
+  masc.json_encode
+  masc.result_list)
  (preprocess
   (pps
    ppx_deriving.show

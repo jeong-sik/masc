@@ -147,9 +147,9 @@ let log_runtime_attempt_terminal (capture : attempt_capture) ~http_counts
      @ [ "attempt_index", `Int attempt.attempt_index
        ; "model_id", `String public_runtime_model_label
        ; "model_label", `Null
-       ; "latency_ms", Json_util.int_opt_to_json attempt.latency_ms
+       ; "latency_ms", Json_encode.int_opt attempt.latency_ms
        ; "outcome", `String outcome
-       ; "error_message", Json_util.string_opt_to_json attempt.error
+       ; "error_message", Json_encode.string_opt attempt.error
        ] in
   let details = `Assoc (match capture.sample with
     | None -> fields
@@ -270,7 +270,7 @@ let record_host_acceptance ?keeper_name ?turn_id
     (identity_fields Host_acceptance ~observation_id:observation.observation_id
        ~runtime_id:observation.runtime_id
      @ [ "outcome", `String outcome
-       ; "error_message", Json_util.string_opt_to_json error ]) in
+       ; "error_message", Json_encode.string_opt error ]) in
   Log.Telemetry.emit level ?keeper_name ?turn_id ~details
     (Printf.sprintf "runtime host acceptance: observation=%s outcome=%s"
        observation.observation_id outcome);

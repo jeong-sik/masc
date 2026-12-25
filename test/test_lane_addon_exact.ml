@@ -426,7 +426,7 @@ let test_a_retained_answer_is_checked_against_the_schema_declared_now () =
 let test_confirmed_proof_recovers_lost_outcome_publication () =
   with_root (fun root ->
     let store = Store.create ~root in
-    let directory = Filename.concat (Filename.concat root "exact-requests") (Store.digest declaration_id) in
+    let directory = Filename.concat (Filename.concat root "exact-requests") (Agent_core_sha256.hex declaration_id) in
     let locking ~before_dispatch ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
       Ok
         (fun ~validate ->
@@ -597,7 +597,7 @@ let test_malformed_proof_refuses_publication_recovery () =
   List.iter (fun (label,change) -> with_root (fun root ->
     let store=Store.create ~root in
     let original=request ("malformed-proof-"^label) in
-    let directory=Filename.concat (Filename.concat root "exact-requests") (Store.digest declaration_id) in
+    let directory=Filename.concat (Filename.concat root "exact-requests") (Agent_core_sha256.hex declaration_id) in
     let runner ~before_dispatch ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ = Ok (fun ~validate ->
       require (before_dispatch Exact.Generation);
       let output=require (validate question) in
@@ -633,7 +633,7 @@ let test_recovery_refuses_malformed_earlier_attempt () =
     let original=request "malformed-earlier-attempt" in
     let first,_,_=counting_runner store (ref [Refused (Exact.Provider_unavailable {detail="first original refusal"})]) in
     ignore (run_request store first original);
-    let directory=Filename.concat (Filename.concat root "exact-requests") (Store.digest declaration_id) in
+    let directory=Filename.concat (Filename.concat root "exact-requests") (Agent_core_sha256.hex declaration_id) in
     let second ~before_dispatch ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ = Ok (fun ~validate ->
       require (before_dispatch Exact.Generation);
       let output=require (validate question) in
@@ -733,7 +733,7 @@ let test_a_marker_that_cannot_be_taken_back_does_not_end_the_call () =
   with_root (fun root ->
     let store = Store.create ~root in
     let original = request "marker-not-taken-back" in
-    let directory = Filename.concat (Filename.concat root "exact-requests") (Store.digest declaration_id) in
+    let directory = Filename.concat (Filename.concat root "exact-requests") (Agent_core_sha256.hex declaration_id) in
     let kept = ref [] in
     let runner ~before_dispatch ~after_failed_call ~lane_key:_ ~schema:_ ~size_refused:_ _ =
       Ok (fun ~validate ->
@@ -812,7 +812,7 @@ let test_a_marker_that_cannot_be_written_is_an_error () =
   List.iter (fun raises -> with_root (fun root ->
     let store = Store.create ~root in
     let original = request "unwritable-marker" in
-    let directory = Filename.concat (Filename.concat root "exact-requests") (Store.digest declaration_id) in
+    let directory = Filename.concat (Filename.concat root "exact-requests") (Agent_core_sha256.hex declaration_id) in
     let sends = ref 0 in
     let stopped ~before_dispatch ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
       Ok (fun ~validate:_ ->
@@ -839,7 +839,7 @@ let test_an_ended_call_whose_marker_cannot_be_written_is_an_error () =
   with_root (fun root ->
     let store = Store.create ~root in
     let original = request "ended-unwritable-marker" in
-    let directory = Filename.concat (Filename.concat root "exact-requests") (Store.digest declaration_id) in
+    let directory = Filename.concat (Filename.concat root "exact-requests") (Agent_core_sha256.hex declaration_id) in
     let resting = Exact.Provider_unavailable { detail = "no candidate was admitted" } in
     let undispatched ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
       Ok (fun ~validate:_ ->
@@ -888,8 +888,8 @@ let test_orphaned_proof_prevents_another_dispatch () =
     let first,sends,_=counting_runner store (ref steps) in
     if preceded_by_unavailable then ignore (run_request store first original);
     ignore (run_request store first original);
-    let path=Filename.concat (Filename.concat (Filename.concat root "exact-requests") (Store.digest declaration_id))
-      (Store.digest original.request_id ^ ".json") in
+    let path=Filename.concat (Filename.concat (Filename.concat root "exact-requests") (Agent_core_sha256.hex declaration_id))
+      (Agent_core_sha256.hex original.request_id ^ ".json") in
     Sys.remove path;
     let unused,_,_=counting_runner store (ref []) in
     check bool "orphan proof is not permission to run the original again" true
@@ -902,7 +902,7 @@ let test_recovered_refusal_is_returned_before_a_later_retry () =
   with_root (fun root ->
     let store=Store.create ~root in
     let original=request "lost-refusal-publication" in
-    let directory=Filename.concat (Filename.concat root "exact-requests") (Store.digest declaration_id) in
+    let directory=Filename.concat (Filename.concat root "exact-requests") (Agent_core_sha256.hex declaration_id) in
     let busy=Exact.Provider_unavailable {detail="original refusal before publication loss"} in
     let sends=ref 0 in
     let first ~before_dispatch ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ = Ok (fun ~validate:_ ->

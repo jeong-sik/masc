@@ -1461,7 +1461,7 @@ let test_verifying_retry_preserves_its_evidence_snapshot () =
   let content = {|{"source":"original submitted evidence"}|} in
   let item = Workspace_verification_store.Evidence_collaboration {
     reference="board:original"; content;
-    sha256=Agent_core_sha256.(to_hex (digest_string content)) } in
+    sha256=Agent_core_sha256.hex content } in
   (match Goal_verification.mark_proof_pending ~submitted_evidence:[item] config ~goal_id ~criterion with
    | Ok _ -> () | Error detail -> fail detail);
   ignore (must_succeed "start proof" (transition ctx goal_id "request_complete"));

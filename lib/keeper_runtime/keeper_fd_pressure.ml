@@ -102,14 +102,8 @@ let engage_external ~reason ~level ~ts () =
       reason)
 ;;
 
-let option_float_to_yojson = function
-  | Some value -> `Float value
-  | None -> `Null
 ;;
 
-let option_string_to_yojson = function
-  | Some value -> `String value
-  | None -> `Null
 ;;
 
 let observation () =
@@ -128,11 +122,11 @@ let projection_fields () =
   [ "mode", `String "observation_only"
   ; "process_fd_exhaustion_observations_total", `Int o.process_fd_exhaustion_observations_total
   ; "system_fd_exhaustion_observations_total", `Int o.system_fd_exhaustion_observations_total
-  ; "last_fd_exhaustion_ts", option_float_to_yojson o.last_fd_exhaustion_ts
+  ; "last_fd_exhaustion_ts", Json_encode.float_opt o.last_fd_exhaustion_ts
   ; "external_warn_total", `Int o.external_warn_total
   ; "external_crit_total", `Int o.external_crit_total
-  ; "last_external_signal_ts", option_float_to_yojson o.last_external_signal_ts
-  ; "last_external_signal_reason", option_string_to_yojson o.last_external_signal_reason
+  ; "last_external_signal_ts", Json_encode.float_opt o.last_external_signal_ts
+  ; "last_external_signal_reason", Json_encode.string_opt o.last_external_signal_reason
   ]
 ;;
 
@@ -288,9 +282,6 @@ let system_fd_snapshot ?now () =
     snapshot
 ;;
 
-let option_int_to_yojson = function
-  | Some value -> `Int value
-  | None -> `Null
 ;;
 
 let runtime_state_json ?(soft_limit = process_nofile_soft_limit ())
@@ -312,14 +303,14 @@ let runtime_state_json ?(soft_limit = process_nofile_soft_limit ())
   in
   `Assoc
     ([ "active_keepers", `Int active_keepers
-     ; "nofile_soft_limit", option_int_to_yojson soft_limit
-     ; "process_open_fds", option_int_to_yojson open_fds
-     ; "process_remaining_fds", option_int_to_yojson process_remaining
+     ; "nofile_soft_limit", Json_encode.int_opt soft_limit
+     ; "process_open_fds", Json_encode.int_opt open_fds
+     ; "process_remaining_fds", Json_encode.int_opt process_remaining
      ; "nofile_probe_supported", `Bool (Option.is_some soft_limit)
-     ; "system_open_files", option_int_to_yojson system_open_files
-     ; "system_max_files", option_int_to_yojson system_max_files
-     ; "system_remaining_files", option_int_to_yojson system_remaining
-     ; "system_max_files_per_process", option_int_to_yojson max_files_per_process
+     ; "system_open_files", Json_encode.int_opt system_open_files
+     ; "system_max_files", Json_encode.int_opt system_max_files
+     ; "system_remaining_files", Json_encode.int_opt system_remaining
+     ; "system_max_files_per_process", Json_encode.int_opt max_files_per_process
      ]
      @ projection_fields ())
 ;;

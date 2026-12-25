@@ -215,14 +215,14 @@ let unix_iso_json = function
 
 let waiting_row_json (row : waiting_row) =
   `Assoc
-    [ "keeper_name", Json_util.string_opt_to_json row.keeper_name
+    [ "keeper_name", Json_encode.string_opt row.keeper_name
     ; "source", `String (source_to_string row.source)
     ; "waiting_on", `String row.waiting_on
     ; "what", `String row.what
     ; "wake_producer", `String (wake_producer_to_string row.wake_producer)
-    ; "since", Json_util.float_opt_to_json row.since
+    ; "since", Json_encode.float_opt row.since
     ; "since_iso", unix_iso_json row.since
-    ; "due_at", Json_util.float_opt_to_json row.due_at
+    ; "due_at", Json_encode.float_opt row.due_at
     ; "due_at_iso", unix_iso_json row.due_at
     ; "next_action", `String (next_action_to_string row.next_action)
     ; "detail", row.detail
@@ -707,7 +707,7 @@ let queue_read_error_detail (error : Keeper_event_queue_persistence.snapshot_rea
       , `String
           (Keeper_event_queue_persistence.snapshot_read_error_kind_to_string
              error.kind) )
-    ; "path", Json_util.string_opt_to_json error.path
+    ; "path", Json_encode.string_opt error.path
     ; "message", `String error.message
     ]
 ;;
@@ -774,7 +774,7 @@ let schedule_read_error_detail = function
   | Schedule_store.Corrupt_read_ledger { primary_err; recovery_err } ->
     `Assoc
       [ "primary_err", `String primary_err
-      ; "recovery_err", Json_util.string_opt_to_json recovery_err
+      ; "recovery_err", Json_encode.string_opt recovery_err
       ]
 ;;
 
@@ -969,9 +969,9 @@ let hitl_rows keeper_name pending =
                    ~disposition:entry.summary_attempt_disposition
                    ~exact_attempt:entry.exact_attempt
                    ~summary_status:entry.summary_status) )
-          ; "turn_id", Json_util.int_opt_to_json entry.turn_id
-          ; "task_id", Json_util.string_opt_to_json entry.task_id
-          ; "goal_id", Json_util.string_opt_to_json entry.goal_id
+          ; "turn_id", Json_encode.int_opt entry.turn_id
+          ; "task_id", Json_encode.string_opt entry.task_id
+          ; "goal_id", Json_encode.string_opt entry.goal_id
           ]
     })
 ;;
@@ -1010,10 +1010,10 @@ let pending_confirm_row ?keeper_name
         ; "trace_id", `String entry.trace_id
         ; "actor", `String entry.actor
         ; "target_type", `String entry.target_type
-        ; "target_id", Json_util.string_opt_to_json entry.target_id
+        ; "target_id", Json_encode.string_opt entry.target_id
         ; "delegated_tool", `String entry.delegated_tool
         ; "created_at", `String entry.created_at
-        ; "expires_at", Json_util.string_opt_to_json entry.expires_at
+        ; "expires_at", Json_encode.string_opt entry.expires_at
         ]
   }
 ;;
@@ -1454,9 +1454,9 @@ let keeper_json ~base_path keeper_name ~busy ~queue_residence rows =
     ; "waiting_on", `List (List.map waiting_row_json rows)
     ; "waiting_count", `Int (List.length rows)
     ; "sources", `Assoc (source_counts rows)
-    ; "since", Json_util.float_opt_to_json since
+    ; "since", Json_encode.float_opt since
     ; "since_iso", unix_iso_json since
-    ; "due_at", Json_util.float_opt_to_json due_at
+    ; "due_at", Json_encode.float_opt due_at
     ; "due_at_iso", unix_iso_json due_at
     ; "source_next_actions", `Assoc (source_next_actions rows)
     ; ( "queue_residence"
@@ -1922,7 +1922,7 @@ let dashboard_json_of_snapshot snapshot =
     ; "row_count", `Int (List.length all_keeper_rows)
     ; "global_row_count", `Int (List.length global_rows)
     ; "total_row_count", `Int (List.length all_rows)
-    ; "oldest_since", Json_util.float_opt_to_json oldest_since
+    ; "oldest_since", Json_encode.float_opt oldest_since
     ; "oldest_since_iso", unix_iso_json oldest_since
     ; "oldest_age_seconds", oldest_age_seconds
     ; ( "global_pending_confirm_count_known"
@@ -1983,8 +1983,8 @@ let schedule_health_observation observation =
   ( `Assoc
       [ "source", `String source
       ; "counts_known", `Bool known
-      ; "schedule_count", (if known then Json_util.int_opt_to_json count else `Null)
-      ; "observed_schedule_count", Json_util.int_opt_to_json count
+      ; "schedule_count", (if known then Json_encode.int_opt count else `Null)
+      ; "observed_schedule_count", Json_encode.int_opt count
       ; "observed_status_counts", observed_status_counts
       ]
   , known
@@ -2060,7 +2060,7 @@ let health_json_of_snapshot snapshot =
         (List.map
            (fun (row : waiting_row) ->
              `Assoc
-               [ "keeper_name", Json_util.string_opt_to_json row.keeper_name
+               [ "keeper_name", Json_encode.string_opt row.keeper_name
                ; "waiting_on", `String row.waiting_on
                ; "next_action", `String (next_action_to_string row.next_action)
                ])

@@ -1913,7 +1913,7 @@ let with_verifying_slack keeper_name f =
     |> hitl_ok
   in
   let original = route "100.000001" in
-  let registration = Agent_core_sha256.(digest_string "original invitation" |> to_hex) in
+  let registration = Agent_core_sha256.hex "original invitation" in
   let registered =
     Keeper_continuation_channel.with_slack_registration original registration |> hitl_ok
   in

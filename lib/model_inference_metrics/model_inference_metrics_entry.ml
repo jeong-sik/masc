@@ -314,14 +314,6 @@ let median_and_p95 (arr : float array) =
    loops below where [entries] reaches thousands. *)
 let count_if = List_util.count_if
 
-(* O(min(n, length xs)) prefix take.  Replaces the
-   [if List.length xs > n then List.filteri (fun i _ -> i < n) xs else xs]
-   pattern: that walks the list twice (length, then filter) and allocates
-   the full filtered list.  This walks once and stops at [n]. *)
-let rec take n = function
-  | _ when n <= 0 -> []
-  | [] -> []
-  | x :: xs -> x :: take (n - 1) xs
 ;;
 
 let complete_sum add field = function

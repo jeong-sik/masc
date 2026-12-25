@@ -153,7 +153,7 @@ let test_an_export_retains_the_blob_it_names () =
     | Some data -> Yojson.Safe.Util.(member "artifact" data |> to_string)
     | None -> Alcotest.fail "the export lost its typed result" in
   Alcotest.(check string) "the export names the stored bytes"
-    Agent_core_sha256.(digest_string (String.make 8 'x') |> to_hex) named;
+    (Agent_core_sha256.hex (String.make 8 'x')) named;
   Alcotest.(check (list string)) "the export retains exactly that blob" [ named ]
     (List.map (fun (blob : Tool_output.artifact_ref) -> blob.sha256)
        execution.Keeper_tool_execution.retained_artifacts)
@@ -323,7 +323,7 @@ let check_projected_inline ~base_path ~expected execution =
     Alcotest.failf "a sha256-only receipt was replaced by a marker: %s" content
   | Tool_output.Not_marker ->
     Alcotest.(check bool) "the model reads which artifact this was" true
-      (String_util.contains_substring content Agent_core_sha256.(digest_string expected |> to_hex))
+      (String_util.contains_substring content (Agent_core_sha256.hex expected))
 ;;
 
 let completed result =
@@ -336,7 +336,7 @@ let completed result =
    not count, so each result has to carry the blob for the call's ledger row. *)
 let keeps_blob ~expected (result : Keeper_tool_execution.t) =
   List.exists (fun (root : Tool_output.artifact_ref) ->
-    root.sha256 = Agent_core_sha256.(digest_string expected |> to_hex)) result.retained_artifacts
+    root.sha256 = Agent_core_sha256.hex expected) result.retained_artifacts
 ;;
 
 let test_materialize_verifies_recipient_and_repeat_does_not_write () =

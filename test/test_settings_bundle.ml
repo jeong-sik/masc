@@ -97,7 +97,7 @@ let test_damaged_files () =
             ] )
       ]
   in
-  let sha256 = Agent_core_sha256.(digest_string "one" |> to_hex) in
+  let sha256 = Agent_core_sha256.hex "one" in
   refused
     "another version"
     (function Bundle.Unsupported_version 1 -> true | _ -> false)

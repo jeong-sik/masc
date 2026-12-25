@@ -40,7 +40,7 @@ let resolve ~base_path ~cli ~environment =
   match cli with
   | Some value -> port value
   | None ->
-    match Env_config_core.trim_opt environment with
+    match String_util.option_trim environment with
     | Some value -> (match int_of_string_opt value with Some n -> port n | None -> Error Invalid_port)
     | None ->
       let* stored = match base_path with None -> Ok None | Some base_path -> read ~base_path in

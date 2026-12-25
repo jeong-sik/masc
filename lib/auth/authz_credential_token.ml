@@ -70,7 +70,7 @@ end = struct
   let id t = t.id
 
   let secret_digest t =
-    Agent_core_sha256.to_hex (Agent_core_sha256.digest_string (digest_label ^ t.secret))
+    Agent_core_sha256.hex (digest_label ^ t.secret)
   ;;
 
   let draw id = { id; secret = Random_id.hex ~bytes:secret_bytes }

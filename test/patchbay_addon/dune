@@ -10,4 +10,5 @@
   fs_compat
   masc.patchbay_stage
   masc.patchbay
-  masc.patchbay_addon))
+  masc.patchbay_addon
+  masc.agent_core.digest))

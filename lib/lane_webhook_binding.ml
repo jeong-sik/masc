@@ -34,7 +34,7 @@ let error_to_string = function
   | Protocol_mismatch -> "webhook signature protocol mismatch"
 let same_authority a b =
   if String.equal a.authority_revision b.authority_revision then Ok () else Error Authority_changed
-let digest json = Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string (Yojson.Safe.sort json))))
+let digest json = Agent_core_sha256.hex (Yojson.Safe.to_string (Yojson.Safe.sort json))
 let safe_component value =
   value<>"" && value<>"." && value<>".." && String.for_all (function
     | 'a'..'z' | 'A'..'Z' | '0'..'9' | '-' | '_' | '.' -> true | _ -> false) value
@@ -72,7 +72,7 @@ let materialize ~declaration:(d:Lane_addon_config.declaration) ~owner ~principal
   let owner = Option.fold ~none:`Null ~some:(fun value -> `String value) owner in
   let authority_revision = digest (`Assoc ["run",`String d.run_id;"installation",`String d.id;
       "configuration_revision",`String d.revision;"connection",C.to_json item;"principal",principal;"owner",owner;
-      "credential_revision",`String Agent_core_sha256.(to_hex (digest_string key))]) in
+      "credential_revision",`String (Agent_core_sha256.hex key)]) in
   let connection = {run_id=d.run_id;installation_id=d.id;binding_id=item.id;identity=item.identity;principal_fingerprint=digest principal;
       protocol=item.protocol;timestamp_tolerance_seconds=item.timestamp_tolerance_seconds;
       authority_revision;configuration_revision=d.revision} in

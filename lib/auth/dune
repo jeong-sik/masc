@@ -32,7 +32,9 @@
   masc.masc_tool_dispatch
   masc.otel_metric_store
   masc.tool_types
-  time_compat)
+  time_compat
+  masc.json_encode
+  masc.result_list)
  (preprocess
   (pps ppx_deriving.show ppx_deriving.eq ppx_enumerate)))
 

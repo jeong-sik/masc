@@ -27,7 +27,7 @@ let retain ?(installation_id = "original-installation") ?(package_id = "curator"
 let load store request_id = Owner.load ~store ~scope:"workspace-curator" ~request_id
 let render input = Ok ("Original captured prompt:\n" ^ Yojson.Safe.to_string input)
 let fact ?path keeper claim : Ledger.pending_fact =
-  let claim_sha256 = Agent_core_sha256.(digest_string claim |> to_hex) in
+  let claim_sha256 = Agent_core_sha256.hex claim in
   let fact = match path with
     | None -> Ledger.Ordinary {keeper_id=keeper;claim_sha256}
     | Some path -> Ledger.Source_bound {keeper_id=keeper;path;claim_sha256} in
@@ -156,7 +156,7 @@ let test_bad_records_and_failed_publication_never_become_absence () = with_store
   owned (retain ~request_id:"original" ~request store);
   let original = some (get (Store.load_tool_request_owner store ~scope:"workspace-curator" ~request_id:"original")) in
   let malformed = [replace "request_digest" (`String "wrong") original;
-    replace "request_digest" (`String (Store.digest "a body never published")) original;
+    replace "request_digest" (`String (Agent_core_sha256.hex "a body never published")) original;
     (match original with `Assoc fields -> `Assoc (("request",request) :: fields)
      | _ -> Alcotest.fail "stored object");
     replace "scope" (`String "other-workspace") original;

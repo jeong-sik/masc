@@ -12,7 +12,7 @@ let make ~observed_at ~payload =
   let* () = match payload with `Assoc _ -> Ok ()
     | _ -> Error "observer payload must be an object" in
   let* encoded = Lane_addon_action.canonical (content observed_at payload) in
-  let digest = Lane_addon_store.digest (Yojson.Safe.to_string encoded) in
+  let digest = Agent_core_sha256.hex (Yojson.Safe.to_string encoded) in
   Ok {observed_at;payload;digest}
 let to_json receipt = `Assoc ["observed_at",`Float receipt.observed_at;
   "payload",receipt.payload;"digest",`String receipt.digest]

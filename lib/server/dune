@@ -245,7 +245,9 @@
   masc.candle_exchange_mcp
   masc.checkpoint_header
   masc.rbac_projection
-  masc.world_pack)
+  masc.world_pack
+  masc.json_encode
+  masc.result_list)
  (preprocess
   (pps
    ppx_enumerate))

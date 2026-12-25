@@ -18,8 +18,6 @@ let to_json = function
   | Empty_history -> `Assoc [ "kind", `String "empty_history" ]
 ;;
 
-let valid_digest = String_util.is_lowercase_sha256_hex
-
 let permits_empty = function
   | After_history _ | Empty_history -> true
   | At_atom _ -> false
@@ -58,7 +56,7 @@ module Stored = struct
       let witness () =
         match List.assoc_opt "message" fields, List.assoc_opt "digest" fields with
         | Some (`Int message), Some (`String digest)
-          when exact [ "digest"; "kind"; "message" ] && message >= 0 && valid_digest digest
+          when exact [ "digest"; "kind"; "message" ] && message >= 0 && String_util.is_lowercase_sha256_hex digest
           -> Some { message; digest }
         | (Some _ | None), (Some _ | None) -> None
       in

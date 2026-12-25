@@ -73,7 +73,7 @@ let stub_block ~enabled ~min_bytes ~names ~first (block : Types.content_block) =
     if (not tool_is_on) || bytes < min_bytes
     then first, None
     else (
-      let sha256 = Agent_core_sha256.(digest_string content |> to_hex) in
+      let sha256 = Agent_core_sha256.hex content in
       match String_map.find_opt sha256 first with
       | None -> String_map.add sha256 tool_use_id first, None
       | Some first_tool_use_id ->

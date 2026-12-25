@@ -316,7 +316,7 @@ let to_yojson () =
       ( "pending_lazy_tasks",
         `List (List.map (fun task -> `String task) current.pending_lazy_tasks)
       );
-      ( "last_error", Json_util.string_opt_to_json current.last_error );
+      ( "last_error", Json_encode.string_opt current.last_error );
       ( "path_diagnostics",
         match current.path_diagnostics with
         | Some value -> value

@@ -875,7 +875,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
   match raw_res with
   | Error msg -> Error (Store_unavailable ("runtime.toml read failed: " ^ msg))
   | Ok raw_text ->
-    let file_sha256 = Auth.sha256_hash raw_text in
+    let file_sha256 = Agent_core_sha256.hex raw_text in
     let doc_res =
       if String.equal (String.trim raw_text) ""
       then Ok []
@@ -980,7 +980,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                | Some _ as v -> v
                | None ->
                  Config_boot_overrides.get_opt (Env_setting.String_opt_knob.env_name knob)
-                 |> Env_config_core.trim_opt
+                 |> String_util.option_trim
              in
              Option.map
                (fun raw ->
@@ -1116,7 +1116,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
               Registry.reads_process_env row
               && Config_boot_overrides.source row.env_name = Config_boot_overrides.Env
               && ((not is_cred)
-                  || Option.is_some (Env_config_core.trim_opt (Sys.getenv_opt row.env_name)))
+                  || Option.is_some (String_util.option_trim (Sys.getenv_opt row.env_name)))
             in
             let provenance =
               if env_set
@@ -1680,7 +1680,7 @@ let keeper_schema ~base_path ~is_create ~keeper_name_opt =
   match loaded_res with
   | Error _ as err -> err
   | Ok (file_exists, raw_text, doc) ->
-    let file_sha256 = Auth.sha256_hash raw_text in
+    let file_sha256 = Agent_core_sha256.hex raw_text in
     let by_cat : (config_category, field_spec list) Hashtbl.t = Hashtbl.create 8 in
     List.iter (fun c -> Hashtbl.replace by_cat c []) all_config_categories;
     let assigned_runtime_opt, orders =
@@ -1824,7 +1824,7 @@ let group_schema ~base_path ~id =
             ; keeper = None
             ; has_keeper_field = false
             ; file_exists = true
-            ; file_sha256 = Auth.sha256_hash raw
+            ; file_sha256 = Agent_core_sha256.hex raw
             ; categories =
                 [ { category = Cat_keepers_autonomy
                   ; id = config_category_to_string Cat_keepers_autonomy
@@ -1897,7 +1897,7 @@ let field_spec_to_json (f : field_spec) =
       [ "label", `String label
       ; "entity", entity_to_json entity
       ; "entity_title", `String entity_title
-      ; "sub_group", Json_util.string_opt_to_json sub_group
+      ; "sub_group", Json_encode.string_opt sub_group
       ]
   in
   `Assoc
@@ -1918,7 +1918,7 @@ let field_spec_to_json (f : field_spec) =
        ; "secret", `Bool f.secret
        ; "writable", `Bool f.writable
        ; "description", `String f.description
-       ; "problem", Json_util.string_opt_to_json f.problem
+       ; "problem", Json_encode.string_opt f.problem
        ]
      @ Config_field_kind.wire_members f.kind
      @ entity_members)
@@ -1928,7 +1928,7 @@ let schema_data_to_json (data : schema_data) =
   let keeper_members =
     if not data.has_keeper_field
     then []
-    else [ "keeper", Json_util.string_opt_to_json data.keeper ]
+    else [ "keeper", Json_encode.string_opt data.keeper ]
   in
   let categories_json =
     List.map

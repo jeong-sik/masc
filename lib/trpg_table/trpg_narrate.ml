@@ -8,7 +8,6 @@ open Result.Syntax
 let text value : Yojson.Safe.t = `String value
 let number value : Yojson.Safe.t = `Int value
 let list make values : Yojson.Safe.t = `List (List.map make values)
-let option make = function Some value -> make value | None -> (`Null : Yojson.Safe.t)
 
 (* -- The prompt. -- *)
 
@@ -37,11 +36,11 @@ let declaration (table : State.t) (declared : State.declaration) : Yojson.Safe.t
       let offered = Option.bind (State.scene_of table declared.in_round) (fun (scene : Event.scene) ->
           List.nth_opt scene.choices (choice - 1)) in
       Some (choice, offered, roll, outcome) in
-  let of_roll make = option make rolled in
+  let of_roll make = Json_encode.option make rolled in
   `Assoc [
     "seat", text declared.seat; "intent", text declared.intent;
     "option", of_roll (fun (choice, _, _, _) -> number choice);
-    "choice", of_roll (fun (_, offered, _, _) -> option (fun (offered : Event.choice) -> text offered.text) offered);
+    "choice", of_roll (fun (_, offered, _, _) -> Json_encode.option (fun (offered : Event.choice) -> text offered.text) offered);
     "dice", of_roll (fun (_, _, (roll : Event.roll), _) -> list number roll.dice);
     "modifier", of_roll (fun (_, _, (roll : Event.roll), _) -> number roll.modifier);
     "total", of_roll (fun (_, _, _, (outcome : Ruleset.outcome)) -> number outcome.total);
@@ -58,7 +57,7 @@ let round (table : State.t) at : Yojson.Safe.t =
   `Assoc (("round", number at)
           :: Option.fold ~none:[] ~some:scene_fields (State.scene_of table at)
           @ [ "declarations", list (declaration table) (State.declared_in table at);
-              "result", option result (State.result_of table at) ])
+              "result", Json_encode.option result (State.result_of table at) ])
 
 let character (member : State.character) : Yojson.Safe.t =
   `Assoc [ "seat", text member.seat; "name", text member.name; "operator", `Bool member.operator;
@@ -77,12 +76,12 @@ let payload (table : State.t) (pending : State.pending) ~history : Yojson.Safe.t
     "round", number pending.round; "party", list character pending.party;
     "tracks", Trpg_tally.tracks_to_json opened.ruleset ~goal:table.goal_track ~danger:table.danger_track;
     "history", list (round table) (List.rev earlier);
-    "last_scene", option (fun scene -> `Assoc (scene_fields scene)) (State.scene_of table last);
+    "last_scene", Json_encode.option (fun scene -> `Assoc (scene_fields scene)) (State.scene_of table last);
     "declarations", list (declaration table) (State.declared_in table last);
-    "result", option result (State.result_of table last);
-    "ending", option (fun decided -> text (Trpg_ending.name (Trpg_ending.of_decision decided))) table.turns.decided;
-    "refused", option (fun (stall : State.stall) -> text stall.reason) stall;
-    "operator_words", option (fun (stall : State.stall) -> option text stall.words) stall ]
+    "result", Json_encode.option result (State.result_of table last);
+    "ending", Json_encode.option (fun decided -> text (Trpg_ending.name (Trpg_ending.of_decision decided))) table.turns.decided;
+    "refused", Json_encode.option (fun (stall : State.stall) -> text stall.reason) stall;
+    "operator_words", Json_encode.option (fun (stall : State.stall) -> Json_encode.option text stall.words) stall ]
 
 (* -- The answer's schema: the one answer that is asked for, within the
    ruleset's ranges. -- *)

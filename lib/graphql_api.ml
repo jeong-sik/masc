@@ -900,7 +900,7 @@ let execution =
                     let keeper_scope =
                       Graphql_gate_connectors.keeper_scope_of_gate_connector_name_scope scope
                     in
-                    let after_id = Option.bind after_id Graphql_gate_connectors.non_blank in
+                    let after_id = Option.bind after_id String_util.trim_nonempty in
                     let limit =
                       Option.value
                         ~default:Keeper_connector_names.default_page_limit limit

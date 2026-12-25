@@ -143,11 +143,6 @@ let request ~keeper_name ~prompt =
   else Ok { target = Keeper keeper_name; prompt; artifacts=[] }
 ;;
 
-let nonempty_trimmed_option = function
-  | None -> None
-  | Some value ->
-    let value = String.trim value in
-    if String.equal value "" then None else Some value
 ;;
 
 let direct_message
@@ -187,7 +182,7 @@ let direct_message
   Ok
     { request
     ; direct_reply
-    ; turn_instructions = nonempty_trimmed_option turn_instructions
+    ; turn_instructions = String_util.option_trim turn_instructions
     ; surface_context
     ; channel = String.trim channel
     ; user_blocks

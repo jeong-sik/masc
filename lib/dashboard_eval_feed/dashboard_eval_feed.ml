@@ -240,9 +240,9 @@ let layer_result_to_json (lr : layer_result_json) : Yojson.Safe.t =
     [
       ("layer_name", `String lr.layer_name);
       ("passed", `Bool lr.passed);
-      ("score", Json_util.float_opt_to_json lr.score);
+      ("score", Json_encode.float_opt lr.score);
       ("evidence", `List (List.map (fun s -> `String s) lr.evidence));
-      ("detail", Json_util.string_opt_to_json lr.detail);
+      ("detail", Json_encode.string_opt lr.detail);
     ]
 
 let verdict_to_json (v : swiss_verdict_json) : Yojson.Safe.t =
@@ -259,11 +259,11 @@ let snapshot_to_json (s : eval_snapshot) : Yojson.Safe.t =
   `Assoc
     [
       ("agent_name", `String s.agent_name);
-      ("session_id", Json_util.string_opt_to_json s.session_id);
+      ("session_id", Json_encode.string_opt s.session_id);
       ("worker_run_id", `String s.worker_run_id);
       ("timestamp", `Float s.timestamp);
       ("verdict", verdict_to_json s.verdict);
       ( "baseline_status"
-      , Json_util.string_opt_to_json
+      , Json_encode.string_opt
           (Option.map baseline_status_to_string s.baseline_status) );
     ]

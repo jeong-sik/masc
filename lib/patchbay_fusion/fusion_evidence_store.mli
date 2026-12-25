@@ -85,9 +85,6 @@ type stored_evidence =
   ; revision_digest : string
   }
 
-(** Lowercase 64-character hex SHA-256 digest of arbitrary bytes. *)
-val sha256_hex : string -> string
-
 (** Validates a filesystem-safe [run_id]: length [1..160], ASCII characters in
     [[a-zA-Z0-9:._-]], no leading ['.'], and no [".."] substring. *)
 val validate_run_id : string -> (unit, string) result

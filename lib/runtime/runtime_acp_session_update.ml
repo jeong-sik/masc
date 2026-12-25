@@ -273,7 +273,7 @@ let session_fields ~session_id json =
   ; current_mode_id
   ; available_modes
   ; current_model_id
-  ; Runtime_acp_protocol.reported_model_id = Runtime_acp_protocol.trim_nonempty_opt current_model_id
+  ; Runtime_acp_protocol.reported_model_id = String_util.option_trim current_model_id
   ; Runtime_acp_protocol.reported_effort = None
   ; available_models
   ; Runtime_acp_protocol.config_options = Runtime_acp_protocol.parse_config_options json

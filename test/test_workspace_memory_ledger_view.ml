@@ -6,7 +6,7 @@ let require = function Ok value -> value | Error detail -> Alcotest.fail detail
 let ledger claims =
   let selected : Ledger.pending_fact list = List.map (fun claim ->
     { Ledger.fact = Ledger.Ordinary { keeper_id = "writer";
-        claim_sha256 = Agent_core_sha256.(digest_string claim |> to_hex) }; claim }) claims in
+        claim_sha256 = Agent_core_sha256.hex claim }; claim }) claims in
   let assignments : Ledger.assignment list = List.map (fun (row : Ledger.pending_fact) ->
     { Ledger.fact = row.fact; decision = Ledger.Create_claim row.claim }) selected in
   match Ledger.apply Ledger.empty ~selected assignments with

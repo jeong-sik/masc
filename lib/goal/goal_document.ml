@@ -118,11 +118,11 @@ let goal_fields (goal : goal) =
     ("title", `String goal.title);
     ("measure", Goal_measure.to_yojson goal.measure);
     ("procedure", `String goal.procedure);
-    ("due_date", Json_util.string_opt_to_json goal.due_date);
+    ("due_date", Json_encode.string_opt goal.due_date);
     ("priority", `Int goal.priority);
     ("phase", `String (Goal_phase.to_string goal.phase));
-    ("last_review_note", Json_util.string_opt_to_json goal.last_review_note);
-    ("last_review_at", Json_util.string_opt_to_json goal.last_review_at);
+    ("last_review_note", Json_encode.string_opt goal.last_review_note);
+    ("last_review_at", Json_encode.string_opt goal.last_review_at);
     ("created_at", `String goal.created_at);
     ("updated_at", `String goal.updated_at) ]
   @ match Goal_phase.resume_phase goal.phase with

@@ -17,8 +17,8 @@ let missing_file_error_json
     ~fields:
       ([ "ok", `Bool false
        ; "path", `String target
-       ; "input_file_path", Json_util.string_opt_to_json raw_path
-       ; "cwd", Json_util.string_opt_to_json cwd
+       ; "input_file_path", Json_encode.string_opt raw_path
+       ; "cwd", Json_encode.string_opt cwd
        ]
        @ fields)
     error
@@ -356,7 +356,7 @@ let lines_to_json
   let total = List.length all_nonempty in
   let truncated_by_limit, limit_overflow =
     if total > limit
-    then take limit all_nonempty, total - limit
+    then List.take limit all_nonempty, total - limit
     else all_nonempty, 0
   in
   (* A line longer than the whole budget would still pass as the first one,

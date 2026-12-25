@@ -18,7 +18,7 @@ let with_temp_base f =
   f base
 
 let expected_token data =
-  Agent_core_sha256.(digest_string data |> to_hex)
+  Agent_core_sha256.hex data
 
 let expected_url data =
   "/api/v1/attachments/att_" ^ expected_token data

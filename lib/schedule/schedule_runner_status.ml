@@ -337,7 +337,7 @@ let snapshot_to_yojson ?now ?stale_after_sec snapshot =
   let age_field name timestamp =
     match now with
     | None -> name, `Null
-    | Some now -> name, Json_util.float_opt_to_json (option_age ~now timestamp)
+    | Some now -> name, Json_encode.float_opt (option_age ~now timestamp)
   in
   `Assoc
     [ "schema", `String "masc.schedule.runner_status.v1"
@@ -350,15 +350,15 @@ let snapshot_to_yojson ?now ?stale_after_sec snapshot =
     ; "success_count", `Int snapshot.success_count
     ; "failure_count", `Int snapshot.failure_count
     ; "crash_count", `Int snapshot.crash_count
-    ; "last_tick_started_at", Json_util.float_opt_to_json snapshot.last_tick_started_at
-    ; "last_tick_finished_at", Json_util.float_opt_to_json snapshot.last_tick_finished_at
-    ; "last_success_at", Json_util.float_opt_to_json (last_success_at snapshot)
-    ; "last_error_at", Json_util.float_opt_to_json snapshot.last_error_at
+    ; "last_tick_started_at", Json_encode.float_opt snapshot.last_tick_started_at
+    ; "last_tick_finished_at", Json_encode.float_opt snapshot.last_tick_finished_at
+    ; "last_success_at", Json_encode.float_opt (last_success_at snapshot)
+    ; "last_error_at", Json_encode.float_opt snapshot.last_error_at
     ; ( "last_error"
       , match snapshot.last_error with
         | None -> `Null
         | Some error -> `String error )
-    ; "last_duration_sec", Json_util.float_opt_to_json snapshot.last_duration_sec
+    ; "last_duration_sec", Json_encode.float_opt snapshot.last_duration_sec
     ; "last_counts", option_int_counts_json snapshot.last_counts
     ; "totals", counts_json snapshot.totals
     ; ( "pending_settlement_count"

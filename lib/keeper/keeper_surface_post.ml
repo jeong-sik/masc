@@ -257,9 +257,9 @@ let discord_files_of_args ~surface args =
 let discord_files_to_fields = function
   | Text_only -> []
   | Files (first, rest) ->
-    [ "attachment_ids", Json_util.json_string_list (first :: rest) ]
+    [ "attachment_ids", Json_encode.string_list (first :: rest) ]
   | Voice_message id ->
-    [ "attachment_ids", Json_util.json_string_list [ id ]
+    [ "attachment_ids", Json_encode.string_list [ id ]
     ; "as_voice_message", `Bool true
     ]
 
@@ -341,7 +341,7 @@ let slack_file_message_blocks_fit blocks =
 let slack_files_to_fields = function
   | Slack_text_only -> []
   | Slack_files (first, rest) ->
-    [ "attachment_ids", Json_util.json_string_list (first :: rest) ]
+    [ "attachment_ids", Json_encode.string_list (first :: rest) ]
 
 let blocks_of_args ~surface args =
   match args with

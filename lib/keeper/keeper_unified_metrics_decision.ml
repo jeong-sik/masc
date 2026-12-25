@@ -167,7 +167,7 @@ let append_decision_record
         ("trace_id", `String (Keeper_id.Trace_id.to_string meta.runtime.trace_id));
         ("turn_id", `Int turn_id);
         ("keeper_name", `String meta.name);
-        ("task_id", Json_util.string_opt_to_json task_id);
+        ("task_id", Json_encode.string_opt task_id);
         ("runtime_contract", runtime_contract);
         ("terminal_reason", Keeper_turn_terminal.to_json terminal_reason);
         ("terminal_reason_code", `String terminal_reason_code);
@@ -209,7 +209,7 @@ let append_decision_record
           Keeper_execution_receipt.degraded_retry_json degraded_retry_applied );
         ( "degraded_retry_deferred",
           Keeper_execution_receipt.degraded_retry_json degraded_retry_deferred );
-        ("turn_mode", Json_util.string_opt_to_json turn_mode_label);
+        ("turn_mode", Json_encode.string_opt turn_mode_label);
         ("latency_ms", `Int latency_ms);
         ("duration_ms", `Int latency_ms);
         ("trigger_signals", `List (List.map (fun s -> `String s) trigger_signals));
@@ -261,13 +261,13 @@ let append_decision_record
                 `Int observation.scheduled_automation.due_ready_count );
               ("running_keeper_fiber_count", `Int observation.running_keeper_fiber_count);
             ] );
-        ( "response_preview", Json_util.string_opt_to_json response_preview );
+        ( "response_preview", Json_encode.string_opt response_preview );
         ( "response_preview_2000",
           match result with
           | Some r when String.trim r.response_text <> "" ->
               `String (short_preview ~max_len:2000 r.response_text)
           | _ -> `Null );
-        ( "error", Json_util.string_opt_to_json error );
+        ( "error", Json_encode.string_opt error );
         ( "trace_ref",
           match result with
           | Some { trace_ref = Some trace_ref; _ } ->
@@ -299,9 +299,9 @@ let append_decision_record
                 | Some co ->
                     let streaming_fields =
                       [
-                        ("streaming_ttfrc_ms", Json_util.float_opt_to_json co.streaming_ttfrc_ms);
+                        ("streaming_ttfrc_ms", Json_encode.float_opt co.streaming_ttfrc_ms);
                         ("streaming_inter_chunk_count", `Int co.streaming_inter_chunk_count);
-                        ("streaming_inter_chunk_avg_ms", Json_util.float_opt_to_json co.streaming_inter_chunk_avg_ms);
+                        ("streaming_inter_chunk_avg_ms", Json_encode.float_opt co.streaming_inter_chunk_avg_ms);
                       ]
                     in
                     ("selected_model", `Null) :: streaming_fields
@@ -314,7 +314,7 @@ let append_decision_record
                       r.tool_surface.turn_lane );
                   ("config_root", `String r.tool_surface.config_root);
                   ( "runtime_config_path",
-                    Json_util.string_opt_to_json r.tool_surface.runtime_config_path );
+                    Json_encode.string_opt r.tool_surface.runtime_config_path );
                 ]
               in
                 let stop_reason_str =
@@ -330,18 +330,18 @@ let append_decision_record
                              decode rate, distinct from wall-clock
                              [tokens_per_second] below. *)
                           [
-                            ("prompt_ms", Json_util.float_opt_to_json ti.prompt_ms);
-                            ("predicted_ms", Json_util.float_opt_to_json ti.predicted_ms);
-                            ("hw_decode_tokens_per_second", Json_util.float_opt_to_json ti.predicted_per_second);
-                            ("prompt_per_second", Json_util.float_opt_to_json ti.prompt_per_second);
-                            ("cache_n", Json_util.int_opt_to_json ti.cache_n);
+                            ("prompt_ms", Json_encode.float_opt ti.prompt_ms);
+                            ("predicted_ms", Json_encode.float_opt ti.predicted_ms);
+                            ("hw_decode_tokens_per_second", Json_encode.float_opt ti.predicted_per_second);
+                            ("prompt_per_second", Json_encode.float_opt ti.prompt_per_second);
+                            ("cache_n", Json_encode.int_opt ti.cache_n);
                           ]
                       | None -> []
                     in
                     [
-                      ("system_fingerprint", Json_util.string_opt_to_json t.system_fingerprint);
-                      ("reasoning_tokens", Json_util.int_opt_to_json t.reasoning_tokens);
-                      ("request_latency_ms", Json_util.int_opt_to_json t.request_latency_ms);
+                      ("system_fingerprint", Json_encode.string_opt t.system_fingerprint);
+                      ("reasoning_tokens", Json_encode.int_opt t.reasoning_tokens);
+                      ("request_latency_ms", Json_encode.int_opt t.request_latency_ms);
                     ] @ timings_fields
                 | None -> []
               in
@@ -354,10 +354,10 @@ let append_decision_record
                     ("input_tokens", `Int delta.input_tokens);
                     ("output_tokens", `Int delta.output_tokens);
                     ( "cache_creation_tokens"
-                    , Json_util.int_opt_to_json delta.cache_creation_input_tokens );
+                    , Json_encode.int_opt delta.cache_creation_input_tokens );
                     ( "cache_read_tokens"
-                    , Json_util.int_opt_to_json delta.cache_read_input_tokens );
-                    ("cost_usd", Json_util.float_opt_to_json delta.cost_usd);
+                    , Json_encode.int_opt delta.cache_read_input_tokens );
+                    ("cost_usd", Json_encode.float_opt delta.cost_usd);
                     ("usage_resolution", Keeper_usage_resolution.to_json resolution);
                     ( "tokens_per_second",
                       if
@@ -409,8 +409,8 @@ let append_decision_record
                 ("stop_reason", `String stop_reason_str);
                 ("usage_reported", `Bool r.usage_reported);
                 ("telemetry_reported", `Bool telemetry_reported);
-                ( "coverage_stage", Json_util.string_opt_to_json coverage_stage );
-                ( "coverage_reason", Json_util.string_opt_to_json coverage_reason );
+                ( "coverage_stage", Json_encode.string_opt coverage_stage );
+                ( "coverage_reason", Json_encode.string_opt coverage_reason );
               ] @ usage_fields @ thinking_enabled_field @ inference_fields @ runtime_fields @ tool_surface_fields)
           | None ->
               (* Partial telemetry for turns without a run_result: record

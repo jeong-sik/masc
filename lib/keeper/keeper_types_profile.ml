@@ -94,8 +94,6 @@ let short_preview ?(max_len = 220) (s : string) : string =
   if String.length s <= max_len then s
   else String_util.utf8_prefix ~max_bytes:max_len s ^ "..."
 
-let take = List.take
-
 (* Delegated to Keeper_fs — single fiber-safe ensure_dir implementation. *)
 let ensure_dir = Keeper_fs.ensure_dir
 
@@ -447,7 +445,7 @@ let assess_declarative_materialization ~base_path ~name ~toml_edits =
     | Ok current ->
       let manifest_snapshot =
         Declarative_manifest_present
-          { path; sha256 = Agent_core_sha256.(digest_string current |> to_hex) }
+          { path; sha256 = Agent_core_sha256.hex current }
       in
       let validate content =
         Result.map (fun profile_defaults -> { profile_defaults; manifest_snapshot })
@@ -534,7 +532,7 @@ let keeper_config_probe_error_to_json
     ({ directory_path; kind; detail } : keeper_config_probe_error)
     : Yojson.Safe.t =
   `Assoc
-    [ ("directory_path", Json_util.string_opt_to_json directory_path)
+    [ ("directory_path", Json_encode.string_opt directory_path)
     ; ("kind", `String (keeper_config_probe_error_kind_to_string kind))
     ; ("detail", `String detail)
     ; ("next_action", `String "repair_keeper_config_directory")

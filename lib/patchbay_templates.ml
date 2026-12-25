@@ -339,7 +339,7 @@ let fusion_template_id name =
   let id = "fusion-" ^ name in
   match FC.validate_slug id with
   | Ok _ -> id
-  | Error _ -> Agent_core_sha256.(digest_string ("fusion-template:" ^ name) |> to_hex)
+  | Error _ -> Agent_core_sha256.hex ("fusion-template:" ^ name)
 
 let fusion_template id validated =
   let preset = Fusion_policy.Validated_preset.preset validated in

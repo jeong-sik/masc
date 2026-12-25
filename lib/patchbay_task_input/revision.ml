@@ -10,7 +10,7 @@ let sha256_hex_parts (parts : string list) : string =
       Buffer.add_string buf part;
       Buffer.add_char buf '|')
     parts;
-  Agent_core_sha256.(digest_string (Buffer.contents buf) |> to_hex)
+  Agent_core_sha256.hex (Buffer.contents buf)
 
 let is_volatile_digest_key = function
   | "duration_ms"

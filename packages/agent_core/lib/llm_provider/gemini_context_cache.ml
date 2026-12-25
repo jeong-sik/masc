@@ -283,7 +283,7 @@ let prefix_key
        @ prefix_components prefix)
     |> Yojson.Safe.to_string
   in
-  Agent_core_sha256.(digest_string canonical |> to_hex)
+  Agent_core_sha256.hex canonical
 ;;
 
 let build_create_body ?base_url ~model_id ~ttl_s ~(prefix : Backend_gemini.cacheable_prefix) () =

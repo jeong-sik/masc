@@ -6,10 +6,8 @@ let schema_version = 3
 let request_id_prefix = "patchbay:"
 let request_id_hex_len = 64
 
-let is_blank s = String.length (String.trim s) = 0
-
 let require_non_blank ~field s =
-  if is_blank s
+  if String_util.is_blank s
   then Error (Printf.sprintf "%s must not be empty or whitespace-only" field)
   else Ok ()
 
@@ -24,9 +22,6 @@ let require_addon_segment ~field s =
 let validate_ref_owner ~run_id ~installation_id =
   let* () = require_addon_segment ~field:"run_id" run_id in
   require_addon_segment ~field:"installation_id" installation_id
-
-let sha256_hex data =
-  data |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
 
 let is_lower_hex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
 
@@ -205,7 +200,7 @@ let request_of_completed_event ~event_id =
 
 (* Length-prefixed, so two different lists of parts never give the same bytes. *)
 let digest_of_parts parts =
-  sha256_hex
+  Agent_core_sha256.hex
     (String.concat
        ""
        (List.map (fun part -> Printf.sprintf "%d:%s" (String.length part) part) parts))
@@ -365,7 +360,7 @@ let decode_lane_action_receipt ~expected_instance_id ~expected_request_id json =
             context)
      | Some result_json ->
        let result_revision_digest =
-         sha256_hex (Yojson.Safe.to_string result_json)
+         Agent_core_sha256.hex (Yojson.Safe.to_string result_json)
        in
        Ok (Worker_confirmed { result_json; result_revision_digest }))
   | "failed_before_effect" -> Ok (Worker_failed_before_effect detail)

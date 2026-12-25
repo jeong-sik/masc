@@ -77,4 +77,5 @@
   fs_compat
   masc_log
   otel_metric_store
-  runtime_events))
+  runtime_events
+  masc.json_encode))

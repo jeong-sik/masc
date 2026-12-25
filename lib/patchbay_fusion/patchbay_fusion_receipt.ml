@@ -49,10 +49,8 @@ let finished_event_id ~request_id =
     (fun hex -> finished_event_prefix ^ hex)
     (hex_digest_of_request_id request_id)
 
-let is_blank s = String.length (String.trim s) = 0
-
 let require_non_blank ~field s =
-  if is_blank s
+  if String_util.is_blank s
   then Error (Printf.sprintf "%s must not be empty or whitespace-only" field)
   else Ok ()
 
@@ -81,7 +79,7 @@ let make_request_id
     len_prefixed
       [ patch_id; cable_id; preset_slug; subject_key; event_id ]
   in
-  Ok (request_id_prefix ^ Fusion_evidence_store.sha256_hex framed)
+  Ok (request_id_prefix ^ Agent_core_sha256.hex framed)
 
 type patchbay_fusion_invocation =
   { run_id : string

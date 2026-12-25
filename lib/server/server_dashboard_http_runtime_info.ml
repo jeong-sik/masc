@@ -732,17 +732,17 @@ let effective_capabilities_json (rt : Runtime_instance.t) =
       | Some efforts ->
         efforts
         |> List.map Llm_provider.Reasoning_effort.to_string
-        |> Json_util.json_string_list
+        |> Json_encode.string_list
     in
     let supported_models =
       match caps.supported_models with
       | None -> `Null
-      | Some models -> Json_util.json_string_list models
+      | Some models -> Json_encode.string_list models
     in
     `Assoc
       [ "source", `String "agent_core-provider-config-model"
-      ; "max_context_tokens", Json_util.int_opt_to_json caps.max_context_tokens
-      ; "max_output_tokens", Json_util.int_opt_to_json caps.max_output_tokens
+      ; "max_context_tokens", Json_encode.int_opt caps.max_context_tokens
+      ; "max_output_tokens", Json_encode.int_opt caps.max_output_tokens
       ; "supports_tools", `Bool caps.supports_tools
       ; "supports_tool_choice", `Bool caps.supports_tool_choice
       ; "supports_required_tool_choice", `Bool caps.supports_required_tool_choice
@@ -779,7 +779,7 @@ let effective_capabilities_json (rt : Runtime_instance.t) =
       ; ( "ignored_sampling_parameters"
         , caps.ignored_sampling_parameters
           |> List.map Llm_provider.Capabilities.sampling_parameter_to_string
-          |> Json_util.json_string_list )
+          |> Json_encode.string_list )
       ; "emits_usage_tokens", `Bool caps.emits_usage_tokens
       ; "supported_models", supported_models
       ])
@@ -790,7 +790,7 @@ let runtime_parameter_policy_json (rt : Runtime_instance.t) =
   let sampling_parameter_json_list values =
     values
     |> List.map Llm_provider.Capabilities.sampling_parameter_to_string
-    |> Json_util.json_string_list
+    |> Json_encode.string_list
   in
   match rt.execution with
   | Runtime_execution.Codex_app_server _ ->
@@ -836,7 +836,7 @@ let runtime_parameter_policy_json (rt : Runtime_instance.t) =
 let admission_json (admission : Runtime_admission.t) =
   `Assoc
     [ "scope", `String (Runtime_admission.scope_to_wire admission.scope)
-    ; "declared_max", Json_util.int_opt_to_json admission.declared_max
+    ; "declared_max", Json_encode.int_opt admission.declared_max
     ; "enforced_for_runtime", `Bool admission.enforced_for_runtime
     ; ( "snapshot"
       , match admission.slots with
@@ -891,7 +891,7 @@ let runtime_inventory_entry_json ~default_id (rt : Runtime_instance.t) =
     ; "is_default_runtime", `Bool (Option.equal String.equal default_id (Some rt.id))
     ; "max_context", `Int (Runtime_instance.max_context_of_runtime rt)
     ; "tools_support", `Bool (Runtime_tool_support.declares_tools rt)
-    ; "thinking_support", Json_util.bool_opt_to_json rt.model.thinking_support
+    ; "thinking_support", Json_encode.bool_opt rt.model.thinking_support
     ; "streaming", `Bool rt.model.streaming
       (* The sampling temperature the step states.
          [`Null] when unset (the runtime keeps the fleet fallback). Read-only
@@ -900,9 +900,9 @@ let runtime_inventory_entry_json ~default_id (rt : Runtime_instance.t) =
       , match rt.model.temperature with
         | Some t -> `Float t
         | None -> `Null )
-    ; "top_p", Json_util.float_opt_to_json rt.model.top_p
-    ; "top_k", Json_util.int_opt_to_json rt.model.top_k
-    ; "min_p", Json_util.float_opt_to_json rt.model.min_p
+    ; "top_p", Json_encode.float_opt rt.model.top_p
+    ; "top_k", Json_encode.int_opt rt.model.top_k
+    ; "min_p", Json_encode.float_opt rt.model.min_p
       (* Additive capability projection for dashboard runtime snapshot cards.
          [supports_image_input] and [supports_multimodal_inputs] are
          single-sourced from [Runtime_agent.input_capabilities_of_runtime] so
@@ -910,28 +910,28 @@ let runtime_inventory_entry_json ~default_id (rt : Runtime_instance.t) =
          [runtime_resolved] agree across HTTP, CLI, and ACP runtimes. Raw
          runtime.toml declarations remain in [declared_spec.model.capabilities]. *)
     ; "capabilities_declared", `Bool capabilities_declared
-    ; "max_output_tokens", Json_util.int_opt_to_json caps.max_output_tokens
-    ; "supports_tool_choice", Json_util.bool_opt_to_json caps.supports_tool_choice
-    ; "supports_required_tool_choice", Json_util.bool_opt_to_json caps.supports_required_tool_choice
-    ; "supports_named_tool_choice", Json_util.bool_opt_to_json caps.supports_named_tool_choice
-    ; "supports_parallel_tool_calls", Json_util.bool_opt_to_json caps.supports_parallel_tool_calls
+    ; "max_output_tokens", Json_encode.int_opt caps.max_output_tokens
+    ; "supports_tool_choice", Json_encode.bool_opt caps.supports_tool_choice
+    ; "supports_required_tool_choice", Json_encode.bool_opt caps.supports_required_tool_choice
+    ; "supports_named_tool_choice", Json_encode.bool_opt caps.supports_named_tool_choice
+    ; "supports_parallel_tool_calls", Json_encode.bool_opt caps.supports_parallel_tool_calls
     ; "supports_multimodal_inputs", `Bool effective_input.supports_multimodal_inputs
     ; "supports_image_input", `Bool effective_input.supports_image_input
     ; "supports_image_output", `Bool (Runtime_agent.runtime_supports_image_output ~runtime:rt)
-      ; "supports_document_input", Json_util.bool_opt_to_json caps.supports_document_input
-    ; "supports_audio_input", Json_util.bool_opt_to_json caps.supports_audio_input
-    ; "supports_video_input", Json_util.bool_opt_to_json caps.supports_video_input
+      ; "supports_document_input", Json_encode.bool_opt caps.supports_document_input
+    ; "supports_audio_input", Json_encode.bool_opt caps.supports_audio_input
+    ; "supports_video_input", Json_encode.bool_opt caps.supports_video_input
     ; "thinking_control_format", `String (thinking_control_format_wire caps.thinking_control_format)
     ; "anthropic_thinking_control", anthropic_thinking_control_json caps.anthropic_thinking_control
-    ; "supports_response_format_json", Json_util.bool_opt_to_json caps.supports_response_format_json
-    ; "supports_structured_output", Json_util.bool_opt_to_json caps.supports_structured_output
-    ; "supports_system_prompt", Json_util.bool_opt_to_json caps.supports_system_prompt
-    ; "supports_assistant_prefill", Json_util.bool_opt_to_json caps.supports_assistant_prefill
-    ; "supports_prompt_caching", Json_util.bool_opt_to_json caps.supports_prompt_caching
-    ; "supports_top_k", Json_util.bool_opt_to_json caps.supports_top_k
-    ; "supports_min_p", Json_util.bool_opt_to_json caps.supports_min_p
-    ; "supports_seed", Json_util.bool_opt_to_json caps.supports_seed
-    ; "emits_usage_tokens", Json_util.bool_opt_to_json caps.emits_usage_tokens
+    ; "supports_response_format_json", Json_encode.bool_opt caps.supports_response_format_json
+    ; "supports_structured_output", Json_encode.bool_opt caps.supports_structured_output
+    ; "supports_system_prompt", Json_encode.bool_opt caps.supports_system_prompt
+    ; "supports_assistant_prefill", Json_encode.bool_opt caps.supports_assistant_prefill
+    ; "supports_prompt_caching", Json_encode.bool_opt caps.supports_prompt_caching
+    ; "supports_top_k", Json_encode.bool_opt caps.supports_top_k
+    ; "supports_min_p", Json_encode.bool_opt caps.supports_min_p
+    ; "supports_seed", Json_encode.bool_opt caps.supports_seed
+    ; "emits_usage_tokens", Json_encode.bool_opt caps.emits_usage_tokens
     ; "effective_capabilities", effective_capabilities_json rt
     ; "parameter_policy", runtime_parameter_policy_json rt
     ; "request_config", runtime_request_config_json rt
@@ -949,9 +949,9 @@ let runtime_inventory_entry_json ~default_id (rt : Runtime_instance.t) =
         else `Null )
     ; "declared_spec", runtime_declared_spec_json rt
     ; "model_count", `Int (List.length models)
-    ; "models", Json_util.json_string_list models
+    ; "models", Json_encode.string_list models
     ; "source", `String runtime_inventory_source
-    ; "endpoint_url", Json_util.string_opt_to_json (runtime_endpoint_url_of_transport rt.provider.transport)
+    ; "endpoint_url", Json_encode.string_opt (runtime_endpoint_url_of_transport rt.provider.transport)
     ; "note", `Null
     ]
 ;;
@@ -1015,9 +1015,9 @@ let runtime_assignment_status_json ~default_id =
     ; "assignment_count", `Int assignment_count
     ; "assigned_runtime_count", `Int assigned_runtime_count
     ; "default_assignment_count", `Int default_assignment_count
-    ; "default_runtime_id", Json_util.string_opt_to_json default_id
-    ; "warnings", Json_util.json_string_list warnings
-    ; "assigned_runtimes", Json_util.json_string_list assigned_runtimes
+    ; "default_runtime_id", Json_encode.string_opt default_id
+    ; "warnings", Json_encode.string_list warnings
+    ; "assigned_runtimes", Json_encode.string_list assigned_runtimes
     ; ( "assignments"
       , `List
           (List.map
@@ -1048,7 +1048,7 @@ let runtime_inventory_json () =
   `Assoc
     [ "updated_at", `String (Masc_domain.now_iso ())
     ; "source", `String runtime_inventory_source
-    ; "config_path", Json_util.string_opt_to_json (Runtime_config_file.config_path ())
+    ; "config_path", Json_encode.string_opt (Runtime_config_file.config_path ())
     ; "startup_degradation", Runtime.startup_report_to_yojson ()
     ; ( "summary"
       , `Assoc
@@ -1057,7 +1057,7 @@ let runtime_inventory_json () =
           ; "local_models", `Int (count_models "local")
           ; "cloud_models", `Int (count_models "cloud")
           ; "cli_models", `Int (count_models "cli")
-          ; "default_runtime_id", Json_util.string_opt_to_json default_id
+          ; "default_runtime_id", Json_encode.string_opt default_id
           ] )
     ; "assignment_status", runtime_assignment_status_json ~default_id
     ; "providers", `List (List.map (runtime_inventory_entry_json ~default_id) runtimes)

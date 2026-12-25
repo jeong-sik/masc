@@ -21,9 +21,6 @@ val check_agent_rate_limit :
     limiter without consuming the agent operation bucket. Other methods stay
     metered. This does not grant read authorization. *)
 
-val trim_opt : string option -> string option
-(** Trim a [string option]; collapses [Some ""] to [None]. *)
-
 (** {1 Bind host / loopback classification} *)
 
 val is_loopback_host : string -> bool

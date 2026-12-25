@@ -410,7 +410,7 @@ let test_check_harness_and_cancel_mutations () =
   let page = "<h1>hi</h1>" in
   let deliverable_sha256 =
     match Masc.Keeper_check_deliverable.pack [ "index.html", page ] with
-    | Ok archive -> Agent_core_sha256.(digest_string archive |> to_hex)
+    | Ok archive -> Agent_core_sha256.hex archive
     | Error error -> Alcotest.fail (Masc.Keeper_check_deliverable.error_to_string error)
   in
   let register ~group started_at =

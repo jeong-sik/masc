@@ -192,14 +192,6 @@ let receipt_of_json = function
     Error "rule application receipt must be an object"
 ;;
 
-let decode_list decode entries =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | entry :: rest ->
-      let* entry = decode entry in
-      loop (entry :: acc) rest
-  in
-  loop [] entries
 ;;
 
 let of_yojson = function
@@ -213,15 +205,13 @@ let of_yojson = function
     (match List.assoc "schema_version" fields, List.assoc "rules" fields,
            List.assoc "applications" fields with
      | `Int 1, `List rules, `List applications ->
-       let* rules = decode_list approval_rule_of_yojson_with_error rules in
-       let* applications = decode_list receipt_of_json applications in
+       let* rules = Masc_result_list.map approval_rule_of_yojson_with_error rules in
+       let* applications = Masc_result_list.map receipt_of_json applications in
        validate { rules; applications }
      | _ -> Error "rule application store requires schema_version=1 and two lists")
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
     Error "approval rules file requires the canonical versioned application store"
 ;;
-
-let expiry_json = function Some value -> `Float value | None -> `Null
 
 let receipt_to_json receipt =
   let application = receipt.application in
@@ -232,7 +222,7 @@ let receipt_to_json receipt =
     ; "settlement", `String (match receipt.settlement with Rule_applied -> "applied" | Superseded -> "superseded")
     ; "keeper_name", `String application.keeper_name; "tool_name", `String application.tool_name
     ; "request_fingerprint", `String application.request_fingerprint
-    ; "expires_at", expiry_json application.expires_at
+    ; "expires_at", Json_encode.float_opt application.expires_at
     ; "actor", (match application.actor with Some actor -> `String actor | None -> `Null) ]
 ;;
 

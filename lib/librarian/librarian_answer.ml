@@ -219,13 +219,12 @@ let schemas : Librarian_memory_lane.answer_schemas =
 ;;
 
 let new_fact_fields = field_names new_fact_properties
-let strings_json items = `List (List.map (fun s -> `String s) items)
 
 let new_fact_to_fields (fact : new_fact) =
   [ field_claim, `String fact.claim
   ; field_category, `String (category_to_string fact.category)
   ; field_basis, basis_to_json fact.basis
-  ; field_from, strings_json fact.from_units
+  ; field_from, Json_encode.string_list fact.from_units
   ]
 ;;
 
@@ -242,30 +241,30 @@ let op_to_json = function
   | Drop { ref_; reason } ->
     `Assoc [ op_field Kind_drop; field_ref, `String ref_; field_reason, `String reason ]
   | Merge { refs; into } ->
-    `Assoc (op_field Kind_merge :: (field_refs, strings_json refs) :: new_fact_to_fields into)
+    `Assoc (op_field Kind_merge :: (field_refs, Json_encode.string_list refs) :: new_fact_to_fields into)
   | Revise { ref_; into } ->
     `Assoc (op_field Kind_revise :: (field_ref, `String ref_) :: new_fact_to_fields into)
   | Seen { ref_; from_units } ->
-    `Assoc [ op_field Kind_seen; field_ref, `String ref_; field_from, strings_json from_units ]
+    `Assoc [ op_field Kind_seen; field_ref, `String ref_; field_from, Json_encode.string_list from_units ]
   | Synthesize { refs; claim; category; rule_id; from_units } ->
     `Assoc
       [ op_field Kind_synthesize
-      ; field_refs, strings_json refs
+      ; field_refs, Json_encode.string_list refs
       ; field_claim, `String claim
       ; field_category, `String (category_to_string category)
       ; field_rule_id, `String rule_id
-      ; field_from, strings_json from_units
+      ; field_from, Json_encode.string_list from_units
       ]
   | Molt { refs; reason } ->
-    `Assoc [ op_field Kind_molt; field_refs, strings_json refs; field_reason, `String reason ]
+    `Assoc [ op_field Kind_molt; field_refs, Json_encode.string_list refs; field_reason, `String reason ]
   | Promote_to_world { refs; scope; claim; category; facets } ->
     `Assoc
       [ op_field Kind_promote_to_world
-      ; field_refs, strings_json refs
+      ; field_refs, Json_encode.string_list refs
       ; field_scope, `String scope
       ; field_claim, `String claim
       ; field_category, `String (category_to_string category)
-      ; field_facets, strings_json facets
+      ; field_facets, Json_encode.string_list facets
       ]
 ;;
 

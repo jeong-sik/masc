@@ -316,7 +316,7 @@ let handoff_content_digest
                   (List.sort_uniq String.compare evidence_refs)) )
          ])
   in
-  Agent_core_sha256.(digest_string (Yojson.Safe.to_string content) |> to_hex)
+  Agent_core_sha256.hex (Yojson.Safe.to_string content)
 ;;
 
 let details_json = function

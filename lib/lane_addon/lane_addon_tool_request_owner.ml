@@ -48,7 +48,7 @@ let named_body request =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
     let+ request = Lane_addon_action.canonical request in
     let bytes = Yojson.Safe.to_string request in
-    request, bytes, Lane_addon_store.digest bytes)
+    request, bytes, Agent_core_sha256.hex bytes)
 let request_digest request = Result.map (fun (_, _, digest) -> digest) (named_body request)
 (* The record names its request by digest; the body is stored once beside it,
    so progress rewrites only this record. The summary is the consumer's own
@@ -123,7 +123,7 @@ let remember_verified_canonical digest =
       Hashtbl.replace verified_canonical_digests digest ()))
 
 let check_body_digest ~request_digest bytes =
-  if String.equal (Lane_addon_store.digest bytes) request_digest then Ok ()
+  if String.equal (Agent_core_sha256.hex bytes) request_digest then Ok ()
   else Error "original request body does not match its record's digest"
 let check_body ~request_digest bytes =
   let* () = check_body_digest ~request_digest bytes in
@@ -191,7 +191,7 @@ let discover ~store ~scope =
             | Some (`String value) when String.trim value <> "" -> Ok value
             | _ -> Error "missing original request ID")
         | _ -> Error "invalid original request record") |> unavailable in
-      let* () = if String.equal name (Lane_addon_store.digest request_id ^ ".json") then Ok ()
+      let* () = if String.equal name (Agent_core_sha256.hex request_id ^ ".json") then Ok ()
         else Error (Store_unavailable "original request filename does not match its ID") in
       let* record = decode_record ~scope ~request_id json |> unavailable in
       decode_all (record :: records) rest in
@@ -206,9 +206,9 @@ let decode_published ~directory_name ~file_name json =
   let* scope = field "scope" in
   let* request_id = field "request_id" in
   let* record = decode ~scope ~request_id json in
-  if not (String.equal directory_name (Lane_addon_store.digest scope))
+  if not (String.equal directory_name (Agent_core_sha256.hex scope))
   then Error "original request directory does not match its scope"
-  else if not (String.equal file_name (Lane_addon_store.digest request_id ^ ".json"))
+  else if not (String.equal file_name (Agent_core_sha256.hex request_id ^ ".json"))
   then Error "original request filename does not match its ID"
   else Ok record
 
@@ -235,7 +235,7 @@ let observe ~store ~scope =
         | `String claimed when String.trim claimed <> "" && String.equal name "scope" ->
           not (String.equal claimed scope)
         | `String claimed when String.trim claimed <> "" && String.equal name "request_id" ->
-          not (String.equal file_name (Lane_addon_store.digest claimed ^ ".json"))
+          not (String.equal file_name (Agent_core_sha256.hex claimed ^ ".json"))
         | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _ -> false)
         fields
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false in
@@ -338,7 +338,7 @@ let restore ~scope ~job rows =
             | Some (`String value) when String.trim value <> "" -> Ok value
             | _ -> Error "missing original request ID")
         | _ -> Error "invalid original request record") in
-      let* () = if String.equal name (Lane_addon_store.digest request_id ^ ".json") then Ok ()
+      let* () = if String.equal name (Agent_core_sha256.hex request_id ^ ".json") then Ok ()
         else Error "original request filename does not match its ID" in
       let* record = decode_record ~scope ~request_id json in
       let* bytes = Option.to_result body
@@ -401,8 +401,8 @@ let load_successor_request ~store ~scope (successor : Lane_addon_request_progres
 let with_record_write_lock ~store ~scope ~request_id f =
   let key =
     Filename.concat (Lane_addon_store.root store)
-      ("tool-request-owner-cas/" ^ Lane_addon_store.digest scope
-       ^ "/" ^ Lane_addon_store.digest request_id)
+      ("tool-request-owner-cas/" ^ Agent_core_sha256.hex scope
+       ^ "/" ^ Agent_core_sha256.hex request_id)
   in
   File_lock_eio.with_mutex key f
 

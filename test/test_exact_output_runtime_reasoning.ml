@@ -341,7 +341,7 @@ let test_explicit_effort_reaches_serialized_request () =
     (* Bind the inspected bytes to the opaque plan produced by actual runtime
        initialization and bootstrap, without dispatching a provider request. *)
     check string "runtime bootstrap freezes these exact request bytes"
-      (Agent_core_sha256.(digest_string serialized |> to_hex))
+      (Agent_core_sha256.hex serialized)
       (EO.receipt_request_body_sha256 runtime_receipt);
     check int "request inspection performs no provider dispatch" 0
       (EO.receipt_dispatch_count runtime_receipt);
@@ -438,7 +438,7 @@ let checkpoint_request_body ?lane_budget admitted =
     |> require_ok "wire ready plan" in
   let serialized = Plan.request_body wire_plan.plan in
   check string "runtime bootstrap freezes these exact request bytes"
-    (Agent_core_sha256.(digest_string serialized |> to_hex))
+    (Agent_core_sha256.hex serialized)
     (EO.receipt_request_body_sha256 runtime_receipt);
   Printf.eprintf "checkpoint request: %s\n%!" serialized;
   Yojson.Safe.from_string serialized

@@ -346,7 +346,7 @@ let bridge_server_name driver ~owner =
   match (profile_of_driver driver).bridge_naming with
   | Shared_name name -> name
   | Per_owner_name stem ->
-    let digest = Agent_core_sha256.(digest_string owner |> to_hex) in
+    let digest = Agent_core_sha256.hex owner in
     stem ^ "_" ^ String.sub digest 0 bridge_owner_hex_digits
 ;;
 

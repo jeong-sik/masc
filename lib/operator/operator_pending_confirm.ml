@@ -14,7 +14,7 @@ let trace_id prefix =
     Printf.sprintf "%s|%d|%.6f|%d"
       prefix (Unix.getpid ()) (Unix.gettimeofday ()) (Random.bits ())
   in
-  let digest = Agent_core_sha256.(digest_string entropy |> to_hex) in
+  let digest = Agent_core_sha256.hex entropy in
   prefix ^ "_" ^ String.sub digest 0 16
 
 let normalized_actor ~context_actor = function
@@ -165,11 +165,11 @@ let pending_confirm_common_fields (entry : pending_confirm) =
     ("actor", `String entry.actor);
     ("action_type", `String entry.action_type);
     ("target_type", `String entry.target_type);
-    ("target_id", Json_util.string_opt_to_json entry.target_id);
+    ("target_id", Json_encode.string_opt entry.target_id);
     ("payload", entry.payload);
     ("delegated_tool", `String entry.delegated_tool);
     ("created_at", `String entry.created_at);
-    ("expires_at", Json_util.string_opt_to_json entry.expires_at);
+    ("expires_at", Json_encode.string_opt entry.expires_at);
   ]
 
 let pending_confirm_to_yojson (entry : pending_confirm) =
@@ -494,15 +494,9 @@ let remove_pending_confirms_by_target config ~target_type ~target_id =
   | Some target_type ->
     remove_pending_confirms_by_typed_target config { target_type; target_id }
 
-let normalize_pending_confirm_actor_filter = function
-  | Some raw ->
-      let trimmed = String.trim raw in
-      if trimmed = "" then None else Some trimmed
-  | None -> None
-
 let pending_confirm_scope_of_entries ?actor entries =
   let actor_filter =
-    normalize_pending_confirm_actor_filter actor
+    String_util.option_trim actor
   in
   let all_entries =
     entries
@@ -563,7 +557,7 @@ let pending_confirm_summary_json_of_scope scope =
   in
   `Assoc
     [
-      ("actor_filter", Json_util.string_opt_to_json scope.actor_filter);
+      ("actor_filter", Json_encode.string_opt scope.actor_filter);
       ("filter_active", `Bool (Option.is_some scope.actor_filter));
       ("visible_count", `Int (List.length scope.visible_entries));
       ("total_count", `Int (List.length scope.all_entries));

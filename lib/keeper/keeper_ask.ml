@@ -2,10 +2,8 @@
 
 open Result.Syntax
 
-let is_blank s = String.trim s = ""
-
 let answer_source_id ~ask_id ~answered_at =
-  if is_blank ask_id || not (Float.is_finite answered_at) then None
+  if String_util.is_blank ask_id || not (Float.is_finite answered_at) then None
   else Some (Yojson.Safe.to_string (`List [`String ask_id; `Float answered_at]))
 
 (* {1 Choices} *)
@@ -21,8 +19,8 @@ type choice = {
 }
 
 let choice ~choice_id ~label ?description () =
-  if is_blank choice_id then Error Choice_id_blank
-  else if is_blank label then Error Choice_label_blank
+  if String_util.is_blank choice_id then Error Choice_id_blank
+  else if String_util.is_blank label then Error Choice_label_blank
   else Ok { choice_id; label; description }
 
 (* {1 Questions} *)
@@ -63,9 +61,9 @@ let duplicates_of ids =
   go [] [] ids
 
 let question ~question_id ~header ~prompt ~choices ~mode ~free_text =
-  if is_blank question_id then Error Question_id_blank
-  else if is_blank header then Error Header_blank
-  else if is_blank prompt then Error Prompt_blank
+  if String_util.is_blank question_id then Error Question_id_blank
+  else if String_util.is_blank header then Error Header_blank
+  else if String_util.is_blank prompt then Error Prompt_blank
   else
     let answerable =
       match (choices, free_text) with
@@ -123,8 +121,8 @@ let check_discord_origin continuation discord_origin =
 
 let ask ~ask_id ~keeper_name ~questions ?context ?source_turn_ref ?task_id ?goal_id
     ~continuation ?discord_origin ~asked_at () =
-  if is_blank ask_id then Error Ask_id_blank
-  else if is_blank keeper_name then Error Keeper_name_blank
+  if String_util.is_blank ask_id then Error Ask_id_blank
+  else if String_util.is_blank keeper_name then Error Keeper_name_blank
   else if questions = [] then Error No_questions
   else
     match duplicates_of (List.map (fun q -> q.question_id) questions) with
@@ -201,7 +199,7 @@ let validate_response (q : question) response =
       (* Choices are suggestions to a human, not a restriction on their answer.
          The question's free_text field describes the author's offered input;
          an operator can always supply an alternative in their own words. *)
-      if is_blank text then [ Free_text_blank { question_id = q.question_id } ] else []
+      if String_util.is_blank text then [ Free_text_blank { question_id = q.question_id } ] else []
   | Chose { choice_ids } -> validate_chose q choice_ids
 
 let parse_question_answers ~questions ~submissions =
@@ -412,14 +410,12 @@ let string_list_of_json key items =
   in
   go [] items
 
-let string_option_to_json = function None -> `Null | Some s -> `String s
-
 let choice_to_json c =
   `Assoc
     [
       ("choice_id", `String c.choice_id);
       ("label", `String c.label);
-      ("description", string_option_to_json c.description);
+      ("description", Json_encode.string_opt c.description);
     ]
 
 let choice_of_json json =
@@ -431,7 +427,7 @@ let choice_of_json json =
 let free_text_to_json = function
   | Choices_only -> `Assoc [ ("kind", `String "choices_only") ]
   | Free_text_allowed { hint } ->
-      `Assoc [ ("kind", `String "allowed"); ("hint", string_option_to_json hint) ]
+      `Assoc [ ("kind", `String "allowed"); ("hint", Json_encode.string_opt hint) ]
 
 let free_text_of_json json =
   let* kind = string_field "kind" json in
@@ -476,11 +472,11 @@ let ask_to_json a =
       ("ask_id", `String a.ask_id);
       ("keeper_name", `String a.keeper_name);
       ("questions", `List (List.map question_to_json a.questions));
-      ("context", string_option_to_json a.context);
+      ("context", Json_encode.string_opt a.context);
       ("source_turn_ref", (match a.source_turn_ref with
         | None -> `Null | Some reference -> Ids.Turn_ref.to_yojson reference));
-      ("task_id", string_option_to_json a.task_id);
-      ("goal_id", string_option_to_json a.goal_id);
+      ("task_id", Json_encode.string_opt a.task_id);
+      ("goal_id", Json_encode.string_opt a.goal_id);
       ("continuation", Keeper_continuation_channel.to_yojson a.continuation);
       ("discord_origin", (match a.discord_origin with
         | None -> `Null | Some origin -> Discord_ask_origin.to_yojson origin));
@@ -553,8 +549,8 @@ let responder_to_json r =
   `Assoc
     [
       ("surface", Surface_ref.to_json r.surface);
-      ("actor_id", string_option_to_json r.actor_id);
-      ("display_name", string_option_to_json r.display_name);
+      ("actor_id", Json_encode.string_opt r.actor_id);
+      ("display_name", Json_encode.string_opt r.display_name);
     ]
 
 let responder_of_json json =

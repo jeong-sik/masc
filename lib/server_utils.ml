@@ -111,8 +111,6 @@ let evict_oldest_if_full ~max_entries ~age_of cache =
     | Some (k, _) -> Hashtbl.remove cache k
     | None -> ()
 
-let take = List.take
-let drop = List.drop
 
 (* A registry Keeper name is already lowercase ([Keeper_id.Keeper_name]), so
    its key holds the name as the registry does. Any other author is keyed by

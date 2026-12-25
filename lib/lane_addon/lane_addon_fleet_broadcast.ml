@@ -153,8 +153,8 @@ let prepare_broadcast m ~base_path ~caller ~access ~keeper_caller ~instance_id ~
     | Keeper _ | Unauthenticated -> Error "Broadcast request is unavailable to this caller" in
   let identity = `Assoc ["caller",`String caller;"instance_id",`String instance_id;
     "row_ids",`List (List.sort String.compare row_ids |> List.map (fun id -> `String id))] in
-  let input_digest = Lane_addon_store.digest (Yojson.Safe.to_string identity) in
-  let request_digest = Lane_addon_store.digest (Yojson.Safe.to_string
+  let input_digest = Agent_core_sha256.hex (Yojson.Safe.to_string identity) in
+  let request_digest = Agent_core_sha256.hex (Yojson.Safe.to_string
     (`List [`String caller;`String request_id])) in
   (* Workspace request IDs carry 16 bytes, encoded as 32 lowercase hex digits. *)
   let broadcast_id = "wmsg-" ^ String.sub request_digest 0 32 in

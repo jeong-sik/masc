@@ -38,7 +38,7 @@ let run_of_claim ~pending ~native_call =
    concatenation. *)
 let named_run ~operation_id names =
   let canonical = Yojson.Safe.to_string (`List (List.map (fun s -> `String s) names)) in
-  Agent_core_sha256.(digest_string canonical |> to_hex)
+  Agent_core_sha256.hex canonical
   |> Keeper_chat_delivery_identity.Request_id.of_string
   |> Result.map (fun continuation_id ->
     Keeper_chat_delivery_identity.Operation_native {operation_id; continuation_id})

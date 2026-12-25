@@ -557,7 +557,7 @@ let verify_gap db ~keeper ~after ~before =
         else if rc <> Sql.Rc.ROW then Error (Unavailable (Sql.Rc.to_string rc))
         else
           let raw = Data.to_string_exn (Sql.column stmt 0) in
-          let digest = Agent_core_sha256.(to_hex (digest_string raw)) in
+          let digest = Agent_core_sha256.hex raw in
           if String.equal digest (Data.to_string_exn (Sql.column stmt 1))
           then check_next () else Error (Corrupt "fork history changed between snapshots") in
       check_next ())

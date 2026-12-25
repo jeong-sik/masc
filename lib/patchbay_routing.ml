@@ -17,7 +17,7 @@ let fallback_boot_nonce () : string =
     Printf.sprintf "%d:%.9f:%d:%d" (Unix.getpid ()) (Unix.gettimeofday ())
       (Random.State.bits rng) (Random.State.bits rng)
   in
-  String.sub (Agent_core_sha256.(digest_string seed |> to_hex)) 0 16
+  String.sub (Agent_core_sha256.hex seed) 0 16
 
 let fresh_boot_nonce () : string =
   match open_in_bin "/dev/urandom" with

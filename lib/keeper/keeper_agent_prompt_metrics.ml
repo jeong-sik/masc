@@ -261,7 +261,7 @@ let prompt_segment_metrics_of_sanitized_text (text : string) : prompt_segment_me
     fingerprint =
       (if text = ""
        then None
-       else Some Agent_core_sha256.(digest_string text |> to_hex));
+       else Some (Agent_core_sha256.hex text));
   }
 
 let build_prompt_metrics_with_sanitizer ~sanitize
@@ -292,7 +292,7 @@ let build_prompt_metrics_with_sanitizer ~sanitize
     |> Yojson.Safe.to_string
   in
   {
-    fingerprint = Agent_core_sha256.(digest_string fingerprint_input |> to_hex);
+    fingerprint = Agent_core_sha256.hex fingerprint_input;
     total_bytes =
       (system_prompt_metrics.bytes
        + dynamic_context_metrics.bytes
@@ -320,7 +320,7 @@ let prompt_segment_metrics_to_json (segment : prompt_segment_metrics) :
   `Assoc
     [
       ("bytes", `Int segment.bytes);
-      ("fingerprint", Json_util.string_opt_to_json segment.fingerprint);
+      ("fingerprint", Json_encode.string_opt segment.fingerprint);
     ]
 
 let prompt_metrics_to_json (metrics : prompt_metrics) : Yojson.Safe.t =
@@ -510,7 +510,7 @@ let ctx_attribution_to_json (attribution : ctx_attribution) : Yojson.Safe.t =
       [
         ("status", `String "not_measured");
         ("reason", `String (attribution_gap_reason gap));
-        ("detail", Json_util.string_opt_to_json (attribution_gap_detail gap));
+        ("detail", Json_encode.string_opt (attribution_gap_detail gap));
       ]
 
 let ctx_composition_to_json (metrics : ctx_composition_metrics) : Yojson.Safe.t =
@@ -524,9 +524,9 @@ let ctx_composition_to_json (metrics : ctx_composition_metrics) : Yojson.Safe.t 
   in
   `Assoc
     [
-      ("actual_input_tokens", Json_util.int_opt_to_json actual_input_tokens);
+      ("actual_input_tokens", Json_encode.int_opt actual_input_tokens);
       ("input_provenance",
-       Json_util.string_opt_to_json
+       Json_encode.string_opt
          (Option.map Turn_input_provenance.to_string metrics.input_provenance));
       ("attribution", ctx_attribution_to_json metrics.attribution);
     ]

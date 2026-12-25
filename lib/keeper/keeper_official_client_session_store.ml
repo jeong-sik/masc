@@ -198,7 +198,7 @@ let retained_filename ~client_kind ~runtime_id =
     Keeper_semantic_execution.official_client_kind_to_string client_kind
   in
   let digest =
-    Agent_core_sha256.(digest_string (kind_str ^ "\000" ^ runtime_id) |> to_hex)
+    Agent_core_sha256.hex (kind_str ^ "\000" ^ runtime_id)
   in
   Printf.sprintf "%s_%s.json" kind_str digest
 ;;
@@ -258,8 +258,6 @@ let tool_surface_sha256 ?account_home ?account_revision ?native_cwd ~native_post
   |> Agent_core_sha256.to_hex
 ;;
 
-(* Shared with the capability heads rather than decided again here. *)
-let valid_sha256 = String_util.is_lowercase_sha256_hex
 ;;
 
 let non_empty field value =
@@ -416,12 +414,12 @@ let validate binding =
     | Some frontier ->
       let held_contexts = List.map (fun held -> held.context) frontier.held_context in
       let* () = match frontier.delivery with
-        | Canonical_source_guard { snapshot_sha256 } when not (valid_sha256 snapshot_sha256) ->
+        | Canonical_source_guard { snapshot_sha256 } when not (String_util.is_lowercase_sha256_hex snapshot_sha256) ->
           Error "invalid canonical context frontier"
         | Canonical_source_guard _ | Prepared_start_context | Held_by_vendor_session -> Ok () in
       if frontier.message_count < 0
       then Error "invalid canonical context frontier"
-      else if List.exists (fun held -> not (valid_sha256 held.sha256)) frontier.held_context
+      else if List.exists (fun held -> not (String_util.is_lowercase_sha256_hex held.sha256)) frontier.held_context
       then Error "invalid held context digest"
       else if List.exists
                 (fun held -> match held.context with
@@ -447,7 +445,7 @@ let validate binding =
   then Error "official-client session turn_count must be non-negative"
   else if binding.turn_count = 0 && binding.phase <> Ready
   then Error "only a ready official-client session may have zero completed turns"
-  else if not (valid_sha256 binding.tool_surface_sha256)
+  else if not (String_util.is_lowercase_sha256_hex binding.tool_surface_sha256)
   then Error "official-client session tool_surface_sha256 must be lowercase SHA-256"
   else if not (Float.is_finite binding.updated_at)
   then Error "official-client session updated_at must be finite"
@@ -606,9 +604,6 @@ let transient_release_record_opt_of_yojson = function
   | json -> Result.map Option.some (transient_release_record_of_yojson json)
 ;;
 
-let string_opt_to_yojson = function
-  | None -> `Null
-  | Some value -> `String value
 ;;
 
 let string_opt_of_yojson field = function
@@ -648,8 +643,8 @@ let phase_to_yojson = function
       [ "detail", `String recovery.detail
       ; "failure", `String (recovery_failure_to_string recovery.failure)
       ; "kind", `String "recovery_required"
-      ; "observed_session_id", string_opt_to_yojson recovery.observed_session_id
-      ; "observed_turn_id", string_opt_to_yojson recovery.observed_turn_id
+      ; "observed_session_id", Json_encode.string_opt recovery.observed_session_id
+      ; "observed_turn_id", Json_encode.string_opt recovery.observed_turn_id
       ; "owner_epoch", `String recovery.owner_epoch
       ; ( "previous_settlement"
         , settlement_opt_to_yojson recovery.previous_settlement )
@@ -753,7 +748,7 @@ let held_context_of_yojson = function
       | [ "context", `String "section_row"; "row_sha256", `String row_sha256
         ; "section", `String section; "sha256", _ ] ->
         (match Keeper_context_layers.source_of_name section with
-         | Some section when valid_sha256 row_sha256 ->
+         | Some section when String_util.is_lowercase_sha256_hex row_sha256 ->
            Ok (Context_section_row { section; row_sha256 })
          | Some _ -> Error "invalid held section row digest"
          | None -> Error ("unknown held context section " ^ section))
@@ -768,7 +763,7 @@ let held_context_of_yojson = function
       | _ -> Error "invalid held context fields"
     in
     (match List.assoc_opt "sha256" fields with
-     | Some (`String sha256) when valid_sha256 sha256 -> Ok { context; sha256 }
+     | Some (`String sha256) when String_util.is_lowercase_sha256_hex sha256 -> Ok { context; sha256 }
      | Some _ | None -> Error "invalid held context digest")
   | _ -> Error "invalid held context"
 
@@ -806,7 +801,7 @@ let context_frontier_of_yojson json =
      | ["acknowledged_turn", acknowledged; "delivery", `String "canonical_source_guard";
         "held_context", `List held_items;
         "message_count", `Int message_count; "snapshot_sha256", `String snapshot_sha256]
-       when message_count >= 0 && valid_sha256 snapshot_sha256 ->
+       when message_count >= 0 && String_util.is_lowercase_sha256_hex snapshot_sha256 ->
        decode (Canonical_source_guard {snapshot_sha256}) message_count acknowledged held_items
      | ["acknowledged_turn", acknowledged; "delivery", `String delivery;
         "held_context", `List held_items; "message_count", `Int message_count]

@@ -123,7 +123,7 @@ let reconcile_prepared_tools ?account_home ?continuation ~driver ~native_posture
         (* Prior ACP sessions hashed the declared tools before hooks. A
            nonempty digest could therefore describe an empty bridge. Old empty
            digests are conclusive: a hook can remove tools but cannot add any. *)
-        Agent_core_sha256.(digest_string ("masc.acp.prepared-tools.v1\000" ^ digest) |> to_hex)
+        (Agent_core_sha256.hex ("masc.acp.prepared-tools.v1\000" ^ digest))
   in
   let tool_surface_sha256 =
     match host_tool_profile ~driver native_posture with

@@ -129,7 +129,7 @@ let emit_native_event_log (evt : Agent_core.Event_bus.event) (json : Yojson.Safe
          which tools were on the LLM's surface for a given turn without
          enabling verbose tool dumps. *)
     let names_hash =
-      Agent_core_sha256.(digest_string (String.concat "\n" tool_names) |> to_hex)
+      Agent_core_sha256.hex (String.concat "\n" tool_names)
     in
     log_routine ~keeper_name:agent_name
       (Printf.sprintf
@@ -321,13 +321,13 @@ let native_event_to_json (evt : Agent_core.Event_bus.event) : Yojson.Safe.t opti
         ; "task_id", `String task_id
         ; "elapsed_s", `Float elapsed
         ; "request_id", `String request.request_id
-        ; "participant_name", Json_util.string_opt_to_json request.participant_name
+        ; "participant_name", Json_encode.string_opt request.participant_name
         ; "question", `String request.question
         ; ( "schema"
           , match request.schema with
             | Some schema -> schema
             | None -> `Null )
-        ; "timeout_s", Json_util.float_opt_to_json request.timeout_s
+        ; "timeout_s", Json_encode.float_opt request.timeout_s
         ; "created_at", `Float request.created_at
         ]
     in
@@ -416,7 +416,7 @@ let native_event_to_json (evt : Agent_core.Event_bus.event) : Yojson.Safe.t opti
     Some (wrap ~event_type:"turn_completed" ~payload ~agent_name ~turn ())
   | Agent_core.Event_bus.TurnReady { agent_name; turn; tool_names } ->
     let names_hash =
-      Agent_core_sha256.(digest_string (String.concat "\n" tool_names) |> to_hex)
+      Agent_core_sha256.hex (String.concat "\n" tool_names)
     in
     let payload =
       `Assoc
@@ -560,13 +560,13 @@ let broadcast_drop_marker
       ; "event_type", `String "relay_dropped"
       ; "ts_unix", `Float (Time_compat.now ())
       ; ( "correlation_id"
-        , Json_util.string_opt_to_json
+        , Json_encode.string_opt
             (Json_util.assoc_string_opt "correlation_id" pending.json) )
       ; ( "run_id"
-        , Json_util.string_opt_to_json
+        , Json_encode.string_opt
             (Json_util.assoc_string_opt "run_id" pending.json) )
       ; ( "agent_name"
-        , Json_util.string_opt_to_json
+        , Json_encode.string_opt
             (Json_util.assoc_string_opt "agent_name" pending.json) )
       ; "attempts", `Int attempts
       ]

@@ -319,7 +319,7 @@ let record_census_to_json = function
 let turn_summary_to_json (summary : turn_summary) =
   `Assoc
     [ "file", `String summary.file
-    ; "trace_id", Json_util.string_opt_to_json summary.trace_id
+    ; "trace_id", Json_encode.string_opt summary.trace_id
     ; "bytes", `Int summary.bytes
     ; "modified_at", `Float summary.modified_at
     ; "census", record_census_to_json summary.census

@@ -252,7 +252,7 @@ let opening_digest openings atom =
   Option.map
     (fun message ->
        let encoded = Yojson.Safe.to_string (Agent_core.Checkpoint.message_to_json message) in
-       Agent_core_sha256.(digest_string encoded |> to_hex))
+       Agent_core_sha256.hex encoded)
     (opening_message openings atom)
 ;;
 

@@ -3,18 +3,6 @@ type handle = string
 let to_string h = h
 let of_string s = s
 
-(* Content hash = SHA-256 hex of the raw bytes. The full digest is kept rather
-   than a truncated prefix because this is an identity, not a display label. *)
-let hash (raw : string) : handle = Agent_core_sha256.(digest_string raw |> to_hex)
-
-(* A handle is the lowercase-hex SHA-256 of stored bytes: exactly 64 hex chars.
-   [of_string] re-wraps arbitrary persisted strings, so a corrupted/forged
-   checkpoint could carry a handle like "../../etc/passwd". Validate the shape
-   before using a handle as a path segment so [load] cannot read outside [dir]
-   (path-traversal fail-closed). *)
-let is_canonical (h : handle) : bool =
-  String_util.is_lowercase_sha256_hex h
-
 let path_of ~dir (h : handle) = Filename.concat dir h
 let frames_dir ~dir = Filename.concat dir "frames"
 
@@ -38,7 +26,7 @@ let load_from_path (path : string) (h : handle) : (string, load_error) result =
     (* See Missing_artifact below: stat probes existence; metadata is unused. *)
     ignore (Unix.stat path);
     let bytes = Fs_compat.load_file path in
-    if String.equal (hash bytes) h then Ok bytes
+    if String.equal (Agent_core_sha256.hex bytes) h then Ok bytes
     else Error (Hash_mismatch path)
   with
   | Unix.Unix_error (Unix.ENOENT, _, _) -> Error (Missing_artifact path)
@@ -60,7 +48,9 @@ let load_from_path (path : string) (h : handle) : (string, load_error) result =
   | End_of_file -> Error (Read_failed "unexpected end of file while reading artifact")
 
 let load ~dir (h : handle) : (string, load_error) result =
-  if not (is_canonical h) then Error (Malformed_handle h)
+  (* [of_string] wraps any persisted string, so a forged checkpoint could carry
+     "../../etc/passwd". Only a digest becomes a path segment. *)
+  if not (String_util.is_lowercase_sha256_hex h) then Error (Malformed_handle h)
   else
     let primary_path = path_of ~dir h in
     let frame_path = path_of ~dir:(frames_dir ~dir) h in

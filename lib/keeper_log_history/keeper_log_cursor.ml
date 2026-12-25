@@ -9,7 +9,7 @@ type t =
   }
 
 let hash json =
-  Agent_core_sha256.(digest_string (Yojson.Safe.to_string json) |> to_hex)
+  Agent_core_sha256.hex (Yojson.Safe.to_string json)
 
 let scope ~current_path ~trace_id ~turn_id ~limit =
   hash (`List [`String current_path; `String trace_id;

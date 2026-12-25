@@ -26,4 +26,5 @@
   dated_jsonl
   masc_core
   masc_log
-  masc.sample_rank))
+  masc.sample_rank
+  masc.json_encode))

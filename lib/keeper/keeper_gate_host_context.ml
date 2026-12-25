@@ -250,8 +250,8 @@ let task_link_json (entry : pending_approval) =
   let request =
     `Assoc
       [ "source", `String "approval_request"
-      ; "task_id", Json_util.string_opt_to_json entry.task_id
-      ; "goal_id", Json_util.string_opt_to_json entry.goal_id
+      ; "task_id", Json_encode.string_opt entry.task_id
+      ; "goal_id", Json_encode.string_opt entry.goal_id
       ]
   in
   let config = Workspace.default_config entry.audit_base_path in

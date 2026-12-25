@@ -285,7 +285,7 @@ let checked_files_to_yojson files =
   match files with
   | Same_as_checked | Differs_from_checked -> `Assoc [ state ]
   | Partly_checked { unchecked } ->
-    `Assoc [ state; "unchecked", Json_util.json_string_list (unchecked_files unchecked) ]
+    `Assoc [ state; "unchecked", Json_encode.string_list (unchecked_files unchecked) ]
   | Not_compared { reference; reason } ->
     `Assoc [ state; "reference", `String reference; "reason", `String reason ]
 
@@ -724,7 +724,7 @@ let submitted_evidence_item_of_yojson = function
        let* sha256 = string_field "sha256" in
        let* () = match collaboration_reference reference with
          | Some _ -> Ok () | None -> Error "invalid collaboration reference" in
-       if not (String.equal sha256 Agent_core_sha256.(digest_string content |> to_hex)) then
+       if not (String.equal sha256 (Agent_core_sha256.hex content)) then
          Error "submitted collaboration digest mismatch"
        else (match Yojson.Safe.from_string content with
          | `Assoc _ -> Ok (Evidence_collaboration {reference; content; sha256})

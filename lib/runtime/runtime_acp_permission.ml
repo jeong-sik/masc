@@ -157,7 +157,7 @@ let should_allow_permission ~driver ~policy ~title ~kind =
   in
   let wire =
     { Runtime_acp_tool_call.tool_call_id = ""
-    ; title = Runtime_acp_protocol.trim_nonempty_opt (Some title)
+    ; title = String_util.option_trim (Some title)
     ; name = None
     ; kind
     ; meta_server_name = None

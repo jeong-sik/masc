@@ -385,7 +385,7 @@ let check_terminal_projection
        projection.error_detail);
   Alcotest.(check string)
     (label ^ " detail digest")
-    Agent_core_sha256.(digest_string secret |> to_hex)
+    (Agent_core_sha256.hex secret)
     (terminal_projection_string_field
        ~label
        "detail_digest"

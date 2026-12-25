@@ -434,7 +434,7 @@ let test_audit_observation_preserves_publication () =
     check bool "exact written reference" true
       (Yojson.Safe.Util.member "reference" data = Skill_reference.to_yojson reference);
     check string "source digest kept in result"
-      Agent_core_sha256.(digest_string source_text |> to_hex)
+      (Agent_core_sha256.hex source_text)
       (string_field "source_sha256" data);
     check bool "evidence kept in result" true
       (Yojson.Safe.Util.member "evidence" data = `List [ `String "memory:fact-1" ]);

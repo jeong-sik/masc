@@ -37,7 +37,7 @@ let attempt question number =
     (("appraiser", `Assoc ["installation", `String question.appraiser.installation;
         "package", `String question.appraiser.package]) :: question.captured) number in
   let canonical = Yojson.Safe.sort (`Assoc named) |> Yojson.Safe.to_string in
-  let id = "candle-appraisal-" ^ Agent_core_sha256.(to_hex (digest_string canonical)) in
+  let id = "candle-appraisal-" ^ Agent_core_sha256.hex canonical in
   {id; original=question.asks; snapshot=Yojson.Safe.sort (`Assoc (("request_id", `String id) :: question.captured))}
 let request_id t = t.id
 let request t = t.original

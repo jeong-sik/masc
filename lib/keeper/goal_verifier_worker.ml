@@ -70,7 +70,7 @@ let serialized ~store ~kind ~identity work =
     let root = Lane_addon_store.root store in
     let parent = Unix.realpath (Filename.dirname root) in
     let key = Filename.concat parent (Filename.concat (Filename.basename root)
-      (Filename.concat "goal-review-serialization" (kind ^ "-" ^ Lane_addon_store.digest identity))) in
+      (Filename.concat "goal-review-serialization" (kind ^ "-" ^ Agent_core_sha256.hex identity))) in
     File_lock_eio.with_mutex key work
   with Unix.Unix_error (error, operation, _) -> Error (Store_unavailable (operation ^ ": " ^ Unix.error_message error))
 let serialized_subject ~store ~goal_id ~request_id work =

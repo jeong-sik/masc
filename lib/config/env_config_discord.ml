@@ -37,7 +37,7 @@ let unavailable_reason () =
   | Invalid_configuration detail -> Some detail
 ;;
 
-let configure_file_token value = Atomic.set file_token (trim_opt value)
+let configure_file_token value = Atomic.set file_token (String_util.option_trim value)
 
 let credential_source_to_string = function
   | `File -> "file"
@@ -49,7 +49,7 @@ let raw_token_with_source () =
   match Atomic.get file_token with
   | Some token -> Some token, `File
   | None ->
-    (match Sys.getenv_opt "DISCORD_BOT_TOKEN" |> trim_opt with
+    (match Sys.getenv_opt "DISCORD_BOT_TOKEN" |> String_util.option_trim with
      | Some token -> Some token, `Env
      | None -> None, `None)
 ;;

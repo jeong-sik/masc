@@ -103,8 +103,8 @@ let to_json t =
     "measurement", Goal_measurement.observation_to_yojson t.measurement;
     "question_binding", `String t.question_binding;
     "authority_binding", `String t.authority_binding;
-    "lookup_schemas", Json_util.json_string_list t.lookup_schemas;
-    "root_layout", Json_util.json_string_list t.root_layout;
+    "lookup_schemas", Json_encode.string_list t.lookup_schemas;
+    "root_layout", Json_encode.string_list t.root_layout;
     "prompt", `String t.prompt;
     "system_instructions", `String t.system_instructions;
     "output_contract", `String t.output_contract]
@@ -176,7 +176,7 @@ let of_json json =
 let digest t =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
     let* canonical = Lane_addon_action.canonical (to_json t) in
-    Ok (Lane_addon_store.digest (Yojson.Safe.to_string canonical)))
+    Ok (Agent_core_sha256.hex (Yojson.Safe.to_string canonical)))
 
 type successor_error =
   | Question_changed

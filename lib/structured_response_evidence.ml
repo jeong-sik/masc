@@ -19,8 +19,6 @@ let record_path ~base_path id =
     (Artifact_id.to_string id ^ ".jsonl")
 ;;
 
-let optional_string = function Some value -> `String value | None -> `Null
-
 let warn code id =
   Cancel_safe.observe ~on_exn:(fun _ -> ()) (fun () ->
     Log.Keeper.warn "%s id=%s" code (Artifact_id.to_string id))
@@ -44,8 +42,8 @@ let record_failure ~base_path ~(attempt : attempt) error =
            ; "invocation_id", Artifact_id.to_json attempt.invocation_id
            ; "runtime_id", `String attempt.runtime_id
            ; "attempt_index", `Int attempt.attempt_index
-           ; "tool_use_id", optional_string attempt.tool_use_id
-           ; "trace_id", optional_string attempt.trace_id
+           ; "tool_use_id", Json_encode.string_opt attempt.tool_use_id
+           ; "trace_id", Json_encode.string_opt attempt.trace_id
            ; "reason", `String (Agent_core.Error.structured_failure_label reason)
            ; "parser_detail", `String parser_detail
            ; "raw_preview", `String raw_preview

@@ -25,12 +25,10 @@ let valid_component value = match Uuidm.of_string value with
   | Some uuid -> String.equal (Uuidm.to_string uuid) value
   | None -> false
 
-let valid_digest = String_util.is_lowercase_sha256_hex
-
 let create ~call_id ~runtime_id ~operation_digest ~api ~seed_checkpoint ~locator =
   let* () = if valid_component call_id then Ok () else Error "invalid native call directory identity" in
   let* () = if String.trim runtime_id <> "" then Ok () else Error "native call runtime is empty" in
-  let* () = if valid_digest operation_digest then Ok () else Error "invalid native operation digest" in
+  let* () = if String_util.is_lowercase_sha256_hex operation_digest then Ok () else Error "invalid native operation digest" in
   let* () = match api with
     | New_input {seed_message_count} when seed_message_count < 0 -> Error "negative native seed length"
     | New_input _ | Continue_from_checkpoint -> Ok () in
@@ -205,5 +203,5 @@ let history_ref_of_json json =
   let* locator = Agent.execution_locator_of_yojson (field "locator" fields) in
   if not (valid_component call_id) then Error "invalid historical native call identity"
   else if String.trim runtime_id = "" then Error "historical native runtime is empty"
-  else if not (valid_digest operation_digest) then Error "invalid historical operation digest"
+  else if not (String_util.is_lowercase_sha256_hex operation_digest) then Error "invalid historical operation digest"
   else Ok {call_id; runtime_id; operation_digest; trace_id; locator}

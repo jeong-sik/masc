@@ -53,7 +53,7 @@ let locate_error_to_string = function
 
 let base_path_short_hex canonical_base_path =
   let hex =
-    Agent_core_sha256.to_hex (Agent_core_sha256.digest_string canonical_base_path)
+    Agent_core_sha256.hex canonical_base_path
   in
   String.sub hex 0 name_hex_length
 ;;

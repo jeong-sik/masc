@@ -7,7 +7,7 @@ let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_ope
 let string_ok = function Ok value -> value | Error detail -> fail detail
 let checkpoint bytes =
   let trace_id = Keeper_id.Trace_id.of_string "sweep-trace" |> string_ok in
-  match Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:3 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes bytes) with
+  match Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:3 ~sha256:(Agent_core_sha256.hex bytes) with
   | Ok reference -> reference | Error _ -> fail "checkpoint fixture rejected"
 
 let rec remove_tree path =
@@ -83,7 +83,7 @@ let defer_direct_gate store reference =
   let operation = match Keeper_chat_operation_queue.claim_next store ~now:11. |> store_ok with
     | Some operation -> operation | None -> fail "gate operation was not queued" in
   let obligation = Execution.gate_obligation ~approval_id:"approval" ~tool_name:"tool_execute"
-      ~input_hash:(Agent_core_sha256.(digest_string "tool input" |> to_hex)) |> string_ok in
+      ~input_hash:(Agent_core_sha256.hex "tool input") |> string_ok in
   let waiting = Execution.gate_wait ~checkpoint:reference ~obligations:[obligation] |> string_ok in
   ignore (Keeper_chat_gate_wait.defer_direct_gate store ~now:12. ~operation_id
             ~execution_digest:operation.execution_digest ~waiting |> store_ok)

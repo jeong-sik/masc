@@ -21,7 +21,7 @@ type caller =
 let measurement_content_revision ~goal_id ~criterion_revision ~observed_value ~evidence =
   let content = `List (List.map (fun s -> `String s)
       [goal_id; criterion_revision; observed_value; evidence]) in
-  Agent_core_sha256.(digest_string (Yojson.Safe.to_string content) |> to_hex)
+  Agent_core_sha256.hex (Yojson.Safe.to_string content)
 
 (* Evidence the verification store can read: its reference classifier, plus
    the artifact path check its snapshotter applies (an [artifact:] path that
@@ -291,8 +291,8 @@ let edited ~by ~(previous : Goal_document.goal) (goal : Goal_document.goal) =
     if previous.due_date = goal.due_date then []
     else
       [ change "due_date"
-          (Json_util.string_opt_to_json previous.due_date)
-          (Json_util.string_opt_to_json goal.due_date) ]
+          (Json_encode.string_opt previous.due_date)
+          (Json_encode.string_opt goal.due_date) ]
   in
   let priority =
     if previous.priority = goal.priority then []

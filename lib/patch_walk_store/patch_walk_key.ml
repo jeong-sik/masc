@@ -10,7 +10,7 @@ type t =
   }
 
 let make ~patch_id ~walk_id ~event_id =
-  if J.is_blank event_id
+  if String_util.is_blank event_id
   then Error "walk event_id must not be blank"
   else Ok { patch_id; walk_id; event_id }
 
@@ -24,9 +24,6 @@ let equal a b =
   && FC.equal_slug a.walk_id b.walk_id
   && String.equal a.event_id b.event_id
 
-let sha256_hex data =
-  data |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
-
 let len_prefixed parts =
   let buf = Buffer.create 96 in
   List.iter
@@ -34,7 +31,7 @@ let len_prefixed parts =
     parts;
   Buffer.contents buf
 
-let digest_fields parts = sha256_hex (len_prefixed parts)
+let digest_fields parts = Agent_core_sha256.hex (len_prefixed parts)
 
 let hex key =
   digest_fields
@@ -80,7 +77,7 @@ type policy =
 let make_policy ~decl_hash ~tools ~memory_rev ~review =
   let blank_memory_rev =
     match memory_rev with
-    | Some rev -> J.is_blank rev
+    | Some rev -> String_util.is_blank rev
     | None -> false
   in
   let reviewer_is_reviewed =
@@ -88,7 +85,7 @@ let make_policy ~decl_hash ~tools ~memory_rev ~review =
     | Some reviewer -> Option.is_some reviewer.review
     | None -> false
   in
-  if J.is_blank decl_hash
+  if String_util.is_blank decl_hash
   then Error "walk policy decl_hash must not be blank"
   else if blank_memory_rev
   then Error "walk policy memory_rev must not be blank"

@@ -230,7 +230,7 @@ let test_a_member_checks_its_files () =
     (List.sort String.compare (List.map fst files))
     run.registration.artifacts;
   check string "the run keeps the archive's address"
-    Agent_core_sha256.(digest_string (packed files) |> to_hex)
+    (Agent_core_sha256.hex (packed files))
     run.registration.deliverable_sha256;
   check string "the starter reads how it ended" "ended"
     (string_member "state"

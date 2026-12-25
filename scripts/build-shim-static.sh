@@ -53,6 +53,8 @@ shim_sources=(
   lib/build_commit/source_identity.ml
   lib/build_commit/source_identity.mli
   lib/build_commit/probe-commit.sh
+  lib/json_encode/json_encode.ml
+  lib/json_encode/json_encode.mli
   lib/exec_ssh_protocol/exec_ssh_protocol.ml
   lib/exec_ssh_protocol/exec_ssh_protocol.mli
   lib/exec_shim/exec_shim.ml
@@ -158,9 +160,14 @@ cat > "$stage/src/dune" <<'EOF'
  (modules build_commit_generated source_identity))
 
 (library
+ (name masc_json_encode)
+ (wrapped false)
+ (modules json_encode))
+
+(library
  (name exec_ssh_protocol)
  (modules exec_ssh_protocol)
- (libraries yojson base64 uuidm (re_export masc_build_commit)))
+ (libraries yojson base64 uuidm (re_export masc_build_commit) masc_json_encode))
 
 (include shim_libraries.inc)
 

@@ -49,7 +49,7 @@ let origin_shape_valid = function
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> false
 
 let filename json =
-  Agent_core_sha256.(digest_string (Yojson.Safe.to_string json) |> to_hex) ^ ".json"
+  Agent_core_sha256.hex (Yojson.Safe.to_string json) ^ ".json"
 
 let validate ~path json =
   match json with

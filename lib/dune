@@ -440,7 +440,7 @@
   masc.group_membership_laws
   ; Outside_text_writer judges who wrote what a Keeper reads with it.
   masc.outside_text_laws
-  masc.outside_text_identity)
+  masc.outside_text_identity masc.json_encode)
  (preprocess
   (pps
    ppx_deriving_yojson

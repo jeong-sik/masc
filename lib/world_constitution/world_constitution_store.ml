@@ -276,7 +276,7 @@ type held_projection = {
 
 let position_of contents =
   { end_offset = String.length contents;
-    digest = Agent_core_sha256.(digest_string contents |> to_hex) }
+    digest = Agent_core_sha256.hex contents }
 
 let load_held ~base_path ~resolve_subject =
   decoded ~name:__FUNCTION__ ~base_path (fun contents ->

@@ -43,12 +43,12 @@ let config_drift_summary_json ~config ~keeper_name =
       ; ("error", `Null)
       ; ("has_live_override", `Bool (sources.overrides <> []))
       ; ("runtime_override", `Bool false)
-      ; ("override_fields", Json_util.json_string_list override_fields)
+      ; ("override_fields", Json_encode.string_list override_fields)
       ; ("default_runtime_id", `Null)
       ; ("live_runtime_id", `Null)
       ; ("active_config_root", `String (Keeper_status_bridge.active_config_root sources))
       ; ( "active_config_root_source",
           `String (Keeper_status_bridge.active_config_root_source sources) )
       ; ( "default_manifest_path",
-          Json_util.string_opt_to_json sources.default_manifest_path )
+          Json_encode.string_opt sources.default_manifest_path )
       ]

@@ -31,7 +31,7 @@ let keeper_tool_call_event_json
   let fields =
     [ "type", `String "keeper_tool_call"
     ; "name", `String keeper_name
-    ; "keeper_turn_id", Json_util.int_opt_to_json keeper_turn_id
+    ; "keeper_turn_id", Json_encode.int_opt keeper_turn_id
     ; "tool_name", `String tool_name
     ; "duration_ms", `Int duration_ms
     ; "disposition", `String (Tool_result.string_of_disposition disposition)

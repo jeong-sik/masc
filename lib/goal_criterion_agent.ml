@@ -14,7 +14,7 @@ let prepare config record =
     "purpose", `String "goal_criterion_review";
     "base_path", `String config.Workspace_utils.base_path;
     "schemas", `List (List.map tool_json schemas)]) in
-  let lookup_binding = Lane_addon_store.digest (Yojson.Safe.to_string canonical) in
+  let lookup_binding = Agent_core_sha256.hex (Yojson.Safe.to_string canonical) in
   let* lookup_section = Prompt_registry.render_prompt_template Prompt_names.goal_verification_lookup
     ["lookup_tools", String.concat ", " (List.map (fun (tool : Types_core.tool_schema) -> tool.name) schemas);
      "lookup_root_layout", String.concat "\n" layout; "submitted_sources", "[]"] in

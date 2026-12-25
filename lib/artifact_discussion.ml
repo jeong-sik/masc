@@ -722,15 +722,6 @@ let event_to_json = function
       ; "at", `String at
       ]
 
-let list_map_result f xs =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | x :: rest ->
-      let* y = f x in
-      loop (y :: acc) rest
-  in
-  loop [] xs
-
 let event_of_json json =
   match json with
   | `Assoc fields ->
@@ -753,7 +744,7 @@ let event_of_json json =
        let* mentions =
          match List.assoc_opt "mentions" fields with
          | None -> Ok []
-         | Some (`List items) -> list_map_result mention_receipt_of_json items
+         | Some (`List items) -> Masc_result_list.map mention_receipt_of_json items
          | Some _ -> Error "mentions must be an array"
        in
        let* applied_revision = opt_int "applied_revision" fields in
@@ -781,7 +772,7 @@ let events_to_json events = `List (List.map event_to_json events)
 
 let events_of_json = function
   | `List items ->
-    let* events = list_map_result event_of_json items in
+    let* events = Masc_result_list.map event_of_json items in
     let* _ = threads events in
     Ok events
   | _ -> Error "discussion events must be an array"

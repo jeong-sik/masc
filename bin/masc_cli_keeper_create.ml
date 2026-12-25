@@ -19,9 +19,6 @@ type flags =
   ; activation_mode : Keeper_activation_mode.t option
   }
 
-let trimmed_nonempty raw =
-  let value = String.trim raw in
-  if String.equal value "" then None else Some value
 ;;
 
 let spellings values = String.concat ", " values
@@ -30,7 +27,7 @@ let flags_of_strings ~name ~instructions ~sandbox_profile ~sandbox_image
     ~network_mode ~microvm_backend ~remote_endpoint ~mention_targets
     ~board_interests ~skills ~max_context_override ~activation_mode =
   let profile_opt =
-    match trimmed_nonempty sandbox_profile with
+    match String_util.trim_nonempty sandbox_profile with
     | None -> Ok None
     | Some raw ->
       (match Keeper_types_profile_sandbox.sandbox_profile_of_string raw with
@@ -45,7 +42,7 @@ let flags_of_strings ~name ~instructions ~sandbox_profile ~sandbox_image
                  Keeper_types_profile_sandbox.valid_sandbox_profile_strings)))
   in
   let network_mode_opt =
-    match Option.bind network_mode trimmed_nonempty with
+    match Option.bind network_mode String_util.trim_nonempty with
     | None -> Ok None
     | Some raw ->
       (match Keeper_types_profile_sandbox.network_mode_of_string raw with
@@ -59,7 +56,7 @@ let flags_of_strings ~name ~instructions ~sandbox_profile ~sandbox_image
               (spellings Keeper_types_profile_sandbox.valid_network_mode_strings)))
   in
   let microvm_backend_opt =
-    match Option.bind microvm_backend trimmed_nonempty with
+    match Option.bind microvm_backend String_util.trim_nonempty with
     | None -> Ok None
     | Some raw ->
       (match Keeper_microvm_backend.of_string raw with
@@ -73,7 +70,7 @@ let flags_of_strings ~name ~instructions ~sandbox_profile ~sandbox_image
               (spellings Keeper_microvm_backend.valid_strings)))
   in
   let activation_mode_opt =
-    match Option.bind activation_mode trimmed_nonempty with
+    match Option.bind activation_mode String_util.trim_nonempty with
     | None -> Ok None
     | Some raw ->
       (match Keeper_activation_mode.of_string raw with
@@ -184,8 +181,6 @@ let missing_sandbox_profile_message =
     (spellings Keeper_types_profile_sandbox.valid_sandbox_profile_strings)
 ;;
 
-let string_list_json values = `List (List.map (fun value -> `String value) values)
-
 (* Without --host the command finds the address the server binds. A server
    bound to 0.0.0.0 holds 127.0.0.1 at its port, so it is reached there, as
    restart reaches it. An IPv6 wildcard leaves 127.0.0.1 at that port to
@@ -229,7 +224,7 @@ let target_origin ~host ~port =
 ;;
 
 let declaration_of_flags (flags : flags) : (Yojson.Safe.t, string) result =
-  match trimmed_nonempty flags.name with
+  match String_util.trim_nonempty flags.name with
   | None -> Error missing_name_message
   | Some name ->
     (match flags.sandbox_profile with
@@ -239,7 +234,7 @@ let declaration_of_flags (flags : flags) : (Yojson.Safe.t, string) result =
         | None -> Error missing_network_mode_message
         | Some network_mode ->
           let instructions =
-            match trimmed_nonempty flags.instructions with
+            match String_util.trim_nonempty flags.instructions with
             | None -> []
             | Some text -> [ "instructions", `String text ]
           in
@@ -247,7 +242,7 @@ let declaration_of_flags (flags : flags) : (Yojson.Safe.t, string) result =
              that a docker or microvm keeper names its image (#37523), so a
              missing one is refused there with the TOML line to add. *)
           let sandbox_image =
-            match Option.bind flags.sandbox_image trimmed_nonempty with
+            match Option.bind flags.sandbox_image String_util.trim_nonempty with
             | None -> []
             | Some image -> [ "sandbox_image", `String image ]
           in
@@ -265,17 +260,17 @@ let declaration_of_flags (flags : flags) : (Yojson.Safe.t, string) result =
           let mention_targets =
             match flags.mention_targets with
             | [] -> []
-            | targets -> [ "mention_targets", string_list_json targets ]
+            | targets -> [ "mention_targets", Json_encode.string_list targets ]
           in
           let board_interests =
             match flags.board_interests with
             | [] -> []
-            | interests -> [ "board_interests", string_list_json interests ]
+            | interests -> [ "board_interests", Json_encode.string_list interests ]
           in
           let skills =
             match flags.skills with
             | None -> []
-            | Some names -> [ "skills", `Assoc [ "names", string_list_json names ] ]
+            | Some names -> [ "skills", `Assoc [ "names", Json_encode.string_list names ] ]
           in
           let max_context_override =
             match flags.max_context_override with
@@ -346,7 +341,7 @@ let declaration_of_form edited =
   | exception Yojson.Json_error message ->
     Error (Printf.sprintf "The form is not JSON: %s. Nothing was created." message)
   | `Assoc _ as declaration ->
-    (match Option.bind (Json_util.assoc_string_opt "name" declaration) trimmed_nonempty with
+    (match Option.bind (Json_util.assoc_string_opt "name" declaration) String_util.trim_nonempty with
      | None ->
        Error "The form needs a non-blank \"name\" string. Nothing was created."
      | Some name ->

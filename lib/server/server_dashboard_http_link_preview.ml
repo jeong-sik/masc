@@ -73,8 +73,6 @@ let with_cache_state preview cache_state =
 let normalize_text value =
   value |> String_util.collapse_whitespace |> String_util.trim_nonempty
 
-let preview_id url = Agent_core_sha256.(to_hex (digest_string url))
-
 let is_http_scheme = function
   | Some "http" | Some "https" -> true
   | _ -> false
@@ -255,15 +253,15 @@ let build_preview_json ~url ~kind ?canonical_url ?title ?description ?site_name
     [
       ("url", `String url);
       ("kind", `String kind);
-      ("canonical_url", Json_util.string_opt_to_json canonical_url);
-      ("title", Json_util.string_opt_to_json title);
-      ("description", Json_util.string_opt_to_json description);
-      ("site_name", Json_util.string_opt_to_json site_name);
-      ("image_url", Json_util.string_opt_to_json image_url);
-      ("image_alt", Json_util.string_opt_to_json image_alt);
-      ("image_preview_id", Json_util.string_opt_to_json (Option.map (fun _ -> preview_id url) image_url));
-      ("favicon_url", Json_util.string_opt_to_json favicon_url);
-      ("content_type", Json_util.string_opt_to_json content_type);
+      ("canonical_url", Json_encode.string_opt canonical_url);
+      ("title", Json_encode.string_opt title);
+      ("description", Json_encode.string_opt description);
+      ("site_name", Json_encode.string_opt site_name);
+      ("image_url", Json_encode.string_opt image_url);
+      ("image_alt", Json_encode.string_opt image_alt);
+      ("image_preview_id", Json_encode.string_opt (Option.map (fun _ -> Agent_core_sha256.hex url) image_url));
+      ("favicon_url", Json_encode.string_opt favicon_url);
+      ("content_type", Json_encode.string_opt content_type);
       ("fetched_at", `String (Masc_domain.now_iso ()));
       ("cache_state", `String (cache_state_to_string cache_state));
     ]
@@ -393,7 +391,7 @@ let dashboard_link_previews_http_json ~state ~(args : Yojson.Safe.t) :
         match normalize_request_url requested_url with
         | Error reason -> Preview_error reason
         | Ok url ->
-        let key = base_path, preview_id url in
+        let key = base_path, Agent_core_sha256.hex url in
         try
           match cache_lookup key with
           | Some cached -> (

@@ -15,7 +15,6 @@ type keeper =
   ; source_bound : Keeper_memory_source_current.t observation
   ; departures : departures observation
   }
-let claim_sha256 claim = Agent_core_sha256.(digest_string claim |> to_hex)
 
 module By_keeper = Map.Make (String)
 module Ids = Set_util.StringSet

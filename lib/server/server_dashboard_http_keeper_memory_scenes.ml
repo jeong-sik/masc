@@ -146,7 +146,7 @@ let current ?(read_equipment = Candle_equipment.read_persisted ~now:Time_compat.
       let canonical = `List [`String "keeper-memory-scenes/v1"; `String target.keeper;
         `String (Scene.to_string target.scene); scene_claims; Keeper_portrait_equipment.to_json equipment;
         strings generator] in
-      let digest json = Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string json))) in
+      let digest json = Agent_core_sha256.hex (Yojson.Safe.to_string json) in
       let source_revision = digest canonical in
       let revision = digest (`List [`String "keeper-memory-moment/v1"; `String source_revision;
                                     `String moment.local_time]) in
@@ -222,7 +222,7 @@ let handle_post ?(now = Time_compat.now) ?render ~reauthorize state reqd target 
       match Workspace.validate_expected_workspace ~config json with
       | Error Workspace.Invalid_workspace_precondition -> Shared.error reqd `Bad_request "invalid_workspace_precondition"
       | Error Workspace.Workspace_precondition_failed -> Shared.error reqd `Conflict "workspace_precondition_failed"
-      | Ok (`Assoc ["revision", `String revision]) when Store.is_scene_revision revision ->
+      | Ok (`Assoc ["revision", `String revision]) when String_util.is_lowercase_sha256_hex revision ->
         let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
         let read () = current ~config ~binding ~reauthorize ~moment target in
         let read_source = require_current read revision in

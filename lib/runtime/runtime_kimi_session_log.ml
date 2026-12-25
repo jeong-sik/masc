@@ -117,13 +117,7 @@ let locate root ~session_id =
     | paths -> Error (Session_record_ambiguous { session_id; paths }))
 ;;
 
-let string_field key = function
-  | `Assoc fields ->
-    (match List.assoc_opt key fields with
-     | Some (`String s) -> Some s
-     | Some _ | None -> None)
-  | _ -> None
-;;
+let string_field key json = Json_util.get_string json key
 
 let int_field key = function
   | `Assoc fields ->

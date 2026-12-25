@@ -200,7 +200,7 @@ let broadcast_delivery_to_yojson delivery =
     ; "rendered", `String delivery.rendered
     ; "from_agent", `String delivery.from_agent
     ; "content", `String delivery.content
-    ; "mention", Json_util.string_opt_to_json delivery.mention
+    ; "mention", Json_encode.string_opt delivery.mention
     ; "workspace_only", `Bool delivery.workspace_only
     ; "msg_type", `String delivery.msg_type
     ; "mention_delivery", mention_delivery_to_yojson delivery.mention_delivery
@@ -217,7 +217,7 @@ let emit_message_activity config ~from_agent ~content ~mention
     `Assoc
       [
         ("content", `String content);
-        ( "mention", Json_util.string_opt_to_json mention );
+        ( "mention", Json_encode.string_opt mention );
         ( "session_id", Json_util.string_opt_to_json_trimmed session_id );
         ( "operation_id", Json_util.string_opt_to_json_trimmed operation_id );
         ( "worker_run_id", Json_util.string_opt_to_json_trimmed worker_run_id );
@@ -387,9 +387,9 @@ let reconcile_persisted_mention config message =
     None
 
 let quarantine_outbox_source config ~name ~reason ~detail ~raw =
-  let raw_sha256 = Agent_core_sha256.(digest_string raw |> to_hex) in
+  let raw_sha256 = Agent_core_sha256.hex raw in
   let evidence_sha256 =
-    Agent_core_sha256.(digest_string (name ^ "\000" ^ raw) |> to_hex)
+    Agent_core_sha256.hex (name ^ "\000" ^ raw)
   in
   let quarantine_name = "q-" ^ evidence_sha256 ^ ".json" in
   let quarantine_path =

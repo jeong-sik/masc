@@ -391,7 +391,7 @@ let fetch t ~sha256 =
          forget_written path;
          Ok None
        | Ok (Some { content = bytes; snapshot }) ->
-         let actual = Agent_core_sha256.(digest_string bytes |> to_hex) in
+         let actual = Agent_core_sha256.hex bytes in
          if String.equal sha256 actual
          then (
            cache_validated_snapshot path snapshot;
@@ -426,7 +426,7 @@ let fetch_bounded t ~sha256 ~max_bytes =
      | Ok (Some { truncated = true; file_size; _ }) ->
        Error (Too_large { path; actual = file_size; maximum = max_bytes })
      | Ok (Some { content = bytes; _ }) ->
-       let actual = Agent_core_sha256.(digest_string bytes |> to_hex) in
+       let actual = Agent_core_sha256.hex bytes in
        if String.equal sha256 actual
        then Ok (Some bytes)
        else (
@@ -561,7 +561,7 @@ type prepared_payload =
 
 let prepare_payload ~bytes =
   { prepared_bytes = bytes
-  ; prepared_sha256 = Agent_core_sha256.(digest_string bytes |> to_hex)
+  ; prepared_sha256 = Agent_core_sha256.hex bytes
   }
 
 let prepared_bytes payload = payload.prepared_bytes
@@ -587,7 +587,7 @@ let address_with_digest ~operation t ~bytes ~mime ~sha256 =
          (Tool_output.make_error_to_string err))
 
 let address_with ~operation t ~bytes ~mime =
-  let sha256 = Agent_core_sha256.(digest_string bytes |> to_hex) in
+  let sha256 = Agent_core_sha256.hex bytes in
   address_with_digest ~operation t ~bytes ~mime ~sha256
 
 let address_prepared_with ~operation t ~payload ~mime =

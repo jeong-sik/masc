@@ -9,14 +9,6 @@ let option_or_dash = function
   | Some value when not (String.equal (String.trim value) "") -> value
   | _ -> "-"
 
-let take_items limit items =
-  let rec loop remaining acc = function
-    | _ when remaining <= 0 -> List.rev acc
-    | [] -> List.rev acc
-    | x :: xs -> loop (remaining - 1) (x :: acc) xs
-  in
-  loop limit [] items
-
 let task_status_badge status =
   let icon =
     match status with
@@ -150,9 +142,9 @@ let status_summary_string
     ~(backlog : Masc_domain.backlog) =
   let max_agents_display = 40 in
   let max_active_tasks_display = 30 in
-  let shown_agents = take_items max_agents_display agents in
+  let shown_agents = List.take max_agents_display agents in
   let agent_count = List.length agents in
-  let shown_active_tasks = take_items max_active_tasks_display active_tasks in
+  let shown_active_tasks = List.take max_active_tasks_display active_tasks in
   let buf = Buffer.create 256 in
   Printf.bprintf buf "Project: %s\n" state.project;
   Buffer.add_string buf "📍 Workspace: root\n";

@@ -45,7 +45,7 @@ let validate_task_id task_id : (string, error) result =
 let run_record_to_json (r : run_record) : Yojson.Safe.t =
   `Assoc [
     ("task_id", `String r.task_id);
-    ("agent_name", Json_util.string_opt_to_json r.agent_name);
+    ("agent_name", Json_encode.string_opt r.agent_name);
     ("plan", `String r.plan);
     ("created_at", `String r.created_at);
     ("updated_at", `String r.updated_at);
@@ -63,7 +63,7 @@ type run_listing = {
 let run_row_to_json (r : run_record) : Yojson.Safe.t =
   `Assoc [
     ("task_id", `String r.task_id);
-    ("agent_name", Json_util.string_opt_to_json r.agent_name);
+    ("agent_name", Json_encode.string_opt r.agent_name);
     ("plan_bytes", `Int (String.length r.plan));
     ("created_at", `String r.created_at);
     ("updated_at", `String r.updated_at);
@@ -254,10 +254,6 @@ let newest_first (a, a_at) (b, b_at) =
   | None, Some _ -> 1
   | None, None -> by_id ()
 
-let rec take n = function
-  | x :: rest when n > 0 -> x :: take (n - 1) rest
-  | _ -> []
-
 (** List runs: how many there are, and the [limit] most recently updated.
     One job off the main domain: every run a workspace ever had is read and
     decoded. *)
@@ -280,4 +276,4 @@ let list config ~limit : run_listing =
       |> List.sort newest_first
       |> List.map fst
     in
-    { total = List.length runs; shown = take limit newest }
+    { total = List.length runs; shown = List.take limit newest }

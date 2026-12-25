@@ -14,7 +14,7 @@ let current_task_file (config : Workspace.config) ~agent_name =
     Filename.concat (Workspace_utils.masc_dir config) Common.current_tasks_dirname
   in
   (* Use the exact actor name without lossy filename sanitization or raw path bytes. *)
-  let key = Agent_core_sha256.(digest_string agent_name |> to_hex) in
+  let key = Agent_core_sha256.hex agent_name in
   Filename.concat root key
 
 let pointer_lock_stripes = Array.init 64 (fun _ -> Cross_context_mutex.create ())

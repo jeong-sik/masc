@@ -651,7 +651,7 @@ let test_extra_context_receipt_follows_latest_assembly () =
       check int "receipt measures the exact carrier bytes"
         (String.length text) receipt.Assembly.bytes;
       check string "receipt hashes the exact carrier bytes"
-        Agent_core_sha256.(digest_string text |> to_hex) receipt.sha256
+        (Agent_core_sha256.hex text) receipt.sha256
     | None, Some _ -> fail "an absent extra context has no receipt"
     | Some _, None -> fail "an existing extra context has a receipt"
   in

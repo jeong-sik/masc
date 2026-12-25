@@ -90,7 +90,7 @@ module Repeat_cache = struct
         descriptors
       |> String.concat "\x00"
     in
-    Agent_core_sha256.(digest_string canonical |> to_hex)
+    Agent_core_sha256.hex canonical
   ;;
 
   let key ~source_digest ~package_id ~descriptors =
@@ -140,7 +140,7 @@ let handle ~descriptors ~draft_context ~config ~args =
           ~message:(Keeper_peer_artifact.fetch_error_to_string error) []
       | Ok source_text ->
         let directory = Skill_reference.package_id_to_string package_id in
-        let source_digest = Agent_core_sha256.(digest_string source_text |> to_hex) in
+        let source_digest = Agent_core_sha256.hex source_text in
         let source_bytes = String.length source_text in
         let identity =
           [ "source", source_identity ~digest:source_digest ~bytes:source_bytes

@@ -194,7 +194,7 @@ let prompt_material_payload ~key = function
           | Some path -> `String path )
       ; "effective_template", `String resolution.effective
       ; "rendered_bytes", `Int (String.length rendered)
-      ; "rendered_sha256", `String Agent_core_sha256.(digest_string rendered |> to_hex)
+      ; "rendered_sha256", `String (Agent_core_sha256.hex rendered)
       ]
   | Error _detail -> `Assoc [ "key", `String key ]
 ;;

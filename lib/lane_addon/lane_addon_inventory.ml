@@ -94,7 +94,7 @@ let retained_inventory_instance path json
   let* instance_id = invalid (Lane_addon_json.text fields "instance_id") in
   let* () = match path with
     | None -> Ok () (* In-process cleanup owns this already-admitted record. *)
-    | Some path when Filename.basename path = Lane_addon_store.digest instance_id ^ ".json" -> Ok ()
+    | Some path when Filename.basename path = Agent_core_sha256.hex instance_id ^ ".json" -> Ok ()
     | Some _ -> invalid (Error "binding filename does not match its instance identity") in
   let* incarnation = invalid (Lane_addon_json.text fields "incarnation") in
   let* () = if incarnation=instance_id then Ok ()

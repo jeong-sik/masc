@@ -9,13 +9,11 @@ type ask =
   ; asked_at : float
   }
 
-let blank value = String.trim value = ""
-
 let ask ~ask_id ~declaration_id ~title ~questions ?context ~asked_at () =
   let ids = List.map (fun (question : Keeper_ask.question) -> question.question_id) questions in
-  if blank ask_id then Error "an installation question requires a non-blank request id"
-  else if blank declaration_id then Error "an installation question requires its declaration id"
-  else if blank title then Error "an installation question requires the package title"
+  if String_util.is_blank ask_id then Error "an installation question requires a non-blank request id"
+  else if String_util.is_blank declaration_id then Error "an installation question requires its declaration id"
+  else if String_util.is_blank title then Error "an installation question requires the package title"
   else if questions = [] then Error "an installation question requires at least one question"
   else if List.length (List.sort_uniq String.compare ids) <> List.length ids
   then Error "an installation question names a question id twice"
@@ -122,13 +120,13 @@ let event_of_json : Yojson.Safe.t -> (event, string) result = function
 let dirname = "asks"
 let directory store = Filename.concat (Lane_addon_store.root store) dirname
 let log_path store ~declaration_id =
-  Filename.concat (directory store) (Lane_addon_store.digest declaration_id ^ ".jsonl")
+  Filename.concat (directory store) (Agent_core_sha256.hex declaration_id ^ ".jsonl")
 
 (* As the Keeper question log: only newline-complete lines count, and only the
    last of them may be cut short by a crash. *)
 let decode content =
   let complete = match List.rev (String.split_on_char '\n' content) with [] -> [] | _tail :: lines -> List.rev lines in
-  let lines = List.filter (fun line -> not (blank line)) complete in
+  let lines = List.filter (fun line -> not (String_util.is_blank line)) complete in
   let count = List.length lines in
   let rec go index acc = function
     | [] -> Ok (List.rev acc)

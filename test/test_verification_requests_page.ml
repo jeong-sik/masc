@@ -18,7 +18,7 @@ module P = Masc.Verification_requests_page
 let page_json ~base_path ?task_id ?limit ?offset ?view () : Yojson.Safe.t =
   let text value = `String value in
   let texts values = `List (List.map text values) in
-  let maybe value = Json_util.string_opt_to_json value in
+  let maybe value = Json_encode.string_opt value in
   let row ({ request; review } : P.observed) =
     `Assoc
       [ "review_observation"

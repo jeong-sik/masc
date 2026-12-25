@@ -65,7 +65,7 @@ let sidecar_provenance ~sidecar ~binary contents =
              "microvm_shim_sidecar_invalid: %s does not begin with a lowercase sha256 hex digest"
              sidecar)
       else
-        let got = Agent_core_sha256.(digest_string contents |> to_hex) in
+        let got = Agent_core_sha256.hex contents in
         if String.equal got want
         then Ok (Shim_verified { sha256 = got })
         else

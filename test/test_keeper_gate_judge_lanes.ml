@@ -390,7 +390,7 @@ let test_human_slack_registration_survives_restart () =
       |> get Fun.id
     in
     let registered name =
-      let reference = Agent_core_sha256.(digest_string name |> to_hex) in
+      let reference = Agent_core_sha256.hex name in
       Channel.with_slack_registration public reference |> get Fun.id
     in
     let original = registered "original" in

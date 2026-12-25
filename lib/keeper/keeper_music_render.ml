@@ -453,7 +453,7 @@ let configured_soundfont ~base_path =
     Tui_preference.read_settings
       ~path:(Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
   in
-  Env_config_core.trim_opt settings.midi_soundfont
+  String_util.option_trim settings.midi_soundfont
   |> Option.map
        (Env_config_core.expand_home_prefix_under ~home:(Env_config_core.home_dir_opt ()))
 

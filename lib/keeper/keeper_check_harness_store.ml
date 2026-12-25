@@ -5,8 +5,6 @@ let path ~config_root ~sha256 =
   Filename.concat (Filename.concat config_root dirname) (sha256 ^ extension)
 ;;
 
-let digest bytes = Agent_core_sha256.(digest_string bytes |> to_hex)
-
 type put_error =
   | Empty
   | Write_failed of string
@@ -20,7 +18,7 @@ let put ~config_root bytes =
   if String.equal bytes ""
   then Error Empty
   else (
-    let sha256 = digest bytes in
+    let sha256 = Agent_core_sha256.hex bytes in
     let file = path ~config_root ~sha256 in
     match Fs_compat.mkdir_p (Filename.dirname file) with
     | exception (Unix.Unix_error _ as exn) -> Error (Write_failed (Printexc.to_string exn))
@@ -46,6 +44,6 @@ let read ~config_root ~sha256 =
   | exception (Sys_error detail) -> Error (Unreadable detail)
   | None -> Ok None
   | Some bytes ->
-    let actual = digest bytes in
+    let actual = Agent_core_sha256.hex bytes in
     if String.equal actual sha256 then Ok (Some bytes) else Error (Digest_mismatch { actual })
 ;;

@@ -159,7 +159,7 @@ let portrait_reader ?candle ~(config : Workspace.config) () =
    [truncated] answers "are there names after this page". *)
 let first_names ~limit all_names =
   let total = List.length all_names in
-  take limit all_names, total, limit < total
+  List.take limit all_names, total, limit < total
 
 let short_page ?observer_instance ?candle ?offset ~config (request : list_request)
     persisted_names : Keeper_roster_row.short_body Keeper_roster_row.page list_answer =
@@ -408,7 +408,7 @@ let keeper_sandbox_stop_body ?keeper_caller ~(config : Workspace.config) args : 
       (`Assoc
          [
            ("action", `String "stop");
-           ("keeper", Json_util.string_opt_to_json keeper_name);
+           ("keeper", Json_encode.string_opt keeper_name);
            ("container_kind", `String (Keeper_sandbox_control.stop_scope_to_string scope));
            ("stop_result", stop_json);
          ])

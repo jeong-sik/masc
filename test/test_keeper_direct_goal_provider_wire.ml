@@ -573,7 +573,7 @@ let test_goal_survives_read_then_task_creation ~peer () =
     List.iter (fun (span : Keeper_context_assembly.span) ->
       let bytes = String.sub context span.offset span.bytes in
       check string "every issued physical span matches received bytes" span.sha256
-        Agent_core_sha256.(digest_string bytes |> to_hex)) physical.partition.spans;
+        (Agent_core_sha256.hex bytes)) physical.partition.spans;
     List.iter (fun needle -> check bool "every receiver request's System keeps the Goal and criterion" true
       (contains ~needle context)) [goal.id;goal.criterion_revision];
     List.iter (fun needle ->

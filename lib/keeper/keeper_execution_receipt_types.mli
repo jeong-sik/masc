@@ -93,8 +93,6 @@ val disposition_of_stop_reason : Runtime_agent.stop_reason -> Keeper_turn_dispos
 val terminal_reason_of_stop_reason : Runtime_agent.stop_reason -> Keeper_terminal_reason.t
 val sandbox_kind_of_meta :
   Keeper_meta_contract.keeper_meta -> Keeper_types_profile_sandbox.sandbox_profile
-val list_json : 'a list -> [> `List of [> `String of 'a ] list ]
-val string_opt_json : 'a option -> [> `Null | `String of 'a ]
 
 (** One object per deferred lane -- [{"runtime": _, "reason": _}] -- so a
     reader cannot take a runtime without the reason it was deferred for. *)

@@ -691,7 +691,7 @@ let shared_logins_field ~base_path (provider : Provider.t) =
   let row account =
     let users =
       match Keeper_shared_login.users ~base_path ~provider_id ~account with
-      | Ok keepers -> "keepers", Json_util.json_string_list keepers
+      | Ok keepers -> "keepers", Json_encode.string_list keepers
       | Error problem -> "problem", `String problem
     in
     let ended =
@@ -1125,9 +1125,6 @@ let google_drive_error_message ~status body =
   | None -> Printf.sprintf "Google Drive API returned HTTP %d" status
 ;;
 
-let opt_string_json = function
-  | Some s -> `String s
-  | None -> `Null
 ;;
 
 let opt_int64_json = function
@@ -1140,8 +1137,8 @@ let google_drive_quota_ok_json ~keeper ~account (q : google_drive_quota) =
     [ "status", `String "ok"
     ; "keeper", `String keeper
     ; "account", `String (Keeper_oauth_account.to_string account)
-    ; "email", opt_string_json q.email
-    ; "display_name", opt_string_json q.display_name
+    ; "email", Json_encode.string_opt q.email
+    ; "display_name", Json_encode.string_opt q.display_name
     ; "usage_bytes", `String (Int64.to_string q.usage_bytes)
     ; "limit_bytes", opt_int64_json q.limit_bytes
     ; "usage_in_drive_bytes", opt_int64_json q.usage_in_drive_bytes
@@ -1446,7 +1443,7 @@ let without_tools_json keepers =
 let shared_fields ~keeper_too = function
   | None -> []
   | Some { users; not_added; stopped; without_tools } ->
-    let names = Json_util.json_string_list in
+    let names = Json_encode.string_list in
     [ ( "shared"
       , `Assoc
           ([ "keepers", names (keeper_too @ users)

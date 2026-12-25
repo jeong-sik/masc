@@ -224,7 +224,7 @@ let http_request_fingerprint ~config ~messages ?(tools = []) ~http_codec ~body (
       ]
     |> Yojson.Safe.to_string
   in
-  Agent_core_sha256.(to_hex (digest_string canonical))
+  Agent_core_sha256.hex canonical
 ;;
 
 (* ── Serialization ──────────────────────────────────── *)

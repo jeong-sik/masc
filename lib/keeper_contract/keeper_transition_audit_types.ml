@@ -119,7 +119,7 @@ let completed_turn_to_json (r : completed_turn_record) : Yojson.Safe.t =
     | None -> []
     | Some wake ->
       let kind, stimuli = wake_kind_and_stimuli wake in
-      [ "wake", `Assoc [ "kind", `String kind; "stimulus_kinds", Json_util.json_string_list stimuli ] ]
+      [ "wake", `Assoc [ "kind", `String kind; "stimulus_kinds", Json_encode.string_list stimuli ] ]
   in
   `Assoc
     ([ "turn_id", `Int r.turn_id
@@ -136,8 +136,8 @@ let turn_fsm_transition_to_json (r : turn_fsm_transition_record) : Yojson.Safe.t
     ; "new_state", `String r.turn_fsm_new_state
     ; "action", `String (fsm_action_to_string r.turn_fsm_action)
     ; ( "stop_signaled_before"
-      , Json_util.bool_opt_to_json r.turn_fsm_stop_signaled_before )
-    ; "stop_signaled_after", Json_util.bool_opt_to_json r.turn_fsm_stop_signaled_after
+      , Json_encode.bool_opt r.turn_fsm_stop_signaled_before )
+    ; "stop_signaled_after", Json_encode.bool_opt r.turn_fsm_stop_signaled_after
     ; "wall_clock_at", `Float r.turn_fsm_wall_clock_at
     ]
 ;;

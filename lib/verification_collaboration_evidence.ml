@@ -89,7 +89,7 @@ let cursor_parts = function
 let page_source ~args ~select source =
   let bytes = Yojson.Safe.to_string source in
   let total = String.length bytes in
-  let digest = Agent_core_sha256.(digest_string bytes |> to_hex) in
+  let digest = Agent_core_sha256.hex bytes in
   let budget = Tool_bridge.default_externalize_threshold_bytes in
   let* cursor = cursor_of args in
   let* cursor = match cursor with
@@ -184,7 +184,7 @@ let capture ~config ~authority ~references = protect (fun () ->
          | None -> Error (Storage_failed "Task reference has no primary capture observation"))
       | None -> Error (Invalid_request "expected board:<post-id> or task:<task-id>") in
     let content = Yojson.Safe.to_string source in
-    let sha256 = Agent_core_sha256.(digest_string content |> to_hex) in
+    let sha256 = Agent_core_sha256.hex content in
     Ok (items @ [Store.Evidence_collaboration {reference; content; sha256}]))
     (Ok []) references)
 

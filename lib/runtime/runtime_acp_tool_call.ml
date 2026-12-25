@@ -178,11 +178,11 @@ let grok_unread_use_tool_kind = "use_tool:unread"
 
 let parse_tool_call_wire (json : Yojson.Safe.t) : tool_call_wire =
   let tool_call_id =
-    Option.value (Runtime_acp_protocol.trim_nonempty_opt (Runtime_acp_protocol.json_string_opt "toolCallId" json)) ~default:""
+    Option.value (String_util.option_trim (Runtime_acp_protocol.json_string_opt "toolCallId" json)) ~default:""
   in
-  let title = Runtime_acp_protocol.trim_nonempty_opt (Runtime_acp_protocol.json_string_opt "title" json) in
-  let name = Runtime_acp_protocol.trim_nonempty_opt (Runtime_acp_protocol.json_string_opt "name" json) in
-  let kind = Option.map Runtime_acp_protocol.tool_kind_of_string (Runtime_acp_protocol.trim_nonempty_opt (Runtime_acp_protocol.json_string_opt "kind" json)) in
+  let title = String_util.option_trim (Runtime_acp_protocol.json_string_opt "title" json) in
+  let name = String_util.option_trim (Runtime_acp_protocol.json_string_opt "name" json) in
+  let kind = Option.map Runtime_acp_protocol.tool_kind_of_string (String_util.option_trim (Runtime_acp_protocol.json_string_opt "kind" json)) in
   let meta = Runtime_acp_protocol.json_field "_meta" json in
   let meta_server_name =
     Option.bind
@@ -223,7 +223,7 @@ let parse_tool_call_wire (json : Yojson.Safe.t) : tool_call_wire =
     | None -> []
     | Some entries ->
       List.filter_map
-        (fun item -> Runtime_acp_protocol.trim_nonempty_opt (Runtime_acp_protocol.json_string_opt "path" item))
+        (fun item -> String_util.option_trim (Runtime_acp_protocol.json_string_opt "path" item))
         entries
   in
   { tool_call_id

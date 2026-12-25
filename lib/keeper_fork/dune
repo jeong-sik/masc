@@ -5,4 +5,4 @@
  (public_name masc.keeper_fork)
  (wrapped false)
  (flags (:standard -open Masc_sqlite3))
- (libraries masc.keeper_scheduling_laws masc.sqlite_file masc.fs_compat masc.agent_core.digest unix yojson eio))
+ (libraries masc.keeper_scheduling_laws masc.sqlite_file masc.fs_compat masc.agent_core.digest unix yojson eio masc.json_encode))

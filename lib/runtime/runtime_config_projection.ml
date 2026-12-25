@@ -293,7 +293,7 @@ let exact_output_registry_application_to_yojson
     `Assoc
       [ "status", `String "unpublished"
       ; "requires_restart", `Bool false
-      ; "reason", Json_util.string_opt_to_json reason
+      ; "reason", Json_encode.string_opt reason
       ]
   | Exact_output_registry_kept { reason } ->
     (* A restart would not help: boot rebuilds from the same file, which
@@ -368,7 +368,7 @@ let keeper_assignment_revision_of_yojson = function
 
 let config_source_revision_of_text source_text =
   let digest =
-    Agent_core_sha256.(to_hex (digest_string ("runtime_config_source\x00" ^ source_text)))
+    Agent_core_sha256.hex ("runtime_config_source\x00" ^ source_text)
   in
   Config_source_revision digest
 

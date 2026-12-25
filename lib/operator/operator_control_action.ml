@@ -119,7 +119,7 @@ let preview_of_action (request : action_request) =
       ("action_type", `String (Operator_action_catalog.to_string request.action));
       ( "target_type",
         `String (Operator_action_catalog.target_type_string request.action) );
-      ("target_id", Json_util.string_opt_to_json request.target_id);
+      ("target_id", Json_encode.string_opt request.target_id);
     ]
   in
   let payload_fields =

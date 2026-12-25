@@ -693,11 +693,6 @@ let jsonrpc_request_id_attr = function
   | _ -> None
 ;;
 
-let nonempty_opt = function
-  | Some value ->
-    let trimmed = String.trim value in
-    if trimmed = "" then None else Some trimmed
-  | None -> None
 ;;
 
 let otel_tool_request_context
@@ -712,10 +707,10 @@ let otel_tool_request_context
       Mcp_transport_protocol.protocol_version_from_request_meta_json request_json
     with
     | Some value -> Some value
-    | None -> nonempty_opt mcp_protocol_version
+    | None -> String_util.option_trim mcp_protocol_version
   in
   { Otel_dispatch_hook.jsonrpc_request_id = jsonrpc_request_id_attr id
-  ; mcp_session_id = nonempty_opt mcp_session_id
+  ; mcp_session_id = String_util.option_trim mcp_session_id
   ; mcp_protocol_version
   ; transport = otel_transport_context
   }
@@ -727,7 +722,7 @@ let mcp_tool_call_log_details ?outcome ~phase ~profile ~tool_name ~id ?mcp_sessi
      ; "tool_name", `String tool_name
      ; "phase", `String phase
      ; "request_id", `String (jsonrpc_id_label id)
-     ; ( "session_id", Json_util.string_opt_to_json mcp_session_id )
+     ; ( "session_id", Json_encode.string_opt mcp_session_id )
      ; "profile", `String (Mcp_server_eio_types.tool_profile_to_string profile)
      ]
      @

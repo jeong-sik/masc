@@ -240,9 +240,6 @@ let with_keeper_inventory_lock ~access ~config ~keeper_name f =
   | Ok keeper_dir -> with_operation_lock ~access keeper_dir f
 ;;
 
-let int_option_to_json = function
-  | None -> `Null
-  | Some value -> `Int value
 ;;
 
 
@@ -252,9 +249,9 @@ let active_turn_to_json turn =
       , match turn.lane with
         | None -> `Null
         | Some lane -> `String (admission_lane_to_string lane) )
-    ; "admitted_at", Json_util.float_opt_to_json turn.admitted_at
-    ; "observed_turn_id", int_option_to_json turn.observed_turn_id
-    ; "observation_started_at", Json_util.float_opt_to_json turn.observation_started_at
+    ; "admitted_at", Json_encode.float_opt turn.admitted_at
+    ; "observed_turn_id", Json_encode.int_opt turn.observed_turn_id
+    ; "observation_started_at", Json_encode.float_opt turn.observation_started_at
     ]
 ;;
 
@@ -570,7 +567,7 @@ let validate_operation operation =
       { operation with revision = ack.prior_revision
       ; updated_at = ack.prior_updated_at; phase } in
     let digest_of record =
-      Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string (to_json record)))) in
+      Agent_core_sha256.hex (Yojson.Safe.to_string (to_json record)) in
     let candidates =
       [ replaced (Finalized ack.finalization)
       ; replaced (Owner_absent

@@ -80,40 +80,31 @@ type fleet_forks_view =
 (* Strict JSON helpers                                                       *)
 (* ------------------------------------------------------------------------- *)
 
-let assoc_member key = function
-  | `Assoc fields -> List.assoc_opt key fields
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-      None
-
 let opt_string key json =
-  match assoc_member key json with
+  match Json_util.assoc_member_opt key json with
   | Some (`String s) when not (String.equal (String.trim s) "") -> Some s
   | Some _ | None -> None
 
 let opt_int key json =
-  match assoc_member key json with
+  match Json_util.assoc_member_opt key json with
   | Some (`Int n) -> Some n
   | Some _ | None -> None
 
 let opt_bool key json =
-  match assoc_member key json with
+  match Json_util.assoc_member_opt key json with
   | Some (`Bool b) -> Some b
   | Some _ | None -> None
 
 let opt_float key json =
-  match assoc_member key json with
+  match Json_util.assoc_member_opt key json with
   | Some (`Float f) when Float.is_finite f -> Some f
   | Some (`Int n) -> Some (float_of_int n)
   | Some _ | None -> None
 
 let opt_list key json =
-  match assoc_member key json with
+  match Json_util.assoc_member_opt key json with
   | Some (`List xs) -> xs
   | Some _ | None -> []
-
-let non_blank raw =
-  let trimmed = String.trim raw in
-  if String.equal trimmed "" then None else Some trimmed
 
 (* ------------------------------------------------------------------------- *)
 (* Authorization (fail closed, matches REST + GraphQL source boundaries)     *)
@@ -379,7 +370,7 @@ let read_keeper_forks_summary ~(config : Workspace.config) ~keeper ~view ~limit 
       | Error Keeper_fork_observation.Journal_unavailable ->
           Error ("journal_unavailable:" ^ keeper)
       | Ok json ->
-          let outstanding = assoc_member "outstanding" json in
+          let outstanding = Json_util.assoc_member_opt "outstanding" json in
           let out_int key =
             Option.bind outstanding (opt_int key) |> Option.value ~default:0
           in
@@ -404,7 +395,7 @@ let read_keeper_forks_summary ~(config : Workspace.config) ~keeper ~view ~limit 
 
 let read_keeper_forks_fleet ~(auth : authorized) ~keeper ~view ~limit_per_keeper
     : (fleet_forks_view, Gql_field_error.t) result =
-  let keeper_filter = Option.bind keeper non_blank in
+  let keeper_filter = Option.bind keeper String_util.trim_nonempty in
   let* reads_keeper, keeper_filter =
     require_keeper_scope ~auth ~keeper_filter
   in
@@ -528,8 +519,8 @@ let read_merged_activity ~(auth : authorized) ~first ~after ~sources ~keeper
     | Some list -> list
   in
   let wants s = List.exists (fun x -> x = s) requested in
-  let keeper_filter = Option.bind keeper non_blank in
-  let search_filter = Option.bind search non_blank in
+  let keeper_filter = Option.bind keeper String_util.trim_nonempty in
+  let search_filter = Option.bind search String_util.trim_nonempty in
   let* reads_keeper, keeper_filter =
     require_keeper_scope ~auth ~keeper_filter
   in

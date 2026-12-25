@@ -30,7 +30,6 @@ let attempt_states (session : Session.t) =
     Ok (List.map (fun (posed, _, verdict) -> (posed, Verdict verdict)) verdicts)
   | Session.Writing | Session.Failed _ | Session.Superseded _ -> Ok []
 
-let text_or_null = function Some text -> `String text | None -> `Null
 let sources (sources : Source.t list) = `List (List.map Source.to_json sources)
 
 let session_row (session : Session.t) scope =
@@ -48,11 +47,11 @@ let session_row (session : Session.t) scope =
       "state", `String (Session.state_name session.state); "opened_at", `Float session.opened_at;
       "questions_requested", `Int session.questions; "posed", `Int (List.length session.posed);
       "counts", `Assoc counts; "score", Row.fraction tally.right_ones (Laws.in_the_score tally);
-      "history_scope", text_or_null (Option.map History_scope.to_string scope);
+      "history_scope", Json_encode.string_opt (Option.map History_scope.to_string scope);
       "rejected_drafts", `List (List.map (fun (rejected : Event.Draft_rejected.t) ->
           `Assoc [ "index", `Int rejected.index; "reason", `String rejected.reason ]) session.rejected);
       "failure", (match Session.failure session with Some failure -> Failure.to_json failure | None -> `Null);
-      "superseded_by", text_or_null (Session.superseded_by session);
+      "superseded_by", Json_encode.string_opt (Session.superseded_by session);
       "answered_at", (match answer with Some answer -> `Float answer.answered_at | None -> `Null) ] in
   let title = match session.state with
     | Session.Writing -> "작성 중"
@@ -83,7 +82,7 @@ let grading_state ?grade_delivery session question_id =
     `Assoc (("state", `String "waiting") :: ("request_id", `String requested.request_id) :: detail) in
   let failed (failure : Event.Grade_failed.t) =
     `Assoc [ "state", `String "failed"; "request_id", `String failure.request_id;
-             "kind", `String (Grade_failure.to_string failure.kind); "detail", text_or_null failure.detail ] in
+             "kind", `String (Grade_failure.to_string failure.kind); "detail", Json_encode.string_opt failure.detail ] in
   (* The line that a standing names is the one with its request id. *)
   let shown = match Session.standing_of session question_id with
     | Laws.Waits_for _ -> Option.map waiting (Session.outstanding_grade session question_id)

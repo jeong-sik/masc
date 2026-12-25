@@ -40,4 +40,5 @@
   ; The incarnation that names which process holds a Claimed receipt.
   masc.masc_random_id
   masc.patch_walk_laws
-  masc.patchbay_stage))
+  masc.patchbay_stage
+  masc.string_util))

@@ -6,7 +6,7 @@ type digest = string
 type chain = string
 
 let sha256_hex ?off ?len text =
-  Agent_core_sha256.to_hex (Agent_core_sha256.digest_string ?off ?len text)
+  Agent_core_sha256.(to_hex (digest_string ?off ?len text))
 ;;
 
 module Fields = Checkpoint_object_fields

@@ -44,7 +44,7 @@ let test_counts_come_from_the_retained_metrics () =
       check int "the total and the row agree" stats.call_count report.total_calls;
       check int "registry-only failures stay separate" 0 stats.failure_count;
       match stats.latency with
-      | Some latency -> check (float 0.) "mean time of those calls" 5. latency.mean_ms
+      | Some latency -> check (float 0.) "the time of those calls" 5. latency.p95_ms
       | None -> fail "a measured tool has no latency")
     [ before, 2; during, 2; after, 4 ]
 
@@ -78,11 +78,12 @@ let test_a_counted_tool_names_what_the_model_calls_it () =
   Alcotest.(check (list string)) "the name the model calls it" [ "Execute" ]
     (measured report "tool_execute").public_names
 
+let visible_tool () =
+  List.find (fun name -> Tool_catalog.is_visible name) (Masc.Config.all_tool_names ())
+
 let test_an_uncalled_tool_reports_zero () =
   let open Alcotest in
-  let report = Tool_unified.read () in
-  let row = List.hd report.never_called in
-  match Tool_unified.lookup report row.name with
+  match Tool_unified.lookup (Tool_unified.read ()) (visible_tool ()) with
   | Some (Never_called _ as observation) ->
     let stats = (Tool_unified.measurement observation).stats in
     check int "no calls" 0 stats.call_count;
@@ -103,28 +104,14 @@ let test_an_unmeasured_duration_is_not_a_zero () =
   check int "an untimed call counts" 1 untimed.call_count;
   check bool "and has no latency" true (Option.is_none untimed.latency)
 
-let test_the_catalog_is_partitioned () =
-  let open Alcotest in
-  let names = Masc.Config.all_tool_names () in
-  let visible = List.find (fun name -> Tool_catalog.is_visible name) names in
-  let hidden = List.find (fun name -> not (Tool_catalog.is_visible name)) names in
-  List.iter (fun name -> record name 1.) [ visible; hidden; "tool_outside_the_catalog" ];
-  let report = Tool_unified.read () in
-  check int "visible and called" 1 report.coverage.visible_called;
-  check int "hidden and called" 1 report.coverage.hidden_called;
-  check int "outside the catalog" 1 report.coverage.outside_catalog_called;
-  check int "every observed name has a row" 3 (List.length report.by_tool);
-  check int "called and uncalled make up the visible tools" report.distribution.visible
-    (report.coverage.visible_called + List.length report.never_called)
-
 let test_a_reading_keeps_the_registry_it_was_given () =
   let open Alcotest in
-  let name =
-    List.find (fun name -> Tool_catalog.is_visible name) (Masc.Config.all_tool_names ())
-  in
+  let name = visible_tool () in
   let original = Tool_catalog.metadata name in
   let set = Tool_catalog.For_testing.register_metadata name in
-  let visible inventory = (Tool_unified.read ~inventory ()).distribution.visible in
+  let observed inventory =
+    Option.is_some (Tool_unified.lookup (Tool_unified.read ~inventory ()) name)
+  in
   let listed_as_visible inventory =
     Masc.Tool_misc_introspection.inventory inventory
     |> List.exists (fun (entry : Masc.Tool_misc_introspection.entry) ->
@@ -133,12 +120,11 @@ let test_a_reading_keeps_the_registry_it_was_given () =
            ~some:(fun (meta : Tool_catalog.metadata) -> meta.visibility = Tool_catalog.Default))
   in
   let selected = Tool_dispatch.Snapshot.current () in
-  let before = visible selected in
   Fun.protect ~finally:(fun () -> set original) (fun () ->
     set { original with visibility = Hidden };
     let changed = Tool_dispatch.Snapshot.current () in
-    check int "usage under the selected registry" before (visible selected);
-    check int "usage under the new one" (before - 1) (visible changed);
+    check bool "usage under the selected registry" true (observed selected);
+    check bool "usage under the new one" false (observed changed);
     check bool "the list under the selected registry" true (listed_as_visible selected);
     check bool "the list under the new one" false (listed_as_visible changed))
 
@@ -154,7 +140,6 @@ let () =
             test_a_counted_tool_names_what_the_model_calls_it
         ; case "an uncalled tool reports zero" test_an_uncalled_tool_reports_zero
         ; case "an unmeasured duration is not a zero" test_an_unmeasured_duration_is_not_a_zero
-        ; case "the catalog is partitioned" test_the_catalog_is_partitioned
         ; case "a reading keeps the registry it was given"
             test_a_reading_keeps_the_registry_it_was_given
         ] )

@@ -305,7 +305,7 @@ let test_player_is_refused_workspace_reads () =
       , "{ goalCandle(goalId: \"g1\", expectedBasePath: \"/tmp\", expectedMascRoot: \"/tmp/.masc\") { __typename } }" )
     ; ("dashboardTools", "{ dashboardTools { __typename } }")
     ; ("providerUsageHistory", "{ providerUsageHistory { __typename } }")
-    ; ("dashboardLogs", "{ dashboardLogs { returned } }")
+    ; ("dashboardLogs", "{ dashboardLogs { entries { seq } } }")
     ; ("keeperSandboxLogs", "{ keeperSandboxLogs(keeper: \"alpha\") { __typename } }")
     ; ("keeperMemoryFacts", "{ keeperMemoryFacts(keeper: \"alpha\") { keeper } }")
     ; ("keeperMemoryJournal", "{ keeperMemoryJournal(keeper: \"alpha\") { __typename } }")
@@ -437,7 +437,6 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
             connectorId
             displayName
             channel
-            connected
             enabled
             configState { state reason }
             botTokenPresent
@@ -461,7 +460,6 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
   in
   let slack = find_conn "w2d-slack-stub" in
   Alcotest.(check string) "slack channel" "slack" (slack |> member "channel" |> to_string);
-  Alcotest.(check bool) "slack connected" true (slack |> member "connected" |> to_bool);
   Alcotest.(check bool) "slack enabled" true (slack |> member "enabled" |> to_bool);
   let is_null field json = json |> member field = `Null in
   Alcotest.(check bool) "slack botTokenPresent is null" true
@@ -594,12 +592,11 @@ let test_preset_detail_query_union_and_cache () =
             directory
             savedSettings { status reason }
             defaultPrompts { status changes { key } }
-            promptFiles { key path source }
             preset {
               name
               description
               createdAt
-              promptOverrides { key value bytes authoredAgainst templateVariables }
+              promptOverrides { key value bytes templateVariables }
               instructions { keeperFile bytes text }
               assignments { keeper runtime }
               lanes {

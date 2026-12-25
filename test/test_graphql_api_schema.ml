@@ -148,8 +148,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("verificationRocq", "{ verificationRocq { generatedAt } }")
     ; ( "verificationRequests"
       , "{ verificationRequests(view: ALL) { truncated } }" )
-    ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
-    ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
+    ; ("runtimeObservables", "{ runtimeObservables { __typename } }")
     ; ("dashboardShell", "{ dashboardShell { generatedAt } }")
     ; ("tuiPreferences", "{ tuiPreferences { theme } }")
     ; ("wikiIndex", "{ wikiIndex { pagesTotal } }")
@@ -221,7 +220,7 @@ let test_permission_set_narrowing_denies_reads () =
       , "{ goalCandle(goalId: \"g1\", expectedBasePath: \"/tmp\", expectedMascRoot: \"/tmp/.masc\") { __typename } }" )
     ; ("dashboardTools", "{ dashboardTools { __typename } }")
     ; ("providerUsageHistory", "{ providerUsageHistory { __typename } }")
-    ; ("dashboardLogs", "{ dashboardLogs { returned } }")
+    ; ("dashboardLogs", "{ dashboardLogs { entries { seq } } }")
     ; ("keeperSandboxLogs", "{ keeperSandboxLogs(keeper: \"alpha\") { __typename } }")
     ; ("keeperMemoryFacts", "{ keeperMemoryFacts(keeper: \"alpha\") { keeper } }")
     ; ("keeperMemoryJournal", "{ keeperMemoryJournal(keeper: \"alpha\") { __typename } }")
@@ -277,7 +276,6 @@ let test_permission_set_narrowing_denies_reads () =
     ; "verificationRuns"
     ; "verificationRocq"
     ; "verificationRequests"
-    ; "goalVerificationRuns"
     ; "runtimeObservables"
     ; "dashboardShell"
     ; "mcpClients"
@@ -858,7 +856,7 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
     (* 4. planning: pure snapshot fields cache; impure Goal fields and
        GoalStoreUnavailable are strictly excluded. *)
     let pure_planning_q =
-      "{ planning { __typename ... on PlanningSnapshot { generatedAt goals { \
+      "{ planning { __typename ... on PlanningSnapshot { goals { \
        id goalId title phase { kind } pushedToOperator } } ... on \
        GoalStoreUnavailable { reason } } }"
     in

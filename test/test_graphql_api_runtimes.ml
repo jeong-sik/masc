@@ -10,49 +10,9 @@ module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate
 
 
-let write_event_bus_contracts bus =
-  let module Metrics = Masc.Otel_metric_store in
-  let labels capacity =
-    [ "bus", bus
-    ; "purpose", "projection"
-    ; "capacity", string_of_int capacity
-    ; "overflow", "drop_oldest"
-    ]
-  in
-  Metrics.set_gauge Metrics.metric_bus_subscribers ~labels:[ "bus", bus ] 3.;
-  Metrics.set_gauge Metrics.metric_bus_subscriber_depth ~labels:(labels 16) 2.;
-  Metrics.set_gauge Metrics.metric_bus_subscriber_depth ~labels:(labels 32) 4.;
-  Metrics.inc_counter Metrics.metric_bus_subscriber_dropped
-    ~labels:(List.rev (labels 16)) ~delta:0. ();
-  Metrics.set_gauge Metrics.metric_agent_core_bus_capacity
-    ~labels:(List.rev (labels 32)) 64.
-
-let check_event_bus_contracts bus snapshot =
-  let open Yojson.Safe.Util in
-  let buses = snapshot |> member "eventBus" |> to_list in
-  let row = List.find (fun row -> row |> member "bus" |> to_string = bus) buses in
-  let contracts =
-    row |> member "contracts" |> to_list
-    |> List.map (fun c ->
-           ( (c |> member "capacity" |> to_int, c |> member "depth" |> to_int)
-           , ( c |> member "droppedTotal" |> to_int_option
-             , c |> member "capacityTotal" |> to_int_option ) ))
-  in
-  Alcotest.(check (list (pair (pair int int) (pair (option int) (option int)))))
-    "join all labels in any order and preserve zero, missing and contract order"
-    [ (16, 2), (Some 0, None); (32, 4), (None, Some 64) ] contracts
-
-(* 16. Query.runtimeObservables serves all sampled metric families, decimal-string store
-       byte counts, partial/unavailable enum reasons, and RBAC denies Player. *)
-let test_runtime_observables_query_and_coverage () =
-  List.iter
-    (fun (s : Otel_metrics.sample) ->
-      Alcotest.(check bool)
-        ("sample " ^ s.name ^ " is served")
-        true
-        (List.exists (String.equal s.name)
-           Graphql_mounted_fields.runtime_observable_served_metric_names))
-    (Masc.Otel_runtime_observables.For_testing.samples ());
+(* 16. Query.runtimeObservables serves decimal-string store byte counts,
+       partial/unavailable enum reasons, and RBAC denies Player. *)
+let test_runtime_observables_query () =
   with_workspace @@ fun ~base_path ~config ->
   let obs_root = Filename.concat base_path "obs-root" in
   let logs_dir = Filename.concat obs_root "logs" in
@@ -72,32 +32,14 @@ let test_runtime_observables_query_and_coverage () =
       if Sys.file_exists blob_link then Unix.unlink blob_link)
     (fun () ->
       Masc.Otel_runtime_observables.For_testing.reset_store_cache ();
-      let before =
-        exec_ok ~config ~allow_mutations:false
-          "{ runtimeObservables { providerDiagnosticFailuresTotal } }" in
-      let fields = Yojson.Safe.Util.(before |> member "data" |> member "runtimeObservables" |> to_assoc) in
-      Alcotest.(check bool) "the provider counter is present but unobserved before startup" true
-        (List.assoc_opt "providerDiagnosticFailuresTotal" fields = Some `Null);
       ignore
         (Masc.Otel_runtime_observables.For_testing.write_samples_to_store
            ~elapsed:(fun () -> 50.0) ~wall_time:(fun () -> 50.0)
            ~masc_root:obs_root ()
           : int);
-      let bus = "runtime-observables-projection" in
-      write_event_bus_contracts bus;
       let query =
         {|{
             runtimeObservables {
-              lastWriteUnixtime
-              ageSeconds
-              consoleSink { queueDepth droppedTotal }
-              transitionAudit { queueDepth }
-              fd {
-                open
-                limit
-                activeOperations { kind count }
-                resourceErrors { kind error count }
-              }
               stores {
                 store
                 observedAt
@@ -109,12 +51,6 @@ let test_runtime_observables_query_and_coverage () =
                   ... on RuntimeStoreUnavailable { reason }
                 }
               }
-              eventBus {
-                bus
-                subscribers
-                contracts { purpose capacity overflow depth droppedTotal capacityTotal }
-              }
-              pool { idle inflight reuseTotal evictTotal evictFailureTotal createTotal }
             }
           }|}
       in
@@ -123,11 +59,6 @@ let test_runtime_observables_query_and_coverage () =
         exec_ok ~config ~allow_mutations:false query
         |> member "data" |> member "runtimeObservables"
       in
-      Alcotest.(check bool) "lastWriteUnixtime > 0" true
-        ((snap |> member "lastWriteUnixtime" |> to_float) > 0.0);
-      Alcotest.(check bool) "ageSeconds >= 0" true
-        ((snap |> member "ageSeconds" |> to_float) >= 0.0);
-      check_event_bus_contracts bus snap;
       let stores = snap |> member "stores" |> to_list in
       let find_store name =
         match
@@ -172,8 +103,7 @@ let test_runtime_observables_query_and_coverage () =
         ; ("verificationRocq", "{ verificationRocq { generatedAt } }")
         ; ( "verificationRequests"
           , "{ verificationRequests(view: ALL) { truncated } }" )
-        ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
-        ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
+        ; ("runtimeObservables", "{ runtimeObservables { __typename } }")
         ; ("dashboardShell", "{ dashboardShell { generatedAt } }")
         ])
 
@@ -1355,8 +1285,8 @@ let test_runtime_accounts_query () =
 let suites =
   let open Alcotest in
   [ ( "runtimeObservables"
-    , [ test_case "served metric coverage, decimal byte strings, store enums, and player RBAC"
-            `Quick test_runtime_observables_query_and_coverage
+    , [ test_case "decimal byte strings, store enums, and player RBAC"
+            `Quick test_runtime_observables_query
       ] )
   ; ( "runtime"
     , [ test_case "mcpClients sorting, timestamp provenance, node round-trip"

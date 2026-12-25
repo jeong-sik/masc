@@ -307,13 +307,13 @@ let base64_writes_to_file flag =
 (* A shell runs a [printf] of its own, and some options and conversions do more
    with their argument than print it. A format of plain text and [%s] only
    prints. ksh reads escapes before conversions, so an escape has to be one of
-   the four that name no character code. An unquoted [~] stands for a folder,
-   whose name may hold a conversion. *)
+   the four that name no character code. The format is the text the command
+   receives: {!printf_format_is_on_the_line} says whether the line shows it. *)
 let printf_format_only_prints format =
   let rec text = function
     | [] -> true
     | '\\' :: ('n' | 't' | 'r' | '\\') :: rest -> text rest
-    | ('\\' | '~') :: _ -> false
+    | '\\' :: _ -> false
     | '%' :: '%' :: rest -> text rest
     | '%' :: '-' :: rest | '%' :: rest -> width rest
     | _ :: rest -> text rest
@@ -529,6 +529,13 @@ module Ir = Masc_exec.Shell_ir
    same one, so the two cannot take different texts for one word. *)
 let literal_of_arg = Ir.literal_text
 
+(* The name of a folder may hold a conversion: in a folder [%n],
+   [printf ~+ PATH] sets [PATH] in bash. *)
+let printf_format_is_on_the_line = function
+  | format :: _ -> not (Ir.may_hold_a_home format)
+  | [] -> true
+;;
+
 let rec literals_of_args = function
   | [] -> Some []
   | arg :: rest ->
@@ -591,7 +598,9 @@ let inert_env_assignment_names =
    value containing [/]) as a path to open and parse as a timezone file,
    which turns [TZ=:/etc/passwd git log] into a file-existence oracle. A
    bare zone name ([UTC], [Asia/Seoul] is POSIX form, but a value with [/]
-   could also be a path) — so the guard is: reject [:] prefix and [/]. *)
+   could also be a path) — so the guard is: reject [:] prefix and [/]. The
+   shell puts a home folder, which is a path, in place of a [~], and no zone
+   name holds one. *)
 let env_assignment_inert (name : string) (value : string) : bool =
   match name with
   | "TZ" ->
@@ -599,6 +608,7 @@ let env_assignment_inert (name : string) (value : string) : bool =
        could name a file is not. *)
     not (String.length value > 0 && value.[0] = ':')
     && not (String.contains value '/')
+    && not (String.contains value '~')
   | name -> List.mem name inert_env_assignment_names
 ;;
 
@@ -654,6 +664,9 @@ let rec classify_simple (simple : Ir.simple) =
         | None -> Needs_observation Unproven_request
         | Some args ->
           if String.equal bin shell_directory_step then Static_observation
+          else if String.equal bin "printf"
+                  && not (printf_format_is_on_the_line simple.Ir.args)
+          then Needs_observation Unproven_request
           else classify_argv (bin :: args)
   in
   choose_classification (List.map classify_ir children @ [ self ])

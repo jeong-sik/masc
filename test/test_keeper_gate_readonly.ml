@@ -302,13 +302,13 @@ let test_write_shapes_require_observation () =
     ; [ "hostname"; "-f"; "evil.example" ]
     ; [ "printf" ]; [ "printf"; "-v"; "NAME"; "%s"; "x" ]; [ "printf"; "--"; "x" ]
     ; [ "printf"; "%d"; "1" ]; [ "printf"; "%b"; "x" ]; [ "printf"; "%*s"; "1"; "x" ]
-    ; [ "printf"; {|\045s|} ]; [ "printf"; "~+"; "NAME" ]
+    ; [ "printf"; {|\045s|} ]
     ];
   List.iter
     (fun script ->
       check bool script false (Readonly.classify_script script |> is_static))
     [ "date -us 2026-01-01"; "date 010100002026 && pwd"; "hostname --file=name.txt | cat"
-    ; "printf -v NAME x; ls" ];
+    ; "printf -v NAME x; ls"; "printf ~+ NAME" ];
   List.iter
     (fun script ->
       check bool script true (Readonly.classify_script script |> is_static))
@@ -682,6 +682,14 @@ let test_script_classification_unit () =
   script_requires_observation "a subscript that some shells assign" "a[0]=1 touch x";
   script_requires_observation "a quoted assignment names a program" "'TERM=x/run' ls";
   script_requires_observation "printf of a number" "printf '%d' 'x[$(touch y)]'";
+  (* The shell hands over the name of a folder, and bash also does so behind
+     the [=] or [:] of a word that looks like an assignment. *)
+  script_requires_observation "printf of the folder it stands in" "cd '%n' && printf ~+ PATH; ls";
+  script_requires_observation "printf of a folder behind an equals sign" "printf x=~+ PATH";
+  script_requires_observation "printf of a folder behind a colon" "printf x=a:~+ PATH";
+  observation "printf of a quoted home folder sign" "printf '~+'";
+  observation "printf of a home folder sign behind a backslash" {|printf \~+|};
+  observation "a home folder as what printf prints" "printf '%s' ~/notes";
   script_requires_observation "brace expansion" "cat {a,b}";
   script_requires_observation "variable" "echo $HOME";
   script_requires_observation "command substitution" "echo $(whoami)";
@@ -717,6 +725,8 @@ let test_script_classification_unit () =
      (code-reviewer HOLD, 2026-09-05). *)
   script_requires_observation "TZ tzfile reference via colon" "TZ=:/etc/passwd git rev-parse HEAD";
   script_requires_observation "TZ tzfile reference via slash" "TZ=/etc/localtime git rev-parse HEAD";
+  script_requires_observation "TZ home folder" "TZ=~ date";
+  script_requires_observation "TZ home folder behind a colon" "TZ=UTC:~ date";
   observation "TZ zone abbreviation stays inert" "TZ=UTC git rev-parse HEAD"
 ;;
 

@@ -202,6 +202,12 @@ let is_pattern arg =
 
 let literal_text arg = if is_pattern arg then None else word_text arg
 
+let rec may_hold_a_home = function
+  | Lit (text, { quoted = false }) -> String.contains text '~'
+  | Lit (_, { quoted = true }) | Var _ | Subst _ -> false
+  | Concat parts -> List.exists may_hold_a_home parts
+;;
+
 let rec subst_children_of_arg = function
   | Subst child -> [ child ]
   | Concat parts -> List.concat_map subst_children_of_arg parts

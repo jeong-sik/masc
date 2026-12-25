@@ -111,7 +111,15 @@ val is_pattern : arg -> bool
 val literal_text : arg -> string option
 (** The text the shell hands over for this word when that text is on the
     line: {!word_text} of a word that {!is_pattern} does not name
-    (['mkdir '/tmp/x] is [mkdir /tmp/x], [my\ file] is [my file]). *)
+    (['mkdir '/tmp/x] is [mkdir /tmp/x], [my\ file] is [my file]). A home
+    folder sign stays as written: see {!may_hold_a_home}. *)
+
+val may_hold_a_home : arg -> bool
+(** Whether the shell may put a folder in place of a [~] of the word: it holds
+    an unquoted one. Every shell does so in front of a word ([~/x], [~+]), and
+    bash also behind the [=] or [:] of a word that looks like an assignment
+    ([x=~+]). An unquoted [~] elsewhere ([HEAD~1]) counts too, although it
+    stays as it is. *)
 
 val subst_children_of_arg : arg -> t list
 (** Direct [Subst] children of one arg, [Concat] flattened; children of

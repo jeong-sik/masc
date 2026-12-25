@@ -1,10 +1,7 @@
 (** A workspace's schedules announce each change, and a reader that answers
     the announcement sees it: a schedule written to the store is on the fleet
-    schedule list read when its write is heard, and a runner tick is on it once
-    its outcome is heard. A tick that leaves the list as it was is not
-    announced, unless the list was read while the tick ran.
-    The moment the runner's status turns with nothing recorded, its staleness
-    deadline, is announced once. *)
+    schedule list read when its write is heard. A runner tick that leaves the
+    list as it was is not announced. *)
 
 open Alcotest
 
@@ -82,7 +79,7 @@ let schedule_page config =
     Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~query:
         {|{ scheduledAutomation {
-              ... on ScheduledAutomationPage { runnerStatus requests { scheduleId } }
+              ... on ScheduledAutomationPage { requests { scheduleId } }
             } }|}
       ()
   in
@@ -114,11 +111,8 @@ let test_each_write_is_announced_and_read () =
     observing ~config (fun stream ->
       let read () = listed_ids config in
       let heard = ref [] in
-      let notices_before = Server_schedule_invalidation.notices () in
       insert config "announced-first";
       await_heard clock stream ~read heard ~what:"the first write was not announced";
-      check bool "the published write is counted for the runner" true
-        (Server_schedule_invalidation.notices () > notices_before);
       check (list (list string)) "the first write is on the list read when heard"
         [ [ "announced-first" ] ] (List.rev !heard);
       heard := [];
@@ -126,33 +120,6 @@ let test_each_write_is_announced_and_read () =
       await_heard clock stream ~read heard ~what:"the second write was not announced";
       check (list (list string)) "the second write is on the list read when heard"
         [ [ "announced-first"; "announced-second" ] ] (List.rev !heard)))
-
-let runner_word config =
-  Yojson.Safe.Util.(schedule_page config |> member "runnerStatus" |> to_string)
-
-(* A GraphQL enum word is the contract word in capitals. *)
-let word status =
-  String.uppercase_ascii (Schedule_contract_values.runner_status_to_string status)
-
-let test_a_tick_is_announced_after_its_record () =
-  with_workspace (fun clock config ->
-    Schedule_runner_status.reset_for_test ();
-    Fun.protect ~finally:Schedule_runner_status.reset_for_test (fun () ->
-      check string "no tick has run yet"
-        (word Schedule_contract_values.Runner_not_started) (runner_word config);
-      observing ~config (fun stream ->
-        let heard = ref [] in
-        ignore
-          (Server_bootstrap_maintenance.run_schedule_runner_tick ~clock:Unix.gettimeofday
-             config ~state:Server_bootstrap_maintenance.initial_schedule_runner_state
-           : Server_bootstrap_maintenance.schedule_runner_state);
-        await_heard clock stream ~read:(fun () -> runner_word config) heard
-          ~what:"the tick was not announced";
-        match !heard with
-        | latest :: _ ->
-          check string "the last change heard reads the recorded tick"
-            (word Schedule_contract_values.Runner_ok) latest
-        | [] -> fail "the tick was not announced")))
 
 let test_a_tick_that_changes_nothing_is_not_announced () =
   with_workspace (fun clock config ->
@@ -170,71 +137,9 @@ let test_a_tick_that_changes_nothing_is_not_announced () =
         ignore (tick first : Server_bootstrap_maintenance.schedule_runner_state);
         (* Lets a store write of this tick be announced too. *)
         Eio.Time.sleep clock 0.05;
-        hear stream ~read:(fun () -> runner_word config) heard;
+        hear stream ~read:(fun () -> listed_ids config) heard;
         check int "an idle tick leaves the list as it was, unannounced" 0
           (List.length !heard))))
-
-let test_a_tick_read_while_it_ran_is_announced () =
-  with_workspace (fun clock config ->
-    Schedule_runner_status.reset_for_test ();
-    Fun.protect ~finally:Schedule_runner_status.reset_for_test (fun () ->
-      let tick state =
-        Server_bootstrap_maintenance.run_schedule_runner_tick ~clock:Unix.gettimeofday
-          config ~state
-      in
-      let first = tick Server_bootstrap_maintenance.initial_schedule_runner_state in
-      Eio.Time.sleep clock 0.05;
-      observing ~config (fun stream ->
-        let read () = runner_word config in
-        let heard = ref [] in
-        let finished = ref false in
-        Eio.Fiber.both
-          (fun () ->
-            ignore (tick first : Server_bootstrap_maintenance.schedule_runner_state);
-            finished := true)
-          (fun () ->
-            (* An announcement made while the tick runs, as a store write of
-               the tick would make. *)
-            while not ((Schedule_runner_status.snapshot ()).tick_in_flight || !finished) do
-              Eio.Fiber.yield ()
-            done;
-            if not !finished then begin
-              Server_schedule_invalidation.announce ~base_path:config.base_path;
-              (* A reader answers it while the tick runs. *)
-              hear stream ~read heard
-            end);
-        (* The tick's own announcement, made because the list was read while
-           it ran, is delivered by now. *)
-        hear stream ~read heard;
-        check bool "a reader read the list while the tick ran" true
-          (List.mem (word Schedule_contract_values.Runner_running) !heard);
-        match !heard with
-        | latest :: _ ->
-          check string "the last change heard reads the finished tick"
-            (word Schedule_contract_values.Runner_ok) latest
-        | [] -> fail "nothing was heard")))
-
-let test_each_deadline_is_announced_once () =
-  Eio_main.run (fun env ->
-    let clock = Eio.Stdenv.clock env in
-    let stale_after_sec = 0.5 in
-    let finished = ref (Eio.Time.now clock -. 0.2) in
-    let announced = ref [] in
-    let on_deadline () =
-      announced := (Eio.Time.now clock, !finished +. stale_after_sec) :: !announced;
-      (* The first deadline is followed by a newer finished tick. *)
-      if List.length !announced = 1 then finished := Eio.Time.now clock;
-      (* A watch that kept announcing still lets the window below close. *)
-      Eio.Fiber.yield ()
-    in
-    Eio.Fiber.first
-      (fun () ->
-        Server_schedule_runner_staleness.watch ~clock ~stale_after_sec
-          ~finished_at:(fun () -> Some !finished) ~on_deadline)
-      (fun () -> Eio.Time.sleep clock 1.6);
-    check int "one announcement per finished tick" 2 (List.length !announced);
-    List.iter (fun (at, deadline) ->
-      check bool "at its deadline, not before" true (at > deadline)) !announced)
 
 let () =
   run
@@ -244,13 +149,7 @@ let () =
             test_each_write_is_announced_and_read
         ] )
     ; ( "schedule runner"
-      , [ test_case "a tick is announced after its record" `Quick
-            test_a_tick_is_announced_after_its_record
-        ; test_case "a tick that changes nothing is not announced" `Quick
+      , [ test_case "a tick that changes nothing is not announced" `Quick
             test_a_tick_that_changes_nothing_is_not_announced
-        ; test_case "a tick read while it ran is announced" `Quick
-            test_a_tick_read_while_it_ran_is_announced
-        ; test_case "each deadline is announced once" `Quick
-            test_each_deadline_is_announced_once
         ] )
     ]

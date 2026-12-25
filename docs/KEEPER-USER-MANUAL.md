@@ -1713,11 +1713,11 @@ selected schedule's run ledger. Times in both clients include the date and UTC o
 To investigate a delayed Job, ask GraphQL for the exact schedule,
 `scheduledAutomation(scheduleId: "<id>")`:
 
-- `lastWake.dispatchReceipt` records dispatch-time acceptance. An enqueued wake or an
-  `awaiting_ack` value there does not establish current consumption.
-  `masc_schedule_get` returns the same receipt as `last_wake.dispatch_receipt`
-  and, next to it, `last_wake.current_consumption`: the reaction ledger reading
-  that `lastWake.keeperReactionEvidence.status` gives in capitals.
+- `lastWake.dispatchReceipt` names what the dispatch handed over. An enqueued wake
+  does not establish current consumption. `masc_schedule_get` returns the whole
+  receipt as `last_wake.dispatch_receipt`, whose `awaiting_ack` does not establish
+  it either, and, next to it, `last_wake.current_consumption`: the reaction ledger
+  reading that `lastWake.keeperReactionEvidence.status` gives in capitals.
 - `keeperQueueEvidence` binds the current pending/consumed observation to the
   schedule instance, occurrence due time and payload digest.
 - `lastWake.keeperReactionEvidence` separates turn start, turn finish and queue ACK.

@@ -255,7 +255,6 @@ type runner_status =
   | Runner_stale
   | Runner_degraded
   | Runner_ok
-[@@deriving enumerate]
 
 let runner_status_to_string = function
   | Runner_not_started -> "not_started"
@@ -263,13 +262,6 @@ let runner_status_to_string = function
   | Runner_stale -> "stale"
   | Runner_degraded -> "degraded"
   | Runner_ok -> "ok"
-;;
-
-let runner_status_of_string =
-  decode_wire_value
-    ~field:"runner_status"
-    ~to_string:runner_status_to_string
-    all_of_runner_status
 ;;
 
 (* Whose schedules [masc_schedule_list] reads. A schedule names two actors: the

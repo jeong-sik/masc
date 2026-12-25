@@ -805,6 +805,9 @@ ToolResult가 다음 모델 요청으로 돌아오고 host 파일과 durable che
 
 실행 중인 MASC 서버와 TUI를 종료한 뒤, 릴리스에서 받은 최신 설치기를 사용합니다.
 기본 제거는 프로그램과 대시보드만 삭제하며, 설정·Keeper·기록과 Homebrew 의존성은 보존합니다.
+소스 checkout에서 같은 폴더에 설치한 프로그램(DOS·MSX 작업자, Pele, AlphaTex)도 함께 지웁니다.
+Pele와 AlphaTex가 쓰는 폴더는 설치 폴더 밖, 그 옆의 `share/masc` 안에 있습니다(`pele`, `alphatex`, `vst-env`). 이것도 지웁니다.
+셸 시작 파일에 넣은 PATH 줄은 남기고, 그 파일이 어디인지 알려 줍니다.
 
 ```bash
 bash /tmp/masc-install.sh --uninstall --dry-run

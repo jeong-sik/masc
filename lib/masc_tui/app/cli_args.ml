@@ -197,8 +197,11 @@ let selected_base_path ~env ~cwd requested =
     | None -> observation
     | Some _ -> { observation with Workspace_root.cwd }
   in
-  Workspace_root.resolve observation
-  |> Result.map (fun workspace -> workspace.Workspace_root.root)
+  (* The server this program starts makes a named folder that is not there. *)
+  match Workspace_root.resolve observation with
+  | Ok workspace | Error (Workspace_root.Not_created workspace) ->
+      Ok workspace.Workspace_root.root
+  | Error (Workspace_root.No_workspace _ | Workspace_root.Unanchored _ as error) -> Error error
 
 let short_commit_opt = function
   | None -> None

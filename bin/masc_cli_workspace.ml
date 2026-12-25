@@ -23,11 +23,12 @@ let requested_workspace_published =
     match Workspace_root.resolve_current ~flag:requested with
     | Ok workspace -> Workspace_root.adopt workspace; `Ok ()
     | Error (Workspace_root.No_workspace _) -> `Ok ()
-    | Error (Workspace_root.Unanchored _ as error) ->
+    | Error (Workspace_root.Unanchored _ | Workspace_root.Not_created _ as error) ->
       `Error (false, Workspace_root.error_message error)) $ requested_base_path))
 
 (* Every command that takes a workspace resolves it here, in Workspace_root's
-   order, so `masc init` run inside a workspace finds it the way `masc start` does. *)
+   order, so `masc stop` run inside a workspace finds it the way `masc start` does.
+   The folder is there: a mistyped name ends the command. *)
 let base_path =
   Term.(ret (const (fun requested ->
     match Workspace_root.resolve_current ~flag:requested with
@@ -36,9 +37,20 @@ let base_path =
       `Ok workspace.Workspace_root.root
     | Error error -> `Error (false, Workspace_root.error_message error)) $ requested_base_path))
 
+(* For a command that makes the folder, or that setup asks before it is made. *)
+let base_path_or_new =
+  Term.(ret (const (fun requested ->
+    match Workspace_root.resolve_current ~flag:requested with
+    | Ok workspace | Error (Workspace_root.Not_created workspace) ->
+      Workspace_root.adopt workspace;
+      `Ok workspace.Workspace_root.root
+    | Error (Workspace_root.No_workspace _ | Workspace_root.Unanchored _ as error) ->
+      `Error (false, Workspace_root.error_message error)) $ requested_base_path))
+
 let selected_base_path requested =
   match Workspace_root.resolve_current ~flag:requested with
-  | Ok workspace -> Some workspace.Workspace_root.root
+  | Ok workspace | Error (Workspace_root.Not_created workspace) ->
+    Some workspace.Workspace_root.root
   | Error (Workspace_root.No_workspace _ | Workspace_root.Unanchored _) -> None
 
 let resolve_connection_port requested cli =

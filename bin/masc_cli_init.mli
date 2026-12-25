@@ -11,9 +11,8 @@ val init_for_setup : base_path:string -> record_default:bool -> int
     later commands when nothing failed. *)
 
 val init_cmd : int Cmdliner.Cmd.t
-(** The [init] command. [base_path] is the caller's term that resolves the
-    workspace root and publishes it to in-process readers; the type alone does
-    not say so. [main_eio] passes its own [base_path] term. *)
+(** The [init] command. It makes the workspace folder, so it takes
+    {!Masc_cli_workspace.base_path_or_new}. *)
 
 val skills_refresh_cmd : int Cmdliner.Cmd.t
 (** The [skills-refresh] command. *)

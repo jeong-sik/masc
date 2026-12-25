@@ -9,8 +9,8 @@ type canonicalization_error =
 let startup_root ~cli_base_path = Workspace_root.resolve_current ~flag:cli_base_path
 
 let exit_on_no_workspace = function
-  | Ok root -> root
-  | Error error ->
+  | Ok root | Error (Workspace_root.Not_created root) -> root
+  | Error (Workspace_root.No_workspace _ | Workspace_root.Unanchored _ as error) ->
     Printf.eprintf "[FATAL] Server refused to start without a workspace.\n%s\n"
       (Workspace_root.error_message error);
     exit 1

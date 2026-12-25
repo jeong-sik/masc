@@ -175,7 +175,7 @@ let set_cmd =
     Term.(
       const (fun base_path port assignments ->
         run ~base_path ~port ~assignments)
-      $ Masc_cli_workspace.base_path
+      $ Masc_cli_workspace.base_path_or_new
       $ Masc_cli_workspace.port
       $ assignments)
 

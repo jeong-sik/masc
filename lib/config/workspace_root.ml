@@ -17,6 +17,7 @@ type observation =
   { flag : string option
   ; cwd : string option
   ; recorded : recorded
+  ; is_folder : string -> bool
   ; is_workspace : string -> bool
   ; realpath : string -> string option
   }
@@ -27,6 +28,7 @@ type error =
       ; stale_record : (string * string) option
       }
   | Unanchored of { source : source; requested : string }
+  | Not_created of t
 
 let absolute ~cwd path =
   if not (Filename.is_relative path) then Some path
@@ -60,7 +62,8 @@ let chosen observation source raw =
   | None -> Error (Unanchored { source; requested = raw })
   | Some path ->
     let root = outside_masc (canonical observation.realpath (outside_masc path)) in
-    Ok { root; requested = raw; source }
+    let workspace = { root; requested = raw; source } in
+    if observation.is_folder root then Ok workspace else Error (Not_created workspace)
 
 let inferred_recorded observation =
   match observation.recorded with
@@ -128,6 +131,7 @@ let observe ~flag () =
   { flag
   ; cwd = (try Some (Sys.getcwd ()) with Sys_error _ -> None)
   ; recorded = recorded_now ()
+  ; is_folder = directory_exists
   ; is_workspace = holds_config
   ; realpath
   }
@@ -159,6 +163,11 @@ let choices config =
   ]
 
 let error_message = function
+  | Not_created { root; _ } ->
+    Printf.sprintf
+      "No folder was found at %s. Check the path, or make a workspace there with \
+       `masc init --base-path %s`."
+      root (Filename.quote root)
   | Unanchored { source; requested } ->
     let config = Filename.concat Common.masc_dirname "config" in
     let named =

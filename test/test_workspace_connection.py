@@ -79,5 +79,15 @@ class WorkspacePort(unittest.TestCase):
         version = subprocess.run([BINARY, '--version'], env=self.env, capture_output=True, text=True, timeout=30)
         self.assertEqual(version.returncode, 0, version.stderr)
 
+    # Signing in there started a new installation, and the person read that
+    # they were signed in to their workspace.
+    def test_a_mistyped_workspace_is_refused_and_not_made(self):
+        mistyped = self.root / 'mistyped'
+        for arguments in (['login'], ['login', '--json'], ['models', 'check-default'], ['stop']):
+            with self.subTest(arguments):
+                refused = self.command(*arguments, '--base-path', str(mistyped), '--port', '19237', success=False)
+                self.assertIn(str(mistyped), refused.stderr)
+                self.assertFalse(mistyped.exists())
+
 if __name__ == '__main__':
     unittest.main(argv=[__file__] + remaining)

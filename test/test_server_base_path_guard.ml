@@ -7,17 +7,19 @@ let observation ?flag ?cwd ?(recorded = Workspace_root.No_record)
   { Workspace_root.flag
   ; cwd
   ; recorded
+  ; is_folder = (fun dir -> List.mem dir workspaces)
   ; is_workspace = (fun dir -> List.mem dir workspaces)
   ; realpath = (fun path -> List.assoc_opt path links)
   }
 
 let source_label = function
-  | Ok root -> Workspace_root.source_label root.Workspace_root.source
+  | Ok root | Error (Workspace_root.Not_created root) ->
+    Workspace_root.source_label root.Workspace_root.source
   | Error (Workspace_root.No_workspace _) -> "no_workspace"
   | Error (Workspace_root.Unanchored _) -> "unanchored"
 
 let root_of = function
-  | Ok root -> root.Workspace_root.root
+  | Ok root | Error (Workspace_root.Not_created root) -> root.Workspace_root.root
   | Error (Workspace_root.No_workspace _ | Workspace_root.Unanchored _) -> "(none)"
 
 let resolves label ~source ~root observed =
@@ -51,7 +53,7 @@ let a_stale_record_is_named_in_the_error () =
     Workspace_root.resolve
       (observation ~cwd:"/elsewhere" ~recorded:a_record ~workspaces:[] ())
   with
-  | Ok root ->
+  | Ok root | Error (Workspace_root.Not_created root) ->
     failf "a record without .masc/config resolved to %s" root.Workspace_root.root
   | Error (Workspace_root.Unanchored { requested; _ }) ->
     failf "an absolute cwd and record cannot be unanchored (%s)" requested
@@ -125,6 +127,28 @@ let observe_requires_masc_config () =
   Unix.mkdir (Filename.concat masc "config") 0o755;
   check bool ".masc/config is a workspace" true
     (observed.Workspace_root.is_workspace dir)
+
+(* `masc login` made a workspace in a mistyped folder and said "ok". The judge
+   tells a folder that is there from a name, and the name keeps its root. *)
+let a_named_folder_has_to_be_there () =
+  with_temp_dir "masc-workspace-root-" @@ fun dir ->
+  let named = Filename.concat dir "ws" in
+  let root = Filename.concat (Unix.realpath dir) "ws" in
+  let not_there label =
+    match Workspace_root.resolve_current ~flag:(Some named) with
+    | Error (Workspace_root.Not_created workspace) ->
+      check string label root workspace.Workspace_root.root
+    | Ok _ | Error (Workspace_root.No_workspace _ | Workspace_root.Unanchored _) ->
+      failf "%s: %s was taken for a folder that is there" label named
+  in
+  not_there "nothing has the name";
+  close_out (open_out named);
+  not_there "a file has the name";
+  Sys.remove named;
+  Unix.mkdir named 0o755;
+  match Workspace_root.resolve_current ~flag:(Some named) with
+  | Ok workspace -> check string "a folder has the name" root workspace.Workspace_root.root
+  | Error error -> fail (Workspace_root.error_message error)
 
 (* macOS shows its data volume under two names, and [realpath] keeps the one it
    is asked. This case runs where the volume is. *)
@@ -215,6 +239,8 @@ let () =
             a_relative_named_value_without_a_cwd_is_unanchored
         ; test_case "observe requires .masc/config" `Quick
             observe_requires_masc_config
+        ; test_case "a named folder has to be there" `Quick
+            a_named_folder_has_to_be_there
         ; test_case "the macOS data volume adds no second root" `Quick
             the_macos_data_volume_adds_no_second_root
         ] )

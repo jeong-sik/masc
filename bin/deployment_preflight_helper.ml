@@ -1344,10 +1344,11 @@ let validate_runtime_config_cmd =
    finds it ([Workspace_root]: --base-path, a current directory holding
    .masc/config, then the recorded default). A local install asks this
    before it checks runtime.toml, so the shell does not restate the order.
-   Finding none is an answer, not a failure: [workspace=none], exit 0. *)
+   Finding none is an answer, not a failure: [workspace=none], exit 0. A named
+   folder that is not there yet has a root too; the asker looks for it. *)
 let resolve_workspace requested =
   match Workspace_root.resolve_current ~flag:requested with
-  | Ok workspace ->
+  | Ok workspace | Error (Workspace_root.Not_created workspace) ->
     Printf.printf
       "workspace=resolved\nroot=%s\nsource=%s\n%!"
       workspace.Workspace_root.root

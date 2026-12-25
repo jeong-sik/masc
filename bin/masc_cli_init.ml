@@ -216,7 +216,7 @@ let init_cmd =
   let info = Cmd.info "init" ~doc in
   Cmd.v info
     Term.(
-      const init_cmd_exit $ Masc_cli_workspace.base_path $ init_force $ init_scope
+      const init_cmd_exit $ Masc_cli_workspace.base_path_or_new $ init_force $ init_scope
       $ init_record_default)
 
 let skills_refresh_exit base_path name apply expected_revision expected_bundle_revision export_to =

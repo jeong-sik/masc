@@ -367,7 +367,7 @@ let run () =
   (match Workspace_root.resolve_current ~flag:!base_path with
    | Ok workspace -> Workspace_root.adopt workspace
    | Error (Workspace_root.No_workspace _) -> ()
-   | Error (Workspace_root.Unanchored _ as error) ->
+   | Error (Workspace_root.Unanchored _ | Workspace_root.Not_created _ as error) ->
      fatal (Workspace_root.error_message error));
   match !action, !goal_id with
   | Log, Some _ -> fatal "--goal is a report option"

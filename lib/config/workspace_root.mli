@@ -5,7 +5,8 @@
     default when it still holds [.masc/config].
 
     A named value ([Flag]) is not required to be a workspace yet: [init],
-    [setup] and [start] create one. Inferred values
+    [setup] and [start] create one. When its folder is not there either, the
+    answer is {!Not_created}. Inferred values
     ([Current_directory], [Recorded]) are used only when [.masc/config] is a
     directory, because [<home>/.masc] also exists as a user skill location. The
     current directory is not searched upward. *)
@@ -35,6 +36,7 @@ type observation =
   { flag : string option
   ; cwd : string option
   ; recorded : recorded
+  ; is_folder : string -> bool
   ; is_workspace : string -> bool
   ; realpath : string -> string option
   }
@@ -49,9 +51,14 @@ type error =
   | Unanchored of { source : source; requested : string }
       (** A relative flag while the current directory cannot be read, so no
           absolute root exists to name. *)
+  | Not_created of t
+      (** No folder is at the root. A command that makes a workspace goes on
+          with it. Any other command refuses: an answer about an empty
+          workspace, or a new one, is not what a mistyped name asked for. *)
 
 val resolve : observation -> (t, error) result
-(** Pure. A blank flag counts as absent. *)
+(** Pure. A blank flag counts as absent. The root of an [Ok] is a folder that
+    is there. *)
 
 val observe : flag:string option -> unit -> observation
 (** Reads the process cwd and the default-base-path record. A test executable

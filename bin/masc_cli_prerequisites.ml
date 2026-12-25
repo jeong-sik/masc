@@ -46,7 +46,8 @@ let whisper ~workspace =
     match workspace () with
     | Ok root -> apply_settings root
     | Error (Workspace_root.No_workspace _) -> Ok ()
-    | Error (Workspace_root.Unanchored _ as error) -> Error (Workspace_root.error_message error) in
+    | Error (Workspace_root.Unanchored _ | Workspace_root.Not_created _ as error) ->
+      Error (Workspace_root.error_message error) in
   Result.map (fun () -> Prerequisites.Whisper_cli) settings
 (* [None] for a name no catalog has; [Error] when the dependency is known and
    what it needs from the workspace could not be read. *)

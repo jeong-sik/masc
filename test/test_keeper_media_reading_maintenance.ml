@@ -134,7 +134,7 @@ let test_a_tool_artifact_of_the_same_bytes_does_not_keep_a_reading () =
   let artifact =
     Tool_blob_store.put_durable (Tool_blob_store.create ~base_path) ~bytes:raw ~mime:"audio/wav"
   in
-  write ~dir:(Common.masc_dir_from_base_path ~base_path) ~rel:"tool_calls/k/call.json"
+  write ~dir:(Common.masc_dir_from_base_path ~base_path) ~rel:"tool_calls/2026-12/24.jsonl"
     (Yojson.Safe.to_string
        (`Assoc [ "artifact", Tool_output.normalized_artifact_ref_to_json artifact ]));
   check string "the artifact names the same digest" stored.sha256 artifact.Tool_output.sha256;

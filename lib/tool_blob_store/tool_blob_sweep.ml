@@ -43,6 +43,7 @@ type report =
   ; delete_failures : int
   ; unstatable : int
   ; unclassified : string list
+  ; foreign_files : string list
   ; malformed_warnings : Tool_blob_maintenance.malformed_reference_warning list
   ; previous : previous
   ; touches : Tool_blob_store.touch_counts
@@ -120,8 +121,9 @@ let report_to_string report =
   Printf.sprintf
     "scan_seconds=%.1f live_digests=%d blobs=%d candidates=%d deletable=%d \
      deletable_bytes=%d deleted=%d deleted_bytes=%d delete_failures=%d \
-     unstatable=%d unclassified=%d malformed_warnings=%d %s touched_current=%d \
-     touched_previous=%d touched_current_evicted=%b touched_previous_evicted=%b%s"
+     unstatable=%d unclassified=%d foreign_files=%d malformed_warnings=%d %s \
+     touched_current=%d touched_previous=%d touched_current_evicted=%b \
+     touched_previous_evicted=%b%s"
     report.scan_seconds
     report.live_digests
     report.blobs
@@ -133,6 +135,7 @@ let report_to_string report =
     report.delete_failures
     report.unstatable
     (List.length report.unclassified)
+    (List.length report.foreign_files)
     (List.length report.malformed_warnings)
     previous
     report.touches.Tool_blob_store.current_addresses
@@ -730,6 +733,7 @@ let scan_internal ~reclaim_mode ~min_age_seconds ~base_path ~scope =
     ; delete_failures = reclaimed.delete_failures
     ; unstatable = deletable.unstatable_count
     ; unclassified
+    ; foreign_files = Tool_blob_maintenance.foreign_files live_references
     ; malformed_warnings
     ; previous = comparison
     ; touches = touch_counts

@@ -14,6 +14,12 @@ let warn_report_issues (report : Tool_blob_sweep.report) =
    | names ->
      Log.Server.warn "tool blob sweep: %d unclassified entries, nothing deletable: %s"
        (List.length names) (String.concat ", " names));
+  (match report.foreign_files with
+   | [] -> ()
+   | paths ->
+     Log.Server.warn
+       "tool blob sweep: %d file(s) no day store wrote; every stored result they name is kept: %s"
+       (List.length paths) (String.concat ", " paths));
   if report.touches.current_evicted || report.touches.previous_evicted
   then
     Log.Server.warn

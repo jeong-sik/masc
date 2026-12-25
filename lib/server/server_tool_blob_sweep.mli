@@ -26,7 +26,9 @@
     The scan reads the places {!Server_tool_blob_scope.scope} classifies; a
     scan that leaves entries unclassified or sees an unpinnable malformed
     structured reference names nothing deletable and logs a warning naming
-    them. *)
+    them. A file below [tool_calls/] or [wire-capture/] that no store wrote
+    does not end the scan: every stored result it names counts as referenced,
+    and a warning names the file. *)
 
 val start :
   sw:Eio.Switch.t ->

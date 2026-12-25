@@ -42,10 +42,14 @@
     JSONL rows, or rows that are one marker; blank rows carry no references.
     Retained payload sources accept raw bytes and scan their exact tool blob
     markers; a complete JSON payload also exposes its structured references.
+    A file in a {!Dated_tree} that its store did not write has no format to
+    decode: the blobs its text names by digest are live, and the report names
+    the file.
     A lock file below a store ({!Fs_compat.is_lock_name}) holds no record and
     is not read. Nor is a Finder file ({!finder_metadata_name}) below one.
-    An undecodable row, malformed reference, scan failure, or candidate-store
-    failure aborts visibly before deletion. Parse failure leaves the previous
+    An undecodable row, malformed reference, file no store wrote whose digests
+    cannot be seen, scan failure, or candidate-store failure aborts visibly
+    before deletion. Parse failure leaves the previous
     candidate snapshot intact. An unlink failure is reported during deletion;
     earlier candidate deletions may already have succeeded.
 
@@ -130,6 +134,7 @@ type report =
         offline run keeps the closed-classification guarantee the in-server
         sweep has. *)
     unclassified : string list
+  ; foreign_files : string list  (** The scan's {!foreign_files}. *)
   }
 
 val error_to_string : error -> string
@@ -173,6 +178,25 @@ type exclusion =
 
 type source =
   | Tree  (** Every regular file below the entry is read. *)
+  | Dated_tree of
+      { is_day_file : month:string -> file:string -> bool
+      ; is_side_file : string -> bool
+      }
+      (** A store of day files, [<month>/<file>] below the entry, as
+          [is_day_file] tells by their writer's grammar. [is_side_file] tells
+          the entries the store's owner keeps beside the months. These files
+          are read like those of a {!Tree}, so one that does not decode stops
+          the scan.
+
+          No store wrote any other file there, except the names no scan reads.
+          A capture a person saved by hand is such a file. It can name blobs,
+          but in no format the scan knows, so every 64 hex digits in a row that
+          name a stored blob keep it, and its children when it is a manifest.
+          {!foreign_files} names the file. When its digests cannot be seen (it
+          is unreadable, a symbolic link, or not text), or a blob it names
+          cannot be checked for being a manifest, nothing may be deleted:
+          {!live_references} returns [Error], and {!live_references_resilient}
+          an {!Unpinnable_malformed_blob_ref}. *)
   | Tree_with_blob_bodies
       (** Like {!Tree} for tool-blob scanning, and additionally exposed via
           {!blob_body_consumer_paths} so attachment GC dereferences the
@@ -249,12 +273,11 @@ type scope =
           keeper layer that owns the codec schema because this library sits
           below it. An unrecognized envelope keeps the generic scan. *)
   ; submitted_evidence_blob_of_yojson :
-      Yojson.Safe.t -> Tool_output.artifact_ref option
+      Yojson.Safe.t -> (Tool_output.artifact_ref option, string) result
       (** Typed submitted-evidence decoder injected by the layer that owns
           the snapshot vocabulary. It yields the stored-whole body reference
-          of an artifact-body item and [None] for every other item. [None]
-          pins nothing (fail-open only for records the typed decoder cannot
-          read, which its encoder never produces). *)
+          of an artifact-body item and [None] for every other item. [Error]
+          is an artifact-body item it cannot decode, and stops the scan. *)
   }
 
 val dirname : string
@@ -307,7 +330,8 @@ val run :
 type live_references
 (** What one complete scan of the durable-consumer registry holds live: tool
     artifact references, with the children of the manifests they name, and
-    history [Stored] media sources, kept as two kinds. *)
+    history [Stored] media sources, kept as two kinds. A digest in a file no
+    store wrote ({!Dated_tree}) does not say its kind and counts as both. *)
 
 type malformed_reference_warning =
   | Pinned_legacy_blob_ref of
@@ -328,7 +352,9 @@ type malformed_reference_warning =
       (** A malformed structured [_blob]/history stored object whose [sha256]
           was missing or invalid and therefore could not be pinned. Callers
           must treat this as fail-closed and refuse blob deletion while still
-          recording observation telemetry. *)
+          recording observation telemetry. The same holds for a file no store
+          wrote whose digests cannot be seen, and for a blob named without a
+          media type that cannot be checked for being a manifest. *)
 
 val malformed_reference_warning_to_string : malformed_reference_warning -> string
 
@@ -350,9 +376,14 @@ val live_references_resilient :
     Malformed text [[masc:blob ...]] markers and unreadable stores still return
     [Error]. *)
 
+val foreign_files : live_references -> string list
+(** The path of every file in a {!Dated_tree} that no store wrote, in the order
+    the scan met them. *)
+
 val fold_live_sha256 : live_references -> init:'a -> f:('a -> string -> 'a) -> 'a
 (** Folds the digest of every live reference. A digest named both by a tool
-    artifact reference and by a history source is folded once per reference.
+    artifact reference and by a history source is folded once per reference,
+    and once more when a file no store wrote names it.
     The in-server sweep ({!Tool_blob_sweep}) builds its live digest set from
     this. *)
 
@@ -362,4 +393,5 @@ val names_a_blob : base_path:string -> path:string -> Yojson.Safe.t -> bool
 
 val holds_history_media : live_references -> sha256:string -> bool
 (** Whether a durable consumer holds a history [Stored] source with this
-    digest. A tool artifact reference to the same bytes does not count. *)
+    digest. A tool artifact reference to the same bytes does not count; a file
+    no store wrote ({!Dated_tree}) that names the digest does. *)

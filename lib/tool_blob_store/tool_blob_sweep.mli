@@ -81,9 +81,13 @@ type report =
   ; unclassified : string list
       (** {!Tool_blob_maintenance.unclassified_entry_to_string} of each
           unclassified entry. Non-empty, [deletable] is 0. *)
+  ; foreign_files : string list
+      (** {!Tool_blob_maintenance.foreign_files}: files no day store wrote. The
+          digests in them are live. *)
   ; malformed_warnings : Tool_blob_maintenance.malformed_reference_warning list
       (** Malformed legacy structured [_blob] references encountered during
-          scanning. Any {!Tool_blob_maintenance.Unpinnable_malformed_blob_ref}
+          scanning, and foreign files whose digests could not be seen. Any
+          {!Tool_blob_maintenance.Unpinnable_malformed_blob_ref}
           keeps [deletable] at 0 and prevents deletion fail-closed. *)
   ; previous : previous
   ; touches : Tool_blob_store.touch_counts
@@ -184,7 +188,8 @@ val names_stored_bytes : base_path:string -> path:string -> Yojson.Safe.t -> boo
 (** Whether [json], stored in the file at [path] of an in-scope store, keeps a
     blob or an attachment from being reclaimed. Without a file that keeps none,
     the blob and attachment scans answer the same. A bare digest keeps neither:
-    only the [vision-kept-maintenance] command looks for one. *)
+    in a file a store writes, only the [vision-kept-maintenance] command looks
+    for one. *)
 
 val sweep_attachments :
   ?min_age_seconds:float ->

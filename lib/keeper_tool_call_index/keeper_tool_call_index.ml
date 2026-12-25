@@ -672,7 +672,10 @@ let two_identities path =
   Ledger_unavailable ("ledger path and its opened file differ in identity: " ^ path)
 ;;
 
-let continuity_dir ledger_dir = Filename.concat ledger_dir ".continuity"
+let continuity_dir ledger_dir =
+  Filename.concat ledger_dir Common.tool_call_continuity_dirname
+;;
+
 let ledger_dir_of_day_path path = Filename.dirname (Filename.dirname path)
 
 let continuity_filename path =

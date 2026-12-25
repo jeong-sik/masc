@@ -425,6 +425,7 @@ let run_tool_blob_maintenance base_path delete_previous_candidates =
            ; "blobs_observed", `Int report.blobs_observed
            ; "candidates_recorded", `Int report.candidates_recorded
            ; "deleted", `Int report.deleted
+           ; "foreign_files", `List (List.map (fun path -> `String path) report.foreign_files)
            ]);
        output_char stdout '\n';
        flush stdout;

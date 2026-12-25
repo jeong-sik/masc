@@ -329,6 +329,8 @@ let tool_call_read_index_filenames =
 let is_tool_call_read_index_file path =
   List.mem (Filename.basename path) tool_call_read_index_filenames
 
+let tool_call_continuity_dirname = ".continuity"
+
 let chat_operation_store_basename = "chat-operations.sqlite3"
 
 let chat_operation_store_sidecar_filenames =

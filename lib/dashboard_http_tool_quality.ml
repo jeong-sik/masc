@@ -1243,7 +1243,7 @@ let aggregate_recent_n n : (Summary.t, Keeper_tool_call_log.index_error) result 
       let db_path = Keeper_tool_call_index.database_path ~ledger_dir:base_dir in
       let wal_path = db_path ^ "-wal" in
       let shm_path = db_path ^ "-shm" in
-      let continuity_dir = Filename.concat base_dir ".continuity" in
+      let continuity_dir = Filename.concat base_dir Common.tool_call_continuity_dirname in
       let key = (base_dir, n) in
       let now_before = Unix.gettimeofday () in
       let today_before = Jsonl_writer.day_key ~ts:now_before in

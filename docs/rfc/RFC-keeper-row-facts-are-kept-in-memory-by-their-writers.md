@@ -372,7 +372,7 @@ Fact_cell.settle cell seen ~step:(fun held -> fact.step held written)
   - 칸이 채워진 뒤에 낯선 이름이 생기는 순서는 다르다. 칸은 쓴 행을 따라 옮겨 가고 디렉터리를 다시 보지 않는다. 그래서 든 process 는 계속 값을 답하고, 파일을 읽는 process 는 `Error` 를 낸다. 칸이 비는 때(재시작, prune, `directories_removed`)에 읽기가 그 저장소를 거부한다. 든 값은 쓴 행 그대로이므로 틀린 행을 보이지는 않는다.
   - 엄격한 목록은 점으로 시작하는 이름을 건너뛴다(`Dated_jsonl_layout.entry_is_foreign_to_layout`). 너그러운 목록은 `.jsonl` 로 끝나면 그런 이름도 읽는다. 최근 활동은 5줄을 너그럽게 읽었으므로, 달 디렉터리에 점으로 시작하는 `.jsonl` 파일이 있던 저장소에서는 보이는 줄이 달라진다. 이제 최근 도구 이름·metrics 창과 같은 줄을 본다.
 - 도구 호출 원장 디렉터리에는 읽기 색인 파일이 있다(§1.4). 엄격한 목록이 그 이름을 낯선 이름으로 보면 `tool_calls` 칸은 운영에서 채워지지 않고, Keeper 31개가 행마다 원장을 다시 읽는다. 새로 만든 base path 에는 색인이 없어서, 색인 reader 를 부르지 않는 시험은 이 경우를 지나지 않는다. `test_keeper_tool_call_log_kept` 는 색인 reader 를 부른 디렉터리에서 칸이 채워지는 것을 본다.
-  - 저장소 선언(`Dated_jsonl.Store`)이 그 디렉터리의 어떤 이름이 곁 파일인지 답한다. 도구 호출 원장의 답은 `Common.is_tool_call_read_index_file` 이다. 저장소 종류마다 답을 적는다. 종류가 늘면 컴파일러가 빠진 답을 잡는다.
+  - 저장소 선언(`Dated_jsonl.Store`)이 그 디렉터리의 어떤 이름이 곁 파일인지 답한다. 도구 호출 원장의 답은 읽기 색인 파일(`Common.is_tool_call_read_index_file`)과 `.continuity` 디렉터리다. 저장소 종류마다 답을 적는다. 종류가 늘면 컴파일러가 빠진 답을 잡는다.
   - 행이 읽는 나머지 저장소는 Keeper 저장소다. 거기에는 곁 파일이 없다. 운영 설치에서 달 디렉터리를 가진 디렉터리 990개를 이름만 훑었다(2026-11-18). 달 옆의 낯선 이름은 이 색인 파일 셋과 `activity-events` 의 `_seq` 뿐이다. 달 안의 낯선 이름은 `wire-capture` 에만 있다(`.err` 넷, `.txt` 넷, 같은 날 이름만 봄). 행은 그 저장소를 읽지 않는다.
   - `activity-events` 는 행이 읽지 않는다. 그 저장소를 읽는 task history 는 자기 목록에서 `_seq` 를 건너뛴다(`task_history_inventory.ml:8-11`, `:59`). 이 RFC 는 그 저장소의 답을 바꾸지 않는다.
   - 엄격한 목록은 곁 파일을 건너뛴다. 그 밖의 낯선 이름은 지금처럼 `Error` 다. blob 을 훑는 scanner 가 이미 같은 함수로 색인 파일을 건너뛴다(`lib/core/common.mli:202-210`, `tool_blob_maintenance.ml:1007`).

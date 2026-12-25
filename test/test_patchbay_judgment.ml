@@ -204,7 +204,7 @@ let turn = {|{"initial":{"user_message":"when is the release <today>?"}}|}
 let call = {|{"tool":"post","effect":"answers_here","arguments":{"text":"tomorrow & <later>"}}|}
 
 let ask ?runner fixture judge =
-  Judgment.ask ?runner ~base_path:fixture.base_path ~keeper_name:"keeper-a"
+  Judgment.ask ?runner ~base_path:fixture.base_path ~keeper_name:"keeper-a" ~call_id:"a-call"
     ~patch_id:"owner-mention" ~judge ~turn ~call ()
 ;;
 

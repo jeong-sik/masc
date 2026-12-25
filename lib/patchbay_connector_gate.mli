@@ -29,6 +29,16 @@ val subscribe_connector_paths_changed : (unit -> unit) -> unit -> unit
     [changed] runs on the writer, under the zone's lock, so it must not block
     or suspend ({!Authz_zone.subscribe}). *)
 
+val followed_cable_withheld :
+  config:Workspace.config ->
+  keeper_name:string ->
+  Patchbay_toml.patch_doc ->
+  Patchbay_signal.cable ->
+  Patchbay_passage.not_delivered option
+(** Why a cable that the host follows itself carries nothing for the Keeper now:
+    its patch does not vouch for the Keeper, or the cable's gate is shut or could
+    not be read. [None] when it may carry. *)
+
 val follows_connector_message :
   config:Workspace.config -> keeper_name:string ->
   writer:Outside_text_laws.standing -> (bool, connector_path_shut) result

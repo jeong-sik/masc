@@ -1,6 +1,14 @@
 (** The domain request and response of one HITL judgment. Exact-output candidate
     admission, execution and approval durability belong to [Hitl_summary_worker]. *)
 
+val drop_thinking_blocks
+  : ?keep_newest:int
+  -> Yojson.Safe.t
+  -> Yojson.Safe.t * int
+(** The turn a request came from as whoever judges it is shown it: without the
+    Keeper's own reasoning, but for the [keep_newest] blocks it wrote last (none
+    by default), and how many blocks that left out. *)
+
 val capture_context_bundle
   : entry:Keeper_approval_queue_rules_types.pending_approval
   -> Yojson.Safe.t

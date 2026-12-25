@@ -1407,7 +1407,11 @@ let live_status_json ?(include_preflight = true)
         match meta.sandbox_profile, meta.microvm_backend, containers with
         | Micro_vm, Some Keeper_microvm_backend.Apple_container, [] ->
           Keeper_microvm_volume_asking.waiting ~base_path:config.base_path ~keeper_name:meta.name
-        | (Micro_vm | Docker | Remote_ssh), (Some _ | None), _ -> None
+        | ( (Micro_vm | Docker | Remote_ssh)
+          , ( Some
+                Keeper_microvm_backend.(Apple_container | Microsandbox | Nerdctl_kata)
+            | None )
+          , _ ) -> None
       in
       (match volume_waits with
        | Some _ as reason -> reason

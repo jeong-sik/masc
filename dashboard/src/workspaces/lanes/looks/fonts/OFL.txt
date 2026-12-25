@@ -9,8 +9,11 @@ Copyright (c) 2011, John Vargas Beltrán (www.johnvargasbeltran.com|john.vargasb
 rocker.woff2
 Copyright (c) 2011, Pablo Impallari (www.impallari.com|impallari@gmail.com), Copyright (c) 2011, Brenda Gallo (gbrenda1987@gmail.com), Copyright (c) 2011, Rodrigo Fuenzalida (www.rfuenzalida.com|hello@rfuenzalida.com), with Reserved Font Name 'New Rocker'
 
-sans-600.woff2, sans-700.woff2
+sans-400.woff2, sans-500.woff2, sans-600.woff2, sans-700.woff2
 Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
+
+martian.woff2
+Copyright 2021 The Martian Mono Project Authors (https://github.com/evilmartians/mono)
 
 hahmlet.woff2
 Copyright 2020 The Hahmlet Project Authors (https://github.com/hyper-type/hahmlet)

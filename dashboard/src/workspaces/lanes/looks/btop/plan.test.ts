@@ -1,0 +1,171 @@
+import { describe, expect, it } from 'vitest'
+import { flowOf } from '../kit/hand'
+import { flow, keeper, NOW, scene, working } from '../kit/scenes.test-fixture'
+import type { Measure } from '../kit/words'
+import type { Thing } from '../look'
+import { DAY_SLOTS, type LanesScene, type SceneKeeper } from '../scene'
+import { boxOf, groundOf, planOf, thingAt, type Held, type Plan } from './plan'
+import { skylineOf } from './skyline'
+import { shapeOf, wallOf } from './wall'
+
+const measure: Measure = (text, font) => [...text].length * Number(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? 12) * 0.55
+const SIZES = [{ width: 1670, height: 950 }, { width: 1712, height: 820 }, { width: 1304, height: 730 }]
+const plan = (of: LanesScene, size = { width: 1670, height: 950 }, held: Held | null = null, unix = NOW) => planOf(of, size, unix, held, measure)
+
+/** Every third Keeper works and every fifth has work waiting. Flows reach one to nine of them. */
+function crowd(keepers: number, flows: number): LanesScene {
+  const names = Array.from({ length: keepers }, (_, i) => `keeper-${i}`)
+  return scene(
+    names.map((name, i) => i % 3 === 0 ? working(name, i % 5 === 0 ? i : 0) : keeper(name, { backlog: i % 5 === 0 ? i * 7 : 0 })),
+    Array.from({ length: keepers === 0 ? 0 : flows }, (_, i) => {
+      const reached = new Set(Array.from({ length: 1 + i % 9 }, (_, k) => names[(i * 7 + k * 3) % keepers] ?? 'keeper-0'))
+      return flow(`f${i}`, i % 16, [...reached].map((name, k) => [name, i % 11 === 10 ? 0 : 900 / ((i + 1) * (k + 1)) | 0]))
+    }),
+    { asks: names.slice(0, 5).map((name, i) => ({ id: `a${i}`, keeper: name, askedAt: NOW - i * 90, text: 'Which of the two shall it be?', questionCount: 1, canAnswer: true })) },
+  )
+}
+const things = (of: LanesScene): Thing[] => [
+  ...of.keepers.map(({ name }) => ({ kind: 'keeper', id: name }) as const),
+  ...(of.flows ?? []).map(({ id }) => ({ kind: 'flow', id }) as const),
+  ...(of.asks ?? []).map(({ id }) => ({ kind: 'ask', id }) as const),
+]
+
+describe.each(SIZES)('a picture of $width x $height', (size) => {
+  it.each([[0, 0], [1, 0], [1, 1], [4, 2], [16, 16], [59, 17], [140, 45]])('of %i Keepers and %i flows has each thing once, inside, and under its own middle', (keepers, flows) => {
+    const of = crowd(keepers, flows), { plan: p } = plan(of, size)
+    expect(p.seats.map((s) => s.keeper).sort()).toEqual(of.keepers.map((k) => k.name).sort())
+    for (const thing of things(of)) {
+      const box = boxOf(p, thing)
+      if (box === null) throw new Error(`${thing.kind} ${thing.id} has no box`)
+      expect(box.x >= 0 && box.y >= 0 && box.x + box.width <= size.width + 0.01 && box.y + box.height <= size.height + 0.01, `${thing.kind} ${thing.id}`).toBe(true)
+      expect(thingAt(p, box.x + box.width / 2, box.y + box.height / 2)).toEqual(thing)
+    }
+  })
+
+  it('has a place for everybody when all 59 work', () => {
+    const of = crowd(59, 17), all = { ...of, keepers: of.keepers.map((k) => working(k.name, 3)) }
+    const seats = plan(all, size).plan.seats
+    expect(seats.filter((s) => s.kind === 'bed')).toEqual([])
+    expect(seats).toHaveLength(59)
+  })
+})
+
+describe('a wall that stays', () => {
+  const of = crowd(59, 17), change = (name: string, to: (k: SceneKeeper) => SceneKeeper) => ({ ...of, keepers: of.keepers.map((k) => k.name === name ? to(k) : k) })
+  const before = plan(of)
+  const moved = (next: LanesScene) => {
+    const after = plan(next, undefined, before.held, NOW + 5).plan, old = new Map(before.plan.seats.map((s) => [s.keeper, s]))
+    return after.seats.filter((s) => { const was = old.get(s.keeper); return was === undefined || was.x !== s.x || was.y !== s.y }).map((s) => s.keeper)
+  }
+  const inKind = (kind: string) => before.plan.seats.find((s) => s.kind === kind)?.keeper ?? ''
+
+  it.each(['rest', 'bed'])('moves nobody else when one of kind %s starts to work', (kind) => {
+    const name = inKind(kind)
+    expect(moved(change(name, () => working(name)))).toEqual([name])
+  })
+
+  it('keeps the place of one whose turn has just ended', () => {
+    const name = inKind('cell')
+    expect(moved(change(name, (k) => ({ ...k, activity: 'idle', turnStartedAt: null })))).toEqual([])
+  })
+})
+
+describe('a wall with room to spare', () => {
+  it('ends with its last resting Keeper inside', () => {
+    const area = { x: 600, y: 180, w: 1040, h: 760 }, names = Array.from({ length: 8 }, (_, i) => `keeper-number-${i}`)
+    const wants = { big: 0, cells: 0, first: names, others: [], asleep: 0 }, { first } = wallOf(area, area, wants, shapeOf(area, wants, measure), names, [], measure)
+    expect(first).toHaveLength(names.length)
+    expect(Math.max(...first.map((r) => r.x + r.w))).toBeLessThanOrEqual(area.x + area.w + 0.01)
+  })
+
+  it('takes in a second and a third large one', () => {
+    const busy = (n: number) => scene(Array.from({ length: 20 }, (_, i) => i < n ? working(`keeper-${i}`, 40) : keeper(`keeper-${i}`)), [])
+    let { held } = plan(busy(1))
+    for (const n of [2, 3]) {
+      const after = plan(busy(n), undefined, held, NOW + n), large = after.plan.seats.filter((s) => s.kind === 'big')
+      held = after.held
+      expect(large).toHaveLength(n)
+      for (const s of large) expect(s.x >= 0 && s.x + s.w <= after.plan.width, `${s.keeper} of ${n}`).toBe(true)
+    }
+  })
+})
+
+describe('what lies before a Keeper', () => {
+  it('is not folded away: who has the most of it has a place with a name', () => {
+    const of = crowd(140, 45), heap = { ...of, keepers: of.keepers.map((k) => k.name === 'keeper-139' ? { ...k, activity: 'idle' as const, turnStartedAt: null, backlog: 900 } : k) }
+    for (const size of SIZES) expect(plan(heap, size).plan.seats.find((s) => s.keeper === 'keeper-139')?.named).toBe(true)
+  })
+
+  it('comes to the front also on a wall that is held', () => {
+    const of = crowd(59, 17), before = plan(of), last = before.plan.seats.find((s) => s.kind === 'bed')?.keeper ?? ''
+    const after = plan({ ...of, keepers: of.keepers.map((k) => k.name === last ? { ...k, backlog: 900 } : k) }, undefined, before.held, NOW + 5).plan
+    expect(after.seats.find((s) => s.keeper === last)?.named).toBe(true)
+  })
+})
+
+describe('a line in the hand', () => {
+  const of = crowd(16, 8), locked = { ...of, flows: of.flows?.map((f) => f.id === 'f0' ? { ...f, canChange: false } : f) ?? null }
+  const grips = (p: Plan) => {
+    const ground = groundOf(p, of.keepers), found = new Set<string | null>()
+    const places = [...p.column.rows.map((r) => [r.x + r.w / 2, r.y + r.h / 2] as const), ...p.threads.flatMap(({ points }) => points.filter((_, i) => i % 24 === 3))]
+    for (const [x, y] of places) { const grip = ground.gripAt(x, y); found.add(grip === null ? null : flowOf(grip)) }
+    return found
+  }
+
+  it('comes out of every flow but the one that may not be changed', () => {
+    expect(grips(plan(of).plan)).toContain('f0')
+    const found = grips(plan(locked).plan)
+    expect(found).not.toContain('f0')
+    expect(found).toContain('f1')
+  })
+
+  it('has nobody under it where nobody is drawn', () => {
+    const p = plan(of).plan, ground = groundOf(p, of.keepers)
+    for (let x = 1; x < p.width; x += 9) for (let y = 1; y < p.height; y += 9) {
+      const name = ground.keeperAt(x, y)
+      if (name !== null) expect(p.seats.some((s) => s.keeper === name && x >= s.x && x < s.x + s.w && y >= s.y && y < s.y + s.h)).toBe(true)
+    }
+  })
+})
+
+describe('a wall of few', () => {
+  it.each(SIZES)('has its Keepers apart at $width x $height', (size) => {
+    for (let n = 1; n <= 9; n++) {
+      const { seats } = plan(crowd(n, 2), size).plan
+      for (const a of seats) for (const b of seats) if (a !== b) expect(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, `${a.keeper} and ${b.keeper} of ${n}`).toBe(true)
+    }
+  })
+
+  it('leaves everybody at their place when one starts to work', () => {
+    const of = crowd(6, 2), before = plan(of), after = plan({ ...of, keepers: of.keepers.map((k) => k.name === 'keeper-4' ? working(k.name, 9) : k) }, undefined, before.held, NOW + 90)
+    const places = (p: Plan) => Object.fromEntries(p.seats.map((s) => [s.keeper, [s.x, s.y]]))
+    expect(places(after.plan)).toEqual(places(before.plan))
+  })
+})
+
+describe('the skyline', () => {
+  const dayOf = (at: Readonly<Record<number, number>>) => Array.from({ length: DAY_SLOTS }, (_, slot) => at[slot] ?? 0)
+  const withDay = (id: string, day: readonly (number | null)[]) => ({ ...flow(id, 1, [['a', 1]]), day })
+  const room = Array.from({ length: DAY_SLOTS }, () => 40)
+  const dotsAt = (sky: ReturnType<typeof skylineOf>, slot: number) => sky.runs.filter((r) => r.slot === slot).reduce((sum, r) => sum + r.dots, 0)
+
+  it('says the number of a half hour that has more than its room, and lets the others keep theirs', () => {
+    const usual = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [i, 50])), sky = skylineOf([withDay('f', dayOf({ ...usual, 30: 5000 }))], 11, room, null)
+    expect(sky.cut).toEqual([{ slot: 30, total: 5000 }])
+    expect(dotsAt(sky, 30)).toBeGreaterThan(dotsAt(sky, 3))
+    expect(sky.runs.every((r) => r.from + r.dots <= 40)).toBe(true)
+  })
+
+  it('does not cut the one busy half hour of a day with little in it', () => {
+    expect(skylineOf([withDay('f', dayOf({ 4: 1, 9: 1, 30: 22 }))], 11, room, null).cut).toEqual([])
+  })
+
+  it('keeps a half hour that nobody counted apart from one without deliveries', () => {
+    const sky = skylineOf([withDay('f', dayOf({ 4: 3 }).map((n, slot) => slot === 7 ? null : n))], 11, room, null)
+    expect([sky.known[7], sky.known[8]]).toEqual([false, true])
+  })
+
+  it('gives even one delivery a dot', () => {
+    expect(dotsAt(skylineOf([withDay('much', dayOf({ 5: 9000 })), withDay('one', dayOf({ 6: 1 }))], 11, room, null), 6)).toBeGreaterThan(0)
+  })
+})

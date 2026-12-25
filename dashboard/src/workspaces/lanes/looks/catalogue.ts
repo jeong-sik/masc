@@ -7,6 +7,7 @@
  */
 
 import type { LanesLookPref } from '../../../lib/user-prefs'
+import btop from './btop/small.webp'
 import cult from './cult/small.webp'
 import glass from './glass/small.webp'
 import type { LookModule } from './look'
@@ -41,5 +42,13 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
     accent: 'oklch(0.717 0.181 13)',
     small: cult,
     load: () => import('./cult/index'),
+  },
+  btop: {
+    name: '터미널',
+    ground: 'oklch(0.141 0.002 17)',
+    ink: 'oklch(0.907 0.021 79)',
+    accent: 'oklch(0.894 0.072 85)',
+    small: btop,
+    load: () => import('./btop/index'),
   },
 }

@@ -544,8 +544,8 @@ let test_an_approval_is_observed_under_the_producer_with_its_authority () =
        ~agent_name:agent
        ~task_id
        ~action:Masc_domain.Submit_for_verification
-       ~prepare_verification_request:(fun ~task:_ ~assignee:_ ~verification_id:_ ~claim:_ ->
-         Ok ())
+       ~prepare_verification_request:(fun ~task_id:_ ~assignee:_ ~verification_id:_ ~claim:_ ->
+         Ok (fun ~task:_ -> Ok ()))
        ~notes:"note:evidence"
        ());
   let verification_id =

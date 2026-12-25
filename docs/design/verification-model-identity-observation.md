@@ -61,10 +61,10 @@ sharing the same wire ID cannot be confused with the admitted occurrence.
 Missing or ambiguous mappings stay unknown. An uncaptured official-client execution cannot borrow its caller's
 model.
 
-`Verification_protocol.create_submit_request` writes the current submitting
-invocation under `output.producer_execution` only when its host actor equals
-the request worker. It replaces any reserved field from the source output;
-model/tool arguments cannot supply that host value. Missing capture is
+The request that `Verification_protocol.prepare_submit_request` hands to the
+Task commit names the current submitting invocation under
+`output.producer_execution` only when its host actor equals the request worker.
+It replaces any reserved field from the source output; model/tool arguments cannot supply that host value. Missing capture is
 `null`. The captured value remains in the submitted request file; the
 calibration policy below does not remove or rewrite it.
 `Verification.producer_execution` diagnoses malformed, duplicate, and

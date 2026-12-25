@@ -248,20 +248,28 @@ val task_terminal_committed_fn :
 (** Persists the immutable verification request used by the system LLM
     completion-authority lane. [task] is the current transitioned snapshot,
     including its submission handoff; the same value is committed and passed
-    to [verification_notify_submit_fn]. [claim] owns the submitted references.
-    The default returns an explicit not-installed
-    error until the runtime fills it at boot. *)
-val verification_submit_request_fn :
+    to [verification_notify_submit_fn]. It runs under the backlog lock, and
+    the evidence it stores was read before. *)
+type verification_request_writer = task:Masc_domain.task -> (unit, string) result
+
+(** Reads what [claim] submits, for the request [verification_id] of
+    [assignee]. A producer's files can take minutes to read, so the backlog
+    lock is not held. The writer it answers with is called once the Task is
+    decided under that lock, and not at all when the submission is refused
+    there. The default returns an explicit not-installed error until the
+    runtime fills it at boot. *)
+val verification_prepare_request_fn :
   (Workspace_utils_backend_setup.config ->
-   task:Masc_domain.task ->
+   task_id:string ->
    assignee:string ->
    verification_id:string ->
    claim:Masc_domain.verification_claim ->
-   (unit, string) result) Atomic.t
+   (verification_request_writer, string) result) Atomic.t
 
-(** Compensation hook — delete a verification record whose
-    task_status commit failed, so the record store and [task_status] never
-    disagree. The default returns an explicit not-installed error until the
+(** Deletes a verification request that no Task will point at, with the
+    evidence stored for it: its submission was refused or was not committed, or
+    a newer submission replaced it. A request that was never written is not an
+    error. The default returns an explicit not-installed error until the
     runtime fills it at boot. *)
 val verification_delete_request_fn :
   (Workspace_utils_backend_setup.config ->

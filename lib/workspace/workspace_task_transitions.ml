@@ -16,11 +16,34 @@ type transition_outcome =
   ; noop : bool
   }
 
-type verification_submission =
-  { task : Masc_domain.task
+(* What a submission puts before an authority, as one look decided it on the
+   Task that it saw. *)
+type obligation =
+  { seen : Masc_domain.task
   ; assignee : string
   ; verification_id : string
   ; claim : Masc_domain.verification_claim
+  }
+
+(* The note is compared for a Task that was submitted and rejected meanwhile.
+   A rejection puts it back in progress as it was and leaves what must be fixed
+   as its note. *)
+let same_obligation a b =
+  let (Masc_domain.Completion_evidence { evidence_refs = refs_a }) = a.claim in
+  let (Masc_domain.Completion_evidence { evidence_refs = refs_b }) = b.claim in
+  Masc_domain.equal_task_status a.seen.task_status b.seen.task_status
+  && Option.equal
+       Masc_domain.equal_stored_handoff_context
+       a.seen.handoff_context
+       b.seen.handoff_context
+  && String.equal a.assignee b.assignee
+  && String.equal a.verification_id b.verification_id
+  && List.equal String.equal refs_a refs_b
+;;
+
+type verification_submission =
+  { task : Masc_domain.task
+  ; obligation : obligation
   ; (* Set when the submission superseded a pending one, so the record it
        replaced can be removed after the commit. The task points only at the
        new id; leaving the old file behind would show the dashboard a request
@@ -148,6 +171,14 @@ let perform_task_transition
           ; system_broadcast : (string * string) option
           ; execution : executed_transition
           }
+
+    (* What one look at the Task under the backlog lock came to. A look that
+       is refused, or fails before it writes the backlog, is an [Error] beside
+       these. *)
+    type look =
+      | Settled of t
+      | Evidence_needed of obligation
+      | Raised of Masc_domain.masc_error (* The write may have landed. *)
   end in
   (* The workspace API owns the task FSM, while persistence of the
      verification request remains behind the neutral hook registry. The
@@ -160,29 +191,51 @@ let perform_task_transition
     match prepare_verification_request with
     | Some prepare -> prepare
     | None ->
-      fun ~task ~assignee ~verification_id ~claim ->
-        (Atomic.get Workspace_hooks.verification_submit_request_fn)
+      fun ~task_id ~assignee ~verification_id ~claim ->
+        (Atomic.get Workspace_hooks.verification_prepare_request_fn)
           config
-          ~task
+          ~task_id
           ~assignee
           ~verification_id
           ~claim
   in
-  (* Compensation is not a caller's choice. Returned cleanup errors are
-     logged; raised exceptions follow the surrounding transition policy. *)
-  let compensate_verification_request ~verification_id =
-    (match
-           (Atomic.get Workspace_hooks.verification_delete_request_fn)
-             config
-             ~verification_id
-         with
-         | Ok () -> ()
-         | Error detail ->
-           Log.TaskState.error
-             "verification request compensation degraded task_id=%s verification_id=%s detail=%s"
-             task_id
-             verification_id
-             detail)
+  (* One of the two steps of a request, with what it raises as its refusal. *)
+  let request_step ~verification_id step =
+    let refused detail =
+      Error
+        (Masc_domain.System
+           (Masc_domain.System_error.IoError
+              (Printf.sprintf
+                 "verification request creation failed before status transition \
+                  (task=%s vrf=%s): %s"
+                 task_id
+                 verification_id
+                 detail)))
+    in
+    match step () with
+    | Ok answer -> Ok answer
+    | Error detail -> refused detail
+    | exception (Eio.Cancel.Cancelled _ as e) -> raise e
+    | exception e -> refused (Printexc.to_string e)
+  in
+  (* Deletes the request of a submission that nothing will commit, and the
+     evidence stored for it. This compensation is not a caller's choice, and
+     what stops it is logged: the caller already has the refusal to report. *)
+  let withdraw { verification_id; _ } =
+    let degraded detail =
+      Log.TaskState.error
+        "verification request compensation degraded task_id=%s verification_id=%s detail=%s"
+        task_id
+        verification_id
+        detail
+    in
+    match
+      (Atomic.get Workspace_hooks.verification_delete_request_fn) config ~verification_id
+    with
+    | Ok () -> ()
+    | Error detail -> degraded detail
+    | exception (Eio.Cancel.Cancelled _ as e) -> raise e
+    | exception e -> degraded (Printexc.to_string e)
   in
   let open Result.Syntax in
   let* () =
@@ -196,22 +249,40 @@ let perform_task_transition
     | _, Error e -> Error e
     | Ok _, Ok _ -> Ok ()
   in
-  let transaction =
+  (* One look at the Task under the backlog lock. [read] is the evidence read
+     since the look before, for a submission. *)
+  let look read =
     Workspace_task_observation.with_backlog_lock config (fun ~record ->
+    let writing = ref false in
     try
       match read_backlog_r config with
       | Error msg -> Error (Masc_domain.System (Masc_domain.System_error.IoError msg))
       | Ok backlog ->
+        let found = Workspace_task_lifecycle.require_for_update ~task_id backlog.tasks in
         let* () =
           match expected_version with
-          | Some v when backlog.version <> v ->
-            Error
-              (Masc_domain.Task
-                 (Masc_domain.Task_error.BacklogVersionConflict
-                    { expected = v; actual = backlog.version }))
-          | _ -> Ok ()
+          | None -> Ok ()
+          | Some expected ->
+            let unchanged =
+              Option.map
+                (fun ({ seen; _ }, _) ->
+                   match found with
+                   | Ok task -> Masc_domain.equal_task seen task
+                   | Error _ -> false)
+                read
+            in
+            if
+              Workspace_task_lifecycle.version_stands
+                ~at_version:(Int.equal backlog.version expected)
+                ~unchanged
+            then Ok ()
+            else
+              Error
+                (Masc_domain.Task
+                   (Masc_domain.Task_error.BacklogVersionConflict
+                      { expected; actual = backlog.version }))
         in
-        let* task = Workspace_task_lifecycle.require_for_update ~task_id backlog.tasks in
+        let* task = found in
         let* prepared_transition =
           match request with
           | Agent_action _ | Operator_cancel _ -> Ok (Continue_transition handoff_context)
@@ -242,9 +313,9 @@ let perform_task_transition
         in
         match prepared_transition with
         | Observe_shutdown_receipt task_id ->
-          Ok (Transaction.Noop
+          Ok (Transaction.Settled (Transaction.Noop
             { result = Ok { message = task_id ^ " shutdown release already receipted"; noop = true }
-            ; task_id; backlog_version = backlog.version })
+            ; task_id; backlog_version = backlog.version }))
         | Continue_transition handoff_context ->
         let projection_owner =
           match request with
@@ -279,7 +350,11 @@ let perform_task_transition
               ~operator_id ~task_status:task.task_status ~now ~reason:stated_reason
           | Agent_action _ | Shutdown_release _ ->
             Workspace_task_lifecycle.decide
-              ~new_verification_id:(fun () -> Random_id.prefixed ~prefix:"vrf-" ~bytes:16)
+              ~new_verification_id:(fun () ->
+                (* The evidence is stored under the id it was read for. *)
+                match read with
+                | Some ({ verification_id; _ }, _) -> verification_id
+                | None -> Random_id.prefixed ~prefix:"vrf-" ~bytes:16)
               ~same_agent:(same_task_actor config agent_name)
               ~agent_name
               ~task_id
@@ -380,7 +455,7 @@ let perform_task_transition
            references parsed from the notes and handoff. Keyed on the produced
            state so every path into [AwaitingVerification] writes the record
            the authority reads. *)
-        let* pending_verification =
+        let* needed =
           match backlog_update.transitioned_task.task_status with
           | Masc_domain.AwaitingVerification
               { assignee; verification_id; _ } ->
@@ -405,54 +480,63 @@ let perform_task_transition
             else
               Ok
                 (Some
-                   ( assignee
-                   , verification_id
-                   , Masc_domain.Completion_evidence
-                       { evidence_refs =
-                           Workspace_task_verification
-                           .verification_submission_evidence_refs
-                             ~handoff:submitted_handoff
-                             ~notes
-                       } ))
+                   { seen = task
+                   ; assignee
+                   ; verification_id
+                   ; claim =
+                       Masc_domain.Completion_evidence
+                         { evidence_refs =
+                             Workspace_task_verification
+                             .verification_submission_evidence_refs
+                               ~handoff:submitted_handoff
+                               ~notes
+                         }
+                   })
           | Masc_domain.Todo
           | Masc_domain.Claimed _
           | Masc_domain.InProgress _
           | Masc_domain.Done _
           | Masc_domain.Cancelled _ -> Ok None
         in
+        match
+          Workspace_task_lifecycle.evidence_step ~same:same_obligation ~read ~needed
+        with
+        | Workspace_task_lifecycle.Read obligation ->
+          Ok (Transaction.Evidence_needed obligation)
+        | Workspace_task_lifecycle.Overtaken ->
+          Error
+            (Masc_domain.Task
+               (Masc_domain.Task_error.TransitionRejected
+                  { task_id
+                  ; requested_agent = agent_name
+                  ; task_status = task.task_status
+                  ; action
+                  ; reason = Masc_domain.Task_error.Overtaken
+                  ; valid_next_actions =
+                      Workspace_task_lifecycle.valid_next_actions
+                        ~same_agent:true ~task_status:task.task_status
+                  }))
+        | Workspace_task_lifecycle.Commit submitted ->
         let* () =
-          match pending_verification with
+          match submitted with
           | None -> Ok ()
-          | Some (assignee, verification_id, claim) ->
-            (match
-               prepare_verification_request
-                 ~task:backlog_update.transitioned_task ~assignee ~verification_id ~claim
-             with
-             | Ok () -> Ok ()
-             | Error e ->
-               Error
-                 (Masc_domain.System
-                    (Masc_domain.System_error.IoError
-                       (Printf.sprintf
-                          "verification request creation failed before status transition \
-                           (task=%s vrf=%s): %s"
-                          task_id
-                          verification_id
-                          e))))
+          | Some ({ verification_id; _ }, write_request) ->
+            request_step ~verification_id (fun () ->
+              write_request ~task:backlog_update.transitioned_task)
         in
         if new_status = task.task_status && set_current = None
         then begin
 (* Idempotent no-op: status unchanged, skip write/events. Match None explicitly so set_current=Some is never silently dropped. *)
           Log.TaskState.debug "task %s: %s on %s — no-op" task_id action_s
             (task_status_to_string task.task_status);
-          Ok (Transaction.Noop
+          Ok (Transaction.Settled (Transaction.Noop
             { result = Ok { message =
                 Printf.sprintf
                   "%s already %s (no-op)"
                   task_id
                   (task_status_to_string task.task_status)
             ; noop = true
-            }; task_id; backlog_version = backlog.version })
+            }; task_id; backlog_version = backlog.version }))
         end
         else (
           let backlog_update =
@@ -516,42 +600,33 @@ let perform_task_transition
                } in
           let committed_backlog, after_primary_commit =
             Workspace_task_observation.stage_source config backlog_update.backlog observation in
-          (* [write_backlog] is the atomic commit point for the
-             task outcome. A transition into [AwaitingVerification] writes the
-             verification record before this commit (content the verifier
-             reads); if the commit fails after the record was written,
-             compensate by deleting the record so the record store and
-             [task_status] are never left disagreeing, then surface the
-             failure. Fiber cancellation is re-raised without compensating,
-             because running store I/O inside a cancelled fiber is unsafe. The
-             record it leaves is not always inert: resubmitting a Task that
-             was already awaiting writes a second record while the Task still
-             points at the first, which is the two-open-requests shape the
-             supersede delete below exists to prevent. The dashboard shows such
-             a record while [decide_verdict] refuses any verdict carrying its
-             id. *)
-          let persistence =
-          (try
-             match write_backlog_result ?after_primary_commit config committed_backlog with
-             | Ok persistence -> persistence
-             | Error message -> raise (Backlog_write_failed message)
-           with
-           | Eio.Cancel.Cancelled _ as e -> raise e
-           | exn ->
-             (match pending_verification with
-              | None -> ()
-              | Some (_, verification_id, _) ->
-                compensate_verification_request ~verification_id);
-             raise exn)
+          (* [write_backlog_result] is the atomic commit point for the task
+             outcome. A transition into [AwaitingVerification] writes the
+             verification record before it (content the verifier reads). An
+             [Error] comes before the new backlog is in place, so [settle]
+             deletes the record. (The one that does not is a close that fails
+             right after. The producer then has to submit again.) An exception,
+             here or further on, may come after the commit. The record then
+             stays, because an awaiting Task without one has nothing that an
+             authority could judge. An exception out of the write also skips
+             the steps below that wake the authority, which finds the Task when
+             it next reads the whole backlog, as it does at boot. The record
+             also stays when the fiber is cancelled, because running store I/O
+             inside a cancelled fiber is unsafe. The price is a record that no
+             Task points at: the dashboard shows it, and [decide_verdict]
+             refuses any verdict carrying its id. *)
+          writing := true;
+          let* persistence =
+            write_backlog_result ?after_primary_commit config committed_backlog
+            |> Result.map_error (fun detail ->
+              Masc_domain.System (Masc_domain.System_error.IoError detail))
           in
-          let submission = match pending_verification with
+          let submission = match submitted with
            | None -> None
-           | Some (assignee, verification_id, claim) ->
+           | Some (obligation, _) ->
                Some
                  { task = backlog_update.transitioned_task
-                 ; assignee
-                 ; verification_id
-                 ; claim
+                 ; obligation
                  ; superseded_verification_id =
                      (match task.task_status with
                       | Masc_domain.AwaitingVerification
@@ -752,14 +827,39 @@ let perform_task_transition
             | e ->
               Error (Masc_domain.System (Masc_domain.System_error.IoError (Printexc.to_string e)))
           in
-          Ok (Transaction.Committed { submission; terminal; system_broadcast
-            ; execution = { result; task_id; backlog_version = persistence.committed_revision } }))
+          Ok (Transaction.Settled (Transaction.Committed { submission; terminal; system_broadcast
+            ; execution = { result; task_id; backlog_version = persistence.committed_revision } })))
     with
     | Eio.Cancel.Cancelled _ as e -> raise e
     | e ->
-      Error (Masc_domain.System (Masc_domain.System_error.IoError (Printexc.to_string e))))
+      let failure =
+        Masc_domain.System (Masc_domain.System_error.IoError (Printexc.to_string e))
+      in
+      if !writing then Ok (Transaction.Raised failure) else Error failure)
   in
-  match transaction with
+  (* Every Task is changed under the one backlog lock, and others wait for it
+     for seconds only. Reading a producer's files can take minutes, so it is
+     done here, between two looks, with the lock given back. Only the first
+     look asks for it ([Reading.only_the_first_look_reads]), so this ends. *)
+  let rec settle read =
+    match look read with
+    | Ok (Transaction.Settled transaction) -> Ok transaction
+    | Ok (Transaction.Raised error) -> Error error
+    | Ok (Transaction.Evidence_needed
+            ({ assignee; verification_id; claim; _ } as obligation)) ->
+      (match
+         request_step ~verification_id (fun () ->
+           prepare_verification_request ~task_id ~assignee ~verification_id ~claim)
+       with
+       | Ok write_request -> settle (Some (obligation, write_request))
+       | Error refusal ->
+         withdraw obligation;
+         Error refusal)
+    | Error refusal ->
+      Option.iter (fun (obligation, _) -> withdraw obligation) read;
+      Error refusal
+  in
+  match settle None with
   | Error _ as error -> error
   | Ok (Transaction.Noop execution) -> Ok execution
   | Ok (Transaction.Committed { submission; terminal; system_broadcast; execution }) ->
@@ -803,8 +903,11 @@ let perform_task_transition
             task.id agent_name kind detail));
     (match submission with
      | None -> ()
-     | Some { task; assignee; verification_id; claim; superseded_verification_id }
-       ->
+     | Some
+         { task
+         ; obligation = { assignee; verification_id; claim; _ }
+         ; superseded_verification_id
+         } ->
        (* Order matters: remove the superseded record before announcing the new
           one, so no reader woken by the notification can see two open requests
           for one task. A failed removal leaves a request no task points at --

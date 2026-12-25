@@ -4,7 +4,7 @@
     Narrative summaries are represented explicitly as [note:] evidence so the
     persisted snapshot cannot confuse a completion note with an artifact.
     Contract requirements are projected separately by
-    [Verification_protocol.create_submit_request]. Completion judgment belongs
+    [Verification_protocol.prepare_submit_request]. Completion judgment belongs
     to the system LLM reviewer at the Task boundary. *)
 
 open Masc_domain

@@ -2298,15 +2298,15 @@ let receipt_submit config notes =
   W.transition_task_r config ~agent_name:"receipt-worker" ~task_id:"task-001"
     ~action:Masc_domain.Submit_for_verification ~notes ()
 
-let real_submit_request config ~task ~assignee ~verification_id ~claim =
-  VP.create_submit_request ~config ~task ~assignee ~verification_id ~claim
+let real_prepare_request config ~task_id ~assignee ~verification_id ~claim =
+  VP.prepare_submit_request ~config ~task_id ~assignee ~verification_id ~claim
 
 let real_delete_request config ~verification_id =
   VP.delete_verification_request ~config ~verification_id
 
 let with_pending_receipt_task f =
   with_eio_temp_dir @@ fun base_path ->
-  with_scoped_hook Workspace_hooks.verification_submit_request_fn real_submit_request @@ fun () ->
+  with_scoped_hook Workspace_hooks.verification_prepare_request_fn real_prepare_request @@ fun () ->
   with_scoped_hook Workspace_hooks.verification_delete_request_fn real_delete_request @@ fun () ->
   with_scoped_hook Workspace_hooks.verification_submitted_fn
     (fun _ ~task:_ ~assignee:_ ~verification_id:_ -> ()) @@ fun () ->
@@ -2388,10 +2388,14 @@ let test_rejected_submission_captures_current_handoff_on_first_retry () =
   let prepared = ref [] in
   let scheduled = ref [] in
   let notifications = ref [] in
-  with_scoped_hook Workspace_hooks.verification_submit_request_fn
-    (fun config ~task ~assignee ~verification_id ~claim ->
-      prepared := (verification_id, task) :: !prepared;
-      real_submit_request config ~task ~assignee ~verification_id ~claim) @@ fun () ->
+  with_scoped_hook Workspace_hooks.verification_prepare_request_fn
+    (fun config ~task_id ~assignee ~verification_id ~claim ->
+      let open Result.Syntax in
+      let* write_request =
+        real_prepare_request config ~task_id ~assignee ~verification_id ~claim in
+      Ok (fun ~task ->
+        prepared := (verification_id, task) :: !prepared;
+        write_request ~task)) @@ fun () ->
   with_scoped_hook Workspace_hooks.verification_delete_request_fn real_delete_request @@ fun () ->
   with_scoped_hook Workspace_hooks.verification_submitted_fn
     (fun config ~task ~assignee:_ ~verification_id ->
@@ -2542,11 +2546,15 @@ let test_precommit_failure_compensates_only_new_request () =
   let deleted = ref [] in
   let scheduled = ref [] in
   let notified = ref [] in
-  with_scoped_hook Workspace_hooks.verification_submit_request_fn
-    (fun config ~task ~assignee ~verification_id ~claim ->
-      let result = real_submit_request config ~task ~assignee ~verification_id ~claim in
-      (match result with Ok () -> prepared := verification_id :: !prepared | Error _ -> ());
-      result) @@ fun () ->
+  with_scoped_hook Workspace_hooks.verification_prepare_request_fn
+    (fun config ~task_id ~assignee ~verification_id ~claim ->
+      let open Result.Syntax in
+      let* write_request =
+        real_prepare_request config ~task_id ~assignee ~verification_id ~claim in
+      Ok (fun ~task ->
+        let* () = write_request ~task in
+        prepared := verification_id :: !prepared;
+        Ok ())) @@ fun () ->
   with_scoped_hook Workspace_hooks.verification_delete_request_fn
     (fun config ~verification_id ->
       deleted := verification_id :: !deleted;
@@ -2913,6 +2921,15 @@ let write_keeper_profile ~base_path ~keeper_name ~sandbox_profile =
        sandbox_profile backend_line
        (if String.equal sandbox_profile "remote_ssh" then "" else "sandbox_image = \"base\"\n"))
 
+(* Reads what [assignee] submits and writes its request, as a submission does. *)
+let submit_request ~config ~(task : Masc_domain.task) ~assignee ~verification_id evidence_refs =
+  let open Result.Syntax in
+  let* write_request =
+    VP.prepare_submit_request ~config ~task_id:task.id ~assignee ~verification_id
+      ~claim:(Masc_domain.Completion_evidence { evidence_refs })
+  in
+  write_request ~task
+
 let create_protocol_evidence_request ~sandbox_profile
     ~base_path ~request_id ~evidence_refs =
   let config = W.default_config base_path in
@@ -2937,12 +2954,7 @@ let create_protocol_evidence_request ~sandbox_profile
       Alcotest.failf "expected one task, got %d" (List.length tasks)
   in
   (match
-     VP.create_submit_request
-       ~config
-       ~task
-       ~assignee:"omega"
-       ~verification_id:request_id
-       ~claim:(Masc_domain.Completion_evidence { evidence_refs })
+     submit_request ~config ~task ~assignee:"omega" ~verification_id:request_id evidence_refs
    with
    | Ok () -> ()
    | Error detail -> Alcotest.fail detail);
@@ -4357,7 +4369,7 @@ let test_reader_routes_by_where_the_tree_lives () =
    made every Endpoint_owned artifact read back as the wrong bytes (the
    9/9 Evidence_artifact_unreadable(read_error) class on task-1386's
    completion submits). Uses only the existing API -- the reader wiring
-   inside create_submit_request is what is under test. Without a live
+   inside prepare_submit_request is what is under test. Without a live
    guest the backend answers a typed unreadable, so the invariant a unit
    test can hold is the one the incident demands: the bundle's bytes are
    never presented as the producer's artifact. *)
@@ -4427,9 +4439,7 @@ let test_submit_with_unreadable_producer_meta_refuses_artifacts () =
         | tasks -> Alcotest.failf "expected one task, got %d" (List.length tasks)
       in
       let submit ~request_id evidence_refs =
-        VP.create_submit_request ~config ~task ~assignee:"omega"
-          ~verification_id:request_id
-          ~claim:(Masc_domain.Completion_evidence { evidence_refs })
+        submit_request ~config ~task ~assignee:"omega" ~verification_id:request_id evidence_refs
       in
       (match submit ~request_id:"vrf-meta-unreadable"
                [ "artifact:evidence.txt"; "note:producer summary" ] with

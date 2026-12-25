@@ -58,24 +58,34 @@ let with_task ?(producer=owner) f () =
   f config
 ;;
 
+(* A request holds a text itself, and has a picture as a file beside it. *)
+let text_file = "report.txt"
+let binary_file = "report.png"
+
 let write_host ?(producer=owner) (config : W.config) =
   let base_path = config.base_path in
   let path = Store.producer_host_root ~base_path ~producer in
   Fs_compat.mkdir_p path;
-  Fs_compat.save_file (Filename.concat path "report.txt") "host bytes"
+  List.iter (fun file -> Fs_compat.save_file (Filename.concat path file) "host bytes")
+    [text_file; binary_file]
 ;;
 
-let submit ?(producer=owner) config artifacts =
+(* [while_read] runs after the evidence is read and before the submission is
+   decided again. What it raises is a reading that failed. *)
+let submit ?(producer=owner) ?(file=text_file) ?expected_version ?(while_read=ignore)
+    config artifacts =
   let prepared = ref None in
-  let prepare_verification_request ~task ~assignee ~verification_id ~claim =
+  let prepare_verification_request ~task_id ~assignee ~verification_id ~claim =
     check string "prepared producer" producer assignee;
     prepared := Some verification_id;
-    Masc.Verification_protocol.create_submit_request
-      ~config ~task ~assignee ~verification_id ~claim in
+    let read = Masc.Verification_protocol.prepare_submit_request
+      ~config ~task_id ~assignee ~verification_id ~claim in
+    while_read ();
+    read in
   let result = W.transition_task_r config ~agent_name:producer ~task_id
-    ~action:D.Submit_for_verification ~notes:"result"
+    ~action:D.Submit_for_verification ~notes:"result" ?expected_version
     ~handoff_context:{ summary = "report"; reason = None; next_step = None;
-      failure_mode = None; evidence_refs = (if artifacts then ["artifact:report.txt"] else []);
+      failure_mode = None; evidence_refs = (if artifacts then ["artifact:" ^ file] else []);
       updated_at = None; updated_by = Some producer }
     ~prepare_verification_request () in
   match !prepared with
@@ -86,6 +96,12 @@ let submit ?(producer=owner) config artifacts =
 let inspect ?(producer=owner) (config : W.config) request_id =
   Store.inspect_submitted_evidence_for_authority ~base_path:config.base_path
     ~request_id ~task_id ~task_worker:producer ~authority:(D.Human_operator {operator_id="judge"})
+
+let no_request ?producer config id =
+  match inspect ?producer config id with
+  | Store.Evidence_unavailable {reason = Store.Request_not_found; _} -> ()
+  | _ -> fail "a refused submission persisted a request"
+;;
 
 let refuse ?(producer=owner) config =
   let before = W.read_backlog config in
@@ -99,9 +115,7 @@ let refuse ?(producer=owner) config =
          (Yojson.Safe.to_string (`List (List.map Store.submitted_evidence_item_to_yojson items)))
      | _ -> fail "accepted an unresolved producer");
   check bool "no status change" true (before = W.read_backlog config);
-  match inspect ~producer config id with
-  | Store.Evidence_unavailable {reason = Store.Request_not_found; _} -> ()
-  | _ -> fail "a refused submission persisted a request"
+  no_request ~producer config id
 ;;
 
 let unresolved prepare = with_task (fun config ->
@@ -267,7 +281,184 @@ let resubmit = with_task (fun config ->
   check_host config id)
 ;;
 
+(* The requests that have a file stored beside them. *)
+let filed (config : W.config) =
+  let dir = Filename.concat (Common.masc_dir_from_base_path ~base_path:config.base_path)
+      Store.evidence_body_directory in
+  if Sys.file_exists dir then Array.to_list (Sys.readdir dir) else []
+;;
+
+let with_hook hook value f =
+  let previous = Atomic.exchange hook value in
+  Fun.protect ~finally:(fun () -> Atomic.set hook previous) f
+;;
+
+let with_deletion f =
+  with_hook Workspace_hooks.verification_delete_request_fn
+    (fun config ~verification_id ->
+      Masc.Verification_protocol.delete_verification_request ~config ~verification_id) f
+;;
+
+let invalid_state = function
+  | D.Task (D.Task_error.InvalidState _) -> ()
+  | error -> fail (D.masc_error_to_string error)
+;;
+
+let overtaken = function
+  | D.Task (D.Task_error.TransitionRejected {reason = Overtaken; _}) -> ()
+  | error -> fail (D.masc_error_to_string error)
+;;
+
+let failed = function
+  | D.System (D.System_error.IoError _) -> ()
+  | error -> fail (D.masc_error_to_string error)
+;;
+
+let another_task_moves = with_task (fun config ->
+  write_host config;
+  ignore (W.add_task config ~title:"other" ~priority:1 ~description:"");
+  let expected_version = (W.read_backlog config).version in
+  let while_read () =
+    ignore (require (W.claim_task_r config ~agent_name:"second" ~task_id:"task-002" ())) in
+  let id, accepted = submit ~expected_version ~while_read config true in
+  ignore (require accepted);
+  check_host config id)
+;;
+
+let submitted_task_moves = with_task (fun config ->
+  write_host config;
+  let expected_version = (W.read_backlog config).version in
+  let while_read () =
+    ignore (require (W.transition_task_r config ~agent_name:owner ~task_id ~action:D.Start ())) in
+  let id, refused = submit ~expected_version ~while_read config true in
+  (match refused with
+   | Error (D.Task (D.Task_error.BacklogVersionConflict {expected; _})) ->
+     check int "the version that was asked for" expected_version expected
+   | Error error -> fail (D.masc_error_to_string error)
+   | Ok _ -> fail "a submission passed over a change of its own Task");
+  no_request config id)
+;;
+
+let submitted_again_while_read = with_task (fun config -> with_deletion @@ fun () ->
+  write_host config;
+  let newer = ref None in
+  let older, refused =
+    submit ~file:binary_file config true
+      ~while_read:(fun () -> newer := Some (submit config true)) in
+  (match refused with
+   | Error error -> overtaken error
+   | Ok _ -> fail "an older submission replaced the one accepted while it was read");
+  no_request config older;
+  check (list string) "its file is gone" [] (filed config);
+  match !newer with
+  | Some (id, accepted) -> ignore (require accepted); check_host config id
+  | None -> fail "nothing was submitted while the evidence was read")
+;;
+
+(* A verdict comes while a submission is read: on the request it would replace,
+   or on one that was accepted meanwhile. The Task is in progress again, as it
+   was before that request. Its producer has not heard the verdict, so what was
+   read before it does not retire it. *)
+let rejected_while_read ~pending = with_task (fun config -> with_deletion @@ fun () ->
+  write_host config;
+  ignore (require (W.transition_task_r config ~agent_name:owner ~task_id ~action:D.Start ()));
+  let submitted () =
+    let id, accepted = submit config true in
+    ignore (require accepted);
+    id in
+  let earlier = if pending then Some (submitted ()) else None in
+  let judged = ref [] in
+  let while_read () =
+    let verification_id = match earlier with Some id -> id | None -> submitted () in
+    judged := [verification_id];
+    ignore (require (W.commit_verdict_r config ~task_id ~verification_id
+      ~authority:(D.Human_operator {operator_id="judge"})
+      ~verdict:(D.Verdict_rejected {reason="the figure is missing"; flaws=None}) ())) in
+  let id, refused = submit ~while_read config true in
+  (match refused with
+   | Error error -> overtaken error
+   | Ok _ -> fail "a submission passed over a verdict given while it was read");
+  no_request config id;
+  check (list string) "the rejection still waits for its producer" !judged
+    (List.map (fun (r : D.pending_completion_rejection) -> r.verification_id)
+       (W.read_backlog config).pending_completion_rejections))
+;;
+
+(* A refused submission takes back the file that was stored for it. *)
+let leaves_nothing ?(while_read=ignore) reason config = with_deletion @@ fun () ->
+  write_host config;
+  let stored = ref [] in
+  let id, refused = submit ~file:binary_file config true
+      ~while_read:(fun () -> stored := filed config; while_read config) in
+  check (list string) "the file was stored" [id] !stored;
+  (match refused with
+   | Error error -> reason error
+   | Ok _ -> fail "the submission was accepted");
+  no_request config id;
+  check (list string) "nothing stays stored" [] (filed config)
+;;
+
+let cancelled_while_read = with_task (leaves_nothing invalid_state ~while_read:(fun config ->
+  ignore (require (W.cancel_task_as_operator_r config ~operator_id:"operator" ~task_id
+    ~reason:"wrong scope" ()))))
+;;
+
+let reading_fails = with_task (leaves_nothing failed ~while_read:(fun _ ->
+  failwith "the producer's machine went away"))
+;;
+
+let commit_not_reached = with_task (fun config ->
+  let staged = ref false in
+  with_hook Workspace_hooks.prepare_patchbay_task_source_fn
+    (fun _ _ -> staged := true; failwith "staging")
+    (fun () -> leaves_nothing failed config);
+  check bool "the request was written and its commit staged" true !staged)
+;;
+
+(* The observer hears of the move once it is committed. The Task awaits its
+   request then, whatever the observer raises. *)
+let commit_reached = with_task (fun config -> with_deletion @@ fun () ->
+  write_host config;
+  Workspace_backlog.install_committed_observer (fun ~base_path:_ -> failwith "observer");
+  let id, reported = Fun.protect
+    ~finally:(fun () ->
+      Workspace_backlog.install_committed_observer (fun ~base_path:_ -> ()))
+    (fun () -> submit config true) in
+  (match reported with
+   | Error error -> failed error
+   | Ok _ -> fail "the observer's failure was not reported");
+  (match W.get_tasks_raw config with
+   | [{D.task_status = D.AwaitingVerification {verification_id; _}; _}] ->
+     check string "the Task awaits this request" id verification_id
+   | _ -> fail "the move was not committed");
+  check_host config id)
+;;
+
+let replaced_with_its_files = with_task (fun config -> with_deletion @@ fun () ->
+  write_host config;
+  let submitted () =
+    let id, accepted = submit ~file:binary_file config true in
+    ignore (require accepted);
+    check (list string) "files of the one open request" [id] (filed config) in
+  submitted ();
+  submitted ())
+;;
+
 let () = run "verification_producer_route" [
+    "while the evidence is read", [
+      test_case "another Task moves" `Quick another_task_moves;
+      test_case "the submitted Task moves" `Quick submitted_task_moves;
+      test_case "the Task is submitted again" `Quick submitted_again_while_read;
+      test_case "the pending request is rejected" `Quick (rejected_while_read ~pending:true);
+      test_case "a newer request is rejected" `Quick (rejected_while_read ~pending:false);
+      test_case "the submitted Task is cancelled" `Quick cancelled_while_read;
+      test_case "the reading fails" `Quick reading_fails
+    ];
+    "what is stored", [
+      test_case "goes when the commit is not reached" `Quick commit_not_reached;
+      test_case "stays once the Task awaits it" `Quick commit_reached;
+      test_case "goes with a replaced request" `Quick replaced_with_its_files
+    ];
     "submit", [
       test_case "malformed metadata" `Quick (unresolved malformed);
       test_case "undecodable metadata" `Quick (unresolved outdated);

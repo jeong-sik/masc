@@ -506,7 +506,7 @@ let resubmit config ~producer ~task_id =
        ~action:Masc_domain.Submit_for_verification
        ~notes:"note:committed-output"
        ~prepare_verification_request:
-         (Masc.Verification_protocol.create_submit_request ~config)
+         (Masc.Verification_protocol.prepare_submit_request ~config)
        ());
   match
     Workspace_backlog.find_task_in_backlog_opt

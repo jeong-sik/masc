@@ -549,11 +549,11 @@ let install () =
          Workspace_hooks.Task_terminal_delivery_degraded
            { kind = degraded.degraded_kind; detail = degraded.degraded_detail });
 
-  Atomic.set Workspace_hooks.verification_submit_request_fn
-    (fun config ~task ~assignee ~verification_id ~claim ->
-       Verification_protocol.create_submit_request
+  Atomic.set Workspace_hooks.verification_prepare_request_fn
+    (fun config ~task_id ~assignee ~verification_id ~claim ->
+       Verification_protocol.prepare_submit_request
          ~config
-         ~task
+         ~task_id
          ~assignee
          ~verification_id
          ~claim);

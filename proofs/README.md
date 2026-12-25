@@ -1038,7 +1038,7 @@ An artifact on a verification request belongs to the Task assignee.
 admitted MCP request through the access judgment on prepared arguments
 and the Task decision to [Capture](task_lifecycle/Composition.v).
 `Task.Tool.handle_transition` calls the preparation callback installed
-by `Workspace_metric_hooks`. `Verification_protocol.create_submit_request`
+by `Workspace_metric_hooks`. `Verification_protocol.prepare_submit_request`
 uses [Evidence.select](sandbox_profile/SandboxProfileLaws.v) before
 capturing the current handoff.
 
@@ -2572,6 +2572,38 @@ unowned Todo, and needs standing on assigned or submitted work. An
 authenticated operator can stop any open Task. `simultaneous_work_and_review`
 constructs a run through a stalled review, rejection, revision and approval
 while a second Task stays claimed.
+
+One backlog lock covers every Task, and those that wait for it give up after
+seconds. Reading a producer's files can take minutes, so a submission reads
+them with no lock held. `perform_task_transition` looks at the Task under the
+lock, writes nothing and asks for the evidence. The look after the reading
+decides again, from the Task as it is by then. It writes the request and the
+Task together, or refuses.
+
+[Reading.next](task_lifecycle/TaskLifecycleLaws.v) is the rule of one look.
+`a_request_holds_what_was_read_for_it` commits only evidence that was read for
+the same obligation: the state of the Task, the assignee, the verification ID
+and the references. `no_submission_commits_without_evidence` leaves no way
+around it. By `only_the_first_look_reads` a submission reads once. A Task that
+was cancelled, released or taken over meanwhile refuses in the decision
+itself. Any other change of the obligation is `Overtaken`, and the submission
+is refused. [a_newer_submission_stays](task_lifecycle/Composition.v) is the
+case where the same producer submitted again and was faster. A rejection is
+another one, because the producer has not heard it yet. The host compares the
+note of the Task for it: a Task that was submitted and rejected meanwhile has
+its earlier state again, and what must be fixed as its note.
+`moves_of_other_tasks_do_not_matter` lets a move that was decided on one read
+of the rows be written on a later one. For that reason
+`Reading.version_stands` holds a caller to the backlog version it named at the
+first look, and at the second one only to its own Task.
+
+`test_verification_producer_route.ml` moves another Task while the evidence is
+read, and starts, cancels, resubmits and rejects the submitted one. A
+submission that is refused deletes its request and the files stored for it.
+They stay once the write of the Task may have landed, and when the fiber that
+submits is cancelled. A write that ends in an exception does not wake the
+authority. It finds such a Task when it next reads the whole backlog, as it
+does at boot.
 
 `VerdictDelivery.current_iff` requires one pending obligation with the entire
 expected payload for the current submission. `only_done` checks the completion

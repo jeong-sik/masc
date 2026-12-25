@@ -526,10 +526,12 @@ let test_check_harness_and_cancel_mutations () =
   in
   let submitted verification_id artifacts =
     written
-      (Masc.Verification_protocol.create_submit_request ~config ~task ~assignee:"keeper-a"
-         ~verification_id
-         ~claim:
-           (Masc_domain.Completion_evidence { evidence_refs = ("check:" ^ ended) :: artifacts }));
+      (Result.bind
+         (Masc.Verification_protocol.prepare_submit_request ~config ~task_id:task.id
+            ~assignee:"keeper-a" ~verification_id
+            ~claim:
+              (Masc_domain.Completion_evidence { evidence_refs = ("check:" ^ ended) :: artifacts }))
+         (fun write_request -> write_request ~task));
     let items =
       exec_ok ~config ~caller:admin
         (Printf.sprintf

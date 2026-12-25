@@ -150,9 +150,7 @@ let capture_board ~config ~authority ~post_id =
 
 (* A Task's primary row is the domain commit, unlike bounded run observations
    or acknowledged outbox rows. Keep its actual state and provenance; do not
-   synthesize an approval verdict or pretend this is complete event history.
-   The submit path already holds its backlog lease: one strict read needs no
-   second acquisition, and Goal capture gets one atomic primary observation. *)
+   synthesize an approval verdict or pretend this is complete event history. *)
 let capture_task ~(backlog : Masc_domain.backlog) ~task_id =
   match List.filter (fun (task : Masc_domain.task) -> task.id = task_id) backlog.tasks with
   | [] -> Error (Source_unavailable
@@ -166,8 +164,8 @@ let capture_task ~(backlog : Masc_domain.backlog) ~task_id =
 (* Captured once before the request commit; never capture on verifier read. *)
 let capture ~config ~authority ~references = protect (fun () ->
   let references = List.sort_uniq String.compare references in
-  (* Goal capture does not hold the backlog lease. Reuse one complete primary
-     observation so its explicit Task references cannot mix commit revisions. *)
+  (* No caller holds the backlog lease. One read is one commit, so the Task
+     references of one capture cannot mix revisions. *)
   let* primary =
     if List.exists (fun reference -> match Store.collaboration_reference reference with
       | Some (Store.Task_source, _) -> true

@@ -23,7 +23,6 @@ type submit_request_spec =
   ; evidence_fields : (string * Yojson.Safe.t) list
       (* Request persistence replaces [submitted_evidence] with its typed
          submit-time snapshot SSOT. *)
-  ; submitted_evidence : string list
   }
 
 let submit_request_spec ~(config : Workspace.config) ~(task : Masc_domain.task)
@@ -43,7 +42,7 @@ let submit_request_spec ~(config : Workspace.config) ~(task : Masc_domain.task)
     | None -> []
   in
   (* Derive the required/submitted role split from the task SSOT. The strings
-     remain transient here; [create_submit_request] persists the typed
+     remain transient here; [write_submit_request] persists the typed
      snapshot. *)
   let verification_evidence =
     Masc_task_handlers.Tool_task_completion_review.concrete_verification_evidence
@@ -76,7 +75,6 @@ let submit_request_spec ~(config : Workspace.config) ~(task : Masc_domain.task)
   ; board_title
   ; board_content
   ; evidence_fields
-  ; submitted_evidence = verification_evidence.submitted_evidence
   }
 
 let warn_contract_gap (task : Masc_domain.task) ~verification_id ~submitted_reference_count =
@@ -114,61 +112,15 @@ let artifact_reader config assignee =
     | Some read -> Ok read
     | None -> Error "endpoint reader unavailable"
 
-let create_submit_request ~(config : Workspace.config)
-    ~(task : Masc_domain.task) ~assignee ~verification_id
-    ~(claim : Masc_domain.verification_claim) =
-  let base_path = config.Workspace.base_path in
+(* The one part of a submission that the backlog lock covers: what the request
+   says of the Task is taken from the snapshot that is committed with it. *)
+let write_submit_request ~(config : Workspace.config) ~assignee ~verification_id
+    ~(claim : Masc_domain.verification_claim) ~evidence ~(task : Masc_domain.task) =
   let spec = submit_request_spec ~config ~task ~assignee ~verification_id ~claim in
-  warn_contract_gap task ~verification_id
-    ~submitted_reference_count:(List.length spec.submitted_evidence);
-  let open Result.Syntax in
-  (* Shared records and check runs are captured here; the store captures the
-     producer's files and notes. *)
-  let collaboration_refs, check_run_ids, artifacts, other_refs =
-    List.fold_right
-      (fun reference (collaboration, checks, artifacts, others) ->
-        match Workspace_verification_store.classify_evidence_reference reference with
-        | Collaboration_reference _ -> reference :: collaboration, checks, artifacts, others
-        | Check_reference run_id -> collaboration, run_id :: checks, artifacts, others
-        | Artifact_reference _ -> collaboration, checks, reference :: artifacts, reference :: others
-        | Note_reference _ | Unresolvable_reference ->
-          collaboration, checks, artifacts, reference :: others)
-      spec.submitted_evidence ([], [], [], [])
-  in
-  let* artifact_read =
-    match artifacts with
-    | [] -> Ok None
-    | _ :: _ ->
-      match artifact_reader config assignee with
-      | Ok read -> Ok (Some read)
-      | Error reason ->
-        let detail = Printf.sprintf
-            "cannot snapshot %s: cannot resolve the artifact tree for producer %s: %s"
-            (String.concat ", " artifacts) assignee reason in
-        Log.Task.error ~keeper_name:task.id
-          "[verification-submit] task=%s vrf=%s refused: %s" task.id verification_id detail;
-        Error detail
-  in
-  let* collaboration = Verification_collaboration_evidence.capture ~config
-    ~authority:(Verification_collaboration_evidence.Task_producer assignee)
-    ~references:collaboration_refs |> Result.map_error Verification_collaboration_evidence.error_to_string in
-  (* Before any file is stored: a run that cannot be evidence refuses the
-     submission. *)
-  let* check_runs =
-    Verification_check_evidence.ended_runs
-      (Option.map Keeper_check_run_service.record (Keeper_check_run_service.global ()))
-      ~run_ids:check_run_ids
-    |> Result.map_error Verification_check_evidence.refusal_to_string
-  in
-  let files =
-    Workspace_verification_store.snapshot_submitted_evidence
-      ?artifact_read ~request_id:verification_id ~base_path ~worker:assignee other_refs
-  in
-  let checks = Verification_check_evidence.evidence ~base_path ~files check_runs in
+  warn_contract_gap task ~verification_id ~submitted_reference_count:(List.length evidence);
   let evidence_snapshot =
     `List
-      (List.map Workspace_verification_store.submitted_evidence_item_to_yojson
-         (files @ collaboration @ checks))
+      (List.map Workspace_verification_store.submitted_evidence_item_to_yojson evidence)
   in
   let output =
     match spec.output with
@@ -190,8 +142,8 @@ let create_submit_request ~(config : Workspace.config)
       impossible
   in
   match
-    Verification.create_request ~base_path ~task_id:task.id ~request_id:verification_id
-      ~output ~criteria:spec.criteria ~worker:assignee ()
+    Verification.create_request ~base_path:config.Workspace.base_path ~task_id:task.id
+      ~request_id:verification_id ~output ~criteria:spec.criteria ~worker:assignee ()
   with
   | Ok _ -> Ok ()
   | Error e ->
@@ -201,14 +153,74 @@ let create_submit_request ~(config : Workspace.config)
       task.id verification_id e;
     Error e
 
+let prepare_submit_request ~(config : Workspace.config) ~task_id ~assignee ~verification_id
+    ~(claim : Masc_domain.verification_claim) =
+  let base_path = config.Workspace.base_path in
+  let (Masc_domain.Completion_evidence { evidence_refs }) = claim in
+  let submitted =
+    Masc_task_handlers.Tool_task_completion_review.non_empty_trimmed_strings evidence_refs
+  in
+  let open Result.Syntax in
+  (* Shared records and check runs are captured here; the store captures the
+     producer's files and notes. *)
+  let collaboration_refs, check_run_ids, artifacts, other_refs =
+    List.fold_right
+      (fun reference (collaboration, checks, artifacts, others) ->
+        match Workspace_verification_store.classify_evidence_reference reference with
+        | Collaboration_reference _ -> reference :: collaboration, checks, artifacts, others
+        | Check_reference run_id -> collaboration, run_id :: checks, artifacts, others
+        | Artifact_reference _ -> collaboration, checks, reference :: artifacts, reference :: others
+        | Note_reference _ | Unresolvable_reference ->
+          collaboration, checks, artifacts, reference :: others)
+      submitted ([], [], [], [])
+  in
+  let* artifact_read =
+    match artifacts with
+    | [] -> Ok None
+    | _ :: _ ->
+      match artifact_reader config assignee with
+      | Ok read -> Ok (Some read)
+      | Error reason ->
+        let detail = Printf.sprintf
+            "cannot snapshot %s: cannot resolve the artifact tree for producer %s: %s"
+            (String.concat ", " artifacts) assignee reason in
+        Log.Task.error ~keeper_name:task_id
+          "[verification-submit] task=%s vrf=%s refused: %s" task_id verification_id detail;
+        Error detail
+  in
+  let* collaboration = Verification_collaboration_evidence.capture ~config
+    ~authority:(Verification_collaboration_evidence.Task_producer assignee)
+    ~references:collaboration_refs |> Result.map_error Verification_collaboration_evidence.error_to_string in
+  (* Before any file is stored: a run that cannot be evidence refuses the
+     submission. *)
+  let* check_runs =
+    Verification_check_evidence.ended_runs
+      (Option.map Keeper_check_run_service.record (Keeper_check_run_service.global ()))
+      ~run_ids:check_run_ids
+    |> Result.map_error Verification_check_evidence.refusal_to_string
+  in
+  let files =
+    Workspace_verification_store.snapshot_submitted_evidence
+      ?artifact_read ~request_id:verification_id ~base_path ~worker:assignee other_refs
+  in
+  let checks = Verification_check_evidence.evidence ~base_path ~files check_runs in
+  Ok
+    (write_submit_request ~config ~assignee ~verification_id ~claim
+       ~evidence:(files @ collaboration @ checks))
+
 (* Compensation for atomic submit. Remove the verification record
    for [verification_id] when the task_status commit it was written for did not
    land, so the record store and [task_status] are never left disagreeing.
-   Mirrors {!create_submit_request}'s base_path derivation. A missing record is
-   success (idempotent), so compensation is safe to run unconditionally. *)
+   The files stored for the request go with it: only the record names them.
+   A missing record is success (idempotent), so compensation is safe to run
+   unconditionally. *)
 let delete_verification_request ~(config : Workspace.config) ~verification_id =
   let base_path = config.Workspace.base_path in
-  match Verification.delete_request base_path verification_id with
+  let open Result.Syntax in
+  match
+    let* () = Verification.delete_request base_path verification_id in
+    Workspace_verification_store.delete_filed_bodies ~base_path ~request_id:verification_id
+  with
   | Ok () -> Ok ()
   | Error e ->
     Log.Task.error

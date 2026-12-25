@@ -339,6 +339,17 @@ let persist_binary_body ~base_path ?request_id ?index data =
      | Error msg -> raise (Sys_error msg))
   | _ -> None
 
+let delete_filed_bodies ~base_path ~request_id =
+  if not (is_plain_segment request_id)
+  then Error (Printf.sprintf "%S is not a verification id" request_id)
+  else (
+    let masc_dir = Common.masc_dir_from_base_path ~base_path in
+    let dir = Filename.concat (Filename.concat masc_dir evidence_body_directory) request_id in
+    match Fs_compat.remove_tree dir with
+    | () -> Ok ()
+    | exception ((Sys_error _ | Unix.Unix_error _) as error) ->
+      Error (Printf.sprintf "delete %s: %s" dir (Printexc.to_string error)))
+
 (* Why a filed body did not come back as base64. Each case is a different
    posture for the judge: the item was never an image
    block candidate, the body was never filed (decoded from persistence, not

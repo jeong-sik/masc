@@ -264,10 +264,11 @@ let test_verdict_preserves_suspended_goal () =
       ignore (ok (Workspace.claim_task_r config ~agent_name ~task_id ()));
       ignore (ok (Workspace.transition_task_r config ~agent_name ~task_id
         ~action:Submit_for_verification ~notes:"note:review the linked Task"
-        ~prepare_verification_request:(fun ~task ~assignee ~verification_id ~claim:_ ->
-          Masc.Verification.create_request ~base_path:config.base_path ~request_id:verification_id
-            ~task_id:task.id ~output:(`Assoc []) ~criteria:[] ~worker:assignee ()
-          |> Result.map (fun _ -> ())) ()));
+        ~prepare_verification_request:(fun ~task_id ~assignee ~verification_id ~claim:_ ->
+          Ok (fun ~task:_ ->
+            Masc.Verification.create_request ~base_path:config.base_path ~request_id:verification_id
+              ~task_id ~output:(`Assoc []) ~criteria:[] ~worker:assignee ()
+            |> Result.map (fun _ -> ()))) ()));
       let status () =
         match Workspace.get_tasks_safe config with
         | [task] when String.equal task.id task_id -> task.task_status

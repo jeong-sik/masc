@@ -255,6 +255,10 @@ val persist_binary_body :
     filed. Exposed so a test builds a filed item through the same filing the
     capture path uses. *)
 
+val delete_filed_bodies : base_path:string -> request_id:string -> (unit, string) result
+(** Delete every body filed for this request. Only the request's record names
+    them, so they go when it does. None filed is [Ok]. *)
+
 type binary_body_identity_mismatch =
   { expected_bytes : int
   ; actual_bytes : int

@@ -65,10 +65,11 @@ let commit config ~authority ~verification_id verdict =
 let submit_repair config =
   ignore (workspace_ok (W.transition_task_r config ~agent_name:producer ~task_id
     ~action:D.Submit_for_verification
-    ~prepare_verification_request:(fun ~task ~assignee ~verification_id ~claim:_ ->
-      Masc.Verification.create_request ~base_path:config.W.base_path
-        ~request_id:verification_id ~task_id:task.D.id ~output:(`Assoc [])
-        ~criteria:[] ~worker:assignee () |> Result.map (fun _ -> ()))
+    ~prepare_verification_request:(fun ~task_id ~assignee ~verification_id ~claim:_ ->
+      Ok (fun ~task:_ ->
+        Masc.Verification.create_request ~base_path:config.W.base_path
+          ~request_id:verification_id ~task_id ~output:(`Assoc [])
+          ~criteria:[] ~worker:assignee () |> Result.map (fun _ -> ())))
     ~notes:"note:repaired destination and resubmitted evidence" ()));
   match (ok (Workspace_backlog.read_backlog_r config)).tasks with
   | [{task_status=D.AwaitingVerification {verification_id;_};_}] -> verification_id

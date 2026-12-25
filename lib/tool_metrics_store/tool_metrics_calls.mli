@@ -31,6 +31,14 @@ val iter
 (** Calls [f] for each call at or after [since], hour by hour, and stops at the
     first [Error]. [since] is not before the one given to {!read}. *)
 
+(** A stored row that is not a call this version knows. A later version may have
+    written it. *)
+type unreadable = { ts : float; tool_name : string; reason : string }
+
+val unreadable : t -> since:float -> unreadable list
+(** Those at or after [since]. {!iter} leaves them out, so whoever counts calls
+    has to look here too. *)
+
 val caller_of_statement : Sqlite3.stmt -> int -> (string option, string) result
 (** The caller in a result column. [None] is a call whose caller was not
     recorded. *)

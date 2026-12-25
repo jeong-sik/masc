@@ -75,14 +75,16 @@ let sample_of_statement ~names statement =
    age. *)
 type row = { rowid : int; record_id : string }
 
-type t = Tool_metrics_series.sample list Hours.t
+type unreadable = { ts : float; tool_name : string; reason : string }
+
+type t = { hours : Tool_metrics_series.sample list Hours.t; unreadable : unreadable list }
 
 type held =
   { file : Sqlite_database_file.t
-  ; first_hour : int  (** every stored call of this hour and later is in [hours] *)
+  ; first_hour : int  (** every stored call of this hour and later is in [stored] *)
   ; read_to : row  (** the last row of the table when it was read *)
-  ; asked_hour : int  (** the first hour a read asked for since [hours] last lost any *)
-  ; hours : t
+  ; asked_hour : int  (** the first hour a read asked for since [stored] last lost any *)
+  ; stored : t
   ; names : (string, string) Hashtbl.t
   }
 
@@ -157,20 +159,35 @@ let still_stored db { rowid; record_id } =
        Ok (rows = 1))
 ;;
 
-let add_rows db ~names ~where values hours =
+let valid_sample_of_statement ~names row =
+  let* call = sample_of_statement ~names row in
+  let* () = Tool_metrics_series.validate_sample call in
+  Ok call
+;;
+
+let add_rows db ~names ~where values { hours; unreadable } =
   let operation = "read tool metric calls" in
   with_statement db ~operation (select ^ where) (fun statement ->
     let* () = bind_all db statement ~operation values in
-    let hours = ref hours in
+    let hours = ref hours
+    and unreadable = ref unreadable in
     let* (_ : int) =
       fold_statement db statement ~operation ~f:(fun row ->
-        let* call = sample_of_statement ~names row in
-        let* () = Tool_metrics_series.validate_sample call in
-        hours := Hours.add_to_list (hour_of call.ts) call !hours;
+        (match valid_sample_of_statement ~names row with
+         | Ok call -> hours := Hours.add_to_list (hour_of call.ts) call !hours
+         | Error reason ->
+           unreadable
+           := { ts = Sqlite3.column_double row 0
+              ; tool_name = Sqlite3.column_text row 1
+              ; reason
+              }
+              :: !unreadable);
         Ok ())
     in
-    Ok !hours)
+    Ok { hours = !hours; unreadable = !unreadable })
 ;;
+
+let nothing = { hours = Hours.empty; unreadable = [] }
 
 (* Every call from [hour] on. [None] when the table is empty. *)
 let load db ~file ~hour =
@@ -179,29 +196,32 @@ let load db ~file ~hour =
   | None -> Ok None
   | Some read_to ->
     let names = Hashtbl.create 256 in
-    let* hours =
+    let* stored =
       add_rows
         db
         ~names
         ~where:" WHERE e.ts >= ?1"
         [ Sqlite3.Data.FLOAT (start_of_hour hour) ]
-        Hours.empty
+        nothing
     in
-    Ok (Some { file; first_hour = hour; read_to; asked_hour = hour; hours; names })
+    Ok (Some { file; first_hour = hour; read_to; asked_hour = hour; stored; names })
 ;;
 
-let last_hour hours = Option.map fst (Hours.max_binding_opt hours)
+let last_hour stored = Option.map fst (Hours.max_binding_opt stored.hours)
 
-let without_calls_before ts hours =
+let from ts { hours; unreadable } =
   let hour = hour_of ts in
   let _, at_hour, later = Hours.split hour hours in
-  match at_hour with
-  | None -> later
-  | Some calls ->
-    Hours.add
-      hour
-      (List.filter (fun (call : Tool_metrics_series.sample) -> call.ts >= ts) calls)
-      later
+  { hours =
+      (match at_hour with
+       | None -> later
+       | Some calls ->
+         Hours.add
+           hour
+           (List.filter (fun (call : Tool_metrics_series.sample) -> call.ts >= ts) calls)
+           later)
+  ; unreadable = List.filter (fun (row : unreadable) -> row.ts >= ts) unreadable
+  }
 ;;
 
 (* [kept] as the table has it now. Finding its last row again says that the
@@ -213,7 +233,7 @@ let extend db (kept : held) ~hour =
   let* oldest = oldest_up_to db kept.read_to in
   match last_row, oldest with
   | Some last_row, Some oldest when same_table ->
-    let* hours =
+    let* stored =
       (* [+e.ts] keeps SQLite on the rowid range, which is the short one. *)
       add_rows
         db
@@ -222,19 +242,19 @@ let extend db (kept : held) ~hour =
         [ Sqlite3.Data.INT (Int64.of_int kept.read_to.rowid)
         ; Sqlite3.Data.FLOAT (start_of_hour kept.first_hour)
         ]
-        (without_calls_before oldest kept.hours)
+        (from oldest kept.stored)
     in
     let asked_hour = Int.min hour kept.asked_hour in
     Ok
       (Some
-         (if Option.equal Int.equal (last_hour hours) (last_hour kept.hours)
-          then { kept with read_to = last_row; asked_hour; hours }
+         (if Option.equal Int.equal (last_hour stored) (last_hour kept.stored)
+          then { kept with read_to = last_row; asked_hour; stored }
           else
             { kept with
               read_to = last_row
             ; first_hour = asked_hour
             ; asked_hour = hour
-            ; hours = Hours.filter (fun held_hour _ -> held_hour >= asked_hour) hours
+            ; stored = from (start_of_hour asked_hour) stored
             }))
   | (Some _ | None), (Some _ | None) -> Ok None
 ;;
@@ -279,11 +299,15 @@ let read ~file db ~since =
   in
   Ok
     (match current with
-     | Some kept -> kept.hours
-     | None -> Hours.empty)
+     | Some kept -> kept.stored
+     | None -> nothing)
 ;;
 
-let iter calls ~since ~f =
+let unreadable { unreadable; hours = _ } ~since =
+  List.filter (fun (row : unreadable) -> row.ts >= since) unreadable
+;;
+
+let iter { hours; unreadable = _ } ~since ~f =
   let rec each : Tool_metrics_series.sample list -> _ = function
     | [] -> Ok ()
     | call :: rest when call.ts < since -> each rest
@@ -300,5 +324,5 @@ let iter calls ~since ~f =
        | Ok () -> each_hour later
        | Error _ as error -> error)
   in
-  each_hour (Hours.to_seq_from (hour_of since) calls)
+  each_hour (Hours.to_seq_from (hour_of since) hours)
 ;;

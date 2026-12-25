@@ -1787,7 +1787,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       .find((b) => b.textContent?.includes('바뀐 기억'))!
     diffTab.click()
     await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="memory-diff-entry"]')).toHaveLength(3))
-    expect(container.textContent).toContain('기록 없음')
+    expect(container.textContent).toContain('기록을 다 읽지 못함')
 
     const over = container.querySelector<HTMLElement>('.u-over')!
     const width = Number.parseFloat(over.style.width) || 400

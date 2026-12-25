@@ -3478,7 +3478,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.click(mem.getByRole('button', { name: '자세히 보기' }))
     await waitFor(() => {
       expect(mem.container.querySelector('[data-branch="read_error"]')?.textContent).toContain('corrupted ordinary snapshot')
-      expect(mem.container.querySelector('[data-branch="absent"]')?.textContent).toContain('present: false')
+      expect(mem.container.querySelector('[data-branch="absent"]')?.textContent).toContain('파일에 묶인 기억이 없습니다')
       expect(mem.container.textContent).toContain('archived 45 · observations 12 · archived through epoch 2 · covers t45')
     })
     mem.unmount()
@@ -4614,7 +4614,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(calls.textContent).toContain('retained-call')
     } else {
       expect(stats.textContent).not.toContain('0번')
-      expect(stats.textContent).not.toContain('24h 도구 통계 없음')
+      expect(stats.textContent).not.toContain('24시간 동안 부른 도구가 없습니다')
       expect(calls.textContent).not.toContain('도구 호출 내역 (0)')
       expect(calls.textContent).not.toContain('도구 호출 기록 없음')
     }
@@ -4635,7 +4635,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const stats = view.getByRole('region', { name: '도구 호출 통계' })
     expect(stats.textContent).toContain('refresh interrupted')
     expect(stats.textContent).not.toContain('0번')
-    expect(stats.textContent).not.toContain('24h 도구 통계 없음')
+    expect(stats.textContent).not.toContain('24시간 동안 부른 도구가 없습니다')
   })
 
   it('does not turn recovered tool coverage gaps into a current failure', async () => {

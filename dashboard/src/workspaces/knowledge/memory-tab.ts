@@ -1592,7 +1592,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
             <div className="ov-kpi-v kn-kpi-compact">
               ${formatObserved(diffObs, ({ retrievalHeat }) => retrievalHeat
                 ? `${retrievalHeat.hot}/${retrievalHeat.warm}/${retrievalHeat.cold}/${retrievalHeat.neverRetrieved}`
-                : '기록 없음')}
+                : '기록을 다 읽지 못함')}
             </div>
           </div>
           ${world?.worldMvcc && html`

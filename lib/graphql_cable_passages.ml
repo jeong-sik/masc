@@ -97,7 +97,8 @@ let passage_line_keeper (line : Patchbay_passage.t) =
   match line.receiver with
   | Patchbay_passage.Keeper { name; wake = _ }
   | Patchbay_passage.Connector_turn { keeper = name }
-  | Patchbay_passage.Connector_reply { keeper = name } ->
+  | Patchbay_passage.Connector_reply { keeper = name }
+  | Patchbay_passage.Tool_run { keeper = name } ->
       Some name
   | Patchbay_passage.Addon_refresh _
   | Patchbay_passage.Addon_act _
@@ -134,7 +135,8 @@ let passage_line_channel (line : Patchbay_passage.t) =
   | Patchbay_signal.Walk_ended _
   | Patchbay_signal.Check_ended _
   | Patchbay_signal.Connector_message _
-  | Patchbay_signal.Connector_answer _ ->
+  | Patchbay_signal.Connector_answer _
+  | Patchbay_signal.Tool_input _ ->
       None
 
 let passage_line_refusal (line : Patchbay_passage.t) =
@@ -374,6 +376,7 @@ let line_in_queue (passages : passages) (line : Patchbay_passage.t) =
   | Patchbay_passage.Walk _
   | Patchbay_passage.Connector_turn _
   | Patchbay_passage.Connector_reply _
+  | Patchbay_passage.Tool_run _
   | Patchbay_passage.Cable_end _ ->
       None
   | Patchbay_passage.Keeper { name; wake = _ } -> (

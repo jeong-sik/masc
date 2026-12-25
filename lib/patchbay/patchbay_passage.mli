@@ -25,6 +25,10 @@ type receiver =
       (** The originating conversation the Keeper's answer was for. The host
           followed the cable when the answer was about to leave, and wrote the
           line once it was settled whether it may. *)
+  | Tool_run of { keeper : string }
+      (** The run of the tool call the Keeper made. The host followed the cable
+          when the call reached the Gate, and wrote the line once it was settled
+          whether the call may run. *)
   | Cable_end of Patchbay_first_class.in_jack
       (** The jack the cable ends at. The patchbay stopped before it chose
           who receives there, or the jack is a Gate's or a Switch's, which

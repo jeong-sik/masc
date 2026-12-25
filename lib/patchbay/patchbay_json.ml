@@ -264,6 +264,13 @@ let trigger_fact_to_yojson (f : Patchbay_signal.trigger_fact) : Yojson.Safe.t =
                ("writer", `String (Outside_text_vocabulary.standing writer)) ]
   | Patchbay_signal.Owner_mentioned { channel_id } ->
       `Assoc [ ("kind", `String "owner_mentioned"); ("channel_id", `String channel_id) ]
+  | Patchbay_signal.Tool_input { tool_name; does } ->
+      `Assoc
+        [
+          ("kind", `String "tool_input");
+          ("tool_name", `String tool_name);
+          ("does", `String (Outside_text_vocabulary.effect_name does));
+        ]
 
 let trigger_fact_of_yojson ~ctx j =
   let connector fields make =
@@ -454,6 +461,15 @@ let trigger_fact_of_yojson ~ctx j =
       let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "channel_id" ] fields in
       let+ channel_id = require_non_blank_string ~ctx fields "channel_id" in
       Patchbay_signal.Owner_mentioned { channel_id }
+  | "tool_input" ->
+      let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "tool_name"; "does" ] fields in
+      let* tool_name = require_non_blank_string ~ctx fields "tool_name" in
+      let* raw = require_string ~ctx fields "does" in
+      let+ does =
+        Option.to_result (Outside_text_vocabulary.effect_named raw)
+          ~none:(Printf.sprintf "%s.does: unknown effect %S" ctx raw)
+      in
+      Patchbay_signal.Tool_input { tool_name; does }
   | other ->
       Error (Printf.sprintf "%s.kind: unknown trigger_fact '%s'" ctx other)
 

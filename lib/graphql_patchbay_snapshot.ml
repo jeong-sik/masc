@@ -89,6 +89,7 @@ type snapshot_view = {
 let collect_filter_goal_ids acc = function
   | Patchbay_signal.Filter_any
   | Patchbay_signal.Filter_writers _ | Patchbay_signal.Filter_channels _
+  | Patchbay_signal.Filter_effects _
   | Patchbay_signal.Filter_verdict _
   | Patchbay_signal.Filter_tool_name _
   | Patchbay_signal.Filter_has_ref _ ->

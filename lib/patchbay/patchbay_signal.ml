@@ -126,6 +126,7 @@ type trigger_fact =
   | Connector_message of Outside_text_laws.standing
   | Connector_answer of Outside_text_laws.standing
   | Owner_mentioned of { channel_id : string }
+  | Tool_input of { tool_name : string; does : Outside_text_laws.effect_kind }
 
 let check_port : Keeper_check_ending.Event.t -> FC.out_port = function
   | Passed -> FC.Out_check_passed
@@ -159,7 +160,8 @@ let schedule_tick_of_fact = function
   | Check_ended _
   | Connector_message _
   | Connector_answer _
-  | Owner_mentioned _ ->
+  | Owner_mentioned _
+  | Tool_input _ ->
       None
 
 let trigger_fact_to_string = function
@@ -195,6 +197,7 @@ let trigger_fact_to_string = function
   | Connector_message _ -> "connector_message"
   | Connector_answer _ -> "connector_answer"
   | Owner_mentioned _ -> "owner_mentioned"
+  | Tool_input { tool_name; does = _ } -> "tool_input:" ^ tool_name
 
 type trigger_envelope = {
   event_id : string;
@@ -236,6 +239,7 @@ type cable_filter =
   | Filter_any
   | Filter_writers of Outside_text_laws.standing list
   | Filter_channels of string Connector_laws.channel_choice
+  | Filter_effects of Outside_text_laws.effect_kind list
   | Filter_verdict of verdict
   | Filter_tool_name of string
   | Filter_goal_id of string
@@ -304,9 +308,9 @@ type cable_ends = { from_end : FC.out_jack; to_end : FC.in_jack }
 let ends_of_cable (cable : cable) =
   { from_end = cable.from_jack; to_end = cable.to_jack }
 
-(* A passage line keeps its ends as jacks are written, without an answer
-   cable's reviewer (Patchbay_passage.to_yojson), so the ends are compared as
-   written: a reviewed cable still owns the lines it wrote. *)
+(* A passage line keeps its ends as jacks are written, without the reviewer or
+   the judge a cable names (Patchbay_passage.to_yojson), so the ends are compared
+   as written: a reviewed cable still owns the lines it wrote. *)
 let equal_cable_ends (a : cable_ends) (b : cable_ends) =
   FC.equal_module_addr a.from_end.owner b.from_end.owner
   && FC.equal_out_port
@@ -383,21 +387,23 @@ let out_ports_of_fact = function
   | Connector_message _ -> [ FC.Out_connector_message ]
   | Connector_answer _ -> [ FC.Out_connector_answer { review = None } ]
   | Owner_mentioned _ -> [ FC.Out_owner_mention ]
+  | Tool_input _ -> [ FC.Out_tool_input { judge = None } ]
 
-(* [out.all] does not hear a fact of a connector jack or of
-   [out.owner_mention], so what comes from a channel reaches no cable but its
-   own even when someone hands it to the engine. *)
+(* [out.all] does not hear a fact of a connector jack, of [out.owner_mention]
+   or of [out.tool_input], so what comes from a channel and what a call holds
+   reach no cable but their own even when someone hands them to the engine. *)
 let out_port_matches_fact port fact =
   let ports = out_ports_of_fact fact in
-  let on_connector_jack =
+  let followed_by_the_host =
     List.exists
       (fun port ->
-        FC.is_connector_source port || FC.equal_out_port port FC.Out_owner_mention)
+        Option.is_some (FC.path_source_of_port port)
+        || FC.equal_out_port port FC.Out_owner_mention)
       ports
   in
   (* The reviewer or the judge that a cable names is no part of its jack. *)
   List.exists (FC.equal_out_port (FC.port_as_written port)) ports
-  || (FC.equal_out_port port FC.Out_all && not on_connector_jack)
+  || (FC.equal_out_port port FC.Out_all && not followed_by_the_host)
 
 let dedup_addrs addrs =
   let rec loop acc = function
@@ -451,7 +457,7 @@ let heard_fact_class = function
   | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
   | Group_all_idle | Board_post_published | Board_comment_published
   | Board_upvoted | Fusion_settled | Fusion_degraded | Walk_ended _
-  | Connector_message _ | Connector_answer _ | Owner_mentioned _ ->
+  | Connector_message _ | Connector_answer _ | Owner_mentioned _ | Tool_input _ ->
       Patchbay_heard_at_laws.FK_Other
 ;;
 
@@ -469,7 +475,8 @@ let heard_keeper_ref (env : trigger_envelope) =
       | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
       | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _
-      | Connector_message _ | Connector_answer _ | Owner_mentioned _ ->
+      | Connector_message _ | Connector_answer _ | Owner_mentioned _
+      | Tool_input _ ->
           None)
   | FC.Mod_group _ -> (
       match env.fact with
@@ -483,7 +490,7 @@ let heard_keeper_ref (env : trigger_envelope) =
       | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
       | Fusion_settled | Fusion_degraded | Walk_ended _ | Connector_message _
-      | Connector_answer _ | Owner_mentioned _ ->
+      | Connector_answer _ | Owner_mentioned _ | Tool_input _ ->
           None)
   | FC.Mod_goal _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_keeper _
   | FC.Mod_fusion _
@@ -552,7 +559,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Addon_action_completed _ | Schedule_tick _ | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
       | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _
-      | Owner_mentioned _ -> false)
+      | Owner_mentioned _ | Tool_input _ -> false)
   | Filter_channels choice -> (
       match env.fact with
       | Owner_mentioned { channel_id } ->
@@ -564,7 +571,18 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Addon_action_completed _ | Schedule_tick _ | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
       | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _
-      | Connector_message _ | Connector_answer _ -> false)
+      | Connector_message _ | Connector_answer _ | Tool_input _ -> false)
+  | Filter_effects kinds -> (
+      match env.fact with
+      | Tool_input { tool_name = _; does } -> Outside_text_laws.mem_effect kinds does
+      | Tool_called _ | Tool_succeeded _ | Tool_failed _
+      | Turn_closed | Approval _ | Task_submitted | Task_created
+      | Task_transitioned _ | Verification_verdict _
+      | Goal_phase_changed _ | Goal_criterion_reviewed | Addon_output_committed _
+      | Addon_action_completed _ | Schedule_tick _ | Group_all_idle
+      | Board_post_published | Board_comment_published | Board_upvoted
+      | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _
+      | Connector_message _ | Connector_answer _ | Owner_mentioned _ -> false)
   | Filter_verdict expected -> (
       match env.fact with
       | Verification_verdict { verdict = actual; producer = _; flaw_progress = _ } ->
@@ -576,13 +594,15 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Addon_action_completed _ | Schedule_tick _ | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
       | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _
-      | Connector_message _ | Connector_answer _ | Owner_mentioned _ ->
+      | Connector_message _ | Connector_answer _ | Owner_mentioned _
+      | Tool_input _ ->
           false)
   | Filter_tool_name expected -> (
       match env.fact with
       | Tool_called { tool_name }
       | Tool_succeeded { tool_name }
       | Tool_failed { tool_name }
+      | Tool_input { tool_name; does = _ }
       | Approval { tool_name; moment = _ } ->
           String.equal expected tool_name
       | Turn_closed | Task_submitted | Task_created
@@ -617,8 +637,8 @@ type filter_reading =
 let filter_asks_for_goal = function
   | Filter_goal_id _ -> true
   | Filter_has_ref kind -> FC.equal_payload_ref_kind kind FC.Goal_ref
-  | Filter_any | Filter_writers _ | Filter_channels _ | Filter_verdict _
-  | Filter_tool_name _ -> false
+  | Filter_any | Filter_writers _ | Filter_channels _ | Filter_effects _
+  | Filter_verdict _ | Filter_tool_name _ -> false
 
 let read_filter ~goal_links filter env =
   if filter_matches_envelope filter env then Filter_passes
@@ -672,6 +692,8 @@ type validation_error =
   | Incompatible_writer_filter of { cable_id : string }
   | Owner_mention_channels_missing of { cable_id : string }
   | Channels_on_another_jack of { cable_id : string }
+  | Incompatible_effect_filter of { cable_id : string }
+  | Effects_on_another_jack of { cable_id : string }
   | Turnless_cycle of FC.cycle_error
 
 let validation_error_to_string = function
@@ -712,6 +734,15 @@ let validation_error_to_string = function
   | Channels_on_another_jack { cable_id } ->
       Printf.sprintf
         "cable '%s': only a cable from out.owner_mention chooses channels" cable_id
+  | Incompatible_effect_filter { cable_id } ->
+      Printf.sprintf
+        "cable '%s': a cable from out.tool_input takes any or the kinds of call \
+         it names, as when = \"effect:posts_elsewhere,writes_outside\", wakes \
+         with now, and leaves out no actor"
+        cable_id
+  | Effects_on_another_jack { cable_id } ->
+      Printf.sprintf "cable '%s': only a cable from out.tool_input chooses effects"
+        cable_id
   | Turnless_cycle error -> FC.cycle_error_to_string error
 
 let check_unique_non_blank names =
@@ -735,15 +766,18 @@ let validate_utility (utility_id, (spec : utility_spec)) =
   match spec with
   | `Gate _ | `Fusion_seat _ -> []
   | `Switch branches -> (
-      let selects_from_a_channel = function
-        | _, (Filter_writers _ | Filter_channels _) -> true
+      let reads_a_host_path = function
+        | _, (Filter_writers _ | Filter_channels _ | Filter_effects _) -> true
         | _, (Filter_any | Filter_verdict _ | Filter_tool_name _
              | Filter_goal_id _ | Filter_has_ref _) -> false
       in
       match check_unique_non_blank (List.map fst branches) with
-      | Ok () when List.exists selects_from_a_channel branches ->
+      | Ok () when List.exists reads_a_host_path branches ->
           [ Invalid_switch_branches
-              { utility_id; reason = "only channel cables carry a writer or a channel" } ]
+              { utility_id;
+                reason =
+                  "only channel cables carry a writer or a channel, and only a \
+                   cable from out.tool_input an effect" } ]
       | Ok () -> []
       | Error reason -> [ Invalid_switch_branches { utility_id; reason } ])
 
@@ -752,8 +786,8 @@ let validate_filter_refs (cable : cable) =
     match cable.filter with
     | Filter_has_ref kind -> Some kind
     | Filter_goal_id _ -> Some FC.Goal_ref
-    | Filter_any | Filter_writers _ | Filter_channels _ | Filter_verdict _
-    | Filter_tool_name _ -> None
+    | Filter_any | Filter_writers _ | Filter_channels _ | Filter_effects _
+    | Filter_verdict _ | Filter_tool_name _ -> None
   in
   match required with
   | None -> []
@@ -772,14 +806,14 @@ let validate_tool_filter (cable : cable) =
       else
         [ Conflicting_tool_filter { cable_id = cable.id; source_tool; filter_tool } ]
   | ( FC.Mod_tool _,
-      (Filter_any | Filter_writers _ | Filter_channels _ | Filter_verdict _
-      | Filter_goal_id _ | Filter_has_ref _) )
+      (Filter_any | Filter_writers _ | Filter_channels _ | Filter_effects _
+      | Filter_verdict _ | Filter_goal_id _ | Filter_has_ref _) )
   | ( ( FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
       | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
  | FC.Mod_addon _
       | FC.Mod_utility _ | FC.Mod_walk _ ),
-      ( Filter_any | Filter_writers _ | Filter_channels _ | Filter_verdict _
-      | Filter_tool_name _ | Filter_goal_id _
+      ( Filter_any | Filter_writers _ | Filter_channels _ | Filter_effects _
+      | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _
       | Filter_has_ref _ ) ) ->
       []
 
@@ -797,8 +831,9 @@ let validate_connector_cable (cable : cable) =
         channel && List.for_all Outside_text_vocabulary.channel_writer writers
         && Result.is_ok
              (check_unique_non_blank (List.map Outside_text_vocabulary.standing writers))
-    (* {!validate_owner_mention_cable} reads this one. *)
-    | Filter_channels _ -> true
+    (* {!validate_owner_mention_cable} and {!validate_tool_input_cable} read
+       these. *)
+    | Filter_channels _ | Filter_effects _ -> true
     | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _
     | Filter_has_ref _ -> not channel
   in
@@ -816,11 +851,44 @@ let validate_owner_mention_cable (cable : cable) =
       []
   | Filter_channels _ when not from_owner_mention ->
       [ Channels_on_another_jack { cable_id = cable.id } ]
-  | Filter_channels _ | Filter_any | Filter_writers _ | Filter_verdict _
-  | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _ ->
+  | Filter_channels _ | Filter_any | Filter_writers _ | Filter_effects _
+  | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _ ->
       if from_owner_mention then
         [ Owner_mention_channels_missing { cable_id = cable.id } ]
       else []
+
+(* A call waits for its judgment where it was made, so there is no later moment
+   a wake could name. The Keeper is the actor of each of its calls, so a cable
+   that left its actor out would take none. [any] takes every kind of call the
+   Gate asks about. *)
+let validate_tool_input_cable (cable : cable) =
+  let now =
+    FC.equal_wake_mode cable.wake FC.Wake_now && not cable.exclude_actor
+  in
+  let names_kinds kinds =
+    List.for_all Outside_text_laws.askable kinds
+    && Result.is_ok
+         (check_unique_non_blank (List.map Outside_text_vocabulary.effect_name kinds))
+  in
+  let sound =
+    match cable.filter with
+    | Filter_any -> now
+    | Filter_effects kinds -> now && names_kinds kinds
+    | Filter_writers _ | Filter_channels _ | Filter_verdict _ | Filter_tool_name _
+    | Filter_goal_id _ | Filter_has_ref _ ->
+        false
+  in
+  let chooses_effects =
+    match cable.filter with
+    | Filter_effects _ -> true
+    | Filter_any | Filter_writers _ | Filter_channels _ | Filter_verdict _
+    | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _ ->
+        false
+  in
+  if FC.is_tool_source cable.from_jack.port then
+    if sound then [] else [ Incompatible_effect_filter { cable_id = cable.id } ]
+  else if chooses_effects then [ Effects_on_another_jack { cable_id = cable.id } ]
+  else []
 
 let validate_cable ~utilities ~walks (cable : cable) =
   let jack_errors = function
@@ -840,6 +908,7 @@ let validate_cable ~utilities ~walks (cable : cable) =
   @ validate_tool_filter cable
   @ validate_connector_cable cable
   @ validate_owner_mention_cable cable
+  @ validate_tool_input_cable cable
   @ (if FC.equal_wake_mode cable.wake FC.Wake_steer
         && not (FC.allows_steer cable.from_jack cable.to_jack)
      then [Invalid_steer_route cable.id]

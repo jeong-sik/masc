@@ -155,6 +155,13 @@ type trigger_fact =
           D1). Its source is the Keeper, and its id and subject are the
           recorded post's. The host follows the cable for it and routes no
           event. *)
+  | Tool_input of { tool_name : string; does : Outside_text_laws.effect_kind }
+      (** A tool call reached the Gate and has not run (RFC
+          a-patch-chooses-what-sits-in-an-agent-core-hook §2.3). [does] is the
+          kind the host gives the call. Its source is the Keeper, and it holds
+          nothing of the arguments: every reader of the workspace sees the
+          passage record. The host follows the cable for it and routes no
+          event. *)
 
 val schedule_tick_of_fact : trigger_fact -> (string * string) option
 (** [(keeper_name, message)] of a schedule tick; [None] for every other fact. *)
@@ -193,6 +200,10 @@ type cable_filter =
   | Filter_channels of string Connector_laws.channel_choice
       (** The channels an [out.owner_mention] cable takes posts from, by the
           connector's channel id. No other cable takes this filter. *)
+  | Filter_effects of Outside_text_laws.effect_kind list
+      (** The kinds of tool call an [out.tool_input] cable takes, by the names
+          an [[[outside_text]]] rule asks with. No other cable takes this
+          filter. *)
   | Filter_verdict of verdict
   | Filter_tool_name of string
   | Filter_goal_id of string
@@ -253,8 +264,9 @@ val out_ports_of_fact : trigger_fact -> Patchbay_first_class.out_port list
     [Out_goal_criterion_reviewed]. *)
 
 val out_port_matches_fact : Patchbay_first_class.out_port -> trigger_fact -> bool
-(** [Out_all] matches every fact but [Connector_message], [Connector_answer]
-    and [Owner_mentioned], which the host follows itself. Any other port matches the facts whose
+(** [Out_all] matches every fact but [Connector_message], [Connector_answer],
+    [Owner_mentioned] and [Tool_input], which the host follows itself. Any other
+    port matches the facts whose
     {!out_ports_of_fact} name it. [Out_switch_branch _] matches none:
     [Patchbay_engine] forwards a switch branch itself. *)
 
@@ -327,6 +339,12 @@ type validation_error =
           wake other than [now]. *)
   | Channels_on_another_jack of { cable_id : string }
       (** A channel filter on a cable from any jack but [out.owner_mention]. *)
+  | Incompatible_effect_filter of { cable_id : string }
+      (** A cable from [out.tool_input] with a filter other than [any] or a set of
+          effects the Gate asks about, with a wake other than [now], or with
+          [exclude_actor]: the Keeper is the actor of each of its calls. *)
+  | Effects_on_another_jack of { cable_id : string }
+      (** An effect filter on a cable from any jack but [out.tool_input]. *)
   | Turnless_cycle of Patchbay_first_class.cycle_error
 
 val validation_error_to_string : validation_error -> string

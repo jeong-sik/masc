@@ -300,6 +300,10 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
         Patchbay_first_class.Out_connector_answer
           { review = Some (Result.get_ok (Patchbay_first_class.validate_slug "check")) },
         Patchbay_signal.Connector_answer Guest );
+      ( "a tool call that a judge reads",
+        Patchbay_first_class.Out_tool_input
+          { judge = Some (Result.get_ok (Patchbay_first_class.validate_slug "check")) },
+        Patchbay_signal.Tool_input { tool_name = "Execute"; does = Runs_code } );
     ];
   let tool_filter = Patchbay_signal.Filter_tool_name "masc_transition" in
   Alcotest.(check bool)
@@ -793,6 +797,7 @@ let fact_samples : Patchbay_signal.trigger_fact list =
       Connector_message Guest;
       Connector_answer Guest;
       Owner_mentioned { channel_id = "C0123456789" };
+      Tool_input { tool_name = "Execute"; does = Runs_code };
     ]
   @
   let named step rest = Failure_progress_laws.Items (step, rest) in
@@ -840,8 +845,9 @@ let fact_constructor_rank : Patchbay_signal.trigger_fact -> int = function
   | Patchbay_signal.Connector_message _ -> 22
   | Patchbay_signal.Connector_answer _ -> 23
   | Patchbay_signal.Owner_mentioned _ -> 24
+  | Patchbay_signal.Tool_input _ -> 25
 
-let fact_constructor_count = 25
+let fact_constructor_count = 26
 
 let test_every_fact_constructor_has_a_sample () =
   Alcotest.(check (list int))

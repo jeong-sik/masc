@@ -22,7 +22,7 @@ let terminal_of_event (event : S.trigger_envelope) =
   | S.Addon_action_completed _ | S.Schedule_tick _ | S.Group_all_idle
   | S.Board_post_published | S.Board_comment_published | S.Board_upvoted
   | S.Walk_ended _ | S.Check_ended _ | S.Connector_message _ | S.Connector_answer _
-  | S.Owner_mentioned _ ->
+  | S.Owner_mentioned _ | S.Tool_input _ ->
       None
 
 type error = Binding of Binding.error | Fusion_evidence of string

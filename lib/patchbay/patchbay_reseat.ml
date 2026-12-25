@@ -131,8 +131,8 @@ let filter swap = function
       let id, left = goal swap id in
       (Patchbay_signal.Filter_goal_id id, left)
   | ( Patchbay_signal.Filter_any | Patchbay_signal.Filter_writers _
-    | Patchbay_signal.Filter_channels _ | Patchbay_signal.Filter_verdict _
-    | Patchbay_signal.Filter_has_ref _ ) as kept ->
+    | Patchbay_signal.Filter_channels _ | Patchbay_signal.Filter_effects _
+    | Patchbay_signal.Filter_verdict _ | Patchbay_signal.Filter_has_ref _ ) as kept ->
       (kept, false)
 
 let optional swap_one = function

@@ -1075,12 +1075,16 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     in
     let* () = on_guidance_prepared () in
     (* Before the plan is read; see the same note in keeper_codex_runtime.ml.
-       Claude Code keeps a session under the folder it ran in, so the folder
-       enters the digest: a session from another folder is not resumed. *)
+       No tool goes in here: Claude Code reads MASC's tools again each time it
+       starts. A conversation keeps the definitions it has recorded until it is
+       compacted, and the client tells the model which tools came or went, so
+       another list is no reason for a new conversation. Claude Code keeps a
+       session under the folder it ran in, so the folder enters the digest: a
+       session from another folder is not resumed. *)
     let tool_surface_sha256 =
       Session_store.tool_surface_sha256
         ?account_home:(Some (Runtime_official_account.home (Runtime_account_access.account account)))
-        ~native_cwd ~native_posture tools
+        ~native_cwd ~native_posture []
     in
     let* () =
       match official_client_continuation with

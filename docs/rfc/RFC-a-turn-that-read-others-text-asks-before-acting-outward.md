@@ -217,7 +217,7 @@ type standing =
   - 영구 삭제는 이름에 남은 대화를 지우고 Keeper 폴더를 마지막에 지운다. 그래서 기록을 지우는 코드가 따로 없고, 도중에 멈춰도 글쓴이 없는 턴이 남지 않는다.
   - 배경 실행은 시작할 때 요청 기록에 Keeper 고유 ID(`keeper_id`)를 남긴다. 결과를 쓰거나 취소 또는 서버 재시작으로 끝난 실행을 복구할 때 같은 ID를 확인한다. 일반 중지나 대화 교체는 ID를 보존한다. 영구 삭제 뒤 같은 이름으로 다시 만들면 ID가 바뀌므로 이전 명령의 인자와 결과, 답장 채널을 넘기지 않는다. 이미 실행된 명령의 효과는 되돌리지 않는다.
   - 고유 ID가 없으면 배경 실행을 시작하지 않는다. 이전 버전의 요청에 ID가 없으면 이름으로 수신자를 짐작하지 않는다. 이미 그 요청을 기다리던 대화에는 명령과 채널을 뺀 미완료 안내만 남긴다. 삭제된 Keeper에는 이 안내도 남기지 않는다.
-  - 공식 클라이언트의 제공자 세션 id(`lib/keeper/keeper_official_client_session_store.mli:14-17`)는 열쇠가 아니다. 도구 목록이 바뀌거나 복구에 실패하면 새 제공자 세션이 같은 기록을 이어 받아 시작한다.
+  - 공식 클라이언트의 제공자 세션 id(`lib/keeper/keeper_official_client_session_store.mli:14-17`)는 열쇠가 아니다. Codex·ACP 에서 도구 목록이 바뀌거나, 복구에 실패하면 새 제공자 세션이 같은 기록을 이어 받아 시작한다.
   - 개인 Keeper 의 미리보기 대화(`masc_my_keeper_turn`)는 masc 도구를 부르지 않아 기록이 없다. 그 길이 엔진으로 옮겨 가면(RFC a-persons-keeper-runs-on-the-engine) 엔진 Keeper 의 이름을 쓴다.
   - 세션이 없는 입력(패치 walk, fork 스냅숏, 완료 검토, `Keeper_request_source.sessionless`)은 trace 도 폴더도 없다. 그 턴의 기록은 턴 안에서만 산다.
   - agent_core checkpoint 에는 세션 단위 칸이 없다(`packages/agent_core/lib/checkpoint.mli:17-24`). 메시지 메타데이터는 메시지와 함께 지워진다.

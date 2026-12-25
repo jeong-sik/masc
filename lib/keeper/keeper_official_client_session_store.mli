@@ -238,17 +238,20 @@ val path : base_path:string -> keeper_name:string -> (string, string) result
 
 val tool_surface_sha256 :
   ?account_home:string -> ?account_revision:string -> ?native_cwd:string -> native_posture:Runtime_native_tools.posture -> Agent_core.Tool.t list -> string
-(** Stable digest of the exact typed dynamic-tool surface, the keeper's
-    native-tool posture, and official-client context-message schema. Tool
-    order, parameter order, and JSON object field order do not affect the
-    digest; tool semantics, posture, and history framing do. A framing or
-    posture change therefore starts a fresh provider conversation instead of
-    resuming a session that cannot receive the new surface. A selected account
-    home also enters the digest, so changing it never resumes another home's
-    vendor session. An opaque account import revision also prevents reuse after
-    the selected account signs in again; no credential digest is persisted.
-    A client that keeps its sessions under the folder it ran in passes that
-    folder as [native_cwd], so a session from another folder is not resumed. *)
+(** Stable digest of what a client's conversation is bound to: the tools given
+    here, the keeper's native-tool posture, and the official-client
+    context-message schema. A client whose conversation may keep the tool list
+    of its first request gives the tools it offers: Codex does keep it, and the
+    ACP hosts are not known to read a changed one. Claude Code reads the list
+    again at each start and gives none. Tool order, parameter order, and JSON
+    object field order do not affect the digest; tool semantics, posture, and
+    history framing do, and a change there starts a fresh provider
+    conversation. A selected account home also enters the digest, so changing
+    it never resumes another home's vendor session. An opaque account import
+    revision also prevents reuse after the selected account signs in again; no
+    credential digest is persisted. A client that keeps its sessions under the
+    folder it ran in passes that folder as [native_cwd], so a session from
+    another folder is not resumed. *)
 
 type read_failure = { path : string; detail : string }
 

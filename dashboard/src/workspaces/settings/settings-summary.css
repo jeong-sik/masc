@@ -62,8 +62,17 @@
 :where(:root:has(.ap-shell[data-mobile="true"])) {
   .set-home-open {
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 0;
+    gap: 0 var(--sp-3);
     min-height: var(--mobile-touch-target-min);
+  }
+
+  /* What a page holds goes under its name. Beside it, the words left the name one letter of room. */
+  .set-home-open > span {
+    grid-area: 2 / 1;
+  }
+
+  .set-home-open > svg {
+    grid-area: 1 / 2 / span 2;
   }
 
   .set-home-page > .set-change-cards {

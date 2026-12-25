@@ -426,6 +426,7 @@
 
 .set-save-bar-actions {
   display: flex;
+  margin-left: auto;
   gap: var(--sp-2);
 }
 

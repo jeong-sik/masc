@@ -406,6 +406,7 @@
 
 .set-nav-btn {
   display: flex;
+  word-break: keep-all;
   overflow-wrap: anywhere;
   justify-content: space-between;
   align-items: center;
@@ -436,6 +437,8 @@
 }
 
 .set-nav-count {
+  flex: none;
+  white-space: nowrap;
   font-size: var(--fs-11);
   color: var(--warn-fg);
 }

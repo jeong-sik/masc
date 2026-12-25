@@ -8161,7 +8161,6 @@ type SetupAccountNotRead {
 
 type SetupAccountRead {
   email: String!
-  plan: [String!]!
 }
 
 union SetupAccountState = SetupAccountNotRead | SetupAccountRead

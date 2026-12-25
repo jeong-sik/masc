@@ -66,7 +66,7 @@ let account_of config (service : Services.t) entry =
       , Option.map (fun (known : Runtime_schema.provider) -> known.id) known )
 ;;
 
-let signed_in logins service source account ({ email; login; plan = _ } : Email.account) =
+let signed_in logins service source account ({ email; login } : Email.account) =
   let is_another other = not (Option.equal String.equal account (Some other)) in
   ( login
   , { service

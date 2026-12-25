@@ -1042,13 +1042,13 @@ let get_default_runtime_id () =
 ;;
 
 let called_by_jobs (config : Runtime_schema.config) =
-  let runtimes, _ = partition_bindings config config.bindings in
+  let runtimes, dropped = partition_bindings config config.bindings in
   (* A job goes past an account at fault whether or not anything calls it. *)
   let at_fault =
     Runtime_config_load.runtime_ids_of_accounts (Runtime_account_admission.faults config runtimes) runtimes
   in
   let (passed : Runtime_order_admission.passed) =
-    Runtime_order_admission.pass_over config runtimes
+    Runtime_order_admission.pass_over ~dropped config runtimes
     |> Result.value ~default:(Runtime_order_admission.nothing_passed config runtimes)
   in
   let called =

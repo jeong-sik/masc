@@ -918,6 +918,88 @@ let test_a_step_waits_for_the_account_that_takes_its_level () =
     | Error detail -> failf "its account could not be turned off: %s" detail)
 ;;
 
+(* An account that is on and of which no call can be made: the catalog has a row
+   for it, so a [kind] beside that is refused. A file comes to this without a
+   change of its own when a newer catalog brings the row. *)
+let miswritten =
+  account
+    "cloud"
+    "openai-compatible-http"
+    "https://cloud.invalid/v1"
+    ~lines:"kind = \"openai_compat\"\n"
+;;
+
+let hosted = {|service = "cloud", model = "hosted"|}
+let hosted_by_both = hosted ^ {|, accounts = ["cloud", "cloud-two"]|}
+
+let test_a_server_comes_up_past_an_account_nobody_can_call () =
+  with_file (fun ~path ~write ->
+    let come_up text =
+      write text;
+      Runtime.init_default_degraded_report ~config_path:path
+    in
+    let walks label candidates text =
+      match come_up text with
+      | Error error -> failf "%s: the server did not come up: %s" label error
+      | Ok () ->
+        (match Runtime.resolve_assignment "main" with
+         | `Lane lane -> check (list string) label candidates (Runtime_lane.ordered_candidates lane)
+         | `Missing -> failf "%s: the order is gone" label);
+        check
+          (list string)
+          (label ^ ", and the server can say of which step")
+          [ step_path 1 "" ]
+          (passed_over ())
+    in
+    walks "the next step answers" [ "codex-one.short" ] (config [ hosted; short ] ^ miswritten);
+    walks
+      "the other account of the step answers"
+      [ "cloud-two.hosted"; "codex-one.short" ]
+      (config [ hosted_by_both; short ] ^ miswritten ^ native);
+    match come_up (config [ hosted ] ^ miswritten) with
+    | Ok () -> fail "an order with nobody to answer came up"
+    | Error error ->
+      check bool ("the refusal names the step: " ^ error) true
+        (String_util.contains_substring error (step_path 1 ": ")))
+;;
+
+let test_a_save_answers_for_the_accounts_it_calls () =
+  with_file (fun ~path ~write ->
+    let save ~from text =
+      write from;
+      Runtime_config_commit.validate_config_text ~runtime_config_path:path text
+    in
+    let saved label ~from text =
+      match save ~from text with
+      | Ok () -> ()
+      | Error detail -> failf "%s: %s" label detail
+    in
+    let refused label ~from text =
+      match save ~from text with
+      | Ok () -> failf "%s was saved" label
+      | Error detail ->
+        check bool (label ^ " is named: " ^ detail) true
+          (String_util.contains_substring detail (step_path 1 ": "))
+    in
+    let cap = "max-context = 200000\n" in
+    saved
+      "a cap, beside a step whose account nobody can call"
+      ~from:(config [ hosted; short ] ^ miswritten)
+      (config ~runtime:cap [ hosted; short ] ^ miswritten);
+    saved
+      "a cap, beside a step that its other account answers"
+      ~from:(config [ hosted_by_both; short ] ^ miswritten ^ native)
+      (config ~runtime:cap [ hosted_by_both; short ] ^ miswritten ^ native);
+    refused
+      "a new step of such an account"
+      ~from:(config [ short ] ^ miswritten)
+      (config [ hosted; short ] ^ miswritten);
+    refused
+      "a change that stops an account which answered"
+      ~from:(config [ hosted_by_both; short ] ^ shared ^ native)
+      (config [ hosted_by_both; short ] ^ miswritten ^ native))
+;;
+
 (* What answered goes on answering, or the save says so. A step beside it that
    nobody answered yet does not take the blame. *)
 let test_a_save_stops_nobody_who_answered () =
@@ -1338,6 +1420,12 @@ let () =
         ; case
             "a step waits for the account that takes its level"
             test_a_step_waits_for_the_account_that_takes_its_level
+        ; case
+            "a server comes up past an account nobody can call"
+            test_a_server_comes_up_past_an_account_nobody_can_call
+        ; case
+            "a save answers for the accounts it calls"
+            test_a_save_answers_for_the_accounts_it_calls
         ; case
             "a step that did not run keeps no change out"
             test_a_step_that_did_not_run_keeps_no_change_out

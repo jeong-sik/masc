@@ -267,13 +267,13 @@ let load_list_error content =
 let test_assignment_materialize_failure_surfaces_reason () =
   let msg = load_list_error runtime_config_messages_http_assignment in
   Alcotest.(check bool)
-    "error names the assignment target binding"
+    "error names the step of the order"
     true
-    (string_contains msg "local.kimi-for-coding");
+    (string_contains msg "runtime.orders.coding.steps.1: ");
   Alcotest.(check bool)
-    "error states the binding was defined but not materialized"
+    "error names the account that cannot be called"
     true
-    (string_contains msg "could not be materialized as a runtime");
+    (string_contains msg "account \"local\"");
   Alcotest.(check bool)
     "error names the unmapped protocol (messages-http)"
     true

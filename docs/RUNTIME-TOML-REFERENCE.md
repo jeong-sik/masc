@@ -1071,12 +1071,8 @@ finds no file writes the one MASC ships with and starts on that.
 | --- | --- |
 | a top-level table, or a table or a key of `[runtime]`, that nothing reads | the message says where an account, a model that answers and a model no catalog describes are written |
 | an unknown key in a table of §2 to §6 | only declared names are accepted |
-| `kind` on a catalogued account | the catalog row owns that fact |
-| `kind` on `ollama-http`/`gemini-http`/`vertex-gemini` | the protocol already fixes the dialect |
 | `kind` on an official client | it speaks no HTTP dialect |
-| `messages-http` with neither a catalog row nor a `kind` | nothing says which dialect it speaks |
 | `catalog-provider` naming no catalog row, beside the account's own catalog row id, spelling a row alias, or beside `kind` | `Catalog_provider_refused` (`Names_no_row`, `Beside_own_row`, `Names_alias`, `Beside_kind`): the row must be named unambiguously (§2); checked for an account that is on and that a step calls |
-| credentials on `codex-app-server` or `vertex-gemini`; `env`/`inline` credentials on `claude-code` or `acp` | the client or Google's default credentials own the login (§2) |
 | missing or unknown `driver` on `acp`; ACP-exclusive keys (`driver`, `args`, `strip-env`, `skills-dirs`, `mode`, `contributor-mode`) on another protocol | ACP options belong exclusively to `protocol = "acp"` |
 | `account-home` outside `claude-code`/`codex-app-server` | the key belongs only to Claude Code and Codex |
 | `healthcheck.path` not starting with `/` | must be absolute |
@@ -1115,12 +1111,16 @@ finds no file writes the one MASC ships with and starts on that.
 | a Fusion seat that names no order of the file | each run of that preset would fail there |
 | an HTTP account without `exact-body-timeout-s` in a step of a job | nothing bounds the request (`Missing_deadline`, #36979, #38573) |
 | a call to an account whose `credentials` name a file that is missing, relative, open to others, or no raw key | nothing could call the account (§2) |
+| a call to a catalogued account with a `kind` | the catalog row owns that fact |
+| a call to an `ollama-http`, `gemini-http` or `vertex-gemini` account with a `kind` | the protocol already fixes the dialect |
+| a call to a `messages-http` account with neither a catalog row nor a `kind` | nothing says which dialect it speaks |
+| a call to a `codex-app-server` or `vertex-gemini` account with `credentials`, or to a `claude-code` or `acp` account with `env`/`inline` ones | the client or Google's default credentials own the login (§2) |
 
 What the file had before the change does not stop it. Such a step can be in a file that
 was edited by hand, or come to that under the catalog of a newer build. A server that
-starts on one logs it, goes past it and lists it in `steps_passed_over` of `/health`. An
-order that has no other step refuses the file; a job or a media seat is unavailable by
-itself.
+starts on one logs it, goes past it and lists it in `steps_passed_over` of `/health`. Of
+a step that another of its accounts answers, it goes past the one account. An order that
+has no other step refuses the file; a job or a media seat is unavailable by itself.
 
 **At a call**
 

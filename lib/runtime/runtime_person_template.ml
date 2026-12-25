@@ -52,6 +52,7 @@ let words_of_fault (step : Schema.order_step) (fault : Runtime_config_error.step
       (Runtime_service.name step.service)
       floor
   | Request_refused (_ : string) -> thinking_refused step.service step.model
+  | Account_unbuildable { account = _; reason } -> reason
   | Unfit
       ( Answer_form_unstated (_ : string list)
       | Service_does_no_jobs

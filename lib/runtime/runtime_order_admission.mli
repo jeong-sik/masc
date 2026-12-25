@@ -6,11 +6,17 @@
     any other. A job that is on also needs an account that is on for one of its
     steps.
 
-    [runtimes] are the ones that are on. A step whose service has no account yet
-    is still judged on its service, its window and the levels an account of it
-    would take ({!Runtime_model_thinking}); one with a level is refused where no
-    account has a request for its model. Whether the rest of its request can go
-    out is known once an account makes one. *)
+    [runtimes] are the ones that are on, and [dropped] the bindings that came to
+    none: {!Runtime_instance.partition_bindings} gives both. An account that is on
+    and of which no call can be made ([Execution_unbuildable]) is a fault of the
+    step that calls it. It is one of the whole step where no other account
+    answers, and of the account alone where another does.
+
+    A step whose service has no account yet is still judged on its service, its
+    window and the levels an account of it would take ({!Runtime_model_thinking});
+    one with a level is refused where no account has a request for its model.
+    Whether the rest of its request can go out is known once an account makes
+    one. *)
 
 type judgement
 (** Whether each step of a file answers where it stands, which jobs are on with
@@ -24,9 +30,14 @@ val under_names : (string * string) list -> judgement -> judgement
     order it keeps, with its name before and after. An order that is not listed
     is gone, and its steps with it. *)
 
-val judge : Runtime_schema.config -> Runtime_instance.t list -> judgement
+val judge :
+  dropped:(string * Runtime_config_error.drop_reason) list ->
+  Runtime_schema.config ->
+  Runtime_instance.t list ->
+  judgement
 
 val check :
+  dropped:(string * Runtime_config_error.drop_reason) list ->
   Runtime_schema.config ->
   Runtime_instance.t list ->
   (unit, Runtime_config_error.order_refusal list) result
@@ -78,6 +89,7 @@ type passed =
 val nothing_passed : Runtime_schema.config -> Runtime_instance.t list -> passed
 
 val pass_over :
+  dropped:(string * Runtime_config_error.drop_reason) list ->
   Runtime_schema.config ->
   Runtime_instance.t list ->
   (passed, (string * Runtime_config_error.order_refusal list) list) result
@@ -98,6 +110,7 @@ val stop_refusals : stop -> Runtime_config_error.order_refusal list
 
 val check_change :
   on_disk:(unit -> judgement) ->
+  dropped:(string * Runtime_config_error.drop_reason) list ->
   Runtime_schema.config ->
   Runtime_instance.t list ->
   (passed, stop) result
@@ -109,5 +122,7 @@ val check_change :
     with it: a window somebody states now, or an account that is turned on, may
     be all that kept the rest from being seen. A step that was silent because the
     one before it asks the same did not wait: it is broken when that question has
-    no answer left there. [on_disk] calls the orders by the names they have in
-    the new file ({!under_names}). A copy is a step more. *)
+    no answer left there. An account that cannot be called for a step is refused
+    too, unless the step went without it on disk. [on_disk] calls the orders by
+    the names they have in the new file ({!under_names}). A copy is a step
+    more. *)

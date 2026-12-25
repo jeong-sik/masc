@@ -284,6 +284,7 @@ let answer_of ~now readings ~walk positions =
   , resumes_at )
 ;;
 
+(* A step that goes on without one of its accounts is not refused. *)
 let refusal_in refusals ~place ~step =
   List.find_map
     (fun (refusal : Runtime_config_error.order_refusal) ->
@@ -291,7 +292,10 @@ let refusal_in refusals ~place ~step =
        | Step_refused { place = refused; index; step = _; fault = _ }
          when Runtime_schema.equal_step_place refused place && Int.equal index step ->
          Some (Runtime_config_error.error_of_order_refusal refusal).message
-       | Step_refused _ | Job_unanswered _ | Service_table_unknown _ -> None)
+       | Step_refused _
+       | Account_of_step_refused _
+       | Job_unanswered _
+       | Service_table_unknown _ -> None)
     refusals
 ;;
 

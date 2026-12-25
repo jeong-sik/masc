@@ -465,11 +465,21 @@ let fault_fields : Runtime_config_error.step_fault -> string * json_fields = fun
   | Window_below_client_floor { window; floor } ->
     "window_too_small", [ "window", whole window; "floor", whole floor ]
   | Request_refused detail -> "request_refused", [ "detail", text detail ]
+  | Account_unbuildable { account; reason } ->
+    "request_refused", [ "detail", text (Runtime_config_error.cannot_be_called ~account reason) ]
   | Unfit (Answer_form_unstated keys) -> "answer_form_unstated", [ "keys", texts keys ]
   | Unfit Service_does_no_jobs -> "service_does_no_jobs", []
   | Unfit (Cannot_judge detail) -> "cannot_judge", [ "detail", text detail ]
   | Unfit Reads_no_images -> "reads_no_images", []
   | Unfit Makes_no_images -> "makes_no_images", []
+;;
+
+let step_fields place index (step : Schema.order_step) fault =
+  let code, fields = fault_fields fault in
+  ( code
+  , place_fields place ~step:(Some index)
+    @ [ "service", service_json step.service; "model", text step.model ]
+    @ fields )
 ;;
 
 let refusal_fields : refusal -> string * json_fields = function
@@ -502,11 +512,9 @@ let refusal_fields : refusal -> string * json_fields = function
   | Step_at_fault (Job_unanswered { owner; waiting = _ }) ->
     "nobody_answers", place_fields (Schema.Job owner) ~step:None
   | Step_at_fault (Step_refused { place; index; step; fault }) ->
-    let code, fields = fault_fields fault in
-    ( code
-    , place_fields place ~step:(Some index)
-      @ [ "service", service_json step.service; "model", text step.model ]
-      @ fields )
+    step_fields place index step fault
+  | Step_at_fault (Account_of_step_refused { place; index; step; account; reason }) ->
+    step_fields place index step (Account_unbuildable { account; reason })
   | Invalid { path; message } -> "invalid", [ "path", text path; "message", text message ]
 ;;
 

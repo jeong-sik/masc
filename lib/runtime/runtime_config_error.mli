@@ -21,9 +21,10 @@ type drop_reason =
           case instead of matching the rendered text: [Provider_not_declared]
           is a dangling reference (an operator typo, fatal at
           {!Runtime_config_load.load_list}), while a disabled provider is a choice the
-          operator wrote down and [Execution_unbuildable] is an adapter
-          capability limit — both non-fatal. [Passed_over] is a step that a save
-          refuses and a server that comes up goes past. [Account_unread] is a
+          operator wrote down. [Execution_unbuildable] is an account that the
+          adapter makes no call of for this step, as {!Runtime_order_admission}
+          says: a save refuses it and a server that comes up goes past it.
+          [Passed_over] is a step of which the same holds. [Account_unread] is a
           binding of an account nothing can call that the table can do without
           ({!Runtime_account_admission.left_out}). *)
 
@@ -128,6 +129,12 @@ type step_fault =
   | Request_refused of string
       (** Why no request can carry the thinking the step states, and the key
           that would let it. *)
+  | Account_unbuildable of
+      { account : string
+      ; reason : string  (** {!Execution_unbuildable}. *)
+      }
+      (** This account cannot be called for the step, and no other account
+          answers it. *)
   | Unfit of unfit
       (** The step could answer a Keeper, and does not do the work of the place
           it stands in. *)
@@ -146,6 +153,19 @@ type order_refusal =
       ; step : Runtime_schema.order_step
       ; fault : step_fault
       }
+  | Account_of_step_refused of
+      { place : Runtime_schema.step_place
+      ; index : int
+      ; step : Runtime_schema.order_step
+      ; account : string
+      ; reason : string
+      }
+      (** {!Account_unbuildable} of a step that another of its accounts answers:
+          a server that comes up goes past the account and not the step. *)
+
+val cannot_be_called : account:string -> string -> string
+(** What a person reads of an account that cannot be called for a step, with the
+    reason. *)
 
 val error_of_order_refusal : order_refusal -> Runtime_toml.parse_error
 (** The refusal at the key to repair. *)

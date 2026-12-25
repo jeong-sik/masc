@@ -429,8 +429,8 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
   return html`
     <div className="set-inspector">
       ${folderCard}
-      <section className="set-card-b set-inspector storage-panel" aria-label="연결할 수 있는 곳" data-testid="storage-places">
-        <h2>연결할 수 있는 곳</h2>
+      <section className="set-card-b set-inspector storage-panel" aria-label="폴더 더 연결하기" data-testid="storage-places">
+        <h2>폴더 더 연결하기</h2>
         ${/* The place a press was made in can be gone from the list by the time its answer is in. */
           receipt !== null && receipt.at !== FOLDER_LIST && receipt.at !== S3_PLACE
             && !presets.some(preset => preset.presetId === receipt.at) && receiptAt(receipt.at)}

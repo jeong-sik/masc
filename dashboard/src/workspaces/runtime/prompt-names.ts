@@ -32,7 +32,7 @@ const GROUPS: readonly PromptGroupSpec[] = [
   {
     title: { ko: '때에 따라 받는 글', en: 'Some turns' },
     prompts: [
-      ['keeper.codex.native_read', 'Codex로 일할 때', '내장 도구를 읽기만 하게 둔 Keeper가 파일은 MASC의 Write와 Edit로 고치게 합니다.'],
+      ['keeper.codex.native_read', 'Codex로 일할 때', 'Codex의 도구로는 읽기만 하는 Keeper에게, 파일은 MASC의 Write와 Edit로 고치라고 알려 줍니다.'],
       ['keeper.antigravity.native_none', 'Antigravity로 일할 때', '내장 도구를 끈 Keeper가 MASC 도구를 쓰게 합니다.'],
       ['keeper.official_client.resume', '끊긴 일을 이어 할 때', '이미 끝낸 것은 되풀이하지 않고 남은 일만 하게 합니다.'],
       ['keeper.fork', '일을 잠시 나누어 맡을 때', '나누어 맡은 한 가지만 하고 결과를 돌려주게 합니다.'],

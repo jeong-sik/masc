@@ -277,11 +277,14 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       if (draft === undefined || draft.op === 'invalid_number') return field.current_value
       return draft.op === 'remove' ? field.default_value : draft.value
     }
+    const switchOff = (field: ConfigField): string | null => {
+      const governing = byKey.get(switchOf(field) ?? '')
+      if (governing === undefined) return null
+      return isOff(valueNow(governing)) ? governing.full_key : switchOff(governing)
+    }
     return new Map([...byKey.values()].flatMap((field): [string, string][] => {
-      const key = switchOf(field)
-      const governing = key === null ? undefined : byKey.get(key)
-      return governing && isOff(valueNow(governing)) && !(field.full_key in staged) && field.full_key !== linked
-        ? [[field.full_key, governing.full_key]] : []
+      const off = field.full_key in staged || field.full_key === linked ? null : switchOff(field)
+      return off === null ? [] : [[field.full_key, off]]
     }))
   }, [activePage, staged, linked])
   const shownSections = useMemo<readonly (SettingsSection & { readonly key: string })[]>(() => {
@@ -340,7 +343,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     if (section) setToggled((prev) => ({ ...prev, [`${id}/${section.id}`]: true }))
   }
 
-  const focusInvalid = (key: string) => {
+  const goToField = (key: string) => {
     const current = document.getElementById(fieldId(key))
     if (current) current.focus()
     else {
@@ -650,6 +653,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             copied=${copiedKey === field.full_key}
             saving=${busy === 'apply'}
             fieldOf=${fieldOf}
+            onGoTo=${goToField}
             wakes=${effectiveSearchQuery === '' ? [...sleeping.values()].filter((key) => key === field.full_key).length : 0}
             onCopyKey=${(fullKey: string) => void copyConfigKey(fullKey)}
             onChange=${stageFieldChange}
@@ -783,7 +787,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         <div className="set-full set-invalid-fields">
           <span>숫자 입력을 확인하세요.</span>
           ${invalidFields.map((field) => html`
-            <button className="btn-ghost" key=${field.full_key} type="button" onClick=${() => focusInvalid(field.full_key)}>
+            <button className="btn-ghost" key=${field.full_key} type="button" onClick=${() => goToField(field.full_key)}>
               ${field.label || field.key} (${field.full_key}) 수정
             </button>
           `)}

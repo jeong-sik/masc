@@ -11,10 +11,11 @@ const SWITCH_OF: Readonly<Record<string, string>> = {
   otel: 'otel.enabled',
   process_memory_log: 'process_memory_log.enabled',
   typesafeai: 'typesafeai.enabled',
+  'typesafeai.board_attention_confidence_floor': 'typesafeai.board_attention',
   wire_capture: 'wire_capture.enabled',
 }
 
-/** The switch that governs the field: its own, or the one of the nearest table above it. */
+/** The switch that governs the field: its own, or the one of the nearest table above it. A switch can have one too. */
 export function switchOf(field: Pick<ConfigFieldSpec, 'full_key' | 'table'>): string | null {
   let name = field.full_key
   while (name !== '') {

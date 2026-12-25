@@ -203,6 +203,12 @@
   white-space: normal;
 }
 
+.kp-config-connections .kp-roster-sub a {
+  color: var(--info-fg);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
 .kp-secret-list {
   display: flex;
   flex-direction: column;

@@ -746,8 +746,8 @@ describe('workspaces/settings', () => {
     const row = () => container.querySelector('[data-field-key="web_search.provider_order"]')!
     await vi.waitFor(() => expect(row()).not.toBeNull())
     const services = () => [...row().querySelectorAll<HTMLElement>('[data-service]')].map((item) => item.dataset.service)
-    const buttons = (name: string) => [...row().querySelectorAll<HTMLButtonElement>(`[data-service="${name}"] button`)]
-    const add = (name: string) => row().querySelector<HTMLButtonElement>(`[data-off="${name}"] button`)!
+    const buttons = (name: string) => [...row().querySelectorAll<HTMLButtonElement>(`[data-service="${name}"] .set-order-buttons button`)]
+    const add = (name: string) => row().querySelector<HTMLButtonElement>(`[data-off="${name}"] .set-order-buttons button`)!
     const lacks = (name: string) => row().querySelector(`[data-service="${name}"] .set-order-lack`) !== null
     const preview = async () => {
       const button = () => container.querySelector<HTMLButtonElement>('[data-testid="settings-save-bar"] button[aria-expanded]')!
@@ -764,6 +764,8 @@ describe('workspaces/settings', () => {
     expect(document.activeElement).toBe(buttons('exa')[0])
     // Its key is set, but no address is.
     expect([lacks('searxng'), lacks('exa')]).toEqual([false, true])
+    fireEvent.click(row().querySelector('[data-service="exa"] .set-order-words button')!)
+    expect(document.activeElement).toBe(container.querySelector('[data-field-key="web_search.exa_url"] input'))
     fireEvent.click(buttons('exa')[0]!)
     expect(services()).toEqual(['searxng', 'exa', 'own-service'])
     expect(document.activeElement).toBe(buttons('exa')[0])

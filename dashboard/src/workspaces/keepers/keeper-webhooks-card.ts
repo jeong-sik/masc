@@ -246,9 +246,9 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
 
       ${state === 'ready' && connections.length === 0 && html`
         <p className="kp-roster-sub kp-wrap-text" data-testid="keeper-webhooks-empty">
-          이 Keeper가 서명 키를 가진 웹훅이 없습니다.
+          이 Keeper의 키를 쓰는 웹훅이 아직 없습니다.
           ${showQuickConnect
-            ? html` 워크스페이스 키로 이은 웹훅은 <a href=${`#${patchbayTriggersPath('webhooks')}`}>웹훅 목록</a>에 있습니다.`
+            ? html` 나머지 웹훅은 <a href=${`#${patchbayTriggersPath('webhooks')}`}>웹훅 목록</a>에 있습니다.`
             : ' 관리자가 만들면 여기서 키를 승인합니다.'}
         </p>
       `}

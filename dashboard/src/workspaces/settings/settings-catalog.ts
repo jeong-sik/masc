@@ -55,7 +55,7 @@ export const SETTINGS_PAGES = [
     about: { ko: 'Keeper가 웹에서 찾을 때 쓰는 서비스를 정합니다.', en: 'Choose the service Keepers search the web with.' },
     sections: [
       { id: 'service', title: { ko: '서비스', en: 'Services' }, note: {
-        ko: '키는 서버를 켜는 셸에 아래 이름의 환경변수로 넣고 `masc restart`로 다시 시작합니다.',
+        ko: '키는 이 화면에서 넣지 않습니다. 서버를 켜는 셸에 아래 이름의 환경변수로 넣고 `masc restart`로 다시 시작합니다.',
         en: 'Set each key as the environment variable named below, in the shell that runs `masc restart`.',
       }, holds: ['web_search.provider_order', 'web_search.searxng_url', 'BRAVE_SEARCH_API_KEY', 'TAVILY_API_KEY', 'EXA_API_KEY', 'OLLAMA_API_KEY', 'ZAI_API_KEY'] },
       { id: 'time', title: { ko: '시간', en: 'Time' }, holds: ['web_search.timeout_sec', 'web_search.cache_ttl_sec'] },
@@ -102,8 +102,7 @@ export const SETTINGS_PAGES = [
     title: { ko: '판단 맡기기 (TypeSafe AI)', en: 'Outside decisions (TypeSafe AI)' },
     about: { ko: '새 글을 볼 Keeper 고르기 같은 판단을 외부 서비스 TypeSafe AI에 맡길지 정합니다.', en: 'Choose which decisions, such as who sees a new post, go to TypeSafe AI, an outside service.' },
     sections: [
-      { id: 'service', title: { ko: '서비스', en: 'Service' }, holds: ['typesafeai.enabled', 'typesafeai.excluded_keepers'] },
-      { id: 'servers', title: { ko: '서버와 키', en: 'Servers and keys' }, holds: ['typesafeai.destinations'] },
+      { id: 'service', title: { ko: '서비스', en: 'Service' }, holds: ['typesafeai.enabled', 'typesafeai.destinations', 'typesafeai.excluded_keepers'] },
       { id: 'questions', title: { ko: '맡기는 판단', en: 'What it decides' }, holds: ['typesafeai.board_attention', 'typesafeai.board_attention_confidence_floor', 'typesafeai'] },
     ],
   },
@@ -125,8 +124,8 @@ export const SETTINGS_PAGES = [
     about: { ko: 'Keeper가 일하는 실행 환경의 크기와 격리를 정합니다.', en: 'Set the size and isolation of the environment a Keeper works in.' },
     sections: [
       { id: 'microvm', title: { ko: 'microVM에서 일하는 Keeper', en: 'Keepers in a microVM' }, note: {
-        ko: 'microVM과 Docker 가운데 어디서 일할지는 Keeper마다 그 Keeper 설정의 「샌드박스 · 도구」에서 고릅니다.',
-        en: 'The settings of each Keeper choose between a microVM and Docker.',
+        ko: 'microVM은 Keeper마다 하나씩 띄우는 작은 가상 컴퓨터입니다. 크기는 모두 Keeper 하나의 몫입니다. microVM과 Docker 가운데 어디서 일할지는 그 Keeper의 설정에서 고릅니다.',
+        en: 'A microVM is a small virtual computer, one for each Keeper, and every size here is for one Keeper. The settings of each Keeper choose between a microVM and Docker.',
       }, holds: ['sandbox.microvm_memory', 'sandbox.microvm_cpus', 'sandbox.microvm_work_volume_size', 'sandbox.microvm_build_volume_size', 'sandbox.microvm_dns', 'sandbox.microvm_remove_timeout_sec'] },
       { id: 'container', title: { ko: 'Docker 컨테이너에서 일하는 Keeper', en: 'Keepers in a Docker container' }, holds: ['sandbox.memory', 'sandbox.tmpfs_size', 'sandbox.pids_limit', 'sandbox.nofile_limit'] },
       { id: 'isolation', title: { ko: '격리와 시작 전 확인', en: 'Isolation and checks before start' }, holds: ['sandbox.preflight_enabled', 'sandbox.require_rootless', 'sandbox.require_userns', 'sandbox.seccomp_profile'] },

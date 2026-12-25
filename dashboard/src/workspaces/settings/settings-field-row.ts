@@ -63,6 +63,8 @@ interface FieldRowProps {
   readonly saving: boolean
   /** Another setting of this page's schema, by its key. */
   readonly fieldOf: (fullKey: string) => ConfigField | undefined
+  /** Opens the section that holds another setting and puts the focus on it. */
+  readonly onGoTo: (fullKey: string) => void
   /** How many settings the page leaves out until this one is on. */
   readonly wakes: number
   readonly onCopyKey: (fullKey: string) => void
@@ -81,7 +83,7 @@ export function revertButtonId(fieldId: string): string {
  *  means in a picture under the line once a person starts on it, and keeps the picture, so no control moves
  *  away from under a press. */
 export function SettingsFieldRow({
-  id, field, draft, showKey, reloadOnHeading, copied, saving, fieldOf, wakes, onCopyKey, onChange, onTypedNumber, onRevert,
+  id, field, draft, showKey, reloadOnHeading, copied, saving, fieldOf, onGoTo, wakes, onCopyKey, onChange, onTypedNumber, onRevert,
 }: FieldRowProps) {
   const [pictured, setPictured] = useState(false)
   const title = field.label || field.key
@@ -207,7 +209,7 @@ export function SettingsFieldRow({
       case 'string':
         if (isSearchOrder) {
           return html`
-            <${SearchOrder} names=${isRemoved ? [] : searchOrderNames(display)} control=${control} disabled=${disabled} fieldOf=${fieldOf}
+            <${SearchOrder} names=${isRemoved ? [] : searchOrderNames(display)} control=${control} disabled=${disabled} fieldOf=${fieldOf} onGoTo=${onGoTo}
               onOrder=${(names: readonly string[]) => {
                 if (names.length > 0) onChange(field, names.join(','))
                 else if (isOwnValue(field)) onChange(field, null, true)

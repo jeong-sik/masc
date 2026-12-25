@@ -525,6 +525,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   return html`
     <div className="kp-scroll-pane" data-keeper-tab="config">
       ${!connections && html`
+      ${!adminLocked && html`<${KeeperOrderCard} key=${`order-${keeperName}`} keeperName=${keeperName} />`}
       <section className="kp-card kp-config-card" aria-label=${resolveCopy(KEEPER_SEGMENT_COPY.config)}>
         <div className="kp-card-head">
           <h3
@@ -623,7 +624,6 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
           </div>
         `}
       </section>
-      ${!adminLocked && html`<${KeeperOrderCard} key=${`order-${keeperName}`} keeperName=${keeperName} />`}
       <${KeeperSchedulesCard} key=${keeperName} keeperName=${keeperName} />
       `}
 

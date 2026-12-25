@@ -21,6 +21,8 @@ interface SearchService {
   readonly aliases?: readonly string[]
   /** Searched only when the list names it: an empty list leaves it out. */
   readonly listedOnly?: true
+  /** What it does that the name does not say. */
+  readonly about?: string
 }
 
 /** The names `lib/config/web_search_provider.ml` reads. A name in the file that is not here stays as it is written. */
@@ -29,7 +31,7 @@ const SERVICES: readonly SearchService[] = [
   { name: 'brave', label: 'Brave', needs: ['BRAVE_SEARCH_API_KEY', 'web_search.brave_url'] },
   {
     name: 'brave_llm_context', label: 'Brave LLM Context', needs: ['BRAVE_SEARCH_API_KEY', 'web_search.brave_url'],
-    aliases: ['brave-llm-context'], listedOnly: true,
+    aliases: ['brave-llm-context'], listedOnly: true, about: '페이지에서 질문에 맞는 부분을 뽑아 돌려줍니다. 키는 Brave와 같습니다.',
   },
   { name: 'tavily', label: 'Tavily', needs: ['TAVILY_API_KEY', 'web_search.tavily_url'] },
   { name: 'exa', label: 'Exa', needs: ['EXA_API_KEY', 'web_search.exa_url'] },
@@ -65,14 +67,15 @@ export function rowShowing(fullKey: string, fields: readonly ConfigFieldSpec[]):
 
 type FieldOf = (fullKey: string) => ConfigFieldSpec | undefined
 
-/** What a service still lacks, so every call to it fails; null when nothing is known to be missing. */
-function lackOf(name: string, fieldOf: FieldOf): string | null {
+/** What a service still lacks, so every call to it fails, and the setting to type it in where one is on this page;
+ *  null when nothing is known to be missing. */
+function lackOf(name: string, fieldOf: FieldOf): { readonly word: string; readonly typedIn: string | null } | null {
   for (const needed of serviceOf(name)?.needs ?? []) {
     const field = fieldOf(needed)
     if (field === undefined) continue
     if (field.secret) {
-      if (!secretIsSet(field.current_value)) return '키 없음'
-    } else if (typeof field.current_value !== 'string' || field.current_value.trim() === '') return '주소 없음'
+      if (!secretIsSet(field.current_value)) return { word: '키 없음', typedIn: null }
+    } else if (typeof field.current_value !== 'string' || field.current_value.trim() === '') return { word: '주소 없음', typedIn: needed }
   }
   return null
 }
@@ -86,17 +89,28 @@ function keyOf(name: string, fieldOf: FieldOf): { readonly variable: string; rea
   return null
 }
 
-function ServiceWords({ name, fieldOf }: { readonly name: string; readonly fieldOf: FieldOf }) {
+function ServiceWords({ name, fieldOf, onGoTo }: {
+  readonly name: string
+  readonly fieldOf: FieldOf
+  readonly onGoTo: (fullKey: string) => void
+}) {
   const lack = lackOf(name, fieldOf)
+  const typedIn = lack?.typedIn ?? null
   const key = keyOf(name, fieldOf)
+  const service = serviceOf(name)
+  const label = service?.label ?? name
+  const note = service?.about ?? key?.note
   return html`
     <div className="set-order-words">
-      <span className="set-order-name">${serviceOf(name)?.label ?? name}</span>
+      <span className="set-order-name">${label}</span>
       ${lack !== null
-        ? html`<span className="set-order-lack">${lack}</span>`
+        ? html`<span className="set-order-lack">${lack.word}</span>`
         : key !== null && html`<span className="set-order-key">키 있음</span>`}
+      ${typedIn !== null && html`
+        <button type="button" className="btn-ghost btn-sm" aria-label=${`${label} 주소 넣기`} onClick=${() => onGoTo(typedIn)}>주소 넣기</button>
+      `}
       ${key !== null && html`<code className="set-order-key">${key.variable}</code>`}
-      ${key !== null && key.note !== '' && html`<div className="set-field-desc"><${MarkdownContent} text=${key.note} /></div>`}
+      ${note && html`<div className="set-field-desc"><${MarkdownContent} text=${note} /></div>`}
     </div>
   `
 }
@@ -104,12 +118,14 @@ function ServiceWords({ name, fieldOf }: { readonly name: string; readonly field
 /** After a press the row is elsewhere: where it moves to, or the button that adds it back. */
 type FocusTarget = { readonly name: string; readonly on: -1 | 1 | 'add' }
 
-export function SearchOrder({ names, control, disabled, fieldOf, onOrder }: {
+export function SearchOrder({ names, control, disabled, fieldOf, onGoTo, onOrder }: {
   readonly names: readonly string[]
   /** id, labels and descriptions the field gives its control. */
   readonly control: Pick<HTMLAttributes<HTMLElement>, 'id' | 'aria-labelledby' | 'aria-describedby'>
   readonly disabled: boolean
   readonly fieldOf: FieldOf
+  /** Goes to the box that holds an address a service lacks. */
+  readonly onGoTo: (fullKey: string) => void
   /** The new order; empty once the last service is taken out. */
   readonly onOrder: (names: readonly string[]) => void
 }) {
@@ -158,7 +174,7 @@ export function SearchOrder({ names, control, disabled, fieldOf, onOrder }: {
             return html`
               <li key=${name} className="set-order-item" data-service=${name}>
                 <span className="mono tnum set-order-place" aria-hidden="true">${index + 1}</span>
-                <${ServiceWords} name=${name} fieldOf=${fieldOf} />
+                <${ServiceWords} name=${name} fieldOf=${fieldOf} onGoTo=${onGoTo} />
                 <span className="set-order-buttons">
                   <button type="button" className="btn-ghost btn-sm" data-name=${name} data-step="-1" aria-label=${`${label} 위로`}
                     disabled=${disabled || index === 0} onClick=${() => move(index, -1)}>
@@ -183,7 +199,7 @@ export function SearchOrder({ names, control, disabled, fieldOf, onOrder }: {
         <ul className="set-order-list" aria-labelledby=${leftId}>
           ${left.map(({ name, label }) => html`
             <li key=${name} className="set-order-item" data-off=${name}>
-              <${ServiceWords} name=${name} fieldOf=${fieldOf} />
+              <${ServiceWords} name=${name} fieldOf=${fieldOf} onGoTo=${onGoTo} />
               <span className="set-order-buttons">
                 <button type="button" className="btn-ghost btn-sm" data-name=${name} data-step="add" aria-label=${`${label} 더하기`}
                   disabled=${disabled} onClick=${() => order([...names, name], { name, on: -1 })}>

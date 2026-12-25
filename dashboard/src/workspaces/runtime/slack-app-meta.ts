@@ -10,7 +10,7 @@ import { html } from '../../lib/html'
 import { SLACK_AGENT_BOT_SCOPES } from './slack-agent-manifest'
 
 /** The guide in Settings → 외부 연결 → Slack that a Keeper's own Slack card sends a person to. */
-export const SLACK_SIGN_IN_SETUP = 'Slack 로그인으로 주인(일을 시킬 사람) 등록하기 (선택)'
+export const SLACK_SIGN_IN_SETUP = 'Slack 로그인으로도 주인을 등록하게 하기 (선택)'
 
 function slackAppMetaPart(label: string, name: string | null, id: string | null): ReactElement | null {
   const shown = name?.trim() ?? ''

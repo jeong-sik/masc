@@ -134,10 +134,10 @@ export function KeeperSlackBotForm({ keeperName, noKeeperLeft = false, keeperPic
       ${keeperPicker?.(saving)}
       <ol className="kp-slack-bot-steps">
         <li>
+          <a href="https://api.slack.com/apps" target="_blank" rel="noreferrer">api.slack.com/apps</a>에서 <strong>Create New App → From a manifest</strong>를 고르고 템플릿을 붙여넣으세요.${' '}
           <button type="button" className="btn-ghost btn-sm" data-action="copy-manifest" onClick=${copyManifest}>
             ${COPY_LABEL[copyState]}
           </button>
-          ${' '}<a href="https://api.slack.com/apps" target="_blank" rel="noreferrer">api.slack.com/apps</a> → <strong>Create New App → From a manifest</strong>에 붙여넣으세요.
         </li>
         <li>
           Socket Mode에서 <code>connections:write</code> 권한으로 앱 연결 토큰을 만들고, 워크스페이스에 설치해 봇 토큰을 받으세요.
@@ -145,6 +145,7 @@ export function KeeperSlackBotForm({ keeperName, noKeeperLeft = false, keeperPic
         <li>
           같은 앱에서 받은 두 토큰을 아래에 넣으세요.
         </li>
+        ${!replacing && html`<li>연결한 뒤 주인(일을 시킬 사람)을 등록하면 답하기 시작합니다.</li>`}
       </ol>
       <div className="kp-secret-fields">
         <div className="ap-field">

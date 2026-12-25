@@ -57,7 +57,7 @@ export function simpleConnectionSummary(row: GateConnectorRow): Status {
         return { label: hasError ? '설정·저장소 확인 필요' : '오프라인', tone: 'warn' }
       }
       if (row.connector_id === 'imessage') {
-        if (row.imessage?.chat_db_readable === false) return { label: '메시지 DB 접근 확인 필요', tone: 'warn' }
+        if (row.imessage?.chat_db_readable === false) return { label: '이 Mac의 메시지를 읽지 못함', tone: 'warn' }
         return hasError ? { label: '권한·설정 확인 필요', tone: 'warn' } : { label: 'macOS 전용 · 오프라인', tone: null }
       }
       return hasError ? { label: '확인 필요', tone: 'warn' } : { label: '꺼짐', tone: null }

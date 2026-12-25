@@ -137,6 +137,8 @@ let run_observed_dispatch ~name ~continuation_committed ~finish invoke =
     Otel_spans.with_span
       ~name:"keeper_turn"
       ~attrs:[ "keeper.name", `String name; "masc.turn_type", `String "direct" ]
+      (* One trace for each turn, as in [Otel_genai.with_keeper_turn_span]. *)
+      ~force_new_trace_id:true
       (fun _trace_id ->
          Keeper_turn_span.observe ~continuation_committed
            ~on_return:(fun dispatch ->

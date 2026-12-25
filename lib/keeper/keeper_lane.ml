@@ -249,7 +249,9 @@ let fork ~sw t ~run ~cleanup =
   | Ok () ->
     let started = Atomic.make false in
     (try
+       (* The tool call that starts a lane ends long before the lane does. *)
        Eio.Fiber.fork ~sw (fun () ->
+         Otel_spans.without_span @@ fun () ->
          Atomic.set started true;
          let outcome =
            try

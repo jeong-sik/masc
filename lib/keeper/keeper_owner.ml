@@ -156,7 +156,9 @@ let start_with
     Handle.create ~keeper_name ~base_path ~admission_root ~projection
       ~operation_projection:opened.Keeper_owner_restart.inventory ~failed_at_start:opened.failed
   in
+  (* The tool call that starts a Keeper ends long before its Owner does. *)
   Eio.Fiber.fork_daemon ~sw (fun () ->
+    Otel_spans.without_span @@ fun () ->
     run_bulkhead t ~on_bulkhead_fault (fun keeper_sw ->
       let actor =
         Keeper_owner_actor.create ~owner:t ~keeper_sw ~meta_store:store ~session_root ~now

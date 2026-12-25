@@ -157,6 +157,69 @@ let test_endpoint_authority () =
     ]
 ;;
 
+(* Every Keeper turn runs in a fiber of one thread. The second span opens while
+   the first is open, so a storage shared by the thread gives both the first
+   span's trace and leaves one of them without a span after the switch. *)
+let test_fibers_keep_their_own_open_span () =
+  start_from_an_empty_runtime_toml ();
+  Config_boot_overrides.set_typed
+    Env_config_runtime.Otel.enabled_env
+    (Config_boot_overrides.Bool true);
+  Otel_config.load ();
+  let turn name () =
+    Otel_spans.with_span ~name (fun _ ->
+      let opened = Otel_spans.current_trace_id () in
+      Eio.Fiber.yield ();
+      check (option string) (name ^ " still has its span after a switch") opened
+        (Otel_spans.current_trace_id ());
+      opened)
+  in
+  let first, second =
+    Eio_main.run (fun _ -> Eio.Fiber.pair (turn "first") (turn "second"))
+  in
+  check bool "both spans are open" true (Option.is_some first && Option.is_some second);
+  check bool "each span has its own trace" false (Option.equal String.equal first second)
+;;
+
+(* A fiber keeps the span it was made in, also after that span has ended. *)
+let test_a_fiber_can_leave_the_span_it_was_made_in () =
+  start_from_an_empty_runtime_toml ();
+  Config_boot_overrides.set_typed
+    Env_config_runtime.Otel.enabled_env
+    (Config_boot_overrides.Bool true);
+  Otel_config.load ();
+  Eio_main.run @@ fun _ ->
+  Eio.Switch.run @@ fun sw ->
+  let ended, end_span = Eio.Promise.create () in
+  let after_the_span read =
+    Eio.Fiber.fork_promise ~sw (fun () ->
+      read (fun () ->
+        Eio.Promise.await ended;
+        Otel_spans.current_trace_id ()))
+  in
+  let trace, kept, left =
+    Otel_spans.with_span ~name:"start" (fun _ ->
+      ( Otel_spans.current_trace_id ()
+      , after_the_span (fun read -> read ())
+      , after_the_span Otel_spans.without_span ))
+  in
+  Eio.Promise.resolve end_span ();
+  check bool "the span was open" true (Option.is_some trace);
+  check (option string) "a fiber keeps it" trace (Eio.Promise.await_exn kept);
+  check (option string) "one without a span has none" None (Eio.Promise.await_exn left)
+;;
+
+let test_a_thread_outside_eio_can_open_a_span () =
+  start_from_an_empty_runtime_toml ();
+  Config_boot_overrides.set_typed
+    Env_config_runtime.Otel.enabled_env
+    (Config_boot_overrides.Bool true);
+  Otel_config.load ();
+  Otel_spans.with_span ~name:"outside" (fun _ ->
+    check bool "the span is open" true (Option.is_some (Otel_spans.current_trace_id ())));
+  check (option string) "it is closed afterwards" None (Otel_spans.current_trace_id ())
+;;
+
 let () =
   run
     "otel_config"
@@ -181,6 +244,13 @@ let () =
             `Quick
             test_malformed_environment_endpoint_is_ignored_only_while_disabled
         ; test_case "collector authority and path" `Quick test_endpoint_authority
+        ] )
+    ; ( "open span"
+      , [ test_case "fibers keep their own" `Quick test_fibers_keep_their_own_open_span
+        ; test_case "a fiber can leave the one it was made in" `Quick
+            test_a_fiber_can_leave_the_span_it_was_made_in
+        ; test_case "a thread outside Eio can open one" `Quick
+            test_a_thread_outside_eio_can_open_a_span
         ] )
     ]
 ;;

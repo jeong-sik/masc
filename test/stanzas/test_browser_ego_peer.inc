@@ -1,6 +1,13 @@
 (test
  (name test_browser_ego_peer)
- (modules test_browser_ego_peer)
+ (modules
+   test_browser_ego_peer
+   test_browser_ego_peer_fixture
+   test_browser_ego_peer_input
+   test_browser_ego_peer_navigation
+   test_browser_ego_peer_reads
+   test_browser_ego_peer_spaces
+   test_browser_ego_peer_transfers)
  (libraries masc masc.browser_lane masc.browser_configuration masc.browser_outcome_laws masc.string_util alcotest yojson base64 unix)
  (deps test_browser_ego_raw_type.cjs browser_ego_page_events_source.cjs ../lib/browser_ego_page_events.ml))
 

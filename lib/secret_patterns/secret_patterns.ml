@@ -374,9 +374,15 @@ let github_token =
 
 let github_token_re = Re.compile github_token
 
-(* MASC Personal Access Tokens ([mpat_<id>.<64-hex>]) and Service credentials
-   ([msvc_<id>.<64-hex>]), defined in [lib/auth/authz_credential_token.mli]. *)
-let masc_credential_prefixes = [ "mpat_"; "msvc_" ]
+(* The credentials MASC issues, each [<prefix><id>.<64-hex>]. The tokens are
+   drawn in [lib/auth/authz_credential_token.ml], which reads its prefixes
+   here. *)
+let masc_pat_prefix = "mpat_"
+let masc_service_credential_prefix = "msvc_"
+let masc_player_credential_prefix = "mplay_"
+
+let masc_credential_prefixes =
+  [ masc_pat_prefix; masc_service_credential_prefix; masc_player_credential_prefix ]
 
 let masc_credential_token =
   Re.seq

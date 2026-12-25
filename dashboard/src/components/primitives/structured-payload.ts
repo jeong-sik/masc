@@ -103,7 +103,7 @@ const SECRET_VALUE_TOKEN_RES: readonly RegExp[] = [
   /\bASIA[A-Z0-9]{16}\b/,
   /\bxox[baprs]-[A-Za-z0-9-]+/,
   /\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_.-]+/,
-  /\b(?:mpat_|msvc_)[A-Za-z0-9_.-]+/,
+  /\b(?:mpat_|msvc_|mplay_)[A-Za-z0-9_.-]+/,
   /\bBearer\s+[A-Za-z0-9][^\s]{5,}/i,
 ]
 

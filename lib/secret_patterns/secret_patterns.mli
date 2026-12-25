@@ -5,12 +5,23 @@
     names and the shapes here. Exact secret values loaded from a Keeper's
     secret folder are masked by [Keeper_secret_redaction]. *)
 
+val masc_pat_prefix : string
+(** What a Personal Access Token of MASC starts with. [Authz_credential_token]
+    draws a token with one of these three prefixes, and the functions below
+    mask a token that starts with one. *)
+
+val masc_service_credential_prefix : string
+(** What a Service credential of MASC starts with. *)
+
+val masc_player_credential_prefix : string
+(** What a Player credential of MASC starts with. *)
+
 val redact_text : string -> string
 (** Replace known secret-shaped substrings (a URL's [user:password@], the
     value of sensitive HTTP headers such as Authorization / X-Api-Key / Cookie,
     the token of a [Bearer <token>], [sk-]/[sk_live_]/[AKIA]/[ASIA] keys,
-    GitHub/Slack tokens, PEM private-key blocks) with [\[REDACTED\]]. Never
-    truncates or trims.
+    GitHub/Slack tokens, the credentials of MASC, PEM private-key blocks) with
+    [\[REDACTED\]]. Never truncates or trims.
     A value of no known shape is not found here: an exact value is masked
     where it is registered ([Keeper_secret_redaction]). *)
 

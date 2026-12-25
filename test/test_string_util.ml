@@ -334,6 +334,9 @@ let test_short_query_terms_use_boundaries () =
     (SU.contains_query_term_ci "소주를" "소주");
   check bool "long term retains substring search" true
     (SU.contains_query_term_ci "release-candidate" "release");
+  check (option int) "the place is that of the match the boundary admits" (Some 12)
+    (SU.find_query_term_ci "source then RC" "RC");
+  check (option int) "the place counts bytes" (Some 4) (SU.find_query_term_ci "갑 소주를" "소주");
   check bool "AND fallback cannot restore short-term noise" false
     (SU.contains_all_query_terms_ci "source policy" "RC policy");
   check bool "AND fallback finds genuine short term" true

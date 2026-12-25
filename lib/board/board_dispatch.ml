@@ -490,20 +490,18 @@ let agent_matches_author_filter ~needle (agent_id : Board.Agent_id.t) =
   let author = Board.Agent_id.to_string agent_id |> String.lowercase_ascii in
   String_util.contains_substring author needle
 
-(* The Board text search: a post matches when its title, body, author id or
-   hearth contains [text], ignoring ASCII case.  [text] is lowered once, and
-   the returned predicate is applied to each post.  [search] and the
-   [text_query] of [list_posts] both ask this one predicate. *)
-let post_matches_text text =
-  let needle = String.lowercase_ascii text in
-  let contains field =
-    String_util.contains_substring (String.lowercase_ascii field) needle
-  in
-  fun (post : Board.post) ->
-    contains post.title
-    || contains post.body
-    || contains (Board.Agent_id.to_string post.author)
-    || (match post.hearth with Some hearth -> contains hearth | None -> false)
+(* What a text search reads of a post. A newline stands between the fields, so
+   a phrase does not run from one field into the next. *)
+let post_search_text (post : Board.post) =
+  String.concat "\n"
+    (post.title :: post.body :: Board.Agent_id.to_string post.author
+     :: Option.to_list post.hearth)
+
+(* A post matches when it holds every word of [text], in any order: the rule
+   history and wiki search use. [search] and the [text_query] of [list_posts]
+   both ask this one predicate. *)
+let post_matches_text text post =
+  String_util.contains_all_query_terms_ci (post_search_text post) text
 
 module Post_id_set = Set.Make (String)
 
@@ -1270,18 +1268,89 @@ let delete_post ~authorization ~post_id =
   | Ok (Board.Deletion_decision_pending _) as pending -> pending
   | Error _ as refused -> refused
 
-(* Matching reads the title and body of every post until [limit] match, so it
-   is a pool job and runs after the store lock is given back: a post is a value
-   that does not change, and the lock is held only to list them. *)
+type comment_hit =
+  { post : Board.post
+  ; comment : Board.comment
+  ; offset : int
+  }
+
+type search_result =
+  | In_posts of { posts : Board.post list; more : bool }
+  | In_comments of { comments : comment_hit list; more : bool }
+  | Nowhere
+
+(* [items] hold every word of [query] and come newest first. Those that hold
+   the whole query in one piece go before those that hold its words apart. *)
+let whole_query_first ~query ~text items =
+  let whole, apart =
+    Seq.partition
+      (fun item -> String_util.contains_query_term_ci (text item) query)
+      (Seq.memoize items)
+  in
+  Seq.append whole apart
+
+(* At most [limit] hits, and whether there are others. *)
+let first limit hits =
+  let found = List.of_seq (Seq.take (limit + 1) hits) in
+  List.take limit found, List.compare_length_with found limit > 0
+
+(* The comments that hold every word, each with the post it answers. The store
+   lock is held to list the comments and, for one hit at a time, to look up its
+   post and thread, but not to read the text. A comment that left its thread in
+   between is no hit. *)
+let comments_holding (store : Board.store) ~reader ~query ~limit =
+  let text (comment : Board.comment) = comment.content in
+  let place (comment : Board.comment) =
+    Board.with_lock store (fun () ->
+      match Hashtbl.find_opt store.Board.posts (Board.Post_id.to_string comment.post_id) with
+      | Some post when Board_access.can_read ~reader post ->
+        Board_comments.thread_unlocked store comment.post_id
+        |> List.find_index (fun other ->
+          Board_comments.compare_comments_oldest_first other comment = 0)
+        |> Option.map (fun offset -> { post; comment; offset })
+      | Some _ | None -> None)
+  in
+  Board.with_lock store (fun () ->
+    Hashtbl.fold (fun _ comment all -> comment :: all) store.Board.comments [])
+  |> List.filter (fun comment ->
+    String_util.contains_all_query_terms_ci (text comment) query)
+  |> List.sort (fun a b -> Board_comments.compare_comments_oldest_first b a)
+  |> List.to_seq
+  |> whole_query_first ~query ~text
+  |> Seq.filter_map place
+  |> first limit
+
+(* Matching may read the text of every post, so it is a pool job and runs after
+   the store lock is given back: a post is a value that does not change, and the
+   lock is held only to list them. The comments are more text than the posts and
+   are read only when no post answers. *)
 let search ~reader ~query ~limit =
   let store = backend () in
-  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-    let matches = post_matches_text query in
-    Board.search_posts store ~predicate:(fun (_ : Board.post) -> true) ~limit:max_int
-    |> List.to_seq
-    |> Seq.filter (fun post -> Board_access.can_read ~reader post && matches post)
-    |> Seq.take (max 0 limit)
-    |> List.of_seq)
+  let limit = max 1 limit in
+  let posts, more =
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      Board.search_posts store ~predicate:(fun (_ : Board.post) -> true) ~limit:max_int
+      |> List.to_seq
+      |> Seq.filter (fun post ->
+        Board_access.can_read ~reader post && post_matches_text query post)
+      |> whole_query_first ~query ~text:post_search_text
+      |> first limit)
+  in
+  match posts with
+  | _ :: _ -> Ok (In_posts { posts; more })
+  | [] ->
+    let open Result.Syntax in
+    (* A row that was not read may be the one that answers, and a thread
+       without it counts its offsets wrong. Asked before the comments are
+       listed, because asking can read a refused source again, and outside the
+       pool, because it waits for the write that holds persistence. *)
+    let+ () = require_persisted_sources_readable () in
+    (match
+       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+         comments_holding store ~reader ~query ~limit)
+     with
+     | [], _ -> Nowhere
+     | (_ :: _ as comments), more -> In_comments { comments; more })
 
 let flush () =
   match Atomic.get backend_state with

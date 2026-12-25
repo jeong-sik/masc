@@ -135,10 +135,59 @@ let handle_stats ~reader ~tool_name ~start_time _args : Tool_result.result =
   Tool_result.make_ok ~tool_name ~start_time ~data:stats ()
 ;;
 
-(** Search posts by keyword. With compact=false the first hits are full and the
-    rest one line each once the full text would pass the call's inline ceiling. *)
+(* A search does not read threads; the stored count is its only source for how
+   many replies each post has. *)
+let post_text (post : Board.post) =
+  Board_tool_format.format_post
+    ~replies:post.reply_count
+    ~intake:(Board.comment_intake post)
+    post
+;;
+
+let post_row (post : Board.post) =
+  Board_tool_format.format_post_compact
+    ~replies:post.reply_count
+    ~intake:(Board.comment_intake post)
+    post
+;;
+
+(* A row shows 80 bytes of a comment. The line that holds a word of the query is
+   270 bytes at the median, so the row starts at the match: where the whole query
+   stands, and otherwise at the first of its words. *)
+let from_the_match ~query text =
+  let at =
+    match String_util.find_query_term_ci text query with
+    | Some _ as whole -> whole
+    | None ->
+      (match
+         List.filter_map (String_util.find_query_term_ci text) (String_util.query_tokens query)
+       with
+       | [] -> None
+       | first :: rest -> Some (List.fold_left Int.min first rest))
+  in
+  match at with
+  | None | Some 0 -> text
+  | Some at -> "..." ^ String.sub text at (String.length text - at)
+;;
+
+(* The row of the post, the offset [masc_board_post_get] reads the comment
+   with, and the comment, its text as [shown] gives it. *)
+let comment_line ~shown ({ post; comment; offset } : Board_dispatch.comment_hit) =
+  Printf.sprintf
+    "%s · comment_offset=%d · %s"
+    (post_row post)
+    offset
+    (String.concat
+       "\n"
+       (Board_tool_format.format_comment_tree
+          [ { comment with content = shown comment.content } ]))
+;;
+
+(** Search the posts, and the comments when no post answers. With compact=false
+    the first hits are full and the rest one line each once the full text would
+    pass the call's inline ceiling. *)
 let handle_search ~reader ~result_boundary ~tool_name ~start_time args : Tool_result.result =
-  let query = get_string args "query" "" in
+  let query = get_string args "query" "" |> String.trim in
   let limit = get_int args "limit" 20 |> max 1 |> min 100 in
   let compact = get_bool args "compact" true in
   if String.equal query ""
@@ -149,49 +198,42 @@ let handle_search ~reader ~result_boundary ~tool_name ~start_time args : Tool_re
       ~start_time
       "query required"
   else (
-    let results = Board_dispatch.search ~reader ~query ~limit in
-    if Stdlib.List.length results = 0
-    then
-      Tool_result.make_ok
-        ~tool_name
-        ~start_time
-        ~data:(`String (Printf.sprintf "'%s' 검색 결과 없음" query))
-        ()
-    else (
-      (* A listing does not read threads; the stored count is its only
-         source for how many replies each post has. *)
-      let header = Printf.sprintf "'%s' 검색 결과 (%d개):\n\n" query (List.length results) in
-      let one_line ~intake (post : Board.post) =
-        Board_tool_format.format_post_compact ~replies:post.reply_count ~intake post
+    let listing ~found ~more ~row ~full hits =
+      let header =
+        Printf.sprintf
+          "'%s' %s (%d개%s):\n\n"
+          query
+          found
+          (List.length hits)
+          (if more then ", 더 있음" else "")
       in
-      let text =
-        if compact
-        then
-          header
-          ^ String.concat
-              "\n"
-              (List.map
-                 (fun post ->
-                    one_line ~intake:(Board.comment_intake post) post)
-                 results)
-        else
-          Board_tool_format.join_search_hits
-            ~max_bytes:(Tool_output.result_ceiling_bytes result_boundary)
-            ~header
-            (List.map
-               (fun (post : Board.post) ->
-                 (* One read per hit, so its two shapes cannot disagree. *)
-                 let intake = Board.comment_intake post in
-                 { Board_tool_format.full =
-                     Board_tool_format.format_post
-                       ~replies:post.reply_count
-                       ~intake
-                       post
-                 ; one_line = one_line ~intake post
-                 })
-               results)
-      in
-      Tool_result.make_ok ~tool_name ~start_time ~data:(`String text) ()))
+      if compact
+      then header ^ String.concat "\n" (List.map row hits)
+      else
+        Board_tool_format.join_search_hits
+          ~max_bytes:(Tool_output.result_ceiling_bytes result_boundary)
+          ~header
+          (List.map
+             (fun hit -> { Board_tool_format.full = full hit; one_line = row hit })
+             hits)
+    in
+    let answer text = Tool_result.make_ok ~tool_name ~start_time ~data:(`String text) () in
+    match Board_dispatch.search ~reader ~query ~limit with
+    | Ok (Board_dispatch.In_posts { posts; more }) ->
+      answer (listing ~found:"검색 결과" ~more ~row:post_row ~full:post_text posts)
+    | Ok (Board_dispatch.In_comments { comments; more }) ->
+      answer
+        (listing
+           ~found:"글에는 없고 댓글에 있음"
+           ~more
+           ~row:
+             (comment_line ~shown:(fun text ->
+                Board.derive_post_title (from_the_match ~query text)))
+           ~full:(comment_line ~shown:Fun.id)
+           comments)
+    | Ok Board_dispatch.Nowhere ->
+      answer (Printf.sprintf "'%s' 글과 댓글에 검색 결과 없음" query)
+    | Error error -> Board_tool_format.error_of_board_error ~tool_name ~start_time error)
 ;;
 
 (** Vote on comment. *)

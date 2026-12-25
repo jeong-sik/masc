@@ -46,6 +46,15 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
     "collapsed board_display_posts shows leads + singletons only"
     [ "a-1"; "b-1"; "c-1" ]
     (post_ids (Knowledge_board_store.board_display_posts k0));
+  let filtered query =
+    post_ids (Knowledge_board_store.filtered_posts (Knowledge_store.set_filter query k0))
+  in
+  Alcotest.(check (list string))
+    "a filter keeps the posts that hold every word, in any order"
+    [ "a-1"; "c-1" ] (filtered "lead chain");
+  Alcotest.(check (list string))
+    "the words may stand in different fields, and one may be half typed"
+    [ "b-1" ] (filtered "alpha-1 singl");
   let k1 = Knowledge_store.move_selection ~delta:1 k0 in
   Alcotest.(check (option string))
     "Down on collapsed board steps a-1 -> b-1" (Some "b-1")

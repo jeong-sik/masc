@@ -2159,11 +2159,93 @@ let test_stats () =
         true (List.mem_assoc "post_count" fields)
   | _ -> Alcotest.fail "stats should be JSON object"
 
+(* The ids of the posts a search found, and whether it left others out. *)
+let found_posts = function
+  | Ok (Board_dispatch.In_posts { posts; more }) -> post_ids posts, more
+  | Ok (Board_dispatch.In_comments _ | Board_dispatch.Nowhere) -> [], false
+  | Error error -> Alcotest.fail (Board.show_board_error error)
+
 let test_search () =
   ignore (Board_dispatch.create_post ~author:"searcher"
             ~content:"unique_dispatch_search_term" ~post_kind:Board.Human_post ());
-  let results = Board_dispatch.search ~reader:Masc_board_handlers.Board_access.Operator ~query:"unique_dispatch_search_term" ~limit:10 in
-  Alcotest.(check bool) "found search result" true (List.length results >= 1)
+  let ids, _more =
+    found_posts
+      (Board_dispatch.search ~reader:Masc_board_handlers.Board_access.Operator
+         ~query:"unique_dispatch_search_term" ~limit:10)
+  in
+  Alcotest.(check bool) "found search result" true (List.length ids >= 1)
+
+let write_search_post ?visibility content =
+  get_created
+    (Board_dispatch.create_post ~author:"search-writer" ~content ?visibility
+       ~post_kind:Board.Human_post ())
+
+let search_post_id content = Board.Post_id.to_string (write_search_post content).id
+
+(* A Keeper types the words it remembers, seldom the phrase as it was written. *)
+let test_search_holds_every_word_in_any_order () =
+  let found query =
+    fst
+      (found_posts
+         (Board_dispatch.search ~reader:Masc_board_handlers.Board_access.Operator ~query ~limit:10))
+  in
+  let phrase = search_post_id "alpha beta" in
+  let apart = search_post_id "beta then alpha" in
+  let _one_word = search_post_id "alpha alone" in
+  let report = search_post_id "배포를 끝내고 결과를 보고합니다" in
+  let _no_report = search_post_id "배포 일정" in
+  Alcotest.(check (list string)) "the words stand in another order" [ report ] (found "보고 배포");
+  Alcotest.(check (list string)) "the post with the phrase leads, though it is older"
+    [ phrase; apart ] (found "alpha beta")
+
+let test_search_says_when_it_left_posts_out () =
+  let oldest = search_post_id "cutword one" in
+  let middle = search_post_id "cutword two" in
+  let newest = search_post_id "cutword three" in
+  let found limit =
+    found_posts
+      (Board_dispatch.search ~reader:Masc_board_handlers.Board_access.Operator ~query:"cutword"
+         ~limit)
+  in
+  Alcotest.(check (pair (list string) bool)) "two of three" ([ newest; middle ], true) (found 2);
+  Alcotest.(check (pair (list string) bool)) "all three" ([ newest; middle; oldest ], false)
+    (found 3)
+
+(* Comments answer when no post does, and only on posts the reader may read. *)
+let test_search_reads_comments_when_no_post_answers () =
+  let operator = Masc_board_handlers.Board_access.Operator in
+  let stranger = Masc_board_handlers.Board_access.named "search-stranger" in
+  let reply (post : Board.post) content =
+    let comment =
+      Result.get_ok
+        (Board_dispatch.add_comment ~reader:operator
+           ~post_id:(Board.Post_id.to_string post.id) ~author:"search-writer" ~content ())
+    in
+    Board.Comment_id.to_string comment.id
+  in
+  let found reader query =
+    match Board_dispatch.search ~reader ~query ~limit:10 with
+    | Ok (Board_dispatch.In_comments { comments; more = _ }) ->
+      List.map
+        (fun ({ post; comment; offset } : Board_dispatch.comment_hit) ->
+          (Board.Post_id.to_string post.id, Board.Comment_id.to_string comment.id), offset)
+        comments
+    | Ok (Board_dispatch.In_posts _) -> Alcotest.fail "no post holds the word"
+    | Ok Board_dispatch.Nowhere -> []
+    | Error error -> Alcotest.fail (Board.show_board_error error)
+  in
+  let hits = Alcotest.(list (pair (pair string string) int)) in
+  let public = write_search_post "a public question" in
+  let _first = reply public "an earlier reply" in
+  let answer = reply public "the needleword is the answer" in
+  let direct = write_search_post ~visibility:Board.Direct "@search-target a private question" in
+  let hidden = reply direct "the hiddenword is the answer" in
+  Alcotest.check hits "the second comment of the public post"
+    [ (Board.Post_id.to_string public.id, answer), 1 ] (found stranger "needleword");
+  Alcotest.check hits "a comment on a hidden post is not told" [] (found stranger "hiddenword");
+  Alcotest.check hits "a reader of the post finds it"
+    [ (Board.Post_id.to_string direct.id, hidden), 0 ] (found operator "hiddenword");
+  Alcotest.check hits "a word nobody wrote" [] (found operator "unwrittenword")
 
 let test_hearths () =
   ignore (Board_dispatch.create_post ~author:"hearth-test" ~content:"fire topic"
@@ -3514,7 +3596,7 @@ let test_direct_reads_and_aggregates () =
       (Board_dispatch.list_posts ~reader ~sort_by:Board_dispatch.Recent ~limit:1 ()
        |> List.map (fun (post : Board.post) -> Board.Post_id.to_string post.id));
     Alcotest.(check int) "search hides Direct" 1
-      (List.length (Board_dispatch.search ~reader ~query:"metric" ~limit:10));
+      (List.length (fst (found_posts (Board_dispatch.search ~reader ~query:"metric" ~limit:10))));
     Alcotest.(check int) "comments hide their private parent" 0
       (List.length (Board_dispatch.list_comments ~reader ()));
     Alcotest.(check int) "hearth count excludes private posts" 1
@@ -3747,6 +3829,12 @@ let () =
         (with_eio test_vote_returns_total_score_not_change);
       Alcotest.test_case "stats" `Quick (with_eio test_stats);
       Alcotest.test_case "search" `Quick (with_eio test_search);
+      Alcotest.test_case "search holds every word in any order" `Quick
+        (with_eio test_search_holds_every_word_in_any_order);
+      Alcotest.test_case "search says when it left posts out" `Quick
+        (with_eio test_search_says_when_it_left_posts_out);
+      Alcotest.test_case "search reads comments when no post answers" `Quick
+        (with_eio test_search_reads_comments_when_no_post_answers);
       Alcotest.test_case "hearths" `Quick (with_eio test_hearths);
       Alcotest.test_case "whitespace-only hearth becomes None" `Quick
         (with_eio test_whitespace_hearth_becomes_none);

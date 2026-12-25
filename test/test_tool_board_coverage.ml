@@ -4128,6 +4128,46 @@ let test_full_search_row_marks_a_closed_post () =
       (String_util.contains_substring row marker)
   | rows -> Alcotest.failf "expected one row for the post, got %d" (List.length rows)
 
+(* No post holds the word, so the search answers with a comment. The row shows
+   the comment from that word on, though it stands far into a later line, and the
+   offset it names is the one the thread read takes for that comment. *)
+let test_search_names_the_offset_that_reads_a_comment () =
+  with_eio @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  cleanup ();
+  let post_id = create_post_with_comments ~count:2 in
+  List.iter
+    (fun content ->
+       let ok, body =
+         dispatch
+           "masc_board_comment"
+           (make_args
+              [ "post_id", `String post_id
+              ; "content", `String content
+              ; "author", `String "commenter"
+              ])
+       in
+       Alcotest.(check bool) ("comment created: " ^ body) true ok)
+    [ "an opening line\n" ^ String.make 200 '.' ^ " the needleword stands here"
+    ; "the last comment"
+    ];
+  let text = search_on_lane official_client_lane [ "query", `String "needleword" ] in
+  Alcotest.(check bool) ("the row shows the word: " ^ text) true
+    (contains text "needleword stands here");
+  let offset =
+    match Str.split (Str.regexp_string "comment_offset=") text with
+    | [ _; rest ] -> Scanf.sscanf rest "%d" Fun.id
+    | parts -> Alcotest.failf "expected one comment, got %d" (List.length parts - 1)
+  in
+  let ok, page =
+    dispatch
+      "masc_board_post_get"
+      (post_get_args post_id [ "comment_offset", `Int offset; "comment_limit", `Int 1 ])
+  in
+  Alcotest.(check bool) "the thread read ok" true ok;
+  Alcotest.(check bool) "the page is the comment the search found" true
+    (contains page "needleword")
+
 let test_stats () =
   with_eio @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -4518,6 +4558,8 @@ let () =
             test_search_full_bodies_stop_at_the_call_ceiling;
           Alcotest.test_case "full search row marks a closed post" `Quick
             test_full_search_row_marks_a_closed_post;
+          Alcotest.test_case "search names the offset that reads a comment" `Quick
+            test_search_names_the_offset_that_reads_a_comment;
           Alcotest.test_case "stats" `Quick test_stats;
           Alcotest.test_case "hearth list empty" `Quick test_hearth_list_empty;
         ] );

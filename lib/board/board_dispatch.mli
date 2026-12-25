@@ -331,11 +331,11 @@ val list_posts : reader:Board_access.reader ->
   ?limit:int ->
   unit ->
   Board.post list
-(** [text_query] keeps the posts whose title, body, author id or hearth
-    contains it, ignoring ASCII case, the same match as {!search}. It is
-    trimmed first, and a blank one filters nothing. A text query reads every
-    post rather than the Hot window, and it filters only posts the reader may
-    read, before [limit] cuts the list.
+(** [text_query] keeps the posts whose title, body, author id and hearth
+    together hold every word of it, in any order, the same match as {!search}.
+    It is trimmed first, and a blank one filters nothing. A text query reads
+    every post rather than the Hot window, and it filters only posts the reader
+    may read, before [limit] cuts the list.
 
     [choose] is asked right after the reader's access check and before every
     other filter, so a post it refuses costs no text match and does not use up
@@ -396,10 +396,34 @@ val reopen_authorized :
   (unit, Board.board_error) Result.t
 (** Reopens after checking permission on the current row under the mutation lock. *)
 
-val search : reader:Board_access.reader ->
+type comment_hit =
+  { post : Board.post
+  ; comment : Board.comment
+  ; offset : int
+    (** The comment's place in the thread of [post], oldest first from 0: the
+        [comment_offset] that [masc_board_post_get] reads it with. *)
+  }
+
+type search_result =
+  | In_posts of { posts : Board.post list; more : bool }
+  | In_comments of { comments : comment_hit list; more : bool }
+      (** No post the reader may read holds the words. *)
+  | Nowhere  (** Nor does a comment on one. *)
+
+val search :
+  reader:Board_access.reader ->
   query:string ->
   limit:int ->
-  Board.post list
+  (search_result, Board.board_error) Result.t
+(** The posts whose title, body, author id and hearth together hold every
+    whitespace-separated word of [query], in any order and ignoring ASCII case
+    ({!String_util.contains_query_term_ci} for each word). When there is none,
+    the comments whose text does, on posts the reader may read. Hits that hold
+    the whole query in one piece come first, and each group is newest first.
+    There are at most [limit] hits (1 when [limit] is less), and [more] says
+    whether others were left out. When no post answers and the posts or the
+    comments were not read whole, the answer is the error of
+    {!require_persisted_sources_readable}. *)
 
 (** {1 Comments} *)
 

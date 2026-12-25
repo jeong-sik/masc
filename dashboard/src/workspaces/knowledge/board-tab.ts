@@ -1621,17 +1621,17 @@ export function BoardTab(props: WorkspaceViewProps) {
   }, [selectedPostId, canReadBoard, loadPostDetail, routedCommentId])
 
   const foldedFeed = useMemo<readonly FoldedBoardEntry[]>(() => {
-    const q = query.trim().toLowerCase()
-    if (!signalOnly && !selectedHearth && q.length === 0) {
+    // Every word, in any order, as the server's Board search asks. A word may be
+    // the start of a longer one, because the list follows the typing.
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+    if (!signalOnly && !selectedHearth && words.length === 0) {
       return foldSuccessionChains(bundle.posts)
     }
     const visible = bundle.posts.filter((p) => {
       if (signalOnly && p.isSignal === false) return false
       if (selectedHearth && p.hearth !== selectedHearth) return false
-      if (q && !p.title.toLowerCase().includes(q) && !p.body.toLowerCase().includes(q) && !p.author.toLowerCase().includes(q)) {
-        return false
-      }
-      return true
+      return words.every((word) => p.title.toLowerCase().includes(word)
+        || p.body.toLowerCase().includes(word) || p.author.toLowerCase().includes(word))
     })
     return foldSuccessionChains(visible)
   }, [bundle.posts, signalOnly, selectedHearth, query])

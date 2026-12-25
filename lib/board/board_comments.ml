@@ -304,16 +304,18 @@ let add_comment store ~reader ~lookup ~post_id ~author ~content ?parent_id ?ttl_
   |> Result.map (fun creation -> creation.comment)
 ;;
 
-(* Both the rows and their absence authority belong to this one locked view. *)
-let observe_comments_unlocked store pid : comments_observation =
+let thread_unlocked store pid : comment list =
   let post_key = Post_id.to_string pid in
   let comment_ids =
     Hashtbl.find_opt store.comments_by_post post_key |> Option.value ~default:[]
   in
-  let comments =
-    List.filter_map (fun cid -> Hashtbl.find_opt store.comments cid) comment_ids
-    |> List.sort compare_comments_oldest_first
-  in
+  List.filter_map (fun cid -> Hashtbl.find_opt store.comments cid) comment_ids
+  |> List.sort compare_comments_oldest_first
+;;
+
+(* Both the rows and their absence authority belong to this one locked view. *)
+let observe_comments_unlocked store pid : comments_observation =
+  let comments = thread_unlocked store pid in
   let completeness = match require_comments_source_readable store with
     | Ok () -> Source_complete
     | Error error -> Source_incomplete error

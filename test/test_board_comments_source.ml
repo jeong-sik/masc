@@ -458,6 +458,10 @@ let query_thread ~reader post_id =
   Board_tool.handle_tool ~reader ~result_boundary:Tool_output.Sent_to_client
     "masc_board_post_get" (`Assoc ["post_id", `String post_id])
 
+let search_board ~reader query =
+  Board_tool.handle_tool ~reader ~result_boundary:Tool_output.Sent_to_client
+    "masc_board_search" (`Assoc ["query", `String query])
+
 let check_runtime_failure label result =
   Alcotest.(check bool) label true
     (match result with
@@ -519,6 +523,8 @@ let test_query_boundary source base_path =
          | Some page when Tool_result.is_success result -> page
          | Some _ | None -> Alcotest.fail "complete empty thread must return a successful page" in
        Alcotest.(check int) "complete empty tool page has zero comments" 0 page.total;
+       Alcotest.(check bool) "a word nobody wrote is absent from a Board read whole" true
+         (Tool_result.is_success (search_board ~reader "unwrittenword"));
        (match Board.get_comment restarted ~comment_id:missing_comment_id with
         | Error (Board.Comment_not_found id) when String.equal id missing_comment_id -> ()
         | Error error -> Alcotest.fail (Board.show_board_error error)
@@ -541,6 +547,12 @@ let test_query_boundary source base_path =
        check_runtime_failure "MCP query refuses an incomplete source" result;
        Alcotest.(check bool) "failed tool read carries no complete page" true
          (Option.is_none (Board.Comment_page.Position.of_metadata (Tool_result.metadata result)));
+       check_runtime_failure "a word no post holds may stand in a row that was not read"
+         (search_board ~reader "unwrittenword");
+       check_runtime_failure "a comment's place is not counted in a thread read in part"
+         (search_board ~reader "accepted");
+       Alcotest.(check bool) "a post still answers without the comments" true
+         (Tool_result.is_success (search_board ~reader "parent"));
        Alcotest.(check bool) "Keeper refuses to infer self-comment absence" true
          (match self_status with
           | Signal.Unavailable { error = Board.Read_source_unavailable (Board.Io_error _); _ } -> true

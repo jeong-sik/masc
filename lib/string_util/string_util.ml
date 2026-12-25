@@ -148,35 +148,47 @@ let query_tokens query =
   in
   loop 0 []
 
+let is_ascii_word = function
+  | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' -> true
+  | _ -> false
+
 (* Trigram search cannot rank shorter terms. Short ASCII names use ASCII
    word boundaries: RC excludes source/SRC, while RC가 retains Korean suffixes.
    Longer and UTF-8 terms keep substring matching. Phrase endpoints obey the
-   same rule so "RC policy" does not match "SRC policy". *)
-let contains_query_term_ci haystack term =
-  let ascii_word = function
-    | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' -> true
-    | _ -> false in
+   same rule so "RC policy" does not match "SRC policy".
+
+   Whether a match of [term] needs a boundary before it and after it, and [None]
+   for a term without a token, which matches nothing. *)
+let query_term_boundaries term =
   let short_ascii token = String.length token > 0 && String.length token < 3
-    && String.for_all ascii_word token in
+    && String.for_all is_ascii_word token in
   match query_tokens term with
-  | [] -> false
-  | tokens ->
-      let left_boundary = short_ascii (List.hd tokens) in
-      let right_boundary = short_ascii (List.hd (List.rev tokens)) in
-      if not (left_boundary || right_boundary) then contains_substring_ci haystack term
-      else
-        let haystack = String.lowercase_ascii haystack in
-        let term = String.lowercase_ascii term in
-        let rec find pos =
-          match find_substring ~pos haystack term with
-          | None -> false
-          | Some at ->
-              let after = at + String.length term in
-              if (not left_boundary || at = 0 || not (ascii_word haystack.[at - 1]))
-                 && (not right_boundary || after = String.length haystack
-                     || not (ascii_word haystack.[after])) then true
-              else find (at + 1) in
-        find 0
+  | [] -> None
+  | tokens -> Some (short_ascii (List.hd tokens), short_ascii (List.hd (List.rev tokens)))
+
+let find_query_term_ci haystack term =
+  match query_term_boundaries term with
+  | None -> None
+  | Some (left_boundary, right_boundary) ->
+      let haystack = String.lowercase_ascii haystack in
+      let term = String.lowercase_ascii term in
+      let rec find pos =
+        match find_substring ~pos haystack term with
+        | None -> None
+        | Some at ->
+            let after = at + String.length term in
+            if (not left_boundary || at = 0 || not (is_ascii_word haystack.[at - 1]))
+               && (not right_boundary || after = String.length haystack
+                   || not (is_ascii_word haystack.[after])) then Some at
+            else find (at + 1) in
+      find 0
+
+(* Without a boundary to look at this needs no lowered copy of the haystack. *)
+let contains_query_term_ci haystack term =
+  match query_term_boundaries term with
+  | None -> false
+  | Some (false, false) -> contains_substring_ci haystack term
+  | Some ((true, _) | (_, true)) -> Option.is_some (find_query_term_ci haystack term)
 
 let contains_all_query_terms_ci haystack query =
   match query_tokens query with

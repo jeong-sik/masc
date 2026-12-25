@@ -16,6 +16,11 @@ val require_reply_parent_unlocked :
 (** Check membership in this post's comment listing under the state lock.
     Used both before attachment promotion and during the durable comment. *)
 
+val thread_unlocked : store -> Post_id.t -> comment list
+(** The comments of one post, oldest first, while the caller holds the state
+    lock. A thread read pages through this list, so a comment's place in it is
+    the offset that reads the comment. *)
+
 val observe_comments_unlocked : store -> Post_id.t -> comments_observation
 (** Capture indexed rows and completeness while the caller holds persistence
     then state locks. Does not acquire locks or perform source I/O. *)

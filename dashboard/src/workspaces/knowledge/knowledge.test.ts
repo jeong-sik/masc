@@ -691,6 +691,30 @@ describe('workspaces/knowledge', () => {
     }
   })
 
+  it('the Board search keeps the posts that hold every word, in any order and in any field', async () => {
+    const posts = [
+      gqlBoardPostRow({ postId: 'both', title: 'Deploy finished', body: 'The report is below' }),
+      gqlBoardPostRow({ postId: 'one', title: 'Deploy planned', body: 'Not started' }),
+    ]
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const gql = parseGraphqlRequest(input, init)
+      if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
+      if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+      if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts(posts)
+      return jsonResponse({})
+    }) as typeof fetch
+    const titles = () => [...container.querySelectorAll('.kn-board-row .kn-row-title')].map((title) => title.textContent?.trim())
+
+    render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi()
+    expect(titles()).toEqual(['Deploy finished', 'Deploy planned'])
+
+    const search = container.querySelector<HTMLInputElement>('input[type="search"]')!
+    await act(async () => { fireEvent.input(search, { target: { value: 'report deploy' } }) })
+    await flushUi()
+    expect(titles()).toEqual(['Deploy finished'])
+  })
+
   it.each([false, true])('shows absence for a Board deep link with BoardPostNotFound (cached post: %s)', async (cachedPost) => {
     const post = gqlBoardPostRow({ postId: 'post-missing', title: 'Stale Board title', body: 'Stale content', author: 'librarian' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

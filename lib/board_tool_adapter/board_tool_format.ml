@@ -302,7 +302,9 @@ let search_hit_separator = "\n---\n"
    2026-11-11 10:30 KST, 43 of 3,232 calls were over 16,384 bytes, all with
    compact=false, and none was read back. The first hits whose full text fits
    stay full; the rest shrink to the one-line rows a compact search returns,
-   and each row starts with the post_id that masc_board_post_get reads. *)
+   and each row starts with the post_id that masc_board_post_get reads. The row
+   of a comment also holds its comment_offset, without which that tool reads the
+   newest comments of the post. *)
 let join_search_hits ~max_bytes ~header hits =
   let total = List.length hits in
   let full_lengths = Array.of_list (List.map (fun hit -> String.length hit.full) hits) in
@@ -311,7 +313,8 @@ let join_search_hits ~max_bytes ~header hits =
   let note shown =
     Printf.sprintf
       "(본문은 앞의 %d개만 실었습니다. 나머지 %d개는 결과 크기 상한 때문에 한 줄로 줄였습니다. \
-       본문은 post_id로 masc_board_post_get을 호출해 읽으세요.)"
+       본문은 post_id로 masc_board_post_get을 호출해 읽으세요. 줄에 comment_offset이 있으면 \
+       함께 넘기세요.)"
       shown
       (total - shown)
   in

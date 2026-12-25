@@ -115,11 +115,17 @@ let filtered_posts t =
   let q = String.trim t.Knowledge_state.filter_query in
   if String.equal q "" then signal_filtered
   else
+    (* Every word, in any order, as the server's Board search asks. A word may
+       be the start of a longer one, because the list follows the typing. *)
+    let words = String.split_on_char ' ' q in
     List.filter
       (fun (p : Wire_board.board_post) ->
-        Text_util.contains_ci ~needle:q p.title
-        || Text_util.contains_ci ~needle:q p.author
-        || Text_util.contains_ci ~needle:q p.body)
+        List.for_all
+          (fun word ->
+            Text_util.contains_ci ~needle:word p.title
+            || Text_util.contains_ci ~needle:word p.author
+            || Text_util.contains_ci ~needle:word p.body)
+          words)
       signal_filtered
 
 let is_group_expanded t (grp : succession_group) =

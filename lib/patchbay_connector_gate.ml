@@ -48,6 +48,16 @@ let connector_gate ~(config : Workspace.config) condition =
   | Gate_shuts -> Some Patchbay_passage.Gate_shut
   | Gate_unread -> Some Patchbay_passage.Gate_unread
 
+(* The patch first: a cable that may not carry for the Keeper asks no
+   condition. *)
+let withheld_at_cable ~keeper_name ~gate patch (cable : Patchbay_signal.cable) =
+  match withheld_from_connector patch ~keeper_name with
+  | Some reason -> Some reason
+  | None -> Option.bind cable.gate gate
+
+let followed_cable_withheld ~config ~keeper_name patch cable =
+  withheld_at_cable ~keeper_name ~gate:(connector_gate ~config) patch cable
+
 let connector_path ~keeper_name ~required ~writer ~gate path =
   match Patchbay_connector_path.choose ~required ~writer path with
   | Outside_text_laws.Ordinary_route -> Ok None
@@ -59,10 +69,7 @@ let connector_path ~keeper_name ~required ~writer ~gate path =
           let withheld =
             match decision with
             | Path_required -> Some Patchbay_passage.Writer_filtered
-            | Test_gate -> (
-                match withheld_from_connector patch ~keeper_name with
-                | Some reason -> Some reason
-                | None -> Option.bind cable.gate gate)
+            | Test_gate -> withheld_at_cable ~keeper_name ~gate patch cable
             | Ordinary_route -> None
           in
           Ok (Some (patch, cable, withheld)))

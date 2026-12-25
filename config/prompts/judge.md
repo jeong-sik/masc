@@ -242,6 +242,9 @@ Return exactly one JSON object matching this canonical JSON Schema. Do not add f
 - sends_to_network: 입력을 네트워크의 서버로 보냅니다.
 - runs_code: 프로그램을 실행합니다.
 
+`refused_by_person`이 있으면 사람이 전에 바로 이 호출을 거절한 것입니다. 값은
+그 사람이 적은 이유입니다.
+
 `<turn>`은 이 호출을 부른 턴의 기록입니다. `initial.user_message`와
 `initial.dynamic_context`는 턴이 받은 요청이나 Keeper를 깨운 사건입니다.
 `initial.history_messages`는 그 전의 대화입니다. `completed_tool_calls`는 이

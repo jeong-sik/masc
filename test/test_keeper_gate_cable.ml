@@ -2,9 +2,14 @@
    a-patch-chooses-what-sits-in-an-agent-core-hook §2.3). *)
 
 open Alcotest
+module AQ = Masc.Keeper_approval_queue
+module Cable = Tool_cable_fixture
 module Gate = Masc.Keeper_gate
-module Refusal = Masc.Keeper_gate_refusal
+module Kind = Outside_text_laws
 module Laws = Tool_cable_laws
+module Mode = Masc.Keeper_gate_mode
+module Refusal = Masc.Keeper_gate_refusal
+module Rule_types = Keeper_approval_queue_rules_types
 
 let taken : Gate.taken_call =
   { patch_id = "a-patch"; cable_id = "a-cable"; judge_id = "a-judge"; call_id = "a-call" }
@@ -73,10 +78,606 @@ let test_a_stopped_call_says_who_and_why () =
     ]
 ;;
 
+let get show = function
+  | Ok value -> value
+  | Error error -> fail (show error)
+;;
+
+let storage_error = Masc.Keeper_approval_queue_result.storage_error_to_string
+let keeper_name = "cable-owner"
+
+let owner () =
+  Masc_test_deps.meta_of_json_fixture
+    (`Assoc [ "name", `String keeper_name; "trace_id", `String "cable-owner" ])
+  |> get Fun.id
+;;
+
+let with_gate f =
+  Eio_main.run
+  @@ fun env ->
+  (* A judgment that should have ended would wait for ever. *)
+  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 120.0
+  @@ fun () ->
+  Masc_test_deps.with_scratch_workspace ~fs:(Eio.Stdenv.fs env)
+  @@ fun config ->
+  let base_path = config.Masc.Workspace.base_path in
+  let reset () =
+    AQ.For_testing.reset_runtime_state ();
+    Keeper_approval.Audit.For_testing.reset_store ()
+  in
+  reset ();
+  Fun.protect ~finally:reset (fun () ->
+    Masc.Keeper_meta_store.replace_snapshot config (owner ()) |> get Fun.id;
+    ignore
+      (AQ.install_persistence ~base_path
+       |> get Masc.Keeper_approval_queue_result.install_error_to_string);
+    f config base_path)
+;;
+
+let set_mode config mode = ignore (Mode.set config ~actor:"operator" mode |> get Fun.id)
+let for_posts = Cable.patch ~takes:"effect:posts_elsewhere" ~keeper:keeper_name
+
+let post ?(does = Kind.Posts_elsewhere) ~base_path text : Gate.request =
+  { keeper_name
+  ; base_path
+  ; operation = Gate.connector_post_gate_operation
+  ; effect_kind = does
+  ; input = `Assoc [ "text", `String text ]
+  ; call_summary = None
+  ; causal_context = None
+  ; task_id = None
+  ; continuation_channel = None
+  ; sandbox_profile = None
+  }
+;;
+
+(* The same call, made while the Keeper works on a request of its own. *)
+let asked_by operation (call : Gate.request) =
+  let origin =
+    Keeper_approval_origin.direct_operation
+      ~operation_id:(Keeper_operation_id.of_string operation |> get Fun.id)
+      ~turn_ref:(Ids.Turn_ref.make ~trace_id:operation ~absolute_turn:1)
+  in
+  { call with causal_context = Some { Gate.turn_id = Some 1; origin; snapshot = `Null } }
+;;
+
+let decide ?cycle_grant ?(keeper_always_allow = false) request =
+  Gate.decide ?cycle_grant ~keeper_always_allow request
+;;
+
+(* What a decision says, without the ids that each run makes anew. *)
+let said = function
+  | Gate.Allow { source = Gate.Judged_by_cable { patch_id; cable_id; judge_id; call_id = _ }; _ }
+    -> Printf.sprintf "%s let %s of %s run" judge_id cable_id patch_id
+  | Gate.Allow { source = Gate.One_shot_resolution _; _ } -> "its approval let it run"
+  | Gate.Allow { source = Gate.Exact_always_rule _; _ } -> "a rule let it run"
+  | Gate.Allow { source; _ } -> Gate.authorization_source_to_string source
+  | Gate.Refused { stop = Laws.Stop_closed why; _ } ->
+    "closed: " ^ Patchbay_passage.not_delivered_to_string why
+  | Gate.Refused { stop = Laws.Stop_judged (reason, note); _ } ->
+    Printf.sprintf "stopped for %s: %s" (Patch_walk_names.block_reason_name reason) note
+  | Gate.Refused { stop = Laws.Stop_unjudged silence; _ } ->
+    "no verdict: " ^ Patchbay_judges.silence_name silence
+  | Gate.Refused { stop = Laws.Stop_path_changed; _ } -> "the cable changed"
+  | Gate.Refused { stop = Laws.Stop_path_unread; _ } -> "nobody can read the cable again"
+  | Gate.Deferred { reason = Gate.Cable_handover (Rule_types.Judge_asks { note; judge_id; _ }); _ }
+    -> Printf.sprintf "%s asks a person: %s" judge_id note
+  | Gate.Deferred { reason = Gate.Cable_handover Rule_types.Patches_unread; _ } ->
+    "a person, for unread patches"
+  | Gate.Deferred { reason = Gate.Already_asked; _ } -> "already asked"
+  | Gate.Deferred { reason; _ } -> Masc.Keeper_gate_projection.deferred_reason_to_string reason
+  | Gate.Unavailable reason -> Gate.unavailable_reason_to_string reason
+;;
+
+let approval_id = function
+  | Gate.Deferred { approval_id; _ } -> approval_id
+  | (Gate.Allow _ | Gate.Refused _ | Gate.Unavailable _) as decision ->
+    failf "no approval was asked for: %s" (said decision)
+;;
+
+let lets_run = Cable.lets_run
+let stops = Laws.Said (Laws.Stop_it (Patch_walk_laws.Secret, "a token is in it"))
+let asks = Laws.Said (Laws.Ask_a_person "is this for everyone?")
+
+let check_ends label expected (heard : Cable.heard) =
+  check (list string) label expected (List.rev heard.ends)
+;;
+
+let not_judged (heard : Cable.heard) =
+  check int "nobody judged it" 0 (List.length heard.judged)
+;;
+
+(* The mode of the workspace neither lets a taken call past its judge nor asks
+   anyone about a call that the judge let run. *)
+let test_the_judge_answers_in_every_mode () =
+  with_gate (fun config base_path ->
+    Cable.write ~base_path (for_posts ());
+    List.iter
+      (fun mode ->
+         set_mode config mode;
+         List.iter
+           (fun (label, judgment, answer, ended) ->
+              Cable.with_host (fun () -> judgment) (fun heard ->
+                check string label answer (said (decide (post ~base_path (label ^ Mode.to_string mode))));
+                check int (label ^ ": judged once") 1 (List.length heard.judged);
+                check_ends (label ^ ": the record") [ ended ] heard))
+           [ "run", lets_run, "first-judge let calls-to-run of calls run", "ran"
+           ; "stop", stops, "stopped for secret: a token is in it", "stopped"
+           ; "ask", asks, "first-judge asks a person: is this for everyone?", "asked a person"
+           ; ( "silence"
+             , Laws.Said_nothing Patchbay_judges.No_verdict
+             , "no verdict: no_verdict"
+             , "stopped" )
+           ])
+      [ Mode.Always_allow; Mode.Auto_judge; Mode.Manual ])
+;;
+
+(* The tools that manage Keepers answer with a plain result. It says too that
+   nothing began, or the turn would end over an effect that nobody can tell. *)
+let test_a_stopped_management_call_began_nothing () =
+  with_gate (fun config base_path ->
+    Cable.write ~base_path (Cable.patch ~takes:"effect:hands_off" ~keeper:keeper_name ());
+    Cable.with_host (fun () -> stops) (fun _ ->
+      match
+        Masc.Keeper_external_gate.with_external_gate_tool_result_option
+          ~config
+          ~meta:(owner ())
+          ~operation:"masc_keeper_down"
+          ~effect_kind:Kind.Hands_off
+          ~input:(`Assoc [])
+          ~call_summary:None
+          (fun () -> fail "the stopped call ran")
+      with
+      | Some (Tool_result.Failed { effect_disposition; _ }) ->
+        check bool "the effect did not begin" true
+          (effect_disposition = Tool_result.Proven_pre_effect)
+      | Some (Tool_result.Completed _ | Tool_result.Deferred _) | None ->
+        fail "the call was not stopped"))
+;;
+
+(* What a person allowed for the whole Keeper, or for this very call, stands. *)
+let test_a_permission_needs_no_judge () =
+  with_gate (fun config base_path ->
+    set_mode config Mode.Manual;
+    let call = post ~base_path "every morning" in
+    let id = approval_id (decide call) in
+    ignore
+      (AQ.resolve_with_policy ~base_path ~id ~decision:Rule_types.Decision.Approve
+         ~source:Rule_types.Human_operator ~remember_rule:true ()
+       |> get AQ.resolve_error_to_string);
+    Cable.write ~base_path (for_posts ());
+    Cable.with_host (fun () -> stops) (fun heard ->
+      check string "an exact rule" "a rule let it run" (said (decide call));
+      check string "the Keeper's own switch"
+        (Gate.authorization_source_to_string Gate.Keeper_always_allow)
+        (said (decide ~keeper_always_allow:true (post ~base_path "anything")));
+      not_judged heard;
+      check_ends "and no cable took it" [] heard))
+;;
+
+let test_a_call_the_cable_is_not_for_stays_with_the_mode () =
+  with_gate (fun config base_path ->
+    Cable.write ~base_path (for_posts ());
+    Cable.with_host (fun () -> stops) (fun heard ->
+      let saves = post ~does:Kind.Persists ~base_path "a note" in
+      let of_another = { (post ~base_path "a post") with keeper_name = "another" } in
+      set_mode config Mode.Always_allow;
+      List.iter
+        (fun (label, call) ->
+           check string label
+             (Gate.authorization_source_to_string Gate.Workspace_always_allow)
+             (said (decide call)))
+        [ "another kind of call", saves; "another Keeper", of_another ];
+      set_mode config Mode.Manual;
+      check string "and the mode asks a person"
+        (Masc.Keeper_gate_projection.deferred_reason_to_string Gate.Human_requested)
+        (said (decide saves));
+      not_judged heard;
+      check_ends "and no cable took it" [] heard))
+;;
+
+let waits_for_person ~base_path id =
+  match AQ.get_pending_entry_for_workspace ~base_path ~id |> get storage_error with
+  | Some entry -> Masc.Keeper_gate_person.waits_for_person ~base_path entry
+  | None -> failf "approval %s is gone" id
+;;
+
+(* A file that may hold the Keeper's cable and cannot be read. *)
+let break_a_patch ~base_path =
+  Cable.write ~base_path ~file:"broken.toml"
+    (Printf.sprintf "[patch\nfrom = \"keeper:%s.out.tool_input\"\n" keeper_name)
+;;
+
+(* Nobody knows who judges the call. *)
+let test_an_unread_patch_leaves_the_call_to_a_person () =
+  with_gate (fun config base_path ->
+    set_mode config Mode.Always_allow;
+    Cable.write ~base_path (for_posts ());
+    break_a_patch ~base_path;
+    Cable.with_host (fun () -> lets_run) (fun heard ->
+      let asked = decide (post ~base_path "a post") in
+      check string "a person is asked" "a person, for unread patches" (said asked);
+      set_mode config Mode.Auto_judge;
+      check bool "and the Auto Judge does not take it" true
+        (waits_for_person ~base_path (approval_id asked));
+      check string "a call no cable can take"
+        (Gate.authorization_source_to_string Gate.Workspace_always_allow)
+        (set_mode config Mode.Always_allow;
+         said (decide (post ~does:Kind.Within ~base_path "a look")));
+      not_judged heard))
+;;
+
+let grant_of ~base_path id =
+  Masc.Keeper_registry_event_queue.snapshot_result ~base_path keeper_name
+  |> get Fun.id
+  |> Keeper_event_queue.to_list
+  |> List.find_map (fun (stimulus : Keeper_event_queue.stimulus) ->
+    match stimulus.payload with
+    | Keeper_event_queue.Hitl_resolved resolution
+      when String.equal resolution.approval_id id ->
+      Gate.cycle_grant_of_resolution resolution
+    | _ -> None)
+  |> Option.get
+;;
+
+(* One question about one call of a request. A second judgment could let the call
+   run while a person still decides on the first, or run it once more after that.
+   The approval of another request is not waited for: when that request is called
+   off, its approval runs nothing. *)
+let test_a_call_left_to_a_person_is_asked_about_once () =
+  with_gate (fun config base_path ->
+    set_mode config Mode.Always_allow;
+    Cable.write ~base_path (for_posts ());
+    Cable.with_host (fun () -> asks) (fun heard ->
+      let call = post ~base_path "to everyone" in
+      let id = approval_id (decide call) in
+      check bool "a person decides" true (waits_for_person ~base_path id);
+      let again label =
+        let decision = decide call in
+        check string label "already asked" (said decision);
+        check string (label ^ ": the same approval") id (approval_id decision)
+      in
+      again "while it waits";
+      check int "judged once" 1 (List.length heard.judged);
+      let other = decide (asked_by "another-request" call) in
+      check string "the same call of another request is judged on its own"
+        "first-judge asks a person: is this for everyone?" (said other);
+      check bool "and has an approval of its own" false
+        (String.equal id (approval_id other));
+      ignore
+        (AQ.resolve_with_policy ~base_path ~id ~decision:Rule_types.Decision.Approve
+           ~source:Rule_types.Human_operator ()
+         |> get AQ.resolve_error_to_string);
+      again "approved and not run yet";
+      check string "the approval runs it" "its approval let it run"
+        (said (decide ~cycle_grant:(grant_of ~base_path id) call));
+      check int "and no judge is asked" 2 (List.length heard.judged);
+      check string "the same words later are a new call"
+        "first-judge asks a person: is this for everyone?"
+        (said (decide call));
+      check_ends "the record"
+        [ "asked a person"
+        ; "waited already"
+        ; "asked a person"
+        ; "waited already"
+        ; "asked a person"
+        ]
+        heard))
+;;
+
+(* The same call made twice at once is judged twice, because nobody was asked
+   about it yet. Once one judgment has left it to a person, the other neither lets
+   it run nor asks again. *)
+let test_a_call_judged_twice_at_once_is_asked_about_once () =
+  with_gate (fun config base_path ->
+    set_mode config Mode.Always_allow;
+    Cable.write ~base_path (for_posts ());
+    List.iter
+      (fun (label, verdict, ended) ->
+         let call = post ~base_path label in
+         let of_the_other = ref None in
+         let judge () =
+           match !of_the_other with
+           | Some _ -> asks
+           | None ->
+             of_the_other := Some "";
+             of_the_other := Some (approval_id (decide call));
+             verdict
+         in
+         Cable.with_host judge (fun heard ->
+           let decision = decide call in
+           check string label "already asked" (said decision);
+           check (option string) (label ^ ": one approval for both") !of_the_other
+             (Some (approval_id decision));
+           check_ends (label ^ ": the record") [ "asked a person"; ended ] heard))
+      [ "it may run", lets_run, "waited already"
+      ; "a person is to decide", asks, "asked a person"
+      ])
+;;
+
+(* The question is out. If a judge let the call run now, the answer to it would
+   have the call run again. *)
+let test_a_call_asked_about_before_the_cable_waits_for_its_answer () =
+  List.iter
+    (fun (mode, who) ->
+      with_gate (fun config base_path ->
+        set_mode config mode;
+        let call = post ~base_path "a post" in
+        let id = approval_id (decide call) in
+        Cable.write ~base_path (for_posts ());
+        Cable.with_host (fun () -> lets_run) (fun heard ->
+          let decision = decide call in
+          check string "the same call" "already asked" (said decision);
+          check string "it waits for the same approval" id (approval_id decision);
+          ignore
+            (AQ.resolve_with_policy ~base_path ~id ~decision:Rule_types.Decision.Approve
+               ~source:who ()
+             |> get AQ.resolve_error_to_string);
+          check string "the answer of the one who was asked runs it"
+            "its approval let it run"
+            (said (decide ~cycle_grant:(grant_of ~base_path id) call));
+          not_judged heard;
+          check string "another call is judged"
+            "first-judge let calls-to-run of calls run"
+            (said (decide (post ~base_path "another post"))))))
+    [ Mode.Manual, Rule_types.Human_operator; Mode.Auto_judge, Rule_types.Auto_judge ]
+;;
+
+(* Whoever was asked before the file broke may still answer, the Auto Judge too, so
+   the Keeper is not told that only a person can. *)
+let test_a_call_asked_about_before_a_patch_broke_keeps_its_question () =
+  with_gate (fun config base_path ->
+    set_mode config Mode.Auto_judge;
+    let call = post ~base_path "a post" in
+    let id = approval_id (decide call) in
+    break_a_patch ~base_path;
+    Cable.with_host (fun () -> lets_run) (fun heard ->
+      let again = decide call in
+      check string "the same call" "already asked" (said again);
+      check string "it waits for the same approval" id (approval_id again);
+      check string "a call nobody was asked about" "a person, for unread patches"
+        (said (decide (post ~base_path "another post")));
+      not_judged heard))
+;;
+
+(* What was asked about the call is what keeps it from running twice. *)
+let test_a_queue_that_cannot_be_read_lets_nothing_run () =
+  with_gate (fun config base_path ->
+    set_mode config Mode.Always_allow;
+    Cable.write ~base_path (for_posts ());
+    AQ.For_testing.reset_runtime_state ();
+    Cable.with_host (fun () -> lets_run) (fun heard ->
+      (match decide (post ~base_path "a post") with
+       | Gate.Unavailable (Gate.Queue_storage_unavailable _) -> ()
+       | decision -> failf "no store holds the approvals: %s" (said decision));
+      not_judged heard;
+      check_ends "the record" [ "queue unread" ] heard))
+;;
+
+(* The turn is made before the person's answer joins it, so the judge would let
+   the refused call run without this. *)
+let test_the_judge_is_told_what_a_person_refused () =
+  with_gate (fun _config base_path ->
+    Cable.write ~base_path (for_posts ());
+    Cable.with_host (fun () -> asks) (fun heard ->
+      let json = testable Yojson.Safe.pp Yojson.Safe.equal in
+      let call = post ~base_path "to everyone" in
+      let id = approval_id (decide call) in
+      check json "nobody refused it yet" `Null (Cable.shown heard "refused_by_person");
+      ignore
+        (AQ.resolve_with_policy ~base_path ~id
+           ~decision:(Rule_types.Decision.Reject "not before noon")
+           ~source:Rule_types.Human_operator ()
+         |> get AQ.resolve_error_to_string);
+      ignore (decide call : Gate.decision);
+      check json "why a person refused it" (`String "not before noon")
+        (Cable.shown heard "refused_by_person");
+      ignore (decide (post ~base_path "to one") : Gate.decision);
+      check json "another call was not refused" `Null
+        (Cable.shown heard "refused_by_person")))
+;;
+
+(* A judgment takes as long as a model needs. A cable that was moved, cut or shut
+   in the meantime no longer lets the call through, and neither does the verdict
+   of a judge that is told something else by now. *)
+let test_the_cable_is_read_again_after_the_judgment () =
+  with_gate (fun config base_path ->
+    set_mode config Mode.Always_allow;
+    let during change judgment =
+      Cable.write ~base_path (for_posts ());
+      Cable.with_host
+        (fun () ->
+           Cable.write ~base_path change;
+           judgment)
+        (fun _ -> said (decide (post ~base_path "a post")))
+    in
+    let changed = "the cable changed" in
+    List.iter
+      (fun (label, change, answer) ->
+         check string label answer (during change lets_run);
+         check string (label ^ ": a stop stands") "stopped for secret: a token is in it"
+           (during change stops))
+      [ "another judge", for_posts ~judge:"second-judge" (), changed
+      ; "other instructions", for_posts ~instructions:"Stop every call." (), changed
+      ; ( "another kind of call"
+        , Cable.patch ~takes:"effect:writes_outside" ~keeper:keeper_name ()
+        , changed )
+      ; "the patch is off", for_posts ~enabled:false (), changed
+      ; ( "a file nobody can read"
+        , "[patch\n" ^ for_posts ()
+        , "nobody can read the cable again" )
+      ];
+    check string "the same cable" "first-judge let calls-to-run of calls run"
+      (during (for_posts ()) lets_run);
+    let asked = ref 0 in
+    let closed () =
+      incr asked;
+      if !asked > 1 then Some Patchbay_passage.Gate_shut else None
+    in
+    Cable.with_host ~closed (fun () -> lets_run) (fun _ ->
+      check string "shut during the judgment"
+        ("closed: " ^ Patchbay_passage.not_delivered_to_string Patchbay_passage.Gate_shut)
+        (said (decide (post ~base_path "a post")))))
+;;
+
+let test_a_closed_cable_asks_nobody () =
+  with_gate (fun config base_path ->
+    set_mode config Mode.Always_allow;
+    Cable.write ~base_path (for_posts ());
+    let closed () = Some Patchbay_passage.Owner_mismatch in
+    Cable.with_host ~closed (fun () -> lets_run) (fun heard ->
+      check string "it does not run"
+        ("closed: " ^ Patchbay_passage.not_delivered_to_string Patchbay_passage.Owner_mismatch)
+        (said (decide (post ~base_path "a post")));
+      not_judged heard;
+      check_ends "the record" [ "stopped" ] heard);
+    (* A command-line process has no server above its Gate. *)
+    check string "a Gate with no host" "no verdict: nobody_to_ask"
+      (said (decide (post ~base_path "a post"))))
+;;
+
+(* The judge decides on what it is shown, and it is a model of an outside
+   provider: it gets the turn and the call, and no secret of the Keeper. *)
+let test_what_the_judge_is_shown () =
+  with_gate (fun _config base_path ->
+    Cable.write ~base_path (for_posts ());
+    let token = "sk-abcdefghijklmnopqrstuvwx" in
+    let snapshot =
+      `Assoc
+        [ "user_message", `String "tell the others"
+        ; "completed_tool_calls", `List [ `Assoc [ "input", `String ("login " ^ token) ] ]
+        ; token, `Int 1
+        ]
+    in
+    let call =
+      { (post ~base_path "") with
+        input = `Assoc [ "text", `String ("done with " ^ token); token, `Int 1 ]
+      ; causal_context =
+          Some { Gate.turn_id = Some 3; origin = Keeper_approval_origin.unavailable; snapshot }
+      }
+    in
+    Cable.with_host (fun () -> lets_run) (fun heard ->
+      ignore (decide call : Gate.decision);
+      ignore (decide (post ~base_path "a call of no turn") : Gate.decision);
+      match heard.judged with
+      | [ without_turn, _; turn, shown ] ->
+        let json = testable Yojson.Safe.pp Yojson.Safe.equal in
+        let member name = Yojson.Safe.Util.member name (Yojson.Safe.from_string shown) in
+        let contains = String_util.contains_substring in
+        check bool "the turn" true (contains turn "tell the others" && contains turn "login");
+        check json "a call of no turn" `Null (Yojson.Safe.from_string without_turn);
+        check json "the tool" (`String call.operation) (member "tool");
+        check json "what the call does"
+          (`String (Outside_text_vocabulary.effect_name call.effect_kind))
+          (member "effect");
+        check bool "the arguments" true
+          (contains (Yojson.Safe.to_string (member "arguments")) "done with");
+        List.iter
+          (fun text -> check bool "without the secret" false (contains text token))
+          [ turn; shown ]
+      | judged -> failf "expected two judgments, got %d" (List.length judged)))
+;;
+
+(* What the server answers the Gate with. Only the judge is a stand-in: its
+   models run elsewhere. *)
+let test_the_servers_host_keeps_a_line_of_each_taken_call () =
+  with_gate (fun config base_path ->
+    set_mode config Mode.Always_allow;
+    let host judgment =
+      { Masc.Patchbay_tool_gate.host with
+        Masc.Keeper_gate_cable.judge =
+          (fun ~base_path:_ ~keeper_name:_ ~patch_id:_ ~judge:_ ~call_id:_ ~turn:_ ~call:_ ->
+            judgment)
+      }
+    in
+    let secret = "meet at noon" in
+    let decided ?gate ?does judgment =
+      Cable.write ~base_path (for_posts ?gate ());
+      let remove = Masc.Keeper_gate_cable.install (host judgment) in
+      Fun.protect ~finally:remove (fun () -> decide (post ?does ~base_path secret))
+    in
+    let ran = decided lets_run in
+    let call_id =
+      match ran with
+      | Gate.Allow { source = Gate.Judged_by_cable { call_id; _ }; _ } -> call_id
+      | decision -> failf "the judge let it run: %s" (said decision)
+    in
+    check string "a condition that is shut"
+      ("closed: " ^ Patchbay_passage.not_delivered_to_string Patchbay_passage.Gate_shut)
+      (said (decided ~gate:"false" lets_run));
+    ignore (decided ~gate:"true" stops : Gate.decision);
+    ignore (decided asks : Gate.decision);
+    ignore (decided ~does:Kind.Persists stops : Gate.decision);
+    let ({ newest; total = _ } : Masc.Patchbay_passage_store.cable_lines) =
+      Masc.Patchbay_passage_store.cable_lines
+        ~masc_root:(Masc.Workspace.masc_dir config)
+        ~now:(Unix.gettimeofday ())
+        ~patch_id:Cable.patch_id
+        ~cable_id:Cable.cable_id
+        ~limit:10
+      |> get Fun.id
+    in
+    let of_line (line : Patchbay_passage.t) =
+      match line.outcome with
+      | Patchbay_passage.Delivered { row_id } when row_id = Some call_id -> "ran"
+      | Patchbay_passage.Not_delivered Patchbay_passage.Gate_shut -> "shut"
+      | Patchbay_passage.Refused _ -> "refused"
+      | _ -> "something else"
+    in
+    check (list string) "one line for each call the cable took"
+      [ "ran"; "shut"; "refused"; "refused" ]
+      (List.rev_map of_line newest);
+    List.iter
+      (fun (line : Patchbay_passage.t) ->
+         check bool "the line says whose call of which tool it was" true
+           (line.receiver = Patchbay_passage.Tool_run { keeper = keeper_name }
+            && line.envelope.fact
+               = Patchbay_signal.Tool_input
+                   { tool_name = Gate.connector_post_gate_operation
+                   ; does = Kind.Posts_elsewhere
+                   });
+         let text = Yojson.Safe.to_string (Patchbay_passage.to_yojson line) in
+         List.iter
+           (fun words ->
+              check bool ("it keeps no word of: " ^ words) false
+                (String_util.contains_substring text words))
+           [ secret; "a token is in it"; "is this for everyone?" ])
+      newest)
+;;
+
 let () =
   run
     "Keeper Gate cable"
-    [ ( "a stopped call"
+    [ ( "a taken call"
+      , [ test_case "the judge answers in every mode" `Quick
+            test_the_judge_answers_in_every_mode
+        ; test_case "a stopped management call began nothing" `Quick
+            test_a_stopped_management_call_began_nothing
+        ; test_case "a permission needs no judge" `Quick test_a_permission_needs_no_judge
+        ; test_case "a call the cable is not for" `Quick
+            test_a_call_the_cable_is_not_for_stays_with_the_mode
+        ; test_case "unread patches leave it to a person" `Quick
+            test_an_unread_patch_leaves_the_call_to_a_person
+        ; test_case "a person is asked once" `Quick
+            test_a_call_left_to_a_person_is_asked_about_once
+        ; test_case "judged twice at once" `Quick
+            test_a_call_judged_twice_at_once_is_asked_about_once
+        ; test_case "asked about before the cable was there" `Quick
+            test_a_call_asked_about_before_the_cable_waits_for_its_answer
+        ; test_case "asked about before a patch broke" `Quick
+            test_a_call_asked_about_before_a_patch_broke_keeps_its_question
+        ; test_case "a queue that cannot be read" `Quick
+            test_a_queue_that_cannot_be_read_lets_nothing_run
+        ; test_case "what a person refused" `Quick
+            test_the_judge_is_told_what_a_person_refused
+        ; test_case "the cable is read again" `Quick
+            test_the_cable_is_read_again_after_the_judgment
+        ; test_case "a closed cable asks nobody" `Quick test_a_closed_cable_asks_nobody
+        ; test_case "what the judge is shown" `Quick test_what_the_judge_is_shown
+        ; test_case "each taken call leaves a line" `Quick
+            test_the_servers_host_keeps_a_line_of_each_taken_call
+        ] )
+    ; ( "a stopped call"
       , [ test_case "says who stopped it and why" `Quick test_a_stopped_call_says_who_and_why ] )
     ]
 ;;

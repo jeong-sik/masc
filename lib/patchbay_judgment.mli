@@ -19,6 +19,7 @@ val ask
   -> keeper_name:string
   -> patch_id:string
   -> judge:Patchbay_judges.judge
+  -> call_id:string
   -> turn:string
   -> call:string
   -> unit
@@ -27,6 +28,7 @@ val ask
     [turn] and that has not run. The calling fiber waits until a model gives a
     verdict or none is left to ask, and a cancellation of it ends the question.
 
+    [call_id] names the call in the log, as the cable's passage record does.
     [turn] and [call] are JSON, with their secret values already masked.
     [runner] stands in for the official clients, as it does in
     {!Exact_lane_slots.walk}. *)

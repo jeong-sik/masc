@@ -232,27 +232,47 @@ let asked ?runner ~base_path ~(judge : Patchbay_judges.judge) ~turn ~call () =
        Error (Patchbay_judges.No_verdict, stop_text stop))
 ;;
 
-let ask ?runner ~base_path ~keeper_name ~patch_id ~(judge : Patchbay_judges.judge) ~turn ~call () =
+let ask
+      ?runner
+      ~base_path
+      ~keeper_name
+      ~patch_id
+      ~(judge : Patchbay_judges.judge)
+      ~call_id
+      ~turn
+      ~call
+      ()
+  =
   let began_at = Time_compat.now () in
   let judge_id = Patchbay_first_class.slug_to_string judge.id in
   let silent (silence, detail) =
     Log.Keeper.warn
       ~keeper_name
-      "patch %s: judge %s gave no verdict on a tool call after %.1fs: %s"
+      "patch %s: judge %s gave no verdict on tool call %s after %.1fs: %s"
       patch_id
       judge_id
+      call_id
       (Time_compat.now () -. began_at)
       detail;
     Laws.Said_nothing silence
   in
+  (* The wait for a busy account has no limit, and this line says meanwhile what
+     the Keeper waits for. *)
+  Log.Keeper.info
+    ~keeper_name
+    "patch %s: judge %s is asked about tool call %s"
+    patch_id
+    judge_id
+    call_id;
   match asked ?runner ~base_path ~judge ~turn ~call () with
   | Ok (answered_by, verdict) ->
     Log.Keeper.info
       ~keeper_name
-      "patch %s: judge %s said %s to a tool call in %.1fs, through %s"
+      "patch %s: judge %s said %s to tool call %s in %.1fs, through %s"
       patch_id
       judge_id
       (answer_name (answer_of_verdict verdict))
+      call_id
       (Time_compat.now () -. began_at)
       answered_by;
     Laws.Said verdict

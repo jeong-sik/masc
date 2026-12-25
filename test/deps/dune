@@ -32,6 +32,21 @@
  (modules closed_turns_fixture)
  (libraries masc masc.agent_core))
 
+; A patch whose tool cable takes a Keeper's calls, and a host that stands in
+; for the models that judge them.
+(library
+ (name tool_cable_fixture)
+ (modules tool_cable_fixture)
+ (libraries
+  masc
+  masc.config_dir_resolver
+  masc.fs_compat
+  ; Its interface names a judgment and a reason of these.
+  (re_export masc.patch_walk_laws)
+  (re_export masc.patchbay)
+  (re_export masc.tool_cable_laws)
+  yojson))
+
 ; Slack's ID tokens for the Slack link tests: one RSA key for the run.
 (library
  (name slack_id_token_fixture)

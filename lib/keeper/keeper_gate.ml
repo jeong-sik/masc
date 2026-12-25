@@ -102,6 +102,26 @@ let deferred_submission request reason = function
        Deferred { operation = request.operation; approval_id; reason; audit_receipts })
 ;;
 
+(* The same call may have been asked about while its judge was at work. That
+   question stands as it was asked, so what a patch would have asked is not what
+   the call waits for. *)
+let reason_of_submission reason
+  : (Keeper_approval_queue_result.pending_submission, _) result -> deferred_reason
+  = function
+  | Error _ | Ok { disposition = Pending_created _; approval_id = (_ : string) } -> reason
+  | Ok
+      { disposition = Pending_deduplicated | Folded_onto_unconsumed_grant
+      ; approval_id = (_ : string)
+      } ->
+    (match reason with
+     | Cable_handover _ -> Already_asked
+     | Human_requested
+     | Judge_requested
+     | Auto_judge_unavailable _
+     | Mode_state_invalid _
+     | Already_asked -> reason)
+;;
+
 let defer ?observation request reason =
   let cable_handover =
     match reason with
@@ -112,14 +132,15 @@ let defer ?observation request reason =
     | Mode_state_invalid _
     | Already_asked -> None
   in
-  deferred_submission request reason (submit ?observation ?cable_handover request)
+  let submission = submit ?observation ?cable_handover request in
+  deferred_submission request (reason_of_submission reason submission) submission
 ;;
 
 let observe_exact_rule_store_degraded (request : request) error =
   let detail = Keeper_approval_queue_rules_types.rule_store_error_to_string error in
   Log.Keeper.error
     ~keeper_name:request.keeper_name
-    "exact Always Allowed rule lookup unavailable operation=%s: %s; continuing configured Gate mode"
+    "exact Always Allowed rule lookup unavailable operation=%s: %s; deciding without it"
     request.operation
     detail;
   Otel_metric_store.inc_counter
@@ -144,7 +165,7 @@ let observe_exact_rule_expired
   =
   Log.Keeper.warn
     ~keeper_name:request.keeper_name
-    "exact Always Allowed rule %s expired operation=%s; continuing configured Gate mode"
+    "exact Always Allowed rule %s expired operation=%s; deciding without it"
     rule_match.rule_id
     request.operation;
   ignore
@@ -340,6 +361,23 @@ let plan_from_selected_mode ~intent ?shell_ir request = function
   | Ok Keeper_gate_mode.Always_allow -> Plan_allow (Workspace_always_allow, None)
 ;;
 
+(* The exact Always Allowed rule that lets this call run, if one does. *)
+let exact_rule (request : request) =
+  match
+    Keeper_approval_queue_rules.find_matching_rule
+      ~base_path:request.base_path
+      ~keeper_name:request.keeper_name
+      ~tool_name:request.operation
+      ~input:request.input
+      ()
+  with
+  | Error error -> [ Rule_store_degraded error ], None
+  | Ok (Keeper_approval_queue_rules_types.Rule_match_active rule_match) -> [], Some rule_match
+  | Ok (Keeper_approval_queue_rules_types.Rule_match_expired rule_match) ->
+    [ Rule_expired rule_match ], None
+  | Ok Keeper_approval_queue_rules_types.Rule_match_absent -> [], None
+;;
+
 let plan_without_cycle_grant ~intent ~read_mode ?shell_ir ~keeper_always_allow request =
   if keeper_always_allow
   then [], Plan_allow (Keeper_always_allow, None)
@@ -348,22 +386,11 @@ let plan_without_cycle_grant ~intent ~read_mode ?shell_ir ~keeper_always_allow r
     (match mode with
      | Ok Keeper_gate_mode.Always_allow -> [], Plan_allow (Workspace_always_allow, None)
      | Error _ | Ok (Keeper_gate_mode.Manual | Keeper_gate_mode.Auto_judge) ->
-       (match
-          Keeper_approval_queue_rules.find_matching_rule
-            ~base_path:request.base_path
-            ~keeper_name:request.keeper_name
-            ~tool_name:request.operation
-            ~input:request.input
-            ()
-        with
-        | Error error ->
-          [ Rule_store_degraded error ], plan_from_selected_mode ~intent ?shell_ir request mode
-        | Ok (Keeper_approval_queue_rules_types.Rule_match_active rule_match) ->
-          [], Plan_allow (Exact_always_rule rule_match.rule_id, Some rule_match)
-        | Ok (Keeper_approval_queue_rules_types.Rule_match_expired rule_match) ->
-          [ Rule_expired rule_match ], plan_from_selected_mode ~intent ?shell_ir request mode
-        | Ok Keeper_approval_queue_rules_types.Rule_match_absent ->
-          [], plan_from_selected_mode ~intent ?shell_ir request mode))
+       let notes, rule = exact_rule request in
+       ( notes
+       , (match rule with
+          | Some rule_match -> Plan_allow (Exact_always_rule rule_match.rule_id, Some rule_match)
+          | None -> plan_from_selected_mode ~intent ?shell_ir request mode) ))
 ;;
 
 let observe_rule_note request = function
@@ -371,23 +398,75 @@ let observe_rule_note request = function
   | Rule_expired rule_match -> observe_exact_rule_expired request rule_match
 ;;
 
-let decide_without_cycle_grant ~intent ~read_mode ?shell_ir ?observe ~keeper_always_allow request =
+let allow_standing request ?rule_match source =
+  let audit_receipt =
+    audit_allow
+      request
+      ?rule_match
+      ~decision_source:Keeper_approval_queue_rules_types.Always_allowed
+      source
+  in
+  allow request source [ audit_receipt ]
+;;
+
+(* What the Gate answers when no patch has a say. *)
+let decide_by_configuration ~intent ~read_mode ?shell_ir ?observe ~keeper_always_allow request =
   let notes, plan =
     plan_without_cycle_grant ~intent ~read_mode ?shell_ir ~keeper_always_allow request
   in
   List.iter (observe_rule_note request) notes;
   match plan with
-  | Plan_allow (source, rule_match) ->
-    let audit_receipt =
-      audit_allow
-        request
-        ?rule_match
-        ~decision_source:Keeper_approval_queue_rules_types.Always_allowed
-        source
-    in
-    allow request source [ audit_receipt ]
+  | Plan_allow (source, rule_match) -> allow_standing request ?rule_match source
   | Plan_defer reason -> defer request reason
   | Plan_observe -> decide_after_observation request ~observe
+;;
+
+(* A tool cable answers in place of the Gate mode, and of nothing else. What a
+   person allowed for the whole Keeper or for this very call runs without a
+   judge, so a Keeper that is always allowed has no patch read
+   ([a_permission_already_given_stands] of proofs/tool_cable). *)
+let decide_without_cycle_grant ~intent ~read_mode ?shell_ir ?observe ~keeper_always_allow request =
+  let by_configuration () =
+    decide_by_configuration ~intent ~read_mode ?shell_ir ?observe ~keeper_always_allow request
+  in
+  let permitted () =
+    let notes, rule = exact_rule request in
+    List.iter (observe_rule_note request) notes;
+    rule
+  in
+  (* A queue that cannot say whether the call was asked about is an answer
+     too: a judge could let it run a second time. *)
+  let waiting () =
+    match open_request request with
+    | Ok None -> None
+    | Ok (Some submission) -> Some (Ok submission)
+    | Error error -> Some (Error error)
+  in
+  if keeper_always_allow
+  then by_configuration ()
+  else
+    match Keeper_gate_cable.decide ~permitted ~waiting request with
+    | Keeper_gate_cable.Not_taken -> by_configuration ()
+    | Keeper_gate_cable.Permitted rule_match ->
+      allow_standing request ~rule_match (Exact_always_rule rule_match.rule_id)
+    | Keeper_gate_cable.Patches_unread ->
+      defer request (Cable_handover Keeper_approval_queue_rules_types.Patches_unread)
+    | Keeper_gate_cable.Waits_unread submission ->
+      deferred_submission request Already_asked submission
+    | Keeper_gate_cable.Taken (taken, ended) ->
+      (match ended with
+       | Tool_cable_laws.Runs_judged ->
+         let source = Judged_by_cable taken in
+         allow request source [ audit_allow request source ]
+       | Tool_cable_laws.Asks_person note ->
+         let { patch_id; judge_id; cable_id = _; call_id = _ } = taken in
+         defer
+           request
+           (Cable_handover
+              (Keeper_approval_queue_rules_types.Judge_asks { patch_id; judge_id; note }))
+       | Tool_cable_laws.Waits_already submission ->
+         deferred_submission request Already_asked submission
+       | Tool_cable_laws.Call_stops stop -> Refused { taken; stop })
 ;;
 
 let allow_consumed request approval_id grant_audit_receipt =

@@ -101,6 +101,12 @@ val observed_refusal :
     input is no longer the approved one, before the changed call is judged as a
     new request. So no call of the host starts while its approval is unspent.
 
+    A patch's tool cable answers in place of the mode for the calls it takes,
+    whatever the mode is ({!Keeper_gate_cable}): the caller's fiber waits for
+    the judge that the cable names. The one-shot grant, the Keeper profile
+    switch and an exact Always Allow rule come before it. [Refused] is a call
+    that the cable stopped.
+
     [observe] is the executor's box: a [tool_execute] caller that
     can run the request boxed passes it, every other caller omits it. The
     Gate calls it at exactly one point — Auto Judge mode, after the one-shot
@@ -180,7 +186,8 @@ val decide_external_service :
     on it: no audit receipt, no approval row, no Auto Judge start, no log of
     an exact-rule store problem. The order is {!decide}'s own (the Keeper
     profile switch, the workspace mode, an exact Always Allow rule, then the
-    mode's own answer), computed by the same function.
+    mode's own answer), computed by the same function. A tool cable is not
+    asked: it is for the calls that a Keeper's own turn makes.
     [Would_be_unavailable] is the base path that does not resolve; {!decide}
     alone can also fail to enqueue. A caller that has no one to answer an
     approval, such as a patch walk, decides over this answer itself. *)

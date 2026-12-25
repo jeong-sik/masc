@@ -15,5 +15,5 @@ val field : ?namespace:string -> string -> Markup_document.t -> string
 val attribute : string -> of_:string -> Markup_document.t -> string option
 (** [attribute "url" ~of_:"enclosure" item], of the first element of that name. *)
 
-val published : Markup_document.t -> int option
-(** The [pubDate] of an item, when it can be read. *)
+val date : Markup_document.t -> string
+(** The [pubDate] of an item as it is written. Empty when there is none. *)

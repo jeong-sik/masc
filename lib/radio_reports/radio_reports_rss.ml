@@ -28,7 +28,7 @@ let attribute name ~of_ item = match named of_ (children item) with
   | first :: _ -> Document.attribute name first
   | [] -> None
 
-let published item = Radio_reports_date.read (Json.stripped (field "pubDate" item))
+let date item = Json.stripped (field "pubDate" item)
 
 (* The parser also takes several roots and text beside them, which are not XML. *)
 let root document =

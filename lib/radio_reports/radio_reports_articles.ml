@@ -33,7 +33,7 @@ let published (publisher : Feeds.publisher) item = match publisher with
     (match Ptime.of_rfc3339 (Json.stripped date) with
      | Ok (instant, _, _) -> Some (Ptime.to_float_s instant)
      | Error _ -> None)
-  | Seoul | Yonhap | Donga -> Option.map float_of_int (Rss.published item)
+  | Seoul | Yonhap | Donga -> Option.map float_of_int (Radio_reports_date.read (Rss.date item))
 
 let marked_up text = String.exists (function '<' | '>' -> true | _ -> false) text
 

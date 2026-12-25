@@ -29,6 +29,8 @@ let test_the_latest_date () =
   is_guid "new"
     [ item ~guid:"pinned" "Trailer"; item ~guid:"new" ~date:tuesday "New"; item ~guid:"old" ~date:monday "Old" ];
   is_guid "first" [ item ~guid:"first" "One"; item ~guid:"second" "Two" ];
+  (* As Megaphone writes them. *)
+  is_guid "new" [ item ~guid:"old" ~date:monday "Old"; item ~guid:"new" ~date:"Tue, 22 Dec 2026 11:00:00 -0000" "New" ];
   (* Announced ahead, or a year that was mistyped. *)
   is_guid "new" [ item ~guid:"next" ~date:"Tue, 22 Dec 2026 12:00:01 GMT" "Next"; item ~guid:"new" ~date:tuesday "New" ]
 

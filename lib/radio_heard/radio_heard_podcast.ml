@@ -1,3 +1,4 @@
+module Date = Radio_reports.Date
 module Json = Addon_records.Json
 module Rss = Radio_reports.Rss
 module Text = Radio_station.Text
@@ -8,11 +9,16 @@ type episode = { guid : string; title : string option; aired_at : int option; so
 
 let longest_title = 200
 let longest_guid = 1024
+let longest_date = 100
 
-let out ~now item = match Rss.published item with
-  | Some at -> Ok (if at <= now then Some (item, Some at) else None)
-  | None when Json.is_blank (Rss.field "pubDate" item) -> Ok (Some (item, None))
-  | None -> Error "the feed has a date that cannot be read"
+let out ~now item = match Rss.date item with
+  | "" -> Ok (Some (item, None))
+  | date ->
+    (match Date.read_universal date with
+     | Some at -> Ok (if at <= now then Some (item, Some at) else None)
+     | None ->
+       let shown = Result.fold (Text.plain ~most:longest_date date) ~ok:(( ^ ) ": ") ~error:(fun _ -> "") in
+       Error ("the feed has a date that cannot be read" ^ shown))
 
 (* Of two with the same date, the one that stands first. *)
 let later found (item, at) = match found, at with

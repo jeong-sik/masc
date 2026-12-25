@@ -1389,9 +1389,19 @@ let test_wiki_save_mutation () =
     (without_cas |> member "currentPage" |> member "revision" |> to_int);
   Alcotest.(check string) "conflict includes current body" "first\n"
     (without_cas |> member "currentPage" |> member "detail" |> member "bodyMarkdown" |> to_string);
-  let stale = save (input ~expected_revision:0 ~expected_sha256:"stale" "relay-save") in
+  let stale =
+    save
+      (input ~expected_revision:0
+         ~expected_sha256:Agent_core_sha256.(to_hex (digest_string "stale"))
+         "relay-save")
+  in
   Alcotest.(check string) "stale CAS conflicts" "SaveWikiPageConflict"
     (stale |> member "__typename" |> to_string);
+  let malformed = save (input ~expected_revision:1 ~expected_sha256:"stale" "relay-save") in
+  Alcotest.(check string) "a malformed digest does not read as a changed page"
+    "SaveWikiPageValidationFailure" (malformed |> member "__typename" |> to_string);
+  Alcotest.(check string) "the malformed field is named" "expectedSha256"
+    (malformed |> member "field" |> to_string);
   let updated = save (input ~expected_revision:1 ~expected_sha256:created_sha "relay-save") in
   Alcotest.(check string) "valid update succeeds" "SaveWikiPageSuccess"
     (updated |> member "__typename" |> to_string);

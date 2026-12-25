@@ -3,7 +3,7 @@ type validation_kind =
   | Validation_failed
 
 type request = {
-  expected_sha256 : string option;
+  expected_sha256 : Agent_core_sha256.t option;
   expected_revision : int option;
   title : string option;
   summary : string option;
@@ -21,7 +21,7 @@ type saved = {
   action : action;
   slug : string;
   revision : int;
-  sha256 : string;
+  sha256 : Agent_core_sha256.t;
   frontmatter : Wiki_page.frontmatter;
   updated : Wiki_page.Line.t;
   media_refs : string list;
@@ -31,7 +31,7 @@ type saved = {
 
 type conflict = {
   message : string;
-  current_sha256 : string option;
+  current_sha256 : Agent_core_sha256.t option;
   current_revision : int option;
 }
 
@@ -145,7 +145,7 @@ let finish_save ~config ~root ~now ~action ~slug ~revision ~before_sha256
        | Ok () -> None
        | Error msg -> Some ("index.md write failed: " ^ msg))
   in
-  let sha256 = Agent_core_sha256.hex (rendered :> string) in
+  let sha256 = Agent_core_sha256.digest_string (rendered :> string) in
   let audit_action =
     match action with
     | Created -> "wiki_create"
@@ -154,13 +154,16 @@ let finish_save ~config ~root ~now ~action ~slug ~revision ~before_sha256
   let before_fields =
     match before_sha256 with
     | None -> []
-    | Some value -> [ "before_sha256", `String value ]
+    | Some value -> [ "before_sha256", `String (Agent_core_sha256.to_hex value) ]
   in
   Audit_log.log_action
     config ~agent_id:(author_line :> string) ~action:(Audit_log.Custom audit_action)
     ~details:
       (`Assoc
-        ([ "slug", `String slug; "revision", `Int revision; "after_sha256", `String sha256 ]
+        ([ "slug", `String slug
+         ; "revision", `Int revision
+         ; "after_sha256", `String (Agent_core_sha256.to_hex sha256)
+         ]
          @ before_fields))
     ~outcome:Audit_log.Success ();
   Tool_wiki.announce_page_saved ~page:slug ~revision;
@@ -212,7 +215,7 @@ let save ?(now = Time_compat.now ()) ~config ~actor ~slug request =
                  match Wiki_pages.read_file_safe path with
                  | Error msg -> Unavailable msg
                  | Ok current_raw ->
-                   let current_sha = Agent_core_sha256.hex current_raw in
+                   let current_sha = Agent_core_sha256.digest_string current_raw in
                    (match Wiki_page.parse_frontmatter current_raw with
                     | Error err ->
                       Unavailable
@@ -227,8 +230,7 @@ let save ?(now = Time_compat.now ()) ~config ~actor ~slug request =
                         cas_provided
                         && (match request.expected_sha256 with
                             | None -> true
-                            | Some expected ->
-                              String.equal (String.lowercase_ascii expected) current_sha)
+                            | Some expected -> Agent_core_sha256.equal expected current_sha)
                         && (match request.expected_revision with
                             | None -> true
                             | Some expected -> expected = current_fm.revision)

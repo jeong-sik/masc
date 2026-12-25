@@ -233,8 +233,6 @@ module For_testing : sig
 
   val escape_mrkdwn_text : string -> string
 
-  val truncate_to_limit : string -> int -> string
-
   val limit_blocks_for_slack : Yojson.Safe.t list -> Yojson.Safe.t list
 
   val link_block_json :

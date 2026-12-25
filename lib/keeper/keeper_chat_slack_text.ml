@@ -6,17 +6,6 @@ let slack_status_limit = 4_000
 
 let redact content = Observability_redact.redact_text content
 
-let utf8_codepoint_count s =
-  let len = String.length s in
-  let rec walk pos count =
-    if pos >= len then count
-    else
-      let dec = String.get_utf_8_uchar s pos in
-      let step = min (max 1 (Uchar.utf_decode_length dec)) (len - pos) in
-      walk (pos + step) (count + 1)
-  in
-  walk 0 0
-
 let is_ascii_space = function
   | ' ' | '\n' | '\r' | '\t' -> true
   | _ -> false
@@ -29,27 +18,9 @@ let without_trailing_space content =
   in
   String.sub content 0 (trim_end (String.length content - 1))
 
-let split_at_codepoint s ~limit =
-  let len = String.length s in
-  if limit <= 0 || len = 0 then ("", s)
-  else
-    let rec walk pos count =
-      if pos >= len then (s, "")
-      else if count >= limit then
-        (String.sub s 0 pos, String.sub s pos (len - pos))
-      else
-        let dec = String.get_utf_8_uchar s pos in
-        let step = max 1 (Uchar.utf_decode_length dec) in
-        let step = min step (len - pos) in
-        walk (pos + step) (count + 1)
-    in
-    walk 0 0
-
-let truncate_to_limit s limit = fst (split_at_codepoint s ~limit)
-
 let escape_mrkdwn_text = Slack_wire_text.escape
 
-let truncate_block_text s = truncate_to_limit s Slack_limits.section_text_chars
+let truncate_block_text = Slack_limits.cut ~limit:Slack_limits.section_text_chars
 
 let redacted_http_url_opt url =
   Keeper_chat_blocks.redacted_http_url_opt
@@ -161,11 +132,11 @@ let markdown_of_text ?(allow_subteam = false) ~mentionable text =
   |> escape_keeping_mentions ~allow_subteam ~mentionable
        ~escape:Slack_wire_text.without_mentions
 
-let fallback_chars text = utf8_codepoint_count (escape_mrkdwn_text text)
+let fallback_chars text = Slack_limits.utf_16_units (escape_mrkdwn_text text)
 
 let draw_reply ?block_budget ~open_fence text =
   let fits prose =
-    utf8_codepoint_count (markdown_of_text ~mentionable:[] prose) <= Slack_limits.markdown_text_chars
+    Slack_limits.utf_16_units (markdown_of_text ~mentionable:[] prose) <= Slack_limits.markdown_text_chars
   in
   Keeper_chat_slack_chart.split ?block_budget ~fits ~open_fence text
 

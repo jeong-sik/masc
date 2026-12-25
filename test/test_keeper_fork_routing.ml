@@ -1,19 +1,6 @@
 open Masc
 open Alcotest
 
-let test_routes () =
-  let module C = Keeper_continuation_channel in
-  let channel user_id thread =
-    Some (C.slack ~user_id ~team_id:(Some "T") ~sender_team_id:(Some "T")
-      ~channel_id:"C" ~thread_ts:(Some thread) |> Result.get_ok) in
-  let a = channel "A" "1" and b = channel "B" "1" and c = channel "A" "2" in
-  let allows = Keeper_fork_access.one_destination in
-  check bool "private only" true (allows [None; None]);
-  check bool "one sender on one thread" true (allows [a; a]);
-  List.iter (fun sources -> check bool "ambiguous origin" false (allows sources))
-    [[a; b]; [a; c]; [None; a]; [a; None]; [Some (C.unrouted "unknown")]]
-;;
-
 module D = Keeper_fork_dialogue
 
 let conversation ?(workspace="team") ?(channel="news") ?(speaker="host")
@@ -96,8 +83,7 @@ let test_release () =
 let () =
   run "keeper fork routing"
     [ "routing",
-      [ test_case "mixed input provenance" `Quick test_routes
-      ; test_case "channel operation keys" `Quick test_operation_keys
+      [ test_case "channel operation keys" `Quick test_operation_keys
       ; test_case "conversation queue and receipts" `Quick test_memory
       ; test_case "unique replay decision" `Quick test_operation
       ; test_case "release after resume" `Quick test_release

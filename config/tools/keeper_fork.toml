@@ -4,7 +4,9 @@ description = """
 Start one independent thought from this turn and return its durable fork_id. \
 Send just the task and its supporting context. The fork shares your instructions \
 and assigned model lane. It has no parent history, files, tools, or ability to act. \
-Continue your own work. A result arrives in its own turn on the original route. \
+Continue your own work. A result arrives in its own turn, in the conversation \
+this turn answers. A turn that answers several conversations, or none, gets it \
+back without a reply address, so name the conversation in subject. \
 Use a shared resource to preserve order when necessary. A later fork cannot \
 read an earlier result until you receive it and explicitly pass it on."""
 defer_loading = true

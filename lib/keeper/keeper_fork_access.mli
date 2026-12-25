@@ -10,10 +10,6 @@ type t = private
   ; basis : string option
   }
 
-val one_destination : Keeper_continuation_channel.t option list -> bool
-(** Either purely private work or a single exact, routable destination.
-    A mixed batch carries no grant to manage or start private work. *)
-
 val operator : string -> bool
 (** A registered operator Keeper. Person Keepers never fork. *)
 

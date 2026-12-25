@@ -64,9 +64,11 @@ let retain ~snapshot ~descriptors preparation =
       preparation)
 ;;
 
-let live_descriptors ~config ~keeper_name ~exports ~one_destination =
+let live_descriptors ~config ~keeper_name ~exports =
   let base_path = config.Workspace.base_path in
-  let available = one_destination && Option.is_some (Keeper_fork_workspace.find ~base_path) in
+  (* What woke the turn is not asked. A list that moves with the wake can end
+     an official client's conversation. *)
+  let available = Option.is_some (Keeper_fork_workspace.find ~base_path) in
   (* Status and cancel stay with an operator Keeper whose model changed,
      so it can still reach forks it started before. *)
   let show (d : Keeper_tool_descriptor.t) =
@@ -84,27 +86,14 @@ type t =
   ; preparation : preparation
   }
 
-let capture_for_destinations ~config ~keeper_name ~snapshot ~exports channels =
-  let one_destination = Keeper_fork_access.one_destination channels in
-  let descriptors = live_descriptors ~config ~keeper_name ~exports ~one_destination in
-  { descriptors; preparation = prepare ~snapshot ~descriptors }
-;;
-
 let capture_with_exports ~config ~keeper_name ~snapshot ~exports =
-  capture_for_destinations ~config ~keeper_name ~snapshot ~exports []
+  let descriptors = live_descriptors ~config ~keeper_name ~exports in
+  { descriptors; preparation = prepare ~snapshot ~descriptors }
 ;;
 
 let capture ~config ~keeper_name ~snapshot =
   let exports = (Keeper_lane_addon_runtime.snapshot ~config ~keeper_name).exports in
   capture_with_exports ~config ~keeper_name ~snapshot ~exports
-;;
-
-let capture_for_wake ~config ~keeper_name ~snapshot ~(wake : Keeper_registry_types.wake_reason) =
-  let channels = match wake with
-    | Woken payloads -> List.map Keeper_event_queue.continuation_channel_of_payload payloads
-    | Chat_request | Proactive_tick -> [] in
-  let exports = (Keeper_lane_addon_runtime.snapshot ~config ~keeper_name).exports in
-  capture_for_destinations ~config ~keeper_name ~snapshot ~exports channels
 ;;
 
 let same_descriptors first next =

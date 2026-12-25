@@ -135,7 +135,26 @@ let ingress () =
     (uncertain.status=Accepted && field "delivery_state" uncertain="delivery_unconfirmed")
 ;;
 
+(* A turn that answers several conversations, or none, has no channel. It can
+   fork like any other, and the result comes back to the Keeper alone. *)
+let a_turn_without_a_channel_forks () =
+  with_runtime ~port:1 @@ fun ~sw lab _ ->
+  parked ~sw lab;
+  let meta = (require (Keeper_fork_access.capture ~base_path:lab.base_path ~keeper)).meta in
+  let turn = Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:3 in
+  let result =
+    Keeper_fork_tool.handle ~config:lab.config ~meta ~source_context:None
+      ~continuation_channel:None ~tool_use_id:(Some "call-1") ~turn_ref:(Some turn)
+      ~trace_id:None ~name:"keeper_fork"
+      ~args:(`Assoc ["subject", `String "the next show"; "context", `String "the running order"]) in
+  if result.disposition <> Tool_result.Completed () then Alcotest.fail result.raw_output;
+  match require_db (S.pending_for lab.database ~keeper) with
+  | [{S.input={source=Thought {channel=None;_};_};_}] -> ()
+  | _ -> Alcotest.fail "the fork was not stored as the Keeper's own work"
+;;
+
 let () =
   Alcotest.run "channel admission" ["gate",[
-    Alcotest.test_case "routing and durable acknowledgements" `Quick ingress]]
+    Alcotest.test_case "routing and durable acknowledgements" `Quick ingress;
+    Alcotest.test_case "a turn without a channel forks" `Quick a_turn_without_a_channel_forks]]
 ;;

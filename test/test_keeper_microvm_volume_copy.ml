@@ -177,7 +177,7 @@ type stop =
   | After_the_helper
 
 type machine =
-  { base_path : string
+  { mutable base_path : string
   ; mutable volumes : string list
   ; mutable containers : Yojson.Safe.t list
   ; mutable deleted : string list
@@ -254,7 +254,7 @@ let run_helper machine argv =
   Unix.WEXITED 0, Printf.sprintf "copied %s\n" target, ""
 ;;
 
-let copying_with ?(source = legacy) ~run_helper machine =
+let copying_with ?(source = legacy) ?(run = run) ~run_helper machine =
   Copying.copy ~run:(run machine) ~run_helper
     ~available_bytes:(fun folder ->
       Alcotest.(check string) "the disk of the volumes" ("/volumes/" ^ source) folder;
@@ -517,12 +517,13 @@ let test_a_workspace_that_left_is_known_until_it_returns () =
                (run [] ~script:(Scripts.volume_workspaces_read_script_with ~marker)))))
 ;;
 
+let remove machine =
+  ok
+    (Masc.Keeper_turn_sandbox_runtime.remove_apple_keeper_volumes_for_workspace_with
+       ~run:(run machine) ~timeout_sec:5.0 ~base_path:machine.base_path ~keeper_name ())
+;;
+
 let test_removal_deletes_the_copies_and_not_the_original () =
-  let remove machine =
-    ok
-      (Masc.Keeper_turn_sandbox_runtime.remove_apple_keeper_volumes_for_workspace_with
-         ~run:(run machine) ~timeout_sec:5.0 ~base_path:machine.base_path ~keeper_name ())
-  in
   let old = own ~base_path:"/where/the/folder/was" in
   with_machine ~volumes:[ old ] (fun machine ->
     let copy = ok (copying ~source:old machine) in
@@ -540,6 +541,73 @@ let test_removal_deletes_the_copies_and_not_the_original () =
     Alcotest.(check (list string)) "the original stays then too" [ old ] machine.volumes;
     Alcotest.(check bool) "and no new Keeper starts on it" true
       (Record.left_behind (record machine) ~volume:old))
+;;
+
+(* The name of a copy says at which path it was made, and another workspace may
+   stand there now. *)
+let test_removal_leaves_the_copy_of_a_workspace_at_the_old_path () =
+  let old = own ~base_path:"/where/the/folder/was" in
+  with_machine ~volumes:[ old ] (fun machine ->
+    let first = machine.base_path in
+    let moved = first ^ "-moved" in
+    let shared = copy_name ~base_path:first 1 in
+    machine.stop <- Before_the_volume;
+    (match copying ~source:old machine with
+     | exception Server_stopped -> ()
+     | Ok _ | Error _ -> Alcotest.fail "the server did not stop");
+    machine.stop <- Never;
+    Unix.rename first moved;
+    Fun.protect
+      ~finally:(fun () -> Fs_compat.remove_tree moved)
+      (fun () ->
+         machine.base_path <- moved;
+         let copy = ok (copying ~source:old machine) in
+         Unix.mkdir first 0o700;
+         machine.base_path <- first;
+         Alcotest.(check string) "a new workspace at the old path takes the same name" shared
+           (ok (copying ~source:old machine));
+         machine.base_path <- moved;
+         remove machine;
+         Alcotest.(check (list string)) "only the copy of the workspace that moved is deleted"
+           [ copy ] machine.deleted;
+         Alcotest.(check bool) "the other name stays on its list" true
+           (Record.left_behind (record machine) ~volume:shared);
+         machine.base_path <- first;
+         Alcotest.(check bool) "and the new workspace's Keeper starts on its copy" true
+           (decide machine = Choice.Use shared)))
+;;
+
+let test_a_removal_during_a_copy () =
+  let old = own ~base_path:"/where/the/folder/was" in
+  with_machine ~volumes:[ old ] (fun machine ->
+    let removed_before_the_volume machine ~timeout_sec argv =
+      (match argv with
+       | "container" :: "volume" :: "create" :: _ -> remove machine
+       | _ -> ());
+      run machine ~timeout_sec argv
+    in
+    Alcotest.(check bool) "the copy is refused" true
+      (Result.is_error
+         (copying_with ~source:old ~run:removed_before_the_volume
+            ~run_helper:(run_helper machine) machine));
+    Alcotest.(check (list string)) "its volume does not stay" [ old ] machine.volumes;
+    Alcotest.(check bool) "and a Keeper of the same name starts anew" true
+      (decide machine = Choice.Make (own ~base_path:machine.base_path)));
+  with_machine ~volumes:[ old ] (fun machine ->
+    let copy = copy_name ~base_path:machine.base_path 1 in
+    let helper = Copy.helper_name ~base_path:machine.base_path ~keeper_name in
+    let run_helper argv =
+      machine.containers <- [ `Assoc [ "id", `String helper ] ];
+      remove machine;
+      Alcotest.(check (list string)) "a volume that is written to is not deleted" []
+        machine.deleted;
+      machine.containers <- [];
+      run_helper machine argv
+    in
+    Alcotest.(check bool) "that copy is refused too" true
+      (Result.is_error (copying_with ~source:old ~run_helper machine));
+    remove machine;
+    Alcotest.(check (list string)) "and the next removal deletes it" [ copy ] machine.deleted)
 ;;
 
 let () =
@@ -571,6 +639,9 @@ let () =
             test_a_guest_elsewhere_does_not_hold_a_volume_with_a_workspace
         ; Alcotest.test_case "removal deletes the copies and not the original" `Quick
             test_removal_deletes_the_copies_and_not_the_original
+        ; Alcotest.test_case "removal leaves the copy of a workspace at the old path" `Quick
+            test_removal_leaves_the_copy_of_a_workspace_at_the_old_path
+        ; Alcotest.test_case "a removal during a copy" `Quick test_a_removal_during_a_copy
         ; Alcotest.test_case "the original is told once" `Quick test_the_original_is_told_once
         ; Alcotest.test_case "a workspace that left is known until it returns" `Quick
             test_a_workspace_that_left_is_known_until_it_returns

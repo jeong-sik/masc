@@ -10,6 +10,7 @@
 
 import { html } from '../lib/html'
 import {
+  type MouseEvent as ReactMouseEvent,
   type ReactElement,
   useCallback,
   useEffect,
@@ -17,7 +18,7 @@ import {
   useState,
 } from 'react'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../lib/copy'
-import { isEditableTarget } from '../lib/keyboard'
+import { isEditableTarget, preventRepeatedEnter } from '../lib/keyboard'
 import {
   activeWorkspaceId,
   authSession,
@@ -117,6 +118,13 @@ export function FastApprovalStrip(): ReactElement | null {
       })
   }
 
+  // One press answers one approval. Once it is answered, the next one has the
+  // same keys and buttons before anyone has read it, so what is left of the press
+  // is not taken: the repeats of a held key, and the second click of a double one.
+  const decideOnClick = (approval: PendingApprovalItem, decision: 'approve' | 'deny') => (event: ReactMouseEvent) => {
+    if (event.detail <= 1) submitDecision(approval, decision)
+  }
+
   useEffect(() => {
     // The keys follow the strip: a phone hides a Goal confirmation, so Shift+J waits too.
     if (!headApproval && !headAsk && !headGate && (mobile || !headGoalConfirm)) return
@@ -159,10 +167,10 @@ export function FastApprovalStrip(): ReactElement | null {
 
       if (key === 'y') {
         event.preventDefault()
-        submitDecision(headApproval, 'approve')
+        if (!event.repeat) submitDecision(headApproval, 'approve')
       } else if (key === 'n') {
         event.preventDefault()
-        submitDecision(headApproval, 'deny')
+        if (!event.repeat) submitDecision(headApproval, 'deny')
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -251,14 +259,14 @@ export function FastApprovalStrip(): ReactElement | null {
                   <span className="ap-fast-question">${headApproval.question}</span>
                 `}
               </div>
-              <div className="ap-fast-actions">
+              <div className="ap-fast-actions" onKeyDown=${preventRepeatedEnter}>
                 ${headApproval.viewerCanAnswer
                   ? html`
                       <button
                         type="button"
                         className="btn-primary ap-fast-btn"
                         disabled=${lockState.locked || busy}
-                        onClick=${() => submitDecision(headApproval, 'approve')}
+                        onClick=${decideOnClick(headApproval, 'approve')}
                       >
                         승인${!mobile && html` <kbd className="ap-kbd">Y</kbd>`}
                       </button>
@@ -266,7 +274,7 @@ export function FastApprovalStrip(): ReactElement | null {
                         type="button"
                         className="btn-ghost ap-fast-btn ap-fast-deny"
                         disabled=${lockState.locked || busy}
-                        onClick=${() => submitDecision(headApproval, 'deny')}
+                        onClick=${decideOnClick(headApproval, 'deny')}
                       >
                         거절${!mobile && html` <kbd className="ap-kbd">N</kbd>`}
                       </button>

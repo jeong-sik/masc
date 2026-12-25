@@ -767,9 +767,9 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
       <div className="kn-pane-head kn-wiki-head">
         <select className="ap-select" aria-label="Wiki 보기" value=${leftView}
           onChange=${(event: SyntheticEvent) => setLeftView((event.currentTarget as HTMLSelectElement).value as WikiLeftView)}>
-          <option value="pages">Pages (${pageCount})</option>
+          <option value="pages">문서 (${pageCount})</option>
           ${canReadDiagnostics && html`<option value="lint">Lint (${wikiIndex?.lint.totalFindings ?? '—'})</option>`}
-          ${canReadDiagnostics && html`<option value="log">Log</option>`}
+          ${canReadDiagnostics && html`<option value="log">바뀐 기록</option>`}
         </select>
         <div className="kn-actions">
           ${!editLocked && html`<button type="button" className=${createFace.className} aria-label=${newPageWaits ? `${createFace.ariaLabel} · 저장되지 않은 초안` : createFace.ariaLabel} data-unsaved=${newPageWaits ? 'true' : undefined} data-opens-detail onClick=${startNewPage}>${createFace.content}</button>`}

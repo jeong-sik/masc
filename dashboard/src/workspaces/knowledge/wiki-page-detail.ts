@@ -325,12 +325,12 @@ function WikiPageDetailAnswer(props: WikiPageDetailAnswerProps) {
       ${pageDetail.backlinks !== null && pageDetail.outgoing_links !== null && html`
         <details className="ap-disclosure" data-testid="wiki-links-disclosure">
           <summary className="ap-disclosure-trigger">
-            <span>연결 문서: Backlinks ${pageDetail.backlinks.length} · Outgoing ${pageDetail.outgoing_links.length}</span>
+            <span>연결 문서: 들어오는 링크 ${pageDetail.backlinks.length} · 나가는 링크 ${pageDetail.outgoing_links.length}</span>
           </summary>
           <div className="ap-disclosure-body">
             <div className="kn-grid-links">
               <section className="kn-section">
-                <h3 className="kn-section-title">Backlinks (${pageDetail.backlinks.length})</h3>
+                <h3 className="kn-section-title">들어오는 링크 (${pageDetail.backlinks.length})</h3>
                 ${pageDetail.backlinks.length === 0
                   ? html`<span className="dtable-absent">없음</span>`
                   : html`<div className="kn-chips">
@@ -340,7 +340,7 @@ function WikiPageDetailAnswer(props: WikiPageDetailAnswerProps) {
                     </div>`}
               </section>
               <section className="kn-section">
-                <h3 className="kn-section-title">Outgoing Links (${pageDetail.outgoing_links.length})</h3>
+                <h3 className="kn-section-title">나가는 링크 (${pageDetail.outgoing_links.length})</h3>
                 ${pageDetail.outgoing_links.length === 0
                   ? html`<span className="dtable-absent">없음</span>`
                   : html`<div className="kn-chips">

@@ -1240,7 +1240,7 @@ export function TasksTab(props: TasksTabProps) {
               `}
 
               <section className="wk-section" aria-label="Task 작업 제어">
-                <h3 className="wk-section-title">Lifecycle Actions</h3>
+                <h3 className="wk-section-title">Task 상태 바꾸기</h3>
                 <div className="wk-actions">
                   ${canWriteTask && selectedTask.status === 'Todo' && html`
                     <button type="button" className="btn-primary" disabled=${busyAction !== null} onClick=${() => void handleTaskTransition(selectedTask, 'claim')}>

@@ -70,11 +70,11 @@ describe('workspaces/pulse waiting decisions', () => {
       route: '/work/inbox',
       title: 'Channel Gate 승인 요청 · masc_git_push',
     })
-    expect(attentionDetailLine(row!)).toBe('sample-keeper · Auto Judge 완료 · Human 판단 필요')
+    expect(attentionDetailLine(row!)).toBe('sample-keeper · 판정 모델이 사람에게 넘김')
     // Auto Judge stopped on the row: the call is held and nothing automatic will release it.
     expect(gateRows({ phase: 'blocked' })[0]).toMatchObject({ severity: 'critical' })
     expect(attentionDetailLine(gateRows({ phase: 'blocked' })[0]!))
-      .toBe('sample-keeper · Auto Judge 종료 실패 · 재개나 Human 판단 필요')
+      .toBe('sample-keeper · 판정 모델이 멈춤 · 다시 돌리거나 사람이 정해야 함')
     // The server's count of seconds is true only when it was built; no instant, no age.
     expect(gateRows({ requestedAt: null })[0]?.sinceSec).toBeNull()
   })

@@ -3274,7 +3274,7 @@ describe('workspaces/work', () => {
     await flushUi(4)
     await pickTasksFilter('all')
 
-    expect(container.textContent).toContain('Verification Verdicts')
+    expect(container.textContent).toContain('연결 Task 검증 판정')
     expect(container.textContent).toContain('전체 검증 저장소에서 3건 읽기 불가')
     expect(container.textContent).toContain('검증 이력 12건 중 1건 표시')
     const verdictBadge = container.querySelector('[aria-label="Task 검증 판정"] [data-review]')
@@ -3403,9 +3403,9 @@ describe('workspaces/work', () => {
 
     const decisions = [...container.querySelectorAll('.wk-badge--ok, .wk-badge--err')].map((badge) => badge.textContent?.trim())
     expect(decisions.sort()).toEqual(['거절', '승인', '승인', '승인'])
-    expect(container.querySelector('.wk-badge--brass')?.textContent?.trim()).toBe('Human')
-    expect(container.querySelector('.wk-badge--info')?.textContent?.trim()).toBe('Auto Judge')
-    expect(container.querySelector('.wk-badge--idle')?.textContent?.trim()).toBe('Always Allowed')
+    expect(container.querySelector('.wk-badge--brass')?.textContent?.trim()).toBe('사람')
+    expect(container.querySelector('.wk-badge--info')?.textContent?.trim()).toBe('판정 모델')
+    expect(container.querySelector('.wk-badge--idle')?.textContent?.trim()).toBe('늘 허용')
     expect(container.textContent).toContain('판단 주체 미확인')
     expect(container.textContent).toContain('not now')
     expect(container.textContent).not.toMatch(/\b(approve|reject)\b/)
@@ -3465,7 +3465,7 @@ describe('workspaces/work', () => {
     await flushUi()
     expect(container.querySelector('.wk-detail-pad')?.textContent).toContain('operator-quiz-0830')
     expect(container.querySelector('.wk-detail-pad')?.textContent).toContain('lane_act declaration_missing')
-    expect(container.querySelector('.wk-detail-pad')?.textContent).toContain('Schedule Failure')
+    expect(container.querySelector('.wk-detail-pad')?.textContent).toContain('예약 실패')
   })
 
   it('updates the open Inbox after a scheduled Keeper turn fails', async () => {
@@ -6136,7 +6136,7 @@ describe('workspaces/work', () => {
     const gateRow = container.querySelector<HTMLButtonElement>('.wk-row-btn')
     gateRow?.click()
     await flushUi(8)
-    const retryBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Auto-Judge 재시도')!
+    const retryBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === '다시 판정')!
     retryBtn.click()
     await flushUi(8)
     expect(calls.some((c) => c.method === 'POST' && c.url.includes('/api/v1/dashboard/gate/retry'))).toBe(true)

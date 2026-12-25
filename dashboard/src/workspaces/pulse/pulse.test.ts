@@ -1340,7 +1340,7 @@ describe('PulseWorkspace DOM Integration', () => {
       '검증이 판정 없이 멈춤 · Verify the fix',
     ])
     expect(rows().slice(1).map((row) => text(row, '.pulse-attn-detail'))).toEqual([
-      'sample-keeper · Auto Judge 완료 · Human 판단 필요',
+      'sample-keeper · 판정 모델이 사람에게 넘김',
       'sample-keeper · Which branch?',
       'goal-1',
       'task-stopped · by=other-keeper · 판정을 받지 못함 · no evaluator runtime',

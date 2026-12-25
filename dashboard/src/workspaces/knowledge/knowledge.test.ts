@@ -2436,7 +2436,7 @@ describe('workspaces/knowledge', () => {
       return links!
     })
     expect(linksDisclosure?.open).toBe(false)
-    expect(linksDisclosure?.querySelector('summary')?.textContent).toContain('Backlinks 1 · Outgoing 1')
+    expect(linksDisclosure?.querySelector('summary')?.textContent).toContain('들어오는 링크 1 · 나가는 링크 1')
 
     // Memory tab collapses Temporal Diff raw JSON
     render(null, { container })

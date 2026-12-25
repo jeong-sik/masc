@@ -27,28 +27,28 @@ export function approvalPhaseView(phase: ApprovalQueuePhase): ApprovalPhaseView 
     case 'blocked':
       return {
         key: 'blocked',
-        label: '● Auto Judge blocked',
-        detail: 'Auto Judge 종료 실패 · 재개나 Human 판단 필요',
+        label: '● 판정 모델이 멈춤',
+        detail: '판정 모델이 멈춤 · 다시 돌리거나 사람이 정해야 함',
         severity: 'sev-bad',
       }
     case 'human_required':
       return {
         key: 'human_required',
-        label: '● Human required',
-        detail: 'Auto Judge 완료 · Human 판단 필요',
+        label: '● 사람 답 대기',
+        detail: '판정 모델이 사람에게 넘김',
         severity: 'sev-warn',
       }
     case 'judging':
       return {
         key: 'judging',
-        label: '● Auto Judging',
-        detail: 'Auto Judge 판정 중',
+        label: '● 판정 중',
+        detail: '판정 모델이 판정 중',
         severity: 'sev-info',
       }
     case 'queued':
       return {
         key: 'queued',
-        label: '● Queue waiting',
+        label: '● 판정 대기',
         detail: '판정 시작 대기',
         severity: 'sev-warn',
       }
@@ -65,9 +65,9 @@ export function gateDecisionLabel(decision: 'approve' | 'reject'): string {
 
 export function decisionSourceBadge(source: GateDecisionSource | null) {
   switch (source) {
-    case 'always_allowed': return { label: 'Always Allowed', tone: 'wk-badge--idle' }
-    case 'auto_judge': return { label: 'Auto Judge', tone: 'wk-badge--info' }
-    case 'human_operator': return { label: 'Human', tone: 'wk-badge--brass' }
+    case 'always_allowed': return { label: '늘 허용', tone: 'wk-badge--idle' }
+    case 'auto_judge': return { label: '판정 모델', tone: 'wk-badge--info' }
+    case 'human_operator': return { label: '사람', tone: 'wk-badge--brass' }
     case null: return null
   }
 }

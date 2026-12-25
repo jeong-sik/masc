@@ -113,7 +113,7 @@ export function WikiLogPanel(props: { readonly onSelectPage: (slug: string) => v
   return html`
     <div className="kn-detail-pad kn-scroll-pad">
       <div className="kn-section-head">
-        <h3 className="kn-section-title">Wiki Revision Log</h3>
+        <h3 className="kn-section-title">Wiki가 바뀐 기록</h3>
         <${RefreshButton} targetLabel="Wiki 로그" onRefresh=${refresh} />
       </div>
       ${refreshError && html`<div className="kn-notice kn-notice--err" role="alert">Wiki 로그 조회 실패: ${refreshError}</div>`}

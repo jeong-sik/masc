@@ -1324,13 +1324,13 @@ export function InboxTab(props: WorkspaceViewProps) {
         summary_attempt_disposition: item.disposition,
       })
       if (!isEpochCurrent(epoch)) return
-      setFeedback({ kind: 'ok', message: `Gate ${item.id} Auto-Judge 재시도를 요청했습니다.` })
+      setFeedback({ kind: 'ok', message: `Gate ${item.id} 판정을 다시 부탁했습니다.` })
       await loadInbox('manual', ['channel_gate'])
     } catch (err) {
       if (!isEpochCurrent(epoch)) return
       setFeedback({
         kind: 'err',
-        message: `Auto-Judge 재시도 실패: ${err instanceof Error ? err.message : String(err)}`,
+        message: `판정을 다시 부탁하지 못함: ${err instanceof Error ? err.message : String(err)}`,
       })
     } finally {
       if (isEpochCurrent(epoch)) setBusy(false)
@@ -1519,7 +1519,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       sortable: true,
     },
     { id: 'keeper', header: 'Keeper', cell: (r) => html`<${KeeperBadge} id=${r.keeper} />` },
-    { id: 'tool', header: 'Tool', accessor: (r) => r.toolName },
+    { id: 'tool', header: '도구', accessor: (r) => r.toolName },
     {
       id: 'decision',
       header: '판정',
@@ -1807,7 +1807,7 @@ export function InboxTab(props: WorkspaceViewProps) {
           ${selectedEntry.kind === 'tool_approval' && html`
             <div className="wk-section-head">
               <div className="wk-min-w-0">
-                <span className="wk-badge wk-badge--warn">Tool Approval</span>
+                <span className="wk-badge wk-badge--warn">도구 승인</span>
                 <h2 className="wk-heading">${selectedEntry.item.tool}</h2>
               </div>
               <${KeeperBadge} id=${selectedEntry.item.keeper} variant="persona" portrait=${true} />
@@ -1852,7 +1852,7 @@ export function InboxTab(props: WorkspaceViewProps) {
           ${selectedEntry.kind === 'keeper_ask' && html`
             <div className="wk-section-head">
               <div className="wk-min-w-0">
-                <span className="wk-badge wk-badge--info">Keeper Ask</span>
+                <span className="wk-badge wk-badge--info">Keeper 질문</span>
                 <h2 ref=${askHeading} tabIndex=${-1} className="wk-heading" title=${selectedEntry.item.askId}>
                   ${selectedEntry.item.questions[0]?.header || '질문 응답'}
                 </h2>
@@ -1928,7 +1928,7 @@ export function InboxTab(props: WorkspaceViewProps) {
               <div className="ap-disclosure-body">
                 <div className="wk-kv-grid">
                   <div className="wk-kv">
-                    <span className="wk-kv-k">Auto Judge</span>
+                    <span className="wk-kv-k">판정 결과</span>
                     <span className="wk-kv-v mono">${gateDispositionText(selectedEntry.item.disposition)}</span>
                   </div>
                   <div className="wk-kv">
@@ -2007,7 +2007,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                       disabled=${actionDisabled}
                       onClick=${() => void handleGateRetryAutoJudge(selectedEntry.item)}
                     >
-                      Auto-Judge 재시도
+                      다시 판정
                     </button>
                   `}
               <//>
@@ -2017,7 +2017,7 @@ export function InboxTab(props: WorkspaceViewProps) {
           ${selectedEntry.kind === 'schedule_failure' && html`
             <div className="wk-section-head">
               <div className="wk-min-w-0">
-                <span className="wk-badge wk-badge--err">Schedule Failure</span>
+                <span className="wk-badge wk-badge--err">예약 실패</span>
                 <h2 className="wk-heading">${selectedEntry.item.scheduleId}</h2>
               </div>
               <${KeeperBadge} id="schedule_runner" variant="persona" portrait=${true} />
@@ -2044,7 +2044,7 @@ export function InboxTab(props: WorkspaceViewProps) {
           ${selectedEntry.kind === 'goal_confirmation' && html`
             <div className="wk-section-head">
               <div className="wk-min-w-0">
-                <span className="wk-badge wk-badge--warn">Goal Confirmation</span>
+                <span className="wk-badge wk-badge--warn">목표 완료 확인</span>
                 <h2 className="wk-heading">${selectedEntry.goal.title}</h2>
               </div>
               <div className="wk-pane-status-slot" data-testid="goal-conf-evidence-slot">

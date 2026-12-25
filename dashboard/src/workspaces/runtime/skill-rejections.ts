@@ -29,7 +29,7 @@ export function skillRejectionReason({ kind, diagnostics }: SkillRejectionRow): 
     default: {
       const unnamed: '%future added value' = kind
       void unnamed
-      return '알 수 없는 이유입니다.'
+      return '알 수 없는 이유입니다. 페이지를 새로고침하세요.'
     }
   }
 }

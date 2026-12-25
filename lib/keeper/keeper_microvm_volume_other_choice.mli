@@ -26,6 +26,9 @@ val question :
   current:string -> copying:string -> t list -> (Keeper_ask.question, string) result
 (** [copying] says what a copy takes. *)
 
-val chosen : offered:t list -> Keeper_ask.answer list -> t option
-(** [None] when the question was skipped, or what was chosen is not {!offered} any
-    more. *)
+type answer =
+  | Chosen of t
+  | Not_offered_now  (** What was chosen cannot be done any more. *)
+  | Nothing_chosen  (** The question was skipped. *)
+
+val chosen : offered:t list -> Keeper_ask.answer list -> answer

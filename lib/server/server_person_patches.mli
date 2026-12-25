@@ -65,8 +65,8 @@ val delete :
     add-ons and the tools by address or name, for [module_] to ask about; the
     stores the reading could not read
     ({!Patchbay_offered_jacks.type-unread_store}); and the group and add-on
-    files it refused, by id or file name and reason, as GraphQL lists them
-    for that access, without the detail.
+    files it refused for that access, by id or file name and reason, without
+    the detail.
 
     With [module_], the jacks of that module. A refusal answers 400 for an
     address the grammar refuses and 404 for a module the reading does not

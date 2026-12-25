@@ -6,13 +6,18 @@ module StringMap = Set_util.StringMap
 (* Every log line of this module starts with its name. *)
 let warn fmt = Log.Keeper.warn ("patchbay_goal_producer: " ^^ fmt)
 
+(* Why a pass stopped. *)
 type hold_reason =
   | Ledger_unreadable of string
-  | Pass_raised of string
+      (* The ledger could not be read, or changed between two reads of one
+         step. *)
+  | Pass_raised of string  (* The pass raised this exception. *)
 
 type held = {
   reason : hold_reason;
   since : float;
+      (* Unix seconds when the pass first stopped this way. A later stop of
+         the same kind keeps it. *)
 }
 
 (* The tag a held reason is written under. *)
@@ -365,8 +370,8 @@ let hold ~now reason = function
   | Some held when continues held.reason reason -> { held with reason }
   | Some _ | None -> { reason; since = now }
 
-(* Notes why a pass stopped in the file, for {!stopped} to show. A file not
-   written yet has no cursor to keep, so nothing is noted then. *)
+(* Notes why a pass stopped in the file. A file not written yet has no cursor
+   to keep, so nothing is noted then. *)
 let note ~path ~now reason =
   locked ~path (fun () ->
       let* current = unusable (load path) in
@@ -480,18 +485,6 @@ let catch_up ~(config : Workspace.config) ?now () =
             | Moved -> pass dispatched))
   in
   pass []
-
-(* {1 What the file shows} *)
-
-type stopped =
-  | Held of held
-  | Unreadable of string
-
-let stopped ~config =
-  match load (file_path config) with
-  | Ok (Some { held = Some held; _ }) -> Some (Held held)
-  | Ok (Some { held = None; _ } | None) -> None
-  | Error detail -> Some (Unreadable detail)
 
 (* {1 The fiber} *)
 

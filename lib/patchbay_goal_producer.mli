@@ -13,20 +13,6 @@
     move and its last review), and why the last pass stopped, if it did.
     A Goal leaves the file when a row leaves it Completed or Dropped. *)
 
-(** Why the last pass stopped. *)
-type hold_reason =
-  | Ledger_unreadable of string
-      (** The ledger could not be read, or changed between two reads of one
-          step. *)
-  | Pass_raised of string  (** The pass raised this exception. *)
-
-type held = {
-  reason : hold_reason;
-  since : float;
-      (** Unix seconds when the pass first stopped this way. A later stop of
-          the same kind keeps it. *)
-}
-
 type error =
   | File_unusable of string
       (** The producer's file cannot be read, locked or saved, or is not one
@@ -80,16 +66,6 @@ val catch_up :
     reads the row again. The row routes again under the same event id, and a
     Keeper's event queue takes an event id once. *)
 
-(** Why the producer does not read on, as its file says. *)
-type stopped =
-  | Held of held
-  | Unreadable of string
-      (** Its file cannot be read or is not one this module writes. *)
-
-val stopped : config:Workspace.config -> stopped option
-(** [None] when there is no file yet or the last pass did not stop. Reads the
-    file without its lock: what a reader sees, not what a pass decides by. *)
-
 type t
 (** The producer of one server. *)
 
@@ -98,7 +74,7 @@ val start : sw:Eio.Switch.t -> config:Workspace.config -> t
     Goal ledger write ({!Goal_event_observation.subscribe}) asks for another;
     the subscription ends when [sw] does. A pass that fails is logged and the
     fiber waits for the next ask; a pass that raises is also noted in the
-    file as {!Pass_raised}. *)
+    file. *)
 
 val wake : t -> unit
 (** Asks the fiber for a pass. Never blocks and never yields. Asks that

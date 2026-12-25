@@ -791,8 +791,8 @@ TUI:
 
 - 선언 맞추기(`reconcile_configuration`, `lib/lane_addon/lane_addon_runtime.ml:6077`)가 바뀐 package 를 찾으면 dataset `patchbay` 를 알린다.
 - 바뀐 package 는 맞추기가 이미 센다(`configuration_event_packages`, `:6065-6076`). 선언의 id·경로·revision·켜짐이 앞 읽기와 다르면 바뀐 것이다. 새 비교 기준은 두지 않는다.
-- 읽지 못한 파일은 package 를 대지 않아 그 셈에 들지 않는다. 패치베이는 그 파일을 거절된 Add-on(`refusedAddons`)으로 보인다(`graphql_patchbay.ml` 의 `refused_addons`). 그래서 읽기의 문제 목록(`snapshot.issues`)이나 완전성이 앞 읽기와 달라도 알린다(`configuration_load_changed`). 이것도 맞추기가 이미 저장한 앞 읽기와 견준다.
-- 맞추기는 유지보수 박자마다 돌고(`:6582-6592`), 끝날 때마다 `Configuration_changed` 를 낸다(`:6535`). 바뀐 package 도, 바뀐 문제 목록도 없으면 `patchbay` 는 내지 않는다.
+- 읽지 못한 파일은 package 를 대지 않아 그 셈에 들지 않는다. 패치베이는 그 파일을 보이지 않으므로 알리지 않는다.
+- 맞추기는 유지보수 박자마다 돌고(`:6582-6592`), 끝날 때마다 `Configuration_changed` 를 낸다(`:6535`). 바뀐 package 가 없으면 `patchbay` 는 내지 않는다.
 - 서버로 선언을 저장하면 맞추기를 깨운다(`configuration_nudge`). 파일을 손으로 고친 변경은 다음 박자에 같은 길로 잡힌다.
 
 서버 1·2 의 두 감시에 같은 규칙:

@@ -477,12 +477,7 @@ modules = ["keeper:na"]
         - 그 케이블은 이 패치의 것이거나 켜진 다른 패치의 것이다. 어느 쪽이든 그 패치에 `operator_authority` 가 있어야 한다.
         - 엔진은 `operator_authority` 가 있는 패치에서만 동작을 시키고, 완료는 켜진 패치 모두가 듣는다.
       - 패치 밖에 내놓은 잭은 동작 도구만 있으면 울린다.
-- 케이블의 두 끝(`from`·`to`)과 잭 목록의 잭(`parts`)은 서버 문법이 파싱한 부품으로도 내린다.
-  - 모듈은 종류·주소·이름이다. Add-on 은 이름 대신 `runId`·`installationId` 를 쓴다.
-  - 포트는 닫힌 enum(`PatchbayOutPort`·`PatchbayInPort`)이다. 출력 id·동작 id·Switch 갈래는 `argument` 에, 정족수는 `quorum` 에 담는다.
-  - Goal 의 `out.completed` 는 `GOAL_COMPLETED`, 예약의 `out.tick` 은 `SCHEDULE_TICK` 이다. 화면은 `fromJack`·`toJack` 을 다시 가르지 않는다.
-  - 모듈 이름 필드는 `id` 가 아니라 `name` 이다. Node 가 아닌 타입에 `id` 를 두지 않는다(§7.9 의 id 권고).
-  - 문자열 `fromJack`·`toJack` 은 대시보드가 부품으로 옮긴 뒤 지운다.
+- 케이블의 두 끝은 잭 문자열(`fromJack`·`toJack`)로 내린다. 화면은 `dashboard/src/workspaces/lanes/patchbay-address.ts` 에서 이 문자열을 모듈 주소와 포트로 가른다.
 
 ### 7.3 Goal 잭과 Goal 원장 생산자
 
@@ -549,7 +544,7 @@ cursor:
 - 서버가 내려가는 동안에는 행을 지나지 않는다. cursor 는 그 자리에 남고 다음 시작 때 이어 간다(`Patchbay_kept_sources.emit_kept`).
   - 큐는 Keeper 한 명의 것이다. 한 Keeper 의 큐가 닫혀 있다고 모든 Goal 의 사건을 세우지 않는다. 종료가 끝나지 않은 Keeper 의 큐는 계속 닫혀 있을 수 있다(`lib/keeper/keeper_shutdown_intake_fence.mli`).
 - 원장을 읽지 못하거나 읽기 한 번이 예외를 던지면 생산자는 그 행 앞에서 멈춘다. 그 이유와 처음 멈춘 시각을 파일에 쓴다. 파일이 아직 없으면 쓰지 않는다. 원장 끝까지 읽은 읽기는 남은 이유를 지운다.
-- 멈춘 이유는 `Query.patchbay.goalProducerHold` 로 보인다. 생산자 파일을 읽을 수 없을 때도 같은 자리에 보인다. 이 값은 보여 주기만 한다. 생산자는 이 값으로 행을 건너뛰지 않는다.
+- 멈춘 이유는 생산자 파일의 `held` 와 서버 로그에 남는다. 생산자 파일을 읽을 수 없을 때는 로그에만 남는다. 생산자는 이 값으로 행을 건너뛰지 않는다.
 - 구현은 `lib/patchbay_goal_producer.ml` 이고, 파일은 `<config_root>/patchbay-goal-producer.json` 이다(`Patchbay_runtime.goal_producer_file_path`).
 
 ### 7.4 지우는 모듈·포트·ref kind

@@ -1,5 +1,4 @@
 module Patch_store = Patchbay_patch_store
-module Offered_jacks = Patchbay_offered_jacks
 
 type utility_kind =
   | Utility_gate
@@ -67,7 +66,6 @@ type utility_view = {
   fusion_member : string option;
   utility_gate : string option;
   branches : switch_branch_view list;
-  utility_out_jacks : Offered_jacks.out_jack_view list;
 }
 
 type cable_view = {
@@ -96,6 +94,49 @@ let cable_geometry_name = function
   | Geometry_intra_bay -> "INTRA_BAY"
   | Geometry_feedback -> "FEEDBACK"
 
+type module_kind =
+  | Module_keeper
+  | Module_group
+  | Module_goal
+  | Module_tasks
+  | Module_verifier
+  | Module_fusion
+  | Module_board
+  | Module_schedule
+  | Module_addon
+  | Module_tool
+  | Module_utility
+  | Module_walk
+[@@deriving enumerate]
+
+let module_kind_name = function
+  | Module_keeper -> "KEEPER"
+  | Module_group -> "GROUP"
+  | Module_goal -> "GOAL"
+  | Module_tasks -> "TASKS"
+  | Module_verifier -> "VERIFIER"
+  | Module_fusion -> "FUSION"
+  | Module_board -> "BOARD"
+  | Module_schedule -> "SCHEDULE"
+  | Module_addon -> "ADDON"
+  | Module_tool -> "TOOL"
+  | Module_utility -> "UTILITY"
+  | Module_walk -> "WALK"
+
+let module_kind_of_addr = function
+  | Patchbay_first_class.Mod_keeper _ -> Module_keeper
+  | Patchbay_first_class.Mod_group _ -> Module_group
+  | Patchbay_first_class.Mod_goal _ -> Module_goal
+  | Patchbay_first_class.Mod_tasks -> Module_tasks
+  | Patchbay_first_class.Mod_verifier -> Module_verifier
+  | Patchbay_first_class.Mod_fusion _ -> Module_fusion
+  | Patchbay_first_class.Mod_board _ -> Module_board
+  | Patchbay_first_class.Mod_schedule _ -> Module_schedule
+  | Patchbay_first_class.Mod_addon _ -> Module_addon
+  | Patchbay_first_class.Mod_tool _ -> Module_tool
+  | Patchbay_first_class.Mod_utility _ -> Module_utility
+  | Patchbay_first_class.Mod_walk _ -> Module_walk
+
 type bay_pin_view = {
   pin_id : string;
   pin_title : string;
@@ -104,7 +145,7 @@ type bay_pin_view = {
 
 type placed_module_view = {
   address : string;
-  module_kind : Graphql_patchbay_jack_parts.module_kind;
+  module_kind : module_kind;
   slot_index : int;
 }
 
@@ -215,9 +256,7 @@ let project_layout_uncached (doc : Patchbay_toml.patch_doc) :
                      {
                        address =
                          Patchbay_first_class.module_addr_to_string placed.addr;
-                       module_kind =
-                         Graphql_patchbay_jack_parts.module_kind_of_addr
-                           placed.addr;
+                       module_kind = module_kind_of_addr placed.addr;
                        slot_index = placed.slot_index;
                      })
             in
@@ -322,34 +361,16 @@ let loops_among ~(config : Workspace_utils.config)
 
 let project_patch ~installed ~all_patches ~(passages : Graphql_cable_passages.passages) ~loop_of
     (doc : Patchbay_toml.patch_doc) : patch_view =
-  (* What the cable grammar checks a utility jack against: each utility of
-     this patch with its branch names. *)
-  let utility_pairs =
-    List.map
-      (fun (utility_slug, spec) ->
-        (utility_slug, Patchbay_signal.utility_kind_of_spec spec))
-      doc.utilities
-  in
   (* One read of the cables around this patch answers every jack in it. An
      add-on action also completes when another running patch asks for it. *)
   let rings =
     Patchbay_jack_rings.can_ring ~installed
       (Patchbay_jack_rings.In_patch { patch = doc; others = all_patches })
   in
-  let utility_out_jacks utility_slug ports =
-    List.filter_map
-      (Offered_jacks.offered_out_jack_view ~utilities:utility_pairs ~rings
-         (Patchbay_first_class.Mod_utility utility_slug))
-      ports
-  in
   let utilities =
     List.map
       (fun (utility_slug, spec) ->
         let utility_id = Patchbay_first_class.slug_to_string utility_slug in
-        let utility_out_jacks =
-          utility_out_jacks utility_slug
-            (Patchbay_signal.utility_out_ports spec)
-        in
         match spec with
         | `Fusion_seat (seat : Patchbay_signal.fusion_seat) ->
             let utility_kind, fusion_member =
@@ -371,7 +392,6 @@ let project_patch ~installed ~all_patches ~(passages : Graphql_cable_passages.pa
               fusion_member;
               utility_gate = None;
               branches = [];
-              utility_out_jacks;
             }
         | `Gate cond ->
             {
@@ -381,7 +401,6 @@ let project_patch ~installed ~all_patches ~(passages : Graphql_cable_passages.pa
               fusion_member = None;
               utility_gate = Some (Patchbay_toml.gate_to_string cond);
               branches = [];
-              utility_out_jacks;
             }
         | `Switch branch_specs ->
             let branches =
@@ -400,7 +419,6 @@ let project_patch ~installed ~all_patches ~(passages : Graphql_cable_passages.pa
               fusion_member = None;
               utility_gate = None;
               branches;
-              utility_out_jacks;
             })
       doc.utilities
   in

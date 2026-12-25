@@ -396,8 +396,8 @@ let notices_during f =
 (* The patchbay rack reads the declarations each time it is asked, so the
    reconcile that finds a package's declarations changed tells the open racks
    to read again, and one that finds them as they were does not. The Add-ons
-   screen is told of the same changes, and of the first reading: until then it
-   has none to show. *)
+   screen is told of the same changes, of a refusal that came or went, and of
+   the first reading: until then it has none to show. *)
 let test_a_changed_declaration_is_announced () =
   with_fixture (fun clock config directory _root started ->
     let reconciled () = notices_during (fun () -> ignore (reconcile config directory)) in
@@ -411,14 +411,14 @@ let test_a_changed_declaration_is_announced () =
     ignore (save config (request ~revision:(text "source_revision" current) ~mode:"save"
       ~file_name:"observer.toml" (declaration ~value:"second" ())));
     check "the reading that finds it edited announces once" (1, 1) (reconciled ());
-    (* A file that does not parse names no package; the rack lists it as
-       refused. *)
+    (* A file that does not parse names no package, so the rack offers what it
+       did; the Add-ons screen lists the refusal. *)
     let typo = Filename.concat directory "typo.toml" in
     write typo "id = [";
-    check "the reading that finds a refused file announces once" (1, 1) (reconciled ());
+    check "the reading that finds a refused file tells the Add-ons screen alone" (0, 1) (reconciled ());
     check "a reading that finds the same refusal does not announce" (0, 0) (reconciled ());
     Sys.remove typo;
-    check "the reading that finds the refusal gone announces once" (1, 1) (reconciled ()))
+    check "the reading that finds the refusal gone tells the Add-ons screen alone" (0, 1) (reconciled ()))
 
 (* The real configuration pass removes a released instance that a newer
    binding of the same owner supersedes, and folders no binding claims. *)

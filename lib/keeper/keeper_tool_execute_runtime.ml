@@ -621,7 +621,6 @@ let handle_tool_execute_typed
         in
         let timeout_budget = typed_input_timeout_budget input in
         let timeout_sec = typed_input_timeout_sec input in
-        let input = input_with_cwd cwd input in
         (* This collector belongs to exactly this tool execution. Both an
            Observe attempt and later authorized stages append their own
            response, without consulting endpoint-wide latest status. *)
@@ -829,26 +828,46 @@ let handle_tool_execute_typed
            There is no absent case: routing lives in the IR's sandbox field,
            so a line that skipped the rewrite is not refused, it runs as a
            host program of that name (#32730).  A refusal reads as a typed
-           refusal with its own code; both refusals travel the same failure
+           refusal with its own code; every refusal travels the same failure
            shape below. *)
-        (* Lowering classifies the cwd with realpath; it performs no Eio
-           effect, so it runs on a host system thread instead of holding
-           this domain while the kernel answers (#46410). *)
-        let shell_ir_error =
-          match
+        (* The lowered command carries its folder by the name the folder has on
+           the machine that runs it, and the path check below reads the
+           command's relative paths from that name. [cwd] stays this host's
+           name for the Gate input, which a stored approval is compared with.
+
+           Naming the folder asks realpath; it performs no Eio effect, so it
+           runs on a host system thread instead of holding this domain while
+           the kernel answers (#46410). *)
+        let lowered =
+          let open Result.Syntax in
+          let* command_cwd, ir =
             Systhread_host.run ~label:"execute-shell-lowering" (fun () ->
-              Keeper_tool_execute_typed_input.to_shell_ir
-                ~sandbox:dispatch_sandbox
-                input)
-          with
-          | Error e ->
-            Error (typed_validation_error_text e, "typed_validation_failed")
-          | Ok ir -> (
-            match shell_ir_rewrite ir with
-            | Ok rewritten -> Ok rewritten
-            | Error message -> Error (message, "shell_tool_command_rejected"))
+              let* command_cwd =
+                Keeper_sandbox_shell_ir_target.command_folder
+                  ~base_path:config.base_path
+                  ~keeper_name:meta.name
+                  ~target:dispatch_sandbox
+                  cwd
+                |> Result.map_error (fun refusal ->
+                  ( Keeper_remote_path.jail_refusal_to_string refusal
+                  , Keeper_tool_execute_path.cwd_outside_sandbox_code ))
+              in
+              let* ir =
+                Keeper_tool_execute_typed_input.to_shell_ir
+                  ~sandbox:dispatch_sandbox
+                  (input_with_cwd command_cwd input)
+                |> Result.map_error (fun e ->
+                  typed_validation_error_text e, "typed_validation_failed")
+              in
+              Ok (command_cwd, ir))
+          in
+          let* rewritten =
+            shell_ir_rewrite ir
+            |> Result.map_error (fun message -> message, "shell_tool_command_rejected")
+          in
+          Ok (command_cwd, rewritten)
         in
-        match shell_ir_error with
+        match lowered with
         | Error (text, code) ->
           let fields =
             [ "typed", `Bool true; "cmd", `String unparsed_cmd_for_log; "code", `String code ]
@@ -858,7 +877,7 @@ let handle_tool_execute_typed
             ~class_:Tool_result.Policy_rejection
             ~effect_disposition:Tool_result.Proven_pre_effect
             (error_json ~fields text)
-        | Ok ir ->
+        | Ok (command_cwd, ir) ->
         let cmd_for_log =
           Exec_policy.sanitize_command_for_log_of_ir ~fallback_cmd:cmd ir
           |> Exec_policy.truncate_for_log
@@ -978,7 +997,7 @@ let handle_tool_execute_typed
                   let result = Keeper_tooling.Execute_shell_ir.dispatch
                     ~host_extra_roots:(keeper_host_extra_roots sandbox)
                     ~host_mount_aliases:(keeper_host_mount_aliases sandbox)
-                    ~workdir:cwd
+                    ~workdir:command_cwd
                     ~sandbox
                     ~timeout_sec
                     ?base_host_env
@@ -1240,7 +1259,7 @@ let handle_tool_execute_typed
             Keeper_tooling.Execute_shell_ir.dispatch
               ~host_extra_roots:(keeper_host_extra_roots dispatch_sandbox)
               ~host_mount_aliases:(keeper_host_mount_aliases dispatch_sandbox)
-              ~workdir:cwd
+              ~workdir:command_cwd
               ~sandbox:dispatch_sandbox
               ~timeout_sec
               ?base_host_env

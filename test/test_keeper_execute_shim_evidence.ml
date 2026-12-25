@@ -50,9 +50,11 @@ let stub_main () =
     | ["echo"; "first"] -> 3
     | ["echo"; "second"] -> 7
     | ["git"; "status"] -> 0
+    | "cp" :: _ -> 0
     | _ -> failwith "unexpected fixture command" in
   let row = `Assoc
       ["mode", `String (Exec_ssh_protocol.mode_to_string request.mode)
+      ; "cwd", `String request.cwd
       ; "argv", `List (List.map (fun arg -> `String arg) request.argv)
       ; "stdin", `String stdin] in
   save request_log (String.concat "\n" (previous @ [Yojson.Safe.to_string row]) ^ "\n");
@@ -160,7 +162,7 @@ let with_workspace ?(private_home = false) ~response_kind f =
   with_env "PATH" (bin_dir ^ ":" ^ Option.value (Sys.getenv_opt "PATH") ~default:"") @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" @@ fun () ->
   let run ?(rewrite = Keeper_shell_tool_command.refuse_reserved_command) ?gate_grant ?replay_gate_input
-        ?(fields = []) ~always_allow argv =
+        ?(cwd = cwd) ?(fields = []) ~always_allow argv =
     Keeper_tool_execute_runtime.handle_tool_execute_with_outcome ~result_projection:Tool_output.default_model_projection
       ~shell_ir_rewrite:rewrite ?gate_grant ?replay_gate_input
       ~turn_sandbox_factory:None ~config ~meta:{ meta with always_allow = Some always_allow }
@@ -522,6 +524,8 @@ let test_an_approved_call_reads_the_stored_result_it_named () =
     [sha256, String.length long_result]
     (Tool_output.normalized_artifact_refs_in_json entry.input
      |> List.map (fun (reference : Tool_output.artifact_ref) -> reference.sha256, reference.bytes));
+  check bool "the request names this host's folder and not the endpoint's, as stored approvals do" false
+    (String.starts_with ~prefix:"/srv/masc/playground" (text "cwd" entry.input));
   ignore (Keeper_approval_queue.resolve_with_policy ~base_path ~id:entry.id
             ~decision:Keeper_approval_queue_rules_types.Decision.Approve
             ~source:Keeper_approval_queue_rules_types.Human_operator ()
@@ -541,6 +545,43 @@ let test_an_approved_call_reads_the_stored_result_it_named () =
     ["effect", long_result]
     (List.map (fun row -> text "mode" row, text "stdin" row) (requests ()))
 
+(* The command runs in the Keeper's folder on the endpoint, and a path it writes
+   relative to that folder is read there. Beside a checkout lies the Keeper's
+   own root. Beside the root lies another Keeper, so that path is refused
+   before anything is sent. *)
+let test_a_relative_path_is_read_from_the_endpoint_folder () =
+  with_workspace ~response_kind:"recorded" @@ fun _execute requests run _base_path ->
+  let copy_to target =
+    run ~cwd:"checkout" ~always_allow:true ["cp"; "notes.txt"; target] in
+  let own = copy_to "../notes.txt" in
+  check bool ("a path in the Keeper's own root runs: " ^ own.raw_output) true
+    (match own.disposition with
+     | Tool_result.Completed () -> true
+     | Failed _ | Deferred _ -> false);
+  let foreign = copy_to "../../another-keeper/notes.txt" in
+  check bool ("a path in another Keeper's root is the caller's refusal: " ^ foreign.raw_output) true
+    (match foreign.disposition with
+     | Tool_result.Failed Tool_result.Policy_rejection -> true
+     | Failed _ | Completed () | Deferred _ -> false);
+  check bool "it is refused before any effect" true
+    (foreign.failure_effect_disposition = Tool_result.Proven_pre_effect);
+  check (list string) "only the first one reached the endpoint, in its folder there"
+    ["/srv/masc/playground/receipt-owner/checkout"]
+    (List.map (text "cwd") (requests ()))
+
+(* A call that waits for no approval runs once, in the box that only observes,
+   and what it answers there is the result. That run is judged by the same
+   names. *)
+let test_an_observed_run_reads_a_relative_path_the_same_way () =
+  with_workspace ~private_home:true ~response_kind:"recorded" @@ fun _execute requests run _base_path ->
+  List.iter
+    (fun target ->
+      ignore (run ~cwd:"checkout" ~always_allow:false ["cp"; "notes.txt"; target]))
+    ["../notes.txt"; "../../another-keeper/notes.txt"];
+  check (list (pair string string)) "only the path in the Keeper's own root was tried"
+    ["observe", "/srv/masc/playground/receipt-owner/checkout"]
+    (List.map (fun row -> text "mode" row, text "cwd" row) (requests ()))
+
 let () =
   if Array.length Sys.argv > 1 && String.equal Sys.argv.(1) "--ssh-receipt-stub"
   then stub_main ()
@@ -550,6 +591,8 @@ let () =
       test_case "a stored result is the command's stdin" `Quick test_a_stored_result_is_the_commands_stdin;
       test_case "a call without its stored result runs nothing" `Quick test_a_call_without_its_stored_result_runs_nothing;
       test_case "an approved call reads the stored result it named" `Quick test_an_approved_call_reads_the_stored_result_it_named;
+      test_case "a relative path is read from the folder on the endpoint" `Quick test_a_relative_path_is_read_from_the_endpoint_folder;
+      test_case "an observed run reads a relative path the same way" `Quick test_an_observed_run_reads_a_relative_path_the_same_way;
       test_case "Observe result is reused without Effect redispatch" `Quick test_observe_result_is_reused_by_actual_owner;
       test_case "missing and malformed receipts preserve exit and streams" `Quick test_unavailable_receipt_does_not_erase_process_result;
       test_case "boxed observation publishes no unapproved content" `Quick test_box_observation_stream_hides_unapproved_content;

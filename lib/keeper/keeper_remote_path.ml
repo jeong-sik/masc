@@ -81,36 +81,32 @@ type jail_refusal =
   { lane : lane
   ; breach : breach
   ; path : string
-  ; host_root : string
   ; endpoint_root : string
   }
 
 let ssh_jail_code = "remote_ssh_path_jail_violation"
 let microvm_jail_code = "microvm_remote_path_jail_violation"
 
-(* The SSH wording names the host bookkeeping root, as it did before the
-   refusal was typed. A microVM Keeper sees only its guest, so its refusal
-   names the guest root it can use. *)
-let jail_refusal_to_string { lane; breach; path; host_root; endpoint_root } =
-  match lane, breach with
-  | Ssh_endpoint, Relative_escape ->
-    Printf.sprintf "%s: keeper-relative path %s escapes %s" ssh_jail_code path host_root
-  | Ssh_endpoint, Outside_keeper_root ->
-    Printf.sprintf "%s: %s is outside keeper playground %s" ssh_jail_code path host_root
-  | Microvm_guest, Relative_escape ->
-    Printf.sprintf "%s: keeper-relative path %s escapes the Keeper's guest root %s"
-      microvm_jail_code path endpoint_root
-  | Microvm_guest, Outside_keeper_root ->
-    Printf.sprintf "%s: %s is outside the Keeper's guest root %s"
-      microvm_jail_code path endpoint_root
+(* A remote Keeper sees only the machine its commands run on, so a refusal
+   names the Keeper's folder there. This server's name for that folder is not a
+   path on the machine: a command that copied it would be refused again. *)
+let jail_refusal_to_string { lane; breach; path; endpoint_root } =
+  let code, root =
+    match lane with
+    | Ssh_endpoint -> ssh_jail_code, "the Keeper's remote root"
+    | Microvm_guest -> microvm_jail_code, "the Keeper's guest root"
+  in
+  match breach with
+  | Relative_escape ->
+    Printf.sprintf "%s: keeper-relative path %s escapes %s %s" code path root endpoint_root
+  | Outside_keeper_root ->
+    Printf.sprintf "%s: %s is outside %s %s" code path root endpoint_root
 ;;
 
 let host_to_remote ~lane ~base_path ~remote_workspace_root ~keeper path =
   let hroot = host_root ~base_path ~keeper in
   let rroot = normalize_remote remote_workspace_root in
-  let refuse breach =
-    Error { lane; breach; path; host_root = hroot; endpoint_root = rroot }
-  in
+  let refuse breach = Error { lane; breach; path; endpoint_root = rroot } in
   if Filename.is_relative path
   then
     let logical = normalize_logical path in

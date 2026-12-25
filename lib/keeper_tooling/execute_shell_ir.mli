@@ -40,6 +40,9 @@ val validate_paths :
   (unit, string) result
 (** Validate explicit Shell IR [cwd] and redirect targets against the keeper
     workspace boundary. Positional argv stays opaque to policy.
+    [workdir] is the folder the command runs in, by the name it has on the
+    machine that runs it: relative paths are read from it, and for a [Micro_vm]
+    or [Ssh] target they are compared with names of that machine.
     When [requires_existing_dir] is false (or omitted and [sandbox] is an
     endpoint-owned target such as [Micro_vm] or [Ssh]), [cwd] is validated for
     lexical boundary containment without requiring the directory to physically

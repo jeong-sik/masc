@@ -21,11 +21,13 @@ let execute_cwd_resolution_error_class = function
   | Cwd_missing _ | Cwd_not_directory _ | Cwd_rejected _
   | Cwd_root_verification_failed _ -> Tool_result.Policy_rejection
 
+let cwd_outside_sandbox_code = "cwd_outside_sandbox"
+
 let execute_cwd_resolution_error_code = function
   | Cwd_namespace_unavailable _ -> "remote_ssh_endpoint_unavailable"
   | Cwd_missing _ -> "cwd_missing"
   | Cwd_not_directory _ -> "cwd_not_directory"
-  | Cwd_rejected (Outside_sandbox _) -> "cwd_outside_sandbox"
+  | Cwd_rejected (Outside_sandbox _) -> cwd_outside_sandbox_code
   | Cwd_root_verification_failed _ -> "cwd_root_verification_failed"
   | Cwd_rejected
       ( Path_required

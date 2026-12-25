@@ -48,7 +48,7 @@ let pending_entry_to_yojson
     if include_request_context then entry.request_context else None
   in
   `Assoc
-    [ "id", `String entry.id
+    ([ "id", `String entry.id
     ; "keeper_name", `String entry.keeper_name
     ; "tool_name", `String entry.tool_name
     ; "input_hash", `String entry.input_hash
@@ -78,6 +78,12 @@ let pending_entry_to_yojson
         , summary_attempt_disposition_to_yojson
             entry.summary_attempt_disposition )
       ]
+     @
+     (* A server that does not know tool cables refuses a row with this field, so
+        only a row that a cable left to a person has it. *)
+     match entry.cable_handover with
+     | None -> []
+     | Some handover -> [ "cable_handover", cable_handover_to_yojson handover ])
 ;;
 
 let approval_decision_to_yojson = function
@@ -355,6 +361,7 @@ let pending_entry_of_yojson ~base_path json =
           ; "request_context"
           ; "request_context_version"
           ; "observation"
+          ; "cable_handover"
           ; "task_id"
           ; "goal_id"
           ; "continuation_channel"
@@ -419,6 +426,14 @@ let pending_entry_of_yojson ~base_path json =
          | Ok refusal -> Ok (Some refusal)
          | Error detail -> Error (Printf.sprintf "%s.%s" surface detail))
     in
+    let* cable_handover =
+      match List.assoc_opt "cable_handover" fields with
+      | None -> Ok None
+      | Some json ->
+        cable_handover_of_yojson json
+        |> Result.map Option.some
+        |> Result.map_error (Printf.sprintf "%s.%s" surface)
+    in
     let* task_id = optional_string ~surface "task_id" fields in
     let* goal_id = optional_string ~surface "goal_id" fields in
     let* continuation_json = required_member ~surface "continuation_channel" fields in
@@ -455,6 +470,7 @@ let pending_entry_of_yojson ~base_path json =
       ; origin
       ; request_context
       ; observation
+      ; cable_handover
       ; task_id
       ; goal_id
       ; continuation_channel

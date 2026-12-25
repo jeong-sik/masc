@@ -1145,6 +1145,7 @@ let hub_keeper_events_reach_only_their_readers () =
                ; origin = Keeper_approval_origin.unavailable
                ; request_context = None
                ; observation = None
+               ; cable_handover = None
                ; task_id = None
                ; goal_id = None
                ; continuation_channel = Keeper_continuation_channel.unrouted "hub topic test"

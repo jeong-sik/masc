@@ -142,6 +142,11 @@ export type KeeperApprovalContinuationChannel =
   | { kind: 'keeper'; keeper_name: string }
   | { kind: 'unrouted'; reason: string }
 
+/** Why a patch's tool cable left the call to a person. */
+export type KeeperApprovalCableHandover =
+  | { kind: 'patches_unread' }
+  | { kind: 'judge_asks'; patch_id: string; judge_id: string; note: string }
+
 export interface KeeperApprovalQueueItem {
   origin: KeeperApprovalOrigin
   continuation_channel: KeeperApprovalContinuationChannel
@@ -155,6 +160,7 @@ export interface KeeperApprovalQueueItem {
   turn_id?: number | null
   task_id?: string | null
   goal_id?: string | null
+  cable_handover?: KeeperApprovalCableHandover | null
   /** The whole input with its secret values masked by the server. */
   input?: unknown
   input_preview?: string | null

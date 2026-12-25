@@ -57,4 +57,20 @@ val find_unconsumed_grant_id_in_deliveries :
   continuation_channel:Keeper_continuation_channel.t -> string option
 (** First matching key in map order, or [None] when no matching request exists. *)
 
+val find_open_request :
+  pending:pending_approval Set_util.StringMap.t ->
+  deliveries:persisted_delivery Set_util.StringMap.t ->
+  base_path:string -> keeper_name:string -> tool_name:string -> input_hash:string ->
+  origin:Keeper_approval_origin.t ->
+  task_id:string option -> goal_id:string option ->
+  continuation_channel:Keeper_continuation_channel.t -> pending_submission option
+(** The approval that is open about this request: one that waits for an answer,
+    or else one that was given and whose one-shot grant is unspent. *)
+val find_person_refusal :
+  persisted_delivery Set_util.StringMap.t ->
+  base_path:string -> keeper_name:string -> tool_name:string -> input_hash:string ->
+  string option
+(** The rationale of a refusal, when that is what a person last answered about
+    this call. *)
+
 val compare_pending_order : pending_approval -> pending_approval -> int

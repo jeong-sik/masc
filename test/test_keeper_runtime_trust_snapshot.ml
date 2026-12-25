@@ -3517,6 +3517,7 @@ let test_fleet_pending_uses_one_workspace_observation () =
         ; input_hash = Masc.Keeper_approval_request_fingerprint.request_fingerprint input
         ; sequence; requested_at; task_id = Some ("task-" ^ id); turn_id = None; goal_id = None
         ; origin = Keeper_approval_origin.unavailable; request_context = None; observation = None
+        ; cable_handover = None
         ; continuation_channel = Keeper_continuation_channel.unrouted id; audit_base_path = base_path
         ; summary_status = Summary_not_requested; exact_attempt = Exact_unbound
         ; summary_attempt_disposition = Summary_attempt_ready }

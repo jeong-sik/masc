@@ -91,6 +91,7 @@ describe('normalizeKeeperApprovalQueueItem', () => {
     turn_id: 12,
     task_id: null,
     goal_id: null,
+    cable_handover: null,
     summary_status: 'not_requested',
     exact_attempt: { state: 'unbound' },
     summary_attempt_disposition: { code: 'ready' },
@@ -99,6 +100,17 @@ describe('normalizeKeeperApprovalQueueItem', () => {
 
   it('accepts the pending row the server writes', () => {
     expect(normalizeKeeperApprovalQueueItem(serverPendingRow)?.id).toBe('q-live')
+  })
+
+  it('keeps why a tool cable left the call to a person, and refuses a handover it does not know', () => {
+    const asks = { kind: 'judge_asks', patch_id: 'p', judge_id: 'j', note: 'who is this for?' }
+    for (const cable_handover of [asks, { kind: 'patches_unread' }]) {
+      expect(normalizeKeeperApprovalQueueItem({ ...serverPendingRow, cable_handover })?.cable_handover)
+        .toEqual(cable_handover)
+    }
+    for (const cable_handover of [{ ...asks, note: 1 }, { ...asks, more: true }, { kind: 'other' }, 'judge_asks']) {
+      expect(normalizeKeeperApprovalQueueItem({ ...serverPendingRow, cable_handover })).toBeNull()
+    }
   })
 
   it('retains the actual origin and continuation instead of inferring them from the input', () => {
@@ -139,6 +151,7 @@ describe('normalizeKeeperApprovalQueueItem', () => {
       turn_id: null,
       task_id: null,
       goal_id: null,
+      cable_handover: null,
       input: { cmd: 'ls' },
       input_preview: 'ls -la',
       input_masked: true,
@@ -173,6 +186,7 @@ describe('normalizeKeeperApprovalQueueItem', () => {
       turn_id: null,
       task_id: null,
       goal_id: null,
+      cable_handover: null,
       summary_status: 'not_requested',
       exact_attempt: { state: 'unbound' },
       summary_attempt_disposition: { code: 'ready' },
@@ -199,6 +213,7 @@ describe('normalizeKeeperApprovalQueueItem', () => {
     turn_id: null,
     task_id: null,
     goal_id: null,
+    cable_handover: null,
     phase: 'queued' as const,
     exact_attempt: { state: 'unbound' },
     summary_attempt_disposition: { code: 'ready' },

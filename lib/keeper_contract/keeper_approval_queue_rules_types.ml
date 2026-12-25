@@ -177,6 +177,14 @@ type observed_refusal =
   ; observed_stderr_omitted_bytes : int
   }
 
+type cable_handover =
+  | Patches_unread
+  | Judge_asks of
+      { patch_id : string
+      ; judge_id : string
+      ; note : string
+      }
+
 type pending_approval =
   { id : string
   ; keeper_name : string
@@ -189,6 +197,7 @@ type pending_approval =
   ; origin : Keeper_approval_origin.t
   ; request_context : Yojson.Safe.t option
   ; observation : observed_refusal option
+  ; cable_handover : cable_handover option
   ; task_id : string option
   ; goal_id : string option
   ; continuation_channel : Keeper_continuation_channel.t
@@ -566,6 +575,42 @@ let required_string = Json_util.require_field_string
 let required_float = Json_util.require_field_float
 let required_positive_int = Json_util.require_field_positive_int
 let required_string_list = Json_util.require_field_string_list
+
+let cable_handover_to_yojson = function
+  | Patches_unread -> `Assoc [ "kind", `String "patches_unread" ]
+  | Judge_asks { patch_id; judge_id; note } ->
+    `Assoc
+      [ "kind", `String "judge_asks"
+      ; "patch_id", `String patch_id
+      ; "judge_id", `String judge_id
+      ; "note", `String note
+      ]
+;;
+
+let cable_handover_of_yojson = function
+  | `Assoc fields ->
+    let open Result.Syntax in
+    let surface = "cable_handover" in
+    let* kind = required_string ~surface "kind" fields in
+    (match kind with
+     | "patches_unread" ->
+       let+ () = reject_unknown_fields ~surface ~allowed:[ "kind" ] fields in
+       Patches_unread
+     | "judge_asks" ->
+       let* () =
+         reject_unknown_fields
+           ~surface
+           ~allowed:[ "kind"; "patch_id"; "judge_id"; "note" ]
+           fields
+       in
+       let* patch_id = required_string ~surface "patch_id" fields in
+       let* judge_id = required_string ~surface "judge_id" fields in
+       let+ note = required_string ~surface "note" fields in
+       Judge_asks { patch_id; judge_id; note }
+     | kind -> Error (Printf.sprintf "%s.kind %S is unknown" surface kind))
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    Error "cable_handover must be a JSON object"
+;;
 
 let summary_attempt_disposition_of_yojson_with_error json =
   match json with

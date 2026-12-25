@@ -214,6 +214,14 @@ let same_operation stored asked =
   || (Keeper_gate_types.is_scoped_review stored && Keeper_gate_types.is_scoped_review asked)
 ;;
 
+(* The call itself, whichever request of the Keeper made it. *)
+let same_call (entry : pending_approval) ~base_path ~keeper_name ~tool_name ~input_hash =
+  String.equal entry.audit_base_path base_path
+  && String.equal entry.keeper_name keeper_name
+  && same_operation entry.tool_name tool_name
+  && String.equal entry.input_hash input_hash
+;;
+
 let pending_entry_matches
       (entry : pending_approval)
       ~base_path
@@ -225,10 +233,7 @@ let pending_entry_matches
       ~goal_id
       ~continuation_channel
   =
-  String.equal entry.audit_base_path base_path
-  && String.equal entry.keeper_name keeper_name
-  && same_operation entry.tool_name tool_name
-  && String.equal entry.input_hash input_hash
+  same_call entry ~base_path ~keeper_name ~tool_name ~input_hash
   && Keeper_approval_origin.same_logical_source entry.origin origin
   && entry.task_id = task_id
   && entry.goal_id = goal_id
@@ -312,6 +317,71 @@ let find_unconsumed_grant_id_in_deliveries
             else None))
     map
     None
+;;
+
+let find_open_request
+      ~pending
+      ~deliveries
+      ~base_path
+      ~keeper_name
+      ~tool_name
+      ~input_hash
+      ~origin
+      ~task_id
+      ~goal_id
+      ~continuation_channel
+  : pending_submission option
+  =
+  match
+    find_pending_id_in_map
+      pending
+      ~base_path
+      ~keeper_name
+      ~tool_name
+      ~input_hash
+      ~origin
+      ~task_id
+      ~goal_id
+      ~continuation_channel
+  with
+  | Some approval_id -> Some { approval_id; disposition = Pending_deduplicated }
+  | None ->
+    find_unconsumed_grant_id_in_deliveries
+      deliveries
+      ~base_path
+      ~keeper_name
+      ~tool_name
+      ~input_hash
+      ~origin
+      ~task_id
+      ~goal_id
+      ~continuation_channel
+    |> Option.map (fun approval_id ->
+      { approval_id; disposition = Folded_onto_unconsumed_grant })
+;;
+
+let find_person_refusal deliveries ~base_path ~keeper_name ~tool_name ~input_hash =
+  let same = same_call ~base_path ~keeper_name ~tool_name ~input_hash in
+  let answered_by_person (delivery : persisted_delivery) =
+    match delivery.source with
+    | Human_operator -> same delivery.entry
+    | Always_allowed | Auto_judge -> false
+  in
+  let later (last : persisted_delivery option) (delivery : persisted_delivery) =
+    match last with
+    | Some last when last.resolution_sequence > delivery.resolution_sequence -> Some last
+    | Some (_ : persisted_delivery) | None -> Some delivery
+  in
+  let last =
+    SMap.to_seq deliveries
+    |> Seq.map snd
+    |> Seq.filter answered_by_person
+    |> Seq.fold_left later None
+  in
+  Option.bind last (fun (delivery : persisted_delivery) ->
+    match delivery.decision with
+    | Decision.Reject rationale -> Some rationale
+    | Decision.Approve -> None)
 ;;
 
 let compare_pending_order left right =

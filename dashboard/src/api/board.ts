@@ -5,7 +5,7 @@ import { normalizeKeeperApprovalOrigin, normalizeKeeperApprovalContinuationChann
 import { decodeApprovalQueuePhase } from '../lib/gate-approval-labels'
 import type {
     BoardAttachment, BoardAttachmentDecode, BoardAttachmentKind,
-    KeeperApprovalQueueItem, KeeperExactAttemptState,
+    KeeperApprovalCableHandover, KeeperApprovalQueueItem, KeeperExactAttemptState,
     KeeperExactAttemptStatus, KeeperExactAttemptQuarantineCause,
     KeeperSummaryAttemptDisposition,
   GateJudgment, HitlContextSummary, HitlSummaryStatus,
@@ -235,6 +235,23 @@ export function normalizeKeeperSummaryAttemptDisposition(
 
 export { decodeApprovalQueuePhase }
 
+function normalizeCableHandover(raw: unknown): KeeperApprovalCableHandover | null {
+  if (!isRecord(raw)) return null
+  switch (raw.kind) {
+    case 'patches_unread':
+      return hasOnlyKeys(raw, ['kind']) ? { kind: raw.kind } : null
+    case 'judge_asks': {
+      const { kind, patch_id, judge_id, note } = raw
+      return hasOnlyKeys(raw, ['kind', 'patch_id', 'judge_id', 'note'])
+        && typeof patch_id === 'string' && typeof judge_id === 'string' && typeof note === 'string'
+        ? { kind, patch_id, judge_id, note }
+        : null
+    }
+    default:
+      return null
+  }
+}
+
 export function normalizeKeeperApprovalQueueItem(raw: unknown): KeeperApprovalQueueItem | null {
   if (!isRecord(raw)) return null
   const canonicalKeys = [
@@ -250,6 +267,7 @@ export function normalizeKeeperApprovalQueueItem(raw: unknown): KeeperApprovalQu
     'continuation_channel',
     'task_id',
     'goal_id',
+    'cable_handover',
     'phase',
     'summary_status',
     'exact_attempt',
@@ -267,6 +285,8 @@ export function normalizeKeeperApprovalQueueItem(raw: unknown): KeeperApprovalQu
   const origin = normalizeKeeperApprovalOrigin(raw.origin)
   const continuationChannel = normalizeKeeperApprovalContinuationChannel(raw.continuation_channel)
   if (origin === null || continuationChannel === null) return null
+  const cableHandover = raw.cable_handover == null ? null : normalizeCableHandover(raw.cable_handover)
+  if (raw.cable_handover != null && cableHandover === null) return null
   const id = asString(raw.id, '').trim()
   const keeperName = asString(raw.keeper_name, '').trim()
   const toolName = asString(raw.tool_name, '').trim()
@@ -364,6 +384,7 @@ export function normalizeKeeperApprovalQueueItem(raw: unknown): KeeperApprovalQu
     turn_id: asInt(raw.turn_id),
     task_id: asNonEmptyString(raw.task_id),
     goal_id: asNonEmptyString(raw.goal_id),
+    cable_handover: cableHandover,
     input: raw.input,
     input_preview: asNonEmptyString(raw.input_preview),
     ...(typeof raw.input_masked === 'boolean' ? { input_masked: raw.input_masked } : {}),

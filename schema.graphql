@@ -841,6 +841,18 @@ enum DashboardGateAuditReadStage {
   LIST_RECENT_RESOLVED
 }
 
+union DashboardGateCableHandover = DashboardGateCableHandoverJudgeAsks | DashboardGateCableHandoverPatchesUnread
+
+type DashboardGateCableHandoverJudgeAsks {
+  patchId: String!
+  judgeId: String!
+  note: String!
+}
+
+type DashboardGateCableHandoverPatchesUnread {
+  patchesUnread: Boolean!
+}
+
 type DashboardGateChannelDashboard {
   dashboardThreadId: String!
 }
@@ -1052,6 +1064,7 @@ type DashboardGatePendingApproval {
   turnId: Int
   taskId: String
   goalId: String
+  cableHandover: DashboardGateCableHandover
   origin: DashboardGateApprovalOrigin!
   continuationChannel: DashboardGateContinuationChannel!
   inputJson: String!

@@ -5,6 +5,9 @@
     [create_entry] builds a pending entry with the fingerprint of the input as
     its input hash, the current time as its request time, and a summary that
     is not requested.
+    [open_request] finds the approval onto which [submit_pending] would fold a
+    request. [person_refusal] reads the last answer of a person about a call,
+    whichever request of the Keeper made it. Neither adds a row.
     [submit_pending] returns an error when the store of the workspace is not
     installed or is unavailable. A request that matches a pending entry in
     workspace, keeper, tool, input, origin, task, goal and continuation
@@ -18,6 +21,25 @@ open Keeper_approval_queue_result
 
 val generate_id : unit -> string
 
+val open_request :
+  keeper_name:string ->
+  tool_name:string ->
+  input:Yojson.Safe.t ->
+  base_path:string ->
+  origin:Keeper_approval_origin.t ->
+  ?task_id:string ->
+  ?goal_id:string ->
+  ?continuation_channel:Keeper_continuation_channel.t ->
+  unit ->
+  (pending_submission option, storage_error) result
+
+val person_refusal :
+  keeper_name:string ->
+  tool_name:string ->
+  input:Yojson.Safe.t ->
+  base_path:string ->
+  string option
+
 val submit_pending :
   keeper_name:string ->
   tool_name:string ->
@@ -28,6 +50,7 @@ val submit_pending :
   origin:Keeper_approval_origin.t ->
   ?request_context:Yojson.Safe.t ->
   ?observation:Keeper_approval_queue_rules_types.observed_refusal ->
+  ?cable_handover:Keeper_approval_queue_rules_types.cable_handover ->
   ?task_id:string ->
   ?goal_id:string ->
   ?continuation_channel:Keeper_continuation_channel.t ->

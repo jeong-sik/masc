@@ -22,6 +22,7 @@ let create_entry
       ~origin
       ?request_context
       ?observation
+      ?cable_handover
       ?task_id
       ?goal_id
       ~continuation_channel
@@ -40,6 +41,7 @@ let create_entry
   ; origin
   ; request_context
   ; observation
+  ; cable_handover
   ; task_id
   ; goal_id
     ; continuation_channel
@@ -48,6 +50,55 @@ let create_entry
     ; exact_attempt = Exact_unbound
     ; summary_attempt_disposition = Summary_attempt_ready
     }
+;;
+
+let store_not_installed ~base_path : storage_error =
+  { path = pending_store_path ~base_path
+  ; reason = "gate_pending store is not installed; submit requires a completed install"
+  }
+;;
+
+let open_request
+      ~keeper_name
+      ~tool_name
+      ~input
+      ~base_path
+      ~origin
+      ?task_id
+      ?goal_id
+      ?continuation_channel
+      ()
+  =
+  let input_hash = Keeper_approval_request_fingerprint.request_fingerprint input in
+  let continuation_channel =
+    Option.value continuation_channel ~default:(default_continuation_channel ())
+  in
+  with_pending_store_lock (fun () ->
+    match next_sequence_lifecycle ~base_path with
+    | Uninstalled -> Error (store_not_installed ~base_path)
+    | Unavailable error -> Error error
+    | Ready (_ : int) ->
+      Ok
+        (find_open_request
+           ~pending:(Atomic.get pending)
+           ~deliveries:(Atomic.get deliveries)
+           ~base_path
+           ~keeper_name
+           ~tool_name
+           ~input_hash
+           ~origin
+           ~task_id
+           ~goal_id
+           ~continuation_channel))
+;;
+
+let person_refusal ~keeper_name ~tool_name ~input ~base_path =
+  find_person_refusal
+    (Atomic.get deliveries)
+    ~base_path
+    ~keeper_name
+    ~tool_name
+    ~input_hash:(Keeper_approval_request_fingerprint.request_fingerprint input)
 ;;
 
 let submit_pending
@@ -60,6 +111,7 @@ let submit_pending
       ~origin
       ?request_context
       ?observation
+      ?cable_handover
       ?task_id
       ?goal_id
       ?continuation_channel
@@ -74,17 +126,13 @@ let submit_pending
     with_pending_store_lock (fun () ->
       let map = Atomic.get pending in
       match next_sequence_lifecycle ~base_path with
-      | Uninstalled ->
-        Error
-          { path = pending_store_path ~base_path
-          ; reason =
-              "gate_pending store is not installed; submit requires a completed install"
-          }
+      | Uninstalled -> Error (store_not_installed ~base_path)
       | Unavailable error -> Error error
       | Ready sequence ->
         (match
-           find_pending_id_in_map
-             map
+           find_open_request
+             ~pending:map
+             ~deliveries:(Atomic.get deliveries)
              ~base_path
              ~keeper_name
              ~tool_name
@@ -94,22 +142,8 @@ let submit_pending
              ~goal_id
              ~continuation_channel
          with
-         | Some id -> Ok (`Deduplicated id)
+         | Some submission -> Ok (`Open submission)
          | None ->
-           (match
-              find_unconsumed_grant_id_in_deliveries
-                (Atomic.get deliveries)
-                ~base_path
-                ~keeper_name
-                ~tool_name
-                ~input_hash
-                ~origin
-                ~task_id
-                ~goal_id
-                ~continuation_channel
-            with
-            | Some id -> Ok (`Folded_onto_unconsumed_grant id)
-            | None ->
            let id = generate_id () in
            if sequence = max_int
            then
@@ -129,6 +163,7 @@ let submit_pending
                  ~origin
                  ?request_context
                  ?observation
+                 ?cable_handover
                  ?task_id
                  ?goal_id
                  ~continuation_channel
@@ -150,14 +185,11 @@ let submit_pending
              Atomic.set
                next_sequences
                (SMap.add base_path following_sequence (Atomic.get next_sequences));
-             Ok (`Created entry)))))
+             Ok (`Created entry))))
   in
   match stored with
   | Error _ as error -> error
-  | Ok (`Deduplicated approval_id) ->
-    Ok { approval_id; disposition = Pending_deduplicated }
-  | Ok (`Folded_onto_unconsumed_grant approval_id) ->
-    Ok { approval_id; disposition = Folded_onto_unconsumed_grant }
+  | Ok (`Open submission) -> Ok submission
   | Ok (`Created entry) ->
     notify_waiting_approval ~source:Approval_count entry;
     let audit_receipt = record_pending ~call_summary entry in

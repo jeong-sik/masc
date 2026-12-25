@@ -597,7 +597,7 @@ describe('Keeper workspace connector timeline', () => {
     const pending = {
       id: 'gate-1', keeper_name: 'studio', tool_name: 'record', input_hash: 'a'.repeat(64), sequence: 3,
       requested_at: 800, waiting_s: 30, turn_id: null, task_id: 'team:42', goal_id: 123, phase: 'queued',
-      exact_attempt: { state: 'unbound' }, summary_status: 'not_requested', summary_attempt_disposition: { code: 'ready' },
+      exact_attempt: { state: 'unbound' }, summary_status: 'not_requested', cable_handover: null, summary_attempt_disposition: { code: 'ready' },
       origin: { source: { kind: 'no_admitted_source' }, turn_ref: null },
       continuation_channel: { kind: 'keeper', keeper_name: 'studio' }, input_preview: '{}', input: {}, input_masked: false, original_input: null,
     }
@@ -1220,7 +1220,7 @@ describe('Keeper workspace connector timeline', () => {
     const gate = {
       id: 'approval', keeper_name: 'studio', tool_name: 'identity_call', input_hash: 'a'.repeat(64), sequence: 3,
       requested_at: 790, waiting_s: 30, turn_id: null, task_id: null, goal_id: null, phase: 'queued',
-      exact_attempt: { state: 'unbound' }, summary_status: 'not_requested', summary_attempt_disposition: { code: 'ready' },
+      exact_attempt: { state: 'unbound' }, summary_status: 'not_requested', cable_handover: null, summary_attempt_disposition: { code: 'ready' },
       origin: { source: { kind: 'no_admitted_source' }, turn_ref: null },
       continuation_channel: { kind: 'keeper', keeper_name: 'studio' },
     }
@@ -1306,7 +1306,7 @@ describe('Keeper workspace connector timeline', () => {
     const gate = {
       id: 'approval-1', keeper_name: 'studio', tool_name: 'record', input_hash: 'a'.repeat(64), sequence: 3,
       requested_at: 800, waiting_s: 30, turn_id: null, task_id: null, goal_id: null, phase: 'queued',
-      exact_attempt: { state: 'unbound' }, summary_status: 'not_requested', summary_attempt_disposition: { code: 'ready' },
+      exact_attempt: { state: 'unbound' }, summary_status: 'not_requested', cable_handover: null, summary_attempt_disposition: { code: 'ready' },
       origin: { source: { kind: 'no_admitted_source' }, turn_ref: null },
       continuation_channel: { kind: 'keeper', keeper_name: 'studio' }, input_preview: '{}', input: {}, input_masked: false, original_input: null,
     }

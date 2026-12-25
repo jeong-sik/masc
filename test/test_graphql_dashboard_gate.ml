@@ -662,6 +662,80 @@ let test_pending_queue_and_unavailable () =
       (unavail |> member "operatorDetail" |> to_string))
 ;;
 
+(* The judge of a tool cable left the call to a person: the row says who asks and
+   why, and it waits for a person although the mode lets the Auto Judge answer. *)
+let test_a_handed_over_row_says_who_asks () =
+  with_workspace @@ fun ~base_path ~config ->
+  (match Keeper_approval_queue.install_persistence ~base_path with
+   | Ok _ -> ()
+   | Error err ->
+     Alcotest.fail (Keeper_approval_queue_result.install_error_to_string err));
+  let submit ?cable_handover name =
+    match
+      Keeper_approval_queue.submit_pending
+        ~keeper_name:"gate-fixture-keeper"
+        ~tool_name:"connector_post"
+        ~input:(`Assoc [ "post", `String name ])
+        ~call_summary:None
+        ~base_path
+        ~origin:Keeper_approval_origin.unavailable
+        ?cable_handover
+        ()
+    with
+    | Ok (_ : Keeper_approval_queue_result.pending_submission) -> ()
+    | Error err ->
+      Alcotest.fail (Keeper_approval_queue_result.storage_error_to_string err)
+  in
+  submit "ordinary";
+  submit ~cable_handover:Rules_types.Patches_unread "unread";
+  submit
+    ~cable_handover:
+      (Rules_types.Judge_asks
+         { patch_id = "a-patch"; judge_id = "a-judge"; note = "Who is this for?" })
+    "asked";
+  let open Yojson.Safe.Util in
+  let rows =
+    exec_ok
+      ~config
+      {|{
+        dashboardGate {
+          approvalQueue {
+            ... on DashboardGateApprovalQueueReady {
+              items {
+                waitsForPerson
+                cableHandover {
+                  ... on DashboardGateCableHandoverPatchesUnread { patchesUnread }
+                  ... on DashboardGateCableHandoverJudgeAsks { patchId judgeId note }
+                }
+              }
+            }
+          }
+        }
+      }|}
+    |> member "data"
+    |> member "dashboardGate"
+    |> member "approvalQueue"
+    |> member "items"
+    |> to_list
+    |> List.map (fun row -> member "cableHandover" row, to_bool (member "waitsForPerson" row))
+  in
+  List.iter
+    (fun (label, handover, waits_for_person) ->
+      match List.filter (fun (shown, _) -> Yojson.Safe.equal shown handover) rows with
+      | [ (_, waits) ] -> Alcotest.(check bool) label waits_for_person waits
+      | [] | _ :: _ -> Alcotest.failf "%s: expected one such row" label)
+    [ "the Auto Judge takes an ordinary row", `Null, false
+    ; "patches that were not read", `Assoc [ "patchesUnread", `Bool true ], true
+    ; ( "a judge that asks"
+      , `Assoc
+          [ "patchId", `String "a-patch"
+          ; "judgeId", `String "a-judge"
+          ; "note", `String "Who is this for?"
+          ]
+      , true )
+    ]
+;;
+
 (* 4. Approval rules ordering and corrupt rules store sanitization. *)
 let test_approval_rules_and_unavailable () =
   with_workspace @@ fun ~base_path ~config ->
@@ -988,6 +1062,8 @@ let () =
             "pending queue full projection and unavailable sanitization"
             `Quick
             test_pending_queue_and_unavailable
+        ; Alcotest.test_case "a handed-over row says who asks" `Quick
+            test_a_handed_over_row_says_who_asks
         ; Alcotest.test_case
             "approval rules sorting and corrupt rules sanitization"
             `Quick

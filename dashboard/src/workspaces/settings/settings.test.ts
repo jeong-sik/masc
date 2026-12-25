@@ -163,7 +163,7 @@ describe('workspaces/settings', () => {
     expect(Array.from(container.querySelectorAll('.set-nav-btn > span:first-child')).map((name) => name.textContent))
       .toEqual(['한눈에 보기', ...SETTINGS_PAGES.map(({ title }) => title.ko)])
     expect(container.querySelector('h1')?.textContent).toBe('설정')
-    expect(container.querySelector('.set-page-head h2')?.textContent?.trim()).toBe('기록 보관')
+    expect(container.querySelector('.set-page-head h2')?.textContent?.trim()).toBe(SETTINGS_PAGES.find(({ id }) => id === 'records')!.title.ko)
 
     // Before the first edit the bar already says how a change is saved.
     const saveBar = container.querySelector('[data-testid="settings-save-bar"]')!
@@ -883,8 +883,7 @@ describe('workspaces/settings', () => {
     }) as typeof fetch
     resetRouterForTests('/settings?section=records')
     render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await vi.waitFor(() => expect(container.querySelector('[data-section^="records/"] button')).not.toBeNull(), { timeout: 3000 })
-    for (const heading of container.querySelectorAll<HTMLButtonElement>('.set-section h3 button[aria-expanded="false"]')) fireEvent.click(heading)
+    await vi.waitFor(() => expect(container.querySelector('[data-field-key="otel.token"]')).not.toBeNull(), { timeout: 3000 })
     const row = (key: string) => container.querySelector(`[data-field-key="${key}"]`)!
     expect(row('otel.token').querySelector('.set-field-readonly')?.querySelector('code')?.textContent).toBe('OTEL_TOKEN')
     expect(row('otel.parts').querySelector<HTMLAnchorElement>('.set-field-readonly a')?.textContent).toBe('「설정 파일」에서 고치기')
@@ -966,7 +965,7 @@ describe('workspaces/settings', () => {
     navigate('/settings?section=memory')
     render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const current = () => container.querySelector('nav a[aria-current="page"] span')?.textContent
-    await vi.waitFor(() => { expect(current()).toBe('Keeper 기억') })
+    await vi.waitFor(() => { expect(current()).toBe(SETTINGS_PAGES.find(({ id }) => id === 'memory')!.title.ko) })
     navigate('/settings?section=nowhere')
     await vi.waitFor(() => { expect(current()).toBe('한눈에 보기') })
   })
@@ -997,9 +996,10 @@ describe('workspaces/settings', () => {
               {
                 id: 'observability_ops',
                 title: 'General & UI',
-                field_count: 5,
+                field_count: 6,
                 fields: [
                   field('wire_capture.retention_days', 'project', 'written_as_shipped'),
+                  { ...field('debug.trace', 'default', 'inherited'), reload_scope: 'restart_required' },
                   field('otel.endpoint', 'project', 'written_unlike_shipped'),
                   field('otel.token', 'env_override', 'inherited'),
                   field('otel.timeout', 'default', 'inherited'),
@@ -1035,7 +1035,7 @@ describe('workspaces/settings', () => {
     }
     expect(container.querySelector('[data-section="records/wire"] h3 button')).toBeNull()
     expect(container.querySelector('[data-field-key="metrics.max_bytes"]')).toBeNull()
-    // Values that all apply at once say so once, on their heading. A value alone in its section says it itself.
+    // Beside one that waits for a restart, values that apply at once say so: once on the heading they share, or alone.
     const pills = (selector: string) => [...container.querySelectorAll(`${selector} .set-pill--reload`)].map((pill) => pill.textContent)
     const together = [...container.querySelectorAll('.set-section')].find((section) => section.querySelectorAll('.set-row').length > 1)!
     expect(pills(`[data-section="${together.getAttribute('data-section')}"]`)).toEqual(['저장하면 바로 적용'])

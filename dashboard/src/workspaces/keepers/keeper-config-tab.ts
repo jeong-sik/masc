@@ -666,7 +666,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 `
               : html`
             ${providers && !providers.some(heldUnderAnyAccount) && html`
-              <div className="kp-roster-sub">로그인하면 이 Keeper가 그 서비스를 도구로 씁니다.</div>
+              <div className="kp-roster-sub">로그인하면 다음 턴부터 이 Keeper가 그 서비스를 도구로 씁니다.</div>
             `}
             ${!canMutateOAuth && html`
               <div className="kp-roster-sub" data-testid="keeper-oauth-admin-locked" role="status">

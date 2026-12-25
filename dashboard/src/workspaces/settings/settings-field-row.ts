@@ -162,7 +162,7 @@ export function SettingsFieldRow({
           <label className="ap-touch-label set-field-bool">
             <input type="checkbox" ...${control} disabled=${disabled} checked=${on}
               onChange=${(e: SyntheticEvent) => onChange(field, (e.target as HTMLInputElement).checked)} />
-            <span>${on ? '켜짐' : '꺼짐'}</span>
+            <span>${on ? problem ? '켜짐 · 아직 안 됨' : '켜짐' : '꺼짐'}</span>
           </label>
         `
       }

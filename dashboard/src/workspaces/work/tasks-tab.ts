@@ -1151,7 +1151,8 @@ export function TasksTab(props: TasksTabProps) {
               </div>
               ${selectedTaskArchived && html`
                 <div className="wk-notice wk-notice--info" role="note" data-testid="task-archived-notice">
-                  보존 기간이 지나 보관된 Task입니다. 읽기만 됩니다.
+                  목록에 두는 기간이 지나 보관된 Task입니다. 읽기만 됩니다.
+                  ${canAdminTask && html` <a href=${`#${ROUTE.settings}?section=records`}>기간 바꾸기 →</a>`}
                 </div>
               `}
               ${unlistedTaskId !== null && !selectedTaskArchived && html`

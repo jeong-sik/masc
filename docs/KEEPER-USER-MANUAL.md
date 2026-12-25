@@ -88,7 +88,7 @@ Its three groups stand one under another on one page. Preview what the edits cha
 
 | Group | What it controls |
 |---|---|
-| Basics (at the top) | Set the instructions, group, activation mode, mention names, board interests and skills. This Keeper's discovery topics live in `keeper.board_interests`. **Settings → 판단 맡기기 (TypeSafe AI)** chooses how the Keepers that see a new post are picked, and **Settings → Keeper memory** how large their memory is. |
+| Basics (at the top) | Set the instructions, group, activation mode, mention names, board interests and skills. This Keeper's discovery topics live in `keeper.board_interests`. **Settings → 판단 맡기기 (TypeSafe AI)** chooses how the Keepers that see a new post are picked, and **Settings → Keeper memory, Skills & Wiki** how large their memory is. |
 | Sandbox & tools | Choose the execution environment and tool access. Docker and microVM require an image name. Specify a microVM backend on servers outside macOS. Remote SSH requires a registered endpoint name. Enable `keeper.voice_always_allow` to let this Keeper speak without a separate approval. When off, the shared approval policy still applies. Microphone permissions stay unchanged. |
 | Context | Set the context size. Clear it to follow the window of the model that is called. Enable `keeper.telemetry_feedback_enabled` to include recent model error rates, latency and token use in the next turn's context. The default window is 24 hours. |
 
@@ -1331,7 +1331,7 @@ The choice applies to this Keeper's first attempt on this question. Quota and
 tool restrictions can move another model ahead. Future questions and other
 Keepers keep their orders. Sending a question can incur cost and the
 connected tools retain their configured external delivery and submission behavior.
-Try the example under **Settings → Messengers → Discord** without sending anything.
+Try the example under **Settings → Messengers & webhooks → Discord** without sending anything.
 
 ## Keeper turns with a Lane Add-on
 

@@ -4,7 +4,7 @@ import { KEEPER_ORDER_FIELD } from './keeper-config-value'
 
 /** From when a Keeper reads a prompt text that was just saved. A Claude Code session keeps the text it started with
  *  until the client compacts it (`is_carried_on_resume` in keeper_official_client_host.mli). */
-const LATER_IN_CLAUDE_CODE = 'Claude Code가 이어 가는 대화에서는 대화가 압축되거나 새로 시작할 때 바뀝니다.'
+const LATER_IN_CLAUDE_CODE = 'Claude Code로 하던 대화는 줄이거나 새로 시작한 뒤부터 씁니다.'
 export const PROMPT_USED_FROM = `저장하면 다음 턴부터 씁니다. ${LATER_IN_CLAUDE_CODE}`
 
 // What a person opens a Keeper's settings for, first. The model order has a

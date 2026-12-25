@@ -25,7 +25,7 @@ import { resourceCache } from '../../core/resource-cache'
 import { CONNECTOR_TOPICS } from '../keepers/keeper-channel-bindings'
 import { html } from '../../lib/html'
 import { focusNavigationControl } from '../../lib/keyboard'
-import { connectorSetupPath, settingsConnectorsPath } from '../../routes/paths'
+import { connectorSetupPath, patchbayTriggersPath, settingsConnectorsPath } from '../../routes/paths'
 import { useStreamRefresh } from '../provider-credentials/stream-refresh'
 import { channels, isChannel } from '../keepers/external-activity'
 import { summarizeConnectorTile, type ConnectorTileMeta } from './connector-status'
@@ -263,7 +263,7 @@ function ScopedConnectorPanel({
         </div>
         <div className="kp-pill-row">
           ${canManageWorkspaceContent(session) && html`
-            <a className="btn-ghost" href=${'#' + connectorSetupPath()}>외부 도구 · 웹훅 · 기기 연결은 타임라인에서 →</a>`}
+            <a className="btn-ghost" href=${'#' + connectorSetupPath()}>외부 도구 · 기기 연결은 타임라인에서 →</a>`}
           <${RefreshButton}
             label="새로고침"
             reading=${loadState.kind === 'loading'}
@@ -372,5 +372,12 @@ function ScopedConnectorPanel({
         `}
       </div>
     </section>
+    ${canManageWorkspaceContent(session) && html`
+      <section className="set-card-b conn-webhooks" aria-labelledby=${`${tabIdPrefix}-webhooks`}>
+        <h2 className="conn-heading" id=${`${tabIdPrefix}-webhooks`}>웹훅</h2>
+        <p className="conn-desc">밖의 서비스가 보낸 알림으로 Keeper를 깨웁니다.</p>
+        <a className="btn-ghost" href=${'#' + patchbayTriggersPath()}>웹훅 연결하기 →</a>
+      </section>
+    `}
   `
 }

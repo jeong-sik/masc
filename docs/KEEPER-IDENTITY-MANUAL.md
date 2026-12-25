@@ -482,7 +482,7 @@ a request.
 
 #### Check a connection without sending a message or running a tool
 
-Open **Settings → 메신저** (`#/settings/connectors`) and select a messenger.
+Open **Settings → 메신저 · 웹훅** (`#/settings/connectors`) and select a messenger.
 The tiles show current status. Once the messenger has carried something,
 **최근 수신** and **최근 발신 확인** show the recorded inbound messages and
 confirmed outbound deliveries. Passive observations,

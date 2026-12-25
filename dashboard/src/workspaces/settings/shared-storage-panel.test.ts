@@ -13,6 +13,7 @@ import { currentRoute, navigate, resetRouterForTests, resolveRoute } from '../..
 import { KeeperFilesTab } from '../keepers/keeper-files-tab'
 import { loadSharedStorage, type SharedFolder } from '../shared-storage'
 import { SettingsWorkspace } from './index'
+import { SETTINGS_PAGES } from './settings-catalog'
 
 const studio: SharedFolder = {
   backend: 'LOCAL',
@@ -176,7 +177,7 @@ describe('Shared folder inventory', () => {
     const view = render(html`<${RoutedSettings} />`)
     await view.findByText(studio.path)
     const nav = within(view.getByRole('navigation', { name: '설정 메뉴' }))
-    fireEvent.click(nav.getByRole('link', { name: /자율 실행/ }))
+    fireEvent.click(nav.getByRole('link', { name: SETTINGS_PAGES.find(({ id }) => id === 'keepers')!.title.ko }))
     await waitFor(() => expect(currentRoute.value.query).toEqual({ section: 'keepers' }))
     expect(view.queryByText(studio.path)).toBeNull()
     fireEvent.click(nav.getByRole('link', { name: '샌드박스' }))

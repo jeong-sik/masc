@@ -63,9 +63,9 @@ export function KeeperOrderCard({ keeperName }: { readonly keeperName: string })
     <section className="kp-card kp-models" aria-labelledby="keeper-order-title" data-testid="keeper-order-card">
       <div className="kp-card-head">
         <h3 id="keeper-order-title">${say('모델 순서', 'Model order')}</h3>
-        <a className="kp-models-link" href=${`#${ROUTE.models}`}>${say('모델 화면에서 고치기', 'Change it on the Models screen')}</a>
       </div>
       <${ModelParts} without=${withoutSettings}><${KeeperOrder} name=${keeperName} /><//>
+      <a className="kp-models-link" href=${`#${ROUTE.models}`}>${say('모델 화면에서 고치기 →', 'Change it on the Models screen →')}</a>
     </section>
   `
 }

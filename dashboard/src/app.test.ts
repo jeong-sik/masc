@@ -256,8 +256,8 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       await waitFor(() => expect(container.querySelector('[data-testid="settings-home"]')).not.toBeNull())
       const pages = [...container.querySelectorAll('[data-testid="settings-home"] strong')].map((node) => node.textContent)
       expect([...container.querySelectorAll('.set-nav-btn')].map((node) => node.firstChild?.textContent)).toEqual(['한눈에 보기', ...pages])
-      if (role === 'worker') expect(pages).toEqual(['메신저', 'Git 저장소', '공유 프롬프트'])
-      else expect(pages).toHaveLength(SETTINGS_PAGES.length)
+      const memberPages: readonly string[] = ['connectors', 'repositories', 'prompts']
+      expect(pages).toEqual(SETTINGS_PAGES.filter(({ id }) => role === 'admin' || memberPages.includes(id)).map(({ title }) => title.ko))
     },
   )
 

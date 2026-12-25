@@ -313,6 +313,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const isSectionOpen = (section: SettingsSection & { readonly key: string }) => effectiveSearchQuery !== ''
     || (toggled[section.key] ?? (!section.closed || section.fields.some((field) => isChanged(field) || field.full_key in staged)))
   const openFields = shownSections.filter(isSectionOpen).flatMap((section) => section.fields)
+  // The save bar says when a save applies. Where that is at once for all that is shown, no row says it again.
+  const isAllAtOnce = openFields.every((field) => !field.writable || field.reload_scope === 'hot_reload')
 
   const fieldsRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -654,10 +656,10 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               `
               : section.title}
           </h3>
-          ${open && sharedReload !== null && html`<${ReloadPill} scope=${sharedReload} />`}
+          ${open && !isAllAtOnce && sharedReload !== null && html`<${ReloadPill} scope=${sharedReload} />`}
         </div>
         ${open && section.note !== null && html`<div className="set-field-desc set-section-note"><${MarkdownContent} text=${section.note} /></div>`}
-        ${open && section.fields.map((field) => renderField(field, sharedReload !== null))}
+        ${open && section.fields.map((field) => renderField(field, isAllAtOnce || sharedReload !== null))}
       </section>
     `
   }

@@ -159,6 +159,8 @@ const SAMPLE_CONNECTORS = [
   },
 ]
 
+const titleOf = (id: string) => SETTINGS_PAGES.find((page) => page.id === id)!.title.ko
+
 describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
   let originalFetch: typeof globalThis.fetch
 
@@ -548,8 +550,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(requestedUrls.some(isGateConnectorNamesRead)).toBe(false)
 
     const nav = within(view.getByRole('navigation', { name: '설정 메뉴' }))
-    expect(nav.getByRole('link', { name: '메신저' }).getAttribute('aria-current')).toBe('page')
-    expect(nav.getAllByRole('link').map((link) => link.textContent)).toEqual(['한눈에 보기', '메신저', 'Git 저장소', '공유 프롬프트'])
+    expect(nav.getByRole('link', { name: titleOf('connectors') }).getAttribute('aria-current')).toBe('page')
+    expect(nav.getAllByRole('link').map((link) => link.textContent)).toEqual(['한눈에 보기', ...['connectors', 'repositories', 'prompts'].map(titleOf)])
 
     // A member changes no connection, so nothing here leads to the wizard.
     expect(view.queryByRole('link', { name: /기기 연결/ })).toBeNull()
@@ -605,7 +607,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(requestedUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(false)
 
     const current = within(view.getByRole('navigation', { name: '설정 메뉴' })).getByRole('link', { current: 'page' })
-    expect([current.textContent?.trim(), current.getAttribute('href')]).toEqual(['메신저', '#/settings/connectors'])
+    expect([current.textContent?.trim(), current.getAttribute('href')]).toEqual([titleOf('connectors'), '#/settings/connectors'])
 
     // 4-messenger tab strip shows live metadata
     const tablist = within(view.getByRole('tablist', { name: '메신저 선택' }))
@@ -887,7 +889,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       expect(currentRoute.value.path).toBe(ROUTE.settingsConnectors)
       expect(view.getByTestId('settings-connectors-panel')).toBeTruthy()
     })
-    expect(document.activeElement).toBe(view.getByRole('heading', { level: 2, name: '메신저' }))
+    expect(document.activeElement).toBe(view.getByRole('heading', { level: 2, name: titleOf('connectors') }))
   })
 
   it('resolves Discord audit names only for the exact target and distinguishes an unbound padded ID', async () => {

@@ -53,9 +53,9 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'web_search.zai_url': ['Z.ai 검색 API 주소', '뒤의 경로는 적지 않습니다.'],
   'web_search.searxng_image': ['SearXNG 컨테이너 이미지', 'SearXNG를 직접 띄울 때 쓰는 이미지입니다.'],
 
-  // Keeper · 자율 실행
+  // Keeper가 일하는 때, 모델의 답, 승인
   'autonomous.enabled': ['스스로 일하기', '끄면 서버를 켤 때 Keeper가 함께 켜지지 않고, 스스로 깨어나지도 않습니다.'],
-  'reactive.enabled': ['이벤트가 오면 바로 시작하기', '끄면 게시판 글이나 멘션, 이벤트가 와도 턴을 바로 시작하지 않습니다. 스스로 일하는 Keeper는 다음에 깨어날 때 읽습니다. 채팅과 메신저에는 계속 답합니다.'],
+  'reactive.enabled': ['새 일이 오면 바로 시작하기', '끄면 게시판 글이나 멘션이 와도 턴을 바로 시작하지 않습니다. 스스로 일하는 Keeper는 다음에 깨어날 때 읽습니다. 채팅과 메신저에는 계속 답합니다.'],
   'heartbeat.interval_sec': ['스스로 깨어나는 간격', '할 일이 없어도 이 간격으로 깨어 둘러봅니다. 할 일이 오면 기다리지 않습니다.'],
   'autonomous.wake_prompt': ['깨어날 때 받는 글', '스스로 깨어난 턴에서 Keeper가 받는 글입니다. Keeper 설정에 따로 적은 글이 있으면 그것을 씁니다.'],
   'turn.stall_retry_max': ['처음부터 다시 돌리는 횟수', '0이면 채팅은 실패로 끝나고, 스스로 깨어난 턴은 다음에 깨어날 때 다시 돕니다.'],
@@ -103,15 +103,15 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
 
   // Keeper 기억, TypeSafe AI, 게시판 저장
   'memory_os.recall': ['턴마다 기억 보내기', '켜면 Keeper가 턴마다 자기 기억을 받습니다.'],
-  'memory_os.librarian': ['턴이 끝나면 기억 뽑기', '켜면 턴에서 기억할 것을 뽑습니다. 뽑는 모델은 「모델」 화면의 「기억 정리」에서 정합니다.'],
-  'memory_os.facts_max_bytes': ['기억을 정리하기 시작하는 크기', '넘으면 일부를 보관소로 옮깁니다.'],
+  'memory_os.librarian': ['턴이 끝나면 기억 뽑기', '켜면 턴에서 기억할 것을 뽑습니다. 뽑는 모델은 [모델 화면](#/models)의 「기억 정리」에서 정합니다.'],
+  'memory_os.facts_max_bytes': ['바로 쓰는 기억의 최대 크기', '넘으면 일부를 보관소로 옮깁니다.'],
   'memory_os.digest_max_bytes': ['턴마다 보내는 기억의 크기', '넘는 기억은 Keeper가 기억 검색으로 찾습니다.'],
   'memory_os.read_max_turns': ['기억을 뽑을 때 한 번에 읽는 턴 수', '남은 턴은 바로 이어서 읽습니다.'],
   'typesafeai.enabled': ['TypeSafe AI 쓰기', '물으면 보기 가운데 하나를 고르고 얼마나 확실한지 알려 주는 외부 서비스입니다. 끄면 판단을 하나도 맡기지 않습니다.', '키가 없어서 아직 아무것도 맡기지 못합니다. TypeSafe AI에서 받은 키를 환경변수 `TYPESAFEAI_API_KEY`에 넣고 `masc restart`로 다시 시작하세요.'],
   'typesafeai.destinations': ['서버 주소와 키 이름', '서버마다 주소와, 키를 읽을 환경변수의 이름을 적습니다. 여럿이면 적은 차례대로 묻습니다.'],
   'typesafeai.board_attention': ['새 글을 볼 Keeper 고르기', '새 게시글과 댓글의 내용, Keeper의 관심사를 보내 서로 관련 있는지 묻습니다. 끄면 모델이 고릅니다.', '지금은 TypeSafe AI를 쓰지 못해 모델이 고릅니다.'],
   'typesafeai.board_attention_confidence_floor': ['고른 답을 그대로 쓰는 최소 확신', '0부터 1까지입니다. 이보다 자신 없는 답은 모델이 다시 판단합니다. 올릴수록 모델을 더 자주 부릅니다.'],
-  'typesafeai.context_review': ['적어 둔 하던 일이 원래 부탁과 같은 뜻인지 묻기', '받은 부탁과 적어 둔 글을 TypeSafe AI로 보냅니다.', '지금은 TypeSafe AI를 쓰지 못해 묻지 않습니다.'],
+  'typesafeai.context_review': ['하던 일 메모가 처음 부탁과 맞는지 묻기', '받은 부탁과 하던 일 메모를 TypeSafe AI로 보냅니다.', '지금은 TypeSafe AI를 쓰지 못해 묻지 않습니다.'],
   'typesafeai.skill_applicability': ['Skill이 지금 일에 맞는지 묻기', 'Skill과 지금 하는 일의 내용을 TypeSafe AI로 보냅니다.', '지금은 TypeSafe AI를 쓰지 못해 묻지 않습니다.'],
   'typesafeai.workspace_memory_selection_enabled': ['지금 일에 맞는 공유 기억 고르기', '지금 하는 일과 공유 기억의 내용을 TypeSafe AI로 보냅니다.', '지금은 TypeSafe AI를 쓰지 못해 고르지 않습니다.'],
   'typesafeai.excluded_keepers': ['TypeSafe AI로 보내지 않을 Keeper', '한 줄에 이름 하나를 적습니다. 이 Keeper의 일과 기억은 보내지 않습니다. 게시판에 쓴 글은 보냅니다.'],
@@ -128,8 +128,8 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'vision.max_output_tokens': ['이미지를 읽고 답하는 최대 길이', '생각과 답을 합친 토큰 수입니다.'],
   'vision.candidate_backoff_base_sec': ['이미지를 읽을 다음 모델로 넘어가기 전 첫 대기'],
   'vision.candidate_backoff_max_sec': ['이미지를 읽을 다음 모델로 넘어가기 전 가장 긴 대기'],
-  'voice_bridge.http_request_timeout_sec': ['음성 요청 하나를 기다리는 시간'],
-  'voice_bridge.audio_test_tone_timeout_sec': ['소리 시험을 기다리는 시간', '스피커가 되는지 보려고 내는 짧은 소리입니다.'],
+  'voice_bridge.http_request_timeout_sec': ['음성 서비스의 답을 기다리는 시간', '말을 글로 옮기거나 글을 소리로 만들 때입니다.'],
+  'voice_bridge.audio_test_tone_timeout_sec': ['스피커 시험 소리를 기다리는 시간', '스피커가 되는지 보려고 짧은 소리를 낼 때입니다.'],
 
   // 샌드박스
   'sandbox.microvm_memory': ['microVM 메모리'],
@@ -183,8 +183,8 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'transport.dev_mutation_origins': ['쓰기를 허용하는 개발 서버', '대시보드를 개발할 때 띄우는 서버의 주소입니다. 쉼표로 나눠 적습니다. 비우면 허용하지 않습니다.'],
   'transport.rate_limit_per_sec': ['IP 주소 하나에서 받는 요청 수'],
   'transport.rate_burst': ['IP 주소 하나에서 한꺼번에 받는 요청 수', '잠깐 몰릴 때 이만큼까지 받습니다.'],
-  'transport.agent_rate_limit_per_sec': ['에이전트 하나에서 받는 요청 수', '에이전트나 토큰마다 셉니다.'],
-  'transport.agent_rate_burst': ['에이전트 하나에서 한꺼번에 받는 요청 수', '잠깐 몰릴 때 이만큼까지 받습니다.'],
+  'transport.agent_rate_limit_per_sec': ['계정 하나에서 받는 요청 수', '토큰마다 따로 셉니다. 읽기만 하는 요청은 세지 않습니다.'],
+  'transport.agent_rate_burst': ['계정 하나에서 한꺼번에 받는 요청 수', '잠깐 몰릴 때 이만큼까지 받습니다.'],
   'transport.max_body_bytes': ['요청 하나의 최대 크기'],
   'transport.channel_gate_max_content_bytes': ['메신저에서 받는 글 하나의 최대 크기'],
   'bootstrap.startup_stall_sec': ['켜지다 멈춘 서버를 기다리는 시간', '이 시간 동안 나아가지 않으면 서버를 끝냅니다.'],
@@ -233,8 +233,8 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'supervisor.sweep_sec': ['서버가 Keeper를 둘러보는 간격'],
 
   // 기록 보관
-  'maintenance.jsonl_retention_days': ['날짜별 기록을 두는 기간', '`.masc` 아래에 날짜마다 쌓이는 기록 파일입니다. 이 기간이 지난 파일은 지웁니다.'],
-  'maintenance.runtime_manifest_retention_days': ['Keeper 실행 추적을 두는 기간', '0이면 지우지 않습니다.'],
+  'maintenance.jsonl_retention_days': ['날마다 쌓이는 기록을 두는 기간', 'Keeper가 한 일과 서버 로그가 날마다 파일로 쌓입니다. 이 기간이 지난 파일은 지웁니다.'],
+  'maintenance.runtime_manifest_retention_days': ['턴의 단계를 적은 기록을 두는 기간', '턴마다 모델을 고르고 부르고 저장한 때를 적습니다. 0이면 지우지 않습니다.'],
   'maintenance.terminal_schedule_retention_days': ['끝난 예약을 두는 기간'],
   'maintenance.task_archive_retention_days': ['끝난 Task를 목록에 두는 기간', '지나면 보관 파일로 옮깁니다.'],
   'maintenance.checkpoint_history_retained': ['남겨 두는 지난 체크포인트의 수', '대화 하나마다 이만큼 둡니다. 하나가 100MB를 넘기도 합니다. 0이면 지금 것만 둡니다.'],

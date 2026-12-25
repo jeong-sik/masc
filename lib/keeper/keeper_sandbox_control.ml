@@ -396,7 +396,7 @@ let canonical_url raw = Agent_observation.canonical_url_of_remote raw
 let resolve_catalog ~catalog ~origin =
   match catalog with
   | Error error -> Catalog_unavailable error
-  | Ok repositories ->
+  | Ok (catalog : Repo_store.catalog) ->
     (match canonical_url origin with
      | None -> Origin_unavailable "origin URL is not canonicalizable"
      | Some origin_id ->
@@ -406,11 +406,14 @@ let resolve_catalog ~catalog ~origin =
              match canonical_url repo.url with
              | Some catalog_id -> String.equal catalog_id origin_id
              | None -> false)
-           repositories
+           catalog.repositories
        in
        match matches with
        | [ repo ] -> Registered repo
-       | [] -> Unregistered
+       | [] ->
+         (match Repo_store.all_read catalog with
+          | Ok () -> Unregistered
+          | Error error -> Catalog_unavailable error)
        | repos -> Ambiguous (List.map (fun repo -> repo.Repo_manager_types.id) repos))
 
 let with_inspection_budget budget inspect =

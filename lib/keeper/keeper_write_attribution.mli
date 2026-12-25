@@ -39,7 +39,7 @@ module For_testing : sig
        ( Keeper_sandbox_tree_search.git_answer,
          Keeper_sandbox_tree_search.refusal Keeper_sandbox_tree_read.error )
        result) ->
-    repositories:Repo_manager_types.repository list ->
+    catalog:Repo_store.catalog ->
     host_root:string ->
     file_path:string ->
     (Agent_observation.addressed, Agent_observation.Unattributed.reason) result

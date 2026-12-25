@@ -39,20 +39,22 @@ let init_empty_store base_path =
   let toml_file = Filename.concat toml_path "repositories.toml" in
   write_file toml_file "[repository]\n"
 
-let complete_repository_toml ?(aliases = "[]") ?(status = "Active")
-    ?status_error ?(sync_interval = 300) () =
+let complete_repository_toml ?(id = "demo")
+    ?(url = "https://github.com/example/demo.git") ?(aliases = "[]")
+    ?(default_branch = "main") ?(status = "Active") ?status_error
+    ?(sync_interval = 300) () =
   let status_error =
     match status_error with
     | None -> ""
     | Some message -> Printf.sprintf "status_error = \"%s\"\n" message
   in
   Printf.sprintf
-    "[repository.demo]\n\
+    "[repository.%s]\n\
      name = \"demo\"\n\
-     url = \"https://github.com/example/demo.git\"\n\
+     url = \"%s\"\n\
      local_path = \"repos/demo\"\n\
      aliases = %s\n\
-     default_branch = \"main\"\n\
+     default_branch = \"%s\"\n\
      keepers = []\n\
      status = \"%s\"\n\
      %s\
@@ -60,12 +62,28 @@ let complete_repository_toml ?(aliases = "[]") ?(status = "Active")
      sync_interval = %d\n\
      created_at = 1700000000\n\
      updated_at = 1700000100\n"
-    aliases status status_error sync_interval
+    id url aliases default_branch status status_error sync_interval
+
+(* The file says [demo] is no repository, and why: the reason names [field]. *)
+let check_demo_is_not_read ~base_path field =
+  match Repo_store.load_all ~base_path with
+  | Error error -> Alcotest.fail error
+  | Ok { Repo_store.repositories; unreadable } ->
+    Alcotest.(check int) "no repository is made of the row" 0
+      (List.length repositories);
+    Alcotest.(check (list string)) "the row" [ "demo" ]
+      (List.map (fun (row : Repo_store.unreadable_row) -> row.row_id) unreadable);
+    List.iter
+      (fun (row : Repo_store.unreadable_row) ->
+        Alcotest.(check bool) ("its reason names " ^ field) true
+          (String_util.contains_substring row.reason ("repository.demo." ^ field)))
+      unreadable
 
 let test_load_missing_catalog_is_empty () =
   with_temp_base_path (fun base_path ->
       match Repo_store.load_all ~base_path with
-      | Ok repos -> Alcotest.(check int) "empty catalog" 0 (List.length repos)
+      | Ok { Repo_store.repositories; _ } ->
+        Alcotest.(check int) "empty catalog" 0 (List.length repositories)
       | Error e -> Alcotest.fail ("unexpected error: " ^ e))
 
 let test_save_and_load_roundtrip () =
@@ -76,7 +94,7 @@ let test_save_and_load_roundtrip () =
       | Ok () -> (
           match Repo_store.load_all ~base_path with
           | Error e -> Alcotest.fail ("load failed: " ^ e)
-          | Ok loaded ->
+          | Ok { Repo_store.repositories = loaded; _ } ->
               Alcotest.(check int) "count" 2 (List.length loaded);
               let ids = List.map (fun (r : repository) -> r.id) loaded in
               Alcotest.(check bool) "has r1" true (List.mem "r1" ids);
@@ -91,7 +109,7 @@ let test_empty_catalog_roundtrip () =
       | Ok () ->
         match Repo_store.load_all ~base_path with
         | Error error -> Alcotest.fail ("load failed: " ^ error)
-        | Ok repositories ->
+        | Ok { Repo_store.repositories; _ } ->
           Alcotest.(check int) "explicit empty catalog" 0
             (List.length repositories))
 
@@ -104,7 +122,8 @@ let test_add_new_repo () =
       | Ok added ->
           Alcotest.(check string) "id" "new-repo" added.id;
           match Repo_store.load_all ~base_path with
-          | Ok loaded -> Alcotest.(check int) "count after add" 1 (List.length loaded)
+          | Ok { Repo_store.repositories = loaded; _ } ->
+              Alcotest.(check int) "count after add" 1 (List.length loaded)
           | Error e -> Alcotest.fail ("load after add failed: " ^ e))
 
 let test_add_duplicate_fails () =
@@ -156,7 +175,8 @@ let test_remove_existing () =
           | Error e -> Alcotest.fail ("remove failed: " ^ e)
           | Ok () -> (
               match Repo_store.load_all ~base_path with
-              | Ok loaded -> Alcotest.(check int) "count after remove" 0 (List.length loaded)
+              | Ok { Repo_store.repositories = loaded; _ } ->
+                  Alcotest.(check int) "count after remove" 0 (List.length loaded)
               | Error e -> Alcotest.fail ("load after remove failed: " ^ e))))
 
 let test_remove_missing () =
@@ -212,12 +232,15 @@ let test_update_existing () =
       match Repo_store.add ~base_path repo with
       | Error e -> Alcotest.fail ("add failed: " ^ e)
       | Ok _ -> (
-          let updated = { repo with name = "updated-name"; url = "https://github.com/test/updated" } in
+          let updated =
+            { repo with name = "updated-name"; url = "https://github.com/test/updated" }
+          in
           match Repo_store.update ~base_path "update-test" updated with
           | Error e -> Alcotest.fail ("update failed: " ^ e)
           | Ok persisted ->
               Alcotest.(check string) "name updated" "updated-name" persisted.name;
-              Alcotest.(check string) "url updated" "https://github.com/test/updated" persisted.url;
+              Alcotest.(check string) "url updated" "https://github.com/test/updated"
+                persisted.url;
               Alcotest.(check bool) "updated_at non-zero" true (Int64.compare persisted.updated_at Int64.zero > 0)))
 
 let test_guarded_update () =
@@ -234,7 +257,8 @@ let test_guarded_update () =
       in
       Alcotest.(check bool) "stale settings conflict" true (Option.is_none (update repo.url));
       let after_conflict = Repo_store.find ~base_path repo.id |> get in
-      Alcotest.(check string) "the later edit is preserved" edited.url after_conflict.url;
+      Alcotest.(check string) "the later edit is preserved" edited.url
+        after_conflict.url;
       Repo_store.update_status ~base_path repo.id Paused |> get;
       match update edited.url with
       | None -> Alcotest.fail "matching settings should commit"
@@ -283,10 +307,10 @@ let test_status_roundtrip () =
           | Ok () ->
             match Repo_store.load_all ~base_path with
             | Error error -> Alcotest.fail ("load failed: " ^ error)
-            | Ok [ loaded ] ->
+            | Ok { Repo_store.repositories = [ loaded ]; _ } ->
               Alcotest.(check bool) "status roundtrip" true
                 (equal_repository_status status loaded.status)
-            | Ok repositories ->
+            | Ok { Repo_store.repositories; _ } ->
               Alcotest.failf "expected one repository, got %d"
                 (List.length repositories))
         statuses)
@@ -298,11 +322,7 @@ let test_load_rejects_incomplete_repository () =
         "[repository.demo]\n\
          name = \"demo\"\n\
          url = \"https://github.com/example/demo.git\"\n";
-      match Repo_store.load_all ~base_path with
-      | Ok _ -> Alcotest.fail "incomplete repository row must be rejected"
-      | Error error ->
-          Alcotest.(check bool) "names first missing field" true
-            (String_util.contains_substring error "repository.demo.local_path"))
+      check_demo_is_not_read ~base_path "local_path")
 
 let test_load_rejects_missing_repository_table () =
   with_temp_base_path (fun base_path ->
@@ -340,11 +360,7 @@ let test_load_rejects_noncanonical_status () =
          sync_interval = 300\n\
          created_at = 1700000000\n\
          updated_at = 1700000100\n";
-      match Repo_store.load_all ~base_path with
-      | Ok _ -> Alcotest.fail "noncanonical status must be rejected"
-      | Error error ->
-          Alcotest.(check bool) "names rejected status" true
-            (String_util.contains_substring error "Unknown repository status: active"))
+      check_demo_is_not_read ~base_path "status")
 
 let test_load_rejects_unknown_field () =
   with_temp_base_path (fun base_path ->
@@ -363,41 +379,25 @@ let test_load_rejects_unknown_field () =
          created_at = 1700000000\n\
          updated_at = 1700000100\n\
          retired_path = \"old\"\n";
-      match Repo_store.load_all ~base_path with
-      | Ok _ -> Alcotest.fail "unknown repository field must be rejected"
-      | Error error ->
-          Alcotest.(check bool) "names unknown field" true
-            (String_util.contains_substring error "repository.demo.retired_path"))
+      check_demo_is_not_read ~base_path "retired_path")
 
 let test_load_rejects_wrong_field_type () =
   with_temp_base_path (fun base_path ->
       let path = Filename.concat base_path ".masc/config/repositories.toml" in
       write_file path (complete_repository_toml ~aliases:"\"alias\"" ());
-      match Repo_store.load_all ~base_path with
-      | Ok _ -> Alcotest.fail "wrong field type must be rejected"
-      | Error error ->
-        Alcotest.(check bool) "names wrong field" true
-          (String_util.contains_substring error "repository.demo.aliases"))
+      check_demo_is_not_read ~base_path "aliases")
 
 let test_error_status_requires_message () =
   with_temp_base_path (fun base_path ->
       let path = Filename.concat base_path ".masc/config/repositories.toml" in
       write_file path (complete_repository_toml ~status:"Error" ());
-      match Repo_store.load_all ~base_path with
-      | Ok _ -> Alcotest.fail "Error status without status_error must be rejected"
-      | Error error ->
-        Alcotest.(check bool) "names required status_error" true
-          (String_util.contains_substring error "repository.demo.status_error"))
+      check_demo_is_not_read ~base_path "status_error")
 
 let test_load_rejects_negative_sync_interval () =
   with_temp_base_path (fun base_path ->
       let path = Filename.concat base_path ".masc/config/repositories.toml" in
       write_file path (complete_repository_toml ~sync_interval:(-1) ());
-      match Repo_store.load_all ~base_path with
-      | Ok _ -> Alcotest.fail "negative sync_interval must be rejected"
-      | Error error ->
-        Alcotest.(check bool) "names sync_interval" true
-          (String_util.contains_substring error "sync_interval"))
+      check_demo_is_not_read ~base_path "sync_interval")
 
 let test_load_accepts_zero_sync_interval () =
   with_temp_base_path (fun base_path ->
@@ -405,10 +405,10 @@ let test_load_accepts_zero_sync_interval () =
       write_file path (complete_repository_toml ~sync_interval:0 ());
       match Repo_store.load_all ~base_path with
       | Error error -> Alcotest.fail ("zero sync_interval must be accepted: " ^ error)
-      | Ok [ repo ] ->
+      | Ok { Repo_store.repositories = [ repo ]; _ } ->
         Alcotest.(check int) "sync_interval is 0" 0 repo.sync_interval
-      | Ok repos ->
-        Alcotest.failf "expected one repository, got %d" (List.length repos))
+      | Ok { Repo_store.repositories; _ } ->
+        Alcotest.failf "expected one repository, got %d" (List.length repositories))
 
 let test_load_rejects_repeated_repository () =
   with_temp_base_path (fun base_path ->
@@ -416,8 +416,54 @@ let test_load_rejects_repeated_repository () =
       write_file path (complete_repository_toml () ^ complete_repository_toml ());
       match Repo_store.load_all ~base_path with
       | Error (_ : string) -> ()
-      | Ok (_ : repository list) ->
+      | Ok (_ : Repo_store.catalog) ->
         Alcotest.fail "a repository declared twice must be refused")
+
+(* Each row of the file is judged for itself. The one that is no repository
+   stands beside the other with its reason, no save of the other loses it, and
+   it goes when it is taken out. *)
+let test_a_row_that_is_not_read_stops_no_other () =
+  let broken ?url ?default_branch ?sync_interval () =
+    complete_repository_toml ~id:"broken" ?url ?default_branch ?sync_interval ()
+  in
+  List.iter
+    (fun (fault, field, row) ->
+      with_temp_base_path (fun base_path ->
+          let get what = function
+            | Ok value -> value
+            | Error detail -> Alcotest.failf "%s, %s: %s" fault what detail
+          in
+          let check_rows moment ~read ~not_read =
+            let catalog : Repo_store.catalog =
+              get moment (Repo_store.load_all ~base_path)
+            in
+            Alcotest.(check (pair (list string) (list string)))
+              (fault ^ ", " ^ moment)
+              (read, not_read)
+              ( List.map (fun (repo : repository) -> repo.id) catalog.repositories
+              , List.map
+                  (fun (row : Repo_store.unreadable_row) -> row.row_id)
+                  catalog.unreadable )
+          in
+          write_file
+            (Filename.concat base_path ".masc/config/repositories.toml")
+            (row ^ complete_repository_toml ());
+          check_rows "as the file came" ~read:[ "demo" ] ~not_read:[ "broken" ];
+          (match Repo_store.find ~base_path "broken" with
+           | Ok (_ : repository) -> Alcotest.failf "%s: the row was read" fault
+           | Error reason ->
+             Alcotest.(check bool) (fault ^ ": the reason names the field") true
+               (String_util.contains_substring reason ("repository.broken." ^ field)));
+          get "a save of the other row"
+            (Repo_store.update_status ~base_path "demo" Paused);
+          check_rows "after that save" ~read:[ "demo" ] ~not_read:[ "broken" ];
+          get "the removal" (Repo_store.remove ~base_path "broken");
+          check_rows "after the removal" ~read:[ "demo" ] ~not_read:[]))
+    [ "a blank branch", "default_branch", broken ~default_branch:" " ()
+    ; "an option for a branch", "default_branch", broken ~default_branch:"--output=x" ()
+    ; "an option for an address", "url", broken ~url:"--upload-pack=x" ()
+    ; "an interval below zero", "sync_interval", broken ~sync_interval:(-1) ()
+    ]
 
 let test_load_reads_a_file_changed_at_once () =
   with_temp_base_path (fun base_path ->
@@ -427,10 +473,11 @@ let test_load_reads_a_file_changed_at_once () =
         (fun sync_interval ->
           write_file path (complete_repository_toml ~sync_interval ());
           match Repo_store.load_all ~base_path with
-          | Ok [ repo ] ->
-            Alcotest.(check int) "the interval in the file" sync_interval repo.sync_interval
-          | Ok repos ->
-            Alcotest.failf "expected one repository, got %d" (List.length repos)
+          | Ok { Repo_store.repositories = [ repo ]; _ } ->
+            Alcotest.(check int) "the interval in the file" sync_interval
+              repo.sync_interval
+          | Ok { Repo_store.repositories; _ } ->
+            Alcotest.failf "expected one repository, got %d" (List.length repositories)
           | Error error -> Alcotest.fail error)
         [ 300; 400; 300 ])
 
@@ -455,7 +502,8 @@ let test_rows_are_decoded_once_on_the_pool () =
       and written () = pool_jobs_named "Repo_store.write_all" in
       let ids () =
         match Repo_store.load_all ~base_path with
-        | Ok repos -> List.map (fun (repo : repository) -> repo.id) repos
+        | Ok { Repo_store.repositories; _ } ->
+          List.map (fun (repo : repository) -> repo.id) repositories
         | Error error -> Alcotest.fail error
       in
       let written_before = written () and decoded_before = decoded () in
@@ -503,8 +551,10 @@ let test_a_write_cancelled_under_the_lock_finishes () =
           | Error error -> Alcotest.fail error)
         (fun () -> Eio.Promise.await under_lock);
       match Repo_store.load_all ~base_path with
-      | Ok [ repo ] -> Alcotest.(check string) "the write finished" "renamed" repo.name
-      | Ok repos -> Alcotest.failf "expected one repository, got %d" (List.length repos)
+      | Ok { Repo_store.repositories = [ repo ]; _ } ->
+        Alcotest.(check string) "the write finished" "renamed" repo.name
+      | Ok { Repo_store.repositories; _ } ->
+        Alcotest.failf "expected one repository, got %d" (List.length repositories)
       | Error error -> Alcotest.fail error)
 
 let run_git_quiet args =
@@ -543,7 +593,8 @@ let test_discover_finds_git_repos () =
             Alcotest.(check int) "found 1 repo" 1 (List.length repos);
             let repo = List.hd repos in
             Alcotest.(check string) "id" "project-a" repo.id;
-            Alcotest.(check string) "url" "https://github.com/test/project-a" repo.url;
+            Alcotest.(check string) "url" "https://github.com/test/project-a"
+              repo.url;
             Alcotest.(check string) "local_path" (canonical_path repo_a) repo.local_path)
 
 let test_discover_ignores_masc_dir () =
@@ -809,7 +860,7 @@ let test_register_discovered_auto_adds () =
             (* Verify TOML now exists and contains both *)
             match Repo_store.load_all ~base_path with
             | Error e -> Alcotest.fail ("load after register failed: " ^ e)
-            | Ok loaded ->
+            | Ok { Repo_store.repositories = loaded; _ } ->
                 Alcotest.(check int) "persisted 2 repos" 2 (List.length loaded))
 
 let test_register_discovered_includes_root_repo () =
@@ -835,7 +886,7 @@ let test_register_discovered_includes_root_repo () =
             Alcotest.(check bool) "has project-b" true (List.mem "project-b" ids);
             match Repo_store.load_all ~base_path with
             | Error e -> Alcotest.fail ("load after register failed: " ^ e)
-            | Ok loaded ->
+            | Ok { Repo_store.repositories = loaded; _ } ->
                 let persisted_root =
                   List.exists
                     (fun (r : repository) ->
@@ -913,14 +964,15 @@ let test_load_all_settled_cache_hit_and_invalidation () =
       let r1 = unwrap_ok "first settled load" (Repo_store.load_all ~base_path) in
       let r2 = unwrap_ok "second settled load" (Repo_store.load_all ~base_path) in
       Alcotest.(check bool) "settled load_all returns cached list" true (r1 == r2);
-      Alcotest.(check int) "initial count" 1 (List.length r1);
+      Alcotest.(check int) "initial count" 1
+        (List.length r1.Repo_store.repositories);
       unwrap_ok "overwrite save"
         (Repo_store.save_all ~base_path [ sample_repo "r1"; sample_repo "r2" ]);
       let r_after_write =
         unwrap_ok "load immediately after save" (Repo_store.load_all ~base_path)
       in
       Alcotest.(check int) "save invalidates cache immediately" 2
-        (List.length r_after_write);
+        (List.length r_after_write.Repo_store.repositories);
       Unix.sleepf 0.07;
       let r3 = unwrap_ok "settled reload 1" (Repo_store.load_all ~base_path) in
       let r4 = unwrap_ok "settled reload 2" (Repo_store.load_all ~base_path) in
@@ -934,7 +986,7 @@ let test_load_all_settled_cache_hit_and_invalidation () =
         unwrap_ok "load after repair" (Repo_store.load_all ~base_path)
       in
       Alcotest.(check (list string)) "errors are not cached" [ "r3" ]
-        (List.map (fun (r : repository) -> r.id) r_repaired))
+        (List.map (fun (r : repository) -> r.id) r_repaired.Repo_store.repositories))
 
 let () =
   Alcotest.run "Repo_store"
@@ -1014,6 +1066,8 @@ let () =
             test_load_accepts_zero_sync_interval;
           Alcotest.test_case "rejects a repository declared twice" `Quick
             test_load_rejects_repeated_repository;
+          Alcotest.test_case "a row that is not read stops no other" `Quick
+            test_a_row_that_is_not_read_stops_no_other;
           Alcotest.test_case "reads a file changed at once" `Quick
             test_load_reads_a_file_changed_at_once;
           Alcotest.test_case "decodes rows once, on the pool" `Quick

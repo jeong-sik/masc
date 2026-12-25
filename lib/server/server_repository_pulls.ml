@@ -859,7 +859,7 @@ let refresh ~now ~http_post ~(config : Workspace.config) ~previous =
     ; keepers
     ; rejected_token = previous.rejected_token
     }
-  | Ok repos ->
+  | Ok (catalog : Repo_store.catalog) ->
     let previous_pulls id =
       match
         List.find_opt (fun entry -> String.equal entry.repository_id id) previous.repositories
@@ -896,7 +896,13 @@ let refresh ~now ~http_post ~(config : Workspace.config) ~previous =
       in
       { repository_id = repo.id; url = repo.url; slug; pulls }
     in
-    let repositories = List.map entry repos in
+    (* Its address is not known, so it is listed and nothing is read for it. *)
+    let unread_entry (row : Repo_store.unreadable_row) =
+      { repository_id = row.row_id; url = ""; slug = None; pulls = Pulls_not_read }
+    in
+    let repositories =
+      List.map entry catalog.repositories @ List.map unread_entry catalog.unreadable
+    in
     let rejected_token =
       match credential with
       | Ok { token; endpoint }

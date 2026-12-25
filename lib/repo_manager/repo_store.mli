@@ -7,25 +7,51 @@ val install_written_observer : (base_path:string -> unit) -> unit
     attempt is reported however it ends. The observer runs under the catalog
     file lock: it must not yield and must not raise. *)
 
-val load_all : base_path:string -> (repository list, string) result
-(** [load_all ~base_path] reads [.masc/config/repositories.toml] and returns
-    all registered repositories. Returns [Ok []] if the file does not exist.
-    The file is read on every call. Bytes other than the last ones read or
-    written are decoded on the worker pool, and the call waits for that. *)
+type unreadable_row = private
+  { row_id : repository_id
+  ; row : Otoml.t  (** As the file holds it. *)
+  ; reason : string
+      (** Why it is no repository, with the names of the file, the row and the
+          field. *)
+  }
+
+type catalog =
+  { repositories : repository list
+  ; unreadable : unreadable_row list
+  }
+(** The rows of [.masc/config/repositories.toml]. A row that cannot be read
+    stands beside the others and does not take them away. {!remove} takes it
+    out of the file; every other change writes it back as it was. *)
+
+val empty : catalog
+
+val load_all : base_path:string -> (catalog, string) result
+(** [load_all ~base_path] reads [.masc/config/repositories.toml]. Returns
+    [Ok empty] if the file does not exist, and [Error _] if it cannot be read
+    or is no TOML table of repositories. The file is read on every call. Bytes
+    other than the last ones read or written are decoded on the worker pool,
+    and the call waits for that. *)
+
+val all_read : catalog -> (unit, string) result
+(** [Error] with the reasons when a row could not be read. A reader that is
+    about to say that an address or a folder belongs to no registered
+    repository asks this first: the row that was not read may be the one. *)
 
 val save_all : base_path:string -> repository list -> (unit, string) result
 (** [save_all ~base_path repos] writes [repos] to
     [.masc/config/repositories.toml], replacing any previous content. *)
 
 val find : base_path:string -> repository_id -> (repository, string) result
-(** [find ~base_path id] returns the repository with the given [id]. *)
+(** [find ~base_path id] returns the repository with the given [id]. The error
+    says that there is none, or why its row could not be read. *)
 
 val add : base_path:string -> repository -> (repository, string) result
 (** [add ~base_path repo] adds [repo] to the store. If a repository with the
     same [id] already exists, returns an error. *)
 
 val remove : base_path:string -> repository_id -> (unit, string) result
-(** [remove ~base_path id] removes the repository with the given [id]. *)
+(** [remove ~base_path id] removes the repository with the given [id], also
+    when its row cannot be read. *)
 
 val update_status :
   base_path:string -> repository_id -> repository_status -> (unit, string) result
@@ -74,7 +100,8 @@ val discover_repositories : base_path:string -> (repository list, string) result
     repository git runner, avoiding shell [find] fan-out.
 
     Directories under [.masc/] and repositories already registered in
-    [repositories.toml] are excluded. This function is read-only and is
+    [repositories.toml] are excluded, so the scan does not start while a row of
+    that file cannot be read. This function is read-only and is
     intended for Phase 1 onboarding where the operator confirms discovered
     repositories before adding them to the store. *)
 

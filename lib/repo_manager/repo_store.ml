@@ -14,6 +14,46 @@ let validate_git_arguments (repo : repository) =
   Repo_git.validate_argument ~field:"default_branch" repo.default_branch
 ;;
 
+type unreadable_row =
+  { row_id : repository_id
+  ; row : Otoml.t
+  ; reason : string
+  }
+
+type catalog =
+  { repositories : repository list
+  ; unreadable : unreadable_row list
+  }
+
+let empty = { repositories = []; unreadable = [] }
+
+let all_read catalog =
+  match catalog.unreadable with
+  | [] -> Ok ()
+  | rows -> Stdlib.Error (String.concat "; " (List.map (fun row -> row.reason) rows))
+
+let row_ids catalog =
+  List.map (fun (repo : repository) -> repo.id) catalog.repositories
+  @ List.map (fun row -> row.row_id) catalog.unreadable
+
+let find_row catalog id =
+  match
+    List.find_opt (fun (repo : repository) -> String.equal repo.id id) catalog.repositories
+  with
+  | Some repo -> Ok (Some repo)
+  | None ->
+    (match List.find_opt (fun row -> String.equal row.row_id id) catalog.unreadable with
+     | Some row -> Stdlib.Error row.reason
+     | None -> Ok None)
+
+let replace_row catalog (changed : repository) =
+  { catalog with
+    repositories =
+      List.map
+        (fun (repo : repository) -> if String.equal repo.id changed.id then changed else repo)
+        catalog.repositories
+  }
+
 let string_of_status = function
   | Active -> "Active"
   | Paused -> "Paused"
@@ -74,11 +114,17 @@ let repository_of_toml toml id =
         (Printf.sprintf "repositories.toml: field %s must be %s (%s)"
            (String.concat "." path) expected message)
   in
+  let git_argument field value =
+    Repo_git.validate_argument ~field:(String.concat "." (path field)) value
+    |> Result.map_error (fun reason -> "repositories.toml: " ^ reason)
+  in
   let* name = required_string "name" in
   let* url = required_string "url" in
+  let* () = git_argument "url" url in
   let* local_path = required_string "local_path" in
   let* aliases = required_strings "aliases" in
   let* default_branch = required_string "default_branch" in
+  let* () = git_argument "default_branch" default_branch in
   let* keepers = required_strings "keepers" in
   let* status_name = required_string "status" in
   let* status =
@@ -96,13 +142,17 @@ let repository_of_toml toml id =
       let* message = required_string "status_error" in
       Ok (Error message)
     | value ->
-      Error (Printf.sprintf "Unknown repository status: %s" value)
+      Error
+        (Printf.sprintf "repositories.toml: field %s has the unknown status %s"
+           (String.concat "." (path "status")) value)
   in
   let* auto_sync = required_bool "auto_sync" in
   let* sync_interval = required_int "sync_interval" in
   let* () =
-    if sync_interval < 0
-    then Error "Field 'sync_interval' must be >= 0"
+    if sync_interval < 0 then
+      Error
+        (Printf.sprintf "repositories.toml: field %s must be >= 0"
+           (String.concat "." (path "sync_interval")))
     else Ok ()
   in
   let* created_at = required_int "created_at" in
@@ -150,7 +200,40 @@ let toml_of_repository repo =
   in
   Otoml.TomlTable fields
 
-let repositories_of_content content : (repository list, string) result =
+let repository_of_row id row =
+  match row with
+  | Otoml.TomlTable fields | Otoml.TomlInlineTable fields ->
+    (match
+       List.find_opt
+         (fun (field, _) -> not (List.mem field repository_field_names))
+         fields
+     with
+     | Some (field, _) ->
+       Stdlib.Error
+         (Printf.sprintf "repositories.toml: unknown field repository.%s.%s" id field)
+     | None ->
+       repository_of_toml
+         (Otoml.TomlTable [ ("repository", Otoml.TomlTable [ (id, row) ]) ])
+         id)
+  | Otoml.TomlString _ | Otoml.TomlInteger _
+  | Otoml.TomlFloat _ | Otoml.TomlBoolean _
+  | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
+  | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _
+  | Otoml.TomlArray _ | Otoml.TomlTableArray _ ->
+    Stdlib.Error (Printf.sprintf "repositories.toml: repository.%s must be a table" id)
+
+let catalog_of_rows rows =
+  let repositories, unreadable =
+    List.partition_map
+      (fun (row_id, row) ->
+        match repository_of_row row_id row with
+        | Ok repo -> Either.Left repo
+        | Error reason -> Either.Right { row_id; row; reason })
+      rows
+  in
+  { repositories; unreadable }
+
+let catalog_of_content content : (catalog, string) result =
     match Otoml.Parser.from_string_result content with
     | Error msg -> Error msg
     | Ok toml -> (
@@ -173,39 +256,8 @@ let repositories_of_content content : (repository list, string) result =
             match List.assoc_opt "repository" top_level_fields with
             | None ->
               Error "repositories.toml: required repository table is absent"
-            | Some (Otoml.TomlTable fields | Otoml.TomlInlineTable fields) ->
-            let rec loop acc = function
-              | [] -> Ok (List.rev acc)
-              | (id, value) :: rest ->
-                  (match value with
-                  | Otoml.TomlTable row_fields | Otoml.TomlInlineTable row_fields ->
-                    (match
-                       List.find_opt
-                         (fun (field, _) ->
-                           not (List.mem field repository_field_names))
-                         row_fields
-                     with
-                    | Some (field, _) ->
-                      Error
-                        (Printf.sprintf
-                           "repositories.toml: unknown field repository.%s.%s"
-                           id field)
-                    | None ->
-                    let repo_toml =
-                      Otoml.TomlTable
-                        [("repository", Otoml.TomlTable [(id, value)])]
-                    in
-                    (match repository_of_toml repo_toml id with
-                    | Ok repo -> loop (repo :: acc) rest
-                    | Error msg -> Error msg))
-                  | Otoml.TomlString _ | Otoml.TomlInteger _
-                  | Otoml.TomlFloat _ | Otoml.TomlBoolean _
-                  | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
-                  | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _
-                  | Otoml.TomlArray _ | Otoml.TomlTableArray _ ->
-                    Error (Printf.sprintf "repository.%s must be a table" id))
-            in
-            loop [] fields
+            | Some (Otoml.TomlTable rows | Otoml.TomlInlineTable rows) ->
+              Ok (catalog_of_rows rows)
             | Some (Otoml.TomlString _ | Otoml.TomlInteger _
                    | Otoml.TomlFloat _ | Otoml.TomlBoolean _
                    | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
@@ -215,7 +267,7 @@ let repositories_of_content content : (repository list, string) result =
 
 type reading =
   { content : string
-  ; decoded : (repository list, string) result
+  ; decoded : (catalog, string) result
   }
 
 (* The last bytes of [repositories.toml] and what they decode to. A repository
@@ -225,20 +277,20 @@ type reading =
    read every time and decide whether the kept answer is theirs. *)
 let last_reading : reading option Atomic.t = Atomic.make None
 
-let decode_content content : (repository list, string) result =
+let decode_content content : (catalog, string) result =
   match Atomic.get last_reading with
   | Some last when String.equal last.content content -> last.decoded
   | Some _ | None ->
     let decoded =
       Domain_pool_ref.submit_cpu_to_end_or_inline ~name:__FUNCTION__ (fun () ->
-        repositories_of_content content)
+        catalog_of_content content)
     in
     Atomic.set last_reading (Some { content; decoded });
     decoded
 
-let load_all ~base_path : (repository list, string) result =
+let load_all ~base_path : (catalog, string) result =
   let path = repos_toml_path base_path in
-  if not (Sys.file_exists path) then Ok []
+  if not (Sys.file_exists path) then Ok empty
   else
     match In_channel.with_open_bin path In_channel.input_all with
     | exception Sys_error message -> Error message
@@ -249,23 +301,21 @@ let written_observer : (base_path:string -> unit) Atomic.t =
 
 let install_written_observer observer = Atomic.set written_observer observer
 
-let write_all ~base_path (repos : repository list) =
-  let* () =
-    List.fold_left
-      (fun checked repo -> let* () = checked in validate_git_arguments repo)
-      (Ok ()) repos
-  in
+let write_all ~base_path catalog =
   let path = repos_toml_path base_path in
   let config_dir = Filename.dirname path in
   Fs_compat.mkdir_p config_dir;
-  let repo_entries =
-    List.map (fun (repo : repository) -> (repo.id, toml_of_repository repo)) repos
+  (* A row that was not read goes back as it was: a save of another repository
+     is not the moment to lose it. *)
+  let rows =
+    List.map (fun (repo : repository) -> (repo.id, toml_of_repository repo)) catalog.repositories
+    @ List.map (fun row -> (row.row_id, row.row)) catalog.unreadable
   in
-  let toml = Otoml.TomlTable [("repository", Otoml.TomlTable repo_entries)] in
+  let toml = Otoml.TomlTable [("repository", Otoml.TomlTable rows)] in
   let content, decoded =
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       let content = Otoml.Printer.to_string toml in
-      content, repositories_of_content content)
+      content, catalog_of_content content)
   in
   let saved = Fs_compat.save_file_atomic_strict path content in
   (* Kept once the file is in place: until then readers find the bytes before
@@ -297,14 +347,23 @@ let with_store_lock ~base_path (f : unit -> ('value, string) result) :
          path attempts)
   | Sys_error message -> Stdlib.Error message
 
-let save_all ~base_path repos =
-  with_store_lock ~base_path (fun () -> write_all ~base_path repos)
+let save_all ~base_path repositories =
+  let* () =
+    List.fold_left
+      (fun checked repo -> let* () = checked in validate_git_arguments repo)
+      (Ok ()) repositories
+  in
+  with_store_lock ~base_path (fun () ->
+    write_all ~base_path { repositories; unreadable = [] })
+
+let not_found id = Stdlib.Error (Printf.sprintf "Repository not found: %s" id)
 
 let find ~base_path id =
-  let* repos = load_all ~base_path in
-  match List.find_opt (fun (r : repository) -> String.equal r.id id) repos with
+  let* catalog = load_all ~base_path in
+  let* found = find_row catalog id in
+  match found with
   | Some repo -> Ok repo
-  | None -> Error (Printf.sprintf "Repository not found: %s" id)
+  | None -> not_found id
 
 let add ~base_path (repo : repository) =
   let* () = validate_git_arguments repo in
@@ -312,8 +371,8 @@ let add ~base_path (repo : repository) =
     Stdlib.Error "Repository local_path must be non-empty"
   else
     with_store_lock ~base_path (fun () ->
-      let* repos = load_all ~base_path in
-      if List.exists (fun (r : repository) -> String.equal r.id repo.id) repos then
+      let* catalog = load_all ~base_path in
+      if List.exists (String.equal repo.id) (row_ids catalog) then
         Error (Printf.sprintf "Repository already exists: %s" repo.id)
       else
         let now = now_unix_seconds () in
@@ -324,36 +383,40 @@ let add ~base_path (repo : repository) =
             updated_at = now;
           }
         in
-        let* () = write_all ~base_path (repo :: repos) in
+        let* () =
+          write_all ~base_path { catalog with repositories = repo :: catalog.repositories }
+        in
         Ok repo)
 
 let remove ~base_path id =
   with_store_lock ~base_path (fun () ->
-      let* repos = load_all ~base_path in
-      let filtered =
-        List.filter (fun (r : repository) -> not (String.equal r.id id)) repos
-      in
-      if List.length filtered = List.length repos then
-        Error (Printf.sprintf "Repository not found: %s" id)
+      let* catalog = load_all ~base_path in
+      if not (List.exists (String.equal id) (row_ids catalog)) then not_found id
       else
-        write_all ~base_path filtered)
+        write_all ~base_path
+          { repositories =
+              List.filter
+                (fun (r : repository) -> not (String.equal r.id id))
+                catalog.repositories
+          ; unreadable =
+              List.filter
+                (fun row -> not (String.equal row.row_id id))
+                catalog.unreadable
+          })
 
 (* [next stored] is the status to write over [stored], or [None] to keep it. *)
 let change_status ~base_path id next =
   with_store_lock ~base_path (fun () ->
-      let* repos = load_all ~base_path in
-      match List.find_opt (fun (r : repository) -> String.equal r.id id) repos with
-      | None -> Error (Printf.sprintf "Repository not found: %s" id)
+      let* catalog = load_all ~base_path in
+      let* found = find_row catalog id in
+      match found with
+      | None -> not_found id
       | Some current -> (
         match next current.status with
         | None -> Ok ()
         | Some status ->
-          let updated_at = now_unix_seconds () in
           write_all ~base_path
-            (List.map
-               (fun (r : repository) ->
-                 if String.equal r.id id then { r with status; updated_at } else r)
-               repos)))
+            (replace_row catalog { current with status; updated_at = now_unix_seconds () })))
 
 let update_status ~base_path id status =
   change_status ~base_path id (fun _ -> Some status)
@@ -369,8 +432,9 @@ let update_with ~base_path id (repo : repository) choose =
     Stdlib.Error "Repository local_path must be non-empty"
   else
     with_store_lock ~base_path (fun () ->
-      let* repos = load_all ~base_path in
-      match List.find_opt (fun (r : repository) -> String.equal r.id id) repos with
+      let* catalog = load_all ~base_path in
+      let* found = find_row catalog id in
+      match found with
       | None -> Ok None
       | Some current ->
         match choose current with
@@ -379,17 +443,14 @@ let update_with ~base_path id (repo : repository) choose =
           let persisted =
             { repo with id; created_at = current.created_at; updated_at = now_unix_seconds () }
           in
-          let updated =
-            List.map (fun (r : repository) -> if String.equal r.id id then persisted else r) repos
-          in
-          let* () = write_all ~base_path updated in
+          let* () = write_all ~base_path (replace_row catalog persisted) in
           Ok (Some persisted))
 
 let update ~base_path id repo =
   let* result = update_with ~base_path id repo (fun _ -> Some repo) in
   match result with
   | Some persisted -> Ok persisted
-  | None -> Error (Printf.sprintf "Repository not found: %s" id)
+  | None -> not_found id
 
 let update_if_current ~base_path id ~matches (repo : repository) =
   update_with ~base_path id repo (fun current ->
@@ -522,12 +583,13 @@ let discover_repositories_with_budget_impl
      + redundant "." collapsed) before invoking [find] so every
      downstream comparison sees a single normalized representation. *)
   let abs_base_path = canonical_path base_path in
-  let* repositories = load_all ~base_path in
+  let* catalog = load_all ~base_path in
+  let* () = all_read catalog in
   let existing_paths =
     List.map
       (fun (repo : repository) ->
         canonical_path (local_path ~base_path:abs_base_path repo))
-      repositories
+      catalog.repositories
   in
   let git_dirs = discover_git_dirs ~base_path:abs_base_path in
   before_origin_inspection ();
@@ -650,8 +712,7 @@ end
 let register_discovered ~base_path =
   let* candidates = discover_repositories ~base_path in
   with_store_lock ~base_path (fun () ->
-      let* existing = load_all ~base_path in
-      let existing_ids = List.map (fun (r : repository) -> r.id) existing in
+      let* catalog = load_all ~base_path in
       let timestamp = now_unix_seconds () in
       let rec collect seen_ids acc = function
         | [] -> List.rev acc
@@ -664,8 +725,11 @@ let register_discovered ~base_path =
             in
             collect (candidate.id :: seen_ids) (registered :: acc) rest
       in
-      match collect existing_ids [] candidates with
+      match collect (row_ids catalog) [] candidates with
       | [] -> Ok []
       | registered ->
-        let* () = write_all ~base_path (existing @ registered) in
+        let* () =
+          write_all ~base_path
+            { catalog with repositories = catalog.repositories @ registered }
+        in
         Ok registered)

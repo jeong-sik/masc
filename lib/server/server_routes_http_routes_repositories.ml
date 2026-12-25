@@ -521,9 +521,8 @@ let handle_update_repository state _agent_name req reqd =
           Http.Request.read_body_async reqd (fun body_str ->
               (* Check existence first so we can return 404 and merge partial updates *)
               match Repo_store.find ~base_path id with
-              | Error _ ->
-                  json_response ~status:`Not_found req reqd
-                    (json_error (Printf.sprintf "Repository not found: %s" id))
+              | Error msg ->
+                  json_response ~status:`Not_found req reqd (json_error msg)
               | Ok existing -> (
                   match apply_repository_update_json ~base_path ~existing body_str with
                   | Error msg ->

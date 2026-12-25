@@ -215,6 +215,39 @@ let test_sync_advances_clean_clone () =
             "working tree file advanced" "two\n"
             (read_file (Filename.concat clone "file.txt"))))
 
+(* The other repository is not due by its interval: an earlier server left it
+   at Cloning. *)
+let test_sync_all_goes_on_beside_a_row_it_cannot_read () =
+  with_temp_base_path (fun base_path ->
+      with_advance_fixture base_path (fun ~origin ~clone repo ->
+          commit_origin origin "two\n" "second";
+          (match Repo_store.save_all ~base_path [ { repo with status = Cloning } ] with
+           | Ok () -> ()
+           | Error e -> Alcotest.fail ("save_all failed: " ^ e));
+          let catalog = Filename.concat base_path ".masc/config/repositories.toml" in
+          write_file catalog
+            (read_file catalog
+             ^ {|
+[repository.r2]
+name = "r2"
+url = "https://github.com/test/r2"
+local_path = "repos/r2"
+aliases = []
+default_branch = ""
+keepers = []
+status = "Active"
+auto_sync = false
+sync_interval = 300
+created_at = 1700000000
+updated_at = 1700000000
+|});
+          (match Repo_sync.sync_all ~base_path ~now:(Int64.of_int 1700000010) with
+           | Ok _ -> ()
+           | Error e -> Alcotest.fail ("sync_all failed: " ^ e));
+          Alcotest.(check string)
+            "the other repository is advanced" "two\n"
+            (read_file (Filename.concat clone "file.txt"))))
+
 let test_sync_fast_forward_suppresses_post_merge_hook () =
   with_temp_base_path (fun base_path ->
       with_advance_fixture base_path (fun ~origin ~clone repo ->
@@ -387,6 +420,8 @@ let () =
           Alcotest.test_case "no due repos" `Quick test_sync_all_no_due_repos;
           Alcotest.test_case "resumes an unrecorded sync" `Quick
             test_sync_all_resumes_an_unrecorded_sync;
+          Alcotest.test_case "goes on beside a row it cannot read" `Quick
+            test_sync_all_goes_on_beside_a_row_it_cannot_read;
         ] );
       ( "advance_working_tree",
         [

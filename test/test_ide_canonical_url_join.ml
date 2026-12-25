@@ -252,6 +252,22 @@ let test_catalog_failure () =
     check_reason "repository_catalog_unavailable" file (resolve base file))
 ;;
 
+(* The row that was not read may be the one the second file belongs to. *)
+let test_a_row_that_is_not_read_hides_no_other () =
+  with_base (fun base ->
+    let operator = setup base in
+    let other = Filename.concat base "workspace/other" in
+    init ~origin:other_url other;
+    let path = Filename.concat base ".masc/config/repositories.toml" in
+    let output = open_out_gen [ Open_append ] 0o600 path in
+    output_string output "\n[repository.other-id]\nurl = \"\"\n";
+    close_out output;
+    ignore (check_address ~slug:"github.com_owner_repo" ~path:"lib/foo.ml"
+              (resolve base (Filename.concat operator "lib/foo.ml")));
+    let file = Filename.concat other "lib/foo.ml" in
+    check_reason "repository_catalog_unavailable" file (resolve base file))
+;;
+
 let test_deleted_leaf_and_dots () =
   with_base (fun base ->
     let operator = setup base in
@@ -281,5 +297,7 @@ let () =
       ; test_case "duplicate catalog rows retain one identity" `Quick test_duplicate_identity
       ; test_case "missing checkout and missing origin stay explicit" `Quick test_no_checkout_or_origin
       ; test_case "invalid catalog stays explicit" `Quick test_catalog_failure
+      ; test_case "a row that is not read hides no other" `Quick
+          test_a_row_that_is_not_read_hides_no_other
       ; test_case "deleted leaf and dot segments" `Quick test_deleted_leaf_and_dots
       ] ]

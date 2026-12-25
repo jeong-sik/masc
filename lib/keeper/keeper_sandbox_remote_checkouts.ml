@@ -513,7 +513,7 @@ let parse_layout_json ~root raw_json =
 let catalog_to_json_arg catalog =
   let repos =
     match catalog with
-    | Ok (c : Repo_manager_types.repository list) -> c
+    | Ok (catalog : Repo_store.catalog) -> catalog.repositories
     | Error _ -> []
   in
   let json_repos =
@@ -675,5 +675,5 @@ let discover_and_inspect ~timeout_sec ~config ~meta ~catalog () =
     ~parse:parse_probe_json ()
 
 let discover_layout ?read_authority ~timeout_sec ~config ~meta () =
-  run_probe ?read_authority ~timeout_sec ~config ~meta ~catalog:(Ok []) ~mode:Layout
+  run_probe ?read_authority ~timeout_sec ~config ~meta ~catalog:(Ok Repo_store.empty) ~mode:Layout
     ~parse:parse_layout_json ()

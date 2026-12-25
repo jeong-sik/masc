@@ -464,7 +464,9 @@ let url_holds_an_account url =
 
 let read_repositories ~base_path =
   let* repositories =
-    Repo_store.load_all ~base_path
+    (let* catalog = Repo_store.load_all ~base_path in
+     let* () = Repo_store.all_read catalog in
+     Ok catalog.Repo_store.repositories)
     |> Result.map_error
          (refused
             Item.Repositories

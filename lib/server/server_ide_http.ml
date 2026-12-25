@@ -63,14 +63,14 @@ let canonical_path path =
 let find_registered_repository ~base_path ~repo_id =
   match Repo_store.load_all ~base_path with
   | Error detail -> Error (`Unavailable detail)
-  | Ok repositories -> (
+  | Ok (catalog : Repo_store.catalog) -> (
       let matches =
         match repo_id with
         | Some repo_id ->
           List.filter
             (fun (repository : Repo_manager_types.repository) ->
               String.equal repository.id repo_id)
-            repositories
+            catalog.repositories
         | None ->
           let project_path = canonical_path base_path in
           List.filter
@@ -78,17 +78,23 @@ let find_registered_repository ~base_path ~repo_id =
               String.equal
                 (canonical_path (Repo_store.local_path ~base_path repository))
                 project_path)
-            repositories
+            catalog.repositories
       in
-      match matches with
-      | [] ->
+      let may_be_the_one (row : Repo_store.unreadable_row) =
+        match repo_id with
+        | Some repo_id -> String.equal row.row_id repo_id
+        | None -> true
+      in
+      match matches, List.find_opt may_be_the_one catalog.unreadable with
+      | [], Some row -> Error (`Unavailable row.reason)
+      | [], None ->
         Error
           (`Not_found
             (match repo_id with
              | Some repo_id -> "repository is not registered: " ^ repo_id
              | None ->
                "the project base path is not a registered repository checkout"))
-      | _ :: _ :: _ ->
+      | _ :: _ :: _, _ ->
         Error
           (`Ambiguous
             (match repo_id with
@@ -96,7 +102,7 @@ let find_registered_repository ~base_path ~repo_id =
                "more than one registered repository uses id " ^ repo_id
              | None ->
                "more than one registered repository resolves to the project base path"))
-      | [ repository ] -> Ok repository)
+      | [ repository ], _ -> Ok repository)
 
 (* File activity keys rows by codebase as well as repository, so it also needs
    the remote's canonical form. Repository activity filters by the exact

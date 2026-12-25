@@ -352,6 +352,8 @@ type repository = {
   name : string;
   codebase : string option;
   url : string;
+      (** Blank, like the folder and the branch, for a row that the server
+          could not read. *)
   resolved_local_path : string;
       (** The absolute checkout path the server resolved against its base
           path. *)

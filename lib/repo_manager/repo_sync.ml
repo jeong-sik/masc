@@ -149,11 +149,14 @@ let should_sync repo ~syncing ~now =
     Int64.sub now repo.updated_at >= Int64.of_int repo.sync_interval
 
 let sync_all ~base_path ~now =
-  let* repos = Repo_store.load_all ~base_path in
+  let* catalog = Repo_store.load_all ~base_path in
+  List.iter
+    (fun row -> Log.Misc.warn "repo_sync: not synced: %s" row.Repo_store.reason)
+    catalog.Repo_store.unreadable;
   Stdlib.Ok
     (List.filter_map
        (fun repo ->
          if should_sync repo ~syncing:(is_syncing ~base_path repo.id) ~now then
            Some (repo, sync_repository ~base_path repo)
          else None)
-       repos)
+       catalog.Repo_store.repositories)

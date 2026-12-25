@@ -1073,13 +1073,6 @@ let decode_repository (row : Repositories_graphql_t.repository) =
   in
   let* id = require "repositoryId" row.repository_id in
   let* name = require "name" row.name in
-  let* url = require "url" row.url in
-  (* The server resolves the stored [local_path], which is often relative to its
-     base path, and sends the absolute result. *)
-  let* resolved_local_path =
-    require "resolvedLocalPath" row.resolved_local_path
-  in
-  let* default_branch = require "defaultBranch" row.default_branch in
   let* status =
     match row.status with
     | Repositories_graphql_t.ACTIVE -> Ok Repo_active
@@ -1095,9 +1088,9 @@ let decode_repository (row : Repositories_graphql_t.repository) =
       id;
       name;
       codebase = nonblank row.codebase;
-      url;
-      resolved_local_path;
-      default_branch;
+      url = row.url;
+      resolved_local_path = row.resolved_local_path;
+      default_branch = row.default_branch;
       status;
       keepers = row.keepers;
       auto_sync = row.auto_sync;

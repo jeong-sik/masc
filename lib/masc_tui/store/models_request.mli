@@ -1,5 +1,6 @@
 (** What the Models screen asks of the app. *)
 
+open Masc_tui_core
 open Masc_tui_protocol
 
 type t =
@@ -25,5 +26,5 @@ type t =
   | Remove_login of { attempt : int; service : string; login : string }
       (** One no account is on. *)
   | List_models of { account : string }  (** What its own server has. *)
-  | Open_page of string
+  | Open_page of External_url.t
   | Copy of string

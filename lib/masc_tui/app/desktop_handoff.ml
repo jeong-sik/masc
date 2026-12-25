@@ -3,23 +3,6 @@ open Masc_tui_net
 open Masc_tui_store
 open Masc_tui_term
 
-let is_safe_external_url url =
-  let trimmed = String.trim url in
-  let has_scheme =
-    String.starts_with ~prefix:"http://" trimmed
-    || String.starts_with ~prefix:"https://" trimmed
-  in
-  if not has_scheme then false
-  else
-    let len = String.length trimmed in
-    let rec check i =
-      if i = len then true
-      else
-        let code = Char.code trimmed.[i] in
-        if code <= 0x20 || code = 0x7F then false else check (i + 1)
-    in
-    check 0
-
 let is_existing_dir path =
   try Sys.is_directory path with Sys_error _ -> false
 
@@ -194,6 +177,28 @@ let open_url_sync ?timeout_s ?(cancelled = fun () -> false) url =
                     Error (Printf.sprintf "%s: %s" fn (Unix.error_message err)))
       | exception Unix.Unix_error (err, fn, _) ->
           Error (Printf.sprintf "%s: %s" fn (Unix.error_message err)))
+
+let open_in_browser t address =
+  Executor_state.fork_safe t (fun () ->
+      match
+        run_cancellable_systhread ~closed:t.Executor_state.closed (fun ~cancelled ->
+            open_url_sync ~cancelled address)
+      with
+      | Some (Ok ()) | None -> ()
+      | Some (Error detail) ->
+          Ui_bus.publish_stream_receipt t.Executor_state.bus
+            (Msg.Http_reply
+               {
+                 epoch = Atomic.get t.Executor_state.stream_epoch;
+                 reply =
+                   Msg.Reply_action_ack
+                     {
+                       label = Say.make ~ko:"외부 링크 열기" ~en:"Open external URL";
+                       ack_scope = Msg.Ack_toast_only;
+                       for_modal = None;
+                       result = Error (Msg.Transport (Health.Other_io detail));
+                     };
+               }))
 
 let open_local_export_file ?timeout_s ?cancelled path =
   if not (is_safe_local_export_file path) then

@@ -1,3 +1,4 @@
+open Masc_tui_core
 open Masc_tui_protocol
 
 type t =
@@ -16,5 +17,5 @@ type t =
   | Replace_key of { attempt : int; account : string; key : string; revision : string }
   | Remove_login of { attempt : int; service : string; login : string }
   | List_models of { account : string }
-  | Open_page of string
+  | Open_page of External_url.t
   | Copy of string

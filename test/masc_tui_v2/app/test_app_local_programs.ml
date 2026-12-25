@@ -287,8 +287,8 @@ let test_feature_wave1_osc52_and_artifact_export_safety () =
         true (Desktop_handoff.is_safe_local_export_file good_file);
       Alcotest.(check bool) ".sh rejected for open_local_export_file" false
         (Desktop_handoff.is_safe_local_export_file bad_file);
-      Alcotest.(check bool) "file:// STILL rejected by is_safe_external_url" false
-        (Desktop_handoff.is_safe_external_url ("file://" ^ good_file));
+      Alcotest.(check bool) "file:// is STILL no external URL" true
+        (Option.is_none (External_url.of_string ("file://" ^ good_file)));
       (* 4. Live Cmd.Export_artifact writes atomic file and publishes Reply_action_ack *)
       let cli : Cli_args.config =
         {

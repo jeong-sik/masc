@@ -245,14 +245,14 @@ let test_cmd_executor_mappings_and_url_safety () =
       Alcotest.(check bool) "stream id roundtrip" true
         (Subscriptions.equal_stream_id id roundtrip))
     ids;
+  let reads_as_url text = Option.is_some (External_url.of_string text) in
   Alcotest.(check bool) "https url allowed" true
-    (Desktop_handoff.is_safe_external_url "https://github.com/jeong-sik/masc");
+    (reads_as_url "https://github.com/jeong-sik/masc");
   Alcotest.(check bool) "http url allowed" true
-    (Desktop_handoff.is_safe_external_url "http://127.0.0.1:8935/health");
-  Alcotest.(check bool) "file url rejected" false
-    (Desktop_handoff.is_safe_external_url "file:///etc/passwd");
+    (reads_as_url "http://127.0.0.1:8935/health");
+  Alcotest.(check bool) "file url rejected" false (reads_as_url "file:///etc/passwd");
   Alcotest.(check bool) "newline url rejected" false
-    (Desktop_handoff.is_safe_external_url "https://example.com/\nrm -rf /");
+    (reads_as_url "https://example.com/\nrm -rf /");
   Alcotest.(check (option string)) "runtime editor has no local target" None
     (Terminal_handoff.editor_file_path ~base_path:"/tmp/base" Cmd.Edit_runtime_toml);
   Alcotest.(check (option string)) "wiki target has no local file path" None

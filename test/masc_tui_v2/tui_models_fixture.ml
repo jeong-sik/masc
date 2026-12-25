@@ -471,7 +471,7 @@ let connectable ?installed ?page ?suggested ?effort ?(offers = []) ~billing name
       way;
       installed;
       misdirected_accounts = [];
-      page;
+      page = Option.bind page Masc_tui_core.External_url.of_string;
       connected = List.length (List.concat_map accounts services);
       takes_another = true;
       suggested =

@@ -17,7 +17,7 @@ val active_memory_reading :
 
 val next_theme_preset : Theme.preset -> Theme.preset
 
-val extract_first_http_url : string -> string option
+val extract_first_http_url : string -> External_url.t option
 
 val viewed_keeper_name : Model.t -> string option
 

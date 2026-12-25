@@ -59,7 +59,7 @@ type t = {
   runtime_resolved : Wire_runtime_resolved.runtime_resolved_snapshot Observed.t;
   setup_inventory : Wire_setup_inventory.setup_inventory Observed.t;
   setup_login : Wire_setup_login.setup_login_receipt option;
-  setup_login_auth_url : string option;
+  setup_login_auth_url : External_url.t option;
   setup_login_device_code : string option;
   setup_login_input_ready : bool;
   setup_login_output_lines : string list;

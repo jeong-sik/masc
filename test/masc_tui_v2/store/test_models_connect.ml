@@ -93,7 +93,7 @@ let shown : Models_request.t -> string = function
   | Remove_login { attempt; service; login } ->
       Printf.sprintf "remove %d: %s of %s" attempt login service
   | List_models { account } -> "list the models of " ^ account
-  | Open_page page -> "open " ^ page
+  | Open_page page -> "open " ^ (page :> string)
   | Copy text -> "copy " ^ text
 
 let requests =
@@ -432,7 +432,7 @@ let claude_login () =
   press (letters "claude" @ [ down; enter ]) (looking Fixture.settings)
 
 let says told_ = told (Models_joining.login_told ~attempt:1 told_)
-let page = "https://example.test/login"
+let page = Option.get (External_url.of_string "https://example.test/login")
 
 let test_a_login () =
   let store, sent = claude_login () in
@@ -739,7 +739,7 @@ let test_a_program_that_is_not_here () =
   Alcotest.(check int) "it is said once, not of each of its accounts"
     (said Fixture.settings + 1) (said settings);
   let home = account ~service:"claude-code" "claude-home" in
-  let guide = "https://example.test/install" in
+  let guide = Option.get (External_url.of_string "https://example.test/install") in
   (* As a client that keeps one login, and has it. *)
   let on_the_computer misdirected_accounts installed : Wire_model_connections.t =
     let of_claude : Wire_model_connections.connectable -> Wire_model_connections.connectable =

@@ -923,7 +923,7 @@ type t =
       epoch : Epoch.t;
       attempt : int;  (** the start whose stream printed it *)
       text : string;
-      auth_url : string option;
+      auth_url : External_url.t option;
       device_code : string option;
     }
   | Setup_login_input_ready of {

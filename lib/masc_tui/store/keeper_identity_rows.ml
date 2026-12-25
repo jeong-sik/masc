@@ -218,7 +218,7 @@ let keeper_identity_lines ~width ~name (m : Model.t) : Detail_text.styled_line l
       push ~tone:Detail_text.Line_section
         (Printf.sprintf "OAuth Login Pending (%s · attempt=%s)"
            ex.provider_label ex.attempt_id);
-      push_all (Detail_text.wrap_lines ~width:w ("  URL: " ^ ex.authorize_url));
+      push_all (Detail_text.wrap_lines ~width:w ("  URL: " ^ (ex.authorize_url :> string)));
       push "  Press [y] to copy URL · [L] to check attempt status"
   | Some { Keeper_context_store.login = Wire_keeper_oauth.Oauth_login_direct d; _ } ->
       push
@@ -328,7 +328,8 @@ let keeper_identity_lines ~width ~name (m : Model.t) : Detail_text.styled_line l
     Option.iter
       (fun u ->
         push_all
-          (Detail_text.wrap_prefixed_lines ~width:w ~prefix:"  Verification URL: " u))
+          (Detail_text.wrap_prefixed_lines ~width:w ~prefix:"  Verification URL: "
+             (u : External_url.t :> string)))
       ks.github_login.device_url;
     Option.iter
       (fun c ->

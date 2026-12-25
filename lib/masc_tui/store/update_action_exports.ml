@@ -83,7 +83,7 @@ let copy_selected ~now (m : Model.t) =
     | None -> (
         match ks.oauth_pending_login with
         | Some { Keeper_context_store.login = Wire_keeper_oauth.Oauth_login_exchange ex; _ } ->
-            Some ex.authorize_url
+            Some (ex.authorize_url :> string)
         | Some { Keeper_context_store.login = Wire_keeper_oauth.Oauth_login_direct _; _ }
         | None ->
             Some name)
@@ -616,7 +616,7 @@ let open_external ~now (m : Model.t) =
               List.find_map
                 (fun (lnk : Wire_wiki.wiki_outgoing_link) ->
                   match lnk.target with
-                  | Wire_wiki.Link_external url -> Some url
+                  | Wire_wiki.Link_external url -> External_url.of_string url
                   | Wire_wiki.Link_page _
                   | Wire_wiki.Link_own_file _
                   | Wire_wiki.Link_invalid_name _
@@ -636,7 +636,8 @@ let open_external ~now (m : Model.t) =
               match m.infra.active_tab with
               | Nav.Infra_repos_changes -> (
                   match Infra_store.selected_repository m.infra with
-                  | Some repo -> (m, [ Cmd.Open_external_url repo.url ])
+                  (* The remote can be one for SSH, which no browser opens. *)
+                  | Some repo -> open_url_or_notice (External_url.of_string repo.url)
                   | None -> open_url_or_notice None)
               | Nav.Infra_sandboxes -> (
                   match Model.selected_sandbox_keeper m with

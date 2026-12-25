@@ -19,7 +19,7 @@ type into =
 type login = {
   attempt : int;  (** The number the app gave this login. *)
   id : string option;  (** Unknown until the server has begun it. *)
-  address : string option;  (** Where the person signs in. *)
+  address : External_url.t option;  (** Where the person signs in. *)
   code : string option;  (** What the page there asks for. *)
   written : string;  (** The end of what the client wrote. *)
   text : string;  (** What the person writes for the client. *)
@@ -27,7 +27,7 @@ type login = {
 }
 
 type way =
-  | Key of { text : string; page : string option; attempt : int option }
+  | Key of { text : string; page : External_url.t option; attempt : int option }
       (** [page] is where a key is made. [attempt] is the number the key of a
           connected account went out with, until its answer comes. *)
   | Command of string
@@ -39,7 +39,7 @@ type t = {
   way : way;
 }
 
-val key : page:string option -> into -> t
+val key : page:External_url.t option -> into -> t
 val command : string -> into -> t
 val login : attempt:int -> into -> t
 
@@ -80,13 +80,13 @@ val wrote : is_screen:bool -> string -> login -> login
 val shown : login -> string list
 (** The last lines the client wrote that are not blank. *)
 
-val with_page : string option -> t -> t
+val with_page : External_url.t option -> t -> t
 (** Where a key is made, for an entry that asks for one. *)
 
-val page_of : t -> string option
+val page_of : t -> External_url.t option
 (** The page a person needs: where a key is made, or where to sign in. *)
 
-val page : address:string option -> code:string option -> login -> login
+val page : address:External_url.t option -> code:string option -> login -> login
 (** Where to sign in. The first address stays: a client can write it again in
     part. *)
 

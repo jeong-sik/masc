@@ -223,7 +223,9 @@ let test_feature_wave1_store_and_polish_nits () =
   in
   Alcotest.(check bool) "[o] on tab emits Open_external_url" true
     (has_cmd
-       (function Cmd.Open_external_url "https://example.com/docs" -> true | _ -> false)
+       (function
+         | Cmd.Open_external_url url -> String.equal (url :> string) "https://example.com/docs"
+         | _ -> false)
        cmds_tab_o);
   (* SSE lane_addons notice triggers Get_lane_addons refetch when viewing Runtime *)
   let _, cmds_sse_addon =

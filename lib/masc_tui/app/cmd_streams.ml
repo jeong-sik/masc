@@ -34,6 +34,14 @@ let run_setup_login_stream
   let first_string_field fields keys =
     List.find_map (fun k -> string_field fields k) keys
   in
+  (* Where to sign in: what the server names, or else what the text holds. *)
+  let page fields keys ~text =
+    Option.bind
+      (match first_string_field fields keys with
+      | Some _ as address -> address
+      | None -> Wire_setup_login.extract_https_url text)
+      External_url.of_string
+  in
   let update_login_id fields =
     match string_field fields "login_id" with
     | Some id -> last_login_id := Some id
@@ -65,11 +73,7 @@ let run_setup_login_stream
                 let text =
                   Option.value (string_field fields "text") ~default:""
                 in
-                let auth_url =
-                  match first_string_field fields [ "url"; "auth_url" ] with
-                  | Some _ as u -> u
-                  | None -> Wire_setup_login.extract_https_url text
-                in
+                let auth_url = page fields [ "url"; "auth_url" ] ~text in
                 if (not (String.equal text "")) || Option.is_some auth_url then
                   on_output ~text ~auth_url ~device_code:None
             | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _
@@ -89,12 +93,7 @@ let run_setup_login_stream
                   | None -> Wire_setup_login.extract_device_code text
                 in
                 let auth_url =
-                  match
-                    first_string_field fields
-                      [ "verification_uri"; "url"; "auth_url" ]
-                  with
-                  | Some _ as u -> u
-                  | None -> Wire_setup_login.extract_https_url text
+                  page fields [ "verification_uri"; "url"; "auth_url" ] ~text
                 in
                 if
                   (not (String.equal text ""))

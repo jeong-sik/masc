@@ -1,8 +1,8 @@
 (** What leaves the TUI for the desktop: a link or an exported artifact to the system opener, and text to the clipboard. *)
 
-val is_safe_external_url : string -> bool
-(** [true] only for [http://] or [https://] URLs free of ASCII control
-    characters and whitespace. *)
+val open_in_browser : Executor_state.t -> string -> unit
+(** Opens an address that {!Masc_tui_core.External_url} read, or a page of the
+    connected server. When that fails, a toast says why. *)
 
 val resolve_artifact_export_dir :
   ?getenv:(string -> string option) ->
@@ -31,8 +31,6 @@ val wait_reap_pid :
     cancellation so wedged external helpers never hang TUI exit. *)
 
 val run_cancellable_systhread : closed:bool Atomic.t -> (cancelled:(unit -> bool) -> 'a) -> 'a option
-
-val open_url_sync : ?timeout_s:float -> ?cancelled:(unit -> bool) -> string -> (unit, string) result
 
 val open_local_export_file : ?timeout_s:float -> ?cancelled:(unit -> bool) -> string -> (unit, string) result
 

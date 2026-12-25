@@ -115,7 +115,8 @@ let suites =
                     github_login =
                       {
                         ks.github_login with
-                        device_url = Some "https://github.com/login/device";
+                        device_url =
+                          External_url.of_string "https://github.com/login/device";
                       };
                   }
                 in
@@ -140,8 +141,8 @@ let suites =
                 "[o] on Keepers > Identity opens GitHub device_url" true
                 (List.exists
                    (function
-                     | Cmd.Open_external_url "https://github.com/login/device" ->
-                         true
+                     | Cmd.Open_external_url url ->
+                         String.equal (url :> string) "https://github.com/login/device"
                      | _ -> false)
                    (Cmd.flatten cmds_id_o));
               (* 4. Keeper_config [a] opens Models and [e] opens Settings scoped to alpha *)

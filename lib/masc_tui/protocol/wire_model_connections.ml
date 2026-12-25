@@ -26,7 +26,7 @@ type service = {
   way : way;
   installed : bool option;
   misdirected_accounts : string list;
-  page : string option;
+  page : Masc_tui_core.External_url.t option;
   connected : int;
   takes_another : bool;
   suggested : suggestion option;
@@ -91,7 +91,7 @@ let service path (s : G.connectable_service) way =
          way;
          installed = s.installed;
          misdirected_accounts = s.misdirected_accounts;
-         page = s.page;
+         page = Option.bind s.page Masc_tui_core.External_url.of_string;
          connected = s.connected;
          takes_another = s.takes_another;
          suggested;

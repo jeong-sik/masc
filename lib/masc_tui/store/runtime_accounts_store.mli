@@ -48,7 +48,7 @@ val apply_setup_login_receipt : Wire_setup_login.setup_login_receipt -> Runtime_
 
 val apply_setup_login_output :
   text:string ->
-  auth_url:string option ->
+  auth_url:External_url.t option ->
   device_code:string option ->
   Runtime_state.t ->
   Runtime_state.t

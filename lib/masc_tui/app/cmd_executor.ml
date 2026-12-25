@@ -69,7 +69,7 @@ let rec execute t = function
   | Cmd.Voice_cmd vc -> Voice_runner.dispatch t.Executor_state.voice_runner (Executor_voice.voice_cmd_of_store vc)
   | Cmd.Open_keeper_gift_windows keeper ->
       let path = Dashboard_link.(path (Keeper_gift_windows keeper)) in
-      execute t (Cmd.Open_external_url (Http_client.build_url (Executor_state.current_endpoint t) ~path))
+      Desktop_handoff.open_in_browser t (Http_client.build_url (Executor_state.current_endpoint t) ~path)
   | Cmd.Copy_clipboard text ->
       let epoch = Atomic.get t.Executor_state.stream_epoch in
       Executor_state.fork_safe t (fun () ->
@@ -696,32 +696,8 @@ let rec execute t = function
                }))
   | Cmd.Open_memory_postcard { keeper; memory_id } ->
       let path = Dashboard_link.(path (Keeper_postcard { keeper; memory_id })) in
-      execute t (Cmd.Open_external_url (Http_client.build_url (Executor_state.current_endpoint t) ~path))
-  | Cmd.Open_external_url url ->
-      if Desktop_handoff.is_safe_external_url url then
-        Executor_state.fork_safe t (fun () ->
-            match
-              Desktop_handoff.run_cancellable_systhread ~closed:t.Executor_state.closed (fun ~cancelled ->
-                  Desktop_handoff.open_url_sync ~cancelled url)
-            with
-            | Some (Ok ()) | None -> ()
-            | Some (Error detail) ->
-                Ui_bus.publish_stream_receipt t.Executor_state.bus
-                  (Msg.Http_reply
-                     {
-                       epoch = Atomic.get t.Executor_state.stream_epoch;
-                       reply =
-                         Msg.Reply_action_ack
-                           {
-                             label =
-                               Say.make ~ko:"외부 링크 열기"
-                                 ~en:"Open external URL";
-                             ack_scope = Msg.Ack_toast_only;
-                             for_modal = None;
-                             result =
-                               Error (Msg.Transport (Health.Other_io detail));
-                           };
-                     }))
+      Desktop_handoff.open_in_browser t (Http_client.build_url (Executor_state.current_endpoint t) ~path)
+  | Cmd.Open_external_url url -> Desktop_handoff.open_in_browser t (url :> string)
   | Cmd.Open_editor_escape_hatch target -> Terminal_handoff.execute_editor_escape_hatch t target
   | Cmd.Open_terminal_program program -> Terminal_handoff.execute_terminal_program t program
   | Cmd.Start_local_server -> Owned_local_server.execute_start_local_server t

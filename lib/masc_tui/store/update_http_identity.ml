@@ -205,10 +205,6 @@ let oauth_login ~now ~keeper
         match res with
         | Wire_keeper_oauth.Oauth_login_exchange
             { authorize_url; provider_label; provider; attempt_id; _ } ->
-            let open_cmds =
-              if String.equal (String.trim authorize_url) "" then []
-              else [ Cmd.Open_external_url authorize_url ]
-            in
             (* A change announced before this answer, such as another client
                taking over the login, named no attempt this TUI knew. *)
             let read_cmd =
@@ -222,7 +218,8 @@ let oauth_login ~now ~keeper
                 ~en:
                   (provider_label
                    ^ " opening browser auth · the result is read when it changes ([y] copy · [L] check now)")
-            , open_cmds @ Rbac_policy.filter_cmds m.auth_session [ read_cmd ] )
+            , Cmd.Open_external_url authorize_url
+              :: Rbac_policy.filter_cmds m.auth_session [ read_cmd ] )
         | Wire_keeper_oauth.Oauth_login_direct { provider_label; message; _ } ->
             ( Say.make
                 ~ko:(provider_label ^ ": " ^ message)

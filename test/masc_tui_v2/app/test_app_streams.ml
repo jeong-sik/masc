@@ -420,6 +420,7 @@ let test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate () =
   Cmd_streams.run_setup_login_stream
     ~on_interrupted:(fun ~login_id:_ err -> receipts := Error err :: !receipts)
     ~on_output:(fun ~text ~auth_url ~device_code ->
+      let auth_url = (auth_url : External_url.t option :> string option) in
       outputs := (text, auth_url, device_code) :: !outputs)
     ~on_input_ready:(fun ~login_id ->
       inputs_ready := login_id :: !inputs_ready)

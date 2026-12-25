@@ -64,7 +64,7 @@ type logs_subview =
 
 type github_login_session = {
   running : bool;
-  device_url : string option;
+  device_url : External_url.t option;
   device_code : string option;
   output_lines : string list;
   error : string option;

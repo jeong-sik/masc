@@ -48,7 +48,7 @@ let next_theme_preset = function
   | Theme.Gruvbox_dark -> Theme.Catppuccin_mocha
   | Theme.Catppuccin_mocha -> Theme.Midnight
 
-let extract_first_http_url (text : string) : string option =
+let extract_first_http_url (text : string) : External_url.t option =
   let len = String.length text in
   let is_url_char = function
     | ' ' | '\t' | '\n' | '\r' | '"' | '\'' | '<' | '>' | ')' | ']' | ',' | ';' ->
@@ -67,7 +67,9 @@ let extract_first_http_url (text : string) : string option =
       in
       let stop = find_end i in
       let url = String.sub text i (stop - i) in
-      if String.length url > 8 then Some url else scan (stop + 1))
+      match External_url.of_string url with
+      | Some _ as found when String.length url > 8 -> found
+      | Some _ | None -> scan (stop + 1))
     else scan (i + 1)
   in
   scan 0

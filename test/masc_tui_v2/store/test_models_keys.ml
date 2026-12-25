@@ -137,6 +137,24 @@ let test_a_model_nobody_lists_and_its_service () =
   (* Codex is what this order calls first. *)
   put_in "gpt-nova-7 high 300k"
 
+let test_a_model_nobody_lists_goes_where_its_family_is () =
+  let settings = Fixture.settings in
+  let put_in text =
+    snd (press (letters ("+" ^ text) @ [ enter ]) (on_order "main" settings))
+    |> List.concat_map (function
+         | Models_request.Settings (Write { changes = Edit changes; _ }) ->
+             List.filter_map
+               (function
+                 | Setting (Describe_model { service; _ }) -> Some service
+                 | _ -> None)
+               changes
+         | _ -> [])
+  in
+  let through = Alcotest.(check (list string)) in
+  through "Codex is called first, but has no such models" [ "claude-code" ]
+    (put_in "claude-opus-6 300k");
+  through "and of one that is like nobody's, nothing is saved" [] (put_in "nova-7 300k")
+
 let test_a_new_order_does_not_guess_the_service () =
   let keys = letters "n" @ [ enter ] @ letters "gpt-nova-7 high 300k" @ [ enter ] in
   let _, requests = press keys (opened Fixture.settings) in
@@ -295,9 +313,12 @@ let test_a_keeper_goes_to_another_order () =
 let test_a_keeper_is_not_offered_the_order_it_is_on () =
   let store, _ = press (letters "w" @ [ enter ]) (on_order "main" Fixture.settings) in
   match open_now store with
-  | Orders { chosen; _ } ->
+  | Orders { chosen; _ } as picker ->
       Alcotest.(check bool) "Enter goes somewhere else" true
-        (Option.is_some chosen && chosen <> Some "main")
+        (Option.is_some chosen && chosen <> Some "main");
+      let store, _ = press [ plain (Char "x"); plain Backspace ] store in
+      Alcotest.(check bool) "also after a letter was taken back" true
+        (open_now store = picker)
   | _ -> Alcotest.fail "the list of orders is not open"
 
 let test_a_keeper_of_another_order_comes_here () =
@@ -665,6 +686,8 @@ let () =
           case "one model after another" test_one_model_after_another;
           case "a model with its effort and context" test_a_model_with_its_effort_and_context;
           case "a model nobody lists" test_a_model_nobody_lists_and_its_service;
+          case "a model nobody lists, by its family"
+            test_a_model_nobody_lists_goes_where_its_family_is;
           case "a model nobody lists, in a new order"
             test_a_new_order_does_not_guess_the_service;
           case "a name that ends like an effort" test_a_name_can_end_like_an_effort;

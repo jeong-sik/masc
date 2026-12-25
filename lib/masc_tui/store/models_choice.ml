@@ -301,15 +301,19 @@ let items settings t =
   in
   let typed, found = found settings t in
   let offered = List.filter is_offered found in
-  (* Who says how much it reads has the model in mind, and needs no longer list. When
-     no service is called there yet, the first one would be a guess, and Enter would
-     save it. *)
-  if Option.is_none typed.size || called_there settings t.purpose = [] then offered
-  else
-    let lines, more =
-      List.partition (function Line _ -> true | More _ -> false) offered
-    in
-    lines @ more
+  let likely =
+    Models_items.likely settings ~calls:(called_there settings t.purpose) ~query:typed.name
+  in
+  let is_likely = function
+    | Line line -> List.mem (service_of line).name likely
+    | More _ -> false
+  in
+  (* Who says how much it reads has the model in mind, and needs no longer list. Any
+     other service would be a guess, and Enter would save it. *)
+  match List.partition (function Line _ -> true | More _ -> false) offered with
+  | (first :: _ as lines), more when Option.is_some typed.size && is_likely first ->
+      lines @ more
+  | _ -> offered
 
 let unfit settings t =
   let typed, _ = found settings t in

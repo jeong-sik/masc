@@ -280,6 +280,64 @@ let test_the_record_file () =
     Alcotest.(check bool) "a field of another type is refused" true (Result.is_error (load ())))
 ;;
 
+(* The first version of the record reads the file, starts the Keeper elsewhere
+   than on a copy, and writes only the fields it knows. *)
+let test_a_version_without_copies_ran_in_between () =
+  let first_version_wrote ~here ?(keeper_created_at = created_at) ?(leftovers = []) volume =
+    let leftover volume = `Assoc [ "volume", `String volume; "kind", `String "superseded" ] in
+    Fs_compat.save_file
+      (Record.path ~base_path:here ~keeper_name)
+      (Yojson.Safe.to_string
+         (`Assoc
+             [ "workspace", `String (Record.workspace_of ~base_path:here)
+             ; ( "used"
+               , `Assoc
+                   [ "volume", `String volume; "keeper_created_at", `String keeper_created_at ] )
+             ; "removal", `String "settled"
+             ; "leftovers", `List (List.map leftover leftovers)
+             ]))
+  in
+  let load ~here = ok (Record.load ~base_path:here ~keeper_name) in
+  let kept ~here record = ok (Record.update ~base_path:here ~keeper_name (fun _ -> Some record)) in
+  with_folders (fun ~here ~other:_ ~gone:_ ->
+    let own = own ~base_path:here and copy = copy ~base_path:here 1 in
+    kept ~here (record ?used:(used copy) here);
+    first_version_wrote ~here ~leftovers:[ copy ] legacy;
+    check ~here ?record:(load ~here) ~listed:[ legacy; copy ]
+      "a copy of the older volume: back on the copy" (Choice.Use copy);
+    Alcotest.(check bool) "the older volume is no leftover, so that version still finds it" false
+      (Record.left_behind (load ~here) ~volume:legacy);
+    first_version_wrote ~here ~leftovers:[ copy ] own;
+    check ~here ?record:(load ~here) ~listed:[ own; copy ] "a copy in a moved folder: the same"
+      (Choice.Use copy);
+    Alcotest.(check bool) "what was used meanwhile is a leftover" true
+      (Record.left_behind (load ~here) ~volume:own);
+    first_version_wrote ~here ~keeper_created_at:"2026-12-20T00:00:00Z" ~leftovers:[ copy ] own;
+    Alcotest.(check string) "another Keeper made meanwhile keeps its volume" ("use " ^ own)
+      (decision_to_string
+         (Choice.decide ~base_path:here ~keeper_name ~created_at:"2026-12-20T00:00:00Z"
+            ~record:(Ok (load ~here)) ~listed:(Ok [ own; copy ]) ~legacy_claims:no_claims)));
+  with_folders (fun ~here ~other:_ ~gone ->
+    let own_here = own ~base_path:here and old = own ~base_path:gone in
+    let copy = copy ~base_path:here 1 in
+    kept ~here (record ?used:(used old) ~copying_to:copy gone);
+    first_version_wrote ~here ~leftovers:[ old ] own_here;
+    check ~here ?record:(load ~here) ~listed:[ old; own_here; copy ]
+      "a copy that stopped in a moved folder is asked about again"
+      (Choice.Ask (Choice.Moved { volume = old; from = Record.workspace_of ~base_path:gone }));
+    first_version_wrote ~here ~keeper_created_at:earlier ~leftovers:[ old ] own_here;
+    Alcotest.(check bool) "and is still a partial one after another Keeper was made" true
+      (match load ~here with
+       | Some { Record.leftovers; _ } ->
+         List.mem { Record.left_volume = copy; kind = Record.Partial_copy } leftovers
+       | None -> false);
+    ok (Record.update ~base_path:here ~keeper_name (fun _ -> None));
+    Alcotest.(check bool) "nothing stays of a record that is deleted" true
+      (load ~here = None
+       && Array.length (Sys.readdir (Filename.dirname (Record.path ~base_path:here ~keeper_name)))
+          = 0))
+;;
+
 let () =
   Alcotest.run "keeper_microvm_volume_choice"
     [ ( "choice"
@@ -295,6 +353,10 @@ let () =
         ; Alcotest.test_case "the answers that are offered" `Quick
             test_the_answers_that_are_offered
         ] )
-    ; "record", [ Alcotest.test_case "the file" `Quick test_the_record_file ]
+    ; ( "record"
+      , [ Alcotest.test_case "the file" `Quick test_the_record_file
+        ; Alcotest.test_case "a version without copies ran in between" `Quick
+            test_a_version_without_copies_ran_in_between
+        ] )
     ]
 ;;

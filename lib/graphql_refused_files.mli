@@ -15,5 +15,3 @@ val is_operator_access : Lane_addon_sources.access -> bool
 val sanitize_host_paths : base_path:String.t -> config_root:String.t -> access:Lane_addon_sources.access -> string -> string
 
 val sanitize_refused : base_path:String.t -> config_root:String.t -> access:Lane_addon_sources.access -> dir_label:string -> refused_file_view -> refused_file_view
-
-val refused_file_of_addon : Patchbay_offered_jacks.refused_addon -> refused_file_view

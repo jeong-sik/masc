@@ -17,7 +17,6 @@ let rec execute_get t ~epoch req =
   let path = Cmd.get_request_path req in
   let requested_at = Clock.Mono.now () in
   let running_key, key = Executor_bus.get_request_keys ~epoch ~path ~requested_at req in
-  let show key = Ui_bus.publish_snapshot t.Executor_state.bus ~key in
   let closed () = Atomic.get t.Executor_state.closed in
   (* [release] ends this read's turn and gives the request that waited for it. *)
   let run ~release =
@@ -27,8 +26,8 @@ let rec execute_get t ~epoch req =
       try
         Executor_state.fork_safe t (fun () ->
             match
-              Cmd_read_answer.answer t ~epoch ~path ~requested_at ~show:(show key)
-                ~show_meta:(show (Executor_bus.Key_get (epoch, path ^ "#meta")))
+              Cmd_read_answer.answer t ~epoch ~path ~requested_at
+                ~show:(Ui_bus.publish_snapshot t.Executor_state.bus ~key)
                 req
               |> publish t ~key req
             with

@@ -8,12 +8,12 @@ const OBSERVED = Date.parse('2026-12-11T07:05:00Z')
 
 function post(over: Partial<BoardFeedPost> = {}): BoardFeedPost {
   return {
-    id: 'p-1',
+    postId: 'p-1',
     title: '첫 글',
     author: 'sangsu',
-    commentCount: 0,
-    createdAt: '2026-12-11T06:00:00.000Z',
-    postKind: 'direct',
+    replyCount: 0,
+    createdAtIso: '2026-12-11T06:00:00.000Z',
+    postKind: 'HUMAN',
     ...over,
   }
 }
@@ -62,7 +62,7 @@ describe('NotificationDiffer · Board', () => {
   it('reports a post younger than every post the baseline held, linking to the post', () => {
     const differ = new NotificationDiffer()
     differ.ingestBoard([post()], OBSERVED)
-    const fresh = post({ id: 'p-2', title: '둘째 글', author: 'code-reviewer', createdAt: '2026-12-11T07:01:00.000Z' })
+    const fresh = post({ postId: 'p-2', title: '둘째 글', author: 'code-reviewer', createdAtIso: '2026-12-11T07:01:00.000Z' })
     const seeds = differ.ingestBoard([fresh, post()], OBSERVED)
     expect(seeds).toHaveLength(1)
     expect(seeds[0]).toMatchObject({
@@ -80,7 +80,7 @@ describe('NotificationDiffer · Board', () => {
   it('reports replies by comment count, once per count', () => {
     const differ = new NotificationDiffer()
     differ.ingestBoard([post()], OBSERVED)
-    const replied = post({ commentCount: 2 })
+    const replied = post({ replyCount: 2 })
     const seeds = differ.ingestBoard([replied], OBSERVED)
     expect(seeds).toHaveLength(1)
     expect(seeds[0]).toMatchObject({
@@ -93,17 +93,24 @@ describe('NotificationDiffer · Board', () => {
     expect(differ.ingestBoard([replied], OBSERVED)).toEqual([])
   })
 
+  it('reports no reply of a post whose replies it could not count before', () => {
+    const differ = new NotificationDiffer()
+    differ.ingestBoard([post()], OBSERVED, false)
+    expect(differ.ingestBoard([post({ replyCount: 5 })], OBSERVED)).toEqual([])
+    expect(differ.ingestBoard([post({ replyCount: 6 })], OBSERVED)).toMatchObject([{ id: 'board:comment:p-1:6' }])
+  })
+
   it('does not call an older post that re-enters the window a new post', () => {
     const differ = new NotificationDiffer()
-    differ.ingestBoard([post({ id: 'p-9', createdAt: '2026-12-11T06:59:00.000Z' })], OBSERVED)
-    const old = post({ id: 'p-old', createdAt: '2026-12-10T01:00:00.000Z', commentCount: 4 })
-    expect(differ.ingestBoard([post({ id: 'p-9', createdAt: '2026-12-11T06:59:00.000Z' }), old], OBSERVED)).toEqual([])
+    differ.ingestBoard([post({ postId: 'p-9', createdAtIso: '2026-12-11T06:59:00.000Z' })], OBSERVED)
+    const old = post({ postId: 'p-old', createdAtIso: '2026-12-10T01:00:00.000Z', replyCount: 4 })
+    expect(differ.ingestBoard([post({ postId: 'p-9', createdAtIso: '2026-12-11T06:59:00.000Z' }), old], OBSERVED)).toEqual([])
   })
 
   it('keeps automation posts out of the feed of events', () => {
     const differ = new NotificationDiffer()
     differ.ingestBoard([post()], OBSERVED)
-    const heartbeat = post({ id: 'p-auto', postKind: 'automation', createdAt: '2026-12-11T07:03:00.000Z' })
+    const heartbeat = post({ postId: 'p-auto', postKind: 'AUTOMATION', createdAtIso: '2026-12-11T07:03:00.000Z' })
     expect(differ.ingestBoard([heartbeat, post()], OBSERVED)).toEqual([])
   })
 
@@ -111,7 +118,7 @@ describe('NotificationDiffer · Board', () => {
     const differ = new NotificationDiffer()
     differ.ingestBoard([post()], OBSERVED)
     differ.reset()
-    expect(differ.ingestBoard([post({ commentCount: 5 })], OBSERVED)).toEqual([])
+    expect(differ.ingestBoard([post({ replyCount: 5 })], OBSERVED)).toEqual([])
   })
 })
 

@@ -499,7 +499,7 @@ let post_name = Printf.sprintf "post-%02d"
 let leaf_name = Printf.sprintf "leaf-%02d"
 let artifact_name = Printf.sprintf "work-%02d"
 
-let board_feed : Wire_board.board_feed =
+let board_feed ~unreadable_sources : Wire_board.board_feed =
   let post i : Wire_board.board_post =
     {
       id = post_name i;
@@ -514,20 +514,14 @@ let board_feed : Wire_board.board_feed =
       score = 0;
       comment_count = 0;
       author_karma = Observed.unreported;
-      succession_chain_root_id = None;
-      chain_depth = None;
-      is_signal = true;
+      line = None;
+      extras = None;
       pinned = false;
       attachments = [];
       typed_media = [];
     }
   in
-  {
-    posts = List.init rows_in_list post;
-    count = rows_in_list;
-    sort_by = "recent";
-    signal_only = true;
-  }
+  { posts = List.init rows_in_list post; has_more = false; unreadable_sources }
 
 (* All under one topic. *)
 let wiki_index ~duplicates ~orphans : Wire_wiki.wiki_index =
@@ -631,8 +625,12 @@ let test_knowledge_slides_at_the_last_row () =
         |> check_list ?heading ~label ~name
         |> ignore)
   in
-  check "Board" ~name:post_name Nav.Knowledge_board
-    (Knowledge_board_store.apply_board ~observed_at board_feed);
+  List.iter
+    (fun (what, unreadable_sources) ->
+      check what ~name:post_name Nav.Knowledge_board
+        (Knowledge_board_store.apply_board ~observed_at
+           (board_feed ~unreadable_sources)))
+    [ ("Board", []); ("Board read in part", [ Wire_board.Source_votes ]) ];
   check "Artifacts" ~name:artifact_name Nav.Knowledge_artifacts
     (Knowledge_documents_store.apply_artifacts ~observed_at
        (List.init rows_in_list artifact));

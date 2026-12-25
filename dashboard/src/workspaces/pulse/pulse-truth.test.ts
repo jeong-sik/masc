@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { GoalSourceUnavailableError } from '../../api/dashboard-goals'
 import {
-  mapRelayPulseBoardPosts,
   mapRelayPulseGoals,
   mapRelayPulseShell,
   mapRelayPulseWorldMemory,
@@ -288,72 +287,5 @@ describe('mapRelayPulseShell', () => {
     expect(blankGroupName.ok).toBe(false)
 
     expect(mapRelayPulseShell(null).ok).toBe(false)
-  })
-})
-
-describe('mapRelayPulseBoardPosts', () => {
-  it('maps posts with metaJson succession_parent_id, handles malformed metaJson gracefully, and skips blank ids', () => {
-    const res = mapRelayPulseBoardPosts({
-      posts: [
-        {
-          postId: '  ',
-          title: 'Ignored',
-          body: 'Blank postId',
-          author: 'alpha',
-          hearth: null,
-          createdAtIso: '2026-12-07T00:00:00Z',
-          replyCount: 0,
-          metaJson: null,
-        },
-        {
-          postId: 'p-1',
-          title: 'Succession note',
-          body: 'Continuing from @alpha',
-          author: 'beta',
-          hearth: 'ops',
-          createdAtIso: '2026-12-07T01:00:00Z',
-          replyCount: 3,
-          metaJson: JSON.stringify({ succession_parent_id: 'p-0' }),
-        },
-        {
-          postId: 'p-2',
-          title: 'Corrupt meta',
-          body: 'Still readable',
-          author: 'gamma',
-          hearth: null,
-          createdAtIso: '2026-12-07T02:00:00Z',
-          replyCount: 0,
-          metaJson: '{not valid json',
-        },
-      ],
-    })
-    expect(res).toEqual({
-      ok: true,
-      value: [
-        {
-          id: 'p-1',
-          title: 'Succession note',
-          body: 'Continuing from @alpha',
-          author: 'beta',
-          hearth: 'ops',
-          created_at: '2026-12-07T01:00:00Z',
-          reply_count: 3,
-          mentions: [],
-          succession_parent_id: 'p-0',
-        },
-        {
-          id: 'p-2',
-          title: 'Corrupt meta',
-          body: 'Still readable',
-          author: 'gamma',
-          hearth: null,
-          created_at: '2026-12-07T02:00:00Z',
-          reply_count: 0,
-          mentions: [],
-          succession_parent_id: null,
-        },
-      ],
-    })
-    expect(mapRelayPulseBoardPosts(null).ok).toBe(false)
   })
 })

@@ -41,12 +41,6 @@ let about asked ~otherwise decode json =
   let* value = decode json in
   if asked value then Ok value else Error otherwise
 
-(* What came with a page beside its rows. A page is shown without it when it
-   cannot be read. *)
-let with_meta decode decode_meta json =
-  let+ page = decode json in
-  (page, Result.to_option (decode_meta json))
-
 (* The reducer holds a reservation until this read is answered, also when the
    read raises. *)
 let failure_as_error read =
@@ -170,16 +164,11 @@ let chat_queue t ~timeout_sec ~keeper ~partial =
   read None [] None
 
 (* One arm per request, in the order of {!Cmd.get_request}. *)
-let answer t ~epoch ~path ~requested_at ~show ~show_meta (req : Cmd.get_request) : Msg.t =
+let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
   let timeout_sec = Cmd.timeout_sec_for_get req in
   let observed_at = Clock.Mono.now () in
   let read decode = Executor_http.fetch_and_decode_get ~timeout_sec t ~path ~decode in
   let reply reply : Msg.t = Http_reply { epoch; reply } in
-  let showing_meta ~reply:reply_of page =
-    let+ page, meta = page in
-    Option.iter (fun meta -> show_meta (reply (reply_of meta))) meta;
-    page
-  in
   match req with
   | Get_health -> Server_health_result { epoch; result = health t ~timeout_sec ~path ~epoch }
   | Get_auth_whoami -> reply (Reply_auth_whoami (whoami t ~timeout_sec ~path))
@@ -289,24 +278,12 @@ let answer t ~epoch ~path ~requested_at ~show ~show_meta (req : Cmd.get_request)
   | Get_candle_ledger _ ->
       let ledger = Result.bind (read Wire_candle.decode_candle_ledger_read) candle_ledger in
       reply (Reply_candle_ledger ledger)
-  | Get_board_feed { filter; _ } ->
-      let result =
-        read
-          (with_meta
-             (Wire_board.decode_board_feed ~observed_at)
-             Wire_board.decode_board_feed_meta)
-        |> showing_meta ~reply:(fun meta -> Reply_board_feed_meta { filter; meta })
-      in
+  | Get_board_feed { filter } ->
+      let result = read (Wire_board.decode_board_feed ~observed_at) in
       reply (Reply_board_feed { filter; result })
   | Get_board_hearths -> reply (Reply_board_hearths (read Wire_board.decode_board_hearths))
-  | Get_board_thread { post_id; _ } ->
-      let result =
-        read
-          (with_meta
-             (Wire_board.decode_board_thread ~observed_at)
-             Wire_board.decode_board_thread_meta)
-        |> showing_meta ~reply:(fun meta -> Reply_board_thread_meta meta)
-      in
+  | Get_board_thread { post_id } ->
+      let result = read (Wire_board.decode_board_thread ~observed_at) in
       reply (Reply_board_thread { post_id; result })
   | Get_wiki_index -> reply (Reply_wiki_index (read Wire_wiki.decode_wiki_index))
   | Get_wiki_page { page } ->

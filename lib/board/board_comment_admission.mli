@@ -8,8 +8,11 @@ type t = {
     an unregistered hearth still requires the observed policy-file absence. *)
 
 val validate_parent : reader:Board_access.reader -> post_id:string ->
-  audience:audience -> post -> (unit, board_error) result
-(** Preserve the boundary reader, closed-thread and Direct audience rules. *)
+  audience:audience -> find_post:(Post_id.t -> post option) -> post ->
+  (unit, board_error) result
+(** Preserve the boundary reader, closed-thread and Direct audience rules. The
+    refusal of a closed post names its successor only to a reader who may read
+    that post. *)
 
 val capture : store -> reader:Board_access.reader -> comment -> (t, board_error) result
 (** Caller holds persistence then state. Validate canonical latest parent/policy rows,

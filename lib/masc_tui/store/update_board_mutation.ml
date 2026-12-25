@@ -90,11 +90,10 @@ let refresh_feed (m : Model.t) =
   Cmd.Http_get
     { epoch = m.epoch;
       req = Cmd.Get_board_feed
-        { filter = Knowledge_board_store.board_filter m.knowledge;
-          limit = Some 50; offset = None } }
+        { filter = Knowledge_board_store.board_filter m.knowledge } }
 
 let refresh_thread ~post_id (m : Model.t) =
-  Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_board_thread { post_id; comment_limit = Some 100 } }
+  Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_board_thread { post_id } }
 
 let failed ~now ~context err m =
   let next, cmds =
@@ -131,8 +130,7 @@ let delete_post ~now ~post_id ~modal_submission_id result (m : Model.t) =
       in
       let knowledge =
         if Option.equal String.equal knowledge.active_thread_target (Some post_id) then
-          { knowledge with active_thread = Observed.absent; active_thread_target = None;
-                           board_thread_meta = None }
+          { knowledge with active_thread = Observed.absent; active_thread_target = None }
         else knowledge
       in
       let next =

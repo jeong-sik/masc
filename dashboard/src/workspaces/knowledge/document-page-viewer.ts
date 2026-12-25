@@ -60,7 +60,7 @@ import {
   closeDocumentPageViewer,
   openDocumentPageViewer,
 } from './document-page-viewer-state'
-import type { HwpEditorModalProps, HwpEditorOriginContext } from './hwp-editor-modal'
+import type { HwpEditorModalProps, PublishEditedCopy } from './hwp-editor-modal'
 import { describeHwpStudioUrlRejection, resolveSameOriginHwpStudioUrl } from './hwp-studio-config'
 import { ROUTE, entityPath } from '../../routes/paths'
 
@@ -340,7 +340,7 @@ export interface DocumentPreviewCardProps {
   readonly attachment: AttachmentRef
   readonly onOpenViewer?: (attachment: AttachmentRef) => void
   readonly onImportedDraft?: (result: Extract<DraftImportResult, { readonly status: 'imported' }>) => void
-  readonly originContext?: HwpEditorOriginContext
+  readonly publishEdited?: PublishEditedCopy
   readonly onHwpSaved?: (saved: AttachmentRef, caption: string) => void
   readonly hwpStudioUrl?: string
   readonly fetchImpl?: typeof fetch
@@ -370,7 +370,7 @@ export function DocumentPreviewCard({
   attachment,
   onOpenViewer,
   onImportedDraft,
-  originContext,
+  publishEdited,
   onHwpSaved,
   hwpStudioUrl,
   fetchImpl,
@@ -779,7 +779,7 @@ export function DocumentPreviewCard({
       ${hwpEditorOpen && HwpModalComp && isHwpEditable && resolvedHwpStudioUrl && html`
         <${HwpModalComp}
           attachment=${attachment}
-          originContext=${originContext}
+          publishEdited=${publishEdited}
           onSaved=${onHwpSaved}
           studioUrl=${resolvedHwpStudioUrl}
           fetchImpl=${fetchImpl}

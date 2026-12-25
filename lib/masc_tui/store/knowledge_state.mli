@@ -223,8 +223,6 @@ type doc_tabs = {
 type t = {
   active_tab : Nav.knowledge_tab;
   board : Wire_board.board_feed Observed.t;
-  board_feed_meta : Wire_board.board_feed_meta option;
-  board_thread_meta : Wire_board.board_thread_meta option;
   board_hearths : Wire_board.board_hearth_entry list Observed.t;
   board_signal_only : bool;
   board_sort_by : Wire_board.board_sort;

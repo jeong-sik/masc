@@ -1,13 +1,10 @@
-(* TUI read model for GraphQL [Query.boardPosts].
+(* TUI read model for GraphQL [Query.boardPosts] and [Query.boardPost].
 
    Source of truth for the fields TUI selects from [schema.graphql].
    Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
-   regenerate [board_posts_graphql_query.ml] and
-   [board_posts_graphql_query.mli].
+   regenerate the query modules beside it.
 
-   [query_variables] are the arguments of [Query.boardPosts]: [sortBy],
-   [signalOnly], and [excludeSystem] are required; [hearth], [limit], and
-   [offset] are nullable and omitted from the variables JSON when [None].
+   Both reads select a post through the fragment [board_post].
 
    Do NOT attach an [adapter.ocaml] to union types here:
    [Planning_graphql_normalize] rewrites GraphQL union objects
@@ -74,7 +71,6 @@ type board_audience = [
 
 type board_post_close_state = {
   closed_by <json name="closedBy"> : string;
-  successor_id <json name="successorId"> : string nullable;
 }
 
 type board_flair = {
@@ -88,7 +84,7 @@ type board_reaction_summary = {
   count : int;
 }
 
-type board_attachment = {
+type board_attachment <graphql fragment="Attachment"> = {
   attachment_id <json name="attachmentId"> : string;
   sha256 : string;
   url : string;
@@ -102,7 +98,46 @@ type board_attachment = {
   retention : string;
 }
 
-type board_post = {
+type board_attachment_unavailable = {
+  attachment_id <json name="attachmentId"> : string;
+  detail : string;
+}
+
+type board_attachment_result = [
+  | Attachment <json name="Attachment"> of board_attachment
+  | AttachmentUnavailable <json name="AttachmentUnavailable"> of board_attachment_unavailable
+] <ocaml repr="classic">
+
+type board_post_media_kind = [
+  | Post_image <json name="IMAGE">
+  | Post_video <json name="VIDEO">
+  | Post_youtube <json name="YOUTUBE">
+  | Post_external_link <json name="EXTERNAL_LINK">
+  | Post_file <json name="FILE">
+  | Post_audio <json name="AUDIO">
+  | Post_score <json name="SCORE">
+  | Post_midi <json name="MIDI">
+] <ocaml repr="classic">
+
+type board_post_media_artifact = {
+  kind : board_post_media_kind;
+  name : string nullable;
+  sha256 : string;
+  bytes : int;
+}
+
+type board_post_media_url = {
+  kind : board_post_media_kind;
+  name : string nullable;
+  url : string;
+}
+
+type board_post_media = [
+  | BoardPostMediaArtifact <json name="BoardPostMediaArtifact"> of board_post_media_artifact
+  | BoardPostMediaUrl <json name="BoardPostMediaUrl"> of board_post_media_url
+] <ocaml repr="classic">
+
+type board_post <graphql fragment="BoardPost"> = {
   post_id <json name="postId"> : string;
   author : string;
   author_karma <json name="authorKarma"> : int;
@@ -111,7 +146,6 @@ type board_post = {
   post_kind <json name="postKind"> : board_post_kind;
   visibility : board_visibility;
   audience : board_audience nullable;
-  is_signal <json name="isSignal"> : bool;
   hearth : string nullable;
   pinned : bool;
   votes : int;
@@ -120,32 +154,105 @@ type board_post = {
   updated_at <json name="updatedAt"> : float;
   closed : board_post_close_state nullable;
   flair : board_flair nullable;
-  reactions : board_reaction_summary list;
-  attachments : board_attachment list;
-  meta_json <json name="metaJson"> : string nullable;
-  succession_chain_root_id <json name="successionChainRootId"> : string nullable;
-  chain_depth <json name="chainDepth"> : int;
+  reactions : board_reaction_summary list nullable;
+  attachments : board_attachment_result list;
+  media : board_post_media list;
 }
 
-type board_posts_page = {
-  posts : board_post list;
-  count : int;
-  has_more <json name="hasMore"> : bool;
-  sort_by <json name="sortBy"> : board_sort_order;
-  signal_only <json name="signalOnly"> : bool;
-  filtered_out_count <json name="filteredOutCount"> : int;
-  signal_scan_truncated <json name="signalScanTruncated"> : bool;
+(* A post that gave way to a later one is listed under that one. *)
+type board_post_line = {
+  latest <json name="..."> : board_post;
+  predecessors : board_post list;
+} <json adapter.ocaml="Graphql_spread">
+
+type board_post_edge = {
+  node : board_post_line;
+}
+
+type page_info = {
+  has_next_page <json name="hasNextPage"> : bool;
+}
+
+type board_source = [
+  | Source_posts <json name="POSTS">
+  | Source_comments <json name="COMMENTS">
+  | Source_votes <json name="VOTES">
+  | Source_reactions <json name="REACTIONS">
+] <ocaml repr="classic">
+
+type board_post_connection = {
+  edges : board_post_edge list;
+  page_info <json name="pageInfo"> : page_info;
+  unreadable_sources <json name="unreadableSources"> : board_source list;
 }
 
 type query_variables = {
+  first : int;
   sort_by <json name="sortBy"> : board_sort_order;
   hearth : string nullable;
-  signal_only <json name="signalOnly"> : bool;
   exclude_system <json name="excludeSystem"> : bool;
-  limit : int nullable;
-  offset : int nullable;
 }
 
 type query_root = {
-  board_posts <json name="boardPosts"> : board_posts_page;
+  board_posts <json name="boardPosts"> <graphql args="excludeSuperseded: true"> : board_post_connection;
+}
+
+type board_comment_reference = {
+  comment_id <json name="commentId"> : string;
+}
+
+type board_comment = {
+  comment_id <json name="commentId"> : string;
+  parent : board_comment_reference nullable;
+  author : string;
+  content : string;
+  audience : board_audience nullable;
+  created_at <json name="createdAt"> : float;
+  votes : int;
+  attachments : board_attachment_result list;
+}
+
+type board_comment_edge = {
+  node : board_comment;
+}
+
+type board_comment_connection = {
+  edges : board_comment_edge list;
+}
+
+type board_post_reference = {
+  post_id <json name="postId"> : string;
+}
+
+type board_later_post = {
+  title : string;
+}
+
+type board_thread = {
+  post <json name="..."> : board_post;
+  predecessors : board_post_reference list;
+  successor : board_later_post nullable;
+  comments <graphql args="last: 100"> : board_comment_connection;
+} <json adapter.ocaml="Graphql_spread">
+
+type board_post_not_found = {
+  post_id <json name="postId"> : string;
+}
+
+type board_post_unavailable = {
+  detail : string;
+}
+
+type board_post_result = [
+  | BoardPost <json name="BoardPost"> of board_thread
+  | BoardPostNotFound <json name="BoardPostNotFound"> of board_post_not_found
+  | BoardPostUnavailable <json name="BoardPostUnavailable"> of board_post_unavailable
+] <ocaml repr="classic">
+
+type board_post_query_variables = {
+  id : string;
+}
+
+type board_post_query_root = {
+  board_post <json name="boardPost"> : board_post_result;
 }

@@ -139,9 +139,6 @@ let try_mcp_validation_block ~is_mcp_transport ~request_authority ~request ~prot
   else false
 ;;
 
-(* Board reads/reactions are owned by the typed route table: exact routes win
-   over the board prefix route, and the prefix route resolves the
-   bearer-bound reaction actor itself. *)
 let dispatch_route ~router ~request reqd =
   match request.Httpun.Request.meth with
   | `OPTIONS -> Server_routes_http_runtime.options_handler request reqd

@@ -70,7 +70,7 @@ export async function refreshNotifications(
     // the previous one and would read as a flood of additions and removals.
     if (epoch !== sessionEpoch.peek()) return
     const seeds: ShellNotificationSeed[] = []
-    if (board !== null) seeds.push(...differ.ingestBoard(board, observedAt))
+    if (board !== null) seeds.push(...differ.ingestBoard(board.posts, observedAt, board.countsReplies))
     if (tasks !== null) seeds.push(...differ.ingestTasks(tasks, observedAt))
     if (asks !== null) {
       const settled = differ.ingestOpenAsks(asks)

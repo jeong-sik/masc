@@ -1,0 +1,185 @@
+/** An open post: what it says, what can be done with it, and its comments. */
+
+import { useRef, useState } from 'react'
+import { graphql, useFragment, usePreloadedQuery, type PreloadedQuery } from 'react-relay'
+import type { BoardPostHead_post$key } from '../../../__generated__/BoardPostHead_post.graphql'
+import type { BoardPostQuery, BoardPostQuery$data, BoardPostQuery$variables } from '../../../__generated__/BoardPostQuery.graphql'
+import type { BoardPost_post$key } from '../../../__generated__/BoardPost_post.graphql'
+import type { BoardComments_focus$key } from '../../../__generated__/BoardComments_focus.graphql'
+import { AttachmentNodes } from '../../../components/attachments/attachment-nodes'
+import { BoardTypedMediaList } from '../../../components/attachments/board-typed-media'
+import { MarkdownContent } from '../../../components/common/markdown-renderer'
+import { authSession, canManageWorkspaceContent, canWriteWorkspaceContent } from '../../../core/auth'
+import type { LiveQuery } from '../../../core/relay-live-query'
+import { html } from '../../../lib/html'
+import { useWriteComment, type WriteComment } from './board-comment-write'
+import { BoardComments } from './board-comments'
+import { BOARD_COMMENT_PAGE } from './board-filters'
+import { BoardPostChain, type BoardPostInChain } from './board-post-chain'
+import { BoardPostHead } from './board-post-head'
+import { BoardPostDeletion, BoardPostModeration } from './board-post-moderation'
+import { BoardReactions } from './board-reactions'
+import { BoardVotes } from './board-votes'
+
+export const boardPostQuery = graphql`
+  query BoardPostQuery($postId: String!, $commentId: String!, $linked: Boolean!, $count: Int!) {
+    boardPost(id: $postId) {
+      __typename
+      ... on BoardPost {
+        ...BoardPost_post @arguments(count: $count) @alias(as: "post")
+        comment(id: $commentId) @include(if: $linked) {
+          ...BoardComments_focus
+        }
+      }
+      ... on BoardPostNotFound {
+        postId
+      }
+      ... on BoardPostUnavailable {
+        detail
+      }
+    }
+  }
+`
+
+const postFragment = graphql`
+  fragment BoardPost_post on BoardPost @argumentDefinitions(count: { type: "Int!" }) {
+    id
+    body
+    attachments {
+      ...AttachmentNodes_attachments
+    }
+    media {
+      ...BoardTypedMedia_media
+    }
+    ...BoardComments_post @arguments(count: $count)
+    ...BoardPostChain_post
+    ...BoardPostHead_post
+    ...BoardPostModeration_post
+    ...BoardReactions_entry
+    ...BoardVotes_entry
+  }
+`
+
+export interface OpenPost {
+  readonly postId: string
+  /** The comment to stand at: one a link points at, or one just written. */
+  readonly commentId: string | null
+  /** What a list already knows of the post. It stands in the pane until the post has been read. */
+  readonly head: BoardPostHead_post$key | null
+}
+
+export function boardPostQuestion({ postId, commentId }: OpenPost): BoardPostQuery$variables {
+  return { postId, commentId: commentId ?? '', linked: commentId !== null, count: BOARD_COMMENT_PAGE }
+}
+
+/** A post that cannot be read now is a read that failed: the post on the screen, and what is typed under it, stay. */
+export function boardPostRefusal({ boardPost }: BoardPostQuery$data): string | null {
+  return boardPost.__typename === 'BoardPostUnavailable' ? boardPost.detail : null
+}
+
+interface BoardPostProps {
+  readonly live: LiveQuery<BoardPostQuery>
+  /** The lists a deleted post leaves. */
+  readonly connections: readonly string[]
+  readonly onOpen: (post: BoardPostInChain) => void
+  readonly onWritten: (commentId: string) => void
+  readonly onGone: () => void
+}
+
+function BoardPost(props: BoardPostProps & {
+  readonly post: BoardPost_post$key
+  readonly focus: BoardComments_focus$key | null
+}) {
+  const post = useFragment(postFragment, props.post)
+  const session = authSession.value
+  const canWrite = canWriteWorkspaceContent(session)
+  const canManage = canManageWorkspaceContent(session)
+  const add = useWriteComment(post.id)
+  const write: WriteComment = async (comment) => {
+    const commentId = await add(comment)
+    props.onWritten(commentId)
+    return commentId
+  }
+  const [asking, setAsking] = useState(false)
+  const askButton = useRef<HTMLButtonElement>(null)
+  return html`
+    <${BoardPostHead} post=${post}>
+      <div className="kn-actions">
+        <${BoardVotes} entry=${post} canVote=${canWrite} />
+        ${canManage && html`
+          <${BoardPostModeration} post=${post} asking=${asking} askButton=${askButton} onAsk=${() => setAsking(true)} />
+        `}
+      </div>
+    <//>
+    ${canManage && asking && html`
+      <${BoardPostDeletion}
+        post=${post}
+        connections=${props.connections}
+        onGone=${props.onGone}
+        onCancel=${() => {
+          setAsking(false)
+          askButton.current?.focus()
+        }}
+      />
+    `}
+    <${BoardPostChain} post=${post} onOpen=${props.onOpen} />
+    <article>
+      <${MarkdownContent} text=${post.body} document />
+      <${AttachmentNodes}
+        attachments=${post.attachments}
+        publish=${canWrite ? (file: string, caption: string) => write({ content: caption, parentId: null, attachmentIds: [file] }) : undefined}
+      />
+      <${BoardTypedMediaList} media=${post.media} />
+    </article>
+    <${BoardReactions} entry=${post} canReact=${canWrite} />
+    <${BoardComments}
+      post=${post}
+      focus=${props.focus}
+      live=${props.live}
+      canWrite=${canWrite}
+      write=${write}
+    />
+  `
+}
+
+function BoardPostAnswer(props: BoardPostProps & { readonly queryRef: PreloadedQuery<BoardPostQuery> }) {
+  const { boardPost } = usePreloadedQuery<BoardPostQuery>(boardPostQuery, props.queryRef)
+  switch (boardPost.__typename) {
+    case 'BoardPost':
+      return html`
+        ${boardPost.comment === null && html`
+          <div className="kn-notice kn-notice--info" role="status">링크한 댓글을 찾지 못했습니다.</div>
+        `}
+        ${boardPost.post && html`<${BoardPost} ...${props} post=${boardPost.post} focus=${boardPost.comment ?? null} />`}
+      `
+    case 'BoardPostNotFound':
+      return html`<span className="dtable-absent" role="status">게시글을 찾지 못했습니다.</span>`
+    // `boardPostRefusal` keeps this answer out of the store.
+    case 'BoardPostUnavailable':
+      return null
+    default: {
+      const unnamed: '%other' = boardPost.__typename
+      void unnamed
+      return html`<div className="kn-notice kn-notice--err" role="alert">게시글 조회 실패: 이 화면이 모르는 답입니다. 화면을 새로고침하세요.</div>`
+    }
+  }
+}
+
+export function BoardPostPane(props: BoardPostProps & { readonly open: OpenPost }) {
+  const { live, open } = props
+  const { failure, queryRef, waiting } = live
+  return html`
+    <div className="kn-detail-pad">
+      ${failure && html`
+        <div className="kn-notice kn-notice--err" role="alert">
+          게시글 조회 실패: ${failure.message}
+          <button type="button" className="btn-ghost kn-btn-ml" onClick=${() => void live.reread('press')}>다시 시도</button>
+        </div>
+      `}
+      ${queryRef && !waiting ? html`<${BoardPostAnswer} key=${open.postId} ...${props} queryRef=${queryRef} />` : html`
+        ${open.head && html`<${BoardPostHead} post=${open.head} />`}
+        ${waiting && html`<span className="dtable-absent">게시글 불러오는 중…</span>`}
+      `}
+    </div>
+  `
+}

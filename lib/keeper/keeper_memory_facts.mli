@@ -41,7 +41,4 @@ val read : config:Workspace.config -> keeper:string -> t
 (** Reads the stores, the retrieval sidecar, the commit journal and the
     decision log in one pool job. Nothing it computes is stored. *)
 
-val dashboard_surface : string
-(** The route an answer names as its own. *)
-
 val to_json : t -> Yojson.Safe.t

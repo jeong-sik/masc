@@ -214,7 +214,6 @@ let worker_row ~seq ~level ~message details : Log.Ring.entry =
   ; details
   ; category = None
   ; diagnostic_kind = None
-  ; diagnostic_recorded = true
   }
 
 let for_installation id = `Assoc [ "installation_id", `String id; "stream", `String "stderr" ]

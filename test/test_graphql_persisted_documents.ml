@@ -31,15 +31,15 @@ let test_a_file_in_form_is_taken () =
   let documents = documents_of good_file in
   Alcotest.(check int) "both entries" 2 (Documents.count documents);
   Alcotest.(check string) "the bundle hash is the SHA-256 of the bytes" (sha256_hex good_file)
-    (Documents.bundle_hash documents)
+    (Agent_core_sha256.to_hex (Documents.bundle_hash documents))
 
 let test_one_entry_out_of_form_refuses_the_file () =
-  let wrong = sha256_hex "something else" in
+  let wrong = Agent_core_sha256.digest_string "something else" in
   let refusal = Alcotest.testable
       (fun fmt reason -> Format.pp_print_string fmt (Documents.refusal_to_string reason)) ( = ) in
   Alcotest.check refusal "the recorded key and the digest of the text"
-    (Documents.Digest_mismatch { hash = wrong; digest = sha256_hex other })
-    (refusal_of (file_of [ (sha256_hex probe, probe); (wrong, other) ]));
+    (Documents.Digest_mismatch { hash = wrong; digest = Agent_core_sha256.digest_string other })
+    (refusal_of (file_of [ (sha256_hex probe, probe); (Agent_core_sha256.to_hex wrong, other) ]));
   let refused label bytes =
     match Documents.of_file bytes with
     | Ok _ -> Alcotest.failf "%s: taken" label
@@ -79,7 +79,7 @@ let test_the_committed_file_is_taken () =
   let bytes = In_channel.with_open_bin "../dashboard/src/__generated__/persisted-documents.json"
       In_channel.input_all in
   let documents = documents_of bytes in
-  let version = Documents.bundle_hash documents in
+  let version = Agent_core_sha256.to_hex (Documents.bundle_hash documents) in
   let entries = Yojson.Safe.from_string bytes |> Yojson.Safe.Util.to_assoc in
   Alcotest.(check int) "all entries loaded" (List.length entries) (Documents.count documents);
   List.iter (fun (hash, value) ->

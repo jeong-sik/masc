@@ -20,9 +20,9 @@ type refusal =
   | Not_an_object
   | Hash_out_of_form of string
       (** A key that is not 64 lowercase hex digits, cut to 64 bytes. *)
-  | Duplicate_hash of string
-  | Text_not_a_string of string  (** The key whose value is not a string. *)
-  | Digest_mismatch of { hash : string; digest : string }
+  | Duplicate_hash of Agent_core_sha256.t
+  | Text_not_a_string of Agent_core_sha256.t  (** The key whose value is not a string. *)
+  | Digest_mismatch of { hash : Agent_core_sha256.t; digest : Agent_core_sha256.t }
       (** The SHA-256 of the entry's text is [digest], not its key. *)
 
 val of_file : string -> (t, refusal) result
@@ -30,13 +30,13 @@ val of_file : string -> (t, refusal) result
 
 val refusal_to_string : refusal -> string
 
-val bundle_hash : t -> string
-(** The SHA-256 of the file's bytes, in lowercase hex: the version the
+val bundle_hash : t -> Agent_core_sha256.t
+(** The SHA-256 of the file's bytes. In lowercase hex it is the version the
     Dashboard built from the same bytes puts in its document ids. *)
 
 val count : t -> int
 
-val entries : t -> (string * string) list
+val entries : t -> (Agent_core_sha256.t * string) list
 (** Each hash and its text, in hash order. *)
 
 val app_name : string

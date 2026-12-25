@@ -87,7 +87,7 @@ let log_startup () =
       Log.Dashboard.info "graphql documents: %d from %s, bundle %s"
         (Graphql_persisted_documents.count documents)
         file_name
-        (Graphql_persisted_documents.bundle_hash documents)
+        (Agent_core_sha256.to_hex (Graphql_persisted_documents.bundle_hash documents))
   | Error (Unreadable _ as unavailable) ->
       Log.Dashboard.warn "graphql documents: no document id is answered: %s"
         (unavailable_to_string unavailable)

@@ -432,10 +432,11 @@ let hive_app_bundle () =
   | Ok documents ->
     Ok
       { Graphql_hive_app_deployer.app_version =
-          Graphql_persisted_documents.bundle_hash documents
+          Agent_core_sha256.to_hex (Graphql_persisted_documents.bundle_hash documents)
       ; documents =
           List.map
-            (fun (hash, body) -> { Graphql_hive_app_deployment.hash; body })
+            (fun (hash, body) ->
+              { Graphql_hive_app_deployment.hash = Agent_core_sha256.to_hex hash; body })
             (Graphql_persisted_documents.entries documents)
       }
 ;;

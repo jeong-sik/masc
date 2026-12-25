@@ -9,4 +9,4 @@
  (wrapped false)
  (flags
   (:standard -w +4))
- (libraries digestif yojson))
+ (libraries masc.agent_core.digest yojson))

@@ -705,7 +705,7 @@ sequenceDiagram
 `bin/masc_server_shutdown.ml`(1~3, 6)과 `bin/masc_server_process.ml`(4, 5)에서 구현:
 
 1. `notifications/shutdown` SSE broadcast -> 200ms 대기
-2. `Shutdown_hooks.run_all()` 실행 (orchestrator 취소, SSE 닫기 등). Lane Add-on 떼어 내기와, 켜져 있으면 Hive 사용량 보고의 마지막 전송을 나란히 한다. 각각 `cleanup_timeout_sec` 까지 기다린다. Keeper 멈추기만 이 시간을 넘겨도 끝까지 한다
+2. `Shutdown_hooks.run_all` 실행. Keeper 를 먼저 멈추고, 여기에는 `cleanup_timeout_sec` 를 걸지 않는다. 다 멈춘 뒤 SSE 닫기와 등록된 정리(남은 기록 저장 등)를 `cleanup_timeout_sec` 안에서 한다. Keeper 가 늦게 멈춰 `force_timeout_sec` 까지 남은 시간이 적으면, 거기서 Board 저장에 쓸 2초를 뺀 만큼만 정리한다. Lane Add-on 떼어 내기와, 켜져 있으면 Hive 사용량 보고의 마지막 전송은 처음부터 나란히 하고 각각 `cleanup_timeout_sec` 까지 기다린다
 3. `Board_dispatch.flush()` (dirty 데이터 저장)
 4. `close_all_sse_connections()`
 5. `Graceful_shutdown` 예외로 switch 를 끝내 남은 background fiber 를 취소한다

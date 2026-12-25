@@ -268,7 +268,7 @@ let run_cmd cli_base_path =
              "shutdown: board flush failed: %s"
              (Printexc.to_string exn));
         (try
-           Eio.Time.with_timeout_exn clock 10.0 (fun () -> Shutdown_hooks.run_all ())
+           Shutdown_hooks.run_all ~clock ~cleanup_timeout_s:(fun () -> 10.0)
          with
          | Eio.Time.Timeout ->
            Log.Misc.warn "shutdown: hooks timed out after 10.0s"

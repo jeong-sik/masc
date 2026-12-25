@@ -57,22 +57,26 @@ type run =
 let elapsed_since started_at = Unix.gettimeofday () -. started_at
 let active_connections = Server_mcp_transport_http_conn.active_session_count
 
-(* One part of a phase. A part that fails or takes longer than [timeout_s] is
-   logged, and the shutdown goes on without it. *)
-let bounded run ~clock ~timeout_s ~part ~when_cut action =
+(* One part of a phase. A part that fails, or that a timeout has cut with
+   [Eio.Time.Timeout], is logged, and the shutdown goes on without it. *)
+let logged run ~part ~when_cut action =
   let started_at = Unix.gettimeofday () in
-  match Eio.Time.with_timeout_exn clock timeout_s action with
+  match action () with
   | () ->
     Log.Server.info "[Shutdown] Phase %s: done (%.2fs, total=%.1fs) [active conn: %d]"
       part (elapsed_since started_at) (elapsed_since run.started_at)
       (active_connections ())
   | exception Eio.Time.Timeout ->
     Log.Server.warn "[Shutdown] Phase %s: timeout after %.1fs; %s (total=%.1fs)"
-      part timeout_s when_cut (elapsed_since run.started_at)
+      part (elapsed_since started_at) when_cut (elapsed_since run.started_at)
   | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
   | exception exn ->
     Log.Server.warn "[Shutdown] Phase %s: failed after %.2fs: %s"
       part (elapsed_since started_at) (Printexc.to_string exn)
+
+let bounded run ~clock ~timeout_s ~part ~when_cut action =
+  logged run ~part ~when_cut (fun () ->
+    Eio.Time.with_timeout_exn clock timeout_s action)
 
 let notify_clients run ~clock =
   let started_at = Unix.gettimeofday () in
@@ -108,15 +112,26 @@ let notify_clients run ~clock =
     (active_connections ());
   Eio.Time.sleep clock run.config.notify_delay_s
 
-(* Native Lane Add-on instances are detached beside the hooks, under the same
-   timeout, by the binary that wrote their cleanup descriptors. There is no
-   room after the Board flush: the switch cancel that follows takes seconds
-   more before the process deadline is disarmed. A detach the timeout cuts
-   short leaves its binding for the next server. The last Hive usage report
-   goes out beside them too, while the connection pool's switch is alive. *)
+(* The time for the cleanup that follows the Keeper stop. What a slow stop has
+   left before the process deadline goes to the Board flush first. *)
+let cleanup_timeout_s run =
+  run.config.force_timeout_s -. elapsed_since run.started_at -. board_flush_timeout_s
+  |> Float.min run.config.cleanup_timeout_s
+  |> Float.max 0.
+
+(* The hooks stop the Keeper owners first, and the cleanup timeout starts for
+   the hooks after that stop. Native Lane Add-on instances are detached beside
+   the hooks, under the configured timeout from the start of the phase, by the
+   binary that wrote their cleanup descriptors. There is no room after the Board
+   flush: the switch cancel that follows takes seconds more before the process
+   deadline is disarmed. A detach the timeout cuts short leaves its binding for
+   the next server. The last Hive usage report goes out beside them too, while
+   the connection pool's switch is alive. *)
 let run_hooks run ~clock =
   let timeout_s = run.config.cleanup_timeout_s in
-  Log.Server.info "[Shutdown] Phase 2/4 HOOKS: starting (timeout=%.1fs)" timeout_s;
+  Log.Server.info
+    "[Shutdown] Phase 2/4 HOOKS: starting (Keeper stop first, cleanup timeout=%.1fs)"
+    timeout_s;
   let part name ~when_cut action () =
     bounded run ~clock ~timeout_s ~part:("2/4 " ^ name) ~when_cut action
   in
@@ -126,7 +141,10 @@ let run_hooks run ~clock =
     |> Option.to_list
   in
   Eio.Fiber.all
-    (part "HOOKS" ~when_cut:"proceeding" Masc.Shutdown_hooks.run_all
+    ((fun () ->
+        logged run ~part:"2/4 HOOKS" ~when_cut:"proceeding" (fun () ->
+          Masc.Shutdown_hooks.run_all ~clock
+            ~cleanup_timeout_s:(fun () -> cleanup_timeout_s run)))
      :: part "LANE" ~when_cut:"the next server recovers what is left"
           Masc.Shutdown_hooks.run_lane_addon_shutdown
      :: hive_usage)

@@ -3,7 +3,7 @@ rfc: "a-keeper-shows-its-state-on-the-slack-home-tab"
 title: "Keeper 의 상태(대기·작업 중·오프라인)를 Slack 앱 홈 탭에 보인다"
 status: Draft
 created: 2026-12-17
-updated: 2026-12-17
+updated: 2026-12-24
 author: claude
 related: ["a-keeper-uses-slack-to-the-full", "a-keeper-answers-slack-with-rich-blocks-and-files", "a-keeper-has-its-own-slack-app"]
 ---
@@ -80,7 +80,7 @@ Slack 에서 Keeper 에게 말을 걸어도 지금 받을 수 있는 상태인�
 3. **게시 실패**: 권한 없음, Slack 한도, 토큰 폐기, 홈 탭 꺼짐, 네트워크 오류는 로그만 남기고 마지막으로 성공한 화면은 바꾸지 않는다. 다음 `app_home_opened` 때 해당 사용자에게 다시 그린다. 성공한 적이 없거나 Slack 쪽에 아무 화면도 없으면 그 상태를 그대로 둔다.
 4. **종료 순서와 마감**: 오프라인 게시는 종료 2단계(HOOKS)에서 Keeper 정지와 **나란히** 도는 셋째 갈래다. 둘째 갈래인 Lane Add-on 분리(`Shutdown_hooks.run_lane_addon_shutdown`)가 이미 같은 모양이다(`bin/main_eio.ml`).
    - **마감은 `cleanup_timeout_s` 를 같이 쓴다**(기본 3초). 새 값을 만들지 않는다. 종료 때 게시에 쓰는 시간은 모든 앱과 사용자를 합쳐 이 값을 넘지 않는다.
-   - **전체 시간은 지금과 같다.** 알림 0.2초 + 2단계 3초 + Board 저장 2초 = 5.2초다. switch 취소에 남는 시간은 감시 시한(`force_timeout_s`, 10초)까지 4.8초로 바뀌지 않는다.
+   - **전체 시간은 지금과 같다.** 알림 0.2초 + Keeper 정지 + 정리 최대 3초 + Board 저장 최대 2초다. 게시는 2단계가 시작할 때부터 나란히 돌아서 이 합을 늘리지 않는다. switch 취소에 남는 시간은 감시 시한(`force_timeout_s`, 10초)까지 4.8초이고, Keeper 정지에 걸린 시간만큼 줄어든다. 정지가 4.8초를 넘으면 정리를 줄여 Board 저장의 2초를 남긴다.
    - **Keeper 정지를 기다리지 않는다.** 정지는 `Cancel.protect` 안이라 3초를 넘길 수 있다. 등록 hook(`Shutdown.register`)으로 두면 정지 뒤에 돌아 한 건도 게시하지 못할 수 있다.
    - **단계는 게시를 마감까지만 기다린다.** 게시 fiber 는 서버 switch 에 띄우고, 2단계는 그 완료를 `cleanup_timeout_s` 까지만 기다린다. 마감이 지나면 게시를 취소하고 Board 저장으로 넘어간다. 새 연결의 DNS 조회(`getaddrinfo`)는 Eio 가 별도 스레드에서 돌려 취소하지 못하기 때문이다. 같은 fiber 에서 기다리면 멈춘 조회 하나가 Board 저장을 막는다.
    - **남는 한계**: 멈춘 DNS 조회는 마지막 switch 취소를 붙잡고, 감시 시한이 exit 124 로 끝낼 수 있다. 그때도 Board 저장은 이미 끝나 있다.
@@ -115,7 +115,7 @@ Slack 에서 Keeper 에게 말을 걸어도 지금 받을 수 있는 상태인�
 | P0 | 점 색 실측. 연습 앱의 `always_online` 을 `false` 로 바꾸고 연결한 뒤 점 색을 본다. `users.setPresence` 를 봇 토큰으로 한 번 부른다. 홈 탭에 `alert` 와 날짜 문법을 한 번 게시한다 | 결과를 §6 표에 적는다. 점이 연결을 따르면 `always_online: false` 만 권한다 |
 | P1 | 투영 함수(순수). 종료 여부와 관측(`presence`·큐·`Unavailable`)을 받아 보이는 상태를 돌려준다. 홈 탭 블록을 만든다 | 상태 5개 모두와 `blocks` 100개 이하를 시험한다. 다섯 화면 모두에 날짜가 든 갱신 시각이 있다. 종료 중이면 관측이 무엇이든 오프라인이다 |
 | P2 | `Slack_rest_client.views_publish` 와 `app_home_opened` 처리 | `tab = "home"` 일 때만 상태를 그리고, `messages` 에서는 호출하지 않는다. 권한 없음·rate limit·네트워크 거절·Slack HTTP 연결·응답 대기 시간 초과에서 마지막 성공 화면이 유지되고, 다음 열기 때만 다시 그린다 |
-| P3 | 정상 종료 때 오프라인 화면 | 서버를 내리면 홈 탭에 「오프라인」과 갱신 시각이 남는다. Keeper 정지가 3초를 넘겨도 게시가 나간다. Slack 이나 DNS 가 답하지 않아도 Board 저장이 `cleanup_timeout_s` 뒤에 시작한다. Keeper 정지가 오래 걸리거나 Slack 이 답하지 않아도 종료가 감시 시한 안에 끝난다. 마감 안에 그린 사람 수를 §6 에 적는다 |
+| P3 | 정상 종료 때 오프라인 화면 | 서버를 내리면 홈 탭에 「오프라인」과 갱신 시각이 남는다. Keeper 정지가 3초를 넘겨도 게시가 나간다. Slack 이나 DNS 가 답하지 않아도 Board 저장은 늦어도 Keeper 정지가 끝나고 `cleanup_timeout_s` 가 지나면 시작한다. Keeper 정지가 오래 걸리거나 Slack 이 답하지 않아도 종료가 감시 시한 안에 끝난다. 마감 안에 그린 사람 수를 §6 에 적는다 |
 | P4 | 「masc 에서 활동 보기」 버튼 | 운영자에게만 보인다. 공개 주소가 없으면 없다. 대시보드 라우트 시험이 이 주소가 해당 Keeper 의 Slack 활동 보기를 여는지, 서버와 대시보드가 같은 경로 정의를 쓰는지 본다 |
 
 P1·P2 는 P0 결과와 무관하게 간다. P0 가 점 색 길을 열면 그것은 더하는 것이고, 막으면 홈 탭이 유일한 길이다.

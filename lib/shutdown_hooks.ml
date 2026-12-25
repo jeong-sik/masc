@@ -20,7 +20,7 @@ let register_sse_cleanup (f : unit -> int * int) =
 ;;
 
 (** Registered Lane Add-on native detach — WORM Atomic. The HTTP server runs
-    it alongside [run_all] under the same cleanup timeout. *)
+    it alongside [run_all] under the cleanup timeout. *)
 let lane_addon_shutdown_ref : (unit -> unit) option Atomic.t = Atomic.make None
 
 let register_lane_addon_shutdown (f : unit -> unit) =
@@ -40,14 +40,11 @@ let hive_usage_send_ref : (unit -> unit) option Atomic.t = Atomic.make None
 let register_hive_usage_send (f : unit -> unit) = Atomic.set hive_usage_send_ref (Some f)
 let hive_usage_send () = Atomic.get hive_usage_send_ref
 
-(** Call all registered shutdown hooks with per-hook timing. *)
-let run_all () =
-  let t0 = Unix.gettimeofday () in
-  (* The phase timeout must not release the server switch while a child is
-     still publishing its terminal receipt through its Owner. Protect the
-     whole mandatory prefix, including the log before stop admission. The
-     process watchdog still bounds a stuck drain; an expired cleanup phase
-     continues after the original settlement attempt finishes. *)
+(* Neither a timeout nor a cancellation may release the server switch while a
+   child is still publishing its terminal receipt through its Owner. Protect
+   the whole stop, including the log before stop admission. The process
+   watchdog still bounds a stuck drain. *)
+let stop_keeper_owners () =
   Eio.Cancel.protect (fun () ->
     match Atomic.get keeper_shutdown_ref with
     | Some cancel ->
@@ -57,7 +54,10 @@ let run_all () =
       Log.Server.info
         "[Shutdown] Keeper owners stopped (%.2fs)"
         (Unix.gettimeofday () -. t_start)
-    | None -> Log.Server.info "[Shutdown] no Keeper shutdown registered, skipping");
+    | None -> Log.Server.info "[Shutdown] no Keeper shutdown registered, skipping")
+;;
+
+let clean_up () =
   (* Close all SSE clients *)
   let t_sse = Unix.gettimeofday () in
   let sse_count, remaining_sse =
@@ -183,6 +183,13 @@ let run_all () =
       !inspected
       !removed
       !bytes_freed
-      (Monotonic_deadline.elapsed_seconds tmp_clock);
+      (Monotonic_deadline.elapsed_seconds tmp_clock)
+;;
+
+(** Call all registered shutdown hooks with per-hook timing. *)
+let run_all ~clock ~cleanup_timeout_s =
+  let t0 = Unix.gettimeofday () in
+  stop_keeper_owners ();
+  Eio.Time.with_timeout_exn clock (cleanup_timeout_s ()) clean_up;
   Log.Server.info "[Shutdown] hooks total: %.2fs" (Unix.gettimeofday () -. t0)
 ;;

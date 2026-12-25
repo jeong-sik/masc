@@ -52,7 +52,7 @@ let provider_reached_of_observation = function
     dispatch condition at all, so a turn that never reached a provider still
     reported a retry (#37108). Comparing the lane against the turn's routed
     [~runtime_id] instead reads false on the direct path, where
-    [Keeper_turn.resolve_direct_turn_runtime_id] answers with an official
+    [Keeper_turn_resume.runtime_id] answers with an official
     client's checkpoint runtime while [run_named] still walks the lane. *)
 let degraded_retry_taken_up
       ~(hint : Keeper_error_classify.degraded_retry option)

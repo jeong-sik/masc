@@ -30,6 +30,9 @@ val load :
     ({!Keeper_direct_gate_continuation.reload}). An operation on its admitted
     input takes none. *)
 
+val goes_on : t -> bool
+(** Whether the request already ran: every case but {!Admitted_input}. *)
+
 val checkpoint : t -> Agent_core.Checkpoint.t option
 (** The history the turn goes on from. An official client keeps its own, so
     its continuation has none. *)
@@ -40,6 +43,29 @@ val admitted : t -> Keeper_turn_start.admitted option
 val official_client :
   t -> Keeper_semantic_execution.official_client_checkpoint option
 (** The client session a checkpoint or a decided approval goes on with. *)
+
+val official_original_turn :
+  t -> Keeper_semantic_execution.official_client_checkpoint option
+(** {!official_client} as the operation saved it, before the session went on to
+    a later turn of the client. *)
+
+val goes_on_in_client : t -> bool
+(** Whether a {!Checkpoint} goes on in an official client's own session. The
+    client has the person's words there, so the turn sends a cue in their place. *)
+
+val runtime_lane : t -> Keeper_walk_order.deferred_runtime_lane option
+(** The lane of a turn that waited for a runtime, or that asked for its approval
+    on one. *)
+
+val runtime_id : t -> string option
+(** The runtime the turn has to go on with. [None]: the Keeper's assignment
+    decides. *)
+
+val consume :
+  t -> Keeper_direct_native_continuation.binding -> (unit, string) result
+(** Take up what needs no runtime for it: a runtime retry, and an official
+    client's checkpoint. An Agent Core checkpoint stays saved until
+    {!on_checkpoint_prepared}. *)
 
 val resume_scope :
   t -> Keeper_repetition_scope.Execution.t option -> (unit, string) result

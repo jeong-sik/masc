@@ -7,8 +7,6 @@ module KAPM = Masc.Keeper_agent_prompt_metrics
 module KP = Masc.Keeper_prompt
 module KRP = Masc.Keeper_run_prompt
 
-let measure_bytes = String.length
-
 (* Prompt assets are markdown, where a line break inside a paragraph carries no
    meaning. Collapsing whitespace runs on both sides keeps these assertions
    pinned to the exact word sequence while letting the source file be
@@ -43,83 +41,6 @@ let () =
    | None -> failwith "DUNE_SOURCEROOT is unset; run this test through Dune");
   Masc.Prompt_defaults.init ()
 
-(* ── Fixture: realistic keeper prompt components ──────── *)
-
-let base_system_prompt =
-  "You are a keeper agent responsible for managing long-running tasks. \
-   Follow the instructions carefully and maintain state across turns. \
-   When using tools, prefer the most specific tool available."
-
-let checkpoint_context_text =
-  "Recent checkpoint context:\n\
-   Goal: Deploy masc v0.97.0 to production\n\
-   Progress: AGENT_CORE pinned, keeper hooks updated, CI passing\n\
-   Next: Run integration tests, prepare release notes\n\
-   Decisions: Use squash merge for PR #3895\n\
-   Open questions: Dashboard performance under load"
-
-let worktree_text =
-  "--- Worktree changes ---\n\
-   M lib/keeper/keeper_hooks_agent_core.ml\n\
-   M lib/otel_metric_store.ml\n\
-   A test/test_keeper_prompt_metrics.ml"
-
-let turn_instructions_text =
-  "--- Turn-specific instructions ---\n\
-   Focus on cache metric validation this turn."
-
-(* ── Build a turn_prompt as keeper_turn.ml would ──────── *)
-
-let build_separated () : KAR.turn_prompt =
-  let soft_parts = List.filter
-    (fun s -> String.trim s <> "")
-    [ checkpoint_context_text;
-      worktree_text;
-      turn_instructions_text ]
-  in
-  let dynamic_context = String.concat "\n\n" soft_parts in
-  { dynamic_context; dynamic_context_for_tools = None }
-
-(* Comparison fixture with every segment in one string. *)
-let build_combined () : string =
-  let parts = [
-    base_system_prompt;
-    checkpoint_context_text;
-    worktree_text;
-    turn_instructions_text;
-  ] in
-  String.concat "\n\n" (List.filter (fun s -> String.trim s <> "") parts)
-
-(* ── Tests ────────────────────────────────────────────── *)
-
-let test_system_prompt_shorter_than_combined () =
-  let combined = build_combined () in
-  let system_bytes = measure_bytes base_system_prompt in
-  let combined_bytes = measure_bytes combined in
-  check bool
-    (Printf.sprintf
-       "system_prompt (%d bytes) < combined (%d bytes)"
-       system_bytes combined_bytes)
-    true (system_bytes < combined_bytes)
-
-let test_dynamic_context_nonempty () =
-  let tp = build_separated () in
-  let dynamic_bytes = measure_bytes tp.dynamic_context in
-  check bool
-    (Printf.sprintf "dynamic_context has %d bytes (> 0)" dynamic_bytes)
-    true (dynamic_bytes > 0)
-
-let test_total_bytes_preserved () =
-  let tp = build_separated () in
-  let combined = build_combined () in
-  let separated_total =
-    measure_bytes base_system_prompt + measure_bytes tp.dynamic_context
-  in
-  let combined_total = measure_bytes combined in
-  check int "combined adds one two-byte separator"
-    (separated_total + String.length "\n\n")
-    combined_total
-
 let test_prompt_metrics_use_exact_utf8_bytes () =
   let metrics =
     KAR.build_prompt_metrics
@@ -147,25 +68,6 @@ let test_prompt_metrics_sanitizes_each_segment_once () =
     "one sanitizer pass per prompt segment"
     [ "system"; "dynamic"; "user" ]
     (List.rev !calls)
-
-let test_soft_context_in_dynamic_only () =
-  let tp = build_separated () in
-  let has_in s needle =
-    try ignore (Str.search_forward (Str.regexp_string needle) s 0); true
-    with Not_found -> false
-  in
-  (* Soft context must be in dynamic_context *)
-  check bool "checkpoint context in dynamic" true
-    (has_in tp.dynamic_context "checkpoint context");
-  check bool "worktree in dynamic" true
-    (has_in tp.dynamic_context "Worktree changes");
-  check bool "turn instructions in dynamic" true
-    (has_in tp.dynamic_context "Turn-specific instructions");
-  (* Soft context must NOT be in system_prompt *)
-  check bool "no checkpoint context in system" true
-    (not (has_in base_system_prompt "checkpoint context"));
-  check bool "no worktree in system" true
-    (not (has_in base_system_prompt "Worktree changes"))
 
 (* Every assembled Keeper system prompt opens with the shared cacheable block. *)
 let test_assembled_prompt_opens_with_system_tag () =
@@ -1349,12 +1251,6 @@ let () =
           test_ctx_composition_preserves_input_measurement_boundary] );
       ( "byte_measurement",
         [
-          test_case "system_prompt shorter than combined" `Quick
-            test_system_prompt_shorter_than_combined;
-          test_case "dynamic_context nonempty" `Quick
-            test_dynamic_context_nonempty;
-          test_case "total bytes preserved" `Quick
-            test_total_bytes_preserved;
           test_case "exact UTF-8 byte metrics" `Quick
             test_prompt_metrics_use_exact_utf8_bytes;
           test_case "sanitizes each segment once" `Quick
@@ -1362,8 +1258,6 @@ let () =
         ] );
       ( "separation_harness",
         [
-          test_case "soft context in dynamic only" `Quick
-            test_soft_context_in_dynamic_only;
           test_case "assembled system prompt opens with the system tag" `Quick
             test_assembled_prompt_opens_with_system_tag;
           test_case "user message sanitizer preserves normal text" `Quick

@@ -2,7 +2,6 @@ module K = Masc.Keeper_chat_store
 module B = Masc.Keeper_chat_blocks
 module MS = Masc.Keeper_world_observation_message_scope
 module P = Masc.Otel_metric_store
-module KT = Masc.Keeper_turn
 
 (* The transcript block this suite renders takes its prose from the
    [world.transcript.*] slots of config/prompts/keeper.md, rendered through the
@@ -921,9 +920,7 @@ let test_direct_owner_context_excludes_connector_turns () =
           ~content:"current request" ~attachments:[] ()
         |> Result.get_ok |> ignore;
         let context ?(input_operations = [ operation_id, "current request" ]) ?(user_blocks = [])
-            ?(operation_start =
-              Masc.Keeper_lane_walk.From_admitted_input { on_input_restart = (fun () -> false) })
-            ~direct_reply ~channel () =
+            ?(goes_on = false) ~direct_reply ~channel () =
           let direct_message =
             Masc.Keeper_invocation_contract.direct_message
               ~input_operations
@@ -932,8 +929,7 @@ let test_direct_owner_context_excludes_connector_turns () =
               ~user_blocks ~attachments:[] ()
             |> Result.get_ok
           in
-          KT.For_testing.direct_owner_conversation
-            ~config ~meta ~direct_message ~operation_start
+          Masc.Keeper_direct_turn_prompt.recent_conversation ~config ~meta ~goes_on direct_message
           |> MS.render_recent_direct_conversation_context
         in
         let owner_context = context ~direct_reply:true ~channel:"" () in
@@ -973,11 +969,8 @@ let test_direct_owner_context_excludes_connector_turns () =
                check_contains ~name:"blocks omit the original question" ~needle:"current request"
                  rendered)
           [ [ image ], true; [ Masc.Keeper_multimodal_input.User_text "different" ], false ];
-        List.iter
-          (fun operation_start ->
-             let resumed = context ~operation_start ~direct_reply:true ~channel:"" () in
-             check_contains ~name:"keep original request on resume" ~needle:"current request" resumed)
-          [ Masc.Keeper_lane_walk.From_runtime_retry; From_other_continuation ];
+        check_contains ~name:"keep original request on resume" ~needle:"current request"
+          (context ~goes_on:true ~direct_reply:true ~channel:"" ());
         Alcotest.(check bool) "owner direct receives recent transcript" true
           (String_util.contains_substring
              owner_context

@@ -88,7 +88,7 @@ type unattributed =
   | Direct_conversation
       (** The recent conversation a dashboard direct turn shows
           ({!Keeper_world_observation_message_scope.render_recent_direct_conversation_context}). *)
-  | Direct_host_notes  (** The worktree change summary and the telemetry feedback. *)
+  | Direct_host_notes  (** The telemetry feedback. *)
   | Direct_turn_instructions  (** The turn instructions the request carried. *)
   | Unprojected_input
 

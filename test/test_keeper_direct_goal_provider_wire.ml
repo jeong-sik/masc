@@ -72,7 +72,7 @@ let prepare config =
     ~wiki_contents:Keeper_wiki_contents.Off ~lane_updates:(Ok (`List []))
     ~approval_authority_text:""
     ~recent_direct_conversation_text:"Earlier owner context: inspect the persisted results."
-    ~worktree_text:"" ~telemetry_feedback_text:"" ~turn_instructions_text:"" ()
+    ~telemetry_feedback_text:"" ~turn_instructions_text:"" ()
 
 let install_prompts base_path =
   let prompts_dir = Filename.concat base_path "prompts" in
@@ -277,7 +277,7 @@ let test_admitted_source_leaves_the_agent_core_system () =
          ~workspace_memory:Workspace_memory_ledger.Missing
          ~wiki_contents:Keeper_wiki_contents.Off ~lane_updates:(Ok (`List []))
          ~approval_authority_text:"" ~recent_direct_conversation_text:""
-         ~worktree_text:"" ~telemetry_feedback_text:"" ~turn_instructions_text:"" ())
+         ~telemetry_feedback_text:"" ~turn_instructions_text:"" ())
   in
   let system = system_of_text "Respond to the request using current observations." in
   let assemble checkpoint_owner partition ~previous =
@@ -355,7 +355,7 @@ let test_anthropic_sends_the_first_end_context_again_in_place () =
          ~workspace_memory:Workspace_memory_ledger.Missing
          ~wiki_contents:Keeper_wiki_contents.Off ~lane_updates:(Ok (`List []))
          ~approval_authority_text:"" ~recent_direct_conversation_text:""
-         ~worktree_text:"" ~telemetry_feedback_text:"" ~turn_instructions_text:"" ())
+         ~telemetry_feedback_text:"" ~turn_instructions_text:"" ())
   in
   let dynamic = Keeper_context_layers.text partition in
   let system_prompt = "Read the metric, then answer." in
@@ -475,7 +475,7 @@ let test_goal_survives_read_then_task_creation ~peer () =
       ~wiki_contents:Keeper_wiki_contents.Off ~lane_updates:(Ok (`List []))
       ~approval_authority_text:"INITIAL_GATE_SNAPSHOT"
       ~recent_direct_conversation_text:"INITIAL_OWNER_CONVERSATION"
-      ~worktree_text:"INITIAL_WORKTREE_SNAPSHOT" ~telemetry_feedback_text:""
+      ~telemetry_feedback_text:"INITIAL_TELEMETRY_SNAPSHOT"
       ~turn_instructions_text:"INITIAL_TURN_INSTRUCTIONS" () in
   let partition = Direct.project_partition prepared ~workspace_memory_access:None in
   let dynamic = Keeper_context_layers.text partition in
@@ -594,7 +594,7 @@ let test_goal_survives_read_then_task_creation ~peer () =
     let extra = String.concat "" contexts in
     List.iter (fun needle -> check bool "other world context stays first-request only" (index=0)
       (contains ~needle extra)) ["INITIAL_GATE_SNAPSHOT";"INITIAL_OWNER_CONVERSATION";
-        "INITIAL_WORKTREE_SNAPSHOT";"INITIAL_TURN_INSTRUCTIONS";"INITIAL_CLOCK"];
+        "INITIAL_TELEMETRY_SNAPSHOT";"INITIAL_TURN_INSTRUCTIONS";"INITIAL_CLOCK"];
     if index > 0 then check bool "tool feedback remains the newest message" true
       (Json.member "role" (List.hd (List.rev messages)) = `String "tool")) bodies;
   let checkpoint = match result.checkpoint with Some checkpoint -> checkpoint | None -> fail "checkpoint missing" in

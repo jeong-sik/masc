@@ -36,7 +36,7 @@ val execute_keeper_stream_tool_streaming :
   input_writers:Outside_text_writer.identity list ->
   input_marker:Keeper_input_marker.t ->
   continuation_channel:Keeper_continuation_channel.t ->
-  Keeper_turn.dispatch
+  Keeper_request_outcome.t
 (** Runs the admitted turn, which reports to the three callbacks while it goes,
     and records the call in the audit log, telemetry and the tool registry. A
     crash and an operator's interrupt come back as [Turn_failed]; only the
@@ -53,7 +53,8 @@ type public_reply = private
   }
 (** What readers and the chat rows get of an answer. *)
 
-val public_reply : redact_text:(string -> string) -> Keeper_turn.answer -> public_reply
+val public_reply :
+  redact_text:(string -> string) -> Keeper_request_outcome.answer -> public_reply
 
 val persisted_error_reply : string -> string
 

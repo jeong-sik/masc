@@ -81,7 +81,7 @@ sequenceDiagram
 
 ### 2a. 턴 시작 — 도구 표면
 
-턴(`keeper_turn.ml`, `keeper_unified_turn.ml`)은 `Keeper_turn_tool_authority.capture`로
+턴(`keeper_direct_turn_prompt.ml`, `keeper_unified_turn.ml`)은 `Keeper_turn_tool_authority.capture`로
 Tool descriptor(내장 도구와 붙어 있는 Lane Add-on export)와 그 위의 catalog·diagnostic·inventory
 준비 결과를 한 번 고정한다. `prepare_agent_setup`(`keeper_run_tools_setup.ml`)과 effective
 surface는 `Keeper_turn_tool_authority.bind`로 준비 결과를 받는다. descriptor 객체가 같고

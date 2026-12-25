@@ -111,12 +111,9 @@ let dispatch
       ~input_writers
       ~input_marker
       ~continuation_channel
-  : Keeper_turn.dispatch
+  : Keeper_request_outcome.t
   =
-  let failed failure_class cause =
-    Keeper_turn.Turn_failed
-      { failure_class; failure = { Keeper_request_failure.cause }; turn_ref = None }
-  in
+  let failed failure_class cause = Keeper_request_outcome.failed ~failure_class cause in
   let context : _ Keeper_types_profile.context =
     { config = Mcp_server.workspace_config state
     ; agent_name
@@ -173,7 +170,7 @@ let record_call
       (state : Mcp_server.server_state)
       ~agent_name
       ~duration_ms
-      (dispatch : Keeper_turn.dispatch)
+      (dispatch : Keeper_request_outcome.t)
   =
   let tool_name = "masc_keeper_msg" in
   let config = Mcp_server.workspace_config state in
@@ -258,7 +255,7 @@ type public_reply =
   ; delivered_to : Keeper_surface_post.delivery_target option
   }
 
-let public_reply ~redact_text (answer : Keeper_turn.answer) =
+let public_reply ~redact_text (answer : Keeper_request_outcome.answer) =
   let visible_reply =
     match answer.turn_outcome with
     (* The tool that ended the turn delivered its own message. What the model

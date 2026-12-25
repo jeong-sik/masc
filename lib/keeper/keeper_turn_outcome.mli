@@ -1,6 +1,6 @@
 (** producer-typed turn outcome.
 
-    A turn's answer ({!Keeper_turn.answer}) says beside its words whether
+    A turn's answer ({!Keeper_request_outcome.answer}) says beside its words whether
     they are model output ([Visible_reply]), absent from the
     visible surface ([No_visible_reply]), a continuation boundary
     ([Continuation_checkpoint]), a stalled operation that saved nothing and
@@ -21,13 +21,13 @@
     Keeper has often told the person what it waits for by the time the run
     ends. The answer has those words, or [""] when it said nothing. They are not
     the answer of the request: the run that resumes with the decision writes
-    that. {!Keeper_turn} produces it when it suspends the request.
+    that. {!Keeper_direct_turn_end} produces it when it suspends the request.
 
     [Handed_to_next_turn] is the end of a request whose approval was decided
     but whose own conversation cannot go on, for example because another turn
     ran in it meanwhile. The decision stays with the Keeper, and its next turn
     acts on it and answers. The request has no words, no files and no failure.
-    {!Keeper_turn} produces it. *)
+    {!Keeper_request_outcome.handed_over} produces it. *)
 
 (** Re-export the same closed set as the extracted connector plan. *)
 type t = Connector_laws.turn_outcome =
@@ -70,6 +70,6 @@ val of_result_surface : response_text:string -> Runtime_agent.stop_reason -> t
     explicit continuation checkpoint outcome for control-yield stops.
     No stop reason maps to [Awaiting_gate_approval] or [Handed_to_next_turn]:
     a run ends without knowing whether its request waits or can go on, and
-    {!Keeper_turn} decides that. A
+    {!Keeper_direct_turn_end} decides that. A
     runtime execution-limit observation does not create a MASC lifecycle
     gate. *)

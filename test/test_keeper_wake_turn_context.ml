@@ -693,12 +693,12 @@ let task_id_exn value =
 
 let render_direct_context ~current_task
     ~workspace_memory ~workspace_memory_access ~wiki_contents ~lane_updates
-    ~approval_authority_text ~recent_direct_conversation_text ~worktree_text
+    ~approval_authority_text ~recent_direct_conversation_text
     ~telemetry_feedback_text ~turn_instructions_text =
   let prepared =
     Direct_context.prepare ~direct_input_source:None ~active_goal_summaries:(Ok [])
       ~current_task ~workspace_memory ~wiki_contents ~lane_updates
-      ~approval_authority_text ~recent_direct_conversation_text ~worktree_text
+      ~approval_authority_text ~recent_direct_conversation_text
       ~telemetry_feedback_text ~turn_instructions_text () in
   Direct_context.project prepared ~workspace_memory_access
 
@@ -747,7 +747,7 @@ let test_other_held_task_ids_follow_primary_ownership () =
     render_direct_context ~current_task ~workspace_memory_access:None
       ~wiki_contents:Masc.Keeper_wiki_contents.Off ~lane_updates:(Ok (`List []))
       ~workspace_memory:Masc.Workspace_memory_ledger.Missing
-      ~approval_authority_text:"" ~recent_direct_conversation_text:"" ~worktree_text:""
+      ~approval_authority_text:"" ~recent_direct_conversation_text:""
       ~telemetry_feedback_text:"" ~turn_instructions_text:""
   in
   List.iter (fun body ->
@@ -806,7 +806,6 @@ let test_direct_turn_has_no_synthetic_task_context () =
       ~current_task:Inputs.No_current_task
       ~approval_authority_text:""
       ~recent_direct_conversation_text:"recent owner message"
-      ~worktree_text:""
       ~telemetry_feedback_text:""
       ~turn_instructions_text:"" ()
   in
@@ -847,7 +846,6 @@ let test_direct_turn_pieces_keep_their_order_and_bytes () =
       ~current_task
       ~approval_authority_text:"approval authority"
       ~recent_direct_conversation_text:"recent owner message"
-      ~worktree_text:"worktree state"
       ~telemetry_feedback_text:"telemetry state"
       ~turn_instructions_text:"turn instructions" ()
   in
@@ -863,14 +861,14 @@ let test_direct_turn_pieces_keep_their_order_and_bytes () =
     [ "direct_task", "\n\n" ^ task_text
     ; "direct_turn", "\n\napproval authority"
     ; "direct_conversation", "\n\nrecent owner message"
-    ; "direct_host_notes", "\n\nworktree state\n\ntelemetry state"
+    ; "direct_host_notes", "\n\ntelemetry state"
     ; "direct_turn_instructions", "\n\nturn instructions"
     ]
     pieces;
   let _observations, remainder = Layers.partition_layer Active_goals partition in
   check string "the bytes are those of one span"
     ("\n\n" ^ String.concat "\n\n"
-       [ task_text; "approval authority"; "recent owner message"; "worktree state"
+       [ task_text; "approval authority"; "recent owner message"
        ; "telemetry state"; "turn instructions" ])
     (Layers.text remainder)
 
@@ -899,7 +897,7 @@ let test_direct_turn_discovers_published_workspace_memory () =
       ~workspace_memory:(Ledger.observe ~base_path)
       ~current_task:Inputs.No_current_task
       ~approval_authority_text:"" ~recent_direct_conversation_text:"owner conversation"
-      ~worktree_text:"" ~telemetry_feedback_text:"" ~turn_instructions_text:"" in
+      ~telemetry_feedback_text:"" ~turn_instructions_text:"" in
     let direct = render () in
     List.iter (fun needle -> check bool "direct reply can inspect shared ledger" true
       (contains ~needle direct))
@@ -1009,7 +1007,7 @@ let test_wiki_contents_come_from_the_pages_not_index_md () =
       ~workspace_memory:Masc.Workspace_memory_ledger.Missing
       ~current_task:Inputs.No_current_task
       ~approval_authority_text:"" ~recent_direct_conversation_text:"owner conversation"
-      ~worktree_text:"" ~telemetry_feedback_text:"" ~turn_instructions_text:"" in
+      ~telemetry_feedback_text:"" ~turn_instructions_text:"" in
     let paragraph =
       Prompt.format_wiki_observation ~access:(direct_wiki_reader ()) wiki_contents |> Option.get in
     check bool "direct reply uses the same wiki renderer" true (contains ~needle:paragraph direct);
@@ -1146,7 +1144,7 @@ let test_shared_storage_reaches_direct_and_autonomous_turns_live () =
       ~shared_storage:alice_inputs.shared_storage
       ~lane_updates:(Ok (`List []))
       ~approval_authority_text:"" ~recent_direct_conversation_text:"owner msg"
-      ~worktree_text:"" ~telemetry_feedback_text:"" ~turn_instructions_text:"" () in
+      ~telemetry_feedback_text:"" ~turn_instructions_text:"" () in
   let direct_partition =
     Direct_context.project_partition direct_prepared ~workspace_memory_access:(Some discoverable) in
   let direct_text = Masc.Keeper_context_layers.text direct_partition in
@@ -1343,7 +1341,6 @@ let direct_context ~lane_updates =
     ~current_task:Inputs.No_current_task
     ~approval_authority_text:"approval authority"
     ~recent_direct_conversation_text:"recent owner message"
-    ~worktree_text:"worktree state"
     ~telemetry_feedback_text:"telemetry state"
     ~turn_instructions_text:"turn instructions"
 
@@ -1729,7 +1726,6 @@ let test_prepared_direct_context_keeps_original_work_and_request_routes () =
         ~lane_updates:(Ok (`List [lane_notice]))
         ~approval_authority_text:"ORIGINAL_APPROVAL_OBSERVATION\n"
         ~recent_direct_conversation_text:conversation
-        ~worktree_text:"ORIGINAL_WORKTREE\n"
         ~telemetry_feedback_text:"ORIGINAL_TELEMETRY\n"
         ~turn_instructions_text:"  ORIGINAL_INSTRUCTIONS  " () in
     let conversation = "  원래 질문의 답변 🐾\n원래 작업을 계속  " in
@@ -1753,7 +1749,7 @@ let test_prepared_direct_context_keeps_original_work_and_request_routes () =
       List.iter (fun needle -> check bool "the request retains original work bytes" true
         (contains ~needle context))
         ["direct-original-task";
-         conversation; "ORIGINAL_APPROVAL_OBSERVATION\n"; "ORIGINAL_WORKTREE\n";
+         conversation; "ORIGINAL_APPROVAL_OBSERVATION\n";
          "ORIGINAL_TELEMETRY\n"; "  ORIGINAL_INSTRUCTIONS  "];
       check_lane_notice_rendered ~lane:"prepared direct request" context;
       List.iter (fun needle -> check bool "foreign work and private read failure stay out" false

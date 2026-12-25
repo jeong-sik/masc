@@ -476,17 +476,11 @@ let goal_verification_review_run_key (run : Goal_verification_run_registry.run)
     =
   (run.started_at, run.run_id)
 
-(* One Goal's review runs in connection order. A skipped scan names no Goal,
-   so it belongs to none. *)
+(* One Goal's review runs in connection order. *)
 let goal_review_runs (live : Graphql_request_context.live_ctx) ~goal_id =
-  (Graphql_request_context.load_goal_verification_runs_memoized live).Graphql_request_context.mgvr_rows
-  |> List.filter_map (function
-       | Goal_verification_run_registry.Review run
-         when String.equal run.goal_id goal_id ->
-           Some run
-       | Goal_verification_run_registry.Review _
-       | Goal_verification_run_registry.Scan_skipped _ ->
-           None)
+  (Graphql_request_context.load_goal_verification_runs_memoized live).Graphql_request_context.mgvr_reviews
+  |> List.filter (fun (run : Goal_verification_run_registry.run) ->
+         String.equal run.goal_id goal_id)
   |> Graphql_connections.in_cursor_order ~codec:goal_verification_review_run_key_codec
        ~key_of:goal_verification_review_run_key
 

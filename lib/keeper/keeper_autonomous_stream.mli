@@ -18,8 +18,11 @@ val journal_grew :
     when the turn closes; [None] unless [turn_ref] is the Keeper's running
     turn. A reader that waits with {!Eio.Condition.loop_no_mutex} reads the
     journal again after every change, including the last. *)
-(** Root callbacks arriving after [finish] are ignored under the publication
-    mutex. Bound child/task persistence remains independent of root closure. *)
+
+(** {!Keeper_turn_stream} takes the turn's reports and ignores those that
+    arrive after [finish]. A report it could not map to a call has been
+    published as an error, and the turn goes on. *)
+
 val on_event : t -> Agent_core.Types.sse_event -> unit
 val on_tool_stream_observation : t -> Keeper_hooks_agent_core.tool_stream_observation -> unit
 val on_tool_result_ready :

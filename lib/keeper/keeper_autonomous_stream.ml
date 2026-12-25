@@ -1,24 +1,17 @@
 module Events = Keeper_chat_events
 module Journal = Keeper_chat_event_log
 module Bridge = Keeper_chat_agent_core_stream_bridge
-module Accum = Keeper_stream_tool_accum
-
-type open_stream = { mutable bridge : Bridge.state }
-type stream_state = Open of open_stream | Closed
+module Stream = Keeper_turn_stream
 
 type t =
   { base_path : string
   ; keeper_name : string
   ; turn_ref : Ids.Turn_ref.t
   ; events : Events.t option
-  ; accum : Accum.t
-  ; child_journal : Keeper_child_content_journal.t
-  ; task_journal : Keeper_native_task_journal.t
-  ; text : Keeper_stream_text_redaction.Scoped.t
   ; redact_text : string -> string
-  ; mutex : Eio.Mutex.t
   ; grew : Eio.Condition.t
-  ; mutable stream : stream_state
+  ; stream : Stream.t
+  ; finished : bool Atomic.t
   }
 
 (* A running turn and the signal its journal readers wait on. The signal is
@@ -43,6 +36,8 @@ let journal_grew ~base_path ~keeper_name ~turn_ref =
     match Hashtbl.find_opt current_turns (base_path, keeper_name) with
     | Some turn when Ids.Turn_ref.equal turn.current_ref turn_ref -> Some turn.journal_grew
     | Some _ | None -> None)
+
+let publish_to events event = Option.iter (fun events -> Events.publish events event) events
 
 let create ~sw ~base_path ~keeper_name ~turn_ref = Eio.Cancel.protect (fun () ->
   let journal = Journal.open_turn_journal ~base_dir:base_path ~keeper_name ~turn_ref () in
@@ -80,162 +75,83 @@ let create ~sw ~base_path ~keeper_name ~turn_ref = Eio.Cancel.protect (fun () ->
     | Some events -> Events.publish_with_sequence events
         (Events.Run_started {run_id; thread_id = Ag_ui.keeper_thread_id keeper_name})
     | None -> 0 (* No journal or publication exists in this branch. *) in
-  let t =
-    { base_path; keeper_name; turn_ref; events; accum = Accum.create ();
-      text = Keeper_stream_text_redaction.Scoped.create redaction;
-      child_journal = Keeper_child_content_journal.create ~base_path ~keeper_name
-        ~source:(Keeper_native_task_journal.Autonomous_turn turn_ref)
-        ~redact_text:(Keeper_secret_redaction.redact_text redaction);
-      task_journal = Keeper_native_task_journal.create ~base_path ~keeper_name
-        ~source:(Keeper_native_task_journal.Autonomous_turn turn_ref)
-        ~redact_text:(Keeper_secret_redaction.redact_text redaction);
-      redact_text = Keeper_secret_redaction.redact_text redaction;
-      mutex = Eio.Mutex.create (); grew;
-      stream = Open {bridge = Bridge.empty_state ~generation:content_generation ()} }
+  let stream =
+    Stream.create ~base_path ~keeper_name
+      ~source:(Keeper_native_task_journal.Autonomous_turn turn_ref) ~redaction
+      ~generation:content_generation
+      ~stored_attachments:(fun _ -> [])
+      ~publish:(publish_to events)
   in
   Option.iter (fun _ ->
     with_current (fun () ->
       Hashtbl.replace current_turns (base_path, keeper_name)
         { current_ref = turn_ref; journal_grew = grew });
     Keeper_turn_broadcast.changed ~keeper_name) events;
-  Option.iter (fun events ->
-    Events.publish events (Events.Text_message_start { message_id = run_id ^ ":assistant"; role = Events.Assistant })) events;
-  t)
+  publish_to events (Events.Text_message_start { message_id = run_id ^ ":assistant"; role = Events.Assistant });
+  { base_path; keeper_name; turn_ref; events; grew; stream; finished = Atomic.make false
+  ; redact_text = Keeper_secret_redaction.redact_text redaction })
 
-let publish t event = Option.iter (fun events -> Events.publish events event) t.events
+let publish t event = publish_to t.events event
 
-(* Parallel tool hooks can commit on different fibers. Serialize the bridge
-   state and complete journal append together, so sequence numbers remain in
-   file order. Unlock is synchronous; cancellation cannot leave half a publish.
-   Low-level locking lets the terminal error path close after a failed callback. *)
-let with_stream t f =
-  Eio.Mutex.lock t.mutex;
-  Fun.protect ~finally:(fun () -> Eio.Mutex.unlock t.mutex)
-    (fun () -> Eio.Cancel.protect f)
+let on_event t event =
+  let (_ : int) = Stream.on_event t.stream event in
+  ()
 
-let with_open_stream t f =
-  with_stream t (fun () -> match t.stream with Open stream -> f stream | Closed -> ())
+(* The turn's own work does not stop because its view could not be drawn. The
+   stream has published what was wrong with the report. *)
+let let_the_turn_go_on : (unit, string) result -> unit = function
+  | Ok () | Error _ -> ()
 
-let apply t stream (translated : Bridge.translated_event) =
-  stream.bridge <- translated.bridge_state;
-  List.iter (publish t) translated.chat_events
+let on_tool_stream_observation t observation =
+  let_the_turn_go_on (Stream.on_observation t.stream observation)
 
-let forward t stream scoped =
-  List.iter (fun (stream_scope, event) ->
-    apply t stream (Bridge.translate ~redact_text:t.redact_text ~base_dir:t.base_path
-      ~stream_scope stream.bridge event)) scoped
-
-let flush t stream = forward t stream (Keeper_stream_text_redaction.Scoped.flush t.text)
-
-let mapping_failed t detail =
-  publish t (Events.Agent_core_stream_protocol_error
-    { kind = Events.Tool_occurrence_mapping_invalid; quarantined_occurrence = None;
-      index = None; tool_call_id = None; event_type = None;
-      reason = Some (t.redact_text detail); raw_bytes = None })
-
-let result_ready t stream ~tool_call_id ~execution_id ~is_error = function
-  | Error detail -> mapping_failed t detail
-  | Ok occurrence ->
-      stream.bridge <- Bridge.record_tool_result stream.bridge occurrence;
-      publish t (Events.Tool_result_ready {occurrence; tool_call_id; execution_id; is_error})
-
-let on_event t event = with_open_stream t (fun stream ->
-  Accum.on_event t.accum event;
-  let stream_scope = Accum.current_stream_scope t.accum in
-  forward t stream (Keeper_stream_text_redaction.Scoped.on_event t.text ~stream_scope event);
-  ignore (Accum.take_protocol_errors t.accum))
-
-let on_tool_stream_observation t = function
-  (* Bound observations remain independently durable after the root stream
-     closes; do not hold the unrelated publication mutex around them. *)
-  | Keeper_hooks_agent_core.Client_reported {attempt; event = Child_content observation} ->
-      Eio.Cancel.protect (fun () ->
-        Keeper_child_content_journal.observe t.child_journal ~attempt observation
-        |> Keeper_child_content_journal.report ~keeper_name:t.keeper_name)
-  | Keeper_hooks_agent_core.Client_reported {attempt; event = Native_task bound} ->
-      Eio.Cancel.protect (fun () ->
-        Keeper_native_task_journal.observe t.task_journal ~attempt bound
-        |> Keeper_native_task_journal.report ~keeper_name:t.keeper_name)
-  | Keeper_hooks_agent_core.Client_reported {attempt; event = Provider_retry retry} ->
-      with_open_stream t (fun _ -> publish t (Events.Provider_retry_observed {attempt; retry}))
-  | Keeper_hooks_agent_core.Runtime_attempt_started {runtime_id; lane_attempt_index; _} ->
-      with_open_stream t (fun stream ->
-        flush t stream;
-        let previous_scope = Accum.start_runtime_attempt t.accum in
-        apply t stream (Bridge.start_runtime_attempt ~runtime_id ~attempt_index:lane_attempt_index
-          ~previous_scope stream.bridge))
-  | Keeper_hooks_agent_core.Turn_collected {turn; tool_source_map} ->
-      with_open_stream t (fun _ ->
-      (match Accum.seal_turn t.accum ~turn ~tool_source_map with
-       | Ok events -> List.iter (publish t) events | Error detail -> mapping_failed t detail))
-  | Keeper_hooks_agent_core.Turn_restored {turn; response; tool_source_map} ->
-      with_open_stream t (fun _ ->
-      (match Accum.seal_restored_turn t.accum ~turn ~response ~tool_source_map with
-       | Ok () -> () | Error detail -> mapping_failed t detail))
-  | Keeper_hooks_agent_core.Turn_closed_without_sources {turn} ->
-      with_open_stream t (fun _ ->
-      (match Accum.close_turn_without_sources t.accum ~turn with
-       | Ok () -> () | Error detail -> mapping_failed t detail))
-  | Keeper_hooks_agent_core.Client_reported
-          {event = Native_tool_progress {block_index; tool_call_id; progress}; attempt = _} ->
-      (* This observation updates an existing native row. It is not a model
-         content boundary: keep any partial secret held across later deltas. *)
-      with_open_stream t (fun stream ->
-        apply t stream (Bridge.progress_native_tool ~redact_text:t.redact_text
-          ~stream_scope:(Accum.current_stream_scope t.accum) ~block_index ~tool_call_id progress stream.bridge))
-  | Keeper_hooks_agent_core.Client_reported
-          {event = Native_tool_completion {block_index; tool_call_id; completion}; attempt = _} ->
-      with_open_stream t (fun stream ->
-        apply t stream (Bridge.finish_native_tool ~redact_text:t.redact_text
-          ~stream_scope:(Accum.current_stream_scope t.accum) ~block_index ~tool_call_id completion stream.bridge))
-  | Keeper_hooks_agent_core.Client_reported
-          {event = Tool_result {block_index; tool_call_id; execution_id}; attempt = _} ->
-      with_open_stream t (fun stream ->
-        result_ready t stream ~tool_call_id:(Some tool_call_id) ~execution_id ~is_error:None
-          (Accum.record_official_execution_id t.accum ~block_index ~tool_call_id ~execution_id))
-
-let on_tool_result_ready t ~tool_call_id ~turn ~planned_index ~execution_id ~is_error = with_open_stream t (fun stream ->
-  result_ready t stream ~tool_call_id:(if String.equal tool_call_id "" then None else Some tool_call_id) ~execution_id ~is_error
-    (Accum.record_execution_id t.accum ~tool_call_id ~turn ~planned_index ~execution_id))
+let on_tool_result_ready t ~tool_call_id ~turn ~planned_index ~execution_id ~is_error =
+  let_the_turn_go_on
+    (Stream.on_tool_result_ready t.stream ~tool_call_id ~turn ~planned_index ~execution_id
+       ~is_error)
 
 type ending =
   | Completed of { reply : string; turn_outcome : Keeper_turn_outcome.t }
   | Failed of string
   | Cancelled
 
-let publish_committed_tool_ownerships t ownerships = with_open_stream t (fun _ ->
+let publish_committed_tool_ownerships t ownerships =
   List.iter (fun (delivery_key, ({execution_id; ordinal} : Keeper_chat_store.tool_ownership)) ->
-    publish t (Events.Tool_transcript_committed {delivery_key; execution_id; ordinal})) ownerships)
+    Stream.publish t.stream (Events.Tool_transcript_committed {delivery_key; execution_id; ordinal})) ownerships
+
+let publish_ending t ending bridge =
+  let fail ~reason = List.iter (publish t) (Bridge.fail_stream bridge ~reason).chat_events in
+  (match ending with
+   | Completed {reply; turn_outcome} ->
+       publish t (Events.Reply_details { reply = t.redact_text reply; turn_outcome; turn_ref = t.turn_ref;
+         terminal_stream_scope = Bridge.terminal_text_scope bridge })
+   | Failed message -> fail ~reason:(t.redact_text message)
+   | Cancelled -> fail ~reason:"Autonomous turn cancelled");
+  publish t Events.Text_message_end;
+  publish t (match ending with
+    | Completed _ -> Events.Run_finished {run_id = Ids.Turn_ref.to_string t.turn_ref}
+    | Failed message ->
+      Log.Keeper.warn ~keeper_name:t.keeper_name
+        "keeper_turn_error incident_id=%s detail=%s"
+        (Ids.Turn_ref.to_string t.turn_ref) (t.redact_text message);
+      Events.event_error (t.redact_text message)
+    | Cancelled -> Events.event_error ~issue:Keeper_chat_notice.interrupted "Autonomous turn cancelled")
+
+let close_journal t =
+  Option.iter Events.close t.events;
+  let removed = with_current (fun () ->
+    match Hashtbl.find_opt current_turns (t.base_path, t.keeper_name) with
+    | Some turn when Ids.Turn_ref.equal turn.current_ref t.turn_ref ->
+        Hashtbl.remove current_turns (t.base_path, t.keeper_name);
+        true
+    | Some _ | None -> false) in
+  Eio.Condition.broadcast t.grew;
+  if removed then
+    Keeper_turn_broadcast.changed ~keeper_name:t.keeper_name
 
 let finish t ending =
-  Eio.Cancel.protect (fun () -> with_stream t (fun () -> match t.stream with
-   | Closed -> ()
-   | Open stream ->
-    Fun.protect ~finally:(fun () ->
-      t.stream <- Closed;
-      Option.iter Events.close t.events;
-      let removed = with_current (fun () ->
-        match Hashtbl.find_opt current_turns (t.base_path, t.keeper_name) with
-        | Some turn when Ids.Turn_ref.equal turn.current_ref t.turn_ref ->
-            Hashtbl.remove current_turns (t.base_path, t.keeper_name);
-            true
-        | Some _ | None -> false) in
-      Eio.Condition.broadcast t.grew;
-      if removed then
-        Keeper_turn_broadcast.changed ~keeper_name:t.keeper_name) (fun () ->
-      flush t stream;
-      (match ending with
-       | Completed {reply; turn_outcome} ->
-           publish t (Events.Reply_details { reply = t.redact_text reply; turn_outcome; turn_ref = t.turn_ref;
-             terminal_stream_scope = Bridge.terminal_text_scope stream.bridge })
-       | Failed message -> apply t stream (Bridge.fail_stream stream.bridge ~reason:(t.redact_text message))
-       | Cancelled -> apply t stream (Bridge.fail_stream stream.bridge ~reason:"Autonomous turn cancelled"));
-      publish t Events.Text_message_end;
-      publish t (match ending with
-        | Completed _ -> Events.Run_finished {run_id = Ids.Turn_ref.to_string t.turn_ref}
-        | Failed message ->
-          Log.Keeper.warn ~keeper_name:t.keeper_name
-            "keeper_turn_error incident_id=%s detail=%s"
-            (Ids.Turn_ref.to_string t.turn_ref) (t.redact_text message);
-          Events.event_error (t.redact_text message)
-        | Cancelled -> Events.event_error ~issue:Keeper_chat_notice.interrupted "Autonomous turn cancelled"))))
+  if not (Atomic.exchange t.finished true)
+  then
+    Eio.Cancel.protect (fun () ->
+      Fun.protect ~finally:(fun () -> close_journal t) (fun () ->
+        publish_ending t ending (Stream.close t.stream)))

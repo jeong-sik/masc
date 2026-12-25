@@ -576,6 +576,5 @@ module For_testing = struct
   let on_operation_execution_settled = Server_keeper_chat_operation_runner.on_operation_execution_settled
   let on_queued_operation_cancelled = Server_keeper_chat_operation_runner.on_queued_operation_cancelled
   let publish_operation_live_event = Server_keeper_chat_live_sinks.publish_operation_live_event
-  let publish_stream_events = Server_keeper_chat_turn.publish_stream_events
   let tool_result_attachment_ids = Server_keeper_chat_turn.tool_result_attachment_ids
 end

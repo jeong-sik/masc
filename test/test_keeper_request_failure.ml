@@ -268,7 +268,7 @@ let test_a_summary_is_one_line () =
 
 let test_a_raised_summary_names_its_site_and_is_one_line () =
   let cause =
-    Krf.Raised { site = Krf.Stream_submit; exn = "Failure(\"a\nb\rc\")" }
+    Krf.Raised { site = Krf.Stream_turn_body; exn = "Failure(\"a\nb\rc\")" }
   in
   let summary = summary_of cause in
   Alcotest.check
@@ -374,7 +374,6 @@ let every_cause =
   ; Krf.Raised { site = Krf.Stream_dispatch; exn = "Not_found" }
   ; Krf.Raised { site = Krf.Stream_streaming_call; exn = "Not_found" }
   ; Krf.Raised { site = Krf.Stream_turn_body; exn = "Not_found" }
-  ; Krf.Raised { site = Krf.Stream_submit; exn = "Not_found" }
   ; Krf.Provider_auth_required { provider = Some "claude_code"; detail = "sign in required" }
   ; Krf.Provider_auth_required { provider = None; detail = "missing session" }
   ; Krf.Provider_key_refused { provider = "claude_code"; detail = "HTTP 401 invalid x-api-key" }

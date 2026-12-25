@@ -1,22 +1,4 @@
-(* Bounded producer-consumer capacity for the worker-event stream; [Eio.Stream.add]
-   blocks (backpressure) when the consumer lags. *)
-let worker_events_buffer_size = 512
-
-(* Events [push_worker_event] adds to the [worker_events] queue for
-   [consume_worker_events] to read in order. A terminal result is staged with
-   [stage_completion] and a client disconnect is signalled with
-   [signal_client_disconnected]; neither is queued. *)
-type keeper_stream_worker_event =
-  | Stream_runtime_attempt_started of
-      Keeper_chat_events.runtime_attempt_scope_disposition
-      * string
-      * int
-  | Stream_event of int * Agent_core.Types.sse_event
-  | Stream_native_tool_progress of int * int * string option * Runtime_native_tools.progress
-  | Stream_native_tool_completion of int * int * string option * Runtime_native_tools.completion
-  | Stream_chat_event of Keeper_chat_events.keeper_chat_event
-
-and keeper_stream_completion =
+type keeper_stream_completion =
   | Completion_terminal of
       { status : Server_keeper_chat_reply.keeper_stream_terminal_status
       ; body : string
@@ -43,7 +25,6 @@ type turn_submission =
   | Owner_operation of
       { operation_id : Keeper_owner.Chat_operation.Operation_id.t
       ; admission_token : Keeper_turn_dispatch_authority.token
-      ; execution_sw : Eio.Switch.t
       ; surface : Surface_ref.t
       ; speaker : Keeper_chat_store.speaker
       ; conversation_id : string option
@@ -116,31 +97,6 @@ let control_turn_delivery ~turn_outcome ~spoken =
     (* Reached by their own arms, which carry the same answer for words. *)
     `Assistant_row (Option.value spoken ~default:"")
 
-type keeper_stream_bridge_state = Keeper_chat_agent_core_stream_bridge.state
-
-type translated_keeper_stream_event =
-  Keeper_chat_agent_core_stream_bridge.translated_event =
-  { bridge_state : keeper_stream_bridge_state
-  ; chat_events : Keeper_chat_events.keeper_chat_event list
-  }
-
-let empty_keeper_stream_bridge_state ~generation () = Keeper_chat_agent_core_stream_bridge.empty_state ~generation ()
-let translate_agent_core_stream_event = Keeper_chat_agent_core_stream_bridge.translate
-
-(* Provider events that already passed the request's
-   [Keeper_stream_text_redaction.Scoped] redactor, each under the stream scope
-   it names, through the bridge and onto the chat bus in order. *)
-let publish_stream_events ~redact_text ~base_dir ~publish bridge_state scoped_events =
-  List.fold_left
-    (fun bridge_state (stream_scope, evt) ->
-       let translated =
-         translate_agent_core_stream_event ~redact_text ~base_dir ~stream_scope
-           bridge_state evt
-       in
-       List.iter publish translated.chat_events;
-       translated.bridge_state)
-    bridge_state scoped_events
-
 (* The stored attachments the asker sent: each request attachment's own id,
    or the attachment route its data points at. Attachment blocks are already
    among the request attachments after hydration, and an image URL block is
@@ -177,11 +133,24 @@ let publish_turn_failure events ~issue ~message outcome =
    caller presents the typed transcript provenance and execution ownership
    selected at its persistence boundary; this function never infers either
    from a connector label or message content. *)
-let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_origin ~submission
-    ~state ~clock ~thread_id ~continuation_channel ~closed
-    ~client_disconnects
+let process_single_turn ~on_turn_ref ~batch_binding ~user_row_origin ~submission
+    ~state ~clock ~thread_id ~continuation_channel
     ~payload ~run_id ~message_id ~agent_name
     ~(events : Keeper_chat_events.t) =
+  (* [surface] is the write-side truth; the lane label below is its
+     derivation, used for metric labels.
+
+     [speaker] derives from the arrival route. A non-empty [channel_user_id]
+     means an arbitrary external person on that channel; a channel label
+     without a user id (e.g. dashboard Copilot Dock) is still an authenticated
+     dashboard operator, so it keeps Owner authority while recording the Gate
+     surface label. *)
+  let (Owner_operation
+         { operation_id; admission_token; surface = chat_surface; speaker = chat_speaker
+         ; conversation_id; external_message_id; workspace_id; extra_mentions; passive_quote
+         ; dashboard_sender; input_writers; input_marker; chat_writer }) =
+    submission
+  in
   let record_turn_ref turn_ref =
     Option.iter (fun f -> f turn_ref) on_turn_ref
   in
@@ -190,12 +159,6 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
     Keeper_secret_redaction.snapshot ~base_path ~keeper_name:payload.Server_keeper_chat_request.name
   in
   let redact_text = Keeper_secret_redaction.redact_text redaction in
-  let task_source = match submission with
-    | Owner_operation {operation_id; _} -> Keeper_native_task_journal.Operation operation_id in
-  let child_journal = Keeper_child_content_journal.create ~base_path
-      ~keeper_name:payload.Server_keeper_chat_request.name ~source:task_source ~redact_text in
-  let task_journal = Keeper_native_task_journal.create ~base_path
-      ~keeper_name:payload.Server_keeper_chat_request.name ~source:task_source ~redact_text in
   let content_generation = Keeper_chat_events.publish_with_sequence events
     (Run_started { run_id; thread_id }) in
   Option.iter (fun (operation_id, execution_id) ->
@@ -227,150 +190,25 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
     ]
   in
   let direct_message = Server_keeper_chat_request.direct_message_of_request payload in
-  (* Stream model text deltas live with per-delta redaction. The typed AGENT_CORE
-     bridge owns per-provider-message state so only the final provider
-     message controls terminal resend suppression; canonical terminal content
-     always comes from the assembled AGENT_CORE response carried by [body]. *)
-  let worker_events = Eio.Stream.create worker_events_buffer_size in
-  let worker_completion, worker_completion_resolver = Eio.Promise.create () in
-  let client_disconnect, client_disconnect_resolver = Eio.Promise.create () in
-  let terminal_delivery_mu = Eio.Mutex.create () in
   let staged_completion = ref None in
-  let terminal_pushed = Atomic.make false in
-  let client_disconnected = Atomic.make false in
-  let stream_projection_done, stream_projection_done_resolver =
-    Eio.Promise.create ()
-  in
-  let signal_stream_projection_done () =
-    (* fire-and-forget: completion is idempotent and may race disconnect cleanup. *)
-    ignore (Eio.Promise.try_resolve stream_projection_done_resolver () : bool)
-  in
-  (* Hands [completion] to the queue reader by resolving [worker_completion].
-     Only the first call takes effect. *)
-  let publish_completion completion =
-    Eio.Mutex.use_rw ~protect:true terminal_delivery_mu (fun () ->
-      if not (Atomic.get terminal_pushed)
-      then (
-        Atomic.set terminal_pushed true;
-        ignore
-          (Eio.Promise.try_resolve worker_completion_resolver completion : bool)))
-  in
-  (* Keeps [completion] for [publish_inline_completion] to publish when the
-     turn ends. The queue reader sees nothing until then, and a later call
-     replaces an earlier one. *)
-  let stage_completion completion =
-    Eio.Mutex.use_rw ~protect:true terminal_delivery_mu (fun () ->
-      if not (Atomic.get terminal_pushed) then staged_completion := Some completion)
-  in
-  let await_projection_cutoff () =
-    let cutoff =
-      Eio.Fiber.first
-        ~combine:(fun left right ->
-          match left, right with
-          | `Terminal, _ | _, `Terminal -> `Terminal
-          | `Client_disconnected, `Client_disconnected -> `Client_disconnected)
-        (fun () ->
-           let (_ : keeper_stream_completion) = Eio.Promise.await worker_completion in
-           `Terminal)
-        (fun () ->
-           Eio.Promise.await client_disconnect;
-           `Client_disconnected)
-    in
-    (cutoff :> [ `Added | `Client_disconnected | `Terminal ])
-  in
-  let observe_stream_event_cutoff reason =
-    Otel_metric_store.inc_counter
-      Keeper_metrics.(to_string StreamProjectionEventCutoff)
-      ~labels:[ "reason", reason ]
-      ()
-  in
-  let signal_client_disconnected () =
-    Atomic.set client_disconnected true;
-    let (_ : bool) = Eio.Promise.try_resolve client_disconnect_resolver () in
-    ()
-  in
-  let push_worker_event (event : keeper_stream_worker_event) =
-    if !closed
-    then observe_stream_event_cutoff "writer_closed"
-    else if Atomic.get terminal_pushed
-    then observe_stream_event_cutoff "terminal"
-    else if Atomic.get client_disconnected
-    then observe_stream_event_cutoff "client_disconnected"
-    else (
-      match
-        Eio.Fiber.first
-          ~combine:(fun left right ->
-            match left, right with
-            | `Added, _ | _, `Added -> `Added
-            | `Terminal, _ | _, `Terminal -> `Terminal
-            | `Client_disconnected, `Client_disconnected -> `Client_disconnected)
-          (fun () ->
-             Eio.Stream.add worker_events event;
-             `Added)
-          await_projection_cutoff
-      with
-      | `Added -> ()
-      | `Terminal -> observe_stream_event_cutoff "terminal"
-      | `Client_disconnected ->
-        observe_stream_event_cutoff "client_disconnected")
-  in
-  (* The typed surface is the write-side truth; the label
-     [chat_source] is its derivation, used for metric labels. *)
-  let chat_surface =
-    match submission with
-    | Owner_operation { surface; _ } -> surface
-  in
+  (* The last completion staged is how the turn ended: an exception that ends
+     the turn's switch replaces what the turn had staged before. *)
+  let stage_completion completion = staged_completion := Some completion in
   let chat_source = Surface_ref.lane_label chat_surface in
-  (* Authority derives from the arrival route. A non-empty
-     [channel_user_id] means an arbitrary external person on that channel;
-     a channel label without a user id (e.g. dashboard Copilot Dock) is
-     still an authenticated dashboard operator, so it keeps Owner authority
-     while recording the Gate surface label. *)
-  let chat_speaker : Keeper_chat_store.speaker =
-    match submission with
-    | Owner_operation { speaker; _ } -> speaker
-  in
-  let operation_delivery_coordinates =
-    match submission with
-    | Owner_operation { conversation_id; external_message_id; workspace_id; _ } ->
-      conversation_id, external_message_id, workspace_id
-  in
-  let operation_extra_mentions =
-    match submission with
-    | Owner_operation { extra_mentions; _ } -> extra_mentions
-  in
-  let operation_passive_quote =
-    match submission with
-    | Owner_operation { passive_quote; _ } -> passive_quote
-  in
-  let operation_dashboard_sender =
-    match submission with
-    | Owner_operation { dashboard_sender; _ } -> dashboard_sender
-  in
-  let queue_operation_id () =
-    match submission with
-    | Owner_operation { operation_id; _ } ->
-      Keeper_chat_delivery_identity.Request_id.of_string
-        (Keeper_owner.Chat_operation.Operation_id.to_string operation_id)
-  in
-  let queue_delivery_key () =
-    queue_operation_id ()
-    |> Result.map (fun operation_id ->
-      Keeper_chat_delivery_identity.Operation operation_id)
+  let request_id_of_operation () =
+    Keeper_chat_delivery_identity.Request_id.of_string
+      (Keeper_owner.Chat_operation.Operation_id.to_string operation_id)
   in
   let pending_direct_continuation () =
-    match submission with
-    | Owner_operation {operation_id; _} ->
-      Keeper_direct_gate_continuation.pending ~base_path ~keeper_name:payload.Server_keeper_chat_request.name ~operation_id
+    Keeper_direct_gate_continuation.pending ~base_path ~keeper_name:payload.Server_keeper_chat_request.name ~operation_id
   in
   (* Capture this attempt's incoming identity before dispatch consumes it. *)
   let operation_run =
     let open Result.Syntax in
     let* pending = pending_direct_continuation () in
-    let+ native_call = match submission with
-      | Owner_operation {operation_id; _} ->
-        Keeper_owner_registry.direct_native_call ~base_path ~keeper_name:payload.Server_keeper_chat_request.name ~operation_id
-        |> Result.map_error Keeper_owner_registry.command_error_to_string in
+    let+ native_call =
+      Keeper_owner_registry.direct_native_call ~base_path ~keeper_name:payload.Server_keeper_chat_request.name ~operation_id
+      |> Result.map_error Keeper_owner_registry.command_error_to_string in
     Server_keeper_operation_transcript.run_of_claim ~pending ~native_call in
   let persist_operation_attempt ~settlement ?(tool_calls=[]) ?blocks ?turn_ref
       ?reply_capture ?stream_lifecycle () =
@@ -383,27 +221,20 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
       | None -> Keeper_turn_preview_owner.current_turn_ref ()
     in
     let* run = operation_run in
-    let* operation_id = match submission with
-      | Owner_operation {operation_id; _} ->
-        Keeper_chat_delivery_identity.Request_id.of_string
-          (Keeper_chat_operation.Operation_id.to_string operation_id) in
-    let conversation_id, _, _ = operation_delivery_coordinates in
+    let* operation_id = request_id_of_operation () in
     Server_keeper_operation_transcript.persist ~base_dir:base_path
       ~keeper_name:payload.Server_keeper_chat_request.name ~operation_id ~run ~settlement ~tool_calls
       ~surface:chat_surface ?conversation_id ?blocks ?turn_ref ?reply_capture ?stream_lifecycle ()
   in
   let append_queued_user_row_once () =
     let open Result.Syntax in
-    let* delivery_key = queue_delivery_key () in
-    let conversation_id, external_message_id, workspace_id =
-      operation_delivery_coordinates
-    in
+    let* request_id = request_id_of_operation () in
     match user_row_origin with
     | Keeper_chat_store.Needs_append ->
       Keeper_chat_store.append_user_message_once
         ~base_dir:base_path
         ~keeper_name:payload.Server_keeper_chat_request.name
-        ~delivery_key
+        ~delivery_key:(Keeper_chat_delivery_identity.Operation request_id)
         ~content:payload.Server_keeper_chat_request.message
         ~attachments:payload.Server_keeper_chat_request.attachments
         ~surface:chat_surface
@@ -412,10 +243,10 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
         ?external_message_id
         ?workspace_id
         ?sender_workspace_id:(Keeper_continuation_channel.slack_sender_team_id continuation_channel)
-        ?dashboard_sender:operation_dashboard_sender
-        ?passive_quote:operation_passive_quote
+        ?dashboard_sender
+        ?passive_quote
         ~mention_policy:(Keeper_chat_operation_payload.mention_policy chat_surface)
-        ~extra_mentions:operation_extra_mentions
+        ~extra_mentions
         ()
       |> Result.map (fun _ -> ())
     | Keeper_chat_store.Already_persisted_upstream -> Ok ()
@@ -441,173 +272,51 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
     persist_operation_attempt ~settlement:Server_keeper_operation_transcript.Runtime_deferred
       ~tool_calls ?turn_ref ()
   in
-  (* Collect generated media from the same stream so the assistant
-     turn can persist it as reload-visible chat blocks. The bridge surfaces this
-     media live over SSE; the persist site records it durably (see the persist arm
-     below). Content-addressed, so the two persists reuse one file. *)
-  let worker_media_accum = Keeper_stream_media_accum.create () in
-  (* The same stream carries this turn's tool calls. Without collecting them the
-     persist site below has nothing to pass as [?tool_calls], so history rows
-     hold no tool rows and a reload loses the tool timeline the live stream
-     showed. *)
-  let worker_tool_accum = Keeper_stream_tool_accum.create () in
-  let publish_tool_stream_protocol_error ?quarantined_occurrence kind detail =
-    push_worker_event
-      (Stream_chat_event
-         (Keeper_chat_events.Agent_core_stream_protocol_error
-            { kind
-            ; quarantined_occurrence
-            ; index = None
-            ; tool_call_id = None
-            ; event_type = None
-            ; reason = Some detail
-            ; raw_bytes = None
-            }))
+  (* Generated media is collected from the same stream, so the assistant row
+     holds it as chat blocks and a reload shows it. The stream shows the same
+     media live. Files are content-addressed, so the two share one. *)
+  let media = Keeper_stream_media_accum.create () in
+  let stream =
+    Keeper_turn_stream.create ~base_path
+      ~keeper_name:payload.Server_keeper_chat_request.name
+      ~source:(Keeper_native_task_journal.Operation operation_id) ~redaction
+      ~generation:content_generation
+      ~stored_attachments:(fun execution_id ->
+        tool_result_attachment_ids
+          ~dated_store_root:(Workspace.dated_store_root (Mcp_server.workspace_config state))
+          ~keeper_name:payload.Server_keeper_chat_request.name ~execution_id)
+      ~publish:(Keeper_chat_events.publish events)
   in
-  let on_event evt =
-    Keeper_stream_tool_accum.on_event worker_tool_accum evt;
-    let stream_scope =
-      Keeper_stream_tool_accum.current_stream_scope worker_tool_accum
-    in
-    Keeper_stream_media_accum.on_event ~stream_scope worker_media_accum evt;
-    push_worker_event (Stream_event (stream_scope, evt));
-    (* The live bridge consumes the same raw event next and is the sole SSE
-       protocol-error producer. Drain the durable collector's matching audit
-       records without publishing a duplicate assistant diagnostic. *)
-    let _drained_protocol_errors =
-      Keeper_stream_tool_accum.take_protocol_errors worker_tool_accum
-    in
-    ()
+  let on_event event =
+    let stream_scope = Keeper_turn_stream.on_event stream event in
+    Keeper_stream_media_accum.on_event ~stream_scope media event
   in
-  let publish_tool_result_attachments ~tool_call_id ~execution_id =
-    let dated_store_root =
-      Workspace.dated_store_root (Mcp_server.workspace_config state)
-    in
-    List.iter
-      (fun attachment_id ->
-         push_worker_event
-           (Stream_chat_event
-              (Keeper_chat_events.Attachment_emitted
-                 { attachment_id
-                 ; role = Keeper_chat_events.Attachment_tool
-                 ; tool_call_id
-                 ; caption = None
-                 })))
-      (tool_result_attachment_ids ~dated_store_root
-         ~keeper_name:payload.Server_keeper_chat_request.name ~execution_id)
-  in
-  let on_tool_stream_observation observation =
-    let result =
-      match observation with
-      | Keeper_hooks_agent_core.Client_reported {attempt; event = Provider_retry retry} ->
-        push_worker_event
-          (Stream_chat_event (Keeper_chat_events.Provider_retry_observed {attempt; retry}));
-        Ok ()
-      | Keeper_hooks_agent_core.Runtime_attempt_started
-          { runtime_id; lane_attempt_index; _ } ->
-        Keeper_stream_media_accum.start_runtime_attempt worker_media_accum;
-        let previous_scope =
-          Keeper_stream_tool_accum.start_runtime_attempt worker_tool_accum
-        in
-        push_worker_event
-          (Stream_runtime_attempt_started
-             (previous_scope, runtime_id, lane_attempt_index));
-        Ok ()
-      | Keeper_hooks_agent_core.Turn_collected { turn; tool_source_map } ->
-        Keeper_stream_tool_accum.seal_turn worker_tool_accum ~turn
-          ~tool_source_map
-        |> Result.map (List.iter (fun event -> push_worker_event (Stream_chat_event event)))
-      | Keeper_hooks_agent_core.Turn_restored { turn; response; tool_source_map } ->
-        Keeper_stream_tool_accum.seal_restored_turn worker_tool_accum ~turn
-          ~response ~tool_source_map
-      | Keeper_hooks_agent_core.Client_reported {attempt; event = Child_content observation} ->
-          (* Received child snapshots commit independently of worker queue,
-             client disconnect and root lifecycle closure. No chat-bus publish. *)
-          Eio.Cancel.protect (fun () ->
-            Keeper_child_content_journal.observe child_journal ~attempt observation
-            |> Keeper_child_content_journal.report ~keeper_name:payload.Server_keeper_chat_request.name);
-          Ok ()
-      | Keeper_hooks_agent_core.Client_reported {attempt; event = Native_task bound} ->
-          (* Independent receiver journal, including after root stream closure.
-             Persistence failure is not a tool occurrence mapping failure.
-             The provider-emitted task event must reach the journal and the
-             health report even when an operator cancellation lands mid-append. *)
-          Eio.Cancel.protect (fun () ->
-            Keeper_native_task_journal.observe task_journal ~attempt bound
-            |> Keeper_native_task_journal.report ~keeper_name:payload.Server_keeper_chat_request.name);
-          Ok ()
-      | Keeper_hooks_agent_core.Client_reported
-          {event = Native_tool_progress {block_index; tool_call_id; progress}; attempt = _} ->
-        push_worker_event (Stream_native_tool_progress
-          (Keeper_stream_tool_accum.current_stream_scope worker_tool_accum, block_index, tool_call_id, progress));
-        Ok ()
-      | Keeper_hooks_agent_core.Client_reported
-          {event = Native_tool_completion {block_index; tool_call_id; completion}; attempt = _} ->
-        push_worker_event (Stream_native_tool_completion
-          (Keeper_stream_tool_accum.current_stream_scope worker_tool_accum, block_index, tool_call_id, completion));
-        Ok ()
-      | Keeper_hooks_agent_core.Client_reported
-          {event = Tool_result {block_index; tool_call_id; execution_id}; attempt = _} ->
-        (match Keeper_stream_tool_accum.record_official_execution_id worker_tool_accum
-                 ~block_index ~tool_call_id ~execution_id with
-         | Error _ as error -> error
-         | Ok occurrence ->
-           let tool_call_id_opt =
-             if String.trim tool_call_id = "" then None else Some tool_call_id
-           in
-           push_worker_event (Stream_chat_event (Keeper_chat_events.Tool_result_ready
-             { occurrence; tool_call_id = Some tool_call_id; execution_id; is_error = None }));
-           publish_tool_result_attachments ~tool_call_id:tool_call_id_opt ~execution_id;
-           Ok ())
-      | Keeper_hooks_agent_core.Turn_closed_without_sources { turn } ->
-        Keeper_stream_tool_accum.close_turn_without_sources worker_tool_accum ~turn
-    in
-    match result with
+  (* A call whose place in the stream is unknown ends the turn. The mapping of
+     a response is reported before its tools run, so none of them acts under a
+     name the reader cannot follow. The record of a finished call is already
+     committed, and going on would let the transcript claim an answer without
+     the call behind it. *)
+  let require_mapping = function
     | Ok () -> ()
     | Error detail ->
       Log.Keeper.warn ~keeper_name:payload.Server_keeper_chat_request.name
-        "keeper chat tool stream occurrence mapping was rejected: %s"
-        detail;
-      publish_tool_stream_protocol_error
-        Keeper_chat_events.Tool_occurrence_mapping_invalid
-        detail;
-      (* [Turn_collected] and [Turn_restored] are the final exact
-         pre-execution authority. A bad mapping must fail the AfterTurn hook
-         before stage_output can dispatch a side effect; warning-only would execute an occurrence the stream
-         cannot identify. Official-client [Turn_closed_without_sources] runs
-         after its own tool loop, but a contradictory close is still a turn
-         protocol failure rather than a state to normalize. *)
+        "keeper chat tool call was not matched to its stream: %s" detail;
       failwith ("tool stream occurrence mapping rejected: " ^ detail)
   in
+  let on_tool_stream_observation observation =
+    (match observation with
+     | Keeper_hooks_agent_core.Runtime_attempt_started _ ->
+       Keeper_stream_media_accum.start_runtime_attempt media
+     | Keeper_hooks_agent_core.Turn_collected _
+     | Keeper_hooks_agent_core.Turn_restored _
+     | Keeper_hooks_agent_core.Client_reported _
+     | Keeper_hooks_agent_core.Turn_closed_without_sources _ -> ());
+    require_mapping (Keeper_turn_stream.on_observation stream observation)
+  in
   let on_tool_result_ready ~tool_call_id ~turn ~planned_index ~execution_id ~is_error =
-    match
-      Keeper_stream_tool_accum.record_execution_id worker_tool_accum
-        ~tool_call_id ~turn ~planned_index ~execution_id
-    with
-    | Ok occurrence ->
-      let tool_call_id =
-        if String.trim tool_call_id = "" then None else Some tool_call_id
-      in
-      push_worker_event
-        (Stream_chat_event
-           (Keeper_chat_events.Tool_result_ready
-              { occurrence; tool_call_id; execution_id; is_error }));
-      publish_tool_result_attachments ~tool_call_id ~execution_id
-    | Error detail ->
-      (* The runtime-aware wrapper invokes this callback only for the exact
-         Agent Core candidate attempt whose pre-execution sidecar can satisfy
-         the coordinate contract. Official producers use their explicit block
-         receipt observation instead. Once an Agent Core tool log committed, a failed
-         occurrence join must abort the turn; publishing a diagnostic and
-         returning would let chat persistence claim terminal success without
-         its canonical execution. *)
-      Log.Keeper.warn ~keeper_name:payload.Server_keeper_chat_request.name
-        "keeper chat tool execution identity was not joined: %s"
-        detail;
-      publish_tool_stream_protocol_error
-        Keeper_chat_events.Tool_occurrence_mapping_invalid
-        detail;
-      failwith ("tool execution occurrence join rejected: " ^ detail)
+    require_mapping
+      (Keeper_turn_stream.on_tool_result_ready stream ~tool_call_id ~turn ~planned_index
+         ~execution_id ~is_error)
   in
   let approval_gate =
     Server_keeper_chat_request.approval_gate_for_speaker chat_speaker ~create:(fun () ->
@@ -615,7 +324,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
         ~origin:(Keeper_tool_approval_gate.origin_of_channel ~keeper_name:payload.Server_keeper_chat_request.name continuation_channel)
         ~registry:(Keeper_tool_approval_registry.shared ())
         ~late_approvals:(Keeper_late_approval.shared ())
-        ~publish:(fun event -> push_worker_event (Stream_chat_event event))
+        ~publish:(Keeper_turn_stream.publish stream)
         ~redact_text:(Keeper_secret_redaction.redact_approval_text redaction)
         ~clock
         ~base_path
@@ -624,8 +333,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
   in
   let accumulated_media_blocks () =
     match
-      Keeper_stream_media_accum.to_chat_blocks ~base_dir:base_path
-        worker_media_accum
+      Keeper_stream_media_accum.to_chat_blocks ~base_dir:base_path media
     with
     | [] -> None
     | media_blocks -> Some media_blocks
@@ -635,12 +343,12 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
   let publish_tool_transcript_bindings tool_calls =
     let open Result.Syntax in
     let* run = operation_run in
-    let* operation_id = queue_operation_id () in
+    let* operation_id = request_id_of_operation () in
     let* events =
       Server_keeper_operation_transcript.committed_tool_events ~base_dir:base_path
         ~keeper_name:payload.Server_keeper_chat_request.name ~operation_id ~run tool_calls
     in
-    List.iter (fun event -> push_worker_event (Stream_chat_event event)) events;
+    List.iter (Keeper_turn_stream.publish stream) events;
     Ok ()
   in
   let persist_failure_reply ?failure_kind ?blocks ?turn_ref err =
@@ -661,9 +369,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
       ~labels:[ ("keeper", payload.Server_keeper_chat_request.name); ("source", chat_source) ]
     ();
     let content = Server_keeper_chat_reply.persisted_error_reply err in
-    let tool_calls =
-      Keeper_stream_tool_accum.to_tool_calls_for_failure worker_tool_accum
-    in
+    let tool_calls = Keeper_turn_stream.tool_calls_for_failure stream in
     let persisted =
       append_queued_request_failure_once ~tool_calls ?blocks ?turn_ref ?failure_kind content
     in
@@ -675,9 +381,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
      rows by the rule a failed turn uses: sealed calls and calls that ran stay,
      the rest of the unsealed provider scope is quarantined. *)
   let persist_ran_tool_calls () =
-    let tool_calls =
-      Keeper_stream_tool_accum.to_tool_calls_for_failure worker_tool_accum
-    in
+    let tool_calls = Keeper_turn_stream.tool_calls_for_failure stream in
     Result.map (fun () -> tool_calls) (append_queued_tool_calls_once tool_calls)
   in
   let persist_failed_outcome detail =
@@ -710,12 +414,6 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
             ~tool_name:"masc_keeper_msg"
             ~start_time
             detail
-        in
-        let operation_id, admission_token, input_writers, input_marker, chat_writer =
-          match submission with
-          | Owner_operation
-              { operation_id; admission_token; input_writers; input_marker; chat_writer; _ } ->
-            operation_id, admission_token, input_writers, input_marker, chat_writer
         in
         let payload_identity =
           let direct_target =
@@ -868,9 +566,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                    ~start_time
                    err
              | None ->
-                 let tool_calls =
-                   Keeper_stream_tool_accum.to_tool_calls worker_tool_accum
-                 in
+                 let tool_calls = Keeper_turn_stream.tool_calls stream in
                  let persist_assistant_reply ?reply_capture ~assistant_content () =
                    append_queued_assistant_once
                      ~content:assistant_content
@@ -1140,302 +836,98 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
               ~start_time
               err
   in
-  let publish_inline_completion () =
+  (match Eio.Switch.run run_turn with
+   | (_ : Tool_result.result) -> ()
+   | exception (Eio.Cancel.Cancelled _ as exn) ->
+     let bt = Printexc.get_raw_backtrace () in
+     (* Cancellation is in flight, so the write runs protected and its commit
+        events are not published: the bus can wait for its reader, and a stop
+        must not. A deadline would not shorten the stop: the store write runs
+        in a systhread that cancellation cannot end once submitted. A failure
+        of the write is logged here and never replaces the cancellation this
+        arm re-raises. *)
+     let not_kept detail =
+       Log.Keeper.error ~keeper_name:payload.Server_keeper_chat_request.name
+         "keeper_stream: tool rows of the cancelled turn were not kept: %s"
+         detail
+     in
+     (match Eio.Cancel.protect persist_ran_tool_calls with
+      | Ok (_ : Keeper_chat_store.tool_call list) -> ()
+      | Error detail -> not_kept detail
+      | exception write_exn -> not_kept (Printexc.to_string write_exn));
+     Printexc.raise_with_backtrace exn bt
+   | exception exn when Keeper_registry_types.is_operator_interrupt exn ->
+     (* Typed operator cancellation (#28810): the interrupt fails the turn
+        switch and the [Switch.run] boundary re-raises it here, bare or
+        combined ([Multiple]/[Finally_raised], #28868 review). A cancelled
+        turn, not a crash. *)
+     let detail = Keeper_registry_types.operator_interrupt_detail in
+     stage_completion
+       (Completion_terminal
+          { status = Server_keeper_chat_reply.Stream_error Keeper_chat_notice.interrupted
+          ; body = detail
+          ; queued_outcome = Some (ended_turn_outcome Turn_cancelled detail)
+          })
+   | exception exn ->
+     let detail =
+       Keeper_request_failure.summary
+         { Keeper_request_failure.cause =
+             Keeper_request_failure.Raised
+               { site = Keeper_request_failure.Stream_turn_body
+               ; exn = Printexc.to_string exn
+               }
+         }
+     in
+     stage_completion
+       (Completion_terminal
+          { status = Server_keeper_chat_reply.Stream_error Keeper_chat_notice.unspecified
+          ; body = detail
+          ; queued_outcome = Some (ended_turn_outcome Turn_failed detail)
+          }));
+  let completion =
     match !staged_completion with
-    | Some completion -> publish_completion completion
+    | Some completion -> completion
     | None ->
       let detail =
         "queued Keeper turn ended without staging a terminal projection"
       in
-      publish_completion
-        (Completion_terminal
-           { status = Server_keeper_chat_reply.Stream_error Keeper_chat_notice.unspecified
-           ; body = detail
-           ; queued_outcome = Some (Failed { kind = Turn_failed; detail })
-           })
+      Completion_terminal
+        { status = Server_keeper_chat_reply.Stream_error Keeper_chat_notice.unspecified
+        ; body = detail
+        ; queued_outcome = Some (Failed { kind = Turn_failed; detail })
+        }
   in
-  let request_id =
-    match submission with
-    | Owner_operation { execution_sw; operation_id; _ } ->
-      (try
-         Eio.Fiber.fork ~sw:execution_sw (fun () ->
-           (match Eio.Switch.run (fun request_sw -> run_turn request_sw) with
-            | _ -> publish_inline_completion ()
-            | exception (Eio.Cancel.Cancelled _ as exn) ->
-              let bt = Printexc.get_raw_backtrace () in
-              (* Cancellation is in flight, so the write runs protected and
-                 its commit events are not published: [push_worker_event] can
-                 wait for buffer space, and a stop must not wait on a reader.
-                 A deadline would not shorten the stop: the store write runs
-                 in a systhread that cancellation cannot end once submitted.
-                 A failure of the write is logged here and never replaces the
-                 cancellation this arm re-raises. *)
-              let not_kept detail =
-                Log.Keeper.error ~keeper_name:payload.Server_keeper_chat_request.name
-                  "keeper_stream: tool rows of the cancelled turn were not kept: %s"
-                  detail
-              in
-              (match Eio.Cancel.protect persist_ran_tool_calls with
-               | Ok (_ : Keeper_chat_store.tool_call list) -> ()
-               | Error detail -> not_kept detail
-               | exception write_exn -> not_kept (Printexc.to_string write_exn));
-              Printexc.raise_with_backtrace exn bt
-            | exception exn when Keeper_registry_types.is_operator_interrupt exn ->
-              (* Typed operator cancellation (#28810): the interrupt fails
-                 the turn switch and the [Switch.run] boundary re-raises it
-                 here — bare or combined ([Multiple]/[Finally_raised],
-                 #28868 review). A cancelled turn, not a crash. *)
-              let detail = Keeper_registry_types.operator_interrupt_detail in
-              stage_completion
-                (Completion_terminal
-                   { status = Server_keeper_chat_reply.Stream_error Keeper_chat_notice.interrupted
-                   ; body = detail
-                   ; queued_outcome = Some (ended_turn_outcome Turn_cancelled detail)
-                   });
-              publish_inline_completion ()
-            | exception exn ->
-              let detail =
-                Keeper_request_failure.summary
-                  { Keeper_request_failure.cause =
-                      Keeper_request_failure.Raised
-                        { site = Keeper_request_failure.Stream_turn_body
-                        ; exn = Printexc.to_string exn
-                        }
-                  }
-              in
-              stage_completion
-                (Completion_terminal
-                   { status = Server_keeper_chat_reply.Stream_error Keeper_chat_notice.unspecified
-                   ; body = detail
-                   ; queued_outcome = Some (ended_turn_outcome Turn_failed detail)
-                   });
-              publish_inline_completion ()));
-         Some (Keeper_owner.Chat_operation.Operation_id.to_string operation_id)
-       with
-       | Eio.Cancel.Cancelled _ as exn -> raise exn
-       | exn ->
-         let failure =
-           { Keeper_request_failure.cause =
-               Keeper_request_failure.Raised
-                 { site = Keeper_request_failure.Stream_submit
-                 ; exn = Printexc.to_string exn
-                 }
-           }
-         in
-         let body = Keeper_request_failure.summary failure in
-         let failure_kind = Keeper_request_failure.failure_kind failure in
-         let queued_outcome =
-           match persist_failure_reply ~failure_kind body with
-           | Ok () -> Some (Failed { kind = Turn_failed; detail = body })
-           | Error persist_error ->
-             Some (persist_failed_outcome persist_error)
-         in
-         publish_completion
-           (Completion_terminal
-              { status = Server_keeper_chat_reply.Stream_rejected (Keeper_chat_notice.of_request failure)
-              ; body
-              ; queued_outcome
-              });
-         None)
-  in
-  (match client_disconnects, request_id with
-   | None, _ | _, None -> ()
-   | Some (disconnect_sw, disconnects), Some request_id ->
-       Eio.Fiber.fork ~sw:disconnect_sw (fun () ->
-         match
-         Eio.Fiber.first
-           ~combine:(fun left right ->
-             match left, right with
-             | `Projection_done, _ | _, `Projection_done -> `Projection_done
-             | `Client_disconnected, `Client_disconnected -> `Client_disconnected)
-           (fun () ->
-               Eio.Stream.take disconnects;
-               `Client_disconnected)
-             (fun () ->
-               Eio.Promise.await stream_projection_done;
-               `Projection_done)
-         with
-         | `Projection_done -> ()
-         | `Client_disconnected ->
-             if not (Atomic.get terminal_pushed) then begin
-               Atomic.set client_disconnected true;
-               Log.Keeper.info
-                 "keeper_stream: client disconnected keeper=%s request_id=%s; request continues, replay with since_seq"
-                 payload.Server_keeper_chat_request.name request_id;
-               signal_client_disconnected ()
-             end));
+  let operation_name = Keeper_owner.Chat_operation.Operation_id.to_string operation_id in
+  let request_id = Some operation_name in
   let publish_terminal ~status ?(message = "") () =
     let message = redact_text message in
     let status_label = Server_keeper_chat_reply.keeper_request_terminal_status_to_string status in
     if Server_keeper_chat_reply.keeper_request_terminal_status_is_routine status
     then
-      (match request_id with
-       | Some request_id ->
-         Log.Keeper.info
-           "keeper_stream: request terminal keeper=%s request_id=%s status=%s"
-           payload.Server_keeper_chat_request.name request_id status_label
-       | None ->
-         Log.Keeper.info
-           "keeper_stream: request terminal before acceptance keeper=%s status=%s"
-           payload.Server_keeper_chat_request.name status_label)
+      Log.Keeper.info
+        "keeper_stream: request terminal keeper=%s request_id=%s status=%s"
+        payload.Server_keeper_chat_request.name operation_name status_label
     else
-      (match request_id with
-       | Some request_id ->
-         Log.Keeper.warn
-           "keeper_stream: request terminal keeper=%s request_id=%s status=%s message=%s"
-           payload.Server_keeper_chat_request.name request_id status_label message
-       | None ->
-         Log.Keeper.warn
-           "keeper_stream: request rejected before acceptance keeper=%s status=%s message=%s"
-           payload.Server_keeper_chat_request.name status_label message);
-      ()
+      Log.Keeper.warn
+        "keeper_stream: request terminal keeper=%s request_id=%s status=%s message=%s"
+        payload.Server_keeper_chat_request.name operation_name status_label message
   in
-  let next_worker_projection () =
-    if Atomic.get client_disconnected
-    then `Client_disconnected
-    else (
-      match Eio.Stream.take_nonblocking worker_events with
-      | Some event -> `Worker_event event
-      | None ->
-        Eio.Fiber.first
-          ~combine:(fun left right ->
-            match left, right with
-            | `Worker_event _, _ -> left
-            | _, `Worker_event _ -> right
-            | `Completion _, _ -> left
-            | _, `Completion _ -> right
-            | `Client_disconnected, `Client_disconnected -> `Client_disconnected)
-          (fun () -> `Worker_event (Eio.Stream.take worker_events))
-          (fun () ->
-             let completion_or_disconnect =
-               Eio.Fiber.first
-                 ~combine:(fun left right ->
-                   match left, right with
-                   | `Completion _, _ -> left
-                   | _, `Completion _ -> right
-                   | `Client_disconnected, `Client_disconnected ->
-                     `Client_disconnected)
-                 (fun () -> `Completion (Eio.Promise.await worker_completion))
-                 (fun () ->
-                    Eio.Promise.await client_disconnect;
-                    `Client_disconnected)
-             in
-             (completion_or_disconnect
-              :> [ `Client_disconnected
-                  | `Completion of keeper_stream_completion
-                  | `Worker_event of keeper_stream_worker_event
-                  ])))
-  in
-  let quarantine_failed_stream bridge_state reason =
-    if not (Keeper_stream_tool_accum.current_scope_is_sealed worker_tool_accum)
-    then (
-      let failed =
-        Keeper_chat_agent_core_stream_bridge.fail_stream bridge_state
-          ~reason:(redact_text reason)
-      in
-      List.iter (Keeper_chat_events.publish events) failed.chat_events)
-  in
-  (* The bridge redacts one delta at a time, and a secret split between two
-     deltas matched neither half, so the journal stored it and every adapter
-     published it. Provider events reach the bridge through one stream
-     redactor per request instead; it holds back an unfinished line and
-     releases it under its own stream scope. *)
-  let stream_text = Keeper_stream_text_redaction.Scoped.create redaction in
-  let publish_stream_events =
-    publish_stream_events ~redact_text ~base_dir:base_path
-      ~publish:(Keeper_chat_events.publish events)
-  in
-  let publish_held_stream_text bridge_state =
-    publish_stream_events bridge_state
-      (Keeper_stream_text_redaction.Scoped.flush stream_text)
-  in
-  let rec consume_worker_events bridge_state =
-    let projection = next_worker_projection () in
-    (* Text the redactor still holds arrived before the request ended or its
-       reader left, so it is published before either is handled. *)
-    let bridge_state =
-      match projection with
-      | `Completion _ | `Client_disconnected -> publish_held_stream_text bridge_state
-      | `Worker_event _ -> bridge_state
-    in
-    match projection with
-    | `Client_disconnected -> None, None
-    | `Worker_event (Stream_event (stream_scope, evt)) ->
-        consume_worker_events
-          (publish_stream_events bridge_state
-             (Keeper_stream_text_redaction.Scoped.on_event stream_text
-                ~stream_scope evt))
-    | `Worker_event
-        (Stream_runtime_attempt_started
-           (previous_scope, runtime_id, attempt_index)) ->
-        let translated =
-          Keeper_chat_agent_core_stream_bridge.start_runtime_attempt
-            ~runtime_id ~attempt_index ~previous_scope
-            (publish_held_stream_text bridge_state)
-        in
-        List.iter (Keeper_chat_events.publish events) translated.chat_events;
-        consume_worker_events translated.bridge_state
-    | `Worker_event (Stream_native_tool_progress (stream_scope, block_index, tool_call_id, progress)) ->
-        (* Native side observations are not model-content boundaries. Publishing
-           one must not finalize a possibly incomplete secret held by [stream_text]. *)
-        let translated = Keeper_chat_agent_core_stream_bridge.progress_native_tool
-          ~redact_text ~stream_scope ~block_index ~tool_call_id progress bridge_state in
-        List.iter (Keeper_chat_events.publish events) translated.chat_events;
-        consume_worker_events translated.bridge_state
-    | `Worker_event (Stream_native_tool_completion (stream_scope, block_index, tool_call_id, completion)) ->
-        let translated = Keeper_chat_agent_core_stream_bridge.finish_native_tool
-          ~redact_text ~stream_scope ~block_index ~tool_call_id completion
-          bridge_state in
-        List.iter (Keeper_chat_events.publish events) translated.chat_events;
-        consume_worker_events translated.bridge_state
-    | `Worker_event (Stream_chat_event event) ->
-        let bridge_state =
-          match event with
-          | Keeper_chat_events.Tool_result_ready { occurrence; _ } ->
-            Keeper_chat_agent_core_stream_bridge.record_tool_result bridge_state occurrence
-          | Keeper_chat_events.Text_message_end | Keeper_chat_events.Agent_core_stream_connected
-          | Keeper_chat_events.Agent_core_stream_ping | Keeper_chat_events.Run_started _
-          | Keeper_chat_events.Batch_bound _ | Keeper_chat_events.Text_message_start _
-          | Keeper_chat_events.Text_delta _ | Keeper_chat_events.External_effect_completed _
-          | Keeper_chat_events.Run_finished _ | Keeper_chat_events.Event_error _
-          | Keeper_chat_events.Reply_details _ | Keeper_chat_events.Continuation_checkpoint _
-          | Keeper_chat_events.Provider_retry_observed _
-          | Keeper_chat_events.Agent_core_runtime_attempt_started _
-          | Keeper_chat_events.Agent_core_stream_message_start _
-          | Keeper_chat_events.Agent_core_stream_message_delta _
-          | Keeper_chat_events.Agent_core_stream_message_stop _
-          | Keeper_chat_events.Agent_core_content_block_start _
-          | Keeper_chat_events.Agent_core_content_block_stop _
-          | Keeper_chat_events.Model_content_activity _
-          | (Keeper_chat_events.Agent_core_thinking_delta _ | Keeper_chat_events.Agent_core_thinking_snapshot _)
-          | Keeper_chat_events.Agent_core_thinking_signature_delta _
-          | Keeper_chat_events.Agent_core_media_delta _
-          | Keeper_chat_events.Agent_core_stream_protocol_error _
-          | Keeper_chat_events.Tool_call_start _ | Keeper_chat_events.Tool_call_admitted _ | Keeper_chat_events.Tool_call_args _
-          | Keeper_chat_events.Tool_call_args_snapshot _ | Keeper_chat_events.Tool_call_end _
-          | Keeper_chat_events.Native_tool_start _ | Keeper_chat_events.Native_tool_end (_, _)
-          | Keeper_chat_events.Native_tool_progress (_, _)
-          | Keeper_chat_events.Tool_approval_requested _
-          | Keeper_chat_events.Tool_approval_settled _
-          | Keeper_chat_events.Tool_transcript_committed _ | Keeper_chat_events.Link_block _
-          | Keeper_chat_events.Attachment_emitted _
-          | Keeper_chat_events.Image_block _ | Keeper_chat_events.Status_block _
-          | Keeper_chat_events.Audio_block _ | Keeper_chat_events.Tool_context_block _ -> bridge_state
-        in
-        Keeper_chat_events.publish events event;
-        consume_worker_events bridge_state
-    | `Completion
-        (Completion_terminal
-        { status = ((Server_keeper_chat_reply.Stream_error issue | Server_keeper_chat_reply.Stream_rejected issue) as status)
+  let bridge_state = Keeper_turn_stream.close stream in
+  match completion with
+    | Completion_terminal
+        { status = (Server_keeper_chat_reply.Stream_error issue as status)
         ; body = err
         ; queued_outcome
-        }) ->
+        } ->
         let err = redact_text err in
-        quarantine_failed_stream bridge_state err;
+        if not (Keeper_turn_stream.calls_are_sealed stream)
+        then
+          List.iter (Keeper_chat_events.publish events)
+            (Keeper_chat_agent_core_stream_bridge.fail_stream bridge_state ~reason:err).chat_events;
         publish_terminal ~status:(Server_keeper_chat_reply.Request_stream status) ~message:err ();
         publish_turn_failure events ~issue ~message:err queued_outcome
-    | `Completion (Completion_terminal
-        { status = (Server_keeper_chat_reply.Stream_done canonical_reply as status); queued_outcome; _ }) -> (
+    | Completion_terminal
+        { status = (Server_keeper_chat_reply.Stream_done canonical_reply as status); queued_outcome; _ } -> (
         try
           let visible_reply = canonical_reply.Server_keeper_chat_reply.visible_reply in
           let turn_outcome = canonical_reply.Server_keeper_chat_reply.turn_outcome in
@@ -1486,12 +978,3 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
             publish_terminal ~status:(Server_keeper_chat_reply.Request_stream (Server_keeper_chat_reply.Stream_error issue)) ~message ();
             publish_turn_failure events ~issue ~message
               (Some (Failed { kind = Stream_projection_failed; detail = message })))
-  in
-  match consume_worker_events (empty_keeper_stream_bridge_state ~generation:content_generation ()) with
-  | outcome ->
-      signal_stream_projection_done ();
-      outcome
-  | exception exn ->
-      signal_stream_projection_done ();
-      raise exn
-

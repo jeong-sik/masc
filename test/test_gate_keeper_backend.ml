@@ -2700,11 +2700,56 @@ let rec make_dirs path =
     Sys.mkdir path 0o755
   end
 
+let turn_stream ?(stored_attachments = fun _ -> []) ~base_dir ~keeper_name ~redaction ~publish () =
+  let operation_id =
+    match Keeper_owner.Chat_operation.Operation_id.of_string "kmsg-turn-stream" with
+    | Ok operation_id -> operation_id
+    | Error detail -> fail detail
+  in
+  Keeper_turn_stream.create ~base_path:base_dir ~keeper_name
+    ~source:(Keeper_native_task_journal.Operation operation_id) ~redaction ~generation:0
+    ~stored_attachments ~publish
+
+let feed stream = List.iter (fun event ->
+  let (_ : int) = Keeper_turn_stream.on_event stream event in ())
+
+(* One response with one tool call, admitted under the name it was given. *)
+let report_a_call stream =
+  let open Agent_core.Types in
+  feed stream
+    [ MessageStart { id = "turn-1"; model = "test-model"; usage = None }
+    ; ContentBlockStart
+        { index = 0; content_type = "tool_use"; tool_id = Some "call-1"; tool_name = Some "WebSearch" }
+    ; ContentBlockDelta { index = 0; delta = InputJsonDelta "{}" }
+    ; ContentBlockStop { index = 0 }
+    ; MessageDelta { stop_reason = Some StopToolUse; usage = None }
+    ; MessageStop
+    ];
+  let tool_source_map : Agent_core.Hooks.admitted_tool_source_map =
+    { admitted_tool_sources =
+        [ { planned_index = 0
+          ; source_tool_use_ordinal = 0
+          ; name_resolution = Agent_core.Hooks.Registered_name
+          } ]
+    ; source_tool_use_count = 1
+    }
+  in
+  match
+    Keeper_turn_stream.on_observation stream
+      (Keeper_hooks_agent_core.Turn_collected { turn = 0; tool_source_map })
+  with
+  | Ok () -> ()
+  | Error detail -> fail detail
+
+let report_its_result stream =
+  Keeper_turn_stream.on_tool_result_ready stream ~tool_call_id:"call-1" ~turn:0 ~planned_index:0
+    ~execution_id:(Ids.Execution_id.of_string "exec-1") ~is_error:(Some false)
+
 (* Two Codex [item/agentMessage/delta] chunks, each carrying half of a
-   secret. The request runs them through its stream redactor and the bridge
-   onto a bus whose hook appends to the operation journal, as a chat request
-   does. What the journal stores and what the bus publishes are both
-   redacted, and the text around the secret arrives whole. *)
+   secret. The turn's stream publishes them onto a bus whose hook appends to
+   the operation journal, as a chat request does. What the journal stores and
+   what the bus publishes are both redacted, and the text around the secret
+   arrives whole. *)
 let test_keeper_stream_journal_and_bus_redact_a_secret_split_across_deltas () =
   let open Agent_core.Types in
   let base_dir = temp_base_path "gate-keeper-split-secret" in
@@ -2733,30 +2778,17 @@ let test_keeper_stream_journal_and_bus_redact_a_secret_split_across_deltas () =
         ~recorder:{ sw; record = Keeper_chat_event_log.append_batch journal }
         ()
     in
-    let stream_text = Keeper_stream_text_redaction.Scoped.create redaction in
-    let publish_stream_events =
-      Server_routes_http_keeper_stream.For_testing.publish_stream_events
-        ~redact_text:(Keeper_secret_redaction.redact_text redaction)
-        ~base_dir ~publish:(Keeper_chat_events.publish bus)
+    let stream =
+      turn_stream ~base_dir ~keeper_name ~redaction ~publish:(Keeper_chat_events.publish bus) ()
     in
-    let bridge_state =
-      List.fold_left
-        (fun bridge_state event ->
-           publish_stream_events bridge_state
-             (Keeper_stream_text_redaction.Scoped.on_event stream_text ~stream_scope:0
-                event))
-        (Keeper_chat_agent_core_stream_bridge.empty_state ())
-        [ MessageStart { id = "turn-1"; model = "codex"; usage = None }
-        ; ContentBlockDelta { index = 0; delta = TextDelta first }
-        ; ContentBlockDelta { index = 0; delta = TextDelta second }
-        ; MessageDelta { stop_reason = Some EndTurn; usage = None }
-        ; MessageStop
-        ]
-    in
-    let (_ : Server_keeper_chat_turn.keeper_stream_bridge_state) =
-      publish_stream_events bridge_state
-        (Keeper_stream_text_redaction.Scoped.flush stream_text)
-    in
+    feed stream
+      [ MessageStart { id = "turn-1"; model = "codex"; usage = None }
+      ; ContentBlockDelta { index = 0; delta = TextDelta first }
+      ; ContentBlockDelta { index = 0; delta = TextDelta second }
+      ; MessageDelta { stop_reason = Some EndTurn; usage = None }
+      ; MessageStop
+      ];
+    let (_ : Keeper_chat_agent_core_stream_bridge.state) = Keeper_turn_stream.close stream in
     Keeper_chat_events.close bus;
     let rec published acc =
       match Keeper_chat_events.subscribe bus with
@@ -2781,6 +2813,117 @@ let test_keeper_stream_journal_and_bus_redact_a_secret_split_across_deltas () =
     in
     check bool "no byte of the journal file holds the secret's second half" false
       (string_contains journal_bytes "codex-deltas-4821"))
+
+(* What the turn has for its reader after the stream closed is the ending,
+   which the turn publishes itself. *)
+let test_turn_stream_publishes_nothing_after_it_closed () =
+  let open Agent_core.Types in
+  let base_dir = temp_base_path "gate-keeper-closed-stream" in
+  Fun.protect ~finally:(fun () -> try remove_tree base_dir with _ -> ()) (fun () ->
+    Eio_main.run @@ fun _env ->
+    let keeper_name = "closed-stream-keeper" in
+    let published = ref [] in
+    let stream =
+      turn_stream ~base_dir ~keeper_name
+        ~redaction:(Keeper_secret_redaction.snapshot ~base_path:base_dir ~keeper_name)
+        ~publish:(fun event -> published := event :: !published)
+        ()
+    in
+    let text () = String.concat "" (stream_text_deltas (List.rev !published)) in
+    feed stream
+      [ MessageStart { id = "turn-1"; model = "codex"; usage = None }
+      ; ContentBlockDelta { index = 0; delta = TextDelta "The answer" }
+      ];
+    let (_ : Keeper_chat_agent_core_stream_bridge.state) = Keeper_turn_stream.close stream in
+    check string "text held for redaction is published by the close" "The answer" (text ());
+    let before = List.length !published in
+    feed stream [ ContentBlockDelta { index = 0; delta = TextDelta " and a late word" } ];
+    Keeper_turn_stream.publish stream Keeper_chat_events.Text_message_end;
+    check int "a late report publishes nothing" before (List.length !published))
+
+let test_turn_stream_shows_what_a_call_made_behind_its_result () =
+  let base_dir = temp_base_path "gate-keeper-made-attachments" in
+  Fun.protect ~finally:(fun () -> try remove_tree base_dir with _ -> ()) (fun () ->
+    Eio_main.run @@ fun _env ->
+    let keeper_name = "made-attachments-keeper" in
+    let published = ref [] in
+    let stream =
+      turn_stream ~base_dir ~keeper_name
+        ~redaction:(Keeper_secret_redaction.snapshot ~base_path:base_dir ~keeper_name)
+        ~stored_attachments:(fun execution_id ->
+          [ "made-by-" ^ Ids.Execution_id.to_string execution_id ])
+        ~publish:(fun event -> published := event :: !published)
+        ()
+    in
+    report_a_call stream;
+    check bool "the result is taken" true (Result.is_ok (report_its_result stream));
+    check
+      (list (pair string (option string)))
+      "the result, and then the file, under the same call"
+      [ "result", Some "call-1"; "made-by-exec-1", Some "call-1" ]
+      (List.rev !published
+       |> List.filter_map (function
+         | Keeper_chat_events.Tool_result_ready { tool_call_id; _ } -> Some ("result", tool_call_id)
+         | Keeper_chat_events.Attachment_emitted { attachment_id; tool_call_id; _ } ->
+           Some (attachment_id, tool_call_id)
+         | _ -> None)))
+
+exception Turn_stopped
+
+(* One fiber is still writing an event when the turn stops, and the result of a
+   call that ran waits behind it. The rows of the stopped turn name that run. *)
+let test_turn_stream_keeps_a_result_that_waited_while_the_turn_stopped () =
+  let base_dir = temp_base_path "gate-keeper-stopped-turn" in
+  Fun.protect ~finally:(fun () -> try remove_tree base_dir with _ -> ()) (fun () ->
+    Eio_main.run @@ fun _env ->
+    let keeper_name = "stopped-turn-keeper" in
+    let written, finish_writing = Eio.Promise.create () in
+    let disk_is_slow = ref false in
+    let stream =
+      turn_stream ~base_dir ~keeper_name
+        ~redaction:(Keeper_secret_redaction.snapshot ~base_path:base_dir ~keeper_name)
+        ~publish:(fun _ -> if !disk_is_slow then Eio.Promise.await written)
+        ()
+    in
+    report_a_call stream;
+    disk_is_slow := true;
+    (match
+       Eio.Switch.run (fun sw ->
+         Eio.Fiber.fork ~sw (fun () ->
+           Keeper_turn_stream.publish stream Keeper_chat_events.Text_message_end);
+         Eio.Fiber.fork ~sw (fun () ->
+           match report_its_result stream with
+           | Ok () -> ()
+           | Error detail -> fail detail);
+         Eio.Switch.fail sw Turn_stopped;
+         Eio.Promise.resolve finish_writing ())
+     with
+     | () -> fail "the turn was not stopped"
+     | exception Turn_stopped -> ());
+    check (list (option string)) "the call's row names its run" [ Some "exec-1" ]
+      (List.map
+         (fun (call : Keeper_chat_store.tool_call) ->
+            Option.map Ids.Execution_id.to_string call.execution_id)
+         (Keeper_turn_stream.tool_calls_for_failure stream)))
+
+let test_turn_stream_names_a_result_of_a_call_it_never_saw () =
+  let base_dir = temp_base_path "gate-keeper-unknown-result" in
+  Fun.protect ~finally:(fun () -> try remove_tree base_dir with _ -> ()) (fun () ->
+    Eio_main.run @@ fun _env ->
+    let keeper_name = "unknown-result-keeper" in
+    let published = ref [] in
+    let stream =
+      turn_stream ~base_dir ~keeper_name
+        ~redaction:(Keeper_secret_redaction.snapshot ~base_path:base_dir ~keeper_name)
+        ~publish:(fun event -> published := event :: !published)
+        ()
+    in
+    check bool "the caller is told" true (Result.is_error (report_its_result stream));
+    match !published with
+    | [ Keeper_chat_events.Agent_core_stream_protocol_error
+          { kind = Keeper_chat_events.Tool_occurrence_mapping_invalid; _ } ] -> ()
+    | events ->
+      failf "expected one protocol error and no result, got %d events" (List.length events))
 
 let test_keeper_stream_bridge_surfaces_agent_core_message_metadata () =
   let open Agent_core.Types in
@@ -4909,6 +5052,14 @@ let () =
             test_keeper_stream_bridge_text_delta_appends_unrelated_overlap;
           test_case "stream journal and bus redact a secret split across deltas" `Quick
             test_keeper_stream_journal_and_bus_redact_a_secret_split_across_deltas;
+          test_case "a turn's stream publishes nothing after it closed" `Quick
+            test_turn_stream_publishes_nothing_after_it_closed;
+          test_case "what a call made is shown behind its result" `Quick
+            test_turn_stream_shows_what_a_call_made_behind_its_result;
+          test_case "a result that waited while the turn stopped is kept" `Quick
+            test_turn_stream_keeps_a_result_that_waited_while_the_turn_stopped;
+          test_case "a result of a call the stream never saw is an error" `Quick
+            test_turn_stream_names_a_result_of_a_call_it_never_saw;
           test_case "stream bridge surfaces AGENT_CORE message metadata" `Quick
             test_keeper_stream_bridge_surfaces_agent_core_message_metadata;
           test_case "stream bridge scopes terminal text to final message" `Quick

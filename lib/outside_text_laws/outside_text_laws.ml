@@ -811,6 +811,11 @@ let entry_writers = function
 | Tool_result t -> tool_writers t
 | Native_runtime_start -> Unknown_writer :: []
 
+(** val addon_effect : bool -> bool -> effect_kind **)
+
+let addon_effect operator_owned named_read =
+  if (&&) operator_owned named_read then Within else Writes_outside
+
 (** val poster_of : bool -> bool -> bool -> poster **)
 
 let poster_of own marked webhook =

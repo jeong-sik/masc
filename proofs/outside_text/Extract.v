@@ -12,7 +12,7 @@ Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "outside_text_laws.ml"
   decide answered_by read_rules standings standing_of same_as identity_eqb principal_eqb
-  mem_identity entry_writers tool_effect
+  mem_identity entry_writers tool_effect addon_effect
   tool_writers command_writers speaker_of principal_of asking_writers grant_applies operator_identity
   answer_accepted save_check route_of outward askable
   choose_connector answer_route_of landing_of landing_effect asks_answer_cable

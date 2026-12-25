@@ -6,7 +6,10 @@ val create_owner : installation_id:string -> package_id:string -> instance_id:st
     connection wrappers. Equal instance strings do not make equal owners.
     [installation_id] is the id the worker is started with: its
     declaration's, or its instance's for one attached by hand. [package_id]
-    is the package it runs. *)
+    is the package it runs, which names no read until {!naming_reads}. *)
+val naming_reads : owner -> operator_owned:bool -> read_tools:string list -> owner
+(** The same owner with the [read_tools] of its package file. [operator_owned]
+    is {!Lane_addon_operator_authority.operator_owned} of the running entry. *)
 val installation_id : owner -> string
 val package_id : owner -> string
 val equal_owner : owner -> owner -> bool
@@ -24,7 +27,8 @@ val belongs_to : owner -> run_id:string -> installation_id:string -> package_id:
 
 val same_installation : owner -> owner -> bool
 (** Only two enrolled workers of the same installation, run, package, source,
-    binding, hooks and replacement contract may start a fresh status read. *)
+    binding, hooks, named reads and replacement contract may start a fresh
+    status read. *)
 
 type t = private
   { owner : owner; instance_id : string; tool : Mcp_protocol.Mcp_types.tool }
@@ -32,6 +36,10 @@ val create : owner:owner -> tool:Mcp_protocol.Mcp_types.tool -> t
 (** Reuse the same export under the exact owner and Tool objects. Weak keys
     retain it only while those inputs are owned; no temporary wrapper identity,
     schema/name equality or cached execution result grants reuse. *)
+val effect_kind : t -> Outside_text_laws.effect_kind
+(** {!Outside_text_laws.addon_effect}: [Within] for a tool that the package of
+    an operator's installation names in [read_tools], else [Writes_outside].
+    The worker's MCP hints and its [lane_tool_effects] answer are not read. *)
 
 type conflict_reason = Reserved_host_name | Multiple_installations
 type conflict = { name : string; instances : string list; reason : conflict_reason }

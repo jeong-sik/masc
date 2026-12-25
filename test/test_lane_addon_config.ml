@@ -1924,6 +1924,28 @@ replacement_check = {read="status", scope="channel", revision="version", tools=%
      load ~mode:"ephemeral" ~invocation:"host_context" {|["send"]|};
      load ~mode:"persistent" ~invocation:"direct" {|["send"]|}])
 
+let read_tools_are_exported_tools () = with_directory (fun _ packages _ ->
+  let path = Filename.concat packages "lane.toml" in
+  let load line =
+    write path (package () ^ Printf.sprintf {|
+[world.tools]
+export = ["status","send"]
+%s
+|} line);
+    Lane_addon_manifest.load ~path in
+  let loaded line = match load line with
+    | Ok package -> package
+    | Error error -> fail (Lane_addon_manifest.error_to_string error) in
+  let none = loaded "" and named = loaded {|read_tools = ["status"]|} in
+  check bool "the package holds the file's list" true (named.read_tools = ["status"]);
+  check bool "a named read is part of the execution contract" false
+    (Lane_addon_types.same_execution_package none named);
+  check bool "an empty list says what no list says" true
+    (Lane_addon_types.same_execution_package none (loaded "read_tools = []"));
+  List.iter (fun line -> check bool line true (Result.is_error (load line)))
+    [{|read_tools = ["other"]|};{|read_tools = ["status","status"]|};
+     {|read_tools = "status"|};"read_tools = [42]"])
+
 (* Both versions are valid at every instant. During replacement a reader
    may detect a change or read either whole version. Check stable reads at
    both ends independently, without making an assertion about scheduling. *)
@@ -2394,6 +2416,7 @@ let () = run "Lane Add-on declarative composition"
      test_case "reading does not require listing every parent" `Quick search_only_parent;
      test_case "a schema belongs to the observed package" `Quick manifest_and_schema_move_together;
      test_case "replacement checks require compatible declared tools" `Quick replacement_check_requires_declared_tools;
+     test_case "a named read is an exported tool" `Quick read_tools_are_exported_tools;
      test_case "webhook declaration requires the plugin's actual named Patchbay jack" `Quick webhook_connections_name_real_jacks;
      test_case "webhook package installs through normal declaration and catalog" `Quick shipped_webhook_package_and_catalog;
      test_case "a manifest stands for its carried package" `Quick a_manifest_stands_for_its_carried_package;

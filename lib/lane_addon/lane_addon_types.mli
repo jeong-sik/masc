@@ -127,6 +127,11 @@ type package = {
   exported_tools : string list;
   (** Worker MCP tools explicitly published for this installation. Schemas come
       from the connected worker; a manifest alone does not make a tool callable. *)
+  read_tools : string list;
+  (** The exported tools the package file calls reads, in name order: a call
+      changes nothing and carries nothing of the call outside the worker. It
+      counts only for a package the operator's declaration installed
+      ({!Lane_addon_tool_export.effect_kind}). *)
   tool_hooks : tool_hook list;
   (** Selected call middleware, in declaration order. Empty preserves the
       worker's native contract. These checks do not invoke a model. *)

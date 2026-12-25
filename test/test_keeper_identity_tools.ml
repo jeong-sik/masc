@@ -1263,14 +1263,14 @@ let test_the_policy_can_place_an_attached_tool () =
      classified. *)
   let base_path = temp_base () in
   let offering = offer ~base_path [ tool ~read_only:true "getJiraIssue" ] in
-  let identity_tool_index = Index.of_tools offering.offered in
+  let identity_tool_index = Index.of_tools ~descriptors:[] offering.offered in
   check Alcotest.bool "classifiable" true
     (Policy.classifies ~identity_tool_index ~tool_name:"atlassian_getJiraIssue")
 
 let test_a_read_only_hint_still_reaches_the_gate () =
   let base_path = temp_base () in
   let offering = offer ~base_path [ tool ~read_only:true "getJiraIssue" ] in
-  let identity_tool_index = Index.of_tools offering.offered in
+  let identity_tool_index = Index.of_tools ~descriptors:[] offering.offered in
   match
     Policy.verdict_for ~identity_tool_index ~tool_name:"atlassian_getJiraIssue" ~input:(`Assoc [])
   with
@@ -1286,7 +1286,7 @@ let test_a_writing_tool_belongs_to_the_durable_gate () =
      ({!Keeper_identity_gate}); what this policy owes the call is passage. *)
   let base_path = temp_base () in
   let offering = offer ~base_path [ tool ~read_only:false "editJiraIssue" ] in
-  let identity_tool_index = Index.of_tools offering.offered in
+  let identity_tool_index = Index.of_tools ~descriptors:[] offering.offered in
   match
     Policy.verdict_for ~identity_tool_index ~tool_name:"atlassian_editJiraIssue" ~input:(`Assoc [])
   with
@@ -1301,7 +1301,7 @@ let test_silence_is_not_permission () =
      provider hints do not grant authority here. *)
   let base_path = temp_base () in
   let offering = offer ~base_path [ tool "somethingUnannotated" ] in
-  let identity_tool_index = Index.of_tools offering.offered in
+  let identity_tool_index = Index.of_tools ~descriptors:[] offering.offered in
   match
     Policy.verdict_for ~identity_tool_index ~tool_name:"atlassian_somethingUnannotated"
       ~input:(`Assoc [])
@@ -1341,7 +1341,7 @@ let test_a_declared_read_is_not_a_write () =
           Identity_tools.agent_tools ~account:Keeper_oauth_account.default ~provider catalog
         in
         Policy.undescribed_effect
-          ~identity_tool_index:(Index.of_tools offering.offered) ~tool_name
+          ~identity_tool_index:(Index.of_tools ~descriptors:[] offering.offered) ~tool_name
         |> Outside_text_vocabulary.effect_name
   in
   let reads = {|read_tools = ["getJiraIssue"]|} ^ "\n" ^ declaration in
@@ -1356,9 +1356,9 @@ let test_a_declared_read_is_not_a_write () =
 let test_turn_declarations_are_isolated () =
   let base_path = temp_base () in
   let first = offer ~base_path [tool ~read_only:true "sharedTool"] in
-  let first_index = Index.of_tools first.offered in
+  let first_index = Index.of_tools ~descriptors:[] first.offered in
   let second = offer ~base_path [tool ~read_only:false "sharedTool"] in
-  let second_index = Index.of_tools second.offered in
+  let second_index = Index.of_tools ~descriptors:[] second.offered in
   let tool_name = "atlassian_sharedTool" in
   check Alcotest.bool "first turn retains its tool" true
     (Option.is_some (Index.find first_index ~tool_name));

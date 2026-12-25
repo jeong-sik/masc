@@ -236,6 +236,8 @@ val command_writers : bool -> bool -> ('a1, 'a2) identity list
 
 val entry_writers : ('a1, 'a2) entry -> ('a1, 'a2) identity list
 
+val addon_effect : bool -> bool -> effect_kind
+
 val poster_of : bool -> bool -> bool -> poster
 
 val discord_writer : (poster * 'a2) option -> ('a1, 'a2) identity

@@ -414,7 +414,7 @@ let overlapping_webhooks () =
         ; state_storage=T.Ephemeral;tool_invocation=T.Host_context;tool_hooks=[T.Validate_input]
         ; replacement_check=Some {read_tool="read";scope_field="channel";
                                    revision_field="revision";checked_tools=[tool.name]}
-        ; worker_service=T.Mcp_tools;exported_tools=["read";tool.name];outputs=[]
+        ; worker_service=T.Mcp_tools;exported_tools=["read";tool.name];read_tools=[];outputs=[]
         ; refresh_policy=T.Every_hint;model_access=T.Model_disabled;exact_outputs=[]
         ; operator_asks=false;web_search=false;shared_storage=false;host_request_listing=T.One_answer
         ; binding_schema=None;presentation=Lane_addon_presentation.empty

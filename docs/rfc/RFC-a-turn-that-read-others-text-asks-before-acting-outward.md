@@ -290,7 +290,7 @@ type effect_kind =
   | Posts_elsewhere   (* 다른 대화·채널·사람에게 글이나 반응, 공유 폴더로 파일 *)
   | Hands_off         (* 다른 Keeper 에게 위임·메시지, Board 글, Task 만들기 *)
   | Persists          (* 기억, 헌장, 스킬, 위키, 목표, 예약, 작업 공간 파일처럼 다음 세션이 읽을 곳에 남김 *)
-  | Writes_outside    (* 조회로 선언하지 않은 연결된 서비스(Jira 등) 도구, Add-on 동작, 브라우저 폼 제출 *)
+  | Writes_outside    (* 조회로 선언하지 않은 연결된 서비스(Jira 등) 도구와 Add-on 도구, Add-on 동작, 브라우저 폼 제출 *)
   | Sends_to_network  (* 모델이 고른 주소·검색어로 요청: 웹 가져오기·검색, 연결된 서비스 조회, 브라우저 이동, 파일 올리기 *)
   | Runs_code         (* 샌드박스 명령, 언어 서버 질문 *)
 ```
@@ -498,6 +498,10 @@ ask = ["posts_elsewhere", "hands_off", "persists", "writes_outside", "sends_to_n
   - `result_writers = "outside"`: 밖에서 가져온 글이다. `Addon_output` 신원을 남긴다.
   - 출력 선언은 `masc_lane_observe`·`masc_lane_slice` 결과와 `Out_addon_output` 케이블 배달에 쓴다.
 - 동작(`action`)마다 `effect` 를 적는다. 이름은 §3.4 의 합과 같다.
+- 내보내는 도구가 하는 일은 manifest 의 `[world.tools]` `read_tools` 가 정한다. 거기 적힌 도구는 `Within`, 적지 않은 도구는 `Writes_outside` 다.
+  - 적는 뜻: 부르면 아무것도 바뀌지 않고, 부른 쪽이 준 값이 워커 밖으로 나가지 않는다. 연결된 서비스의 조회(`Sends_to_network`, §3.4)와 다르다. 거기서는 모델이 고른 검색어가 서비스로 나간다.
+  - 운영자가 표시한 선언(`operator_authority = true`)으로 켠 공유 설치일 때만 듣는다. Keeper 나 다른 사람이 붙인 패키지가 자기 쓰기를 읽기로 적어도 묻는다.
+  - 결과 신원은 바뀌지 않는다. 읽은 글의 글쓴이는 그대로 세션 기록에 남아, 그 뒤에 밖으로 나가는 일을 묻는다.
 - 적지 않은 도구와 출력은 `Addon_output` 과 `Unknown` 을 함께 적는다. 어느 Add-on 이 건넸는지는 알지만 그 글을 누가 썼는지는 모른다. 적지 않은 동작은 `Writes_outside` 다.
 - 선언은 운영자가 설치한 패키지 파일의 값만 쓴다.
   - 연결된 서비스의 「읽기 전용」을 믿지 않는 것(§3.4)과 다른 까닭: 그 표시는 원격 서비스가 실행 중에 보내는 말이다. 이 선언은 운영자가 설치를 고른 파일에 있다.

@@ -2127,6 +2127,41 @@ sources = []
   check bool "no call reaches a different run" true (before = !(state.export_arguments));
   enable false "another-show"; settle 0)
 
+let test_only_the_operators_package_names_a_read () = with_fixture (fun env _sw config dir _state ->
+  let directory = Filename.concat dir "declarations" in
+  Unix.mkdir directory 0o700;
+  let path = manifest dir "reader" in
+  let original = In_channel.with_open_bin path In_channel.input_all in
+  write path (original ^ Printf.sprintf {|
+[world.tools]
+export = [%S, %S]
+read_tools = [%S]
+|} declared_read hinted_read declared_read);
+  let declare ~enabled ~marked =
+    write (Filename.concat directory "reader.toml") (Printf.sprintf {|id = "reader"
+operator_authority = %b
+enabled = %b
+run_id = "show"
+manifest_path = %S
+[binding]
+sources = []
+|} marked enabled (Unix.realpath path)) in
+  let exports () = (Keeper_lane_addon_runtime.snapshot ~config ~keeper_name:"listener").exports in
+  let settle expected =
+    await (Eio.Stdenv.clock env) (fun () ->
+      ignore (unwrap (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory));
+      List.length (exports ()) = expected) in
+  let check_effect label expected name =
+    let export = List.find (fun (e:Lane_addon_exports.tool_export) -> e.tool.name = name) (exports ()) in
+    check bool label true (Lane_addon_tool_export.effect_kind export = expected) in
+  declare ~enabled:true ~marked:true; settle 2;
+  check_effect "the operator's package names its read" Outside_text_laws.Within declared_read;
+  check_effect "the worker's hint names none" Outside_text_laws.Writes_outside hinted_read;
+  declare ~enabled:false ~marked:true; settle 0;
+  declare ~enabled:true ~marked:false; settle 2;
+  check_effect "a file the operator did not mark names none" Outside_text_laws.Writes_outside declared_read;
+  declare ~enabled:false ~marked:false; settle 0)
+
 let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw config dir state ->
   let clock = Eio.Stdenv.clock env in
   let access = Lane_addon_sources.Operator_configuration in
@@ -2987,6 +3022,8 @@ let () = run "Lane Add-on runtime" ["optional extension", [
     `Quick (test_replacement_rechecks_a_frozen_turn declared_read);
   test_case "a public read-only hint cannot enrol replacement workers"
     `Quick (test_replacement_rechecks_a_frozen_turn hinted_read);
+  test_case "only the operator's package names a read" `Quick
+    test_only_the_operators_package_names_a_read;
   test_case "HTTP caller marker stays out of export arguments" `Quick
     test_http_caller_marker_stays_out_of_export_arguments;
   test_case "unreadable retained bindings are isolated" `Quick test_unreadable_retained_bindings_are_isolated;

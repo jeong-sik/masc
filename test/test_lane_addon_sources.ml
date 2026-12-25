@@ -32,7 +32,7 @@ let with_store f =
 let package dir max_bytes : Types.package = {
   id="source-test";revision="1";title="Source capture fixture";
   ui_category=None;contributions=[Types.Observe];command=["unused"];
-  directory=dir;skills_directory=None;action_tool=None;state_storage=Types.Ephemeral;tool_invocation=Types.Direct; replacement_check = None; exported_tools=[];outputs=[];refresh_policy=Types.Every_hint;
+  directory=dir;skills_directory=None;action_tool=None;state_storage=Types.Ephemeral;tool_invocation=Types.Direct; replacement_check = None; exported_tools=[];read_tools=[];outputs=[];refresh_policy=Types.Every_hint;
   model_access=Types.Model_disabled;exact_outputs=[];tool_hooks=[];operator_asks=false; web_search=false; worker_service=Types.Mcp_tools;
   shared_storage = false; host_request_listing = Types.One_answer;
   binding_schema=None;presentation=Masc.Lane_addon_presentation.empty;

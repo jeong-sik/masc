@@ -192,7 +192,7 @@ interface KeeperConfigSectionsProps {
   readonly asksInChat: boolean
   readonly drafts: Readonly<Record<string, KeeperFieldDraft>>
   readonly problems: readonly KeeperFieldProblem[]
-  readonly onEdit: (key: string, value: KeeperFieldDraft) => void
+  readonly onEdit: (field: ConfigFieldSpec, value: KeeperFieldDraft) => void
 }
 
 /** The fields of this group stand right under the card's own title. */
@@ -202,6 +202,9 @@ const UNDER_THE_CARD_TITLE = 'keepers_autonomy'
 export function KeeperConfigSections({ categories, askedFor, broughtTo, drafts, problems, onEdit, disabled, showKeys, asksInChat }: KeeperConfigSectionsProps) {
   const id = useId()
   const [openDefaults, setOpenDefaults] = useState<ReadonlySet<string>>(new Set())
+  // The settings above the folds that were edited there. Such a row stays when its text is what the file says again:
+  // it would leave with the caret in it.
+  const [editedAbove, setEditedAbove] = useState<ReadonlySet<string>>(new Set())
   const pendingFocus = useRef<string | null>(null)
   useLayoutEffect(() => {
     if (pendingFocus.current) {
@@ -230,7 +233,7 @@ export function KeeperConfigSections({ categories, askedFor, broughtTo, drafts, 
   const allFields = categories.flatMap(({ fields }) => fields)
   if (categories.length === 0) return html`<div className="kp-empty" role="status">이 Keeper에 표시할 설정이 없습니다.</div>`
 
-  const renderFieldRow = (field: ConfigFieldSpec) => {
+  const renderFieldRow = (field: ConfigFieldSpec, edit: (next: KeeperFieldDraft) => void) => {
     const key = field.full_key
     const draft = drafts[key]
     const copy = keeperFieldCopy(field)
@@ -274,7 +277,7 @@ export function KeeperConfigSections({ categories, askedFor, broughtTo, drafts, 
           `}
         </div>
         ${field.writable
-          ? renderFieldEditor(field, draft, control, (next) => onEdit(key, next), (choice) => choiceFits(field, choice, allFields, drafts))
+          ? renderFieldEditor(field, draft, control, edit, (choice) => choiceFits(field, choice, allFields, drafts))
           : html`<span className="kp-pill">읽기 전용 (${serializeConfigValue(field.current_value) || '없음'})</span>`}
       </div>
     `
@@ -288,13 +291,16 @@ export function KeeperConfigSections({ categories, askedFor, broughtTo, drafts, 
     const folded: ConfigFieldSpec[] = []
     for (const field of category.fields) {
       const promoted = isKeeperFieldCustomized(field, defaultsOpen ? undefined : drafts[field.full_key])
-      if (promoted || ALWAYS_SHOWN.has(field.full_key)) shown.push(field)
+      if (promoted || editedAbove.has(field.full_key) || ALWAYS_SHOWN.has(field.full_key)) shown.push(field)
       else folded.push(field)
     }
     return html`
       <section key=${category.id} id=${`${id}-group-${category.id}`} tabIndex=${-1} className="kp-config-group" aria-label=${keeperCategoryTitle(category)} data-group=${category.id}>
         ${category.id !== UNDER_THE_CARD_TITLE && html`<h4>${keeperCategoryTitle(category)}</h4>`}
-        ${shown.map(renderFieldRow)}
+        ${shown.map((field) => renderFieldRow(field, (next) => {
+          setEditedAbove((keys) => keys.has(field.full_key) ? keys : new Set(keys).add(field.full_key))
+          onEdit(field, next)
+        }))}
         ${folded.length > 0 && html`
           <div className="kp-config-defaults-section" data-testid="keeper-config-defaults-disclosure">
             <div className="kp-config-defaults-head">
@@ -317,7 +323,7 @@ export function KeeperConfigSections({ categories, askedFor, broughtTo, drafts, 
               </button>
               ${!defaultsOpen && html`<span className="kp-config-defaults-names">${folded.map((field) => keeperFieldCopy(field).label).join(', ')}</span>`}
             </div>
-            ${defaultsOpen && folded.map(renderFieldRow)}
+            ${defaultsOpen && folded.map((field) => renderFieldRow(field, (next) => onEdit(field, next)))}
           </div>
         `}
       </section>

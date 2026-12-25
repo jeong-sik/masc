@@ -19,7 +19,7 @@ import { readFailureMessage } from '../../lib/read-failure'
 import { hasOtherAccounts, heldUnderAnyAccount, OAuthServiceList } from '../../components/common/oauth-service-list'
 import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import { emptyOAuthClientFields, OAuthClientForm, OAuthConnectButton, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { authSession, canAccessMemberWorkspace, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
@@ -39,6 +39,7 @@ import {
   isConfigDraftRejection,
   patchOpForField,
   postConfigPatchApi,
+  type ConfigFieldSpec,
   type ConfigPatchChange,
   type ConfigPatchResult,
   type ConfigSchemaData,
@@ -50,9 +51,12 @@ import { reloadScopeNotice } from '../settings/types'
 import { useConfigActionFocus } from '../settings/use-config-action-focus'
 import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
 import { canAccessKeeperPrivateContent, canAdminOperatorKeeper, isOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
-import { keeperSettingsCategories, NATIVE_TOOLS_FIELD, NATIVE_WITHOUT_LIMITS, SETTINGS_CARD_TITLE } from './keeper-config-copy'
+import {
+  keeperFieldCopy, keeperSettingsCategories, NATIVE_TOOLS_FIELD, NATIVE_WITHOUT_LIMITS, SETTINGS_CARD_TITLE,
+} from './keeper-config-copy'
+import { editKeeperField, followLateSaves, forgetKeeperEdits, keeperEdits, settleKeeperEdits, settleLateSave } from './keeper-config-edits'
 import { KeeperConfigSections } from './keeper-config-sections'
-import { changedKeeperField, hasHiddenListEdit, heldToAList, keeperBootProblems, type KeeperFieldDraft } from './keeper-config-value'
+import { changedKeeperField, heldToAList, keeperBootProblems, keeperValue, type KeeperFieldDraft } from './keeper-config-value'
 import { KeeperSchemaRefresh } from './keeper-schema-refresh'
 import { KeeperMessengerCard } from './keeper-messenger-card'
 import { KeeperAllowedHostsCard } from './keeper-allowed-hosts-card'
@@ -168,7 +172,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const adminLocked = !canAdminOperatorKeeper(ownership, session)
   const [schema, setSchema] = useState<ConfigSchemaData | null>(null)
   const [showKeys, setShowKeys] = useState(false)
-  const [drafts, setDrafts] = useState<Record<string, KeeperFieldDraft>>({})
+  const drafts = keeperEdits(keeperName)
   const [patchOutcome, setPatchOutcome] = useState<PatchOutcome | null>(null)
   const [failure, setFailure] = useState<ConfigFailure | null>(null)
   const [casConflict, setCasConflict] = useState(false)
@@ -205,6 +209,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   activeKeeperRef.current = keeperName
   const routeSection = props.route.query.section
   const connections = isConnectionsSection(routeSection)
+  // What a save answers is drawn under the settings, so not while the connections are on screen.
+  const isDockShown = useRef(!connections)
+  useLayoutEffect(() => { isDockShown.current = !connections }, [connections])
   const broughtTo = useRef<string | null>(null)
   // Another address, or the same one after the connections, is asked for anew. The cleanup runs before the groups look.
   useEffect(() => () => { broughtTo.current = null }, [keeperName, routeSection])
@@ -219,8 +226,11 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     }
   }, [])
 
-  const loadSchema = useCallback(async (afterApply = false) => {
+  // The edits stay while the file is read, unless the read was asked for to
+  // be rid of them.
+  const loadSchema = useCallback(async (purpose: 'read' | 'discard' | 'after-apply' = 'read') => {
     if (adminLocked) return
+    const afterApply = purpose === 'after-apply'
     schemaAbortRef.current?.abort()
     const ctrl = new AbortController()
     schemaAbortRef.current = ctrl
@@ -237,10 +247,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     if (!schemaRes.ok) {
       // A successful write invalidated the old revision. Leave the receipt
       // and retry button available without offering the old patch again.
-      if (afterApply) {
-        setSchema(null)
-        setDrafts({})
-      }
+      if (afterApply) setSchema(null)
       if (schemaRes.error.kind !== 'aborted' && schemaRes.error.kind !== 'epoch_stale') {
         const message = readFailureMessage(schemaRes.error)
         setFailure({ message: afterApply ? `저장한 설정을 다시 읽지 못했습니다. ${message}` : message })
@@ -250,11 +257,13 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     // Deep links and drafts use the same set the tab draws.
     const categories = keeperSettingsCategories(schemaRes.value.categories)
     setSchema({ ...schemaRes.value, categories })
-    setDrafts({})
+    settleKeeperEdits(targetKeeper, purpose === 'discard' ? [] : categories.flatMap(({ fields }) => fields))
     if (!afterApply) {
       setPatchOutcome(null)
     }
   }, [keeperName, adminLocked])
+
+  useEffect(() => followLateSaves(keeperName, () => loadSchema('after-apply')), [keeperName, loadSchema])
 
   const preferredProvider = routeSection === 'oauth' ? props.route.query.provider : undefined
   const oauthHeading = oauthFocus.heading
@@ -418,7 +427,6 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     providersAbortRef.current?.abort()
     setActivity(null)
     setSchema(null)
-    setDrafts({})
     setPatchOutcome(null)
     setFailure(null)
     setCasConflict(false)
@@ -451,14 +459,17 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     [schema],
   )
 
-  const { editedCount, pendingChanges, problems } = useMemo(() => {
+  const { editedCount, pendingChanges, problems, overwritten } = useMemo(() => {
     const out: ConfigPatchChange[] = []
     let editedCount = 0
+    // The settings that hold another value now than when their edit began.
+    const overwritten: string[] = []
     const problems = keeperBootProblems(allFields, drafts)
     for (const field of allFields) {
       const draft = drafts[field.full_key]
       if (!draft || !changedKeeperField(field, draft)) continue
       editedCount += 1
+      if (draft.from !== keeperValue(field)) overwritten.push(keeperFieldCopy(field).label)
       const change = patchOpForField(field, draft.text, draft.remove, ',')
       if (change) out.push(change)
       else problems.push({
@@ -466,7 +477,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
         message: field.kind.type === 'integer' ? '정수를 입력하세요.' : '입력한 값을 확인하세요.',
       })
     }
-    return { editedCount, pendingChanges: out, problems }
+    return { editedCount, pendingChanges: out, problems, overwritten }
   }, [allFields, drafts])
 
   const canSubmit = activity === null && pendingChanges.length > 0 && problems.length === 0
@@ -483,11 +494,13 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const configError = !failure?.sent || failure.sent === pendingChanges ? failure?.message : null
 
   const { rememberSubmitter, resultRef, errorRef } = useConfigActionFocus(activity !== null)
+  const saveNotice = useRef<HTMLSpanElement>(null)
 
   const runPatch = async (dryRun: boolean, event: MouseEvent<HTMLButtonElement>) => {
     if (adminLocked || !schema || !canSubmit) return
     rememberSubmitter(event)
     const sent = pendingChanges
+    const written = drafts
     const targetKeeper = keeperName
     const startEpoch = currentSessionEpoch()
     setActivity(dryRun ? 'preview' : 'apply')
@@ -499,7 +512,13 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       dryRun,
       changes: sent,
     })
-    if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) {
+    if (!isEpochCurrent(startEpoch)) return
+    const isStillHere = mountedRef.current && activeKeeperRef.current === targetKeeper
+    if (!dryRun && !res.ok && !(isStillHere && isDockShown.current)) {
+      pushShellToast(`${targetKeeper} 설정을 저장하지 못했습니다: ${res.error.message}`, 'error')
+    }
+    if (!isStillHere) {
+      if (!dryRun && res.ok) void settleLateSave(targetKeeper, written)
       return
     }
     setActivity(null)
@@ -514,7 +533,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     }
     setPatchOutcome({ result: res.value, sent })
     if (!dryRun && res.value.applied) {
-      await loadSchema(true)
+      await loadSchema('after-apply')
+      // Until the file is read again, they are what it says.
+      forgetKeeperEdits(targetKeeper, written)
       if (mountedRef.current && activeKeeperRef.current === targetKeeper && isEpochCurrent(startEpoch)) {
         props.onMutated()
       }
@@ -543,9 +564,10 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 title="각 설정이 이 Keeper의 설정 파일에 적히는 이름을 함께 보여 줍니다." onClick=${() => setShowKeys((on) => !on)}>설정 파일의 키 이름 보기</button>
               ${isMobileViewport.value && html`<${SettingsLink} page="keepers" className="btn-ghost btn-compact" />`}
               <${KeeperSchemaRefresh}
-                hasEdits=${editedCount > 0 || allFields.some(field => hasHiddenListEdit(field, drafts[field.full_key]))}
+                hasEdits=${/* Without the file there is no editor on screen, and a read brings the edits back. */ schema !== null && Object.keys(drafts).length > 0}
                 reading=${reading}
-                onRefresh=${() => loadSchema(activity === 'readback' || (schema === null && patchResult?.applied === true))}
+                onRead=${() => loadSchema(activity === 'readback' || (schema === null && patchResult?.applied === true) ? 'after-apply' : 'read')}
+                onDiscard=${() => loadSchema('discard')}
               />
             </fieldset>
           `}
@@ -558,8 +580,13 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
         `}
 
         ${!adminLocked && casConflict && html`
-          <div className="ap-error" role="alert" ref=${errorRef} tabIndex=${-1} data-cas-conflict="true">
-            그 사이 설정 파일이 바뀌었습니다. 새로고침한 뒤 저장하세요.
+          <div className="ap-error kp-config-problem" role="alert" ref=${errorRef} tabIndex=${-1} data-cas-conflict="true">
+            그 사이 설정 파일이 바뀌었습니다. 다시 읽어도 고치던 값은 그대로 남습니다.
+            <button type="button" className="btn-ghost" onClick=${() => {
+              // The pressed button leaves with this box. The bar says what the read finds.
+              saveNotice.current?.focus({ preventScroll: true })
+              void loadSchema()
+            }}>바뀐 파일 다시 읽기</button>
           </div>
         `}
         ${!adminLocked && configError && !casConflict && html`<div className="ap-error" role="alert" ref=${errorRef} tabIndex=${-1}>${configError}</div>`}
@@ -574,15 +601,19 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             showKeys=${showKeys}
             asksInChat=${toolApprovalModeOf(keeperName) === 'auto'}
             disabled=${editLocked}
-            onEdit=${(key: string, value: KeeperFieldDraft) => {
-              if (!editLocked) setDrafts((cur) => ({ ...cur, [key]: value }))
+            onEdit=${(field: ConfigFieldSpec, value: KeeperFieldDraft) => {
+              if (!editLocked) editKeeperField(keeperName, field, value)
             }}
           />
         `}
 
         ${!adminLocked && allFields.some((field) => field.writable) && html`
           <div className="kp-lifecycle-bar kp-config-save">
-            <span className="kp-config-when">저장하면 다음 턴부터 적용됩니다.</span>
+            <span className="kp-config-when" role="status" ref=${saveNotice} tabIndex=${-1}>
+              ${overwritten.length > 0
+                ? `고치는 사이 파일에서 바뀐 설정: ${overwritten.join(', ')}. 저장하면 여기 적은 값으로 바뀝니다.`
+                : '저장하면 다음 턴부터 적용됩니다.'}
+            </span>
             <span className="sr-only" role="status">
               ${activity === 'preview' ? '변경분 확인 중' : activity === 'apply' ? '설정 저장 중' : activity === 'readback' ? '저장한 설정 확인 중' : ''}
             </span>

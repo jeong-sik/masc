@@ -7,6 +7,11 @@ type judge = {
 }
 [@@deriving eq]
 
+type silence =
+  | Nobody_to_ask
+  | Every_model_resting
+  | No_verdict
+
 type parse_error =
   | Unknown_key of string
   | Repeated_key of string

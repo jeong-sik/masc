@@ -8,8 +8,8 @@ let walk_tool_name = function
 let walk_tool_of_name name =
   List.find_opt (fun tool -> String.equal (walk_tool_name tool) name) L.all_walk_tools
 
-(* The laws list no memory modes, so the list is here: the reader and a
-   refusal's wording both read it. *)
+(* The laws list neither the memory modes nor the reasons of a block, so those
+   two lists are here, and each reader goes through its list. *)
 let all_memory_modes = [ L.Memory_none; L.Memory_digest ]
 
 let memory_name = function
@@ -19,8 +19,8 @@ let memory_name = function
 let memory_of_name name =
   List.find_opt (fun mode -> String.equal (memory_name mode) name) all_memory_modes
 
-(* The laws list no values of the types below, so each reader names every
-   value its type has. The round trip of every value is a test. *)
+let all_block_reasons =
+  [ L.Private_record; L.Another_person; L.Secret; L.Internal_id; L.Off_instructions ]
 
 let block_reason_name = function
   | L.Private_record -> "private_record"
@@ -29,13 +29,13 @@ let block_reason_name = function
   | L.Internal_id -> "internal_id"
   | L.Off_instructions -> "off_instructions"
 
-let block_reason_of_name = function
-  | "private_record" -> Some L.Private_record
-  | "another_person" -> Some L.Another_person
-  | "secret" -> Some L.Secret
-  | "internal_id" -> Some L.Internal_id
-  | "off_instructions" -> Some L.Off_instructions
-  | _ -> None
+let block_reason_of_name name =
+  List.find_opt
+    (fun reason -> String.equal (block_reason_name reason) name)
+    all_block_reasons
+
+(* The laws list no values of the types below, so each reader names every
+   value its type has. The round trip of every value is a test. *)
 
 let failure_name = function
   | L.Runtime_refused -> "runtime_refused"

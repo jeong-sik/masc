@@ -23,8 +23,15 @@ val all_memory_modes : Patch_walk_laws.memory_mode list
 (** The mode of {!all_memory_modes} that {!memory_name} gives this name. *)
 val memory_of_name : string -> Patch_walk_laws.memory_mode option
 
+(** Every reason to block. *)
+val all_block_reasons : Patch_walk_laws.block_reason list
+
 val block_reason_name : Patch_walk_laws.block_reason -> string
+
+(** The reason of {!all_block_reasons} that {!block_reason_name} gives this
+    name. *)
 val block_reason_of_name : string -> Patch_walk_laws.block_reason option
+
 val failure_name : Patch_walk_laws.failure -> string
 val failure_of_name : string -> Patch_walk_laws.failure option
 val recipient_status_name : Patch_walk_laws.recipient_status -> string

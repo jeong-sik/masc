@@ -41,3 +41,13 @@ val to_toml : quote:(string -> string) -> judge -> string
 (** One [[[judges]]] table, led by a blank line. A judge without an order has no
     [order] line. [quote] makes a TOML basic string of its argument. {!parse}
     reads the table back to the same judge. *)
+
+(** Why a judge that was asked gave no verdict. *)
+type silence =
+  | Nobody_to_ask
+      (** [runtime.toml] has no order of that name, or no model of the order can
+          be asked. *)
+  | Every_model_resting
+      (** The accounts of all its models are at a limit, or wait for a time that
+          their provider stated. *)
+  | No_verdict  (** No model gave a verdict that can be read. *)

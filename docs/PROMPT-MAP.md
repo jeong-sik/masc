@@ -85,6 +85,7 @@ Claude Code·Codex 처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 | `verification.md` | `task/anti_rationalization.ml` — Task 완료 검증 | system. 계약·증거·조회도구 슬롯이 본문에 끼워짐 |
 | `judge.md ### effect` | `keeper/hitl_summary_flow_prepare.ml` — 외부 효과 승인 판정 | system. `effect.output_contract` 가 JSON 계약 |
 | `judge.md ### board` | `keeper/keeper_board_attention_exact_flow.ml` | system |
+| `judge.md ### tool_call` | `patchbay_judgment.ml` — 패치의 심판이 도구 호출 하나를 판정 | system / user. 기준은 패치의 `[[judges]]` 가 적음 |
 | `goal_verification.md` | `goal_verification_agent.ml` — metric 이 target 에 닿았나 | system. `lookup` 이 `proof` 안에 끼워짐 |
 | `fusion.judge.md` | `fusion/fusion_judge.ml` — 패널 답을 읽는 심판과, 앞 심판의 종합도 읽는 메타 심판 | system. 둘이 같은 `output` 슬롯을 공유 |
 | `candle_appraiser_grade.md`, `candle_appraiser_relation.md`, `candle_appraiser_weights.md` | Candle 보상의 기여 평가 | system / user |
@@ -101,7 +102,7 @@ Claude Code·Codex 처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 ## 파일 경계의 규칙
 
 - **읽는 사람이 같으면 한 파일.** `keeper.md` 는 자리가 셋으로 나뉘어도 독자가 keeper 하나라 한 파일이다.
-- **호출이 다르면 다른 파일.** `judge.md` 의 board 와 effect 는 성격이 같아 한 파일이지만 서로 다른 호출이고, 서로 다른 슬롯이다.
+- **호출이 다르면 다른 파일.** `judge.md` 의 board, effect, tool_call 은 성격이 같아 한 파일이지만 서로 다른 호출이고, 서로 다른 슬롯이다.
 - **키 접두사가 파일을 정한다.** 슬롯 키는 `<파일 키>.<마커>` 다. 그래서 `keeper.world.frame.frame` 은 `keeper.md` 의 `world.frame.frame` 마커에 산다. 파일을 합칠 때 마커가 옛 파일 이름을 지면 키가 그대로 남고 소비 코드가 안 바뀐다.
 
 ## system 자리에 실제로 실리는 것
@@ -132,7 +133,7 @@ Claude Code·Codex 처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 | `librarian.md` | `librarian.working_context` |
 | `workspace_memory_curator.md` | `workspace_memory_curator` |
 | `verification.md` | `verification` |
-| `judge.md` | `judge.board`, `judge.effect` |
+| `judge.md` | `judge.board`, `judge.effect`, `judge.tool_call` |
 | `goal_verification.md` | `goal_verification.proof` |
 | `fusion.judge.md` | `fusion.judge`, `.meta`, `.output` |
 | `mcp.md` | `mcp.full`, `.managed_agent`, `.operator_remote`, `.seat` |

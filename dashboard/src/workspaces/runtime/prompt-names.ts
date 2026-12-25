@@ -58,6 +58,7 @@ const GROUPS: readonly PromptGroupSpec[] = [
     prompts: [
       ['judge.effect', '승인 요청 판정', 'Keeper가 밖에 하려는 일을 허락할지, 막을지, 사람에게 물을지 정합니다.'],
       ['judge.board', '새 글을 볼 Keeper 판정', '게시판에 올라온 글이 그 Keeper에게 관련 있는지 정합니다.'],
+      ['judge.tool_call', '패치 심판의 도구 호출 판정', '패치가 고른 도구 호출을 실행할지, 막을지, 사람에게 물을지 정합니다. 기준은 패치에 적습니다.'],
       ['verification', 'Task 완료 확인', 'Task가 정말 끝났는지 증거와 견줍니다.'],
       ['goal_criterion_review.criterion', 'Goal 성공 조건 심사', '성공 조건이 구체적이고 이룰 수 있는지 봅니다.'],
       ['goal_verification.proof', 'Goal 달성 확인', '잰 값이 목표에 닿았는지 봅니다.'],

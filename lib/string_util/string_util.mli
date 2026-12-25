@@ -192,6 +192,11 @@ val escape_xml : string -> string
     less-than, greater-than, double-quote, and apostrophe.
     Order is safe for round-trip use: ampersand is replaced first. *)
 
+val escape_xml_text : string -> string
+(** {!escape_xml} for text that stands between two tags, where a quote closes
+    nothing: only ampersand, less-than and greater-than are escaped, so JSON
+    stays readable. *)
+
 val is_lowercase_sha256_hex : string -> bool
 (** Whether [value] is exactly 64 lowercase hex characters — the canonical
     stored spelling of a SHA-256 across config revisions. The one

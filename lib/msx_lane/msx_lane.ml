@@ -190,11 +190,7 @@ let keys_by_name = Key_names.of_list (List.map (fun key -> key_to_string key, ke
 
 (* A character is said as "one character" in the refusal, not listed. *)
 let named_keys =
-  List.filter_map
-    (function
-      | Char _ -> None
-      | key -> Some (key_to_string key))
-    all_of_key
+  List.filter (fun name -> String.length name > 1) (List.map key_to_string all_of_key)
 ;;
 
 let key_of_string s : (key, string) result =

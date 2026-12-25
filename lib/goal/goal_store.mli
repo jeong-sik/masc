@@ -138,8 +138,7 @@ type rollup = {
   paused_count : int;
   blocked_count : int;
 }
-(** Aggregate counts produced by {!compute_rollup}. Consumed by
-    [workspace_goals.ml] and the Patchbay snapshot. *)
+(** Aggregate counts produced by {!compute_rollup}. *)
 
 val rollup_to_yojson : rollup -> Yojson.Safe.t
 

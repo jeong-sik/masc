@@ -51,7 +51,6 @@ type addon_port_view = {
   installation_id : string;
   addon_enabled : bool;
   addon_title : string;
-  addon_description : string option;
   outputs : string list;
   actions : string list;
   input_actions : string list;
@@ -68,12 +67,10 @@ type addon_port_view = {
 (* An offered jack is one a saved cable may name: each is built and checked by
    the grammar the save path uses, so a module or port that grammar refuses is
    not offered. [rings] is [Patchbay_jack_rings.can_ring] applied to the
-   place the jack is in, the answer a cable from the same jack gives there.
-   [utilities] are the utilities of the patch the jack is in; a jack outside
-   a patch names none. *)
-let offered_out_jack_view ?utilities ~rings owner port =
+   place the jack is in, the answer a cable from the same jack gives there. *)
+let offered_out_jack_view ~rings owner port =
   let jack_val = { Patchbay_first_class.owner; port } in
-  match Patchbay_first_class.validate_out_jack ?utilities jack_val with
+  match Patchbay_first_class.validate_out_jack jack_val with
   | Ok () ->
       Some
         {
@@ -294,8 +291,8 @@ let load_available_tools ~rings ~addon_names =
 
 (* The declaration directory as the runtime reads it. A load with an
    [Unreadable] issue is incomplete ([Lane_addon_config.load]): an add-on it
-   lacks may still be installed, so the snapshot names the issues instead of
-   folding them into "not installed". *)
+   lacks may still be installed, so [refused_addons] names the issues instead
+   of folding them into "not installed". *)
 let load_addon_config ~base_path ~config_root =
   let packages = Config_dir_resolver.packages_dir ~base_path in
   let directory = Lane_addon_config.directory ~config_root in
@@ -428,7 +425,6 @@ let addon_port_views ~rings (Visible declarations) : addon_port_view list =
            installation_id = decl.id;
            addon_enabled = decl.enabled;
            addon_title = decl.package.title;
-           addon_description = decl.package.presentation.description;
            outputs;
            actions;
            input_actions;
@@ -531,7 +527,6 @@ type t = {
   configured_keepers : string list;
   group_scan : Keeper_group_config.directory_scan;
   groups : Keeper_group_config.t list;
-  goals : Goal_store.goal list;
   fusion_policy : (Fusion_policy.t, string) result;
   unread_stores : unread_store list;
   modules : module_port_view list;
@@ -617,7 +612,6 @@ let load ~(config : Workspace_utils.config) ~(access : Lane_addon_sources.access
     configured_keepers;
     group_scan;
     groups;
-    goals;
     fusion_policy;
     unread_stores = unread_goals @ unread_schedules @ unread_sub_boards;
     modules;

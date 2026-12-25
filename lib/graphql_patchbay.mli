@@ -5,17 +5,13 @@
     ([Config_dir_resolver.resolve_for_base_path]):
     - [<config_root>/groups/<id>.toml] via {!Keeper_group_config}
     - [<config_root>/patches/<id>.toml] via {!Patchbay_toml}
-    - [<config_root>/patchbay-goal-producer.json] via
-      {!Patchbay_goal_producer.stopped} ([goalProducerHold]: why the last
-      pass stopped, as a ledger that could not be read or a pass that raised,
-      or why the file cannot be read; [null] while the producer reads on)
     - [<config_root>/lane-addons/*.toml] (declarative read-only; never starts
       workers), the MCP tool names, the Keeper profiles, the goals, the
       sub-boards and the schedules via {!Patchbay_offered_jacks.load}, which
       names the jacks outside a patch. The person's MCP tool
-      [masc_my_patch_jacks] offers the same out jacks and refused group and
-      add-on files for the same access and reader; an Admin's browser reads
-      as the operator, a PAT never does.
+      [masc_my_patch_jacks] offers the same out jacks and refused group files
+      for the same access and reader; an Admin's browser reads as the
+      operator, a PAT never does.
 
     Patch authority answers [editable] and [deletable] independently with the
     same caller and document checks as [savePatch] and [deletePatch]. An

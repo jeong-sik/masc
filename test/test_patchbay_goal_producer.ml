@@ -175,6 +175,12 @@ let field name = function
      | None -> fail ("the producer file has no " ^ name))
   | _ -> fail "the producer file is not an object"
 
+(* The kind of stop the file holds, [None] when it holds none. *)
+let held_kind config =
+  match field "held" (producer_json config) with
+  | `Null -> None
+  | held -> Some (Yojson.Safe.Util.to_string (field "kind" held))
+
 let cursor_in config =
   match Cursor.of_yojson (field "cursor" (producer_json config)) with
   | Ok cursor -> cursor
@@ -255,7 +261,8 @@ let test_a_replaced_ledger_resumes_after_its_anchor () = with_workspace (fun _ c
          fail (label ^ ": " ^ Producer.error_to_string error)
      | Ok _ -> fail (label ^ ": unrelated history was consumed"));
     check cursor_testable (label ^ ": the cursor is retained") before (cursor_in config);
-    check bool (label ^ ": the producer records the obligation") true (Option.is_some (Producer.stopped ~config));
+    check (option string) (label ^ ": the file says the ledger could not be read") (Some "ledger_unreadable")
+      (held_kind config);
     check int (label ^ ": no wake") 0 (queued_count config)
   in
   replace (next ^ "\n");
@@ -267,10 +274,9 @@ let test_a_replaced_ledger_resumes_after_its_anchor () = with_workspace (fun _ c
     [ resumed.event_id ] (event_ids (catch_up config));
   check (list string) "a later pass does not replay it" [] (event_ids (catch_up config));
   check int "one stored wake" 1 (queued_count config);
-  check bool "the lineage error cleared" true (Option.is_none (Producer.stopped ~config)))
+  check (option string) "the lineage error cleared" None (held_kind config))
 
-(* A file this module did not write is refused, left as it is, and shown as
-   unreadable. *)
+(* A file this module did not write is refused and left as it is. *)
 let test_a_malformed_file_is_refused () =
   let start = {|{"kind":"start_of_file"}|} in
   List.iter (fun text -> with_workspace (fun _ config ->
@@ -280,11 +286,7 @@ let test_a_malformed_file_is_refused () =
        | Error (Producer.Ledger_unusable _ as error) ->
          fail ("another error: " ^ Producer.error_to_string error)
        | Ok _ -> fail ("read: " ^ text));
-      check (option string) "left as it is" (Some text) (read_text (producer_path config));
-      check bool "shown as unreadable" true
-        (match Producer.stopped ~config with
-         | Some (Producer.Unreadable _) -> true
-         | Some (Producer.Held _) | None -> false)))
+      check (option string) "left as it is" (Some text) (read_text (producer_path config))))
     [ "not json"
     ; Printf.sprintf {|{"cursor":%s}|} start
     ; Printf.sprintf {|{"cursor":%s,"goals":{"g":7},"held":null}|} start
@@ -404,7 +406,7 @@ let test_reading_a_row_again_does_not_wake_twice () = with_workspace (fun _ conf
 
 (* A ledger that cannot be read stops the pass, and the file says so until a
    pass reads to the end again. The same failure again writes nothing. *)
-let test_a_ledger_that_cannot_be_read_is_shown () = with_workspace (fun _ config ->
+let test_a_ledger_that_cannot_be_read_is_noted () = with_workspace (fun _ config ->
   ignore (create config);
   ignore (catch_up config);
   let ledger = ledger_path config in
@@ -416,18 +418,15 @@ let test_a_ledger_that_cannot_be_read_is_shown () = with_workspace (fun _ config
    | Error (Producer.File_unusable _ as error) ->
      fail ("another error: " ^ Producer.error_to_string error)
    | Ok _ -> fail "the ledger is a directory");
-  check bool "the file says the ledger could not be read" true
-    (match Producer.stopped ~config with
-     | Some (Producer.Held { reason = Producer.Ledger_unreadable _; since = _ }) -> true
-     | Some (Producer.Held { reason = Producer.Pass_raised _; _ })
-     | Some (Producer.Unreadable _) | None -> false);
+  check (option string) "the file says the ledger could not be read" (Some "ledger_unreadable")
+    (held_kind config);
   let noted = read_text (producer_path config) in
   ignore (Producer.catch_up ~config ());
   check (option string) "the same failure writes nothing" noted (read_text (producer_path config));
   Unix.rmdir ledger;
   Unix.rename aside ledger;
   check (list string) "the restored ledger has no new row" [] (event_ids (catch_up config));
-  check bool "the stop is gone" true (Option.is_none (Producer.stopped ~config)))
+  check (option string) "the stop is gone" None (held_kind config))
 
 (* A complete line this build cannot read as a ledger row stops the pass at
    that line: the cursor stays before it, the file says why, and a row written
@@ -451,11 +450,8 @@ let test_an_unreadable_row_holds_the_rows_after_it () = with_workspace (fun _ co
    | Ok _ -> fail "a row after the unreadable line was consumed");
   check cursor_testable "the cursor stays before the unreadable line" before (cursor_in config);
   check int "the row after it wakes no one" 0 (queued_count config);
-  check bool "the file says the ledger could not be read" true
-    (match Producer.stopped ~config with
-     | Some (Producer.Held { reason = Producer.Ledger_unreadable _; since = _ }) -> true
-     | Some (Producer.Held { reason = Producer.Pass_raised _; _ })
-     | Some (Producer.Unreadable _) | None -> false);
+  check (option string) "the file says the ledger could not be read" (Some "ledger_unreadable")
+    (held_kind config);
   let damaged = Fs_compat.load_file ledger in
   let after_start = String.length intact + String.length unreadable in
   let repaired =
@@ -466,7 +462,7 @@ let test_an_unreadable_row_holds_the_rows_after_it () = with_workspace (fun _ co
   Unix.rename replacement ledger;
   check (list string) "after the repair the later row rings" [ resumed.event_id ]
     (event_ids (catch_up config));
-  check bool "the stop is gone" true (Option.is_none (Producer.stopped ~config)))
+  check (option string) "the stop is gone" None (held_kind config))
 
 (* A ledger missing where the cursor points stops the pass: the cursor stays
    and the file says why. The producer does not start over at the end of
@@ -484,11 +480,11 @@ let test_a_missing_ledger_keeps_the_cursor () = with_workspace (fun _ config ->
    | Error error -> fail ("another error: " ^ Producer.error_to_string error)
    | Ok _ -> fail "a missing ledger let the pass finish");
   check cursor_testable "the cursor is retained" before (cursor_in config);
-  check bool "the file says why the pass stopped" true
-    (Option.is_some (Producer.stopped ~config));
+  check (option string) "the file says why the pass stopped" (Some "ledger_unreadable")
+    (held_kind config);
   Unix.rename aside ledger;
   check (list string) "the restored ledger has no new row" [] (event_ids (catch_up config));
-  check bool "the stop is gone" true (Option.is_none (Producer.stopped ~config)))
+  check (option string) "the stop is gone" None (held_kind config))
 
 (* Holds the producer file's lock in its own fiber until [release] resolves. *)
 let hold_lock ~sw config ~release body =
@@ -625,8 +621,8 @@ let () =
         ; test_case "a dropped goal leaves the file" `Quick test_a_dropped_goal_leaves_the_file
         ; test_case "reading a row again does not wake twice" `Quick
             test_reading_a_row_again_does_not_wake_twice
-        ; test_case "a ledger that cannot be read is shown" `Quick
-            test_a_ledger_that_cannot_be_read_is_shown
+        ; test_case "a ledger that cannot be read is noted" `Quick
+            test_a_ledger_that_cannot_be_read_is_noted
         ; test_case "an unreadable row holds the rows after it" `Quick
             test_an_unreadable_row_holds_the_rows_after_it
         ; test_case "a missing ledger keeps the cursor" `Quick

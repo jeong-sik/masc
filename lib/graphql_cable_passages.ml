@@ -172,8 +172,6 @@ type cable_waiting_view = {
 
 (* What the passage record says a cable did. *)
 type cable_passage_view = {
-  delivered_count : int;
-  already_held_count : int;
   undelivered : Patchbay_passage.undelivered_count list;
   cable_waiting : cable_waiting_view option;
       (* [None]: the queue of a Keeper the cable added a row for, or the day
@@ -364,12 +362,6 @@ let project_cable_passage (passages : passages) ~patch_id
         Option.map fst last,
         Some
           {
-            delivered_count =
-              Option.fold tally ~none:0
-                ~some:(fun (t : Patchbay_passage.tally) -> t.delivered);
-            already_held_count =
-              Option.fold tally ~none:0
-                ~some:(fun (t : Patchbay_passage.tally) -> t.already_held);
             undelivered =
               Option.fold tally ~none:[]
                 ~some:(fun (t : Patchbay_passage.tally) -> t.undelivered);

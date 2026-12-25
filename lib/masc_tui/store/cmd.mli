@@ -49,7 +49,7 @@ type get_request =
   | Get_gate_pending
   | Get_shop_receipts of { target : Wire_wardrobe.target; generation : int; before_seq : int option }
   | Get_memory_scene of Wire_wardrobe.scene_request
-  | Get_memory_scene_image of Wire_wardrobe.scene_request * string
+  | Get_memory_scene_image of Wire_wardrobe.scene_request * Agent_core_sha256.t
   | Get_machine_screen of Wire_machine_stream.subscription
       (** The PNG a machine view draws after its stream announced a frame. *)
   | Get_keeper_items of { target : Wire_wardrobe.target; generation : int }
@@ -400,7 +400,7 @@ type post_request =
       enabled : bool;
     }
   | Post_oauth_disconnect of { keeper : string; provider : string; account : string }
-  | Post_memory_scene of Wire_wardrobe.scene_request * string
+  | Post_memory_scene of Wire_wardrobe.scene_request * Agent_core_sha256.t
   | Post_keeper_personal_memory_retraction of
       Wire_personal_memory.retraction_request
   | Post_github_token of {

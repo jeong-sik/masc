@@ -181,7 +181,7 @@ let metadata ~now m request result =
              failed m request state (Msg.Decode_error "scene moment mismatch")
            else
              let shown = match state.shown with
-               | Some frame when String.equal frame.edition.source_revision edition.source_revision -> Some frame
+               | Some frame when Agent_core_sha256.equal frame.edition.source_revision edition.source_revision -> Some frame
                | Some _ | None -> None in
              if Option.is_none request.moment && edition.refresh_after_ms = 0 then
                (* A fresh lookup can cross the quarter while reading the memories. *)
@@ -199,7 +199,7 @@ let metadata ~now m request result =
              let advance phase cmds = update m request {state with phase} cmds in
              let revision = edition.revision in
              let wrong_draw = match stage with
-               | Drawing expected -> not (String.equal expected revision)
+               | Drawing expected -> not (Agent_core_sha256.equal expected revision)
                | Checking | Rechecking _ | Fetching_image _ -> false in
              match reply with
              | Scene_ready _ when wrong_draw ->
@@ -209,21 +209,21 @@ let metadata ~now m request result =
              | Scene_unknown _ -> update m request {state with attempt = Some (Submitted revision); phase = Uncertain_scene} []
              | Scene_working _ ->
                  let attempt = match state.attempt with
-                   | Some (Submitted old) when String.equal revision old -> Work.Submitted revision
+                   | Some (Submitted old) when Agent_core_sha256.equal revision old -> Work.Submitted revision
                    | Some (Submitted _ | Competing _ | Refused _) | None -> Work.Competing revision in
                  waiting ~now m request state revision attempt
              | Scene_ready _ ->
                  (match shown with
-                  | Some frame when String.equal frame.edition.revision revision -> advance Painted_scene []
+                  | Some frame when Agent_core_sha256.equal frame.edition.revision revision -> advance Painted_scene []
                   | Some _ | None ->
                       advance (Loading_scene (Fetching_image edition))
                         [Cmd.Http_get {epoch = m.epoch; req = Cmd.Get_memory_scene_image (request, revision)}])
              | Scene_missing _ ->
                  let req = Cmd.Post_memory_scene (request, revision) in
                  (match state.attempt with
-                  | Some (Competing old) when String.equal old revision -> advance Retryable_scene []
-                  | Some (Submitted old) when String.equal old revision -> advance Uncertain_scene []
-                  | Some (Refused { revision = old; reason }) when String.equal old revision ->
+                  | Some (Competing old) when Agent_core_sha256.equal old revision -> advance Retryable_scene []
+                  | Some (Submitted old) when Agent_core_sha256.equal old revision -> advance Uncertain_scene []
+                  | Some (Refused { revision = old; reason }) when Agent_core_sha256.equal old revision ->
                       advance (Scene_error reason) []
                   | Some (Submitted _ | Competing _ | Refused _) | None ->
                       match stage with
@@ -239,7 +239,7 @@ let metadata ~now m request result =
 
 let image m request revision result =
   match current m request with
-  | Some ({phase = Work.Loading_scene (Fetching_image edition); _} as state) when String.equal revision edition.revision ->
+  | Some ({phase = Work.Loading_scene (Fetching_image edition); _} as state) when Agent_core_sha256.equal revision edition.revision ->
       (match result with
        | Ok pixels -> update m request {state with phase = Painted_scene; shown = Some {edition; pixels}} []
        | Error err -> failed m request state err)

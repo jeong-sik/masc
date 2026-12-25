@@ -11447,9 +11447,10 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
   let manifest = Cmd.flatten commands |> List.find_map (function
     | Cmd.Http_get {req = Cmd.Get_memory_scene request; _} -> Some request
     | _ -> None) |> Option.get in
-  let revision = String.make 64 'a' in
+  let revision = Agent_core_sha256.digest_string "this moment" in
   let edition : Wire_wardrobe.scene_edition = {
-    revision; source_revision = String.make 64 'c'; moment_ms = 1_796_380_199_000; refresh_after_ms = 1_000 } in
+    revision; source_revision = Agent_core_sha256.digest_string "these memories";
+    moment_ms = 1_796_380_199_000; refresh_after_ms = 1_000 } in
   let pinned = {manifest with moment = Some edition.moment_ms} in
   let scene_query path field = Uri.get_query_param (Uri.of_string path) field in
   let moment_paths =
@@ -11559,7 +11560,8 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
   Alcotest.(check bool) "unchanged revision reuses authorized decoded pixels" true
     (shows again = shows visible &&
      not (List.exists (function Cmd.Http_get {req = Cmd.Get_memory_scene_image _; _} -> true | _ -> false) (Cmd.flatten same_reads)));
-  let next = {edition with revision = String.make 64 'b'; moment_ms = edition.moment_ms + 1000} in
+  let next = {edition with revision = Agent_core_sha256.digest_string "next moment";
+    moment_ms = edition.moment_ms + 1000} in
   let transient = Msg.Http_error {status = 503; body = {|{"error":"generator_temporarily_unavailable"}|}; api_error = None} in
   let waiting, immediate = reply painting (Msg.Reply_memory_scene (pinned, Error transient)) in
   let _, before_due = Update.step ~now:(Clock.Mono.after_ms t1 999) waiting (Msg.Tick {wall_unix = 0.}) in
@@ -11608,7 +11610,8 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
   Alcotest.(check bool) "foreground rechecks an outstanding paid pin across rollover and ignores its old reply" true
     (pending_pin.moment = pinned.moment && pending_pin.generation > pinned.generation
      && not (posts resume_cmd) && not (posts ambiguous) && old_response.work.memory_scene = returned.work.memory_scene);
-  let changed_edition = {edition with source_revision = String.make 64 'd'; revision = next.revision} in
+  let changed_edition = {edition with source_revision = Agent_core_sha256.digest_string "other memories";
+    revision = next.revision} in
   let changed, _ = reply refreshed (Msg.Reply_memory_scene (second_request, Ok (Wire_wardrobe.Scene_missing changed_edition))) in
   Alcotest.(check bool) "a different memory source drops previous pixels immediately" true (shows changed = None);
   let retired = Msg.Http_error {status=410; body={|{"error":"scene_moment_retired"}|}; api_error=None} in

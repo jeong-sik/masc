@@ -17,8 +17,8 @@ type scene_request = {
 }
 
 type scene_edition = {
-  revision : string;
-  source_revision : string;
+  revision : Agent_core_sha256.t;
+  source_revision : Agent_core_sha256.t;
   moment_ms : int;
   refresh_after_ms : int;
 }
@@ -44,7 +44,7 @@ val decode_receipts : ?before_seq:int -> target -> Yojson.Safe.t -> (receipt_pag
 val receipts_rebuilding : string -> bool
 
 val scene_path : scene_request -> string
-val scene_image_path : scene_request -> string -> string
+val scene_image_path : scene_request -> Agent_core_sha256.t -> string
 val decode_scene : Yojson.Safe.t -> (scene_status, string) result
 
 val path : target -> string

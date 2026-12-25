@@ -43,7 +43,7 @@ type get_request =
   | Get_gate_pending
   | Get_shop_receipts of { target : Wire_wardrobe.target; generation : int; before_seq : int option }
   | Get_memory_scene of Wire_wardrobe.scene_request
-  | Get_memory_scene_image of Wire_wardrobe.scene_request * string
+  | Get_memory_scene_image of Wire_wardrobe.scene_request * Agent_core_sha256.t
   | Get_machine_screen of Wire_machine_stream.subscription
   | Get_keeper_items of { target : Wire_wardrobe.target; generation : int }
   | Get_candle_ledger of { limit : int option }
@@ -381,7 +381,7 @@ type post_request =
       enabled : bool;
     }
   | Post_oauth_disconnect of { keeper : string; provider : string; account : string }
-  | Post_memory_scene of Wire_wardrobe.scene_request * string
+  | Post_memory_scene of Wire_wardrobe.scene_request * Agent_core_sha256.t
   | Post_keeper_personal_memory_retraction of
       Wire_personal_memory.retraction_request
   | Post_github_token of {
@@ -1289,7 +1289,8 @@ let post_request_body = function
   | Post_oauth_disconnect { keeper; provider; account } ->
       Wire_keeper_oauth.encode_oauth_disconnect_body ~keeper ~provider ~account
   | Post_memory_scene (request, revision) ->
-      `Assoc ["revision", `String revision; "expected_workspace", `String request.target.workspace]
+      `Assoc ["revision", `String (Agent_core_sha256.to_hex revision);
+              "expected_workspace", `String request.target.workspace]
   | Post_keeper_personal_memory_retraction request ->
       Wire_personal_memory.retraction_body request
   | Post_github_token { token; hostname; _ } ->

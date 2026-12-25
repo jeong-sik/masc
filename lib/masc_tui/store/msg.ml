@@ -455,7 +455,8 @@ type http_reply =
       (Wire_approvals.held_tool_approval list, http_error) result
   | Reply_shop_receipts of { target : Wire_wardrobe.target; generation : int; before_seq : int option; result : (Wire_wardrobe.receipt_page, http_error) result }
   | Reply_memory_scene of Wire_wardrobe.scene_request * (Wire_wardrobe.scene_status, http_error) result
-  | Reply_memory_scene_image of Wire_wardrobe.scene_request * string * (Masc_tui_term.Png_decode.rgba_image, http_error) result
+  | Reply_memory_scene_image of
+      Wire_wardrobe.scene_request * Agent_core_sha256.t * (Masc_tui_term.Png_decode.rgba_image, http_error) result
   | Reply_machine_screen of
       Wire_machine_stream.subscription * (Masc_tui_term.Png_decode.rgba_image, http_error) result
   | Reply_keeper_items of { target : Wire_wardrobe.target; generation : int; result : (Wire_wardrobe.t, http_error) result }

@@ -77,11 +77,16 @@ type scene_frame = {
   pixels : Masc_tui_term.Png_decode.rgba_image;
 }
 
-type scene_loading = Checking | Rechecking of string | Drawing of string | Fetching_image of Wire_wardrobe.scene_edition
+type scene_loading =
+  | Checking
+  | Rechecking of Agent_core_sha256.t
+  | Drawing of Agent_core_sha256.t
+  | Fetching_image of Wire_wardrobe.scene_edition
+
 type scene_attempt =
-  | Submitted of string
-  | Competing of string
-  | Refused of { revision : string; reason : Say.t }
+  | Submitted of Agent_core_sha256.t
+  | Competing of Agent_core_sha256.t
+  | Refused of { revision : Agent_core_sha256.t; reason : Say.t }
       (** The server refused this edition before dispatch. A passive reread
           that finds it missing shows [reason] again; only an explicit retry
           clears it. *)
@@ -89,7 +94,7 @@ type scene_attempt =
 type scene_phase =
   | Loading_scene of scene_loading
   | Empty_scene
-  | Other_painter of string * Clock.Mono.t
+  | Other_painter of Agent_core_sha256.t * Clock.Mono.t
   | Uncertain_scene
   | Retryable_scene
   | Scene_error of Say.t

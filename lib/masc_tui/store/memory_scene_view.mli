@@ -9,5 +9,5 @@ val tick : now:Masc_tui_core.Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 val metadata : now:Masc_tui_core.Clock.Mono.t -> Model.t ->
   Masc_tui_protocol.Wire_wardrobe.scene_request ->
   (Masc_tui_protocol.Wire_wardrobe.scene_status, Msg.http_error) result -> Model.t * Cmd.t list
-val image : Model.t -> Masc_tui_protocol.Wire_wardrobe.scene_request -> string ->
+val image : Model.t -> Masc_tui_protocol.Wire_wardrobe.scene_request -> Agent_core_sha256.t ->
   (Masc_tui_term.Png_decode.rgba_image, Msg.http_error) result -> Model.t * Cmd.t list

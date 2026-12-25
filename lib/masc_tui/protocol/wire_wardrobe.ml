@@ -17,8 +17,8 @@ type scene_request = {
 }
 
 type scene_edition = {
-  revision : string;
-  source_revision : string;
+  revision : Agent_core_sha256.t;
+  source_revision : Agent_core_sha256.t;
   moment_ms : int;
   refresh_after_ms : int;
 }
@@ -60,14 +60,15 @@ let scene_path request =
   scene_base request ^ "?" ^ scene_query request
 
 let scene_image_path request revision =
-  scene_base request ^ "/" ^ percent_encode revision ^ "/image?format=png&max_px=320&" ^ scene_query request
+  scene_base request ^ "/" ^ Agent_core_sha256.to_hex revision
+  ^ "/image?format=png&max_px=320&" ^ scene_query request
 
 let decode_scene json =
   let* state = required_string_field json "state" in
   let digest field =
     let* value = required_string_field json field in
-    if String.length value = 64 && String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) value
-    then Ok value else Error ("invalid scene " ^ field)
+    Agent_core_sha256.of_hex value
+    |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> "invalid scene " ^ field)
   in
   let edition constructor =
     let* revision = digest "revision" in

@@ -142,16 +142,6 @@ export function accountsFor(settings: ModelSettings, service: string, named: rea
   return named.flatMap((name) => found.accounts.find((account) => account.name === name) ?? [])
 }
 
-/**
- * The accounts an internal job calls for a step: those it names, or of its service those that take jobs. The server goes
- * past the others there, while one takes them.
- */
-export function accountsOfJob(settings: ModelSettings, service: string, named: readonly string[] | null | undefined): readonly ModelAccount[] {
-  const on = accountsFor(settings, service, named).filter(({ enabled }) => enabled)
-  const able = on.filter(({ takesJobs }) => takesJobs)
-  return named || able.length === 0 ? on : able
-}
-
 /** The call at a place the server names, such as the one that answers now. */
 export function callAt(steps: readonly ModelStep[], at: { readonly step: number; readonly account: string } | null | undefined): ModelCall | undefined {
   return at ? steps[at.step]?.calls.find((call) => call.account === at.account) : undefined

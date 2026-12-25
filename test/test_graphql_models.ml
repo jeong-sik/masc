@@ -180,7 +180,7 @@ let query =
             failedAttempt { failure recordedBy } } }
         answersNow { step account runtimeId } }
       services { name label kind start undecided
-        accounts { name label place enabled billing login loginCommand sameLoginAs scopeId maxConcurrent takesJobs listsModels
+        accounts { name label place enabled billing login loginCommand sameLoginAs scopeId maxConcurrent listsModels
           standing { state } accountFactNotedAt usage { window minutes label usedFraction resetsAt observedAt } }
         offers { model window efforts thinkingSwitch takesTools takesImages makesImages described }
         unknownModelEfforts }
@@ -744,13 +744,6 @@ let test_what_the_file_says_of_accounts_and_models () =
        , account |> member "place" |> to_int_option
        , account |> member "billing" |> to_string )));
   let own_service = settings |> member "services" |> named "own" in
-  check
-    (list (pair string bool))
-    "an account does internal jobs once the file says how many calls it takes"
-    [ "first", false; "second", true; "resting", false; "apart", false; "own", false ]
-    (List.concat_map (fun service -> service |> member "accounts" |> to_list) [ claude; own_service ]
-     |> List.map (fun account ->
-       account |> member "name" |> to_string, account |> member "takesJobs" |> to_bool));
   let scopes =
     claude |> member "accounts" |> to_list
     |> List.map (fun account -> account |> member "scopeId" |> to_string)

@@ -196,28 +196,6 @@ export interface RuntimeMediaCapabilities {
  *  decides it from the runtime table's api format. */
 export type ExactSlotKind = 'http' | 'cli'
 
-export type RuntimeReviewModelStatus =
-  | 'eligible'
-  | 'model_unspecified'
-  | 'model_unsupported'
-  | 'effort_invalid'
-
-export interface RuntimeReviewModel {
-  readonly model_identity: string
-  readonly display_label: string
-  readonly status: RuntimeReviewModelStatus
-}
-
-export interface RuntimeReviewModelFamily {
-  readonly model_identity: string
-  readonly variant_model_ids: readonly string[]
-}
-
-export interface RuntimeReviewModelCatalog {
-  readonly families: readonly RuntimeReviewModelFamily[]
-  readonly unspecified_models: readonly string[]
-}
-
 export interface RuntimeResolution {
   readonly id: string
   /** Provider display name: prose for people, not a key. */
@@ -230,7 +208,6 @@ export interface RuntimeResolution {
   readonly max_output_tokens: number | null
   readonly is_local: boolean
   readonly credential_state?: RuntimeCredentialState
-  readonly review_model?: RuntimeReviewModel
   readonly quota_rest: RuntimeQuotaRest | null
   readonly capabilities?: RuntimeCapabilities | null
   readonly supports_image_input?: boolean
@@ -321,7 +298,6 @@ export interface RuntimeResolvedPayload {
   readonly lanes: readonly RuntimeLaneSnapshot[]
   readonly exact_lanes: RuntimeExactLanes
   readonly assignments: readonly RuntimeAssignment[]
-  readonly review_model_catalog?: RuntimeReviewModelCatalog
   readonly provider_admission?: readonly RuntimeProviderAdmission[]
 }
 

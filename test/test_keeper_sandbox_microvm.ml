@@ -3700,6 +3700,7 @@ log=%s
 printf '%%s\n' "$*" >> "$log"
 case "$1:$2" in
   list:--all) /bin/cat "$listing" ;;
+  volume:list) printf '[]\n' ;;
   volume:inspect) exit 2 ;;
   *) exit 91 ;;
 esac
@@ -4325,7 +4326,11 @@ case "$1" in
   list) printf '[]\n'; exit 0 ;;
   run)
     if [ "${2-}" = "--rm" ] && [ "${3-}" = "--name" ] && [ "${4-}" = "$claims" ]; then
-      printf 'added\n'; exit 0
+      case "$*" in
+        *'{"claims":'*) printf '{"claims":null,"left":[]}\n' ;;
+        *) printf 'added\n' ;;
+      esac
+      exit 0
     fi
     exit 99 ;;
   network)
@@ -4375,7 +4380,8 @@ esac
       (List.mem "network list --format json" calls);
     let runs = List.filter (String.starts_with ~prefix:"run ") calls in
     let claim_prefix = "run --rm --name " ^ M.volume_claim_helper_name ~keeper_name ^ " " in
-    Alcotest.(check int) "only the claims helper starts before the policy refusal" 1 (List.length runs);
+    Alcotest.(check int) "the claims helper reads and adds before the policy refusal" 2
+      (List.length runs);
     Alcotest.(check bool) "the started helper is the claims helper" true
       (List.for_all (String.starts_with ~prefix:claim_prefix) runs);
     Alcotest.(check bool) "current volume source was actually requested" true
@@ -6282,10 +6288,10 @@ let test_workspace_scoped_volume_removal_and_protection () =
     [ scoped_build ] !shared_deleted;
   match
     M.resolve_apple_volume_names_with
-      ~probe:(fun ~volume_name ->
-        if String.equal volume_name foreign_legacy then M.Volume_present else M.Volume_absent)
+      ~list:(fun () -> Ok [ foreign_legacy ])
       ~base_path
       ~keeper_name
+      ~created_at:"2026-12-26T00:00:00Z"
   with
   | Ok (`Workspace_scoped (work, _)) ->
     Alcotest.(check string) "a new Keeper of the name starts on its own volume" scoped_work work
@@ -6341,10 +6347,10 @@ let test_a_boot_does_not_delete_or_use_a_volume_whose_removal_is_unfinished () =
     (Volume_record.previous_keeper ~base_path ~created_at:second
        (volume_record ~base_path ~keeper_name)
      = Volume_record.Removal_unfinished);
-  let starts_on () =
+  let starts_on created_at =
     match
-      M.resolve_apple_volume_names_with ~base_path ~keeper_name ~probe:(fun ~volume_name ->
-        if List.mem volume_name !listed then M.Volume_present else M.Volume_absent)
+      M.resolve_apple_volume_names_with ~base_path ~keeper_name ~created_at
+        ~list:(fun () -> Ok !listed)
     with
     | Ok (`Workspace_scoped (volume, _) | `Legacy (volume, _)) -> volume
     | Error detail -> Alcotest.fail detail
@@ -6354,7 +6360,7 @@ let test_a_boot_does_not_delete_or_use_a_volume_whose_removal_is_unfinished () =
   in
   let boots created_at =
     written (finish ~created_at ());
-    let volume = starts_on () in
+    let volume = starts_on created_at in
     written (Volume_record.note_in_use ~base_path ~keeper_name ~created_at ~volume);
     listed := List.sort_uniq String.compare (volume :: !listed);
     volume
@@ -6425,20 +6431,23 @@ let test_a_removal_that_could_not_be_recorded_in_full_hands_over_no_files () =
       ~run:(run ~listing:(volumes present)) ~timeout_sec:5.0 ~base_path ~keeper_name ~created_at
       ~sandbox_image:"base"
   in
-  let starts_on ~base_path =
+  let starts_on ~base_path ~created_at ~present =
     match
-      M.resolve_apple_volume_names_with ~base_path ~keeper_name ~probe:(fun ~volume_name ->
-        if String.equal volume_name legacy then M.Volume_present else M.Volume_absent)
+      M.resolve_apple_volume_names_with ~base_path ~keeper_name ~created_at
+        ~list:(fun () -> Ok present)
     with
     | Ok (`Legacy _) -> "the older volume"
     | Ok (`Workspace_scoped _) -> "its own volume"
+    | Error detail when String.starts_with ~prefix:"microvm_volume_choice_waiting" detail ->
+      "the operator chooses"
     | Error detail -> Alcotest.fail detail
   in
   let check label expected ~created_at prepare =
     let base_path = temp_dir "ws-unrecorded-" in
     prepare ~base_path;
     written (finish ~base_path ~created_at ~present:[ legacy ]);
-    Alcotest.(check string) label expected (starts_on ~base_path)
+    Alcotest.(check string) label expected
+      (starts_on ~base_path ~created_at ~present:[ legacy ])
   in
   let booted ~base_path =
     written (Volume_record.note_in_use ~base_path ~keeper_name ~created_at:first ~volume:legacy)
@@ -6455,21 +6464,11 @@ let test_a_removal_that_could_not_be_recorded_in_full_hands_over_no_files () =
          ~remove:(remove ~base_path ~listing:(Unix.WEXITED 1, "", "no daemon")));
   check "removed after it moved to another sandbox" "its own volume" ~created_at:second
     (fun ~base_path -> finalize ~base_path ~teardown:(Ok ()) ~remove:(fun () -> Ok ()));
-  check "removed without a mark on its record" "its own volume" ~created_at:second booted;
+  check "removed without a mark on its record" "the operator chooses" ~created_at:second booted;
   (* A volume of the newer name that no record gives to the removed Keeper is
      neither used nor deleted: [run] fails the test on a delete. *)
   let base_path = temp_dir "ws-unrecorded-" in
   let work = Result.get_ok (M.scoped_work_volume_name ~base_path ~keeper_name) in
-  let refused label =
-    match finish ~base_path ~created_at:second ~present:[ work ] with
-    | Ok () -> Alcotest.fail (label ^ ": a new Keeper may start on the volume")
-    | Error detail ->
-      List.iter
-        (fun affix ->
-           Alcotest.(check bool) (label ^ ": the refusal names " ^ affix) true
-             (Astring.String.is_infix ~affix detail))
-        [ work; Volume_record.path ~base_path ~keeper_name ]
-  in
   finalize ~base_path ~teardown:(Error "guest state unknown")
     ~remove:(remove ~base_path ~listing:(volumes [ work ]));
   written (finish ~base_path ~created_at:second ~present:[ work ]);
@@ -6478,8 +6477,9 @@ let test_a_removal_that_could_not_be_recorded_in_full_hands_over_no_files () =
   Sys.remove (Volume_record.path ~base_path ~keeper_name);
   written (finish ~base_path ~created_at:second ~present:[ work ]);
   written (Volume_record.note_in_use ~base_path ~keeper_name ~created_at:first ~volume:work);
-  refused "another Keeper's record";
-  written (finish ~base_path ~created_at:second ~present:[])
+  written (finish ~base_path ~created_at:second ~present:[ work ]);
+  Alcotest.(check string) "another Keeper's record" "the operator chooses"
+    (starts_on ~base_path ~created_at:second ~present:[ work ])
 ;;
 
 let test_a_moved_folder_keeps_its_volume_record_and_a_copy_does_not () =
@@ -6523,7 +6523,7 @@ let test_an_unreadable_volume_record_names_no_volume () =
   Fs_compat.save_file path {|{"workspace":"/ws","used":null,"removal":"later","leftovers":[]}|};
   match
     M.resolve_apple_volume_names_with
-      ~probe:(fun ~volume_name:_ -> M.Volume_present) ~base_path ~keeper_name
+      ~list:(fun () -> Ok []) ~base_path ~keeper_name ~created_at:"2026-12-26T00:00:00Z"
   with
   | Ok _ -> Alcotest.fail "a volume was chosen without its record"
   | Error detail ->
@@ -6588,69 +6588,24 @@ let test_resolve_apple_volume_names_prefers_scoped_over_legacy () =
     | Ok v -> v
     | Error detail -> Alcotest.fail detail
   in
-  (* Case 1: both scoped and legacy exist -> scoped wins immediately without probing legacy. *)
-  let probed = ref [] in
-  let res_both =
+  let resolve list =
     Masc.Keeper_turn_sandbox_runtime.For_testing_microvm.resolve_apple_volume_names_with
-      ~probe:(fun ~volume_name ->
-        probed := volume_name :: !probed;
-        if String.equal volume_name scoped_work || String.equal volume_name legacy_work
-        then M.Volume_present
-        else M.Volume_absent)
-      ~base_path
-      ~keeper_name
+      ~list ~base_path ~keeper_name ~created_at:"2026-12-26T00:00:00Z"
   in
-  Alcotest.(check (list string)) "probed only scoped_work when present" [ scoped_work ] (List.rev !probed);
-  (match res_both with
-   | Ok (`Workspace_scoped (w, b)) ->
-     Alcotest.(check string) "scoped work selected" scoped_work w;
-     Alcotest.(check string) "scoped build selected" scoped_build b
-   | Ok (`Legacy _) -> Alcotest.fail "legacy volume hijacked existing workspace-scoped volume"
-   | Error detail -> Alcotest.fail detail);
-  (* Case 2: scoped absent, legacy present -> the legacy work volume stays in
-     use, and the build volume boot deletes is still this workspace's own. *)
-  let res_legacy =
-    Masc.Keeper_turn_sandbox_runtime.For_testing_microvm.resolve_apple_volume_names_with
-      ~probe:(fun ~volume_name ->
-        if String.equal volume_name legacy_work then M.Volume_present else M.Volume_absent)
-      ~base_path
-      ~keeper_name
+  let check label expected listed =
+    match resolve (fun () -> Ok listed) with
+    | Ok names -> Alcotest.(check bool) label true (names = expected)
+    | Error detail -> Alcotest.fail detail
   in
-  (match res_legacy with
-   | Ok (`Legacy (w, b)) ->
-     Alcotest.(check string) "legacy work preserved" legacy_work w;
-     Alcotest.(check string) "the build volume carries the workspace" scoped_build b
-   | Ok (`Workspace_scoped _) -> Alcotest.fail "expected legacy fallback when scoped absent"
-   | Error detail -> Alcotest.fail detail);
-  (* Case 3: both absent -> new keeper gets workspace-scoped volumes. *)
-  let res_fresh =
-    Masc.Keeper_turn_sandbox_runtime.For_testing_microvm.resolve_apple_volume_names_with
-      ~probe:(fun ~volume_name:_ -> M.Volume_absent)
-      ~base_path
-      ~keeper_name
-  in
-  (match res_fresh with
-   | Ok (`Workspace_scoped (w, b)) ->
-     Alcotest.(check string) "fresh keeper gets scoped work" scoped_work w;
-     Alcotest.(check string) "fresh keeper gets scoped build" scoped_build b
-   | Ok (`Legacy _) -> Alcotest.fail "fresh keeper must not get legacy volumes"
-   | Error detail -> Alcotest.fail detail);
-  (* Case 4: probe failure fails closed on either probe. *)
-  Alcotest.(check bool) "scoped probe failure fails closed" true
-    (Result.is_error
-       (Masc.Keeper_turn_sandbox_runtime.For_testing_microvm.resolve_apple_volume_names_with
-          ~probe:(fun ~volume_name:_ -> M.Volume_probe_failed "daemon down")
-          ~base_path
-          ~keeper_name));
-  Alcotest.(check bool) "legacy probe failure fails closed" true
-    (Result.is_error
-       (Masc.Keeper_turn_sandbox_runtime.For_testing_microvm.resolve_apple_volume_names_with
-          ~probe:(fun ~volume_name ->
-            if String.equal volume_name scoped_work
-            then M.Volume_absent
-            else M.Volume_probe_failed "daemon down")
-          ~base_path
-          ~keeper_name))
+  check "the scoped volume comes before a legacy one"
+    (`Workspace_scoped (scoped_work, scoped_build))
+    [ legacy_work; scoped_work ];
+  (* The legacy work volume stays in use, and the build volume boot deletes is
+     still this workspace's own. *)
+  check "a legacy volume alone" (`Legacy (legacy_work, scoped_build)) [ legacy_work ];
+  check "a new Keeper" (`Workspace_scoped (scoped_work, scoped_build)) [];
+  Alcotest.(check bool) "a listing that fails names no volume" true
+    (Result.is_error (resolve (fun () -> Error "daemon down")))
 ;;
 
 let test_policy_network_rollback_on_inspect_failure () =

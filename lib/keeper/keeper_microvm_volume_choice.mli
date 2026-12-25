@@ -34,17 +34,22 @@ type question =
       ; source_present : bool
       ; can_keep : bool
       }
+  | Missing of { volume : string }
+      (** The Keeper used this volume, and it is not there. When the operator
+          puts it back, the next boot uses it without an answer. *)
 
 type decision =
   | Use of string
   | Make of string  (** An empty volume that is not there yet. *)
   | Ask of question
-  | Gone of string  (** The Keeper used this volume, and it is not there. *)
   | Unknown of string  (** What decides could not be read. Not an answer. *)
 
 val answers : question -> Keeper_microvm_volume_record.answer list
 (** What the operator can answer. {!Keeper_microvm_volume_record.Start_empty} is
     always one of them. *)
+
+val source : question -> string
+(** The volume the question is about. *)
 
 val new_volume :
   base_path:string ->

@@ -561,17 +561,9 @@ let purge_keeper_identity_and_secrets config keeper =
   let base_path = config.Workspace.base_path in
   let catalogs_dir = Keeper_identity_tools.catalogs_dir ~base_path ~keeper_name in
   let clients_dir = Keeper_identity_tools.clients_dir ~base_path ~keeper_name in
-  let secret_paths =
-    match Keeper_secret_projection.keeper_secret_purge_target ~base_path ~keeper_name with
-    | Keeper_secret_projection.Workspace_keeper_root path -> [ path ]
-    | Keeper_secret_projection.Shared_base_scope ->
-      Log.Keeper.info
-        "dashboard Keeper purge preserved shared base secret scope: keeper=%s"
-        keeper_name;
-      []
-  in
+  let secrets_dir = Keeper_secret_projection.secret_root ~base_path ~keeper_name in
   let uses_dir = Keeper_shared_login.uses_dir ~base_path ~keeper:keeper_name in
-  let paths = secret_paths @ [ uses_dir; clients_dir; catalogs_dir ] in
+  let paths = [ secrets_dir; uses_dir; clients_dir; catalogs_dir ] in
   match
     Keeper_oauth_pending.retire_keeper
       (Keeper_oauth_pending.for_base_path base_path)

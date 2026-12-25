@@ -656,9 +656,7 @@ let test_a_mark_left_on_a_moved_login_does_not_lose_it () =
 ;;
 
 let without_readable_secrets ~base_path keeper =
-  match Projection.keeper_secret_purge_target ~base_path ~keeper_name:keeper with
-  | Projection.Workspace_keeper_root root -> make_unreadable root
-  | Projection.Shared_base_scope -> Alcotest.failf "%s is an ordinary Keeper" keeper
+  make_unreadable (Projection.secret_root ~base_path ~keeper_name:keeper)
 ;;
 
 (* gamma asked for a new token before the change, and the change stopped before
@@ -873,9 +871,7 @@ let test_a_deletion_that_stops_leaves_the_login_to_the_rest () =
       Eio.Promise.resolve let_it_answer ());
   check (option string) "the answer to the renewal is kept" (Some "new-refresh")
     (shared_now ~base_path).Shared.refresh_token;
-  (match Projection.keeper_secret_purge_target ~base_path ~keeper_name:"beta" with
-   | Projection.Workspace_keeper_root root -> Unix.unlink root
-   | Projection.Shared_base_scope -> Alcotest.fail "beta is an ordinary Keeper");
+  Unix.unlink (Projection.secret_root ~base_path ~keeper_name:"beta");
   let deleted = delete () in
   check (list string) "deleting it again goes on" [ "beta" ] deleted.Sharing.former_users;
   check bool "and names the login as it is now" true

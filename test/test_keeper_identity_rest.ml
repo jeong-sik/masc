@@ -736,7 +736,7 @@ let test_a_shared_store_that_does_not_read_stops_only_a_keeper_that_reads_with_i
   let break_shared_store ~base_path =
     (* [env] must be a directory of one file per name. *)
     write_file
-      (Filename.concat (Projection.secret_root ~base_path ~keeper_name:Projection.shared_scope_dirname) "env")
+      (Filename.concat (Projection.shared_secret_root ~base_path) "env")
       "NOT_A_DIRECTORY=1\n"
   in
   let transport, sent = recording (fun () -> ok 200 "{}") in

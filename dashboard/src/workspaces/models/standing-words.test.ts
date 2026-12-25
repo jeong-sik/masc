@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { makeAccount, makeCall, makeKeeper, makeService, makeSettings, makeStep } from '../../test-support/model-settings'
+import { makeAccount, makeCall, makeKeeper, makeOrder, makeService, makeSettings, makeStep } from '../../test-support/model-settings'
 import type { ModelAccount, ModelService, ModelStanding } from './model-types'
-import { accountWords, askedOf, outlookOf, stepState } from './standing-words'
+import { accountFor, accountWords, askedOf, outlookOf, stepState } from './standing-words'
 
 const NOW = 1_000
 const tone = (service: ReturnType<typeof makeService>, step: ReturnType<typeof makeStep>) =>
@@ -55,6 +55,17 @@ describe('a step whose accounts do not answer', () => {
     expect(words).not.toEqual(state(heldUntil(NOW + 60)).words)
     expect(words).not.toEqual(state(lastUntil(NOW + 60)).words)
   })
+})
+
+it('shows an account that fails for one model alone as failing there, and nowhere else', () => {
+  const account = makeAccount('a', 0)
+  const settings = makeSettings({
+    services: [makeService('codex', [account])],
+    orders: [makeOrder('main', [makeStep('codex', 'sol', { calls: [makeCall('a', failed)] }), makeStep('codex', 'luna', { calls: [makeCall('a', account.standing ?? null)] })])],
+  })
+  expect(accountFor(settings, { service: 'codex', model: 'sol' }, account).standing).toEqual(failed)
+  expect(accountFor(settings, { service: 'codex', model: 'luna' }, account).standing).toEqual(account.standing)
+  expect(accountFor(settings, { service: 'codex', model: 'never called' }, account)).toEqual(account)
 })
 
 it('promises an answer only of an account that is ready', () => {

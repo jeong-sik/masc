@@ -185,8 +185,8 @@ let setting settings = function
         ~en:(Printf.sprintf "Deleted custom metadata for %s." model)
 
 (* What was written down of a model along with the step. *)
-let with_its_size (call : Models_edit.call) says =
-  match call.describe with
+let with_its_size (describe : Models_edit.description option) says =
+  match describe with
   | None -> says
   | Some { max_context; _ } ->
       let size = tokens max_context in
@@ -200,12 +200,12 @@ let with_its_size (call : Models_edit.call) says =
 
 let saved settings : Models_edit.t -> Say.t = function
   | Set change -> setting settings change
-  | Add_step { owner; call } -> with_its_size call (step_added owner call.spec)
-  | Change_step { at; call } -> with_its_size call (step_changed settings at call.spec)
+  | Add_step { owner; call } -> with_its_size call.describe (step_added owner call.spec)
+  | Change_step { at; call } -> with_its_size call.describe (step_changed settings at call.spec)
   | Drop_values at -> values_dropped settings at
   | Move_step { at; by } -> step_moved settings at by
   | Remove_step at -> step_removed at
-  | New_order { name; limit = None; call } -> with_its_size call (order_made name)
+  | New_order { name; limit = None; call } -> with_its_size call.describe (order_made name)
   | New_order { name; limit = Some count; _ } ->
       Say.make
         ~ko:
@@ -240,10 +240,11 @@ let saved settings : Models_edit.t -> Say.t = function
               ~en:(Printf.sprintf "Every Keeper and %s now use “%s”." what.en order)
       in
       Say.concat ~sep:" " (all :: Models_reach.released Did settings)
-  | Replace_model { model; with_; _ } ->
-      Say.make
-        ~ko:(Printf.sprintf "%s 모델을 %s 모델로 모두 바꿨습니다." model with_.model)
-        ~en:(Printf.sprintf "Replaced %s with %s everywhere." model with_.model)
+  | Replace_model { model; with_; describe; _ } ->
+      with_its_size describe
+        (Say.make
+           ~ko:(Printf.sprintf "%s 모델을 %s 모델로 모두 바꿨습니다." model with_.model)
+           ~en:(Printf.sprintf "Replaced %s with %s everywhere." model with_.model))
   | Move_account { service; account; by } -> account_moved settings ~service ~account by
   | Keep_aside { account; _ } ->
       let label = Models_words.account settings account in

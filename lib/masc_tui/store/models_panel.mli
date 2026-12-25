@@ -86,7 +86,8 @@ val order_name : order -> string
 
 val from_first_keeper : Wire_models.t -> keepers_of finder -> keepers_of finder
 val from_first_order : Wire_models.t -> orders_for finder -> orders_for finder
-(** On the first that the typed words leave. *)
+(** On the first that the typed words leave. While nothing is typed, an order that one
+    of the Keepers is on already is passed over. *)
 
 val takes_text : t -> bool
 (** Whether a letter is text there, not a key. *)

@@ -7,7 +7,7 @@ import { html } from '../../lib/html'
 import { ShellIcon } from '../../shell/icons'
 import { offerOf, serviceNamed, type ModelService, type ModelSettings, type StepUse } from './model-types'
 import { useModels } from './models-view'
-import { accountWords, toneOf } from './standing-words'
+import { accountFor, accountWords, toneOf } from './standing-words'
 import { useAreHeld } from './saving'
 import { ALL_EFFORTS, foundApart, howItThinks, isDescribedByHand, takesEffort, usesTools, type StepDraft, type Thinks } from './step-draft'
 import { EFFORT_NOT_TAKEN, effortWords, NO_EFFORT, readTokens, say, tokenText } from './words'
@@ -111,7 +111,8 @@ function AccountsField({ draft, service, onChange }: FieldProps & { readonly ser
             onClick=${() => onChange({ ...draft, accounts: null })}
           >${say(`${service.label} 순서대로`, `As ${service.label} says`)}</button>
         `}
-        ${service.accounts.map((account) => {
+        ${service.accounts.map((it) => {
+          const account = accountFor(stored, draft, it)
           const at = named?.indexOf(account.name) ?? -1
           return html`
             <button

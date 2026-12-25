@@ -12,6 +12,17 @@ let string_field_opt fields name =
   | Some _ -> Error (name, Printf.sprintf "%s must be a string" name)
 ;;
 
+let digest_field_opt fields name =
+  match string_field_opt fields name with
+  | Ok None -> Ok None
+  | Ok (Some text) ->
+    Agent_core_sha256.of_hex text
+    |> Result.map Option.some
+    |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+      name, Printf.sprintf "%s must be 64 lowercase hex characters" name)
+  | Error _ as error -> error
+;;
+
 let int_field_opt fields name =
   match List.assoc_opt name fields with
   | None | Some `Null -> Ok None
@@ -21,7 +32,7 @@ let int_field_opt fields name =
 
 let request_of_fields fields =
   let open Result.Syntax in
-  let* expected_sha256 = string_field_opt fields "expected_sha256" in
+  let* expected_sha256 = digest_field_opt fields "expected_sha256" in
   let* expected_revision = int_field_opt fields "expected_revision" in
   let* title = string_field_opt fields "title" in
   let* summary = string_field_opt fields "summary" in
@@ -80,7 +91,7 @@ let saved_json ~now (saved : Wiki_page_save.saved) =
       ([ "action", `String action
        ; "slug", `String saved.slug
        ; "revision", `Int saved.revision
-       ; "sha256", `String saved.sha256
+       ; "sha256", `String (Agent_core_sha256.to_hex saved.sha256)
        ; ( "frontmatter"
          , Wiki_detail_page.frontmatter_to_json
              ~updated:(saved.updated :> string) saved.frontmatter )
@@ -108,7 +119,8 @@ let put_page_json ?(now = Time_compat.now ()) ~config ~actor ~slug ~body_str () 
            | Wiki_page_save.Conflict_cas conflict ->
              let extra =
                List.filter_map Fun.id
-                 [ Option.map (fun value -> "current_sha256", `String value) conflict.current_sha256
+                 [ Option.map (fun value -> "current_sha256", `String (Agent_core_sha256.to_hex value))
+                     conflict.current_sha256
                  ; Option.map (fun value -> "current_revision", `Int value) conflict.current_revision
                  ]
              in

@@ -452,7 +452,7 @@
    test_exact_output_flow_candidates
    test_exact_output_flow_fixture
    test_exact_output_flow_formats
-   test_exact_output_flow_guarded
+   test_exact_output_flow_observed_responses
    test_exact_output_flow_measurement
    test_exact_output_flow_permits
    test_exact_output_flow_refusals

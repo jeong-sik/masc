@@ -270,6 +270,7 @@ let git_execution_cases =
   ; Readonly.Whatchanged, [ "git"; "whatchanged"; "--output=history.txt" ]
   ; Readonly.Blame, [ "git"; "blame"; "--textconv"; "notes.txt" ]
   ; Readonly.Annotate, [ "git"; "annotate"; "--textconv"; "notes.txt" ]
+  ; Readonly.Ls_files, [ "git"; "ls-files"; "--others"; "--exclude-standard" ]
   ]
 ;;
 

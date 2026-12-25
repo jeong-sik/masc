@@ -9,7 +9,7 @@
     This bounded Git correction retains the established policy for other
     commands; it is not a complete effect proof for every Unix/Git option. *)
 
-type git_command = Status | Diff | Log | Show | Grep | Reflog | Whatchanged | Blame | Annotate [@@deriving enumerate]
+type git_command = Status | Diff | Log | Show | Grep | Reflog | Whatchanged | Blame | Annotate | Ls_files [@@deriving enumerate]
 
 type prior_judgment_command =
   | File
@@ -39,6 +39,7 @@ let git_command_name = function
   | Whatchanged -> "whatchanged"
   | Blame -> "blame"
   | Annotate -> "annotate"
+  | Ls_files -> "ls-files"
 ;;
 
 let prior_judgment_command_name = function
@@ -105,10 +106,11 @@ let observation_commands =
    admitted by this table merely because their command name sounds like a read. *)
 let git_read_subcommands =
   [ "describe"; "rev-parse"; "merge-base"; "cherry"
-  ; "ls-files"; "ls-tree"; "name-rev"
+  ; "ls-tree"; "name-rev"
   ]
 
 (* git-status may execute the repository-configured core.fsmonitor hook.
+   git-ls-files needs the same evidence as git-status.
    git-diff/git-log document --output and external helpers. git-grep may
    invoke a pager; reflog includes write/delete/expire actions. Whatchanged
    shares log's machinery, and builtin/blame.c enables textconv for both

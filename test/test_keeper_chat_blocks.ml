@@ -274,6 +274,22 @@ let test_link_without_www () =
     ]
     (blocks_to_json_list blocks)
 
+(* The uri library ends both hosts early, and a browser does not. *)
+let test_link_title_never_names_another_server () =
+  List.iter
+    (fun url ->
+       Alcotest.(check (list yojson_testable))
+         "the title is the whole address"
+         [ `Assoc
+             [ ("t", `String "link")
+             ; ("url", `String url)
+             ; ("title", `String url)
+             ; ("meta", `String url)
+             ]
+         ]
+         (blocks_to_json_list (B.parse_text_to_blocks url)))
+    [ "https://192.0.2.7.example.org/plan"; "https://example.com\u{3002}example.org/plan" ]
+
 let test_blocks_of_yojson_roundtrip () =
   let original = B.parse_text_to_blocks "text\n![a](https://x.com/a.png)\nhttps://x.com/post" in
   let json = B.blocks_to_yojson original in
@@ -1101,6 +1117,8 @@ let () =
             test_empty_lines_ignored;
           Alcotest.test_case "www stripped from hostname" `Quick
             test_link_without_www;
+          Alcotest.test_case "a link title never names another server" `Quick
+            test_link_title_never_names_another_server;
           Alcotest.test_case "non-http markdown image becomes text" `Quick
             test_non_http_markdown_image_becomes_text;
           Alcotest.test_case "cmarkit image balanced parens and inline code" `Quick

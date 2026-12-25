@@ -313,15 +313,15 @@ let path_extension pathname =
 
 let is_image_address uri = List.mem (path_extension (Uri.path uri)) image_extensions
 
-(* [uri] is what [url] spells. *)
-let hostname_title ~url uri =
-  let host = Option.value (Uri.host uri) ~default:url in
-  let host =
+(* A browser opens [url] as it is written. A title that named another server
+   would tell the reader the wrong place, so the address itself stands there. *)
+let hostname_title url =
+  match Option.bind (Url_text.read_as_written url) Uri.host with
+  | None -> url
+  | Some host ->
     if String.length host > 4 && String.starts_with ~prefix:"www." host
     then String.sub host 4 (String.length host - 4)
     else host
-  in
-  if host = "" then url else host
 ;;
 
 let standalone_url_re =
@@ -524,8 +524,8 @@ let line_to_block line : chat_block option =
     match if standalone_url_re trimmed then http_address trimmed else None with
     | Some uri when is_image_address uri ->
       Some (Image { src = trimmed; cap = None; mime_type = None })
-    | Some uri ->
-      let title = hostname_title ~url:trimmed uri in
+    | Some _ ->
+      let title = hostname_title trimmed in
       Some (Link { url = trimmed; title; meta = title })
     | None -> Some (Text { html = escape_html line })
 ;;

@@ -20,7 +20,8 @@
     - Markdown images with HTTP(S) destinations, including reference images
       resolved against the whole document, become image blocks.
     - Bare image URLs (png/jpg/gif/webp/svg) on their own line become image blocks.
-    - Other standalone URLs become link blocks with a hostname-derived title.
+    - Other standalone URLs become link blocks. The title is the host name, or
+      the whole address when its server is not read as it is written.
     - Remaining text becomes escaped HTML text blocks. *)
 
 type image_block = {

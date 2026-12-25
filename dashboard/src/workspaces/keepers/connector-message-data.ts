@@ -1,6 +1,7 @@
 import { decodeAttachmentRef, type AttachmentRef } from '../../api/attachments'
+import { parseChart } from '../../lib/chart-block'
 import { isRecord } from '../../lib/type-guards'
-import type { ChatChartBlock, ChatChartSeries } from '../../types/core'
+import type { ChatChartBlock } from '../../types/core'
 import { sanitizeConnectorLabel, sanitizeConnectorText } from './connector-safe-text'
 
 export interface ReceiptCell {
@@ -79,25 +80,18 @@ function table(raw: Record<string, unknown>): ReceiptTable | null {
   return { t: 'table', head, rows }
 }
 
+// Names come from people on other services, and so does a color.
 function chart(raw: Record<string, unknown>): ChatChartBlock | null {
-  if (!Array.isArray(raw.series) || !raw.series.length || typeof raw.title !== 'string') return null
-  const kind = raw.type ?? 'line'
-  if (kind !== 'line' && kind !== 'area' && kind !== 'bar' && kind !== 'pie') return null
-  if (raw.labels !== undefined && (!Array.isArray(raw.labels) || !raw.labels.every(x => typeof x === 'string'))) return null
-  const series: ChatChartSeries[] = []
-  for (const line of raw.series) {
-    if (!isRecord(line) || typeof line.label !== 'string' || !Array.isArray(line.values)
-      || !line.values.length || !line.values.every(n => typeof n === 'number' && Number.isFinite(n))) return null
-    // Preserve value positions. A missing point cannot shift later labels.
-    const color = typeof line.color === 'string' && /^#[0-9a-f]{6}$/i.test(line.color) ? line.color : undefined
-    series.push({ label: label(line.label), values: line.values, ...(color && { color }) })
-  }
-  return {
-    t: 'chart', chartType: kind, title: label(raw.title), series,
-    ...(Array.isArray(raw.labels) && { labels: raw.labels.map(label) }),
-    ...(typeof raw.xLabel === 'string' && { xLabel: label(raw.xLabel) }),
-    ...(typeof raw.yLabel === 'string' && { yLabel: label(raw.yLabel) }),
-    ...(typeof raw.yMax === 'number' && Number.isFinite(raw.yMax) && { yMax: raw.yMax }),
+  const parsed = parseChart(raw)
+  return parsed && {
+    ...parsed, title: label(parsed.title),
+    series: parsed.series.map(line => ({
+      label: label(line.label), values: line.values,
+      ...(line.color && /^#[0-9a-f]{6}$/i.test(line.color) && { color: line.color }),
+    })),
+    ...(parsed.labels && { labels: parsed.labels.map(label) }),
+    ...(parsed.xLabel !== undefined && { xLabel: label(parsed.xLabel) }),
+    ...(parsed.yLabel !== undefined && { yLabel: label(parsed.yLabel) }),
   }
 }
 

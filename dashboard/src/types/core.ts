@@ -115,7 +115,7 @@ export type GoalProof =
   | { state: 'stale'; historical: Exclude<GoalProofCompletion, { state: 'idle' }> }
   | { state: 'unreadable'; detail: string }
 
-// --- Chart block (parsed from a ```chart fence by structured-chart.ts) ---
+// --- Chart block (read by lib/chart-block.ts) ---
 
 export type ChatChartSeries = { label: string; color?: string; values: number[] }
 export type ChatChartBlock = {

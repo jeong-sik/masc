@@ -632,6 +632,10 @@ let copied ~base_path ~created_at ~copy ~legacy_work ~at record =
   else next
 ;;
 
+let deleted ~volume =
+  Option.map (fun record -> { record with leftovers = without volume record.leftovers })
+;;
+
 let left ~volume =
   Option.map (fun record ->
     match record.leaving with
@@ -652,6 +656,15 @@ let removing ~base_path record =
     ; removal = Unfinished
     ; leftovers = []
     }
+;;
+
+let partial_copy_left ~base_path ~copy record =
+  let record =
+    match of_this_folder ~base_path record with
+    | Some record -> record
+    | None -> { (removing ~base_path None) with removal = Settled }
+  in
+  { record with leftovers = with_leftover record.leftovers ~volume:copy ~kind:Partial_copy }
 ;;
 
 let removal_given_up record = Option.map (fun record -> { record with removal = Settled }) record

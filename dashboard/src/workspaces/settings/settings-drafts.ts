@@ -12,7 +12,7 @@
 
 import { signal } from '@preact/signals-react'
 import type { ConfigPatchChange } from '../../api/config-schema'
-import { sessionEpoch } from '../../core/auth'
+import { holdUnsaved } from '../../core/unsaved'
 import type { UnitScale } from './settings-number-format'
 
 /** Number text that makes no number the field takes, and the unit the box
@@ -40,9 +40,7 @@ const NO_EDITS: StagedEdits = Object.freeze({})
 
 const edits = signal<StagedEdits>(NO_EDITS)
 
-sessionEpoch.subscribe(() => {
-  edits.value = NO_EDITS
-})
+holdUnsaved({ isHeld: () => edits.peek() !== NO_EDITS, forget: forgetStagedEdits })
 
 /** The unsaved edits. Read during render, it draws again when they change. */
 export function stagedEdits(): StagedEdits {
@@ -57,11 +55,3 @@ export function updateStagedEdits(update: (current: StagedEdits) => StagedEdits)
 export function forgetStagedEdits(): void {
   edits.value = NO_EDITS
 }
-
-export function warnOnUnsavedSettings(event: BeforeUnloadEvent): void {
-  if (edits.peek() === NO_EDITS) return
-  event.preventDefault()
-  event.returnValue = ''
-}
-
-window.addEventListener('beforeunload', warnOnUnsavedSettings)

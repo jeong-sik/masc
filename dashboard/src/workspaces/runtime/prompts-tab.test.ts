@@ -474,7 +474,7 @@ describe('Runtime → Prompts', () => {
     expect(shellToasts.value.some(t => t.message.includes('이 세계의 가치관'))).toBe(false)
   })
 
-  it('keeps a draft when another prompt is picked and back again', async () => {
+  it('keeps a draft when another prompt is picked and back again, and asks before a reload loses it', async () => {
     serve([prompt('keeper.worldview'), prompt('keeper.identity')], () => jsonResponse({}))
     mount()
     await pick('keeper.worldview')
@@ -483,6 +483,11 @@ describe('Runtime → Prompts', () => {
     expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).not.toContain('draft')
     await pick('keeper.worldview')
     expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('<world>draft</world>')
+
+    const asksBeforeReload = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    expect(asksBeforeReload()).toBe(true)
+    click('[data-testid="prompt-discard"]')
+    await vi.waitFor(() => expect(asksBeforeReload()).toBe(false))
   })
 
   it('clears an override the server holds back from the banner', async () => {

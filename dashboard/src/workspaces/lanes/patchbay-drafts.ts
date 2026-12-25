@@ -8,7 +8,7 @@
  * before either while one is held.
  */
 
-import { sessionEpoch } from '../../core/auth'
+import { holdUnsaved } from '../../core/unsaved'
 import type { PatchbayPatch } from './patchbay-model'
 
 export interface UnsavedPatch {
@@ -19,9 +19,7 @@ export interface UnsavedPatch {
 
 let kept: UnsavedPatch | undefined
 
-sessionEpoch.subscribe(() => {
-  kept = undefined
-})
+holdUnsaved({ isHeld: () => kept !== undefined, forget: forgetUnsavedPatch })
 
 export function keepUnsavedPatch(patch: PatchbayPatch, isNew: boolean): void {
   kept = { patch, isNew }
@@ -34,11 +32,3 @@ export function forgetUnsavedPatch(): void {
 export function unsavedPatch(): UnsavedPatch | undefined {
   return kept
 }
-
-export function warnOnUnsavedPatch(event: BeforeUnloadEvent): void {
-  if (kept === undefined) return
-  event.preventDefault()
-  event.returnValue = ''
-}
-
-window.addEventListener('beforeunload', warnOnUnsavedPatch)

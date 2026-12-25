@@ -6,7 +6,7 @@
 
 import { signal } from '@preact/signals-react'
 import type { RuntimeTomlCurrentSource } from '../../api/dashboard-runtime'
-import { sessionEpoch } from '../../core/auth'
+import { holdUnsaved } from '../../core/unsaved'
 
 export interface RuntimeSource extends RuntimeTomlCurrentSource {
   readonly generation: number
@@ -20,14 +20,9 @@ export interface RuntimeTomlDraft {
 
 export const runtimeTomlDraft = signal<RuntimeTomlDraft | null>(null)
 
-sessionEpoch.subscribe(() => {
-  runtimeTomlDraft.value = null
-})
-
 export const isUnsaved = (draft: RuntimeTomlDraft | null): boolean => draft !== null && draft.text !== draft.base.source_text
 
-window.addEventListener('beforeunload', (event) => {
-  if (!isUnsaved(runtimeTomlDraft.peek())) return
-  event.preventDefault()
-  event.returnValue = ''
+holdUnsaved({
+  isHeld: () => isUnsaved(runtimeTomlDraft.peek()),
+  forget: () => { runtimeTomlDraft.value = null },
 })

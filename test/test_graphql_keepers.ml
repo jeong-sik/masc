@@ -1369,9 +1369,10 @@ let test_holder_edges_answer_keepers () =
   Alcotest.(check int) "every edge shares one reader" 1 !readers;
   Alcotest.(check int) "the turn census is read once" 1 !censuses
 
-(* A Goals or Tasks screen asks for every row and its holders, and the whole
-   answer is built in one run of the fiber that executes it. *)
-let test_goals_and_tasks_execute_on_the_pool () =
+(* A Goals or Tasks screen asks for every row and its holders, and a page that
+   is open asks for the Shell and the disk every few seconds. The whole answer
+   is built in one run of the fiber that executes it. *)
+let test_screens_execute_on_the_pool () =
   with_workspace_env @@ fun ~env ~base_path ~config ->
   seed_held_tasks ~base_path ~config;
   with_pending_confirm_read_result (Ok []) @@ fun () ->
@@ -1384,6 +1385,16 @@ let test_goals_and_tasks_execute_on_the_pool () =
             unansweredRejection { delivery }
             lifecycle { ... on TaskClaimed { assignee { name } assigneeName } }
           } } } }|}
+    ; {|{ dashboardShell { status { project } counts { tasks keepers } }
+          hostDisk { mascRoot }
+          planning { ... on PlanningSnapshot { taskBacklog { claimed done } goals { title } } }
+          keeperGroups { ... on KeeperGroupsSnapshot { configuredKeeperNames } }
+          verificationRuns { ... on VerificationRunsSnapshot { runs { verificationId } } }
+          goalVerificationRuns { rows { __typename } }
+          verificationRocq { status }
+          mcpClients { clients { name keeper { name } } }
+          keeperToolApprovals { approvalId }
+          keeperToolApprovalModes { defaultMode } }|}
     ]
   in
   let answers () =
@@ -1755,8 +1766,8 @@ let () =
             `Quick test_other_roots_execute_on_the_pool
         ; Alcotest.test_case "Task holders and Goal.linkedKeepers are Keepers"
             `Quick test_holder_edges_answer_keepers
-        ; Alcotest.test_case "Goals and Tasks execute on the pool"
-            `Quick test_goals_and_tasks_execute_on_the_pool
+        ; Alcotest.test_case "the screens' queries execute on the pool"
+            `Quick test_screens_execute_on_the_pool
         ; Alcotest.test_case "holder edges refuse and fail as the roster does"
             `Quick test_holder_edges_refuse_and_fail_as_the_roster_does
         ; Alcotest.test_case "approvals, questions, clients and the Gate name Keepers"

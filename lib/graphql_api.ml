@@ -28,13 +28,15 @@ let max_query_depth = Graphql_schema_meta.max_query_depth
 let validated_doc_cache_max_entries = 128
 let validated_doc_cache_max_query_bytes = 32_768
 
-(* Both execute on a pool domain ([Graphql_execution.create]'s [pool_fields]).
-   What a Goal, a Task, a review run and a Keeper reach from each other comes
-   from the goal store, the backlog, the task history and the run ledgers on
-   disk, from registries held in an atomic, and from the approval queue behind
-   its lock. One holder of that lock waits for the pool: the queue's load when
-   the server starts. A field added below them that reaches state of the main
-   domain breaks that. *)
+(* The fields from here to [execution] run on a pool domain
+   ([Graphql_execution.create]'s [pool_fields]). What a Goal, a Task, a review
+   run and a Keeper reach from each other comes from the goal store, the
+   backlog, the task history and the run ledgers on disk, from registries held
+   in an atomic, and from the approval queue behind its lock. One holder of
+   that lock waits for the pool: the queue's load when the server starts. The
+   tool calls that wait for an answer are behind a lock nobody holds while
+   waiting, and the approval stances are held in an atomic. A field added below
+   them that reaches state of the main domain breaks that. *)
 let goals_query_field =
   Schema.io_field "goals"
     ~typ:(Schema.non_null Graphql_planning.goals_result_typ)
@@ -84,6 +86,153 @@ let tasks_query_field =
                       ts_backlog = Graphql_planning.compute_task_backlog_counts mt.Graphql_goal_ledgers.mt_tasks;
                     })))
 
+let planning_query_field =
+  Schema.io_field "planning"
+    ~typ:(Schema.non_null Graphql_planning.planning_result_typ)
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"planning" with
+      | Error msg -> Error msg
+      | Ok live ->
+          (match Graphql_planning.load_planning_cached live.Graphql_request_context.workspace_config with
+           | Ok (snapshot, Some stamp) ->
+               Graphql_request_context.record_backing_stamp live stamp;
+               Ok (Graphql_planning.planning_as_snapshot snapshot)
+           | Ok (snapshot, None) ->
+               Graphql_request_context.taint_response_cache live;
+               Ok (Graphql_planning.planning_as_snapshot snapshot)
+           | Error unavailable ->
+               Graphql_request_context.taint_response_cache live;
+               Ok (Graphql_planning.planning_as_unavailable unavailable)))
+
+let keeper_groups_query_field =
+  Schema.io_field "keeperGroups"
+    ~typ:(Schema.non_null Graphql_keeper_groups.keeper_groups_result_typ)
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"keeperGroups"
+      with
+      | Error msg -> Error msg
+      | Ok live ->
+          (match Graphql_nodes.read_keeper_groups live with
+           | Ok kg -> Ok (Graphql_keeper_groups.keeper_groups_as_snapshot kg.Graphql_request_context.mkg_snapshot)
+           | Error detail ->
+               Ok (Graphql_keeper_groups.keeper_groups_as_unavailable detail)))
+
+let verification_runs_query_field =
+  Schema.io_field "verificationRuns"
+    ~typ:(Schema.non_null Graphql_verification_run_lists.verification_runs_result_typ)
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"verificationRuns"
+      with
+      | Error msg -> Error msg
+      | Ok live ->
+          (match Graphql_nodes.read_verification_runs live with
+           | Ok mvr ->
+               Ok
+                 (Graphql_verification_run_lists.verification_runs_as_snapshot
+                    {
+                      Graphql_verification_runs.vr_generated_at = Masc_domain.now_iso ();
+                      vr_runs = mvr.Graphql_request_context.mvr_runs;
+                    })
+           | Error detail ->
+               Ok (Graphql_verification_run_lists.verification_runs_as_unavailable detail)))
+
+let verification_rocq_query_field =
+  Schema.io_field "verificationRocq"
+    ~typ:(Schema.non_null (Graphql_rocq.snapshot_type ()))
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"verificationRocq" with
+      | Error msg -> Error msg
+      | Ok live ->
+          Graphql_request_context.memoize "verification_rocq" live.Graphql_request_context.verification_rocq_cache (fun () ->
+            let now = Time_compat.now () in
+            match Time_codec.rfc3339_of_unix_checked now with
+            | Error _ -> Error "Verification clock outside RFC 3339 range"
+            | Ok generated_at ->
+              let report = lazy (
+                Graphql_request_context.observe_memo_load "rocq_report";
+                Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                  (fun () -> Dashboard_rocq.snapshot_at ~now))
+              in
+              Ok Graphql_rocq.{ generated_at; report })
+          |> Result.map_error Gql_field_error.failed)
+
+let goal_verification_runs_query_field =
+  Schema.io_field "goalVerificationRuns"
+    ~typ:(Schema.non_null Graphql_verification_run_lists.goal_verification_runs_snapshot_typ)
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query"
+          ~field:"goalVerificationRuns"
+      with
+      | Error msg -> Error msg
+      | Ok live ->
+          Ok
+            {
+              Graphql_verification_run_lists.gvr_generated_at = Masc_domain.now_iso ();
+              gvr_rows = (Graphql_request_context.load_goal_verification_runs_memoized live).Graphql_request_context.mgvr_rows;
+            })
+
+let mcp_clients_query_field =
+  Schema.io_field "mcpClients"
+    ~typ:(Schema.non_null Graphql_mcp_clients.mcp_clients_snapshot_typ)
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"mcpClients" with
+      | Error msg -> Error msg
+      | Ok live ->
+          Ok
+            (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+               (fun () ->
+                 let rows, read_failures =
+                   Workspace.get_active_agent_sources_observed
+                     live.Graphql_request_context.workspace_config
+                 in
+                 let sorted =
+                   List.sort
+                     (fun ((a : Masc_domain.agent), _)
+                          ((b : Masc_domain.agent), _) ->
+                       String.compare a.name b.name)
+                     rows
+                 in
+                 {
+                   Graphql_mcp_clients.mcp_generated_at = Masc_domain.now_iso ();
+                   mcp_clients = sorted;
+                   mcp_read_failures = read_failures;
+                 })))
+
+let keeper_tool_approvals_query_field =
+  Schema.io_field "keeperToolApprovals"
+    ~typ:
+      (Schema.non_null
+         (Schema.list (Schema.non_null Graphql_tool_approvals.keeper_tool_approval_typ)))
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query"
+          ~field:"keeperToolApprovals"
+      with
+      | Error msg -> Error msg
+      | Ok live -> Graphql_tool_approvals.visible_keeper_tool_approvals live)
+
+let keeper_tool_approval_modes_query_field =
+  Schema.io_field "keeperToolApprovalModes"
+    ~typ:(Schema.non_null Graphql_tool_approvals.keeper_tool_approval_modes_typ)
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query"
+          ~field:"keeperToolApprovalModes"
+      with
+      | Error msg -> Error msg
+      | Ok live -> Graphql_tool_approvals.visible_keeper_tool_approval_modes live)
+
 let execution =
   Graphql_execution.create ~introspection:Graphql_request_context.Introspection_only
     ~query_name:"Query" ~mutation_name:"Mutation"
@@ -95,8 +244,18 @@ let execution =
       @ Graphql_mounted_fields.gate_bundle.pool_fields
       @ [ Graphql_mounted_fields.world_memory_and_skills_fields.world_memory_field
         ; Graphql_mounted_fields.runtime_resolved_query_field
+        ; Graphql_mounted_fields.dashboard_shell_field
+        ; Graphql_mounted_fields.host_disk_field
         ; goals_query_field
         ; tasks_query_field
+        ; planning_query_field
+        ; keeper_groups_query_field
+        ; verification_runs_query_field
+        ; verification_rocq_query_field
+        ; goal_verification_runs_query_field
+        ; mcp_clients_query_field
+        ; keeper_tool_approvals_query_field
+        ; keeper_tool_approval_modes_query_field
         ])
     ~read_first_fields:[ Graphql_mounted_fields.models_metrics_query_field ]
     ([ Schema.io_field "node"
@@ -111,56 +270,10 @@ let execution =
               (match Graphql_node_ref.decode raw_id with
                | None -> Ok None
                | Some node_ref -> Graphql_mounted_fields.refetch_node info.ctx node_ref))
-    ; Schema.io_field "planning"
-        ~typ:(Schema.non_null Graphql_planning.planning_result_typ)
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"planning" with
-          | Error msg -> Error msg
-          | Ok live ->
-              (match Graphql_planning.load_planning_cached live.Graphql_request_context.workspace_config with
-               | Ok (snapshot, Some stamp) ->
-                   Graphql_request_context.record_backing_stamp live stamp;
-                   Ok (Graphql_planning.planning_as_snapshot snapshot)
-               | Ok (snapshot, None) ->
-                   Graphql_request_context.taint_response_cache live;
-                   Ok (Graphql_planning.planning_as_snapshot snapshot)
-               | Error unavailable ->
-                   Graphql_request_context.taint_response_cache live;
-                   Ok (Graphql_planning.planning_as_unavailable unavailable)))
+    ; planning_query_field
     ; goals_query_field
-    ; Schema.io_field "keeperGroups"
-        ~typ:(Schema.non_null Graphql_keeper_groups.keeper_groups_result_typ)
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"keeperGroups"
-          with
-          | Error msg -> Error msg
-          | Ok live ->
-              (match Graphql_nodes.read_keeper_groups live with
-               | Ok kg -> Ok (Graphql_keeper_groups.keeper_groups_as_snapshot kg.Graphql_request_context.mkg_snapshot)
-               | Error detail ->
-                   Ok (Graphql_keeper_groups.keeper_groups_as_unavailable detail)))
-    ; Schema.io_field "verificationRuns"
-        ~typ:(Schema.non_null Graphql_verification_run_lists.verification_runs_result_typ)
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"verificationRuns"
-          with
-          | Error msg -> Error msg
-          | Ok live ->
-              (match Graphql_nodes.read_verification_runs live with
-               | Ok mvr ->
-                   Ok
-                     (Graphql_verification_run_lists.verification_runs_as_snapshot
-                        {
-                          Graphql_verification_runs.vr_generated_at = Masc_domain.now_iso ();
-                          vr_runs = mvr.Graphql_request_context.mvr_runs;
-                        })
-               | Error detail ->
-                   Ok (Graphql_verification_run_lists.verification_runs_as_unavailable detail)))
+    ; keeper_groups_query_field
+    ; verification_runs_query_field
     ; Schema.io_field "graphqlHiveStatus"
         ~doc:
           "The [graphql_hive] settings, where this server's schema publish \
@@ -171,25 +284,7 @@ let execution =
           match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"graphqlHiveStatus" with
           | Error msg -> Error msg
           | Ok _live -> Ok (Graphql_hive_status.snapshot ()))
-    ; Schema.io_field "verificationRocq"
-        ~typ:(Schema.non_null (Graphql_rocq.snapshot_type ()))
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"verificationRocq" with
-          | Error msg -> Error msg
-          | Ok live ->
-              Graphql_request_context.memoize "verification_rocq" live.Graphql_request_context.verification_rocq_cache (fun () ->
-                let now = Time_compat.now () in
-                match Time_codec.rfc3339_of_unix_checked now with
-                | Error _ -> Error "Verification clock outside RFC 3339 range"
-                | Ok generated_at ->
-                  let report = lazy (
-                    Graphql_request_context.observe_memo_load "rocq_report";
-                    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                      (fun () -> Dashboard_rocq.snapshot_at ~now))
-                  in
-                  Ok Graphql_rocq.{ generated_at; report })
-              |> Result.map_error Gql_field_error.failed)
+    ; verification_rocq_query_field
     ; Schema.io_field "verificationEvidence"
         ~doc:
           "One verification request's submitted evidence, read as the operator \
@@ -243,21 +338,7 @@ let execution =
                          vs_fd_observation = Keeper_fd_pressure.observation ();
                        }))
     ; Graphql_mounted_fields.world_memory_and_skills_fields.verification_requests_field
-    ; Schema.io_field "goalVerificationRuns"
-        ~typ:(Schema.non_null Graphql_verification_run_lists.goal_verification_runs_snapshot_typ)
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query"
-              ~field:"goalVerificationRuns"
-          with
-          | Error msg -> Error msg
-          | Ok live ->
-              Ok
-                {
-                  Graphql_verification_run_lists.gvr_generated_at = Masc_domain.now_iso ();
-                  gvr_rows = (Graphql_request_context.load_goal_verification_runs_memoized live).Graphql_request_context.mgvr_rows;
-                })
+    ; goal_verification_runs_query_field
     ; Schema.io_field "laneRuns"
         ~doc:
           "The newest runs retained by the exact output, Task verification and \
@@ -340,32 +421,7 @@ let execution =
           | Ok live ->
               Graphql_repositories.read_repository_rows ~base_path:live.Graphql_request_context.workspace_config.base_path
               |> Result.map_error Gql_field_error.failed)
-    ; Schema.io_field "mcpClients"
-        ~typ:(Schema.non_null Graphql_mcp_clients.mcp_clients_snapshot_typ)
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"mcpClients" with
-          | Error msg -> Error msg
-          | Ok live ->
-              Ok
-                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                   (fun () ->
-                     let rows, read_failures =
-                       Workspace.get_active_agent_sources_observed
-                         live.Graphql_request_context.workspace_config
-                     in
-                     let sorted =
-                       List.sort
-                         (fun ((a : Masc_domain.agent), _)
-                              ((b : Masc_domain.agent), _) ->
-                           String.compare a.name b.name)
-                         rows
-                     in
-                     {
-                       Graphql_mcp_clients.mcp_generated_at = Masc_domain.now_iso ();
-                       mcp_clients = sorted;
-                       mcp_read_failures = read_failures;
-                     })))
+    ; mcp_clients_query_field
     ; Schema.io_field "workspaceMemoryLedger"
         ~typ:(Schema.non_null Graphql_workspace_memory.workspace_memory_ledger_typ)
         ~args:Arg.[]
@@ -486,18 +542,7 @@ let execution =
                   | Ok (view, None) ->
                       Graphql_request_context.taint_response_cache live;
                       Ok view)))
-    ; Schema.io_field "keeperToolApprovals"
-        ~typ:
-          (Schema.non_null
-             (Schema.list (Schema.non_null Graphql_tool_approvals.keeper_tool_approval_typ)))
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query"
-              ~field:"keeperToolApprovals"
-          with
-          | Error msg -> Error msg
-          | Ok live -> Graphql_tool_approvals.visible_keeper_tool_approvals live)
+    ; keeper_tool_approvals_query_field
     ; Schema.io_field "keeperLateApprovalAttempts"
         ~typ:(Schema.non_null Graphql_tool_approvals.keeper_late_approval_result_typ)
         ~args:Arg.[]
@@ -536,16 +581,7 @@ let execution =
                        Graphql_prompts.pc_prompts = Prompt_registry.list_prompt_items ();
                        pc_held_back = Prompt_registry.held_back_overrides ();
                      })))
-    ; Schema.io_field "keeperToolApprovalModes"
-        ~typ:(Schema.non_null Graphql_tool_approvals.keeper_tool_approval_modes_typ)
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query"
-              ~field:"keeperToolApprovalModes"
-          with
-          | Error msg -> Error msg
-          | Ok live -> Graphql_tool_approvals.visible_keeper_tool_approval_modes live)
+    ; keeper_tool_approval_modes_query_field
     ; Schema.io_field "boardHearths"
         ~typ:(Schema.non_null (Schema.list (Schema.non_null Graphql_mounted_fields.board_hearth_typ)))
         ~args:Arg.[]

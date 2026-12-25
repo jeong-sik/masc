@@ -1657,7 +1657,10 @@ let disconnect ?transports ~clock ~(config : Workspace.config) ~keeper ~provider
   let base_path = config.Workspace.base_path in
   let* provider = provider_of_id provider_id in
   let* () = Provider.accepts_account provider account in
-  let keeper_name = keeper in
+  (* What a login leaves lies in folders of the Keeper's name, and beside them
+     are folders that every Keeper reads. *)
+  let* name = Keeper_id.Keeper_name.of_string keeper in
+  let keeper_name = Keeper_id.Keeper_name.to_string name in
   let* detached =
     Keeper_identity_tools.detach_local ~base_path ~keeper_name ~provider ~account ~revoke
   in

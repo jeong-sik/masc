@@ -29,6 +29,7 @@ import {
   keeperSandboxFoundGqlBody,
   keeperSandboxNotFoundGqlBody,
 } from '../../test-support/sandboxes-graphql'
+import { isKeeperPathResting } from '../../api/keeper-diagnostics'
 import { html } from '../../lib/html'
 import { effect } from '@preact/signals-react'
 import { act, render, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
@@ -70,7 +71,6 @@ import {
 import {
   filterAndSortRoster,
   formatContextDetail,
-  isKeeperPathResting,
   observeRosterContextPct,
 } from './keeper-roster-view'
 import { APPROVAL_WORDS, decodeToolApprovalModes } from './keeper-tool-approval-modes'

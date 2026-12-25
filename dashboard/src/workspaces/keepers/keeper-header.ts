@@ -50,7 +50,6 @@ import {
 import {
   contextPillTone,
   formatContextDetail,
-  isKeeperPathResting,
   needsRosterAttention,
   observeRosterContextPct,
 } from './keeper-roster-view'
@@ -62,7 +61,7 @@ import {
   toolApprovalModeOf,
 } from './keeper-tool-approval-modes'
 import { KEEPER_ACTION } from './keeper-action-words'
-import { KEEPER_RETRYING_LABEL } from '../../api/keeper-diagnostics'
+import { isKeeperPathResting, KEEPER_RETRYING_LABEL } from '../../api/keeper-diagnostics'
 import { keeperPath, keeperToolsPath } from '../../routes/paths'
 import type { KeeperEntityTab, ResolvedRoute } from '../../routes/router'
 import { isMobileViewport, isPhoneOnItsSide, keeperBarSlot, pushShellToast } from '../../shell/shell-state'

@@ -51,6 +51,17 @@ export function decodeKeeperPathRest(raw: unknown): SharedKeeperPathRest | null 
   }
 }
 
+interface KeeperRestSource {
+  readonly runtime_path_rest?: SharedKeeperPathRest | null
+  readonly paused: boolean
+  readonly keepalive_running: boolean
+}
+
+/** A Keeper that runs and has no model to call until a rest ends. */
+export function isKeeperPathResting(row: KeeperRestSource): boolean {
+  return row.runtime_path_rest?.status === 'resting' && row.keepalive_running && !row.paused
+}
+
 export function decodeSingleKeeperLaneFailure(row: unknown): SharedKeeperLaneFailure | null {
   if (!isRecord(row)) return null
   const failureCause = isRecord(row.failure) && isRecord(row.failure.cause) ? row.failure.cause : null

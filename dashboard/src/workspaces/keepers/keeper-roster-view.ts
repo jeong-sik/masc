@@ -1,7 +1,7 @@
 /** What the roster shows of one row, and in which order the rows stand. */
 
 import { compareKeeperGroupNames } from '../../lib/keeper-group'
-import { contextSeverityTone } from '../../api/keeper-diagnostics'
+import { contextSeverityTone, isKeeperPathResting } from '../../api/keeper-diagnostics'
 import { type Observed, observedAbsent, observedValue } from '../../core/resource-cache'
 import { keeperHealthLabel } from './keeper-health'
 import type { KeeperRosterItem, RosterMode } from './types'
@@ -63,16 +63,6 @@ export function formatContextDetail(item: Pick<
     tooltip: reason ? `컨텍스트 미측정 (${reason})` : '컨텍스트 미측정',
     estimated: false,
   }
-}
-
-export function isKeeperPathResting(
-  k: Pick<KeeperRosterItem, 'runtime_path_rest' | 'paused' | 'keepalive_running' | 'health' | 'phase'>,
-): boolean {
-  if (k.runtime_path_rest?.status !== 'resting') return false
-  if (k.paused || !k.keepalive_running) return false
-  const h = k.health.toLowerCase()
-  const p = k.phase.toLowerCase()
-  return h !== 'offline' && p !== 'offline' && p !== 'stopped' && p !== 'paused'
 }
 
 export function needsRosterAttention(k: KeeperRosterItem): boolean {

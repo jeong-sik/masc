@@ -1,6 +1,6 @@
 /** One Keeper of the list, in two lines: its name and what it is connected to, then what it is doing and how full its context is. */
 
-import { KEEPER_RETRYING_LABEL, keeperOperatorAction } from '../../api/keeper-diagnostics'
+import { isKeeperPathResting, KEEPER_RETRYING_LABEL, keeperOperatorAction } from '../../api/keeper-diagnostics'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { COMMON_COPY } from '../../lib/copy'
 import { html } from '../../lib/html'
@@ -19,7 +19,6 @@ import { assignedWords } from './keeper-model-words'
 import {
   contextPillTone,
   formatContextDetail,
-  isKeeperPathResting,
   needsRosterAttention,
   observeRosterContextPct,
 } from './keeper-roster-view'

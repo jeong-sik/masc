@@ -139,8 +139,9 @@ val load_observation :
 type as_server =
   { loaded : materialized_config
   ; goes_past : Runtime_toml.parse_error list
-      (** The accounts it calls, the steps, the jobs and the service tables that
-          it cannot use, each at the key to repair. *)
+      (** What its health names: the accounts it calls, the steps, the service
+          tables and the calls of the jobs that it cannot use, each at the key to
+          repair. *)
   }
 
 val load_as_server : config_path:string -> (as_server, Runtime_config_error.load_failure) result

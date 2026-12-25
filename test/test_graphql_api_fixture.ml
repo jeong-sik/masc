@@ -1,0 +1,168 @@
+module Graphql_planning = Masc.Graphql_planning
+module Graphql_harness_health = Masc.Graphql_harness_health
+module Graphql_workspace_memory = Masc.Graphql_workspace_memory
+
+module Graphql_api = Masc.Graphql_api
+
+module Workspace = Masc.Workspace
+module Auth_gate = Masc.Auth_gate
+
+let temp_dir () =
+  let dir = Filename.temp_file "test_graphql_api_" "" in
+  Unix.unlink dir;
+  Unix.mkdir dir 0o755;
+  dir
+
+let cleanup_dir dir =
+  let rec rm path =
+    if Sys.file_exists path then
+      if Sys.is_directory path then begin
+        Array.iter (fun name -> rm (Filename.concat path name)) (Sys.readdir path);
+        Unix.rmdir path
+      end else
+        Unix.unlink path
+  in
+  try rm dir with _ -> ()
+
+let with_workspace f =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = temp_dir () in
+  Fun.protect
+    ~finally:(fun () ->
+      Graphql_planning.invalidate_planning_cache ~base_path ();
+      Graphql_harness_health.invalidate_harness_health_cache ~base_path ();
+      Graphql_workspace_memory.invalidate_workspace_memory_cache ~base_path ();
+      cleanup_dir base_path)
+    (fun () ->
+      let config = Workspace_utils.default_config base_path in
+      ignore (Workspace.init config ~agent_name:None);
+      f ~base_path ~config)
+
+let ok_or_fail label = function
+  | Ok v -> v
+  | Error msg -> Alcotest.failf "%s: %s" label msg
+
+let id_or_fail label = function
+  | Ok v -> v
+  | Error (err : Authz_id.error) ->
+      Alcotest.failf "%s: %s" label (Authz_id.error_to_string err)
+
+let rec mkdir_p path =
+  if path = "" || path = "/" || path = "." then ()
+  else if Sys.file_exists path then ()
+  else begin
+    mkdir_p (Filename.dirname path);
+    try Unix.mkdir path 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+  end
+
+let write_raw path content =
+  Out_channel.with_open_bin path (fun oc -> output_string oc content)
+
+(* A case that tests who calls names its caller; the rest run as the
+   operator. *)
+let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
+    ?keeper_costs ?runtime_probe ?tool_series ?models_metrics
+    ?allow_mutations ?reads_keeper ?board_reader ?reads_attachment ?variables_json
+    ?operation_name query =
+  let response =
+    Graphql_api.handle_query ~config ~caller ?keeper_costs
+      ?runtime_probe ?tool_series ?models_metrics ?allow_mutations
+      ?reads_keeper ?board_reader ?reads_attachment ?variables_json
+      ?operation_name ~query ()
+  in
+  (match response.status with
+   | `OK -> ()
+   | `Bad_request ->
+       Alcotest.failf "expected HTTP 200 OK, got 400 Bad Request: %s"
+         response.body);
+  Yojson.Safe.from_string response.body
+
+let make_worker_caller ~narrowing () : Auth_gate.authenticated =
+  let user_id = id_or_fail "user_id" (Authz_types.User_id.of_string "user-gql-1") in
+  let session_id =
+    id_or_fail "session_id" (Authz_types.Session_id.of_string "sess-gql-1")
+  in
+  {
+    principal = Authz_types.Principal.Human user_id;
+    binding = Auth_gate.Session session_id;
+    pat_binding = Authz_types.Pat_binding.Not_pat;
+    role = Masc_domain.Worker;
+    narrowing;
+  }
+
+(* Goal.measurement reads the latest measurement of the current criterion and
+   names its evidence as one EvidenceReference member. *)
+let measurement_goal config ~id ~condition =
+  let measure =
+    Goal_measure.done_when
+      ~condition:(ok_or_fail "cond" (Goal_measure.make_label condition))
+  in
+  match
+    Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "tester") ~id ~title:id
+      ~measure ~procedure:"Count the rows" ~priority:1 ()
+  with
+  | Ok (goal, _, _) -> goal
+  | Error err -> Alcotest.fail (Goal_store.write_error_to_string err)
+
+let make_test_task ?(description = "") ?(priority = 2) ?contract ?handoff_context
+    ~id ~title ~created_at task_status : Masc_domain.task =
+  {
+    id;
+    title;
+    description;
+    task_status;
+    priority;
+    files = [];
+    created_at;
+    created_by = None;
+    predecessor_task_id = None;
+    contract;
+    execution_links = Masc_domain.no_execution_links;
+    handoff_context;
+    cycle_count = 0;
+    flaw_rejections = [];
+  }
+
+let write_test_tasks config (tasks : Masc_domain.task list) =
+  let current = Workspace_backlog.read_backlog config in
+  Workspace_backlog.write_backlog config { current with tasks }
+
+(* Explicit Yojson.Safe.t readers for Patchbay tests (avoid open Yojson.Safe.Util). *)
+let gql_member key = function
+  | `Assoc fields ->
+      (match List.assoc_opt key fields with Some v -> v | None -> `Null)
+  | other ->
+      Alcotest.failf "expected JSON object for key %S, got %s" key
+        (Yojson.Safe.to_string other)
+
+let gql_string = function
+  | `String s -> s
+  | other ->
+      Alcotest.failf "expected JSON string, got %s"
+        (Yojson.Safe.to_string other)
+
+let gql_string_opt = function
+  | `Null -> None
+  | `String s -> Some s
+  | other ->
+      Alcotest.failf "expected JSON string or null, got %s"
+        (Yojson.Safe.to_string other)
+
+let gql_int = function
+  | `Int n -> n
+  | other ->
+      Alcotest.failf "expected JSON int, got %s" (Yojson.Safe.to_string other)
+
+let gql_bool = function
+  | `Bool b -> b
+  | other ->
+      Alcotest.failf "expected JSON bool, got %s" (Yojson.Safe.to_string other)
+
+let gql_list = function
+  | `List items -> items
+  | other ->
+      Alcotest.failf "expected JSON list, got %s" (Yojson.Safe.to_string other)
+
+let make_admin_caller ~narrowing () : Auth_gate.authenticated =
+  { (make_worker_caller ~narrowing ()) with Auth_gate.role = Masc_domain.Admin }

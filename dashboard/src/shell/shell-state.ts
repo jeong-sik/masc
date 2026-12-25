@@ -24,20 +24,18 @@ import {
   isEpochCurrent,
   sessionEpoch,
 } from '../core/auth'
-import { graphql, readInlineData } from 'relay-runtime'
+import { graphql } from 'relay-runtime'
 import { readDashboardGateQueue } from '../api/dashboard-gate-read'
 import { readOpenKeeperAsks, type OpenKeeperAsk } from '../api/keeper-asks-read'
 import { decisionFailureText, mayBeDecided, readKeeperToolApprovals, type KeeperToolApprovalRow } from '../api/keeper-tool-approvals'
-import { fetchRelayQuery, fetchRelaySnapshot, type FetchRelaySnapshotOptions } from '../core/relay-environment'
+import { fetchRelayQuery, type FetchRelaySnapshotOptions } from '../core/relay-environment'
+import type { StoreReadReceipt } from '../core/relay-store-read'
 import { apiGet, apiMutate, decodeFailed, type ApiError } from '../core/transport'
-import { goalStoreUnavailableSummary } from '../lib/goal-store-unavailable-labels'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../lib/copy'
 import { addonAsks, LANE_ADDON_ASKS_KEY, readLaneAddonAsks, watchAddonAsks } from '../workspaces/runtime/addon-asks-read'
 import type { LaneAddonAskRow, LaneAddonAsksResponse } from '../workspaces/runtime/types'
-import { mapRelayGoalStoreUnavailable, mapRelayPhaseKind } from '../workspaces/work/planning-relay'
+import { awaitingGoals, inboxGoalsRead, type AwaitingGoal } from '../workspaces/work/inbox-goals'
 import type { OpenInboxRequest } from '../workspaces/work/types'
-import type { ShellAwaitingGoal_goal$key } from '../__generated__/ShellAwaitingGoal_goal.graphql'
-import type { ShellPlanningAwaitingGoalsQuery } from '../__generated__/ShellPlanningAwaitingGoalsQuery.graphql'
 import type {
   ShellStateHostDiskQuery,
   ShellStateHostDiskQuery$data,
@@ -45,7 +43,7 @@ import type {
 import type { ShellVerificationRequestsQuery } from '../__generated__/ShellVerificationRequestsQuery.graphql'
 import { earliestFirst } from '../lib/earliest-first'
 import { readInstantMs } from '../lib/format-time'
-import { resourceCache } from '../core/resource-cache'
+import { resourceCache, type Observed } from '../core/resource-cache'
 import { observerSseInstanceId, subscribeObserverFrames, subscribeObserverResync } from '../core/observer'
 import { followReads, readNotice, type ServerRead } from '../core/observer-notice'
 import { activeContrast, activeTheme, updateUserPrefs } from '../lib/user-prefs'
@@ -60,41 +58,6 @@ import type { AskProgress } from '../workspaces/work/ask-answer'
 import { clearShellNotifications } from './notifications/store'
 import { isRecord } from '../lib/type-guards'
 import { asFiniteNumber, asNonEmptyString } from '../lib/json-coerce'
-
-const shellAwaitingGoalFragment = graphql`
-  fragment ShellAwaitingGoal_goal on Goal @inline {
-    goalId
-    title
-    updatedAt
-    pushedToOperator
-    phase {
-      kind
-    }
-  }
-`
-
-const shellPlanningAwaitingGoalsQuery = graphql`
-  query ShellPlanningAwaitingGoalsQuery {
-    planning {
-      __typename
-      ... on PlanningSnapshot {
-        goals {
-          ...ShellAwaitingGoal_goal
-        }
-      }
-      ... on GoalStoreUnavailable {
-        reason
-        field
-        file
-        mirror {
-          status
-          goalCount
-        }
-        resetStep
-      }
-    }
-  }
-`
 
 const shellVerificationRequestsQuery = graphql`
   query ShellVerificationRequestsQuery {
@@ -183,32 +146,6 @@ function mapShellPendingVerifications(
   }
   // Longest wait first: the overlay shows the head of this list.
   return earliestFirst(items, (item) => item.waitingSinceMs)
-}
-
-export function mapShellAwaitingGoals(
-  refs: readonly ShellAwaitingGoal_goal$key[],
-  workspaceId: string,
-): readonly PendingGoalConfirmItem[] {
-  const items: PendingGoalConfirmItem[] = []
-  for (const ref of refs) {
-    const goal = readInlineData<ShellAwaitingGoal_goal$key>(shellAwaitingGoalFragment, ref)
-    if (!goal || !goal.phase) {
-      throw new Error('목표 확인 대기열 항목에 단계 정보가 없습니다')
-    }
-    const phase = mapRelayPhaseKind(goal.phase.kind)
-    if (phase !== 'Awaiting_confirmation') continue
-    const goalId = typeof goal.goalId === 'string' ? goal.goalId.trim() : ''
-    const title = typeof goal.title === 'string' ? goal.title.trim() : ''
-    if (!goalId || !title) continue
-    items.push({
-      goalId,
-      title,
-      updatedAt: typeof goal.updatedAt === 'string' ? goal.updatedAt.trim() || null : null,
-      workspaceId,
-      pushedToOperator: goal.pushedToOperator ?? null,
-    })
-  }
-  return items
 }
 
 const RAIL_STORAGE_KEY = 'masc.shell.rail_expanded'
@@ -1135,16 +1072,6 @@ export interface PendingGateItem {
   readonly pushedToOperator: boolean | null
 }
 
-export interface PendingGoalConfirmItem {
-  readonly goalId: string
-  readonly title: string
-  readonly updatedAt: string | null
-  readonly workspaceId: string
-  /** Whether the server pushes this wait to the browsers of the operator's
-   *  Admin accounts; null when it cannot say. */
-  readonly pushedToOperator: boolean | null
-}
-
 export interface PendingVerificationItem {
   readonly requestId: string
   readonly taskId: string
@@ -1176,7 +1103,6 @@ export const askProgress = signal<{ readonly epoch: number; readonly of: Readonl
 /** The questions that were answered on this page, by ask id. A list that was read before still has them. */
 export const recordedAsks = signal<ReadonlySet<string>>(new Set())
 export const pendingGateApprovals = signal<readonly PendingGateItem[]>([])
-export const pendingGoalConfirmations = signal<readonly PendingGoalConfirmItem[]>([])
 export const pendingVerifications = signal<readonly PendingVerificationItem[]>([])
 export const hitlLoading = signal<boolean>(false)
 
@@ -1209,6 +1135,14 @@ export const effectiveHitlSourceStatus = computed<HitlSourceStatusMap>(() => {
   if (read.kind === 'value' && !read.stale) return { ...status, addon_asks: { kind: 'ok' } }
   return status
 })
+
+const noAwaitingGoals: readonly AwaitingGoal[] = []
+/**
+ * The Goals that wait for a person's confirmation, as the Relay store holds them. One confirmed on any screen leaves at
+ * once. The store still holds them for a session that lost its access, and there the queue is `unread`.
+ */
+export const pendingGoalConfirmations = computed<readonly AwaitingGoal[]>(() =>
+  hitlSourceStatus.value.planning.kind === 'unread' ? noAwaitingGoals : awaitingGoals.value.goals)
 
 export interface HitlUncheckedSource {
   readonly key: HitlSourceKey
@@ -1358,10 +1292,15 @@ function setHitlSourceState(key: HitlSourceKey, state: HitlSourceState): void {
   hitlSourceStatus.value = { ...hitlSourceStatus.peek(), [key]: state }
 }
 
+function dropOwedHitlRetry(key: HitlSourceKey): void {
+  clearTimeout(owedHitlRetries.get(key)?.timer)
+  owedHitlRetries.delete(key)
+}
+
 /** The server answered for [key], whatever the answer holds. */
 function acceptHitlAnswer(key: HitlSourceKey): void {
   rejectedHitlSources.delete(key)
-  owedHitlRetries.delete(key)
+  dropOwedHitlRetry(key)
 }
 
 /** The read of [key] brought no answer. The rows last read stay; a read that may pass next time is owed. */
@@ -1376,16 +1315,41 @@ function recordHitlReadFailure(
   if (error.kind === 'unauthorized') rejectedHitlSources.set(key, startEpoch)
   setHitlSourceState(key, { kind: 'failed', message: error.message })
   recordHitlIncidentOnce(key, `${queue} unavailable (${error.status ?? error.kind})`, error.message)
-  if (!error.retryable) {
-    owedHitlRetries.delete(key)
-    return
-  }
   const failedReads = (owedHitlRetries.get(key)?.failedReads ?? 0) + 1
+  dropOwedHitlRetry(key)
+  if (!error.retryable) return
   const timer = setTimeout(() => {
     void refreshPendingHitl(fetchImpl, { sources: [key] })
   }, transportRetryDelayMs(failedReads))
   owedHitlRetries.set(key, { failedReads, timer })
 }
+
+/**
+ * Says what became of the last read of the waiting Goals. The Inbox shares it, and a read a person asks for there takes
+ * the place of the one the Shell started, so this follows the record of the read and not the Shell's own request.
+ * An answer the cache keeps was told when it came: access that is lost returns only with a new session epoch.
+ */
+function tellAwaitingGoalsRead(recorded: Observed<StoreReadReceipt>): void {
+  // The record outlives an access that is lost within the session.
+  if (recorded.kind === 'loading' || !canAccessMemberWorkspace(authSession.peek())) return
+  if (recorded.kind === 'failed') {
+    recordHitlReadFailure('planning', 'Goal confirmation queue', recorded.error, currentSessionEpoch(), undefined)
+    return
+  }
+  acceptHitlAnswer('planning')
+  const problem = recorded.kind === 'value'
+    ? awaitingGoals.peek().problem
+    : recorded.reason ?? '목표 확인 대기열을 읽지 못했습니다'
+  if (problem === null) {
+    clearHitlIncident('planning')
+    setHitlSourceState('planning', { kind: 'ok' })
+    return
+  }
+  setHitlSourceState('planning', { kind: 'failed', message: problem })
+  recordHitlIncidentOnce('planning', 'Goal confirmation queue unavailable', problem)
+}
+
+resourceCache.observe<StoreReadReceipt>(inboxGoalsRead.key).subscribe(tellAwaitingGoalsRead)
 
 function fetchSingleHitlSource(
   key: HitlSourceKey,
@@ -1478,49 +1442,8 @@ function fetchSingleHitlSource(
     })
   }
   if (key === 'planning') {
-    // The Inbox and the Goals tab follow the shared Relay store. There this answer would add a Goal without the
-    // fields they draw, or say that a Goal waits before its proof is read.
-    return fetchRelaySnapshot<ShellPlanningAwaitingGoalsQuery>(shellPlanningAwaitingGoalsQuery, {}, reqOpts).then((planRes) => {
-      if (!isCurrent()) return
-      batch(() => {
-        if (planRes.ok) {
-          acceptHitlAnswer('planning')
-          try {
-            const planning = planRes.value?.planning
-            if (!planning) {
-              const message = '목표 확인 대기열 응답 형식이 올바르지 않습니다'
-              setHitlSourceState('planning', { kind: 'failed', message })
-              recordHitlIncidentOnce('planning', 'Goal confirmation queue response invalid', message)
-              return
-            }
-            if (planning.__typename === 'GoalStoreUnavailable') {
-              const message = goalStoreUnavailableSummary(mapRelayGoalStoreUnavailable(planning))
-              setHitlSourceState('planning', { kind: 'failed', message })
-              recordHitlIncidentOnce('planning', 'Goal confirmation queue unavailable (store)', message)
-              return
-            }
-            if (planning.__typename !== 'PlanningSnapshot' || !Array.isArray(planning.goals)) {
-              const message = '목표 확인 대기열 응답 형식이 올바르지 않습니다'
-              setHitlSourceState('planning', { kind: 'failed', message })
-              recordHitlIncidentOnce('planning', 'Goal confirmation queue response invalid', message)
-              return
-            }
-            const nextGoals = mapShellAwaitingGoals(planning.goals, workspaceId)
-            clearHitlIncident('planning')
-            pendingGoalConfirmations.value = nextGoals
-            setHitlSourceState('planning', { kind: 'ok' })
-          } catch (cause) {
-            const message = cause instanceof Error && cause.message.trim()
-              ? cause.message.trim()
-              : '목표 확인 대기열 응답을 해석하지 못했습니다'
-            setHitlSourceState('planning', { kind: 'failed', message })
-            recordHitlIncidentOnce('planning', 'Goal confirmation queue response invalid', message)
-          }
-        } else {
-          recordHitlReadFailure('planning', 'Goal confirmation queue', planRes.error, startEpoch, reqOpts.fetchImpl)
-        }
-      })
-    })
+    // `tellAwaitingGoalsRead` says what became of it.
+    return inboxGoalsRead.refresh('sse', reqOpts.fetchImpl).then(() => undefined)
   }
   return fetchRelayQuery<ShellVerificationRequestsQuery>(shellVerificationRequestsQuery, {}, reqOpts).then((verifRes) => {
     if (!isCurrent()) return
@@ -1691,8 +1614,12 @@ function runHitlSource(
  * that is still out may have sampled the queue before the decision, and applying
  * it would show the decided row again, so it is dropped and read anew. A queue
  * with no read out is left alone: its next read starts after the decision.
+ * The read of the waiting Goals is shared, and `goal-confirm.ts` drops it where it is kept.
  */
-export function rereadHitlAfterDecision(keys: readonly HitlSourceKey[], fetchImpl?: typeof fetch): void {
+export function rereadHitlAfterDecision(
+  keys: readonly Exclude<HitlSourceKey, 'planning'>[],
+  fetchImpl?: typeof fetch,
+): void {
   const epoch = currentSessionEpoch()
   for (const key of keys) {
     const existing = inflightHitlBySource.get(key)
@@ -1721,7 +1648,6 @@ export async function refreshPendingHitl(
       pendingAsks.value = []
       resourceCache.clearKey(LANE_ADDON_ASKS_KEY)
       pendingGateApprovals.value = []
-      pendingGoalConfirmations.value = []
       pendingVerifications.value = []
       hitlSourceStatus.value = DEFAULT_HITL_SOURCE_STATUS
     })
@@ -1748,6 +1674,8 @@ export function readPendingHitlNow(fetchImpl?: typeof fetch): Promise<void> {
   for (const entry of inflightHitlBySource.values()) {
     if (entry.epoch === epoch) entry.controller.abort()
   }
+  // The read of the waiting Goals is shared, so a new one takes its place where it is kept. The one below joins it.
+  if (canAccessMemberWorkspace(authSession.peek())) void inboxGoalsRead.refresh('manual', fetchImpl)
   return refreshPendingHitl(fetchImpl)
 }
 
@@ -1961,6 +1889,8 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
       if (canAccessMemberWorkspace(authSession.peek())) void refreshPendingHitl(fetchImpl)
       return
     }
+    // A name this build does not know marks no cached answer, so the one kept here is marked.
+    if (due.includes(HITL_SOURCE_READS.planning)) inboxGoalsRead.invalidate()
     for (const source of ALL_HITL_SOURCES) {
       if (due.includes(HITL_SOURCE_READS[source])) pendingHitlSources.add(source)
     }
@@ -1993,7 +1923,6 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
       pendingAsks.value = []
       resourceCache.clearKey(LANE_ADDON_ASKS_KEY)
       pendingGateApprovals.value = []
-      pendingGoalConfirmations.value = []
       pendingVerifications.value = []
       hitlSourceStatus.value = DEFAULT_HITL_SOURCE_STATUS
     })
@@ -2010,7 +1939,6 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
         pendingAsks.value = []
         resourceCache.clearKey(LANE_ADDON_ASKS_KEY)
         pendingGateApprovals.value = []
-        pendingGoalConfirmations.value = []
         pendingVerifications.value = []
         hitlSourceStatus.value = DEFAULT_HITL_SOURCE_STATUS
       })
@@ -2091,7 +2019,6 @@ export function resetShellStateForTests(): void {
     askProgress.value = null
     recordedAsks.value = new Set()
     pendingGateApprovals.value = []
-    pendingGoalConfirmations.value = []
     pendingVerifications.value = []
     hitlSourceStatus.value = DEFAULT_HITL_SOURCE_STATUS
     hitlLoading.value = false

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { createOperationDescriptor } from 'relay-runtime'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import workflowsTabQuery from '../../__generated__/WorkflowsTabQuery.graphql'
+import inboxGoalsQuery from '../../__generated__/InboxGoalsQuery.graphql'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
@@ -78,6 +78,18 @@ function refuted(goalId: string, run: Fixture | null): Fixture {
     __typename: 'GoalVerificationRecord',
     goalId,
     completion: { __typename: 'GoalProofRefuted', reason: 'Two rows missing', verdict: verdict(goalId, run) },
+  }
+}
+
+function proven(goalId: string, shown: Fixture): Fixture {
+  return {
+    __typename: 'GoalVerificationRecord',
+    goalId,
+    completion: {
+      __typename: 'GoalProofProven',
+      verdict: shown,
+      timing: { __typename: 'GoalConfirmationAwaitingTiming', creationToProofSeconds: 60, provenAt: '2026-12-08T01:30:00Z' },
+    },
   }
 }
 
@@ -279,42 +291,22 @@ describe('Goals tab: a verdict reaches its run, and a Goal pages through its own
     expect(within(disclosure).queryByTestId('goal-proof-run')).toBeNull()
   })
 
-  it("does not draw a run that is not the verdict's run", async () => {
-    // The verdict record is shared with the Inbox query, which reads the
-    // verdict without its run, so a newer verdict can sit beside an older link.
-    const older = reviewRun('vrun-older', completed(committed, 'APPROVED', 'Counted before'))
-    const { view } = await openGoal([goal('g', { verification: refuted('g', older) })], 'g')
+  it('draws the run of a newer verdict that the read of the waiting Goals brings', async () => {
+    const run = (runId: string, reason: string) => reviewRun(runId, completed(committed, 'APPROVED', reason))
+    const { view } = await openGoal([goal('g', { verification: proven('g', verdict('g', run('vrun-g', 'Counted before'))) })], 'g')
     const disclosure = view.getByTestId('goal-verification-evidence-disclosure')
-    expect(text(within(disclosure).getByTestId('goal-verification-run-id'))).toBe('vrun-g')
-    expect(within(disclosure).queryByTestId('goal-proof-run')).toBeNull()
-    expect(within(disclosure).queryByTestId('goal-proof-run-dropped')).toBeNull()
-  })
+    expect(text(within(disclosure).getByTestId('goal-proof-run'))).toContain('Counted before')
 
-  it('draws no run when another screen writes a newer verdict without its run', async () => {
-    const run = reviewRun('vrun-g', completed(committed, 'REJECTED', 'Two rows missing'))
-    const { view } = await openGoal([goal('g', { verification: refuted('g', run) })], 'g')
-    const disclosure = view.getByTestId('goal-verification-evidence-disclosure')
-    expect(within(disclosure).getByTestId('goal-proof-run')).toBeTruthy()
-
-    // The query of the Lanes list writes the same verdict record and leaves its run link.
-    const newer: Fixture = { ...verdict('g', null), requestId: 'vr-g-2', verificationRunId: 'vrun-g-2' }
+    const newer: Fixture = { ...verdict('g', run('vrun-g-2', 'All rows counted')), verificationRunId: 'vrun-g-2' }
     act(() => {
-      getRelayEnvironment().commitPayload(createOperationDescriptor(workflowsTabQuery, {}), {
+      getRelayEnvironment().commitPayload(createOperationDescriptor(inboxGoalsQuery, {}), {
         planning: {
           __typename: 'PlanningSnapshot',
-          goals: [goal('g', {
-            verification: {
-              __typename: 'GoalVerificationRecord',
-              goalId: 'g',
-              completion: { __typename: 'GoalProofRefuted', reason: 'Two rows missing', verdict: newer },
-            },
-          })],
+          goals: [{ ...goal('g', { verification: proven('g', newer) }), pushedToOperator: null }],
         },
       })
     })
-    await waitFor(() => expect(text(within(disclosure).getByTestId('goal-verification-run-id'))).toBe('vrun-g-2'))
-    expect(within(disclosure).queryByTestId('goal-proof-run')).toBeNull()
-    expect(within(disclosure).queryByTestId('goal-proof-run-dropped')).toBeNull()
+    await waitFor(() => expect(text(within(disclosure).getByTestId('goal-proof-run'))).toContain('All rows counted'))
   })
 
   it('draws no run and asks for no runs in a shared read-only session', async () => {

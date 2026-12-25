@@ -8,7 +8,7 @@ module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate
 
 (* 3. planning returns PlanningSnapshot (3 measure shapes, Paused resumePhase,
-      taskBacklog, criterionReview, verification) + node(id:) round-trip. *)
+      taskBacklog, criterionReview, verification, the Goals in one phase) + node(id:) round-trip. *)
 let test_planning_snapshot_and_node_roundtrip () =
   with_workspace @@ fun ~base_path ~config ->
   let count_measure =
@@ -115,6 +115,13 @@ let test_planning_snapshot_and_node_roundtrip () =
   Alcotest.(check int) "task todo" 1 (backlog |> member "todo" |> to_int);
   let goals = planning |> member "goals" |> to_list in
   Alcotest.(check int) "goal count" 3 (List.length goals);
+  let paused =
+    exec_ok ~config
+      "{ planning { ... on PlanningSnapshot { goals(phase: PAUSED) { goalId } } } }"
+    |> member "data" |> member "planning" |> member "goals" |> to_list
+    |> List.map (fun goal -> goal |> member "goalId" |> to_string)
+  in
+  Alcotest.(check (list string)) "goals in one phase" [ "goal-qty" ] paused;
   let find_goal gid =
     List.find (fun g -> g |> member "goalId" |> to_string = gid) goals
   in

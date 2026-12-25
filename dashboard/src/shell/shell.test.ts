@@ -36,6 +36,7 @@ import { initUserPrefs, resetUserPrefs, updateUserPrefs } from '../lib/user-pref
 import { ROUTE, settingsSearchPath } from '../routes/paths'
 import { ACCOUNT_SUBROUTES, currentRoute, navigate, OBSERVABILITY_SUBROUTES, resetRouterForTests, resolveRoute, WORKSPACE_NAV } from '../routes/router'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../workspaces/runtime/types'
+import { inboxGoalsRead } from '../workspaces/work/inbox-goals'
 import { App, ShellToastHost } from '../app'
 import { CommandPalette, buildPaletteCommands } from './command-palette'
 import { FastApprovalStrip } from './fast-approval-strip'
@@ -84,6 +85,7 @@ import {
   makeSignedInSession,
   makeSignedOutSession,
 } from '../test-support/auth-session'
+import { gqlAwaitingGoal, readAwaitingGoals } from '../test-support/awaiting-goals'
 import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from '../test-support/keeper-tool-approvals'
 import { graphqlOperation, parseGraphqlRequest } from '../test-support/graphql-request'
 import {
@@ -140,7 +142,7 @@ const WAITING_LIST_OPS: ReadonlySet<string> = new Set([
   'KeeperToolApprovalsQuery',
   'KeeperAsksOpenQuery',
   'DashboardGateQueueQuery',
-  'ShellPlanningAwaitingGoalsQuery',
+  'InboxGoalsQuery',
   'ShellVerificationRequestsQuery',
 ])
 
@@ -719,17 +721,15 @@ describe('Proposal A+ Shell components', () => {
       id: 'g-1', keeper: 'sangsu', toolName: 'masc_git_push', phase: 'human_required', waitsForPerson: true,
       waitingSec: 42, requestedAt: null, workspaceId: 'default', pushedToOperator: null,
     }]
-    const goals = [
-      { goalId: 'goal-1', title: 'Release v0.83', updatedAt: '2026-11-25T00:00:00Z', workspaceId: 'default', pushedToOperator: null },
-    ]
     const verifs: PendingVerificationItem[] = [{
       requestId: 'vr-1', taskId: 't-1', title: 'Verify fix', worker: 'dreamer',
       waitingSinceMs: null, review: { kind: 'absent' }, workspaceId: 'default',
     }]
 
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     pendingGateApprovals.value = gates
-    pendingGoalConfirmations.value = goals
     pendingVerifications.value = verifs
+    await readAwaitingGoals(gqlAwaitingGoal('goal-1', { title: 'Release v0.83' }))
     expect(inboxPendingCount.value).toBe(2)
 
     await act(async () => {
@@ -746,7 +746,6 @@ describe('Proposal A+ Shell components', () => {
     expect(tag()).not.toMatch(/\d/)
     expect(container.textContent).toContain('Release v0.83')
 
-    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const json = (d: unknown) => new Response(JSON.stringify(d), { status: 200, headers: { 'Content-Type': 'application/json' } })
@@ -792,10 +791,7 @@ describe('Proposal A+ Shell components', () => {
           data: {
             planning: {
               __typename: 'PlanningSnapshot',
-              goals: [
-                { id: 'R29hbDpnb2FsLTE=', goalId: 'goal-1', title: 'Release v0.83', phase: { kind: 'AWAITING_CONFIRMATION' }, updatedAt: '2026-11-25T00:00:00Z' },
-                { id: 'R29hbDpnb2FsLTI=', goalId: 'goal-2', title: 'Active goal', phase: { kind: 'EXECUTING' }, updatedAt: '2026-11-25T00:00:00Z' },
-              ],
+              goals: [gqlAwaitingGoal('goal-2', { title: 'Release v0.84', updatedAt: '2026-11-25T00:00:00Z' })],
             },
             verificationRequests: {
               ...EMPTY_VERIFICATION_REQUESTS,
@@ -814,6 +810,8 @@ describe('Proposal A+ Shell components', () => {
       return json({})
     }))
 
+    // A notice said the Goals changed, so the overlay reads them again too.
+    inboxGoalsRead.invalidate()
     await act(async () => {
       render(h(QueueContextOverlayBody, {}), { container })
     })
@@ -827,7 +825,7 @@ describe('Proposal A+ Shell components', () => {
     ])
     expect(container.textContent).toContain('Goal 완료 확인 (1)')
     expect(pendingGoalConfirmations.value).toMatchObject([
-      { goalId: 'goal-1', title: 'Release v0.83', updatedAt: '2026-11-25T00:00:00Z' },
+      { goalId: 'goal-2', title: 'Release v0.84', updatedAt: '2026-11-25T00:00:00Z' },
     ])
     expect(container.textContent).toContain('검증 대기 (1)')
     expect(container.textContent).toContain('Nightly patrol')
@@ -947,34 +945,44 @@ describe('Proposal A+ Shell components', () => {
     try {
       authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
       let offline = true
+      const afterOutage: Readonly<Record<string, object>> = {
+        InboxGoalsQuery: { planning: { __typename: 'PlanningSnapshot', goals: [gqlAwaitingGoal('goal-after-outage')] } },
+        KeeperToolApprovalsQuery: keeperToolApprovalsData([{ approvalId: 'apr-after-outage' }]),
+      }
       const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
         if (isKeeperAsksOpenRead(url)) return hitlJson({ error: 'not a member' }, 403)
-        if (!isKeeperToolApprovalsRead(url)) return hitlJson(EMPTY_HITL[new URL(url, location.href).pathname] ?? {})
-        return offline
-          ? hitlJson({ error: 'approval store offline' }, 503)
-          : hitlJson({ data: keeperToolApprovalsData([{ approvalId: 'apr-after-outage' }]) })
+        const data = afterOutage[parseGraphqlRequest(url)?.op ?? '']
+        if (!data) return hitlJson(EMPTY_HITL[new URL(url, location.href).pathname] ?? {})
+        return offline ? hitlJson({ error: 'store offline' }, 503) : hitlJson({ data })
       })
-      const operations = () => fetchImpl.mock.calls.map(([url]) => parseGraphqlRequest(String(url))?.op)
+      // The Goals are read with the Inbox, so the Shell reads them again with the page's own `fetch`.
+      vi.stubGlobal('fetch', fetchImpl)
+      const operations = () => fetchImpl.mock.calls.map(([url]) => parseGraphqlRequest(String(url))?.op).sort()
       await refreshPendingHitl(fetchImpl)
-      expect(hitlSourceStatus.value).toMatchObject({ approvals: { kind: 'failed' }, asks: { kind: 'failed' } })
+      expect(hitlSourceStatus.value)
+        .toMatchObject({ approvals: { kind: 'failed' }, asks: { kind: 'failed' }, planning: { kind: 'failed' } })
       fetchImpl.mockClear()
 
       await vi.advanceTimersByTimeAsync(TRANSPORT_RETRY_BASE_MS)
-      expect(operations()).toEqual(['KeeperToolApprovalsQuery'])
+      expect(operations()).toEqual(['InboxGoalsQuery', 'KeeperToolApprovalsQuery'])
+      expect(historicalIncidents.value.filter(({ source }) => source === 'planning')).toHaveLength(1)
       offline = false
       await vi.advanceTimersByTimeAsync(TRANSPORT_RETRY_BASE_MS * 2 - 1)
-      expect(fetchImpl).toHaveBeenCalledOnce()
-      await vi.advanceTimersByTimeAsync(1)
-      expect(operations()).toEqual(['KeeperToolApprovalsQuery', 'KeeperToolApprovalsQuery'])
-      expect(hitlSourceStatus.value.approvals.kind).toBe('ok')
-      expect(pendingApprovals.value.map(({ approvalId }) => approvalId)).toEqual(['apr-after-outage'])
-
-      // Neither the list that answered nor the one the server refused is read on a timer.
-      await vi.advanceTimersByTimeAsync(TRANSPORT_RETRY_MAX_MS * 2)
       expect(fetchImpl).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(operations())
+        .toEqual(['InboxGoalsQuery', 'InboxGoalsQuery', 'KeeperToolApprovalsQuery', 'KeeperToolApprovalsQuery'])
+      expect(hitlSourceStatus.value).toMatchObject({ approvals: { kind: 'ok' }, planning: { kind: 'ok' } })
+      expect(pendingApprovals.value.map(({ approvalId }) => approvalId)).toEqual(['apr-after-outage'])
+      expect(pendingGoalConfirmations.value.map(({ goalId }) => goalId)).toEqual(['goal-after-outage'])
+
+      // Neither a list that answered nor the one the server refused is read on a timer.
+      await vi.advanceTimersByTimeAsync(TRANSPORT_RETRY_MAX_MS * 2)
+      expect(fetchImpl).toHaveBeenCalledTimes(4)
     } finally {
       vi.useRealTimers()
+      vi.unstubAllGlobals()
     }
   })
 
@@ -1039,9 +1047,9 @@ describe('Proposal A+ Shell components', () => {
       expect(await shell.listsReadAfter(topic('tool_approval_waits'))).toEqual(['KeeperToolApprovalsQuery'])
       expect(await shell.listsReadAfter(topic('gate_queue'))).toEqual(['DashboardGateQueueQuery'])
       expect(await shell.listsReadAfter({ type: 'workspace_dataset_changed', dataset: 'goals' }))
-        .toEqual(['ShellPlanningAwaitingGoalsQuery'])
+        .toEqual(['InboxGoalsQuery'])
       expect(await shell.listsReadAfter(topic('verification_requests')))
-        .toEqual(['ShellPlanningAwaitingGoalsQuery', 'ShellVerificationRequestsQuery'])
+        .toEqual(['InboxGoalsQuery', 'ShellVerificationRequestsQuery'])
       // The rules and the modes name no waiting list. A lane's Gate mode also sends `gate_queue`
       // (lib/server/server_dashboard_observation_broadcast.ml), and that reads the queue.
       expect(await shell.listsReadAfter(topic('gate_policy'))).toEqual([])
@@ -1671,10 +1679,7 @@ describe('Proposal A+ Shell components', () => {
     navigate('/work/goals')
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     await refreshPendingHitl(async input => hitlJson(EMPTY_HITL[new URL(String(input), location.href).pathname] ?? {}))
-    pendingGoalConfirmations.value = [
-      { goalId: 'g-1', title: 'Goal A', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default', pushedToOperator: null },
-      { goalId: 'g-2', title: 'Goal B', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default', pushedToOperator: null },
-    ]
+    pendingAsks.value = [makePendingAsk({ askId: 'a-1' }), makePendingAsk({ askId: 'a-2' })]
     expect(inboxPendingCount.value).toBe(2)
 
     await act(async () => {
@@ -1720,10 +1725,7 @@ describe('Proposal A+ Shell components', () => {
     viewportWidth.value = 1440
     navigate('/work/goals')
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
-    pendingGoalConfirmations.value = [
-      { goalId: 'g-1', title: 'Goal A', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default', pushedToOperator: null },
-      { goalId: 'g-2', title: 'Goal B', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default', pushedToOperator: null },
-    ]
+    pendingAsks.value = [makePendingAsk({ askId: 'a-1' }), makePendingAsk({ askId: 'a-2' })]
 
     // Authenticated with unread HITL sources + 2 pending -> ALL 4 badges show "2?"
     await act(async () => {
@@ -1744,7 +1746,7 @@ describe('Proposal A+ Shell components', () => {
     await act(async () => { toggleRail() })
 
     // Authenticated with unread HITL sources + 0 pending -> ALL 4 badges show "?"
-    pendingGoalConfirmations.value = []
+    pendingAsks.value = []
     await act(async () => {
       render(h('div', {}, h(NavRail, {}), h(TopBar, {}), h(MobileNav, {})), { container })
     })
@@ -2558,7 +2560,7 @@ describe('Proposal A+ Shell components', () => {
           data: {
             planning: {
               __typename: 'PlanningSnapshot',
-              goals: [{ id: 'R29hbDpnb2FsLTE=', goalId: 'goal-1', title: 'Confirm goal', phase: { kind: 'AWAITING_CONFIRMATION' }, updatedAt: '' }],
+              goals: [gqlAwaitingGoal('goal-1')],
             },
             verificationRequests: EMPTY_VERIFICATION_REQUESTS,
           },

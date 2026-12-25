@@ -32,13 +32,21 @@ export const WORKFLOWS_GRAPHQL_TOPICS: readonly string[] = [
 ]
 const READ_TTL_MS = 10_000
 
+// Of a Goal it asks only what these screens draw. Another read writes the same Goals into the store: one that brings
+// a Goal without a field asked for here leaves this query unanswered until it is read again. The phase has no id of
+// its own, so it is asked for whole: `kind` alone would stand beside the `resumePhase` of an earlier phase.
 export const workflowsTabQuery = graphql`
   query WorkflowsTabQuery {
     planning {
       __typename
       ... on PlanningSnapshot {
         goals {
-          ...GoalsTabCoreGoal_goal
+          goalId
+          title
+          phase {
+            kind
+            resumePhase
+          }
         }
       }
       ... on GoalStoreUnavailable {

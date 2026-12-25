@@ -25,9 +25,9 @@ import { apiErrorOf } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
-import { pushShellToast, refreshPendingHitl, rereadHitlAfterDecision } from '../../shell/shell-state'
+import { pushShellToast } from '../../shell/shell-state'
 import { goalListKey, refreshGoalList } from './goals-tab-reads'
-import { inboxGoalsRead } from './inbox-goals'
+import { inboxGoalsRead, takeOffAwaitingGoals } from './inbox-goals'
 import { useSettledDecision } from './settled-decision'
 
 const goalFragment = graphql`
@@ -130,14 +130,11 @@ async function copyEvidence(text: string): Promise<void> {
 
 /**
  * A list read that is still out may have sampled the Goals before the confirmation, and its answer would put this
- * Goal back among those that wait. It is dropped and the list is read anew. The Shell's list is not in the Relay
- * store, so it is always read again.
+ * Goal back among those that wait. It is dropped and the list is read anew.
  */
 function rereadAfterConfirmation(): void {
   if (resourceCache.isFetching(goalListKey)) void refreshGoalList('manual')
   if (resourceCache.isFetching(inboxGoalsRead.key)) void inboxGoalsRead.refresh('manual')
-  rereadHitlAfterDecision(['planning'])
-  void refreshPendingHitl(undefined, { sources: ['planning'] })
 }
 
 export interface GoalConfirmProps {
@@ -185,6 +182,9 @@ function GoalProof(props: Omit<GoalConfirmProps, 'goal'> & {
           requestId: verdict.requestId,
           verificationRunId: verdict.verificationRunId,
         },
+      },
+      updater: (store, answer) => {
+        if (answer?.confirmGoal.__typename === 'GoalConfirmed') takeOffAwaitingGoals(store, props.goalId)
       },
       onError: (error) => answered(decisionFailureText('완료 확정', apiErrorOf(error))),
       onCompleted: ({ confirmGoal }) => {

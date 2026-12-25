@@ -505,6 +505,222 @@ let test_presenter_atomic_overlay_invalidation_and_cursor () =
   Alcotest.(check bool) "shape change Bar->Underline emits DECSCUSR 4" true
     (string_contains ~needle:"\x1b[4 q" !out_shape)
 
+(* A terminal that knows only what the presenter sends. *)
+module Screen = struct
+  type cell = { text : string; fg : Color.t; bg : Color.t; attrs : int; link : string }
+
+  type t = {
+    cols : int;
+    cells : cell array;
+    mutable x : int;
+    mutable y : int;
+    mutable pen : cell;  (* its [text] is not used *)
+  }
+
+  let plain =
+    { text = " "; fg = Color.Default; bg = Color.Default; attrs = 0; link = "" }
+
+  let same a b =
+    String.equal a.text b.text
+    && Color.equal a.fg b.fg && Color.equal a.bg b.bg
+    && Int.equal a.attrs b.attrs && String.equal a.link b.link
+
+  (* Text no frame draws, so a cell the presenter leaves out is seen. *)
+  let unwritten = { plain with text = "?" }
+
+  let create ~cols ~rows =
+    { cols; cells = Array.make (cols * rows) unwritten; x = 0; y = 0; pen = plain }
+
+  let set t x cell = t.cells.((t.y * t.cols) + x) <- cell
+  let text_at t x = t.cells.((t.y * t.cols) + x).text
+
+  (* A wide glyph is its text and an empty cell after it. A terminal blanks the
+     half that is left when the other is written over. *)
+  let blank_other_half t x =
+    if x > 0 && String.equal (text_at t x) "" then set t (x - 1) plain;
+    if x + 1 < t.cols && String.equal (text_at t (x + 1)) "" then
+      set t (x + 1) plain
+
+  let print t text =
+    match Grapheme.display_width text with
+    | 0 ->
+        let x = t.x - 1 in
+        let cell = t.cells.((t.y * t.cols) + x) in
+        set t x { cell with text = cell.text ^ text }
+    | width ->
+        for x = t.x to t.x + width - 1 do
+          blank_other_half t x
+        done;
+        set t t.x { t.pen with text };
+        if width = 2 then set t (t.x + 1) { t.pen with text = "" };
+        t.x <- t.x + width
+
+  let rec set_graphics t = function
+    | [] -> ()
+    | 38 :: 2 :: r :: g :: b :: rest ->
+        t.pen <- { t.pen with fg = Color.rgb ~r ~g ~b };
+        set_graphics t rest
+    | 48 :: 2 :: r :: g :: b :: rest ->
+        t.pen <- { t.pen with bg = Color.rgb ~r ~g ~b };
+        set_graphics t rest
+    | 38 :: 5 :: n :: rest ->
+        t.pen <- { t.pen with fg = Color.Ansi256 n };
+        set_graphics t rest
+    | 48 :: 5 :: n :: rest ->
+        t.pen <- { t.pen with bg = Color.Ansi256 n };
+        set_graphics t rest
+    | code :: rest ->
+        let add bit = { t.pen with attrs = t.pen.attrs lor bit } in
+        t.pen <-
+          (match code with
+           | 0 -> { plain with link = t.pen.link }
+           | 1 -> add 1
+           | 3 -> add 2
+           | 4 -> add 4
+           | 7 -> add 8
+           | 9 -> add 16
+           | 39 -> { t.pen with fg = Color.Default }
+           | 49 -> { t.pen with bg = Color.Default }
+           | n when n >= 30 && n < 38 -> { t.pen with fg = Color.Ansi16 (n - 30) }
+           | n when n >= 40 && n < 48 -> { t.pen with bg = Color.Ansi16 (n - 40) }
+           | n when n >= 90 && n < 98 -> { t.pen with fg = Color.Ansi16 (n - 82) }
+           | n when n >= 100 && n < 108 -> { t.pen with bg = Color.Ansi16 (n - 92) }
+           | n -> Alcotest.failf "unknown SGR %d" n);
+        set_graphics t rest
+
+  let numbers params =
+    String.split_on_char ';' params
+    |> List.map (fun n -> Option.value (int_of_string_opt n) ~default:0)
+
+  let control t params final =
+    match final, numbers params with
+    | 'H', [ row; col ] ->
+        t.y <- row - 1;
+        t.x <- col - 1
+    | 'm', codes -> set_graphics t codes
+    | 'K', _ ->
+        for x = t.x to t.cols - 1 do
+          blank_other_half t x;
+          set t x { plain with bg = t.pen.bg; link = t.pen.link }
+        done
+    | ('h' | 'l'), _ when String.starts_with ~prefix:"?" params -> ()
+    | _ -> Alcotest.failf "unknown control %s%c" params final
+
+  let receive t bytes =
+    let length = String.length bytes in
+    let rec from i =
+      if i < length then
+        if bytes.[i] <> '\x1b' then begin
+          let span = Uchar.utf_decode_length (String.get_utf_8_uchar bytes i) in
+          print t (String.sub bytes i span);
+          from (i + span)
+        end
+        else if bytes.[i + 1] = ']' then begin
+          let until = String.index_from bytes (i + 1) '\x1b' in
+          let link_from = i + String.length "\x1b]8;;" in
+          t.pen <-
+            { t.pen with link = String.sub bytes link_from (until - link_from) };
+          from (until + 2)
+        end
+        else begin
+          let rec final i = if bytes.[i] >= '@' then i else final (i + 1) in
+          let until = final (i + 2) in
+          control t (String.sub bytes (i + 2) (until - i - 2)) bytes.[until];
+          from (until + 1)
+        end
+    in
+    from 0
+end
+
+let check_screen_shows label (screen : Screen.t) grid =
+  Array.iteri
+    (fun idx (shown : Screen.cell) ->
+      let x = idx mod screen.cols and y = idx / screen.cols in
+      let { Cell_grid.glyph; style; width = _ } = Cell_grid.get grid ~x ~y in
+      let text =
+        match glyph with
+        | Empty -> " "
+        | Ascii c -> String.make 1 c
+        | Braille mask -> Cell_grid.braille_utf8 mask
+        | Utf8 text -> text
+        | Continuation -> ""
+      in
+      let drawn : Screen.cell =
+        {
+          text;
+          fg = style.fg;
+          bg = style.bg;
+          attrs = Attr.to_bits style.attrs;
+          link =
+            Option.value ~default:""
+              (Cell_grid.hyperlink_uri grid style.hyperlink_id);
+        }
+      in
+      (* A blank shows no text color, bold or italic. The second cell of a wide
+         glyph has the look of the first. *)
+      let visible (cell : Screen.cell) =
+        match text with
+        | "" -> { Screen.plain with text = cell.text }
+        | " " -> { cell with fg = Color.Default; attrs = cell.attrs land lnot 3 }
+        | _ -> cell
+      in
+      if not (Screen.same (visible shown) (visible drawn)) then
+        Alcotest.failf "%s: column %d of row %d shows %S, not %S (or its style)"
+          label x y shown.text text)
+    screen.cells
+
+(* Each round changes a little of what is drawn. What the terminal shows after
+   the bytes of a frame has to be the grid that was drawn. *)
+let test_the_terminal_shows_the_grid () =
+  let cols = 24 and rows = 5 in
+  let random = Random.State.make [| 20261225 |] in
+  let pick choices = choices.(Random.State.int random (Array.length choices)) in
+  let presenter =
+    Presenter.create ~cols ~rows ~capabilities:Presenter.default_capabilities
+  in
+  let screen = Screen.create ~cols ~rows in
+  let any_text () =
+    let text =
+      pick [| "MASC"; "한글"; "a 가 b"; "e\u{301}t"; "⣿"; "      " |]
+    in
+    let style =
+      pick
+        [|
+          Style.default;
+          Style.make ~fg:(Color.rgb ~r:10 ~g:200 ~b:30) ~attrs:Attr.bold ();
+          Style.make ~bg:(Color.Ansi256 97) ();
+          Style.make ~fg:(Color.Ansi16 12) ~attrs:Attr.(underline lor italic) ();
+        |]
+    in
+    let link = pick [| ""; ""; "https://a.example"; "https://b.example" |] in
+    let x = Random.State.int random cols and y = Random.State.int random rows in
+    fun grid ->
+      let style =
+        if String.equal link "" then style
+        else Style.with_hyperlink (Cell_grid.intern_hyperlink grid link) style
+      in
+      ignore (Cell_grid.put_text grid ~x ~y ~style text : int)
+  in
+  let drawn = Array.init 8 (fun _ -> any_text ()) in
+  for round = 1 to 2000 do
+    drawn.(Random.State.int random (Array.length drawn)) <- any_text ();
+    (match Random.State.int random 20 with
+     | 0 -> Presenter.invalidate presenter
+     | 1 ->
+         let x = Random.State.int random cols and y = Random.State.int random rows in
+         Presenter.invalidate_rect presenter (Rect.make ~x ~y ~w:3 ~h:2)
+     | _ -> ());
+    let grid = Presenter.back_grid presenter in
+    Cell_grid.clear grid;
+    Array.iter (fun draw -> draw grid) drawn;
+    ignore
+      (Presenter.present_back presenter ~cursor:Presenter.hidden_cursor
+         ~write:(Screen.receive screen)
+        : Presenter.diff_stats);
+    check_screen_shows (Printf.sprintf "frame %d" round) screen
+      (Presenter.front_grid presenter)
+  done
+
 (* ---- (d) Kitty CSI u + legacy escape + SGR mouse + paste + Korean input ---- *)
 let check_single_key label expected seq =
   let dec = Input_decoder.create () in
@@ -1478,6 +1694,8 @@ let () =
           Alcotest.test_case "CSI 2026 diff & 0-dirty 2nd frame" `Quick test_presenter_diff_and_csi2026;
           Alcotest.test_case "atomic CSI 2026 overlays, invalidate_rect, caps guard & DECSCUSR" `Quick
             test_presenter_atomic_overlay_invalidation_and_cursor;
+          Alcotest.test_case "the terminal shows the grid that was drawn" `Quick
+            test_the_terminal_shows_the_grid;
         ] );
       ( "terminal_out",
         [

@@ -167,6 +167,11 @@ let answerer_of turn ~rules ~writers ~facts kind =
     turn.meta.name rules writers (account_fact facts) turn.principal kind
 ;;
 
+let review_for = function
+  | Law.Asks_judge -> Scoped_review_laws.asked_as true
+  | Law.Asks_person | Law.No_question -> Scoped_review_laws.asked_as false
+;;
+
 let asking_writers turn ~facts ids =
   Law.asking_writers Person.equal (Writer.managers facts) (account_fact facts) turn.principal ids
 ;;
@@ -366,9 +371,10 @@ let check_judge review =
      accounts must be current when the answer is given. *)
   let rules = rules review.turn in
   still_asked review (fun turn ~record ~facts ->
-    match answerer_of turn ~rules ~writers:record ~facts review.target.kind with
-    | Law.Asks_judge -> Registry.Authorized
-    | Law.Asks_person | Law.No_question -> Registry.Obsolete)
+    let now = review_for (answerer_of turn ~rules ~writers:record ~facts review.target.kind) in
+    if Scoped_review_laws.still_answers now Scoped_review_laws.Answered_by_judge
+    then Registry.Authorized
+    else Registry.Obsolete)
 ;;
 
 let accepts review reviewer = check_reviewer review reviewer = Registry.Authorized
@@ -426,11 +432,7 @@ let gate review ?cycle_grant ~causal_context ~on_deferred () =
   let request : Gate.request =
     { keeper_name; base_path
     ; input = question review
-    ; operation =
-        Gate.scoped_review_operation
-          (match review.answerer with
-           | Law.Asks_judge -> Judge_first
-           | Law.Asks_person | Law.No_question -> Person_only)
+    ; operation = Gate.scoped_review_operation (review_for review.answerer)
     ; call_summary = Some (redact_text (review.tool_name ^ " · " ^ because review))
     ; causal_context
     ; task_id = Option.map Keeper_id.Task_id.to_string turn.meta.current_task_id

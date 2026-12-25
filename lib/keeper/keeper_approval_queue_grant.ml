@@ -8,9 +8,11 @@ type grant_consumption_commit =
   | Consumption_without_audit of grant_consumption
   | Consumption_with_audit of persisted_delivery
 
-type review_answer =
-  | Answered_by_person of string
+type 'person answer = 'person Scoped_review_laws.answer =
+  | Answered_by_person of 'person
   | Answered_by_judge
+
+type review_answer = string answer
 
 type review =
   { reviewed_entry : pending_approval
@@ -19,19 +21,17 @@ type review =
   }
 
 let review_answer ~operation ~source ~created_by ~remember_rule =
-  match Keeper_gate_types.scoped_review operation with
-  | None -> None
-  | Some _ when remember_rule -> None
-  | Some who ->
-    (match who, source, created_by with
-     | (Keeper_gate_types.Person_only | Keeper_gate_types.Judge_first), Human_operator, Some reviewer
-       when String.trim reviewer <> "" ->
-       Some (Answered_by_person reviewer)
-     | Keeper_gate_types.Judge_first, Auto_judge, Some _ -> Some Answered_by_judge
-     | Keeper_gate_types.Judge_first, Auto_judge, None
-     | Keeper_gate_types.Person_only, Auto_judge, (Some _ | None)
-     | (Keeper_gate_types.Person_only | Keeper_gate_types.Judge_first), (Human_operator | Always_allowed), (Some _ | None) ->
-       None)
+  let by_whom =
+    match source with
+    | Human_operator -> Scoped_review_laws.A_person
+    | Auto_judge -> Scoped_review_laws.The_judge
+    | Always_allowed -> Scoped_review_laws.A_standing_rule
+  in
+  let named =
+    Option.bind created_by (fun name -> if String.trim name = "" then None else created_by)
+  in
+  Option.bind (Keeper_gate_types.scoped_review operation) (fun asked ->
+    Scoped_review_laws.answer_of asked by_whom named remember_rule)
 ;;
 
 let review_of_delivery (delivery : persisted_delivery) =
@@ -40,13 +40,6 @@ let review_of_delivery (delivery : persisted_delivery) =
     ~created_by:delivery.created_by ~remember_rule:delivery.remember_rule
   |> Option.map (fun answer ->
        { reviewed_entry = entry; answer; reviewed_sequence = delivery.resolution_sequence })
-;;
-
-let same_answer left right =
-  match left, right with
-  | Answered_by_person left, Answered_by_person right -> String.equal left right
-  | Answered_by_judge, Answered_by_judge -> true
-  | Answered_by_person _, Answered_by_judge | Answered_by_judge, Answered_by_person _ -> false
 ;;
 
 let grant_workspace_mismatch ~base_path approval_id stored_base_path =
@@ -239,17 +232,20 @@ let record_consumed_resolution_replay ~base_path ~id ~outcome =
 
 (* The approval can be reloaded while its caller checks permissions.
    Revalidate its identity in the same critical section as consumption. *)
-let matches_review review (delivery : persisted_delivery) =
-  match review with
-  | None -> not (Keeper_gate_types.is_scoped_review delivery.entry.tool_name)
-  | Some review ->
-    (match review_of_delivery delivery with
-     | None -> false
-     | Some current ->
-       current.reviewed_sequence = review.reviewed_sequence
-       && same_answer current.answer review.answer
-       && Keeper_continuation_channel.same_route current.reviewed_entry.continuation_channel
-            review.reviewed_entry.continuation_channel)
+let matches_review checked (delivery : persisted_delivery) =
+  let stored = review_of_delivery delivery in
+  let same_row =
+    match checked, stored with
+    | Some checked, Some stored ->
+      stored.reviewed_sequence = checked.reviewed_sequence
+      && Keeper_continuation_channel.same_route stored.reviewed_entry.continuation_channel
+           checked.reviewed_entry.continuation_channel
+    | Some _, None | None, (Some _ | None) -> false
+  in
+  let answer = Option.map (fun (review : review) -> review.answer) in
+  Scoped_review_laws.may_spend String.equal
+    (Keeper_gate_types.review_operation delivery.entry.tool_name)
+    (answer checked) (answer stored) same_row
 ;;
 
 (* A reviewer check can yield to a wake or to another request for review.

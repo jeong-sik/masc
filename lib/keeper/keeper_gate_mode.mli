@@ -3,7 +3,7 @@
     The three modes are independent choices: none is a stage on the way to
     another, and nothing promotes between them. *)
 
-type t =
+type t = Scoped_review_laws.mode =
   | Manual
   | Auto_judge
   | Always_allow

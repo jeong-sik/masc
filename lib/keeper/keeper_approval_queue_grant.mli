@@ -20,9 +20,11 @@
     [Keeper_approval_queue] includes this module. *)
 open Keeper_approval_queue_result
 
-type review_answer =
-  | Answered_by_person of string
+type 'person answer = 'person Scoped_review_laws.answer =
+  | Answered_by_person of 'person
   | Answered_by_judge
+
+type review_answer = string answer
 
 (** Who answered a scoped review ({!Keeper_gate_types.scoped_review}).
     [None] when the operation is not one, or when this source may not answer

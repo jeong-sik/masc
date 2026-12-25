@@ -1,4 +1,4 @@
-type t =
+type t = Scoped_review_laws.mode =
   | Manual
   | Auto_judge
   | Always_allow

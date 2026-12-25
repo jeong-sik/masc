@@ -1406,9 +1406,9 @@ let keeper_fleet_safety_health_json
           (Option.map Keeper_fleet_blocker.wire_name judgement.blocker) )
     ; "keeper_bootstrap_enabled", `Bool judgement.keeper_bootstrap_enabled
       (* The setting the Keeper heartbeat loop reads for its periodic turns,
-         read the same way, so a runtime override shows on the next scan. *)
+         read the same way, so a saved value shows on the next scan. *)
     ; ( "proactive_interval_sec"
-      , `Int (Runtime_params.get Runtime_settings.keeper_keepalive_interval_sec) )
+      , `Int (Env_config_keeper.KeeperKeepalive.interval_sec ()) )
     ; ( "keeper_bootstrap_blocker"
       , if judgement.keeper_bootstrap_blocked
         then

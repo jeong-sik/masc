@@ -35,7 +35,7 @@ let tick
     ~meta_current
     ~now_ts:presence_finished
     ~last_snapshot_ts
-    ~snapshot_interval_sec:(Runtime_params.get Runtime_settings.keeper_snapshot_sec)
+    ~snapshot_interval_sec:(Env_config_keeper.KeeperRuntime.snapshot_sec ())
     ~stage_timing;
   let snapshot_finished = Time_compat.now () in
   Keeper_keepalive_signal.(

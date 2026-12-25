@@ -201,7 +201,7 @@ let run_schedule_runner_tick ~clock (config : Workspace.config) ~state =
         ~pending_settlements:previous.pending_settlements
         config ~now:started_at
         ~retention_days:
-          (Runtime_params.get Runtime_settings.schedule_terminal_retention_days)
+          (Env_config_runtime_services.Maintenance.terminal_schedule_retention_days ())
     with
     | Ok result ->
       next_state := Active

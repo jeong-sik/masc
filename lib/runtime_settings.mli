@@ -9,28 +9,7 @@
     [Keeper_config], and those of the connectors in [Connector_trigger_params].
     The settings screens reach every param by its string key. *)
 
-(** {1 Keeper lifecycle} *)
-
-val keeper_supervisor_sweep_sec : float Runtime_params.param
-(** Supervisor sweep interval (seconds).  Range \[10.0, 120.0\]. *)
-
-val keeper_keepalive_interval_sec : int Runtime_params.param
-(** Heartbeat interval (seconds). Any positive value is accepted without an
-    implicit upper bound. *)
-
-val keeper_turn_tick_sec : Env_config_keeper.KeeperKeepalive.turn_tick Runtime_params.param
-(** When an at_tick input wakes its Keeper: [Off] at once, or [Every seconds]
-    at that Keeper's next tick boundary. The JSON value is the same text as
-    the runtime.toml value under [heartbeat.turn_tick_sec], "off" or a
-    positive number of seconds, or that number as a JSON number. *)
-
 (** {1 Keeper diagnostics} *)
-
-val keeper_snapshot_sec : int Runtime_params.param
-(** Snapshot capture interval (seconds).  Range \[15, 3600\]. *)
-
-val keeper_work_as_hb_enabled : bool Runtime_params.param
-(** Enable work-as-heartbeat fallback. *)
 
 val keeper_checkpoint_history_retained : int Runtime_params.param
 (** How many past checkpoints of a session are kept beside the canonical one.
@@ -47,10 +26,6 @@ val keeper_checkpoint_save_min_interval_sec : float Runtime_params.param
     [After_assistant_collected] (including open [ToolUse] cycles for crash
     recovery), input-wait transitions, and rejected-response drops always
     persist immediately. Range \[0.0, 600.0\], default [30.0]. *)
-
-val keeper_stage_timing_ring_size : int Runtime_params.param
-(** Stage-timing ring buffer size.  Applied on fiber restart only —
-    runtime mutation requires keeper restart.  Range \[10, 1000\]. *)
 
 val keeper_chat_redact_identity_scalars : bool Runtime_params.param
 (** Whether identity scalars (a [user:] login in a GitHub hosts.yml) mined
@@ -76,17 +51,7 @@ val dashboard_max_recent_messages : int Runtime_params.param
 val dashboard_min_border_length : int Runtime_params.param
 (** Section-border minimum length.  Range \[20, 200\].  Default 45. *)
 
-val dashboard_agent_stuck_threshold_sec : float Runtime_params.param
-(** Stuck-agent-warning threshold (seconds).
-    Range \[60.0, 7 days\]. *)
-
 (** {1 Retention} *)
-
-val schedule_terminal_retention_days : int Runtime_params.param
-(** How many days a finished schedule stays in the schedule ledger after the
-    wake that ended it, if nothing else is written about it meanwhile. The
-    maintenance loop passes this to {!Schedule_runner.tick} on every pass, so a
-    change takes effect on the next tick. Range \[1, 365\]. *)
 
 val task_archive_retention_days : int Runtime_params.param
 (** How many days a terminal task stays in the live backlog before the

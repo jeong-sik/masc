@@ -11,14 +11,9 @@ let make_timestamp_pair seconds_ago =
   let start = Option.get (Dashboard_labels.parse_iso_timestamp observed) in
   start +. seconds_ago, observed
 
-let with_stuck_threshold seconds f =
-  let param = Lib.Runtime_settings.dashboard_agent_stuck_threshold_sec in
-  Fun.protect
-    ~finally:(fun () -> Runtime_params.clear param)
-    (fun () ->
-      match Runtime_params.set param seconds with
-      | Ok () -> f ()
-      | Error msg -> Alcotest.fail msg)
+let with_stuck_threshold seconds =
+  Masc_test_deps.with_saved_value Env_config_runtime.Dashboard.agent_stuck_threshold_env
+    (Printf.sprintf "%g" seconds)
 
 let test_parse_iso_timestamp_matches_canonical_utc () =
   let ts = "2026-04-08T12:38:15Z" in

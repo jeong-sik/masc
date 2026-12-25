@@ -2034,7 +2034,7 @@ let start_keeper_loops_owned
       let base_warmup = Keeper_config.keeper_bootstrap_proactive_warmup_sec () in
       let stagger_step = Keeper_config.keeper_bootstrap_stagger_step_sec () in
       let keepalive_interval =
-        Runtime_params.get Runtime_settings.keeper_keepalive_interval_sec
+        Env_config_keeper.KeeperKeepalive.interval_sec ()
       in
       let stagger_window =
         autoboot_stagger_window_sec

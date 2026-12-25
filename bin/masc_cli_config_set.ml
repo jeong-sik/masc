@@ -38,8 +38,10 @@ let runtime_config_path ~base_path =
             writes nothing when MASC_CONFIG_BOOTSTRAP is skip or empty."
            path))
 
+let keys_of changes = String.concat ", " (List.map Runtime_setting_set.toml_key changes)
+
 let report_local ~path ~changed changes =
-  let keys = String.concat ", " (List.map Runtime_setting_set.toml_key changes) in
+  let keys = keys_of changes in
   if changed
   then Printf.printf "set %s in %s\n" keys path
   else Printf.printf "%s already as requested in %s\n" keys path
@@ -57,14 +59,50 @@ let write_locally ~refuse ~base_path changes =
        if changed then print_endline "A running server reads these when it restarts.";
        0)
 
+let when_the_server_uses changes =
+  let at_once, after_restart =
+    List.partition
+      (fun change ->
+         match (Runtime_setting_set.setting change).applies with
+         | Keeper_runtime_setting_registry.On_save -> true
+         | Keeper_runtime_setting_registry.After_restart -> false)
+      changes
+  in
+  let overridable =
+    List.filter_map
+      (fun change ->
+         let setting = Runtime_setting_set.setting change in
+         if Keeper_runtime_setting_registry.reads_process_env setting
+         then Some setting.env_name
+         else None)
+      at_once
+  in
+  let when_used =
+    match at_once, after_restart with
+    | _, [] -> "The running server uses these now."
+    | [], _ -> "The running server applies these when it restarts."
+    | _, _ ->
+      Printf.sprintf
+        "The running server uses %s now, and %s when it restarts."
+        (keys_of at_once)
+        (keys_of after_restart)
+  in
+  match overridable with
+  | [] -> when_used
+  | names ->
+    Printf.sprintf
+      "%s It keeps to %s when it was started with that variable set."
+      when_used
+      (String.concat ", " names)
+
 let report_server ~outcome changes =
-  let keys = String.concat ", " (List.map Runtime_setting_set.toml_key changes) in
+  let keys = keys_of changes in
   match outcome with
   | Masc_cli_runtime_config_remote.Unchanged ->
     Printf.printf "%s already as requested in the running server's runtime.toml\n" keys
   | Masc_cli_runtime_config_remote.Saved { path } ->
     Printf.printf "set %s in %s through the running server\n" keys path;
-    print_endline "The running server applies these when it restarts."
+    print_endline (when_the_server_uses changes)
 
 let run ~base_path ~port ~assignments =
   let refuse message = prerr_endline message; 1 in

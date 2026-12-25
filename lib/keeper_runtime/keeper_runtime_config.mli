@@ -21,8 +21,9 @@
     The TOML loader runs at server startup, after OCaml module initialization.
     It stores boot defaults in a process-local override table; TOML-backed
     readers resolve that table when called instead of caching module-load
-    values. The parent environment is not mutated. This file is startup-only today;
-    there is no hot-reload path.
+    values. The parent environment is not mutated. After startup {!apply_saved}
+    puts the rows that hold on a save in force; every other row waits for a
+    restart.
 
     @since 0.7.1 *)
 
@@ -77,6 +78,14 @@ val load_and_apply : base_path:string -> (int, load_failure) result
     After a successful load, emits a startup warning for each pair returned by
     {!ignored_file_owned_env_warnings}. *)
 
+val apply_saved : base_path:string -> (unit, load_failure) result
+(** Reads the workspace's runtime.toml again after a save and puts the values of
+    {!Keeper_runtime_setting_registry.on_save_settings} in force: a key the
+    file no longer holds goes back to this build's default. Every other row
+    keeps the value the server started with. The file is judged as
+    {!load_and_apply} judges it, so a file that fails changes nothing. A file
+    that is not there fails too: a save has just written it. *)
+
 val ignored_file_owned_env_warnings :
   ?env_lookup:(string -> string option) -> unit -> (string * string) list
 (** [(env_name, toml_key)] in registry order for every
@@ -107,7 +116,7 @@ val workspace_string :
 (** Pure resolution: parse TOML and determine which env vars would be
     overridden, without mutating the process-local boot override store.
 
-    [~env_lookup] defaults to [Env_config_core.raw_value_opt]; tests inject a fake env
+    [~env_lookup] defaults to {!Sys.getenv_opt}; tests inject a fake env
     to avoid global process env dependency.
 
     Returns [(count, overrides)] where [overrides] is

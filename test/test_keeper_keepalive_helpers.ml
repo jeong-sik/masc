@@ -1966,18 +1966,12 @@ let test_typed_wake_policy_and_inbound_queue_modes () =
 
 let adaptive_due_at = KKS.adaptive_idle_due_at ~base_interval_sec:1800.0
 
-(* The tick length is the setting's, so the boundary changes with it. The
-   helper sets it for the body and puts the default back, so a later test
-   reads the runtime.toml again. *)
+(* The tick length is the setting's, so the boundary changes with it. *)
 let with_turn_tick tick f =
-  let param = Runtime_settings.keeper_turn_tick_sec in
-  Fun.protect
-    ~finally:(fun () -> Runtime_params.clear param)
-    (fun () ->
-       (match Runtime_params.set param tick with
-        | Ok () -> ()
-        | Error detail -> failf "the turn tick was refused: %s" detail);
-       f ())
+  Masc_test_deps.with_saved_value
+    Env_config_keeper.KeeperKeepalive.turn_tick_sec_env
+    (Env_config_keeper.KeeperKeepalive.turn_tick_to_string tick)
+    f
 ;;
 
 (* [boundary] is after [now], at most [tick] away, and a whole number of ticks
@@ -2328,11 +2322,10 @@ let test_at_tick_pending_interrupts_long_sleep_at_staggered_tick () =
               check bool "deadline is after arrival" true (deadline > 1000.0);
               (* The deadline is within the tick length the setting names. *)
               check bool "deadline within the setting's tick" true
-                (match
-                   Runtime_params.get Runtime_settings.keeper_turn_tick_sec
-                 with
-                 | Env_config_keeper.KeeperKeepalive.Off -> false
-                 | Every seconds -> deadline <= 1000.0 +. seconds);
+                (match Env_config_keeper.KeeperKeepalive.turn_tick_sec () with
+                 | Ok (Env_config_keeper.KeeperKeepalive.Every seconds) ->
+                   deadline <= 1000.0 +. seconds
+                 | Ok Env_config_keeper.KeeperKeepalive.Off | Error _ -> false);
               now_ref := deadline -. 1.0;
               check bool "does not wake early before staggered tick" false
                 (KKS.at_tick_due ~base_path ~keeper_name ~now:!now_ref);

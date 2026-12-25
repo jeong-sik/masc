@@ -958,7 +958,7 @@ let start_supervisor_sweep ctx =
           Ok ()
       end)
     in
-    let sweep_sec = Runtime_params.get Runtime_settings.keeper_supervisor_sweep_sec in
+    let sweep_sec = Env_config_keeper.KeeperSupervisor.sweep_interval_sec () in
     let p = Pulse.create
       ~clock:ctx.clock
       ~rhythm:{ Pulse.base_s = sweep_sec;

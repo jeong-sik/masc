@@ -49,10 +49,8 @@ end
 
 (** {1 Keeper Turn Configuration} *)
 
-(* The boot layer (the workspace's runtime.toml, else the one this build
-   carries) under the [keeper.turn.*] Runtime_params in [Keeper_config]: each
-   param's default thunk and validation bounds are these, and the operator
-   settings projection reads the same readers. *)
+(* [Keeper_config] and the operator settings projection read these same
+   readers. *)
 module KeeperTurn = struct
   let batch_limit_env = "MASC_KEEPER_BATCH_LIMIT"
   let batch_limit_toml_key = "turn.batch_limit"

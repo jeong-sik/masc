@@ -28,8 +28,7 @@ val format_elapsed : float -> string -> string -> string
 
 (** {1 Agent status}
 
-    The stuck threshold comes from {!Runtime_params} /
-    {!Runtime_settings.dashboard_agent_stuck_threshold_sec}. *)
+    The stuck threshold is runtime.toml [dashboard.agent_stuck_threshold_sec]. *)
 
 (** Agent grouping for capacity / operator views.
 

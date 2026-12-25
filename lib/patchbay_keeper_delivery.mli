@@ -115,7 +115,7 @@ val deliver_to_keeper :
     After the row is added ([Delivered], with the row's id) the Keeper is
     woken as [wake] says. [Wake_steer] and [Wake_now]
     signal the Keeper if it is running. [Wake_at_tick] sets a registered
-    Keeper's next tick boundary on the tick length the [keeper.turn_tick_sec]
+    Keeper's next tick boundary on the tick length the [heartbeat.turn_tick_sec]
     setting names. [Wake_carry] does nothing: the row waits for a turn that
     opens for another reason, or for a due periodic boundary. A Keeper that
     could not be woken loses nothing, because the row is durable.

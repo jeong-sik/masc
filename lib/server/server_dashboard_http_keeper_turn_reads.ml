@@ -113,7 +113,7 @@ let handle_records_get state req reqd name =
     in
     let config = Mcp_server.workspace_config state in
     let turn_record_freshness_slo_s =
-      Runtime_params.get Runtime_settings.keeper_keepalive_interval_sec
+      Env_config_keeper.KeeperKeepalive.interval_sec ()
       |> float_of_int
       |> fun keepalive_interval_s ->
       Keeper_status_runtime.keeper_turn_record_freshness_slo_s

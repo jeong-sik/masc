@@ -258,11 +258,12 @@ let test_emit_trigger_wake_modes () =
       let expected_tick = Signal.next_turn_tick ~now ~keeper_name:"beta" in
       (* The shipped tick is 300 seconds, so the wake is within one tick. *)
       Alcotest.(check bool) "the at_tick wake is after now" true (expected_tick > now);
-      (match Runtime_params.get Masc.Runtime_settings.keeper_turn_tick_sec with
-       | Keepalive.Every seconds ->
+      (match Keepalive.turn_tick_sec () with
+       | Ok (Keepalive.Every seconds) ->
            Alcotest.(check bool) "the at_tick wake is within one tick" true
              (expected_tick <= now +. seconds)
-       | Keepalive.Off -> Alcotest.fail "the shipped tick is 300 seconds, not off");
+       | Ok Keepalive.Off -> Alcotest.fail "the shipped tick is 300 seconds, not off"
+       | Error detail -> Alcotest.fail detail);
       Alcotest.(check (list (option (float 0.001))))
         "only the at_tick wake sets a deadline, at the Keeper's next tick boundary"
         [ None; Some expected_tick; None ]

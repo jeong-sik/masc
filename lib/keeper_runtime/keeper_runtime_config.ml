@@ -84,9 +84,11 @@ let value_to_string = function
 
 (** Resolve a single TOML setting directly into its typed boot value. Returns
     [Some (env_name, typed_value)] when the key is present in the doc and the
-    corresponding env var does not preempt it. *)
+    corresponding env var does not preempt it. [env_lookup] reads the process
+    environment alone: a value this file put in the boot store earlier is not an
+    override of the file. *)
 let resolve_typed_row
-    ?(env_lookup = Env_config_core.raw_value_opt)
+    ?(env_lookup = Sys.getenv_opt)
     (doc : Keeper_toml_loader.toml_doc)
     (row : Keeper_runtime_setting_registry.setting) =
   match Keeper_runtime_setting_registry.toml_key_opt row with
@@ -104,7 +106,7 @@ let resolve_typed_row
 
 (** Pure projection for display/testing: returns (count, (env_name, display_str) list). *)
 let resolve_overrides
-    ?(env_lookup = Env_config_core.raw_value_opt)
+    ?(env_lookup = Sys.getenv_opt)
     (doc : Keeper_toml_loader.toml_doc) =
   let applied =
     List.filter_map
@@ -871,6 +873,37 @@ let load_and_apply_document ~base_path =
       Atomic.set toml_shadow next_shadow;
       Atomic.set last_applied_at (Some (Time_compat.now ()));
       Ok count)
+
+let apply_saved ~base_path =
+  match admitted_document ~base_path with
+  | Result.Error failure -> Result.Error failure
+  | Ok None ->
+    Result.Error
+      { kind = Read
+      ; message = Printf.sprintf "%s was saved and cannot be found" (toml_path ~base_path)
+      }
+  | Ok (Some (_path, doc, _warnings)) ->
+    let rows = Keeper_runtime_setting_registry.on_save_settings in
+    Eio_guard.with_mutex apply_sequence_mutex (fun () ->
+      List.iter
+        (fun (row : Keeper_runtime_setting_registry.setting) ->
+           match resolve_typed_row doc row with
+           | Some (env_name, value) -> Config_boot_overrides.set_typed env_name value
+           | None -> Config_boot_overrides.clear row.env_name)
+        rows;
+      let next_shadow =
+        List.fold_left
+          (fun acc (row : Keeper_runtime_setting_registry.setting) ->
+             match configured_toml_value doc row with
+             | Some value when Option.is_some (value_to_string value) ->
+               String_map.add row.env_name value acc
+             | Some _ | None -> String_map.remove row.env_name acc)
+          (Atomic.get toml_shadow)
+          rows
+      in
+      Atomic.set toml_shadow next_shadow;
+      Ok ())
+;;
 
 let ignored_file_owned_env_warnings ?(env_lookup = Sys.getenv_opt) () =
   List.filter_map

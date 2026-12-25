@@ -901,30 +901,6 @@ let test_the_official_client_numbers_come_from_the_file () =
          check int "a summary leaves half of the history" 4 (left_out ()))
 ;;
 
-(* The file gives the value the server starts with; the operator's own value,
-   set while it runs, still comes first. *)
-let test_the_stuck_threshold_starts_from_the_file () =
-  let stuck = Masc.Runtime_settings.dashboard_agent_stuck_threshold_sec in
-  Fun.protect
-    ~finally:(fun () ->
-      Runtime_params.clear stuck;
-      Config_boot_overrides.reset_for_tests ())
-  @@ fun () ->
-  Config_boot_overrides.reset_for_tests ();
-  Runtime_params.clear stuck;
-  with_runtime_toml
-    "[dashboard]\nagent_stuck_threshold_sec = 90.0\n"
-    (fun base_path ->
-       match Keeper_runtime_config.load_and_apply ~base_path with
-       | Error failure -> fail (Keeper_runtime_config.load_failure_to_string failure)
-       | Ok (_ : int) ->
-         check (float 0.) "stuck starts from the file" 90. (Runtime_params.get stuck);
-         (match Runtime_params.set stuck 120. with
-          | Ok () -> ()
-          | Error detail -> fail detail);
-         check (float 0.) "the operator's value comes first" 120. (Runtime_params.get stuck))
-;;
-
 (* The staged settings file is written once the links are placed, so a disk
    that refuses the write is the first failure a host start can meet after
    files of its own exist. The probe is this executable again, started under
@@ -1084,8 +1060,6 @@ let tests () =
             test_the_muse_permission_profile_comes_from_the_file
         ; test_case "the official client numbers come from the file" `Quick
             test_the_official_client_numbers_come_from_the_file
-        ; test_case "the stuck threshold starts from the file" `Quick
-            test_the_stuck_threshold_starts_from_the_file
         ; test_case "a failed write takes its staged settings file away" `Quick
             test_a_failed_write_takes_its_staged_file_away
         ; test_case "a declared name answers from the file only" `Quick

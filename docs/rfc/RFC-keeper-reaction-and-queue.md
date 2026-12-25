@@ -265,7 +265,7 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 - 그래서 경계 전에 `At_tick` 입력이 와 있으면, `Now` 입력이 연 턴에 같이 실릴 수 있다. 도착 시각으로 거르지 않는다.
 
 **설정.**
-- `keeper.turn_tick_sec` 를 `Runtime_params` 에 `Off | Every of seconds` 로 등록한다. runtime.toml 키는 `heartbeat.turn_tick_sec` 이고 값은 `"off"` 또는 초다. 0 같은 특별한 값으로 끄지 않는다.
+- 틱 길이는 runtime.toml 의 `heartbeat.turn_tick_sec` 하나이고, 저장하면 바로 듣는다. 코드의 타입은 `Off | Every of seconds` 이고 값은 `"off"` 또는 초다. 0 같은 특별한 값으로 끄지 않는다.
 - 출하값은 300초다(§1.1-4, 2026-12-09 운영자 결정). 패치베이의 `at_tick` 케이블과 heartbeat loop 가 같은 설정을 읽는다.
 
 **구현 지점(스케치).**
@@ -300,7 +300,7 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 
 **쉬는 간격의 설정.**
 - 값은 `{ start; cap }` 한 쌍이다. `start ≤ cap` 이 아니면 설정을 읽을 때 거절한다. 늘리지 않으려면 `start = cap` 으로 둔다.
-- 전체 기본값: `Runtime_params` 에 둔다. 지금 `keeper.keepalive_interval_sec` 가 시작값 자리다.
+- 전체 기본값: runtime.toml 에 둔다. 지금 `heartbeat.interval_sec` 가 시작값 자리다.
 - Keeper 마다 덮어쓰기: Keeper 설정(TOML)에 `activation_mode` 와 같이 둔다. 정하지 않은 Keeper 는 기본값을 쓴다.
   - `masc_keeper_up` 이 revision compare-and-swap 으로 쓴다. 충돌하면 아무것도 바꾸지 않고 실패한다(`keeper_config_revision_conflict`).
   - 돌고 있는 Keeper 에는 hot-reload 가 한 sweep(약 30초) 안에 적용한다. 서버를 다시 시작하지 않아도 된다.
@@ -437,7 +437,7 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 3. 묶음 RFC §4.2·§4.3(봉투 묶음)을 구현한다.
 4. Librarian 컷을 설치하고 `librarian_memory` lane 을 켠다.
 5. §1.1-2 의 `Carry` 를 켠다.
-6. `keeper.turn_tick_sec` 는 출하값 300초로 켜져 있다. 이 단계는 끝났다.
+6. `heartbeat.turn_tick_sec` 는 출하값 300초로 켜져 있다. 이 단계는 끝났다.
 7. 쉬는 간격을 켠다. 전체 기본값은 30분 → 2시간이다. Keeper 마다의 덮어쓰기는 이 단계에서 같이 넣는다. 이 단계는 §5.5-6 을 지킨다.
 
 **판정.** 켜기 전과 켠 뒤를 같은 길이 구간으로 잰다.

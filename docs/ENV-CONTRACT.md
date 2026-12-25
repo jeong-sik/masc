@@ -88,20 +88,22 @@ Representative code paths:
 - [`keeper_runtime_config.ml`](../lib/keeper_runtime/keeper_runtime_config.ml)
 - [`keeper_tool_policy.ml`](../lib/keeper/keeper_tool_policy.ml)
 
-### 2. Env-backed defaults that become runtime-dynamic through `Runtime_params`
+### 2. Settings that change while the server runs
 
-These settings enter the system as boot inputs: a `runtime.toml` key, plus the
-process env for the few settings the registry marks `Toml_and_env`. The
-effective runtime parameter authority is `Runtime_params`, not the parent shell
-env.
+A setting lives in one place. Most live in `runtime.toml`, and the registry
+says of each when a saved value takes effect. The rest have no `runtime.toml`
+key and live in `Runtime_params`.
 
-| Effective contract | Examples | Operator path |
+| Where it lives | Examples | A changed value holds |
 | --- | --- | --- |
-| `immediate_dynamic` | `keeper.keepalive_interval_sec`, `keeper.supervisor_sweep_sec`, `keeper.work_as_hb_enabled` | update via the typed `Runtime_params` dashboard endpoints |
-| `request_dynamic` | keeper temperature/max_tokens and similar registered params | next `Runtime_params.get` call observes the override |
+| `runtime.toml`, `On_save` in the registry | `heartbeat.interval_sec`, `heartbeat.turn_tick_sec`, `maintenance.terminal_schedule_retention_days` | from the save on; the server reads these rows again after each commit of the file |
+| `runtime.toml`, `After_restart` in the registry | `supervisor.sweep_sec`, `heartbeat.stage_timing_ring_size` | after `masc restart` |
+| `Runtime_params` (`.masc/runtime_params.json`) | `task.archive_retention_days`, `keeper.checkpoint_history_retained` | from the next `Runtime_params.get` on |
 
 Representative code paths:
 
+- [`keeper_runtime_setting_registry.ml`](../lib/config/keeper_runtime_setting_registry.ml)
+- [`server_runtime_config_broadcast.ml`](../lib/server/server_runtime_config_broadcast.ml)
 - [`runtime_params.ml`](../lib/core/runtime_params.ml)
 - [`keeper_config.ml`](../lib/keeper/keeper_config.ml)
 - [`server_routes_http_routes_activity.ml`](../lib/server/server_routes_http_routes_activity.ml)

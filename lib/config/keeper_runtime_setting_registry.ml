@@ -61,6 +61,14 @@ type category =
   | Dashboard
   | Shutdown
 
+(* When a value saved to runtime.toml takes effect. [On_save]: each reader
+   calls the row's accessor at every use, so the new value holds once it is in
+   the boot store. [After_restart]: a reader keeps the value it read when the
+   server or its own loop started. *)
+type applies =
+  | On_save
+  | After_restart
+
 type default =
   | Shown of string
   | Shipped of string
@@ -72,6 +80,7 @@ type setting =
   ; value_kind : value_kind
   ; value_range : value_range
   ; value_meaning : (string -> (unit, string) result) option
+  ; applies : applies
   ; default : default
   ; consumers : string list
   ; category : category
@@ -140,6 +149,7 @@ let display_credential_presence = function
 let row
     ?(range = Unbounded)
     ?meaning
+    ?(applies = After_restart)
     ~effective
     ~env_name
     ~exposure
@@ -155,6 +165,7 @@ let row
   ; value_kind
   ; value_range = range
   ; value_meaning = meaning
+  ; applies
   ; default
   ; consumers
   ; category
@@ -165,6 +176,7 @@ let row
 let setting
     ?range
     ?meaning
+    ?applies
     ~effective
     ~env_name
     ~exposure
@@ -174,7 +186,7 @@ let setting
     ~category
     description
   =
-  row ?range ?meaning ~effective ~env_name ~exposure ~value_kind
+  row ?range ?meaning ?applies ~effective ~env_name ~exposure ~value_kind
     ~default:(Shown default) ~consumers ~category description
 ;;
 
@@ -184,6 +196,7 @@ let setting
 let shipped_setting
     ?range
     ?meaning
+    ?applies
     ~effective
     ~env_name
     ~toml_key
@@ -192,7 +205,7 @@ let shipped_setting
     ~category
     description
   =
-  row ?range ?meaning ~effective ~env_name
+  row ?range ?meaning ?applies ~effective ~env_name
     ~exposure:(Toml_and_env toml_key) ~value_kind ~default:(Shipped toml_key)
     ~consumers ~category description
 ;;
@@ -203,6 +216,7 @@ let shipped_setting
 let shipped_file_setting
     ?range
     ?meaning
+    ?applies
     ~effective
     ~env_name
     ~toml_key
@@ -211,7 +225,7 @@ let shipped_file_setting
     ~category
     description
   =
-  row ?range ?meaning ~effective ~env_name
+  row ?range ?meaning ?applies ~effective ~env_name
     ~exposure:(Toml_only toml_key) ~value_kind ~default:(Shipped toml_key)
     ~consumers ~category description
 ;;
@@ -323,6 +337,7 @@ let all =
   ; shipped_setting
       ~range:(int_range ~min:1 ())
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperKeepalive.interval_sec ())))
+      ~applies:On_save
       ~env_name:Env_config_keeper.KeeperKeepalive.interval_sec_env
       ~toml_key:Env_config_keeper.KeeperKeepalive.interval_sec_toml_key
       ~value_kind:(Integer Number_unit.Seconds_between)
@@ -364,6 +379,7 @@ let all =
   ; shipped_file_setting
       ~range:(int_range ~min:15 ~max:3600 ())
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperRuntime.snapshot_sec ())))
+      ~applies:On_save
       ~env_name:Env_config_keeper.KeeperRuntime.snapshot_sec_env
       ~toml_key:Env_config_keeper.KeeperRuntime.snapshot_sec_toml_key
       ~value_kind:(Integer Number_unit.Seconds_between)
@@ -372,6 +388,7 @@ let all =
       "Keepalive snapshot interval in seconds"
   ; shipped_file_setting
       ~effective:(Reader (fun () -> display_bool (Env_config_keeper.WorkAsHeartbeat.enabled ())))
+      ~applies:On_save
       ~env_name:Env_config_keeper.WorkAsHeartbeat.enabled_env
       ~toml_key:Env_config_keeper.WorkAsHeartbeat.enabled_toml_key
       ~value_kind:Boolean
@@ -424,14 +441,12 @@ let all =
               (match Env_config_keeper.KeeperKeepalive.turn_tick_sec () with
               | Ok tick -> Env_config_keeper.KeeperKeepalive.turn_tick_to_string tick
               | Error detail -> raise (Env_config_core.Config_error detail))))
+      ~applies:On_save
       ~env_name:Env_config_keeper.KeeperKeepalive.turn_tick_sec_env
       ~toml_key:Env_config_keeper.KeeperKeepalive.turn_tick_sec_toml_key
       ~value_kind:String
       ~consumers:
-        [ "Runtime_settings.keeper_turn_tick_sec"
-        ; "Keeper_heartbeat_loop"
-        ; "Keeper_keepalive_signal"
-        ]
+        [ "Keeper_heartbeat_loop"; "Keeper_keepalive_signal" ]
       ~category:Heartbeat
       "Keeper tick length in seconds, or off: an at_tick wake waits for that Keeper's next tick boundary, and off wakes at once"
   ; shipped_file_setting
@@ -585,6 +600,7 @@ let all =
            ~max:Env_config_keeper.KeeperTurn.temperature_max
            ())
       ~effective:(Reader (fun () -> display_file_float (Env_config_keeper.KeeperTurn.temperature ())))
+      ~applies:On_save
       ~env_name:Env_config_keeper.KeeperTurn.temperature_env
       ~toml_key:Env_config_keeper.KeeperTurn.temperature_toml_key
       ~value_kind:(Float Number_unit.Plain)
@@ -609,6 +625,7 @@ let all =
               (match Env_config_keeper.KeeperTurn.enable_thinking () with
               | Some enabled -> display_bool enabled
               | None -> provider_default_display)))
+      ~applies:On_save
       ~env_name:"MASC_KEEPER_ENABLE_THINKING"
       ~exposure:(Toml_only "turn.enable_thinking")
       ~value_kind:Boolean
@@ -1456,10 +1473,11 @@ let all =
            (fun () ->
               display_int
                 (Env_config_runtime_services.Maintenance.terminal_schedule_retention_days ())))
+      ~applies:On_save
       ~env_name:Env_config_runtime_services.Maintenance.terminal_schedule_retention_days_env
       ~toml_key:Env_config_runtime_services.Maintenance.terminal_schedule_retention_days_toml_key
       ~value_kind:(Integer Number_unit.Days)
-      ~consumers:[ "Runtime_settings.schedule_terminal_retention_days"; "Server_bootstrap_maintenance" ]
+      ~consumers:[ "Server_bootstrap_maintenance" ]
       ~category:Maintenance
       "Days a finished schedule stays in the ledger after the wake that ended it"
   ; shipped_file_setting
@@ -2244,10 +2262,11 @@ let all =
         (Reader
            (fun () ->
               display_file_float (Env_config_runtime.Dashboard.agent_stuck_threshold_sec ())))
+      ~applies:On_save
       ~env_name:Env_config_runtime.Dashboard.agent_stuck_threshold_env
       ~toml_key:Env_config_runtime.Dashboard.agent_stuck_threshold_toml_key
       ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:[ "Runtime_settings.dashboard_agent_stuck_threshold_sec" ]
+      ~consumers:[ "Dashboard_labels" ]
       ~category:Dashboard
       "Seconds without activity after which the dashboard calls an agent stuck"
   ]
@@ -2266,6 +2285,15 @@ let reads_process_env setting =
 ;;
 
 let toml_settings = List.filter (fun row -> Option.is_some (toml_key_opt row)) all
+
+let on_save_settings =
+  List.filter
+    (fun row ->
+       match row.applies with
+       | On_save -> true
+       | After_restart -> false)
+    toml_settings
+;;
 
 let file_owned_env_names =
   List.filter_map

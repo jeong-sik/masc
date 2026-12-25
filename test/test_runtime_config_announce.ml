@@ -47,6 +47,7 @@ let test_committed_text_announces_and_publications_do_not () =
   let previous_startup = Runtime_startup_state.get () in
   let previous_catalog = Llm_provider.Catalog_snapshot.current () in
   Fun.protect ~finally:(fun () ->
+    Config_boot_overrides.reset_for_tests ();
     Runtime_exact_output_registry.unpublish () |> ignore;
     Runtime_config_commit.For_testing.restore previous_runtime;
     Runtime_startup_state.set previous_startup;
@@ -66,7 +67,7 @@ let test_committed_text_announces_and_publications_do_not () =
     ();
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id) @@ fun () ->
   Eio.Switch.run @@ fun sw ->
-  Server_runtime_config_broadcast.install ~sw;
+  Server_runtime_config_broadcast.install ~sw ~base_path:root;
   let expect_change label =
     match Eio.Time.with_timeout clock signal_wait_s (fun () -> Ok (Eio.Stream.take heard)) with
     | Ok () -> ()
@@ -103,6 +104,21 @@ let test_committed_text_announces_and_publications_do_not () =
   expect_change "a TUI preference";
   check bool "the same pick again commits nothing" true (pick () = `Unchanged);
   expect_quiet "an unchanged pick";
+  (* Both values are in the file now. The one its readers read at each use
+     holds by the time they are told; the one its loop read when it started
+     waits for a restart. *)
+  let sweep_sec = Env_config_keeper.KeeperSupervisor.sweep_interval_sec () in
+  (match
+     Runtime_config_commit.save_config_text ~runtime_config_path:path
+       (runtime_toml () ^ "[heartbeat]\ninterval_sec = 47\n[supervisor]\nsweep_sec = 97.0\n")
+   with
+   | Ok _ -> ()
+   | Error detail -> failf "save: %s" detail);
+  expect_change "saved Keeper settings";
+  check int "the saved interval is in force" 47
+    (Env_config_keeper.KeeperKeepalive.interval_sec ());
+  check (float 0.) "the sweep keeps the time its loop started with" sweep_sec
+    (Env_config_keeper.KeeperSupervisor.sweep_interval_sec ());
   Runtime.enter_setup_required ~reason:Runtime_startup_state.Config_missing ();
   expect_quiet "setup-required writes no text"
 

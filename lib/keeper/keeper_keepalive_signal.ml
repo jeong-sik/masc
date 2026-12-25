@@ -234,13 +234,15 @@ let next_staggered_tick ~now ~keeper_name ~tick_interval_sec =
 ;;
 
 (* The next tick boundary for [keeper_name] after [now], on the tick length
-   the [keeper.turn_tick_sec] setting names: the Keeper wake RFC's
+   runtime.toml [heartbeat.turn_tick_sec] names: the Keeper wake RFC's
    [n * T + offset(keeper)]. [None] when the tick is off: there is no boundary
-   to wait for. *)
+   to wait for. A file whose tick does not read is refused at boot and at save,
+   so [Config_error] here says the boot store was filled some other way. *)
 let next_turn_tick_opt ~now ~keeper_name =
-  match Runtime_params.get Runtime_settings.keeper_turn_tick_sec with
-  | Env_config_keeper.KeeperKeepalive.Off -> None
-  | Every seconds ->
+  match Env_config_keeper.KeeperKeepalive.turn_tick_sec () with
+  | Error detail -> raise (Env_config_core.Config_error detail)
+  | Ok Env_config_keeper.KeeperKeepalive.Off -> None
+  | Ok (Every seconds) ->
       Some (next_staggered_tick ~now ~keeper_name ~tick_interval_sec:seconds)
 ;;
 
@@ -1088,9 +1090,7 @@ type stage_timing =
   ; turn : stage_ring
   }
 
-let stage_timing_ring_size () =
-  Runtime_params.get Runtime_settings.keeper_stage_timing_ring_size
-;;
+let stage_timing_ring_size = Env_config_keeper.KeeperProactive.stage_timing_ring_size
 
 let create_stage_timing () =
   let size = stage_timing_ring_size () in

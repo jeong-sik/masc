@@ -114,9 +114,9 @@ goes through `Keeper_registry.dispatch_event` into
 ### Base timing
 
 - Keepalive loop base interval: `300s`
-- Keepalive sleep: exact resolved `keeper.keepalive_interval_sec`
-- Snapshot write interval: runtime param `keeper.snapshot_sec`
-- Current default `keeper.snapshot_sec`: `300s`
+- Keepalive sleep: exact resolved `heartbeat.interval_sec`
+- Snapshot write interval: `heartbeat.snapshot_sec`
+- Current default `heartbeat.snapshot_sec`: `300s`
 
 ### Actual behavior
 

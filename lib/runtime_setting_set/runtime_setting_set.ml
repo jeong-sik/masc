@@ -4,6 +4,7 @@ type change =
   { table : string
   ; key : string
   ; value : Toml_line_editor.value
+  ; row : Registry.setting
   }
 
 type error =
@@ -48,6 +49,7 @@ let error_message = function
 ;;
 
 let toml_key { table; key; _ } = table ^ "." ^ key
+let setting change = change.row
 
 (* [Toml_line_editor] edits a key inside one table, so a registry key has to be
    [<table>.<key>]. A test holds every row to that shape. *)
@@ -121,7 +123,7 @@ let parse ~key ~value =
             { toml_key = key; expected = expected_of_kind row.Registry.value_kind })
      | Some parsed ->
        let table, name = split_toml_key key in
-       Ok { table; key = name; value = parsed })
+       Ok { table; key = name; value = parsed; row })
 ;;
 
 let conflicting changes =

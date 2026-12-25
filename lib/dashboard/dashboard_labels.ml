@@ -28,7 +28,7 @@ let format_elapsed now timestamp fallback = elapsed_label ~fallback (age ~now ti
 
 type agent_group = Working | Stuck | Idle | Offline [@@deriving eq]
 
-let stuck_after () = Runtime_params.get Runtime_settings.dashboard_agent_stuck_threshold_sec
+let stuck_after = Env_config_runtime.Dashboard.agent_stuck_threshold_sec
 
 let group ~stuck_after status elapsed =
   match status with

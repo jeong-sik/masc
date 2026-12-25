@@ -1965,10 +1965,10 @@ let run_heartbeat_loop
      the ref. *)
   let turn_running = ref false in
   (* Phase 0: per-stage timing rings, shared with the chores clock. The ring
-     size is read once at lane start, so a changed size applies at the next
-     lane start. *)
+     size is read once at lane start, and a changed size reaches a lane after
+     the server restarts. *)
   let stage_timing = Keeper_keepalive_signal.create_stage_timing () in
-  let work_as_hb () = Runtime_params.get Runtime_settings.keeper_work_as_hb_enabled in
+  let work_as_hb = Env_config_keeper.WorkAsHeartbeat.enabled in
   (* Persistent AGENT_CORE Context.t — created once per keeper lifecycle.
      AGENT_CORE Context.t is a mutable cross-turn state container for values
      written directly into the shared context. This preserves shared

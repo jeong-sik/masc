@@ -175,14 +175,7 @@ let keeper_bootstrap_retry_interval_sec_rp =
 let keeper_bootstrap_retry_interval_sec () : int =
   Runtime_params.get keeper_bootstrap_retry_interval_sec_rp
 
-let keeper_batch_limit_rp =
-  _rp_int ~key:"keeper.turn.batch_limit"
-    ~default:Env_config_keeper.KeeperTurn.batch_limit
-    ~min_v:Env_config_keeper.KeeperTurn.batch_limit_min
-    ~max_v:Env_config_keeper.KeeperTurn.batch_limit_max
-    ~description:"Keeper queues one server maintenance pass recovers deliveries for" ()
-let keeper_batch_limit () : int =
-  Runtime_params.get keeper_batch_limit_rp
+let keeper_batch_limit = Env_config_keeper.KeeperTurn.batch_limit
 
 (* ================================================================ *)
 (* Keeper execution — previously hardcoded magic numbers             *)
@@ -192,30 +185,12 @@ let keeper_batch_limit () : int =
 (* Unified Keeper Turn parameters                                   *)
 (* ================================================================ *)
 
-let keeper_unified_temperature_rp =
-  _rp_float ~key:"keeper.turn.temperature"
-    ~default:Env_config_keeper.KeeperTurn.temperature
-    ~min_v:Env_config_keeper.KeeperTurn.temperature_min
-    ~max_v:Env_config_keeper.KeeperTurn.temperature_max
-    ~description:"Keeper turn temperature" ()
-let keeper_unified_temperature () : float =
-  Runtime_params.get keeper_unified_temperature_rp
+let keeper_unified_temperature = Env_config_keeper.KeeperTurn.temperature
 
 (** Force module initialization to guarantee all runtime params are registered
     before [Runtime_params.restore]. Call from server bootstrap. *)
 let ensure_runtime_params_init () =
-  let (_ : float) = Runtime_params.get keeper_unified_temperature_rp in
+  let (_ : int) = Runtime_params.get keeper_hitl_thinking_blocks_rp in
   ()
 
-let keeper_enable_thinking_rp =
-  Runtime_params.register ~key:"keeper.turn.enable_thinking"
-    ~default:Env_config_keeper.KeeperTurn.enable_thinking
-    ~validate:(fun _ -> Ok ())
-    ~serialize:Json_util.bool_opt_to_json
-    ~deserialize:(function `Null -> Ok None | `Bool enabled -> Ok (Some enabled)
-      | _ -> Error "expected boolean or null")
-    ~meta:{ Runtime_params.description = "Explicit fleet thinking request; unset preserves provider defaults";
-      value_type = "bool"; min_value = None; max_value = None; choices = [] } ()
-
-let keeper_enable_thinking () : bool option =
-  Runtime_params.get keeper_enable_thinking_rp
+let keeper_enable_thinking = Env_config_keeper.KeeperTurn.enable_thinking

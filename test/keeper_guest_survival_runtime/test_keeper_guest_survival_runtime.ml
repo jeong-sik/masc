@@ -2582,7 +2582,7 @@ let test_a_guest_on_a_removed_keepers_legacy_volume_is_replaced () =
   check (option string) "the guest is on the older volume" (Some legacy) (mounted ());
   value
     (Keeper_microvm_volume_record.update ~base_path:root ~keeper_name:keeper
-       (Keeper_microvm_volume_record.removed ~base_path:root ~scoped_work:work
+       (Keeper_microvm_volume_record.removed ~base_path:root ~deleted:[] ~kept:[]
           ~legacy_work:legacy ~legacy_present:true));
   boot root;
   check int "the guest is replaced" 2 (count_guest_runs root);

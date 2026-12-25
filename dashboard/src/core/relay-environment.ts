@@ -58,6 +58,19 @@ export class RelayTransportError extends Error {
   }
 }
 
+/** What went wrong, for an error Relay gave or threw: the transport's, or an answer that did not fit the query. */
+export function apiErrorOf(error: unknown): ApiError {
+  if (error instanceof RelayTransportError) return error.apiError
+  return {
+    kind: 'decode',
+    status: null,
+    code: 'relay_error',
+    message: error instanceof Error ? error.message : String(error),
+    retryable: false,
+    cause: error,
+  }
+}
+
 /**
  * Strips `#` line comments and collapses non-semantic whitespace outside both
  * `"..."` quoted strings and `"""..."""` GraphQL block strings so multi-fragment
@@ -523,21 +536,7 @@ function runRelayQuery<TQuery extends OperationType>(
         lastData = data
       },
       error(error: unknown) {
-        if (error instanceof RelayTransportError) {
-          finish(err(error.apiError))
-          return
-        }
-        const message = error instanceof Error ? error.message : String(error)
-        finish(
-          err({
-            kind: 'decode',
-            status: null,
-            code: 'relay_error',
-            message,
-            retryable: false,
-            cause: error,
-          }),
-        )
+        finish(err(apiErrorOf(error)))
       },
       complete() {
         if (!isEpochCurrent(startEpoch)) {

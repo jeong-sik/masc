@@ -1,5 +1,5 @@
 import { graphql } from 'relay-runtime'
-import { startTransition, useEffect, useMemo, useRef, useState } from 'react'
+import { startTransition, useMemo, useState } from 'react'
 import {
   usePaginationFragment,
   usePreloadedQuery,
@@ -8,6 +8,8 @@ import {
 import type { WikiPageListPaginationQuery } from '../../__generated__/WikiPageListPaginationQuery.graphql'
 import type { WikiPageList_query$data, WikiPageList_query$key } from '../../__generated__/WikiPageList_query.graphql'
 import type { WikiTabIndexQuery } from '../../__generated__/WikiTabIndexQuery.graphql'
+import { apiErrorOf } from '../../core/relay-environment'
+import type { ApiError } from '../../core/transport'
 
 export type WikiPageSort = 'updated' | 'title' | 'rank'
 
@@ -121,39 +123,19 @@ export function wikiPageQueryVariables(filters: WikiPageFilters) {
   }
 }
 
-export function useWikiPageList(queryRef: PreloadedQuery<WikiTabIndexQuery>, filters: WikiPageFilters) {
+export function useWikiPageList(queryRef: PreloadedQuery<WikiTabIndexQuery>) {
   const query = usePreloadedQuery<WikiTabIndexQuery>(wikiTabIndexQuery, queryRef)
   const {
     data,
     loadNext,
     hasNext,
     isLoadingNext,
-    refetch,
   } = usePaginationFragment<WikiPageListPaginationQuery, WikiPageList_query$key>(
     wikiPageListFragment,
     query,
   )
-  const [paginationError, setPaginationError] = useState<string | null>(null)
-  const previousFilters = useRef(filters)
-  useEffect(() => {
-    const previous = previousFilters.current
-    if (previous.sort === filters.sort && previous.tag === filters.tag && previous.source === filters.source) return
-    previousFilters.current = filters
-    setPaginationError(null)
-    startTransition(() => {
-      refetch(
-        {
-          sort: relaySort(filters.sort),
-          tag: filters.tag.trim() || null,
-          source: relaySource(filters.source),
-        },
-        {
-          fetchPolicy: 'network-only',
-          onComplete: (error) => setPaginationError(error?.message ?? null),
-        },
-      )
-    })
-  }, [filters, refetch])
+  const [pageFailure, setPageFailure] = useState<{ readonly of: typeof queryRef; readonly error: ApiError } | null>(null)
+  const pageRead = (error: Error | null) => setPageFailure(error && { of: queryRef, error: apiErrorOf(error) })
 
   const pages = useMemo<readonly WikiPageListNode[]>(
     () => data.wikiIndex.pages.edges.map((edge, index) => {
@@ -165,11 +147,9 @@ export function useWikiPageList(queryRef: PreloadedQuery<WikiTabIndexQuery>, fil
     [data.wikiIndex.pages.edges],
   )
   const loadNextPage = () => {
-    setPaginationError(null)
+    setPageFailure(null)
     startTransition(() => {
-      loadNext(25, {
-        onComplete: (error) => setPaginationError(error?.message ?? null),
-      })
+      loadNext(25, { onComplete: pageRead })
     })
   }
   return {
@@ -178,7 +158,8 @@ export function useWikiPageList(queryRef: PreloadedQuery<WikiTabIndexQuery>, fil
     hasNext,
     isLoadingNext,
     loadNextPage,
-    paginationError,
+    /** Why a further page did not come. The list being read again clears it. */
+    pageFailure: pageFailure?.of === queryRef ? pageFailure.error : null,
   }
 }
 

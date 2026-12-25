@@ -199,7 +199,7 @@ describe('WikiTab body links', () => {
     await openWikiWithPageA([link('B', 'PAGE_OR_FILE', 'page-b', 'page-b.md', true)])
 
     expect(container.querySelector('.kn-md-panel')).toBeNull()
-    expect(container.querySelector('.kn-notice--err[role="alert"]')).not.toBeNull()
+    expect(container.querySelector('.md-detail [role="alert"]')?.textContent).toContain('PAGE_OR_FILE')
   })
 
   it('A page names its lint findings by kind in Korean, and a kind the tab does not know by its wire name', async () => {
@@ -760,7 +760,6 @@ describe('WikiTab body links', () => {
 
   it('uses Relay Connection variables for facets, sorting and filtering', async () => {
     let indexFetches = 0
-    let paginationFetches = 0
     const allPages = [
       {
         ...indexPage('z-page', 'Zeta Guide', '', '2026-11-24T03:00:00Z'),
@@ -786,21 +785,6 @@ describe('WikiTab body links', () => {
       const gql = parseGraphqlReq(url, init)
       if (gql?.op === 'WikiTabIndexQuery') {
         indexFetches += 1
-        return Promise.resolve(jsonResponse({
-          data: {
-            wikiIndex: {
-              pagesTotal: 3,
-              pagesReadable: 3,
-              pagesUnreadable: 0,
-              pages: [...allPages].sort((a, b) => b.updated.localeCompare(a.updated)),
-              unreadablePages: [],
-              lint: emptyIndexLint,
-            },
-          },
-        }))
-      }
-      if (gql?.op === 'WikiPageListPaginationQuery') {
-        paginationFetches += 1
         const wantedTag = typeof gql.variables.tag === 'string' ? gql.variables.tag.toLowerCase() : ''
         const wantedSource = typeof gql.variables.source === 'string' ? gql.variables.source : ''
         const rows = allPages
@@ -884,8 +868,7 @@ describe('WikiTab body links', () => {
     await settle()
     expect(visibleTitles()).toEqual(['Zeta Guide'])
 
-    expect(indexFetches).toBe(1)
-    expect(paginationFetches).toBe(4)
+    expect(indexFetches).toBe(5)
   })
 })
 

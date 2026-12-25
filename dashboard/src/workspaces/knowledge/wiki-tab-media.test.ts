@@ -182,7 +182,7 @@ function makeWikiMocks(uploadHandler?: (init?: RequestInit) => Promise<Response>
         .map((page) => ({ ...page, score: 1, matchTier: 'WHOLE_QUERY', snippets: [] }))
       return jsonResponse({ data: { wikiSearch: { query: variables.query ?? '', limit: 30, results } } })
     }
-    if (operation === 'WikiPageListPaginationQuery') {
+    if (operation === 'WikiTabIndexQuery') {
       const parsed = new URL(url, 'http://localhost')
       const raw = parsed.searchParams.get('variables')
       const variables = raw ? JSON.parse(raw) as { tag?: string | null } : {}
@@ -202,7 +202,7 @@ function makeWikiMocks(uploadHandler?: (init?: RequestInit) => Promise<Response>
         },
       })
     }
-    if (url.startsWith('/graphql') && /Wiki(?:TabIndex|TabLint)Query/.test(url)) {
+    if (operation === 'WikiTabLintQuery') {
       return jsonResponse({
         data: {
           wikiIndex: {

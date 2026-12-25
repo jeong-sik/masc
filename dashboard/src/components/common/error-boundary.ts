@@ -20,6 +20,8 @@ interface Props {
   label?: string
   severity?: ErrorBoundarySeverity
   fallback?: (error: Error, reset: () => void) => ReactNode
+  /** A new value after a failure tries the children again, as an answer that came later does. */
+  resetKey?: unknown
   onError?: (error: Error, info: ErrorBoundaryInfo) => void
   children: ReactNode
 }
@@ -43,6 +45,11 @@ export class ErrorBoundary extends Component<Props, State> {
     if (typeof window !== 'undefined') {
       window.location.reload()
     }
+  }
+
+  componentDidUpdate(previousProps: Props, previousState: State) {
+    if (previousState.error !== null && this.state.error !== null
+      && previousProps.resetKey !== this.props.resetKey) this.reset()
   }
 
   componentDidCatch(error: Error, info: ErrorBoundaryInfo) {

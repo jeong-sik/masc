@@ -1,7 +1,7 @@
 import { html } from '../../lib/html'
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { Fragment, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { graphql } from 'relay-runtime'
-import { useFragment, usePreloadedQuery, useQueryLoader, type PreloadedQuery } from 'react-relay'
+import { useFragment, usePreloadedQuery, type PreloadedQuery } from 'react-relay'
 import type { WikiPageDetailQuery } from '../../__generated__/WikiPageDetailQuery.graphql'
 import type { WikiTabLinkedPageQuery } from '../../__generated__/WikiTabLinkedPageQuery.graphql'
 import type { WikiPageDetail_page$data, WikiPageDetail_page$key } from '../../__generated__/WikiPageDetail_page.graphql'
@@ -9,7 +9,6 @@ import type { WikiPageDetail_inline$data } from '../../__generated__/WikiPageDet
 import { KeeperBadge } from '../../components/keeper-badge'
 import { LinkedItemAbsent } from '../../components/primitives/master-detail'
 import { MarkdownContent, type LinkRewrite } from '../../components/common/markdown-renderer'
-import { ErrorBoundary } from '../../components/common/error-boundary'
 import { isMobileViewport } from '../../shell/shell-state'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
@@ -18,6 +17,7 @@ import { navigate, resolveRoute } from '../../routes/router'
 import { ROUTE, entityPath } from '../../routes/paths'
 import { mapWikiLintFinding, mapWikiSource } from '../../api/wiki'
 import { wikiLintKindLabel, wikiLintKindTone } from './wiki-lint-kind'
+import { WikiAnswer, useWikiRead } from './wiki-read'
 import { WikiBodyWithToc } from './wiki-toc'
 import type { WikiPageListNode } from './wiki-page-list'
 import {
@@ -373,10 +373,7 @@ export interface WikiPageDetailProps extends Omit<WikiPageDetailAnswerProps, 'qu
 }
 
 export function WikiPageDetail(props: WikiPageDetailProps) {
-  const [queryRef, loadQuery, disposeQuery] = useQueryLoader<WikiPageDetailQuery>(wikiPageDetailQuery)
-  const activeQueryRef = useRef<PreloadedQuery<WikiPageDetailQuery> | null>(null)
-  activeQueryRef.current = queryRef ?? null
-  const [retryVersion, setRetryVersion] = useState(0)
+  const page = useWikiRead<WikiPageDetailQuery>(wikiPageDetailQuery, { slug: props.slug })
   const [linkedPageAbsent, setLinkedPageAbsent] = useState(false)
   useEffect(() => {
     if (!props.linked) {
@@ -396,35 +393,19 @@ export function WikiPageDetail(props: WikiPageDetailProps) {
     })
     return () => controller.abort()
   }, [props.linked, props.slug])
-  const refresh = useCallback(() => {
-    loadQuery({ slug: props.slug }, { fetchPolicy: 'network-only' })
-    setRetryVersion((value) => value + 1)
-  }, [loadQuery, props.slug])
-  useEffect(() => {
-    loadQuery({ slug: props.slug }, { fetchPolicy: 'store-or-network' })
-    return () => {
-      activeQueryRef.current?.dispose()
-      disposeQuery()
-    }
-  }, [loadQuery, disposeQuery, props.slug])
 
-  return html`
-    <${ErrorBoundary}
-      key=${retryVersion}
+  return html`<${Fragment}>
+    ${linkedPageAbsent && page.state.observation.kind !== 'value' && html`
+      <div className="kn-detail-pad">
+        <${LinkedItemAbsent} kind="Wiki 페이지" id=${props.slug} class="kn-notice kn-notice--warn" />
+      </div>
+    `}
+    <${WikiAnswer}
       label="Wiki 페이지"
-      fallback=${(error: Error, reset: () => void) => html`
-        <div className="kn-detail-pad">
-          ${linkedPageAbsent && html`<${LinkedItemAbsent} kind="Wiki 페이지" id=${props.slug} class="kn-notice kn-notice--warn" />`}
-          <div className="kn-notice kn-notice--err" role="alert">${error.message}</div>
-          <button type="button" className="btn-ghost" onClick=${() => { refresh(); reset() }}>다시 시도</button>
-        </div>
+      read=${page}
+      draw=${(queryRef: PreloadedQuery<WikiPageDetailQuery>) => html`
+        <${WikiPageDetailAnswer} ...${props} linked=${props.linked ?? false} queryRef=${queryRef} />
       `}
-    >
-      <${Suspense} fallback=${html`<div className="kn-detail-pad"><span className="dtable-absent">Wiki 페이지 불러오는 중…</span></div>`}>
-        ${queryRef
-          ? html`<${WikiPageDetailAnswer} ...${props} linked=${props.linked ?? false} queryRef=${queryRef} />`
-          : html`<div className="kn-detail-pad"><span className="dtable-absent">Wiki 페이지 불러오는 중…</span></div>`}
-      <//>
-    <//>
-  `
+    />
+  <//>`
 }

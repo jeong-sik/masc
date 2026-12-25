@@ -1466,7 +1466,17 @@
 
 (test
  (name test_runtime_config_validity)
- (modules test_runtime_config_validity)
+ (modules
+   test_runtime_config_validity
+   test_runtime_config_validity_catalog
+   test_runtime_config_validity_clients
+   test_runtime_config_validity_context
+   test_runtime_config_validity_exact_lanes
+   test_runtime_config_validity_fixture
+   test_runtime_config_validity_limits
+   test_runtime_config_validity_saves
+   test_runtime_config_validity_services
+   test_runtime_config_validity_thinking)
  ; source_tree, not named files: the mandatory-lane check discovers every
  ; scripts/fixtures/<name>/runtime.toml, so a fixture added later is covered
  ; without editing this stanza.
@@ -2411,7 +2421,14 @@
 
 (test
  (name test_schedule_consumer_dispatch)
- (modules test_schedule_consumer_dispatch)
+ (modules
+   test_schedule_consumer_dispatch
+   test_schedule_consumer_dispatch_cancel
+   test_schedule_consumer_dispatch_fixture
+   test_schedule_consumer_dispatch_occurrence
+   test_schedule_consumer_dispatch_reads
+   test_schedule_consumer_dispatch_recovery
+   test_schedule_consumer_dispatch_wake)
  (libraries
   masc_test_deps
   masc_cancel_safe
@@ -5626,7 +5643,14 @@
 
 (test
  (name test_patchbay_core)
- (modules test_patchbay_core)
+ (modules
+   test_patchbay_core
+   test_patchbay_core_engine
+   test_patchbay_core_files
+   test_patchbay_core_fixture
+   test_patchbay_core_groups
+   test_patchbay_core_signals
+   test_patchbay_core_walks)
  (deps fixtures/patchbay-walks-written.toml)
  (libraries
   alcotest

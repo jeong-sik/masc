@@ -27,6 +27,7 @@ import {
 import type { AskQuestionItem } from '../workspaces/work/types'
 import type { AskStripPanelProps } from './ask-strip-panel'
 import {
+  asksOnStage,
   hitlSourceStatus,
   isMobileViewport,
   pendingAsks,
@@ -105,7 +106,7 @@ export function useAskStrip(epoch: number, shownInInbox: string | null) {
 
   /** In the question's form, or in a toast when that form cannot be the open one. */
   const tellRefusal = async (ask: PendingAskItem, refusal: AskAnswerRefusal) => {
-    const opened = await open(ask).catch(() => false)
+    const opened = asksOnStage.peek() === null && await open(ask).catch(() => false)
     if (!isEpochCurrent(epoch)) return
     if (!opened) pushShellToast(`${ask.keeper} 질문: ${refusal.message}`, 'error')
     // A focus that went elsewhere on the page meanwhile stays there.

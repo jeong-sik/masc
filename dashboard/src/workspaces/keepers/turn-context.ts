@@ -198,14 +198,19 @@ export const ROUTE_LIMIT_LABEL = '모델 제한'
 // responses carry no such split, and heads are examples, not individual rows.
 export function waitingBreakdown(summary: KeeperWaitingSummary, unit: '' | '건' = '') {
   const holding = summary.state_holding_count ?? (summary.state === 'idle' ? 0 : summary.count)
-  const scheduled = summary.state_holding_count === undefined ? 0 : summary.count - holding
+  // Null when the server's counts do not say how many rows wait for their time, or how many are work.
+  const scheduled = summary.state_holding_count === undefined || summary.diagnostics === null
+    ? null
+    : summary.count - holding
   const errors = summary.diagnostics?.read_error ?? 0
   const unavailable = summary.diagnostics?.observation_unavailable ?? 0
   const restricted = summary.diagnostics?.runtime_quota_spent ?? 0
-  const pending = holding - errors - unavailable - restricted
   const unread = !errors && summary.heads.some(head => head.source === 'read_error')
   const unobserved = !unavailable && summary.heads.some(head => head.source === 'observation_unavailable')
   const limitHead = !restricted && summary.heads.some(head => head.source === 'runtime_quota_spent')
+  const pending = summary.diagnostics === null || unread || unobserved || limitHead
+    ? null
+    : holding - errors - unavailable - restricted
   const words: string[] = []
   if (errors || unread) words.push(errors ? `조회 오류 ${errors}${unit}` : '조회 오류')
   if (unavailable || unobserved) words.push(unavailable ? `관측 불가 ${unavailable}${unit}` : '관측 불가')
@@ -213,14 +218,14 @@ export function waitingBreakdown(summary: KeeperWaitingSummary, unit: '' | '건'
   if (summary.diagnostics === null) {
     if (summary.count) words.push(`목록 ${summary.count}건`)
   } else {
-    if (pending > 0 && !unread && !unobserved && !limitHead) words.push(`대기 ${pending}${unit}`)
-    if (scheduled > 0) words.push(`예약 ${scheduled}${unit}`)
+    if (pending) words.push(`대기 ${pending}${unit}`)
+    if (scheduled) words.push(`예약 ${scheduled}${unit}`)
   }
   if (!words.length && summary.count) words.push(`목록 ${summary.count}건`)
   const diagnostic = errors || unread ? 'read_error'
     : unavailable || unobserved ? 'observation_unavailable'
       : restricted || limitHead ? 'runtime_quota_spent' : null
-  return { holding, parts: words, diagnostic }
+  return { holding, pending, scheduled, parts: words, diagnostic }
 }
 
 export function waitingCountParts(summary: KeeperWaitingSummary): readonly string[] {
@@ -339,14 +344,11 @@ export function decodeValidatedTurnSlots(
   return { known_since: knownSince, slots }
 }
 
-/** The slots of `recent_turns`, summed; `null` when they cannot be read. */
-export function decodeRecentTurns(raw: unknown): KeeperTurnBreakdown | null {
-  const validated = decodeValidatedTurnSlots(raw)
-  if (validated === null) return null
+export function sumTurnSlots(slots: readonly ValidatedTurnSlot[]): KeeperTurnBreakdown {
   const total: Record<(typeof SLOT_COUNTS)[number], number> = {
     ok: 0, rested: 0, failed: 0, scheduled: 0, reacted: 0, chat: 0, own: 0, unknown: 0,
   }
-  for (const slot of validated.slots) {
+  for (const slot of slots) {
     for (const key of SLOT_COUNTS) total[key] += slot[key]
   }
   return {

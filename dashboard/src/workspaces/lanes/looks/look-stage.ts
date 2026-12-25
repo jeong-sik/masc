@@ -1,0 +1,79 @@
+/** Loads the chosen look, opens it on the stage and closes the one before it. */
+
+import { useEffect, useRef, useState, type ComponentType, type RefObject } from 'react'
+import type { LookEntry } from './catalogue'
+import { NoGpu, type Drawing } from './look'
+import type { AskCardProps } from './look-card-ask'
+import { openStage, type StageProps } from './open-stage'
+
+/**
+ * Why no look is on the stage.
+ * - `files`: they could not be read. After an install the server no longer has the files of the build this page runs.
+ * - `gpu`: the browser gives no WebGL2 context, or took it away.
+ * - `drawing`: the look threw.
+ */
+export type LookFailure = 'files' | 'gpu' | 'drawing'
+
+export interface WornLook {
+  readonly drawing: RefObject<Drawing | null>
+  /** The look on the stage. Null until the first one draws. */
+  readonly worn: LookEntry | null
+  /** The files of the chosen look could not be read, so the one before it goes on. */
+  readonly kept: boolean
+  /** It brings the Markdown renderer, so it arrives with a look and not with the list. */
+  readonly AskCard: ComponentType<AskCardProps> | null
+}
+
+export function useWornLook(
+  look: LookEntry,
+  box: RefObject<HTMLElement | null>,
+  stage: Omit<StageProps, 'signal' | 'onReady' | 'onFail'>,
+  onFail: (why: LookFailure) => void,
+): WornLook {
+  const drawing = useRef<Drawing | null>(null)
+  const ending = useRef<AbortController | null>(null)
+  const [worn, setWorn] = useState<LookEntry | null>(null)
+  const [missing, setMissing] = useState<LookEntry | null>(null)
+  const [cards, setCards] = useState<{ readonly AskCard: ComponentType<AskCardProps> } | null>(null)
+  const latest = useRef({ stage, onFail })
+  latest.current = { stage, onFail }
+
+  useEffect(() => {
+    const mine = new AbortController()
+    const open = async () => {
+      // Everything a look can need is here before it draws: a file asked for days later may be gone by then.
+      const [module, asks] = await Promise.all([look.load(), import('./look-card-ask')])
+      if (mine.signal.aborted || box.current === null) return
+      setCards({ AskCard: asks.AskCard })
+      const made = await openStage(box.current, module, {
+        ...latest.current.stage,
+        signal: mine.signal,
+        onReady: () => {
+          ending.current?.abort()
+          ending.current = mine
+          drawing.current = null
+          // The pointer was on a thing of the look that ended.
+          latest.current.stage.hand.point(null)
+          setWorn(look)
+          setMissing(null)
+        },
+        onFail: (error) => {
+          if (mine.signal.aborted) return
+          console.error(error)
+          latest.current.onFail(error instanceof NoGpu ? 'gpu' : 'drawing')
+        },
+      })
+      if (ending.current === mine) drawing.current = made
+    }
+    open().catch((error: unknown) => {
+      if (mine.signal.aborted) return
+      console.error(error)
+      if (ending.current === null) latest.current.onFail('files')
+      else setMissing(look)
+    })
+    return () => { if (ending.current !== mine) mine.abort() }
+  }, [look, box])
+  useEffect(() => () => ending.current?.abort(), [])
+
+  return { drawing, worn, kept: missing === look, AskCard: cards?.AskCard ?? null }
+}

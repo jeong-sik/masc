@@ -158,6 +158,18 @@ export interface KeeperTurnBreakdown {
   readonly causes: KeeperTurnCauses
 }
 
+/** How many turns ended in each half hour of the last day. A half hour without a turn has no slot. */
+export interface KeeperRecentTurns {
+  /** Unix seconds: when the server began to count. */
+  readonly known_since: number
+  readonly slots: readonly {
+    readonly starts_at: number
+    readonly ok: number
+    readonly rested: number
+    readonly failed: number
+  }[]
+}
+
 export interface KeeperTurnCauses {
   readonly scheduled: number
   readonly reacted: number
@@ -269,12 +281,15 @@ export interface KeeperRosterItem {
   readonly directory_issue: string | null
   readonly turns_24h: number | null
   readonly turns_24h_breakdown?: KeeperTurnBreakdown | null
+  readonly recent_turns?: KeeperRecentTurns | null
   readonly candle_account_revision?: string | null
   readonly candle_balance_milli: string | number | null
   readonly portrait_equipment: KeeperEquipment | null
   readonly chat_control_token: string | null
   readonly waiting_summary?: KeeperWaitingSummary | KeeperWaitingUnavailable | null
   readonly active_turn: KeeperActiveTurn | null
+  /** Set where the turns read left this Keeper out: `active_turn` null then means "not read". */
+  readonly turn_unread?: true
 }
 
 // ── Chat Delivery & Transcript ────────────────────────────────────────────

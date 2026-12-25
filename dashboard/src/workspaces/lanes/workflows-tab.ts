@@ -8,6 +8,7 @@ import { html } from '../../lib/html'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { isImeComposing } from '../../lib/keyboard'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
+import { updateUserPrefs, userPrefs } from '../../lib/user-prefs'
 import { Suspense, type ReactNode, type RefObject, type SyntheticEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { computed, useSignal } from '@preact/signals-react'
 import { RelayEnvironmentProvider, usePreloadedQuery, useRelayEnvironment } from 'react-relay'
@@ -56,6 +57,7 @@ import {
 } from '../keepers/fleet-turn-previews'
 import { parseKeeperTurnPreviewEvent } from '../keepers/keeper-observer-events'
 import { loadKeeperRoster, readKeeperRosterSources } from '../keepers/keeper-roster-read'
+import type { KeeperRosterItem } from '../keepers/types'
 import { isWaitingUnavailable } from '../keepers/turn-context'
 import { keeperTurnsObservation } from '../keepers/turn-elapsed'
 import { readLaneAddons } from '../runtime/addon-address'
@@ -70,6 +72,11 @@ import { FlowSection, type FlowRead } from './lanes-flows-view'
 import { lanesListNavAction, matchesSearchQuery, nextNavIndex, useLanesSlashSearchFocus } from './lanes-keyboard'
 import { KEEPER_CARDS_COLLAPSED_LIMIT, KeeperSection, type CountRead } from './lanes-keeper-section'
 import { buildLanesList, turnViewOf, type SpotlightActor } from './lanes-model'
+import { LOOKS, type LookId } from './looks/catalogue'
+import { LookPicker } from './looks/look-picker'
+import { LookRoom } from './looks/look-room'
+import type { LookFailure } from './looks/look-stage'
+import { useTooNarrow } from './looks/look-width'
 import { keeperNowIndex, turnReadNames } from './patchbay-keeper-card'
 import { usePatchbayLiveReread } from './patchbay-live'
 import type { PatchbaySnapshot } from './patchbay-model'
@@ -311,16 +318,12 @@ function useWorkflowsGraphqlBesideBoard(isAnswered: boolean, relayStoreRev: numb
   }, [isAnswered, relayStoreRev, environment, keptObs])
 }
 
-/**
- * What the list draws and the sources it comes from. The board reads them with the GraphQL answer it is
- * handed, and the Patchbay host with the same answer read beside the board, so both build one list in render.
- */
-function useLanesListData(turnPreviews: FleetTurnPreviews, graphql: ResolvedWorkflowsGraphql) {
+/** The Keepers, each joined with its running turn, and the Tasks. */
+function useKeeperReads(turnPreviews: FleetTurnPreviews) {
   // A refresh that fails for a reason that may pass (the server restarting, a gateway in front of it) leaves
   // what the list drew: the Add-ons, the Tasks and the roster below (plus `Goal 목록`) are read with their
   // last value kept and that failure beside it. Who runs a turn now (`turnsObs`) is read as-is, so a kept
   // value never presents a Keeper as still working.
-  const addonsObs = resourceCache.observeKeepingLastValue<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
   const execTasksObs = resourceCache.observeKeepingLastValue<ExecutionTasks>(executionKey).value
   const { roster: listingObs, turns: turnsObs } = readKeeperRosterSources()
 
@@ -331,22 +334,30 @@ function useLanesListData(turnPreviews: FleetTurnPreviews, graphql: ResolvedWork
     const turnMap = turnsObs.kind === 'value' ? turnsObs.data : null
     return listingObs.data.rows.map((keeper) => {
       const turn = turnMap?.get(keeper.name)
-      const withTurn = turn
-        ? {
-            ...keeper,
-            active_turn: turn.active,
-            chat_control_token: turn.chat_control_token,
-            waiting_summary: turn.waiting,
-          }
-        : keeper
+      const withTurn = {
+        ...keeper,
+        ...(turn && { active_turn: turn.active, chat_control_token: turn.chat_control_token, waiting_summary: turn.waiting }),
+        // One that was only declared has never started, so it is known to run nothing.
+        ...(turnMap !== null && turn?.status !== 'ok' && keeper.declaration == null && { turn_unread: true as const }),
+      }
       return withObservedTurn(withTurn, turnPreviews.get(keeper.name))
     })
   }, [listingObs, turnsObs, turnPreviews])
+  const tasks: readonly TaskItem[] = execTasksObs.kind === 'value' ? execTasksObs.data.tasks : EMPTY_TASKS
+  return { execTasksObs, listingObs, turnsObs, turnView, mergedKeepers, tasks }
+}
+
+/**
+ * What the list draws and the sources it comes from. The board reads them with the GraphQL answer it is
+ * handed, and the Patchbay host with the same answer read beside the board, so both build one list in render.
+ */
+function useLanesListData(turnPreviews: FleetTurnPreviews, graphql: ResolvedWorkflowsGraphql) {
+  const addonsObs = resourceCache.observeKeepingLastValue<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
+  const { execTasksObs, listingObs, turnsObs, turnView, mergedKeepers, tasks } = useKeeperReads(turnPreviews)
 
   // The list reads an Add-on only by its lamp, and open questions do not light it.
   const rack = useMemo(() => (addonsObs.kind === 'value' ? rackOf(addonsObs.data, []) : null), [addonsObs])
   const goals = graphql.goals
-  const tasks: readonly TaskItem[] = execTasksObs.kind === 'value' ? execTasksObs.data.tasks : EMPTY_TASKS
 
   const anyInitialLoading =
     addonsObs.kind === 'loading'
@@ -389,7 +400,9 @@ function useLanesListData(turnPreviews: FleetTurnPreviews, graphql: ResolvedWork
     [mergedKeepers, tasks, goals, rack, turnView],
   )
 
-  return { listingObs, turnsObs, anyInitialLoading, sourceWarnings, retainedSources, snapshot, rack, cardsRead }
+  return {
+    listingObs, turnsObs, anyInitialLoading, sourceWarnings, retainedSources, snapshot, rack, cardsRead,
+  }
 }
 
 /**
@@ -406,7 +419,15 @@ const keeperCardSourcesAnswered = computed(() => {
     || sources.every((source) => source.kind !== 'loading')
 })
 
-type LanesViewMode = 'patchbay' | 'flows'
+/** `look` shows what `flows` lists, drawn by the look the reader chose. */
+type LanesViewMode = 'patchbay' | 'flows' | 'look'
+
+/** Whose each personal Keeper is, as an account id. */
+function useKeeperOwners(listing: Observed<{ readonly rows: readonly KeeperRosterItem[] }>): ReadonlyMap<string, string> {
+  return useMemo(() => new Map(listing.kind === 'value'
+    ? listing.data.rows.flatMap(({ name, ownership }) => (ownership?.kind === 'person' ? [[name, ownership.ownerAccountId]] : []))
+    : []), [listing])
+}
 
 function WorkflowsTabPatchbayHost(props: {
   readonly practice: PatchbayPractice | null
@@ -445,9 +466,8 @@ function WorkflowsTabPatchbayHost(props: {
     [readWhole, listData.turnsObs, listData.listingObs, listData.snapshot.keepers],
   )
   const turnsObservation = useMemo(() => keeperTurnsObservation(listData.turnsObs), [listData.turnsObs])
-  const personalKeepers = useMemo(() => new Set(listData.listingObs.kind === 'value'
-    ? listData.listingObs.data.rows.filter(row => row.ownership?.kind === 'person').map(row => row.name)
-    : []), [listData.listingObs])
+  const owners = useKeeperOwners(listData.listingObs)
+  const personalKeepers = useMemo(() => new Set(owners.keys()), [owners])
 
   return html`
     <${PatchbayRack}
@@ -468,6 +488,50 @@ function WorkflowsTabPatchbayHost(props: {
       onSnapshotChange=${props.onSnapshotChange}
     />
   `
+}
+
+/** A look, beside the board for the same reason as the rack: what draws here would start again with each answer. */
+function WorkflowsTabLookHost(props: {
+  readonly look: LookId
+  readonly isAdmin: boolean
+  readonly canWrite: boolean
+  readonly transport: PatchbayTransport
+  readonly turnPreviews: FleetTurnPreviews
+  readonly flowRead: FlowRead
+  readonly flowsReadAt: number
+  readonly flowsAsked: number
+  readonly flowsAnswered: number
+  readonly askFlows: () => void
+  readonly onFail: (why: LookFailure) => void
+}) {
+  const { execTasksObs, listingObs, turnsObs, turnView, mergedKeepers, tasks } = useKeeperReads(props.turnPreviews)
+  return html`
+    <${LookRoom}
+      look=${LOOKS[props.look]}
+      keepers=${listingObs.kind === 'value' ? mergedKeepers : null}
+      turns=${turnView}
+      tasks=${tasks}
+      reads=${{ keepers: listingObs, turns: turnsObs, tasks: execTasksObs }}
+      flowRead=${props.flowRead}
+      flowsReadAt=${props.flowsReadAt}
+      flowsAsked=${props.flowsAsked}
+      flowsAnswered=${props.flowsAnswered}
+      askFlows=${props.askFlows}
+      transport=${props.transport}
+      isAdmin=${props.isAdmin}
+      canWrite=${props.canWrite}
+      keeperOwners=${useKeeperOwners(listingObs)}
+      onFail=${props.onFail}
+    />
+  `
+}
+
+/** What the list says when it stands in for the look the reader chose. */
+const LOOK_AWAY_WORDS: Readonly<Record<LookFailure | 'narrow', string>> = {
+  narrow: '창이 좁아 목록으로 보입니다.',
+  files: '파일을 읽지 못했습니다.',
+  gpu: '이 브라우저에서 그릴 수 없습니다.',
+  drawing: '그리다가 멈췄습니다.',
 }
 
 /**
@@ -519,7 +583,7 @@ function FlowReader(props: {
 // The view is part of the page's address, `#/lanes?view=patchbay`: a reload, a shared link and the browser's
 // back button all land on the view that was open. Any other value of the query is the list.
 // `patch=<id>` opens one patch on the rack.
-function lanesViewOfQuery(query: Readonly<Record<string, string>>): LanesViewMode {
+function lanesViewOfQuery(query: Readonly<Record<string, string>>): 'patchbay' | 'flows' {
   return query[LANES_VIEW_QUERY] === 'patchbay' ? 'patchbay' : 'flows'
 }
 
@@ -554,7 +618,16 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const [missingRecovery, setMissingRecovery] = useState<MissingRecoveryState | null>(null)
   const [relayStoreRev, setRelayStoreRev] = useState(0)
   const routeQuery = props.route.query
-  const viewMode = lanesViewOfQuery(routeQuery)
+  // A phone is offered no look. A narrow window shows the list until it is wider, and a look that failed gives way to
+  // the list until it is chosen again.
+  const [lookFailure, setLookFailure] = useState<{ readonly look: LookId; readonly why: LookFailure } | null>(null)
+  const chosenLook = userPrefs.value.lanesLook
+  const wantedLook = chosenLook === 'list' || isMobileViewport.value || !isMember ? null : chosenLook
+  const tooNarrow = useTooNarrow(rootRef)
+  const lookAway = wantedLook === null ? null : tooNarrow ? 'narrow' : lookFailure?.look === wantedLook ? lookFailure.why : null
+  const look = lookAway === null ? wantedLook : null
+  const addressedView = lanesViewOfQuery(routeQuery)
+  const viewMode: LanesViewMode = addressedView === 'flows' && look !== null ? 'look' : addressedView
   const practice = viewMode === 'patchbay' ? patchbayPracticeOf(routeQuery) : null
   const requestedPatchId = viewMode === 'patchbay' && practice === null
     ? nonEmptyQueryValue(routeQuery, LANES_PATCH_QUERY) : null
@@ -598,6 +671,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   // What the list holds of the patch list. The tab numbers each ask to read it again (`FlowAsks`); `flowAnswered`
   // is the highest number a read that ran to its end answered. Refresh also counts in `flowRefreshes`.
   const [flowRead, setFlowRead] = useState<FlowRead>({ kind: 'loading' })
+  const [flowsReadAt, setFlowsReadAt] = useState(0)
   const [flowAsks, setFlowAsks] = useState<FlowAsks>(NO_FLOW_ASKS)
   const [flowAnswered, setFlowAnswered] = useState(0)
   const [flowRefreshes, setFlowRefreshes] = useState(0)
@@ -618,6 +692,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
 
   const applyFlowRead = useCallback((result: Result<PatchbaySnapshot, ApiError>, answered: number) => {
     setFlowAnswered((prev) => Math.max(prev, answered))
+    if (result.ok) setFlowsReadAt(Date.now() / 1000)
     setFlowRead((prev) => {
       if (result.ok) return { kind: 'value', snapshot: result.value, refreshError: null }
       // A later read that fails leaves the rows of the last one drawn, with the failure beside them.
@@ -630,7 +705,10 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   // The rack reads the same patch list. What it read is drawn at once when the list comes back.
   const handlePatchbaySnapshotChange = useCallback((snapshot: PatchbaySnapshot) => {
     setFlowRead({ kind: 'value', snapshot, refreshError: null })
+    setFlowsReadAt(Date.now() / 1000)
   }, [])
+
+  const askFlows = useCallback(() => setFlowAsks((asks) => nextFlowAsk(asks, false)), [])
 
   const loadAll = useCallback(async (reason: FetchReason) => {
     if (!canAccessMemberWorkspace(authSession.peek())) return
@@ -828,6 +906,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
         className="ln-root"
         data-workspace="lanes"
         data-testid="lanes-workflows-root"
+        data-look=${viewMode === 'look' ? look : undefined}
         aria-label="Lanes"
       >
         <header className="ln-hero">
@@ -850,11 +929,26 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
                 className="ln-view-btn"
                 data-testid="lanes-view-flows"
                 aria-description="Keeper의 작업과 패치별 신호를 확인합니다."
-                aria-pressed=${!isPatchbayView}
-                onClick=${() => onNavigate(ROUTE.lanes)}
+                aria-pressed=${viewMode === 'flows'}
+                onClick=${() => {
+                  if (!mobile) updateUserPrefs({ lanesLook: 'list' })
+                  onNavigate(ROUTE.lanes)
+                }}
               >
                 목록
               </button>
+              ${!mobile && html`
+                <${LookPicker}
+                  chosen=${chosenLook === 'list' ? null : chosenLook}
+                  worn=${viewMode === 'look'}
+                  failed=${viewMode === 'flows' && lookAway !== null}
+                  onChoose=${(id: LookId) => {
+                    setLookFailure(null)
+                    updateUserPrefs({ lanesLook: id })
+                    if (isPatchbayView) onNavigate(ROUTE.lanes)
+                  }}
+                />
+              `}
             </div>
           </div>
           <div className="ln-hero-actions">
@@ -914,6 +1008,28 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
             refreshes=${flowRefreshes}
           />
         `}
+        ${viewMode === 'look' && look !== null && html`
+          <${WorkflowsTabLookHost}
+            key=${`look ${epoch}`}
+            look=${look}
+            isAdmin=${isAdmin}
+            canWrite=${canWrite}
+            transport=${patchbayTransport}
+            turnPreviews=${turnPreviews}
+            flowRead=${flowRead}
+            flowsReadAt=${flowsReadAt}
+            flowsAsked=${flowAsks.last}
+            flowsAnswered=${flowAnswered}
+            askFlows=${askFlows}
+            onFail=${(why: LookFailure) => setLookFailure({ look, why })}
+          />
+        `}
+        ${viewMode === 'flows' && wantedLook !== null && lookAway !== null && html`
+          <p className="lk-line" role="status" data-testid="lanes-look-failed">
+            ${LOOKS[wantedLook].name}: ${LOOK_AWAY_WORDS[lookAway]}
+            ${lookAway === 'files' && html`<button type="button" className="btn-ghost btn-sm" onClick=${() => window.location.reload()}>새로고침</button>`}
+          </p>
+        `}
         ${isAnswered
           ? html`
               <${Suspense} fallback=${renderBoard(UNANSWERED_LOADING_GRAPHQL, true)}>
@@ -924,7 +1040,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
                   keptObs=${graphqlKeptObs}
                   epoch=${epoch}
                   missingRecovery=${missingRecovery}
-                  trackStoreRevision=${isPatchbayView}
+                  trackStoreRevision=${viewMode === 'patchbay'}
                   onStoreRevision=${handleStoreRevision}
                   onMissingDetected=${handleMissingDetected}
                   onMissingCleared=${handleMissingCleared}
@@ -1076,12 +1192,12 @@ function WorkflowsTabBoard(props: {
 
   // A load that ran to its end leaves the page caught up, unless the page
   // still draws a value it could not read again or is rendering a loading fallback.
-  // On the list the flow rows count too: their first read has not landed, a later one failed, or the read that
+  // On the list and in a look the flow rows count too: their first read has not landed, a later one failed, or the read that
   // answers the last Refresh or reconnect has not ended yet. A first read that failed draws no rows, only the
   // failure, so like a source the page never read it does not hold the mark back.
   const drawsKeptReading = retainedSources.length > 0
   const flowsBehind =
-    props.viewMode === 'flows'
+    props.viewMode !== 'patchbay'
     && (props.flowRead.kind === 'loading'
       || (props.flowRead.kind === 'value' && props.flowRead.refreshError !== null)
       || !props.flowsAnswered)
@@ -1098,8 +1214,8 @@ function WorkflowsTabBoard(props: {
     }
   }, [props.suppressSyncMark, graphql.goalsInitialLoading, settledLoad, epoch, drawsKeptReading, flowsBehind])
 
-  // In the Patchbay view the board draws nothing and stays mounted: its effects, the page's sync mark among them, keep running.
-  if (props.viewMode === 'patchbay') return null
+  // Beside the rack and beside a look the board draws nothing and stays mounted: its effects, the page's sync mark among them, keep running.
+  if (props.viewMode !== 'flows') return null
 
   const totalFlowCount = fullFlowList === null ? 0 : fullFlowList.on.length + fullFlowList.off.length
   const matchedFlowCount = filteredFlowList === null ? 0 : filteredFlowList.on.length + filteredFlowList.off.length

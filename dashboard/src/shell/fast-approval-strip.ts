@@ -5,7 +5,8 @@
  *   With nothing waiting there is no line.
  * - Wraps every approve/deny mutation in `TargetLockedAction` displaying immutable
  *   `(workspace_id, keeper, request_id, revision)` and auto-locking on revision or epoch drift.
- * - A question is answered here (`ask-strip.ts`). A phone answers it in the Inbox.
+ * - A question is answered here (`ask-strip.ts`). A phone answers it in the Inbox. A look on the Lanes screen shows
+ *   the questions itself, and what was put down here waits until that look is gone.
  * - Supports `[Y]` Approve, `[N]` Deny, `[Shift+J]` open the question or the Inbox (`Alt+Y` / `Alt+N` / `Alt+J` while typing).
  *   A decision never lands on a request that has just taken the place of another.
  */
@@ -30,6 +31,7 @@ import { TargetLockedAction, type TargetLockState } from '../components/primitiv
 import { navigate } from '../routes/router'
 import { AskStripForm, AskStripRow, useAskStrip } from './ask-strip'
 import {
+  asksOnStage,
   commandPaletteOpen,
   inboxPendingCount,
   isMobileViewport,
@@ -66,8 +68,9 @@ export function FastApprovalStrip(): ReactElement | null {
   const displayed = visibleInboxAsk.value
   const shownInInbox = displayed?.epoch === epoch ? displayed.askId : null
   const askStrip = useAskStrip(epoch, shownInInbox)
-  const openAsk = mobile ? null : askStrip.openAsk
-  const headAsk = openAsk ?? firstToAnswer(pendingAsks.value.filter(ask => ask.askId !== shownInInbox))
+  const onStage = asksOnStage.value?.epoch === epoch
+  const openAsk = mobile || onStage ? null : askStrip.openAsk
+  const headAsk = onStage ? null : openAsk ?? firstToAnswer(pendingAsks.value.filter(ask => ask.askId !== shownInInbox))
   const headGate = pendingGateApprovals.value[0] ?? null
   // A phone shows the line only while a Keeper waits. A Goal to confirm waits in Inbox, which its Work tab counts.
   const headGoalConfirm = mobile ? null : pendingGoalConfirmations.value[0] ?? null

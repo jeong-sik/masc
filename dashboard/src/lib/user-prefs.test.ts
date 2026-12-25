@@ -190,6 +190,12 @@ describe('user-prefs store, schema clamping & DOM sync', () => {
     expect(localStorage.getItem(USER_PREFS_STORAGE_KEY)).not.toBeNull()
   })
 
+  it('keeps the chosen look of the Lanes screen, and gives the first one for one it does not know', () => {
+    updateUserPrefs({ lanesLook: 'list' })
+    expect(sanitizeUserPrefs(JSON.parse(localStorage.getItem(USER_PREFS_STORAGE_KEY)!)).lanesLook).toBe('list')
+    expect(sanitizeUserPrefs({ lanesLook: 'a-look-that-was-removed' }).lanesLook).toBe('glass')
+  })
+
   it('projects the saved preset and persists shell toggles through user preferences', () => {
     updateUserPrefs({ theme: 'paper-sepia', contrast: 'high' })
     const dispose = initUserPrefs()

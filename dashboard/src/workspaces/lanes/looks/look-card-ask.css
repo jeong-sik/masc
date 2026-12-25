@@ -1,0 +1,147 @@
+/* The question of a Keeper: the shared editor in the card's clothes. */
+
+.lk-ask {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+}
+
+.lk-ask .wk-section {
+  gap: var(--sp-3);
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.lk-ask .wk-section-head {
+  justify-content: flex-start;
+  color: var(--lk-soft);
+  font-size: var(--fs-12);
+}
+
+.lk-ask .wk-badge {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--lk-soft);
+}
+
+/* That only one can be chosen shows when one is. */
+.lk-ask .wk-badge[data-mode="single"] {
+  display: none;
+}
+
+.lk-ask .wk-section > div > .wk-prose {
+  font-size: var(--fs-16);
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.lk-ask[data-single] .wk-section > div > .wk-prose {
+  font-size: var(--fs-20);
+}
+
+.lk-ask .wk-chips {
+  gap: var(--sp-2);
+}
+
+.lk-ask .wk-chip {
+  min-height: 52px;
+  padding: var(--sp-2) var(--sp-4);
+  border: 0;
+  border-radius: 14px;
+  background: var(--lk-touch);
+  color: var(--lk-ink);
+  font: inherit;
+  font-size: var(--fs-16);
+  font-weight: 600;
+}
+
+.lk-ask .wk-chips .wk-chip {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
+.lk-ask .wk-chip[aria-pressed="false"]:hover:not(:disabled) {
+  background: var(--lk-touch-on);
+  color: var(--lk-ink);
+}
+
+.lk-ask .wk-chip[aria-pressed="true"] {
+  background: var(--lk-accent);
+  color: var(--lk-ground);
+}
+
+.lk-ask .wk-ask-choice-card {
+  position: relative;
+  gap: 0;
+  padding: 0 0 var(--sp-3);
+  border: 0;
+  border-radius: 14px;
+  background: var(--lk-touch);
+}
+
+/* The whole of a choice with a description is its button. */
+.lk-ask .wk-ask-choice-card .wk-chip {
+  align-self: stretch;
+  min-height: 44px;
+  background: none;
+}
+
+.lk-ask .wk-ask-choice-card .wk-chip::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.lk-ask .wk-ask-choice-card .wk-prose {
+  padding-inline: var(--sp-4);
+  color: var(--lk-soft);
+  font-size: var(--fs-13);
+}
+
+.lk-ask .wk-ask-choice-card:hover {
+  background: var(--lk-touch-on);
+}
+
+.lk-ask .wk-ask-choice-card[data-selected="true"],
+.lk-ask .wk-ask-choice-card[data-selected="true"] :is(.wk-chip, .wk-prose) {
+  background: var(--lk-accent);
+  color: var(--lk-ground);
+}
+
+.lk-ask .wk-ask-choice-card a {
+  position: relative;
+  z-index: 1;
+  color: inherit;
+}
+
+.lk-ask .wk-field label {
+  color: var(--lk-soft);
+  font-size: var(--fs-12);
+}
+
+.lk-ask .btn-ghost {
+  min-height: 32px;
+  padding-inline: 0;
+  border: 0;
+  background: none;
+  color: var(--lk-soft);
+  font: inherit;
+  font-size: var(--fs-13);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.lk-ask .btn-ghost[aria-pressed="true"] {
+  color: var(--lk-ink);
+}
+
+.lk-context {
+  font-size: var(--fs-13);
+}
+
+.lk-refused {
+  font-weight: 600;
+}

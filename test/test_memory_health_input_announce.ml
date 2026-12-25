@@ -1,6 +1,6 @@
 (* A write to a file a Keeper's memory health row reads tells the
-   workspace's readers that this Keeper's row moved, after emptying the fleet
-   answer the route caches. *)
+   workspace's readers that this Keeper's row moved, after emptying the row
+   the server keeps. *)
 
 open Alcotest
 open Masc

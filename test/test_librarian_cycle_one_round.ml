@@ -16,8 +16,7 @@
    - a turn closes through [Keeper_turn_log_turn.around], which tells the
      writer;
    - the writer asks the lane's slot over HTTP and commits the answer;
-   - the Keeper's memory-health row, read by the TUI's decoder, shows the
-     commit under [writer].
+   - the Keeper's memory-health row and its writer's status show the commit.
 
    Three things are not the server's own. The provider is a loopback HTTP
    server. The Keeper is put in the registry by hand, and its turn's body
@@ -183,8 +182,7 @@ let register ~sw (config : Workspace.config) name =
 
 (* {1 The writer} *)
 
-(* The [writer] member of the Keeper's memory-health row, as the server
-   writes it. *)
+(* The writer's status, as the server writes it. *)
 let writer_member (config : Workspace.config) =
   let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
   Keeper_memory_writer_health.(keeper_writer ~config binding keeper |> keeper_writer_to_json)
@@ -414,16 +412,14 @@ let test_a_closed_turn_is_asked_committed_and_shown () =
      check int "at the commit's revision" commit.revision snapshot.revision
    | Ok None -> fail "the Keeper has no Memory snapshot"
    | Error detail -> failf "the Memory snapshot was not read: %s" detail);
-  (* The row the operator reads. *)
+  (* What the operator reads. *)
+  (match Health.read_row ~base_path:config.base_path ~keeper with
+   | None -> fail "the fleet has no health row for the Keeper"
+   | Some { Health.health; _ } ->
+     check int "the row counts the fact" 1 health.facts;
+     check int "at the commit's revision" commit.revision health.revision);
   let open Yojson.Safe.Util in
-  let http_json =
-    Health.(read_row ~base_path:config.base_path ~keeper |> row_to_json)
-  in
-  let row = http_json |> member "keeper" in
-  check bool "the health answer carries a row for the Keeper" true (row <> `Null);
-  check int "the row counts the fact" 1 (row |> member "facts" |> to_int);
-  check int "at the commit's revision" commit.revision (row |> member "revision" |> to_int);
-  let w = row |> member "writer" in
+  let w = writer_member config in
   check string "writer kind" "writer" (w |> member "kind" |> to_string);
   let wr = w |> member "row" in
   check string "writer level" "ok" (wr |> member "level" |> to_string);

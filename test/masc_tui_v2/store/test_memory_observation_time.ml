@@ -195,12 +195,11 @@ let world_endpoint () =
 
 let coverage () =
   let row keeper_id facts age_bins : Wire_keeper_memory_health.keeper_memory_health_row =
-    { keeper_id; revision = 1; updated_at_unix = Some 100.; facts; observed_facts = facts
+    { keeper_id; revision = 1; facts; observed_facts = facts
     ; derived_facts = 0; support_invalidations = 0; snapshot_bytes = 40; added = 0; removed = 0
     ; snapshot_present = true; age_bins; facts_by_hour = []
     ; librarian_failures = 0; vision_ingest_errors = 0; read_error = None
-    ; source_revision = 0; source_facts = 0; source_invalidations = 0; source_snapshot_bytes = 0
-    ; source_snapshot_present = false; source_read_error = None; alerts = [] }
+    ; source_facts = 0; source_invalidations = 0; source_read_error = None; alerts = [] }
   in
   let bins n = Some (Keeper_memory_age_bins.of_first_seen ~now:100. (List.init n (fun _ -> 0.))) in
   let good = row "alpha" 2 (bins 2) in

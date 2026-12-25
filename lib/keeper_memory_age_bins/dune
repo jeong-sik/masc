@@ -6,4 +6,4 @@
 (library
  (name keeper_memory_age_bins)
  (public_name masc.keeper_memory_age_bins)
- (libraries masc.config yojson))
+ (libraries masc.config))

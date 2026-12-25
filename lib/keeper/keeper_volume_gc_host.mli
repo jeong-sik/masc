@@ -52,3 +52,14 @@ val choose_volume_again :
   -> keeper_name:string
   -> created_at:string
   -> (string, string) result
+
+(** {!Keeper_microvm_old_volume_removal}, answered as
+    {!Keeper_microvm_old_volume_answer} writes it. No Keeper of this server
+    starts while volumes are read or deleted. *)
+val old_volumes :
+  ready
+  -> base_path:string
+  -> image:string
+  -> timeout_sec:float
+  -> Keeper_microvm_old_volume_answer.request
+  -> (Yojson.Safe.t, string) result

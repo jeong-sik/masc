@@ -79,12 +79,13 @@ let test_observation_table_is_fully_read () =
   passes "echo" [ "echo"; "hello"; "world" ];
   passes "printf" [ "printf"; "%s"; "x" ];
   requires_observation "git status through -C" [ "git"; "-C"; "repos/masc"; "status"; "--short"; "--branch" ];
-  passes "git branch listing" [ "git"; "branch"; "-a" ];
+  passes "git branch in use" [ "git"; "branch"; "--show-current" ];
+  requires_observation "git branch listing" [ "git"; "branch"; "-a" ];
   requires_observation "git rev-list count against upstream"
     [ "git"; "-C"; "clone-probe"; "rev-list"; "--count"; "HEAD..origin/main" ];
   requires_observation "git merge-base" [ "git"; "merge-base"; "origin/main"; "HEAD" ];
   requires_observation "git cherry" [ "git"; "cherry"; "-v"; "origin/main" ];
-  passes "git tag bare list" [ "git"; "tag" ];
+  requires_observation "git tag bare list" [ "git"; "tag" ];
   passes "git remote -v" [ "git"; "remote"; "-v" ];
   requires_observation "git ls-tree recursive" [ "git"; "ls-tree"; "-r"; "origin/main"; "--name-only" ];
   requires_observation "git ls-tree through -C" [ "git"; "-C"; "masc"; "ls-tree"; "HEAD" ];
@@ -273,6 +274,8 @@ let git_execution_cases =
   ; Readonly.Ls_files, [ "git"; "ls-files"; "--others"; "--exclude-standard" ]
   ; Readonly.Ls_tree, [ "git"; "ls-tree"; "-r"; "HEAD" ]
   ; Readonly.Name_rev, [ "git"; "name-rev"; "HEAD" ]
+  ; Readonly.Branch, [ "git"; "branch"; "-a" ]
+  ; Readonly.Tag, [ "git"; "tag"; "--list" ]
   ]
 ;;
 
@@ -890,7 +893,7 @@ let test_git_read_forms_at_the_gate () =
     check (list string) label [] moved
   in
   expect "answered at once" ~boxed:false
-    [ "rev-parse HEAD"; "rev-parse HEAD~1"; "rev-parse main..HEAD"; "rev-parse HEAD^{tree}"
+    [ "rev-parse HEAD"; "rev-parse main"; "rev-parse origin/main"; "rev-parse refs/heads/main"
     ; "rev-parse --short HEAD"; "rev-parse --short=8 HEAD"
     ; "rev-parse --abbrev-ref HEAD"; "rev-parse --abbrev-ref=strict HEAD"
     ; "rev-parse --symbolic-full-name HEAD"
@@ -901,10 +904,15 @@ let test_git_read_forms_at_the_gate () =
     ; "rev-parse --is-inside-work-tree"; "rev-parse --is-inside-git-dir"
     ; "rev-parse --is-bare-repository"
     ; "-C repo rev-parse HEAD"
-    ; "branch --show-current"; "branch -a"; "tag -l"; "remote -v"
+    ; "branch --show-current"; "remote"; "remote -v"
     ];
   expect "answered with the box run" ~boxed:true
-    [ "rev-parse :a.txt"; "rev-parse :0:a.txt"; "rev-parse --verify :a.txt"; "rev-parse ^:a.txt"
+    [ "rev-parse HEAD~1"; "rev-parse HEAD^{tree}"; "rev-parse HEAD^{/fix}"; "rev-parse main..HEAD"
+    ; "rev-parse --verify HEAD^{commit}"; "rev-parse 1a2b3c4d"; "rev-parse v1-2-g1a2b3c4"
+    ; "branch"; "branch -a"; "branch --list"; "branch -v"; "branch -vv"
+    ; "tag"; "tag -l"; "tag --list"; "tag -n1"
+    ; "-C repo branch -a"
+    ; "rev-parse :a.txt"; "rev-parse :0:a.txt"; "rev-parse --verify :a.txt"; "rev-parse ^:a.txt"
     ; "rev-parse HEAD..:a.txt"; "rev-parse HEAD:a.txt"; "rev-parse --shared-index-path"
     ; "rev-parse --show-toplev"; "rev-parse --git-path index"
     ; "describe"; "describe --tags"; "describe :a.txt"

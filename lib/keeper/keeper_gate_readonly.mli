@@ -6,7 +6,7 @@
 
 type git_command =
   | Status | Diff | Log | Show | Grep | Reflog | Whatchanged | Blame | Annotate
-  | Describe | Merge_base | Cherry | Ls_files | Ls_tree | Name_rev
+  | Describe | Merge_base | Cherry | Ls_files | Ls_tree | Name_rev | Branch | Tag
 
 type prior_judgment_command =
   | File

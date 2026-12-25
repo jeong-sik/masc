@@ -97,9 +97,10 @@ val sent_arguments : string -> (int * int) list
 (** The places of the words that a command [curl] is given, with their quote signs. It
     sends them, so nothing in such a word runs. None when the text also names [curl] in
     another place, for there it can say what the name runs: [curl() { eval "$2"; }]. None
-    behind a [$(], a [${] or a backtick in double quotes, and behind a [<<]. A word with
-    an unquoted [$] or [{] is left out, for a shell expands it into more words or runs a
-    command behind it. *)
+    behind a [$(], a [${] or a backtick in double quotes, and behind a [<<]. A redirect
+    target behind [<] or [>] and a word with an unquoted [$] or [{] are left out, for the
+    shell writes that path, expands the word into more words, or runs a command behind
+    it. *)
 
 val names_command : string -> bool
 (** Whether the value of a JSON key is what runs: [command], [cmd], [argv], [args],

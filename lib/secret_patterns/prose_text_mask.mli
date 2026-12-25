@@ -74,10 +74,6 @@ val shortest_quoted_past : string -> int -> stop:int -> sign:string -> around:ch
 val around : string -> char list -> char list
 (** The open quote signs without this one. *)
 
-val name_past : string -> int -> stop:int -> int option
-(** The end of what names a value there and holds none, as [$TOKEN] and [<token>]. A name
-    with a letter behind a digit counts as a value. *)
-
 val word_at : string -> int -> stop:int -> int * bool
 (** The end of the word there, and whether more than such names is in it. *)
 

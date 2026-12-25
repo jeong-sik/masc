@@ -23,7 +23,8 @@
     Where the end of a value is in doubt the text is shown, so these stay in view: what
     follows a [&], a [|] or a [;] in a header of another program and is no [name=value],
     as the [x] of [tool -H 'Authorization: Bearer 1|x'], for [bash -c 'Cookie: a&run'] runs
-    [run]; a [$NAME] and what follows it in a value ([x$IFS/tmp/run] is two words); a
+    [run]; a [$] or [{] and what follows it in a value ([x$IFS/tmp/run],
+    [x${IFS:0:1}/tmp/run], [x{-o,/tmp/pwn}]); a
     [Bearer x1] whose second word is what runs ([A=bearer run1]); the path in a
     [; name=/path]; what follows a [;] behind a header with no quote around it; a URL's
     password with [$(], two of [;] and [&], or one of them and a [$] in it; a key block's

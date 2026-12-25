@@ -855,6 +855,7 @@ let names_curl_only_as_a_command text ~calls =
 type next_word =
   | Of_a_command (* the first one *)
   | Of_curl
+  | Of_curl_redirect (* the target of [<] or [>] *)
   | Of_another
 
 let sent_arguments text =
@@ -880,11 +881,14 @@ let sent_arguments text =
   let behind_sign i next =
     match text.[i], next with
     | ('\n' | ';' | '('), _ -> Of_a_command
-    | ('|' | '&'), _ when not (starts_at text (i - 1) ">" || starts_at text (i - 1) "<") ->
-      Of_a_command
+    | ('|' | '&'), (Of_curl | Of_curl_redirect)
+      when starts_at text (i - 1) ">" || starts_at text (i - 1) "<" ->
+      Of_curl_redirect
+    | '&', Of_curl when starts_at text i "&>" -> Of_curl_redirect
+    | ('|' | '&'), _ -> Of_a_command
+    | ('<' | '>'), (Of_curl | Of_curl_redirect) -> Of_curl_redirect
     | (' ' | '\t'), _ -> next
-    | ('|' | '&' | '<' | '>'), Of_curl -> Of_curl
-    | _, (Of_a_command | Of_curl | Of_another) -> Of_another
+    | _, (Of_a_command | Of_curl | Of_curl_redirect | Of_another) -> Of_another
   in
   let rec read i next ~calls arguments =
     if i >= reading.read_to then calls, arguments
@@ -898,6 +902,7 @@ let sent_arguments text =
       then calls, arguments
       else (
         match next with
+        | Of_curl_redirect -> read past Of_curl ~calls arguments
         | Of_curl ->
           let arguments =
             if has_unquoted_expansion i ~past then arguments else (i, past) :: arguments

@@ -19,10 +19,10 @@ let is_name_char = function
 ;;
 
 (* What a header value is made of. All others can end the command, open or close
-   a quote, or divide one value from the next. *)
+   a quote, start a shell expansion, or divide one value from the next. *)
 let is_value_char = function
   | ' ' | '\t' | '\n' | '\r' | ';' | '&' | '|' | '<' | '>' | '(' | ')' | '`' | '"' | '\'' | '\\'
-  | ',' -> false
+  | ',' | '$' | '{' -> false
   | _ -> true
 ;;
 
@@ -97,23 +97,12 @@ type value =
   ; behind : int (* the closing quote signs too *)
   }
 
-(* It ends in front of a [$NAME], for a shell can read more than one word there:
-   [x$IFS/tmp/run]. A run that only names values is none. *)
+(* Stops before [$] and [{], for a shell expands them into more words, sets a
+   variable, or runs a command ([x$IFS/tmp/run], [x${IFS:0:1}/tmp/run],
+   [x{-o,/tmp/pwn}]). A run that only names values is none. *)
 let value_at text i ~stop =
   let first = quote_signs text i in
-  let is_variable i =
-    Char.equal text.[i] '$' && Option.is_some (Prose.name_past text i ~stop)
-  in
-  let rec run i =
-    if i < stop && is_value_char text.[i] && not (is_variable i) then run (i + 1) else i
-  in
-  let past = run first in
-  let past =
-    (* [x$(run)] *)
-    if past > first && starts_at text past "(" && Char.equal text.[past - 1] '$'
-    then past - 1
-    else past
-  in
+  let past = Prose.skip text first ~stop is_value_char in
   let signs = String.sub text i (first - i) in
   if past > first && starts_at text past signs && snd (Prose.word_at text first ~stop:past)
   then Some { first; past; behind = past + String.length signs }
@@ -153,7 +142,10 @@ let credential text ~name from =
   if word > from
      && next > word
      && next < String.length text
-     && (is_value_char text.[next] || quote_signs text next > next)
+     && (is_value_char text.[next]
+         || quote_signs text next > next
+         || Char.equal text.[next] '$'
+         || Char.equal text.[next] '{')
      && is_scheme ()
   then next
   else from
@@ -489,7 +481,9 @@ let redact ~redact_text text =
   let part from past =
     let shown = redact_text (String.sub text from (past - from)) in
     if Positions.mem from tokens
-    then cover shown [ 0, skip shown 0 is_value_char ]
+    then (
+      let past = skip shown 0 is_value_char in
+      if past > 0 then cover shown [ 0, past ] else shown)
     else shown
   in
   let reversed, last =

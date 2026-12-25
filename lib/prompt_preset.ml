@@ -1109,18 +1109,26 @@ let forgetting jobs =
 
 (* The changes that make runtime.toml say what the preset holds, and none for
    what it says already. A Keeper the preset does not assign loses its
-   assignment. *)
+   assignment. An assignment of a name that no Keeper can have would put nobody
+   on an order, so an older preset that holds one is restored without it. *)
 let runtime_changes ~current_assignments ~current_lanes ~assignments ~lanes =
   let unassigned =
     List.filter_map
       (fun (keeper, (_ : string)) ->
-         if List.mem_assoc keeper assignments then None else Some (keeper, None))
+         if List.mem_assoc keeper assignments then None else Some keeper)
       current_assignments
   in
   let assigned =
     List.filter_map
-      (fun ((keeper, runtime_id) as assignment) ->
-         if List.mem assignment current_assignments then None else Some (keeper, Some runtime_id))
+      (fun ((keeper, order) as assignment) ->
+         if List.mem assignment current_assignments
+         then None
+         else (
+           match Keeper_id.Keeper_name.of_string keeper with
+           | Ok name -> Some (Models.Assign { keepers = [ name ]; order })
+           | Error reason ->
+             Log.Pages.warn "preset restore leaves out the assignment of %S: %s" keeper reason;
+             None))
       assignments
   in
   let stands job = List.exists (Models.equal_job job) current_lanes in
@@ -1128,16 +1136,11 @@ let runtime_changes ~current_assignments ~current_lanes ~assignments ~lanes =
     forgetting (taken_out ~held:lanes current_lanes)
     @ List.map Models.stating (List.filter (fun job -> not (stands job)) lanes)
   in
-  List.fold_right
-    (fun (keeper, order) changes ->
-       let* changes = changes in
-       let+ name =
-         Keeper_id.Keeper_name.of_string keeper
-         |> Result.map_error (Printf.sprintf "assignment %S: %s" keeper)
-       in
-       Models.Assign { keepers = [ name ]; order } :: changes)
-    (unassigned @ assigned)
-    (Ok jobs)
+  (match unassigned with
+   | [] -> []
+   | _ :: _ -> [ Models.Unassign unassigned ])
+  @ assigned
+  @ jobs
 ;;
 
 type restore_error =
@@ -1161,14 +1164,12 @@ let restore_error_to_string = function
 
 let restore_runtime ~commit runtime (target : snapshot) =
   let current_assignments, current_lanes = held runtime in
-  let* changes =
+  let changes =
     runtime_changes
       ~current_assignments
       ~current_lanes
       ~assignments:target.assignments
       ~lanes:target.lanes
-    |> Result.map_error (fun message ->
-      Settings_not_saved (Models_refused [ Models.Invalid { path = ""; message } ]))
   in
   match changes, runtime with
   | [], (Some _ | None) -> Ok Runtime_unchanged

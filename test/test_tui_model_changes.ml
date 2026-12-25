@@ -98,9 +98,9 @@ let changes : (Sent.change * Edit.change) list =
     , Set_order { id = "main"; steps = [ bare_step ]; max_context = None } );
     (Remove_order { order = "main" }, Remove_order "main");
     ( Assign { keepers = [ "triage" ]; order = Some "main" }
-    , Assign { keepers = [ keeper ]; order = Some "main" } );
+    , Assign { keepers = [ keeper ]; order = "main" } );
     ( Assign { keepers = [ "triage" ]; order = None }
-    , Assign { keepers = [ keeper ]; order = None } );
+    , Unassign [ "triage" ] );
     ( Replace_model
         {
           service = "own";

@@ -49,8 +49,12 @@ type change =
   | Set_spare of string option
   | Assign of
       { keepers : Keeper_id.Keeper_name.t list
-      ; order : string option  (** [None] walks the default. *)
+      ; order : string
       }
+  | Unassign of string list
+      (** The Keepers of these rows walk the default. A row is named as the
+          file has it: one whose name no Keeper can have assigns nobody, and
+          this takes it out like the others. *)
   | Replace_model of
       { service : Runtime_service.t
       ; model : string

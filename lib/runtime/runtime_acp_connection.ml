@@ -91,6 +91,7 @@ type t =
   ; mutable stderr_secrets : string list
   ; clock : float Eio.Time.clock_ty Eio.Resource.t
   ; signal_term : unit -> unit
+  ; signal_kill : unit -> unit
   ; signal_close : unit -> unit
   ; await_reaped : unit -> Runtime_acp_host_folders.close_outcome
   ; to_stdin : Process_eio.stdin_writer
@@ -346,6 +347,8 @@ let close_awaiting_reap t =
   close_internal t;
   t.await_reaped ()
 ;;
+
+let kill t = t.signal_kill ()
 
 (* A folder left is logged where its removal failed. *)
 let close t =

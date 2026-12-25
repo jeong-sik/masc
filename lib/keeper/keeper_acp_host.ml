@@ -232,7 +232,7 @@ let ensure_root_switch_cleanup root_sw =
    exception. *)
 let run_serialized_turn
       ~(mutex : Eio.Mutex.t)
-      ~(on_holder_exception : unit -> unit)
+      ~(on_holder_exception : exn -> unit)
       (f : unit -> ('a, Agent_core.Error.t) result)
   : ('a, Agent_core.Error.t) result
   =
@@ -242,10 +242,17 @@ let run_serialized_turn
       with
       | exn ->
         let bt = Printexc.get_raw_backtrace () in
-        on_holder_exception ();
+        on_holder_exception exn;
         Printexc.raise_with_backtrace exn bt)
   with
   | Eio.Mutex.Poisoned _ -> Error (Keeper_acp_error.acp_error_to_core_error Runtime_acp_error.Client_closed)
+;;
+
+(* A pooled host lives in the server's switch, so its reaper never sees why a
+   turn ended and would give every host the TERM grace. Server shutdown
+   abandons the turn, and nothing waits on its host. *)
+let kill_abandoned_client exn client =
+  if Posix_spawn_process_mgr.ends_without_grace exn then Runtime_acp_connection.kill client
 ;;
 
 let inactive_turn_closed_response () : Runtime_official_client_mcp_http.tool_response =
@@ -650,8 +657,9 @@ let run_turn { entry; leave; pooled = _ } turn =
   let idle () = Atomic.set entry.in_flight false in
   run_serialized_turn
     ~mutex:entry.turn_mutex
-    ~on_holder_exception:(fun () ->
+    ~on_holder_exception:(fun exn ->
       idle ();
+      kill_abandoned_client exn entry.client;
       leave ())
     (fun () ->
       Atomic.set entry.in_flight true;

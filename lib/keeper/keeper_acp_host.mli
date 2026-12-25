@@ -55,7 +55,11 @@ type pool_entry =
 
 val observe_host : keeper_name:string -> Runtime_acp_host_folders.host_event -> unit
 
-val run_serialized_turn : mutex:Eio.Mutex.t -> on_holder_exception:(unit -> unit) -> (unit -> ('a, Agent_core.Error.t) result) -> ('a, Agent_core.Error.t) result
+val run_serialized_turn : mutex:Eio.Mutex.t -> on_holder_exception:(exn -> unit) -> (unit -> ('a, Agent_core.Error.t) result) -> ('a, Agent_core.Error.t) result
+
+val kill_abandoned_client : exn -> Runtime_acp_connection.t -> unit
+(** SIGKILL to the host when the exception that ended its turn is server
+    shutdown's. Any other turn leaves the host its TERM grace. *)
 
 val start_mcp_bridge : driver:Runtime_acp_driver.driver -> keeper_name:string -> sw:Eio.Switch.t -> env:< net : [ `Generic | `Unix ] Eio.Net.ty Eio.Net.t; secure_random : Eio.Flow.source_ty Eio.Flow.source; .. > -> pinned_tool_specs:Yojson.Safe.t list -> turn_slot:active_turn_binding option ref -> turn_slot_mutex:Mutex.t -> Runtime_official_client_mcp_http.t
 
@@ -122,7 +126,7 @@ val run_turn
   -> (unit -> ('a, Agent_core.Error.t) result)
   -> ('a, Agent_core.Error.t) result
 (** Runs one turn at a time on the host. An exception out of the turn ends the
-    host before it goes on. *)
+    host before it goes on, through {!kill_abandoned_client}. *)
 
 val serve_tools
   :  pool_entry

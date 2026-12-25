@@ -376,7 +376,7 @@ module For_testing : sig
 
   val run_serialized_turn
     :  mutex:Eio.Mutex.t
-    -> on_holder_exception:(unit -> unit)
+    -> on_holder_exception:(exn -> unit)
     -> (unit -> ('a, Agent_core.Error.t) result)
     -> ('a, Agent_core.Error.t) result
 end

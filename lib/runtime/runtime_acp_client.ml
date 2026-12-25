@@ -423,8 +423,8 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : Ru
               | Error refusal ->
                 Eio.Promise.resolve resolve_spawned (Error (Runtime_acp_error.Spawn_refused refusal))
               | Ok { Process_eio.process; to_stdin; from_stdout; from_stderr } ->
-                let signal_term () =
-                  try Eio.Process.signal process Sys.sigterm with
+                let signal_child signal () =
+                  try Eio.Process.signal process signal with
                   | Eio.Io _ | Unix.Unix_error _ -> ()
                 in
                 let mcp_server_isolation =
@@ -459,7 +459,8 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : Ru
                   ; compaction_journal
                   ; stderr_secrets
                   ; clock = (clock :> float Eio.Time.clock_ty Eio.Resource.t)
-                  ; signal_term
+                  ; signal_term = signal_child Sys.sigterm
+                  ; signal_kill = signal_child Sys.sigkill
                   ; signal_close
                   ; await_reaped
                   ; to_stdin

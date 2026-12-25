@@ -50,7 +50,7 @@ let test_cancelled_turn_evicts_entry_and_recovers () =
         let res =
           Keeper_acp_runtime.For_testing.run_serialized_turn
             ~mutex:entry_1.turn_mutex
-            ~on_holder_exception:(fun () ->
+            ~on_holder_exception:(fun _exn ->
               Pool.evict_if_same pool ~key ~target:entry_1 ~close:close_fake_entry)
             (fun () -> Ok "unexpected")
         in
@@ -67,7 +67,7 @@ let test_cancelled_turn_evicts_entry_and_recovers () =
           ignore
             (Keeper_acp_runtime.For_testing.run_serialized_turn
                ~mutex:entry_1.turn_mutex
-               ~on_holder_exception:(fun () ->
+               ~on_holder_exception:(fun _exn ->
                  Pool.evict_if_same pool ~key ~target:entry_1 ~close:close_fake_entry)
                (fun () ->
                  Eio.Promise.resolve resolve_holder_entered ();
@@ -104,7 +104,7 @@ let test_cancelled_turn_evicts_entry_and_recovers () =
     let recovered =
       Keeper_acp_runtime.For_testing.run_serialized_turn
         ~mutex:entry_2.turn_mutex
-        ~on_holder_exception:(fun () ->
+        ~on_holder_exception:(fun _exn ->
           Pool.evict_if_same pool ~key ~target:entry_2 ~close:close_fake_entry)
         (fun () -> Ok "recovered")
     in
@@ -122,7 +122,7 @@ let test_cancelled_turn_evicts_entry_and_recovers () =
           Some
             (Keeper_acp_runtime.For_testing.run_serialized_turn
                ~mutex:entry_2.turn_mutex
-               ~on_holder_exception:(fun () ->
+               ~on_holder_exception:(fun _exn ->
                  Pool.evict_if_same pool ~key ~target:entry_2 ~close:close_fake_entry)
                (fun () ->
                  Eio.Promise.resolve resolve_holder2_entered ();
@@ -137,7 +137,7 @@ let test_cancelled_turn_evicts_entry_and_recovers () =
            ignore
              (Keeper_acp_runtime.For_testing.run_serialized_turn
                 ~mutex:entry_2.turn_mutex
-                ~on_holder_exception:(fun () ->
+                ~on_holder_exception:(fun _exn ->
                   Pool.evict_if_same pool ~key ~target:entry_2 ~close:close_fake_entry)
                 (fun () -> Ok "never-acquired")))
        with
@@ -1194,6 +1194,7 @@ let test_an_unreaped_host_is_reported_under_its_keeper_name () =
       in
       Eio.Switch.run (fun sw ->
         let client = start_mock_host ~sw ~proc_mgr ~clock ~tmp ~script ~keeper_name () in
+        Keeper_acp_host.kill_abandoned_client Exit client;
         check bool "the close gives up on a child that ignores SIGTERM" true
           (match Runtime_acp_connection.close_awaiting_reap client with
            | Runtime_acp_host_folders.Child_not_reaped -> true
@@ -1206,6 +1207,49 @@ let test_an_unreaped_host_is_reported_under_its_keeper_name () =
           (closed (Runtime_acp_connection.close_awaiting_reap client));
         check bool "the Keeper's eviction then finds every host ended" true
           (closed (Keeper_acp_host.evict_keeper ~keeper_name)))))
+;;
+
+(* Server shutdown abandons a turn. A pooled host lives in the server's
+   switch, so only the turn's holder can tell it why the turn ended: the host
+   is killed, and its close reaps it instead of waiting out the TERM grace. *)
+let test_a_host_of_an_abandoned_turn_ends_without_the_grace () =
+  let tmp = Filename.temp_dir "acp-abandoned-" "" in
+  let script = Filename.concat tmp "mock_acp.py" in
+  write_initialize_only_agent ~ignore_term:true script;
+  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+    Eio_main.run (fun env ->
+      let clock = Eio.Stdenv.clock env in
+      let proc_mgr =
+        Runtime_acp_client.foreground_process_mgr
+          ~clock
+          ~grace_seconds:grace_past_the_reap_wait
+          ()
+      in
+      Eio.Switch.run (fun sw ->
+        let client =
+          start_mock_host ~sw ~proc_mgr ~clock ~tmp ~script ~keeper_name:"acp-abandoned-host" ()
+        in
+        let entered, resolve_entered = Eio.Promise.create () in
+        let never, _ = Eio.Promise.create () in
+        let ended = ref None in
+        (match
+           Eio.Switch.run (fun turn_sw ->
+             Eio.Fiber.fork ~sw:turn_sw (fun () ->
+               Eio.Promise.await entered;
+               Eio.Switch.fail turn_sw Keeper_owner_signals.Stop_active_child);
+             Keeper_acp_runtime.For_testing.run_serialized_turn
+               ~mutex:(Eio.Mutex.create ())
+               ~on_holder_exception:(fun exn ->
+                 Keeper_acp_host.kill_abandoned_client exn client;
+                 ended := Some (Runtime_acp_connection.close_awaiting_reap client))
+               (fun () ->
+                 Eio.Promise.resolve resolve_entered ();
+                 Eio.Promise.await never))
+         with
+         | exception Keeper_owner_signals.Stop_active_child -> ()
+         | Ok () | Error _ -> fail "the abandoned turn returned");
+        check bool "the close reaps a child that ignores SIGTERM" true
+          (Option.fold ~none:false ~some:closed !ended))))
 ;;
 
 (* A folder made for a host that its removal leaves is part of how the host
@@ -1640,6 +1684,8 @@ let suites =
             test_mock_acp_child_pgid_reap_session_perm_and_pid_tagged_dir
       ; test_case "an unreaped host is reported under its Keeper name" `Slow
             test_an_unreaped_host_is_reported_under_its_keeper_name
+      ; test_case "a host of an abandoned turn ends without the grace" `Quick
+            test_a_host_of_an_abandoned_turn_ends_without_the_grace
       ; test_case "a host folder left is reported under its Keeper name" `Quick
             test_a_host_folder_left_is_reported_under_its_keeper_name
       ; test_case "a removal that raises still ends the host" `Quick

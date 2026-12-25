@@ -1923,7 +1923,53 @@ supports-image-output = true
     check bool (said "ignored_options surfaced in result JSON") true
       (json_member "ignored_options" body = `List [ `String "aspect_ratio" ])
   in
-  List.iter goes_on_after [ 402; 429 ];
+  let module Window = Runtime_quota_window in
+  let payment_refused () =
+    match
+      Window.spent
+        ~scope:(Runtime_instance.quota_scope_of_runtime rt1)
+        ~now:(Eio.Time.now (Eio.Stdenv.clock env))
+    with
+    | Some { Window.cause = Window.Refused Window.Payment_refused; _ } -> true
+    | Some
+        { Window.cause = Window.Refused Window.Provider_quota_refused | Window.Usage_read
+        ; _
+        }
+    | None -> false
+  in
+  Window.reset_for_testing ();
+  Fun.protect ~finally:Window.reset_for_testing (fun () ->
+    goes_on_after 429;
+    check bool "HTTP 429 does not say the account must be paid for" false
+      (payment_refused ());
+    goes_on_after 402;
+    check bool "HTTP 402 is written on the account that refused" true
+      (payment_refused ());
+    check bool "and not on the one that made the image" true
+      (Option.is_none
+         (Window.spent
+            ~scope:(Runtime_instance.quota_scope_of_runtime rt2)
+            ~now:(Eio.Time.now (Eio.Stdenv.clock env))));
+    (* The account was paid for: its next image clears what the 402 wrote. *)
+    let paid =
+      run
+        ~generate_endpoint:(fun ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _req ->
+          Ok
+            { Llm_provider.Image_gen.images =
+                [ { Llm_provider.Image_gen.mime_type = None
+                  ; data_bytes = Some sample_png
+                  ; remote_url = None
+                  ; revised_prompt = None
+                  }
+                ]
+            ; ignored_options = []
+            })
+        ~args:(`Assoc [ "prompt", `String "sun" ])
+        ()
+    in
+    check bool "the first candidate makes it" true
+      (match paid.disposition with Tool_result.Completed _ -> true | _ -> false);
+    check bool "an answer clears the refusal" false (payment_refused ()));
 
   (* 2. Terminal 400 does NOT fail over and preserves bounded refusal body *)
   let calls_400 = ref 0 in

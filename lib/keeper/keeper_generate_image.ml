@@ -430,6 +430,26 @@ let run_single_target
   let unseal runtime = provider_result (unseal_agent_core ~account runtime) in
   let target_label = Runtime_agent.image_generator_target_label target in
   let timeout_s = Keeper_runtime_resolved.provider_call_deadline_sec () in
+  (* What the provider answered goes on the account the request was sent on, as
+     for reading an image: an account that asks for payment is shown as one, and
+     the next answer clears it. An official client records its own. *)
+  let runtime = Runtime_agent.runtime_of_image_target target in
+  let quota_scope = Runtime_instance.quota_scope_of_runtime runtime in
+  let http_error transport err =
+    Runtime_candidate_standing.observe_http_error
+      ~now:(Eio.Time.now clock)
+      ~candidate:runtime.Runtime_instance.candidate_backpressure
+      ~quota_scope
+      err;
+    map_http_error transport err
+  in
+  let answered ~started_at =
+    Runtime_candidate_standing.observe_at
+      ~now:(Eio.Time.now clock)
+      ~candidate:(Some runtime.Runtime_instance.candidate_backpressure)
+      ~quota_scope:(Some quota_scope)
+      (Runtime_candidate_standing.Answered { started_at = Some started_at })
+  in
   let call_endpoint ~config ~dialect =
     let* req = read_request () in
     let unsupported = Llm_provider.Image_gen.unsupported_options ~dialect req in
@@ -448,14 +468,16 @@ let run_single_target
             ~dialect
             req
     in
+    let started_at = Runtime_candidate_backpressure.mark_attempt_started () in
     match fn ~sw ~net ~clock ~config ~dialect req with
     | Ok res ->
+      answered ~started_at;
       let ignored_options =
         if res.ignored_options <> [] then res.ignored_options else unsupported
       in
       Ok { res with ignored_options }
     | Error err ->
-      Error (map_http_error Image_endpoint err)
+      Error (http_error Image_endpoint err)
   in
   let call_in_turn ~config ~contract =
     let config =
@@ -482,7 +504,8 @@ let run_single_target
       let messages = [ Llm_provider.Types.make_message ~role:Llm_provider.Types.User blocks ] in
       Ok (image_options_of_request req, messages, ignored_options)
     in
-    let http_error = map_http_error Image_in_turn in
+    let http_error = http_error Image_in_turn in
+    let started_at = Runtime_candidate_backpressure.mark_attempt_started () in
     let* resp, ignored_options =
       match in_turn_preparation with
       | Before_provider_admission ->
@@ -501,6 +524,7 @@ let run_single_target
             map_target_error (pre_dispatch_error (Provider_http_error.to_message error))
           | Keeper_provider_subcall.Call_failed error -> http_error error)
     in
+    answered ~started_at;
     match extracted_images_of_api_response resp with
     | Ok images -> Ok { Llm_provider.Image_gen.images; ignored_options }
     | Error detail ->

@@ -375,6 +375,10 @@ type image_generator_target =
 
 val image_generator_target_label : image_generator_target -> string
 
+val runtime_of_image_target : image_generator_target -> Runtime_instance.t
+(** The runtime whose account the request is sent on: for a model derived from
+    another runtime, that runtime. *)
+
 val image_generator_candidates_of :
   runtimes:Runtime_instance.t list ->
   media:Runtime_schema.media_overrides ->

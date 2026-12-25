@@ -64,14 +64,7 @@ let handle_get state ~keeper request reqd =
   let config = Mcp_server.workspace_config state in
   let base_path = config.Workspace.base_path in
   let resolved = Config_dir_resolver.resolve_for_base_path ~base_path in
-  let can_provision =
-    match Server_auth_context.current () with
-    | Some { caller; state = authz } ->
-        Server_auth_context.check_keeper_access ~state:authz ~caller
-          ~scope:Server_auth_context.Private_mutate ~keeper
-        && Keeper_access.pat_allows_keeper_mutation caller
-    | None -> Server_auth.request_credential_standing () = Server_auth.Operator_credential
-  in
+  let can_provision = Server_auth_gate_wrappers.caller_mutates_keeper keeper in
   let snapshot =
     Systhread_host.run ~label:"keeper-webhook-inventory" (fun () ->
       Lane_addon_config.load

@@ -116,7 +116,6 @@ let ask_is_open = function
   | Keeper_ask.Answered_by _ | Keeper_ask.Withdrawn_because _ -> false
 
 let read_judge_missing = "Keeper read judge is not configured"
-let keeper_not_readable = "caller is not authorized for this Keeper"
 
 let sanitize_ask_read_error (err : Keeper_ask_store.read_error) =
   Log.Keeper.warn "graphql keeperAsks: %s"
@@ -177,7 +176,7 @@ let load_keeper_ask (auth : authorized)
   | None -> Graphql_node_ref.Failed (Gql_field_error.Failed read_judge_missing)
   | Some reads_keeper -> (
       if not (reads_keeper keeper_name) then
-        Graphql_node_ref.Forbidden keeper_not_readable
+        Graphql_node_ref.Forbidden (Keeper_access.denial_to_string Keeper_access.Denied_access)
       else
         let base_path = auth.config.Workspace.base_path in
         match read_keeper_ask_rows ~base_path keeper_name with
@@ -1710,7 +1709,7 @@ let make_bundle (type ctx)
                 if keeper_name = "" then
                   Error (Gql_field_error.Failed "keeper must be non-empty")
                 else if not (reads_keeper keeper_name) then
-                  Error (Gql_field_error.Forbidden keeper_not_readable)
+                  Error (Graphql_keeper_access.refused Keeper_access.Denied_access)
                 else
                   (match read_keeper_ask_rows ~base_path keeper_name with
                   | Single_unavailable err ->

@@ -247,10 +247,15 @@ let check_in_process ~caller ~scope ~keeper =
        check ~state ~caller ~scope ~keeper)
 ;;
 
-type keeper_judgment =
-  | Allowed
+type denial =
   | Denied_access
   | Denied_pat_lacks_own_keeper
+
+let denial_to_string = function
+  | Denied_access -> "caller is not authorized for this Keeper"
+  | Denied_pat_lacks_own_keeper ->
+    Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper
+;;
 
 let caller_lacks_own_keeper_pat ~caller ~scope =
   match caller, scope with
@@ -273,33 +278,30 @@ let default_in_process_caller = function
      | Runtime_account_access.No_keeper_access -> Unresolved_turn)
 ;;
 
+let judged ~caller ~scope permitted =
+  if not permitted
+  then Error Denied_access
+  else if caller_lacks_own_keeper_pat ~caller ~scope
+  then Error Denied_pat_lacks_own_keeper
+  else Ok ()
+;;
+
+let judge ~state ~caller ~scope ~keeper = judged ~caller ~scope (check ~state ~caller ~scope ~keeper)
+
 let judge_named_keeper ~caller ~scope ~allow_unregistered_for_admin ~keeper =
   match Runtime_account_access.keeper_access_environment () with
-  | Runtime_account_access.No_keeper_access -> Denied_access
+  | Runtime_account_access.No_keeper_access -> Error Denied_access
   | Runtime_account_access.Test_operator_access ->
-    if not (check_test_operator ~caller ~scope)
-    then Denied_access
-    else if caller_lacks_own_keeper_pat ~caller ~scope
-    then Denied_pat_lacks_own_keeper
-    else Allowed
+    judged ~caller ~scope (check_test_operator ~caller ~scope)
   | Runtime_account_access.Multi_account_zone zone ->
     (match Authz_zone.read zone with
-     | Error (_ : Authz_zone.uncertain) -> Denied_access
+     | Error (_ : Authz_zone.uncertain) -> Error Denied_access
      | Ok trusted ->
        let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
        (match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
-        | None when allow_unregistered_for_admin ->
-          if not (holds_admin ~caller)
-          then Denied_access
-          else if caller_lacks_own_keeper_pat ~caller ~scope
-          then Denied_pat_lacks_own_keeper
-          else Allowed
+        | None when allow_unregistered_for_admin -> judged ~caller ~scope (holds_admin ~caller)
         | None | Some (Authz_keeper_state.Operator | Authz_keeper_state.Person _) ->
-          if not (check ~state ~caller ~scope ~keeper)
-          then Denied_access
-          else if caller_lacks_own_keeper_pat ~caller ~scope
-          then Denied_pat_lacks_own_keeper
-          else Allowed))
+          judge ~state ~caller ~scope ~keeper))
 ;;
 
 let fallback_user_id =

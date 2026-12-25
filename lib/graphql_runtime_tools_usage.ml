@@ -424,22 +424,10 @@ let create_request config =
 
 let check_keeper_surface_access ~(auth : authorized) ~keeper_name =
   match auth.authz_state with
-  | None ->
-      Error (Gql_field_error.Forbidden "caller is not authorized for this Keeper")
+  | None -> Error (Graphql_keeper_access.refused Keeper_access.Denied_access)
   | Some state ->
-      if
-        not
-          (Keeper_access.check ~state
-             ~caller:(Keeper_access.Caller auth.caller)
-             ~scope:Keeper_access_scope.Sandbox_or_stop ~keeper:keeper_name)
-      then
-        Error
-          (Gql_field_error.Forbidden "caller is not authorized for this Keeper")
-      else if not (Keeper_access.pat_allows_keeper_mutation auth.caller) then
-        Error
-          (Gql_field_error.Forbidden
-             "PAT lacks own-Keeper management scope for this Keeper")
-      else Ok ()
+      Graphql_keeper_access.permitted ~state ~caller:auth.caller
+        ~scope:Keeper_access_scope.Sandbox_or_stop keeper_name
 
 let read_dashboard_tools ~(auth : authorized) ~keeper =
   let* surface =

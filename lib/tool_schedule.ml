@@ -79,18 +79,11 @@ let has_duplicate_field key = function
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
 ;;
 
+let denied denial = Policy_refusal (Keeper_access.denial_to_string denial)
+
 let judge_keeper_access ~caller ~scope ~allow_unregistered_for_admin ~keeper =
-  match
-    Keeper_access.judge_named_keeper
-      ~caller ~scope ~allow_unregistered_for_admin ~keeper
-  with
-  | Keeper_access.Allowed -> Ok ()
-  | Keeper_access.Denied_access ->
-    Error (Policy_refusal "caller is not authorized for this Keeper")
-  | Keeper_access.Denied_pat_lacks_own_keeper ->
-    Error
-      (Policy_refusal
-         (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper))
+  Keeper_access.judge_named_keeper ~caller ~scope ~allow_unregistered_for_admin ~keeper
+  |> Result.map_error denied
 ;;
 
 let authorize_raw_keeper_name ~caller ~scope ~allow_unregistered_for_admin raw_keeper =
@@ -104,7 +97,7 @@ let authorize_raw_keeper_name ~caller ~scope ~allow_unregistered_for_admin raw_k
   | Runtime_account_access.Multi_account_zone _
   | Runtime_account_access.No_keeper_access ->
     (match Keeper_id.Keeper_name.of_string raw_keeper with
-     | Error _ -> Error (Policy_refusal "caller is not authorized for this Keeper")
+     | Error _ -> Error (denied Keeper_access.Denied_access)
      | Ok keeper_name ->
        judge_keeper_access
          ~caller

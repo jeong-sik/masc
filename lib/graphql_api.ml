@@ -947,28 +947,11 @@ let execution =
               ~field:"keeperBoardAttention"
           with
           | Error msg -> Error msg
-          | Ok live -> (
-              (* The route judges the Keeper's private-read right before it
-                 looks at the name. *)
-              match live.Graphql_request_context.reads_keeper with
-              | None ->
-                  Error (Gql_field_error.Failed "Keeper read judge is not configured")
-              | Some reads_keeper ->
-                  if not (reads_keeper keeper) then
-                    Error
-                      (Gql_field_error.Forbidden
-                         "caller is not authorized for this Keeper")
-                  else if not (Keeper_config.validate_name keeper) then
-                    Error
-                      (Gql_field_error.Failed
-                         (Keeper_config.invalid_name_error keeper))
-                  else
-                    Ok
-                      (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                         (fun () ->
-                           Keeper_board_attention_status.read
-                             ~base_path:live.Graphql_request_context.workspace_config.base_path
-                             ~keeper_names:[ keeper ]))))
+          | Ok live ->
+              Graphql_keeper_waits.read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
+                  Keeper_board_attention_status.read
+                    ~base_path:live.Graphql_request_context.workspace_config.base_path
+                    ~keeper_names:[ keeper ]))
     ; Schema.io_field "keeperWaitingInventory"
         ~typ:(Schema.non_null Graphql_keeper_waits.keeper_waiting_inventory_typ)
         ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]

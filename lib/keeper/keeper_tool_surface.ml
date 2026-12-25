@@ -382,18 +382,14 @@ let keeper_sandbox_stop_body ?keeper_caller ~(config : Workspace.config) args : 
     Keeper_tool_access.policy_refusal
       ~tool_name:"" ~start_time:(Tool_timing.start ()) msg
   in
+  let denied denial = Error (Keeper_access.denial_to_string denial) in
   let judge_sandbox_keeper ~caller ~keeper =
-    match
-      Keeper_access.judge_named_keeper
-        ~caller
-        ~scope:Keeper_access_scope.Sandbox_or_stop
-        ~allow_unregistered_for_admin:false
-        ~keeper
-    with
-    | Keeper_access.Allowed -> Ok ()
-    | Keeper_access.Denied_access -> Error "caller is not authorized for this Keeper"
-    | Keeper_access.Denied_pat_lacks_own_keeper ->
-      Error (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)
+    Keeper_access.judge_named_keeper
+      ~caller
+      ~scope:Keeper_access_scope.Sandbox_or_stop
+      ~allow_unregistered_for_admin:false
+      ~keeper
+    |> Result.map_error Keeper_access.denial_to_string
   in
   let respond_stop ~scope ~keeper_name (stop_result : Keeper_sandbox_runtime.stop_result) =
     let stop_json =
@@ -432,12 +428,12 @@ let keeper_sandbox_stop_body ?keeper_caller ~(config : Workspace.config) args : 
           let preflight =
             match Runtime_account_access.keeper_access_environment () with
             | Runtime_account_access.No_keeper_access ->
-              Error "caller is not authorized for this Keeper"
+              denied Keeper_access.Denied_access
             | Runtime_account_access.Test_operator_access
             | Runtime_account_access.Multi_account_zone _ ->
               (match effective_caller with
                | Keeper_access.Unresolved_turn | Keeper_access.Slack_linked_person _ ->
-                 Error "caller is not authorized for this Keeper"
+                 denied Keeper_access.Denied_access
                | Keeper_access.Caller _
                | Keeper_access.Person_keeper_turn _
                | Keeper_access.Operator_keeper_turn ->
@@ -446,8 +442,7 @@ let keeper_sandbox_stop_body ?keeper_caller ~(config : Workspace.config) args : 
                      ~caller:effective_caller
                      ~scope:Keeper_access_scope.Sandbox_or_stop
                  then
-                   Error
-                     (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)
+                   denied Keeper_access.Denied_pat_lacks_own_keeper
                  else Ok ())
           in
           (match preflight with
@@ -456,7 +451,7 @@ let keeper_sandbox_stop_body ?keeper_caller ~(config : Workspace.config) args : 
              let authorize_keeper = function
                | Some raw_keeper ->
                  (match Keeper_id.Keeper_name.of_string raw_keeper with
-                  | Error _ -> Error "caller is not authorized for this Keeper"
+                  | Error _ -> denied Keeper_access.Denied_access
                   | Ok k ->
                     judge_sandbox_keeper
                       ~caller:effective_caller
@@ -464,7 +459,7 @@ let keeper_sandbox_stop_body ?keeper_caller ~(config : Workspace.config) args : 
                | None ->
                  if Keeper_access.holds_admin ~caller:effective_caller
                  then Ok ()
-                 else Error "caller is not authorized for this Keeper"
+                 else denied Keeper_access.Denied_access
              in
              (match
                 Keeper_sandbox_control.stop_all_containers_authorized

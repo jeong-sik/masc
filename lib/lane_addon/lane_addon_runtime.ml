@@ -176,20 +176,13 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ?
       let* () =
         match destination with
         | To_keeper keeper_name ->
-          (match
-             Keeper_access.judge_named_keeper
-               ~caller:effective_keeper_caller
-               ~scope:Keeper_access_scope.Private_mutate
-               ~allow_unregistered_for_admin:false
-               ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)
-           with
-           | Keeper_access.Allowed -> Ok ()
-           | Keeper_access.Denied_access ->
-             Error (Lane_addon_operation.Policy_rejected "caller is not authorized for this Keeper")
-           | Keeper_access.Denied_pat_lacks_own_keeper ->
-             Error
-               (Lane_addon_operation.Policy_rejected
-                  (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)))
+          Keeper_access.judge_named_keeper
+            ~caller:effective_keeper_caller
+            ~scope:Keeper_access_scope.Private_mutate
+            ~allow_unregistered_for_admin:false
+            ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)
+          |> Result.map_error (fun denial ->
+            Lane_addon_operation.Policy_rejected (Keeper_access.denial_to_string denial))
         | Preserve_only | To_broadcast -> Ok ()
       in
       let freeze_with_visibility () =

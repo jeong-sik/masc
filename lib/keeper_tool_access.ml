@@ -101,7 +101,12 @@ let judge_timeline ~config ~caller ~tool_name ~start_time ~argument ~args =
                ~scope:Keeper_access_scope.Private_read
                ~keeper:k_str
           then Judged_timeline (Timeline_keeper keeper_name)
-          else Refused (policy_refusal ~tool_name ~start_time "caller is not authorized for this Keeper")))
+          else
+            Refused
+              (policy_refusal
+                 ~tool_name
+                 ~start_time
+                 (Keeper_access.denial_to_string Keeper_access.Denied_access))))
   | String_assoc.One (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
     No_keeper_named
 ;;
@@ -168,19 +173,13 @@ let judge_tool_call ~config ~caller ~tool_name ~start_time ~args =
                 ~allow_unregistered_for_admin:(allow_unregistered_for_admin ~tool_name ~args)
                 ~keeper:k_str
             with
-            | Keeper_access.Allowed -> Judged_keeper keeper_name
-            | Keeper_access.Denied_access ->
+            | Ok () -> Judged_keeper keeper_name
+            | Error denial ->
               Refused
                 (policy_refusal
                    ~tool_name
                    ~start_time
-                   "caller is not authorized for this Keeper")
-            | Keeper_access.Denied_pat_lacks_own_keeper ->
-              Refused
-                (policy_refusal
-                   ~tool_name
-                   ~start_time
-                   (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper))))
+                   (Keeper_access.denial_to_string denial))))
       | String_assoc.One (`Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
         Refused
           (validation_refusal

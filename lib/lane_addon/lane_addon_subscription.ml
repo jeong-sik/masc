@@ -240,22 +240,17 @@ let select_subscription ~caller args subscriptions =
   match List.find_opt (fun s -> s.keeper_name=caller && s.run_id=run_id
     && s.installation_id=installation_id && s.output_id=output_id) subscriptions with
   | Some s -> Ok s | None -> Error "caller has no matching subscription"
+let denied denial = Policy_rejected (Keeper_access.denial_to_string denial)
 let judge_sub_keeper ~caller ~scope raw_keeper =
   match Keeper_id.Keeper_name.of_string raw_keeper with
-  | Error _ -> Error (Policy_rejected "caller is not authorized for this Keeper")
+  | Error _ -> Error (denied Keeper_access.Denied_access)
   | Ok keeper_name ->
-    (match
-       Keeper_access.judge_named_keeper
-         ~caller
-         ~scope
-         ~allow_unregistered_for_admin:true
-         ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)
-     with
-     | Keeper_access.Allowed -> Ok ()
-     | Keeper_access.Denied_access ->
-       Error (Policy_rejected "caller is not authorized for this Keeper")
-     | Keeper_access.Denied_pat_lacks_own_keeper ->
-       Error (Policy_rejected (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)))
+    Keeper_access.judge_named_keeper
+      ~caller
+      ~scope
+      ~allow_unregistered_for_admin:true
+      ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)
+    |> Result.map_error denied
 let sub_readable ~caller raw_keeper =
   Result.is_ok
     (judge_sub_keeper ~caller ~scope:Keeper_access_scope.Private_read raw_keeper)
@@ -450,7 +445,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
         in
         select_subscription ~caller args subscriptions |> request_error
       | Runtime_account_access.No_keeper_access ->
-        Error (Policy_rejected "caller is not authorized for this Keeper")
+        Error (denied Keeper_access.Denied_access)
       | Runtime_account_access.Multi_account_zone _ ->
         let select_for_human_or_operator () =
           let* run_id = get "run_id" text args |> request_error in
@@ -482,14 +477,14 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
             (match List.rev allowed, List.rev errors with
              | [ s ], _ -> Ok s
              | [], first_err :: _ -> Error first_err
-             | [], [] -> Error (Policy_rejected "caller is not authorized for this Keeper")
+             | [], [] -> Error (denied Keeper_access.Denied_access)
              | _ :: _ :: _, _ ->
                Error (Request_rejected "matching subscription is ambiguous across Keepers"))
         in
         (match effective_caller with
          | Keeper_access.Unresolved_turn
          | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
-           Error (Policy_rejected "caller is not authorized for this Keeper")
+           Error (denied Keeper_access.Denied_access)
          | Keeper_access.Caller (_ : Auth_gate.authenticated) ->
            select_for_human_or_operator ()
          | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
@@ -580,12 +575,12 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
                else Error (Request_rejected "Keeper saves may contain only the caller's subscriptions")
            | Keeper _ | Unauthenticated -> Error (Request_rejected "Authenticated subscription owner required"))
         | Runtime_account_access.No_keeper_access ->
-          Error (Policy_rejected "caller is not authorized for this Keeper")
+          Error (denied Keeper_access.Denied_access)
         | Runtime_account_access.Multi_account_zone _ ->
           let* () =
             match effective_caller with
             | Keeper_access.Unresolved_turn | Keeper_access.Slack_linked_person _ ->
-              Error (Policy_rejected "caller is not authorized for this Keeper")
+              Error (denied Keeper_access.Denied_access)
             | Keeper_access.Caller _
             | Keeper_access.Person_keeper_turn _
             | Keeper_access.Operator_keeper_turn ->
@@ -593,7 +588,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
                 Keeper_access.caller_lacks_own_keeper_pat
                   ~caller:effective_caller
                   ~scope:Keeper_access_scope.Private_mutate
-              then Error (Policy_rejected (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper))
+              then Error (denied Keeper_access.Denied_pat_lacks_own_keeper)
               else Ok ()
           in
           let save_with_diff () =
@@ -635,7 +630,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
           (match effective_caller with
            | Keeper_access.Unresolved_turn
            | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
-             Error (Policy_rejected "caller is not authorized for this Keeper")
+             Error (denied Keeper_access.Denied_access)
            | Keeper_access.Caller (_ : Auth_gate.authenticated) ->
              save_with_diff ()
            | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)

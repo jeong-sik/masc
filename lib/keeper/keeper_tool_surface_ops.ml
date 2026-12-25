@@ -1410,7 +1410,8 @@ let keeper_delegate_status_many_body
                , `Assoc
                    [ ( "error"
                      , `String Keeper_chat_public_error.(code Operation_forbidden) )
-                   ; "message", `String "caller is not authorized for this Keeper"
+                   ; ( "message"
+                     , `String (Keeper_access.denial_to_string Keeper_access.Denied_access) )
                    ; "target", `String keeper_name
                    ] )
              ]

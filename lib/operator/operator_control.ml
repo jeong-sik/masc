@@ -424,20 +424,13 @@ let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
                 let effective_caller =
                   Keeper_access.default_in_process_caller keeper_caller
                 in
-                (match
-                   Keeper_access.judge_named_keeper
-                     ~caller:effective_caller
-                     ~scope
-                     ~allow_unregistered_for_admin:false
-                     ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)
-                 with
-                 | Keeper_access.Allowed -> Ok ()
-                 | Keeper_access.Denied_access ->
-                   Error (Policy_rejected "caller is not authorized for this Keeper")
-                 | Keeper_access.Denied_pat_lacks_own_keeper ->
-                   Error
-                     (Policy_rejected
-                        (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)))
+                Keeper_access.judge_named_keeper
+                  ~caller:effective_caller
+                  ~scope
+                  ~allow_unregistered_for_admin:false
+                  ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)
+                |> Result.map_error (fun denial ->
+                  Policy_rejected (Keeper_access.denial_to_string denial))
             in
             let* () = remove_pending_confirm ctx.config confirm_token |> req in
             let sender_origin =

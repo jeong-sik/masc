@@ -36,24 +36,17 @@ let resolve_effective_keeper_caller ~access = function
         | Lane_addon_sources.Unauthenticated -> Keeper_access.Unresolved_turn)
      | Runtime_account_access.Multi_account_zone _
      | Runtime_account_access.No_keeper_access -> Keeper_access.Unresolved_turn)
+let denied denial = Lane_addon_operation.Policy_rejected (Keeper_access.denial_to_string denial)
 let judge_keeper_visibility ~caller ~scope ~keeper =
   match Keeper_id.Keeper_name.of_string keeper with
-  | Error _ -> Error (Lane_addon_operation.Policy_rejected "caller is not authorized for this Keeper")
+  | Error _ -> Error (denied Keeper_access.Denied_access)
   | Ok keeper_name ->
-    (match
-       Keeper_access.judge_named_keeper
-         ~caller
-         ~scope
-         ~allow_unregistered_for_admin:false
-         ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)
-     with
-     | Keeper_access.Allowed -> Ok ()
-     | Keeper_access.Denied_access ->
-         Error (Lane_addon_operation.Policy_rejected "caller is not authorized for this Keeper")
-     | Keeper_access.Denied_pat_lacks_own_keeper ->
-       Error
-         (Lane_addon_operation.Policy_rejected
-            (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)))
+    Keeper_access.judge_named_keeper
+      ~caller
+      ~scope
+      ~allow_unregistered_for_admin:false
+      ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)
+    |> Result.map_error denied
 let judge_operator_only_visibility ~access ~caller ~scope =
   match caller with
   (* An operator-owned Keeper retains its own Lane identity. Apply the
@@ -64,7 +57,7 @@ let judge_operator_only_visibility ~access ~caller ~scope =
   | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
   | Keeper_access.Unresolved_turn
   | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
-    Error (Lane_addon_operation.Policy_rejected "caller is not authorized for this Keeper")
+    Error (denied Keeper_access.Denied_access)
   | Keeper_access.Caller authenticated ->
     let operates =
       Keeper_access.is_admin_session authenticated
@@ -81,7 +74,7 @@ let judge_operator_only_visibility ~access ~caller ~scope =
          false)
     in
     if not operates
-    then Error (Lane_addon_operation.Policy_rejected "caller is not authorized for this Keeper")
+    then Error (denied Keeper_access.Denied_access)
     else (
       match scope with
       | Keeper_access_scope.Private_read -> Ok ()
@@ -91,15 +84,13 @@ let judge_operator_only_visibility ~access ~caller ~scope =
         if Keeper_access.pat_allows_keeper_mutation authenticated
         then Ok ()
         else
-          Error
-            (Lane_addon_operation.Policy_rejected
-               (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)))
+          Error (denied Keeper_access.Denied_pat_lacks_own_keeper))
 let require_visibility_for_caller ~access ~keeper_caller ~scope visibility =
   match Runtime_account_access.keeper_access_environment () with
   | Runtime_account_access.Test_operator_access ->
       Lane_addon_operation.request_result (require_read access visibility)
   | Runtime_account_access.No_keeper_access ->
-    Error (Lane_addon_operation.Policy_rejected "caller is not authorized for this Keeper")
+    Error (denied Keeper_access.Denied_access)
   | Runtime_account_access.Multi_account_zone _ ->
     (match visibility with
      | Shared -> Ok ()

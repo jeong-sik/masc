@@ -644,7 +644,7 @@ let authorize_keeper_memory_caller ~resource_label ~caller ~keeper_caller ~keepe
     else
       Error
         ( Mcp_error_code.Insufficient_scope
-        , resource_label ^ ": caller is not authorized for this Keeper" )
+        , resource_label ^ ": " ^ Keeper_access.denial_to_string Keeper_access.Denied_access )
 ;;
 
 (* The board reader a keeper-memory read acts as: the one Keeper named in the

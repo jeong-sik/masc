@@ -138,18 +138,11 @@ let read_keeper_sandbox ~(auth : authorized) ~keeper :
     Ok
       (Ks_invalid_name
          { ksm_keeper = keeper; ksm_message = "invalid keeper name" })
-  else if
-    not
-      (Keeper_access.check ~state ~caller:(Keeper_access.Caller auth.caller)
-         ~scope:Keeper_access_scope.Sandbox_or_stop ~keeper)
-  then
-    Error
-      (Gql_field_error.Forbidden "caller is not authorized for this Keeper")
-  else if not (Keeper_access.pat_allows_keeper_mutation auth.caller) then
-    Error
-      (Gql_field_error.Forbidden
-         (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper))
   else
+    let* () =
+      Graphql_keeper_access.permitted ~state ~caller:auth.caller
+        ~scope:Keeper_access_scope.Sandbox_or_stop keeper
+    in
     match Lazy.force auth.fleet with
     | Fleet_pending ->
         Ok

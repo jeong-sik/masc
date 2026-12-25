@@ -185,8 +185,6 @@ let passed_text = function
 ;;
 
 let stop_text : (string, no_record_error, Slots.no_wait_end) Slots.stop -> string = function
-  | Slots.Cli_rerouted { runtime_id; failure = _ } ->
-    runtime_id ^ ": the client rerouted the turn"
   | Slots.Http_unstartable { slot_id; reason } -> slot_id ^ ": " ^ reason
   | Slots.Http_stopped { slot_id; error } -> slot_id ^ ": " ^ flow_error_text error
   | Slots.Record_failed _ -> .

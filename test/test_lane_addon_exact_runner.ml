@@ -35,14 +35,13 @@ let package : Types.package =
 let user text = `Assoc [ "role", `String "user"; "text", `String text ]
 let assistant text = `Assoc [ "role", `String "assistant"; "text", `String text ]
 
-let request ?schema ?guard ?(messages = [user "Write one question about the ledger."]) id =
+let request ?schema ?(messages = [user "Write one question about the ledger."]) id =
   match
     Exact.request_of_json
       (`Assoc
          ([ "kind", `String "exact_output"; "request_id", `String id; "output", `String "author"
          ; "system", `String "You write quiz questions."
          ; "messages", `List messages ]
-          @ (match guard with None -> [] | Some value -> ["route_guard", value; "unconfigured", `String "refuse"])
           @ (match schema with None -> [] | Some schema -> ["schema",schema])))
   with
   | Ok request -> request
@@ -92,9 +91,9 @@ let publish_responses ?body_timeouts ~base_path targets =
   ignore (F.publish_registry ~lane_id ~slot_ids:(List.map (fun (target : F.target_fixture) -> target.id) targets)
     ~official_clients:[] snapshot : Runtime_exact_output_registry.t)
 
-let run_request ?(package=package) ?runner ?schema ?guard ?messages ~base_path ~store id =
+let run_request ?(package=package) ?runner ?schema ?messages ~base_path ~store id =
   let runner = Option.value runner ~default:(Server_lane_addon_exact.runner ~base_path) in
-  match Exact.run ~store ~declaration_id ~package ~runner (request ?schema ?guard ?messages id) with
+  match Exact.run ~store ~declaration_id ~package ~runner (request ?schema ?messages id) with
   | Ok attempt -> attempt
   | Error detail -> fail detail
 
@@ -613,90 +612,6 @@ let fixture_runtime runtime_id =
   match Runtime.get_runtime_by_id runtime_id with
   | Some runtime -> runtime
   | None -> failf "fixture runtime %s must exist" runtime_id
-
-let route_guard model ids =
-  `Assoc ["model", `String model; "slots", `List (List.map (fun id -> `String id) ids)]
-
-let test_admitted_model_and_order_are_bound_to_a_review () =
-  let model = "masc-exact-fixture-model-0" in
-  let guard = route_guard model ["one"] in
-  let checked = request ~guard "frozen" in
-  let wire = Exact.request_to_json checked in
-  (match Exact.request_of_json wire with
-   | Ok again -> check string "stable guard" (Exact.digest checked) (Exact.digest again)
-   | Error detail -> fail detail);
-  (match wire with
-   | `Assoc fields ->
-     List.iter (fun bad ->
-       let body = `Assoc (("route_guard", bad) :: List.remove_assoc "route_guard" fields) in
-       check bool "malformed guard rejected" true (Result.is_error (Exact.request_of_json body)))
-       [ `Null; `Assoc []; `Assoc ["model",`String " "]; `Assoc ["model",`String model;"slots",`Null];
-         route_guard "" ["one"]; route_guard model []; route_guard model ["one";"one"];
-         `Assoc ["model",`String model;"slots",`List [`String "one"];"extra",`Null] ]
-   | _ -> fail "expected request object");
-  with_case (fun ~sw ~net ~clock ~base_path ~store ->
-    let server = F.start_server ~sw ~net ~clock (F.Reply (F.openai_response question)) in
-    publish ~base_path [ { F.id = "one"; base_url = server.base_url } ];
-    List.iter (fun (id, guard) ->
-      match run_request ~base_path ~store ~guard id with
-      | Exact.Final (Exact.Not_allowed _) -> ()
-      | _ -> fail "stale route must not dispatch")
-      [ "wrong-model", route_guard "other" ["one"]; "wrong-seat", route_guard model ["two"];
-        "lost-fallback", route_guard model ["one";"two"] ];
-    check int "no requests for changed assignments" 0 (List.length (F.request_bodies server));
-    check bool "matching assignment" true (Option.is_some (answered_by (run_request ~base_path ~store ~guard "frozen")));
-    check bool "a new guard is not the retained answer" true
-      (run_request ~base_path ~store ~guard:(route_guard "other" ["one"]) "frozen" = Exact.Final Exact.Request_id_reused);
-    check int "only the pinned request ran" 1 (List.length (F.request_bodies server)))
-
-(* A model can be served by other accounts from one call to the next. The
-   guard names the model, so the request and its digest stay the same. *)
-let test_a_guard_without_slots_follows_the_accounts_of_its_model () =
-  let model = "masc-exact-fixture-model-0" in
-  let guard = `Assoc [ "model", `String model ] in
-  let checked = request ~guard "first" in
-  check bool "no slot is written" true
-    (Yojson.Safe.Util.member "route_guard" (Exact.request_to_json checked) = guard);
-  (match Exact.request_of_json (Exact.request_to_json checked) with
-   | Ok again -> check string "stable guard" (Exact.digest checked) (Exact.digest again)
-   | Error detail -> fail detail);
-  with_case (fun ~sw ~net ~clock ~base_path ~store ->
-    let server = F.start_server ~sw ~net ~clock (F.Reply (F.openai_response question)) in
-    let publish ids = publish ~base_path (List.map (fun id -> { F.id; base_url = server.base_url }) ids) in
-    let answering_slot id =
-      match answered_by (run_request ~base_path ~store ~guard id) with
-      | Some (_, slot, _) -> slot
-      | None -> failf "%s must be answered" id
-    in
-    publish [ "account" ];
-    check string "the only account answers" "account" (answering_slot "first");
-    publish [ "renamed" ];
-    check string "its successor answers" "renamed" (answering_slot "second");
-    check string "a retained answer keeps its slot" "account" (answering_slot "first");
-    check int "one call each" 2 (List.length (F.request_bodies server));
-    (* The fixture gives each target of a lane its own model. *)
-    publish [ "renamed"; "another-model" ];
-    (match run_request ~base_path ~store ~guard "third" with
-     | Exact.Final (Exact.Not_allowed _) -> ()
-     | _ -> fail "a lane with another model must be refused");
-    check int "nothing is sent to it" 2 (List.length (F.request_bodies server)))
-
-let test_cli_guard_is_checked_before_the_prompt () =
-  with_case (fun ~sw:_ ~net:_ ~clock:_ ~base_path ~store ->
-    let id = F.cli_primary_runtime in
-    publish ~base_path ~cli_slots:[id] [];
-    let called = ref 0 in
-    let cli_runner : Keeper_lane_cli_oneshot.runner = fun ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ ->
-      incr called; Ok (Yojson.Safe.to_string question) in
-    let runner = Server_lane_addon_exact.For_testing.runner ~base_path ~cli_runner in
-    let run model = run_request ~base_path ~store ~runner ~guard:(route_guard model [id]) in
-    (match run "different" "stale" with
-     | Exact.Final (Exact.Not_allowed _) -> ()
-     | _ -> fail "mismatched client must be refused");
-    check int "no attempt" 0 !called;
-    let model = (fixture_runtime id).model.api_name in
-    check bool "current model answers" true (Option.is_some (answered_by (run model "current")));
-    check int "one prompt" 1 !called)
 
 (* What the host retained for one request: "started" for a started call,
    otherwise the not-final reason it recorded. *)
@@ -1303,16 +1218,12 @@ let test_cli_picture_review () =
         Ok (Yojson.Safe.to_string question)
     in
     let runner = Server_lane_addon_exact.For_testing.runner_with_images ~base_path ~cli_runner in
-    let guard = route_guard (fixture_runtime id).model.api_name [id] in
     let pictures =
       [ "image/png", red_png; "image/gif", "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" ]
     in
     let messages = [picture_message pictures] in
-    let run ?(messages = messages) ?(guard = guard) key =
-      run_request ~base_path ~store ~runner ~messages ~guard key in
-    (match run ~guard:(route_guard "different" [id]) "stale-picture" with
-     | Exact.Final (Exact.Not_allowed _) -> ()
-     | _ -> fail "a stale image route must be refused");
+    let run ?(messages = messages) key =
+      run_request ~base_path ~store ~runner ~messages key in
     let answer () = match answered_by (run "client-reading") with
       | Some (value, slot, _) ->
         check string "chosen client" id slot;
@@ -1324,7 +1235,7 @@ let test_cli_picture_review () =
     check bool "a reversed pair cannot reuse the answer" true
       (run ~messages:[picture_message (List.rev pictures)] "client-reading"
        = Exact.Final Exact.Request_id_reused);
-    let receipt = receipt_of ~store (request ~messages ~guard "client-reading") in
+    let receipt = receipt_of ~store (request ~messages "client-reading") in
     check (option string) "client confirmed in receipt" (Some id)
       (Keeper_exact_walk_receipt.answered_slot receipt);
     match !seen with
@@ -1338,112 +1249,6 @@ let test_cli_picture_review () =
         (Keeper_lane_cli_oneshot.prompt_with_schema ~requirement ~prompt:"What moved?") prompt;
       check (list (pair string string)) "mime, bytes and order" pictures parts
     | calls -> failf "the retained question ran %d times" (List.length calls))
-
-let test_guarded_client_selection () =
-  with_case ~cli_config:picture_clients (fun ~sw:_ ~net:_ ~clock:_ ~base_path ~store ->
-    let id = F.cli_primary_runtime in
-    publish ~base_path ~cli_slots:[id] [];
-    let calls = ref 0 in
-    let run ~missing key =
-      let cli_runner ~images:_ ~on_refusal : Keeper_lane_cli_oneshot.runner =
-        fun ~runtime ~system_prompt:_ ~output_schema:_ ~prompt:_ ->
-          incr calls;
-          if missing then on_refusal runtime.id Fusion_official_client.Selection_unavailable;
-          Error (Fusion_official_client.Setup_failure "fixture")
-      in
-      let runner = Server_lane_addon_exact.For_testing.runner_with_selection ~base_path ~cli_runner in
-      let guard = route_guard (fixture_runtime id).model.api_name [id] in
-      run_request ~base_path ~store ~runner ~guard ~messages:[picture_message ["image/png", red_png]] key
-    in
-    let refused = Exact.Final (Exact.Call_final (Exact.Input_refused Exact.Guarded_model_unavailable)) in
-    check bool "client cannot select the frozen model" true (run ~missing:true "no-model" = refused);
-    check bool "refusal replays" true (run ~missing:true "no-model" = refused);
-    check int "unselectable model attempted once" 1 !calls;
-    match run ~missing:false "temporary-error" with
-    | Exact.Not_final _ -> ()
-    | Exact.Final _ -> fail "an ordinary setup failure must stay retryable")
-
-let test_rerouted_review_ends_without_resending () =
-  let cli_config = F.official_client_runtime_fixture ^ {|
-[providers.review_main]
-protocol = "codex-app-server"
-command = "/usr/bin/true"
-max-concurrent = 1
-[providers.review_peer]
-protocol = "codex-app-server"
-command = "/usr/bin/true"
-max-concurrent = 1
-[runtime.orders.review]
-steps = [{ service = "codex", model = "judge" }]
-[runtime.services.codex]
-accounts = ["review_main", "review_peer"]
-[runtime.services.codex.models.judge]
-max-context = 200000
-[runtime.services.codex.models.judge.capabilities]
-supports-image-input = true
-|} in
-  with_case ~cli_config (fun ~sw ~net:_ ~clock:_ ~base_path ~store ->
-    let first = "review_main.judge" in
-    let second = "review_peer.judge" in
-    let messages = [picture_message ["image/png", red_png]] in
-    let check_walk ?(late_answer=false) slots key =
-      publish ~base_path ~cli_slots:slots [];
-      let calls = ref [] in
-      let cli_runner ~images:_ ~on_refusal : Keeper_lane_cli_oneshot.runner =
-        fun ~runtime ~system_prompt:_ ~output_schema:_ ~prompt:_ ->
-          calls := runtime.id :: !calls;
-          if String.equal runtime.id first then (
-            on_refusal runtime.id Fusion_official_client.Turn_rerouted;
-            if late_answer then Ok (Yojson.Safe.to_string question)
-            else Error (Fusion_official_client.Codex_failure
-              (Runtime_codex_error.Protocol_error {stage="model/rerouted";detail="fixture"})))
-          else Ok (Yojson.Safe.to_string question)
-      in
-      let guard = route_guard (fixture_runtime first).model.api_name slots in
-      let runner = Server_lane_addon_exact.For_testing.runner_with_selection ~base_path ~cli_runner in
-      let run () = run_request ~base_path ~store ~runner ~guard ~messages key in
-      let final = Exact.Final (Exact.Call_final (Exact.Input_refused Exact.Guarded_turn_rerouted)) in
-      check bool "rerouting disqualifies the turn" true (run () = final);
-      check bool "the terminal refusal is retained" true (run () = final);
-      check (list string) "no fallback or replay" [first] !calls;
-      let receipt = receipt_of ~store (request ~messages ~guard key) in
-      check (option string) "the first slot received the prompt" (Some first)
-        (Keeper_exact_walk_receipt.last_dispatched_slot receipt);
-      check (option string) "no vote credited" None (Keeper_exact_walk_receipt.answered_slot receipt);
-      check (list (pair string string)) "no second slot in dispatch evidence"
-        ["Cli_rerouted", first] (receipt_steps receipt);
-      check bool "the original receipt attributes the reroute" true
-        (Keeper_exact_walk_receipt.rerouted receipt);
-      if List.mem second slots then (
-        let module Scheduler = Agent_core.Llm_provider.Slot_scheduler in
-        let seats id = match Exact_lane_slots.account_scheduler (fixture_runtime id) with
-          | Some seats -> seats
-          | None -> fail "fixture must publish both account limits" in
-        let busy = seats second in
-        let admission_class = Agent_core.Llm_provider.Admission_class.Standard in
-        let call = match runner ~before_dispatch:(fun _ -> Ok ()) ~after_failed_call:ignore
-          ~lane_key:lane_id ~schema ~size_refused:[] (request ~messages ~guard "busy-peer") with
-          | Ok call -> call
-          | Error _ -> fail "both clients must be admitted" in
-        let finished, resolve = Eio.Promise.create () in
-        calls := [];
-        Scheduler.with_permit ~admission_class busy (fun () ->
-          (* This injected runner has no I/O. Any wait for the second
-             connection would suspend the child before it resolves. *)
-          Eio.Fiber.fork ~sw (fun () ->
-            Eio.Promise.resolve resolve (call ~validate:(fun _ -> fail "a reroute cannot vote")));
-          let state = Scheduler.snapshot busy in
-          check int "second slot stays occupied" 1 state.active;
-          check int "the first refusal never queues on the second slot" 0 state.queue_length;
-          check int "original seat released" 0 (Scheduler.snapshot (seats first)).active;
-          check (list string) "only the original dispatch" [first] !calls;
-          match Eio.Promise.peek finished with
-          | Some { outcome = Exact.Call_ended (Exact.Input_refused Exact.Guarded_turn_rerouted); _ } -> ()
-          | _ -> fail "the refusal must be recorded before releasing the busy slot"))
-    in
-    check_walk [first] "rerouted-last";
-    check_walk [first;second] "rerouted-first";
-    check_walk ~late_answer:true [first;second] "rerouted-late-answer")
 
 let test_picture_review_uses_only_image_targets ~history () =
   with_case ~cli_config:picture_clients (fun ~sw ~net ~clock ~base_path ~store ->
@@ -1832,34 +1637,24 @@ let test_cli_stop_before_dispatch_receipt () =
        (Result.is_error (Receipt.of_json (with_steps (List.filteri (fun i _ -> i<>1))))))
 
 let get = function Ok value -> value | Error detail -> fail detail
-let test_terminal_cli_dispatch_receipt () =
+let test_a_failed_client_stays_the_last_dispatch () =
   let module Receipt = Keeper_exact_walk_receipt in
   let module Walk = Exact_lane_walk in
   let id = "first" in
-  let slot = cli_slot id in
-  let fail_on runtime_id = Keeper_lane_cli_oneshot.Execution_failed
-    {runtime_id;cause=Fusion_official_client.Codex_failure
-      (Runtime_codex_error.Protocol_error {stage="turn";detail="fixture"})} in
-  let failed = Walk.Failed {slot;failure=Exact_lane_slots.Cli_failed
-    {runtime_id=id;failure=fail_on id}} in
-  let old declared walk =
-    let receipt = get (synthetic_receipt ~declared walk) in
-    let json = Receipt.to_json receipt in
+  let failed = Walk.Failed {slot=cli_slot id;failure=Exact_lane_slots.Cli_failed
+    {runtime_id=id;failure=Keeper_lane_cli_oneshot.Execution_failed
+      {runtime_id=id;cause=Fusion_official_client.Codex_failure
+        (Runtime_codex_error.Protocol_error {stage="turn";detail="fixture"})}}} in
+  let names_it declared walk =
+    let json = Receipt.to_json (get (synthetic_receipt ~declared walk)) in
     let decoded = get (Receipt.of_json json) in
-    check bool "a different stop does not imply a reroute" false (Receipt.rerouted decoded);
-    check bool "prior dispatched failure is preserved" true (Yojson.Safe.equal json (Receipt.to_json decoded));
-    check (option string) "a prior attempt still names its last dispatch"
+    check bool "the dispatched failure survives its encoding" true (Yojson.Safe.equal json (Receipt.to_json decoded));
+    check (option string) "the attempt still names its last dispatch"
       (Some id) (Receipt.last_dispatched_slot decoded)
   in
-  old [id] (Walk.Exhausted {passed=[failed];standing=Walk.Not_every_slot_resting});
-  old [id;"peer"] (Walk.Stopped {slot=cli_slot "peer";passed=[Walk.Ruled_out failed];
-    stop=Exact_lane_slots.Record_failed "unavailable"});
-  let stop failure = synthetic_receipt ~declared:[id;"peer"]
-    (Walk.Stopped {slot;passed=[];stop=Exact_lane_slots.Cli_rerouted {runtime_id=id;failure}}) in
-  check bool "a stop must identify the client that received the turn" true
-    (Result.is_error (stop (fail_on "peer")));
-  check bool "a client that never ran cannot report a reroute" true
-    (Result.is_error (stop (Keeper_lane_cli_oneshot.Unknown_runtime {runtime_id=id})))
+  names_it [id] (Walk.Exhausted {passed=[failed];standing=Walk.Not_every_slot_resting});
+  names_it [id;"peer"] (Walk.Stopped {slot=cli_slot "peer";passed=[Walk.Ruled_out failed];
+    stop=Exact_lane_slots.Record_failed "unavailable"})
 
 let test_original_mixed_failure_proof () =
   with_case (fun ~sw ~net ~clock ~base_path ~store ->
@@ -1934,11 +1729,7 @@ let test_original_undispatched_cli_visit_order () =
 let () =
   run "lane add-on exact runner"
     [ ( "runner"
-      , [ test_case "a review binds the model and admitted ordered seats" `Quick test_admitted_model_and_order_are_bound_to_a_review
-        ; test_case "a guard without slots follows the accounts of its model" `Quick
-            test_a_guard_without_slots_follows_the_accounts_of_its_model
-        ; test_case "the official client sees only its pinned prompt" `Quick test_cli_guard_is_checked_before_the_prompt
-        ; test_case "undispatched CLI failures preserve actual order" `Quick test_original_undispatched_cli_visit_order
+      , [ test_case "undispatched CLI failures preserve actual order" `Quick test_original_undispatched_cli_visit_order
         ; test_case "actual mixed failure proof survives Store reopen" `Quick test_original_mixed_failure_proof
         ; test_case "actual CLI success retains prior failure" `Quick test_original_cli_prior_failure_proof
         ; test_case "a queued HTTP flow asks its guard after the permit wait" `Quick
@@ -1947,8 +1738,8 @@ let () =
             (test_a_queued_http_flow_asks_its_guard_after_the_permit_wait ~refuse:true)
         ; test_case "a refused CLI dispatch never advances" `Quick test_a_refused_cli_dispatch_never_advances
         ; test_case "a CLI stop before dispatch leaves the stopped slot without a step" `Quick test_cli_stop_before_dispatch_receipt
-        ; test_case "a CLI reroute requires the dispatch and preserves prior receipts" `Quick
-            test_terminal_cli_dispatch_receipt
+        ; test_case "a client that failed after its dispatch stays the last dispatched slot" `Quick
+            test_a_failed_client_stays_the_last_dispatch
         ; test_case "an answer that matches the schema is answered" `Quick test_an_answer_that_matches_the_schema_is_answered
         ; test_case "original response observations follow each visit" `Quick test_original_response_observations_are_bound_to_each_visit
         ; test_case "original Responses parse failure keeps wire status" `Quick test_original_responses_parse_failure_keeps_wire_status
@@ -2007,10 +1798,6 @@ let () =
         ; test_case "HTTP preserves conversation roles" `Quick test_http_preserves_conversation_roles
         ; test_case "one picture turn reaches the pinned client intact and replays once" `Quick
             test_cli_picture_review
-        ; test_case "guarded model selection failure is distinct from a transient error" `Quick
-            test_guarded_client_selection
-        ; test_case "a rerouted vote never reaches a second slot or replays" `Quick
-            test_rerouted_review_ends_without_resending
         ; test_case "successive user turns with pictures keep their separate positions" `Quick
             (test_picture_review_uses_only_image_targets ~history:[user "Check the next pair."])
         ; test_case "picture evidence stays with the request through reconfiguration and replay" `Quick

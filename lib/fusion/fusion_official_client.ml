@@ -157,10 +157,6 @@ type media_output =
   ; data_bytes : string
   }
 
-type model_refusal = Runtime_codex_app_server.model_refusal =
-  | Selection_unavailable
-  | Turn_rerouted
-
 type response =
   { text : string
   ; model : string
@@ -374,7 +370,7 @@ let acp_standing_of_error ~now :
   | Runtime_acp_error.Message_over_client_limit _ -> None
 ;;
 
-let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?model_guard
+let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool)
     ~caller ~images ~base_dir ~(runtime : Runtime_instance.t) ~system_prompt ?timeout_s ?output_schema ~prompt () =
   let open Result.Syntax in
   (* The Codex and Claude adapters take the system prompt as an option and
@@ -684,7 +680,6 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?mode
     @@ fun () ->
     (match Runtime_codex_app_server.run_turn
        ~on_protocol_result:codex_result
-       ?on_model_refusal:model_guard
        ~thread:Runtime_codex_config.Ephemeral
        ~on_context_submission:(function
          | Runtime_codex_wire.Turn_start -> turn_written := true
@@ -726,7 +721,6 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?mode
     let observe_acp_failure err =
       let now = Time_compat.now () in
       Option.iter (observe_at ~now) (acp_standing_of_error ~now err) in
-    let model_guard = Option.map (fun notify () -> notify Selection_unavailable) model_guard in
     let acp_failed err =
       observe_acp_failure err;
       Error (Acp_failure err)
@@ -839,48 +833,14 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?mode
                      ?system_prompt_append
                      ~mode
                      ~model:execution.model
-                     ~require_model:(Option.is_some model_guard)
-                     ?on_model_unavailable:model_guard
                      ?effort:execution.effort
                      ()
                  with
                  | Error err -> acp_failed err
                  | Ok session ->
-                   let observed = Atomic.make session in
-                   let keep = Runtime_acp_session.keeps_named_model
-                       ~driver:execution.driver ~model:execution.model in
-                   let changed = Atomic.make false in
-                   let on_event = Option.map (fun _ event ->
-                     let before = Atomic.get observed in
-                     let after = Runtime_acp_session.session_after_event
-                         ~driver:execution.driver before event in
-                     if before != after then (
-                       if not (keep after) then Atomic.set changed true;
-                       Atomic.set observed after))
-                     model_guard
-                   in
-                   let unavailable notify =
-                     notify ();
-                     acp_failed (Runtime_acp_error.Protocol_error {
-                       stage = "session/model";
-                       detail = "the session did not keep the selected model" })
-                   in
-                   let* () = match model_guard with
-                     | Some notify when not (keep session) -> unavailable notify
-                     | None | Some _ -> Ok ()
-                   in
-                   (* The active observer is registered before the client
-                      can acquire its writer. Honor a change during that wait. *)
-                   let before_send = Option.map (fun notify () ->
-                     if Atomic.get changed then (
-                       notify ();
-                       Error "the session changed its selection before the prompt")
-                     else Ok ()) model_guard in
                    (match
                       Runtime_acp_client.prompt
                         client
-                        ?before_send
-                        ?on_event
                         ~session_id:session.session_id
                         ~blocks
                         ~permission_policy:host.permission_policy
@@ -900,15 +860,11 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?mode
                              client
                              ~session_id:session.session_id
                            : (unit, Runtime_acp_error.error) result);
-                      let* observed_model =
-                        match model_guard with
-                        | Some notify when Atomic.get changed -> unavailable notify
-                        | Some _ -> Ok (Runtime_acp_driver.model_selection_to_string execution.model)
-                        | None ->
-                          match session.current_model_id with
-                          | Some m when String.trim m <> "" -> Ok m
-                          | Some _ | None ->
-                            Ok (Runtime_acp_driver.model_selection_to_string execution.model)
+                      let observed_model =
+                        match session.current_model_id with
+                        | Some m when String.trim m <> "" -> m
+                        | Some _ | None ->
+                          Runtime_acp_driver.model_selection_to_string execution.model
                       in
                       (* The panel answer is the last message; what the host said
                          before a tool call is not part of it. *)

@@ -31,20 +31,6 @@ type rpc_response =
   | Rpc_err of int * string * Yojson.Safe.t option
   | Rpc_closed of string
 
-(* A refresh received with session/new contributes to the initial menu.
-   Once the caller takes it, selection RPCs handle deliberate changes.
-   Between them an unexpected switch must prevent a prompt. *)
-type selection_phase =
-  | Initial_menu of Runtime_acp_protocol.session_info * (string * string option) option
-  | Awaiting_prompt
-  | Selection_changed
-
-type selection_watch =
-  { advance : selection_phase -> Runtime_acp_protocol.config_option list -> selection_phase
-  ; mutable phase : selection_phase
-  ; refuse : unit -> unit
-  }
-
 (* Where a host that reports no token counts over ACP writes them, resolved
    once from the environment the host was started with. *)
 type usage_journal =
@@ -101,7 +87,6 @@ type t =
   ; state_mutex : Stdlib.Mutex.t
   ; mutable next_id : int
   ; pending : (int, rpc_response Eio.Promise.u * (Yojson.Safe.t -> unit) option) Hashtbl.t
-  ; selection_watches : (string, selection_watch) Hashtbl.t
   ; mutable active_turn : active_turn_hooks option
   ; session_observers : (string, Runtime_acp_protocol.stream_event -> unit) Hashtbl.t
   ; session_context : (string, session_context) Hashtbl.t
@@ -602,13 +587,9 @@ let dispatch_incoming_message t msg =
        | None )
      , (Some _ | None) -> ());
     (match event_opt with
-     | Some (Runtime_acp_protocol.Config_options_updated opts) ->
-       with_state_lock t (fun () ->
-         if matches_observer || matches_active then t.cached_config_options <- opts
-         else
-           match Option.bind req_session_id (Hashtbl.find_opt t.selection_watches) with
-           | Some watch -> watch.phase <- watch.advance watch.phase opts
-           | None -> ())
+     | Some (Runtime_acp_protocol.Config_options_updated opts)
+       when matches_observer || matches_active ->
+       with_state_lock t (fun () -> t.cached_config_options <- opts)
      | Some
          ( Runtime_acp_protocol.Text_delta _
          | Runtime_acp_protocol.Thought_delta _
@@ -616,7 +597,8 @@ let dispatch_incoming_message t msg =
          | Runtime_acp_protocol.Tool_call_started _
          | Runtime_acp_protocol.Tool_call_updated _
          | Runtime_acp_protocol.Usage_updated _
-         | Runtime_acp_protocol.Mode_updated _ )
+         | Runtime_acp_protocol.Mode_updated _
+         | Runtime_acp_protocol.Config_options_updated _ )
      | None -> ());
     (match session_observer, event_opt with
      | Some obs_fn, Some event -> tell_listener obs_fn event

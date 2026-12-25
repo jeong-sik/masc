@@ -360,7 +360,7 @@ let test_acp_session_owns_its_context () =
   let module Session = Keeper_acp_session in
   let info session_id replayed_context_used : Runtime_acp_protocol.session_info =
     { session_id; replayed_context_used; current_mode_id = None; available_modes = []
-    ; current_model_id = None; reported_model_id = None; reported_effort = None
+    ; current_model_id = None; reported_model_id = None
     ; available_models = []; config_options = []
     ; antigravity_tier = None; replayed_context_size = None }
   in

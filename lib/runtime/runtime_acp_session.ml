@@ -60,7 +60,6 @@ let session_close_timeout_s = 1.5
 let close_session t ~session_id =
   let timeout_s = session_close_timeout_s in
   Runtime_acp_connection.with_state_lock t (fun () ->
-    Hashtbl.remove t.Runtime_acp_connection.selection_watches session_id;
     Hashtbl.remove t.Runtime_acp_connection.session_context session_id);
   let method_name = "session/close" in
   let params = `Assoc [ "sessionId", `String session_id ] in
@@ -274,64 +273,15 @@ let model_report ~driver options =
   Option.map option_model (find_model_option ~driver options)
 ;;
 
-(* A partial refresh can retire a model option without withdrawing the
-   selection. Retain only the observed ID and value, never its old menu. *)
-let model_choice ~driver ?previous options =
-  match find_model_option ~driver options with
-  | Some option -> Some (option.Runtime_acp_protocol.id, option_model option)
-  | None -> previous
-;;
-
-(* An ACP host can report the family and the effort separately, in either
-   order. Track the value without restoring expired options to the menu. *)
-let effort_report ~driver options =
-  match (profile_of_driver driver).effort_channel with
-  | Effort_at_start -> None
-  | Effort_in_session { config_id } ->
-    Option.map (fun (opt : Runtime_acp_protocol.config_option) -> String.trim opt.Runtime_acp_protocol.current_value)
-      (find_effort_option options config_id)
-;;
-
 let session_after_event ~driver (info : Runtime_acp_protocol.session_info) = function
   | Runtime_acp_protocol.Mode_updated id -> { info with Runtime_acp_protocol.current_mode_id = Some id }
   | Runtime_acp_protocol.Config_options_updated config_options ->
-    let reported_effort = match effort_report ~driver config_options with
-      | Some _ as value -> value
-      | None -> info.Runtime_acp_protocol.reported_effort
-    in
-    let info = { info with Runtime_acp_protocol.config_options; reported_effort } in
     (match model_report ~driver config_options with
-     | None -> info
+     | None -> { info with Runtime_acp_protocol.config_options }
      | Some model ->
-       { info with Runtime_acp_protocol.current_model_id = model; reported_model_id = model })
+       { info with Runtime_acp_protocol.config_options; current_model_id = model; reported_model_id = model })
   | Runtime_acp_protocol.Text_delta _ | Runtime_acp_protocol.Thought_delta _ | Runtime_acp_protocol.Media_output _ | Runtime_acp_protocol.Tool_call_started _
   | Runtime_acp_protocol.Tool_call_updated _ | Runtime_acp_protocol.Usage_updated _ -> info
-;;
-
-(* Antigravity exposes a full ID in models and can use a base name and
-   separate thought level in configOptions. A different explicit
-   level must never count for the requested one. *)
-let model_components ~driver expected =
-  match driver, String.rindex_opt expected '-' with
-  | Runtime_acp_driver.Antigravity, Some i when i > 0 ->
-    let suffix = String.sub expected (i + 1) (String.length expected - i - 1) in
-    Option.map (fun level -> String.sub expected 0 i, level)
-      (effort_of_driver_string ~driver suffix)
-  | (Runtime_acp_driver.Antigravity | Runtime_acp_driver.Kimi_code | Runtime_acp_driver.Mistral_vibe | Runtime_acp_driver.Muse_code | Runtime_acp_driver.Grok_build), (Some _ | None) ->
-    None
-;;
-
-let names_model ~driver ~available_models expected value =
-  String.equal expected value ||
-  Option.fold ~none:false ~some:(fun (short, _) ->
-    String.equal short value && List.mem expected available_models)
-    (model_components ~driver expected)
-;;
-
-let agrees_with_model_effort ~driver expected value =
-  match model_components ~driver expected with
-  | None -> true
-  | Some (_, level) -> effort_of_driver_string ~driver value = Some level
 ;;
 
 let initial_session ~driver ?replayed_model (info : Runtime_acp_protocol.session_info) =
@@ -339,70 +289,14 @@ let initial_session ~driver ?replayed_model (info : Runtime_acp_protocol.session
     | Some _ -> info.Runtime_acp_protocol.reported_model_id
     | None ->
       Option.value (model_report ~driver info.Runtime_acp_protocol.config_options) ~default:replayed_model in
-  { info with Runtime_acp_protocol.current_model_id = model; reported_model_id = model
-            ; reported_effort = effort_report ~driver info.Runtime_acp_protocol.config_options }
-;;
-
-let watch_until_prompt t ~expected ~refuse result =
-  match Runtime_acp_session_update.parse_session_info result with
-  | Error _ -> () (* The RPC decoder reports the malformed response. *)
-  | Ok info ->
-    let driver = t.Runtime_acp_connection.driver in
-    let available_models = info.Runtime_acp_protocol.available_models in
-    let accepts options =
-      let model_ok = match model_report ~driver options with
-        | None -> true
-        | Some None -> false
-        | Some (Some id) -> names_model ~driver ~available_models expected id
-      in
-      model_ok && Option.fold ~none:true ~some:(agrees_with_model_effort ~driver expected)
-        (effort_report ~driver options)
-    in
-    let advance phase options =
-      match phase with
-      | Runtime_acp_connection.Initial_menu (state, previous) ->
-        let state = session_after_event ~driver state (Runtime_acp_protocol.Config_options_updated options) in
-        Runtime_acp_connection.Initial_menu (state, model_choice ~driver ?previous options)
-      | Runtime_acp_connection.Awaiting_prompt -> if accepts options then Runtime_acp_connection.Awaiting_prompt else Runtime_acp_connection.Selection_changed
-      | Runtime_acp_connection.Selection_changed -> Runtime_acp_connection.Selection_changed
-    in
-    let phase = Runtime_acp_connection.Initial_menu (initial_session ~driver info, model_choice ~driver info.Runtime_acp_protocol.config_options) in
-    Runtime_acp_connection.with_state_lock t (fun () ->
-      Hashtbl.replace t.Runtime_acp_connection.selection_watches info.Runtime_acp_protocol.session_id { Runtime_acp_connection.advance; phase; refuse })
-;;
-
-let keeps_named_model ~driver ~model (info : Runtime_acp_protocol.session_info) =
-  match model with
-  | Runtime_acp_driver.Keep_cli_default -> false
-  | Runtime_acp_driver.Explicit_model expected ->
-    let matches = names_model ~driver ~available_models:info.Runtime_acp_protocol.available_models expected in
-    (* session/new can report both currentModelId and a model config
-       option. They must agree. After a set_model acknowledgement without
-       a report the old menu is retained with its values cleared. *)
-    let menu_matches = match model_report ~driver info.Runtime_acp_protocol.config_options with
-      | None -> true
-      | Some (Some value) -> matches value
-      | Some None -> Option.is_none info.Runtime_acp_protocol.reported_model_id
-    in
-    let effort_matches =
-      match model_components ~driver expected, (profile_of_driver driver).effort_channel with
-      | Some _, Effort_in_session { config_id } ->
-        let agrees = agrees_with_model_effort ~driver expected in
-        let current = Option.bind (find_effort_option info.Runtime_acp_protocol.config_options config_id) option_model in
-        Option.fold ~none:true ~some:agrees current
-        && Option.fold ~none:true ~some:agrees info.Runtime_acp_protocol.reported_effort
-      | None, (Effort_at_start | Effort_in_session _) | Some _, Effort_at_start -> true
-    in
-    Option.fold ~none:false ~some:matches info.Runtime_acp_protocol.current_model_id &&
-    Option.fold ~none:true ~some:matches info.Runtime_acp_protocol.reported_model_id &&
-    menu_matches && effort_matches
+  { info with Runtime_acp_protocol.current_model_id = model; reported_model_id = model }
 ;;
 
 (* Keep the latest option list for the next request, and independently
    track the last actual report of the model. Some drivers follow a model
    notification with only the effort options. An explicitly blank model
    clears the observation. The reply, if present, follows the notifications. *)
-let observe_options_during ?required_choice ?(on_model_unavailable = Fun.id) t (info : Runtime_acp_protocol.session_info) f =
+let observe_options_during ?required_choice t (info : Runtime_acp_protocol.session_info) f =
   (* An option can disappear between mode selection and the effort reply.
      Preserve its last explicit setting separately from the current menu.
      When checking a named option, only that ID can resolve the choice. *)
@@ -432,7 +326,6 @@ let observe_options_during ?required_choice ?(on_model_unavailable = Fun.id) t (
   let latest, choice = Atomic.get observed in
   match required_choice, choice with
   | Some (_, expected), Some (_, actual) when actual <> Some expected ->
-    on_model_unavailable ();
     Error (Runtime_acp_error.Protocol_error
       { stage = "session/set_config_option"
       ; detail = "the session did not keep the requested model option" })
@@ -441,17 +334,15 @@ let observe_options_during ?required_choice ?(on_model_unavailable = Fun.id) t (
 
 let apply_session_options
       ?(require_model = false)
-      ?on_model_unavailable
-      ?opening_choice
       t
       (info : Runtime_acp_protocol.session_info)
       ~mode
       ~(model : Runtime_acp_driver.model_selection option)
       ~(effort : (string * Llm_provider.Reasoning_effort.t) option)
   =
-  let guarded = require_model && Option.is_some on_model_unavailable in
-  let on_model_unavailable = Option.value on_model_unavailable ~default:Fun.id in
-  let initial_choice = model_choice ~driver:t.Runtime_acp_connection.driver ?previous:opening_choice info.Runtime_acp_protocol.config_options in
+  let initial_choice =
+    Option.map (fun (option : Runtime_acp_protocol.config_option) -> option.Runtime_acp_protocol.id, option_model option)
+      (find_model_option ~driver:t.Runtime_acp_connection.driver info.Runtime_acp_protocol.config_options) in
   let* info, active_choice =
     match Option.map String.trim mode with
     | None | Some "" -> Ok (info, initial_choice)
@@ -484,11 +375,9 @@ let apply_session_options
   let select_model ?option_id id send =
     (* The requested protocol ID may include effort while the host reports
        a shorter alias. Only a new snapshot can attest to the new identity. *)
-    let selected =
-      { info with Runtime_acp_protocol.current_model_id = Some id; reported_model_id = None; reported_effort = None }
-    in
+    let selected = { info with Runtime_acp_protocol.current_model_id = Some id; reported_model_id = None } in
     let required_choice = Option.bind option_id (fun key -> require_choice key id) in
-    let* update, _ = observe_options_during ?required_choice ~on_model_unavailable t selected send in
+    let* update, _ = observe_options_during ?required_choice t selected send in
     let next = match update, option_id with
       | None, _ -> { selected with Runtime_acp_protocol.config_options = option_menu info.Runtime_acp_protocol.config_options }
       | Some state, Some _ -> state
@@ -502,13 +391,12 @@ let apply_session_options
   let* selected, required_choice =
     let unchanged = Ok (info, None) in
     let unavailable requested =
-      if require_model then (
-        on_model_unavailable ();
+      if require_model then
         Error
           (Runtime_acp_error.Protocol_error
              { stage = "session/set_model"
              ; detail = Printf.sprintf "cannot select requested ACP model %S for %s"
-                 requested (driver_to_string t.Runtime_acp_connection.driver) }))
+                 requested (driver_to_string t.Runtime_acp_connection.driver) })
       else unchanged
     in
     match model with
@@ -516,12 +404,6 @@ let apply_session_options
     | Some (Runtime_acp_driver.Explicit_model m) when info.Runtime_acp_protocol.current_model_id = Some m ->
       (match active_choice with
        | Some (id, Some value) when String.equal m value -> Ok (info, require_choice id m)
-       (* A mode switch may send only effort settings. The model entry
-          from session/new still describes the active choice. *)
-       | Some (_, value) when guarded &&
-           not (Option.fold ~none:false
-             ~some:(names_model ~driver:t.Runtime_acp_connection.driver ~available_models:info.Runtime_acp_protocol.available_models m) value) ->
-         unavailable m
        | Some _ | None -> unchanged)
     | Some (Runtime_acp_driver.Explicit_model m) when List.mem m info.Runtime_acp_protocol.available_models ->
       select_model m (fun _ -> set_model t ~session_id:info.Runtime_acp_protocol.session_id ~model_id:m)
@@ -556,19 +438,9 @@ let apply_session_options
        | Some option ->
          (match resolve_effort_option_value ~driver:t.Runtime_acp_connection.driver ~requested ~option with
           | None -> Ok selected
-          | Some value when guarded && (match model with
-              | Some (Runtime_acp_driver.Explicit_model expected) ->
-                not (agrees_with_model_effort ~driver:t.Runtime_acp_connection.driver expected value)
-              | Some Runtime_acp_driver.Keep_cli_default | None -> false) ->
-            (* A host may acknowledge the selection without reporting its
-               value. Do not ask it to lower a pinned effort in the first place. *)
-            on_model_unavailable ();
-            Error (Runtime_acp_error.Protocol_error { stage = "session/set_config_option"
-                                  ; detail = "the offered effort differs from the named model" })
           | Some value ->
             let* update, _ =
-              observe_options_during ?required_choice ~on_model_unavailable t
-                { selected with Runtime_acp_protocol.reported_effort = None }
+              observe_options_during ?required_choice t selected
                 (send_option ~config_id:option.Runtime_acp_protocol.id ~value)
             in
             match update with
@@ -577,7 +449,7 @@ let apply_session_options
               let config_options = List.map (fun (item : Runtime_acp_protocol.config_option) ->
                   if String.equal item.Runtime_acp_protocol.id option.Runtime_acp_protocol.id then { item with Runtime_acp_protocol.current_value = value }
                   else item) options in
-              Ok { selected with config_options; Runtime_acp_protocol.reported_effort = None }))
+              Ok { selected with config_options }))
   in
   Runtime_acp_connection.with_state_lock t (fun () -> t.Runtime_acp_connection.cached_config_options <- session.Runtime_acp_protocol.config_options);
   Ok session
@@ -640,7 +512,6 @@ let new_session
       ?mode
       ?model
       ?(require_model = false)
-      ?on_model_unavailable
       ?effort
       ()
   =
@@ -668,35 +539,16 @@ let new_session
        @ extra_dir_fields
        @ meta_fields)
   in
-  let on_result = match require_model, model, on_model_unavailable with
-    | true, Some (Runtime_acp_driver.Explicit_model expected), Some refuse ->
-      Some (watch_until_prompt t ~expected ~refuse)
-    | false, _, _ | true, (None | Some Runtime_acp_driver.Keep_cli_default), _
-    | true, Some (Runtime_acp_driver.Explicit_model _), None -> None
-  in
   let* info =
     Runtime_acp_connection.rpc_call_decoded
       ?before_send
-      ?on_result
       t
       ~method_name:"session/new"
       ~params
         ~decoder:{ Runtime_acp_protocol.decode = Runtime_acp_session_update.parse_session_info }
   in
-  let opened, opening_choice = Runtime_acp_connection.with_state_lock t (fun () ->
-    match Hashtbl.find_opt t.Runtime_acp_connection.selection_watches info.Runtime_acp_protocol.session_id with
-    | Some ({ Runtime_acp_connection.phase = Runtime_acp_connection.Initial_menu (state, choice); _ } as watch) ->
-      watch.Runtime_acp_connection.phase <- Runtime_acp_connection.Awaiting_prompt;
-      state, choice
-    | None | Some { Runtime_acp_connection.phase = Runtime_acp_connection.Awaiting_prompt | Runtime_acp_connection.Selection_changed; _ } ->
-      initial_session ~driver:t.Runtime_acp_connection.driver info, None) in
-  let merged = session_catalog t opened in
-  match apply_session_options ~require_model ?on_model_unavailable ?opening_choice
-          t merged ~mode ~model ~effort with
-  | Ok _ as ok -> ok
-  | Error _ as error ->
-    Runtime_acp_connection.with_state_lock t (fun () -> Hashtbl.remove t.Runtime_acp_connection.selection_watches info.Runtime_acp_protocol.session_id);
-    error
+  let merged = session_catalog t (initial_session ~driver:t.Runtime_acp_connection.driver info) in
+  apply_session_options ~require_model t merged ~mode ~model ~effort
 ;;
 
 (* What a Muse session holds after a model request, as the provider counted

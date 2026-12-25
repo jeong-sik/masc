@@ -63,11 +63,6 @@ let channel_of_string_opt s =
        | "internal" -> Internal
        | other -> External other)
 
-let channel_of_string s =
-  match channel_of_string_opt s with
-  | Some channel -> channel
-  | None -> External "unknown"
-
 let string_of_channel = function
   | Api -> "api"
   | Internal -> "internal"
@@ -78,40 +73,6 @@ let channel_to_yojson = function
   | Internal -> `String "Internal"
   | External s ->
       `List [ `String "External"; `String (normalize_channel_label s) ]
-
-let channel_of_yojson = function
-  | `String "Api" | `String "api" -> Ok Api
-  | `String "Internal" | `String "internal" -> Ok Internal
-  | `String "Telegram" | `String "telegram" ->
-      Ok (External "telegram")
-  | `String "Discord" | `String "discord" ->
-      Ok (External "discord")
-  | `String "Slack" | `String "slack" -> Ok (External "slack")
-  | `String "Signal" | `String "signal" -> Ok (External "signal")
-  | `String "Webchat" | `String "webchat" ->
-      Ok (External "webchat")
-  | `String s ->
-      (match channel_of_string_opt s with
-       | Some channel -> Ok channel
-       | None -> Error "blank channel")
-  | `List [ `String "External"; `String s ] ->
-      Ok (External (normalize_channel_label s))
-  | `List [ `String "Unknown"; `String s ] ->
-      Ok (External (normalize_channel_label s))
-  | other ->
-      (* Accepted contract is one of:
-         - bare [`String "api" | "internal" | "telegram" | ... | "<freeform>"]
-         - tagged 2-tuple [`List [`String "External"|"Unknown"; `String _]]
-         Non-conforming inputs now name the kind we actually saw, so
-         operators chasing a misshapen [channel] field can tell a
-         wrong-type bug ([`Int] / [`Null]) apart from a wrong-shape
-         tagged variant ([`List] of wrong length / wrong leading tag)
-         by reading the kind alone — without re-dumping the payload. *)
-      Error
-        (Printf.sprintf
-           "channel_of_yojson: expected JSON string (e.g. \"api\" / \"telegram\") \
-            or 2-element tagged list [\"External\"|\"Unknown\"; <label>], got %s"
-           (Json_util.kind_name other))
 
 (** Provenance of [agent_name]: whether the caller supplied it or the
     system minted a fallback.

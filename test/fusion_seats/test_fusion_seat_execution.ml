@@ -32,7 +32,6 @@ let answered text : T.judge_synthesis =
 let usage : T.usage = {input_tokens=3;output_tokens=2}
 let panel_text : T.panel_outcome -> string = function Answered row -> row.answer | Failed row -> "failed:" ^ row.failed_model
 let computed = function O.Computed evidence -> evidence | O.Compute_denied why -> fail (T.deny_reason_label why)
-let reloaded graph = G.to_yojson graph |> Yojson.Safe.to_string |> Yojson.Safe.from_string |> G.of_yojson |> ok
 
 let only from graph = List.filter (fun (c:G.cable) ->
   not (G.equal_node c.target (judge first)) || G.equal_node c.source (panel from)) graph
@@ -58,12 +57,7 @@ let strict_graph () =
   check bool "disabled before effects" true
     (G.validate ~policy:{policy with enabled=false} ~preset:"review" graph = Error (G.Policy_denied T.Disabled));
   check bool "unknown preset is explicit" true
-    (G.validate ~policy ~preset:"missing" graph = Error (G.Policy_denied (T.Preset_unknown "missing")));
-  check bool "empty and missing are distinct" true (Result.is_error (G.of_yojson (`Assoc [])));
-  check bool "ambiguous saved source is refused" true
-    (Result.is_error (G.of_yojson (`Assoc ["cables",`List [`Assoc ["source",G.node_to_yojson G.Input;
-      "source",G.node_to_yojson (panel "A");"target",G.node_to_yojson G.Output]]])));
-  check bool "wire round trip" true (reloaded graph=graph)
+    (G.validate ~policy ~preset:"missing" graph = Error (G.Policy_denied (T.Preset_unknown "missing")))
 
 type judge_call = {question:string;route:string;panels:string list;priors:(string*string) list}
 
@@ -104,7 +98,7 @@ let with_provider ?(meet=ignore) run =
   Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
     let net = Eio.Stdenv.net env in
     let graph policy graph question =
-      Compute.compute_graph_for_patch ~base_dir:"." ~sw ~net ~policy ~graph:(reloaded graph)
+      Compute.compute_graph_for_patch ~base_dir:"." ~sw ~net ~policy ~graph
         ~invocation:(invocation question) |> graph_ok |> computed in
     let flat policy question = Compute.compute_for_patch ~base_dir:"." ~sw ~net ~policy ~invocation:(invocation question) |> computed in
     run ~graph ~flat ~calls))

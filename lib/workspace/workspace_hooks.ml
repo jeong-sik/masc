@@ -290,10 +290,6 @@ let active_agents_change_fn
   : ([ `Inc | `Dec ] -> unit) Atomic.t
   = Atomic.make (fun _ -> ())
 
-let telemetry_observe_failure_fn
-  : (string -> unit) Atomic.t
-  = Atomic.make (fun _ -> ())
-
 (* The completion-authority evaluator's runtime comes only from the published
    [verifier_exact] exact-output lane: admitted slot ids in
    frozen declaration order. The unconnected default is an explicit [Error] so

@@ -104,50 +104,23 @@ let test_from_mcp_params_long_session_key_prefix () =
   check string "long session_key trimmed to 8 chars"
     "agent-abcdefgh" identity.agent_name
 
-let test_channel_roundtrip () =
-  let channels = [
-    Client_identity.External "telegram";
-    Client_identity.External "discord";
-    Client_identity.External "slack";
-    Client_identity.External "signal";
-    Client_identity.External "webchat";
-    Client_identity.Api;
-    Client_identity.Internal;
-    Client_identity.External "custom";
-  ] in
-  List.iter (fun ch ->
-    let str = Client_identity.string_of_channel ch in
-    let back = Client_identity.channel_of_string str in
-    check bool (Printf.sprintf "roundtrip for %s" str) true 
-      (Client_identity.string_of_channel back = str)
-  ) channels
-
-let test_channel_normalization () =
-  let normalize channel =
-    Client_identity.channel_of_string channel |> Client_identity.string_of_channel
+let test_channel_labels () =
+  let parsed label =
+    Option.map Client_identity.string_of_channel (Client_identity.channel_of_string_opt label)
   in
-  check string "trim + lowercase external" "discord"
-    (normalize "  DisCord  ");
-  check string "blank becomes unknown" "unknown"
-    (normalize "   ");
-  check string "api normalized" "api"
-    (normalize "  API  ");
-  check string "internal normalized" "internal"
-    (normalize "  INTERNAL  ");
+  check (option string) "trim + lowercase external" (Some "discord") (parsed "  DisCord  ");
+  check (option string) "api normalized" (Some "api") (parsed "  API  ");
+  check (option string) "internal normalized" (Some "internal") (parsed "  INTERNAL  ");
+  check (option string) "a blank label is absent" None (parsed "   ");
   check string "external stringified as normalized label" "slack"
     (Client_identity.string_of_channel (Client_identity.External "  SlAck "));
-  match Client_identity.channel_of_string "  DisCord  " with
-  | Client_identity.External "discord" -> ()
-  | _ -> fail "expected normalized opaque external channel"
+  check string "blank becomes unknown" "unknown"
+    (Client_identity.string_of_channel (Client_identity.External "   "));
+  check string "api" "api" (Client_identity.string_of_channel Client_identity.Api);
+  check string "internal" "internal"
+    (Client_identity.string_of_channel Client_identity.Internal)
 
 let test_channel_yojson () =
-  check (result string string) "tagged external Discord decodes"
-    (Ok "discord")
-    (match Client_identity.channel_of_yojson
-             (`List [ `String "External"; `String "discord" ])
-     with
-     | Ok channel -> Ok (Client_identity.string_of_channel channel)
-     | Error err -> Error err);
   check string "known external serializes as tagged external"
     "[\"External\",\"discord\"]"
     (Yojson.Safe.to_string
@@ -219,8 +192,7 @@ let () =
         test_from_mcp_params_agent_name_argument_does_not_name_the_caller;
       test_case "from_mcp_params_short_session_key" `Quick test_from_mcp_params_short_session_key;
       test_case "from_mcp_params_long_session_key_prefix" `Quick test_from_mcp_params_long_session_key_prefix;
-      test_case "channel_roundtrip" `Quick test_channel_roundtrip;
-      test_case "channel_normalization" `Quick test_channel_normalization;
+      test_case "channel_labels" `Quick test_channel_labels;
       test_case "channel_yojson" `Quick
         test_channel_yojson;
       test_case "to_display_string" `Quick test_to_display_string;

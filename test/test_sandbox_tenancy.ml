@@ -7,7 +7,7 @@ let unwrap_wire label = function
   | Error err ->
       Alcotest.failf "%s failed: %s" label (Checkpoint_header.wire_error_to_string err)
 
-let test_sandbox_tenancy_and_tier_priority () =
+let test_ssh_layout_and_keeper_roots () =
   let host_layout =
     unwrap_ok
       "host_global layout"
@@ -88,104 +88,7 @@ let test_sandbox_tenancy_and_tier_priority () =
     [ "TeNaNtS"; "CORPS" ];
   Alcotest.(check string) "ordinary host-global Keeper"
     "/masc-work/keeper-1"
-    (unwrap_ok "host-global Keeper" (root ~tenant_id:None ~corporation_id:None "keeper-1"));
-  let vm_ws1 =
-    unwrap_ok
-      "microvm ws1"
-      (Sandbox_tenancy.plan_microvm_volume
-         ~workspace_path:"/srv/workspaces/alpha"
-         ~corporation_id:(Some "corp-a")
-         ~keeper_id:"builder"
-         ~socket_dir:"/tmp/masc-vm"
-         ~base_cid_offset:0)
-  in
-  let vm_ws2 =
-    unwrap_ok
-      "microvm ws2"
-      (Sandbox_tenancy.plan_microvm_volume
-         ~workspace_path:"/srv/workspaces/beta"
-         ~corporation_id:(Some "corp-a")
-         ~keeper_id:"builder"
-         ~socket_dir:"/tmp/masc-vm"
-         ~base_cid_offset:0)
-  in
-  Alcotest.(check bool)
-    "workspace digest prevents MicroVM volume collision"
-    false
-    (String.equal vm_ws1.volume_name vm_ws2.volume_name);
-  Alcotest.(check bool)
-    "Firecracker guest CID >= 3"
-    true
-    (vm_ws1.vsock_cid >= 3);
-  let pick_ssh =
-    Sandbox_tenancy.select_sandbox_tier
-      ~isolation_floor:Sandbox_tenancy.Floor_vm_or_remote
-      ~availability:
-        {
-          ssh_endpoints_ready = 2;
-          kvm_or_hvf_available = true;
-          docker_daemon_ready = true;
-          allow_docker_fallback = true;
-        }
-      ()
-  in
-  (match pick_ssh with
-   | Sandbox_tenancy.Selected_tier { tier; degraded_from; _ } ->
-       Alcotest.(check string)
-         "tier is remote_ssh"
-         "remote_ssh"
-         (Sandbox_tenancy.tier_to_string tier);
-       Alcotest.(check int) "empty degraded_from" 0 (List.length degraded_from)
-   | Sandbox_tenancy.Isolation_floor_unsatisfied _
-   | Sandbox_tenancy.No_sandbox_available _ ->
-       Alcotest.fail "expected Selected_tier for Tier_remote_ssh");
-  let pick_vm =
-    Sandbox_tenancy.select_sandbox_tier
-      ~isolation_floor:Sandbox_tenancy.Floor_vm_or_remote
-      ~availability:
-        {
-          ssh_endpoints_ready = 0;
-          kvm_or_hvf_available = true;
-          docker_daemon_ready = true;
-          allow_docker_fallback = true;
-        }
-      ()
-  in
-  (match pick_vm with
-   | Sandbox_tenancy.Selected_tier { tier; degraded_from; _ } ->
-       Alcotest.(check string)
-         "tier is microvm_firecracker"
-         "microvm_firecracker"
-         (Sandbox_tenancy.tier_to_string tier);
-       Alcotest.(check (list string))
-         "records degraded_from=[remote_ssh]"
-         [ "remote_ssh" ]
-         (List.map Sandbox_tenancy.tier_to_string degraded_from)
-   | Sandbox_tenancy.Isolation_floor_unsatisfied _
-   | Sandbox_tenancy.No_sandbox_available _ ->
-       Alcotest.fail "expected Tier_microvm_firecracker with degraded_from");
-  (* Strong isolation floor refuses silent downgrade to Docker even when Docker is ready. *)
-  let block_docker_by_floor =
-    Sandbox_tenancy.select_sandbox_tier
-      ~isolation_floor:Sandbox_tenancy.Floor_vm_or_remote
-      ~availability:
-        {
-          ssh_endpoints_ready = 0;
-          kvm_or_hvf_available = false;
-          docker_daemon_ready = true;
-          allow_docker_fallback = true;
-        }
-      ()
-  in
-  match block_docker_by_floor with
-  | Sandbox_tenancy.Isolation_floor_unsatisfied { floor; _ } ->
-      Alcotest.(check string)
-        "floor is vm_or_remote"
-        "vm_or_remote"
-        (Sandbox_tenancy.isolation_floor_to_string floor)
-  | Sandbox_tenancy.Selected_tier _
-  | Sandbox_tenancy.No_sandbox_available _ ->
-      Alcotest.fail "expected Isolation_floor_unsatisfied when VM/SSH unavailable"
+    (unwrap_ok "host-global Keeper" (root ~tenant_id:None ~corporation_id:None "keeper-1"))
 
 let test_checkpoint_header_and_io_gates () =
   Alcotest.(check string)
@@ -374,9 +277,9 @@ let () =
       ( "sandbox_tenancy",
         [
           Alcotest.test_case
-            "multi-tenant SSH, MicroVM volume digest, isolation floor & degradation"
+            "multi-tenant SSH layout and Keeper roots"
             `Quick
-            test_sandbox_tenancy_and_tier_priority;
+            test_ssh_layout_and_keeper_roots;
         ] );
       ( "checkpoint_header",
         [

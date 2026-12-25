@@ -119,11 +119,6 @@ let test_exchange_mcp_rbac_and_world_pack () =
     "Public_spectator JSON contains zero SSH URIs"
     false
     (String.contains pub_str '@');
-  (match Rbac_projection.classify_dashboard_route "/api/v1/raw-checkpoint-dump" with
-   | Rbac_projection.Purged_messy_surface _ -> ()
-   | Rbac_projection.Canonical_v2_surface _
-   | Rbac_projection.Deprecated_redirect _ ->
-       Alcotest.fail "expected legacy raw-checkpoint-dump route to be purged");
   let eff_report =
     Candle_exchange_mcp.evaluate_token_efficiency
       {

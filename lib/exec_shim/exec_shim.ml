@@ -728,34 +728,6 @@ let payload_env ~(config : config) ~base_env ~request_env =
         ~endpoint_env ~base_env ~allowlist:config.env_allowlist ~request_env)
     (read_env_file config.env_file)
 
-(* {1 Nonblocking drain} *)
-
-type drain_result =
-  | Drain_bytes of int
-  | Drain_eof
-  | Drain_again
-
-let max_drain_bytes_per_pump = 256 * 1024
-
-let drain_fd ?(max_bytes = max_drain_bytes_per_pump) fd buf =
-  let limit = Int.max 1 max_bytes in
-  let chunk = Bytes.create (Int.min 65536 limit) in
-  let rec loop total =
-    if total >= limit
-    then Drain_bytes total
-    else (
-      let want = Int.min (Bytes.length chunk) (limit - total) in
-      match Unix.read fd chunk 0 want with
-      | 0 -> if total > 0 then Drain_bytes total else Drain_eof
-      | n ->
-        Buffer.add_subbytes buf chunk 0 n;
-        loop (total + n)
-      | exception Unix.Unix_error (Unix.EINTR, _, _) -> loop total
-      | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK), _, _) ->
-        if total > 0 then Drain_bytes total else Drain_again)
-  in
-  loop 0
-
 (* {1 Framing} *)
 
 let max_frame_bytes = Int64.of_int (256 * 1024 * 1024)
@@ -1442,7 +1414,8 @@ let read_child_boundary fd =
    direction; no string accumulator grows with a live stream. *)
 module Stream_pending = struct
   type t = { bytes : bytes; mutable first : int; mutable past : int }
-  let create () = { bytes = Bytes.create max_drain_bytes_per_pump; first = 0; past = 0 }
+  let capacity_bytes = 256 * 1024
+  let create () = { bytes = Bytes.create capacity_bytes; first = 0; past = 0 }
   let length t = t.past - t.first
   let empty t = t.first = t.past
   let clear t = t.first <- 0; t.past <- 0

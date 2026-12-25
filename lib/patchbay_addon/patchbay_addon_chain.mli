@@ -29,9 +29,6 @@ val validate_payload_ref :
 
 val payload_ref_to_yojson : Patchbay_first_class.payload_ref -> Yojson.Safe.t
 
-val payload_ref_of_yojson :
-  Yojson.Safe.t -> (Patchbay_first_class.payload_ref, string) result
-
 (** Canonical action-completion pointer:
     [id = run_id ^ "/" ^ installation_id ^ ":act:" ^ action_id].
     Rejects blank segments and ['/' | ':'] inside [run_id] or
@@ -102,8 +99,6 @@ type lane_worker_state =
   | Worker_failed_before_effect of string option
   | Worker_outcome_unknown of string option
 
-val equal_lane_worker_state : lane_worker_state -> lane_worker_state -> bool
-
 (** Strictly decodes a 10-field [Lane_addon_action.to_json] object, checking
     [instance_id = expected_instance_id], [incarnation = instance_id],
     [request_id = expected_request_id], and requiring a JSON object [result]
@@ -120,8 +115,6 @@ type terminal_outcome =
   | Action_confirmed of { result_revision_digest : string }
   | Action_aborted of { reason : string }
 
-val equal_terminal_outcome : terminal_outcome -> terminal_outcome -> bool
-
 type chain_phase =
   | Preparing_dispatch
       (** Written before [Act] is sent. The worker may or may not hold the
@@ -136,8 +129,6 @@ type chain_phase =
               put is not put again. *)
       }
   | Emitted of terminal_outcome
-
-val equal_chain_phase : chain_phase -> chain_phase -> bool
 
 (** One dispatch. [instance_id] is the worker incarnation the request was
     fixed to before [Act] was sent (RFC rule 3). No function changes it, so a
@@ -211,10 +202,6 @@ val build_act_request :
   source_event_id:string ->
   refs:Patchbay_first_class.payload_ref list ->
   (Yojson.Safe.t, string) result
-
-(** Builds the closed 2-field [Lane_addon_runtime] [Action_status] argument
-    object ([instance_id], [request_id]) for the receipt's own instance. *)
-val build_action_status_request : receipt:chain_receipt -> Yojson.Safe.t
 
 (** {1 Moving a receipt forward}
 

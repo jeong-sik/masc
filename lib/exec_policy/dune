@@ -7,12 +7,11 @@
  (libraries
   masc.masc_exec
   masc.masc_exec_bash_parser
-  masc.masc_exec_command_gate
   masc.fs_compat
   masc_core
   masc.host_config
-  ; The short block reasons and the cwd sibling-dirs hint are managed prompt
-  ; templates (config/prompts/exec_policy.md); the dep-graph closure of
+  ; The cwd sibling-dirs hint is a managed prompt template
+  ; (config/prompts/exec_policy.md); the dep-graph closure of
   ; masc.prompt_registry does not reach this library, so the edge is
   ; cycle-free.
   masc.prompt_registry

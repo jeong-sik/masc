@@ -426,7 +426,7 @@ let a_first_run_sets_the_installation_up () =
          Alcotest.(check bool)
            "the body is a bootstrap of the workspace"
            true
-           (M.equal mode_event { M.event = M.Fresh_bootstrap; workspace_id = workspace })
+           (mode_event = { M.event = M.Fresh_bootstrap; workspace_id = workspace })
        | Error error -> Alcotest.failf "the body is not a mode event: %s" (M.error_to_string error))
     | records -> Alcotest.failf "the log holds %d records" (List.length records))
 ;;

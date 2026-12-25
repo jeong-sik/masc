@@ -1,6 +1,5 @@
 (* Gate_surface unit tests.
 
-   - [label] projects the current typed presence variants.
    - [connected_surfaces_for_keeper] presence derivation against a
      temp Discord binding store: dashboard always present, bound
      channel listed, liveness false while no gateway runs.
@@ -29,23 +28,6 @@ let presence_pp fmt (p : Surface.surface_presence) =
   Format.fprintf fmt "{%a alive=%b}" surface_pp p.surface p.alive
 
 let presence : Surface.surface_presence testable = testable presence_pp ( = )
-
-(* ---------------------------------------------------------------- *)
-(* label projection                                                 *)
-(* ---------------------------------------------------------------- *)
-
-let test_current_variant_labels () =
-  let cases =
-    [ Surface.Dashboard, "dashboard"
-    ; Surface.Discord { workspace_id = None; channel_id = Some "d1" }, "discord"
-    ; Surface.Slack_app { workspace_id = "T1" }, "slack"
-    ; Surface.Gate { channel = "openclaw"; channel_id = Some "g1" }, "openclaw"
-    ]
-  in
-  List.iter
-    (fun (surface, expected) ->
-      check string expected expected (Surface.label surface))
-    cases
 
 (* ---------------------------------------------------------------- *)
 (* connected_surfaces_for_keeper                                    *)
@@ -247,8 +229,6 @@ let test_discord_not_connected_without_run_loop () =
 let () =
   run "gate_surface"
     [
-      ( "label",
-        [ test_case "current variant labels" `Quick test_current_variant_labels ] );
       ( "presence",
         [
           test_case "dashboard always present" `Quick

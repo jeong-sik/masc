@@ -25,10 +25,6 @@ type t =
           [workspace_id]/[channel_id] are [option] because a connector
           registry may expose only the lane label. *)
 
-val label : t -> string
-(** Current connector label: ["dashboard"], ["discord"], ["slack"], or the
-    generic gate channel label verbatim. *)
-
 (** {1 Presence} *)
 
 type surface_presence = { surface : t; alive : bool }

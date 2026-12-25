@@ -40,9 +40,6 @@ val channel_of_string_opt : string -> channel option
 (** [None] for a blank label; otherwise [Api]/[Internal]/[External] over the
     trimmed, lowercased label. *)
 
-val channel_of_string : string -> channel
-(** Total wrapper over [channel_of_string_opt] for contexts where a channel
-    is provably present: a blank label becomes [External "unknown"]. *)
 val string_of_channel : channel -> string
 
 (** {1 Identity Creation} *)
@@ -68,5 +65,4 @@ val to_display_string : t -> string
 (** {1 JSON Serialization} *)
 
 val channel_to_yojson : channel -> Yojson.Safe.t
-val channel_of_yojson : Yojson.Safe.t -> (channel, string) Result.t
 val to_yojson : t -> Yojson.Safe.t

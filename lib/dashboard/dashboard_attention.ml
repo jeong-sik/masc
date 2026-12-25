@@ -95,20 +95,6 @@ let collect_work ~(roster : Dashboard_labels.roster) ~incomplete_roster ~tasks =
     (fun a b -> Int.compare (severity_order a.severity) (severity_order b.severity))
     items
 
-let collect ~now ~operator_tasks snapshots =
-  let open Dashboard_labels in
-  let agents =
-    List.concat_map (fun snapshot ->
-      List.map (fun agent -> agent, Workspace.Agent_record) snapshot.agents) snapshots
-  in
-  let pending_count =
-    List.fold_left (fun count snapshot ->
-      count + List_util.count_if (fun (task : Masc_domain.task) ->
-        task.task_status = Masc_domain.Todo) snapshot.tasks) 0 snapshots
-  in
-  collect_work ~roster:(roster ~now agents) ~incomplete_roster:false
-    ~tasks:(Current { pending_count; operator_tasks })
-
 (** Format attention items as content lines for a dashboard section. Items
     are sorted by severity, so neighbours often share one suggested action. A
     run of items with the same action lists it once, after the run, with the

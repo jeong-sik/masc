@@ -74,28 +74,13 @@ let a_body_reads_back () =
     (fun t ->
       match E.of_body (to_body_exn t) with
       | Ok back ->
-        Alcotest.(check bool) (Authz_body.to_string (to_body_exn t)) true (E.equal t back)
+        Alcotest.(check bool) (Authz_body.to_string (to_body_exn t)) true (t = back)
       | Error error -> Alcotest.failf "refused: %s" (E.error_to_string error))
     bodies
 ;;
 
-let equality_looks_at_every_member () =
+let an_event_names_its_registration () =
   let t = registered google in
-  let other_registration = registration_of "registration-2" in
-  Alcotest.(check bool) "itself" true (E.equal t t);
-  List.iter
-    (fun (name, other) -> Alcotest.(check bool) name false (E.equal t other))
-    [ "another identity", registered github
-    ; ( "another google sub"
-      , registered (identity_of (X.google ~sub:"110169484474386276335")) )
-    ; ( "another registration"
-      , E.Registered { registration_id = other_registration; identity = google } )
-    ; "a removal", removed
-    ];
-  Alcotest.(check bool)
-    "a removal of another registration"
-    false
-    (E.equal removed (E.Removed { registration_id = other_registration }));
   Alcotest.(check string)
     "the registration of an event"
     "registration-1"
@@ -259,7 +244,7 @@ let a_record_carries_the_body () =
          | Ok read ->
            Alcotest.(check string) "the kind" "registration" (R.Kind.to_string read.R.kind);
            (match E.of_body read.R.body with
-            | Ok back -> Alcotest.(check bool) "the body" true (E.equal t back)
+            | Ok back -> Alcotest.(check bool) "the body" true (t = back)
             | Error error -> Alcotest.failf "refused: %s" (E.error_to_string error))))
     events
 ;;
@@ -286,7 +271,7 @@ let () =
     [ ( "body"
       , [ Alcotest.test_case "bytes" `Quick bytes_of_the_body
         ; Alcotest.test_case "reads back" `Quick a_body_reads_back
-        ; Alcotest.test_case "equality" `Quick equality_looks_at_every_member
+        ; Alcotest.test_case "the registration of an event" `Quick an_event_names_its_registration
         ; Alcotest.test_case "refusals" `Quick a_body_that_is_not_an_allowlist_record_is_refused
         ; Alcotest.test_case "texts" `Quick errors_are_told_apart
         ] )

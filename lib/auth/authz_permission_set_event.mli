@@ -48,7 +48,6 @@ module Permissions : sig
 
   val to_list : t -> Masc_domain.permission list
   val mem : Masc_domain.permission -> t -> bool
-  val equal : t -> t -> bool
 end
 
 (** The runtimes and effects a set keeps. *)
@@ -56,8 +55,6 @@ type scope =
   { runtimes : Authz_types.Runtime_scope.t
   ; allowed_effects : Authz_types.Effect_scope.t
   }
-
-val scope_equal : scope -> scope -> bool
 
 (** The scope with every channel, as {!Authz_decision} reads a scope. *)
 val authorization_scope : scope -> Authz_types.Authorization_scope.t
@@ -67,8 +64,6 @@ type definition =
   ; permissions : Permissions.t
   ; scope : scope
   }
-
-val definition_equal : definition -> definition -> bool
 
 type t =
   | Created of
@@ -83,7 +78,6 @@ type t =
   | Deleted of { permission_set_id : Authz_types.Permission_set_id.t }
 
 val permission_set_id : t -> Authz_types.Permission_set_id.t
-val equal : t -> t -> bool
 
 (** The body of the record. [Invalid_utf8] comes from a name that is not
     UTF-8; no other error can come from a value of {!t}. *)

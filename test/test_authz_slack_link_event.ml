@@ -98,22 +98,13 @@ let a_body_reads_back () =
   List.iter
     (fun t ->
       match E.of_body (to_body_exn t) with
-      | Ok back -> Alcotest.(check bool) (Authz_body.to_string (to_body_exn t)) true (E.equal t back)
+      | Ok back -> Alcotest.(check bool) (Authz_body.to_string (to_body_exn t)) true (t = back)
       | Error error -> Alcotest.failf "refused: %s" (E.error_to_string error))
     bodies
 ;;
 
-let equality_looks_at_every_member () =
+let an_event_names_its_link () =
   let t = linked () in
-  Alcotest.(check bool) "itself" true (E.equal t t);
-  List.iter
-    (fun (name, other) -> Alcotest.(check bool) name false (E.equal t other))
-    [ "another link", linked ~link_id:(link_of "link-2") ()
-    ; "another person", linked ~user_id:(get (User_id.of_string "bob")) ()
-    ; "another workspace", linked ~team_id:(get (Slack_team_id.of_string "T0TEAM2")) ()
-    ; "another Slack user", linked ~slack_user_id:(get (Slack_user_id.of_string "U0BOB1")) ()
-    ; "an unlink", unlinked
-    ];
   Alcotest.(check string) "the link of a link" "link-1" (Slack_link_id.to_string (E.link_id t));
   Alcotest.(check string) "the link of an unlink" "link-1" (Slack_link_id.to_string (E.link_id unlinked))
 ;;
@@ -241,7 +232,7 @@ let a_record_carries_the_body () =
          | Ok read ->
            Alcotest.(check string) "the kind" "slack_link" (R.Kind.to_string read.R.kind);
            (match E.of_body read.R.body with
-            | Ok back -> Alcotest.(check bool) "the body" true (E.equal t back)
+            | Ok back -> Alcotest.(check bool) "the body" true (t = back)
             | Error error -> Alcotest.failf "refused: %s" (E.error_to_string error))))
     [ linked (); unlinked ]
 ;;
@@ -267,7 +258,7 @@ let () =
     ; ( "body"
       , [ Alcotest.test_case "bytes" `Quick bytes_of_the_body
         ; Alcotest.test_case "reads back" `Quick a_body_reads_back
-        ; Alcotest.test_case "equality" `Quick equality_looks_at_every_member
+        ; Alcotest.test_case "the link of an event" `Quick an_event_names_its_link
         ; Alcotest.test_case "refused" `Quick a_body_that_is_not_a_slack_link_record_is_refused
         ] )
     ; ( "record"

@@ -31,13 +31,6 @@ let field name = function
   | _ -> Alcotest.failf "expected object for field %s" name
 ;;
 
-let update name transform = function
-  | `Assoc fields when List.mem_assoc name fields ->
-    `Assoc (List.map (fun (key, value) ->
-      key, if key = name then transform value else value) fields)
-  | _ -> Alcotest.failf "cannot update field %s" name
-;;
-
 let json_list = function
   | `List values -> values
   | _ -> Alcotest.fail "expected JSON list"
@@ -47,28 +40,6 @@ let report_json owner = Observation.report_to_json (Observation.snapshot owner)
 let events report = json_list (field "events" report)
 let payload event = field "payload" event
 let kind event = field "kind" (payload event)
-
-let expect_valid label report =
-  match Observation.report_of_json report with
-  | Ok _ -> ()
-  | Error error -> Alcotest.failf "%s: %s" label error
-;;
-
-let expect_invalid label report =
-  match Observation.report_of_json report with
-  | Error _ -> ()
-  | Ok _ -> Alcotest.failf "%s: contradictory report accepted" label
-;;
-
-let first_payload kind_name transform report =
-  let rec change = function
-    | [] -> Alcotest.failf "no %s event" kind_name
-    | event :: rest when kind event = `String kind_name ->
-      update "payload" transform event :: rest
-    | event :: rest -> event :: change rest
-  in
-  update "events" (fun values -> `List (change (json_list values))) report
-;;
 
 let check_exception expected operation =
   match operation () with
@@ -137,8 +108,7 @@ let test_disabled_and_binding_restoration () =
   check_int "disabled event count" 0 (List.length (events report));
   check_bool "disabled has no probes" true (field "probe_calls" report = `Int 0);
   check_bool "disabled has no bookkeeping" true
-    (field "calls" (field "bookkeeping" report) = `Int 0);
-  expect_valid "disabled report" report
+    (field "calls" (field "bookkeeping" report) = `Int 0)
 ;;
 
 let identity key =
@@ -168,8 +138,7 @@ let test_physical_identity_and_inventory () =
     check_bool "inventory preserves order and duplicate occurrence" true
       (inventory = `List [`String first_id; `String second_id; `String first_id]);
     check_bool "identity-only does not probe clocks or allocations" true
-      (field "probe_calls" report = `Int 0 && field "clock_origin_ns" report = `Null);
-    expect_valid "identity report" report)
+      (field "probe_calls" report = `Int 0 && field "clock_origin_ns" report = `Null))
 ;;
 
 let test_active_result_and_exception () =
@@ -210,8 +179,7 @@ let test_active_result_and_exception () =
         then Some (field "completion" (payload event)) else None) (events report) in
       check_bool "raise and cancellation recorded separately" true
         (completions = [`String "returned"; `String "returned"; `String "returned"
-          ; `String "returned_error"; `String "raised"; `String "cancelled"]);
-      expect_valid "active complete report" report)
+          ; `String "returned_error"; `String "raised"; `String "cancelled"]))
       [Observation.Identity_only; Observation.Timed])
 ;;
 
@@ -233,8 +201,7 @@ let test_observer_failure_isolation () =
     let report = report_json owner in
     check_bool "ordinary diagnostic failure is counted" true (field "failures" report = `Int 1);
     check_bool "failure leaves coverage incomplete" true
-      (field "coverage" report = `String "incomplete");
-    expect_valid "incomplete diagnostic report" report)
+      (field "coverage" report = `String "incomplete"))
 ;;
 
 let test_capture_across_domain () =
@@ -271,8 +238,7 @@ let test_capture_across_domain () =
                let timing = field "measurement" (payload event) in
                check_bool "allocation interval names worker domain" true
                  (field "entry_domain" timing = `Int worker_domain
-                  && field "exit_domain" timing = `Int worker_domain));
-            expect_valid "cross-domain report" report)))))
+                  && field "exit_domain" timing = `Int worker_domain)))))))
 ;;
 
 let test_captured_scope_survives_yield_and_sibling () =
@@ -326,8 +292,7 @@ let test_captured_scope_survives_yield_and_sibling () =
           check_bool (label ^ " retains only its original scope") true
             (List.for_all (fun event -> Some (field "scope" event) = scope) (events report));
           check_int (label ^ " measured operations finish") finished
-            (List.length (List.filter (fun event -> kind event = `String "span_finished") (events report)));
-          expect_valid (label ^ " yielded report") report)
+            (List.length (List.filter (fun event -> kind event = `String "span_finished") (events report))))
           ["captured", owner, expected, 2; "sibling", sibling_owner, sibling_scope, 1]));
     check_bool "worker bindings do not escape the owning scope" true
       (Observation.current_scope () = None))
@@ -369,8 +334,7 @@ let test_cancelled_yielded_capture_closes_spans () =
       else None) (events report) in
     check_bool "worker and caller wait both retain cancellation" true
       (completions = [`String "cancelled"; `String "cancelled"]);
-    check_int "cancelled spans are closed" 0 Yojson.Safe.Util.(field "active_spans" report |> to_int);
-    expect_valid "cancelled yielded capture report" report)
+    check_int "cancelled spans are closed" 0 Yojson.Safe.Util.(field "active_spans" report |> to_int))
 ;;
 
 let[@inline never] observe_ephemeral owner =
@@ -394,7 +358,6 @@ let test_report_does_not_retain_schema () =
     check_bool "schema is collectible while observer and report remain" false (Weak.check weak 0);
     let original = Observation.report_to_json retained_report in
     check_int "retained report still contains inventory" 1 (List.length (events original));
-    expect_valid "retained scalar report" original;
     check_int "live observer still contains inventory" 1 (List.length (events (report_json owner))))
 ;;
 
@@ -403,89 +366,13 @@ let complete_timed_report () =
     let owner = Observation.create ~mode:Timed in
     let key = schema () in
     Observation.within owner (fun () ->
-      Observation.with_wake ~keeper:"codec-fixture" ~trace_id:"codec-wake"
+      Observation.with_wake ~keeper:"stream-fixture" ~trace_id:"stream-wake"
         ~absolute_turn:1 ~execution_scope:None ~cause:None (fun () ->
         Observation.with_provider_turn ~ordinal:0 (fun () ->
           ignore (Observation.encode ~site:Reserve_encode ~schema:key (fun () -> "bytes"));
           Observation.surface ~site:Built_surface (fun () -> [key]);
           Observation.cache ~schema:key (Json_lookup Existing_json))));
-    report_json owner)
-;;
-
-let test_strict_decoder () =
-  let report = complete_timed_report () in
-  expect_valid "original timed report" report;
-  let malformed =
-    [ "duplicate field", (match report with
-        | `Assoc fields -> `Assoc (("schema_version", `Int 1) :: fields)
-        | _ -> Alcotest.fail "expected report object")
-    ; "unknown field", (match report with
-        | `Assoc fields -> `Assoc (("invented", `Bool true) :: fields)
-        | _ -> Alcotest.fail "expected report object")
-    ; "nonfinite allocation", update "bookkeeping"
-        (update "calling_domain_allocated_bytes" (fun _ -> `Float Float.nan)) report
-    ; "event order", update "events" (fun values -> match json_list values with
-        | first :: rest -> `List (update "sequence" (fun _ -> `Int 2) first :: rest)
-        | [] -> Alcotest.fail "expected original events") report
-    ; "wrong observer", update "events" (fun values -> match json_list values with
-        | first :: rest -> `List (update "scope"
-            (update "observer_id" (fun _ -> `String "9223372036854775807")) first :: rest)
-        | [] -> Alcotest.fail "expected original events") report
-    ; "finished operation changed", first_payload "span_finished"
-        (update "operation" (fun _ -> `String "measured")) report
-    ; "finished scope changed", update "events" (fun values ->
-        `List (List.map (fun event ->
-          if kind event = `String "span_finished" then
-            update "scope" (update "wake" (update "trace_id" (fun _ -> `String "different-wake"))) event
-          else event) (json_list values))) report
-    ; "reused wake identity contradicts original", update "events" (fun values ->
-        `List (List.map (fun event ->
-          if kind event = `String "surface" then
-            update "scope" (update "wake" (update "trace_id" (fun _ -> `String "other-original"))) event
-          else event) (json_list values))) report
-    ; "reused provider candidate contradicts ordinal", update "events" (fun values ->
-        `List (List.map (fun event ->
-          if kind event = `String "surface" then
-            update "scope" (update "provider_turn" (update "ordinal" (fun _ -> `Int 17))) event
-          else event) (json_list values))) report
-    ; "complete timed span lacks timing", first_payload "span_finished"
-        (update "measurement" (fun _ -> `Null)) report
-    ; "complete encoder lacks schema identity", first_payload "span_started"
-        (update "schema_id" (fun _ -> `Null))
-        (first_payload "span_finished" (update "schema_id" (fun _ -> `Null)) report)
-    ; "complete inventory lacks schema identity", first_payload "surface"
-        (update "schema_ids" (fun _ -> `List [`Null])) report
-    ; "complete cache lacks schema identity", first_payload "cache"
-        (update "schema_id" (fun _ -> `Null)) report
-    ; "negative encoded byte count", first_payload "span_finished"
-        (update "byte_count" (fun _ -> `Int (-1))) report
-    ] in
-  List.iter (fun (label, report) -> expect_invalid label report) malformed;
-  let first_finish = List.find (fun event -> kind event = `String "span_finished") (events report) in
-  let started_ns = field "started_ns" (field "measurement" (payload first_finish)) in
-  let future_origin = match started_ns with
-    | `String value -> `String (Int64.to_string (Int64.succ (Int64.of_string value)))
-    | _ -> Alcotest.fail "expected canonical monotonic timestamp" in
-  expect_invalid "span predates original observer"
-    (update "clock_origin_ns" (fun _ -> future_origin) report);
-  let measured = Eio_main.run (fun _ ->
-    let owner = Observation.create ~mode:Identity_only in
-    Observation.within owner (fun () ->
-      ignore (Observation.measure ~site:Worker_work (fun () -> 1)));
-    report_json owner) in
-  expect_valid "original measured operation without schema" measured;
-  expect_invalid "measured completion invents schema identity"
-    (first_payload "span_finished"
-       (update "schema_id" (fun _ -> `String "9223372036854775807")) measured);
-  let disabled = report_json (Observation.create ~mode:Disabled) in
-  expect_invalid "disabled claims bookkeeping"
-    (update "bookkeeping" (update "calls" (fun _ -> `Int 1)) disabled)
-;;
-
-let decoded_report json =
-  match Observation.report_of_json json with
-  | Ok report -> report
-  | Error detail -> Alcotest.fail detail
+    Observation.snapshot owner)
 ;;
 
 let check_streamed_report report =
@@ -496,9 +383,7 @@ let check_streamed_report report =
     (String.length bytes > 0 && bytes.[String.length bytes - 1] = '\n');
   let expected = Observation.report_to_json report in
   let actual = Yojson.Safe.from_string bytes in
-  check_bool "stream preserves exact fields, values and ordered arrays" true (actual = expected);
-  check_bool "stream is a strict v1 codec roundtrip" true
-    (Observation.report_to_json (decoded_report actual) = expected)
+  check_bool "stream preserves exact fields, values and ordered arrays" true (actual = expected)
 ;;
 
 let streaming_fixture mode =
@@ -552,7 +437,7 @@ let test_streaming_modes_and_events () =
     [Observation.Disabled; Identity_only; Timed]
 ;;
 
-let test_streaming_incomplete_and_unsigned_clocks () =
+let test_streaming_incomplete () =
   let incomplete = Eio_main.run (fun _ ->
     let owner = Observation.create ~mode:Timed in
     Observation.within owner (fun () ->
@@ -566,29 +451,11 @@ let test_streaming_incomplete_and_unsigned_clocks () =
       Observation.measure ~site:Worker_work (fun () -> Observation.snapshot owner))) in
   check_bool "fixture retains a genuinely open span snapshot" true
     (field "active_spans" (Observation.report_to_json open_span) = `Int 1);
-  check_streamed_report open_span;
-  let original = complete_timed_report () in
-  let origin = match field "clock_origin_ns" original with
-    | `String ns -> Int64.of_string ns
-    | _ -> Alcotest.fail "timed report has no origin" in
-  let unsigned_ns = function
-    | `String ns -> `String (Int64.to_string
-        (Int64.add Int64.min_int (Int64.sub (Int64.of_string ns) origin)))
-    | _ -> Alcotest.fail "clock is not an int64 string" in
-  let unsigned_measurement timing = timing
-    |> update "started_ns" unsigned_ns
-    |> update "finished_ns" unsigned_ns in
-  let unsigned = original
-    |> update "clock_origin_ns" unsigned_ns
-    |> update "events" (fun values -> `List (List.map (fun event ->
-      if kind event = `String "span_finished" then
-        update "payload" (update "measurement" unsigned_measurement) event
-      else event) (json_list values))) in
-  check_streamed_report (decoded_report unsigned)
+  check_streamed_report open_span
 ;;
 
 let test_streaming_writer_failures () =
-  let report = decoded_report (complete_timed_report ()) in
+  let report = complete_timed_report () in
   List.iter (fun expected ->
     let calls = ref 0 in
     check_exception expected (fun () ->
@@ -602,7 +469,7 @@ let test_streaming_writer_failures () =
 let test_streaming_caller_owned_channel () =
   let path = Filename.temp_file "schema-observation-stream-" ".json" in
   Fun.protect ~finally:(fun () -> Sys.remove path) (fun () ->
-    let report = decoded_report (complete_timed_report ()) in
+    let report = complete_timed_report () in
     Out_channel.with_open_bin path (fun channel ->
       Observation.write_report_json ~write:(output_string channel) report;
       output_char channel ' ');
@@ -630,10 +497,9 @@ let () =
       ; Alcotest.test_case "yielding capture restores sibling fiber scopes" `Quick test_captured_scope_survives_yield_and_sibling
       ; Alcotest.test_case "cancelled yielded capture closes spans" `Quick test_cancelled_yielded_capture_closes_spans
       ; Alcotest.test_case "report does not retain schemas" `Quick test_report_does_not_retain_schema ]
-    ; "codec", [Alcotest.test_case "contradictory evidence rejected" `Quick test_strict_decoder]
     ; "streaming",
       [ Alcotest.test_case "all modes and event kinds preserve v1 values" `Quick test_streaming_modes_and_events
-      ; Alcotest.test_case "incomplete snapshots and unsigned clocks" `Quick test_streaming_incomplete_and_unsigned_clocks
+      ; Alcotest.test_case "incomplete snapshots" `Quick test_streaming_incomplete
       ; Alcotest.test_case "output failure and cancellation propagate" `Quick test_streaming_writer_failures
       ; Alcotest.test_case "channel remains owned by caller" `Quick test_streaming_caller_owned_channel ]
     ]

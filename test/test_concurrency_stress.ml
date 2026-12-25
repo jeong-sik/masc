@@ -44,17 +44,7 @@ let test_session_lock_contention () =
 
   (* Verify all agents still connected *)
   let connected = Session.connected_agents registry in
-  check int "all agents connected" num_agents (List.length connected);
-
-  (* Verify no negative rate limits *)
-  List.iter (fun name ->
-    let status =
-      Session.get_rate_limit_status registry ~agent_name:name ~role:Masc_domain.Worker
-    in
-    let open Yojson.Safe.Util in
-    let burst_remaining = status |> member "burst_remaining" |> to_int in
-    check bool (Printf.sprintf "%s burst >= 0" name) true (burst_remaining >= 0)
-  ) agent_names
+  check int "all agents connected" num_agents (List.length connected)
 
 let test_session_concurrent_register_unregister () =
   Eio_main.run @@ fun _ ->

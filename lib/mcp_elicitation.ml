@@ -42,11 +42,6 @@ type gate_outcome =
   | Refuse of { message : string; decision : decision option }
   | Forbidden of Masc_domain.masc_error
 
-let decision_to_string = function
-  | Accept -> "accept"
-  | Decline -> "decline"
-  | Cancel -> "cancel"
-
 let decision_of_string = function
   | "accept" -> Ok Accept
   | "decline" -> Ok Decline

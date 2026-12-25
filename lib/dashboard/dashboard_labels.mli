@@ -1,19 +1,6 @@
 (** Status labels and agent observations shared by both dashboard views
     and their attention rules. *)
 
-(** {1 Shared types}
-
-    These break circular dependency between Dashboard subsystems. *)
-
-(** Workspace snapshot shared between Dashboard and Dashboard_attention. *)
-type workspace_snapshot = {
-  workspace_id : string;
-  agents : Masc_domain.agent list;
-  tasks : Masc_domain.task list;
-  messages : Masc_domain.message list;
-  locks : int;
-}
-
 (** {1 Timestamp parsing}
 
     Parses strict RFC 3339 dashboard timestamps to Unix time. Accepts [Z],
@@ -21,30 +8,15 @@ type workspace_snapshot = {
     parse failure; timestamps without an explicit timezone are rejected. *)
 val parse_iso_timestamp : string -> float option
 
-(** [format_elapsed now timestamp fallback] renders the elapsed time
-    since [timestamp] as ["Ns ago"] (<60s), ["Nm ago"] (<1h), or
-    ["N.Nh ago"]. Returns [fallback] when parsing fails. *)
-val format_elapsed : float -> string -> string -> string
-
-(** {1 Agent status}
-
-    The stuck threshold is runtime.toml [dashboard.agent_stuck_threshold_sec]. *)
-
-(** Agent grouping for capacity / operator views.
-
-    [Offline] (Inactive) is distinct from [Idle] (Listening) so
-    downstream capacity logic does not treat offline agents as
-    available. *)
-type agent_group = Working | Stuck | Idle | Offline
-[@@deriving eq]
-
-(** Classify an agent using wall-clock [now] and the stuck threshold.
-    [Active]/[Busy] past the threshold → [Stuck]; otherwise → [Working].
-    [Listening] → [Idle]. [Inactive] → [Offline]. *)
-val classify_agent : now:float -> Masc_domain.agent -> agent_group
+(** {1 Agent status} *)
 
 type observation = { agent : Masc_domain.agent; elapsed_s : float option }
 
+(** [Active] and [Busy] agents are [stuck] past runtime.toml
+    [dashboard.agent_stuck_threshold_sec] or when their timestamp cannot be
+    read, and [working] otherwise. [offline] (Inactive) is
+    distinct from [idle] (Listening) so capacity logic does not treat offline
+    agents as available. *)
 type roster = private
   { working : observation list
   ; stuck : observation list

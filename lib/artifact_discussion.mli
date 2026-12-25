@@ -22,7 +22,6 @@ type anchor_state =
   | Anchor_ambiguous of int
   | Block_gone
 
-val equal_anchor_state : anchor_state -> anchor_state -> bool
 val resolve_anchor : block_source:string option -> anchor -> anchor_state
 val apply_proposal_to_source :
   block_source:string ->
@@ -154,8 +153,6 @@ val request_of_author_json :
 
 val event_to_json : event -> Yojson.Safe.t
 val event_of_json : Yojson.Safe.t -> (event, string) result
-val events_to_json : event list -> Yojson.Safe.t
-val events_of_json : Yojson.Safe.t -> (event list, string) result
 
 val thread_to_json :
   ?anchor_state:anchor_state ->

@@ -441,72 +441,6 @@ let shell_reading ~handed (written : Masc_exec.Shell_ir.simple)
     written.args
 ;;
 
-let script_destinations ~(limit : int) (script : string) : named =
-  let rec parse_nested text =
-    match Masc_exec_bash_parser.Bash.parse_string text with
-    | Masc_exec.Parsed.Parsed ir ->
-      if Masc_exec.Shell_ir.has_variable_expansion ir
-      then Outside_vocabulary
-      else (
-        let count_cd =
-          let one s n = if is_cd_stage s then n + 1 else n in
-          let rec go n = function
-            | Masc_exec.Shell_ir.Simple s -> one s n
-            | Masc_exec.Shell_ir.Pipeline stages -> List.fold_left go n stages
-            | Masc_exec.Shell_ir.Sequence { head; tail } ->
-              List.fold_left (fun acc (_, t) -> go acc t) (go n head) tail
-          in
-          go 0 ir
-        in
-        if count_cd > 1
-        then Outside_vocabulary
-        else (
-          let combine a b =
-            match a, b with
-            | Outside_vocabulary, _ | _, Outside_vocabulary -> Outside_vocabulary
-            | Destinations d1, Destinations d2 -> Destinations (d1 @ d2)
-          in
-          let rec ir_destinations (node : Masc_exec.Shell_ir.t) : named =
-            match node with
-            | Masc_exec.Shell_ir.Simple s ->
-              let extras = Destinations (stage_extra_destinations s) in
-              let subst_children =
-                List.concat_map
-                  Masc_exec.Shell_ir.subst_children_of_arg
-                  (s.Masc_exec.Shell_ir.args @ List.map snd s.Masc_exec.Shell_ir.env)
-              in
-              let subst_named = list_destinations subst_children in
-              let stage_named =
-                match shell_reading ~handed:Masc_exec.Shell_invocation.no_words s with
-                | Masc_exec.Shell_invocation.Script { script; shell = _ }
-                | Masc_exec.Shell_invocation.Shell
-                    (Masc_exec.Shell_invocation.Command_string script) -> parse_nested script
-                | Masc_exec.Shell_invocation.Shell
-                    ( Masc_exec.Shell_invocation.Command_line _
-                    | Masc_exec.Shell_invocation.Command_string_among _
-                    | Masc_exec.Shell_invocation.Command_string_among_or_line _
-                    | Masc_exec.Shell_invocation.No_text )
-                | Masc_exec.Shell_invocation.Not_a_shell -> argv_stage_destinations s
-              in
-              combine extras (combine subst_named stage_named)
-            | Masc_exec.Shell_ir.Pipeline stages -> list_destinations stages
-            | Masc_exec.Shell_ir.Sequence { head; tail } ->
-              combine (ir_destinations head) (list_destinations (List.map snd tail))
-          and list_destinations = function
-            | [] -> Destinations []
-            | s :: rest -> combine (ir_destinations s) (list_destinations rest)
-          in
-          match ir_destinations ir with
-          | Destinations ds when List.length ds <= limit -> Destinations ds
-          | Destinations _ -> Outside_vocabulary
-          | Outside_vocabulary -> Outside_vocabulary))
-    | Masc_exec.Parsed.Too_complex _
-    | Masc_exec.Parsed.Parse_error _
-    | Masc_exec.Parsed.Parse_aborted _ -> Outside_vocabulary
-  in
-  parse_nested script
-;;
-
 (* ------------------------------------------------------------------ *)
 (* The operand pass: one walk over the IR the gate already holds.      *)
 (* The caller supplies the judge, so this module never invents a       *)
@@ -565,7 +499,6 @@ type handed =
 
 let judge_operands
     ~(judge : requires_existing_dir:bool -> string -> (unit, string) result)
-    ~limit:_
     (ir : Masc_exec.Shell_ir.t)
   : (unit, string) result
   =

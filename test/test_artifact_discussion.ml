@@ -33,20 +33,17 @@ let test_anchor_resolution_and_utf16 () =
     { Discussion.block; quote = "alpha"; prefix = ""; suffix = "" }
   in
   Alcotest.(check bool) "ambiguous returns count 2" true
-    (Discussion.equal_anchor_state
-       (Discussion.resolve_anchor ~block_source:(Some src) ambiguous)
-       (Discussion.Anchor_ambiguous 2));
+    ((Discussion.resolve_anchor ~block_source:(Some src) ambiguous)
+       = (Discussion.Anchor_ambiguous 2));
   let lost =
     { Discussion.block; quote = "missing"; prefix = ""; suffix = "" }
   in
   Alcotest.(check bool) "lost returns Anchor_lost" true
-    (Discussion.equal_anchor_state
-       (Discussion.resolve_anchor ~block_source:(Some src) lost)
-       Discussion.Anchor_lost);
+    ((Discussion.resolve_anchor ~block_source:(Some src) lost)
+       = Discussion.Anchor_lost);
   Alcotest.(check bool) "missing block returns Block_gone" true
-    (Discussion.equal_anchor_state
-       (Discussion.resolve_anchor ~block_source:None unique_anchor)
-       Discussion.Block_gone);
+    ((Discussion.resolve_anchor ~block_source:None unique_anchor)
+       = Discussion.Block_gone);
   let replaced =
     Discussion.apply_proposal_to_source ~block_source:src disambiguated
       ~proposal:"OMEGA"
@@ -132,7 +129,9 @@ let test_lifecycle_idempotency_and_json () =
     |> require
   in
   let roundtripped =
-    events |> Discussion.events_to_json |> Discussion.events_of_json |> require
+    List.map
+      (fun event -> Discussion.event_of_json (Discussion.event_to_json event) |> require)
+      events
   in
   let ts = Discussion.threads roundtripped |> require in
   Alcotest.(check int) "single thread" 1 (List.length ts);

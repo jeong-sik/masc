@@ -63,14 +63,3 @@ type t =
     - [Tail_partial_write] → ["tail_partial_write"]
     - [Other s] → [s] (verbatim) *)
 val to_wire : t -> string
-
-(** Best-effort reverse of [to_wire]. Returns the canonical constructor
-    for its wire string and [Other s] for any other input (so callers can
-    round-trip). *)
-val of_wire : string -> t
-
-(** Equality (structural). *)
-val equal : t -> t -> bool
-
-(** Pretty-printer for debug output. Emits [to_wire t]. *)
-val pp : Format.formatter -> t -> unit

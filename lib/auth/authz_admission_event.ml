@@ -20,23 +20,6 @@ type t =
   ; membership : membership
   }
 
-let through_equal a b =
-  match a, b with
-  | Invite a, Invite b -> Invite_id.equal a b
-  | Registration a, Registration b -> Registration_id.equal a b
-  | Invite _, Registration _ | Registration _, Invite _ -> false
-;;
-
-let equal a b =
-  User_id.equal a.user_id b.user_id
-  && Authz_external_identity.equal a.identity b.identity
-  && through_equal a.through b.through
-  && Workspace_id.equal a.membership.workspace_id b.membership.workspace_id
-  && Account_home_namespace.equal
-       a.membership.account_home_namespace
-       b.membership.account_home_namespace
-;;
-
 let membership_body { workspace_id; account_home_namespace } =
   let* workspace_id = Authz_body.string (Workspace_id.to_string workspace_id) in
   let* namespace = Authz_body.string (Account_home_namespace.to_string account_home_namespace) in

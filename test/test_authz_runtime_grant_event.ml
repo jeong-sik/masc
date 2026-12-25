@@ -45,7 +45,7 @@ let test_grant_round_trip () =
     (fun (label, event) ->
        let body = ok_or_fail (Ge.to_body event) in
        match Ge.of_body body with
-       | Ok back -> Alcotest.(check bool) label true (Ge.equal event back)
+       | Ok back -> Alcotest.(check bool) label true (Ge.to_body event = Ge.to_body back)
        | Error err -> Alcotest.failf "%s: %s" label (Ge.error_to_string err))
     cases
 ;;
@@ -114,7 +114,7 @@ let test_revocation_round_trip_and_rejects () =
   let event = { Re.subject = Subject.Grant grant_id } in
   let body = ok_or_fail (Re.to_body event) in
   (match Re.of_body body with
-   | Ok back -> Alcotest.(check bool) "round trip grant subject" true (Re.equal event back)
+   | Ok back -> Alcotest.(check bool) "round trip grant subject" true (event = back)
    | Error err -> Alcotest.failf "round trip failed: %s" (Re.error_to_string err));
   (* Wire shape matches Authz_cancel_event / Authz_external_store. *)
   let expected_json = `Assoc [ "subject", `Assoc [ "type", `String "grant"; "id", `String "grant-1" ] ] in
@@ -130,7 +130,7 @@ let test_revocation_round_trip_and_rejects () =
     {|{"subject":{"type":"slack_link","id":"link-1"}}|}
     (Authz_body.to_string slack_link_body);
   (match Re.of_body slack_link_body with
-   | Ok back -> Alcotest.(check bool) "round trip Slack link subject" true (Re.equal slack_link back)
+   | Ok back -> Alcotest.(check bool) "round trip Slack link subject" true (slack_link = back)
    | Error err -> Alcotest.failf "round trip failed: %s" (Re.error_to_string err));
   (* A Slack guest grant reads back, and its label is on disk. *)
   let slack_guest =
@@ -142,7 +142,7 @@ let test_revocation_round_trip_and_rejects () =
     {|{"subject":{"type":"slack_guest_grant","id":"guest-1"}}|}
     (Authz_body.to_string slack_guest_body);
   (match Re.of_body slack_guest_body with
-   | Ok back -> Alcotest.(check bool) "round trip Slack guest grant subject" true (Re.equal slack_guest back)
+   | Ok back -> Alcotest.(check bool) "round trip Slack guest grant subject" true (slack_guest = back)
    | Error err -> Alcotest.failf "round trip failed: %s" (Re.error_to_string err));
   (match Re.of_body (body_of (`String "x")) with
    | Error Re.Not_an_object -> ()

@@ -43,8 +43,6 @@ type t =
       ; cause : cause
       }
 
-val equal : t -> t -> bool
-
 (** The body of the record. The error cannot come from a value of {!t}. It is
     returned because {!Authz_body.t} can only be made through functions that
     check. *)

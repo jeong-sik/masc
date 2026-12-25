@@ -161,33 +161,6 @@ let of_events ~window_start ~window_end events =
   measure ~window_start ~window_end events (bounds events ~window_start ~window_end)
 ;;
 
-let durations_json = function
-  | None -> `Null
-  | Some { samples; p50_s; p90_s } ->
-    `Assoc [ "samples", `Int samples; "p50_s", `Float p50_s; "p90_s", `Float p90_s ]
-;;
-
-let to_json loop =
-  `Assoc
-    [ "window_start", `String (Masc_domain.iso8601_of_unix_seconds loop.window_start)
-    ; "window_end", `String (Masc_domain.iso8601_of_unix_seconds loop.window_end)
-    ; "approved", `Int loop.approved
-    ; "rejected", `Int loop.rejected
-    ; "submit_to_verdict", durations_json loop.submit_to_verdict
-    ; "verdicts_without_submission", `Int loop.verdicts_without_submission
-    ; "rejection_to_next_move", durations_json loop.rejection_to_next_move
-    ; "rejection_to_resubmission", durations_json loop.rejection_to_resubmission
-    ; ( "after_rejection"
-      , `Assoc
-          [ "resubmitted", `Int loop.after_rejection.resubmitted
-          ; "released", `Int loop.after_rejection.released
-          ; "cancelled", `Int loop.after_rejection.cancelled
-          ; "completed", `Int loop.after_rejection.completed
-          ; "unanswered", `Int loop.after_rejection.unanswered
-          ] )
-    ]
-;;
-
 type reading =
   { loop : t
   ; unreadable_rows : int

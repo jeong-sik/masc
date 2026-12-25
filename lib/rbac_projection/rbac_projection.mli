@@ -40,18 +40,3 @@ val project_dashboard_view :
   exchange:Candle_exchange.t ->
   corporations:corp_runtime_view list ->
   Yojson.Safe.t
-
-type route_disposition =
-  | Canonical_v2_surface of string
-  | Deprecated_redirect of {
-      legacy_path : string;
-      canonical_path : string;
-      sunset_note : string;
-    }
-  | Purged_messy_surface of {
-      legacy_path : string;
-      reason : string;
-    }
-
-val classify_dashboard_route : string -> route_disposition
-val route_disposition_to_yojson : route_disposition -> Yojson.Safe.t

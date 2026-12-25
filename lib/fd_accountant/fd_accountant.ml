@@ -24,15 +24,6 @@ let kind_to_string = function
   | Log_writer -> "log_writer"
 ;;
 
-let kind_of_string = function
-  | "docker_spawn" -> Some Docker_spawn
-  | "provider_http" -> Some Provider_http
-  | "provider_cli" -> Some Provider_cli
-  | "sandbox_exec" -> Some Sandbox_exec
-  | "log_writer" -> Some Log_writer
-  | _ -> None
-;;
-
 let resource_error_to_string = function
   | Process_fd_exhausted -> "process_fd_exhausted"
   | System_fd_exhausted -> "system_fd_exhausted"
@@ -130,14 +121,6 @@ let observe ~kind f =
        | exn ->
          report_typed_resource_error ~kind exn;
          raise exn)
-;;
-
-let acquire_lifetime_observation ~kind () =
-  let active = (state_of kind).active in
-  Atomic.incr active;
-  let released = Atomic.make false in
-  fun () ->
-    if Atomic.compare_and_set released false true then Atomic.decr active
 ;;
 
 let install_dated_jsonl_log_writer_observer () =

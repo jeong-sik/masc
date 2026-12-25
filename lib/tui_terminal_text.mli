@@ -34,10 +34,3 @@ val sanitize_terminal_text : string -> string
     only where the input carries no control byte and no such spelling. Call at
     the terminal rendering boundary; decoded records intentionally retain
     their raw typed value for non-terminal consumers. *)
-
-val sanitize_terminal_lines : string -> string
-(** [sanitize_terminal_lines text] keeps each LF of [text] as a line break and
-    puts every line between them through {!sanitize_terminal_text}, so each
-    other control byte -- a tab, a carriage return, an ESC -- is drawn as its
-    visible escape rather than sent to the terminal or folded into a space.
-    For a text read whole, where a reader must see what the bytes are. *)

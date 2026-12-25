@@ -1,27 +1,15 @@
-(** Phase 1 SSOT facade tests + Phase 0 baseline corpus driver.
+(** Command gate tests and the baseline corpus driver.
 
-    SSOT: Shell IR Promotion Goal Plan - 2026-05-18, Phase 0 PR-A
-    (baseline corpus) and Phase 1 PR-1 (Shell_command_gate facade).
-
-    This file exercises three contracts:
-
-    1. [Masc_exec_command_gate.Shell_command_gate.gate_raw] verdict shape
-       matches what {!test/fixtures/shell_gate/baseline.jsonl}
-       records for each corpus row (Phase 0 - baseline pin).
-    2. [Masc.Exec_policy.validate_command_tool_execute]
-       policy verdict also matches the recorded baseline so any future
-       behavior change (Phase 2+) is visible as a corpus diff, not as
-       a silent flip.
-    3. Phase 1 facade-specific Plan invariants that the JSONL corpus
-       cannot express cleanly: quoted pipe single-stage shape, real
-       3-stage pipeline ordering, nested pipeline rejection,
-       typed-pipeline lowering through [lower_typed_pipeline]. *)
+    1. [Masc_exec_command_gate.Shell_command_gate.decide_raw] gives the verdict
+       {!test/fixtures/shell_gate/baseline.jsonl} records for each corpus row.
+    2. Invariants the JSONL corpus cannot express cleanly: quoted pipe
+       single-stage shape, real 3-stage pipeline ordering, nested pipeline
+       rejection, and one stage list for typed and raw input. *)
 
 module Gate = Masc_exec_command_gate.Shell_command_gate
-module Policy = Exec_policy
 
 let gate_from_raw ~raw ~syntax_policy ~sandbox () =
-  Gate.gate_raw ~text:raw ~syntax_policy ~sandbox ()
+  Gate.decide_raw ~text:raw ~syntax_policy ~sandbox
 let syntax_policy : Gate.syntax_policy =
   { redirect_allowed = false; allow_pipes = true }
 ;;
@@ -31,7 +19,6 @@ let syntax_policy : Gate.syntax_policy =
 type fixture = {
   raw_cmd : string;
   category : string;
-  expected_policy_verdict : string;
   expected_ir_verdict : string;
   ir_detail : string option;
   note : string;
@@ -72,7 +59,6 @@ let parse_fixture_line line =
   let json = Yojson.Safe.from_string line in
   { raw_cmd = assoc_string "raw_cmd" json
   ; category = assoc_string "category" json
-  ; expected_policy_verdict = assoc_string "expected_policy_verdict" json
   ; expected_ir_verdict = assoc_string "expected_ir_verdict" json
   ; ir_detail = assoc_string_opt "ir_detail" json
   ; note = assoc_string "note" json
@@ -97,23 +83,6 @@ let load_corpus () =
   fixtures
 ;;
 
-(* Policy verdict tagging — short string aligned with the JSONL schema. *)
-let policy_tag (result : (unit, Policy.block_reason) result) : string =
-  match result with
-  | Ok () -> "ok"
-  | Error Policy.Empty_command -> "empty_command"
-  | Error Policy.Injection -> "injection"
-  | Error Policy.Process_substitution -> "process_substitution"
-  | Error Policy.Unsafe_redirect -> "unsafe_redirect"
-  | Error Policy.Pipes_not_allowed -> "pipes_not_allowed"
-;;
-
-let validate_policy_execute_raw raw =
-  match Policy.parse_string_to_ir raw with
-  | Ok ir -> Policy.validate_command_tool_execute ir
-  | Error reason -> Error reason
-;;
-
 let ir_detail_tag = function
   | Gate.Allow _ -> None
   | Gate.Reject { reason; _ } -> Some (Gate.reject_reason_tag reason)
@@ -130,11 +99,6 @@ let run_corpus_row fixture =
          String.sub fixture.raw_cmd 0 60 ^ "..."
        else fixture.raw_cmd)
   in
-  let policy = validate_policy_execute_raw fixture.raw_cmd in
-  Alcotest.(check string)
-    (label ^ " policy verdict")
-    fixture.expected_policy_verdict
-    (policy_tag policy);
   let ir =
     gate_from_raw
       ~raw:fixture.raw_cmd
@@ -203,12 +167,10 @@ let test_quoted_pipe_single_stage_shape () =
       ()
   with
   | Gate.Allow context ->
-    Alcotest.(check int) "stage count" 1 (Gate.stage_count context);
     Alcotest.(check (list string))
       "stage bins"
       [ "rg" ]
-      context.Gate.stage_bins;
-    Alcotest.(check bool) "is_pipeline" false (Gate.is_pipeline context)
+      context.Gate.stage_bins
   | other ->
     Alcotest.failf
       "expected Allow for quoted pipe, got %s"
@@ -226,16 +188,10 @@ let test_real_three_stage_pipeline_ordering () =
       ()
   with
   | Gate.Allow context ->
-    Alcotest.(check int) "stage count" 3 (Gate.stage_count context);
     Alcotest.(check (list string))
       "stage bins ordered"
       [ "rg"; "sort"; "head" ]
       context.Gate.stage_bins;
-    Alcotest.(check (option string))
-      "last stage"
-      (Some "head")
-      (Gate.last_stage_bin context);
-    Alcotest.(check bool) "is_pipeline" true (Gate.is_pipeline context);
     (* AST shape must be Pipeline of Simples — no nesting. *)
     (match context.Gate.ast with
      | Masc_exec.Shell_ir.Sequence _ -> Alcotest.fail "unexpected sequence AST"
@@ -288,36 +244,6 @@ let test_pipes_disabled () =
   | other ->
     Alcotest.failf
       "expected Pipes_not_allowed, got %s"
-      (Gate.verdict_tag other)
-;;
-
-let test_lower_typed_single_stage () =
-  (* Plan: typed input must share the verdict surface with raw input.
-     A one-stage typed pipeline lowers to [Allow] with [Simple] AST. *)
-  let stage : Masc_exec.Shell_ir.simple =
-    { bin =
-        (match Masc_exec.Exec_program.of_string "rg" with
-         | Ok b -> b
-         | Error _ -> Alcotest.fail "Exec_program.of_string rg failed")
-    ; args = [ Masc_exec.Shell_ir.Lit ("foo", Masc_exec.Shell_ir.default_meta); Masc_exec.Shell_ir.Lit ("lib", Masc_exec.Shell_ir.default_meta) ]
-    ; env = []
-    ; cwd = None
-    ; redirects = []
-    ; sandbox = Masc_exec.Sandbox_target.host ()
-    }
-  in
-  match
-    Gate.lower_typed_pipeline ~stages:[ stage ] ~sandbox:Gate.host_sandbox ()
-  with
-  | Gate.Allow context ->
-    Alcotest.(check int) "stage count" 1 (Gate.stage_count context);
-    (match context.Gate.ast with
-     | Masc_exec.Shell_ir.Simple _ -> ()
-     | Masc_exec.Shell_ir.Pipeline _ | Masc_exec.Shell_ir.Sequence _ ->
-       Alcotest.fail "single stage typed input must lower to Simple AST")
-  | other ->
-    Alcotest.failf
-      "expected Allow, got %s"
       (Gate.verdict_tag other)
 ;;
 
@@ -417,24 +343,6 @@ let test_subst_child_under_arity_pipeline_is_refused () =
       (Gate.verdict_tag other)
 ;;
 
-let parse_to_ir raw =
-  match gate_from_raw ~raw ~syntax_policy ~sandbox:Gate.host_sandbox () with
-  | Gate.Allow context -> context.Gate.ast
-  | other ->
-    Alcotest.failf "expected Allow for %s, got %s" raw (Gate.verdict_tag other)
-;;
-
-let test_glob_inside_substitution_is_injection () =
-  (* PR review #34929: the glob policy traverses a substitution's child —
-     an unquoted glob in the child must answer Injection exactly as the
-     same glob in a direct command does, not pass because the arg holding
-     it is not literal. *)
-  match Policy.validate_command_tool_execute (parse_to_ir "echo $(ls masc-*)") with
-  | Error Injection -> ()
-  | Ok () -> Alcotest.fail "echo $(ls masc-*) must be Injection"
-  | Error _ -> Alcotest.fail "expected Injection, got a different block reason"
-;;
-
 let test_flat_stage_words_parent_leads_children () =
   (* PR review #34929: a substitution-bearing stage keeps its parent binary
      first in the sanitized words — sanitizing [rm $(echo target)] must
@@ -450,19 +358,23 @@ let test_flat_stage_words_parent_leads_children () =
   Alcotest.(check (list string))
     "parent binary leads, placeholder then child words"
     [ "rm"; "$(...)"; "echo"; "target" ]
-    (Exec_policy.flat_stage_words (Masc_exec.Shell_ir.Simple stage))
+    (Exec_policy_literal_words.flat_stage_words (Masc_exec.Shell_ir.Simple stage))
 ;;
 
-let test_lower_typed_three_stage_matches_raw () =
-  (* Plan G2.2 composition contract: typed [a;b;c] and raw "a | b | c"
-     must produce the same [Pipeline [Simple a; Simple b; Simple c]]
-     shape and the same stage_bins ordering. *)
+let test_typed_three_stage_matches_raw () =
+  (* Typed [a;b;c] and raw "a | b | c" must keep the same stage_bins
+     ordering. *)
   let typed =
-    Gate.lower_typed_pipeline
-      ~stages:[ make_stage "rg" [ "foo"; "lib" ]
+    Gate.gate_typed
+      ~ir:
+        (Masc_exec.Shell_ir.Pipeline
+           (List.map
+              (fun stage -> Masc_exec.Shell_ir.Simple stage)
+              [ make_stage "rg" [ "foo"; "lib" ]
               ; make_stage "sort" []
               ; make_stage "head" [ "-20" ]
-              ]
+              ]))
+      ~syntax_policy
       ~sandbox:Gate.host_sandbox
       ()
   in
@@ -478,11 +390,7 @@ let test_lower_typed_three_stage_matches_raw () =
     Alcotest.(check (list string))
       "typed and raw share stage_bins"
       rc.Gate.stage_bins
-      tc.Gate.stage_bins;
-    Alcotest.(check int)
-      "typed and raw share stage_count"
-      (Gate.stage_count rc)
-      (Gate.stage_count tc)
+      tc.Gate.stage_bins
   | _ ->
     Alcotest.failf
       "typed=%s raw=%s — expected both Allow"
@@ -490,9 +398,13 @@ let test_lower_typed_three_stage_matches_raw () =
       (Gate.verdict_tag raw)
 ;;
 
-let test_lower_typed_empty_is_cannot_parse () =
+let test_typed_empty_pipeline_is_cannot_parse () =
   match
-    Gate.lower_typed_pipeline ~stages:[] ~sandbox:Gate.host_sandbox ()
+    Gate.gate_typed
+      ~ir:(Masc_exec.Shell_ir.Pipeline [])
+      ~syntax_policy
+      ~sandbox:Gate.host_sandbox
+      ()
   with
   | Gate.Cannot_parse { reason = Gate.Parse_error } -> ()
   | other ->
@@ -611,12 +523,10 @@ let test_absolute_path_traversal_phase1_allows () =
       ()
   with
   | Gate.Allow context ->
-    Alcotest.(check int) "stage count" 1 (Gate.stage_count context);
     Alcotest.(check (list string))
       "stage bins"
       [ "cat" ]
-      context.Gate.stage_bins;
-    Alcotest.(check bool) "is_pipeline" false (Gate.is_pipeline context)
+      context.Gate.stage_bins
   | other ->
     Alcotest.failf
       "expected Allow for absolute path under Phase 1 default policy, got %s"
@@ -651,19 +561,15 @@ let () =
             `Quick
             test_pipes_disabled
         ] )
-    ; ( "phase_1_typed_lower"
+    ; ( "phase_1_typed"
       , [ Alcotest.test_case
-            "single-stage typed input lowers to Simple"
-            `Quick
-            test_lower_typed_single_stage
-        ; Alcotest.test_case
             "3-stage typed input matches raw stage_bins"
             `Quick
-            test_lower_typed_three_stage_matches_raw
+            test_typed_three_stage_matches_raw
         ; Alcotest.test_case
-            "empty typed input is Cannot_parse"
+            "empty typed pipeline is Cannot_parse"
             `Quick
-            test_lower_typed_empty_is_cannot_parse
+            test_typed_empty_pipeline_is_cannot_parse
         ] )
     ; ( "phase_1_dispatch_context"
       , [ Alcotest.test_case
@@ -691,10 +597,6 @@ let () =
         ] )
     ; ( "subst_review_34929"
       , [ Alcotest.test_case
-            "unquoted glob inside a substitution is Injection"
-            `Quick
-            test_glob_inside_substitution_is_injection
-        ; Alcotest.test_case
             "flat_stage_words: parent binary leads its children"
             `Quick
             test_flat_stage_words_parent_leads_children

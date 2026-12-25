@@ -1658,30 +1658,6 @@ let test_jail_rejects_missing_cwd () =
         check error_kind "named jail violation"
           Exec_shim.Error.Jail_violation e.Exec_shim.Error.kind)
 
-(* {1 nonblocking drain helper} *)
-
-let test_drain_fd () =
-  let (r, w) = Unix.pipe () in
-  Unix.set_nonblock r;
-  let buf = Buffer.create 16 in
-  (match Exec_shim.drain_fd r buf with
-   | Exec_shim.Drain_again -> ()
-   | _ -> fail "empty pipe must report Drain_again");
-  ignore (Unix.write_substring w "abc" 0 3);
-  (match Exec_shim.drain_fd ~max_bytes:2 r buf with
-   | Exec_shim.Drain_bytes n -> check int "bounded to two bytes" 2 n
-   | _ -> fail "expected Drain_bytes");
-  check string "bounded content" "ab" (Buffer.contents buf);
-  (match Exec_shim.drain_fd r buf with
-   | Exec_shim.Drain_bytes n -> check int "remaining byte drained" 1 n
-   | _ -> fail "expected Drain_bytes");
-  check string "drained content" "abc" (Buffer.contents buf);
-  Unix.close w;
-  (match Exec_shim.drain_fd r buf with
-   | Exec_shim.Drain_eof -> ()
-   | _ -> fail "closed pipe must report Drain_eof");
-  Unix.close r
-
 (* {1 probe} *)
 
 let test_probe_identity () =
@@ -1866,7 +1842,6 @@ let () =
               ; test_case "dispatch rejects a request root outside the host root" `Quick
                   test_dispatch_rejects_a_request_root_outside_the_host_root
               ; test_case "rejects missing cwd" `Quick test_jail_rejects_missing_cwd ]
-    ; "io", [ test_case "drain_fd" `Quick test_drain_fd ]
     ; "probe", [ test_case "identity" `Quick test_probe_identity ]
     ; "box", [ test_case "child-owned boundary acknowledgement" `Quick
                  test_child_boundary_acknowledgements

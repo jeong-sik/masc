@@ -20,9 +20,3 @@ let relay ~author content =
     Log.DosLog.warn "arcade relay: board post raised, the machine is unaffected: %s"
       (Printexc.to_string e)
 ;;
-
-
-let parse_controller value =
-  match Board_types.Agent_id.parse value with
-  | Ok id -> Ok (Board_types.Agent_id.to_string id)
-  | Error _ -> Error "invalid Keeper name"

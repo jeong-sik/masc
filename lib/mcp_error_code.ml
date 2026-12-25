@@ -184,10 +184,6 @@ let response ?(id = `Null) ?data t message =
 let jsonrpc_error_body (t : t) ~(message : string) : string =
   Yojson.Safe.to_string (response t message)
 
-let jsonrpc_error_body_with_id (t : t) ~(id : Yojson.Safe.t)
-    ~(message : string) : string =
-  Yojson.Safe.to_string (response ~id t message)
-
 let unsupported_protocol_version_body ~(requested : string)
     ~(supported : string list) : string =
   Yojson.Safe.to_string

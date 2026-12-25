@@ -4,9 +4,6 @@ type cable = { source : node; target : node }
 type t = cable list
 
 val node_to_yojson : node -> Yojson.Safe.t
-val node_of_yojson : Yojson.Safe.t -> (node, string) result
-val to_yojson : t -> Yojson.Safe.t
-val of_yojson : Yojson.Safe.t -> (t, string) result
 val equal_node : node -> node -> bool
 val node_to_string : node -> string
 

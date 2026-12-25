@@ -33,17 +33,8 @@ let test_format_section () =
   Alcotest.(check bool) "contains Item 1" true (contains output "Item 1");
   Alcotest.(check bool) "contains Item 2" true (contains output "Item 2")
 
-(* ===== parse_iso_timestamp Tests ===== *)
 
-let test_parse_timestamp_valid () =
-  let valid_ts = "2026-01-09T12:30:45Z" in
-  let result = Dashboard.parse_iso_timestamp valid_ts in
-  Alcotest.(check bool) "valid timestamp parses" true (Option.is_some result)
 
-let test_parse_timestamp_invalid () =
-  let invalid_ts = "not-a-timestamp" in
-  let result = Dashboard.parse_iso_timestamp invalid_ts in
-  Alcotest.(check bool) "invalid timestamp returns None" true (Option.is_none result)
 
 let test_generate_lock_evidence () =
   with_workspace @@ fun config ->
@@ -130,16 +121,6 @@ let test_unavailable_tasks () =
 
 (* ===== Section Tests ===== *)
 
-let test_agents_section_empty () =
-  let section = Dashboard.agents_section (Unix.gettimeofday ()) [] in
-  Alcotest.(check string) "title" "Agents" section.title;
-  Alcotest.(check string) "empty_msg" "(no agents)" section.empty_msg
-
-let test_tasks_section_empty () =
-  let section = Dashboard.tasks_section [] in
-  Alcotest.(check string) "title" "Tasks" section.title;
-  Alcotest.(check string) "empty_msg" "(no tasks)" section.empty_msg
-
 let test_messages_section_empty () =
   let section = Dashboard.messages_section [] in
   Alcotest.(check string) "title" "Recent Messages" section.title;
@@ -157,29 +138,27 @@ let make_test_meta name =
   | Ok meta -> meta
   | Error err -> failwith ("make_test_meta failed: " ^ err)
 
+(* The one row the Keepers section prints for a registered Keeper. *)
+let keeper_row config =
+  String.split_on_char '\n' (Dashboard.generate config)
+  |> List.find (fun line -> contains line "seq=")
+
 let test_keepers_section_empty () =
-  let now = Unix.gettimeofday () in
+  with_workspace @@ fun config ->
   Lib.Keeper_registry.For_testing.clear ();
-  let section = Dashboard.keepers_section now in
-  Alcotest.(check string) "title" "Keepers" section.title;
-  Alcotest.(check bool) "empty_msg non-empty" true (String.trim section.empty_msg <> "");
-  Alcotest.(check int) "no content" 0 (List.length section.content)
+  Alcotest.(check bool) "empty message" true
+    (contains (Dashboard.generate config) "(no Keepers registered)")
 
 let test_keepers_section_with_entry () =
-  with_scratch @@ fun config ->
+  with_workspace @@ fun config ->
   let dir = config.base_path in
   Lib.Keeper_registry.For_testing.clear ();
   ignore
     (Lib.Keeper_registry.For_testing.register ~base_path:dir "alpha"
        (make_test_meta "alpha"));
-  let now = Unix.gettimeofday () in
-  let section = Dashboard.keepers_section now in
-  Alcotest.(check string) "title" "Keepers" section.title;
-  Alcotest.(check bool) "has content" true (List.length section.content > 0);
-  let line = List.hd section.content in
+  let line = keeper_row config in
   Alcotest.(check bool) "contains keeper name" true (contains line "alpha");
   Alcotest.(check bool) "contains phase" true (contains line "running");
-  Alcotest.(check bool) "contains seq" true (contains line "seq=");
   Lib.Keeper_registry.For_testing.clear ()
 
 (* ===== Tasks row cap ===== *)
@@ -188,46 +167,32 @@ let test_keepers_section_with_entry () =
    calls came back as a blob preview because the text was 16,388 to 18,719
    bytes against the 16,384 byte inline ceiling. The Tasks section was 8,985
    of 17,424 bytes in a sample, one row per active task. *)
+let capped_task_rows ?max_rows ~pending_more rows =
+  (Dashboard_section.tasks ?max_rows ~pending_more rows).content
+
 let test_cap_task_rows_without_a_cap () =
   let rows = [ "a"; "b"; "c" ] in
   Alcotest.(check (list string)) "no cap and no pending left out" rows
-    (Dashboard.cap_task_rows ~pending_more:0 rows);
+    (capped_task_rows ~pending_more:0 rows);
   Alcotest.(check (list string)) "pending tasks the pending cap left out are counted"
     [ "a"; "b"; "c"; "   ... +4 more pending" ]
-    (Dashboard.cap_task_rows ~pending_more:4 rows);
+    (capped_task_rows ~pending_more:4 rows);
   Alcotest.(check (list string)) "a cap above the row count changes nothing" rows
-    (Dashboard.cap_task_rows ~max_rows:3 ~pending_more:0 rows);
+    (capped_task_rows ~max_rows:3 ~pending_more:0 rows);
   Alcotest.(check (list string)) "a negative pending count is no pending line" rows
-    (Dashboard.cap_task_rows ~pending_more:(-2) rows)
+    (capped_task_rows ~pending_more:(-2) rows)
 
 let test_cap_task_rows_counts_what_it_cuts () =
   let rows = [ "a"; "b"; "c"; "d"; "e" ] in
   Alcotest.(check (list string)) "three rows cut, two pending tasks left out earlier"
     [ "a"; "b"; "   ... +5 more not shown" ]
-    (Dashboard.cap_task_rows ~max_rows:2 ~pending_more:2 rows);
+    (capped_task_rows ~max_rows:2 ~pending_more:2 rows);
   Alcotest.(check (list string)) "a zero cap keeps nothing and counts everything"
     [ "   ... +5 more not shown" ]
-    (Dashboard.cap_task_rows ~max_rows:0 ~pending_more:0 rows);
+    (capped_task_rows ~max_rows:0 ~pending_more:0 rows);
   Alcotest.(check (list string)) "a negative cap is a zero cap"
     [ "   ... +5 more not shown" ]
-    (Dashboard.cap_task_rows ~max_rows:(-3) ~pending_more:0 rows)
-
-let test_render_within () =
-  let rows = List.init 10 (fun index -> Printf.sprintf "row-%05d" index) in
-  let render max_rows =
-    String.concat "\n"
-      ([ "head" ] @ Dashboard.cap_task_rows ?max_rows ~pending_more:0 rows @ [ "tail" ])
-  in
-  let full = render None in
-  Alcotest.(check string) "a text that fits is returned whole" full
-    (Dashboard.render_within ~limit:(String.length full) ~row_count:10 render);
-  let six = render (Some 6) in
-  let fitted = Dashboard.render_within ~limit:(String.length six) ~row_count:10 render in
-  Alcotest.(check string) "the most rows that fit are kept" six fitted;
-  Alcotest.(check bool) "one more row would not have fit" true
-    (String.length (render (Some 7)) > String.length six);
-  Alcotest.(check string) "when nothing fits no row is kept" (render (Some 0))
-    (Dashboard.render_within ~limit:1 ~row_count:10 render)
+    (capped_task_rows ~max_rows:(-3) ~pending_more:0 rows)
 
 let count_of text substr =
   let rec from position found =
@@ -269,11 +234,6 @@ let format_tests = [
   "format_section with content", `Quick, test_format_section;
 ]
 
-let timestamp_tests = [
-  "parse valid timestamp", `Quick, test_parse_timestamp_valid;
-  "parse invalid timestamp", `Quick, test_parse_timestamp_invalid;
-]
-
 let generate_tests = [
   "held, expired and malformed leases", `Quick, test_generate_lock_evidence;
   "recoverable backlog", `Quick, test_recovered_tasks;
@@ -283,16 +243,13 @@ let generate_tests = [
 ]
 
 let task_cap_tests = [
-  "cap_task_rows without a cap", `Quick, test_cap_task_rows_without_a_cap;
-  "cap_task_rows counts what it cuts", `Quick, test_cap_task_rows_counts_what_it_cuts;
-  "render_within keeps the most rows that fit", `Quick, test_render_within;
+  "task rows without a cap", `Quick, test_cap_task_rows_without_a_cap;
+  "task rows count what a cap cuts", `Quick, test_cap_task_rows_counts_what_it_cuts;
   "generate max_bytes cuts the task rows", `Quick,
   test_generate_max_bytes_cuts_the_task_rows;
 ]
 
 let section_tests = [
-  "agents section empty", `Quick, test_agents_section_empty;
-  "tasks section empty", `Quick, test_tasks_section_empty;
   "messages section empty", `Quick, test_messages_section_empty;
 ]
 
@@ -304,7 +261,6 @@ let keepers_tests = [
 let () =
   Alcotest.run "Dashboard" [
     "Format", format_tests;
-    "Timestamp", timestamp_tests;
     "Generate", generate_tests;
     "Sections", section_tests;
     "Task cap", task_cap_tests;

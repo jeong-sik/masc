@@ -32,7 +32,6 @@ type t =
   | Revoked of { credential_id : Authz_types.Service_credential_id.t }
 
 val credential_id : t -> Authz_types.Service_credential_id.t
-val equal : t -> t -> bool
 
 (** The body of the record. The error cannot come from a value of {!t}: the
     labels, the ids, and the digest are ASCII. It is returned because

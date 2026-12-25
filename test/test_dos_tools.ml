@@ -10,7 +10,12 @@
 
 open Alcotest
 open Masc
-module Dos_tools = Dos_machine_tools.Make (Machine_dos_host_events)
+module Dos_tools = Dos_machine_tools.Make (struct
+    include Machine_dos_host_events
+
+    let parse_controller value =
+      Validation.Id_shape.parse value |> Result.map (fun _ -> value)
+  end)
 
 (* The saved-slot cap the workers read from their manifests; these tests
    save far fewer, so it never refuses here. *)

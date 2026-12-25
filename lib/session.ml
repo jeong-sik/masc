@@ -470,11 +470,6 @@ let check_rate_limit_ex registry ~agent_name ~category ~role =
 let check_rate_limit registry ~agent_name =
   check_rate_limit_ex registry ~agent_name ~category:GeneralLimit ~role:Worker
 
-let get_rate_limit_status registry ~agent_name ~role =
-  let p, r = Eio.Promise.create () in
-  dispatch registry (Get_rate_limit_status_req (agent_name, role, Time_compat.now (), r));
-  await_exn_if_needed p
-
 let push_message ?request_id ?(context_mentions = []) registry ~from_agent ~content ~mention =
   let recipients = match mention, context_mentions with
     | None, [] -> None
@@ -870,21 +865,6 @@ module McpSessionStore = struct
     let p, r = Eio.Promise.create () in
     dispatch
       (Cleanup_stale (Time_compat.now (), Env_config.Session.max_age_seconds (), r));
-    await_exn_if_needed p
-
-  let to_json (s : mcp_session) : Yojson.Safe.t =
-    `Assoc [
-      ("id", `String s.id);
-      ("created_at", `Float s.created_at);
-      ("last_activity", `Float s.last_activity);
-      ("agent_name", Json_encode.string_opt s.agent_name);
-      ("request_count", `Int s.request_count);
-      ("metadata", `Assoc (List.map (fun (k, v) -> (k, `String v)) s.metadata));
-    ]
-
-  let list_all () =
-    let p, r = Eio.Promise.create () in
-    dispatch (List_all r);
     await_exn_if_needed p
 
   let remove id =

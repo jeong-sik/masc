@@ -43,15 +43,9 @@ let a_revocation_reads_back () =
     (fun cause ->
       let t = A.Revoked { user_id = alice; cause } in
       match A.of_body (to_body_exn t) with
-      | Ok back -> Alcotest.(check bool) (A.cause_label cause) true (A.equal t back)
+      | Ok back -> Alcotest.(check bool) (A.cause_label cause) true (t = back)
       | Error error -> Alcotest.failf "refused: %s" (A.error_to_string error))
-    A.causes;
-  Alcotest.(check bool)
-    "another cause"
-    false
-    (A.equal
-       (A.Revoked { user_id = alice; cause = A.Operational })
-       (A.Revoked { user_id = alice; cause = A.Security_incident }))
+    A.causes
 ;;
 
 let a_grant_writes_and_reads_back () =
@@ -60,13 +54,9 @@ let a_grant_writes_and_reads_back () =
     "bytes"
     {|{"event":"granted","user_id":"alice"}|}
     (Authz_body.to_string (to_body_exn t));
-  (match A.of_body (to_body_exn t) with
-   | Ok back -> Alcotest.(check bool) "reads back" true (A.equal t back)
-   | Error error -> Alcotest.failf "refused: %s" (A.error_to_string error));
-  Alcotest.(check bool)
-    "a grant is not a revocation"
-    false
-    (A.equal t (A.Revoked { user_id = alice; cause = A.Operational }))
+  match A.of_body (to_body_exn t) with
+  | Ok back -> Alcotest.(check bool) "reads back" true (t = back)
+  | Error error -> Alcotest.failf "refused: %s" (A.error_to_string error)
 ;;
 
 let error_name : A.error -> string = function

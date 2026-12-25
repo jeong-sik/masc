@@ -132,7 +132,7 @@ let test_settled_evidence_roundtrip () =
     Alcotest.(check bool)
       "record equals"
       true
-      (ES.equal_terminal_record record loaded.ES.record);
+      (record = loaded.ES.record);
     Alcotest.(check string)
       "loaded digest equals"
       stored.ES.revision_digest
@@ -222,7 +222,7 @@ let test_all_degrade_reasons_roundtrip () =
          Alcotest.(check bool)
            ("roundtrip " ^ tag)
            true
-           (ES.equal_terminal_record record loaded.record))
+           (record = loaded.record))
       reasons)
 
 let test_evidence_immutability_and_validation () =
@@ -415,7 +415,7 @@ let test_three_phase_lifecycle () =
     Alcotest.(check bool)
       "phase is Dispatched"
       true
-      (FR.equal_receipt_phase r0.FR.phase FR.Dispatched);
+      (r0.FR.phase = FR.Dispatched);
     ignore
       (expect_error
          "Dispatched -> Emitted rejected"
@@ -445,9 +445,8 @@ let test_three_phase_lifecycle () =
     Alcotest.(check bool)
       "phase is Terminal_pending_emit(settled)"
       true
-      (FR.equal_receipt_phase
-         r1.phase
-         (FR.Terminal_pending_emit
+      (r1.phase
+         = (FR.Terminal_pending_emit
             { port = FR.Emit_settled
             ; evidence_revision_digest = stored.revision_digest
             ; ended_at = test_now
@@ -461,7 +460,7 @@ let test_three_phase_lifecycle () =
     Alcotest.(check bool)
       "idempotent receipt equal"
       true
-      (FR.equal_receipt r1 r1_retry);
+      (r1 = r1_retry);
     ignore
       (expect_error
          "conflicting record_degraded after settled refused"
@@ -478,9 +477,8 @@ let test_three_phase_lifecycle () =
     Alcotest.(check bool)
       "phase is Emitted(settled)"
       true
-      (FR.equal_receipt_phase
-         r2.phase
-         (FR.Emitted
+      (r2.phase
+         = (FR.Emitted
             { port = FR.Emit_settled
             ; evidence_revision_digest = stored.revision_digest
             }));
@@ -492,7 +490,7 @@ let test_three_phase_lifecycle () =
     Alcotest.(check bool)
       "idempotent mark_emitted equal"
       true
-      (FR.equal_receipt r2 r2_retry);
+      (r2 = r2_retry);
     ignore
       (expect_error
          "record_settled after Emitted refused"
@@ -582,9 +580,8 @@ let test_recover_dispatched_without_evidence () =
     Alcotest.(check bool)
       "body is Interrupted_unknown_outcome"
       true
-      (ES.equal_terminal_body
-         ev.ES.record.ES.body
-         (ES.Degraded_terminal ES.Interrupted_unknown_outcome));
+      (ev.ES.record.ES.body
+         = (ES.Degraded_terminal ES.Interrupted_unknown_outcome));
     ignore
       (expect_ok "mark_emitted" (FR.mark_emitted ~masc_dir ~request_id:r.request_id));
     let pending_after =
@@ -652,9 +649,8 @@ let test_recover_dispatched_with_prewritten_settled_evidence () =
     Alcotest.(check bool)
       "receipt promoted to Terminal_pending_emit(settled)"
       true
-      (FR.equal_receipt_phase
-         reloaded_receipt.FR.phase
-         (FR.Terminal_pending_emit
+      (reloaded_receipt.FR.phase
+         = (FR.Terminal_pending_emit
             { port = FR.Emit_settled
             ; evidence_revision_digest = pre_stored.ES.revision_digest
             ; ended_at = test_now
@@ -724,7 +720,7 @@ let test_recover_terminal_pending_emit_reemits_until_marked () =
     Alcotest.(check bool)
       "identical pending emission"
       true
-      (FR.equal_pending_emission (List.hd first_scan) (List.hd second_scan));
+      ((List.hd first_scan) = (List.hd second_scan));
     ignore
       (expect_ok "mark_emitted" (FR.mark_emitted ~masc_dir ~request_id:r.request_id));
     let third_scan = (expect_ok "third scan" (FR.recover_all ~masc_dir ~now:test_now)).FR.owed in

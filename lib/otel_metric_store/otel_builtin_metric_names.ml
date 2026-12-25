@@ -14,10 +14,6 @@ include Otel_metric_names
    producers. *)
 let metric_telemetry_coverage_gap = Otel_metric_store_core.declare_counter "masc_telemetry_coverage_gap_total"
 
-(* Phase 0 exception visibility for [Telemetry_observe]: every swallowed
-   non-cancel exception logs and increments this bounded-by-callsite counter. *)
-let metric_telemetry_observe_failures = Otel_metric_store_core.declare_counter "masc_telemetry_observe_failures_total"
-
 (* #10358 (c1): observability for the silent [Effect.Unhandled] catch-all
    in [lib/workspace.ml] [observe_agent_lifecycle] /
    [observe_task_transition_event].  Those try/with sites swallow the

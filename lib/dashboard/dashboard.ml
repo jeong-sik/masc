@@ -42,21 +42,8 @@ type view =
 
 let compact = Tool_flag.of_schema Tool_schemas_operator_surface.dashboard
 
-(** Re-export shared types from Dashboard_labels to avoid breaking existing callers *)
-type workspace_snapshot = Dashboard_labels.workspace_snapshot = {
-  workspace_id: string;
-  agents: Masc_domain.agent list;
-  tasks: Masc_domain.task list;
-  messages: Masc_domain.message list;
-  locks: int;
-}
-
 (** Format a section *)
 let format_section section = Dashboard_section.format ~min_border_length section
-
-(** Delegate to Dashboard_labels (canonical implementation) *)
-let parse_iso_timestamp = Dashboard_labels.parse_iso_timestamp
-let format_elapsed = Dashboard_labels.format_elapsed
 
 let format_librarian_status ~config_state ~failures_since_start =
   let config_label =
@@ -77,13 +64,6 @@ let truncate_message (msg : string) : string =
   let limit = max_message_length in
   String_util.utf8_safe ~max_bytes:limit ~suffix:"..." msg
   |> String_util.to_string
-
-let agent_lines now (agents : Masc_domain.agent list) =
-  List.map (fun (agent : Masc_domain.agent) ->
-    let status_str = Masc_domain.agent_status_to_string agent.status in
-    let elapsed_str = format_elapsed now agent.last_seen agent.last_seen in
-    Printf.sprintf "[%s] %s (%s)" status_str agent.name elapsed_str
-  ) agents
 
 module Status = Masc_domain.Task_status_tag
 module Counts = Map.Make (struct
@@ -128,9 +108,6 @@ let task_rows tasks =
   in
   let active, pending, count = List.fold_left add ([], [], 0) tasks in
   List.rev_append active (List.rev pending), max 0 (count - limit)
-
-let cap_task_rows ?max_rows ~pending_more rows =
-  (Dashboard_section.tasks ?max_rows ~pending_more rows).content
 
 let message_lines (messages : Masc_domain.message list) =
   List.map (fun (message : Masc_domain.message) ->
@@ -211,14 +188,6 @@ let observe_work ?message_limit config ~now =
     Dashboard_attention.collect_work ~roster ~incomplete_roster ~tasks:(task_evidence config backlog)
   in
   { roster; backlog; agent_count = List.length rows; incomplete_roster; attention }, messages
-
-let agents_section now (agents : Masc_domain.agent list) : section =
-  let content = agent_lines now agents in
-  { title = "Agents"; content; empty_msg = "(no agents)" }
-
-let tasks_section tasks =
-  let rows, pending_more = task_rows tasks in
-  Dashboard_section.tasks ~pending_more rows
 
 let messages_section (messages : Masc_domain.message list) : section =
   let content = message_lines messages in
@@ -362,22 +331,10 @@ let keepers_section_for ?base_path now : section =
   in
   { title; content; empty_msg = "(no Keepers registered)" }
 
-let keepers_section now = keepers_section_for now
-
 (** Attention section: items requiring operator action *)
 let attention_section items : section =
   let content = Dashboard_attention.format_items items in
   { title = "Attention Required"; content; empty_msg = "No action needed" }
-
-(* An arbitrary callback does not promise monotonic output lengths.
-   [generate] knows the section boundaries and budgets the bytes directly. *)
-let render_within ~limit ~row_count render =
-  let rec fit shown =
-    let text = render (Some shown) in
-    if shown <= 0 || String.length text <= limit then text else fit (shown - 1)
-  in
-  let full = render None in
-  if String.length full <= limit then full else fit (if row_count <= 0 then 0 else row_count - 1)
 
 let generate ?max_bytes (config : Workspace_utils.config) : string =
   let now = Time_compat.now () in

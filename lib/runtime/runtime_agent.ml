@@ -1904,7 +1904,11 @@ let run_blocks_internal_in_scope
     let run_validation =
       match trace_ref with
       | Some ref_ ->
-        (match Agent_core.Raw_trace_query.validate_run ref_ with
+        (* Reads the whole trace of the turn back and decodes every line. *)
+        (match
+           Domain_pool_ref.submit_cpu_to_end_or_inline ~name:__FUNCTION__ (fun () ->
+             Agent_core.Raw_trace_query.validate_run ref_)
+         with
          | Ok v -> Some v
          | Error err ->
            Log.Runtime_agent.warn "run_validation failed: %s"

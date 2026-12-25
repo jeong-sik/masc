@@ -274,7 +274,8 @@ type rotation =
   | Not_rotated
 
 (** Enforce retention when rotating. Work follows existing backup entries,
-    rather than iterating through every possible configured backup slot. *)
+    rather than iterating through every possible configured backup slot.
+    [append_row] is its one caller and holds the path's lock. *)
 let rotate_file_when_full path =
   let max_bytes = (Env_config.KeeperMetrics.max_file_bytes ()) in
   let max_rotated = (Env_config.KeeperMetrics.max_rotated_files ()) in
@@ -312,24 +313,33 @@ let rotate_file_when_full path =
           Rotated
         end
 
-let maybe_rotate_file path =
-  match rotate_file_when_full path with
-  | Rotated | Not_rotated -> ()
-
 (* The text of a JSONL row as it goes to disk, without its newline. *)
 let jsonl_row (json : Yojson.Safe.t) = utf8_repair_string (Yojson.Safe.to_string json)
+
+(* Append [row], after rotating a file that is full.
+
+   Writers of one path take turns, from the look at the size to the end of
+   the append. Two that both found the file full used to rotate it twice:
+   the second moved the file the first had just begun over the backup the
+   first had just made, and the rows of that backup were gone.
+
+   A turn is one job on a system thread. A caller cancelled during it waits
+   for its end, so no rotation is left half done. *)
+let append_row path row =
+  Eio_guard.run_in_systhread ~label:"keeper-jsonl-append" (fun () ->
+    File_lock_eio.with_mutex path (fun () ->
+      let rotation = rotate_file_when_full path in
+      Fs_compat.append_jsonl_rows path (row ^ "\n");
+      rotation))
 
 (* The writer of the JSONL files a Keeper keeps beside its dated stores,
    other than the decision record: runtime manifests.
    The decision record has its own writer below, which goes by the same
-   write. That write makes the file's directory, inside its job on
-   a system thread, so no caller makes it first: a caller that did paid an
-   Eio [stat] on its fiber for every row. The rotation before it still asks
-   for the file's size once a row, unless rotation is turned off (a size
-   limit of zero). *)
+   write. That write makes the file's directory, so no caller makes it first:
+   a caller that did paid an Eio [stat] on its fiber for every row. *)
 let append_jsonl_line path (json : Yojson.Safe.t) =
-  maybe_rotate_file path;
-  Fs_compat.append_jsonl_rows path (jsonl_row json ^ "\n")
+  match append_row path (jsonl_row json) with
+  | Rotated | Not_rotated -> ()
 
 (* The newest row of a Keeper's decision record is kept in memory
    ([Keeper_row_facts]), and this is the record's one writer: it moves the
@@ -339,9 +349,7 @@ let append_decision_record config name json =
   let path = keeper_decision_log_path config name in
   let row = jsonl_row json in
   Keeper_row_facts.appending_decision ~path ~row (fun () ->
-    let rotation = rotate_file_when_full path in
-    Fs_compat.append_jsonl_rows path (row ^ "\n");
-    match rotation with
+    match append_row path row with
     | Rotated -> Keeper_row_facts.After_a_rotation
     | Not_rotated -> Keeper_row_facts.To_the_file_there);
   Workspace_dataset_event.announce Workspace_dataset_event.Runtime_metrics

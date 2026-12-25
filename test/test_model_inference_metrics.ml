@@ -2345,8 +2345,7 @@ let test_runtime_history_kept_reads_match_one_pass () =
       [row (now -. 30.); `Assoc ["ts_unix", `Float now; "telemetry", `Assoc []]];
     write_costs base [cost_entry ~model:"model" ~ts:(now -. 20.) ~identity_seed:"cost-only" ()];
     let kept = continue_and_compare "appended rows read as a whole read does" kept in
-    Masc.Keeper_types_support.maybe_rotate_file path;
-    append_decisions path [row (now -. 10.)];
+    Masc.Keeper_types_support.append_jsonl_line path (row (now -. 10.));
     ignore (continue_and_compare "a rotated log reads as a whole read does" kept))
 
 (* A kept row stops counting once it leaves the window, with no write; the
@@ -2489,10 +2488,8 @@ let test_runtime_history_reads_rotated_decisions () =
           "executed_runtime_id", `String "account.model"]) :: fields)
       | _ -> fail "expected object" in
     write_decisions path [row (now -. 90000.); row (now -. 30.)];
-    Masc.Keeper_types_support.maybe_rotate_file path;
-    write_decisions path [row (now -. 20.)];
-    Masc.Keeper_types_support.maybe_rotate_file path;
-    write_decisions path [row (now -. 10.)];
+    Masc.Keeper_types_support.append_jsonl_line path (row (now -. 20.));
+    Masc.Keeper_types_support.append_jsonl_line path (row (now -. 10.));
     (* Noncanonical suffixes are not producer-owned retained logs. *)
     write_decisions (path ^ ".backup") [row (now -. 1.)];
     let stats = (List.hd (complete (read_history base)).rh_runtimes).rh_stats in

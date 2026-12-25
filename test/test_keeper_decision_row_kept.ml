@@ -24,7 +24,9 @@
     6. A writer that another writer overtook leaves nothing kept.
     7. Over 300 random steps the kept row is the row the file gives.
     8. A kept row is answered without the fiber giving up its turn: asking
-       for the record's path looks at no file. *)
+       for the record's path looks at no file.
+    9. After rows appended side by side, each of which rotated the file, the
+       reader answers as the file. *)
 
 open Alcotest
 open Masc
@@ -398,6 +400,27 @@ let test_a_kept_row_is_answered_without_waiting () =
       (turns_of_a_fiber_beside (fun () -> check string "held" "turn 1" (shown config))))
 ;;
 
+(* The writers look at the kept row before they wait for the file, and move it
+   after their own row is written, in whatever order they come. *)
+let test_rows_appended_side_by_side () =
+  let rounds = 20 in
+  let writers = 8 in
+  with_workspace (fun config ->
+    append config (row 0);
+    check string "read and kept" "turn 0" (shown config);
+    for round = 1 to rounds do
+      with_max_bytes "1" (fun () ->
+        Eio.Fiber.all
+          (List.init writers (fun writer () ->
+             append config (row ((round * writers) + writer)))));
+      check
+        string
+        (Printf.sprintf "round %d: the reader answers as the file" round)
+        (in_the_file config)
+        (shown config)
+    done)
+;;
+
 (* --- a record written and read by hand ----------------------------------
    [Keeper_row_facts] around plain file calls, on paths of the test's own. *)
 
@@ -714,6 +737,10 @@ let () =
             "a kept row is answered without waiting"
             `Quick
             test_a_kept_row_is_answered_without_waiting
+        ; test_case
+            "rows appended side by side"
+            `Quick
+            test_rows_appended_side_by_side
         ; test_case
             "two spellings of a record are one kept row"
             `Quick

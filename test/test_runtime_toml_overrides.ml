@@ -1588,7 +1588,7 @@ let test_boot_settings_reach_consumers_and_projection () =
   check string "new row is written to the fresh file" "{\"boot\":true}\n"
     (Fs_compat.load_file path);
   write second;
-  Keeper_types_support.maybe_rotate_file path;
+  Keeper_types_support.append_jsonl_line path row;
   check string "second rotation retains first content in the configured second backup"
     first (Fs_compat.load_file (path ^ ".2"));
   write_toml base_path "[metrics]\nmax_bytes = 99\n";

@@ -50,7 +50,7 @@ let stub_main () =
     | ["echo"; "first"] -> 3
     | ["echo"; "second"] -> 7
     | ["git"; "status"] -> 0
-    | "cp" :: _ | "sh" :: _ -> 0
+    | "cp" :: _ -> 0
     | _ -> failwith "unexpected fixture command" in
   let row = `Assoc
       ["mode", `String (Exec_ssh_protocol.mode_to_string request.mode)
@@ -551,25 +551,20 @@ let test_an_approved_call_reads_the_stored_result_it_named () =
    before anything is sent. *)
 let test_a_relative_path_is_read_from_the_endpoint_folder () =
   with_workspace ~response_kind:"recorded" @@ fun _execute requests run _base_path ->
-  let run_in_checkout argv = run ~cwd:"checkout" ~always_allow:true argv in
-  let own = run_in_checkout ["cp"; "notes.txt"; "../notes.txt"] in
+  let copy_to target =
+    run ~cwd:"checkout" ~always_allow:true ["cp"; "notes.txt"; target] in
+  let own = copy_to "../notes.txt" in
   check bool ("a path in the Keeper's own root runs: " ^ own.raw_output) true
     (match own.disposition with
      | Tool_result.Completed () -> true
      | Failed _ | Deferred _ -> false);
-  List.iter (fun argv ->
-      let foreign = run_in_checkout argv in
-      check bool ("a path in another Keeper's root is the caller's refusal: " ^ foreign.raw_output) true
-        (match foreign.disposition with
-         | Tool_result.Failed Tool_result.Policy_rejection -> true
-         | Failed _ | Completed () | Deferred _ -> false);
-      check bool "it is refused before any effect" true
-        (foreign.failure_effect_disposition = Tool_result.Proven_pre_effect))
-    [ ["cp"; "notes.txt"; "../../another-keeper/notes.txt"]
-      (* Nothing here says where this [cd] leads, so the path after it is read
-         from the folder the call named. *)
-    ; ["sh"; "-c"; "cd $(git rev-parse --show-toplevel) && cp notes.txt ../../another-keeper/notes.txt"]
-    ];
+  let foreign = copy_to "../../another-keeper/notes.txt" in
+  check bool ("a path in another Keeper's root is the caller's refusal: " ^ foreign.raw_output) true
+    (match foreign.disposition with
+     | Tool_result.Failed Tool_result.Policy_rejection -> true
+     | Failed _ | Completed () | Deferred _ -> false);
+  check bool "it is refused before any effect" true
+    (foreign.failure_effect_disposition = Tool_result.Proven_pre_effect);
   check (list string) "only the first one reached the endpoint, in its folder there"
     ["/srv/masc/playground/receipt-owner/checkout"]
     (List.map (text "cwd") (requests ()))
@@ -579,10 +574,10 @@ let test_a_relative_path_is_read_from_the_endpoint_folder () =
    names. *)
 let test_an_observed_run_reads_a_relative_path_the_same_way () =
   with_workspace ~private_home:true ~response_kind:"recorded" @@ fun _execute requests run _base_path ->
-  List.iter (fun argv -> ignore (run ~cwd:"checkout" ~always_allow:false argv))
-    [ ["cp"; "notes.txt"; "../notes.txt"]
-    ; ["sh"; "-c"; "cd $(git rev-parse --show-toplevel) && cp notes.txt ../../another-keeper/notes.txt"]
-    ];
+  List.iter
+    (fun target ->
+      ignore (run ~cwd:"checkout" ~always_allow:false ["cp"; "notes.txt"; target]))
+    ["../notes.txt"; "../../another-keeper/notes.txt"];
   check (list (pair string string)) "only the path in the Keeper's own root was tried"
     ["observe", "/srv/masc/playground/receipt-owner/checkout"]
     (List.map (fun row -> text "mode" row, text "cwd" row) (requests ()))

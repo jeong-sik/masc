@@ -332,7 +332,6 @@ type pending =
   { occurrence : occurrence
   ; original : Agent_core.Types.content_block
   ; placeholder : Agent_core.Types.content_block
-  ; placeholder_sha256 : string
   ; bytes : string
   ; kind : payload_kind
   }
@@ -645,12 +644,10 @@ let plan_with lane ?(completed_arguments = Occurrences.empty) ?(min_result_bytes
                       | Some _ | None ->
                         if aged then demotable_bodies ~min_bytes:min_result_bytes block else []
                     in
-                    (* A bounded, distinct lookup token for this plan, not a
-                       content address. All digest hex digits encode with
-                       equal width. A [Text] block's token opens with [f],
-                       which a whole block's never does, so the two never
-                       share a token. Physical block identity remains the
-                       authority when materializing the token. *)
+                    (* The body's place in this plan, not a content address.
+                       All digest hex digits encode with equal width. A [Text]
+                       block's digits open with [f], which a whole block's
+                       never do, so no two bodies share them. *)
                     let placeholder_sha256 = function
                       | Result_body | Call_arguments ->
                         Printf.sprintf "%032x%032x" message_index block_index
@@ -669,22 +666,21 @@ let plan_with lane ?(completed_arguments = Occurrences.empty) ?(min_result_bytes
                     let placeholder, _wire, planned =
                       List.fold_left
                         (fun ((current, wire, planned) as unchanged) (kind, body) ->
-                           let token = placeholder_sha256 kind in
                            match
                              Option.bind
-                               (planned_reference ~kind ~sha256:token ~bytes:body)
+                               (planned_reference ~kind ~sha256:(placeholder_sha256 kind) ~bytes:body)
                                (with_reference kind current)
                            with
                            | None -> unchanged
                            | Some candidate ->
                              (match kind with
-                              | Call_arguments -> candidate, wire, (kind, body, token) :: planned
+                              | Call_arguments -> candidate, wire, (kind, body) :: planned
                               | Result_body | Result_text_block _ ->
                                 match
                                   smaller_wire_size lane ~message ~wire_bytes ~before:wire ~body candidate
                                 with
                                 | None -> unchanged
-                                | Some after -> candidate, after, (kind, body, token) :: planned))
+                                | Some after -> candidate, after, (kind, body) :: planned))
                         (block, lazy (wire_bytes block), [])
                         payloads
                     in
@@ -694,10 +690,9 @@ let plan_with lane ?(completed_arguments = Occurrences.empty) ?(min_result_bytes
                       staged :=
                         List.rev_append
                           (List.rev_map
-                             (fun (kind, body, token) ->
+                             (fun (kind, body) ->
                                 { occurrence = message_index, block_index
-                                ; original = block; placeholder; placeholder_sha256 = token
-                                ; bytes = body; kind })
+                                ; original = block; placeholder; bytes = body; kind })
                              planned)
                           !staged;
                       placeholder)
@@ -738,73 +733,37 @@ let plan_official_start ?completed_arguments ~min_result_bytes ~measure_message_
 type memo_entry =
   { original : Agent_core.Types.content_block
   ; address : Tool_blob_store.addressed
+  ; preview : string  (** What the marker carries of the body. *)
   }
 
 type address_memo = (slot, memo_entry) Hashtbl.t
 
 let create_address_memo () = Hashtbl.create 64
 
-module Sha256_map = Map.Make (String)
+let tool_id : Agent_core.Types.content_block -> string option = function
+  | Agent_core.Types.ToolUse { id; _ } -> Some id
+  | Agent_core.Types.ToolResult { tool_use_id; _ } -> Some tool_use_id
+  | Agent_core.Types.Text _ | Agent_core.Types.Thinking _
+  | Agent_core.Types.RedactedThinking _ | Agent_core.Types.ReasoningDetails _
+  | Agent_core.Types.ToolReference _ | Agent_core.Types.Image _ | Agent_core.Types.Document _
+  | Agent_core.Types.Audio _ -> None
+;;
 
 (* The entries whose placeholder is this exact block. A result carries one
    placeholder marker per demoted body, its [content] and each demoted [Text]
-   block, so it has one entry per body; a call has at most one. *)
+   block, so it has one entry per body; a call has at most one.
+   The tool ID a placeholder keeps from its original only narrows the search:
+   a call shares it with its result and a provider may use it again, so the
+   block itself decides. Finding the entry by the marker instead would parse
+   every result and argument of the request. *)
 let pending_lookup pending =
-    let placeholders =
-      List.fold_left
-        (fun acc (entry : pending) ->
-           let prior =
-             match Sha256_map.find_opt entry.placeholder_sha256 acc with
-             | Some entries -> entries
-             | None -> []
-           in
-           Sha256_map.add entry.placeholder_sha256 (entry :: prior) acc)
-        Sha256_map.empty
-        pending
-    in
-    let marker_reference text =
-      match Tool_output.decode_from_agent_core text with
-      | Tool_output.Not_marker | Tool_output.Invalid_marker _ -> None
-      | Tool_output.Decoded reference -> Some reference
-    in
-    let planned_entries (block : Agent_core.Types.content_block) =
-      let references =
-        match block with
-        | Agent_core.Types.ToolResult { content; content_blocks; _ } ->
-          let inner_references =
-            match content_blocks with
-            | None -> []
-            | Some blocks ->
-              List.filter_map
-                (fun (inner : Agent_core.Types.content_block) ->
-                   match inner with
-                   | Agent_core.Types.Text text -> marker_reference text
-                   | Agent_core.Types.Thinking _ | Agent_core.Types.ReasoningDetails _
-                   | Agent_core.Types.RedactedThinking _ | Agent_core.Types.ToolUse _
-                   | Agent_core.Types.ToolResult _ | Agent_core.Types.ToolReference _ | Agent_core.Types.Image _
-                   | Agent_core.Types.Document _ | Agent_core.Types.Audio _ -> None)
-                blocks
-          in
-          Option.to_list (marker_reference content) @ inner_references
-        | Agent_core.Types.ToolUse { input; _ } ->
-          (match Tool_output.normalized_artifact_ref_of_json input with
-           | Tool_output.Not_normalized_artifact_ref
-           | Tool_output.Invalid_normalized_artifact_ref _ -> []
-           | Tool_output.Decoded_normalized_artifact_ref reference -> [ reference ])
-        | Agent_core.Types.Text _ | Agent_core.Types.Thinking _
-        | Agent_core.Types.RedactedThinking _ | Agent_core.Types.ReasoningDetails _
-        | Agent_core.Types.ToolReference _ | Agent_core.Types.Image _ | Agent_core.Types.Document _
-        | Agent_core.Types.Audio _ -> []
-      in
-      List.concat_map
-        (fun reference ->
-           match Sha256_map.find_opt reference.Tool_output.sha256 placeholders with
-           | Some entries ->
-             List.filter (fun (entry : pending) -> block == entry.placeholder) entries
-           | None -> [])
-        references
-    in
-    planned_entries
+  let by_tool_id = Hashtbl.create (List.length pending) in
+  List.iter
+    (fun (entry : pending) -> Hashtbl.add by_tool_id (tool_id entry.placeholder) entry)
+    pending;
+  fun (block : Agent_core.Types.content_block) ->
+    Hashtbl.find_all by_tool_id (tool_id block)
+    |> List.filter (fun (entry : pending) -> block == entry.placeholder)
 ;;
 
 (* Outcomes are kept per block: every entry of one block shares its
@@ -859,15 +818,16 @@ let materialize ~store ~addresses ~pending messages =
   else (
     let planned_entries = pending_lookup pending in
     let slot_of (entry : pending) = entry.occurrence, entry.kind in
-    let address_of (entry : pending) =
+    let memo_of (entry : pending) =
       match Hashtbl.find_opt addresses (slot_of entry) with
-      | Some memo when memo.original == entry.original -> Some memo.address
+      | Some memo when memo.original == entry.original -> Some memo
       | Some _ | None -> None
     in
     (* Only retained placeholders need addressing. The queue is keyed by
        slot, so even repeated IDs with equal previews stay independent, and
        so do the [Text] blocks of one result.
-       Hashing stays in the CPU pool; writes remain on the owning fiber. *)
+       Hashing and cutting the preview stay in the CPU pool; writes remain on
+       the owning fiber. *)
     let queued =
       List.fold_left
         (fun acc (message : Agent_core.Types.message) ->
@@ -875,7 +835,7 @@ let materialize ~store ~addresses ~pending messages =
              (fun acc block ->
                 List.fold_left
                   (fun acc entry ->
-                     match address_of entry with
+                     match memo_of entry with
                      | Some _ -> acc
                      | None -> Slots.add (slot_of entry) entry acc)
                   acc
@@ -896,6 +856,7 @@ let materialize ~store ~addresses ~pending messages =
                 slot_of entry,
                 { original = entry.original
                 ; address = Tool_blob_store.address store ~bytes:entry.bytes ~mime:(payload_mime entry.kind)
+                ; preview = demoted_preview entry.kind entry.bytes
                 })
              to_address));
     (* A placeholder's block is built again from its original, with a real
@@ -922,21 +883,19 @@ let materialize ~store ~addresses ~pending messages =
                   | (first : pending) :: _ as entries ->
                     List.fold_left
                       (fun current (entry : pending) ->
-                         match address_of entry with
+                         match memo_of entry with
                          | None ->
                            incr reverted;
                            current
-                         | Some address ->
-                           (match Tool_blob_store.put_addressed address with
+                         | Some memo ->
+                           (match Tool_blob_store.put_addressed memo.address with
                             | Tool_output.Stored stored ->
                               (* The store answers with its own preview. The
                                  marker carries the one the plan measured. *)
                               written
                                 entry
                                 current
-                                (Tool_output.with_preview
-                                   stored
-                                   (demoted_preview entry.kind entry.bytes))
+                                (Tool_output.with_preview stored memo.preview)
                             | exception Sys_error _ ->
                               incr reverted;
                               current))

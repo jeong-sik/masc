@@ -251,6 +251,27 @@ let of_json =
   | _ -> Error "the record is not an object"
 ;;
 
+(* ── Which folder a record is of ───────────────────────────────── *)
+
+(* A moved folder left nothing at the recorded path, or left a link to
+   itself there. Another folder standing there means this one is a copy. *)
+let copied_from_another_folder ~base_path record =
+  let here = workspace_of ~base_path in
+  if String.equal record.workspace here
+  then false
+  else
+    match Unix.stat record.workspace, Unix.stat here with
+    | exception Unix.Unix_error _ -> false
+    | there, here ->
+      there.Unix.st_kind = Unix.S_DIR
+      && not (there.Unix.st_dev = here.Unix.st_dev && there.Unix.st_ino = here.Unix.st_ino)
+;;
+
+let of_this_folder ~base_path = function
+  | Some record when not (copied_from_another_folder ~base_path record) -> Some record
+  | Some _ | None -> None
+;;
+
 (* ── What another version wrote ────────────────────────────────── *)
 
 let without volume = List.filter (fun row -> not (String.equal row.left_volume volume))
@@ -357,9 +378,10 @@ let load ~base_path ~keeper_name =
   | Some (record, false) -> Ok (Some record)
   | Some (written, true) ->
     let* kept = read_file (kept_path ~base_path ~keeper_name) in
-    (match kept with
+    (* A folder that was copied brought the other one's [kept] along. *)
+    (match of_this_folder ~base_path (Option.map fst kept) with
      | None -> Ok (Some written)
-     | Some (kept, _) ->
+     | Some kept ->
        let+ legacy_work = Keeper_sandbox_microvm_work_volume.work_volume_name ~keeper_name in
        Some (after_first_version ~legacy_work ~kept written))
 ;;
@@ -397,25 +419,6 @@ let store ~base_path ~keeper_name record =
 ;;
 
 (* ── What a record says about this workspace ───────────────────── *)
-
-(* A moved folder left nothing at the recorded path, or left a link to
-   itself there. Another folder standing there means this one is a copy. *)
-let copied_from_another_folder ~base_path record =
-  let here = workspace_of ~base_path in
-  if String.equal record.workspace here
-  then false
-  else
-    match Unix.stat record.workspace, Unix.stat here with
-    | exception Unix.Unix_error _ -> false
-    | there, here ->
-      there.Unix.st_kind = Unix.S_DIR
-      && not (there.Unix.st_dev = here.Unix.st_dev && there.Unix.st_ino = here.Unix.st_ino)
-;;
-
-let of_this_folder ~base_path = function
-  | Some record when not (copied_from_another_folder ~base_path record) -> Some record
-  | Some _ | None -> None
-;;
 
 let left_by_removed_keeper record ~volume =
   match record with

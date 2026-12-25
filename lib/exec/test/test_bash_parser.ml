@@ -226,8 +226,8 @@ let test_multiple_env_prefixes_preserve_order () =
 let test_a_quoted_name_or_equals_is_no_assignment () =
   let program_of line =
     match Bash.parse_string line with
-    | Parsed.Parsed (Shell_ir.Simple { env = []; bin; args = [ arg ]; _ }) ->
-      assert (Shell_ir.literal_text arg = Some "A");
+    | Parsed.Parsed (Shell_ir.Simple { env = []; bin; args; _ }) ->
+      assert (List.map Shell_ir.literal_text args = [ Some "printenv"; Some "A" ]);
       Some (Exec_program.to_string bin)
     | Parsed.Too_complex _ -> None
     | _ -> assert false

@@ -544,7 +544,8 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      copies the models of the order that can do the job into it, `+` gives it
      one model instead, and the settings of the job make it follow the order
      again. A job that does not run says what it lacks: a limit on its answers,
-     a model, or an account that can do the job.
+     a model, or an account that can do the job. The jobs that need nothing are
+     folded into one line, and `Enter` shows them.
 
    The last lines of the screen name the keys that work on the selected line:
 

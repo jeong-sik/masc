@@ -323,6 +323,18 @@ let of_row ~clock (settings : Wire_models.t) (row : Models_rows.t) =
            settings.services)
   | Job name -> job settings name
   | Follows_default _ -> follows_default settings
+  | Quiet_jobs ->
+      let name (work : Models_rows.work) =
+        match work with
+        | Internal job -> (Models_words.job job.name).name
+        | Image_seat { seat; _ } -> (Models_words.seat seat).name
+      in
+      let names = Say.concat ~sep:", " (List.map name (Models_rows.jobs settings).quiet) in
+      [
+        Say.make
+          ~ko:(Printf.sprintf "손댈 것이 없는 작업: %s." names.ko)
+          ~en:(Printf.sprintf "Jobs that need nothing: %s." names.en);
+      ]
 
 let line ~clock settings row =
   match Models_subject.of_row settings row, of_row ~clock settings row with

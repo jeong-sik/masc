@@ -20,15 +20,23 @@ let on rows row t =
   | Some index -> { t with row = Some row; index }
   | None -> t
 
-(* An order nobody uses is folded away, and so is an account that is off. The
-   fold is opened for it. *)
-let find ?before settings spot t =
+(* An order nobody uses is folded away, and so are an account that is off and a job
+   that asks for nothing. The fold is opened for it. *)
+let look line settings t =
   List.find_map
     (fun folds ->
       let t = { t with folds } in
       let rows = rows settings t in
-      Option.map (fun row -> on rows row t) (Models_rows.at_spot ?before rows spot))
-    [ t.folds; { t.folds with unused = true }; { t.folds with off = true } ]
+      Option.map (fun row -> on rows row t) (line rows))
+    [
+      t.folds;
+      { t.folds with unused = true };
+      { t.folds with off = true };
+      { t.folds with quiet = true };
+    ]
+
+let find ?before settings spot t =
+  look (fun rows -> Models_rows.at_spot ?before rows spot) settings t
 
 let settle ~before settings t =
   let before = Option.fold ~none:[] ~some:(fun before -> rows before t) before in
@@ -44,8 +52,8 @@ let stand_on settings spot t =
   match find settings spot t with
   | Some t -> t
   | None ->
-      let rows = rows settings t in
-      Option.fold ~none:t ~some:(fun row -> on rows row t) (Models_rows.nearest rows spot)
+      Option.value ~default:t
+        (look (fun rows -> Models_rows.nearest rows spot) settings t)
 
 let move settings by t =
   let index =

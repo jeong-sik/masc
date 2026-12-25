@@ -16,6 +16,7 @@ type t =
   | Off_services
   | Job of string
   | Follows_default of string
+  | Quiet_jobs
 
 let equal (a : t) (b : t) = a = b
 
@@ -26,12 +27,13 @@ let section = function
   | Step { owner = In_order _; _ } ->
       Orders
   | Service _ | Account _ | Described _ | Off_services -> Accounts
-  | Job _ | Follows_default _ | Step { owner = In_job _ | In_seat _; _ } | Empty_seat _ ->
+  | Job _ | Follows_default _ | Step { owner = In_job _ | In_seat _; _ } | Empty_seat _
+  | Quiet_jobs ->
       Jobs
 
-type folds = { unused : bool; off : bool }
+type folds = { unused : bool; off : bool; quiet : bool }
 
-let folded = { unused = false; off = false }
+let folded = { unused = false; off = false; quiet = false }
 
 type orders = { used : order list; unused : order list }
 
@@ -84,16 +86,51 @@ let followers (settings : Wire_models.t) name =
     go_by_default settings
   else []
 
-type jobs = { waiting : job list; shown : job list }
+type idle = No_limit | No_model | No_able_account | Nobody_now
+
+let idle (settings : Wire_models.t) (job : job) =
+  let default_answers =
+    List.exists
+      (fun (o : order) ->
+        Option.equal String.equal settings.default_order (Some o.name)
+        && Option.is_some o.answers_now)
+      settings.orders
+  in
+  if not job.enabled then None
+  else
+    match job.lacks, job.steps, job.answers_now with
+    | Some Output_limit, _, _ -> Some No_limit
+    | Some Model, _, _ -> Some No_model
+    | (Some Able_account | None), _, _ when Option.is_some (halt settings) -> None
+    | Some Able_account, _, _ -> Some No_able_account
+    | None, Own _, None -> Some Nobody_now
+    | None, Followed _, None when default_answers -> Some Nobody_now
+    | None, (Own _ | Followed _), (Some _ | None) | None, No_steps, _ -> None
+
+type work = Internal of job | Image_seat of media
+type jobs = { waiting : job list; asking : work list; quiet : work list }
+
+let asks settings work =
+  let is_passed_over (s : step) = Option.is_some s.refusal in
+  match work with
+  | Internal job ->
+      Option.is_some (idle settings job)
+      || (job.enabled && List.exists is_passed_over (Models_edit.own_steps job))
+  | Image_seat { step; _ } -> Option.fold ~none:false ~some:is_passed_over step
 
 let jobs (settings : Wire_models.t) =
   let waits (j : job) =
-    match j.steps with No_steps -> j.enabled | Own _ | Followed _ -> false
+    match j.steps with
+    | No_steps -> j.enabled && settings.orders = []
+    | Own _ | Followed _ -> false
   in
-  if settings.orders = [] then
-    let waiting, shown = List.partition waits settings.jobs in
-    { waiting; shown }
-  else { waiting = []; shown = settings.jobs }
+  let waiting, shown = List.partition waits settings.jobs in
+  let asking, quiet =
+    List.partition (asks settings)
+      (List.map (fun job -> Internal job) shown
+      @ List.map (fun media -> Image_seat media) settings.media)
+  in
+  { waiting; asking; quiet }
 
 let orders (settings : Wire_models.t) =
   let named which (o : order) = Option.equal String.equal which (Some o.name) in
@@ -134,7 +171,7 @@ let fold line ~is_open rows = function
   | [] -> []
   | _ :: _ as items -> line :: (if is_open then List.concat_map rows items else [])
 
-let list { unused; off } (settings : Wire_models.t) =
+let list { unused; off; quiet } (settings : Wire_models.t) =
   let of_order (o : order) = Order o.name :: steps (In_order o.name) o.steps in
   let of_job (j : job) =
     let below =
@@ -150,7 +187,12 @@ let list { unused; off } (settings : Wire_models.t) =
     | None -> Empty_seat seat
     | Some (only : step) -> Step { owner = In_seat seat; step = 0; was = only.spec }
   in
+  let of_work = function
+    | Internal job -> of_job job
+    | Image_seat media -> [ of_seat media ]
+  in
   let orders = orders settings in
+  let jobs = jobs settings in
   let services_off, services = List.partition is_off settings.services in
   List.concat
     [
@@ -160,8 +202,8 @@ let list { unused; off } (settings : Wire_models.t) =
       fold Unused_orders ~is_open:unused of_order orders.unused;
       List.concat_map of_service services;
       fold Off_services ~is_open:off of_service services_off;
-      List.concat_map of_job (jobs settings).shown;
-      List.map of_seat settings.media;
+      List.concat_map of_work jobs.asking;
+      fold Quiet_jobs ~is_open:quiet of_work jobs.quiet;
     ]
 
 let first part rows =
@@ -172,7 +214,7 @@ let first part rows =
 let step = function
   | Step at -> Some at
   | Without_order | Order _ | Empty_seat _ | Unused_orders | Context_cap | Service _
-  | Account _ | Described _ | Off_services | Job _ | Follows_default _ ->
+  | Account _ | Described _ | Off_services | Job _ | Follows_default _ | Quiet_jobs ->
       None
 
 (* How hard the model thinks and what is sent along can change meanwhile. *)
@@ -211,7 +253,8 @@ let at_spot ?(before = []) rows = function
   | Line (Step at) -> Option.map (fun at -> Step at) (same_step ~before rows at)
   | Line
       (( Without_order | Order _ | Empty_seat _ | Unused_orders | Context_cap | Service _
-       | Account _ | Described _ | Off_services | Job _ | Follows_default _ ) as row) ->
+       | Account _ | Described _ | Off_services | Job _ | Follows_default _ | Quiet_jobs )
+       as row) ->
       List.find_opt (equal row) rows
   | Number { owner; step = number } ->
       let has_the_number row =
@@ -227,7 +270,7 @@ let owner_of = function
   | Empty_seat seat -> Some (In_seat seat)
   | Job job | Follows_default job -> Some (In_job job)
   | Without_order | Unused_orders | Context_cap | Service _ | Account _ | Described _
-  | Off_services ->
+  | Off_services | Quiet_jobs ->
       None
 
 let nearest rows spot =

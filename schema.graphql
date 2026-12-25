@@ -2857,9 +2857,6 @@ type KeeperCostRow {
   totalOutputTokens: Int
   p50LatencyMs: Float
   p95LatencyMs: Float
-  cacheReadTokens: Int
-  cacheCreationTokens: Int
-  cacheHitPct: Float
 }
 
 type KeeperCostSampleCounts {

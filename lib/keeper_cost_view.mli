@@ -1,6 +1,6 @@
-(** What one cost window says about each Keeper's turns: the cost, tokens,
-    cache and latency summed over the metrics rows that fall inside the
-    window. [Query.keeperCosts] answers from this value. Non-Keeper system
+(** What one cost window says about each Keeper's turns: the cost, tokens and
+    latency summed over the metrics rows that fall inside the window.
+    [Query.keeperCosts] answers from this value. Non-Keeper system
     calls (verifier, librarian, harness, compaction) are not in it; they are
     in [Query.modelsMetrics].
 
@@ -40,11 +40,6 @@ type keeper_row =
   ; total_input_tokens : int option
   ; total_output_tokens : int option
   ; total_tokens : int option
-  ; cache_read_tokens : int option
-  ; cache_creation_tokens : int option
-  ; cache_hit_pct : float option
-        (** Cache reads over input tokens in percent, between 0 and 100, from
-            the samples that reported both with input tokens above 0. *)
   ; tokens_samples : sample_counts
   ; p50_latency_ms : float option
   ; p95_latency_ms : float option

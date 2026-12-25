@@ -52,8 +52,7 @@ let whole_read =
   Keeper_cost_view.Read { malformed_rows = 0; unread_turn_rows = 0 }
 
 let row ?(metrics_read = whole_read) ?total_input_tokens ?total_output_tokens
-    ?cache_read_tokens
-    ?cache_creation_tokens ?cache_hit_pct ?p50_latency_ms ?p95_latency_ms
+    ?p50_latency_ms ?p95_latency_ms
     keeper_name ~total_cost_usd ~total_tokens ~cost_samples ~tokens_samples
     ~sample_count : Keeper_cost_view.keeper_row =
   { keeper_name
@@ -62,9 +61,6 @@ let row ?(metrics_read = whole_read) ?total_input_tokens ?total_output_tokens
   ; total_input_tokens
   ; total_output_tokens
   ; total_tokens
-  ; cache_read_tokens
-  ; cache_creation_tokens
-  ; cache_hit_pct
   ; tokens_samples
   ; p50_latency_ms
   ; p95_latency_ms
@@ -76,8 +72,7 @@ let fixture ~window_minutes : (Keeper_cost_view.t, string) result =
   Ok
     { Keeper_cost_view.keepers =
         [ row ~total_input_tokens:180 ~total_output_tokens:120
-            ~cache_read_tokens:90 ~cache_creation_tokens:10
-            ~cache_hit_pct:50.0 ~p50_latency_ms:120.5 ~p95_latency_ms:450.25
+            ~p50_latency_ms:120.5 ~p95_latency_ms:450.25
             "alpha" ~total_cost_usd:(Some 1.5) ~total_tokens:(Some 300)
             ~cost_samples:(counts 2 1 1) ~tokens_samples:(counts 3 1 0)
             ~sample_count:4
@@ -202,7 +197,7 @@ let test_extended_keeper_cost_row_fields () =
   let query =
     "query Q($w: Int!) { keeperCosts(windowMinutes: $w) { keepers { \
      keeperName totalInputTokens totalOutputTokens p50LatencyMs p95LatencyMs \
-     cacheReadTokens cacheCreationTokens cacheHitPct } } }"
+     } } }"
   in
   let resp =
     Graphql_api.handle_query ~config
@@ -233,12 +228,6 @@ let test_extended_keeper_cost_row_fields () =
     (alpha |> member "p50LatencyMs" |> to_float);
   Alcotest.(check (float 0.0)) "alpha p95LatencyMs" 450.25
     (alpha |> member "p95LatencyMs" |> to_float);
-  Alcotest.(check int) "alpha cacheReadTokens" 90
-    (alpha |> member "cacheReadTokens" |> to_int);
-  Alcotest.(check int) "alpha cacheCreationTokens" 10
-    (alpha |> member "cacheCreationTokens" |> to_int);
-  Alcotest.(check (float 0.0)) "alpha cacheHitPct" 50.0
-    (alpha |> member "cacheHitPct" |> to_float);
   List.iter
     (fun field ->
       Alcotest.(check bool) ("beta " ^ field ^ " stays null") true
@@ -247,9 +236,6 @@ let test_extended_keeper_cost_row_fields () =
     ; "totalOutputTokens"
     ; "p50LatencyMs"
     ; "p95LatencyMs"
-    ; "cacheReadTokens"
-    ; "cacheCreationTokens"
-    ; "cacheHitPct"
     ]
 
 let () =
@@ -259,7 +245,7 @@ let () =
             test_query_fits_get_budget
         ; Alcotest.test_case "the server's answer decodes through atdgen" `Quick
             test_live_roundtrip_via_atdgen
-        ; Alcotest.test_case "extended token, cache and latency fields resolve"
+        ; Alcotest.test_case "extended token and latency fields resolve"
             `Quick test_extended_keeper_cost_row_fields
         ; Alcotest.test_case "an unreadable answer is an error" `Quick
             test_unreadable_answers_are_errors

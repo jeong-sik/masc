@@ -1234,7 +1234,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     const isSettled = receipt?.settled === true
     if (isSettled || receipt?.remembered === true) {
       report(key, 'ok', isSettled
-        ? `${label} → ${decision === 'approve' ? '승인됨' : '거부됨'}`
+        ? `${label} → ${decision === 'approve' ? '승인됨' : '거절됨'}`
         : `${label} · 같은 호출이 재시도될 때 적용할 결정으로 저장했습니다.`)
       markDecided(key)
       goOnFrom(key)

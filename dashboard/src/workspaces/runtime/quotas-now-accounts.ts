@@ -362,7 +362,7 @@ export function NowAccountStandings(props: NowStandingsProps) {
       groupItems.filter((item) =>
         matchesAccountQuery(item, titles.get(item.key) ?? item.displayName, labels, nowUnix, normalizedQuery),
       )
-    const deferred = filterGroup(groups.deferred, ['뒤로 밀림'])
+    const deferred = filterGroup(groups.deferred, ['뒤로 밀림', standingStateLabel('deferred')])
     return {
       verified: filterGroup(groups.verified, ['확인됨']),
       blocked: filterGroup(groups.blocked, ['막힘']),

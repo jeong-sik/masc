@@ -868,17 +868,11 @@ let test_filled_ready_row_bytes () =
 
 (* --- Keeper Node --------------------------------------------------------- *)
 
-(* [alpha] has a Uid. [zeta]'s stored metadata is a copy of [alpha]'s, so
-   [zeta] is unreadable and its stored Uid is [alpha]'s. The fixture also
-   has [gamma], declared only, and [delta], unreadable. *)
-let alpha_uid = "keeper-123e4567-e89b-42d3-a456-426614174000"
-
+(* [zeta]'s stored metadata is a copy of [alpha]'s, so [zeta] is unreadable.
+   The fixture also has [gamma], declared only, and [delta], unreadable. *)
 let seed_node_cases ~base_path ~config =
   let alpha = require_ok Fun.id
     (Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "alpha" ])) in
-  let uid = require_ok Fun.id (Keeper_id.Uid.of_string alpha_uid) in
-  let alpha = { alpha with Keeper_meta_contract.keeper_id = Some uid } in
-  require_ok Fun.id (Keeper_meta_store.replace_snapshot config alpha);
   seed_declaration ~base_path "zeta";
   write_file (Keeper_types_profile.keeper_meta_path config "zeta")
     (Yojson.Safe.to_string (Keeper_meta_json.meta_to_json alpha))
@@ -997,7 +991,7 @@ let rec every_field ~depth type_name =
              members)
       ^ " }"
 
-let keeper_selection = "id name keeperId observation " ^ every_field ~depth:0 "KeeperRosterRow"
+let keeper_selection = "id name observation " ^ every_field ~depth:0 "KeeperRosterRow"
 
 let node_query = "query Q($id: ID!) { node(id: $id) { ... on Keeper { " ^ keeper_selection ^ " } } }"
 
@@ -1040,11 +1034,7 @@ let test_keeper_node_reads_like_the_list () =
     members;
   let named name = row_named members name in
   check string "alpha is ready" "KeeperRosterReady" (typename_of (named "alpha"));
-  check (option string) "a ready Keeper has its Uid" (Some alpha_uid)
-    (named "alpha" |> member "keeperId" |> to_string_option);
   check string "zeta is unreadable" "KeeperRosterUnreadable" (typename_of (named "zeta"));
-  check (option string) "an unreadable Keeper has no Uid" None
-    (named "zeta" |> member "keeperId" |> to_string_option);
   (* The comparison above holds for these two only when they have values. *)
   let candle_of name field =
     named name |> member "observation" |> member field |> to_string_option
@@ -1054,8 +1044,6 @@ let test_keeper_node_reads_like_the_list () =
   check bool "a row has its candle account revision" true
     (Option.is_some (candle_of "alpha" "candleAccountRevision"));
   check string "gamma is declared" "KeeperRosterDeclared" (typename_of (named "gamma"));
-  check (option string) "a declared Keeper has no Uid" None
-    (named "gamma" |> member "keeperId" |> to_string_option);
   let missing = node_json ~config ~fx ~instance ~caller (keeper_id_of "no-such-keeper") in
   check bool "a missing Keeper is null" true (data_member "node" missing = `Null);
   check bool "a missing Keeper has no error" true (member "errors" missing = `Null);

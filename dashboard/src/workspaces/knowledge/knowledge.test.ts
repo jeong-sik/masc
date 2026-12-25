@@ -814,6 +814,32 @@ describe('workspaces/knowledge', () => {
     expect(detailReads).toHaveLength(readsBeforeReceipt)
   })
 
+  it('Board keeps the open post and the reply being typed when the new list does not hold the post', async () => {
+    const postA = gqlBoardPostRow({ postId: 'post-a', title: 'Post A', body: 'Body A' })
+    const postB = gqlBoardPostRow({ postId: 'post-b', title: 'Post B', body: 'Body B' })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const gql = parseGraphqlRequest(input, init)
+      if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
+      if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+      if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts(gql.vars.sortBy === 'HOT' ? [postA] : [postA, postB])
+      if (gql?.op === 'BoardTabPostQuery') return gqlBoardPostFound(gql.vars.id === 'post-b' ? postB : postA, [])
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi()
+    const rows = () => [...container.querySelectorAll<HTMLButtonElement>('button.kn-board-row')]
+    fireEvent.click(rows().find((row) => row.textContent?.includes('Post B'))!)
+    await flushUi()
+    fireEvent.input(container.querySelector('textarea.kn-textarea--reply')!, { target: { value: 'Reply to post B' } })
+    await flushUi(2)
+
+    fireEvent.change(container.querySelector('select[aria-label="정렬 기준"]')!, { target: { value: 'hot' } })
+    await flushUi()
+    expect(rows().map((row) => row.textContent)).toEqual([expect.stringContaining('Post A')])
+    expect(container.querySelector('.md-detail')!.textContent).toContain('Body B')
+    expect(container.querySelector<HTMLTextAreaElement>('textarea.kn-textarea--reply')!.value).toBe('Reply to post B')
+  })
+
   it('Board lets Workers post/comment/vote/react using session.accountId while hiding Admin Pin/Delete and reacting to observer updates', async () => {
     authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-worker-42' })
     const fetchedUrls: string[] = []

@@ -20,12 +20,11 @@ type start_from =
   | Lost  (** The host cannot open that session again. *)
 
 type turn =
-  { host : Keeper_acp_host.pool_entry
+  { host : Keeper_acp_host.host
   ; settings : settings
   ; claim : Keeper_official_client_claim.t
   ; response_clock : Keeper_official_client_attempt.Response_clock.t
   ; before_send : (unit -> (unit, string) result) option
-  ; leave_host : unit -> unit  (** Ends a host no later turn can use. *)
   ; must_resume : bool
       (** The turn goes on in the middle of a request, so what it did there
           must not run again in a new session. *)

@@ -557,30 +557,25 @@ let test_an_antigravity_start_that_fails ~earlier ~earlier_stays () =
             ; oauth_source = None
             }
           in
-          let key : Keeper_acp_pool.key =
-            { keeper_name
-            ; runtime_id
-            ; tool_surface_sha256 = "tools"
-            ; process_config_sha256 = "config"
-            ; cwd = Keeper_acp_pool.Isolated_per_spawn
-            ; dangerously_skip_permissions = false
-            }
-          in
           Keeper_acp_host.acquire_persistent_entry
             ~on_initialize_error:(fun (_ : Runtime_acp_error.error) -> ())
             ~root_sw:sw
             ~env
             ~proc_mgr:(Eio.Stdenv.process_mgr env)
             ~clock:(Eio.Stdenv.clock env)
-            ~key
-            ~native_posture:Runtime_native_tools.Native_none
-            ~skills_dirs:[]
-            ~pinned_tool_specs:[]
-            ~agent_compaction:None
-            ~git_author_environment:[]
-            ~kept_home
-            ~keeps_session:(Option.is_some kept_home)
-            ~config
+            { keeper_name
+            ; runtime_id
+            ; tool_surface_sha256 = "tools"
+            ; cwd = Keeper_acp_pool.Isolated_per_spawn
+            ; config
+            ; native_posture = Runtime_native_tools.Native_none
+            ; skills_dirs = []
+            ; pinned_tool_specs = []
+            ; agent_compaction = None
+            ; git_author_environment = []
+            ; kept_home
+            ; keeps_session = Option.is_some kept_home
+            }
         in
         let kept_by driver =
           if driver = Runtime_acp_driver.Antigravity then Some kept_home else None

@@ -23,12 +23,11 @@ type start_from =
   | Lost
 
 type turn =
-  { host : Keeper_acp_host.pool_entry
+  { host : Keeper_acp_host.host
   ; settings : settings
   ; claim : Claim.t
   ; response_clock : Response_clock.t
   ; before_send : (unit -> (unit, string) result) option
-  ; leave_host : unit -> unit
   ; must_resume : bool
   ; outgrown : session_id:string -> Connection.session_context option -> bool
   ; compose_start : start_from -> (Keeper_acp_prompt.start, Agent_core.Error.t) result
@@ -42,16 +41,16 @@ type opened =
 
 let close_timeout_s = 1.5
 
-let close (host : Keeper_acp_host.pool_entry) session_id =
-  if (Connection.capabilities host.client).close_session && Connection.is_alive host.client
+let close (entry : Keeper_acp_host.pool_entry) session_id =
+  if (Connection.capabilities entry.client).close_session && Connection.is_alive entry.client
   then
     ignore
-      (Runtime_acp_session.close_session ~timeout_s:close_timeout_s host.client ~session_id
+      (Runtime_acp_session.close_session ~timeout_s:close_timeout_s entry.client ~session_id
        : (unit, Runtime_acp_error.error) result)
 ;;
 
 let leave_if_broken turn error =
-  if Keeper_acp_error.should_evict_on_session_setup_error error then turn.leave_host ()
+  if Keeper_acp_error.should_evict_on_session_setup_error error then turn.host.leave ()
 ;;
 
 let failed turn ~at error =
@@ -66,16 +65,16 @@ let refused turn error =
   failed turn ~at error
 ;;
 
-let start ({ host; settings; before_send; _ } as turn) from =
+let start ({ host = { entry; _ }; settings; before_send; _ } as turn) from =
   let* { Keeper_acp_prompt.prompt; system_prompt_append; messages } = turn.compose_start from in
   let+ session =
-    Session.start host.session ~close:(close host) ~open_session:(fun () ->
+    Session.start entry.session ~close:(close entry) ~open_session:(fun () ->
       Runtime_acp_session.new_session
-        host.client
-        ~cwd:host.acp_cwd
+        entry.client
+        ~cwd:entry.acp_cwd
         ?before_send
         ?system_prompt_append
-        ~mcp_server:host.mcp_server
+        ~mcp_server:entry.mcp_server
         ~additional_directories:settings.skills_dirs
         ~mode:settings.mode
         ~model:settings.model
@@ -95,14 +94,14 @@ let may_still_load : Runtime_acp_error.error -> bool = function
 ;;
 
 (* [None] from a host that can do neither. *)
-let reopen { host; settings = { skills_dirs; mode; model; effort }; _ } ~session_id =
-  let can = Connection.capabilities host.client in
+let reopen { host = { entry; _ }; settings = { skills_dirs; mode; model; effort }; _ } ~session_id =
+  let can = Connection.capabilities entry.client in
   let load () =
     Runtime_acp_session.load_session
-      host.client
+      entry.client
       ~session_id
-      ~cwd:host.acp_cwd
-      ~mcp_server:host.mcp_server
+      ~cwd:entry.acp_cwd
+      ~mcp_server:entry.mcp_server
       ~additional_directories:skills_dirs
       ~mode
       ~model
@@ -113,10 +112,10 @@ let reopen { host; settings = { skills_dirs; mode; model; effort }; _ } ~session
   then (
     match
       Runtime_acp_session.resume_session
-        host.client
+        entry.client
         ~session_id
-        ~cwd:host.acp_cwd
-        ~mcp_server:host.mcp_server
+        ~cwd:entry.acp_cwd
+        ~mcp_server:entry.mcp_server
         ~additional_directories:skills_dirs
         ~mode
         ~model
@@ -124,7 +123,7 @@ let reopen { host; settings = { skills_dirs; mode; model; effort }; _ } ~session
         ()
     with
     | Error error
-      when can.load_session && may_still_load error && Connection.is_alive host.client ->
+      when can.load_session && may_still_load error && Connection.is_alive entry.client ->
       Some (load ())
     | (Ok _ | Error _) as answer -> Some answer)
   else if can.load_session
@@ -137,17 +136,17 @@ let unresumable turn =
   Error Keeper_official_client_session_refusal.(core_error Gate_continuation_unresumable)
 ;;
 
-let go_on ({ host; settings; _ } as turn) { session_id; prompt } =
+let go_on ({ host = { entry; _ }; settings; _ } as turn) { session_id; prompt } =
   let held session = { session; prompt; sent = Held_by_client_session } in
-  match Session.current host.session with
+  match Session.current entry.session with
   | Some session when String.equal session_id (Session.info session).session_id ->
-    let latest = Connection.latest_session_context host.client ~session_id in
+    let latest = Connection.latest_session_context entry.client ~session_id in
     Session.observe_latest session latest;
     if turn.outgrown ~session_id latest
     then start turn Outgrown
     else
       Session.reconfigure
-        host.client
+        entry.client
         session
         ~mode:settings.mode
         ~model:settings.model
@@ -156,16 +155,16 @@ let go_on ({ host; settings; _ } as turn) { session_id; prompt } =
       |> Result.map (fun () -> held session)
       |> Result.map_error (refused turn)
   | Some _ | None ->
-    Session.close_current host.session ~close:(close host);
+    Session.close_current entry.session ~close:(close entry);
     (match reopen turn ~session_id with
-     | Some (Ok info) -> Ok (held (Session.resume host.session info))
+     | Some (Ok info) -> Ok (held (Session.resume entry.session info))
      | None -> if turn.must_resume then unresumable turn else start turn Lost
      | Some (Error error) ->
        let at = Time_compat.now () in
        leave_if_broken turn error;
        if turn.must_resume
        then unresumable turn
-       else if Connection.is_alive host.client
+       else if Connection.is_alive entry.client
        then start turn Lost
        else
          (* Only here is the refusal the turn's result, so only here does its

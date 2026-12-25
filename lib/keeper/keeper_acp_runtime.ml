@@ -708,15 +708,19 @@ let run_without_lifecycle
          { Runtime_acp_protocol.limit_tokens = Llm_provider.Input_budget.to_int input_limit; threshold })
       (Runtime.agent_compaction_threshold_of_runtime_id runtime_id)
   in
-  let key : Keeper_acp_pool.key =
+  let launch : Keeper_acp_host.launch =
     { keeper_name
     ; runtime_id
     ; tool_surface_sha256
-    ; process_config_sha256 =
-        Keeper_acp_host.process_config_sha256 ~native_posture ~skills_dirs ~agent_compaction config
     ; cwd = native_cwd
-    ; dangerously_skip_permissions =
-        (native_posture = Runtime_native_tools.Native_full)
+    ; config
+    ; native_posture
+    ; skills_dirs
+    ; pinned_tool_specs = List.map Keeper_acp_host.tool_spec dynamic_tools
+    ; agent_compaction
+    ; git_author_environment
+    ; kept_home
+    ; keeps_session
     }
   in
   let blocks_of_prompt text =
@@ -765,10 +769,8 @@ let run_without_lifecycle
   in
   let is_gate_continuation = Option.is_some official_client_continuation in
   let module Response = Keeper_official_client_attempt.Response_clock in
-  let execute_with_entry (entry : Keeper_acp_host.pool_entry) ~persistent =
-    let evict_or_close () =
-      if persistent then Keeper_acp_host.evict_entry_if_same key entry else Runtime_acp_connection.close entry.Keeper_acp_host.client
-    in
+  let execute_on (host : Keeper_acp_host.host) =
+    let entry = host.entry in
     let outgrown ~session_id latest =
       match
         Keeper_acp_rollover.rollover_before_resume
@@ -796,18 +798,7 @@ let run_without_lifecycle
           rollover.Keeper_acp_rollover.limit_tokens;
         true
     in
-    Keeper_acp_host.run_serialized_turn
-      ~mutex:entry.Keeper_acp_host.turn_mutex
-      ~on_holder_exception:(fun () ->
-        Atomic.set entry.Keeper_acp_host.in_flight false;
-        evict_or_close ())
-      (fun () ->
-      Atomic.set entry.Keeper_acp_host.in_flight true;
-      Fun.protect
-        ~finally:(fun () ->
-          entry.Keeper_acp_host.last_used_at <- Time_compat.now ();
-          Atomic.set entry.Keeper_acp_host.in_flight false)
-        (fun () ->
+    Keeper_acp_host.run_turn host (fun () ->
       let* () =
         if goal_images <> [] && not (Runtime_acp_connection.capabilities entry.Keeper_acp_host.client).image_prompt
         then (
@@ -839,12 +830,11 @@ let run_without_lifecycle
       in
       let* { Open_session.session; prompt = active_prompt_text; sent = transmitted } =
         Open_session.open_session
-          { host = entry
+          { host
           ; settings = session_settings
           ; claim
           ; response_clock
           ; before_send
-          ; leave_host = evict_or_close
           ; must_resume = is_gate_continuation
           ; outgrown
           ; compose_start
@@ -1006,7 +996,7 @@ let run_without_lifecycle
                 host_stop_ref := Some (Time_compat.now (), stop);
                 clear_slot ();
                 Runtime_acp_connection.cancel entry.Keeper_acp_host.client ~session_id;
-                if persistent && is_gate_pause stop && Runtime_acp_connection.is_alive entry.Keeper_acp_host.client
+                if host.pooled && is_gate_pause stop && Runtime_acp_connection.is_alive entry.Keeper_acp_host.client
                 then Eio.Time.sleep clock 1.5;
                 `Abort stop))
       in
@@ -1031,14 +1021,14 @@ let run_without_lifecycle
            trailing frame bleed; evict on every other host-stop boundary or
            when cancellation does not settle within the grace window. *)
         let preserve_for_gate_continuation =
-          persistent
+          host.pooled
           && prompt_settled
           && is_gate_pause stop
           && Runtime_acp_connection.is_alive entry.Keeper_acp_host.client
         in
         if preserve_for_gate_continuation
         then Session.stopped session !prompt_context_used
-        else evict_or_close ();
+        else host.leave ();
         Ok
           (`Stopped
               ( session_id
@@ -1120,7 +1110,7 @@ let run_without_lifecycle
         if Option.is_some rollover
         then (
           Open_session.close entry session_id;
-          evict_or_close ());
+          host.leave ());
         close_delivery_frontier ();
         Ok
           (`Completed
@@ -1131,11 +1121,10 @@ let run_without_lifecycle
               , rollover
               , stream.Keeper_acp_stream.observed_tool_calls () ))
       | `Runtime (Error err) ->
-        if persistent
-        then (
-          if Keeper_acp_error.should_evict_persistent_child_on_error err || not (Runtime_acp_connection.is_alive entry.Keeper_acp_host.client)
-          then Keeper_acp_host.evict_entry_if_same key entry)
-        else Runtime_acp_connection.close entry.Keeper_acp_host.client;
+        if (not host.pooled)
+           || Keeper_acp_error.should_evict_persistent_child_on_error err
+           || not (Runtime_acp_connection.is_alive entry.client)
+        then host.leave ();
         let activity_observed =
           Atomic.get response_or_tool_activity || has_effect_attempted ()
         in
@@ -1173,120 +1162,12 @@ let run_without_lifecycle
           Keeper_acp_error.classify_prompt_error ~response_clock ~is_gate_continuation ~activity_observed err
         in
         Claim.fails_as claim failure;
-        Error core_err))
+        Error core_err)
   in
-  let pinned_tool_specs = List.map Keeper_acp_host.tool_spec dynamic_tools in
-  let run_client () =
-    (* The persistent start races a stop. Its initialization error is
-       observed before reaping, and adopted only if that start wins. *)
-    let initialization = Atomic.make None in
-    let on_initialize_error error =
-      Atomic.set initialization (Some (error, Time_compat.now ())) in
-    let start_failure err =
-      (match Atomic.get initialization with
-       | Some (observed, at) when observed == err -> Response.record response_clock at
-       | Some _ | None -> ());
-      Claim.fails_as claim (Keeper_acp_error.session_failure_of_acp_error err);
-      Keeper_acp_error.acp_error_to_core_error ~response_clock err
-    in
-    match Eio_context.get_root_switch_opt () with
-    | Some root_sw when Eio_context.root_switch_on_current_domain () ->
-      let* entry =
-        Keeper_acp_host.acquire_persistent_entry
-          ~on_initialize_error
-          ~root_sw
-          ~env
-          ~proc_mgr
-          ~clock
-          ~key
-          ~native_posture
-          ~skills_dirs
-          ~agent_compaction
-          ~pinned_tool_specs
-          ~git_author_environment
-          ~kept_home
-          ~keeps_session
-          ~config
-        |> Result.map_error start_failure
-      in
-      execute_with_entry entry ~persistent:true
-    | _ ->
-      (* Standalone test / non-owner domain fallback: turn-scoped switch. *)
-      Eio.Switch.run (fun sw ->
-        let* acp_cwd =
-          (match key.cwd with
-           | Keeper_acp_pool.Isolated_per_spawn ->
-             Runtime_acp_host_folders.create_isolated_workspace ~sw ~prefix:("keeper-" ^ keeper_name) ()
-           | Keeper_acp_pool.Keeper_folder dir -> Ok dir)
-          |> Result.map_error (fun err ->
-            Claim.fails_as claim (Keeper_acp_error.session_failure_of_acp_error err);
-            Keeper_acp_error.acp_error_to_core_error err)
-        in
-        let turn_slot = ref None in
-        let turn_slot_mutex = Stdlib.Mutex.create () in
-        let bridge =
-          Keeper_acp_host.start_mcp_bridge
-            ~driver:config.driver
-            ~keeper_name
-            ~sw
-            ~env
-            ~pinned_tool_specs
-            ~turn_slot
-            ~turn_slot_mutex
-        in
-        let mcp_server = Runtime_acp_protocol.mcp_http_server_of_bridge bridge in
-        let acp_config : Runtime_acp_protocol.config =
-          { driver = config.driver
-          ; cli_path = config.cli_path
-          ; args = config.args
-          ; strip_env = config.strip_env
-          ; skills_dirs
-          ; contributor_mode = config.contributor_mode
-          ; start_effort = config.effort
-          ; cwd = acp_cwd
-          ; oauth_source = config.oauth_source
-          ; dangerously_skip_permissions = key.dangerously_skip_permissions
-          ; agent_compaction
-          ; git_author_environment
-          }
-        in
-        let* client =
-          Runtime_acp_client.start
-            ~on_initialize_error
-            ~sw
-            ~proc_mgr
-            ~clock
-            ~fs:(Eio.Stdenv.fs env)
-            ~config:acp_config
-            ~mcp_server
-            ~native_posture
-            ?kept_home
-            ~keeps_session
-            ~remove_with_host:(Keeper_acp_host.folders_made_for_host key.cwd acp_cwd)
-            ~on_host_event:(Keeper_acp_host.observe_host ~keeper_name)
-            ()
-          |> Result.map_error start_failure
-        in
-        let entry =
-          { client
-          ; bridge
-          ; mcp_server
-          ; acp_cwd
-          ; turn_slot
-          ; turn_slot_mutex
-          ; Keeper_acp_host.turn_mutex = Eio.Mutex.create ()
-          ; Keeper_acp_host.in_flight = Atomic.make false
-          ; Keeper_acp_host.last_used_at = Time_compat.now ()
-          ; Keeper_acp_host.session = Session.create ()
-          ; Keeper_acp_host.stop_owner = ignore
-          }
-        in
-        (* A turn-scoped child has no pool owner. Close stdin before
-           the switch cancels its process daemon, including on an early
-           session refusal. Some terminal paths have already closed it. *)
-        Fun.protect
-          ~finally:(fun () -> if Runtime_acp_connection.is_alive client then Runtime_acp_connection.close client)
-          (fun () -> execute_with_entry entry ~persistent:false))
+  let not_started ~answered_at error =
+    Option.iter (Response.record response_clock) answered_at;
+    Claim.fails_as claim (Keeper_acp_error.session_failure_of_acp_error error);
+    Keeper_acp_error.acp_error_to_core_error ~response_clock error
   in
   let stage_history ~tool_calls_json ~assistant_output ~usage_json ~after_append =
     match input_source, keeper_turn_ref with
@@ -1325,7 +1206,7 @@ let run_without_lifecycle
   in
   let turn_result =
     Claim.run claim (fun () ->
-      match run_client () with
+      match Keeper_acp_host.with_host ~env ~proc_mgr ~clock ~not_started launch execute_on with
       | Error err -> Error err
       | Ok
           (`Stopped

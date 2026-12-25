@@ -1,13 +1,5 @@
 (** Root fields and Nodes whose types live in a module of their own, given this API's request context and permission check. *)
 
-(** {1 Runtime observables metric coverage} *)
-
-val runtime_observable_served_metric_names : string list
-(** Every [Otel_metric_store] store-cell name served by
-    [Query.runtimeObservables]. Coverage tests assert that every sample the
-    [Otel_runtime_observables] store writer lands appears here so a new sample
-    family cannot ship invisible. *)
-
 (** {1 Request entry points} *)
 
 val with_lane_cover_generator_for_test :

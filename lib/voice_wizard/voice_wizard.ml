@@ -146,7 +146,6 @@ let endpoint_of_draft ?voice draft : Voice_config.endpoint =
   ; mcp_url = (match draft.provider with
                | Mcp_tool -> optional draft.address
                | Elevenlabs | Openai_compatible | Macos_say | Espeak_ng | Whisper_cli -> None)
-  ; health_url = None
   ; api_key_env = optional draft.credential_variable
   ; enabled = true
   ; timeout_seconds = draft.timeout_seconds
@@ -265,7 +264,6 @@ let endpoint_json (endpoint : Voice_config.endpoint) =
      ]
      @ text "base_url" endpoint.Voice_config.base_url
      @ text "mcp_url" endpoint.Voice_config.mcp_url
-     @ text "health_url" endpoint.Voice_config.health_url
      @ text "api_key_env" endpoint.Voice_config.api_key_env
      @ text "default_voice" endpoint.Voice_config.default_voice
      @ text "model" endpoint.Voice_config.model

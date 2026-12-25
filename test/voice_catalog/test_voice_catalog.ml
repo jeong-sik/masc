@@ -97,7 +97,6 @@ let endpoint ~kind ~base_url =
   ; kind
   ; base_url
   ; mcp_url = None
-  ; health_url = None
   ; api_key_env = Some "A_VARIABLE"
   ; enabled = true
   ; timeout_seconds = None

@@ -11,7 +11,6 @@ type endpoint = {
   kind : endpoint_kind;
   base_url : string option;
   mcp_url : string option;
-  health_url : string option;
   api_key_env : string option;
   enabled : bool;
   timeout_seconds : float option;
@@ -205,7 +204,6 @@ let parse_endpoint ~ctx json =
         ; "kind"
         ; "base_url"
         ; "mcp_url"
-        ; "health_url"
         ; "api_key_env"
         ; "enabled"
         ; "timeout_seconds"
@@ -221,7 +219,6 @@ let parse_endpoint ~ctx json =
   let* kind = endpoint_kind_of_string kind_raw in
   let base_url = Json_util.get_string_nonempty json "base_url" in
   let mcp_url = Json_util.get_string_nonempty json "mcp_url" in
-  let health_url = Json_util.get_string_nonempty json "health_url" in
   let api_key_env = Json_util.get_string_nonempty json "api_key_env" in
   (* Absent means on. Written means meant, as for the timeout below: an
      [enabled] that is not a boolean, such as "no", is refused by name rather
@@ -303,7 +300,6 @@ let parse_endpoint ~ctx json =
       kind;
       base_url;
       mcp_url;
-      health_url;
       api_key_env;
       enabled;
       timeout_seconds;

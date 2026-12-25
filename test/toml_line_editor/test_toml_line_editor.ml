@@ -469,12 +469,12 @@ let test_a_bool_field_is_not_quoted () =
 let test_a_field_the_entry_lacks_is_appended_to_it_alone () =
   let out =
     upsert endpoints_fixture ~path:endpoints ~id_key:"id" ~id:"whisper-local"
-      ~fields:[ "health_url", Some (Toml_line_editor.String "http://127.0.0.1:2022/health") ]
+      ~fields:[ "model", Some (Toml_line_editor.String "large-v3-turbo") ]
   in
   Alcotest.(check int) "the new field is written exactly once" 1
-    (count_line out {|health_url = "http://127.0.0.1:2022/health"|});
+    (count_line out {|model = "large-v3-turbo"|});
   Alcotest.(check bool) "it lands inside the addressed entry, before the next header" true
-    (index_of out {|health_url = "http://127.0.0.1:2022/health"|}
+    (index_of out {|model = "large-v3-turbo"|}
      < index_of out {|id = "elevenlabs-stt"|})
 
 let test_a_new_entry_lands_after_the_last_one () =

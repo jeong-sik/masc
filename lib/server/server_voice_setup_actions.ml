@@ -146,7 +146,7 @@ let kind_serves_section kind (section : Voice_setup.section) =
 open Result.Syntax
 
 let endpoint_allowed_fields =
-  [ "id"; "kind"; "enabled"; "timeout_seconds"; "base_url"; "mcp_url"; "health_url";
+  [ "id"; "kind"; "enabled"; "timeout_seconds"; "base_url"; "mcp_url";
     "api_key_env"; "default_voice"; "model" ]
 
 let endpoint_of_json json =
@@ -164,7 +164,6 @@ let endpoint_of_json json =
   let* timeout_seconds = optional_seconds ~what fields "timeout_seconds" in
   let* base_url = optional_string ~what fields "base_url" in
   let* mcp_url = optional_string ~what fields "mcp_url" in
-  let* health_url = optional_string ~what fields "health_url" in
   let* api_key_env = optional_string ~what fields "api_key_env" in
   let* default_voice = optional_string ~what fields "default_voice" in
   let* model = optional_string ~what fields "model" in
@@ -173,7 +172,6 @@ let endpoint_of_json json =
     ; kind
     ; base_url
     ; mcp_url
-    ; health_url
     ; api_key_env
     (* Absent means enabled: an endpoint written without the field is one the
        operator means to use. Spelled as a match because absence is a case
@@ -207,7 +205,6 @@ let endpoint_json (endpoint : Voice_config.endpoint) =
         the two fields above has to know the transport's precedence, and one
         that guessed showed an address the endpoint is never called at. *)
      @ text "address" (Voice_runtime_overlay.endpoint_address endpoint)
-     @ text "health_url" endpoint.Voice_config.health_url
      @ text "api_key_env" endpoint.Voice_config.api_key_env
      @ text "default_voice" endpoint.Voice_config.default_voice
      @ [ "agent_voices",
@@ -509,7 +506,6 @@ let catalogue_endpoint_of_json json =
     ; kind
     ; base_url = None
     ; mcp_url = None
-    ; health_url = None
     ; api_key_env
     ; enabled = true
     ; timeout_seconds = None

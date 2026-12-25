@@ -45,7 +45,6 @@ type endpoint = {
   kind : endpoint_kind;
   base_url : string option;
   mcp_url : string option;
-  health_url : string option;
   api_key_env : string option;
   enabled : bool;
   timeout_seconds : float option;
@@ -56,7 +55,7 @@ type endpoint = {
 }
 (** Per-endpoint configuration.  [api_key_env] names the
     environment variable holding the credential (not the
-    credential itself).  [base_url] / [mcp_url] / [health_url]
+    credential itself).  [base_url] / [mcp_url]
     are populated based on [kind].
 
     [default_voice] is the voice name this endpoint answers to. A voice id is

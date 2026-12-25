@@ -32,7 +32,6 @@ let endpoint ?command ~kind id =
   ; kind
   ; base_url = None
   ; mcp_url = None
-  ; health_url = None
   ; api_key_env = None
   ; enabled = true
   ; timeout_seconds = None

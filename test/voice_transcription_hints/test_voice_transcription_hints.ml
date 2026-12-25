@@ -48,7 +48,6 @@ let endpoint ~kind ~base_url : Voice_config.endpoint =
   ; kind
   ; base_url
   ; mcp_url = None
-  ; health_url = None
   ; api_key_env = None
   ; enabled = true
   ; timeout_seconds = None

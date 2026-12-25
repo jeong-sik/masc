@@ -1190,7 +1190,6 @@ let test_multi_account () =
             ; kind = Voice_config.Elevenlabs_direct
             ; base_url = Some (Printf.sprintf "http://127.0.0.1:%d" port)
             ; mcp_url = None
-            ; health_url = None
             ; api_key_env = Some "MASC_TEST_D4D_VOICE_KEY"
             ; enabled = true
             ; timeout_seconds = Some 1.

@@ -205,33 +205,6 @@ let default_agent_voices () = []
 
 let normalize_base_url value = Host_address.trim_trailing_slashes (String.trim value)
 
-(* Where the overlay reaches the MASC server.
-
-   A configured base URL (transport.http_base_url of runtime.toml) says it
-   outright and wins. Without it the server is the
-   one on this machine, so the address is loopback and the port is the one it
-   listens on.
-
-   It used to read MASC_HOST here. That is the server's bind address -- its
-   documented non-default values are the wildcards 0.0.0.0 and ::, which
-   [Host_address.is_unspecified_host] names as "every interface"
-   rather than a reachable peer -- so setting it the way the server's own help
-   recommends built "http://0.0.0.0:<port>" and called it a base URL. A port
-   has no such wildcard, so it is still read from the listener.
-
-   The branch that chose between two spellings of this is gone with it: both
-   arms produced the same string, and the predicate that picked between them
-   had this as its only caller. *)
-let default_session_base_url () =
-  match Env_config_core.masc_http_base_url_opt () with
-  | Some base_url -> normalize_base_url base_url.Public_base_url.text
-  | None ->
-    Printf.sprintf
-      "http://%s:%s"
-      Host_address.loopback_peer
-      (Env_config_core.masc_http_port ())
-;;
-
 let compose_endpoint_url ~base_url ~path =
   let base_uri = Uri.of_string base_url in
   let base_path = Host_address.trim_trailing_slashes (Uri.path base_uri) in
@@ -254,7 +227,7 @@ let compose_endpoint_url ~base_url ~path =
 ;;
 
 let default_session_url ~path =
-  compose_endpoint_url ~base_url:(default_session_base_url ()) ~path
+  compose_endpoint_url ~base_url:(Env_config_runtime.Transport.local_base_url ()) ~path
 ;;
 
 let session_endpoint_result (config : Voice_config.t) =

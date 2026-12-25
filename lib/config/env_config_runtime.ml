@@ -474,6 +474,22 @@ module Transport = struct
     | None -> Shipped_runtime_toml.string host_toml_key
   ;;
 
+  let local_base_url () =
+    match Env_config_core.masc_http_base_url_opt () with
+    | Some base -> base.Public_base_url.text
+    | None ->
+      let reached_at =
+        match Host_address.url_host_of_string (host ()) with
+        | Host_address.Ip_address bound ->
+          Host_address.Ip_address (Host_address.advertised_bind_address bound)
+        | Host_address.Host_name _ as name -> name
+      in
+      Printf.sprintf
+        "http://%s:%s"
+        (Host_address.url_host_to_string reached_at)
+        (Env_config_core.masc_http_port ())
+  ;;
+
   let connector_preview_interval_store_name = "MASC_CONNECTOR_PREVIEW_INTERVAL_SEC"
   let connector_preview_interval_toml_key = Runtime_toml_namespace.path Transport "connector_preview_interval_sec"
 

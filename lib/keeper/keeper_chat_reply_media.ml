@@ -204,16 +204,10 @@ let load_bounded_regular_file ~max_bytes path =
   | Ok (Some (Some bytes)) -> Some bytes
   | Ok (Some None) | Ok None | Error _ -> None
 
-let resolved_env_base_url_opt () =
-  match Env_config_core.masc_http_base_url_result () with
-  | Ok env_base when String.trim env_base <> "" -> Some (String.trim env_base)
-  | Ok _ | Error _ -> None
-  | exception Env_config_core.Config_error _ -> None
-
-let resolved_base_url_opt ?base_url () =
+let resolved_base_url ?base_url () =
   match base_url with
-  | Some b when String.trim b <> "" -> Some (String.trim b)
-  | Some _ | None -> resolved_env_base_url_opt ()
+  | Some b when String.trim b <> "" -> String.trim b
+  | Some _ | None -> Env_config_runtime.Transport.local_base_url ()
 
 let effective_port uri =
   match Uri.port uri with
@@ -249,17 +243,15 @@ let extract_local_media_token_from_url ?base_url raw_url =
         String.starts_with ~prefix:"/" trimmed
         && not (String.starts_with ~prefix:"//" trimmed)
       | Some _, Some _ ->
-        (match resolved_base_url_opt ?base_url () with
-         | Some raw_base ->
-           let normalized_uri =
-             Uri.of_string (Host_address.normalize_loopback_base_url trimmed)
-           in
-           let normalized_base =
-             Uri.of_string (Host_address.normalize_loopback_base_url raw_base)
-           in
-           same_url_origin uri (Uri.of_string raw_base)
-           || same_url_origin normalized_uri normalized_base
-         | None -> false)
+        let raw_base = resolved_base_url ?base_url () in
+        let normalized_uri =
+          Uri.of_string (Host_address.normalize_loopback_base_url trimmed)
+        in
+        let normalized_base =
+          Uri.of_string (Host_address.normalize_loopback_base_url raw_base)
+        in
+        same_url_origin uri (Uri.of_string raw_base)
+        || same_url_origin normalized_uri normalized_base
       | Some _, None | None, Some _ -> false
     in
     if not origin_allowed then None

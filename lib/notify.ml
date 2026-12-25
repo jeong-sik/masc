@@ -66,13 +66,10 @@ let sanitize_notification_text s =
   ) s;
   Buffer.contents buf
 
-(* The dashboard screen a click opens. The base URL is absent only in a
-   process that serves no HTTP: a server writes the address it binds when the
-   operator configured none (Server_bootstrap_http). *)
+(* The dashboard screen a click opens. The notice is on the machine the server
+   runs on, so a server without a public address is opened at its own. *)
 let dashboard_url screen =
-  Option.map
-    (fun base_url -> base_url.Public_base_url.text ^ Dashboard_link.path screen)
-    (Env_config_core.masc_http_base_url_opt ())
+  Env_config_runtime.Transport.local_base_url () ^ Dashboard_link.path screen
 
 (* terminal-notifier reads its options as macOS user defaults, which parse a
    value starting with a bracket, a brace or a quote as a property list and
@@ -88,8 +85,8 @@ let send_via_terminal_notifier ~group ~open_url ~title ~subtitle ~message ~sound
      "-title"; literal title;
      "-subtitle"; literal subtitle;
      "-message"; literal message;
-     "-group"; group]
-    @ (match open_url with Some url -> ["-open"; url] | None -> [])
+     "-group"; group;
+     "-open"; open_url]
     @ (if sound then ["-sound"; "default"] else [])
   in
   run_notifier argv

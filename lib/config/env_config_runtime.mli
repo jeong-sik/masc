@@ -233,6 +233,13 @@ module Transport : sig
       address before that file is applied, so
       [Server_bootstrap_http.resolve_host] reads the workspace's key itself. *)
 
+  val local_base_url : unit -> string
+  (** The address a program on this machine opens this server at: the public
+      one the operator configured ({!Env_config_core.masc_http_base_url_opt}),
+      else the one the listener binds, with 127.0.0.1 for a wildcard
+      ({!Host_address.advertised_bind_address}). A link another machine opens
+      is built on the configured one alone. *)
+
   val connector_preview_interval_store_name : string
   val connector_preview_interval_toml_key : string
   val connector_preview_interval_sec : unit -> float

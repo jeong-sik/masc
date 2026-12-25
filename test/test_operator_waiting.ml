@@ -388,14 +388,31 @@ let with_recording_notifier f =
     (fun () -> f ~started)
 ;;
 
-let test_a_notice_opens_the_item_and_goes_when_the_wait_ends () =
+let with_desktop f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Process_eio.init ~cwd_default:(Eio.Stdenv.fs env) ~proc_mgr:(Eio.Stdenv.process_mgr env)
     ~clock:(Eio.Stdenv.clock env);
-  Fun.protect ~finally:Process_eio.reset_for_testing @@ fun () ->
+  Fun.protect ~finally:Process_eio.reset_for_testing @@ fun () -> with_recording_notifier f
+;;
+
+(* What a click opens on the notice [item] posts. *)
+let opened ~started item =
+  Waiting.tell_operator (Waiting.Began item);
+  match started () with
+  | [ argv ] ->
+    let rec after = function
+      | "-open" :: url :: _ -> url
+      | _ :: rest -> after rest
+      | [] -> fail "no click target"
+    in
+    after argv
+  | starts -> failf "%d notices" (List.length starts)
+;;
+
+let test_a_notice_opens_the_item_and_goes_when_the_wait_ends () =
   Masc_test_deps.with_http_base_url (Some "http://127.0.0.1:8935") @@ fun () ->
-  with_recording_notifier @@ fun ~started ->
+  with_desktop @@ fun ~started ->
   (* terminal-notifier reads a value that starts with a bracket as a property
      list unless a backslash, which it takes off, comes first. A NUL in an
      argument would keep it from starting. *)
@@ -415,18 +432,7 @@ let test_a_notice_opens_the_item_and_goes_when_the_wait_ends () =
   Waiting.tell_operator (Waiting.Ended question);
   check (list (list string)) "the end takes the same notice away" [ [ "-remove"; group ] ]
     (started ());
-  let opened item =
-    Waiting.tell_operator (Waiting.Began item);
-    match started () with
-    | [ argv ] ->
-      let rec after = function
-        | "-open" :: url :: _ -> url
-        | _ :: rest -> after rest
-        | [] -> fail "no click target"
-      in
-      after argv
-    | starts -> failf "%d notices" (List.length starts)
-  in
+  let opened = opened ~started in
   let inbox = "http://127.0.0.1:8935/dashboard#/work/inbox/" in
   check string "a held tool call" (inbox ^ "one?source=tool_approval")
     (opened
@@ -438,6 +444,25 @@ let test_a_notice_opens_the_item_and_goes_when_the_wait_ends () =
           { approval_id = "one"; keeper_name = operator_keeper; tool_name = "identity_call" }));
   check string "a Goal" (inbox ^ "one?source=goal_confirmation")
     (opened (Waiting.Goal_confirmation { goal_id = "one"; title = "Ship it" }))
+;;
+
+(* The notice is on the machine the server runs on, so a click opens a server
+   whose operator named no public address at the one it listens on. *)
+let test_a_click_opens_a_server_without_a_public_address () =
+  Masc_test_deps.with_http_base_url None @@ fun () ->
+  Masc_test_deps.with_process_env "MASC_HTTP_PORT" (Some "55138") @@ fun () ->
+  with_desktop @@ fun ~started ->
+  List.iter
+    (fun (bound, reached_at) ->
+       Masc_test_deps.with_process_env "MASC_HOST" (Some bound) @@ fun () ->
+       check string ("a server bound to " ^ bound)
+         (reached_at ^ "/dashboard#/work/inbox/one?source=goal_confirmation")
+         (opened ~started (Waiting.Goal_confirmation { goal_id = "one"; title = "Ship it" })))
+    [ "127.0.0.1", "http://127.0.0.1:55138"
+    ; "0.0.0.0", "http://127.0.0.1:55138"
+    ; "::1", "http://[::1]:55138"
+    ; "192.168.0.10", "http://192.168.0.10:55138"
+    ]
 ;;
 
 let () =
@@ -460,6 +485,8 @@ let () =
     ; ( "desktop"
       , [ test_case "a notice opens the item and goes when the wait ends" `Quick
             test_a_notice_opens_the_item_and_goes_when_the_wait_ends
+        ; test_case "a click opens a server without a public address" `Quick
+            test_a_click_opens_a_server_without_a_public_address
         ] )
     ]
 ;;

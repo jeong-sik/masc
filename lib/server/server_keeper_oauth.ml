@@ -127,30 +127,9 @@ let server_origin ?request_authority () =
   | Some authority
     when Server_request_authority.trust_class authority
          <> Server_request_authority.Webhook_tunnel_host ->
-    Ok (origin_of_authority authority)
-  | Some _ | None ->
-    (match Env_config_core.masc_http_base_url_opt () with
-     | Some base_url -> Ok base_url.Public_base_url.text
-     | None ->
-       (* Zero-config local launch: when transport.http_base_url is unset and MASC_HOST
-          is unset or a wildcard bind (0.0.0.0 / ::), fall back to the local
-          loopback callback so Server_callback providers work locally without
-          manual env exports. *)
-       let use_loopback =
-         match Env_config_core.masc_host_opt () with
-         | None -> true
-         | Some host -> Host_address.is_unspecified_host host
-       in
-       let resolved =
-         if use_loopback then loopback_origin ()
-         else Env_config_core.masc_http_base_url_result ()
-       in
-       Result.map_error
-         (fun message -> Printf.sprintf "this server does not know its own base URL: %s" message)
-         resolved)
+    origin_of_authority authority
+  | Some _ | None -> Env_config_runtime.Transport.local_base_url ()
 ;;
-
-let with_callback origin = Result.map (fun base_url -> base_url ^ callback_path ()) origin
 
 (* The provider fetches this without a session. Keep the URL and every
    advertised callback independent of request headers and login state. *)
@@ -209,7 +188,7 @@ let metadata_client_id ~redirect_uri =
 ;;
 
 let redirect_uri ?request_authority () =
-  with_callback (server_origin ?request_authority ())
+  server_origin ?request_authority () ^ callback_path ()
 ;;
 
 let local_http_callback ?request_authority () =
@@ -226,7 +205,7 @@ let local_http_callback ?request_authority () =
     when Server_request_authority.trust_class authority = Server_request_authority.Webhook_tunnel_host ->
     None
   | Some _ | None ->
-    Option.bind (Result.to_option (server_origin ?request_authority ())) allowed_origin
+    allowed_origin (server_origin ?request_authority ())
 ;;
 
 (* Resolve the selected kind and the URL together. The address in setup must
@@ -235,7 +214,8 @@ let local_http_callback ?request_authority () =
 let callback_override ?request_authority (provider : Provider.t) =
   match provider.Provider.callback with
   | Provider.Server_callback -> None
-  | Provider.Loopback_callback -> Some ("loopback", with_callback (loopback_origin ()))
+  | Provider.Loopback_callback ->
+    Some ("loopback", Result.map (fun origin -> origin ^ callback_path ()) (loopback_origin ()))
   | Provider.Https_callback -> Some ("https", https_redirect_uri ?request_authority ())
   | Provider.Https_or_loopback_callback ->
     (match https_redirect_uri ?request_authority () with
@@ -249,20 +229,15 @@ let callback_override ?request_authority (provider : Provider.t) =
 
 let redirect_uri_for ?request_authority provider =
   match callback_override ?request_authority provider with
-  | None -> redirect_uri ?request_authority ()
+  | None -> Ok (redirect_uri ?request_authority ())
   | Some (_, result) -> result
-;;
-
-let callback_result_json = function
-  | Ok url -> `Assoc [ "url", `String url ]
-  | Error problem -> `Assoc [ "problem", `String problem ]
 ;;
 
 (* The callback a login started now would name, for a screen to show. An
    operator who makes their own app has to register exactly this URL, and an
    operator who moved the server wants to see what it answers at. *)
 let callback_json ?request_authority () =
-  callback_result_json (redirect_uri ?request_authority ())
+  `Assoc [ "url", `String (redirect_uri ?request_authority ()) ]
 ;;
 
 (* A row reports the resolved transport. The client does not need to

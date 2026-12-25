@@ -271,7 +271,9 @@ let handle_shell_ir ctx ~(dispatch : Keeper_shell_tool_command.dispatch) ~defer 
   | Tool_analyze_image | Tool_read_image | Tool_generate_image | Tool_music_render -> None
 ;;
 
-(* The address people open, which the link to a published file starts with. *)
+(* The address other machines open. A person reads the link in a channel, so a
+   server without this address gives none, rather than one that opens on this
+   machine alone. *)
 let public_base () =
   Option.map
     (fun (base : Public_base_url.t) -> base.text)
@@ -337,7 +339,9 @@ let handle_in_process ctx descriptor args =
   | Tool_identity_link ->
     Some
       (Keeper_identity_link.handle ~config:ctx.config ~keeper_name:ctx.meta.name
-         ~dashboard_url:Notify.dashboard_url ~args)
+         ~dashboard_url:(fun screen ->
+           Option.map (fun base -> base ^ Dashboard_link.path screen) (public_base ()))
+         ~args)
   (* A read is held to the ceiling of the projection this call's result
      crosses, as a tool that pages its output is. *)
   | Tool_identity_resource ->

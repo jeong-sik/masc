@@ -11,6 +11,7 @@ import { RelayEnvironmentProvider } from 'react-relay'
 import './work.css'
 import { authSession, canAccessMemberWorkspace, sessionEpoch } from '../../core/auth'
 import { observerConnected } from '../../core/observer'
+import { ReadState } from '../../components/common/read-state'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { READ_LATE_AFTER_MS, useStayedTrue } from '../../core/late-read'
 import { WorkspaceLoading } from '../workspace-loading'
@@ -30,28 +31,15 @@ export { preloadWorkSubroute } from './subroutes'
 export type { WorkspaceInspectPayload, WorkspaceViewProps, WorkSubroute }
 export * from './types'
 
-function unansweredReadDetail(read: UnansweredRead): string | null {
-  switch (read.kind) {
-    case 'failed':
-      return read.error.message
-    case 'absent':
-    case 'unreported':
-      return read.reason === undefined ? null : read.reason
-  }
-}
-
-const GoalsTitle = () => html`<h1 className="wk-pane-title">${resolveCopy(NAV_SUBTAB_COPY.goals)}</h1>`
-
 /** The first Goal list read did not answer, so there is no list to show. */
 function GoalsUnreadable(props: { readonly read: UnansweredRead }) {
-  const detail = unansweredReadDetail(props.read)
   return html`
     <div className="wk-detail-pad">
-      <${GoalsTitle} />
-      <div className="wk-notice wk-notice--err" role="alert">
-        목표 목록 조회 불가${detail === null ? '' : ` · ${detail}`}
-      </div>
-      <${RefreshButton} onRefresh=${() => startGoalsTabReads('manual')} />
+      <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.goals)}</h1>
+      <${ReadState}
+        reads=${[{ label: '목표 목록', observation: props.read }]}
+        onReread=${() => startGoalsTabReads('manual')}
+      />
     </div>
   `
 }
@@ -66,7 +54,7 @@ function GoalsReading(props: { readonly firstRead: 'not_started' | 'out' }) {
     <${WorkspaceLoading} />
     ${late ? html`
       <div className="wk-detail-pad">
-        <${RefreshButton} onRefresh=${() => startGoalsTabReads('manual')} />
+        <${RefreshButton} label="다시 읽기" onRefresh=${() => startGoalsTabReads('manual')} />
       </div>
     ` : null}
   `
@@ -80,7 +68,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
     case 'not_permitted':
       return html`
         <div className="wk-detail-pad">
-          <${GoalsTitle} />
+          <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.goals)}</h1>
           <div className="wk-notice wk-notice--err" role="alert">이 계정은 목표 목록을 읽을 수 없습니다.</div>
         </div>
       `

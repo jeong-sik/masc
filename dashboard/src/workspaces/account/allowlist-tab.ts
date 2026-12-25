@@ -14,6 +14,7 @@ import {
 } from 'react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { useUnnamedReads } from '../../core/followed-reads'
 import { pushShellToast } from '../../shell/shell-state'
 import { ShortId } from '../../components/common/short-id'
 import { allowlistStatusWords, consumedBy } from './words'
@@ -70,6 +71,7 @@ export function AllowlistTab(): ReactElement {
       loadAbortRef.current?.abort()
     }
   }, [reload, epoch])
+  useUnnamedReads(() => { void reload() })
 
   const handleRegister = async (event: SyntheticEvent) => {
     event.preventDefault()

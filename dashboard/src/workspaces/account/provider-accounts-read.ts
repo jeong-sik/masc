@@ -22,7 +22,7 @@ import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
 import { INTEGRATIONS_KEY, loadIntegrations } from '../provider-credentials/integrations-read'
-import { useFollowReads } from '../provider-credentials/stream-refresh'
+import { useFollowedReads } from '../../core/followed-reads'
 import type {
   MultiAccountIntegration,
   MultiAccountIntegrationsResponse,
@@ -192,7 +192,7 @@ export function useProviderAccountsRead(): ProviderAccountsRead {
   useEffect(() => {
     void loadProviderAccounts('mount')
   }, [epoch, session.kind])
-  useFollowReads(PROVIDER_ACCOUNTS_READS, () => {
+  useFollowedReads(PROVIDER_ACCOUNTS_READS, () => {
     // A name this build does not have marks no cached answer, so the entry is marked here.
     resourceCache.invalidateKey(PROVIDER_ACCOUNTS_KEY)
     void loadProviderAccounts('sse')

@@ -13,6 +13,7 @@ import { html } from '../../lib/html'
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { useUnnamedReads } from '../../core/followed-reads'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   listSlackLinks,
@@ -56,7 +57,7 @@ export function SlackLinksTab(): ReactElement {
     const ctrl = new AbortController()
     loadAbortRef.current = ctrl
     const startEpoch = currentSessionEpoch()
-    setRead({ kind: 'loading' })
+    setRead((prev) => (prev.kind === 'loaded' ? prev : { kind: 'loading' }))
     const res = await listSlackLinks(ctrl.signal)
     if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
     if (res.ok) setRead({ kind: 'loaded', value: res.value })
@@ -72,6 +73,7 @@ export function SlackLinksTab(): ReactElement {
       loadAbortRef.current?.abort()
     }
   }, [reload])
+  useUnnamedReads(() => { void reload() })
 
   const connect = async () => {
     if (busy !== null) return

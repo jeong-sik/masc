@@ -1,6 +1,7 @@
 import { html } from '../../lib/html'
 import { useRef, useState } from 'react'
 import { isEpochCurrent } from '../../core/auth'
+import { useUnnamedReads } from '../../core/followed-reads'
 import { apiGet, apiMutate } from '../../core/transport'
 import { inputStyle } from './addon-instance-detail'
 import { decodeInvites, decodeIssuedInvite, decodeRevokedInvite, type Invite, type IssuedInvite } from './play-wire'
@@ -63,6 +64,8 @@ export function PlayInvitesPanel({ epoch }: { epoch: number }) {
       ? { kind: 'read', invites }
       : { kind: 'unreadable', reason: result.ok ? '초대 목록의 형식을 읽을 수 없습니다.' : result.error.message })
   }
+
+  useUnnamedReads(() => { if (list.kind !== 'unread') void load() })
 
   const issue = async () => {
     const count = Number(hours)

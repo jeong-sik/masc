@@ -36,6 +36,7 @@ import {
   sessionEpoch,
   type Observed,
 } from '../../core'
+import { useUnnamedReads } from '../../core/followed-reads'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { USAGE_SCOPE_LABELS } from '../../components/common/turn-usage-scope'
 import { turnContextWindow } from '../../lib/turn-context-window'
@@ -1389,6 +1390,7 @@ export function KeeperPromptView({
       await Promise.all(tasks)
     }
   }
+  useUnnamedReads(() => { void handleRefresh() })
 
   const isInitialLoading =
     timeline.length === 0

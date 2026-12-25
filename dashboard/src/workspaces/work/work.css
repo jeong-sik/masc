@@ -104,14 +104,6 @@
   min-width: 0;
 }
 
-.wk-filter-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-2);
-  min-width: 0;
-}
-
 .wk-filter-search {
   flex: 1 1 140px;
   min-width: 0;
@@ -292,20 +284,21 @@
   min-width: 0;
 }
 
+/* The search, and beside it what a decision came to. The end keeps its width
+   when that note comes, so no filter moves: the note takes it from the search. */
 .wk-toolbar-end {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: var(--sp-2);
-  flex: 0 1 auto;
+  flex: 1 1 14rem;
   min-width: 0;
-  max-width: min(360px, 100%);
-  margin-left: auto;
 }
 
-.wk-toolbar-end > button {
-  flex: none;
-  white-space: nowrap;
+.wk-toolbar-end > .wk-filter-search {
+  flex: 1 1 16rem;
+  min-width: 8rem;
+  max-width: 22rem;
 }
 
 .wk-chips {
@@ -329,7 +322,7 @@
   cursor: pointer;
 }
 
-:where(.ap-shell:not([data-mobile="true"])) :where(.wk-filter-row .wk-chip, .wk-toolbar > .wk-chips > .wk-chip) {
+:where(.ap-shell:not([data-mobile="true"])) :where(.list-head-row .wk-chip, .wk-toolbar > .wk-chips > .wk-chip) {
   min-height: var(--btn-h);
 }
 
@@ -338,27 +331,15 @@
   align-items: center;
   gap: var(--sp-2);
   min-width: 0;
-  padding-inline: 0;
-}
-
-.wk-inbox-search-row > .wk-filter-search {
-  flex: 1 1 14rem;
-  max-width: 22rem;
-  min-width: 0;
 }
 
 .ap-shell[data-mobile="true"] .wk-inbox-shell:has(> .wk-pane-grow > .md-container > .md-split[data-pane="detail"]) > .wk-inbox-search-row {
   display: none;
 }
 
-:where(:root:has(.ap-shell[data-mobile="true"])) .wk-inbox-search-row {
-  width: 100%;
-  padding-inline: 0;
-}
-
-:where(:root:has(.ap-shell[data-mobile="true"])) .wk-inbox-search-row > .wk-filter-search {
+.wk-inbox-search-row > .wk-filter-search {
   flex: 1 1 auto;
-  max-width: none;
+  min-width: 0;
   min-height: var(--mobile-touch-target-min);
 }
 
@@ -380,8 +361,8 @@
   padding-inline: var(--sp-3);
 }
 
-/* A decision's note shares the end with Refresh and gives way to the chips:
-   it takes at most half the row and cuts its text short. */
+/* A decision's note gives way to the chips: it takes at most half the row and
+   cuts its text short. */
 .ap-shell[data-mobile="true"] .wk-toolbar > .wk-toolbar-end {
   flex: none;
   max-width: 50%;
@@ -462,19 +443,6 @@
   line-height: 1.5;
 }
 
-.wk-pane-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  min-height: 40px;
-  flex: none;
-  padding: var(--sp-2) var(--card-pad);
-  border-bottom: 1px solid var(--line-1);
-  background: var(--bg-2);
-  min-width: 0;
-}
-
 .wk-pane-title {
   margin: 0;
   font-size: var(--fs-14);
@@ -487,16 +455,6 @@
   min-width: 0;
 }
 
-.wk-pane-head > .wk-actions {
-  flex: none;
-  flex-wrap: nowrap;
-}
-
-.wk-pane-head > .wk-actions > button {
-  flex: none;
-  white-space: nowrap;
-}
-
 .wk-pane-status-slot {
   display: inline-flex;
   align-items: center;
@@ -506,31 +464,6 @@
   min-width: 0;
   flex: 1 1 0%;
   overflow: hidden;
-}
-
-/* A phone shows a list's sync state on a line of its own above the list,
-   and only while there is one. The section heads of a detail keep theirs. */
-:where(:root:has(.ap-shell[data-mobile="true"])) {
-  :is(.wk-filter-bar, .wk-pane-col) > .wk-pane-status-slot {
-    justify-content: flex-start;
-
-    &:empty {
-      display: none;
-    }
-  }
-
-  /* In the pane column the slot would grow down as it grows sideways in a
-     head, and push the list away. */
-  .wk-pane-col > .wk-pane-status-slot {
-    flex: none;
-    padding: var(--sp-2) var(--sp-3) 0;
-  }
-
-  /* Schedules has no search: its Keeper picker takes the room a search would. */
-  .list-head-row > .wk-schedule-keeper {
-    flex: 1 1 0;
-    min-width: 4.5rem;
-  }
 }
 
 .wk-status-pill {

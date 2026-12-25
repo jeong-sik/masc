@@ -1,0 +1,109 @@
+/**
+ * What the reads behind a list came to, once that is not "answered in time", and the button that reads again.
+ *
+ * A list follows the server by itself, so the button stands here and in no toolbar. Put after the last row, the
+ * strip moves none of them; while there is no row, it goes where the list would be.
+ */
+import { useRef, useState, type ReactElement } from 'react'
+import { READ_LATE_AFTER_MS, useStayedTrue } from '../../core/late-read'
+import type { Observed } from '../../core/resource-cache'
+import { html } from '../../lib/html'
+import { RefreshButton } from '../primitives/refresh-button'
+import { InlineSpinner } from './inline-spinner'
+
+export interface ListRead {
+  readonly label: string
+  readonly observation: Observed<unknown>
+  /** `useLateRead` of the observation. */
+  readonly late?: boolean
+  /** The rows on screen are from an earlier read, whatever the cache says. The next one is told of only once it is slow. */
+  readonly retained?: boolean
+  /** The read answered, and said why this list could not be read. */
+  readonly problem?: string | null
+}
+
+interface Failure {
+  readonly reason: string | undefined
+  /** Rows of an earlier read are still on screen. */
+  readonly earlier: boolean
+}
+
+function failureOf({ observation, retained = false, problem }: ListRead): Failure | null {
+  switch (observation.kind) {
+    case 'loading':
+      return null
+    case 'value':
+      if (observation.refreshError) return { reason: observation.refreshError.message, earlier: true }
+      return problem ? { reason: problem, earlier: false } : null
+    case 'absent':
+    case 'unreported':
+      return { reason: observation.reason, earlier: retained }
+    case 'failed':
+      return { reason: observation.error.message, earlier: retained }
+  }
+}
+
+export function ReadState({ reads, onReread }: {
+  readonly reads: readonly ListRead[]
+  readonly onReread: () => Promise<unknown>
+}): ReactElement | null {
+  // Reads that failed alike, as all of them do while the server is down, are told of together.
+  const failed = new Map<string, Failure & { readonly labels: string[] }>()
+  const late: string[] = []
+  const reading: ListRead[] = []
+  for (const read of reads) {
+    const failure = failureOf(read)
+    if (failure) {
+      const key = JSON.stringify([failure.earlier, failure.reason])
+      const alike = failed.get(key)
+      if (alike) alike.labels.push(read.label)
+      else failed.set(key, { ...failure, labels: [read.label] })
+    }
+    else if (read.observation.kind === 'loading') reading.push(read)
+    else if (read.late || read.retained) late.push(read.label)
+  }
+  // The button stays under the person who pressed it: until the read ends, and then for as long as the focus is on it.
+  const strip = useRef<HTMLDivElement>(null)
+  const presses = useRef(0)
+  const [pressed, setPressed] = useState<'no' | 'reading' | 'read'>('no')
+  const reread = async () => {
+    presses.current += 1
+    const press = presses.current
+    setPressed('reading')
+    try {
+      await onReread()
+    } finally {
+      if (press === presses.current) setPressed(strip.current?.contains(document.activeElement) ? 'read' : 'no')
+    }
+  }
+
+  // A first read has no time limit of its own, so one that stays out is offered again.
+  const slow = useStayedTrue(reading.length > 0, READ_LATE_AFTER_MS)
+  const waiting = reading.filter((read) => slow || pressed === 'reading' || !read.retained).map((read) => read.label)
+  const quiet = failed.size + late.length + waiting.length === 0
+  if (quiet && pressed === 'no') return null
+
+  const tone = failed.size > 0 ? 'err' : late.length > 0 ? 'warn' : 'info'
+  return html`
+    <div
+      ref=${strip}
+      className=${`read-state read-state--${tone}`}
+      data-testid="read-state"
+      onBlur=${() => { if (pressed === 'read') setPressed('no') }}
+    >
+      <div className="read-state-words">
+        ${[...failed].map(([key, { labels, reason, earlier }]) => html`
+          <p key=${key} role="alert">
+            ${labels.join(', ')} 조회 불가${earlier ? ' · 마지막 조회 결과' : ''}${reason ? ` · ${reason}` : ''}
+          </p>
+        `)}
+        ${late.length > 0 && html`<p role="status">${late.join(', ')} · 마지막 조회 결과</p>`}
+        ${waiting.length > 0 && html`<p role="status"><${InlineSpinner} size="xs" /> ${waiting.join(', ')} 불러오는 중…</p>`}
+        ${quiet && pressed === 'read' && html`<p role="status">다시 읽었습니다.</p>`}
+      </div>
+      ${(failed.size > 0 || late.length > 0 || slow || pressed !== 'no') && html`
+        <${RefreshButton} label="다시 읽기" onRefresh=${reread} />
+      `}
+    </div>
+  `
+}

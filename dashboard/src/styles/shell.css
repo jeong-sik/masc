@@ -708,6 +708,7 @@
 .ap-prov-actions {
   display: flex;
   justify-content: flex-end;
+  gap: var(--sp-2);
 }
 
 /* ── The line for what waits on the operator (0px when nothing does) ── */
@@ -1372,7 +1373,6 @@ body:has(.ap-shell[data-mobile="true"]) :where(.ct-search, .pb-wiz-search-wrap, 
 /* Desktop toolbar compact buttons match the 32px control rhythm while leaving dense
    inline table actions and the mobile 44px touch-target floor untouched. */
 .ap-shell:not([data-mobile="true"]) :where(
-  .wk-filter-row,
   .wk-toolbar,
   [role="group"][aria-label="Keeper 비용·효율 필터"],
   [data-testid="settings-prompts"]

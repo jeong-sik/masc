@@ -27,9 +27,11 @@ vi.mock('uplot', () => {
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { inboxItemPath } from '../../routes/paths'
 import { currentRoute, navigate } from '../../routes/router'
+import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import { READ_LATE_AFTER_MS } from '../../core/late-read'
 import {
-  observerConnected, resetObserverStateForTests, startObserverStream, stopObserverStream, subscribeObserverFrames,
+  observerConnected, rereadMountedViews, resetObserverStateForTests, startObserverStream, stopObserverStream,
+  subscribeObserverFrames,
 } from '../../core/observer'
 import * as observerModule from '../../core/observer'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
@@ -405,8 +407,28 @@ describe('workspaces/work', () => {
     resetObserverStateForTests()
   })
 
-  async function openWorkTab(subroute: 'tasks' | 'schedules') {
-    navigate('/work/' + subroute)
+  /** The button a list shows once its read failed or stays out. The text changes while a read is out; the attribute does not. */
+  function rereadButton(): HTMLButtonElement | null {
+    return container.querySelector<HTMLButtonElement>('button.refresh-btn[data-label="다시 읽기"]')
+  }
+
+  function pressReread() {
+    const again = rereadButton()
+    if (again === null) throw new Error('no list offers its read again')
+    again.click()
+  }
+
+  /** The stream came back and may have missed a change: every list on screen reads again. */
+  async function rereadScreen() {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    rereadMountedViews()
+    await vi.advanceTimersByTimeAsync(WORK_READ_COALESCE_MS)
+    vi.useRealTimers()
+    await flushUi()
+  }
+
+  async function openWorkTab(subroute: 'tasks' | 'schedules', query = '') {
+    navigate('/work/' + subroute + query)
     render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute=${subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
     await flushUi(4)
   }
@@ -822,17 +844,6 @@ describe('workspaces/work', () => {
       render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     }
 
-    // The button's text changes while a read is out; its label attribute does not.
-    function rereadButton(): HTMLButtonElement | null {
-      return container.querySelector<HTMLButtonElement>('button.refresh-btn[data-label="새로고침"]')
-    }
-
-    function pressReread() {
-      const again = rereadButton()
-      if (again === null) throw new Error('there is no reread button')
-      again.click()
-    }
-
     // What a query that selects fewer Goal fields writes for a Goal this tab
     // has not read: the store then no longer answers the tab's query.
     function addGoalWithFewerFields(id: string, title: string) {
@@ -877,9 +888,9 @@ describe('workspaces/work', () => {
       await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
 
       goalsReply = () => jsonResponse({ errors: [{ message: 'Goal store offline' }] })
-      pressReread()
+      await rereadScreen()
       await vi.waitFor(() => {
-        expect(container.textContent).toContain('목표 목록 조회 불가 · 마지막 조회 표시 중 · Goal store offline')
+        expect(container.textContent).toContain('목표 목록 조회 불가 · 마지막 조회 결과 · Goal store offline')
       })
       expect(container.textContent).toContain('Read once')
     })
@@ -892,8 +903,8 @@ describe('workspaces/work', () => {
       fireEvent.input(search, { target: { value: 'Read' } })
 
       goalsReply = () => jsonResponse({ errors: [{ message: 'Goal store offline' }] })
-      pressReread()
-      await vi.waitFor(() => expect(container.textContent).toContain('마지막 조회 표시 중 · Goal store offline'))
+      await rereadScreen()
+      await vi.waitFor(() => expect(container.textContent).toContain('마지막 조회 결과 · Goal store offline'))
 
       let answer!: (response: Response) => void
       const held = new Promise<Response>((resolve) => { answer = resolve })
@@ -1016,12 +1027,12 @@ describe('workspaces/work', () => {
       openTab()
       await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
       goalsReply = () => jsonResponse({ errors: [{ message: 'Goal store offline' }] })
-      pressReread()
-      await vi.waitFor(() => expect(container.textContent).toContain('마지막 조회 표시 중 · Goal store offline'))
+      await rereadScreen()
+      await vi.waitFor(() => expect(container.textContent).toContain('마지막 조회 결과 · Goal store offline'))
 
       render(null, { container })
       openTab()
-      await vi.waitFor(() => expect(container.textContent).toContain('마지막 조회 표시 중 · Goal store offline'))
+      await vi.waitFor(() => expect(container.textContent).toContain('마지막 조회 결과 · Goal store offline'))
       expect(container.textContent).toContain('Read once')
     })
 
@@ -1062,10 +1073,10 @@ describe('workspaces/work', () => {
       await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
 
       goalsReply = unknownMember
-      pressReread()
+      await rereadScreen()
       await vi.waitFor(() => {
         expect(container.querySelector('[role="alert"]')?.textContent)
-          .toContain('목표 목록 조회 불가 · 마지막 조회 표시 중 · 응답에서 목표 목록을 확인할 수 없습니다.')
+          .toContain('목표 목록 조회 불가 · 마지막 조회 결과 · 응답에서 목표 목록을 확인할 수 없습니다.')
       })
       expect(container.textContent).toContain('Read once')
     })
@@ -1385,12 +1396,9 @@ describe('workspaces/work', () => {
     render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
     const panel = container.querySelector('[aria-label="연결 Task 검증 판정"]')!
-    const refresh = [...panel.querySelectorAll('button')]
-      .find((button) => button.textContent?.trim() === '검증 다시 읽기')!
     const readAgain = async (response: Response) => {
       verification = Promise.resolve(response)
-      refresh.click()
-      await flushUi()
+      await rereadScreen()
     }
     const empty = '이 목표에 연결된 Task의 대기 중인 검증 제출이 없습니다.'
     expect(container.querySelector('[aria-label="목표 목록"]')?.textContent).toContain(goal.title)
@@ -1413,7 +1421,13 @@ describe('workspaces/work', () => {
     expect(panel.querySelector('[role="alert"]')?.textContent).toContain('검증 목록 조회 불가')
     expect(panel.textContent).not.toContain(empty)
 
-    await readAgain(gqlVerificationRequests({ requests: [], truncated: true }))
+    // The button beside the failure reads this list again, and no other.
+    const goalReadsBefore = goalReads
+    verification = Promise.resolve(gqlVerificationRequests({ requests: [], truncated: true }))
+    panel.querySelector<HTMLButtonElement>('button.refresh-btn')!.click()
+    await flushUi()
+    expect(goalReads).toBe(goalReadsBefore)
+    expect(panel.querySelector('button.refresh-btn')).toBeNull()
     expect(panel.textContent).toContain('읽은 범위에 이 목표의 검증 제출이 없습니다.')
     expect(panel.textContent).not.toContain(empty)
 
@@ -1429,7 +1443,6 @@ describe('workspaces/work', () => {
     expect(panel.textContent).toContain('판정을 받지 못함')
     expect(panel.textContent).not.toContain('not_reviewed')
     expect(panel.textContent).toContain('no evaluator runtime')
-    expect(goalReads).toBe(1)
   })
 
   it('Goals keeps a missing selection empty and aborts an action whose read changes during precondition lookup', async () => {
@@ -1470,9 +1483,7 @@ describe('workspaces/work', () => {
     expect(container.textContent).toContain('목표 정보가 변경되었습니다.')
 
     tree = [goal('goal-other')]
-    const refresh = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === '새로고침')!
-    refresh.click()
-    await flushUi()
+    await rereadScreen()
     expect(container.querySelector('[aria-label="목표 단계 전환"]')).toBeNull()
     expect(container.querySelector('[aria-label="목표 목록"]')?.textContent).toContain('goal-other')
   })
@@ -1643,24 +1654,21 @@ describe('workspaces/work', () => {
 
     planning = Promise.resolve(gqlPlanning())
     execution = gqlTasks([])
-    const refresh = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((el) => el.textContent?.trim() === '새로고침')!
-    refresh.click()
+    pressReread()
     await flushUi()
     expect(filterLabel()).toContain('(0)')
     expect(container.textContent).toContain('조건에 맞는 Task가 없습니다.')
     expect(container.textContent).not.toContain('계획 목록 조회 불가')
 
     execution = gqlTasksUnavailable('backlog store unreadable')
-    refresh.click()
-    await flushUi()
+    await rereadScreen()
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('실행 Task 조회 불가')
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('backlog store unreadable')
     expect(filterLabel()).toContain('—')
     expect(container.textContent).not.toContain('조건에 맞는 Task가 없습니다.')
 
     execution = gqlTasks([], { done: 7 })
-    refresh.click()
+    pressReread()
     await flushUi()
     expect(container.textContent).toContain('끝난 Task 7건 생략')
     expect(container.textContent).toContain('표시 범위에 해당하는 Task가 없습니다.')
@@ -1889,9 +1897,7 @@ describe('workspaces/work', () => {
       vi.useRealTimers()
 
       rejectApprovals = false
-      const refresh = [...container.querySelectorAll<HTMLButtonElement>('button')]
-        .find((element) => element.textContent?.trim() === '새로고침')!
-      refresh.click()
+      pressReread()
       await flushUi()
       expect(approvalReads).toBe(2)
       expect(container.textContent).not.toContain('도구 승인 조회 불가')
@@ -2360,10 +2366,7 @@ describe('workspaces/work', () => {
     const absent = () => container.querySelector('[data-testid="linked-item-absent"]')?.textContent ?? null
     expect(absent()).toContain('call-gone')
 
-    const refresh = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((el) => el.textContent?.trim() === '새로고침')!
-    refresh.click()
-    await flushUi()
+    await rereadScreen()
     expect(approvalCalls).toBe(2)
     expect(absent()).toContain('call-gone')
   })
@@ -2422,7 +2425,6 @@ describe('workspaces/work', () => {
     expect(container.textContent).toContain('최근 24시간 내 처리된 결정 기록이 없습니다.')
     expect(container.textContent).not.toContain('Gate queue unavailable')
 
-    const approvalReads = reads.filter(isKeeperToolApprovalsRead).length
     gateRead = Promise.resolve(jsonResponse({
       data: gqlDashboardGateData({
         recentResolved: {
@@ -2432,13 +2434,9 @@ describe('workspaces/work', () => {
         },
       }),
     }))
-    const refresh = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((element) => element.textContent?.trim() === '새로고침')!
-    refresh.click()
-    await flushUi()
+    await rereadScreen()
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Channel Gate 결정 이력 조회 불가')
     expect(container.textContent).not.toContain('최근 24시간 내 처리된 결정 기록이 없습니다.')
-    expect(reads.filter(isKeeperToolApprovalsRead)).toHaveLength(approvalReads)
     chip('채널 게이트').click()
     await flushUi()
     expect(container.textContent).toContain('처리가 필요한 항목이 없습니다.')
@@ -2460,18 +2458,18 @@ describe('workspaces/work', () => {
       }),
     }))
     chip('24시간 결정').click()
-    refresh.click()
     await flushUi()
+    // Only what failed is read again.
+    const approvalReads = reads.filter(isKeeperToolApprovalsRead).length
+    pressReread()
+    await flushUi()
+    expect(reads.filter(isKeeperToolApprovalsRead)).toHaveLength(approvalReads)
     expect(container.textContent).toContain('조회된 범위에 결정 기록이 없습니다.')
-    // The buttons stay the same elements, so the one just pressed keeps the focus.
-    expect(refresh.isConnected).toBe(true)
     expect(container.textContent).not.toContain('최근 24시간 내 처리된 결정 기록이 없습니다.')
 
     approvalBody = { data: { keeperToolApprovals: null } }
     chip('도구 승인').click()
-    await flushUi()
-    refresh.click()
-    await flushUi()
+    await rereadScreen()
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('도구 승인 조회 불가')
     expect(container.textContent).not.toContain('처리가 필요한 항목이 없습니다.')
   })
@@ -3589,21 +3587,27 @@ describe('workspaces/work', () => {
     expect(waits[2]).toBeNull()
   })
 
-  it('keeps stale Inbox queue notices inside the fixed pane header slot without inserting in-flow warn banners above the list', async () => {
-    let resolveSecondApprovals!: (r: Response) => void
+  it('says an Inbox re-read stays out only once it has, and offers it again', async () => {
+    let resolveLastApprovals!: (r: Response) => void
     let approvalCalls = 0
     globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
       const url = String(input)
       if (isKeeperToolApprovalsRead(url)) {
         approvalCalls += 1
         if (approvalCalls === 1) return Promise.resolve(jsonResponse({ data: keeperToolApprovalsData() }))
-        return new Promise<Response>((resolve) => { resolveSecondApprovals = resolve })
+        return new Promise<Response>((resolve) => { resolveLastApprovals = resolve })
       }
       if (isKeeperAsksOpenRead(url)) {
         return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
       }
       if (isDashboardGateRead(url)) {
         return Promise.resolve(jsonResponse({ data: gqlDashboardGateData() }))
+      }
+      if (url.includes('/scheduled-automation/failures')) {
+        return Promise.resolve(jsonResponse({
+          schema: 'masc.dashboard.schedule_failures.v1', status: 'ok', schedule_store_known: true,
+          requests: [], truncated: false, next_cursor: null,
+        }))
       }
       if (url.startsWith('/graphql')) {
         return Promise.resolve(gqlPlanning([
@@ -3615,41 +3619,26 @@ describe('workspaces/work', () => {
 
     render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
+    const readState = () => container.querySelector('[data-testid="read-state"]')
+    expect(readState()).toBeNull()
 
-    const syncSlot = () => container.querySelector('[data-testid="inbox-queue-sync-slot"]')
-    expect(syncSlot()?.textContent?.trim()).toBe('')
-    expect(container.querySelectorAll('.wk-pane-col > .wk-notice--warn')).toHaveLength(0)
-
-    const refresh = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((el) => el.textContent?.trim() === '새로고침')!
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    refresh.click()
+    rereadMountedViews()
     // A re-read that is out says nothing until it has stayed out.
     await vi.advanceTimersByTimeAsync(READ_LATE_AFTER_MS - 1)
-    expect(syncSlot()?.textContent?.trim()).toBe('')
+    expect(approvalCalls).toBe(2)
+    expect(readState()).toBeNull()
     await vi.advanceTimersByTimeAsync(1)
     vi.useRealTimers()
     await flushUi()
+    expect(readState()?.textContent).toContain('도구 승인 · 마지막 조회 결과')
 
-    // While tool-approvals stays out, the status sits inside the header slot (zero in-flow warn banner above VirtualList).
-    expect(syncSlot()?.textContent).toContain('도구 승인 · 마지막 조회 결과')
-    expect(container.querySelectorAll('.wk-pane-col > .wk-notice--warn')).toHaveLength(0)
-
-    resolveSecondApprovals(jsonResponse({ pending: [] }))
+    pressReread()
     await flushUi()
-    expect(syncSlot()?.textContent?.trim()).toBe('')
-
-    // A phone draws Refresh as an icon, as the other Work lists do, and leaves the filters the room.
-    const width = viewportWidth.value
-    try {
-      await act(async () => { viewportWidth.value = 428 })
-      const phoneRefresh = container.querySelector<HTMLButtonElement>('.wk-toolbar-end .refresh-btn')!
-      expect(phoneRefresh.classList.contains('refresh-btn--icon')).toBe(true)
-      expect(phoneRefresh.getAttribute('aria-label')).toBe('새로고침')
-      expect(phoneRefresh.textContent?.trim()).toBe('')
-    } finally {
-      await act(async () => { viewportWidth.value = width })
-    }
+    expect(approvalCalls).toBe(3)
+    resolveLastApprovals(jsonResponse({ data: keeperToolApprovalsData() }))
+    await flushUi()
+    expect(readState()).toBeNull()
   })
 
   it('keeps the Inbox counts and its empty line through a re-read until that re-read is late', async () => {
@@ -3682,11 +3671,9 @@ describe('workspaces/work', () => {
     expect(allOpen()).toBe('0')
     expect(emptyLine()).toBe(true)
 
-    const refresh = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((el) => el.textContent?.trim() === '새로고침')!
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      refresh.click()
+      rereadMountedViews()
       // A re-read that is out keeps the last count and the empty line.
       await vi.advanceTimersByTimeAsync(READ_LATE_AFTER_MS - 1)
       expect(allOpen()).toBe('0')
@@ -3699,7 +3686,7 @@ describe('workspaces/work', () => {
     await flushUi()
     expect(allOpen()).toBe('—')
     expect(emptyLine()).toBe(false)
-    expect(container.querySelector('[data-testid="inbox-queue-sync-slot"]')?.textContent).toContain('도구 승인 · 마지막 조회 결과')
+    expect(container.querySelector('[data-testid="read-state"]')?.textContent).toContain('도구 승인 · 마지막 조회 결과')
 
     resolveSecondApprovals(jsonResponse({ data: keeperToolApprovalsData([]) }))
     await flushUi()
@@ -4009,25 +3996,22 @@ describe('workspaces/work', () => {
       .find((b) => b.textContent?.includes('최종 완료 확정'))
     expect(confirmBtn()?.disabled).toBe(false)
 
-    // 1. Trigger manual revalidation -> goal list becomes stale while refetching.
-    const refreshBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.trim() === '새로고침')!
+    // 1. The stream came back maybe behind -> goal list becomes stale while refetching.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    refreshBtn.click()
+    rereadMountedViews()
     await vi.advanceTimersByTimeAsync(READ_LATE_AFTER_MS - 1)
 
     // Evidence stays mounted without collapsing and Confirm disables at once.
     expect(container.textContent).toContain('Persistent confirmation evidence body')
     expect(confirmBtn()?.disabled).toBe(true)
     expect(container.textContent).toContain('증거 · 마지막 조회')
-    expect(container.querySelectorAll('.wk-pane-col > .wk-notice--warn')).toHaveLength(0)
-    // The list's own status waits until the re-read has stayed out, and then sits in the header slot.
-    expect(container.querySelector('.wk-pane-head .wk-status-pill--warn')).toBeNull()
+    // The list says so itself only once the re-read has stayed out.
+    const listState = () => container.querySelector('.wk-pane-col [data-testid="read-state"]')
+    expect(listState()).toBeNull()
     await vi.advanceTimersByTimeAsync(1)
     vi.useRealTimers()
     await flushUi()
-    expect(container.querySelector('.wk-pane-head .wk-status-pill--warn')?.textContent).toContain('마지막 조회')
-    expect(container.querySelectorAll('.wk-pane-col > .wk-notice--warn')).toHaveLength(0)
+    expect(listState()?.textContent).toContain('마지막 조회')
 
     // 2. Goal list resolves -> confirmation starts reloading while evidence stays mounted.
     resolveSecondGoals(jsonResponse(goalPayload))
@@ -4168,19 +4152,6 @@ describe('workspaces/work', () => {
     execItem.click()
     await flushUi()
     expect(phaseTrigger.textContent).toContain('단계: Executing (1)')
-    // A phone leaves the search more room: the prefix stays for a screen reader only.
-    const prefix = () => [...phaseTrigger.querySelectorAll('span')].find((span) => span.textContent === '단계: ')!
-    expect(prefix().classList.contains('sr-only')).toBe(false)
-    const width = viewportWidth.value
-    try {
-      await act(async () => { viewportWidth.value = 428 })
-      const trigger = container.querySelector<HTMLButtonElement>('[data-testid="goals-phase-filter"]')!
-      const phonePrefix = [...trigger.querySelectorAll('span')].find((span) => span.textContent === '단계: ')!
-      expect(phonePrefix.classList.contains('sr-only')).toBe(true)
-      expect(trigger.textContent).toContain('단계: Executing (1)')
-    } finally {
-      await act(async () => { viewportWidth.value = width })
-    }
 
     // Secondary Goal detail actions folded into ⋯ PopoverMenu
     const actionsTrigger = container.querySelector<HTMLButtonElement>('[data-testid="goal-detail-actions"]')!
@@ -5808,7 +5779,8 @@ describe('workspaces/work', () => {
       )
       await flushUi(3)
 
-      await openWorkTab('schedules')
+      // The full history lists the finished schedules this clears.
+      await openWorkTab('schedules', '?history=1')
 
       const pruneBtn = container.querySelector<HTMLButtonElement>('[data-testid="prune-schedules-btn"]')
       expect(pruneBtn).not.toBeNull()
@@ -5882,7 +5854,7 @@ describe('workspaces/work', () => {
       // Check task notices contain no "싱글유저" jargon
       expect(container.textContent).not.toContain('싱글유저')
 
-      await openWorkTab('schedules')
+      await openWorkTab('schedules', '?history=1')
 
       expect(container.querySelector('[data-testid="prune-schedules-btn"]')).toBeNull()
       expect(pruneCalls).toBe(0)
@@ -5931,7 +5903,7 @@ describe('workspaces/work', () => {
     )
     await flushUi(3)
 
-    await openWorkTab('schedules')
+    await openWorkTab('schedules', '?history=1')
 
     const pruneBtn = container.querySelector<HTMLButtonElement>('[data-testid="prune-schedules-btn"]')!
     expect(pruneBtn).not.toBeNull()
@@ -5969,7 +5941,7 @@ describe('workspaces/work', () => {
     expect(shellToasts.value.some((t) => t.message.includes('완료된 예약 3건을 정리했습니다.'))).toBe(true)
   })
 
-  it('Player sessions issue zero speculative reads in Tasks and Inbox (including non-all manual refresh)', async () => {
+  it('Player sessions issue zero speculative reads in Tasks and Inbox (also when the screen reads again)', async () => {
     const fetchMock = vi.fn(async () => jsonResponse({}))
     globalThis.fetch = fetchMock as typeof fetch
     authSession.value = makePlayerSession()
@@ -5981,7 +5953,7 @@ describe('workspaces/work', () => {
     await flushUi(8)
     expect(fetchMock).not.toHaveBeenCalled()
 
-    // Inbox: mount + filter switch to non-all + manual refresh must issue zero reads
+    // Inbox: mount + filter switch to non-all + a reread of the screen must issue zero reads
     render(null, { container })
     resourceCache.clearAll()
     render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -5990,9 +5962,7 @@ describe('workspaces/work', () => {
       .find((b) => b.textContent?.includes('도구 승인'))
     approvalChip?.click()
     await flushUi(4)
-    const refreshBtn = container.querySelector<HTMLButtonElement>('button[aria-label*="새로고침"], button[title*="새로고침"]')
-    refreshBtn?.click()
-    await flushUi(8)
+    await rereadScreen()
     expect(fetchMock).not.toHaveBeenCalled()
   })
 

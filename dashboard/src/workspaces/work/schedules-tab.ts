@@ -1,11 +1,9 @@
 /** Work → 예약. The route owns the scope, the list owns its pagination. */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { signal } from '@preact/signals-react'
 import { pruneSchedules } from '../../api/dashboard-schedule'
-import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { MasterDetail } from '../../components/primitives/master-detail'
-import { RefreshButton } from '../../components/primitives/refresh-button'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import {
   authSession, canAccessAdmin, canAccessMemberWorkspace, canWriteWorkspaceContent,
@@ -20,9 +18,9 @@ import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/key
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { routedScheduleScope, schedulesRoute, type ScheduleViewScope } from '../../routes/work-tasks-view'
 import type { WorkspaceViewProps } from '../types'
-import { ShellIcon } from '../../shell/icons'
 import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/shell-state'
-import { createButtonFace, refreshIcon } from '../../components/common/list-head-buttons'
+import { createButtonFace } from '../../components/common/list-head-buttons'
+import { ReadState } from '../../components/common/read-state'
 import { ScheduleActionDialog, scheduleDialogTrigger, useScheduleReturnFocus, type ScheduleDialog } from './schedule-editor'
 import {
   loadSchedulePage, schedulePageKey, scheduleReadTopics, SCHEDULE_READ_TTL_MS, SCHEDULE_READS,
@@ -37,7 +35,7 @@ import { fetchScheduledAutomationDetail } from './schedule-relay'
 import {
   ScheduleBadge, ScheduleClock, ScheduleOverview, SchedulePayload, ScheduleRunHistory, ScheduleScopeSummary,
 } from './schedule-view'
-import { renderWorkSyncPill, sourceAlert, useWorkRefresh } from './work-read'
+import { useFollowedReads } from '../../core/followed-reads'
 import './schedule.css'
 
 type Selection = Pick<ScheduleRow, 'scheduleId' | 'scheduleInstanceId'>
@@ -111,7 +109,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
   const scheduleCursor = scheduleCursors.at(-1) ?? null
   const scheduleUrl = schedulePagePath(schedulesActiveOnly, scheduleKeeper, scheduleCursor)
   const scheduleCacheKey = schedulePageKey(scheduleUrl)
-  const scheduleObs = resourceCache.observe<ScheduleProjection>(scheduleCacheKey).value
+  const scheduleObs = resourceCache.observeKeepingLastValue<ScheduleProjection>(scheduleCacheKey).value
   const keeperTargets = new Set<string>()
   for (const activeOnly of [true, false]) {
     const rootKey = schedulePageKey(schedulePagePath(activeOnly, ''))
@@ -192,11 +190,12 @@ function ScheduleLedger({ scope, link, onNavigate }: {
   const detailInstance = target?.scheduleInstanceId ?? null
   const detailCacheKey = 'work:schedule-history:' + JSON.stringify([detailId, detailInstance])
   const scheduleDetailObs = resourceCache.observeKeepingLastValue<ScheduleDetail>(detailCacheKey).value
+  const scheduleDetailLate = useLateRead(scheduleDetailObs)
   const scheduleDetail = scheduleDetailObs.kind === 'value' ? scheduleDetailObs.data : null
   const scheduleDetailCurrent = scheduleDetailObs.kind === 'value' && !scheduleDetailObs.stale && !scheduleDetailObs.refreshError
-  const loadScheduleDetail = useCallback((reason: FetchReason) => {
-    if (!canAccessMemberWorkspace(authSession.peek())) return
-    if (detailId === null || detailInstance === null) return
+  const loadScheduleDetail = useCallback((reason: FetchReason): Promise<unknown> => {
+    if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve()
+    if (detailId === null || detailInstance === null) return Promise.resolve()
     return resourceCache.fetch(
       detailCacheKey,
       signal => fetchScheduledAutomationDetail(detailId, detailInstance, { signal }),
@@ -208,7 +207,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
     void loadScheduleDetail('mount')
   }, [loadScheduleDetail, epoch, canReadMember, lateWrite])
 
-  useWorkRefresh(SCHEDULE_READS, () => {
+  useFollowedReads(SCHEDULE_READS, () => {
     void loadSchedules('sse')
     void loadScheduleDetail('sse')
   })
@@ -299,46 +298,26 @@ function ScheduleLedger({ scope, link, onNavigate }: {
     }
   }
 
-  // A phone names the list by its tab above and puts create and refresh in the
-  // filter row. Pruning finished schedules stays with a wide screen.
   const mobile = isMobileViewport.value
   const createFace = createButtonFace(mobile, false, '새 예약')
-  const headButtons = html`
-    ${canWriteSchedules && html`
-      <button type="button" className=${createFace.className} aria-label=${createFace.ariaLabel} disabled=${busyAction !== null}
-        ...${scheduleDialogTrigger(() => openScheduleDialog({ kind: 'create' }))}>${createFace.content}</button>
-    `}
-    ${!mobile && canPruneSchedules && html`
-      <button
-        type="button"
-        className="btn-ghost"
-        data-testid="prune-schedules-btn"
-        disabled=${busyAction !== null}
-        ...${scheduleDialogTrigger(() => openScheduleDialog({ kind: 'prune' }))}
-      >
-        완료된 예약 정리
-      </button>
-    `}
-    <${RefreshButton} onRefresh=${refresh} icon=${refreshIcon(mobile)} />
-  `
-  const syncSlot = html`
-    <div className="wk-pane-status-slot">
-      ${renderWorkSyncPill([{ label: '예약 목록', observation: scheduleObs, late: scheduleLate }])}
-    </div>
+  const readState = html`
+    <${ReadState}
+      reads=${[{
+        label: '예약 목록',
+        observation: scheduleObs,
+        late: scheduleLate,
+        problem: schedules?.state === 'unavailable' ? schedules.reason : null,
+      }]}
+      onReread=${refresh}
+    />
   `
 
   const masterPane = html`
     <div className="wk-pane-col">
-      ${mobile ? html`<h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.schedules)}</h1>` : html`
-        <div className="wk-pane-head">
-          <h1 className="wk-pane-title"><${ShellIcon} name="layers" size=${17} />${resolveCopy(NAV_SUBTAB_COPY.schedules)}</h1>
-          ${syncSlot}
-          <div className="wk-actions">${headButtons}</div>
-        </div>
-      `}
+      <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.schedules)}</h1>
 
       <div className="wk-filter-bar">
-        <div className=${mobile ? 'list-head-row' : 'wk-filter-row'}>
+        <div className="list-head-row">
           <div className="wk-chips wk-schedule-switch" role="group" aria-label="예약 범위 필터">
             <button
               type="button"
@@ -372,7 +351,8 @@ function ScheduleLedger({ scope, link, onNavigate }: {
             data-testid="schedules-search"
             className="wk-input wk-filter-search"
             aria-label="예약 검색"
-            placeholder=${mobile ? '예약 검색' : '예약 제목 · ID · 대상 · 주기 · 상태 검색…'}
+            placeholder="예약 검색"
+            title="제목, ID, 대상, 주기, 상태에서 찾습니다"
             value=${searchQuery}
             onInput=${(e: SyntheticEvent) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
             onKeyDown=${handleSearchKeyDown}
@@ -382,16 +362,14 @@ function ScheduleLedger({ scope, link, onNavigate }: {
               ${filteredRows.length} / ${rows.length}
             </span>
           `}
-          ${mobile && headButtons}
+          ${canWriteSchedules && html`
+            <button type="button" className=${createFace.className} aria-label=${createFace.ariaLabel} disabled=${busyAction !== null}
+              ...${scheduleDialogTrigger(() => openScheduleDialog({ kind: 'create' }))}>${createFace.content}</button>
+          `}
         </div>
-        ${mobile && syncSlot}
       </div>
 
-      ${sourceAlert('예약 목록', scheduleObs)}
-      ${schedules?.state === 'unavailable' && html`
-        <div className="wk-notice wk-notice--warn wk-inset" role="alert">예약 저장소 조회 불가 · ${schedules.reason}</div>
-      `}
-      ${schedules?.state === 'available' && html`
+      ${schedules?.state !== 'available' ? readState : html`<${Fragment}>
         <${ScheduleScopeSummary} page=${schedules} />
         ${schedules.truncated && html`
           <div className="wk-notice wk-notice--warn wk-inset" role="note">
@@ -408,13 +386,16 @@ function ScheduleLedger({ scope, link, onNavigate }: {
           keyboardNavigation=${true}
           getItemKey=${scheduleKey}
           selectedKey=${selectedSchedule ? scheduleKey(selectedSchedule) : null}
-          empty=${schedulesCurrent
-            ? html`<div className="wk-detail-pad"><span className="dtable-absent">${normalizedSearch !== '' && rows.length > 0 && filteredRows.length === 0
+          empty=${html`<${Fragment}>
+            ${schedulesCurrent && html`
+              <div className="wk-detail-pad"><span className="dtable-absent">${normalizedSearch !== '' && rows.length > 0 && filteredRows.length === 0
                 ? '검색 조건에 맞는 예약이 없습니다.'
                 : schedules.totalCount > 0
                   ? '이 페이지에 표시할 예약이 없습니다. 이전 페이지를 확인해 주세요.'
-                  : schedulesActiveOnly ? '활성 예약이 없습니다.' : '기록된 예약 이력이 없습니다.'}</span></div>`
-            : null}
+                  : schedulesActiveOnly ? '활성 예약이 없습니다.' : '기록된 예약 이력이 없습니다.'}</span></div>
+            `}
+            ${readState}
+          <//>`}
           renderItem=${(s: ScheduleRow, index: number) => {
             const at = s.nextDueAt ?? s.dueAt
             const day = scheduleDate(at)
@@ -444,6 +425,21 @@ function ScheduleLedger({ scope, link, onNavigate }: {
             </div>
           `}}
         />
+        ${filteredRows.length > 0 && readState}
+      <//>`}
+      ${/* The finished schedules it clears are in this view, and clearing them stays with a wide screen. */
+        !mobile && !schedulesActiveOnly && canPruneSchedules && html`
+        <div className="wk-actions wk-inset">
+          <button
+            type="button"
+            className="btn-ghost"
+            data-testid="prune-schedules-btn"
+            disabled=${busyAction !== null}
+            ...${scheduleDialogTrigger(() => openScheduleDialog({ kind: 'prune' }))}
+          >
+            완료된 예약 정리
+          </button>
+        </div>
       `}
       ${(scheduleCursors.length > 1 || (schedules?.state === 'available' && schedules.nextCursor)) && html`
         <nav className="wk-inset wk-schedule-pager" aria-label="예약 원장 페이지">
@@ -531,6 +527,12 @@ function ScheduleLedger({ scope, link, onNavigate }: {
       `}
     </div>
   `
+  const detailReadState = html`
+    <${ReadState}
+      reads=${[{ label: '회차 원장', observation: scheduleDetailObs, late: scheduleDetailLate }]}
+      onReread=${() => loadScheduleDetail('manual')}
+    />
+  `
   const detailPane = scheduleViewRow
     ? html`
         <div className="wk-detail-pad wk-schedule-detail">
@@ -548,14 +550,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
           `}
           <div className="wk-schedule-content">
             <div className="wk-schedule-history-region">
-              ${sourceAlert('회차 원장', scheduleDetailObs)}
-              ${scheduleDetailObs.kind === 'value' && !scheduleDetailCurrent && html`
-                <p className="wk-notice wk-notice--info" role="status">
-                  마지막으로 확인한 예약입니다. ${scheduleDetailObs.refreshError?.message ?? '새 기록을 확인 중입니다.'}
-                </p>
-              `}
-              ${detailInstance !== null && scheduleDetail === null && scheduleDetailObs.kind === 'loading'
-                && html`<${InlineSpinner} label="회차 원장을 읽는 중" />`}
+              ${detailInstance !== null && detailReadState}
               <${ScheduleRunHistory} key=${scheduleKey(scheduleViewRow)} row=${scheduleViewRow} detail=${scheduleDetail} />
             </div>
             <${SchedulePayload} row=${scheduleViewRow} panelRef=${schedulePayloadRef} />
@@ -565,9 +560,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
       `
     : selection && html`
         <div className="wk-detail-pad">
-          ${sourceAlert('연결된 예약', scheduleDetailObs)}
-          ${detailInstance === null && html`<p role="alert">현재 페이지에서 이 예약을 확인할 수 없습니다.</p>`}
-          ${scheduleDetailObs.kind === 'loading' && html`<${InlineSpinner} label="연결된 예약을 읽는 중" />`}
+          ${detailInstance === null ? html`<p role="alert">현재 페이지에서 이 예약을 확인할 수 없습니다.</p>` : detailReadState}
         </div>
       `
 

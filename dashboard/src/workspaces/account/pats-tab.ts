@@ -16,6 +16,7 @@ import {
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { useUnnamedReads } from '../../core/followed-reads'
 import { pushShellToast } from '../../shell/shell-state'
 import { patStatusWords } from './words'
 import {
@@ -93,6 +94,7 @@ export function PatsTab(): ReactElement {
       setIssued(null)
     }
   }, [reload, epoch])
+  useUnnamedReads(() => { void reload() })
 
   const handleIssue = async (event: SyntheticEvent) => {
     event.preventDefault()

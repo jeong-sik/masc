@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, act, fireEvent, waitFor } from '@testing-library/react'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
-import { resetObserverStateForTests } from '../../core/observer'
+import { rereadMountedViews, resetObserverStateForTests } from '../../core/observer'
 import { resetShellStateForTests, viewportWidth } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { routed } from '../../test-support/routed-screen'
@@ -164,6 +164,31 @@ describe('Account → 접근 변경 tab', () => {
     expect(container.querySelector('[data-testid="account-changes-older"]')?.textContent).toBe(OLDER_TEXT)
     expect(container.querySelector('[data-testid="account-changes-head"]')?.textContent).toBe('기록 머리 #6 · bbbbbbbb')
     expect(container.querySelector('h2')?.textContent).toBe('접근 변경 (5)')
+  })
+
+  it('reads the newest page again when the screen is asked for again, and leaves the older page open', async () => {
+    signIn('admin')
+    let newest = [wireEntry(5), wireEntry(4), wireEntry(3)]
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => (
+      urlOf(input) === '/api/v1/auth/changes'
+        ? jsonResp(wirePage(newest, { more: true }))
+        : jsonResp(wirePage([wireEntry(2), wireEntry(1)], { older: true }))
+    ))
+    await mountTab()
+    await waitFor(() => expect(rowSeqs()).toEqual(['5', '4', '3']))
+    await act(async () => { fireEvent.click(loadMoreButton()!) })
+    await waitFor(() => expect(rowSeqs()).toEqual(['5', '4', '3', '2', '1']))
+
+    newest = [wireEntry(6), wireEntry(5), wireEntry(4)]
+    await act(async () => { rereadMountedViews() })
+    await waitFor(() => expect(rowSeqs()).toEqual(['6', '5', '4', '3', '2', '1']))
+    expect(loadMoreButton()).toBeNull()
+
+    // So much has changed since that the newest page does not reach the rows shown: they would leave a gap.
+    newest = [wireEntry(20), wireEntry(19), wireEntry(18)]
+    await act(async () => { rereadMountedViews() })
+    await waitFor(() => expect(rowSeqs()).toEqual(['20', '19', '18']))
+    expect(loadMoreButton()).not.toBeNull()
   })
 
   it('shows the older notice only when the ring is spent: older without more', async () => {

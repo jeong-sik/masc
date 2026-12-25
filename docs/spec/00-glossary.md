@@ -2985,29 +2985,11 @@ status: reference
   operation id 하나로 완전한 키다. 답은 먼저 커밋되고 그 뒤에 알린다 — 커밋은 HITL 결정과
   같은 fail-closed durable 경로를 쓰고, 뒤따르는 live wake는 힌트일 뿐이라 `Running`
   Keeper에게만 닿고 실패는 로그로 남긴다(자극은 이미 큐에 있어 다음 admitted turn에 읽힌다).
-  `Hitl_resolved`와 같은 부류다. 반환 텍스트가 미리보기 상한(480 바이트)을
-  초과하면 말단을 침묵 절단하지 않고 `masc_keeper_delegate_status` 조회를 명시적으로 안내한다(#41766).
+  `Hitl_resolved`와 같은 부류다. 사건 행에는 답이나 실패 상세가 자르지 않은 채로 실린다.
+  맡긴 Keeper의 turn이 이 자극을 한 번만 읽기 때문이다.
   → [Keeper_delegate_completion_wake](../../lib/keeper/keeper_delegate_completion_wake.mli) ·
   [Keeper_event_queue](../../lib/keeper_runtime/keeper_event_queue.mli) ·
   [Keeper_world_observation](../../lib/keeper/keeper_world_observation.ml)
-
-**Event Row Preview Ceiling (이벤트 행 미리보기 상한)**
-: Keeper 프롬프트의 대기 사건 행(`pending_board_event`)에서 긴 본문이 프롬프트 공간을
-  과도하게 차지하거나 반대로 말단 데이터가 침묵 유실되는 것을 방지하는 정합성 계약(#41766).
-  다른 Keeper에게 맡긴 위임 완료 답변(`delegate_completion`)이나 비동기 컴포지션 실패·취소 상세
-  (`composition_completion`), Task 판정(`task_outcome`) 등은 공통으로 480 바이트의
-  공백 제거(`String.trim`) 기준 미리보기 상한(`delegate_reply_preview_max_len`,
-  `event_row_preview_max_len`)을 적용한다. 본문이 잘릴 때의 동작과 원문 조회 안내는 사건 종류별로
-  명확히 분리된다:
-  1. 위임 완료 답변(`Delegate_replied`, `Delegate_failed`): 480 바이트 초과 시 줄임표(`...`)로 끝을
-     자르되 결코 침묵 절단(`silent cut`)하지 않고, `masc_keeper_delegate_status` 조회 경로와
-     `operation_id`를 덧붙여 말단에 위치한 아티팩트 객체나 코드 블록을 복원할 수 있게 한다(단, 조회
-     경로는 operation 기록이 보존되어 있을 때 유효하며, 보존 기간 만료 등으로 기록 부재 시 원문 복원은 불가).
-  2. 비동기 컴포지션 완료(`Composition_completed`): 성공 시에는 중복 적재를 막기 위해 본문을 비우고,
-     실패나 취소 상세가 480 바이트를 초과하면 `request_id`와 함께 침묵 절단을 방지한다.
-  → [Keeper_world_observation](../../lib/keeper/keeper_world_observation.ml) ·
-  [Prompt_names](../../lib/prompt_registry/prompt_names.mli) ·
-  [Keeper prompt](../../config/prompts/keeper.md)
 
 **Approval Queue Phase (승인 큐 진행 단계)**
 : Human-in-the-Loop (HITL) 승인 큐에서 각 승인 요청 항목이 거치고 있는 진행 단계를

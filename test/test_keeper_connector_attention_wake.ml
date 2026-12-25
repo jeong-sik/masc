@@ -288,20 +288,21 @@ let test_distinct_connector_events_are_not_collapsed () =
 
 let test_external_attention_projects_to_prompt_event () =
   let meta = make_meta "conn-keeper" in
-  let item = external_attention_item () in
+  let message = String.make 900 'x' ^ " the last words" in
+  let item = external_attention_item ~preview:message () in
   let ev = WO.pending_board_event_of_external_attention ~meta item in
   check string "post id carries event id"
     ("connector-attention:" ^ item.A.event_id)
     ev.WO.post_id;
   check bool "title carries typed surface" true
     (contains ~needle:"External discord attention" (Option.get ev.WO.title));
-  check bool "preview carries connector message" true
-    (contains ~needle:"TOKEN-123" (Option.get ev.WO.preview));
   check bool "ambient is not an explicit mention" false ev.WO.explicit_mention;
   check string "connector actor remains context" "Alex" ev.WO.author;
   check bool "post kind remains context" true
     (ev.WO.post_kind = Masc.Board.Human_post);
   let prompt_fields = Masc.Keeper_unified_prompt.For_testing.board_event_fields ev in
+  check string "world prompt carries the whole message" message
+    (List.assoc "content" prompt_fields);
   check string "world prompt carries typed workspace" "guild-1"
     (List.assoc "external_workspace_id" prompt_fields);
   check string "world prompt carries typed actor" "user-1"
@@ -336,8 +337,8 @@ let test_external_attention_projects_to_prompt_event () =
      fail "connector attention must retain its typed counterpart projection")
 
 (* A post a cable brought because it calls the owner is told apart from passing
-   talk in the row the Keeper reads, whose title is cut to a fixed length. The
-   conversation it came from survives the cut. *)
+   talk in the row the Keeper reads, and the row names the conversation it came
+   from. *)
 let test_a_post_that_calls_the_owner_is_told_apart () =
   let meta = make_meta "conn-keeper" in
   let conversation_id = "slack:channel:C0123456789" in
@@ -359,7 +360,7 @@ let test_a_post_that_calls_the_owner_is_told_apart () =
   let called = title Masc.Slack_message_admission.Owner_mention_route in
   check bool "a call is not passing talk" false
     (String.equal called (title Masc.Slack_message_admission.Ambient_route));
-  check bool "the conversation survives the cut" true (contains ~needle:conversation_id called)
+  check bool "the row names the conversation" true (contains ~needle:conversation_id called)
 
 (* The turn's session record names who wrote each post it observes, by the
    account the gateway saved with it (RFC

@@ -90,8 +90,6 @@ type pending_board_event =
   ; updated_at : float
   ; explicit_mention : bool
   ; matched_targets : string list
-  ; latest_external_author : string option
-  ; latest_external_preview : string option
   }
 
 let same_board_event_identity (left : pending_board_event) (right : pending_board_event) =
@@ -698,35 +696,31 @@ let pending_board_event_of_board_observation
       let post : Board.post = post_snapshot in
       match observation.kind with
       | Board_signal.Observed_post_created ->
-        ( Some observation.title, Some (short_preview ~max_len:80 observation.content)
+        ( Some observation.title, Some observation.content
         , observation.hearth, post.post_kind, post.created_at )
       | Board_signal.Observed_post_updated { content_updated_at } ->
-        ( Some observation.title, Some (short_preview ~max_len:80 observation.content)
+        ( Some observation.title, Some observation.content
         , observation.hearth, post.post_kind, content_updated_at )
-      | Board_signal.Observed_comment_added _
+      | Board_signal.Observed_comment_added _ ->
+        (* The words are the comment's own. The audience belongs to the comment,
+           so the parent's title, body and hearth stay out. *)
+        ( None, Some observation.content, None, post.post_kind
+        , Option.value observation.updated_at ~default:arrived_at )
       | Board_signal.Observed_reaction_changed _ | Board_signal.Observed_vote_cast _ ->
-        (* The event audience belongs to the comment or action, not to the
-           parent post. Its current content has no recipient binding here. *)
+        (* Here [observation.content] is the parent's body, which has no
+           recipient binding, and the action has no words of its own. *)
         ( None, None, None, post.post_kind
         , Option.value observation.updated_at ~default:arrived_at )
     in
     let event_kind = pending_board_event_kind_of_observation ~mark observation in
-    let latest_external_author, latest_external_preview =
-      match observation.kind with
-      | Board_signal.Observed_comment_added _ ->
-        Some observation.author, Some (short_preview ~max_len:60 observation.content)
-      | Board_signal.Observed_post_created | Board_signal.Observed_post_updated _
-      | Board_signal.Observed_reaction_changed _ | Board_signal.Observed_vote_cast _ -> None, None
-    in
     Ok (Some
       { event_kind; post_id = observation.post_id; author = observation.author
       ; title; preview; hearth; post_kind; updated_at
-      ; explicit_mention = matched.explicit_mention; matched_targets = matched.matched_targets
-      ; latest_external_author; latest_external_preview })
+      ; explicit_mention = matched.explicit_mention; matched_targets = matched.matched_targets })
 ;;
 
-(* What an event row says is what the Keeper acts on, so its preview is longer
-   than a Board headline preview (80). *)
+(* The verdict rows' [preview]. No prompt renders it: their own sections quote
+   the reason whole. *)
 let event_row_preview_max_len = 480
 
 (* Event-row wording renders through the prompt registry at observation-
@@ -743,8 +737,6 @@ let event_row_text key vars ~fallback =
     Log.Keeper.warn "keeper world event row prompt %s did not render: %s" key detail;
     fallback
 ;;
-
-let delegate_reply_preview_max_len = 480
 
 (* An async composition this Keeper submitted has settled. It arrives as a
    just-arrived board event for the same reason a delegation answer does: the
@@ -788,8 +780,6 @@ let pending_board_event_of_composition_completion
   ; updated_at = arrived_at
   ; explicit_mention = false
   ; matched_targets = []
-  ; latest_external_author = None
-  ; latest_external_preview = None
   }
 ;;
 
@@ -804,8 +794,7 @@ let pending_board_event_of_fork ~keeper_name ~arrived_at ~made_in completion ~po
   ; updated_at = arrived_at
   ; explicit_mention = false
   ; matched_targets = []
-  ; latest_external_author = None
-  ; latest_external_preview = None }
+  }
 ;;
 
 (* The answer to a turn this Keeper asked another Keeper to run. It arrives as
@@ -818,56 +807,27 @@ let pending_board_event_of_delegate_completion
       (dc : Keeper_event_queue.delegate_completion)
   : pending_board_event
   =
-  (* The row is already [event=... post_id=... author=... preview=...], so the
+  (* The row is already [event=... post_id=... author=... content=...], so the
      title states the outcome and nothing else: a sentence here would repeat
      what the structured fields say, and model-facing prose belongs in the
      config prompt files rather than in this module. [Delegate_no_reply] has no
-     preview because there was no text; the outcome is the whole fact. *)
-  let outcome, message =
+     content because there was no text; the outcome is the whole fact. *)
+  let outcome, reply =
     match dc.dc_terminal with
-    | Keeper_event_queue.Delegate_replied reply -> "replied", reply
-    | Keeper_event_queue.Delegate_no_reply -> "no_reply", ""
-    | Keeper_event_queue.Delegate_failed detail -> "failed", detail
-  in
-  (* The preview stays bounded, while [Delegate_completed] preserves the
-     original payload. The unified prompt adds [reply_full] for a
-     cut reply; the configured note names that field as the primary source
-     and retains the operation lookup only for events without it. A prompt
-     render failure still leaves the lookup coordinates as structured data. *)
-  let preview =
-    (* [short_preview] measures after [String.trim], so the cut test must
-       measure the same trimmed bytes: a space-padded short reply must not
-       read as cut. Trim once here and share it with the preview. *)
-    let message = String.trim message in
-    let cut = short_preview ~max_len:delegate_reply_preview_max_len message in
-    if String.length message > delegate_reply_preview_max_len then
-      let note =
-        event_row_text
-          Prompt_names.keeper_world_event_rows_delegate_reply_lookup
-          [ "operation_id", dc.dc_operation_id; "keeper", dc.dc_keeper ]
-          ~fallback:(Yojson.Safe.to_string
-            (`Assoc
-               [ "tool", `String "masc_keeper_delegate_status"
-               ; "arguments", `Assoc
-                   [ "target", `String dc.dc_keeper
-                   ; "operation_id", `String dc.dc_operation_id
-                   ] ]))
-      in
-      if String.equal note "" then cut else cut ^ "\n" ^ note
-    else cut
+    | Keeper_event_queue.Delegate_replied reply -> "replied", Some reply
+    | Keeper_event_queue.Delegate_no_reply -> "no_reply", None
+    | Keeper_event_queue.Delegate_failed detail -> "failed", Some detail
   in
   { event_kind = Delegate_completed dc
   ; post_id = Keeper_event_queue.delegate_completion_post_id dc
   ; author = dc.dc_keeper
   ; title = Some (Printf.sprintf "%s %s" dc.dc_keeper outcome)
-  ; preview = Some preview
+  ; preview = reply
   ; hearth = None
   ; post_kind = Board.System_post
   ; updated_at = arrived_at
   ; explicit_mention = false
   ; matched_targets = []
-  ; latest_external_author = None
-  ; latest_external_preview = None
   }
 ;;
 
@@ -903,8 +863,6 @@ let pending_board_event_of_scheduled_wake
   ; updated_at = arrived_at
   ; explicit_mention = false
   ; matched_targets = []
-  ; latest_external_author = None
-  ; latest_external_preview = None
   }
 ;;
 
@@ -952,14 +910,12 @@ let pending_board_event_of_external_attention
       Some (event_row_text title_key
         (("conversation_id", item.conversation.conversation_id) :: title_vars)
         ~fallback:item.conversation.conversation_id)
-  ; preview = Some (short_preview ~max_len:event_row_preview_max_len item.content_preview)
+  ; preview = Some item.content_preview
   ; hearth = None
   ; post_kind = Board.Human_post
   ; updated_at = item.received_at
   ; explicit_mention
   ; matched_targets
-  ; latest_external_author = Some actor
-  ; latest_external_preview = Some (short_preview ~max_len:80 item.content_preview)
   }
 ;;
 
@@ -1038,20 +994,17 @@ let pending_board_event_of_ask_answer
         ]
         ~fallback:ask.Keeper_ask.ask_id)
   (* A display preview only. The model consumes the typed original questions
-     and answers, not this joined display text or its short excerpt. *)
+     and answers, not this joined display text. *)
   ; preview = Some body
   ; hearth = None
     (* Not a Board post: masc wrote this row, nobody posted it. Marked
        [Human_post] the Keeper read it as a post it could fetch and spent a
-       masc_board_post_get on "Invalid post_id: keeper-ask" — the same waste
-       the reply-content fields above were added to stop. The four sibling
+       masc_board_post_get on "Invalid post_id: keeper-ask". The four sibling
        rows with no Board post behind them all say [System_post]. *)
   ; post_kind = Board.System_post
   ; updated_at = answered_at
   ; explicit_mention = true
   ; matched_targets = [ meta.name ]
-  ; latest_external_author = Some who
-  ; latest_external_preview = Some (short_preview ~max_len:80 body)
   }
 ;;
 
@@ -1085,9 +1038,6 @@ let pending_board_event_of_completion_authority_rejection
   ; updated_at = arrived_at
   ; explicit_mention = false
   ; matched_targets = []
-  ; latest_external_author =
-      Some (Masc_domain.completion_authority_actor rejection.car_authority)
-  ; latest_external_preview = Some (short_preview ~max_len:80 rejection.car_reason)
   }
 ;;
 
@@ -1132,8 +1082,6 @@ let pending_board_event_of_task_cancellation
   ; updated_at = arrived_at
   ; explicit_mention = false
   ; matched_targets = []
-  ; latest_external_author = Some cancellation.tc_cancelled_by
-  ; latest_external_preview = Some (short_preview ~max_len:80 reason_text)
   }
 ;;
 
@@ -1171,9 +1119,6 @@ let pending_board_event_of_task_outcome
   ; updated_at = arrived_at
   ; explicit_mention = false
   ; matched_targets = []
-  ; latest_external_author =
-      Some (Masc_domain.completion_authority_actor outcome.to_authority)
-  ; latest_external_preview = None
   }
 ;;
 
@@ -1194,8 +1139,6 @@ let pending_board_event_of_work ~post_id ~(arrived_at : float) ~sentence ~outcom
   ; updated_at = arrived_at
   ; explicit_mention = false
   ; matched_targets = []
-  ; latest_external_author = None
-  ; latest_external_preview = None
   }
 ;;
 

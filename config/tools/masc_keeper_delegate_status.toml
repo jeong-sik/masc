@@ -10,10 +10,8 @@ seconds that turn has run. To read several operations in one call, use \
 masc_keeper_delegate_status_many.
 
 For a succeeded operation, completed_reply returns the original full assistant \
-reply for its exact outcome_ref, or an explicit unavailable reason. Queue \
-completion previews may be shortened. Read the full reply here before acting \
-on a shortened review; do not delegate again or relay it through Board merely \
-to retrieve the existing answer."""
+reply for its exact outcome_ref, or an explicit unavailable reason. Do not \
+delegate again or relay it through Board merely to retrieve the existing answer."""
 
 
 # Held back from the request until the model asks for it by name.

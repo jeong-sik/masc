@@ -58,14 +58,9 @@ type pending_board_event_kind =
           (the parent post for a comment vote). *)
   | Delegate_completed of Keeper_event_queue.delegate_completion
       (** The outcome the delegated turn ended with, and whose words its
-          answer can repeat, kept typed. The row's flat [title] and [preview]
-          fields are a bounded rendering of the
-          reply, not its only copy: past [delegate_reply_preview_max_len] the
-          tail is where exact export objects and code fences live, and the
-          asker's turn consumes this row's one delivery. So the original
-          payload rides in the event, and {!Keeper_unified_prompt}'s
-          [board_event_note_fields] restates it in full exactly when the
-          preview cut. Carrying the payload mirrors {!Task_outcome}'s
+          answer can repeat, kept typed. The row's [preview] is the reply or
+          the failure detail, whole: the asker's turn consumes this row's one
+          delivery. Carrying the payload mirrors {!Task_outcome}'s
           payload-carrying shape and the {!Ask_answered_row} rule that the
           row carries the answer itself. *)
   | Ask_answered_row of {
@@ -136,29 +131,22 @@ type pending_board_event_kind =
           [Carry] row is served at a due periodic boundary or by a turn that
           runs for another reason. *)
 
-val delegate_reply_preview_max_len : int
-(** The byte ceiling the delegate-completed row's [preview] is cut at. The
-    ceiling stays fixed; the full reply rides in {!Delegate_completed} and is
-    restated in the event's note fields only when the preview cut. *)
-
 type pending_board_event = {
   event_kind : pending_board_event_kind;
   post_id : string;
   author : string;
   title : string option;
   preview : string option;
-  (** [None] means that parent post content was not bound to the recipient of
-      this comment, reaction, or vote. The event's own details remain available
-      in [event_kind] and, for a comment, [latest_external_preview]. *)
+  (** The event's own words, whole. [None] when it has none: a vote, a
+      reaction, a delegation that ended without text. For a comment these are
+      the comment's words, never the parent post's. The verdict rows
+      ({!Completion_authority_rejected}, {!Task_outcome}, {!Task_cancelled})
+      hold a cut text that no prompt renders. *)
   hearth : string option;
   post_kind : Board_types.post_kind;
   updated_at : float;
   explicit_mention : bool;
   matched_targets : string list;
-  latest_external_author : string option;
-  (** Author of the most recent external comment (for prompt context). *)
-  latest_external_preview : string option;
-  (** Preview of the most recent external comment content. *)
 }
 
 (** [false] for a scheduled-work or system-authority carrier that shares the

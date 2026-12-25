@@ -2166,8 +2166,6 @@ streaming = true
       ; updated_at = 0.0
       ; explicit_mention = false
       ; matched_targets = []
-      ; latest_external_author = Some "peer"
-      ; latest_external_preview = Some "Continue ordinary work."
       }
     in
     let observation : Masc.Keeper_world_observation.world_observation =

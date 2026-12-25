@@ -146,31 +146,9 @@ let board_event_note_fields = function
   | Keeper_world_observation.Completion_authority_rejected _
   | Keeper_world_observation.Task_outcome _
   | Keeper_world_observation.Task_cancelled _
-  | Keeper_world_observation.Work_event _ ->
+  | Keeper_world_observation.Work_event _
+  | Keeper_world_observation.Delegate_completed _ ->
     (* No side fact: the row is its own complete account. *)
-    []
-  (* [reply_full] restates the original reply exactly when the row's
-     preview cut at [delegate_reply_preview_max_len]: the tail is where
-     exact export objects and code fences live, and this note is the
-     row's only lossless copy. The cut test compares the trimmed bytes
-     the preview measured, so a padded short reply stays note-free and
-     an uncropped reply is never rendered twice. [Delegate_no_reply] and
-     [Delegate_failed] keep no note: their content is short by
-     construction and the row already carries it whole. *)
-  | Keeper_world_observation.Delegate_completed
-      { Keeper_event_queue.dc_terminal = Keeper_event_queue.Delegate_replied reply; _ } ->
-    if
-      String.length (String.trim reply)
-      > Keeper_world_observation.delegate_reply_preview_max_len
-    then [ "reply_full", reply ]
-    else []
-  | Keeper_world_observation.Delegate_completed
-      { Keeper_event_queue.dc_terminal =
-          (Keeper_event_queue.Delegate_no_reply | Keeper_event_queue.Delegate_failed _)
-      ; _
-      } ->
-    (* No side fact: these payloads are short by construction and the
-       row already carries them whole; see the note above. *)
     []
   | Keeper_world_observation.Ask_answered_row {answer_source_id; input; answered_by = _} ->
     answered_ask_fields ~answer_source_id input
@@ -190,7 +168,7 @@ let board_event_fields
     ]
     @ (match event.title with
        | None -> []
-       | Some title -> [ "title", Keeper_types_profile.short_preview ~max_len:80 title ])
+       | Some title -> [ "title", title ])
     @ [ "author", event.author ]
   in
   let fields =
@@ -209,19 +187,12 @@ let board_event_fields
     else fields
   in
   let fields = fields @ board_event_note_fields event.event_kind in
-  (* A row that carries someone else's action names who acted and what they
-     wrote, so the reader can act on the wake without reading the source
-     first. *)
+  (* An answered Ask carries its typed questions and answers instead. *)
   if Keeper_world_observation.is_answered_ask_event event then fields
   else
-    let fields = match event.latest_external_author, event.latest_external_preview with
-      | Some author, Some preview ->
-          fields @ [ "latest_external_author", author; "latest_external_preview", preview ]
-      | Some author, None -> fields @ [ "latest_external_author", author ]
-      | None, _ -> fields in
     match event.preview with
     | None -> fields
-    | Some preview -> fields @ [ "preview", preview ]
+    | Some content -> fields @ [ "content", content ]
 ;;
 
 let format_board_event_text

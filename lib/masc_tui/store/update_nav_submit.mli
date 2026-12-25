@@ -4,10 +4,10 @@
     form is open, when the open form is already submitting, or when its
     [note_prefill_id] is set. Otherwise it first asks
     [Rbac_policy.decide_inline_action] for the form's kind: a refusal closes
-    the form and shows the reason as a warning toast.
+    the form and shows the reason as a warning toast. A form with a required
+    field blank, or with a value that cannot be sent, stays open and says why.
 
-    The helpers that only this function reads are here too and are not
-    exported. *)
+    What each form sends is in the [Update_submit_*] module of its workspace. *)
 
 open Masc_tui_core
 

@@ -1,0 +1,267 @@
+open Masc_tui_core
+open Masc_tui_protocol
+open Result.Syntax
+module Form = Update_submit_form
+
+let reject_gate (form : Form.t) id =
+  let query =
+    Attention_answers.active_attention_query
+      { form.m with nav = { form.m.nav with overlay = None } }
+  in
+  let attention =
+    Attention.mark_in_flight ~id:("gate:" ^ id) form.m.attention
+    |> Attention.advance_past_in_flight ~query
+  in
+  Form.close_and_post
+    { form with m = { form.m with attention } }
+    (Say.make
+       ~ko:("게이트 거절 전송 중: " ^ id)
+       ~en:("Submitting gate rejection: " ^ id))
+    (Cmd.Post_gate_resolution
+       { id; approved = false; reason = Some (Form.text form "reason") })
+
+let reject_verification (form : Form.t) verification_id =
+  let* v =
+    Work_store.verifications_list form.m.work
+    |> List.find_opt (fun (v : Wire_verification.verification_request) ->
+        String.equal v.request_id verification_id)
+    |> Option.to_result
+         ~none:
+           (Printf.sprintf "Verification request %s not found" verification_id)
+  in
+  let* () =
+    Work_decisions.check_verification_verdict_precondition form.m v
+    |> Result.map_error (Say.resolve form.m.lang)
+  in
+  Form.close_and_post form
+    (Say.make
+       ~ko:("검증 거절 전송 중: " ^ v.task_title)
+       ~en:("Submitting verification rejection: " ^ v.task_title))
+    (Cmd.Post_verification_verdict
+       {
+         task_id = v.task_id;
+         verification_id;
+         verdict =
+           Wire_verification.Verdict_reject { reason = Form.text form "reason" };
+         notes = Form.optional_text form "notes";
+       })
+
+let overrule_harness form ~notes_hash =
+  let* () =
+    Form.require
+      (Wire_verification.is_valid_notes_hash notes_hash)
+      "notes_hash must be 64 lowercase hex characters"
+  in
+  let* verdict =
+    match String.lowercase_ascii (Form.text form "verdict") with
+    | "approve" -> Ok `Approve
+    | "reject" -> Ok `Reject
+    | _ -> Error "Verdict must be 'approve' or 'reject'"
+  in
+  Form.post form
+    (Cmd.Post_harness_overrule
+       { notes_hash; verdict; reason = Form.text form "reason" })
+
+let default_task_priority = 3
+
+let create_task (form : Form.t) =
+  let* priority = Form.priority form "task_priority" in
+  Form.post form
+    (Cmd.Post_task_create
+       {
+         title = Form.text form "task_title";
+         priority = Option.value priority ~default:default_task_priority;
+         description = Form.optional_text form "task_description";
+         goal_id = Form.optional_text form "task_goal_id";
+         expected_workspace = Model.expected_workspace_of form.m;
+       })
+
+let change_task (form : Form.t) ~task_id =
+  let* action =
+    Wire_tasks.task_transition_action_of_string (Form.text form "task_action")
+    |> Option.to_result
+         ~none:
+           "Action must be one of: claim, start, release, submit_for_verification"
+  in
+  let notes = Form.optional_text form "task_notes" in
+  let* () =
+    match (action, notes) with
+    | Wire_tasks.Task_submit_for_verification, None ->
+        Error "Notes are required when submitting a task for verification"
+    | Wire_tasks.Task_submit_for_verification, Some _
+    | ( ( Wire_tasks.Task_claim | Wire_tasks.Task_start
+        | Wire_tasks.Task_release ),
+        (Some _ | None) ) ->
+        Ok ()
+  in
+  Form.post form
+    (Cmd.Post_task_transition
+       {
+         task_id;
+         action;
+         notes;
+         expected_workspace = Model.expected_workspace_of form.m;
+       })
+
+let cancel_task form ~task_id =
+  let* expected_workspace =
+    Form.expected_workspace form ~before:"cancelling a task"
+  in
+  Form.post form
+    (Cmd.Post_task_cancel
+       {
+         task_id;
+         reason = Form.optional_text form "reason";
+         expected_workspace;
+       })
+
+let link_task_to_goal (form : Form.t) ~task_id =
+  let* () =
+    match
+      List.find_opt
+        (fun (task : Wire_tasks.task) -> String.equal task.id task_id)
+        (Work_store.tasks form.m.work)
+    with
+    | None -> Ok ()
+    | Some task -> (
+        match task.status with
+        | Wire_tasks.Done _ | Wire_tasks.Cancelled _ ->
+            Error "Finished or cancelled tasks cannot be linked to a goal"
+        | Wire_tasks.Todo | Wire_tasks.Claimed _ | Wire_tasks.InProgress _
+        | Wire_tasks.AwaitingVerification _ ->
+            Wire_tasks.check_goal_link_assignable task)
+  in
+  let* expected_workspace =
+    Form.expected_workspace form ~before:"linking a task to a goal"
+  in
+  Form.post form
+    (Cmd.Post_task_link_goal
+       { task_id; goal_id = Form.text form "link_goal_id"; expected_workspace })
+
+(* An edit with both measure fields blank keeps the stored measure. *)
+let goal_measure form ~id =
+  let spec = Form.text form "goal_measure_spec" in
+  match (id, Form.optional_text form "goal_measure_kind") with
+  | Some _, None when String.equal spec "" -> Ok None
+  | Some _, Some _ when String.equal spec "" ->
+      Error
+        "Enter a measure spec or clear measure kind to preserve stored measure"
+  | (Some _ | None), kind ->
+      Wire_goals.parse_goal_measure_input
+        ~kind:(Option.value kind ~default:"done_when")
+        ~spec
+      |> Result.map Option.some
+
+let save_goal (form : Form.t) ~id =
+  let* measure = goal_measure form ~id in
+  let* priority = Form.priority form "goal_priority" in
+  Form.post form
+    (Cmd.Post_goal_upsert
+       {
+         id;
+         title = Form.text form "goal_title";
+         measure;
+         procedure = Form.text form "goal_procedure";
+         priority;
+         due_date = Form.optional_text form "goal_due_date";
+         expected_workspace = Model.expected_workspace_of form.m;
+       })
+
+let drop_goal form ~goal_id =
+  let* expected_workspace =
+    Form.expected_workspace form ~before:"dropping a goal"
+  in
+  Form.post form
+    (Cmd.Post_goal_transition
+       {
+         goal_id;
+         action = Wire_goals.Drop;
+         note = Some (Form.text form "note");
+         expected_workspace;
+       })
+
+let confirm_goal (form : Form.t) =
+  let* expected_workspace, expected_runtime_instance_id =
+    match
+      ( Model.expected_workspace_of form.m,
+        Option.map String.trim form.m.server_identity.observer_instance_id )
+    with
+    | Some workspace, Some instance when not (String.equal instance "") ->
+        Ok (workspace, instance)
+    | (Some _ | None), (Some _ | None) ->
+        Error
+          "Server workspace and runtime instance identity must be loaded \
+           before confirming a goal"
+  in
+  let goal_id = Form.text form "confirm_goal_id" in
+  Form.close_and_post form
+    (Say.make
+       ~ko:("목표 완료 확정 전송 중: " ^ goal_id)
+       ~en:("Submitting goal confirmation: " ^ goal_id))
+    (Cmd.Post_goal_confirmation
+       {
+         goal_id;
+         criterion_revision = Form.text form "confirm_criterion_revision";
+         request_id = Form.text form "confirm_request_id";
+         verification_run_id = Form.text form "confirm_verification_run_id";
+         expected_workspace;
+         expected_operator_id = Form.text form "confirm_operator_id";
+         expected_runtime_instance_id;
+       })
+
+let seconds_per_delay_unit = function
+  | 's' -> Some 1
+  | 'm' -> Some 60
+  | 'h' -> Some 3600
+  | 'd' -> Some 86400
+  | _ -> None
+
+(* A delay is a whole count and one unit, [90s], [10m], [2h] or [1d]. Anything
+   else is refused rather than read as a guess. *)
+let parse_schedule_delay raw =
+  let text = String.lowercase_ascii (String.trim raw) in
+  let len = String.length text in
+  let refused =
+    Error
+      (Printf.sprintf "\"%s\" is not a delay such as 90s, 10m, 2h or 1d" raw)
+  in
+  if len < 2 then refused
+  else
+    let digits = String.sub text 0 (len - 1) in
+    let count =
+      if String.for_all (fun c -> c >= '0' && c <= '9') digits then
+        int_of_string_opt digits
+      else None
+    in
+    match (count, seconds_per_delay_unit text.[len - 1]) with
+    | Some n, Some unit_sec when n >= 1 && n <= max_int / unit_sec ->
+        Ok (n * unit_sec)
+    | Some _, Some _ | Some _, None | None, Some _ | None, None -> refused
+
+let parse_schedule_repeat raw =
+  let words =
+    String.split_on_char ' ' (String.lowercase_ascii (String.trim raw))
+    |> List.filter (fun w -> not (String.equal w ""))
+  in
+  match words with
+  | [ "once" ] -> Ok Wire_schedules.Repeat_once
+  | [ "every"; delay ] ->
+      let* interval_sec = parse_schedule_delay delay in
+      Ok (Wire_schedules.Repeat_every { interval_sec })
+  | _ ->
+      Error
+        (Printf.sprintf "\"%s\" is not a repeat such as once or every 1h" raw)
+
+let create_schedule form =
+  let* repeat = parse_schedule_repeat (Form.text form "recurrence") in
+  let* first_due_in_sec =
+    parse_schedule_delay (Form.text form "first_run_in")
+  in
+  Form.post form
+    (Cmd.Post_schedule_create
+       {
+         keeper_name = Form.text form "keeper";
+         message = Form.text form "prompt";
+         first_due_in_sec;
+         repeat;
+       })

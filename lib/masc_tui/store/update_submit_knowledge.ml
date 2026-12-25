@@ -1,0 +1,159 @@
+open Masc_tui_core
+open Masc_tui_protocol
+open Result.Syntax
+module Form = Update_submit_form
+
+let post_to_board (form : Form.t) =
+  let attachments = form.modal.board_attachments in
+  if not (List.is_empty attachments.pending_uploads) then
+    Form.warn form
+      (Say.make ~ko:"첨부 파일 업로드가 완료될 때까지 기다려주세요…"
+         ~en:"Waiting for attachment upload to finish...")
+  else
+    Form.post_numbered form (fun modal_submission_id ->
+        Cmd.Post_board_create
+          {
+            modal_submission_id;
+            title = Form.text form "title";
+            body = Form.text form "body";
+            hearth = Form.optional_text form "hearth";
+            attachment_ids =
+              List.map
+                (fun (a : Wire_attachment.t) -> a.attachment_id)
+                attachments.files;
+          })
+
+let default_proposal_priority = 2
+
+let propose_goal form =
+  let* priority = Form.priority form "proposal_priority" in
+  let priority = Option.value priority ~default:default_proposal_priority in
+  let procedure =
+    match Form.optional_text form "proposal_procedure" with
+    | None -> ""
+    | Some procedure -> "\nProcedure: " ^ procedure
+  in
+  Form.post_numbered form (fun modal_submission_id ->
+      Cmd.Post_board_create
+        {
+          modal_submission_id;
+          title = "[Goal Proposal] " ^ Form.text form "proposal_title";
+          body =
+            Printf.sprintf "Priority: P%d\nMeasure: %s%s" priority
+              (Form.text form "proposal_measure")
+              procedure;
+          hearth = Some "goals";
+          attachment_ids = [];
+        })
+
+let comment form ~post_id ~parent_id =
+  Form.post_numbered form (fun modal_submission_id ->
+      Cmd.Post_board_comment
+        {
+          modal_submission_id;
+          post_id;
+          content = Form.text form "content";
+          parent_id;
+        })
+
+let delete_post form ~post_id =
+  let typed = Form.text form "confirm_post_delete" in
+  let* () =
+    Form.require
+      (String.equal (String.lowercase_ascii typed) "delete"
+      || String.equal typed post_id)
+      (Printf.sprintf
+         "Type 'delete' or exact post ID '%s' to confirm deletion" post_id)
+  in
+  Form.post_numbered form (fun modal_submission_id ->
+      Cmd.Post_board_delete { post_id; modal_submission_id })
+
+let skipped_item arg =
+  match String.rindex_opt arg ':' with
+  | None -> Error "skip_item requires <turn_log>:<line> argument"
+  | Some colon -> (
+      let turn_log = String.trim (String.sub arg 0 colon) in
+      let line =
+        String.sub arg (colon + 1) (String.length arg - colon - 1)
+        |> String.trim |> int_of_string_opt
+      in
+      match line with
+      | Some line when line >= 1 && not (String.equal turn_log "") ->
+          Ok (Wire_world_memory.Act_skip_item { turn_log; line })
+      | Some _ | None -> Error "skip_item requires <turn_log>:<positive_line>")
+
+let recovery_act form =
+  let observed ~act =
+    Form.optional_text form "memory_arg"
+    |> Option.to_result ~none:("Observed value is required for " ^ act)
+  in
+  match String.lowercase_ascii (Form.text form "memory_act") with
+  | "resume" -> Ok Wire_world_memory.Act_resume
+  | "adopt" as act ->
+      let* observed = observed ~act in
+      Ok (Wire_world_memory.Act_adopt { observed })
+  | "restart_reading" as act ->
+      let* observed = observed ~act in
+      Ok (Wire_world_memory.Act_restart_reading { observed })
+  | "skip_item" -> skipped_item (Form.text form "memory_arg")
+  | "skip_line" -> (
+      match int_of_string_opt (Form.text form "memory_arg") with
+      | Some offset when offset >= 0 ->
+          Ok (Wire_world_memory.Act_skip_line { offset })
+      | Some _ | None -> Error "skip_line requires a non-negative byte offset")
+  | _ ->
+      Error
+        "Unsupported act (use: resume | adopt | restart_reading | skip_item | \
+         skip_line)"
+
+let recover_memory form =
+  let* act = recovery_act form in
+  let keeper = Form.text form "memory_keeper" in
+  Form.close_and_post form
+    (Say.make
+       ~ko:("사서 기억 복구 전송 중: " ^ keeper)
+       ~en:("Submitting memory recovery act: " ^ keeper))
+    (Cmd.Post_memory_act { keeper; act })
+
+let default_wiki_note = "TUI inline edit"
+
+let save_wiki_page (form : Form.t) =
+  let page = Form.text form "wiki_slug" in
+  (* The save names the revision the form opened on, not the one the slot holds
+     now: a page read again while the form is open must not let the old text
+     pass the server's check. A slug typed over the base's creates a page,
+     which the server refuses if one exists. *)
+  let expected_revision, expected_sha256, source, tags =
+    match form.m.knowledge.wiki_edit_base with
+    | Some base when String.equal base.slug page ->
+        (Some base.revision, Some base.sha256, base.source, base.tags)
+    | Some _ | None -> (None, None, Wire_wiki.Source_observation, [])
+  in
+  let request : Wire_wiki.wiki_put_request =
+    {
+      expected_revision;
+      expected_sha256;
+      title = Form.text form "wiki_title";
+      summary = Form.text form "wiki_summary";
+      source;
+      tags;
+      body = Form.text form "wiki_body";
+      note =
+        Option.value
+          (Form.optional_text form "wiki_note")
+          ~default:default_wiki_note;
+    }
+  in
+  let knowledge =
+    Knowledge_documents_store.end_wiki_edit form.m.knowledge
+  in
+  Ok
+    ( Form.close
+        { form with m = { form.m with knowledge } }
+        (Say.make
+           ~ko:("위키 문서 저장 중: " ^ page)
+           ~en:("Saving wiki page: " ^ page))
+    , [
+        Cmd.Http_put
+          { epoch = form.m.epoch; req = Cmd.Put_wiki_page { page; request } };
+      ] )

@@ -1133,15 +1133,18 @@ let refresh_failure_reason_after_turn ~registry_entry ~turn_fail_count =
 let pending_when ~ctx ~keeper_name ~waiting_for_slack matches =
   let base_path = ctx.config.base_path in
   let opens_a_turn = Keeper_person_wake.opens_a_turn ~keeper_name in
-  let ready row = opens_a_turn row && matches row in
-  if waiting_for_slack then
-    Stimulus_intake.available_selections ~base_path ~keeper_name
-    |> Result.map (fun (rows, _) ->
-      List.exists (fun (s : Keeper_event_queue_state.pending_selection) -> ready s.source) rows)
-  else
-    Keeper_registry_event_queue.peek_when_result
-      ~base_path keeper_name ~now:(Time_compat.now ()) ~ready
-    |> Result.map Option.is_some
+  let rows =
+    if waiting_for_slack then
+      Stimulus_intake.available_selections ~base_path ~keeper_name |> Result.map fst
+    else Keeper_registry_event_queue.peek_deliverable_result ~base_path keeper_name
+  in
+  Result.map
+    (fun rows ->
+       List.to_seq rows
+       |> Seq.map (fun (s : Keeper_event_queue_state.pending_selection) -> s.source)
+       |> Seq.filter (fun row -> opens_a_turn row && matches row)
+       |> Keeper_channel_row.opening ~base_path ~keeper_name)
+    rows
 ;;
 
 (* Whether the event queue still holds a pending entry that warrants an
@@ -1150,7 +1153,16 @@ let pending_when ~ctx ~keeper_name ~waiting_for_slack matches =
    spinning back-to-back turns. *)
 let pending_stimulus_remains ~ctx ~keeper_name ~waiting_for_slack =
   match pending_when ~ctx ~keeper_name ~waiting_for_slack Keeper_arrived_stimuli.follows_up_at_once with
-  | Ok ready -> ready
+  | Ok Keeper_channel_row.Opens -> true
+  | Ok Keeper_channel_row.Opens_nothing -> false
+  | Ok (Keeper_channel_row.Not_read error) ->
+    (* The next cycle reads the log again. If it finds nothing it can take, it
+       sleeps, so one failed read asks for one cycle. *)
+    Log.Keeper.warn
+      ~keeper_name
+      "channel messages not read after a settled batch; the next cycle reads them again: %s"
+      (Keeper_external_attention.read_error_to_string error);
+    true
   | Error detail ->
     Log.Keeper.warn
       ~keeper_name
@@ -1208,8 +1220,8 @@ let current_keepalive_meta ~(ctx : _ context) ~(fallback : keeper_meta) =
    grid rather than sleeping the full adaptive idle interval. *)
 let pending_at_tick_stimulus_remains ~ctx ~keeper_name ~waiting_for_slack =
   match pending_when ~ctx ~keeper_name ~waiting_for_slack Keeper_arrived_stimuli.wakes_at_tick with
-  | Ok ready -> ready
-  | Error _ -> false
+  | Ok Keeper_channel_row.Opens -> true
+  | Ok (Keeper_channel_row.Opens_nothing | Keeper_channel_row.Not_read _) | Error _ -> false
 ;;
 
 (* A serving deferred suffix is the failed turn's unfinished input, so it

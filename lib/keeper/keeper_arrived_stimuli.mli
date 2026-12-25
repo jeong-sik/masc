@@ -35,7 +35,8 @@ val usable_wake_input : Keeper_event_queue.stimulus -> bool
 val follows_up_at_once : Keeper_event_queue.stimulus -> bool
 (** Whether the row is {!usable_wake_input} and [Steer] or [FollowUp]. Once a
     cycle has acknowledged its batch, the heartbeat starts the next cycle for
-    such a row without sleeping. *)
+    such a row without sleeping, if the row can open a turn
+    ({!Keeper_person_wake.opens_a_turn}, {!Keeper_channel_row.opening}). *)
 
 val wakes_at_tick : Keeper_event_queue.stimulus -> bool
 (** Whether the row is {!usable_wake_input} and its wake is [Now] or

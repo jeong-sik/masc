@@ -960,6 +960,41 @@ let write_idle_watch ~base_path ~config_root =
      to = \"keeper:coordinator.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
      exclude_actor = false\n"
 
+(* What a queued channel row names: the message in the Keeper's own log. *)
+let record_channel_message ~base_path ~keeper_name ~event_id =
+  let module Attention = Masc.Keeper_external_attention in
+  match
+    Attention.record ~base_path
+      {
+        Attention.event_id;
+        dedupe_key = event_id;
+        keeper_name;
+        conversation =
+          {
+            conversation_id = "gate:test";
+            surface = Attention.Gate { label = "test"; address = [] };
+          };
+        external_message = None;
+        source_label = "test";
+        actor =
+          {
+            actor_id = None;
+            display_name = Some "someone";
+            authority = Masc.Keeper_chat_store.External;
+            account = None;
+          };
+        urgency = Attention.Ambient;
+        content_preview = "a message";
+        content_ref = None;
+        received_at = 1_700_000_900.0;
+        metadata = [];
+        attachments = None;
+      }
+  with
+  | `Recorded -> ()
+  | `Duplicate _ -> Alcotest.failf "%s was already recorded" event_id
+  | `Error detail -> Alcotest.failf "%s was not recorded: %s" event_id detail
+
 let test_boot_nonce_event_ids_and_group_all_idle () =
   let is_lower_hex16 s =
     String.length s = 16
@@ -1095,13 +1130,20 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
       Masc.Keeper_wake_flag.set rev_b.cycle_before_turn false;
       (* 9. A channel message is queued low as well, but the end of a turn
          opens the next one for it. With no wake latched it still keeps rev-b
-         at work. *)
+         at work, once rev-b's log holds the message. No turn can take it
+         before. *)
       queue_low_for_rev_b "ev-channel"
         (Keeper_event_queue.Connector_attention
            {
              event_id = "ev-channel";
              channel = Keeper_continuation_channel.unrouted "test";
            });
+      Alcotest.(check bool)
+        "a channel message with nothing to read leaves its Keeper idle" true
+        (Patchbay_group_rosters.keeper_status ~base_path:config.base_path "rev-b"
+         = Patchbay_engine.Member_idle);
+      record_channel_message ~base_path:config.base_path ~keeper_name:"rev-b"
+        ~event_id:"ev-channel";
       Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
       Alcotest.(check int)
         "a waiting channel message keeps the group at work" 4

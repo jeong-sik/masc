@@ -230,20 +230,6 @@ let recorded_attention_item_by_event_id ~base_path ~keeper_name ~event_id =
   |> Result.map (List.assoc_opt event_id)
 ;;
 
-(* A post that called the owner waits in the queue like any other. The cable
-   that brought it may be off, or its channel taken out, by the time a turn
-   can open (RFC a-cable-brings-the-posts-that-call-the-owner D6). *)
-let owner_mention_standing ~base_path ~keeper_name item =
-  match Slack_message_admission.owner_mention_channel item with
-  | None -> `Stands
-  | Some channel_id ->
-    let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
-    (match Patchbay_connector_path.read_owner_mention ~config_root ~keeper_name ~channel_id with
-     | Ok (Some _) -> `Stands
-     | Ok None -> `Withdrawn
-     | Error () -> `Unread)
-;;
-
 let event_queue_trigger_of_stimulus (stim : Keeper_event_queue.stimulus) =
   match stim.payload with
   | Keeper_event_queue.Bootstrap -> Some Keeper_world_observation.Bootstrap_stimulus
@@ -379,7 +365,7 @@ let observe_single_heartbeat_stimulus
        | Ok None -> Stimulus_connector_missing ca.event_id
        | Ok (Some item) ->
          (match
-            owner_mention_standing ~base_path:ctx.config.base_path
+            Keeper_channel_row.owner_mention_standing ~base_path:ctx.config.base_path
               ~keeper_name:meta_after_triage.name item
           with
           | `Withdrawn -> Stimulus_owner_mention_withdrawn ca.event_id
@@ -1083,31 +1069,12 @@ let intake_for_wake
      steady arrival rate an unbounded backlog even while every Keeper remained
      alive.
 
-     Connector attention keeps a conversation boundary:
-     only the first readable ready connector conversation is eligible, while rows for
-     other conversations remain pending for their own routed turn. *)
+     Connector attention keeps a conversation boundary: only the conversation
+     of the first row that can open a turn is eligible, while rows for other
+     conversations remain pending for their own routed turn. *)
   let base_path = ctx.config.base_path in
   let keeper_name = meta_after_triage.name in
-  let connector_attention_event_id (s : Keeper_event_queue.stimulus) =
-    match s.Keeper_event_queue.payload with
-    | Keeper_event_queue.Connector_attention { event_id; _ } -> Some event_id
-    | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
-    | Keeper_event_queue.Board_attention _
-    | Keeper_event_queue.Bootstrap
-    | Keeper_event_queue.Schedule_due _
-    | Keeper_event_queue.Hitl_resolved _
-    | Keeper_event_queue.Ask_answered _
-    | Keeper_event_queue.Completion_authority_rejected _
-    | Keeper_event_queue.Task_cancelled _
-    | Keeper_event_queue.Workspace_message _
-    | Keeper_event_queue.Delegate_completed _
-    | Keeper_event_queue.Composition_completed _
-    | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
-    | Keeper_event_queue.Fork_completed _
-    | Keeper_event_queue.Task_outcome _
-    | Keeper_event_queue.Patchbay_event _ ->
-      None
-  in
+  let connector_attention_event_id = Keeper_channel_row.event_id in
   let opens_a_turn = Keeper_person_wake.opens_a_turn ~keeper_name in
   let ready_batch selections =
     let hitl_batch = ref (Ok Keeper_hitl_resolution_batch.empty) in
@@ -1203,8 +1170,9 @@ let intake_for_wake
   in
   let observe_batch selections =
     (* Defer the one Connector snapshot until admission reaches a Connector.
-       Index once, then select the first readable conversation and withdraw
-       missing pointers in one linear pass without per-pointer reconciliation. *)
+       Index once, then select the first conversation that can open a turn and
+       withdraw missing pointers in one linear pass without per-pointer
+       reconciliation. *)
     let module Connector_item_map = Map.Make (String) in
     let connector_snapshot = ref None in
     let ask_snapshot = ref None in
@@ -1232,19 +1200,31 @@ let intake_for_wake
             match connector_attention_event_id selection.source with
             | None -> true
             | Some _ when Option.is_none (extended_source_scope ~keeper_name !admitted_scope selection) -> false
-            | Some event_id when not (Connector_item_map.mem event_id items) ->
-              incr missing_count;
-              (match !first_missing with
-               | None -> first_missing := Some (selection, Connector_item_missing event_id)
-               | Some _ -> ());
-              false
-            | Some _ ->
-              match Keeper_event_queue.connector_attention_channel selection.source.payload with
-              | None -> false
-              | Some channel ->
-                match !first_channel with
-                | None -> first_channel := Some channel; true
-                | Some first -> Keeper_continuation_channel.same_conversation channel first)
+            | Some event_id ->
+              (match Connector_item_map.find_opt event_id items with
+               | None ->
+                 incr missing_count;
+                 (match !first_missing with
+                  | None -> first_missing := Some (selection, Connector_item_missing event_id)
+                  | Some _ -> ());
+                 false
+               | Some item ->
+                 (match Keeper_event_queue.connector_attention_channel selection.source.payload with
+                  | None -> false
+                  | Some channel ->
+                    (match !first_channel with
+                     | Some first -> Keeper_continuation_channel.same_conversation channel first
+                     | None ->
+                       (* A post that no cable brings, or whose cable cannot be
+                          read, opens no turn. The loop below acknowledges it or
+                          leaves it pending, and a later row chooses the
+                          conversation. *)
+                       (match
+                          Keeper_channel_row.owner_mention_standing ~base_path ~keeper_name item
+                        with
+                        | `Stands -> first_channel := Some channel
+                        | `Withdrawn | `Unread -> ());
+                       true))))
           selections in
         if !missing_count > 0 then
           Log.Keeper.warn

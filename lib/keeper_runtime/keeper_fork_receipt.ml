@@ -26,7 +26,7 @@ let inspect ~owner ~directory (source : Q.stimulus) (event : Q.fork_completion) 
   (* The source digest covers the receipt and destination. Neither a
      priority change nor a clock correction changes that destination. *)
   let immutable = State.source_snapshot_ref {source with urgency=Normal;arrived_at=0.} in
-  let signature = digest [key;immutable] ^ "\n" in
+  let signature = digest [key;Agent_core_sha256.to_hex immutable] ^ "\n" in
   let* previous = Fs_compat.load_owned_regular_file ~ownership_root:(Owner.base_path owner) path
       |> Result.map_error Fs_compat.owned_regular_file_read_error_to_string in
   let evidence = match previous with

@@ -1,7 +1,7 @@
 open Result.Syntax
 
 type admitted_source =
-  { snapshot_ref : string
+  { snapshot_ref : Agent_core_sha256.t
   ; admitted_revision : int64
   ; board_post_id : string option
   }
@@ -19,9 +19,7 @@ type t =
 let unavailable = { source = No_admitted_source; turn_ref = None }
 
 let admitted_source ~snapshot_ref ~admitted_revision ~board_post_id =
-  if not (String_util.is_lowercase_sha256_hex snapshot_ref) then
-    Error "approval origin snapshot_ref must be a lowercase SHA-256"
-  else if admitted_revision < 0L then
+  if admitted_revision < 0L then
     Error "approval origin admitted_revision must not be negative"
   else if Option.exists (fun id -> String.trim id = "" || String.trim id <> id) board_post_id then
     Error "approval origin board_post_id must be a nonblank canonical string"
@@ -31,7 +29,7 @@ let direct_operation ~operation_id ~turn_ref =
   { source = Direct_operation operation_id; turn_ref = Some turn_ref }
 
 let compare_source left right =
-  match String.compare left.snapshot_ref right.snapshot_ref with
+  match Agent_core_sha256.compare left.snapshot_ref right.snapshot_ref with
   | 0 -> Int64.compare left.admitted_revision right.admitted_revision
   | order -> order
 
@@ -64,7 +62,7 @@ let same_logical_source left right =
 
 let source_to_yojson source =
   `Assoc
-    [ "snapshot_ref", `String source.snapshot_ref
+    [ "snapshot_ref", `String (Agent_core_sha256.to_hex source.snapshot_ref)
     ; "admitted_revision", `String (Int64.to_string source.admitted_revision)
     ; "board_post_id", (match source.board_post_id with Some id -> `String id | None -> `Null)
     ]
@@ -94,6 +92,11 @@ let string name fields = match List.assoc name fields with
 let source_of_yojson json =
   let* fields = fields [ "snapshot_ref"; "admitted_revision"; "board_post_id" ] json in
   let* snapshot_ref = string "snapshot_ref" fields in
+  let* snapshot_ref =
+    Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+      "approval origin snapshot_ref must be a lowercase SHA-256")
+      (Agent_core_sha256.of_hex snapshot_ref)
+  in
   let* revision = string "admitted_revision" fields in
   let* admitted_revision =
     match Int64.of_string_opt revision with

@@ -23,7 +23,7 @@ let observed_sources_to_yojson batch =
             ; "source_kind",
               `String (Keeper_event_queue.payload_kind_label selection.source.payload)
             ; "source_snapshot_ref",
-              `String (Keeper_event_queue_state.source_snapshot_ref selection.source)
+              `String (Agent_core_sha256.to_hex (Keeper_event_queue_state.source_snapshot_ref selection.source))
             ; "admitted_revision", `String (Int64.to_string selection.admitted_revision)
             ; "first_admitted_at",
               (match selection.first_admitted_at with

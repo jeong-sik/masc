@@ -216,8 +216,7 @@ let same_entry (left : pending_selection) (right : pending_selection) =
 let source_snapshot_ref source =
   Keeper_event_queue.stimulus_to_yojson source
   |> Keeper_event_queue_encoding.line
-  |> Agent_core_sha256.digest_string
-  |> Agent_core_sha256.to_hex
+  |> fun line -> Agent_core_sha256.digest_string line
 ;;
 
 let disposition_reason_ref reason =
@@ -240,7 +239,7 @@ let resolve_pending_selection
   let matching =
     List.filter
       (fun selection ->
-         String.equal
+         Agent_core_sha256.equal
            (source_snapshot_ref selection.source)
            source_ref)
       state.pending_entries
@@ -349,7 +348,9 @@ let witness_of_receipt receipt =
   let module Ref = Keeper_event_queue_transition_reference in
   let transition = receipt.transition in
   let source = transition_source transition in
-  let source_ref = source_snapshot_ref source in
+  (* The compact record of a cancellation comes from Rocq and has one type for
+     its ids and its digests, so a witness keeps its references as text. *)
+  let source_ref = Agent_core_sha256.to_hex (source_snapshot_ref source) in
   let witness ~operator_operation_id ~source_ref ~source_incarnation ~transition_ref kind =
     { transition_id = receipt.transition_id
     ; event_id = receipt.event_id
@@ -1349,12 +1350,13 @@ let accepted_pending_source_terminal_ack_replay source_terminal state =
 ;;
 
 let turn_terminal_operation_id ~admitted_revision source =
-  Keeper_event_queue_operation_id.turn ~admitted_revision ~source_ref:(source_snapshot_ref source)
+  Keeper_event_queue_operation_id.turn ~admitted_revision
+    ~source_ref:(Agent_core_sha256.to_hex (source_snapshot_ref source))
 ;;
 
 let schedule_cancel_operation_id ~keeper_name ~admitted_revision source =
   Keeper_event_queue_operation_id.schedule ~keeper_name ~admitted_revision
-    ~source_ref:(source_snapshot_ref source)
+    ~source_ref:(Agent_core_sha256.to_hex (source_snapshot_ref source))
 ;;
 
 (* The scheduler queues an occurrence as a row of its own, or a cable carries

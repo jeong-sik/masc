@@ -181,7 +181,7 @@ let test_terminal_ack_preserves_wal_outbox_and_projects_once_after_restart () =
     ; source_incarnation = selected.admitted_revision
     ; operator_operation_id =
         Keeper_event_queue_operation_id.turn ~admitted_revision:selected.admitted_revision
-          ~source_ref:(State.source_snapshot_ref selected.source)
+          ~source_ref:(Agent_core_sha256.to_hex (State.source_snapshot_ref selected.source))
     ; source_receipt = State.Turn_completed
     }
   in

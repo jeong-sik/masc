@@ -6,7 +6,7 @@ let schema = "masc.keeper.turn-source-outcomes/v1"
 
 type selection =
   { stimulus_id : string
-  ; snapshot_ref : string
+  ; snapshot_ref : Agent_core_sha256.t
   ; admitted_revision : int64
   }
 
@@ -14,6 +14,7 @@ let source_of_json json =
   let ( let* ) = Option.bind in
   let* stimulus_id = Wire.string_field "stimulus_id" json in
   let* snapshot_ref = Wire.string_field "source_snapshot_ref" json in
+  let* snapshot_ref = Result.to_option (Agent_core_sha256.of_hex snapshot_ref) in
   let* revision = Wire.string_field "admitted_revision" json in
   let* admitted_revision = Int64.of_string_opt revision in
   let unique_fields = match json with
@@ -21,7 +22,6 @@ let source_of_json json =
       List.length fields = List.length (List.sort_uniq String.compare (List.map fst fields))
     | _ -> false in
   if unique_fields && String.trim stimulus_id <> ""
-     && String_util.is_lowercase_sha256_hex snapshot_ref
      && Int64.compare admitted_revision 0L >= 0
      && String.equal (Int64.to_string admitted_revision) revision
   then Some { stimulus_id; snapshot_ref; admitted_revision }
@@ -29,7 +29,7 @@ let source_of_json json =
 
 let same_source left right =
   String.equal left.stimulus_id right.stimulus_id
-  && String.equal left.snapshot_ref right.snapshot_ref
+  && Agent_core_sha256.equal left.snapshot_ref right.snapshot_ref
   && Int64.equal left.admitted_revision right.admitted_revision
 
 let selections_of_yojson = function
@@ -75,7 +75,7 @@ let receipt_to_json (receipt : State.transition_receipt) =
 let source_to_json (source, receipts) =
   `Assoc
     [ "stimulus_id", `String source.stimulus_id
-    ; "source_snapshot_ref", `String source.snapshot_ref
+    ; "source_snapshot_ref", `String (Agent_core_sha256.to_hex source.snapshot_ref)
     ; "admitted_revision", `String (Int64.to_string source.admitted_revision)
     ; "receipts", `List (List.map receipt_to_json (List.rev !receipts))
     ]

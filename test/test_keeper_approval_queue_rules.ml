@@ -665,18 +665,18 @@ let test_origin_dedup_and_retained_delivery_wire () =
     (match (SMap.find entry.id pending).origin.turn_ref with
      | Some value -> Ids.Turn_ref.to_string value | None -> fail "lost original turn");
   let board_origin hash post n =
-    let source = match Origin.admitted_source ~snapshot_ref:(String.make 64 hash)
+    let source = match Origin.admitted_source ~snapshot_ref:(Agent_core_sha256.digest_string hash)
         ~admitted_revision:1L ~board_post_id:(Some post) with
       | Ok value -> value | Error reason -> fail reason in
     match Origin.admitted_sources ~sources:[source] ~turn_ref:(turn n) with
     | Ok value -> value | Error reason -> fail reason in
-  let board_entry = {entry with origin = board_origin 'a' "post-a" 1} in
+  let board_entry = {entry with origin = board_origin "a" "post-a" 1} in
   let find_board origin = State.find_pending_id_in_map (SMap.singleton entry.id board_entry)
       ~base_path ~keeper_name:entry.keeper_name ~tool_name:entry.tool_name
       ~input_hash:entry.input_hash ~origin ~task_id:None ~goal_id:None
       ~continuation_channel:entry.continuation_channel in
-  check (option string) "Board resume folds" (Some entry.id) (find_board (board_origin 'a' "post-a" 2));
-  check (option string) "distinct Board request does not fold" None (find_board (board_origin 'b' "post-b" 1));
+  check (option string) "Board resume folds" (Some entry.id) (find_board (board_origin "a" "post-a" 2));
+  check (option string) "distinct Board request does not fold" None (find_board (board_origin "b" "post-b" 1));
   let delivery : Queue_codec.persisted_delivery =
     { entry; resolution_sequence = 2; decision = Rule_types.Decision.Approve
     ; source = Rule_types.Human_operator; remember_rule = false; rule_expires_at = None

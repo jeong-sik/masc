@@ -1,7 +1,7 @@
 (** Host-owned provenance of an approval request. Physical turns are witnesses;
     only the stable logical source participates in duplicate identity. *)
 type admitted_source = private
-  { snapshot_ref : string
+  { snapshot_ref : Agent_core_sha256.t
   ; admitted_revision : int64
   ; board_post_id : string option
   }
@@ -21,7 +21,7 @@ val unavailable : t
     history, a prompt, the current turn, or the reply route. *)
 
 val admitted_source :
-  snapshot_ref:string -> admitted_revision:int64 -> board_post_id:string option ->
+  snapshot_ref:Agent_core_sha256.t -> admitted_revision:int64 -> board_post_id:string option ->
   (admitted_source, string) result
 (** A producer-owned exact source snapshot and its durable admission revision.
     [board_post_id] is [Some] only for an actual admitted Board source. *)

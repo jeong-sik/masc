@@ -478,7 +478,7 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
            source controls carry only opaque addresses; their effects remain
            on the authorized operator boundary. *)
         | Keeper_event_queue.Board_routing_pending _ | Board_signal _ | Board_attention _ ->
-          [ "source_ref", `String source_ref
+          [ "source_ref", `String (Agent_core_sha256.to_hex source_ref)
           ; "source_incarnation", `String (Int64.to_string selection.admitted_revision) ]
         | Bootstrap | Schedule_due _ | Connector_attention _
         | Hitl_resolved _ | Ask_answered _ | Completion_authority_rejected _
@@ -488,7 +488,7 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
         [ "queue_index", `Int queue_index
         ; "post_id", `String stimulus.post_id
         ; ( "source_ref"
-          , `String source_ref )
+          , `String (Agent_core_sha256.to_hex source_ref) )
         ; ( "source_incarnation"
           , `String (Int64.to_string selection.admitted_revision) )
         ; "urgency", `String (Keeper_event_queue.urgency_to_string urgency)
@@ -554,9 +554,10 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
                 `Assoc
                   [ ( "source_ref"
                     , `String
-                        (if member == selection
-                         then source_ref
-                         else Keeper_event_queue_state.source_snapshot_ref member.source) )
+                        (Agent_core_sha256.to_hex
+                           (if member == selection
+                            then source_ref
+                            else Keeper_event_queue_state.source_snapshot_ref member.source)) )
                   ; ( "source_incarnation"
                     , `String (Int64.to_string member.admitted_revision) )
                   ; "due_at_unix", `Float member_wake.due_at
@@ -652,7 +653,7 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
                            * Keeper_event_queue_state.pending_selection) ->
                       `Assoc
                         [ ( "source_ref"
-                          , `String (Keeper_event_queue_state.source_snapshot_ref member.source) )
+                          , `String (Agent_core_sha256.to_hex (Keeper_event_queue_state.source_snapshot_ref member.source)) )
                         ; ( "source_incarnation"
                           , `String (Int64.to_string member.admitted_revision) )
                         ; "tool_result_receipt_id", `String receipt_id

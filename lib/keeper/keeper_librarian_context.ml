@@ -37,7 +37,7 @@ let fresh_id ?previous_version sources =
      "sources", strings (List.sort String.compare sources)]))
 let event_reference_prefix = "event:"
 let source_of_event (selection : Keeper_event_queue_state.pending_selection) =
-  { reference = Printf.sprintf "%s%s:%Ld" event_reference_prefix (Keeper_event_queue_state.source_snapshot_ref selection.source) selection.admitted_revision
+  { reference = Printf.sprintf "%s%s:%Ld" event_reference_prefix (Agent_core_sha256.to_hex (Keeper_event_queue_state.source_snapshot_ref selection.source)) selection.admitted_revision
   ; content = Keeper_event_queue.stimulus_to_yojson selection.source }
 (* The reading half of [source_of_event]. The reference says which kind of
    source this is, and an event source holds the stimulus it was made from. *)

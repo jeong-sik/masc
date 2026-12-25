@@ -30,7 +30,8 @@ let matches (source : Queue.stimulus) = function
     Keeper_event_queue_time.finite source
     && String.equal source.post_id ref_.post_id
     && Keeper_event_queue_time.same_clock source.arrived_at ref_.arrived_at
-    && String.equal ref_.source_ref (State.source_snapshot_ref {source with urgency = ref_.urgency})
+    && String.equal ref_.source_ref
+         (Agent_core_sha256.to_hex (State.source_snapshot_ref {source with urgency = ref_.urgency}))
 
 module Binding = Keeper_schedule_binding
 

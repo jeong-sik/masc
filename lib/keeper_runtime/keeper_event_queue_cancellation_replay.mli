@@ -3,7 +3,7 @@
 type t
 
 val request :
-  operator_operation_id:string -> source_ref:string -> source_incarnation:int64 ->
+  operator_operation_id:string -> source_ref:Agent_core_sha256.t -> source_incarnation:int64 ->
   reason:string -> t
 
 val current : t -> Keeper_event_queue_state.accepted_cancellation -> bool

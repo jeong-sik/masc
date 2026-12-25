@@ -117,6 +117,7 @@ let find_keeper json keeper_name =
 
 let json_int_member name json = U.(json |> member name |> to_int)
 let json_string_member name json = U.(json |> member name |> to_string)
+let digest_of_hex text = Result.get_ok (Agent_core_sha256.of_hex text)
 let json_bool_member name json = U.(json |> member name |> to_bool)
 let json_string_list_member name json = U.(json |> member name |> to_list |> List.map to_string)
 
@@ -385,7 +386,7 @@ let test_event_queue_pending_is_visible () =
        let source_ref = json_string_member "source_ref" detail in
        let source_incarnation = json_string_member "source_incarnation" detail in
        check string "source_ref is the typed source snapshot digest"
-         (Keeper_event_queue_state.source_snapshot_ref pending)
+         (Agent_core_sha256.to_hex (Keeper_event_queue_state.source_snapshot_ref pending))
          source_ref;
        let state =
          match
@@ -405,7 +406,7 @@ let test_event_queue_pending_is_visible () =
           failf "expected one pending selection, got %d" (List.length selections));
        (match
           Keeper_event_queue_state.resolve_pending_selection
-            ~source_ref
+            ~source_ref:(digest_of_hex source_ref)
             ~source_incarnation:(Int64.of_string source_incarnation)
             state
         with
@@ -470,7 +471,7 @@ let test_pending_connector_rows_follow_reprioritization () =
     check string "effective urgency"
       (Queue.urgency_to_string urgency)
       (json_string_member "urgency" row.detail);
-    let source_ref = json_string_member "source_ref" row.detail in
+    let source_ref = digest_of_hex (json_string_member "source_ref" row.detail) in
     let source_incarnation = Int64.of_string (json_string_member "source_incarnation" row.detail) in
     match State.resolve_pending_selection ~source_ref ~source_incarnation state with
     | Ok selection -> check string "operator address resolves within the group" anchor selection.source.post_id
@@ -538,7 +539,7 @@ let test_pending_tool_result_rows_collapse_and_stay_addressable () =
     List.iter
       (fun member ->
          let receipt_id = json_string_member "tool_result_receipt_id" member in
-         let source_ref = json_string_member "source_ref" member in
+         let source_ref = digest_of_hex (json_string_member "source_ref" member) in
          let source_incarnation =
            Int64.of_string (json_string_member "source_incarnation" member)
          in
@@ -688,18 +689,18 @@ let test_event_queue_pending_rows_carry_operator_visible_fields () =
   in
   (match
      Keeper_event_queue_state.resolve_pending_selection
-       ~source_ref:(json_string_member "source_ref" approved_detail)
+       ~source_ref:(digest_of_hex (json_string_member "source_ref" approved_detail))
        ~source_incarnation:(Int64.of_string (json_string_member "source_incarnation" approved_detail))
        state
    with
    | Ok selection ->
      check string "approval address resolves to the original stimulus"
-       (Keeper_event_queue_state.source_snapshot_ref approved)
-       (Keeper_event_queue_state.source_snapshot_ref selection.source)
+       (Agent_core_sha256.to_hex (Keeper_event_queue_state.source_snapshot_ref approved))
+       (Agent_core_sha256.to_hex (Keeper_event_queue_state.source_snapshot_ref selection.source))
    | Error detail -> fail ("approval address did not resolve: " ^ detail));
   let board_detail = U.member "detail" board_row in
   check string "public Board control address is opaque"
-    (Keeper_event_queue_state.source_snapshot_ref board)
+    (Agent_core_sha256.to_hex (Keeper_event_queue_state.source_snapshot_ref board))
     (json_string_member "source_ref" board_detail);
   check bool "public Board detail carries no post identifier" true
     (U.member "post_id" board_detail = `Null);
@@ -1973,7 +1974,7 @@ let test_public_board_rows_withhold_unverified_identity () = with_workspace @@ f
   List.iter (fun row ->
     let detail = U.member "detail" row in
     match Keeper_event_queue_state.resolve_pending_selection
-      ~source_ref:(json_string_member "source_ref" detail)
+      ~source_ref:(digest_of_hex (json_string_member "source_ref" detail))
       ~source_incarnation:(Int64.of_string (json_string_member "source_incarnation" detail)) restored with
     | Ok _ -> ()
     | Error detail -> fail ("opaque Board address lost the exact authorized selection: " ^ detail)) rows

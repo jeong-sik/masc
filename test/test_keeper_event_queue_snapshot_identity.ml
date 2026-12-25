@@ -37,7 +37,7 @@ let source_pair make =
   let source = make 0. and other = make (-0.) in
   check bool "numeric equality" true (source = other);
   check bool "distinct source addresses" false
-    (String.equal (S.source_snapshot_ref source) (S.source_snapshot_ref other));
+    (Agent_core_sha256.equal (S.source_snapshot_ref source) (S.source_snapshot_ref other));
   source, other
 
 let replay make () =
@@ -62,7 +62,7 @@ let replay make () =
     ~selection:{selected with source = other} initial);
   let changed = S.with_pending (Q.enqueue Q.empty other) initial in
   check bool "new arrival keeps its bytes" true
-    (String.equal (S.source_snapshot_ref (one changed).source) (S.source_snapshot_ref other));
+    (Agent_core_sha256.equal (S.source_snapshot_ref (one changed).source) (S.source_snapshot_ref other));
   check bool "new arrival gets its own slot" false (S.same_entry selected (one changed))
 
 (* The HTTP retry and writer now share their projection. Independently
@@ -86,7 +86,7 @@ let cancellation_projection () =
     | Projected_witness row -> row
     | Current_receipt _ -> fail "expected the compact receipt"
   in
-  let source_ref = S.source_snapshot_ref source in
+  let source_ref = Agent_core_sha256.to_hex (S.source_snapshot_ref source) in
   let digest bytes = Agent_core_sha256.(digest_string bytes |> to_hex) in
   let transition_ref =
     `Assoc [ "schema", `String "keeper.event_queue.transition_ref.v1"
@@ -208,7 +208,7 @@ let malformed_previous () =
 
 let compact (source : Q.stimulus) : S.schedule_occurrence_source =
   Compact_source {post_id=source.post_id; urgency=source.urgency; arrived_at=source.arrived_at
-                 ; source_ref=S.source_snapshot_ref source}
+                 ; source_ref=Agent_core_sha256.to_hex (S.source_snapshot_ref source)}
 
 let schedule_identity () =
   let verify = Masc.Keeper_schedule_input.verify_source in

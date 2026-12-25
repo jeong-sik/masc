@@ -410,7 +410,7 @@ let hitl_resolution (stimulus : stimulus) =
 ;;
 
 let validate_fork_completion stimulus =
-  let digest = String_util.is_lowercase_sha256_hex in
+  let digest text = Result.is_ok (Agent_core_sha256.of_hex text) in
   match fork_completion stimulus with
   | Some c when not (digest c.fk_id && digest c.fk_receipt) ->
     Error "invalid fork digest"
@@ -423,7 +423,7 @@ let validate_delivery_identity (stimulus : stimulus) =
   match stimulus.payload with
   | Fork_completed _ -> validate_fork_completion stimulus
   | Tool_result_ready { tr_receipt_id; _ } ->
-    if String_util.is_lowercase_sha256_hex tr_receipt_id
+    if Result.is_ok (Agent_core_sha256.of_hex tr_receipt_id)
     then Ok ()
     else Error "tool result receipt_id must be a lowercase SHA256"
   | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap

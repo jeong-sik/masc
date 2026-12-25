@@ -29,7 +29,7 @@ let operation_of_transition id =
     else None) [Law.Cancel; Transfer; Acknowledge]
 
 let canonical reference revision =
-  String_util.is_lowercase_sha256_hex reference
+  Result.is_ok (Agent_core_sha256.of_hex reference)
   && match Int64.of_string_opt revision with
      | Some n -> Int64.compare n 0L >= 0 && String.equal (Int64.to_string n) revision
      | None -> false

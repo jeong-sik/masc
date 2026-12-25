@@ -74,7 +74,7 @@ let verify_source ~(expected : Keeper_event_queue.stimulus) durable =
     | State.Compact_source witness ->
       let matches source =
         Keeper_event_queue_time.finite source
-        && String.equal (State.source_snapshot_ref source) witness.source_ref
+        && String.equal (Agent_core_sha256.to_hex (State.source_snapshot_ref source)) witness.source_ref
       in
       witness.post_id, witness.urgency, witness.arrived_at, matches, "compact"
   in

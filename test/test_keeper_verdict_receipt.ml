@@ -512,7 +512,7 @@ let damage_recorded_arrival base_path =
         (Result.is_error (P.validate_existing_state_read_only_result ~base_path ~keeper_name));
       let operator_operation_id =
         Keeper_event_queue_operation_id.turn ~admitted_revision:a.source_incarnation
-          ~source_ref:(S.source_snapshot_ref source) in
+          ~source_ref:(Agent_core_sha256.to_hex (S.source_snapshot_ref source)) in
       let transition_id = "pending-source-terminal-ack:" ^ operator_operation_id in
       { row with transition_id; event_id = "keeper-event-queue-transition:" ^ transition_id
       ; transition = Ack_source_terminal {a with source; operator_operation_id} }

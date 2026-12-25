@@ -207,7 +207,7 @@ val same_entry : pending_selection -> pending_selection -> bool
     between the reads. Content, urgency and [admitted_revision] are not
     compared; an ACK followed by reinsertion is a different entry. *)
 
-val source_snapshot_ref : Keeper_event_queue.stimulus -> string
+val source_snapshot_ref : Keeper_event_queue.stimulus -> Agent_core_sha256.t
 (** Stable SHA-256 reference derived from the exact typed source snapshot. It
     exposes no raw payload bytes; [source_incarnation] separately identifies a
     later reinsertion of the same snapshot. *)
@@ -216,7 +216,7 @@ val disposition_reason_ref : string -> string
 (** Domain-separated digest for exact cancellation-reason replay matching. *)
 
 val resolve_pending_selection :
-  source_ref:string ->
+  source_ref:Agent_core_sha256.t ->
   source_incarnation:int64 ->
   t ->
   (pending_selection, string) result

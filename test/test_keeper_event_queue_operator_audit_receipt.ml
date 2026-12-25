@@ -142,7 +142,7 @@ let with_transfer run =
   let request = Yojson.Safe.to_string (`Assoc
     [ "schema", `String "keeper_event_queue.operator.request.v2"
     ; "action", `String "transfer"
-    ; "source_ref", `String (S.source_snapshot_ref source)
+    ; "source_ref", `String (Agent_core_sha256.to_hex (S.source_snapshot_ref source))
     ; "source_incarnation", `String (Int64.to_string transfer.source_incarnation)
     ; "operator_operation_id", `String transfer.operator_operation_id
     ; "target_keeper", `String to_keeper ]) in
@@ -171,7 +171,7 @@ let cancel_json ~operator_operation_id ~source_ref ~source_incarnation ~reason =
   Yojson.Safe.to_string (`Assoc
     [ "schema", `String "keeper_event_queue.operator.request.v2"
     ; "action", `String "cancel"; "reason", `String reason
-    ; "source_ref", `String source_ref
+    ; "source_ref", `String (Agent_core_sha256.to_hex source_ref)
     ; "source_incarnation", `String (Int64.to_string source_incarnation)
     ; "operator_operation_id", `String operator_operation_id ])
 
@@ -313,7 +313,8 @@ let operation_namespace scenario () =
   let schedule_id =
     S.schedule_cancel_operation_id ~keeper_name ~admitted_revision:source_incarnation source
   in
-  let turn_id = Printf.sprintf "turn-attempt-terminal:%Ld:%s" source_incarnation source_ref in
+  let turn_id =
+    Printf.sprintf "turn-attempt-terminal:%Ld:%s" source_incarnation (Agent_core_sha256.to_hex source_ref) in
   let request operator_operation_id =
     cancel_json ~source_ref ~source_incarnation ~operator_operation_id ~reason
   in
@@ -584,7 +585,7 @@ let compact_cancellation mutation () =
       source_ref, source_incarnation, changed, "reason_ref", `String (S.disposition_reason_ref changed)
     | `Source ->
       let changed = S.source_snapshot_ref sibling in
-      changed, source_incarnation, reason, "source_ref", `String changed
+      changed, source_incarnation, reason, "source_ref", `String (Agent_core_sha256.to_hex changed)
     | `Incarnation ->
       let changed = Int64.succ source_incarnation in
       source_ref, changed, reason, "source_incarnation", `Intlit (Int64.to_string changed)

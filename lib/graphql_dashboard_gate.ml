@@ -1284,7 +1284,7 @@ let make_fields (type ctx)
         [ Schema.field "snapshotRef"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (s : Origin.admitted_source) -> s.snapshot_ref)
+            ~resolve:(fun _ (s : Origin.admitted_source) -> Agent_core_sha256.to_hex s.snapshot_ref)
         ; Schema.field "admittedRevision"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]

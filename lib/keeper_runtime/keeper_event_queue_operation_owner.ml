@@ -33,7 +33,7 @@ let receipt ~keeper_name (row : State.transition_receipt) =
     match a.source_receipt with
     | Turn_completed ->
       completion ~keeper_name a.operator_operation_id a.source_incarnation
-        (fun () -> State.source_snapshot_ref a.source)
+        (fun () -> Agent_core_sha256.to_hex (State.source_snapshot_ref a.source))
     | Hitl_terminal _ -> intrinsic ~keeper_name a.operator_operation_id
 
 let witness ~keeper_name (w : State.projected_disposition_witness) =

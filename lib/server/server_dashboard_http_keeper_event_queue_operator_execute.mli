@@ -1,18 +1,18 @@
 type request =
   | Cancel of
-      { source_ref : string
+      { source_ref : Agent_core_sha256.t
       ; source_incarnation : int64
       ; operator_operation_id : string
       ; reason : string
       }
   | Transfer of
-      { source_ref : string
+      { source_ref : Agent_core_sha256.t
       ; source_incarnation : int64
       ; operator_operation_id : string
       ; target_keeper : string
       }
   | Reprioritize of
-      { source_ref : string
+      { source_ref : Agent_core_sha256.t
       ; source_incarnation : int64
       ; urgency : Keeper_event_queue.urgency
       }

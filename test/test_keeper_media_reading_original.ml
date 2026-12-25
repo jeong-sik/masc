@@ -90,7 +90,7 @@ let binding fixture (decl : Runtime_schema.media_reader_decl) =
 
 let context () =
   let admitted = strings (Keeper_approval_origin.admitted_source
-      ~snapshot_ref:(Store.digest "fixture intake") ~admitted_revision:3L ~board_post_id:None) in
+      ~snapshot_ref:(Agent_core_sha256.digest_string "fixture intake") ~admitted_revision:3L ~board_post_id:None) in
   let origin = strings (Keeper_approval_origin.admitted_sources ~sources:[admitted]
       ~turn_ref:(Ids.Turn_ref.make ~trace_id:"media-fixture" ~absolute_turn:7)) in
   { Keeper_gate.turn_id=Some 7; origin; snapshot=`Assoc ["captured", `List [`String "first"; `Int 2]] }

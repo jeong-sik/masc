@@ -24,19 +24,19 @@ let route path =
 
 type request = Execute.request =
   | Cancel of
-      { source_ref : string
+      { source_ref : Agent_core_sha256.t
       ; source_incarnation : int64
       ; operator_operation_id : string
       ; reason : string
       }
   | Transfer of
-      { source_ref : string
+      { source_ref : Agent_core_sha256.t
       ; source_incarnation : int64
       ; operator_operation_id : string
       ; target_keeper : string
       }
   | Reprioritize of
-      { source_ref : string
+      { source_ref : Agent_core_sha256.t
       ; source_incarnation : int64
       ; urgency : Keeper_event_queue.urgency
       }
@@ -65,9 +65,9 @@ let source_incarnation fields =
 
 let source_ref fields =
   let* value = string_field "source_ref" fields in
-  if String_util.is_lowercase_sha256_hex value
-  then Ok value
-  else Error "source_ref must be exactly 64 lowercase hexadecimal characters"
+  Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+    "source_ref must be exactly 64 lowercase hexadecimal characters")
+    (Agent_core_sha256.of_hex value)
 ;;
 
 let operator_operation_id fields =
@@ -258,7 +258,7 @@ let handle_post state ~actor request reqd ~keeper_name body =
               (`Assoc
                 (([ "keeper_name", `String keeper_name
                   ; "action", `String action
-                  ; "source_ref", `String source_ref
+                  ; "source_ref", `String (Agent_core_sha256.to_hex source_ref)
                   ; ( "source_incarnation"
                     , `String (Int64.to_string source_incarnation) )
                   ]

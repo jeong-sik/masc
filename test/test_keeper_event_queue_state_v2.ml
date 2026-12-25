@@ -367,7 +367,7 @@ let test_compact_terminal kind () =
       match source_receipt with
       | State.Turn_completed ->
         Keeper_event_queue_operation_id.turn ~admitted_revision:source_incarnation
-          ~source_ref:(State.source_snapshot_ref source)
+          ~source_ref:(Agent_core_sha256.to_hex (State.source_snapshot_ref source))
       | Hitl_terminal _ -> id
     in
     let source_terminal : State.accepted_source_terminal =
@@ -1103,7 +1103,7 @@ let test_board_source_keeps_its_wire_bytes_and_fingerprint () =
        Alcotest.(check string)
          (label ^ " keeps its fingerprint")
          fingerprint
-         (State.source_snapshot_ref source))
+         (Agent_core_sha256.to_hex (State.source_snapshot_ref source)))
     [ ( "post with a discoverable audience"
       , {|{"post_id":"pinned-post","urgency":"normal","arrived_at_unix":1.0,"payload":{"kind":"board_signal","board_kind":"post_created","author":"alice","title":"title","content":"body","hearth":null,"updated_at_unix":null,"audience":{"kind":"discoverable"}}}|}
       , "6847cfec43d5d725d59c8d02dae2e9d765d0c4a3d9d7b687b7cc5cdf1ac9591e" )

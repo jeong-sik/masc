@@ -1301,7 +1301,7 @@
 (test
  (name test_keeper_event_queue_cancellation)
  (modules test_keeper_event_queue_cancellation)
- (libraries alcotest masc masc.keeper_runtime masc.masc_core
+ (libraries alcotest masc masc.agent_core.digest masc.keeper_runtime masc.masc_core
   masc.fs_compat masc.masc_eio_context eio eio_main unix yojson))
 
 (test

@@ -122,7 +122,7 @@ let with_slack_registration channel registration =
   | Slack route ->
     (* The admission reference is a canonical lowercase SHA-256 value.
        This layer checks their representation only. *)
-    if not (String_util.is_lowercase_sha256_hex registration)
+    if Result.is_error (Agent_core_sha256.of_hex registration)
     then Error "continuation_channel: invalid Slack registration"
     else
       (match route.registration with

@@ -26,7 +26,7 @@ let fingerprint (source : Q.stimulus) =
   (* Arrival time and urgency are queue observations. A previous release
      issued Immediate approvals. Preserve the original queue row on replay. *)
   let normalized = {source with urgency = Q.Low; arrived_at = 0.} in
-  let payload = State.source_snapshot_ref normalized in
+  let payload = Agent_core_sha256.to_hex (State.source_snapshot_ref normalized) in
   if Float.is_finite source.arrived_at then payload
   else
     (* Displacing an invalid legacy completion must keep that post in
@@ -107,7 +107,7 @@ let return_path ~owner ~directory post_id =
 
 let return_signature ~owner ~arrival (transfer : State.accepted_transfer) =
   digest [ "masc.keeper.task-verdict.return.v1"; key owner transfer.source.post_id
-         ; Int64.to_string arrival; State.source_snapshot_ref transfer.source
+         ; Int64.to_string arrival; Agent_core_sha256.to_hex (State.source_snapshot_ref transfer.source)
          ; transfer.from_keeper; transfer.operator_operation_id
          ; Int64.to_string transfer.source_incarnation
          ; Keeper_id.Trace_id.to_string transfer.target_trace_id ] ^ "\n"
@@ -151,8 +151,9 @@ let inspect source_kind (source : Q.stimulus) state =
       let exact = target && Float.is_finite witness.source_arrived_at
           && source_kind = witness.source_kind
           && String.equal witness.source_ref
-               (State.source_snapshot_ref {source with urgency = witness.urgency;
-                                                       arrived_at = witness.source_arrived_at}) in
+               (Agent_core_sha256.to_hex
+                  (State.source_snapshot_ref {source with urgency = witness.urgency;
+                                                          arrived_at = witness.source_arrived_at})) in
       let earlier revision = match witness.kind with
         | Projected_transfer _ -> Int64.compare witness.source_incarnation revision < 0
         | Projected_cancel _ | Projected_turn_completed

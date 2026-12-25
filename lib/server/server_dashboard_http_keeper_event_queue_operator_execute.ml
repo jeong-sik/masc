@@ -2,19 +2,19 @@ open Result.Syntax
 
 type request =
   | Cancel of
-      { source_ref : string
+      { source_ref : Agent_core_sha256.t
       ; source_incarnation : int64
       ; operator_operation_id : string
       ; reason : string
       }
   | Transfer of
-      { source_ref : string
+      { source_ref : Agent_core_sha256.t
       ; source_incarnation : int64
       ; operator_operation_id : string
       ; target_keeper : string
       }
   | Reprioritize of
-      { source_ref : string
+      { source_ref : Agent_core_sha256.t
       ; source_incarnation : int64
       ; urgency : Keeper_event_queue.urgency
       }
@@ -198,7 +198,7 @@ let prior_transfer_for_request
      | Keeper_event_queue_state.Transfer_accepted transfer
        when Keeper_event_queue_time.finite transfer.source
             && Int64.equal transfer.source_incarnation source_incarnation
-            && String.equal
+            && Agent_core_sha256.equal
                  (Keeper_event_queue_state.source_snapshot_ref
                     transfer.source)
                  source_ref
@@ -216,7 +216,7 @@ let prior_transfer_for_request
      | Keeper_event_queue_state.Projected_transfer
          { from_keeper; to_keeper; _ }
        when Int64.equal witness.source_incarnation source_incarnation
-            && String.equal witness.source_ref source_ref
+            && String.equal witness.source_ref (Agent_core_sha256.to_hex source_ref)
             && String.equal from_keeper keeper_name
             && String.equal to_keeper target_keeper ->
        Ok (Some (Transfer_projected witness))

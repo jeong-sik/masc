@@ -14,7 +14,7 @@ let direct_origin id turn =
   Origin.direct_operation ~operation_id ~turn_ref:(origin_turn turn)
 
 let admitted_origin hash revision post turn =
-  let source = match Origin.admitted_source ~snapshot_ref:(String.make 64 hash)
+  let source = match Origin.admitted_source ~snapshot_ref:(Agent_core_sha256.digest_string hash)
       ~admitted_revision:revision ~board_post_id:post with
     | Ok source -> source | Error reason -> fail reason in
   match Origin.admitted_sources ~sources:[source] ~turn_ref:(origin_turn turn) with
@@ -26,33 +26,45 @@ let test_origin_identity_ignores_physical_turns () =
   check bool "same operation across turns" true (Origin.same_logical_source a resumed);
   check bool "distinct operations on one surface" false
     (Origin.same_logical_source a (direct_origin "operation-b" 1));
-  let board = admitted_origin 'a' 1L (Some "post-a") 1 in
+  let board = admitted_origin "a" 1L (Some "post-a") 1 in
   check bool "same admitted Board request across turns" true
-    (Origin.same_logical_source board (admitted_origin 'a' 1L (Some "post-a") 2));
+    (Origin.same_logical_source board (admitted_origin "a" 1L (Some "post-a") 2));
   check bool "distinct admitted Board requests" false
-    (Origin.same_logical_source board (admitted_origin 'b' 1L (Some "post-b") 1));
+    (Origin.same_logical_source board (admitted_origin "b" 1L (Some "post-b") 1));
   check bool "readmission revision is a different intent" false
-    (Origin.same_logical_source board (admitted_origin 'a' 2L (Some "post-a") 1));
+    (Origin.same_logical_source board (admitted_origin "a" 2L (Some "post-a") 1));
   check bool "explicit absence is not an admitted operation" false
     (Origin.same_logical_source Origin.unavailable a)
 ;;
 
 let test_origin_source_sets_are_canonical () =
-  let source hash = match Origin.admitted_source ~snapshot_ref:(String.make 64 hash)
+  let source text = match Origin.admitted_source ~snapshot_ref:(Agent_core_sha256.digest_string text)
       ~admitted_revision:0L ~board_post_id:None with
     | Ok source -> source | Error reason -> fail reason in
-  let a, b = source 'a', source 'b' in
+  let a, b = source "a", source "b" in
   let make sources = match Origin.admitted_sources ~sources ~turn_ref:(origin_turn 1) with
     | Ok value -> value | Error reason -> fail reason in
   check yojson "source order has no identity effect"
     (Origin.to_yojson (make [a;b])) (Origin.to_yojson (make [b;a]));
   List.iter (fun sources -> match Origin.admitted_sources ~sources ~turn_ref:(origin_turn 1) with
     | Error _ -> () | Ok _ -> fail "invalid source set accepted") [ []; [a;a] ];
-  List.iter (fun (snapshot_ref, admitted_revision, board_post_id) ->
-    match Origin.admitted_source ~snapshot_ref ~admitted_revision ~board_post_id with
+  List.iter (fun (admitted_revision, board_post_id) ->
+    match Origin.admitted_source ~snapshot_ref:(Agent_core_sha256.digest_string "a")
+        ~admitted_revision ~board_post_id with
     | Error _ -> () | Ok _ -> fail "invalid admitted source accepted")
-    [ "invented", 0L, None; String.make 64 'a', -1L, None
-    ; String.make 64 'a', 0L, Some " post-a"; String.make 64 'G', 0L, None ]
+    [ -1L, None; 0L, Some " post-a" ];
+  let written = Origin.to_yojson (make [a]) in
+  let rec with_snapshot_ref text = function
+    | `Assoc fields ->
+      `Assoc (List.map (fun (key, value) ->
+        key, if String.equal key "snapshot_ref" then `String text else with_snapshot_ref text value) fields)
+    | `List values -> `List (List.map (with_snapshot_ref text) values)
+    | other -> other
+  in
+  List.iter (fun text ->
+    check bool "a stored source reference must be a digest" true
+      (Result.is_error (Origin.of_yojson (with_snapshot_ref text written))))
+    [ "invented"; String.make 64 'G' ]
 ;;
 
 let test_origin_json_is_closed_and_retains_original_witness () =
@@ -60,12 +72,12 @@ let test_origin_json_is_closed_and_retains_original_witness () =
     match Origin.of_yojson (Origin.to_yojson value) with
     | Ok actual -> check yojson "origin round trip" (Origin.to_yojson value) (Origin.to_yojson actual)
     | Error reason -> fail reason)
-    [ Origin.unavailable; direct_origin "operation-a" 1; admitted_origin 'a' 1L (Some "post-a") 1 ];
+    [ Origin.unavailable; direct_origin "operation-a" 1; admitted_origin "a" 1L (Some "post-a") 1 ];
   let replace key value = function
     | `Assoc fields -> `Assoc ((key,value) :: List.remove_assoc key fields)
     | _ -> fail "expected object" in
   let direct = Origin.to_yojson (direct_origin "operation-a" 1) in
-  let board = Origin.to_yojson (admitted_origin 'a' 1L (Some "post-a") 1) in
+  let board = Origin.to_yojson (admitted_origin "a" 1L (Some "post-a") 1) in
   let source = Yojson.Safe.Util.member "source" board in
   let item = match Yojson.Safe.Util.member "sources" source with
     | `List [item] -> item | _ -> fail "expected exact source" in

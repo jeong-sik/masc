@@ -47,7 +47,8 @@ let fingerprint (source : Q.stimulus) (attention : Q.board_attention) =
       { signal with audience; updated_at = Option.map zero signal.updated_at } in
   let normalized = State.source_snapshot_ref
       { source with urgency = Q.Normal; arrived_at = 0.;
-                    payload = Q.Board_attention { attention with signal } } in
+                    payload = Q.Board_attention { attention with signal } }
+    |> Agent_core_sha256.to_hex in
   if Keeper_event_queue_time.finite source then normalized
   else digest [ "masc.keeper.board-admission.invalid-clock.v1"; normalized ]
 

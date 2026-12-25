@@ -17,7 +17,7 @@ let write_file path contents =
     (fun () -> output_string channel contents)
 ;;
 
-let row ?(source_ref = String.make 64 'a') ?(source_incarnation = 1L)
+let row ?(source_ref = Agent_core_sha256.digest_string "first") ?(source_incarnation = 1L)
       ~keeper ~source ~since () : Bulk.row =
   { keeper_name = keeper; source_ref; source_incarnation; source_label = source
   ; source_arrived_at = since -. 100.0; first_admitted_at = Some since }
@@ -25,7 +25,7 @@ let row ?(source_ref = String.make 64 'a') ?(source_incarnation = 1L)
 
 let rows () =
   [ row ~keeper:"alpha" ~source:"board_signal" ~since:100.0 ()
-  ; row ~source_ref:(String.make 64 'b') ~keeper:"alpha" ~source:"schedule_due" ~since:90.0 ()
+  ; row ~source_ref:(Agent_core_sha256.digest_string "second") ~keeper:"alpha" ~source:"schedule_due" ~since:90.0 ()
   ; row ~keeper:"beta" ~source:"board_signal" ~since:80.0 () ]
 ;;
 
@@ -85,7 +85,8 @@ let test_selection_does_not_expand () =
   let original = List.hd (rows ()) in
   let selected = require_ok (Bulk.select_rows no_filter [ selection original ] (rows ())) in
   check int "only the previewed row" 1 (List.length selected);
-  check string "same source" original.source_ref (List.hd selected).source_ref;
+  check bool "same source" true
+    (Agent_core_sha256.equal original.source_ref (List.hd selected).source_ref);
   Bulk.select_rows { keepers = Some [ "beta" ]; sources = None }
     [ selection original ] (rows ()) |> require_error;
   let advanced = { original with Bulk.source_incarnation = 2L } in

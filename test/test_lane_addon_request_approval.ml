@@ -12,7 +12,8 @@ let channel = get (Channel.dashboard ~thread_id:"original-thread")
 let input = `Assoc ["count", `Float 1.; "source", `String "original-source"]
 
 let origin turn =
-  let source = get (Keeper_approval_origin.admitted_source ~snapshot_ref:digest_a
+  let source = get (Keeper_approval_origin.admitted_source
+      ~snapshot_ref:(Agent_core_sha256.digest_string "admitted source")
       ~admitted_revision:3L ~board_post_id:None) in
   get (Keeper_approval_origin.admitted_sources ~sources:[source]
     ~turn_ref:(Ids.Turn_ref.make ~trace_id:"approval-codec" ~absolute_turn:turn))
@@ -136,7 +137,8 @@ let test_strict_exact_codec () =
   List.iter (fun (label,value) -> rejects label (Fingerprint.exact_request_of_json value)) malformed
 
 let test_public_origin_constructor_must_be_restorable () =
-  let source = get (Keeper_approval_origin.admitted_source ~snapshot_ref:digest_a
+  let source = get (Keeper_approval_origin.admitted_source
+      ~snapshot_ref:(Agent_core_sha256.digest_string "admitted source")
       ~admitted_revision:3L ~board_post_id:None) in
   let unrestorable_origin = get (Keeper_approval_origin.admitted_sources ~sources:[source]
     ~turn_ref:(Ids.Turn_ref.make ~trace_id:"" ~absolute_turn:1)) in

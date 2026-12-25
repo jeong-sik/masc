@@ -18,7 +18,7 @@ type filter =
 
 type selection =
   { keeper_name : string
-  ; source_ref : string
+  ; source_ref : Agent_core_sha256.t
   ; source_incarnation : int64
   }
 
@@ -28,7 +28,7 @@ type request =
 
 type row =
   { keeper_name : string
-  ; source_ref : string
+  ; source_ref : Agent_core_sha256.t
   ; source_incarnation : int64
   ; source_label : string
   ; source_arrived_at : float
@@ -96,6 +96,11 @@ let parse_selection value : (selection, string) result =
   in
   let* keeper_name = string_field "keeper_name" fields in
   let* source_ref = string_field "source_ref" fields in
+  let* source_ref =
+    Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+      "source_ref must be exactly 64 lowercase hexadecimal characters")
+      (Agent_core_sha256.of_hex source_ref)
+  in
   let* incarnation = string_field "source_incarnation" fields in
   let* source_incarnation =
     match Int64.of_string_opt incarnation with
@@ -105,13 +110,11 @@ let parse_selection value : (selection, string) result =
   in
   if not (Keeper_config.validate_name keeper_name)
   then Error "invalid keeper_name"
-  else if not (String_util.is_lowercase_sha256_hex source_ref)
-  then Error "source_ref must be exactly 64 lowercase hexadecimal characters"
   else Ok { keeper_name; source_ref; source_incarnation }
 ;;
 
 module Selection_map = Map.Make (struct
-    type t = string * string * int64
+    type t = string * Agent_core_sha256.t * int64
     let compare = Stdlib.compare
   end)
 
@@ -264,7 +267,7 @@ let row_json (row : row) =
   `Assoc
     [ "keeper_name", `String row.keeper_name
     ; "source", `String row.source_label
-    ; "source_ref", `String row.source_ref
+    ; "source_ref", `String (Agent_core_sha256.to_hex row.source_ref)
     ; "source_incarnation", `String (Int64.to_string row.source_incarnation)
     ; "state", `String "pending"
     ; "source_arrived_at", `Float row.source_arrived_at
@@ -301,7 +304,8 @@ let write_backup ~base_path ~operation_id backup =
 
 let cancel_row ~config ~operation_id ~reason (row : row) =
   let operator_operation_id =
-    Printf.sprintf "bulk:%s:%s:%s:%s" operation_id row.keeper_name row.source_ref
+    Printf.sprintf "bulk:%s:%s:%s:%s" operation_id row.keeper_name
+      (Agent_core_sha256.to_hex row.source_ref)
       (Int64.to_string row.source_incarnation)
   in
   match Execute.run ~config ~keeper_name:row.keeper_name

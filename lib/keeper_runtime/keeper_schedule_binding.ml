@@ -23,7 +23,8 @@ let address ~base_path ~keeper_name (transfer : State.accepted_transfer) =
     let key = digest
       [ "masc.keeper.schedule.receive.v1"; name; transfer.from_keeper
       ; transfer.operator_operation_id; Keeper_id.Trace_id.to_string transfer.target_trace_id
-      ; Int64.to_string transfer.source_incarnation; State.source_snapshot_ref transfer.source ]
+      ; Int64.to_string transfer.source_incarnation
+      ; Agent_core_sha256.to_hex (State.source_snapshot_ref transfer.source) ]
     in
     let directory = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path:root) name in
     let path = Filename.concat directory ("schedule-receive-" ^ key ^ ".stamp") in

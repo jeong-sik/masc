@@ -340,7 +340,7 @@ let projected_kind_of_yojson json =
   | "cancel" ->
     let* () = Json_decode_fields.object_members ~context ~required:[ "kind"; "reason_ref" ] fields in
     let* reason_ref = string_field ~context "reason_ref" fields in
-    if not (String_util.is_lowercase_sha256_hex reason_ref)
+    if Result.is_error (Agent_core_sha256.of_hex reason_ref)
     then Error "projected cancellation reason_ref must be lowercase sha256"
     else Ok (Projected_cancel { reason_ref })
   | "transfer" ->
@@ -462,7 +462,8 @@ let witness_of_yojson json =
   then Error "projected disposition operation id must not be empty"
   else if String.trim post_id = ""
   then Error "projected disposition post id must not be empty"
-  else if not (String_util.is_lowercase_sha256_hex transition_ref && String_util.is_lowercase_sha256_hex source_ref)
+  else if Result.is_error (Agent_core_sha256.of_hex transition_ref)
+          || Result.is_error (Agent_core_sha256.of_hex source_ref)
   then Error "projected disposition references must be lowercase sha256"
   else if not (String.equal transition_id expected_transition_id)
   then Error "projected disposition transition id mismatch"

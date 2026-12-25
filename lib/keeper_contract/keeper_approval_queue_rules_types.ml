@@ -728,7 +728,7 @@ let exact_attempt_quarantine_cause_of_string = function
          cause)
 ;;
 
-let is_lowercase_sha256 = String_util.is_lowercase_sha256_hex
+let is_lowercase_sha256 text = Result.is_ok (Agent_core_sha256.of_hex text)
 
 let exact_attempt_state_of_yojson_with_error json =
   match json with

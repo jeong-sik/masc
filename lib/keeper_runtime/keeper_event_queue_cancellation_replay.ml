@@ -4,7 +4,11 @@ module Law = Keeper_compact_cancellation_laws
 type t = (string, int64) Law.request
 
 let request ~operator_operation_id ~source_ref ~source_incarnation ~reason : t =
-  { operation = operator_operation_id; source = source_ref; incarnation = source_incarnation; reason }
+  { operation = operator_operation_id
+  ; source = Agent_core_sha256.to_hex source_ref
+  ; incarnation = source_incarnation
+  ; reason
+  }
 
 let current candidate (recorded : State.accepted_cancellation) =
   let original =

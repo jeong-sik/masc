@@ -90,7 +90,8 @@ let restore_slack_source config ~keeper_name ~operator_operation_id ~source_inca
       if not (Int64.equal witness.source_incarnation source_incarnation
               && String.equal witness.post_id source.post_id)
       then Error Source_conflict
-      else if String.equal witness.source_ref (Queue_state.source_snapshot_ref source)
+      else if String.equal witness.source_ref
+          (Agent_core_sha256.to_hex (Queue_state.source_snapshot_ref source))
       then Ok source
       else
         let* projected =

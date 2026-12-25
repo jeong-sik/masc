@@ -381,6 +381,9 @@ let every_cause =
   ; Krf.Provider_quota_exhausted
       { provider = Some "claude_code"; retry_after = Some 120.0; detail = "quota spent" }
   ; Krf.Provider_quota_exhausted { provider = None; retry_after = None; detail = "out of quota" }
+  ; Krf.Provider_payment_required
+      { provider = Some "claude_code"; retry_after = Some 120.0; detail = "plan ended" }
+  ; Krf.Provider_payment_required { provider = None; retry_after = None; detail = "unpaid" }
   ; Krf.Provider_spawn_refused { provider = "codex_app_server"; detail = "executable not found" }
   ; Krf.Provider_timeout
       { provider = Some "claude_code"; phase = Some "response_idle"; detail = "timed out" }
@@ -528,6 +531,27 @@ let test_split_failure_kinds_stay_distinct () =
              ; detail = "spent"
              })))
       .Krf.cause;
+  let unpaid provider detail =
+    Krf.Provider_payment_required { provider; retry_after = None; detail }
+  in
+  List.iter
+    (fun (label, expected, error) ->
+       Alcotest.(check bool) label true ((Krf.of_core_error error).Krf.cause = expected))
+    [ ( "an unpaid account is a payment, not a spent limit"
+      , unpaid (Some "claude_code") "plan ended"
+      , Agent_core.Error.Provider
+          (Llm_provider.Error.HardQuota
+             { provider = "claude_code"
+             ; refusal = Llm_provider.Retry.Unpaid
+             ; retry_after = None
+             ; detail = "plan ended"
+             }) )
+    ; ( "an HTTP 402 is a payment, not a spent limit"
+      , unpaid None "no balance"
+      , Agent_core.Error.Api
+          (Llm_provider.Retry.PaymentRequired
+             { status = 402; retry_after = None; message = "no balance" }) )
+    ];
   check "timeout -> silent"
     Krf.Failure_kind.Silent
     (Krf.of_core_error

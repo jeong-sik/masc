@@ -76,7 +76,7 @@ let why (about : (service * account) option) : Standing.cause option -> Say.t = 
   | Some Cause_rate ->
       Say.make ~ko:"한꺼번에 너무 많이 불렀습니다" ~en:"Called too often at once"
   | Some Cause_window -> Say.make ~ko:"한도를 다 썼습니다" ~en:"Allowance used up"
-  | Some Cause_payment -> Say.make ~ko:"결제를 확인하세요" ~en:"Check the payment"
+  | Some Cause_payment -> Say.make ~ko:"구독과 결제를 확인하세요" ~en:"Check the subscription and payment"
   | Some Cause_credential -> (
       match credential_of about with
       | Some New_key -> Say.make ~ko:"키를 바꾸세요" ~en:"Replace its key"

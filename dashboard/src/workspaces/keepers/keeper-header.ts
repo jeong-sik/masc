@@ -126,6 +126,7 @@ function LastProviderRequest({ keeper }: { readonly keeper: KeeperRosterItem }) 
 function providerFailureLabel(kind: string): string | null {
   switch (kind) {
     case 'provider_quota_exhausted': return '제공자 사용 한도 초과'
+    case 'provider_payment_required': return '구독이나 결제 문제로 거절됨'
     case 'provider_rate_limited': return '제공자 요청 빈도 제한'
     case 'provider_timeout': return '제공자 응답 시간 초과'
     case 'provider_connect_failed': return '제공자 연결 실패'

@@ -67,7 +67,8 @@ let of_request ({ cause } : Keeper_request_failure.t) =
     | Turn_continuation_unpersisted _ -> Interrupted, Uncertain
     | No_visible_reply _ -> No_answer, No_evidence
     | Account_refused _ | Provider_auth_required _ | Provider_key_refused _
-    | Provider_quota_exhausted _ | Provider_spawn_refused _ | Configuration_refused _
+    | Provider_quota_exhausted _ | Provider_payment_required _ | Provider_spawn_refused _
+    | Configuration_refused _
     | Server_not_initialized | Dispatch_unavailable | Keeper_meta_unresolved _
     | Keeper_not_registered _ | Turn_resources_unavailable _ | Runtime_selection_failed _
     | User_row_unpersisted _ -> Unavailable, No_evidence

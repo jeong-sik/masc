@@ -100,7 +100,14 @@ type cause =
       ; retry_after : float option
       ; detail : string
       }
-      (** Usage quota or billing credit is exhausted. *)
+      (** A usage window, a budget or another limit is used up. *)
+  | Provider_payment_required of
+      { provider : string option
+      ; retry_after : float option
+      ; detail : string
+      }
+      (** The provider serves the account again after it is paid for, or, for
+          an official client, after its organization allows the sign-in. *)
   | Provider_spawn_refused of
       { provider : string
       ; detail : string

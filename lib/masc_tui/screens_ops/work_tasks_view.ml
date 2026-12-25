@@ -392,6 +392,66 @@ let render_task_zoomed ~sel_task ~(model : Model.t) ~cache ~(rect : Rect.t)
         (Work_dive_content.json_of_task tk)
   | Some _ | None -> ()
 
+(* The label, the text and the ink of one row above the description. *)
+let task_fact_text ~(theme : Theme.t) ~(model : Model.t) (tk : Wire_tasks.task)
+    (fact : Task_detail_layout.fact) =
+  let say = Ops_common.say model in
+  match fact with
+  | Started ->
+      let started_at =
+        Option.value
+          (Ops_common.task_started_at_opt tk.status)
+          ~default:(Glyph.to_utf8 Glyph.Missing_absent)
+      in
+      ( say ~ko:"시작 시각" ~en:"Started"
+      , started_at
+      , theme.text_muted
+      , Some Attr.italic )
+  | Goal_link -> (
+      let key = say ~ko:"목표 연결" ~en:"Goal Link" in
+      match tk.goal_link with
+      | Wire_tasks.Linked goal_id ->
+          (key, Glyph.to_utf8 Glyph.Check_mark ^ " " ^ goal_id, theme.status_ok, None)
+      | Wire_tasks.Unlinked ->
+          ( key
+          , Glyph.to_utf8 Glyph.Warning_triangle ^ " "
+            ^ say ~ko:"미연결 (1회 연결 가능)" ~en:"Unlinked (assignable once)"
+          , theme.status_attention
+          , None ))
+  | Awaiting_verification { verification_id; submitted_at } ->
+      ( say ~ko:"검증 ID" ~en:"Verify ID"
+      , verification_id ^ " · " ^ submitted_at
+      , theme.status_attention
+      , None )
+  | Completed { completed_at; notes } ->
+      ( say ~ko:"완료 시각" ~en:"Completed"
+      , completed_at ^ Option.fold ~none:"" ~some:(( ^ ) " · ") notes
+      , theme.text_muted
+      , Some Attr.italic )
+  | Evidence { request; notice } ->
+      let evidence =
+        Option.map
+          (fun (request : Wire_verification.verification_request) ->
+            match request.submitted_evidence with
+            | Wire_verification.Submitted [] ->
+                ( say ~ko:"제출된 증거 없음" ~en:"No evidence submitted"
+                , theme.status_active )
+            | Submitted lines -> (String.concat ", " lines, theme.status_active)
+            | Submission_gap gap ->
+                ( Work_store.submission_gap_text ~lang:model.lang gap
+                , theme.status_attention ))
+          request
+      in
+      let value, ink =
+        match Option.map (Say.resolve model.lang) notice, evidence with
+        | None, Some evidence -> evidence
+        | Some notice, Some (text, _) ->
+            (notice ^ Typography.sep_dot ^ text, theme.status_attention)
+        | Some notice, None -> (notice, theme.status_attention)
+        | None, None -> ("", theme.text_muted)
+      in
+      (say ~ko:"검증 증거" ~en:"Evidence", value, ink, None)
+
 let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
   if Rect.is_empty rect then ()
   else
@@ -457,7 +517,10 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
           ^ Int.to_string backlog.Wire_planning.done_total
       | Some _ | None -> Int.to_string done_n
     in
-    let pill_rect, body_rect = Rect.split_v rect ~top_h:1 in
+    let { chips = pill_rect; list = tasks_rect; detail = detail_rect } :
+        Work_panes.tasks =
+      Work_panes.tasks ~bp rect model
+    in
     let status = model.work.task_status_filter in
     let is_status f = Work_store.equal_task_status_filter status f in
     let pills =
@@ -578,26 +641,8 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                summary)
       | None -> ()
     end;
-    if Rect.is_empty body_rect then ()
+    if Rect.is_empty tasks_rect then ()
     else
-      let tasks_rect, detail_rect =
-        if body_rect.w >= 96 then
-          let ratio =
-            Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w
-              ~base:0.54 model
-          in
-          match
-            Layout.split_h_bp bp body_rect [ Layout.Ratio ratio; Layout.Flex 1 ]
-          with
-          | [ tl; tr ] -> (tl, tr)
-          | _ -> (body_rect, Rect.empty)
-        else
-          match
-            Layout.split_v_bp bp body_rect [ Layout.Ratio 0.52; Layout.Flex 1 ]
-          with
-          | [ t; b ] -> (t, b)
-          | _ -> (body_rect, Rect.empty)
-      in
       (* 1. Tasks Table *)
       let t_spec : Card.spec =
         {
@@ -808,142 +853,43 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                 (Json_tree.draw grid ~rect:content ~theme
                    ~scroll:model.nav.json_scroll_offset lines)
           | Some tk ->
-              let y = ref d_inner.y in
-              let bot = Rect.bottom d_inner in
-              if d_inner.h >= 7 then begin
+              let layout =
+                Task_detail_layout.of_task ~bp d_inner model.work tk
+              in
+              if not (Rect.is_empty layout.title) then begin
                 let who_sub =
                   match Ops_common.task_assignee_opt tk.status with
                   | Some a -> Printf.sprintf "%s · @%s" tk.id a
                   | None -> tk.id
                 in
                 Card.draw_section_band ~pad_x grid
-                  ~rect:(Rect.make ~x:d_inner.x ~y:!y ~w:d_inner.w ~h:2)
+                  ~rect:{ d_inner with h = layout.title.h }
                   ~theme ~left_title:tk.title
                   ~right_meta:(Printf.sprintf "P%d" tk.priority)
-                  ~subtitle:who_sub ();
-                y := !y + 2 + (if d_inner.h >= 12 then 1 else 0)
+                  ~subtitle:who_sub ()
               end;
-              let started_str =
-                match Ops_common.task_started_at_opt tk.status with
-                | Some s -> s
-                | None -> Glyph.to_utf8 Glyph.Missing_absent
-              in
-              if !y < bot then begin
-                Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme
-                  ~bg:card_bg ~label_w:12
-                  ~key:(Ops_common.say model ~ko:"시작 시각" ~en:"Started")
-                  ~value:started_str
-                  ~val_fg:theme.text_muted ~val_attrs:Attr.italic ();
-                incr y
-              end;
-              if !y < bot then begin
-                let gl_str, gl_fg =
-                  match tk.goal_link with
-                  | Wire_tasks.Linked gid ->
-                      (Glyph.to_utf8 Glyph.Check_mark ^ " " ^ gid, theme.status_ok)
-                  | Wire_tasks.Unlinked ->
-                      ( Glyph.to_utf8 Glyph.Warning_triangle ^ " "
-                        ^ Ops_common.say model ~ko:"미연결 (1회 연결 가능)"
-                            ~en:"Unlinked (assignable once)"
-                      , theme.status_attention )
-                in
-                Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme
-                  ~bg:card_bg ~label_w:12
-                  ~key:(Ops_common.say model ~ko:"목표 연결" ~en:"Goal Link")
-                  ~value:gl_str ~val_fg:gl_fg ();
-                incr y
-              end;
-              (match tk.status with
-              | Wire_tasks.AwaitingVerification
-                  { verification_id; submitted_at; _ }
-                when !y < bot ->
-                  Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme
-                    ~bg:card_bg ~label_w:12
-                    ~key:(Ops_common.say model ~ko:"검증 ID" ~en:"Verify ID")
-                    ~value:(Printf.sprintf "%s · %s" verification_id submitted_at)
-                    ~val_fg:theme.status_attention ();
-                  incr y
-              | Wire_tasks.Done { completed_at; notes; _ } when !y < bot ->
-                  let note_s =
-                    match notes with Some n -> " · " ^ n | None -> ""
+              List.iter
+                (fun ((row : Rect.t), fact) ->
+                  let key, value, val_fg, val_attrs =
+                    task_fact_text ~theme ~model tk fact
                   in
-                  Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme
-                    ~bg:card_bg ~label_w:12
-                    ~key:(Ops_common.say model ~ko:"완료 시각" ~en:"Completed")
-                    ~value:(completed_at ^ note_s) ~val_fg:theme.text_muted
-                    ~val_attrs:Attr.italic ();
-                  incr y
-              | Wire_tasks.Todo
-              | Wire_tasks.Claimed _
-              | Wire_tasks.InProgress _
-              | Wire_tasks.AwaitingVerification _
-              | Wire_tasks.Done _
-              | Wire_tasks.Cancelled _ ->
-                  ());
-              let matching_v = Work_store.verification_for_task ~task:tk model.work in
-              let missing_notice =
-                match Work_verification_parts.verification_notice model, matching_v with
-                | None, None ->
-                    (match tk.status with
-                    | Wire_tasks.AwaitingVerification { verification_id; _ } ->
-                        Some (Say.make ~ko:("검증 요청 미보고 · " ^ verification_id)
-                                ~en:("Verification request not reported · " ^ verification_id))
-                    | Wire_tasks.Todo | Wire_tasks.Claimed _ | Wire_tasks.InProgress _
-                    | Wire_tasks.Done _ | Wire_tasks.Cancelled _ -> None)
-                | notice, _ -> notice
-              in
-              (match (matching_v, missing_notice) with
-              | Some v, notice_opt when !y < bot ->
-                  let ev_str, ev_color =
-                    match v.submitted_evidence with
-                    | Wire_verification.Submitted [] ->
-                        (Ops_common.say model ~ko:"제출된 증거 없음" ~en:"No evidence submitted",
-                         theme.status_active)
-                    | Submitted lines -> (String.concat ", " lines, theme.status_active)
-                    | Submission_gap gap ->
-                        (Work_store.submission_gap_text ~lang:model.lang gap,
-                         theme.status_attention)
-                  in
-                  let value, color =
-                    match notice_opt with
-                    | None -> (ev_str, ev_color)
-                    | Some notice ->
-                        ( Say.resolve model.lang notice ^ Typography.sep_dot ^ ev_str
-                        , theme.status_attention )
-                  in
-                  Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme
-                    ~bg:card_bg ~label_w:12
-                    ~key:(Ops_common.say model ~ko:"검증 증거" ~en:"Evidence")
-                    ~value ~val_fg:color ();
-                  incr y
-              | None, Some notice when !y < bot ->
-                  Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme
-                    ~bg:card_bg ~label_w:12
-                    ~key:(Ops_common.say model ~ko:"검증 증거" ~en:"Evidence")
-                    ~value:(Say.resolve model.lang notice)
-                    ~val_fg:theme.status_attention ();
-                  incr y
-              | Some _, _ | None, Some _ | None, None -> ());
-              (match tk.description with
-              | Some desc when !y < bot ->
-                  if bot - !y >= 3 then begin
+                  Ops_common.draw_kv_row grid ~rect:content ~y:row.y ~theme
+                    ~bg:card_bg ~label_w:12 ~key ~value ~val_fg ?val_attrs ())
+                layout.facts;
+              let bot = Rect.bottom d_inner in
+              let y = ref layout.below.y in
+              Option.iter
+                (fun ({ heading; body; markdown } : Task_detail_layout.description) ->
+                  if not (Rect.is_empty heading) then
                     Card.draw_hairline ~pad_x:0 ~bg:card_bg
                       ~label:(Ops_common.say model ~ko:"설명" ~en:"Description")
-                      grid ~rect:content ~y:!y ~theme;
-                    incr y
-                  end;
-                  let md_avail = Int.max 0 (bot - !y) in
-                  let md_text = Ops_common.rewrite_masc_links_for_markdown desc in
-                  let md_rect =
-                    Rect.make ~x:content.x ~y:!y ~w:content.w ~h:md_avail
-                  in
-                  let total_md =
-                    Markdown.draw grid ~rect:md_rect ~theme ~osc8:true
-                      ~scroll:model.work.detail_scroll_offset md_text
-                  in
+                      grid ~rect:content ~y:heading.y ~theme;
                   let scroll = Int.max 0 model.work.detail_scroll_offset in
-                  let remaining_below = total_md - (scroll + md_avail) in
-                  if remaining_below > 0 && md_avail >= 2 then begin
+                  let total_md =
+                    Markdown.draw grid ~rect:body ~theme ~osc8:true ~scroll markdown
+                  in
+                  let remaining_below = total_md - (scroll + body.h) in
+                  if remaining_below > 0 && body.h >= 2 then begin
                     let more_n = remaining_below + 1 in
                     let more_s =
                       Ops_common.say model
@@ -953,9 +899,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                           (Printf.sprintf "▼ %d more lines · [Enter] Full view"
                              more_n)
                     in
-                    let footer_row =
-                      Rect.make ~x:content.x ~y:(bot - 1) ~w:content.w ~h:1
-                    in
+                    let footer_row = { body with y = bot - 1; h = 1 } in
                     Cell_grid.fill_rect ~clip:content grid ~rect:footer_row
                       ~style:(Typography.whisper ~bg:card_bg theme) ();
                     ignore
@@ -965,8 +909,8 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                          more_s);
                     y := bot
                   end
-                  else y := !y + Int.min md_avail total_md
-              | Some _ | None -> ());
+                  else y := !y + Int.min body.h total_md)
+                layout.description;
               if !y + 3 <= bot then begin
                 incr y;
                 Card.draw_hairline ~pad_x:0 ~bg:card_bg
@@ -1030,7 +974,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                               ~en:"Unlinked · unattributed Candle on completion"));
                       incr y
                     end);
-                (match matching_v with
+                (match Work_store.verification_for_task ~task:tk model.work with
                 | Some v when !y < bot && v.completion_contract <> [] ->
                     List.iter
                       (fun item ->

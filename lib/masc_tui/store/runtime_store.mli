@@ -14,8 +14,9 @@ val move_selection :
   delta:int ->
   Runtime_state.t ->
   Runtime_state.t
-(** [max_detail_scroll] is where the detail beside the list ends, measured from
-    how it is drawn. Only a move that scrolls the detail asks for it. *)
+(** [max_detail_scroll] is where the pane that scrolls ends, measured from how
+    it is drawn: the detail, or a list that has no row to select. Only a move
+    that scrolls it asks for it. *)
 
 val set_filter : string -> Runtime_state.t -> Runtime_state.t
 

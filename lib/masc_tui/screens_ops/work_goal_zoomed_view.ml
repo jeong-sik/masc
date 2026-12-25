@@ -4,48 +4,12 @@ open Masc_tui_ui
 open Masc_tui_protocol
 open Masc_tui_store
 
-let stage_index_of_goal_phase = function
-  | Wire_goals.Executing -> (0, None)
-  | Wire_goals.Verifying -> (1, None)
-  | Wire_goals.Awaiting_confirmation -> (2, None)
-  | Wire_goals.Completed -> (4, None)
-  | Wire_goals.Dropped ->
-      ( 0
-      , Some
-          ( Glyph.Live_failing
-          , Theme.Status_historical
-          , Say.make ~ko:"중단됨" ~en:"Dropped" ) )
-  | Wire_goals.Paused r ->
-      let idx =
-        match r with
-        | Wire_goals.Resume_executing -> 0
-        | Wire_goals.Resume_verifying -> 1
-        | Wire_goals.Resume_awaiting_confirmation -> 2
-      in
-      ( idx
-      , Some
-          ( Glyph.Live_paused
-          , Theme.Status_historical
-          , Say.make ~ko:"보류됨" ~en:"Paused" ) )
-  | Wire_goals.Blocked r ->
-      let idx =
-        match r with
-        | Wire_goals.Resume_executing -> 0
-        | Wire_goals.Resume_verifying -> 1
-        | Wire_goals.Resume_awaiting_confirmation -> 2
-      in
-      ( idx
-      , Some
-          ( Glyph.Live_failing
-          , Theme.Status_critical
-          , Say.make ~ko:"차단됨" ~en:"Blocked" ) )
-
 let draw_goal_pipeline_stepper grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) (phase : Wire_goals.goal_phase) =
   if Rect.is_empty rect then 0
   else
     let bg = Color.of_rgb theme.surface_1 in
-    let active_idx, hold_opt = stage_index_of_goal_phase phase in
+    let active_idx, hold = Goal_detail_layout.stage_of_phase phase in
     let stages =
       [
         (0, Ops_common.say model ~ko:"진행" ~en:"Executing");
@@ -72,8 +36,8 @@ let draw_goal_pipeline_stepper grid ~(rect : Rect.t) ~(theme : Theme.t)
           if idx = active_idx then begin
             let pill_bg = Color.of_rgb theme.surface_2 in
             let g, tok =
-              match hold_opt with
-              | Some (hg, htok, _) -> (hg, htok)
+              match hold with
+              | Some { glyph; tone; label = _ } -> (glyph, tone)
               | None ->
                   let tok =
                     if idx = 2 then Theme.Status_attention
@@ -126,24 +90,24 @@ let draw_goal_pipeline_stepper grid ~(rect : Rect.t) ~(theme : Theme.t)
           end
         end)
       stages;
-    match hold_opt with
-    | Some (hg, htok, hsay) when rect.h >= 2 ->
-        Card.draw_left_rail ~bg ~tone:htok grid ~x:rect.x ~y:(rect.y + 1) ~h:1
+    match hold with
+    | Some { glyph; tone; label } when rect.h >= 2 ->
+        Card.draw_left_rail ~bg ~tone grid ~x:rect.x ~y:(rect.y + 1) ~h:1
           ~theme;
         let note =
-          Printf.sprintf "%s %s" (Glyph.to_utf8 hg)
-            (Say.resolve model.lang hsay)
+          Printf.sprintf "%s %s" (Glyph.to_utf8 glyph)
+            (Say.resolve model.lang label)
         in
         let st =
-          match htok with
+          match tone with
           | Theme.Status_critical ->
-              Typography.status ~bg ~bold:true theme htok
+              Typography.status ~bg ~bold:true theme tone
           | Theme.Status_ok
           | Theme.Status_active
           | Theme.Status_attention
           | Theme.Status_ai
           | Theme.Status_historical ->
-              Typography.status ~bg ~italic:true theme htok
+              Typography.status ~bg ~italic:true theme tone
         in
         ignore
           (Ops_common.put_line ~clip:rect grid ~x:(rect.x + 2) ~y:(rect.y + 1)

@@ -21,25 +21,7 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         Some (Int.max 0 (Int.min (n_scheds - 1) model.work.selected_index))
       else None
     in
-    let sched_rect, detail_rect =
-      if Model.is_zoomed_active model then
-        (Rect.empty, rect)
-      else if rect.w >= 96 then
-        let ratio =
-          Sidebar_layout.effective_split_ratio_for_width ~total_w:rect.w ~base:0.60 model
-        in
-        match
-          Layout.split_h_bp bp rect [ Layout.Ratio ratio; Layout.Flex 1 ]
-        with
-        | [ l; r ] -> (l, r)
-        | _ -> (rect, Rect.empty)
-      else
-        match
-          Layout.split_v_bp bp rect [ Layout.Ratio 0.58; Layout.Flex 1 ]
-        with
-        | [ t; b ] -> (t, b)
-        | _ -> (rect, Rect.empty)
-    in
+    let sched_rect, detail_rect = Work_panes.schedules ~bp rect model in
     let say = Ops_common.say model in
     let scope =
       Option.value model.work.schedule_query.keeper

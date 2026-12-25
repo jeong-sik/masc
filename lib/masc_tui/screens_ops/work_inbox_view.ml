@@ -130,11 +130,7 @@ let draw_inbox_queue_status ~(model : Model.t) ~banner_rect
 let render_inbox_empty ~(model : Model.t) ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~queue_status grid =
   let bp = Ops_common.layout_bp model in
-  let banner_rect, split_rect =
-    match Layout.split_v_bp bp rect [ Layout.Fixed 1; Layout.Flex 1 ] with
-    | [ t; b ] -> (t, b)
-    | _ -> Rect.split_v rect ~top_h:1
-  in
+  let banner_rect, split_rect = Work_panes.inbox_empty ~bp rect in
   let status =
     Option.value queue_status
       ~default:
@@ -239,46 +235,6 @@ let render_inbox_empty ~(model : Model.t) ~cache ~(rect : Rect.t)
                        ~en:"No operator decisions recorded in this TUI session.")))
       end
       else
-        let cols : Table.column list =
-          [
-            {
-              id = "time";
-              header = Say.make ~ko:"시각" ~en:"Time";
-              priority = 1;
-              min_width = 6;
-              max_width = Some 8;
-              weight = 1;
-              align = Table.Right;
-            };
-            {
-              id = "kind";
-              header = Say.make ~ko:"결정" ~en:"Decision";
-              priority = 0;
-              min_width = 12;
-              max_width = Some 17;
-              weight = 2;
-              align = Table.Left;
-            };
-            {
-              id = "keeper";
-              header = Say.make ~ko:"Keeper" ~en:"Keeper";
-              priority = 2;
-              min_width = 10;
-              max_width = Some 18;
-              weight = 2;
-              align = Table.Left;
-            };
-            {
-              id = "summary";
-              header = Say.make ~ko:"요약" ~en:"Summary";
-              priority = 0;
-              min_width = 14;
-              max_width = None;
-              weight = 4;
-              align = Table.Left;
-            };
-          ]
-        in
         let rows =
           if session_n > 0 then
             List.map
@@ -348,7 +304,8 @@ let render_inbox_empty ~(model : Model.t) ~cache ~(rect : Rect.t)
           (Table.draw grid ~rect:a_inner ~theme ~caps:Ops_common.default_caps
              ~lang:model.lang ~focused:(Pane_focus.body_has_focus model)
              ~scroll:model.work.detail_scroll_offset
-             ~col_gap:(Layout.table_col_gap bp) ~columns:cols rows)
+             ~col_gap:(Layout.table_col_gap bp)
+             ~columns:Work_table_columns.past_decisions rows)
     end
 
 let attention_tag = function
@@ -455,21 +412,7 @@ let render_inbox_rules ~(model : Model.t) ~cache ~(rect : Rect.t)
     | Some s -> s.rules_error
     | None -> None
   in
-  let left_rect, right_rect =
-    if Model.is_zoomed_active model then
-      (Rect.empty, rect)
-    else if rect.w >= 96 then
-      let ratio =
-        Sidebar_layout.effective_split_ratio_for_width ~total_w:rect.w ~base:0.56 model
-      in
-      match Layout.split_h_bp bp rect [ Layout.Ratio ratio; Layout.Flex 1 ] with
-      | [ l; r ] -> (l, r)
-      | _ -> (rect, Rect.empty)
-    else
-      match Layout.split_v_bp bp rect [ Layout.Ratio 0.52; Layout.Flex 1 ] with
-      | [ t; b ] -> (t, b)
-      | _ -> (rect, Rect.empty)
-  in
+  let left_rect, right_rect = Work_panes.inbox_rules ~bp rect model in
   let l_spec : Card.spec =
     {
       (Card.default_spec
@@ -914,24 +857,7 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
       let selected_attn = Option.bind sel_attn (List.nth_opt filtered_attn) in
       let left_rect, right_rect =
         if Option.is_none selected_attn then (rect, Rect.empty)
-        else if Model.is_zoomed_active model then
-          (Rect.empty, rect)
-        else if rect.w >= 96 then
-          let ratio =
-            Sidebar_layout.effective_split_ratio_for_width ~total_w:rect.w ~base:0.42
-              model
-          in
-          match
-            Layout.split_h_bp bp rect [ Layout.Ratio ratio; Layout.Flex 1 ]
-          with
-          | [ l; r ] -> (l, r)
-          | _ -> (rect, Rect.empty)
-        else
-          match
-            Layout.split_v_bp bp rect [ Layout.Ratio 0.38; Layout.Flex 1 ]
-          with
-          | [ t; b ] -> (t, b)
-          | _ -> (rect, Rect.empty)
+        else Work_panes.inbox_queue ~bp rect model
       in
       let q_spec : Card.spec =
         {

@@ -8,31 +8,6 @@ let work_read_notice (model : Model.t) ~label read =
   Ops_common.observed_read_notice ~lang:model.lang read
   |> Option.map (fun notice -> label ^ " " ^ notice)
 
-let criterion_badge_text ~lang = function
-  | Wire_goals.Criterion_valid ->
-      ( Glyph.to_utf8 Glyph.Check_mark ^ " "
-        ^ Say.resolve lang
-            (Say.make ~ko:"기준 검증 완료"
-               ~en:"Criterion validated")
-      , Theme.Status_ok )
-  | Wire_goals.Criterion_pending ->
-      ( Glyph.to_utf8 Glyph.Transport_reconnecting ^ " "
-        ^ Say.resolve lang
-            (Say.make ~ko:"기준 심사 대기" ~en:"Criterion review pending")
-      , Theme.Status_active )
-  | Wire_goals.Criterion_invalid reason ->
-      ( Glyph.to_utf8 Glyph.Live_failing ^ " "
-        ^ Say.resolve lang
-            (Say.make ~ko:("기준 부적합: " ^ reason) ~en:("Invalid: " ^ reason))
-      , Theme.Status_critical )
-  | Wire_goals.Criterion_unavailable reason ->
-      ( Glyph.to_utf8 Glyph.Missing_unreported ^ " "
-        ^ Say.resolve lang
-            (Say.make ~ko:("심사 불가: " ^ reason) ~en:("Unavailable: " ^ reason))
-      , Theme.Status_attention )
-
-(* --- Sub-Tab 1: Pipeline (Adaptive Goals + Linked Tasks & Verifications + Rich Goal Inspector) --- *)
-
 let render_linked_tasks_card ?precomputed_linked ?precomputed_verifs grid
     ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) ~cache ~sel_goal
     ~unlinked_n ~total_tasks ~link_warnings =
@@ -502,71 +477,16 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
     if zoomed then
       Work_goal_zoomed_view.render_goal_zoomed ~sel_goal ~model ~cache ~rect ~theme grid
     else
-    let left_rect, right_rect =
-      if rect.w >= 96 then
-        let ratio =
-          Sidebar_layout.effective_split_ratio_for_width ~total_w:rect.w ~base:0.46 model
-        in
-        match
-          Layout.split_h_bp bp rect [ Layout.Ratio ratio; Layout.Flex 1 ]
-        with
-        | [ l; r ] -> (l, r)
-        | _ -> (rect, Rect.empty)
-      else
-        let top_h =
-          Int.min (Int.max 5 (rect.h / 2))
-            (Layout.adaptive_list_height ~items:n_goals ~overhead:4
-               ~min_h:5 ~max_h:10 ())
-        in
-        match Layout.split_v_bp bp rect [ Layout.Fixed top_h; Layout.Flex 1 ] with
-        | [ t; b ] -> (t, b)
-        | _ -> (rect, Rect.empty)
+    let panes = Work_panes.goals ~bp rect model in
+    let total_tasks = List.length (Work_store.tasks model.work) in
+    let unlinked_n, unattributed_n = Goal_detail_layout.link_warnings model in
+    let of_selected linked =
+      match sel_goal with
+      | None -> []
+      | Some (g : Wire_goals.goal) -> linked ~goal_id:g.id model.work
     in
-    (* Single pass over all tasks: total count, unlinked count, per-goal
-       completion counts, and selected goal's linked tasks. *)
-    let sel_goal_id = Option.map (fun (g : Wire_goals.goal) -> g.id) sel_goal in
-    let goal_task_counts : (string, int ref * int ref) Hashtbl.t =
-      Hashtbl.create 16
-    in
-    let total_tasks_r = ref 0 in
-    let unlinked_r = ref 0 in
-    let sel_linked_rev = ref [] in
-    List.iter
-      (fun (tk : Wire_tasks.task) ->
-        incr total_tasks_r;
-        match tk.goal_link with
-        | Wire_tasks.Unlinked -> incr unlinked_r
-        | Wire_tasks.Linked gid ->
-            let d = if Ops_common.task_is_done tk.status then 1 else 0 in
-            (match Hashtbl.find_opt goal_task_counts gid with
-            | Some (done_r, tot_r) ->
-                done_r := !done_r + d;
-                incr tot_r
-            | None -> Hashtbl.add goal_task_counts gid (ref d, ref 1));
-            (match sel_goal_id with
-            | Some sg when String.equal sg gid ->
-                sel_linked_rev := tk :: !sel_linked_rev
-            | Some _ | None -> ()))
-      (Work_store.tasks model.work);
-    let total_tasks = !total_tasks_r in
-    let unlinked_n = !unlinked_r in
-    let sel_linked = List.rev !sel_linked_rev in
-    let sel_related_verifs =
-      match sel_linked with
-      | [] -> []
-      | linked -> (
-          match Work_store.verifications_list model.work with
-          | [] -> []
-          | verifs ->
-              let id_tbl = Hashtbl.create (Int.max 8 (List.length linked)) in
-              List.iter
-                (fun (tk : Wire_tasks.task) -> Hashtbl.replace id_tbl tk.id ())
-                linked;
-              List.filter
-                (fun (v : Wire_verification.verification_request) ->
-                  Hashtbl.mem id_tbl v.task_id)
-                verifs)
-    in
+    let sel_linked = of_selected Work_store.goal_linked_tasks in
+    let sel_related_verifs = of_selected Work_store.goal_linked_verifications in
     let link_warnings =
       let missing_links =
         if unlinked_n > 0 then
@@ -580,51 +500,27 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         else None
       in
       let unattributed =
-        match Observed.to_option model.work.candle_ledger with
-        | Some ledger when ledger.diagnostics.unattributed_count > 0 ->
-            let cs = Int.to_string ledger.diagnostics.unattributed_count in
-            Some
-              (match model.lang with
-               | Say.Lang_ko -> "미귀속 Candle " ^ cs ^ "건"
-               | Say.Lang_en -> cs ^ " unattributed Candles")
-        | Some _ | None -> None
+        if unattributed_n > 0 then
+          let cs = Int.to_string unattributed_n in
+          Some
+            (match model.lang with
+             | Say.Lang_ko -> "미귀속 Candle " ^ cs ^ "건"
+             | Say.Lang_en -> cs ^ " unattributed Candles")
+        else None
       in
       List.filter_map Fun.id [ missing_links; unattributed ]
     in
     let done_goals =
-      let acc = ref 0 in
-      for i = 0 to n_goals - 1 do
-        match (Array.unsafe_get goals_arr i).phase with
-        | Wire_goals.Completed -> incr acc
-        | Wire_goals.Executing
-        | Wire_goals.Verifying
-        | Wire_goals.Awaiting_confirmation
-        | Wire_goals.Dropped
-        | Wire_goals.Paused _
-        | Wire_goals.Blocked _ ->
-            ()
-      done;
-      !acc
-    in
-    (* Anti-Void Adaptive Height: clamp(goal_count + 4, 6, 12) for Goals,
-       reclaiming the entire bottom-left space for Linked Tasks & Verifications! *)
-    let goals_rect, linked_card_rect =
-      if
-        Pane_layout.work_pipeline_has_linked_card model
-        && rect.w >= 96 && left_rect.h >= 14
-      then
-        let want_h =
-          Layout.adaptive_list_height ~items:n_goals ~overhead:4
-            ~min_h:6 ~max_h:12 ()
-        in
-        let clamped_h = Int.min want_h (left_rect.h - 6) in
-        match
-          Layout.split_v_bp bp left_rect
-            [ Layout.Fixed clamped_h; Layout.Flex 1 ]
-        with
-        | [ t; b ] -> (t, b)
-        | _ -> (left_rect, Rect.empty)
-      else (left_rect, Rect.empty)
+      List.length
+        (List.filter
+           (fun (g : Wire_goals.goal) ->
+             match g.phase with
+             | Wire_goals.Completed -> true
+             | Wire_goals.Executing | Wire_goals.Verifying
+             | Wire_goals.Awaiting_confirmation | Wire_goals.Dropped
+             | Wire_goals.Paused _ | Wire_goals.Blocked _ ->
+                 false)
+           goals)
     in
     let filter_badge_lbl =
       match model.work.goal_phase_filter with
@@ -678,7 +574,7 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         focused = Pane_focus.pane_focused model 0;
       }
     in
-    let l_inner = Card.draw ~cache grid ~rect:goals_rect ~theme left_spec in
+    let l_inner = Card.draw ~cache grid ~rect:panes.list ~theme left_spec in
     if not (Rect.is_empty l_inner) then begin
       if n_goals = 0 then
         Ops_common.draw_observed_empty grid ~rect:l_inner ~theme ~lang:model.lang
@@ -725,39 +621,29 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             };
           ]
         in
-        let planning_fresh =
-          match model.work.planning with
-          | Observed.Value { freshness = Observed.Fresh; _ } -> true
-          | Observed.Value { freshness = Observed.Stale; _ } | Observed.Failed _ | Observed.Loading _
-          | Observed.Unreported | Observed.Absent -> false
-        in
         let sec_fg = Color.of_rgb theme.text_secondary in
         let dash_cell = Table.text_cell "—" in
         let row_at idx =
           let g = Array.unsafe_get goals_arr idx in
           let pg, ptok, plbl = Ops_common.goal_phase_badge g.phase in
-          let done_count, total_linked =
-            match Hashtbl.find_opt goal_task_counts g.id with
-            | Some (d, tot) -> (!d, !tot)
-            | None -> (0, 0)
-          in
+          let linked = Work_store.goal_linked_tasks ~goal_id:g.id model.work in
           let progress_cell =
-            if (not planning_fresh) || total_linked = 0 then dash_cell
-            else
-              Table.Gauge
-                {
-                  ratio = Float.of_int done_count /. Float.of_int total_linked;
-                  gradient = Chart.Gradient.Efficiency;
-                  label =
-                    Some
-                      (Int.to_string done_count ^ "/"
-                      ^ Int.to_string total_linked);
-                }
+            match Work_store.linked_task_completion model.work linked with
+            | None -> dash_cell
+            | Some (done_count, total) ->
+                Table.Gauge
+                  {
+                    ratio = Float.of_int done_count /. Float.of_int total;
+                    gradient = Chart.Gradient.Efficiency;
+                    label =
+                      Some (Int.to_string done_count ^ "/" ^ Int.to_string total);
+                  }
           in
           let link_cell =
             match task_notice with
             | Some _ -> dash_cell
-            | None -> Table.text_cell ~fg:sec_fg (Int.to_string total_linked)
+            | None ->
+                Table.text_cell ~fg:sec_fg (Int.to_string (List.length linked))
           in
           {
             Table.id = g.id;
@@ -786,22 +672,15 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
              ~total_rows:n_goals row_at)
     end;
     (* Bottom-left peer card: Linked Tasks & Verifications for selected goal *)
-    if not (Rect.is_empty linked_card_rect) then
+    if not (Rect.is_empty panes.linked) then
       render_linked_tasks_card ~precomputed_linked:sel_linked
-        ~precomputed_verifs:sel_related_verifs grid ~rect:linked_card_rect ~theme
+        ~precomputed_verifs:sel_related_verifs grid ~rect:panes.linked ~theme
         ~model ~cache ~sel_goal ~unlinked_n ~total_tasks ~link_warnings;
-    let right_rect =
-      if Rect.is_empty linked_card_rect && not (Rect.is_empty right_rect) then
-        let notices =
-          Ops_common.draw_verification_read_notices grid
-            ~rect:{ right_rect with h = Int.min 3 (Int.max 1 (right_rect.h - 3)) }
-            ~theme ~lang:model.lang model.work
-        in
-        { right_rect with y = right_rect.y + notices; h = right_rect.h - notices }
-      else right_rect
-    in
+    ignore
+      (Ops_common.draw_verification_read_notices grid ~rect:panes.notices ~theme
+         ~lang:model.lang model.work);
     (* Right/Bottom: Rich Goal Detail Inspector (54% Wide/Std) *)
-    if not (Rect.is_empty right_rect) then
+    if not (Rect.is_empty panes.detail) then
       match sel_goal with
       | None ->
           let r_spec : Card.spec =
@@ -813,11 +692,11 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               with
               focused =
                 Pane_focus.detail_pane_focused
-                  ~detail_index:(if Rect.is_empty linked_card_rect then 1 else 2)
+                  ~detail_index:(if Rect.is_empty panes.linked then 1 else 2)
                   model;
             }
           in
-          let r_inner = Card.draw ~cache grid ~rect:right_rect ~theme r_spec in
+          let r_inner = Card.draw ~cache grid ~rect:panes.detail ~theme r_spec in
           Ops_common.draw_observed_empty grid ~rect:r_inner ~theme
             ~lang:model.lang goals_read
             ~empty_msg:
@@ -851,293 +730,24 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                        ~en:"[Enter/z] Zoom · [Space] JSON · [→/Tab] Scroll");
               focused =
                 Pane_focus.detail_pane_focused
-                  ~detail_index:(if Rect.is_empty linked_card_rect then 1 else 2)
+                  ~detail_index:(if Rect.is_empty panes.linked then 1 else 2)
                   model;
             }
           in
-          let r_inner = Card.draw ~cache grid ~rect:right_rect ~theme r_spec in
-          if not (Rect.is_empty r_inner) then begin
-            let bg = Color.of_rgb theme.surface_1 in
-            let pad_x = Ops_common.pad_x_for ~model r_inner in
-            let content = Card.pad_inner ~pad_x r_inner in
-            if model.infra.show_raw_json then begin
+          let r_inner = Card.draw ~cache grid ~rect:panes.detail ~theme r_spec in
+          if not (Rect.is_empty r_inner) then
+            if model.infra.show_raw_json then
               let scrubbed = Ops_common.scrub_json_secrets (Work_dive_content.json_of_goal g) in
               let lines =
                 Json_tree.flatten ~max_depth:4 ~redact_secrets:true scrubbed
               in
+              let pad_x = Ops_common.pad_x_for ~model r_inner in
               ignore
-                (Json_tree.draw grid ~rect:content ~theme
+                (Json_tree.draw grid ~rect:(Card.pad_inner ~pad_x r_inner) ~theme
                    ~scroll:model.nav.json_scroll_offset lines)
-            end
-            else begin
-            let y = ref r_inner.y in
-            let bottom = Rect.bottom r_inner in
-            let linked = sel_linked in
-            let related_verifs = sel_related_verifs in
-            let rejected_verif =
-              List.find_opt
-                (fun v -> Wire_verification.verification_outcome v = Verification_rejected)
-                related_verifs
-            in
-            let crit_txt, crit_tok =
-              criterion_badge_text ~lang:model.lang g.criterion_verdict
-            in
-            (* 1. Elevated Summary Header Band (surface_2) *)
-            if r_inner.h >= 8 then begin
-              let right_meta =
-                match g.due_date, g.updated_at with
-                | Some d, _ ->
-                    Ops_common.say model
-                      ~ko:(Printf.sprintf "마감 %s" d)
-                      ~en:(Printf.sprintf "due %s" d)
-                | None, Some u -> u
-                | None, None -> ""
-              in
-              Card.draw_section_band ~pad_x grid
-                ~rect:(Rect.make ~x:r_inner.x ~y:!y ~w:r_inner.w ~h:2)
-                ~theme
-                ~left_title:(Printf.sprintf "P%d  %s" g.priority g.title)
-                ~right_meta
-                ~subtitle:crit_txt
-                ();
-              y := !y + 2 + (if r_inner.h >= 16 then 1 else 0)
-            end
-            else if !y < bottom then begin
-              Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme ~bg
-                ~label_w:12
-                ~key:(Ops_common.say model ~ko:"성공조건" ~en:"Criterion")
-                ~value:crit_txt ~val_fg:(Theme.status_color theme crit_tok) ();
-              incr y
-            end;
-            let action_h = if bottom - !y >= 4 then 2 else if bottom - !y >= 2 then 1 else 0 in
-            let body_bot = bottom - action_h in
-            (* 2. Pipeline Stage Stepper *)
-            if !y < body_bot then begin
-              let step_rect =
-                Rect.make ~x:content.x ~y:!y ~w:content.w
-                  ~h:(Int.min 2 (body_bot - !y))
-              in
-              let step_used =
-                Work_goal_zoomed_view.draw_goal_pipeline_stepper grid ~rect:step_rect ~theme ~model
-                  g.phase
-              in
-              y := !y + step_used + (if body_bot - !y >= 12 then 1 else 0)
-            end;
-            (match Work_store.linked_task_completion model.work linked,
-                   Observed.observed_at model.work.planning with
-            | Some (done_count, total), Some observed_at when body_bot - !y >= 5 ->
-              let gauge_rect = Rect.make ~x:content.x ~y:!y ~w:content.w ~h:2 in
-              let gauge_spec : Chart.Spec.t =
-                {
-                  title = Say.make ~ko:"표시된 연결 작업" ~en:"Linked Task Rows";
-                  kind =
-                    Chart.Spec.Ratio_gauge
-                      {
-                        used = Observed.known ~observed_at (Float.of_int done_count);
-                        limit = Observed.known ~observed_at (Float.of_int total);
-                        unit = Format_val.Count;
-                        gradient = Chart.Gradient.Efficiency;
-                        reset_hint = None;
-                      };
-                  hotkey_hint = None;
-                }
-              in
-              ignore
-                (Chart.draw grid ~rect:gauge_rect ~theme
-                   ~caps:Ops_common.default_caps ~lang:model.lang
-                   ~show_title:false gauge_spec);
-              y := !y + gauge_rect.h
-            | Some _, (Some _ | None) | None, (Some _ | None) -> ());
-            (* 4. Tier-4 italic review note & timestamps *)
-            (match Wire_goals.review_text g with
-            | Some note
-              when !y < body_bot && not (String.equal (String.trim note) "") ->
-                let ts_part =
-                  match g.last_review_at with
-                  | Some t -> Typography.sep_dot ^ t
-                  | None -> ""
-                in
-                Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme ~bg
-                  ~label_w:12
-                  ~key:(Ops_common.say model ~ko:"심사 노트" ~en:"Review Note")
-                  ~value:(note ^ ts_part) ~val_fg:theme.text_muted
-                  ~val_attrs:Attr.italic ();
-                incr y
-            | Some _ | None -> ());
-            (* 5. Compact unlinked warning on narrow viewports where bottom-left card isn't shown *)
-            if
-              Rect.is_empty linked_card_rect
-              && link_warnings <> []
-              && !y < body_bot
-            then begin
-              Card.draw_left_rail ~bg ~tone:Theme.Status_attention grid
-                ~x:content.x ~y:!y ~h:1 ~theme;
-              let w_line = String.concat Typography.sep_dot link_warnings in
-              ignore
-                (Ops_common.put_line ~clip:content grid ~x:(content.x + 2) ~y:!y
-                   ~max_w:(Int.max 0 (content.w - 2))
-                   ~style:(Typography.status ~bg theme Theme.Status_attention)
-                   w_line);
-              incr y
-            end;
-            (* 6. Criteria breakdown hairline + Markdown Measure & Procedure *)
-            let rem_h = Int.max 0 (body_bot - !y) in
-            let diff_h =
-              match rejected_verif with
-              | Some _ when rem_h >= 10 -> Int.min 6 (rem_h / 3)
-              | Some _ | None -> 0
-            in
-            let ev_h =
-              match rejected_verif, related_verifs with
-              | None, _ :: _ when rem_h >= 9 -> Int.min 4 (rem_h / 3)
-              | _ -> 0
-            in
-            let md_avail = Int.max 0 (rem_h - diff_h - ev_h) in
-            if md_avail >= 3 then begin
-              Card.draw_hairline ~pad_x:0 ~bg
-                ~label:
-                  (Ops_common.say model ~ko:"성공 조건 · 측정 절차"
-                     ~en:"Success Criteria & Procedure")
-                grid ~rect:content ~y:!y ~theme;
-              incr y;
-              let md_h = Int.max 0 (md_avail - 1) in
-              let md_rect =
-                Rect.make ~x:content.x ~y:!y ~w:content.w ~h:md_h
-              in
-              let md_src =
-                "**"
-                ^ (match model.lang with
-                   | Say.Lang_ko -> "성공 조건"
-                   | Say.Lang_en -> "Success Measure")
-                ^ ":** "
-                ^ Ops_common.rewrite_masc_links_for_markdown g.measure
-                ^ "\n\n**"
-                ^ (match model.lang with
-                   | Say.Lang_ko -> "측정 절차"
-                   | Say.Lang_en -> "Procedure")
-                ^ ":** "
-                ^ Ops_common.rewrite_masc_links_for_markdown g.procedure
-              in
-              ignore
-                (Markdown.draw grid ~rect:md_rect ~theme ~osc8:true
-                   ~scroll:model.work.detail_scroll_offset md_src);
-              y := !y + md_h
-            end
-            else if md_avail >= 1 then begin
-              let md_rect =
-                Rect.make ~x:content.x ~y:!y ~w:content.w ~h:md_avail
-              in
-              let md_src =
-                Ops_common.rewrite_masc_links_for_markdown
-                  (g.measure ^ " · " ^ g.procedure)
-              in
-              ignore
-                (Markdown.draw grid ~rect:md_rect ~theme ~osc8:true
-                   ~scroll:model.work.detail_scroll_offset md_src);
-              y := !y + md_avail
-            end;
-            (* 7. Acceptance Evidence or Structured Rejection Diff (strictly scoped to THIS goal!) *)
-            (match rejected_verif with
-            | Some rv when diff_h >= 2 && !y < body_bot ->
-                Card.draw_hairline ~pad_x:0 ~bg
-                  ~label:
-                    (Ops_common.say model ~ko:"검증 반려 Diff"
-                       ~en:"Rejection Diff")
-                  grid ~rect:content ~y:!y ~theme;
-                incr y;
-                let drect =
-                  Rect.make ~x:content.x ~y:!y ~w:content.w
-                    ~h:(Int.max 0 (Int.min (diff_h - 1) (body_bot - !y)))
-                in
-                let rows = Work_verification_parts.build_rejection_diff_rows ~model rv in
-                ignore
-                  (Diff.draw grid ~rect:drect ~theme
-                     ~scroll:model.work.detail_scroll_offset rows);
-                y := !y + drect.h
-            | Some _ | None -> (
-                match related_verifs with
-                | v :: _ when ev_h >= 2 && !y < body_bot ->
-                    Card.draw_hairline ~pad_x:0 ~bg
-                      ~label:
-                        (Ops_common.say model ~ko:"제출 증거"
-                           ~en:"Submitted Evidence")
-                      grid ~rect:content ~y:!y ~theme;
-                    incr y;
-                    let lines, tone, glyph =
-                      match v.submitted_evidence with
-                      | Wire_verification.Submitted [] ->
-                          ([Ops_common.say model ~ko:"제출된 증거 없음" ~en:"No evidence submitted"],
-                           Theme.Status_historical, Glyph.Missing_unreported)
-                      | Submitted lines -> (lines, Theme.Status_active, Glyph.Separator_dot)
-                      | Submission_gap gap ->
-                          ([Work_store.submission_gap_text ~lang:model.lang gap],
-                           Theme.Status_attention, Glyph.Missing_unreported)
-                    in
-                    List.iter
-                      (fun ev ->
-                        if !y < body_bot then begin
-                          ignore
-                            (Ops_common.put_line ~clip:content grid ~x:content.x
-                               ~y:!y ~max_w:content.w
-                               ~style:(Typography.status ~bg theme tone)
-                               (Glyph.to_utf8 glyph ^ " " ^ ev));
-                          incr y
-                        end)
-                      (List.take (Int.max 0 (body_bot - !y)) lines)
-                | _ -> ()));
-            (* 8. Pinned Keycap Action Bar *)
-            if action_h >= 1 then begin
-              if action_h >= 2 then
-                Card.draw_hairline ~pad_x:0 ~bg grid ~rect:content
-                  ~y:(bottom - 2) ~theme;
-              let stop_lbl =
-                match g.phase with
-                | Wire_goals.Paused _ -> Ops_common.say model ~ko:"중단" ~en:"Drop"
-                | Wire_goals.Executing
-                | Wire_goals.Verifying
-                | Wire_goals.Awaiting_confirmation
-                | Wire_goals.Blocked _
-                | Wire_goals.Completed
-                | Wire_goals.Dropped ->
-                    Ops_common.say model ~ko:"일시정지" ~en:"Pause"
-              in
-              let keys =
-                match g.phase with
-                | Wire_goals.Awaiting_confirmation ->
-                    [
-                      ("a", Ops_common.say model ~ko:"완료 확정" ~en:"Confirm");
-                      ("Enter/z", Ops_common.say model ~ko:"확대" ~en:"Zoom");
-                      ("x", stop_lbl);
-                    ]
-                | Wire_goals.Paused _ ->
-                    [
-                      ("a", Ops_common.say model ~ko:"재개" ~en:"Resume");
-                      ("Enter/z", Ops_common.say model ~ko:"확대" ~en:"Zoom");
-                      ("x", stop_lbl);
-                    ]
-                | Wire_goals.Blocked _ ->
-                    [
-                      ("a", Ops_common.say model ~ko:"차단 해제" ~en:"Unblock");
-                      ("Enter/z", Ops_common.say model ~ko:"확대" ~en:"Zoom");
-                      ("x", stop_lbl);
-                    ]
-                | Wire_goals.Completed | Wire_goals.Dropped ->
-                    [
-                      ("a", Ops_common.say model ~ko:"다시 열기" ~en:"Reopen");
-                      ("Enter/z", Ops_common.say model ~ko:"확대" ~en:"Zoom");
-                    ]
-                | Wire_goals.Executing | Wire_goals.Verifying ->
-                    [
-                      ("Enter/z", Ops_common.say model ~ko:"확대" ~en:"Zoom");
-                      ("c", Ops_common.say model ~ko:"검증 요청" ~en:"Verify");
-                      ("x", stop_lbl);
-                    ]
-              in
-              ignore
-                (Ops_common.draw_keycap_bar grid
-                   ~rect:
-                     (Rect.make ~x:content.x ~y:(bottom - 1) ~w:content.w ~h:1)
-                   ~theme ~bg keys)
-            end
-            end
-          end
+            else
+              Goal_detail_layout.of_goal ~bp
+                ~warn_links:(Rect.is_empty panes.linked)
+                ~linked:sel_linked ~verifications:sel_related_verifs r_inner model g
+              |> Work_goal_detail_view.draw grid ~theme ~model ~inner:r_inner
+                   ~warnings:link_warnings g

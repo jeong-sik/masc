@@ -24,20 +24,7 @@ let clamp_for_pane (m : Model.t) =
               if Pane_layout.is_work_goal_zoomed m || Pane_layout.is_work_task_zoomed m then
                 m
               else
-              let eff_pane =
-                if not zoomed then pane_index
-                else
-                  match m.work.active_tab with
-                  | Nav.Work_pipeline when Pane_layout.work_pipeline_has_linked_card m ->
-                      2
-                  | Nav.Work_pipeline
-                  | Nav.Work_tasks
-                  | Nav.Work_schedules
-                  | Nav.Work_inbox
-                  | Nav.Work_candle_scorecard
-                  | Nav.Work_harness ->
-                      1
-              in
+              let eff_pane = if zoomed then 1 else pane_index in
               {
                 m with
                 work =

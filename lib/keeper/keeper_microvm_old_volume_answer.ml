@@ -124,15 +124,19 @@ let before_deleting =
   ]
 ;;
 
-let listing_to_json ~on_disk { Removal.volumes; unreadable_records } =
+let keepers_to_json rows =
+  `List
+    (List.map
+       (fun (keeper_name, detail) ->
+          `Assoc [ "keeper", `String keeper_name; "error", `String detail ])
+       rows)
+;;
+
+let listing_to_json ~on_disk { Removal.volumes; unreadable_records; still_marked_gone } =
   `Assoc
     [ "volumes", `List (List.map (volume_to_json ~on_disk) volumes)
-    ; ( "unreadable_records"
-      , `List
-          (List.map
-             (fun (keeper_name, detail) ->
-                `Assoc [ "keeper", `String keeper_name; "error", `String detail ])
-             unreadable_records) )
+    ; "unreadable_records", keepers_to_json unreadable_records
+    ; "still_marked_gone", keepers_to_json still_marked_gone
     ; "before_deleting", `List (List.map (fun line -> `String line) before_deleting)
     ]
 ;;

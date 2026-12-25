@@ -1,7 +1,7 @@
 /** The dialog that applies a preset: what it saves, whom it seats in which group, and what went wrong. */
 
 import { useEffect, useRef, type MouseEvent as ReactMouseEvent, type SyntheticEvent } from 'react'
-import { useFocusScope } from '../../../design-system/headless-react/use-focus-scope'
+import { useFocusScope } from '../../lib/use-focus-scope'
 import { html } from '../../lib/html'
 import { approvalSummary } from './patchbay-approval-rules'
 import { FoldedDiagram, RackDiagram } from './patchbay-diagram-view'

@@ -17,7 +17,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type SyntheticEvent,
 } from 'react'
-import { useFocusScope } from '../../design-system/headless-react/use-focus-scope'
+import { useFocusScope } from '../lib/use-focus-scope'
 import { currentUiLang, resolveCopy } from '../lib/copy'
 import { isDismissEscape, isEditableTarget, isImeComposing } from '../lib/keyboard'
 import { useKeyboardListNav } from '../lib/use-keyboard-list-nav'

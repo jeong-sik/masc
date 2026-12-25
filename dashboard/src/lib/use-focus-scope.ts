@@ -1,5 +1,5 @@
 /**
- * useFocusScope — React adapter over headless-core/FocusScope.
+ * useFocusScope — React adapter over focus-scope.ts.
  *
  * Activates a focus trap + restore
  * scope around a container element while `active` is true. On
@@ -26,7 +26,7 @@ import {
   createFocusScope,
   type FocusScope,
   type InitialFocus,
-} from '../headless-core/focus-scope'
+} from './focus-scope'
 
 export interface UseFocusScopeOptions {
   /**

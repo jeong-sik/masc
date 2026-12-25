@@ -13,7 +13,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react'
-import { useFocusScope } from '../../design-system/headless-react/use-focus-scope'
+import { useFocusScope } from '../lib/use-focus-scope'
 import { authSession, canAccessMemberWorkspace } from '../core/auth'
 import { NAV_SUBTAB_COPY, currentUiLang, resolveCopy } from '../lib/copy'
 import { focusNavigationControl } from '../lib/keyboard'

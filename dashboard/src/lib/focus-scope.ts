@@ -3,8 +3,7 @@
  *
  * Replaces the inline `useRef + useEffect + document.addEventListener
  * ("mousedown")` pattern that every Drawer/Popover/Dialog reimplements.
- * Adapters (headless-react/use-focus-scope.ts)
- * call activate() on mount and deactivate() on unmount.
+ * The React hook (use-focus-scope.ts) calls activate() on mount and deactivate() on unmount.
  *
  * Scope:
  *   - Enabled controls in document order, including disclosure summaries

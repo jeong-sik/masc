@@ -1019,7 +1019,9 @@ let validate_accepted_cancellation (cancellation : accepted_cancellation) =
   then Error "accepted cancellation source incarnation must not be negative"
   else if String.equal (String.trim cancellation.operator_operation_id) ""
   then Error "accepted cancellation operator operation id must not be empty"
-  else if String.equal (String.trim cancellation.reason) ""
+  (* The snapshot keeps the text with control characters turned into spaces,
+     and one blank reason there would close this Keeper's whole queue. *)
+  else if String.equal (String.trim (Safe_ops.sanitize_text_utf8 cancellation.reason)) ""
   then Error "accepted cancellation reason must not be empty"
   else Keeper_event_queue.validate_delivery_identity cancellation.source
 ;;

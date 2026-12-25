@@ -789,6 +789,29 @@ let schedule_occurrence_summaries state =
   State.schedule_occurrences state |> List.map occurrence_summary
 ;;
 
+(* The snapshot keeps a control character as a space, so this reason is blank
+   to the decoder, and the Keeper could not open its queue again. *)
+let test_a_cancellation_the_snapshot_would_refuse_is_not_accepted () =
+  let source = stimulus "unreadable-cancellation" 1.0 in
+  let initial = State.empty |> State.with_pending (queue [ source ]) in
+  let cancellation : State.accepted_cancellation =
+    { source
+    ; source_incarnation =
+        (select_ready
+           ~now:(Unix.gettimeofday ())
+           ~ready:(Queue.stimulus_identity_equal source)
+           initial
+         |> require_some "select cancellation source")
+          .admitted_revision
+    ; operator_operation_id = "cancel-unreadable"
+    ; reason = "\001"
+    }
+  in
+  match State.cancel_pending_accepted ~applied_at:2.0 ~cancellation initial with
+  | Error (_ : string) -> ()
+  | Ok _ -> Alcotest.fail "a cancellation the queue cannot read back was accepted"
+;;
+
 (* The schedule consumer decides whether an earlier occurrence was consumed
    only from [schedule_occurrences]. It must see every Schedule_due source
    across pending, outbox and projected history, and no other wake kind. *)
@@ -3496,6 +3519,10 @@ let () =
             "schedule occurrences report only schedule sources"
             `Quick
             test_schedule_occurrences_reports_only_schedule_sources
+        ; Alcotest.test_case
+            "a cancellation the snapshot would refuse is not accepted"
+            `Quick
+            test_a_cancellation_the_snapshot_would_refuse_is_not_accepted
         ; Alcotest.test_case "exact ack preserves distinct source" `Quick test_exact_ack_removes_only_selected_identity
         ; Alcotest.test_case "an unchanged snapshot is not reparsed" `Quick
             test_unchanged_snapshot_is_not_reparsed

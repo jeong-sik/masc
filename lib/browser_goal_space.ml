@@ -70,7 +70,10 @@ let find config ~goal_id = with_goal config ~goal_id (fun () ->
   Ok (List.find_opt (fun binding -> binding.goal_id = goal_id) bindings))
 type commit = { binding : t; created : bool; mirror_error : string option }
 let bind config ~goal_id ~installation ~space ~actor =
-  let* binding = binding_of_json (to_json {goal_id;installation;space;actor}) in
+  (* Judged in the form the store writes, where a name made of control
+     characters is blank. *)
+  let* binding = binding_of_json
+    (Safe_ops.sanitize_json_utf8 (to_json {goal_id;installation;space;actor})) in
   with_goal config ~goal_id (fun () ->
     match Workspace.with_file_lock_r config (path config) (fun () ->
       let* bindings = read config in

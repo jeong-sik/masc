@@ -40,3 +40,10 @@ val copy :
     at once for one Keeper. *)
 
 val available_bytes : string -> (int, string) result
+
+val tell_the_original :
+  run:run -> timeout_sec:float -> base_path:string -> keeper_name:string -> image:string ->
+  (unit, string) result
+(** Writes on the volume of the older name that this workspace no longer uses
+    it, when the record says that this is still to be done. The Keeper may start
+    before it is. *)

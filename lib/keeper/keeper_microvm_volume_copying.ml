@@ -44,7 +44,8 @@ let capacity_of_inspect = function
 let read_original ~run ~timeout_sec ~source =
   let open Result.Syntax in
   let* stdout =
-    output "container volume inspect" (run ~timeout_sec (Names.apple_volume_inspect_argv ~volume_name:source))
+    output "container volume inspect"
+      (run ~timeout_sec (Names.apple_volume_inspect_argv ~volume_name:source))
   in
   let* json =
     match Yojson.Safe.from_string stdout with
@@ -143,7 +144,9 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
     let* () =
       check (List.mem copy listed) (fun () -> failure "container volume create" created)
     in
-    let ran = run_helper (Helper.apple_volume_copy_argv ~base_path ~keeper_name ~source ~copy ~image) in
+    let ran =
+      run_helper (Helper.apple_volume_copy_argv ~base_path ~keeper_name ~source ~copy ~image)
+    in
     let* stdout = output "the copy helper" ran in
     let* () =
       check (Helper.copy_finished ~copy ~stdout) (fun () ->
@@ -164,4 +167,18 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
     copy
   in
   Result.map_error (fun detail -> "microvm_volume_copy_failed: " ^ detail) done_
+;;
+
+let tell_the_original ~run ~timeout_sec ~base_path ~keeper_name ~image =
+  let open Result.Syntax in
+  let* record = Record.load ~base_path ~keeper_name in
+  match Record.of_this_folder ~base_path record with
+  | Some { Record.leaving = Some { Record.old_volume; because = { Record.answer; at } }; _ } ->
+    let* () =
+      Keeper_sandbox_microvm_volume_claims.leave_apple_volume ~run ~timeout_sec ~keeper_name
+        ~volume_name:old_volume ~image ~claimant:(Record.workspace_of ~base_path)
+        ~reason:(Record.answer_to_string answer) ~at
+    in
+    Record.update ~base_path ~keeper_name (Record.left ~volume:old_volume)
+  | Some { Record.leaving = None; _ } | None -> Ok ()
 ;;

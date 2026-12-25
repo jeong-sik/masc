@@ -15,6 +15,14 @@ type volume_claims_read =
 
 val volume_claims_of_output : string -> volume_claims_read
 
+type volume_workspaces =
+  { claimed : string list  (** The workspaces the marker names. *)
+  ; left : string list  (** Those that wrote that they no longer use the volume. *)
+  }
+
+val volume_workspaces_of_output : string -> (volume_workspaces, string) result
+(** Anything but the whole answer of the read script is an [Error]. *)
+
 (* The release helper's stdout protocol: one outcome word, and for [kept]
    the marker content that remains. Pure, so the mapping is testable
    without a container runtime. *)
@@ -64,6 +72,28 @@ val add_apple_work_volume_claim :
   -> image:string
   -> claimant:string
   -> (unit, string) result
+
+val read_apple_volume_workspaces :
+  run:(timeout_sec:float -> string list -> Unix.process_status * string * string)
+  -> timeout_sec:float
+  -> keeper_name:string
+  -> volume_name:string
+  -> image:string
+  -> (volume_workspaces, string) result
+
+val leave_apple_volume :
+  run:(timeout_sec:float -> string list -> Unix.process_status * string * string)
+  -> timeout_sec:float
+  -> keeper_name:string
+  -> volume_name:string
+  -> image:string
+  -> claimant:string
+  -> reason:string
+  -> at:string
+  -> (unit, string) result
+(** Writes on the volume that [claimant] no longer uses it, why and since when.
+    The marker keeps the claim. Writing it again changes nothing, and
+    {!add_apple_work_volume_claim} takes it back. *)
 
 type apple_volume_claim_release =
   | Kept_for_claimants of string list

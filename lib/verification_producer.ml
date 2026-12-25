@@ -58,10 +58,16 @@ let origin (config : Workspace.config) producer =
       | Ok effective -> E.Current effective
 
 (* The files of a producer are looked for under its name, so the name is
-   parsed before any of them is opened. *)
+   parsed before any of them is opened. A workspace agent may have a name that
+   no folder can have, such as one with a capital letter. *)
 let resolve ~(config : Workspace.config) ~producer =
   match Keeper_id.Keeper_name.of_string producer with
-  | Error reason -> Error ("the producer has no folder of its own: " ^ reason)
+  | Error reason ->
+    Error
+      (Printf.sprintf
+         "this name cannot have a folder of its own, so none of its files is evidence (%s). Use \
+          note: or board: references, or submit under a name that can"
+         reason)
   | Ok producer_name ->
     let endpoint profile =
       match Keeper_types_profile_sandbox.tree_location_of_profile profile with

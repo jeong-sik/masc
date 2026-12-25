@@ -608,8 +608,8 @@ describe('connector feed', () => {
     serve(() => ({ turns: [{ at: 100, cause: { ...direct, kind: 'FULL_MOON' }, outcome: 'EVAPORATED' }] }))
     const view = feed()
     await view.findByText('post 100')
-    expect(view.getByText('이 화면이 모르는 이유 (FULL_MOON)')).toBeTruthy()
-    expect(view.getByText('이 화면이 모르는 끝 (EVAPORATED)')).toBeTruthy()
+    expect(view.getByText('알 수 없는 이유 (FULL_MOON)')).toBeTruthy()
+    expect(view.getByText('알 수 없는 결과 (EVAPORATED)')).toBeTruthy()
   })
 
   it.each([

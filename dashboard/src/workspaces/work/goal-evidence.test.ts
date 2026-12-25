@@ -123,7 +123,7 @@ describe('Goals tab: the latest measurement and its evidence', () => {
   it.each([
     ['EvidenceArtifact', { __typename: 'EvidenceArtifact', reference: 'artifact:reports/rows.txt', path: 'reports/rows.txt' }, '증거 산출물 파일 reports/rows.txt'],
     ['EvidenceNote', { __typename: 'EvidenceNote', reference: 'note:counted by hand', text: 'counted by hand' }, '증거 메모 · counted by hand'],
-    ['a kind this build does not know', { __typename: 'EvidenceFuture', reference: 'future:1' }, '증거 이 화면이 모르는 증거 종류입니다 (EvidenceFuture)'],
+    ['a kind this build does not know', { __typename: 'EvidenceFuture', reference: 'future:1' }, '증거 알 수 없는 증거 종류입니다 (EvidenceFuture)'],
   ])('draws %s evidence as text', async (_kind, evidence, expected) => {
     const { measurement } = await openGoal([goal('g', { measurement: reported(evidence) })], 'g')
     expect(text(measurement)).toContain('최근 측정 3')
@@ -160,7 +160,7 @@ describe('Goals tab: the latest measurement and its evidence', () => {
 
   it('names a measurement result this build does not know', async () => {
     const { measurement } = await openGoal([goal('g', { measurement: { __typename: 'GoalMeasurementFuture' } })], 'g')
-    expect(text(measurement)).toBe('이 화면이 모르는 측정 결과입니다 (GoalMeasurementFuture)')
+    expect(text(measurement)).toBe('알 수 없는 측정 결과입니다 (GoalMeasurementFuture)')
   })
 
   it('shows who confirmed a completed Goal, when, and the verification run', async () => {

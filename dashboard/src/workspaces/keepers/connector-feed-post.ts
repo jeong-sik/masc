@@ -65,7 +65,7 @@ function endingOf(outcome: Turn['outcome']): string | null {
     case 'ROLLED_OVER': return outcomeLabels.rolled_over
     default: {
       const unnamed: '%future added value' = outcome
-      return `이 화면이 모르는 끝 (${unnamed})`
+      return `알 수 없는 결과 (${unnamed})`
     }
   }
 }
@@ -89,7 +89,7 @@ const Closing = memo(function Closing({ closing }: Pick<Turn, 'closing'>) {
       return html`<p className="cf-quiet" role="alert">기록을 읽지 못했습니다. ${closing.detail}</p>`
     default: {
       const unnamed: '%other' = closing.__typename
-      return html`<p className="cf-quiet">이 화면이 모르는 글입니다 (${unnamed}).</p>`
+      return html`<p className="cf-quiet">알 수 없는 글입니다 (${unnamed}).</p>`
     }
   }
 })

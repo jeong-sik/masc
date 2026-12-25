@@ -140,7 +140,7 @@ function useAskedTask(queryRef: PreloadedQuery<TaskHistorySectionQuery>): AskedT
     default: {
       // A member this screen does not read arrives under its own name.
       const unnamed: '%other' = taskInspection.__typename
-      return { kind: 'not_found', reason: `이 화면이 모르는 답입니다 (${unnamed}).` }
+      return { kind: 'not_found', reason: `알 수 없는 응답입니다 (${unnamed}).` }
     }
   }
 }

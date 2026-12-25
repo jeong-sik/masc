@@ -816,15 +816,15 @@ let assemble_hooks
                         ~now:(Mtime_clock.now ()))
                  | Some true, (Some Runtime_execution.Client_usage_stream | None)
                  | (Some false | None), (Some _ | None) -> ());
-                let consumed_operator_note =
+                let rendered_operator_note =
                   match Keeper_operator_note.pending ~config ~keeper:meta.name with
-                  | None -> false
+                  | None -> None
                   | Some note ->
                     (match Keeper_operator_note.render note with
-                     | None -> false
+                     | None -> None
                      | Some block ->
                        record_block Prompt_block_id.Operator_note block;
-                       true)
+                       Some note)
                 in
                 let system = match current_params.system_prompt_override with
                   | None -> turn_system
@@ -909,12 +909,14 @@ let assemble_hooks
                            :: blocks)
                      ~assembled:capture_assembly.extra_system_context
                      ~system_prompt:capture_assembly.system_prompt);
-                if consumed_operator_note
-                then
-                  Keeper_operator_note.mark_consumed
-                    ~config
-                    ~keeper:meta.name
-                    ~absolute_turn:keeper_turn_id;
+                Option.iter
+                  (fun note ->
+                     Keeper_operator_note.mark_consumed
+                       ~config
+                       ~keeper:meta.name
+                       ~note
+                       ~absolute_turn:keeper_turn_id)
+                  rendered_operator_note;
                 (* AGENT_CORE treats [None] in AdjustParams as "keep the base
                    config", so strict choices must be explicitly relaxed.
                    Tools remain available, but the model may finish without

@@ -1,11 +1,17 @@
 (** See [keeper_operator_note.mli]. *)
 
+type delivery =
+  | Pending
+  | Consumed of
+      { at : float
+      ; turn : int
+      }
+
 type note =
   { text : string
   ; created_at : float
   ; created_by : string
-  ; consumed_at : float option
-  ; consumed_turn : int option
+  ; delivery : delivery
   }
 
 type write_error =
@@ -57,15 +63,27 @@ let max_note_bytes = 4 * 1024
 let max_bytes () = max_note_bytes
 
 let to_json note =
+  let consumed_at, consumed_turn =
+    match note.delivery with
+    | Pending -> `Null, `Null
+    | Consumed { at; turn } -> `Float at, `Int turn
+  in
   `Assoc
     [ "text", `String note.text
     ; "created_at", `Float note.created_at
     ; "created_by", `String note.created_by
-    ; ( "consumed_at"
-      , match note.consumed_at with None -> `Null | Some at -> `Float at )
-    ; ( "consumed_turn"
-      , match note.consumed_turn with None -> `Null | Some turn -> `Int turn )
+    ; "consumed_at", consumed_at
+    ; "consumed_turn", consumed_turn
     ]
+;;
+
+(* A stamp that cannot be read is not a note that was never delivered: read
+   that way, the note would reach a second turn. *)
+let delivery_of_fields fields =
+  match List.assoc_opt "consumed_at" fields, List.assoc_opt "consumed_turn" fields with
+  | Some `Null, Some `Null -> Ok Pending
+  | Some (`Float at), Some (`Int turn) -> Ok (Consumed { at; turn })
+  | _ -> Error "note consumed_at/consumed_turn must be both null or a time and a turn"
 ;;
 
 let of_json = function
@@ -76,17 +94,9 @@ let of_json = function
        , List.assoc_opt "created_by" fields )
      with
      | Some (`String text), Some (`Float created_at), Some (`String created_by) ->
-       let consumed_at =
-         match List.assoc_opt "consumed_at" fields with
-         | Some (`Float at) -> Some at
-         | _ -> None
-       in
-       let consumed_turn =
-         match List.assoc_opt "consumed_turn" fields with
-         | Some (`Int turn) -> Some turn
-         | _ -> None
-       in
-       Ok { text; created_at; created_by; consumed_at; consumed_turn }
+       Result.map
+         (fun delivery -> { text; created_at; created_by; delivery })
+         (delivery_of_fields fields)
      | _ -> Error "note is missing text/created_at/created_by")
   | _ -> Error "note is not a JSON object"
 ;;
@@ -101,6 +111,11 @@ let save config keeper note =
   | exn -> Error (Printexc.to_string exn)
 ;;
 
+(* Saving a note and stamping one are single steps against each other. Without
+   that a note saved while the stamp is written would be overwritten by the
+   stamped copy of the note before it. *)
+let with_note_file config keeper f = File_lock_eio.with_mutex (path_for config keeper) f
+
 let write ~config ~keeper ~text ~created_by =
   if not (Keeper_config.validate_name keeper)
   then Error (Unknown_keeper keeper)
@@ -112,15 +127,8 @@ let write ~config ~keeper ~text ~created_by =
     if bytes > cap
     then Error (Too_large { bytes; max_bytes = cap })
     else (
-      let note =
-        { text
-        ; created_at = Time_compat.now ()
-        ; created_by
-        ; consumed_at = None
-        ; consumed_turn = None
-        }
-      in
-      match save config keeper note with
+      let note = { text; created_at = Time_compat.now (); created_by; delivery = Pending } in
+      match with_note_file config keeper (fun () -> save config keeper note) with
       | Ok () -> Ok note
       | Error detail -> Error (Write_failed detail)))
 ;;
@@ -145,32 +153,36 @@ let read ~config ~keeper =
    store exists to avoid. *)
 let pending ~config ~keeper =
   match read ~config ~keeper with
-  | Ok ({ consumed_at = None; _ } as note) -> Some note
-  | Ok { consumed_at = Some _; _ }
+  | Ok ({ delivery = Pending; _ } as note) -> Some note
+  | Ok { delivery = Consumed _; _ }
   | Error (Read_unknown_keeper _ | No_note | Malformed _) -> None
 ;;
 
-let mark_consumed ~config ~keeper ~absolute_turn =
-  match read ~config ~keeper with
-  (* Nothing to stamp is the ordinary case; anything else means the note is
-     there and unreadable, which the save arm below already reports. *)
-  | Error No_note -> ()
-  | Error ((Read_unknown_keeper _ | Malformed _) as err) ->
-    Log.Keeper.warn
-      ~keeper_name:keeper
-      "operator note consumption stamp skipped: %s"
-      (read_error_to_string err)
-  | Ok note ->
-    let stamped =
-      { note with consumed_at = Some (Time_compat.now ()); consumed_turn = Some absolute_turn }
-    in
-    (match save config keeper stamped with
-     | Ok () -> ()
-     | Error detail ->
-       Log.Keeper.warn
-         ~keeper_name:keeper
-         "operator note consumption stamp failed: %s"
-         detail)
+let mark_consumed ~config ~keeper ~note ~absolute_turn =
+  with_note_file config keeper (fun () ->
+    match read ~config ~keeper with
+    (* Nothing to stamp is the ordinary case; anything else means the note is
+       there and unreadable, which the save arm below already reports. *)
+    | Error No_note -> ()
+    | Error ((Read_unknown_keeper _ | Malformed _) as err) ->
+      Log.Keeper.warn
+        ~keeper_name:keeper
+        "operator note consumption stamp skipped: %s"
+        (read_error_to_string err)
+    | Ok ({ delivery = Pending; _ } as stored)
+      when String.equal stored.text note.text
+           && Float.equal stored.created_at note.created_at ->
+      let consumed = Consumed { at = Time_compat.now (); turn = absolute_turn } in
+      (match save config keeper { stored with delivery = consumed } with
+       | Ok () -> ()
+       | Error detail ->
+         Log.Keeper.warn
+           ~keeper_name:keeper
+           "operator note consumption stamp failed: %s"
+           detail)
+    (* The operator saved another note after [note] was rendered. This request
+       does not carry it, so it stays for the next one. *)
+    | Ok { delivery = Pending | Consumed _; _ } -> ())
 ;;
 
 let render note =

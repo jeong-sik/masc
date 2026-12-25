@@ -13,18 +13,24 @@
     A note is rendered by the next turn that assembles, then stamped consumed.
     The file is not deleted: deleting it would make "delivered" and "never
     existed" the same observation, and the first question an operator asks is
-    whether it went in. [consumed_turn] answers that.
+    whether it went in. [Consumed] answers that.
 
     Writing a note replaces the previous one. This is not a queue — a queue
     accumulates, which is what the chat path already does and what one-turn
     lifetime exists to avoid. *)
 
+type delivery =
+  | Pending
+  | Consumed of
+      { at : float
+      ; turn : int
+      }
+
 type note =
   { text : string
   ; created_at : float
   ; created_by : string
-  ; consumed_at : float option
-  ; consumed_turn : int option
+  ; delivery : delivery
   }
 
 type write_error =
@@ -62,11 +68,14 @@ val read : config:Workspace.config -> keeper:string -> (note, read_error) result
     delivery record and must not render again. *)
 val pending : config:Workspace.config -> keeper:string -> note option
 
-(** Stamp the stored note as consumed by [absolute_turn]. Called after the block
-    is assembled, so a turn that failed to assemble does not burn the note.
-    Failure degrades to a warning: the note already reached the prompt, and
-    losing the stamp costs the delivery record, not the delivery. *)
-val mark_consumed : config:Workspace.config -> keeper:string -> absolute_turn:int -> unit
+(** Stamp [note], the one {!pending} gave and the request carries, as consumed by
+    [absolute_turn]. A note that the operator saved since then is another note
+    and stays pending. Called after the block is assembled, so a turn that
+    failed to assemble does not burn the note. Failure degrades to a warning:
+    the note already reached the prompt, and losing the stamp costs the
+    delivery record, not the delivery. *)
+val mark_consumed :
+  config:Workspace.config -> keeper:string -> note:note -> absolute_turn:int -> unit
 
 (** The rendered block text, or [None] for an empty note. *)
 val render : note -> string option

@@ -8,5 +8,10 @@
 
 (test
  (name test_authz_state)
- (modules test_authz_state)
+ (modules
+   test_authz_state
+   test_authz_state_credentials
+   test_authz_state_fixture
+   test_authz_state_keepers
+   test_authz_state_membership)
  (libraries masc_test_deps))

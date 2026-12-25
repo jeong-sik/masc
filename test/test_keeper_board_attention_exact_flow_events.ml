@@ -1,0 +1,1280 @@
+open Masc
+open Test_keeper_board_attention_exact_flow_fixture
+
+module Candidate = Keeper_board_attention_candidate
+
+module Exact_flow = Keeper_board_attention_exact_flow
+module Fixture = Exact_output_fixture
+module Judgment = Keeper_board_attention_judgment
+module Partition = Keeper_board_attention_partition
+module Worker = Keeper_board_attention_worker
+
+let new_board_attention_run_full ~before =
+  let summary = new_board_attention_run ~before in
+  match
+    Exact_lane_run_registry.get
+      (Exact_lane_run_registry.global ())
+      ~run_id:summary.run_id
+  with
+  | Some run -> run
+  | None -> Alcotest.fail "board attention exact run payload was not retained"
+;;
+
+(* Jev goes out through the pooled client, which needs a pool on this domain;
+   the exact-output lane dials its own connections and does not. *)
+let run_eio_with_http_pool f =
+  Eio_main.run
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
+    f ~sw ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env))
+;;
+
+(* Jev is on for [f] and asks the server at [endpoint]. *)
+let with_jev
+      ?(excluded_keepers = [])
+      ~endpoint
+      f
+  =
+  Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" (Some "test-typesafeai-key") (fun () ->
+    Masc_test_deps.with_typesafeai_policy
+      { (Masc_test_deps.shipped_typesafeai ()) with
+        excluded_keepers;
+        destinations =
+          ( { Runtime_schema.endpoint; model = "requested-model"; api_key_env = "TYPESAFEAI_API_KEY" }
+          , [] )
+      }
+      f)
+;;
+
+(* A System One answer to the adapter's relevance question. *)
+let jev_response
+      ?(confidence = 0.6)
+      ?probabilities
+      ~choice
+      ()
+  =
+  let probabilities = Option.value probabilities ~default:
+    (if String.equal choice "relevant" then
+       ["relevant", 0.8; "not_relevant", 0.2; "uncertain", 0.]
+     else ["relevant", 0.2; "not_relevant", 0.8; "uncertain", 0.]) in
+  Yojson.Safe.to_string
+    (`Assoc
+        [ "model", `String "jev-latest"
+        ; ( "answers"
+          , `Assoc
+              [ ( "relevance"
+                , `Assoc
+                    [ "type", `String "choice"
+                    ; "choice", `String choice
+                    ; ( "probabilities"
+                      , `Assoc
+                          (List.map
+                             (fun (label, probability) -> label, `Float probability)
+                             probabilities) )
+                    ; "confidence", `Float confidence
+                    ] )
+              ] )
+        ])
+;;
+
+let json_string_field name = function
+  | `Assoc fields ->
+    (match List.assoc_opt name fields with
+     | Some (`String value) -> Some value
+     | Some _ | None -> None)
+  | _ -> None
+;;
+
+let json_field name = function
+  | `Assoc fields -> List.assoc_opt name fields
+  | _ -> None
+;;
+
+let last_log_seq () =
+  match Log.Ring.recent ~limit:1 () with
+  | (entry : Log.Ring.entry) :: _ -> entry.seq
+  | [] -> -1
+;;
+
+(* The [jev] details of every terminal entry the flow logged for this
+   candidate after [since_seq]. *)
+let terminal_jev_entries ~since_seq ~candidate_id =
+  Log.Ring.recent ~limit:1000 ~module_filter:"Keeper" ~since_seq ~order:`Oldest_first ()
+  |> List.filter_map (fun (entry : Log.Ring.entry) ->
+    match entry.details with
+    | `Assoc fields ->
+      (match List.assoc_opt "candidate_id" fields, List.assoc_opt "jev" fields with
+       | Some (`String id), Some jev when String.equal id candidate_id -> Some jev
+       | _ -> None)
+    | _ -> None)
+;;
+
+type jev_run =
+  { result : (Candidate.judgment, string Exact_flow.execution_error) result
+  ; jev_posts : int
+  ; jev_destination : string
+  ; jev_request_bodies : string list
+  ; llm_posts : int
+  ; terminal_jev : Yojson.Safe.t list
+  ; exact_selected_slot : string option
+  ; exact_output : Yojson.Safe.t
+  }
+
+(* Runs the exact flow with Jev switched on and answering [jev_choice], in
+   front of one LLM slot that answers relevant. *)
+let execute_behind_jev
+      ?(jev_confidence = 0.6)
+      ?jev_probabilities
+      ~name
+      ~jev_choice
+      ()
+  =
+  with_prompt_registry (fun () ->
+    run_eio_with_http_pool (fun ~sw ~net ~clock ->
+      let candidate = candidate name in
+      let jev =
+        Fixture.start_server
+          ~sw
+          ~net
+          ~clock
+          (Fixture.Reply
+             (jev_response
+                ~confidence:jev_confidence
+                ?probabilities:jev_probabilities
+                ~choice:jev_choice
+                ()))
+      in
+      let llm =
+        Fixture.start_server
+          ~sw
+          ~net
+          ~clock
+          (Fixture.Reply
+             (Fixture.openai_response
+                (judgment_output ~candidate_id:candidate.candidate_id)))
+      in
+      publish_lane [ target (name ^ "-llm") llm.base_url ];
+      let prepared =
+        match prepare_exact ~net:(Some net) candidate with
+        | Ok prepared -> prepared
+        | Error _ -> Alcotest.fail "the Jev fixture candidate was not admitted"
+      in
+      with_jev ~endpoint:jev.base_url (fun () ->
+        let since_seq = last_log_seq () in
+        let before = board_attention_run_ids () in
+        let result =
+          Exact_flow.execute
+            ~clock
+            ~callback_error_to_string:Fun.id
+            ~before_visit:(fun _ -> Ok ())
+            ~on_advance:(fun ~left:_ ~next:_ -> Ok ())
+            prepared
+        in
+        let exact_selected_slot, exact_output =
+          match (new_board_attention_run_full ~before).Exact_lane_run_registry.status with
+          | Exact_lane_run_registry.Completed
+              { outcome = Exact_lane_run_registry.Succeeded
+              ; selected_slot
+              ; output
+              ; _
+              } ->
+            selected_slot, output
+          | Exact_lane_run_registry.Running
+          | Exact_lane_run_registry.Completed _
+          | Exact_lane_run_registry.Completion_persistence_failed _ ->
+            Alcotest.fail "Jev fixture did not close the exact run as succeeded"
+        in
+        { result
+        ; jev_posts = Fixture.post_count jev
+        ; jev_destination = jev.base_url
+        ; jev_request_bodies = Fixture.request_bodies jev
+        ; llm_posts = Fixture.post_count llm
+        ; terminal_jev =
+            terminal_jev_entries ~since_seq ~candidate_id:candidate.candidate_id
+        ; exact_selected_slot
+        ; exact_output
+        })))
+;;
+
+let check_terminal_jev label ~answer ~rejudged run =
+  match run.terminal_jev with
+  | [ jev ] ->
+    Alcotest.(check (option string))
+      (label ^ ": Jev's answer on the terminal entry")
+      (Some answer)
+      (json_string_field "answer" jev);
+    Alcotest.(check (option string))
+      (label ^ ": what the LLM lane decided after Jev")
+      rejudged
+      (json_string_field "rejudged" jev)
+  | entries ->
+    Alcotest.failf
+      "%s: expected one terminal entry for the candidate, found %d"
+      label
+      (List.length entries)
+;;
+
+let expected_jev_provenance run : Candidate.system_one_provenance =
+  match run.jev_request_bodies with
+  | [ body ] ->
+    { destination_uri = run.jev_destination
+    ; answering_model_id = "jev-latest"
+    ; request_body_sha256 = Agent_core_sha256.hex body
+    }
+  | bodies ->
+    Alcotest.failf
+      "expected one exact Jev request body, saw %d"
+      (List.length bodies)
+;;
+
+let check_terminal_provenance label run provenance =
+  match run.terminal_jev with
+  | [ jev ] ->
+    Alcotest.(check bool)
+      (label ^ ": terminal evidence repeats the request provenance")
+      true
+      (json_field "provenance" jev
+       = Some (Candidate.system_one_provenance_to_yojson provenance))
+  | _ -> Alcotest.failf "%s: terminal evidence is missing" label
+;;
+
+let check_terminal_confidence label run expected =
+  match run.terminal_jev with
+  | [ jev ] ->
+    (match json_field "confidence" jev with
+     | Some (`Float confidence) ->
+       Alcotest.(check (float 0.000001))
+         (label ^ ": the terminal entry keeps Jev's confidence")
+         expected
+         confidence
+     | Some _ | None -> Alcotest.failf "%s: terminal entry has no numeric confidence" label)
+  | _ -> Alcotest.failf "%s: terminal evidence is missing" label
+;;
+
+let test_jev_relevant_is_kept () =
+  let run =
+    execute_behind_jev
+      ~name:"board-attention-jev-relevant"
+      ~jev_choice:"relevant"
+      ~jev_confidence:0.9
+      ~jev_probabilities:[ "relevant", 0.95; "not_relevant", 0.05; "uncertain", 0. ]
+      ()
+  in
+  check_terminal_jev "relevant" ~answer:"relevant" ~rejudged:None run;
+  check_terminal_confidence "relevant" run 0.9;
+  match run.result with
+  | Ok judgment ->
+    Alcotest.(check int) "Jev asked once" 1 run.jev_posts;
+    Alcotest.(check int) "the LLM lane is not asked" 0 run.llm_posts;
+    Alcotest.(check (option string))
+      "Vendor System One does not fabricate a selected slot"
+      None
+      run.exact_selected_slot;
+    Alcotest.(check bool)
+      "the exact-run output keeps the accepted judgment"
+      true
+      (run.exact_output = Candidate.judgment_to_yojson judgment);
+    (match judgment.Candidate.source with
+     | Candidate.Vendor_system_one provenance ->
+       let expected = expected_jev_provenance run in
+       Alcotest.(check string)
+         "the configured destination is durable"
+         run.jev_destination
+         provenance.destination_uri;
+       Alcotest.(check string)
+         "the model Jev's response named"
+         "jev-latest"
+         provenance.answering_model_id;
+       Alcotest.(check string)
+         "the exact request bytes are durable"
+         expected.request_body_sha256
+         provenance.request_body_sha256;
+       check_terminal_provenance "relevant" run provenance
+     | Candidate.Exact_attempt _ | Candidate.Cli_lane_slot ->
+       Alcotest.fail "a relevant Jev answer must be recorded as Jev's")
+  | Error _ -> Alcotest.fail "a relevant Jev answer did not complete the flow"
+;;
+
+let check_judged_by_the_llm_lane label run =
+  match run.result with
+  | Ok judgment ->
+    Alcotest.(check int) (label ^ ": Jev asked once") 1 run.jev_posts;
+    Alcotest.(check int) (label ^ ": the LLM lane judges it") 1 run.llm_posts;
+    (match judgment.Candidate.source with
+     | Candidate.Exact_attempt _ -> ()
+     | Candidate.Vendor_system_one _ | Candidate.Cli_lane_slot ->
+       Alcotest.failf "%s: the judgment must come from the LLM lane" label);
+    (match judgment.Candidate.verdict.Judgment.decision with
+     | Judgment.Relevant -> ()
+     | Judgment.Not_relevant ->
+       Alcotest.failf "%s: the LLM lane's relevant verdict was not the one kept" label)
+  | Error _ -> Alcotest.failf "%s: the LLM lane did not complete the flow" label
+;;
+
+let test_jev_confident_not_relevant_is_kept () =
+  let run =
+    execute_behind_jev
+      ~name:"board-attention-jev-not-relevant"
+      ~jev_choice:"not_relevant"
+      ~jev_confidence:0.9
+      ~jev_probabilities:[ "relevant", 0.05; "not_relevant", 0.95; "uncertain", 0. ]
+      ()
+  in
+  check_terminal_jev "not_relevant" ~answer:"not_relevant" ~rejudged:None run;
+  check_terminal_confidence "not_relevant" run 0.9;
+  match run.result with
+  | Ok judgment ->
+    Alcotest.(check int) "Jev asked once" 1 run.jev_posts;
+    Alcotest.(check int) "the LLM lane is not asked" 0 run.llm_posts;
+    (match judgment.Candidate.verdict.Judgment.decision with
+     | Judgment.Not_relevant -> ()
+     | Judgment.Relevant -> Alcotest.fail "Jev's not-relevant decision was not the one kept");
+    (match judgment.Candidate.source with
+     | Candidate.Vendor_system_one provenance ->
+       Alcotest.(check string)
+         "the exact request bytes are durable"
+         (expected_jev_provenance run).request_body_sha256
+         provenance.request_body_sha256;
+       check_terminal_provenance "not_relevant" run provenance
+     | Candidate.Exact_attempt _ | Candidate.Cli_lane_slot ->
+       Alcotest.fail "a confident not-relevant Jev answer must be recorded as Jev's")
+  | Error _ -> Alcotest.fail "a confident not-relevant Jev answer did not complete the flow"
+;;
+
+let settle_floor =
+  (Masc_test_deps.shipped_typesafeai ()).Runtime_schema.board_attention_confidence_floor
+;;
+
+let below_the_settle_floor = settle_floor /. 2.0
+
+(* Either decision below the floor goes to the LLM lane, and the terminal entry
+   keeps what Jev decided next to what the lane decided. *)
+let test_jev_low_confidence_is_judged_again () =
+  List.iter
+    (fun choice ->
+       let run =
+         execute_behind_jev
+           ~name:("board-attention-jev-low-confidence-" ^ choice)
+           ~jev_choice:choice
+           ~jev_confidence:below_the_settle_floor
+           ()
+       in
+       let label = "low-confidence " ^ choice in
+       check_judged_by_the_llm_lane label run;
+       check_terminal_jev label ~answer:"low_confidence" ~rejudged:(Some "relevant") run;
+       check_terminal_provenance label run (expected_jev_provenance run);
+       check_terminal_confidence label run below_the_settle_floor;
+       match run.terminal_jev with
+       | [ jev ] ->
+         Alcotest.(check (option string))
+           (label ^ ": the terminal entry keeps Jev's decision")
+           (Some choice)
+           (json_string_field "decision" jev)
+       | _ -> Alcotest.failf "%s: terminal evidence is missing" label)
+    [ "relevant"; "not_relevant" ]
+;;
+
+(* An explicit uncertain answer delegates to the full judgment lane. *)
+let test_jev_uncertain_is_judged_again () =
+  let run =
+    execute_behind_jev
+      ~name:"board-attention-jev-uncertain"
+      ~jev_choice:"uncertain"
+      ~jev_confidence:0.26
+      ~jev_probabilities:[ "relevant", 0.2; "not_relevant", 0.2; "uncertain", 0.6 ]
+      ()
+  in
+  check_judged_by_the_llm_lane "uncertain" run;
+  check_terminal_jev "uncertain" ~answer:"uncertain" ~rejudged:(Some "relevant") run;
+  check_terminal_provenance "uncertain" run (expected_jev_provenance run);
+  check_terminal_confidence "uncertain" run 0.26
+;;
+
+let test_jev_confidence_at_the_floor_settles () =
+  let run =
+    execute_behind_jev
+      ~name:"board-attention-jev-at-the-floor"
+      ~jev_choice:"not_relevant"
+      ~jev_confidence:settle_floor
+      ()
+  in
+  Alcotest.(check int) "the LLM lane is not asked at the floor" 0 run.llm_posts;
+  check_terminal_jev "at the floor" ~answer:"not_relevant" ~rejudged:None run
+;;
+
+let test_jev_invalid_confidence_is_judged_again () =
+  List.iter (fun confidence ->
+    let run = execute_behind_jev ~name:"board-attention-jev-invalid-confidence"
+        ~jev_choice:"relevant" ~jev_confidence:confidence () in
+    check_judged_by_the_llm_lane "invalid confidence" run;
+    check_terminal_jev "invalid confidence" ~answer:"failed" ~rejudged:None run)
+    [-0.1; 1.5]
+;;
+
+let test_jev_low_confidence_cli_fallback_is_in_the_terminal_entry () =
+  Fixture.with_official_client_runtimes (fun () ->
+  with_prompt_registry (fun () ->
+    run_eio_with_http_pool (fun ~sw ~net ~clock ->
+      let candidate = candidate "board-attention-jev-cli-fallback" in
+      let jev =
+        Fixture.start_server
+          ~sw
+          ~net
+          ~clock
+          (Fixture.Reply
+             (jev_response ~confidence:below_the_settle_floor ~choice:"not_relevant" ()))
+      in
+      publish_lane
+        ~official_clients:[ Fixture.cli_primary_runtime ]
+        [ target "board-attention-jev-closed-http" "http://127.0.0.1:1" ];
+      let prepared =
+        match prepare_exact ~net:(Some net) candidate with
+        | Ok prepared -> prepared
+        | Error _ -> Alcotest.fail "the Jev CLI fallback fixture did not prepare"
+      in
+      let before = board_attention_run_ids () in
+      let cli_calls = ref 0 in
+      let result, terminal_jev =
+        with_jev ~endpoint:jev.base_url (fun () ->
+          let since_seq = last_log_seq () in
+          let result =
+            Exact_flow.execute
+              ~cli_runner:(cli_success_runner candidate cli_calls)
+              ~clock
+              ~callback_error_to_string:Fun.id
+              ~before_visit:(fun _ -> Ok ())
+              ~on_advance:(fun ~left:_ ~next:_ -> Ok ())
+              prepared
+          in
+          ( result
+          , terminal_jev_entries
+              ~since_seq
+              ~candidate_id:candidate.Candidate.candidate_id ))
+      in
+      (match result with
+       | Ok judgment ->
+         Alcotest.(check string)
+           "the declared CLI slot supplies the final judgment"
+           Fixture.cli_primary_runtime
+           judgment.Candidate.slot_id;
+         (match judgment.Candidate.source with
+          | Candidate.Cli_lane_slot -> ()
+          | Candidate.Exact_attempt _ | Candidate.Vendor_system_one _ ->
+            Alcotest.fail "the CLI fallback judgment lost its source")
+       | Error _ -> Alcotest.fail "the declared CLI fallback did not answer");
+      Alcotest.(check int) "Jev is asked once" 1 (Fixture.post_count jev);
+      Alcotest.(check int) "the CLI fallback is asked once" 1 !cli_calls;
+      (match terminal_jev with
+       | [ jev ] ->
+         Alcotest.(check (option string))
+           "the terminal entry keeps Jev's answer"
+           (Some "low_confidence")
+           (json_string_field "answer" jev);
+         Alcotest.(check (option string))
+           "the terminal entry includes the CLI fallback decision"
+           (Some "relevant")
+           (json_string_field "rejudged" jev)
+       | entries ->
+         Alcotest.failf
+           "expected one terminal Jev entry after the CLI fallback, found %d"
+           (List.length entries));
+      check_cli_run_selected ~before ~slot_id:Fixture.cli_primary_runtime)))
+;;
+
+let test_jev_choice_outside_the_question_is_judged_again () =
+  let run = execute_behind_jev ~name:"board-attention-jev-unknown-choice" ~jev_choice:"maybe" () in
+  check_judged_by_the_llm_lane "unknown choice" run;
+  check_terminal_jev "unknown choice" ~answer:"failed" ~rejudged:None run
+;;
+
+(* The adapter alone, against the same stand-in: the request offers the two
+   decisions under their labels, and a not-relevant answer decodes to
+   [Not_relevant] rather than an error. *)
+let with_board_admission_workspace f =
+  with_temp_base "board-normal-admission" (fun base_path ->
+    let config = Workspace.default_config base_path in
+    Fun.protect ~finally:(fun () ->
+      Keeper_registry.For_testing.clear ();
+      Board_dispatch.reset_for_test ();
+      Board.reset_global_for_test ()) (fun () ->
+      ignore (Workspace.init config ~agent_name:None : string);
+      Board_dispatch.reset_for_test ();
+      Board.reset_global_for_test ();
+      Result.get_ok (Board_dispatch.init_jsonl ~base_path
+        ~recipient_lookup:Recipient_lookup.none_declared ());
+      f config))
+;;
+
+let admission_meta ?(paused = false) config name =
+  let meta = Masc_test_deps.meta_of_json_fixture
+      (`Assoc ["name", `String name; "trace_id", `String ("trace-" ^ name)])
+    |> Result.get_ok in
+  let meta = { meta with Keeper_meta_contract.paused } in
+  let dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path in
+  Fs_compat.mkdir_p dir;
+  Out_channel.with_open_text (Filename.concat dir (name ^ ".toml")) (fun oc ->
+    output_string oc "[keeper]\ninstructions = \"Review Board evidence.\"\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\nboard_interests = [\"research\"]\n");
+  Keeper_meta_store.replace_snapshot config meta |> Result.get_ok;
+  let resolved = Keeper_meta_store.read_effective_meta config name |> Result.get_ok |> Option.get in
+  ignore (Keeper_registry.For_testing.register ~base_path:config.base_path name resolved);
+  resolved
+;;
+
+let admission_post ~author ~title =
+  match Board_dispatch.create_post ~author ~title ~content:"new research evidence"
+      ~post_kind:Board.Human_post ~visibility:Board.Internal () with
+  | Ok post -> post
+  | Error error -> Alcotest.fail (Board.Post_publication_failure.to_string error)
+;;
+
+let admission_candidate config meta signal =
+  let id = Candidate.candidate_id_of_signal ~keeper_name:meta.Keeper_meta_contract.name signal in
+  match Candidate.load_candidates ~base_path:config.Workspace.base_path ~keeper_name:meta.name with
+  | Error detail -> Alcotest.fail detail
+  | Ok candidates ->
+      match List.find_opt (fun c -> String.equal c.Candidate.candidate_id id) candidates with
+      | Some candidate -> candidate
+      | None -> Alcotest.fail "normal producer candidate missing"
+;;
+
+let test_normal_discoverable_producer_batches_owner_cursor_catchup () =
+  run_eio_with_http_pool (fun ~sw ~net ~clock ->
+    with_board_admission_workspace (fun config ->
+      let first = admission_meta config "normal-first" in
+      let second = admission_meta config "normal-second" in
+      let paused_initial = admission_meta ~paused:true config "paused-initial" in
+      let paused_established = admission_meta ~paused:true config "paused-established" in
+      let judged_meta = admission_meta config "prior-judgment" in
+      ignore (admission_post ~author:"baseline-author" ~title:"baseline");
+      List.iter (fun meta -> ignore (Keeper_world_observation.collect_board_events
+        ~base_path:config.base_path ~meta)) [first; second; paused_established; judged_meta];
+      let previous_cursor = (Option.get (Keeper_registry.get ~base_path:config.base_path paused_established.name)).board_cursor_ts in
+      let request_signal = ref None in
+      let release, resolver = Eio.Promise.create () in
+      let answer _ body =
+        let questions = Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "questions" |> to_assoc) in
+        let answers = List.map (fun (id, _) -> id, `Assoc
+          ["type", `String "choice"; "choice", `String "not_relevant";
+           "confidence", `Float 1.; "probabilities", `Assoc
+             ["relevant", `Float 0.; "not_relevant", `Float 1.; "uncertain", `Float 0.]]) questions in
+        `OK, Yojson.Safe.to_string (`Assoc ["model", `String "jev-latest"; "answers", `Assoc answers]) in
+      let jev = Fixture.start_server ~sw ~net ~clock
+          ~on_request_before_reply:(fun () -> Eio.Promise.await release)
+          (Fixture.Reply_with answer) in
+      with_jev ~endpoint:jev.base_url (fun () ->
+        Eio.Switch.run (fun batch_sw ->
+          Board_dispatch.set_board_signal_hook (fun addressed ->
+            let signal = addressed.Board_dispatch.signal in
+            request_signal := Some signal;
+            (* A recovered prior judgment with a Ready root must stay with
+               ordinary delivery; stable-id duplicates are not fresh work. *)
+            let candidate = Candidate.of_board_signal ~meta:judged_meta ~author:Candidate.Human_author ~recorded_at:1. addressed in
+            ignore (Candidate.record ~base_path:config.base_path candidate);
+            let judgment : Candidate.judgment =
+              { verdict = { Judgment.decision = Judgment.Not_relevant; rationale = "already judged" }
+              ; slot_id = "prior-cli"; source = Candidate.Cli_lane_slot; judged_at = 2. } in
+            ignore (Candidate.record_judgment ~base_path:config.base_path candidate judgment |> Result.get_ok);
+            ignore (Partition.ensure_roots ~base_path:config.base_path ~keeper_name:judged_meta.name [candidate] |> Result.get_ok);
+            let deliver () = Keeper_keepalive_signal.wakeup_relevant_keeper_for_board_signal ~config
+              ~dispatch_discoverable_post:(Keeper_board_attention_fanout.enqueue_discoverable_post ~sw:batch_sw ~clock ~config)
+              addressed in
+            deliver ();
+            deliver ());
+          Fun.protect ~finally:(fun () -> ignore (Eio.Promise.try_resolve resolver ())) (fun () ->
+            ignore (admission_post ~author:"external-author" ~title:"normal research");
+            let signal = Option.get !request_signal in
+            (* Established fleet I/O must not run on the receipt fiber. *)
+            let id = Candidate.candidate_id_of_signal ~keeper_name:first.name signal in
+            Alcotest.(check bool) "reserved before asynchronous admission" true
+              (Keeper_board_attention_admission.blocked ~base_path:config.base_path ~candidate_id:id);
+            Eio.Promise.await jev.first_request_arrived;
+            List.iter (fun meta ->
+              (match (admission_candidate config meta signal).status with
+               | Candidate.Pending _ -> ()
+               | _ -> Alcotest.fail "vendor was called before durable pending evidence");
+              let caught_up = Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta in
+              Alcotest.(check int) "owner independently acknowledges one new post" 1 caught_up.posts_after_cursor;
+              let repeated = Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta in
+              Alcotest.(check int) "owner catchup is idempotent" 0 repeated.posts_after_cursor) [first; second];
+            (match (admission_candidate config paused_initial signal).status with
+             | Candidate.Pending _ -> () | _ -> Alcotest.fail "paused first cursor lost fallback");
+            (match (admission_candidate config judged_meta signal).status with
+             | Candidate.Judged _ -> () | _ -> Alcotest.fail "prior judgment was replaced");
+            Alcotest.(check (float 0.)) "paused established cursor stays unadvanced" previous_cursor
+              (Option.get (Keeper_registry.get ~base_path:config.base_path paused_established.name)).board_cursor_ts));
+        let signal = Option.get !request_signal in
+        List.iter (fun meta ->
+          (match (admission_candidate config meta signal).status with
+           | Candidate.Consumed { resolution = Candidate.Judged_and_delivered { delivery = Candidate.Not_relevant; _ }; _ } -> ()
+           | _ -> Alcotest.fail "normal batch did not settle");
+          Alcotest.(check bool) "lease released after batch" false
+            (Keeper_board_attention_admission.blocked ~base_path:config.base_path
+               ~candidate_id:(Candidate.candidate_id_of_signal ~keeper_name:meta.name signal))) [first; second];
+        let resumed = { paused_established with Keeper_meta_contract.paused = false } in
+        Keeper_meta_store.replace_snapshot config resumed |> Result.get_ok;
+        ignore (Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta:resumed);
+        ignore (admission_candidate config resumed signal);
+        match Fixture.request_bodies jev with
+        | [body] ->
+            let questions = Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "questions" |> to_assoc) in
+            Alcotest.(check int) "one normal request serves two owners" 2 (List.length questions);
+            List.iter (fun meta -> Alcotest.(check bool) "owner question present" true
+              (List.mem_assoc (Candidate.candidate_id_of_signal ~keeper_name:meta.Keeper_meta_contract.name signal) questions)) [first; second]
+        | _ -> Alcotest.fail "normal producer split or retried vendor requests")))
+;;
+
+let test_off_switch_releases_discoverable_admission () =
+  run_eio (fun ~sw:_ ~net:_ ~clock ->
+    with_board_admission_workspace (fun config ->
+      let meta = admission_meta config "off-switch-owner" in
+      let finished = Eio.Switch.run (fun sw -> sw) in
+      let signal = signal "off-switch-event" in
+      (try Keeper_board_attention_fanout.enqueue_discoverable_post ~sw:finished ~clock ~config signal
+       with Invalid_argument _ -> ());
+      let id = Candidate.candidate_id_of_signal ~keeper_name:meta.name signal in
+      Alcotest.(check bool) "finished switch cannot strand ownership" false
+        (Keeper_board_attention_admission.blocked ~base_path:config.base_path ~candidate_id:id);
+      (* A cancelled-but-not-released switch must refuse immediately, without
+         waiting for unrelated switch fibers to join. *)
+      (try Eio.Switch.run (fun sw ->
+        Eio.Switch.fail sw Exit;
+        Eio.Cancel.protect (fun () ->
+          (try Keeper_board_attention_fanout.enqueue_discoverable_post ~sw ~clock ~config signal
+           with Eio.Cancel.Cancelled _ -> ());
+          Alcotest.(check bool) "off switch refuses before teardown" false
+            (Keeper_board_attention_admission.blocked ~base_path:config.base_path ~candidate_id:id)))
+       with Exit -> ());
+      Alcotest.(check bool) "cancelled switch releases the skipped child" false
+        (Keeper_board_attention_admission.blocked ~base_path:config.base_path ~candidate_id:id)))
+;;
+
+let test_admission_uses_canonical_workspace_scope () =
+  with_temp_base "board-admission-alias" (fun base_path ->
+    with_temp_base "board-admission-other" (fun other ->
+      let token = Keeper_board_attention_admission.reserve_batch ~base_path ~candidate_ids:["same-event"] in
+      Fun.protect ~finally:(fun () -> Keeper_board_attention_admission.release token) (fun () ->
+        Alcotest.(check bool) "workspace alias shares admission" true
+          (Keeper_board_attention_admission.blocked ~base_path:(Filename.concat base_path ".") ~candidate_id:"same-event");
+        Alcotest.(check bool) "other workspace is independent" false
+          (Keeper_board_attention_admission.blocked ~base_path:other ~candidate_id:"same-event"))))
+;;
+
+let test_worker_rechecks_admission_after_prepare () =
+  run_eio (fun ~sw:_ ~net:_ ~clock:_ ->
+    with_temp_base "board-worker-admission-race" (fun base_path ->
+      let candidate = candidate "prepare-admission-race" in
+      ignore (Candidate.record ~base_path candidate);
+      ignore (Partition.ensure_roots ~base_path ~keeper_name:candidate.keeper_name [candidate] |> Result.get_ok);
+      let token = ref None in
+      Fun.protect ~finally:(fun () -> Option.iter Keeper_board_attention_admission.release !token) (fun () ->
+        let result = Worker.For_testing.process_next_with_claim_ready_exact
+          ~now:(fun () -> 3.) ~worker_epoch:(Partition.Worker_epoch.generate ()) ~base_path
+          ~keeper_name:candidate.keeper_name
+          ~prepare:(fun _ ->
+            token := Some (Keeper_board_attention_admission.reserve_batch ~base_path ~candidate_ids:[candidate.candidate_id]); Ok ())
+          ~claim_ready_exact:(fun ~now:_ ~worker_epoch:_ ~base_path:_ ~keeper_name:_ ~partition_id:_ ~generation:_ ->
+            Alcotest.fail "singleton claim bypassed newly acquired batch lease")
+          ~execute:(fun ~before_visit:_ ~on_advance:_ () -> Alcotest.fail "singleton execution bypassed batch lease") in
+        match result with
+        | Ok (Worker.Rescan_later _) -> ()
+        | _ -> Alcotest.fail "prepare-to-claim race did not preserve batch ownership")))
+;;
+
+let wait_until ~clock what condition =
+  let rec poll () =
+    if not (condition ())
+    then (
+      Eio.Time.sleep clock 0.01;
+      poll ())
+  in
+  match Eio.Time.with_timeout clock 30.0 (fun () -> poll (); Ok ()) with
+  | Ok () -> ()
+  | Error `Timeout -> Alcotest.failf "timed out waiting for %s" what
+;;
+
+(* The whole worker runs, with no network, so each drain ends at preparation
+   and leaves its root [Ready]. The second root can only come from a drain
+   that ran after the reported ledger error. *)
+let test_worker_outlives_a_ledger_error_before_a_claim () =
+  run_eio (fun ~sw:_ ~net:_ ~clock ->
+    with_temp_base "board-worker-ledger-error" (fun base_path ->
+      let first = candidate "ledger-error-first" in
+      let second = candidate "ledger-error-second" in
+      let keeper_name = first.keeper_name in
+      let record candidate =
+        match Candidate.record ~base_path candidate with
+        | Candidate.Recorded _ -> ()
+        | Candidate.Duplicate _ -> Alcotest.fail "fresh candidate duplicated"
+        | Candidate.Record_error detail -> Alcotest.fail detail
+      in
+      let roots () =
+        match Partition.load ~base_path ~keeper_name with
+        | Ok roots -> List.length roots
+        | Error detail -> Alcotest.fail detail
+      in
+      let pre_claim_prefix =
+        Worker.For_testing.drain_error_to_string
+          (Worker.For_testing.Pre_claim_ledger_failed "")
+      in
+      let error_reported () =
+        match Keeper_registry.get ~base_path keeper_name with
+        | Some { Keeper_registry.last_error = Some detail; _ } ->
+          String.starts_with ~prefix:pre_claim_prefix detail
+        | Some { Keeper_registry.last_error = None; _ } -> false
+        | None -> Alcotest.fail "the Keeper is not registered"
+      in
+      let wake () =
+        match Keeper_board_attention_worker_wake.request ~base_path ~keeper_name with
+        | Ok
+            ( Keeper_board_attention_worker_wake.Signaled
+            | Keeper_board_attention_worker_wake.Coalesced ) -> ()
+        | Ok Keeper_board_attention_worker_wake.Not_registered ->
+          Alcotest.fail "the worker had already stopped"
+        | Error detail -> Alcotest.fail detail
+      in
+      let lock_path =
+        Fs_compat.private_jsonl_lock_path (Partition.path ~base_path ~keeper_name)
+      in
+      Fun.protect ~finally:Keeper_registry.For_testing.clear (fun () ->
+        ignore
+          (admission_meta (Workspace.default_config base_path) keeper_name
+           : Keeper_meta_contract.keeper_meta);
+        record first;
+        match
+          Eio.Fiber.first
+            (fun () ->
+              Eio.Switch.run (fun sw ->
+                `Ended (Worker.run ~sw ~clock ~net:None ~base_path ~keeper_name)))
+            (fun () ->
+              wait_until ~clock "the first root" (fun () -> roots () = 1);
+              Unix.chmod lock_path 0o644;
+              wake ();
+              wait_until ~clock "the reported error" error_reported;
+              Unix.chmod lock_path 0o600;
+              record second;
+              wake ();
+              wait_until ~clock "the second root" (fun () -> roots () = 2);
+              `Drained_again)
+        with
+        | `Drained_again -> ()
+        | `Ended (Ok ()) -> Alcotest.fail "the worker returned without an error"
+        | `Ended (Error fatal) -> Alcotest.fail (Worker.fatal_error_to_string fatal))))
+;;
+
+let test_cancelled_normal_batch_retains_owner_recovery () =
+  run_eio_with_http_pool (fun ~sw ~net ~clock ->
+    with_board_admission_workspace (fun config ->
+      let meta = admission_meta config "cancelled-normal" in
+      ignore (admission_post ~author:"baseline" ~title:"baseline");
+      ignore (Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta);
+      let held, resolve = Eio.Promise.create () in
+      let jev = Fixture.start_server ~sw ~net ~clock
+          ~on_request_before_reply:(fun () -> Eio.Promise.await held) (Fixture.Reply "{}") in
+      let signal = ref None in
+      let replacement_worker = ref None in
+      with_jev ~endpoint:jev.base_url (fun () ->
+        Fun.protect ~finally:(fun () -> ignore (Eio.Promise.try_resolve resolve ())) (fun () ->
+          (try Eio.Switch.run (fun batch_sw ->
+            Board_dispatch.set_board_signal_hook (fun addressed ->
+              signal := Some addressed.Board_dispatch.signal;
+              Keeper_keepalive_signal.wakeup_relevant_keeper_for_board_signal ~config
+                ~dispatch_discoverable_post:(Keeper_board_attention_fanout.enqueue_discoverable_post ~sw:batch_sw ~clock ~config) addressed);
+            ignore (admission_post ~author:"external" ~title:"cancelled research");
+            Eio.Promise.await jev.first_request_arrived;
+            let entry = Option.get (Keeper_registry.get ~base_path:config.base_path meta.name) in
+            Keeper_registry.For_testing.unsafe_put_entry ~base_path:config.base_path meta.name
+              { entry with Keeper_registry.lane = Keeper_lane.create () };
+            replacement_worker := Some (Keeper_board_attention_worker_wake.register ~sw
+              ~base_path:config.base_path ~keeper_name:meta.name |> Result.get_ok);
+            (match Worker.For_testing.process_next ~now:(fun () -> 4.)
+              ~worker_epoch:(Partition.Worker_epoch.generate ()) ~base_path:config.base_path ~keeper_name:meta.name
+              ~prepare:(fun _ -> Alcotest.fail "replacement singleton bypassed batch ownership")
+              ~execute:(fun ~before_visit:_ ~on_advance:_ _ -> Alcotest.fail "replacement singleton reached vendor") with
+             | Ok Worker.Idle -> () | _ -> Alcotest.fail "replacement startup did not defer held batch");
+            Eio.Switch.fail batch_sw Exit)
+           with Exit -> ());
+          (match Keeper_board_attention_worker_wake.request ~base_path:config.base_path ~keeper_name:meta.name with
+           | Ok Keeper_board_attention_worker_wake.Coalesced -> ()
+           | _ -> Alcotest.fail "replacement worker did not receive post-release fallback wake");
+          (match Keeper_board_attention_worker_wake.await (Option.get !replacement_worker) with
+           | Keeper_board_attention_worker_wake.Wake -> ()
+           | Keeper_board_attention_worker_wake.Registration_closed -> Alcotest.fail "replacement registration was closed");
+          let signal = Option.get !signal in
+          let candidate = admission_candidate config meta signal in
+          (match candidate.status with Candidate.Pending _ -> () | _ -> Alcotest.fail "cancel lost pending candidate");
+          (match Partition.load ~base_path:config.base_path ~keeper_name:meta.name with
+           | Ok [{ state = Partition.Ready; _ }] -> ()
+           | _ -> Alcotest.fail "cancel did not return partition to ordinary recovery");
+          Alcotest.(check bool) "cancel releases candidate admission" false
+            (Keeper_board_attention_admission.blocked ~base_path:config.base_path ~candidate_id:candidate.candidate_id);
+          let caught_up = Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta in
+          Alcotest.(check int) "owner cursor still catches up after cancellation" 1 caught_up.posts_after_cursor;
+          let recovered = admission_candidate config meta signal in
+          Alcotest.(check string) "catchup preserves durable identity" candidate.candidate_id recovered.candidate_id))))
+;;
+
+let test_worker_skips_reserved_root_for_other_ready_work () =
+  run_eio (fun ~sw:_ ~net:_ ~clock:_ ->
+    with_temp_base "board-worker-reserved-oldest" (fun base_path ->
+      let old = candidate "reserved-oldest" in
+      let next = { (candidate "unreserved-next") with Candidate.recorded_at = 2. } in
+      List.iter (fun candidate -> ignore (Candidate.record ~base_path candidate)) [old; next];
+      let judgment : Candidate.judgment =
+        { verdict = { Judgment.decision = Judgment.Not_relevant; rationale = "existing ordinary work" }
+        ; slot_id = "prior-cli"; source = Candidate.Cli_lane_slot; judged_at = 3. } in
+      ignore (Candidate.record_judgment ~base_path next judgment |> Result.get_ok);
+      ignore (Partition.ensure_roots ~base_path ~keeper_name:old.keeper_name [old; next] |> Result.get_ok);
+      let token = Keeper_board_attention_admission.reserve_batch ~base_path ~candidate_ids:[old.candidate_id] in
+      Fun.protect ~finally:(fun () -> Keeper_board_attention_admission.release token) (fun () ->
+        (match Worker.For_testing.process_next ~now:(fun () -> 4.)
+          ~worker_epoch:(Partition.Worker_epoch.generate ()) ~base_path ~keeper_name:old.keeper_name
+          ~prepare:(fun _ -> Alcotest.fail "reserved pending root entered preparation")
+          ~execute:(fun ~before_visit:_ ~on_advance:_ _ -> Alcotest.fail "reserved pending root entered model") with
+         | Ok _ -> () | Error detail -> Alcotest.fail detail);
+        match Partition.load ~base_path ~keeper_name:old.keeper_name with
+        | Error detail -> Alcotest.fail detail
+        | Ok partitions ->
+            let selected = List.find (fun (p : Partition.t) -> String.equal p.candidate_id next.candidate_id) partitions in
+            (match selected.state with Partition.Completed _ | Partition.Settled _ -> ()
+             | _ -> Alcotest.fail "reserved oldest blocked other Ready work"))))
+;;
+
+let test_normal_duplicate_payloads_use_persisted_signal_groups () =
+  run_eio_with_http_pool (fun ~sw ~net ~clock ->
+    with_board_admission_workspace (fun config ->
+      let first = admission_meta config "persisted-first" in
+      let second = admission_meta config "persisted-second" in
+      ignore (admission_post ~author:"baseline" ~title:"baseline");
+      List.iter (fun meta -> ignore (Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta)) [first; second];
+      let answer _ body =
+        let questions = Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "questions" |> to_assoc) in
+        let answers = List.map (fun (id, _) -> id, `Assoc
+          ["type", `String "choice"; "choice", `String "not_relevant";
+           "confidence", `Float 1.; "probabilities", `Assoc
+             ["relevant", `Float 0.; "not_relevant", `Float 1.; "uncertain", `Float 0.]]) questions in
+        `OK, Yojson.Safe.to_string (`Assoc ["model", `String "jev-latest"; "answers", `Assoc answers]) in
+      let jev = Fixture.start_server ~sw ~net ~clock (Fixture.Reply_with answer) in
+      let current = ref None in
+      with_jev ~endpoint:jev.base_url (fun () ->
+        Eio.Switch.run (fun batch_sw ->
+          Board_dispatch.set_board_signal_hook (fun addressed ->
+            let signal = addressed.Board_dispatch.signal in
+            current := Some signal;
+            let persisted_signal = { signal with Board_dispatch.content = "older durable source evidence" } in
+            let persisted_addressed = { addressed with Board_dispatch.signal = persisted_signal } in
+            ignore (Candidate.record ~base_path:config.base_path
+              (Candidate.of_board_signal ~meta:first ~author:Candidate.Human_author ~recorded_at:1. persisted_addressed));
+            Keeper_keepalive_signal.wakeup_relevant_keeper_for_board_signal ~config
+              ~dispatch_discoverable_post:(Keeper_board_attention_fanout.enqueue_discoverable_post ~sw:batch_sw ~clock ~config) addressed);
+          ignore (admission_post ~author:"external" ~title:"payload research"));
+        let signal = Option.get !current in
+        let first_candidate = admission_candidate config first signal in
+        let second_candidate = admission_candidate config second signal in
+        Alcotest.(check string) "duplicate keeps complete old signal" "older durable source evidence" first_candidate.signal.content;
+        List.iter (fun candidate -> match candidate.Candidate.status with
+          | Candidate.Consumed _ -> () | _ -> Alcotest.fail "persisted-signal batch failed") [first_candidate; second_candidate];
+        let requests = Fixture.request_bodies jev in
+        Alcotest.(check int) "different persisted signals get separate requests" 2 (List.length requests);
+        List.iter (fun body ->
+          let json = Yojson.Safe.from_string body in
+          let questions = Yojson.Safe.Util.(json |> member "questions" |> to_assoc) in
+          Alcotest.(check int) "each exact source group has one question" 1 (List.length questions);
+          let candidate = if List.mem_assoc first_candidate.candidate_id questions then first_candidate else second_candidate in
+          Alcotest.(check bool) "request uses returned persisted signal" true
+            (Yojson.Safe.Util.member "state" json = `Assoc ["signal", Candidate.signal_to_yojson candidate.signal])) requests)))
+;;
+
+let test_detached_normal_admission_revalidates_owner () =
+  run_eio_with_http_pool (fun ~sw ~net ~clock ->
+    with_board_admission_workspace (fun config ->
+      let active = admission_meta config "still-active" in
+      let removed = admission_meta config "withdrawn-removed" in
+      let stopped = admission_meta config "withdrawn-stopped" in
+      let paused = admission_meta config "withdrawn-paused" in
+      let replaced = admission_meta config "withdrawn-replaced" in
+      let metas = [active; removed; stopped; paused; replaced] in
+      ignore (admission_post ~author:"baseline" ~title:"baseline");
+      List.iter (fun meta -> ignore (Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta)) metas;
+      let jev = Fixture.start_server ~sw ~net ~clock (Fixture.Reply "{}") in
+      let signal = ref None in
+      with_jev ~endpoint:jev.base_url (fun () ->
+        Eio.Switch.run (fun batch_sw ->
+          Board_dispatch.set_board_signal_hook (fun addressed ->
+            signal := Some addressed.Board_dispatch.signal;
+            Keeper_keepalive_signal.wakeup_relevant_keeper_for_board_signal ~config
+              ~dispatch_discoverable_post:(Keeper_board_attention_fanout.enqueue_discoverable_post ~sw:batch_sw ~clock ~config) addressed;
+            (* These registry mutations are synchronous, while the real child
+               is at its first yield. Metadata remains present and unpaused. *)
+            Keeper_registry.For_testing.unregister ~base_path:config.base_path removed.name;
+            let change name f =
+              let entry = Option.get (Keeper_registry.get ~base_path:config.base_path name) in
+              Keeper_registry.For_testing.unsafe_put_entry ~base_path:config.base_path name (f entry) in
+            change stopped.name (fun entry -> { entry with Keeper_registry.phase = Keeper_state_machine.Stopped });
+            change paused.name (fun entry -> { entry with Keeper_registry.phase = Keeper_state_machine.Paused });
+            change replaced.name (fun entry -> { entry with Keeper_registry.lane = Keeper_lane.create () }));
+          ignore (admission_post ~author:"external" ~title:"withdrawn owner research"));
+        let signal = Option.get !signal in
+        List.iter (fun meta ->
+          let candidates = Candidate.load_candidates ~base_path:config.base_path ~keeper_name:meta.Keeper_meta_contract.name |> Result.get_ok in
+          Alcotest.(check int) "withdrawn owner has no newly admitted candidate" 0 (List.length candidates);
+          Alcotest.(check bool) "withdrawn reservation released" false
+            (Keeper_board_attention_admission.blocked ~base_path:config.base_path
+               ~candidate_id:(Candidate.candidate_id_of_signal ~keeper_name:meta.name signal))) [removed; stopped; paused; replaced];
+        match Fixture.request_bodies jev with
+        | [body] ->
+            let questions = Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "questions" |> to_assoc) in
+            Alcotest.(check int) "only current active owner is judged" 1 (List.length questions);
+            Alcotest.(check bool) "current owner question present" true
+              (List.mem_assoc (Candidate.candidate_id_of_signal ~keeper_name:active.name signal) questions)
+        | _ -> Alcotest.fail "withdrawn owners changed vendor request count")))
+;;
+
+let test_jev_event_fanout_settles_and_defers () =
+  run_eio_with_http_pool (fun ~sw ~net ~clock ->
+    with_temp_base "board-event-fanout" @@ fun base_path ->
+    let first = candidate "shared-event" in
+    let make_keeper keeper_name =
+      { first with Candidate.keeper_name
+      ; candidate_id = Candidate.candidate_id_of_signal ~keeper_name first.signal
+      ; keeper_context = `Assoc
+          [ "lane_keeper_name", `String keeper_name
+          ; "board_interests", `List [`String "runtime"] ] }
+    in
+    let second = make_keeper "beta" in
+    let third = make_keeper "gamma" in
+    let relevant = make_keeper "delta" in
+    let excluded = make_keeper "excluded" in
+    let missing = make_keeper "missing" in
+    let answer choice confidence =
+      `Assoc [ "type", `String "choice"; "choice", `String choice
+             ; "probabilities", `Assoc
+                 (List.map (fun label -> label, `Float (if String.equal label choice then 0.8 else 0.1))
+                    ["relevant"; "not_relevant"; "uncertain"])
+             ; "confidence", `Float confidence ]
+    in
+    let response = Yojson.Safe.to_string (`Assoc
+      [ "model", `String "jev-latest"
+      ; "answers", `Assoc
+          [first.candidate_id, answer "not_relevant" 1.0
+          ;second.candidate_id, answer "uncertain" 1.0
+          ;third.candidate_id, answer "not_relevant" 0.0
+          ;relevant.candidate_id, answer "relevant" 1.0] ]) in
+    let jev = Fixture.start_server ~sw ~net ~clock (Fixture.Reply response) in
+    with_jev ~excluded_keepers:["excluded"] ~endpoint:jev.base_url (fun () ->
+      List.iter (fun c -> match Candidate.record ~base_path c with
+        | Candidate.Recorded _ -> ()
+        | Candidate.Duplicate _ | Candidate.Record_error _ -> Alcotest.fail "record failed")
+        [first; second; third; relevant; excluded; missing];
+      let since_seq = last_log_seq () in
+      Eio.Switch.run (fun batch_sw ->
+        Keeper_board_attention_fanout.dispatch ~sw:batch_sw ~clock ~base_path [first; second; third; relevant; excluded; missing]);
+      let load c = match Candidate.load_candidates ~base_path ~keeper_name:c.Candidate.keeper_name with
+        | Ok [c] -> c
+        | _ -> Alcotest.fail "candidate ledger missing" in
+      (match (load first).status with
+       | Candidate.Consumed { resolution = Candidate.Judged_and_delivered { delivery = Candidate.Not_relevant; judgment }; _ } ->
+         (match judgment.source with
+          | Candidate.Vendor_system_one _ -> ()
+          | _ -> Alcotest.fail "wrong judgment source")
+       | _ -> Alcotest.fail "confident answer did not settle");
+      List.iter (fun c ->
+        (match (load c).status with Candidate.Pending _ -> () | _ -> Alcotest.fail "review candidate consumed");
+        match Keeper_board_attention_partition.load ~base_path ~keeper_name:c.keeper_name with
+        | Ok [{ state = Keeper_board_attention_partition.Ready; _ }] -> ()
+        | _ -> Alcotest.fail "review partition not returned to worker") [second; third; missing];
+      (match (load excluded).status with Candidate.Pending _ -> () | _ -> Alcotest.fail "excluded candidate judged");
+      (match (load relevant).status with Candidate.Pending _ -> () | _ -> Alcotest.fail "relevant delivery bypassed owner");
+      (match Partition.load ~base_path ~keeper_name:relevant.keeper_name with
+       | Ok [{ state = Partition.Completed _; _ }] -> ()
+       | _ -> Alcotest.fail "relevant completion not durable");
+      (match
+         Log.Ring.recent ~limit:1000 ~module_filter:"Keeper" ~since_seq ~order:`Oldest_first ()
+         |> List.filter_map (fun (entry : Log.Ring.entry) -> json_field "answers" entry.details)
+       with
+       | [ `List answers ] ->
+         let said (c : Candidate.candidate) =
+           List.find_opt
+             (fun answer -> json_field "candidate_id" answer = Some (`String c.candidate_id))
+             answers
+           |> Option.map (fun answer ->
+             json_field "answer" answer, json_field "confidence" answer)
+         in
+         List.iter
+           (fun (name, c, expected) ->
+              Alcotest.(check bool) ("the event's row keeps the answer: " ^ name) true
+                (said c = expected))
+           [ "not relevant", first, Some (Some (`String "not_relevant"), Some (`Float 1.0))
+           ; "uncertain", second, Some (Some (`String "uncertain"), Some (`Float 1.0))
+           ; "under the floor", third, Some (Some (`String "not_relevant"), Some (`Float 0.0))
+           ; "relevant", relevant, Some (Some (`String "relevant"), Some (`Float 1.0))
+           ; "no answer", missing, Some (Some (`String "failed"), None)
+           ; "never asked", excluded, None
+           ]
+       | _ -> Alcotest.fail "the event did not leave one row of answers");
+      match Fixture.request_bodies jev with
+      | [body] ->
+        let json = Yojson.Safe.from_string body in
+        let questions = Yojson.Safe.Util.(json |> member "questions" |> to_assoc) in
+        Alcotest.(check int) "one request carries eligible questions" 5 (List.length questions);
+        Alcotest.(check bool) "excluded keeper is not sent" false (List.mem_assoc excluded.candidate_id questions);
+        Alcotest.(check bool) "signal-only state" true
+          (Yojson.Safe.Util.member "state" json = `Assoc ["signal", Candidate.signal_to_yojson first.signal])
+      | _ -> Alcotest.fail "event did not make exactly one request"))
+;;
+
+let test_jev_event_fanout_failure_releases_claim () =
+  run_eio_with_http_pool (fun ~sw ~net ~clock ->
+    with_temp_base "board-event-fanout-failure" @@ fun base_path ->
+    let c = candidate "failed-event" in
+    let jev = Fixture.start_server ~sw ~net ~clock (Fixture.Reply "{}") in
+    with_jev ~endpoint:jev.base_url (fun () ->
+      (match Candidate.record ~base_path c with
+       | Candidate.Recorded _ -> ()
+       | _ -> Alcotest.fail "record failed");
+      Eio.Switch.run (fun batch_sw ->
+        Keeper_board_attention_fanout.dispatch ~sw:batch_sw ~clock ~base_path [c]);
+      (match Candidate.load_candidates ~base_path ~keeper_name:c.keeper_name with
+       | Ok [{ status = Candidate.Pending _; _ }] -> ()
+       | _ -> Alcotest.fail "failed batch changed the pending candidate");
+      match Partition.load ~base_path ~keeper_name:c.keeper_name with
+      | Ok [{ state = Partition.Ready; _ }] -> ()
+      | _ -> Alcotest.fail "failed batch stranded a claimed partition"))
+;;
+
+(* The Board event keeps the Pending value it recorded. Meanwhile the candidate
+   can be judged and consumed, and its settled receipt pruned. A root made from
+   the held value would be judged a second time; the consumed candidate
+   refuses that judgment and the root stays Completed in front of the owner. *)
+let test_jev_event_fanout_leaves_a_candidate_consumed_since_its_event () =
+  run_eio_with_http_pool (fun ~sw ~net ~clock ->
+    with_temp_base "board-event-fanout-consumed" @@ fun base_path ->
+    let c = candidate "consumed-before-fanout" in
+    let response = Yojson.Safe.to_string (`Assoc
+      [ "model", `String "jev-latest"
+      ; "answers", `Assoc
+          [ c.candidate_id, `Assoc
+              [ "type", `String "choice"; "choice", `String "not_relevant"
+              ; "probabilities", `Assoc
+                  [ "relevant", `Float 0.1; "not_relevant", `Float 0.8; "uncertain", `Float 0.1 ]
+              ; "confidence", `Float 1.0 ] ] ]) in
+    let jev = Fixture.start_server ~sw ~net ~clock (Fixture.Reply response) in
+    with_jev ~endpoint:jev.base_url (fun () ->
+      (match Candidate.record ~base_path c with
+       | Candidate.Recorded _ -> ()
+       | Candidate.Duplicate _ | Candidate.Record_error _ -> Alcotest.fail "record failed");
+      Eio.Switch.run (fun batch_sw ->
+        Keeper_board_attention_fanout.dispatch ~sw:batch_sw ~clock ~base_path [c]);
+      (match Candidate.load_candidates ~base_path ~keeper_name:c.keeper_name with
+       | Ok [{ status = Candidate.Consumed _; _ }] -> ()
+       | _ -> Alcotest.fail "the first judgment did not consume the candidate");
+      (match Partition.prune_settled_receipts ~base_path ~keeper_name:c.keeper_name with
+       | Ok 1 -> ()
+       | Ok removed -> Alcotest.failf "pruned %d settled receipts instead of one" removed
+       | Error detail -> Alcotest.fail detail);
+      (* [c] still says Pending, as the event's held value does. *)
+      Eio.Switch.run (fun batch_sw ->
+        Keeper_board_attention_fanout.dispatch ~sw:batch_sw ~clock ~base_path [c]);
+      (match Partition.load ~base_path ~keeper_name:c.keeper_name with
+       | Ok [] -> ()
+       | Ok _ -> Alcotest.fail "a consumed candidate got a new root"
+       | Error detail -> Alcotest.fail detail);
+      Alcotest.(check int) "Jev is asked once" 1 (List.length (Fixture.request_bodies jev))))
+;;
+
+let test_jev_adapter_sends_the_decisions_and_reads_not_relevant () =
+  with_prompt_registry (fun () ->
+  (match Prompt_registry.set_override Prompt_names.judge_board_policy board_policy_marker with
+   | Ok () -> () | Error detail -> Alcotest.fail detail);
+  run_eio_with_http_pool (fun ~sw ~net ~clock ->
+    let candidate = candidate "board-attention-jev-adapter" in
+    let jev =
+      Fixture.start_server ~sw ~net ~clock (Fixture.Reply (jev_response ~choice:"not_relevant" ()))
+    in
+    with_jev ~endpoint:jev.base_url (fun () ->
+      let judged =
+        match
+          Typesafeai_board_attention.judge_candidate
+            ~clock
+            ~destinations:
+              ( { Typesafeai_client.endpoint = jev.base_url
+                 ; model = "requested-model"
+                 ; api_key = "test-typesafeai-key"
+                 }
+              , [] )
+            ~candidate
+            ()
+        with
+        | Ok judged -> judged
+        | Error detail ->
+          Alcotest.failf "the not_relevant answer did not decode: %s" detail
+      in
+      Alcotest.(check string)
+        "the destination used by the adapter"
+        jev.base_url
+        judged.provenance.destination_uri;
+      Alcotest.(check string)
+        "the model Jev's response named"
+        "jev-latest"
+        judged.provenance.answering_model_id;
+      (match judged.assessment with
+       | Typesafeai_board_attention.Decided { Judgment.decision = Judgment.Not_relevant; _ } -> ()
+       | Typesafeai_board_attention.Decided { Judgment.decision = Judgment.Relevant; _ }
+       | Typesafeai_board_attention.Needs_review _ ->
+         Alcotest.fail "a not_relevant answer decoded as another assessment");
+      Alcotest.(check (float 0.0))
+        "the adapter returns Jev's confidence"
+        0.6
+        judged.confidence;
+      match Fixture.request_bodies jev with
+      | [ body ] ->
+        Alcotest.(check string)
+          "the adapter hashes the exact serialized body"
+          (Agent_core_sha256.hex body)
+          judged.provenance.request_body_sha256;
+        let request_json = Yojson.Safe.from_string body in
+        let state, relevance =
+          match request_json with
+          | `Assoc fields ->
+            ( List.assoc_opt "state" fields
+            , match List.assoc_opt "questions" fields with
+              | Some (`Assoc questions) -> List.assoc_opt "relevance" questions
+              | Some _ | None -> None )
+          | _ -> None, None
+        in
+        Alcotest.(check bool)
+          "Jev's state carries only the current signal"
+          true
+          (state = Some (`Assoc [ "signal", Candidate.signal_to_yojson candidate.signal ]));
+        let interests =
+          match Candidate.board_interests candidate with
+          | Ok interests -> interests
+          | Error detail -> Alcotest.failf "candidate interests failed: %s" detail
+        in
+        (match relevance with
+         | Some (`Assoc question) ->
+           Alcotest.(check (option string))
+             "the relevance question is a choice"
+             (Some "choice")
+             (json_string_field "type" (`Assoc question));
+           (match json_string_field "instructions" (`Assoc question) with
+            | Some instructions ->
+              Alcotest.(check bool) "Jev request consumes the shared policy override" true
+                (contains_substring ~needle:board_policy_marker instructions);
+              Alcotest.(check bool)
+                "the question names the keeper"
+                true
+                (contains_substring ~needle:(Printf.sprintf "%S" candidate.keeper_name) instructions);
+              Alcotest.(check bool)
+                "the question carries the keeper's interests"
+                true
+                (contains_substring
+                   ~needle:
+                     (Yojson.Safe.to_string
+                        (`List (List.map (fun interest -> `String interest) interests)))
+                   instructions)
+            | None -> Alcotest.fail "the relevance question has no instructions");
+           (match List.assoc_opt "criteria" question with
+            | Some (`Assoc criteria) ->
+              Alcotest.(check (list string))
+                "the request offers every decision under its label"
+                (Judgment.decision_tokens @ ["uncertain"])
+                (List.map fst criteria);
+              List.iter (fun (label, key) ->
+                let expected = Prompt_registry.render_prompt_template key [] |> Result.get_ok in
+                Alcotest.(check (option string)) "managed policy clause reaches the exact criterion"
+                  (Some expected) (json_string_field label (`Assoc criteria)))
+                ["relevant", Prompt_names.judge_board_policy_relevant;
+                 "not_relevant", Prompt_names.judge_board_policy_not_relevant;
+                 "uncertain", Prompt_names.judge_board_system_one_uncertain]
+            | Some _ | None -> Alcotest.fail "the relevance question has no criteria map")
+         | Some _ | None -> Alcotest.fail "the request carries no relevance question")
+      | bodies ->
+        Alcotest.failf "expected one request to Jev, saw %d" (List.length bodies))))
+;;
+
+let test_missing_board_policy_never_dispatches () =
+  with_prompt_registry (fun () ->
+  with_temp_base "missing-board-policy-" (fun dir ->
+  run_eio_with_http_pool (fun ~sw ~net ~clock ->
+    let candidate = candidate "missing-board-policy" in
+    let jev = Fixture.start_server ~sw ~net ~clock (Fixture.Reply "{}") in
+    Prompt_registry.clear ();
+    Prompt_registry.set_markdown_dir dir;
+    let destinations =
+      ({ Typesafeai_client.endpoint = jev.base_url; model = "fixture"; api_key = "fixture" }, []) in
+    Alcotest.(check bool) "missing shared policy rejects one Jev question" true
+      (Result.is_error (Typesafeai_board_attention.judge_candidate ~clock ~destinations ~candidate ()));
+    Alcotest.(check bool) "missing shared policy rejects a Jev batch" true
+      (Result.is_error (Typesafeai_board_attention.judge_candidates ~clock ~destinations ~candidates:[candidate] ()));
+    Alcotest.(check int) "no Jev dispatch without policy" 0 (Fixture.post_count jev);
+    match prepare_exact ~net:(Some net) candidate with
+    | Error (Exact_flow.Prompt_contract_unavailable _) -> ()
+    | Error _ | Ok _ -> Alcotest.fail "full lane did not expose its unavailable prompt contract")))
+;;
+
+let suites =
+  [ ( "jev first"
+    , [ Alcotest.test_case "missing policy stops both model transports" `Quick
+            test_missing_board_policy_never_dispatches
+      ; Alcotest.test_case "normal producer batches owner cursor catchup" `Quick
+            test_normal_discoverable_producer_batches_owner_cursor_catchup
+      ; Alcotest.test_case "detached normal admission revalidates current owner" `Quick
+            test_detached_normal_admission_revalidates_owner
+      ; Alcotest.test_case "normal duplicate payloads use exact persisted signal groups" `Quick
+            test_normal_duplicate_payloads_use_persisted_signal_groups
+      ; Alcotest.test_case "the worker outlives a ledger error before a claim" `Quick
+            test_worker_outlives_a_ledger_error_before_a_claim
+      ; Alcotest.test_case "cancelled normal batch retains owner recovery" `Quick
+            test_cancelled_normal_batch_retains_owner_recovery
+      ; Alcotest.test_case "worker skips reserved oldest for other Ready work" `Quick
+            test_worker_skips_reserved_root_for_other_ready_work
+      ; Alcotest.test_case "off switch releases skipped discoverable admission" `Quick
+            test_off_switch_releases_discoverable_admission
+      ; Alcotest.test_case "admission uses canonical workspace scope" `Quick
+            test_admission_uses_canonical_workspace_scope
+      ; Alcotest.test_case "worker rechecks admission after preparation" `Quick
+            test_worker_rechecks_admission_after_prepare
+      ; Alcotest.test_case "event fanout settles confident answers and defers review" `Quick
+            test_jev_event_fanout_settles_and_defers
+      ; Alcotest.test_case "failed event fanout releases the claim" `Quick
+            test_jev_event_fanout_failure_releases_claim
+      ; Alcotest.test_case "event fanout leaves a candidate consumed since its event" `Quick
+            test_jev_event_fanout_leaves_a_candidate_consumed_since_its_event
+      ; Alcotest.test_case
+            "a relevant Jev answer is kept"
+            `Quick
+            test_jev_relevant_is_kept
+      ; Alcotest.test_case
+            "a confident not-relevant Jev answer is kept"
+            `Quick
+            test_jev_confident_not_relevant_is_kept
+      ; Alcotest.test_case
+            "a Jev decision below the settle floor is judged again by the LLM lane"
+            `Quick
+            test_jev_low_confidence_is_judged_again
+      ; Alcotest.test_case
+            "an explicit uncertain Jev answer is judged again by the LLM lane"
+            `Quick
+            test_jev_uncertain_is_judged_again
+      ; Alcotest.test_case
+            "a Jev decision at the settle floor is kept"
+            `Quick
+            test_jev_confidence_at_the_floor_settles
+      ; Alcotest.test_case "invalid confidence delegates to the LLM lane" `Quick
+            test_jev_invalid_confidence_is_judged_again
+      ; Alcotest.test_case
+            "a low-confidence Jev terminal entry includes the CLI fallback"
+            `Quick
+            test_jev_low_confidence_cli_fallback_is_in_the_terminal_entry
+      ; Alcotest.test_case
+            "a Jev choice the question did not offer goes to the LLM lane"
+            `Quick
+            test_jev_choice_outside_the_question_is_judged_again
+      ; Alcotest.test_case
+            "the adapter offers every decision and reads not_relevant"
+            `Quick
+            test_jev_adapter_sends_the_decisions_and_reads_not_relevant
+      ] )
+  ]

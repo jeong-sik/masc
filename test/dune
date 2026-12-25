@@ -929,6 +929,11 @@
   test_librarian_envelope
   test_librarian_store
   test_librarian_machine
+  test_librarian_machine_fixture
+  test_librarian_machine_operator
+  test_librarian_machine_reading
+  test_librarian_machine_room
+  test_librarian_machine_transitions
   test_librarian_writer
   test_librarian_writers
   test_keeper_memory_writers
@@ -1146,6 +1151,10 @@
   test_keeper_sandbox_read_backend
   test_keeper_path_ssot
   test_tool_input_validation
+  test_tool_input_validation_fixture
+  test_tool_input_validation_rules
+  test_tool_input_validation_schemas
+  test_tool_input_validation_tools
   test_tool_schema_constraint_enforcement
   test_descriptor_description_from_catalog
   test_keeper_schema_toml_parity
@@ -1681,7 +1690,13 @@
 
 (test
  (name test_runtime_per_keeper_routing)
- (modules test_runtime_per_keeper_routing)
+ (modules
+   test_runtime_per_keeper_routing
+   test_runtime_per_keeper_routing_assignment
+   test_runtime_per_keeper_routing_capacity
+   test_runtime_per_keeper_routing_fixture
+   test_runtime_per_keeper_routing_inventory
+   test_runtime_per_keeper_routing_orders)
  (libraries masc_test_deps unix masc.toml_line_editor))
 
 ; Product-neutral private-key material redaction.
@@ -2047,6 +2062,14 @@
   test_identity_e2e
   test_identity_edge_cases
   test_verification
+  test_verification_artifacts
+  test_verification_evidence
+  test_verification_fixture
+  test_verification_judge
+  test_verification_retries
+  test_verification_storage
+  test_verification_submissions
+  test_verification_wire
   test_pulse
   test_transport_metrics
   test_adaptive_cache_ttl
@@ -2307,7 +2330,12 @@
 ; Production Board-attention adapter proof over the provider-neutral AGENT_CORE lane.
 (test
  (name test_keeper_board_attention_exact_flow)
- (modules test_keeper_board_attention_exact_flow)
+ (modules
+   test_keeper_board_attention_exact_flow
+   test_keeper_board_attention_exact_flow_cli
+   test_keeper_board_attention_exact_flow_events
+   test_keeper_board_attention_exact_flow_fixture
+   test_keeper_board_attention_exact_flow_lane)
  (deps (source_tree %{workspace_root}/config/prompts))
  (libraries alcotest exact_output_fixture masc_test_deps eio_main unix))
 
@@ -2428,7 +2456,13 @@
 
 (test
  (name test_schedule_store)
- (modules test_schedule_store)
+ (modules
+   test_schedule_store
+   test_schedule_store_corruption
+   test_schedule_store_definitions
+   test_schedule_store_due
+   test_schedule_store_fixture
+   test_schedule_store_retention)
  (libraries
   alcotest
   eio
@@ -2502,7 +2536,13 @@
 
 (test
  (name test_schedule_tool_wiring)
- (modules test_schedule_tool_wiring)
+ (modules
+   test_schedule_tool_wiring
+   test_schedule_tool_wiring_cancel
+   test_schedule_tool_wiring_create
+   test_schedule_tool_wiring_fixture
+   test_schedule_tool_wiring_reads
+   test_schedule_tool_wiring_update)
  (libraries masc_test_deps masc_schedule))
 
 (test

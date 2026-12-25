@@ -815,11 +815,17 @@ val apple_volume_claims_read_argv :
 val apple_volume_claim_add_argv :
   keeper_name:string -> volume_name:string -> image:string -> claimant:string -> string list
 val apple_volume_claim_release_argv :
-  keeper_name:string -> volume_name:string -> image:string -> claimant:string -> string list
+  keeper_name:string ->
+  volume_name:string ->
+  image:string ->
+  claimant:string ->
+  at:string ->
+  string list
 (** [container run --rm] of [image] as root, every capability dropped, no
     network, a read-only root, the work volume mounted at
     {!claims_guest_root}, and one of the three payloads above. The add and
-    release argv carry the claimant in {!volume_claimant_env_var}. *)
+    release argv carry the claimant in {!volume_claimant_env_var}, and the
+    release also what it writes about the workspace that left at [at]. *)
 
 type volume_claims_read =
   | Marker_absent
@@ -888,6 +894,10 @@ type apple_volume_claim_release =
   | Kept_for_containers of string list
         (** The claim was released and the volumes kept: a live or stopped
             guest, or a volume helper, still references the keeper. *)
+  | Kept_unclaimed
+        (** The claim was released, no other is recorded and no container
+            references the keeper. The volumes are kept all the same: an owner
+            may be unrecorded. *)
   | Skipped_unverified of string
 
 val release_apple_work_volume_claim :
@@ -897,8 +907,10 @@ val release_apple_work_volume_claim :
   -> volume_name:string
   -> image:string
   -> claimant:string
+  -> at:string
   -> apple_volume_claim_release
-(** Release [claimant]'s claim; the volumes are always kept. The last
+(** Release [claimant]'s claim and write on the volume that it left at [at],
+    unless the marker did not name it; the volumes are always kept. The last
     recorded claim plus an empty owner listing cannot prove exclusive
     ownership -- a legacy, adopted, or paused-unrecorded owner in another
     workspace is absent from both observations -- so this call never
@@ -908,8 +920,7 @@ val release_apple_work_volume_claim :
     present and even when the owner listing itself fails. A failed or
     interrupted helper does not prove whether the claim was released. When
     ours was the last recorded claim the helper removes the marker and
-    this call returns [Skipped_unverified] naming the unprovable
-    ownership. If owner containers are present, this call keeps the
+    this call returns [Kept_unclaimed]. If owner containers are present, this call keeps the
     volumes with [Kept_for_containers]. [Kept_for_claimants] carries the
     claimants that remain. *)
 

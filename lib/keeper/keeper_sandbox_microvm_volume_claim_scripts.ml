@@ -155,16 +155,23 @@ printf 'added\n'|sh}
     (Filename.quote marker) volume_claim_validate_script volume_left_dir_name
 ;;
 
+(* Reads [$marker]. *)
+let write_left_entry_script =
+  Printf.sprintf
+    {sh|left=$(dirname "$marker")/%s
+mkdir -p "$left"
+printf '%%s\n' "$MASC_VOLUME_LEFT_ENTRY" > "$left/$MASC_VOLUME_LEFT_NAME.tmp"
+mv -f "$left/$MASC_VOLUME_LEFT_NAME.tmp" "$left/$MASC_VOLUME_LEFT_NAME"|sh}
+    volume_left_dir_name
+;;
+
 let volume_leave_script_with ~marker =
   Printf.sprintf
     {sh|set -eu
 marker=%s
-left=$(dirname "$marker")/%s
-mkdir -p "$left"
-printf '%%s\n' "$MASC_VOLUME_LEFT_ENTRY" > "$left/$MASC_VOLUME_LEFT_NAME.tmp"
-mv -f "$left/$MASC_VOLUME_LEFT_NAME.tmp" "$left/$MASC_VOLUME_LEFT_NAME"
+%s
 printf 'left\n'|sh}
-    (Filename.quote marker) volume_left_dir_name
+    (Filename.quote marker) write_left_entry_script
 ;;
 
 (* One JSON object: the marker, or null when there is none, and what the
@@ -188,6 +195,10 @@ printf ']}\n'|sh}
     (Filename.quote marker) volume_left_dir_name
 ;;
 
+(* That the workspace left is written before its claim goes: a helper that stops
+   in between leaves both, and a claim beside such an entry holds nothing. A
+   workspace that is not on the marker writes nothing, so that a volume nobody
+   is known to use does not come to look like one that everybody left. *)
 let volume_claim_release_script_with ~marker =
   Printf.sprintf
     {sh|set -eu
@@ -226,6 +237,7 @@ if [ "$found" -eq 0 ]; then
   printf 'not-claimed\n'
   exit 0
 fi
+%s
 if [ "$first" -eq 1 ]; then
   rm -f "$marker" "$tmp"
   printf 'released-last\n'
@@ -235,7 +247,7 @@ printf ']\n' >> "$tmp"
 mv -f "$tmp" "$marker"
 printf 'kept\n'
 cat "$marker"|sh}
-    (Filename.quote marker) volume_claim_validate_script
+    (Filename.quote marker) volume_claim_validate_script write_left_entry_script
 ;;
 
 let volume_claims_read_script_with ~marker =
@@ -293,15 +305,18 @@ let apple_volume_claim_add_argv ~keeper_name ~volume_name ~image ~claimant =
     ~keeper_name ~volume_name ~image volume_claim_add_script
 ;;
 
-let apple_volume_leave_argv ~keeper_name ~volume_name ~image ~claimant ~reason ~at =
+let left_entry_env ~claimant ~reason ~at =
   let entry =
     `Assoc [ "workspace", `String claimant; "reason", `String reason; "at", `String at ]
   in
+  [ volume_left_name_env_var, volume_left_name ~claimant
+  ; volume_left_entry_env_var, Yojson.Safe.to_string entry
+  ]
+;;
+
+let apple_volume_leave_argv ~keeper_name ~volume_name ~image ~claimant ~reason ~at =
   apple_volume_claim_run_argv
-    ~env:
-      [ volume_left_name_env_var, volume_left_name ~claimant
-      ; volume_left_entry_env_var, Yojson.Safe.to_string entry
-      ]
+    ~env:(left_entry_env ~claimant ~reason ~at)
     ~keeper_name ~volume_name ~image volume_leave_script
 ;;
 
@@ -309,8 +324,10 @@ let apple_volume_workspaces_read_argv ~keeper_name ~volume_name ~image =
   apple_volume_claim_run_argv ~keeper_name ~volume_name ~image volume_workspaces_read_script
 ;;
 
-let apple_volume_claim_release_argv ~keeper_name ~volume_name ~image ~claimant =
+let apple_volume_claim_release_argv ~keeper_name ~volume_name ~image ~claimant ~at =
   apple_volume_claim_run_argv
-    ~env:[ volume_claimant_env_var, claimant ]
+    ~env:
+      ((volume_claimant_env_var, claimant)
+       :: left_entry_env ~claimant ~reason:"keeper_removed" ~at)
     ~keeper_name ~volume_name ~image volume_claim_release_script
 ;;

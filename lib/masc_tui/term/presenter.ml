@@ -82,12 +82,15 @@ type t = {
   mutable caps : capabilities;
   mutable force_full : bool;
   mutable last_cursor : cursor option;
-  mutable dirty_row_flags : bool array;
-  utf8_scratch : Bytes.t;
+  mutable marks : bool array;
+      (* The columns of one row that have to be printed. *)
   buf : Buffer.t;
 }
 
 let initial_buffer_bytes = 65_536
+
+(* Up to this many unchanged cells between two changed ones are printed again:
+   it takes no more bytes than moving the cursor over them. *)
 let run_bridge_max_clean = 3
 
 let create ~cols ~rows ~capabilities =
@@ -99,8 +102,7 @@ let create ~cols ~rows ~capabilities =
     caps = capabilities;
     force_full = true;
     last_cursor = None;
-    dirty_row_flags = Array.make cols false;
-    utf8_scratch = Bytes.create 4;
+    marks = Array.make cols false;
     buf = Buffer.create initial_buffer_bytes;
   }
 
@@ -136,7 +138,7 @@ let resize t ~cols ~rows =
   let rows = Int.max 0 rows in
   t.front <- Cell_grid.create ~cols ~rows;
   t.back <- Cell_grid.create ~cols ~rows;
-  t.dirty_row_flags <- Array.make cols false;
+  t.marks <- Array.make cols false;
   t.force_full <- true;
   t.last_cursor <- None
 
@@ -162,645 +164,157 @@ let invalidate_rect t (rect : Masc_tui_core.Rect.t) =
     end
   end
 
-let int_str_lut = Array.init 256 Int.to_string
+(* {1 Rows} *)
 
-let[@inline] add_int buf n =
-  if n >= 0 && n < 256 then
-    Buffer.add_string buf (Array.unsafe_get int_str_lut n)
-  else if n >= 256 && n < 1000 then begin
-    let q = n / 10 in
-    Buffer.add_char buf (Char.unsafe_chr (48 + (q / 10)));
-    Buffer.add_char buf (Char.unsafe_chr (48 + (q mod 10)));
-    Buffer.add_char buf (Char.unsafe_chr (48 + (n mod 10)))
-  end
-  else Buffer.add_string buf (Int.to_string n)
+let print_whole_row writer ~row ~cols =
+  let blank = Cell_writer.blank_from writer ~row in
+  if blank > 0 then Cell_writer.print_run writer ~row ~first:0 ~last:(blank - 1);
+  if blank < cols then Cell_writer.clear_from writer ~row blank
 
-let emit_cup buf ~row ~col =
-  Buffer.add_string buf "\x1b[";
-  add_int buf (row + 1);
-  Buffer.add_char buf ';';
-  add_int buf (col + 1);
-  Buffer.add_char buf 'H'
+let rec any_marked (marks : bool array) col =
+  col < Array.length marks && (marks.(col) || any_marked marks (col + 1))
 
-let[@inline] downscale_packed_color ~depth packed =
-  match depth with
-  | Color.Truecolor -> packed
-  | Color.Ansi256 ->
-      if packed lsr 24 = 3 then
-        (2 lsl 24) lor Color.rgb_to_ansi256 (packed land 0xFFFFFF)
-      else packed
-  | Color.Ansi16 ->
-      let tag = packed lsr 24 in
-      if tag = 3 then
-        (1 lsl 24) lor Color.rgb_to_ansi16 (packed land 0xFFFFFF)
-      else if tag = 2 then
-        let idx = packed land 0xFFFFFF in
-        if idx >= 0 && idx < 16 then (1 lsl 24) lor idx
-        else (1 lsl 24) lor Color.rgb_to_ansi16 (Color.ansi256_to_rgb idx)
-      else packed
+(* The last marked column of the run that [last] is in. *)
+let rec run_end (marks : bool array) ~limit ~last col =
+  if col >= limit || col - last > run_bridge_max_clean + 1 then last
+  else run_end marks ~limit ~last:(if marks.(col) then col else last) (col + 1)
 
-let emit_fg_packed buf packed =
-  match packed lsr 24 with
-  | 0 -> Buffer.add_string buf "\x1b[39m"
-  | 1 ->
-      let idx = packed land 0xFFFFFF in
-      let code = if idx < 8 then 30 + idx else 90 + (idx - 8) in
-      Buffer.add_string buf "\x1b[";
-      add_int buf code;
-      Buffer.add_char buf 'm'
-  | 2 ->
-      Buffer.add_string buf "\x1b[38;5;";
-      add_int buf (packed land 0xFFFFFF);
-      Buffer.add_char buf 'm'
-  | _ ->
-      let rgb = packed land 0xFFFFFF in
-      Buffer.add_string buf "\x1b[38;2;";
-      add_int buf ((rgb lsr 16) land 0xFF);
-      Buffer.add_char buf ';';
-      add_int buf ((rgb lsr 8) land 0xFF);
-      Buffer.add_char buf ';';
-      add_int buf (rgb land 0xFF);
-      Buffer.add_char buf 'm'
-
-let emit_bg_packed buf packed =
-  match packed lsr 24 with
-  | 0 -> Buffer.add_string buf "\x1b[49m"
-  | 1 ->
-      let idx = packed land 0xFFFFFF in
-      let code = if idx < 8 then 40 + idx else 100 + (idx - 8) in
-      Buffer.add_string buf "\x1b[";
-      add_int buf code;
-      Buffer.add_char buf 'm'
-  | 2 ->
-      Buffer.add_string buf "\x1b[48;5;";
-      add_int buf (packed land 0xFFFFFF);
-      Buffer.add_char buf 'm'
-  | _ ->
-      let rgb = packed land 0xFFFFFF in
-      Buffer.add_string buf "\x1b[48;2;";
-      add_int buf ((rgb lsr 16) land 0xFF);
-      Buffer.add_char buf ';';
-      add_int buf ((rgb lsr 8) land 0xFF);
-      Buffer.add_char buf ';';
-      add_int buf (rgb land 0xFF);
-      Buffer.add_char buf 'm'
-
-(* Never emits SGR dim (CSI 2m) — Attr bits 0..4 are bold/italic/underline/reverse/strike. *)
-let emit_attr_bits buf bits =
-  if bits land 1 <> 0 then Buffer.add_string buf "\x1b[1m";
-  if bits land 2 <> 0 then Buffer.add_string buf "\x1b[3m";
-  if bits land 4 <> 0 then Buffer.add_string buf "\x1b[4m";
-  if bits land 8 <> 0 then Buffer.add_string buf "\x1b[7m";
-  if bits land 16 <> 0 then Buffer.add_string buf "\x1b[9m"
-
-let[@inline] emit_utf8_scalar buf scratch cp =
-  if cp < 0x80 then Buffer.add_char buf (Char.unsafe_chr cp)
-  else if cp < 0x800 then begin
-    Bytes.unsafe_set scratch 0 (Char.unsafe_chr (0xC0 lor (cp lsr 6)));
-    Bytes.unsafe_set scratch 1 (Char.unsafe_chr (0x80 lor (cp land 0x3F)));
-    Buffer.add_subbytes buf scratch 0 2
-  end
-  else if cp < 0x10000 then begin
-    Bytes.unsafe_set scratch 0 (Char.unsafe_chr (0xE0 lor (cp lsr 12)));
-    Bytes.unsafe_set scratch 1 (Char.unsafe_chr (0x80 lor ((cp lsr 6) land 0x3F)));
-    Bytes.unsafe_set scratch 2 (Char.unsafe_chr (0x80 lor (cp land 0x3F)));
-    Buffer.add_subbytes buf scratch 0 3
-  end
-  else begin
-    Bytes.unsafe_set scratch 0 (Char.unsafe_chr (0xF0 lor (cp lsr 18)));
-    Bytes.unsafe_set scratch 1 (Char.unsafe_chr (0x80 lor ((cp lsr 12) land 0x3F)));
-    Bytes.unsafe_set scratch 2 (Char.unsafe_chr (0x80 lor ((cp lsr 6) land 0x3F)));
-    Bytes.unsafe_set scratch 3 (Char.unsafe_chr (0x80 lor (cp land 0x3F)));
-    Buffer.add_subbytes buf scratch 0 4
-  end
-
-let popcount8 mask =
-  let x = mask land 0xFF in
-  let x = x - ((x lsr 1) land 0x55) in
-  let x = (x land 0x33) + ((x lsr 2) land 0x33) in
-  (x + (x lsr 4)) land 0x0F
-
-let ascii_fallback_of_braille mask =
-  match popcount8 mask with
-  | 0 -> ' '
-  | 1 | 2 -> '.'
-  | 3 | 4 -> ':'
-  | 5 | 6 -> '='
-  | _ -> '#'
-
-let ensure_row_flags t cols =
-  if Array.length t.dirty_row_flags < cols then
-    t.dirty_row_flags <- Array.make cols false
-
-let[@inline] cells_differ_slow ~front ~back ~(f_glyphs : Raw.int_buf)
-    ~(b_glyphs : Raw.int_buf) ~(f_styles : Raw.int_buf)
-    ~(b_styles : Raw.int_buf) idx =
-  let fg = Ba1.unsafe_get f_glyphs idx in
-  let bg = Ba1.unsafe_get b_glyphs idx in
-  let fs = Ba1.unsafe_get f_styles idx in
-  let bs = Ba1.unsafe_get b_styles idx in
-  if fg <> bg || fs <> bs then true
-  else
-    let extra_diff =
-      if (fg land Raw.glyph_extra_flag) <> 0 then
-        not (String.equal (Raw.extra_utf8_at front idx) (Raw.extra_utf8_at back idx))
-      else false
-    in
-    if extra_diff then true
-    else if (fs land Raw.style_has_link_bit) <> 0 then
-      let fid = Raw.link_id_at front idx in
-      let bid = Raw.link_id_at back idx in
-      fid <> bid
-      || not
-           (Option.equal String.equal
-              (Cell_grid.hyperlink_uri front fid)
-              (Cell_grid.hyperlink_uri back bid))
-    else false
-
-(* Hoisted zero-allocation scanners (monomorphic [Raw.int_buf] avoids
-   polymorphic Bigarray C FFI calls and closure allocation). *)
-let rec find_first_diff_linear (f_glyphs : Raw.int_buf) (b_glyphs : Raw.int_buf)
-    (f_styles : Raw.int_buf) (b_styles : Raw.int_buf) idx n =
-  if idx + 4 <= n then
-    if
-      Ba1.unsafe_get f_glyphs idx <> Ba1.unsafe_get b_glyphs idx
-      || Ba1.unsafe_get f_styles idx <> Ba1.unsafe_get b_styles idx
-    then idx
-    else if
-      Ba1.unsafe_get f_glyphs (idx + 1) <> Ba1.unsafe_get b_glyphs (idx + 1)
-      || Ba1.unsafe_get f_styles (idx + 1) <> Ba1.unsafe_get b_styles (idx + 1)
-    then idx + 1
-    else if
-      Ba1.unsafe_get f_glyphs (idx + 2) <> Ba1.unsafe_get b_glyphs (idx + 2)
-      || Ba1.unsafe_get f_styles (idx + 2) <> Ba1.unsafe_get b_styles (idx + 2)
-    then idx + 2
-    else if
-      Ba1.unsafe_get f_glyphs (idx + 3) <> Ba1.unsafe_get b_glyphs (idx + 3)
-      || Ba1.unsafe_get f_styles (idx + 3) <> Ba1.unsafe_get b_styles (idx + 3)
-    then idx + 3
-    else find_first_diff_linear f_glyphs b_glyphs f_styles b_styles (idx + 4) n
-  else if idx >= n then -1
-  else if
-    Ba1.unsafe_get f_glyphs idx = Ba1.unsafe_get b_glyphs idx
-    && Ba1.unsafe_get f_styles idx = Ba1.unsafe_get b_styles idx
-  then find_first_diff_linear f_glyphs b_glyphs f_styles b_styles (idx + 1) n
-  else idx
-
-let rec find_first_diff_general front back (f_glyphs : Raw.int_buf)
-    (b_glyphs : Raw.int_buf) (f_styles : Raw.int_buf) (b_styles : Raw.int_buf)
-    extra_flag link_bit idx n =
-  if idx >= n then -1
-  else
-    let fg = Ba1.unsafe_get f_glyphs idx in
-    let bg = Ba1.unsafe_get b_glyphs idx in
-    let fs = Ba1.unsafe_get f_styles idx in
-    let bs = Ba1.unsafe_get b_styles idx in
-    if fg <> bg || fs <> bs then idx
-    else if (fg land extra_flag) = 0 && (fs land link_bit) = 0 then
-      find_first_diff_general front back f_glyphs b_glyphs f_styles b_styles
-        extra_flag link_bit (idx + 1) n
-    else if
-      ((fg land extra_flag) <> 0
-       && not
-            (String.equal (Raw.extra_utf8_at front idx)
-               (Raw.extra_utf8_at back idx)))
-      || ((fs land link_bit) <> 0
-          &&
-          let fid = Raw.link_id_at front idx in
-          let bid = Raw.link_id_at back idx in
-          fid <> bid
-          || not
-               (Option.equal String.equal
-                  (Cell_grid.hyperlink_uri front fid)
-                  (Cell_grid.hyperlink_uri back bid)))
-    then idx
-    else
-      find_first_diff_general front back f_glyphs b_glyphs f_styles b_styles
-        extra_flag link_bit (idx + 1) n
-
-
-
-let rec find_tail_start_loop (b_glyphs : Raw.int_buf) (b_styles : Raw.int_buf)
-    glyph_empty el0_mask row_base col =
-  if col <= 0 then 0
-  else
-    let idx = row_base + col - 1 in
-    if Ba1.unsafe_get b_glyphs idx = glyph_empty
-       && (Ba1.unsafe_get b_styles idx land el0_mask) = 0
-    then
-      find_tail_start_loop b_glyphs b_styles glyph_empty el0_mask row_base
-        (col - 1)
-    else col
-
-let diff_and_emit t ~pre_bytes ~post_bytes ~next_grid ~cursor ~write =
-  let t0 = Clock.Mono.now () in
-  let cols = Cell_grid.cols next_grid in
-  let rows = Cell_grid.rows next_grid in
-  let full_repaint =
-    t.force_full
-    || cols <> Cell_grid.cols t.front
-    || rows <> Cell_grid.rows t.front
-  in
-  if cols <> Cell_grid.cols t.front || rows <> Cell_grid.rows t.front then
-    t.front <- Cell_grid.create ~cols ~rows;
-  ensure_row_flags t cols;
-  let prev_cursor = t.last_cursor in
-  let cursor_changed =
-    match prev_cursor with
-    | None -> true
-    | Some prev -> not (cursor_equal prev cursor)
-  in
-  let was_cursor_visible =
-    match prev_cursor with
-    | None -> true
-    | Some prev -> prev.visible
-  in
-  let pre_len = String.length pre_bytes in
-  let post_str =
-    match post_bytes with
-    | None -> ""
-    | Some f -> f ~full_repaint
-  in
-  let has_overlay_bytes = pre_len > 0 || String.length post_str > 0 in
-  let f_glyphs = Raw.glyphs t.front in
-  let f_styles = Raw.styles t.front in
-  let b_glyphs = Raw.glyphs next_grid in
-  let b_styles = Raw.styles next_grid in
-  let simple_grids =
-    not
-      (Raw.has_extra_utf8 t.front || Raw.has_extra_utf8 next_grid
-       || Raw.has_links t.front || Raw.has_links next_grid)
-  in
-  (* Zero-allocation NO-OP fast path + first-dirty-row skip before allocating
-     any emission refs/closures (works for both simple grids and grids with
-     hyperlinks / multi-scalar graphemes). *)
-  let pre_first_idx =
-    if full_repaint then 0
-    else if simple_grids then
-      find_first_diff_linear f_glyphs b_glyphs f_styles b_styles 0 (cols * rows)
-    else
-      find_first_diff_general t.front next_grid f_glyphs b_glyphs f_styles
-        b_styles Raw.glyph_extra_flag Raw.style_has_link_bit 0 (cols * rows)
-  in
-  if
-    (not full_repaint) && pre_first_idx < 0 && (not cursor_changed)
-    && not has_overlay_bytes
-  then
-    let diff_us = Clock.Mono.us_since (Clock.Mono.now ()) ~since:t0 in
-    {
-      dirty_cells = 0;
-      dirty_runs = 0;
-      bytes_emitted = 0;
-      diff_us = Int.max 0 diff_us;
-      full_repaint = false;
-    }
-  else
-  let buf = t.buf in
-  let scratch = t.utf8_scratch in
-  let header_emitted = ref false in
-  let ensure_header () =
-    if not !header_emitted then begin
-      header_emitted := true;
-      Buffer.clear buf;
-      if t.caps.synchronized_output then Buffer.add_string buf "\x1b[?2026h";
-      if full_repaint || was_cursor_visible then
-        Buffer.add_string buf "\x1b[?25l";
-      Buffer.add_string buf "\x1b[?7l";
-      if pre_len > 0 then Buffer.add_string buf pre_bytes;
-      if full_repaint then Buffer.add_string buf "\x1b[0m"
+let rec print_marked writer (marks : bool array) ~row ~limit col =
+  if col < limit then
+    if marks.(col) then begin
+      let last = run_end marks ~limit ~last:col (col + 1) in
+      Cell_writer.print_run writer ~row ~first:col ~last;
+      print_marked writer marks ~row ~limit (last + 1)
     end
-  in
-  let pen_fg = ref 0 in
-  let pen_bg = ref 0 in
-  let pen_attrs = ref 0 in
-  let pen_link = ref 0 in
-  let pen_packed = ref (-1) in
-  let pen_x = ref (-1) in
-  let pen_y = ref (-1) in
-  let dirty_runs = ref 0 in
-  let total_dirty = ref 0 in
-  let color_depth = t.caps.color_depth in
-  let is_truecolor = color_depth = Color.Truecolor in
-  let osc8 = t.caps.osc8_hyperlinks in
-  let braille_safe = t.caps.braille_safe in
-  let b_row_has_wide = Raw.row_has_wide next_grid in
-  let el0_mask = Raw.style_el0_forbidden_mask in
-  let glyph_empty = Raw.glyph_empty in
-  let glyph_cont = Raw.glyph_continuation in
-  let glyph_wide_min = Raw.glyph_wide_min in
-  let glyph_extra_flag = Raw.glyph_extra_flag in
-  let link_bit = Raw.style_has_link_bit in
-  let reset_pen_for_clear () =
-    if !pen_link <> 0 && osc8 then begin
-      Buffer.add_string buf "\x1b]8;;\x1b\\";
-      pen_link := 0;
-      pen_packed := -1
-    end;
-    if !pen_bg <> 0 || !pen_attrs <> 0 then begin
-      Buffer.add_string buf "\x1b[0m";
-      pen_fg := 0;
-      pen_bg := 0;
-      pen_attrs := 0;
-      pen_packed := 0
-    end
-  in
-  let apply_packed_style s idx =
-    let fg_raw = s land 0x3FF_FFFF in
-    let bg_raw = (s lsr 26) land 0x3FF_FFFF in
-    let next_bits = (s lsr 52) land 0x1F in
-    let target_fg =
-      if is_truecolor then fg_raw
-      else downscale_packed_color ~depth:color_depth fg_raw
-    in
-    let target_bg =
-      if is_truecolor then bg_raw
-      else downscale_packed_color ~depth:color_depth bg_raw
-    in
-    let target_link =
-      if osc8 && (s land link_bit) <> 0 then Raw.link_id_at next_grid idx
-      else 0
-    in
-    let cur_bits = !pen_attrs in
-    if cur_bits land lnot next_bits <> 0 then begin
-      Buffer.add_string buf "\x1b[0m";
-      pen_fg := 0;
-      pen_bg := 0;
-      pen_attrs := next_bits;
-      if next_bits <> 0 then emit_attr_bits buf next_bits
-    end
-    else if cur_bits <> next_bits then begin
-      emit_attr_bits buf (next_bits land lnot cur_bits);
-      pen_attrs := next_bits
-    end;
-    if !pen_fg <> target_fg then begin
-      emit_fg_packed buf target_fg;
-      pen_fg := target_fg
-    end;
-    if !pen_bg <> target_bg then begin
-      emit_bg_packed buf target_bg;
-      pen_bg := target_bg
-    end;
-    if !pen_link <> target_link then begin
-      (match Cell_grid.hyperlink_uri next_grid target_link with
-       | Some uri ->
-           Buffer.add_string buf "\x1b]8;;";
-           Buffer.add_string buf uri;
-           Buffer.add_string buf "\x1b\\"
-       | None -> Buffer.add_string buf "\x1b]8;;\x1b\\");
-      pen_link := target_link
-    end;
-    pen_packed := if target_link = 0 && (s land link_bit) = 0 then s else -1
-  in
-  let[@inline] emit_cell_at idx =
-    let g = Ba1.unsafe_get b_glyphs idx in
-    if g = glyph_cont then ()
+    else print_marked writer marks ~row ~limit (col + 1)
+
+let print_marked_row writer marks ~row =
+  let blank = Cell_writer.blank_from writer ~row in
+  if any_marked marks blank then begin
+    print_marked writer marks ~row ~limit:blank 0;
+    Cell_writer.clear_from writer ~row blank
+  end
+  else print_marked writer marks ~row ~limit:(Array.length marks) 0
+
+(* Prints every row that has a change, from the first changed cell on, and
+   returns how many cells changed. *)
+let print_changes writer diff marks first_change =
+  let cols = Array.length marks in
+  let rec from cell changed =
+    if cell < 0 then changed
     else begin
-      let s = Ba1.unsafe_get b_styles idx in
-      if s <> !pen_packed then apply_packed_style s idx;
-      if g = glyph_empty then begin
-        Buffer.add_char buf ' ';
-        pen_x := !pen_x + 1
-      end
-      else if g < 0x100 then begin
-        Buffer.add_char buf (Char.unsafe_chr g);
-        pen_x := !pen_x + 1
-      end
-      else if g < 0x200 then begin
-        let mask = g land 0xFF in
-        if braille_safe then
-          Buffer.add_string buf (Array.unsafe_get Cell_grid.braille_lut mask)
-        else Buffer.add_char buf (ascii_fallback_of_braille mask);
-        pen_x := !pen_x + 1
-      end
-      else if (g land glyph_extra_flag) = 0 then begin
-        emit_utf8_scalar buf scratch (g land 0x1FFFFF);
-        pen_x := !pen_x + (g lsr 24)
-      end
-      else begin
-        Buffer.add_string buf (Raw.extra_utf8_at next_grid idx);
-        pen_x := !pen_x + (g lsr 24)
-      end
-    end
-  in
-  if full_repaint then begin
-    total_dirty := cols * rows;
-    if cols > 0 && rows > 0 then begin
-      ensure_header ();
-      for row = 0 to rows - 1 do
-        let row_base = row * cols in
-        let tail_start =
-          find_tail_start_loop b_glyphs b_styles glyph_empty el0_mask row_base cols
-        in
-        if tail_start > 0 then begin
-          if !pen_y <> row || !pen_x <> 0 then begin
-            emit_cup buf ~row ~col:0;
-            pen_y := row;
-            pen_x := 0
-          end;
-          incr dirty_runs;
-          for c = 0 to tail_start - 1 do
-            emit_cell_at (row_base + c)
-          done
-        end;
-        if tail_start < cols then begin
-          if !pen_y <> row || !pen_x <> tail_start then begin
-            emit_cup buf ~row ~col:tail_start;
-            pen_y := row;
-            pen_x := tail_start
-          end;
-          reset_pen_for_clear ();
-          Buffer.add_string buf "\x1b[K";
-          incr dirty_runs;
-          pen_x := cols
-        end
-      done
-    end
-  end
-  else begin
-    let flags = t.dirty_row_flags in
-    let total_cells = cols * rows in
-    let next_dirty_idx = ref pre_first_idx in
-    while !next_dirty_idx >= 0 do
-      let idx0 = !next_dirty_idx in
-      let row = idx0 / cols in
-      let row_base = row * cols in
-      let first_dirty = idx0 - row_base in
-      begin
-        ensure_header ();
-        if first_dirty > 0 then Array.fill flags 0 first_dirty false;
-        Array.unsafe_set flags first_dirty true;
-        let row_dirty = ref 1 in
-        if simple_grids then
-          for col = first_dirty + 1 to cols - 1 do
-            let idx = row_base + col in
-            let d =
-              Ba1.unsafe_get f_glyphs idx <> Ba1.unsafe_get b_glyphs idx
-              || Ba1.unsafe_get f_styles idx <> Ba1.unsafe_get b_styles idx
-            in
-            Array.unsafe_set flags col d;
-            if d then incr row_dirty
-          done
-        else
-          for col = first_dirty + 1 to cols - 1 do
-            let d =
-              cells_differ_slow ~front:t.front ~back:next_grid
-                ~f_glyphs ~b_glyphs ~f_styles ~b_styles (row_base + col)
-            in
-            Array.unsafe_set flags col d;
-            if d then incr row_dirty
-          done;
-        total_dirty := !total_dirty + !row_dirty;
-        let row_has_wide = Array.unsafe_get b_row_has_wide row in
-        if row_has_wide then
-          for col = first_dirty to cols - 1 do
-            if Array.unsafe_get flags col then begin
-              let g = Ba1.unsafe_get b_glyphs (row_base + col) in
-              if g = glyph_cont && col > 0 then
-                Array.unsafe_set flags (col - 1) true
-              else if g >= glyph_wide_min && col + 1 < cols then
-                Array.unsafe_set flags (col + 1) true
-            end
-          done;
-        let tail_start =
-          find_tail_start_loop b_glyphs b_styles glyph_empty el0_mask row_base cols
-        in
-        let tail_dirty = ref false in
-        if tail_start < cols then begin
-          let c = ref (Int.max tail_start first_dirty) in
-          while !c < cols && not !tail_dirty do
-            if Array.unsafe_get flags !c then tail_dirty := true;
-            incr c
-          done
-        end;
-        let emit_limit = if !tail_dirty then tail_start else cols in
-        let start_scan =
-          if first_dirty > 0 && Array.unsafe_get flags (first_dirty - 1) then
-            first_dirty - 1
-          else first_dirty
-        in
-        let col = ref start_scan in
-        while !col < emit_limit do
-          if not (Array.unsafe_get flags !col) then incr col
-          else begin
-            let run_start = !col in
-            let run_end = ref run_start in
-            let scan = ref (run_start + 1) in
-            let clean_gap = ref 0 in
-            while !scan < emit_limit && !clean_gap <= run_bridge_max_clean do
-              if Array.unsafe_get flags !scan then begin
-                run_end := !scan;
-                clean_gap := 0
-              end
-              else incr clean_gap;
-              incr scan
-            done;
-            let start_c =
-              if row_has_wide && run_start > 0
-                 && Ba1.unsafe_get b_glyphs (row_base + run_start) = glyph_cont
-              then run_start - 1
-              else run_start
-            in
-            let end_c =
-              if row_has_wide && !run_end + 1 < emit_limit
-                 && Ba1.unsafe_get b_glyphs (row_base + !run_end) >= glyph_wide_min
-              then !run_end + 1
-              else !run_end
-            in
-            if !pen_y <> row || !pen_x <> start_c then begin
-              emit_cup buf ~row ~col:start_c;
-              pen_y := row;
-              pen_x := start_c
-            end;
-            incr dirty_runs;
-            for c = start_c to end_c do
-              emit_cell_at (row_base + c)
-            done;
-            col := end_c + 1
-          end
-        done;
-        if !tail_dirty && tail_start < cols then begin
-          if !pen_y <> row || !pen_x <> tail_start then begin
-            emit_cup buf ~row ~col:tail_start;
-            pen_y := row;
-            pen_x := tail_start
-          end;
-          reset_pen_for_clear ();
-          Buffer.add_string buf "\x1b[K";
-          incr dirty_runs;
-          pen_x := cols
-        end
-      end;
-      let next_row_start = row_base + cols in
-      next_dirty_idx :=
-        if next_row_start >= total_cells then -1
-        else if simple_grids then
-          find_first_diff_linear f_glyphs b_glyphs f_styles b_styles
-            next_row_start total_cells
-        else
-          find_first_diff_general t.front next_grid f_glyphs b_glyphs f_styles
-            b_styles glyph_extra_flag link_bit next_row_start total_cells
-    done
-  end;
-  if (not !header_emitted) && (not cursor_changed) && not has_overlay_bytes then
-    let diff_us = Clock.Mono.us_since (Clock.Mono.now ()) ~since:t0 in
-    {
-      dirty_cells = 0;
-      dirty_runs = 0;
-      bytes_emitted = 0;
-      diff_us = Int.max 0 diff_us;
-      full_repaint = false;
-    }
-  else begin
-    ensure_header ();
-    if !pen_link <> 0 && osc8 then
-      Buffer.add_string buf "\x1b]8;;\x1b\\";
-    Buffer.add_string buf "\x1b[0m";
-    Buffer.add_string buf "\x1b[?7h";
-    if String.length post_str > 0 then Buffer.add_string buf post_str;
-    if cursor.visible then begin
-      let emit_shape =
-        full_repaint
-        ||
-        match prev_cursor with
-        | None -> true
-        | Some prev ->
-            (not prev.visible) || not (cursor_shape_equal prev.shape cursor.shape)
+      let row = cell / cols in
+      let row_start = row * cols in
+      let in_row =
+        Grid_diff.mark_row diff ~marks ~row ~first:(cell - row_start)
       in
-      if emit_shape then begin
-        let shape_seq =
-          match cursor.shape with
-          | Block -> "\x1b[2 q"
-          | Underline -> "\x1b[4 q"
-          | Bar -> "\x1b[6 q"
-        in
-        Buffer.add_string buf shape_seq
-      end;
-      let cx = Int.max 0 (Int.min (Int.max 0 (cols - 1)) cursor.x) in
-      let cy = Int.max 0 (Int.min (Int.max 0 (rows - 1)) cursor.y) in
-      emit_cup buf ~row:cy ~col:cx;
-      Buffer.add_string buf "\x1b[?25h"
-    end;
-    if t.caps.synchronized_output then Buffer.add_string buf "\x1b[?2026l";
-    let payload = Buffer.contents buf in
-    let bytes_emitted = String.length payload in
-    write payload;
-    t.force_full <- false;
-    t.last_cursor <- Some cursor;
-    let diff_us = Clock.Mono.us_since (Clock.Mono.now ()) ~since:t0 in
-    {
-      dirty_cells = !total_dirty;
-      dirty_runs = !dirty_runs;
-      bytes_emitted;
-      diff_us = Int.max 0 diff_us;
-      full_repaint;
-    }
-  end
-
-let present_back ?(pre_bytes = "") ?post_bytes t ~cursor ~write =
-  let stats =
-    diff_and_emit t ~pre_bytes ~post_bytes ~next_grid:t.back ~cursor ~write
+      print_marked_row writer marks ~row;
+      from (Grid_diff.next_change diff (row_start + cols)) (changed + in_row)
+    end
   in
-  let old_front = t.front in
+  from first_change 0
+
+(* {1 A frame} *)
+
+let shows_shape shape = function
+  | Some shown -> shown.visible && cursor_shape_equal shown.shape shape
+  | None -> false
+
+let show_cursor buf grid ~set_shape cursor =
+  if set_shape then
+    Buffer.add_string buf
+      (match cursor.shape with
+       | Block -> "\x1b[2 q"
+       | Underline -> "\x1b[4 q"
+       | Bar -> "\x1b[6 q");
+  let within size at = Int.max 0 (Int.min (size - 1) at) in
+  Cell_writer.add_cursor_position buf
+    ~row:(within (Cell_grid.rows grid) cursor.y)
+    ~col:(within (Cell_grid.cols grid) cursor.x);
+  Buffer.add_string buf "\x1b[?25h"
+
+(* The bytes of one frame, in [t.buf]. Auto-wrap is off while cells are
+   printed, so the last column does not scroll the screen. *)
+let write_frame (t : t) diff ~first_change ~pre_bytes ~post_bytes ~cursor =
+  let { buf; back = grid; caps; force_full = full_repaint; last_cursor; _ } = t in
+  let cols = Cell_grid.cols grid in
+  let rows = Cell_grid.rows grid in
+  let cursor_is_hidden =
+    match last_cursor with Some shown -> not shown.visible | None -> false
+  in
+  Buffer.clear buf;
+  if caps.synchronized_output then Buffer.add_string buf "\x1b[?2026h";
+  if full_repaint || not cursor_is_hidden then Buffer.add_string buf "\x1b[?25l";
+  Buffer.add_string buf "\x1b[?7l";
+  Buffer.add_string buf pre_bytes;
+  if full_repaint then Buffer.add_string buf "\x1b[0m";
+  let writer =
+    Cell_writer.create ~color_depth:caps.color_depth
+      ~braille_safe:caps.braille_safe ~hyperlinks:caps.osc8_hyperlinks buf grid
+  in
+  let dirty_cells =
+    if full_repaint then begin
+      for row = 0 to rows - 1 do
+        print_whole_row writer ~row ~cols
+      done;
+      cols * rows
+    end
+    else print_changes writer diff t.marks first_change
+  in
+  Cell_writer.finish writer;
+  Buffer.add_string buf "\x1b[?7h";
+  Buffer.add_string buf post_bytes;
+  if cursor.visible then
+    show_cursor buf grid cursor
+      ~set_shape:(full_repaint || not (shows_shape cursor.shape last_cursor));
+  if caps.synchronized_output then Buffer.add_string buf "\x1b[?2026l";
+  {
+    dirty_cells;
+    dirty_runs = Cell_writer.runs writer;
+    bytes_emitted = Buffer.length buf;
+    diff_us = 0;
+    full_repaint;
+  }
+
+let nothing_sent =
+  {
+    dirty_cells = 0;
+    dirty_runs = 0;
+    bytes_emitted = 0;
+    diff_us = 0;
+    full_repaint = false;
+  }
+
+let present_back ?(pre_bytes = "") ?post_bytes (t : t) ~cursor ~write =
+  let started = Clock.Mono.now () in
+  let full_repaint = t.force_full in
+  let post_bytes =
+    match post_bytes with None -> "" | Some bytes -> bytes ~full_repaint
+  in
+  let diff = Grid_diff.between ~shown:t.front ~next:t.back in
+  let first_change =
+    if full_repaint then 0 else Grid_diff.next_change diff 0
+  in
+  let same_cursor = Option.equal cursor_equal t.last_cursor (Some cursor) in
+  let stats =
+    if
+      first_change < 0 && same_cursor
+      && String.equal pre_bytes "" && String.equal post_bytes ""
+    then nothing_sent
+    else begin
+      let stats =
+        write_frame t diff ~first_change ~pre_bytes ~post_bytes ~cursor
+      in
+      write (Buffer.contents t.buf);
+      t.force_full <- false;
+      t.last_cursor <- Some cursor;
+      stats
+    end
+  in
+  let shown = t.front in
   t.front <- t.back;
-  t.back <- old_front;
-  stats
+  t.back <- shown;
+  { stats with
+    diff_us =
+      Int.max 0 (Clock.Mono.us_since (Clock.Mono.now ()) ~since:started)
+  }

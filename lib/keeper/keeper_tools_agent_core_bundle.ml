@@ -352,25 +352,32 @@ let make_tool_bundle_for_capability_surface
       (fun context () -> Keeper_gate_causal_context.snapshot context)
       gate_context
   in
-  (* The frozen cohort supplies no combined grant. Host replay binds each
-     source to its own execution and stops at the first repair. Only an
-     actual singleton may retain its exact model-issued grant. *)
+  (* Host replay binds each source to its own execution and stops at the first
+     repair. *)
   let gate_replay_inputs =
     Keeper_gate_replay.replay_resolution_inputs
       ~config ~meta ~publication_recovery ~turn_sandbox_factory ~release_post
       ?gate_context:gate_context_provider hitl_resolutions
   in
+  (* The approvals of the calls that the Keeper makes itself in this turn. A
+     reviewed call finds its own among them. *)
+  let held_grants =
+    List.filter_map
+      (fun input ->
+         match Keeper_gate_replay.input_replay_execution input with
+         | Some { outcome = Keeper_gate_replay.Not_applicable; _ } ->
+           Keeper_gate.cycle_grant_of_resolution (Keeper_gate_replay.input_resolution input)
+         | None
+         | Some { outcome = (Keeper_gate_replay.Applied _ | Applied_with_warning _
+                            | Failed _ | Indeterminate _ | Repair_required _
+                            | Resolution_absent _); _ } -> None)
+      gate_replay_inputs
+  in
+  (* Any other call takes an approval only when the turn was told of no other. *)
   let gate_grant =
-    match gate_replay_inputs with
-    | [ input ] ->
-      (match Keeper_gate_replay.input_replay_execution input with
-       | Some { outcome = Keeper_gate_replay.Not_applicable; _ } ->
-         Keeper_gate.cycle_grant_of_resolution (Keeper_gate_replay.input_resolution input)
-       | None
-       | Some { outcome = (Keeper_gate_replay.Applied _ | Applied_with_warning _
-                          | Failed _ | Indeterminate _ | Repair_required _
-                          | Resolution_absent _); _ } -> None)
-    | [] | _ :: _ :: _ -> None
+    match gate_replay_inputs, held_grants with
+    | [ _ ], [ grant ] -> Some grant
+    | ([] | _ :: _), ([] | _ :: _) -> None
   in
   let record_gate_result =
     Option.map
@@ -1123,7 +1130,7 @@ let make_tool_bundle_for_capability_surface
   ; gate_replay_inputs
   ; gate_outside_text =
       (fun review ->
-        Keeper_outside_text.gate review ?cycle_grant:gate_grant
+        Keeper_outside_text.gate review ~cycle_grants:held_grants
           ~causal_context:(Option.map (fun snapshot -> snapshot ()) gate_context_provider)
           ~on_deferred:mark_external_effect_deferred ())
   ; turn_sandbox_factory

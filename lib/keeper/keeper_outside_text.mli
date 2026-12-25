@@ -60,7 +60,7 @@ val accepts : review -> Outside_text_writer.identity -> bool
 
 val gate :
   review ->
-  ?cycle_grant:Keeper_gate.cycle_grant ->
+  ?cycle_grants:Keeper_gate.cycle_grant list ->
   causal_context:Keeper_gate.causal_context option ->
   on_deferred:(approval_id:string option -> unit) ->
   unit ->

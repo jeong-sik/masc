@@ -2193,6 +2193,35 @@ let test_changed_admitted_hitl_vector_is_not_replaced_by_a_peek () =
       (List.length (hitl_queue ~base_path ~keeper_name)))
 ;;
 
+let approve_call ~base_path ~keeper_name ~tool_name ~call channel =
+  let submission = Keeper_approval_queue.submit_pending
+    ~origin:Keeper_approval_origin.unavailable ~base_path ~keeper_name ~tool_name
+    ~input:(`Assoc [ "call", `String call ]) ~call_summary:None
+    ~continuation_channel:channel ()
+    |> Result.map_error Keeper_approval_queue_result.storage_error_to_string |> hitl_ok in
+  ignore (Keeper_approval_queue.resolve_with_policy ~base_path ~id:submission.approval_id
+    ~decision:Keeper_approval_queue_rules_types.Decision.Approve
+    ~source:Keeper_approval_queue_rules_types.Auto_judge ~created_by:"auto_judge:run" ()
+    |> Result.map_error Keeper_approval_queue.resolve_error_to_string |> hitl_ok);
+  submission.approval_id
+;;
+
+(* A rule can ask about every call of a long list. The approvals that wait
+   together open one turn, not one each. *)
+let test_approved_reviewed_calls_open_one_turn () =
+  with_hitl_ctx "hitl-reviewed-together" (fun ~base_path ~keeper_name ~meta ~ctx ->
+    let home = Keeper_continuation_channel.keeper ~keeper_name |> hitl_ok in
+    let approve call = approve_call ~base_path ~keeper_name
+      ~tool_name:(Keeper_gate.scoped_review_operation Judge_first) ~call home in
+    let first = approve "label one" in
+    let second = approve "label two" in
+    let third = approve "label three" in
+    let taken = (Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
+      ~ctx ~meta_after_triage:meta).source_batch in
+    check (list string) "one turn takes every approval" [ first; second; third ]
+      (List.map hitl_id (Keeper_heartbeat_source_batch.stimuli taken)))
+;;
+
 (* The Gate lets a reviewed call through only on the route where it was asked.
    Its decision opens a turn of that thread while other news waits, and a turn
    that runs elsewhere does not borrow it. The Gate matches any other call by
@@ -2201,17 +2230,7 @@ let test_a_reviewed_call_is_approved_in_its_own_thread () =
   with_hitl_ctx "hitl-own-thread" (fun ~base_path ~keeper_name ~meta ~ctx ->
     let module Batch = Keeper_heartbeat_source_batch in
     let thread = Keeper_continuation_channel.dashboard ~thread_id:"asked-here" |> hitl_ok in
-    let approve ~tool_name ~call channel =
-      let submission = Keeper_approval_queue.submit_pending
-        ~origin:Keeper_approval_origin.unavailable ~base_path ~keeper_name ~tool_name
-        ~input:(`Assoc [ "call", `String call ]) ~call_summary:None
-        ~continuation_channel:channel ()
-        |> Result.map_error Keeper_approval_queue_result.storage_error_to_string |> hitl_ok in
-      ignore (Keeper_approval_queue.resolve_with_policy ~base_path ~id:submission.approval_id
-        ~decision:Keeper_approval_queue_rules_types.Decision.Approve
-        ~source:Keeper_approval_queue_rules_types.Auto_judge ~created_by:"auto_judge:run" ()
-        |> Result.map_error Keeper_approval_queue.resolve_error_to_string |> hitl_ok);
-      submission.approval_id in
+    let approve = approve_call ~base_path ~keeper_name in
     let review = Keeper_gate.scoped_review_operation Judge_first in
     let intake () = (Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
       ~ctx ~meta_after_triage:meta).source_batch in
@@ -3062,6 +3081,8 @@ let () =
             test_incompatible_hitl_fences_the_later_ready_suffix
         ; test_case "changed admitted HITL vector cannot fall back to a peek" `Quick
             test_changed_admitted_hitl_vector_is_not_replaced_by_a_peek
+        ; test_case "approved reviewed calls open one turn" `Quick
+            test_approved_reviewed_calls_open_one_turn
         ; test_case "a reviewed call is approved in its own thread" `Quick
             test_a_reviewed_call_is_approved_in_its_own_thread
         ; test_case "missing connector file survives other completion and restoration" `Quick

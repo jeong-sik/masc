@@ -10,6 +10,7 @@ type t =
   | Cohort of
       { base_path : string
       ; keeper_name : string
+      ; errand : Scoped_review_laws.errand
       ; partition : reply_partition
       ; reversed : Keeper_event_queue.hitl_resolution list
       ; approval_ids : Approval_ids.t
@@ -26,6 +27,7 @@ type singleton_reason =
 type join_error =
   | Duplicate_resolution of string
   | Different_reply_partitions
+  | Different_kinds
   | Different_scope
   | Invalid_workspace of Config_dir_resolver.canonical_base_path_error
   | Single_only of { approval_id : string; reason : singleton_reason }
@@ -33,6 +35,7 @@ type join_error =
 let join_error_to_string = function
   | Duplicate_resolution id -> "duplicate HITL resolution: " ^ id
   | Different_reply_partitions -> "HITL resolutions have different reply partitions"
+  | Different_kinds -> "the host and the Keeper make these approved calls apart"
   | Different_scope -> "HITL cohort belongs to another workspace or Keeper"
   | Invalid_workspace error -> Config_dir_resolver.canonical_base_path_error_to_string error
   | Single_only { approval_id; reason } ->
@@ -58,6 +61,10 @@ let singleton_resolution = function
   | Single resolution -> Some resolution
   | Empty | Cohort _ -> None
 
+let reviewed_calls = function
+  | Cohort { errand = Reviewed_call; _ } -> true
+  | Cohort { errand = Host_call | Host_post | Unnamed_call; _ } | Empty | Single _ -> false
+
 let canonical_workspace base_path =
   Config_dir_resolver.canonical_base_path base_path
   |> Result.map_error (fun error -> Invalid_workspace error)
@@ -81,7 +88,17 @@ let same_partition left right =
     Keeper_continuation_channel.same_route left right
   | No_reply_route, Exact_reply_route _ | Exact_reply_route _, No_reply_route -> false
 
-let eligible_partition ~base_path ~keeper_name
+let errand_of_operation operation : Scoped_review_laws.errand =
+  match Keeper_gate.maker_of_operation operation with
+  | Keeper_makes ->
+    if Keeper_gate_types.is_scoped_review operation then Reviewed_call else Unnamed_call
+  | Host_makes Keeper_gate.Replay_connector_post -> Host_post
+  | Host_makes (Keeper_gate.Replay_write | Replay_execute | Replay_network_read
+               | Replay_connector_reaction | Replay_connector_thread
+               | Replay_connector_slack_session | Replay_identity
+               | Replay_voice_speak | Replay_media_read | Replay_code_query) -> Host_call
+
+let eligible_member ~base_path ~keeper_name
     (resolution : Keeper_event_queue.hitl_resolution) =
   let single reason = Error (Single_only { approval_id = resolution.approval_id; reason }) in
   match resolution.decision with
@@ -95,17 +112,13 @@ let eligible_partition ~base_path ~keeper_name
       then single (Different_keeper delivery.request.keeper_name)
       else
         let operation = delivery.request.tool_name in
-        match delivery.progress, Keeper_gate.maker_of_operation operation with
+        match delivery.progress, errand_of_operation operation with
         | Spent (_ : Keeper_approval_queue_result.resolution_replay_outcome option), _ ->
           single Recovery_resolution
-        | Unspent, Keeper_makes -> single (Model_issued_operation operation)
-        | Unspent, Host_makes Keeper_gate.Replay_connector_post ->
-          single (Terminal_operation operation)
-        | Unspent, Host_makes (Keeper_gate.Replay_write | Replay_execute | Replay_network_read
-                 | Replay_connector_reaction | Replay_connector_thread
-                 | Replay_connector_slack_session | Replay_identity
-                 | Replay_voice_speak | Replay_media_read | Replay_code_query) ->
-          Ok (partition resolution.channel)
+        | Unspent, Unnamed_call -> single (Model_issued_operation operation)
+        | Unspent, Host_post -> single (Terminal_operation operation)
+        | Unspent, ((Host_call | Reviewed_call) as errand) ->
+          Ok (errand, partition resolution.channel)
 
 let try_append ~base_path ~keeper_name batch
     (resolution : Keeper_event_queue.hitl_resolution) =
@@ -117,12 +130,14 @@ let try_append ~base_path ~keeper_name batch
     then Error (Duplicate_resolution resolution.approval_id)
     else
       let* base_path = canonical_workspace base_path in
-      let* first_partition = eligible_partition ~base_path ~keeper_name first in
-      let* next_partition = eligible_partition ~base_path ~keeper_name resolution in
-      if not (same_partition first_partition next_partition)
+      let* errand, first_partition = eligible_member ~base_path ~keeper_name first in
+      let* next_errand, next_partition = eligible_member ~base_path ~keeper_name resolution in
+      if not (Scoped_review_laws.may_share errand next_errand)
+      then Error Different_kinds
+      else if not (same_partition first_partition next_partition)
       then Error Different_reply_partitions
       else Ok (Cohort
-        { base_path; keeper_name; partition = first_partition
+        { base_path; keeper_name; errand; partition = first_partition
         ; reversed = [ resolution; first ]
         ; approval_ids = Approval_ids.of_list [ first.approval_id; resolution.approval_id ]
         })
@@ -134,8 +149,10 @@ let try_append ~base_path ~keeper_name batch
     else if Approval_ids.mem resolution.approval_id current.approval_ids
     then Error (Duplicate_resolution resolution.approval_id)
     else
-      let* next_partition = eligible_partition ~base_path ~keeper_name resolution in
-      if not (same_partition current.partition next_partition)
+      let* next_errand, next_partition = eligible_member ~base_path ~keeper_name resolution in
+      if not (Scoped_review_laws.may_share current.errand next_errand)
+      then Error Different_kinds
+      else if not (same_partition current.partition next_partition)
       then Error Different_reply_partitions
       else Ok (Cohort { current with
         reversed = resolution :: current.reversed

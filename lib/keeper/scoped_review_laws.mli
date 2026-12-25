@@ -71,3 +71,13 @@ type ('receipt, 'problem) verdict =
 val attempt :
   (unit -> standing) -> (unit -> ('a1, 'a2) spending) -> (unit -> standing)
   -> ('a1, 'a2) verdict
+
+type errand =
+| Host_call
+| Host_post
+| Reviewed_call
+| Unnamed_call
+
+val may_share : errand -> errand -> bool
+
+val first_answer : ('a1 -> bool) -> (unit -> 'a1) list -> (unit -> 'a1) -> 'a1

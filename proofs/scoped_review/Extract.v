@@ -17,4 +17,6 @@ Extraction "scoped_review_laws.ml"
   answer_of
   still_answers
   may_spend
-  attempt.
+  attempt
+  may_share
+  first_answer.

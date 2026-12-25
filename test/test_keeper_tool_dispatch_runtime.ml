@@ -4119,6 +4119,61 @@ let test_fresh_approval_cohort_replays_each_exact_grant () =
             | Ok _ | Error _ -> fail "new intake must recover consumed history individually")))
 ;;
 
+(* The Keeper makes a reviewed call itself. Approvals of such calls reach one
+   turn unspent, each told with its own call, and share it with no call that the
+   host makes. *)
+let test_reviewed_calls_share_a_turn () =
+  with_exec_fixture "keeper_gate_replay_reviewed_cohort"
+    (fun ~config ~meta ~publication_recovery ~ctx_work ->
+      let module Batch = Masc.Keeper_hitl_resolution_batch in
+      let module Queue = Masc.Keeper_approval_queue in
+      let module Replay = Masc.Keeper_gate_replay in
+      (match Masc.Keeper_gate_mode.set config ~actor:"test" Masc.Keeper_gate_mode.Manual with
+       | Ok _ -> () | Error detail -> fail detail);
+      let reviewed thread : Keeper_event_queue.hitl_resolution =
+        let approval_id = match Queue.submit_pending ~base_path:config.base_path
+          ~keeper_name:meta.name ~tool_name:(Masc.Keeper_gate.scoped_review_operation Judge_first)
+          ~input:(`Assoc [ "tool", `String "label"; "arguments", `String thread ])
+          ~call_summary:None ~origin:Keeper_approval_origin.unavailable () with
+          | Ok submission -> submission.approval_id
+          | Error error -> fail (Masc.Keeper_approval_queue_result.storage_error_to_string error) in
+        (match Queue.resolve_with_policy ~base_path:config.base_path ~id:approval_id
+          ~decision:Keeper_approval_queue_rules_types.Decision.Approve
+          ~source:Keeper_approval_queue_rules_types.Auto_judge ~created_by:"auto_judge:run" () with
+         | Ok _ -> ()
+         | Error error -> fail (Queue.resolve_error_to_string error));
+        { approval_id; decision = Keeper_event_queue.Hitl_approved
+        ; channel = Keeper_continuation_channel.unrouted "reviewed cohort fixture" } in
+      let first = reviewed "thread-one" in
+      let second = reviewed "thread-two" in
+      let make = Batch.of_resolutions ~base_path:config.base_path ~keeper_name:meta.name in
+      let _, _, hosted = approved_web_search_resolution
+        ~config ~meta ~publication_recovery ~ctx_work ~tool_call_id:"reviewed-cohort-host" in
+      (match make [ first; hosted ] with
+       | Error Batch.Different_kinds -> ()
+       | Ok _ | Error _ -> fail "a call of the host entered a turn of reviewed calls");
+      let batch = match make [ first; second ] with
+        | Ok batch -> batch | Error error -> fail (Batch.join_error_to_string error) in
+      let bundle = Masc.Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+        ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
+        ~config ~meta ~publication_recovery ~ctx_snapshot:ctx_work ~hitl_resolutions:batch () in
+      Fun.protect ~finally:bundle.cleanup (fun () ->
+        (match List.map Replay.input_replay_execution bundle.gate_replay_inputs with
+         | [ Some { outcome = Replay.Not_applicable; _ }
+           ; Some { outcome = Replay.Not_applicable; _ } ] -> ()
+         | _ -> fail "the host must leave each reviewed call to the Keeper");
+        let told = Replay.compose_model_message ~base_path:config.base_path
+          ~user_message:"" ~inputs:bundle.gate_replay_inputs in
+        List.iter (fun thread ->
+          check bool ("the turn is told of " ^ thread) true
+            (String_util.contains_substring told.text thread)) [ "thread-one"; "thread-two" ];
+        List.iter (fun (r : Keeper_event_queue.hitl_resolution) ->
+          match Queue.approved_resolution_request ~base_path:config.base_path ~id:r.approval_id with
+          | Ok (Some _) -> ()
+          | Ok None | Error _ -> fail "telling the turn must not spend an approval")
+          [ first; second ]))
+;;
+
 (* A stored call that cannot be read is told as failed, and the batch goes on.
    A result that the store does not take holds the batch at its approval: the
    next visit writes that result, and only then starts what comes after it. *)
@@ -9443,6 +9498,8 @@ let () =
         test_approved_web_search_replays_without_model_resubmission;
       test_case "fresh approval cohort spends each exact grant once" `Quick
         test_fresh_approval_cohort_replays_each_exact_grant;
+      test_case "approved reviewed calls share a turn" `Quick
+        test_reviewed_calls_share_a_turn;
       test_case "cohort repair preserves completed prefix and unstarted suffix" `Quick
         test_cohort_repair_retains_completed_prefix_and_unstarted_suffix;
       test_case "durable connector replay settles terminal turn" `Quick

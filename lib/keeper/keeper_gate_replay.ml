@@ -1352,6 +1352,10 @@ let replay_resolution_inputs ~config ~meta ~publication_recovery
       match execution.outcome, execution.terminal_effect_receipt with
       | Repair_required _, _
       | (Applied _ | Applied_with_warning _ | Failed _ | Indeterminate _), None -> execution
+      (* The host starts no reviewed call. The Keeper makes it in this turn, or
+         hears that its approval is gone. *)
+      | (Not_applicable | Resolution_absent _), _
+        when Keeper_hitl_resolution_batch.reviewed_calls batch -> execution
       | (Not_applicable | Resolution_absent _), _
       | (Applied _ | Applied_with_warning _ | Failed _ | Indeterminate _), Some _ ->
         { execution with outcome = Repair_required

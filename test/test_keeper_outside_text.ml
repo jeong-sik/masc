@@ -935,7 +935,7 @@ let test_approved_review_waits_for_accounts ~resuming () =
   ok (Record.enter place [L.Web_domain "news.example.org"]);
   let ids = ref [] in
   let gate ?cycle_grant review =
-    Outside.gate review ?cycle_grant ~causal_context:None
+    Outside.gate review ~cycle_grants:(Option.to_list cycle_grant) ~causal_context:None
       ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) ()
   in
   let run ?cycle_grant () =
@@ -1018,7 +1018,7 @@ let test_judge_releases_a_chat_call () =
   let ids = ref [] in
   let run ?cycle_grant () =
     let on_review review =
-      Outside.gate review ?cycle_grant ~causal_context:None
+      Outside.gate review ~cycle_grants:(Option.to_list cycle_grant) ~causal_context:None
         ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) () in
     Outside.before_call turn ~identity_tool_index ~on_review event
   in
@@ -1043,6 +1043,60 @@ let test_judge_releases_a_chat_call () =
   | _ -> fail "Manual leaves the call to a person even after the judge approved it"
 ;;
 
+(* Approvals that arrive together open one turn. Each call finds its own among
+   them, whatever the order, and none of them runs a second call. *)
+let test_a_turn_makes_every_approved_call () =
+  with_session ~persist:true ~mode:Keeper_gate_mode.Always_allow
+  @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  let module Queue = Keeper_approval_queue in
+  let module Rules = Keeper_approval_queue_rules_types in
+  let module Batch = Keeper_hitl_resolution_batch in
+  let base_path = installation.base_path in
+  Fun.protect ~finally:Queue.For_testing.reset_runtime_state @@ fun () ->
+  ignore (Queue.install_persistence ~base_path
+          |> Result.map_error Keeper_approval_queue_result.install_error_to_string |> ok);
+  ok (Record.enter place [L.Web_domain "news.example.org"]);
+  let ids = ref [] in
+  let run ?(cycle_grants = []) directory =
+    let input =
+      `Assoc ["argv", `List [`String "ls"; `String directory]; "cwd", `String "."] in
+    Outside.before_call turn ~identity_tool_index
+      ~on_review:(fun review ->
+        Outside.gate review ~cycle_grants ~causal_context:None
+          ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) ())
+      (Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None })
+  in
+  let channel = ok (Keeper_continuation_channel.keeper ~keeper_name) in
+  let approve directory : Keeper_event_queue.hitl_resolution =
+    let outcome = run directory in
+    let id = match outcome, !ids with
+      | Block _, Some id :: _ -> id
+      | _ -> fail "the call waits for the judge" in
+    ignore (Queue.resolve_with_policy ~base_path ~id ~decision:Rules.Decision.Approve
+              ~source:Rules.Auto_judge ~created_by:"auto_judge:run" ()
+            |> Result.map_error Queue.resolve_error_to_string |> ok);
+    { approval_id = id; channel; decision = Hitl_approved }
+  in
+  let first = approve "first" in
+  let second = approve "second" in
+  let third = approve "third" in
+  let batch =
+    Batch.of_resolutions ~base_path ~keeper_name [ first; second; third ]
+    |> Result.map_error Batch.join_error_to_string |> ok in
+  let cycle_grants =
+    List.filter_map Keeper_gate.cycle_grant_of_resolution (Batch.resolutions batch) in
+  List.iter (fun directory ->
+      match run ~cycle_grants directory with
+      | Continue -> ()
+      | _ -> failf "the approved call on %s did not run" directory)
+    [ "third"; "first"; "second" ];
+  (match run ~cycle_grants "first", !ids with
+   | Block _, Some next :: _ ->
+     check bool "the same call asks again" false
+       (List.mem next [ first.approval_id; second.approval_id; third.approval_id ])
+   | _ -> fail "one approval released two calls")
+;;
+
 (* The judge's approval is read again before the call runs. A manager who spoke
    since leaves it as it was; a colleague's words need a new answer. *)
 let test_judge_approval_after_new_words ~colleague () =
@@ -1060,7 +1114,7 @@ let test_judge_approval_after_new_words ~colleague () =
     Outside.before_call turn ~identity_tool_index
       ~on_review:(fun review ->
         check bool "the judge answers this call" true (Outside.answerer review = L.Asks_judge);
-        Outside.gate review ?cycle_grant ~causal_context:None
+        Outside.gate review ~cycle_grants:(Option.to_list cycle_grant) ~causal_context:None
           ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) ())
       (Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None })
   in
@@ -1113,7 +1167,7 @@ let test_an_approval_from_a_persons_turn wake () =
   let call ?cycle_grant ~origin turn =
     Outside.before_call turn ~identity_tool_index
       ~on_review:(fun review ->
-        Outside.gate review ?cycle_grant
+        Outside.gate review ~cycle_grants:(Option.to_list cycle_grant)
           ~causal_context:(Some { Keeper_gate.turn_id = Some 1; origin; snapshot = `Assoc [] })
           ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) ())
       (Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None })
@@ -1264,6 +1318,8 @@ let () =
               ; test_case "a wake survives an account outage" `Quick
                   (test_approved_review_waits_for_accounts ~resuming:true)
               ; test_case "the judge releases a chat call" `Quick test_judge_releases_a_chat_call
+              ; test_case "one turn makes every approved call" `Quick
+                  test_a_turn_makes_every_approved_call
               ; test_case "a manager speaks after the judge approved" `Quick
                   (test_judge_approval_after_new_words ~colleague:false)
               ; test_case "a colleague speaks after the judge approved" `Quick

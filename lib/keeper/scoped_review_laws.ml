@@ -188,3 +188,38 @@ let attempt look spend look_again =
      | Spent_before -> Refused Not_applicable
      | Not_this_one -> Refused Not_applicable
      | Could_not_spend p -> Unavailable p)
+
+type errand =
+| Host_call
+| Host_post
+| Reviewed_call
+| Unnamed_call
+
+(** val may_share : errand -> errand -> bool **)
+
+let may_share first next =
+  match first with
+  | Host_call ->
+    (match next with
+     | Host_call -> true
+     | Host_post -> false
+     | Reviewed_call -> false
+     | Unnamed_call -> false)
+  | Host_post -> false
+  | Reviewed_call ->
+    (match next with
+     | Host_call -> false
+     | Host_post -> false
+     | Reviewed_call -> true
+     | Unnamed_call -> false)
+  | Unnamed_call -> false
+
+(** val first_answer :
+    ('a1 -> bool) -> (unit -> 'a1) list -> (unit -> 'a1) -> 'a1 **)
+
+let rec first_answer passes_by tries without =
+  match tries with
+  | [] -> without ()
+  | this :: rest ->
+    let answer0 = this () in
+    if passes_by answer0 then first_answer passes_by rest without else answer0

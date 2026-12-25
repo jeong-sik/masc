@@ -1,0 +1,45 @@
+/* Tools > 호출: why calls failed, and whose calls did, as short lists side by side. */
+
+.tq-lists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  align-items: start;
+  gap: var(--sp-3);
+}
+
+.tq-list h2 {
+  margin: 0;
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+
+.tq-list ul {
+  display: grid;
+  gap: var(--sp-1);
+  max-height: 18rem;
+  margin: var(--sp-2) 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  font-size: var(--fs-12);
+}
+
+.tq-list li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+}
+
+.tq-list li > :first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tq-list-count {
+  color: var(--fg-3);
+}
+
+.tq-low {
+  color: var(--warn-fg);
+}

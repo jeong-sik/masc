@@ -67,9 +67,9 @@ describe('tool quality window', () => {
   })
 
   it('describes the sample the server read', () => {
-    expect(describeToolQualitySample(payload)).toBe('지난 1일')
-    expect(describeToolQualitySample({ ...payload, window_hours: 168 })).toBe('지난 7일')
-    expect(describeToolQualitySample({ ...payload, window_hours: 6 })).toBe('지난 6시간')
+    expect(describeToolQualitySample(payload)).toBe('최근 24시간')
+    expect(describeToolQualitySample({ ...payload, window_hours: 168 })).toBe('최근 7일')
+    expect(describeToolQualitySample({ ...payload, window_hours: 6 })).toBe('최근 6시간')
     expect(describeToolQualitySample({ ...payload, window_hours: null, sample_limit: 5000 })).toMatch(/^최근 /)
   })
 })
@@ -77,22 +77,26 @@ describe('tool quality window', () => {
 describe('ToolQualityBody', () => {
   it('shows totals, tools and failure causes', () => {
     const el = mount(html`<${ToolQualityBody} obs=${value(payload)} win="24h" />`)
-    expect(el.querySelector('[data-testid="tool-quality-total"]')?.textContent).toContain('120')
-    expect(el.querySelector('[data-testid="tool-quality-rate"]')?.textContent).toContain('85.0%')
     // Deferred and unsettled stay apart: a cancelled call is unsettled for good.
-    expect(el.querySelector('[data-testid="tool-quality-deferred"]')?.textContent).toContain('2')
-    expect(el.querySelector('[data-testid="tool-quality-unsettled"]')?.textContent).toContain('1')
-    expect(el.querySelector('[data-testid="tool-quality-malformed"]')).toBeNull()
+    const totals = el.querySelector('[data-testid="tool-quality-totals"]')?.textContent?.match(/\d+(\.\d+)?/g)
+    expect(totals).toEqual(['85.0', '2', '1'])
     expect(el.textContent).toContain('web_fetch')
     expect(el.querySelector('[data-testid="tool-quality-failures"]')?.textContent).toContain('web_fetch_timeout')
   })
 
-  it('shows no rate when there were no calls', () => {
-    const p = { ...payload, total: 0, success: 0, failure: 0, success_rate: 0, by_tool: [], failure_categories: [] }
-    const el = mount(html`<${ToolQualityBody} obs=${value(p)} win="24h" />`)
-    const rate = el.querySelector('[data-testid="tool-quality-rate"]')?.textContent ?? ''
-    expect(rate).toContain('호출 없음')
-    expect(rate).not.toContain('%')
+  it('leaves an empty window to the chart, but tells of records it could not read', () => {
+    const none = {
+      ...payload, total: 0, success: 0, failure: 0, deferred: 0, unsettled: 0, success_rate: 0,
+      by_tool: [], by_keeper: [], by_runtime: [], failure_categories: [],
+    }
+    const empty = mount(html`<${ToolQualityBody} obs=${value(none)} win="24h" />`)
+    expect(empty.childElementCount).toBe(0)
+    render(null, { container: empty })
+    empty.remove()
+
+    const el = mount(html`<${ToolQualityBody} obs=${value({ ...none, malformed: 3 })} win="24h" />`)
+    // 0.0% of nothing is not a success rate.
+    expect(el.querySelector('[data-testid="tool-quality-totals"]')?.textContent?.match(/\d+/g)).toEqual(['3'])
   })
 
   it('offers a retry after a failed read', () => {

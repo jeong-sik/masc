@@ -101,9 +101,11 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     // An address below no screen opens the screen above it.
     expect(resolveRoute('/observability/quotas/music-studio')).toMatchObject({ path: '/observability/quotas', subroute: 'quotas', entityId: undefined })
     expect(resolveRoute('/observability/quotas/now')).toMatchObject({ path: '/observability/quotas', subroute: 'quotas', access: 'member', supportsTimeWindow: false })
-    // Limits and usage are screens of their own; the time window belongs to usage alone.
+    // Limits show the present; the time window belongs to usage alone.
     expect(resolveRoute('/observability/quotas/LIMITS')).toMatchObject({ path: '/observability/quotas/limits', subroute: 'quotas-limits', access: 'admin', supportsTimeWindow: false })
-    expect(resolveRoute('/observability/quotas/usage')).toMatchObject({ path: '/observability/quotas/usage', subroute: 'quotas-usage', access: 'admin', supportsTimeWindow: true })
+    for (const address of ['/observability/usage', '/observability/quotas/usage', '/observability/efficiency']) {
+      expect(resolveRoute(address)).toMatchObject({ path: '/observability/usage', subroute: 'usage', access: 'member', supportsTimeWindow: true })
+    }
     expect(resolveRoute('/observability/unknown/music-studio')).toMatchObject({
       path: '/observability/pulse',
       subroute: 'pulse',
@@ -200,7 +202,7 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
 
   it('keeps the access of each route inside its group', () => {
     const obsTabs = WORKSPACE_NAV_BY_ID.observability.subtabs
-    expect(isSubtabActive(obsTabs[1]!, 'efficiency')).toBe(true)
+    expect(isSubtabActive(obsTabs[1]!, 'usage')).toBe(true)
     expect(isSubtabActive(obsTabs[1]!, 'job-runs')).toBe(true)
     expect(isSubtabActive(obsTabs[2]!, 'tools')).toBe(true)
     expect(isSubtabActive(obsTabs[3]!, 'logs')).toBe(true)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readyRuntimeMetrics, type ReadyRuntimeMetrics } from '../../test-support/runtime-metrics'
-import { hourInput, hourlyTokens, rankRuntimesByInput, tokenTotals } from './quotas-tokens-model'
+import { hourInput, hourlyTokens, rankRuntimesByInput, reportedCostUsd, tokenTotals } from './quotas-tokens-model'
 
 const NOW = 1_794_500_000
 const HOUR = 3600
@@ -128,17 +128,26 @@ describe('tokens by hour', () => {
     expect(hourlyTokens(metrics)).toEqual({ kind: 'no_buckets' })
   })
 
-  it('totals the day, the cache hit over paired rows only', () => {
+  it('totals the day', () => {
     const totals = tokenTotals(metricsFixture().runtimes)
-    expect(totals).toMatchObject({ input: 10_000, output: 350, turns: 3, readings: 7 })
+    expect(totals).toMatchObject({ input: 10_000, output: 350 })
     expect(totals.avgInputPerTurn).toBeCloseTo(10_000 / 3, 6)
-    expect(totals.cacheHitPct).toBeCloseTo((5_000 / 7_000) * 100, 6)
     const [rtA, rtB] = rankRuntimesByInput(metricsFixture().runtimes).top
     expect(rtA?.parts).toEqual({ cacheRead: 5_000, fresh: 2_000, unsplit: 2_000, inconsistent: false })
     expect(rtA?.avgInputPerTurn).toBeCloseTo(4_500, 6)
     expect(rtB?.parts).toEqual({ cacheRead: 0, fresh: 0, unsplit: 1_000, inconsistent: false })
     expect(rtB?.avgInputPerTurn).toBeCloseTo(1_000, 6)
-    expect(tokenTotals([])).toEqual({ input: null, output: null, cacheHitPct: null, turns: 0, readings: 0, avgInputPerTurn: null, costUsd: null })
+    expect(tokenTotals([])).toEqual({ input: null, output: null, avgInputPerTurn: null })
+  })
+
+  it('adds up the cost by the hour, so an hour without a cost leaves out that hour alone', () => {
+    const hourly = (...costs: readonly (number | null)[]) => readyRuntimeMetrics({
+      runtimes: [{ runtime_id: 'rt-a', buckets: costs.map((cost, i) => ({ ts_start: NOW + i * HOUR, total_cost_usd: cost })) }],
+    }).runtimes
+    expect(reportedCostUsd(hourly(1.5, null, 2))).toBe(3.5)
+    expect(reportedCostUsd(hourly(0))).toBe(0)
+    expect(reportedCostUsd(hourly(null))).toBeNull()
+    expect(reportedCostUsd([])).toBeNull()
   })
 
   it('ranks runtimes by input, folds the rest, and puts unreported input last', () => {

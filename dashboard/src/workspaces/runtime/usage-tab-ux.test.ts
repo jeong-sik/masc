@@ -16,7 +16,7 @@ import {
 import { keeperPath } from '../../routes/paths'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { modelWindow } from '../../test-support/tool-series-graphql'
-import { EfficiencyTab } from './efficiency-tab'
+import { UsageTab } from './usage-tab'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -25,12 +25,12 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-function mockEfficiencyResponses() {
+function mockUsageResponses() {
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const relay = parseGraphqlRequest(url, init)
     const operation = relay?.op ?? null
-    if (operation === 'EfficiencyTabModelsMetricsQuery') {
+    if (operation === 'UsageTabModelsMetricsQuery') {
       const vars = modelWindow(relay?.vars)
       return jsonResponse({
         data: {
@@ -44,7 +44,7 @@ function mockEfficiencyResponses() {
         },
       })
     }
-    if (operation === 'EfficiencyTabKeeperCostsQuery') {
+    if (operation === 'UsageKeepersCostsQuery') {
       return jsonResponse({
         data: {
           keeperCosts: {
@@ -57,11 +57,9 @@ function mockEfficiencyResponses() {
                 sampleCount: 4,
                 totalTokens: 4200,
                 totalCostUsd: 0.42,
-                tokensSamples: { reported: 4 },
-                costSamples: { reported: 4, unreported: 0 },
-                totalInputTokens: 3200,
-                totalOutputTokens: 1000,
-                p50LatencyMs: 300,
+                tokensSamples: { reported: 4, unreported: 0, unread: 0 },
+                costSamples: { reported: 4, unreported: 0, unread: 0 },
+                cacheHitPct: 75,
                 p95LatencyMs: 800,
               },
               {
@@ -70,12 +68,21 @@ function mockEfficiencyResponses() {
                 sampleCount: 2,
                 totalTokens: 1500,
                 totalCostUsd: 0,
-                tokensSamples: { reported: 2 },
-                costSamples: { reported: 2, unreported: 0 },
-                totalInputTokens: 1200,
-                totalOutputTokens: 300,
-                p50LatencyMs: 200,
+                tokensSamples: { reported: 2, unreported: 0, unread: 0 },
+                costSamples: { reported: 2, unreported: 0, unread: 0 },
+                cacheHitPct: 75,
                 p95LatencyMs: 500,
+              },
+              {
+                keeperName: 'delta-rested',
+                recordsRead: 'COMPLETE',
+                sampleCount: 0,
+                totalTokens: null,
+                totalCostUsd: null,
+                tokensSamples: { reported: 0, unreported: 0, unread: 0 },
+                costSamples: { reported: 0, unreported: 0, unread: 0 },
+                cacheHitPct: null,
+                p95LatencyMs: null,
               },
               {
                 keeperName: 'gamma-unreported',
@@ -83,37 +90,10 @@ function mockEfficiencyResponses() {
                 sampleCount: 3,
                 totalTokens: 2100,
                 totalCostUsd: null,
-                tokensSamples: { reported: 3 },
-                costSamples: { reported: 0, unreported: 3 },
-                totalInputTokens: 1800,
-                totalOutputTokens: 300,
-                p50LatencyMs: 250,
-                p95LatencyMs: 650,
-              },
-            ],
-          },
-        },
-      })
-    }
-    if (operation === 'EfficiencyTabKeeperEfficiencyQuery') {
-      return jsonResponse({
-        data: {
-          keeperEfficiency: {
-            keepers: [
-              {
-                keeper: 'alpha-spend',
-                turns: 6,
+                tokensSamples: { reported: 3, unreported: 0, unread: 0 },
+                costSamples: { reported: 0, unreported: 3, unread: 0 },
                 cacheHitPct: 75,
-              },
-              {
-                keeper: 'beta-free',
-                turns: 4,
-                cacheHitPct: 50,
-              },
-              {
-                keeper: 'gamma-unreported',
-                turns: 5,
-                cacheHitPct: 50,
+                p95LatencyMs: 650,
               },
             ],
           },
@@ -124,7 +104,7 @@ function mockEfficiencyResponses() {
   }) as typeof fetch
 }
 
-describe('EfficiencyTab UX & keyboard navigation', () => {
+describe('UsageTab UX & keyboard navigation', () => {
   let container: HTMLDivElement
   let originalFetch: typeof globalThis.fetch
 
@@ -204,19 +184,20 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
     vi.restoreAllMocks()
   })
 
-  it('shows cost and cache, and nothing that Tools or 한도 shows', async () => {
-    mockEfficiencyResponses()
-    render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+  it('lists the Keepers that worked today, the one that used the most first', async () => {
+    mockUsageResponses()
+    render(html`<${UsageTab} subroute="usage" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
 
     await waitFor(() => {
-      const headings = Array.from(container.querySelectorAll('h1, h2')).map((h) => h.textContent?.trim())
-      expect(headings).toEqual(['비용 · 캐시', '비용과 요청 수', '프롬프트 캐시 적중률', 'Keeper별 비용'])
+      const names = Array.from(container.querySelectorAll('.dtable-wrap tbody tr'), (row) => row.querySelector('td')?.textContent ?? '')
+      expect(names).toHaveLength(3)
+      expect(['alpha-spend', 'gamma-unreported', 'beta-free'].map((name, i) => names[i]!.includes(name))).toEqual([true, true, true])
     })
   })
 
   it('supports / search focus, Escape clear, quick filters with aria-pressed and active count, and empty filter copy', async () => {
-    mockEfficiencyResponses()
-    render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    mockUsageResponses()
+    render(html`<${UsageTab} subroute="usage" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
 
     await waitFor(() => {
       expect(container.textContent).toContain('alpha-spend')
@@ -224,14 +205,14 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
       expect(container.textContent).toContain('gamma-unreported')
     })
 
-    const searchInput = container.querySelector('input[data-shortcut-search="true"][aria-label="Keeper 비용·효율 검색"]') as HTMLInputElement
+    const searchInput = container.querySelector('input[data-shortcut-search="true"][aria-label="Keeper 검색"]') as HTMLInputElement
     expect(searchInput).not.toBeNull()
 
     // Pressing / focuses the Keeper search input
     fireEvent.keyDown(window, { key: '/' })
     expect(document.activeElement).toBe(searchInput)
 
-    const filterGroup = container.querySelector('[role="group"][aria-label="Keeper 비용·효율 필터"]')!
+    const filterGroup = container.querySelector('[role="group"][aria-label="Keeper 필터"]')!
     const buttons = Array.from(filterGroup.querySelectorAll('button'))
     expect(buttons.map((b) => b.textContent?.trim())).toEqual([
       '전체 (3)',
@@ -267,16 +248,16 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
   })
 
   it('handles IME/editable/modal-safe j/k/ArrowDown/ArrowUp row selection, stale reset, and Enter / click navigation', async () => {
-    mockEfficiencyResponses()
+    mockUsageResponses()
     const onNavigate = vi.fn()
-    render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${onNavigate} onInspect=${vi.fn()} />`, { container })
+    render(html`<${UsageTab} subroute="usage" onNavigate=${onNavigate} onInspect=${vi.fn()} />`, { container })
 
     const keeperRows = () => Array.from(container.querySelectorAll<HTMLTableRowElement>('.dtable-wrap tbody tr'))
     await waitFor(() => {
       expect(keeperRows()).toHaveLength(3)
     })
 
-    const searchInput = container.querySelector('input[data-shortcut-search="true"][aria-label="Keeper 비용·효율 검색"]') as HTMLInputElement
+    const searchInput = container.querySelector('input[data-shortcut-search="true"][aria-label="Keeper 검색"]') as HTMLInputElement
 
     // Typing j inside search input does not select any row
     fireEvent.keyDown(searchInput, { key: 'j' })
@@ -338,9 +319,9 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
   })
 
   it('follows column sort order for j/k/ArrowDown/ArrowUp and Enter navigation', async () => {
-    mockEfficiencyResponses()
+    mockUsageResponses()
     const onNavigate = vi.fn()
-    render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${onNavigate} onInspect=${vi.fn()} />`, { container })
+    render(html`<${UsageTab} subroute="usage" onNavigate=${onNavigate} onInspect=${vi.fn()} />`, { container })
 
     const keeperRows = () => Array.from(container.querySelectorAll<HTMLTableRowElement>('.dtable-wrap tbody tr'))
     const rowNames = () => keeperRows().map((row) => row.querySelector('td')?.textContent?.trim() ?? '')
@@ -353,8 +334,8 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
       expect(keeperRows()).toHaveLength(3)
     })
 
-    const sortBySpend = findSortButton('비용 (24h USD)')
-    const sortByLatency = findSortButton('p95 지연 (24h)')
+    const sortBySpend = findSortButton('비용')
+    const sortByLatency = findSortButton('p95 지연')
     expect(sortBySpend).not.toBeNull()
     expect(sortByLatency).not.toBeNull()
 
@@ -364,7 +345,7 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
     const spendHeader = sortBySpend!.closest('th')!
     const latencyHeader = sortByLatency!.closest('th')!
 
-    // Sort by 비용 (24h USD) — verify both descending and ascending visual orders
+    // Sort by 비용 — verify both descending and ascending visual orders
     fireEvent.click(sortBySpend!)
     await waitFor(() => {
       expect(spendHeader.getAttribute('aria-sort')).toBe('descending')
@@ -397,7 +378,7 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
     fireEvent.keyDown(window, { key: 'Enter' })
     expect(onNavigate).toHaveBeenLastCalledWith(keeperPath('alpha-spend', 'chat'))
 
-    // Toggle 비용 (24h USD) to ascending
+    // Toggle 비용 to ascending
     fireEvent.click(sortBySpend!)
     await waitFor(() => {
       expect(spendHeader.getAttribute('aria-sort')).toBe('ascending')
@@ -419,7 +400,7 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
     fireEvent.keyDown(window, { key: 'Enter' })
     expect(onNavigate).toHaveBeenLastCalledWith(keeperPath('gamma-unreported', 'chat'))
 
-    // Sort by p95 지연 (24h) — descending (800, 650, 500)
+    // Sort by p95 지연 — descending (800, 650, 500)
     fireEvent.click(sortByLatency!)
     await waitFor(() => {
       expect(latencyHeader.getAttribute('aria-sort')).toBe('descending')
@@ -445,7 +426,7 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
     fireEvent.keyDown(window, { key: 'Enter' })
     expect(onNavigate).toHaveBeenLastCalledWith(keeperPath('beta-free', 'chat'))
 
-    // Toggle p95 지연 (24h) to ascending (500, 650, 800)
+    // Toggle p95 지연 to ascending (500, 650, 800)
     fireEvent.click(sortByLatency!)
     await waitFor(() => {
       expect(latencyHeader.getAttribute('aria-sort')).toBe('ascending')

@@ -27,7 +27,6 @@ import {
   type ProviderUsageScope,
   type ProviderUsageWindow,
   type ProviderUsageWindowKind,
-  type RuntimeResolution,
 } from './types'
 
 const UNMETERED_SORT_SENTINEL = 101
@@ -141,7 +140,7 @@ export interface CanonicalScopeNaming {
   readonly accountLabel: string
   /** Qualified label inside the flat `silent` list (e.g. `'Claude Code · 계정 #1 · 로그인'`). */
   readonly silentLabel: string
-  /** Qualified provider title for `humanRuntimeLabel` (`토큰 · 24시간` & `지금 도는 요청`). */
+  /** The account with its provider, for a place that names it alone (`지금 도는 요청`). */
   readonly providerTitle: string
 }
 
@@ -260,24 +259,6 @@ export function accountTitlesByScopeId(
   return new Map([...namings].map(([scopeId, naming]) => [scopeId, naming.providerTitle]))
 }
 
-export function humanRuntimeLabel(
-  runtimeId: string,
-  runtimeById: ReadonlyMap<string, RuntimeResolution>,
-  providerTitleById: ReadonlyMap<string, string>,
-  runtimeProviderTitleById?: ReadonlyMap<string, string>,
-): string {
-  const rt = runtimeById.get(runtimeId)
-  if (rt === undefined) return runtimeId
-  const scopedTitle = runtimeProviderTitleById?.get(runtimeId) ?? providerTitleById.get(rt.provider_id)
-  const provider =
-    scopedTitle !== undefined
-      ? scopedTitle
-      : rt.provider.trim().length > 0 && rt.provider.trim() !== rt.provider_id.trim()
-        ? rt.provider.trim()
-        : rt.provider_id
-  return rt.model.trim().length > 0 ? `${provider} · ${rt.model.trim()}` : provider
-}
-
 /** Reserve the endpoints for exact exhaustion and a completely unused limit. */
 export function formatRemainingPct(pct: number): string {
   if (pct > 0 && pct < 1) return '<1%'
@@ -388,7 +369,6 @@ export interface AccountQuotaRow {
   readonly poolId: string
   readonly label: string
   readonly memberLabel: string
-  readonly providerTitle: string
   readonly credentialKind: string
   readonly isUsable: boolean
   readonly status: AccountEffectiveStatus
@@ -431,7 +411,6 @@ export interface SilentAccountRow {
   readonly scopeId: string
   readonly label: string
   readonly memberLabel: string
-  readonly providerTitle: string
 }
 
 export interface ProviderPoolQuotaView {
@@ -439,9 +418,6 @@ export interface ProviderPoolQuotaView {
   readonly usablePoolCount: number
   readonly totalPoolCount: number
   readonly silent: readonly SilentAccountRow[]
-  readonly silentScopes: readonly EnrichedQuotaScope[]
-  readonly providerTitleById: ReadonlyMap<string, string>
-  readonly runtimeProviderTitleById: ReadonlyMap<string, string>
 }
 
 function pctLabel(pct: number): string {
@@ -752,7 +728,6 @@ function buildAccountRow(
     poolId: naming.poolId,
     label: naming.accountLabel,
     memberLabel: naming.memberLabel,
-    providerTitle: naming.providerTitle,
     credentialKind: credentialKindLabel(scope.credential_source),
     isUsable,
     status,
@@ -813,8 +788,8 @@ function buildMultiAccountSummary(accounts: readonly AccountQuotaRow[]): string 
     parts.push(`${RESET_WITHOUT_OBSERVATION} ${resetReadyCount}`)
   }
   if (parts.length > 0) return parts.join(' · ')
-  // None can be used: each reason once, since they may differ.
-  return [...new Set(accounts.map((acc) => acc.statusLabel))].join(', ')
+  // No amount to say: why the others cannot be used, each reason once.
+  return [...new Set(accounts.filter((acc) => !acc.isUsable).map((acc) => acc.statusLabel))].join(', ')
 }
 
 export function buildProviderPoolView(
@@ -823,19 +798,11 @@ export function buildProviderPoolView(
   nowUnix: number,
 ): ProviderPoolQuotaView {
   const scopeNamingById = resolveCanonicalScopeNamings(enrichedScopes, accountEmails)
-  const providerTitleById = new Map<string, string>()
-  const runtimeProviderTitleById = new Map<string, string>()
   const grouped = new Map<string, { title: string; items: EnrichedQuotaScope[] }>()
   const silentItems: EnrichedQuotaScope[] = []
 
   for (const item of enrichedScopes) {
     const naming = scopeNamingById.get(item.scope.scope_id)!
-    for (const p of item.scope.providers) {
-      if (!providerTitleById.has(p.id)) providerTitleById.set(p.id, naming.providerTitle)
-    }
-    for (const rtId of item.scope.runtime_ids) {
-      if (!runtimeProviderTitleById.has(rtId)) runtimeProviderTitleById.set(rtId, naming.providerTitle)
-    }
     if (item.scope.windows.length === 0 && item.isUsable) {
       silentItems.push(item)
       continue
@@ -952,7 +919,6 @@ export function buildProviderPoolView(
       scopeId: item.scope.scope_id,
       label: naming.silentLabel,
       memberLabel: naming.memberLabel,
-      providerTitle: naming.providerTitle,
     }
   })
 
@@ -961,8 +927,5 @@ export function buildProviderPoolView(
     usablePoolCount: pools.filter((pool) => pool.status !== 'exhausted').length,
     totalPoolCount: pools.length,
     silent,
-    silentScopes: silentItems,
-    providerTitleById,
-    runtimeProviderTitleById,
   }
 }

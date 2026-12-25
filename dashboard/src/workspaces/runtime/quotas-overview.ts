@@ -1,5 +1,5 @@
 /**
- * The parts of Quotas's three tabs (RFC
+ * The parts of Quotas's two screens (RFC
  * quotas-says-who-works-what-is-usable-and-when-limits-free, D1):
  * - QuotasNowOverview (지금): the turns running now (quotas-now-running.ts),
  *   the Exact lane runs open now (quotas-now-lane-runs.ts), who cannot
@@ -10,9 +10,6 @@
  *   connection hashes, each account keeps its 5h/7d and credit windows
  *   together so a spent account never looks available, and a row opens the
  *   account drawer.
- * - QuotasUsageOverview (사용량): observed 24h tokens per turn, the 7-day
- *   concurrent Keeper capacity, and the 24h hourly token chart with
- *   per-runtime turns (quotas-tokens.ts).
  */
 
 import { html } from '../../lib/html'
@@ -22,19 +19,9 @@ import { DataTable, type DataTableColumn } from '../../components/primitives/dat
 import { formatLocalReleaseTime, formatReleaseSummary } from './quota-rest-groups'
 import { formatObservedClock, formatObservedInstant } from './quotas-freshness'
 import type { EnrichedQuotaScope } from './quota-scope-view'
-import type { RuntimeMetrics24hSnapshot } from '../../api/runtime-metrics'
-import {
-  computeSevenDayCapacity,
-  computeTurnEconomics,
-  type CalibrationSource,
-  type CapacityPosture,
-  type SevenDayKeeperCapacity,
-  type TurnEconomics,
-} from './quotas-capacity-model'
 import {
   buildProviderPoolView,
   formatRemainingPct,
-  humanRuntimeLabel,
   type AccountQuotaRow,
   type AccountWindowChip,
   isMeteredChip,
@@ -54,49 +41,20 @@ import {
 } from './quotas-gateway-spend'
 import type { LaneRunsResponse } from '../../api/dashboard-exact-lane-runs'
 import { readNotice, Section, TableToggle, type OverviewRead } from './quotas-overview-parts'
-import { TokensSection } from './quotas-tokens'
-import {
-  formatCompactNumber,
-  type KeeperCostsPayload,
-  type ProviderUsageHistoryResponse,
-  type RuntimeResolution,
-  type RuntimeResolvedPayload,
-} from './types'
+import type { RuntimeResolvedPayload } from './types'
 import './quotas-overview.css'
 
 export interface QuotasOverviewProps {
   readonly resolved: OverviewRead<RuntimeResolvedPayload>
   readonly accounts: OverviewRead<readonly EnrichedQuotaScope[]>
   readonly accountEmails?: ReadonlyMap<string, string>
-  readonly history?: ProviderUsageHistoryResponse | null
-  readonly metrics: OverviewRead<RuntimeMetrics24hSnapshot>
-  readonly keeperCosts?: KeeperCostsPayload | null
-  readonly keeperCostsError?: string | null
   /** What the OpenCode Go gateway said each Keeper's requests spent; drawn
    *  under the pools when one of them reports the OpenCode Go usage window. */
   readonly gatewaySpend?: GatewaySpendRead
   readonly nowUnix: number
 }
 
-const POSTURE_META: Record<CapacityPosture, { readonly label: string; readonly cls: string }> = {
-  comfortable: { label: '여유', cls: 'qo-pill-ok' },
-  tight: { label: '빡빡함', cls: 'qo-pill-warn' },
-  over_pace: { label: '과소진 주의', cls: 'qo-pill-err' },
-  turns_only: { label: '턴 예산', cls: 'qo-pill-idle' },
-}
-
-const CALIBRATION_LABEL: Record<CalibrationSource, string> = {
-  bucket_overlap: '시간 버킷 실측',
-  history_delta: '이력 증분 실측',
-  elapsed_burn: '경과 소진율',
-  unmetered: '비제한·로컬',
-  credit_spend: '잔액 소비율',
-  exhausted: '현재 전체 소진',
-  uncalibrated: '표본 대기',
-}
-
 const EMPTY_EMAILS: ReadonlyMap<string, string> = new Map()
-const EMPTY_TITLES: ReadonlyMap<string, string> = new Map()
 const METER_ERR_PCT = 15
 const METER_WARN_PCT = 50
 const MIN_VISIBLE_CELL_PCT = 8
@@ -129,229 +87,6 @@ function pillClassForPool(pool: ProviderPoolRow): string {
     case 'usable':
       return 'qo-pill-ok'
   }
-}
-
-// ── 상단 요약 2: 1턴 평균 토큰 소모 ──
-
-function TurnEconomicsCard(props: {
-  readonly metricsRead: OverviewRead<RuntimeMetrics24hSnapshot>
-  readonly economics: TurnEconomics
-  readonly keeperCostsError?: string | null
-}) {
-  const { metricsRead, economics } = props
-  // Single-line admin notice rule: LimitsSection owns the sole admin-only notice.
-  if (metricsRead.kind === 'admin_only') return null
-  if (metricsRead.kind !== 'ready') {
-    return html`
-      <article className="qo-card" data-testid="qo-turn-economics" aria-label="1턴 평균 토큰 소모">
-        <div className="qo-card-head">
-          <span className="qo-card-kicker">1턴 평균 토큰 · 24h</span>
-        </div>
-        ${readNotice(metricsRead)}
-      </article>
-    `
-  }
-  if (economics.kind === 'unavailable') {
-    return html`
-      <article className="qo-card" data-testid="qo-turn-economics" aria-label="1턴 평균 토큰 소모">
-        <div className="qo-card-head">
-          <span className="qo-card-kicker">1턴 평균 토큰 · 24h</span>
-        </div>
-        <p className="qo-note">${economics.reason}</p>
-      </article>
-    `
-  }
-  if (economics.kind === 'no_turns') {
-    return html`
-      <article className="qo-card" data-testid="qo-turn-economics" aria-label="1턴 평균 토큰 소모">
-        <div className="qo-card-head">
-          <span className="qo-card-kicker">1턴 평균 토큰 · 24h</span>
-        </div>
-        <div className="qo-card-value mono tnum">—</div>
-        <p className="qo-card-sub">최근 24시간 실행된 턴이 없습니다.</p>
-      </article>
-    `
-  }
-
-  const cacheVal = economics.avgCacheReadPerTurn ?? 0
-  const freshVal = economics.avgFreshInputPerTurn ?? 0
-  const unsplitVal = economics.avgUnsplitInputPerTurn ?? 0
-  const inputTotal = cacheVal + freshVal + unsplitVal
-  const turnsPerHour = economics.windowHours > 0 ? economics.turns / economics.windowHours : 0
-  return html`
-    <article className="qo-card" data-testid="qo-turn-economics" aria-label="1턴 평균 토큰 소모">
-      <div className="qo-card-head">
-        <span className="qo-card-kicker">1턴 평균 토큰 · ${Math.round(economics.windowHours)}h</span>
-        ${economics.cacheHitPct !== null && html`
-          <span className="qo-pill qo-pill-info mono tnum">캐시 ${Math.round(economics.cacheHitPct)}%</span>
-        `}
-      </div>
-      <div className="qo-card-value mono tnum">
-        ${economics.avgTotalPerTurn !== null ? `${formatCompactNumber(economics.avgTotalPerTurn)}/턴` : '토큰 미보고'}
-      </div>
-      ${inputTotal > 0 && html`
-        <div className="qo-mini-stack" aria-hidden="true">
-          ${cacheVal > 0 && html`<span className="qo-part-cache" style=${{ flexGrow: cacheVal }}></span>`}
-          ${freshVal > 0 && html`<span className="qo-part-fresh" style=${{ flexGrow: freshVal }}></span>`}
-          ${unsplitVal > 0 && html`<span className="qo-part-unsplit-fill" style=${{ flexGrow: unsplitVal }}></span>`}
-        </div>
-      `}
-      <dl className="qo-kv-row mono tnum">
-        <div>
-          <dt><i className="qo-swatch qo-part-fresh" aria-hidden="true"></i>새 입력</dt>
-          <dd>${economics.avgFreshInputPerTurn !== null ? formatCompactNumber(economics.avgFreshInputPerTurn) : '—'}</dd>
-        </div>
-        <div>
-          <dt><i className="qo-swatch qo-part-cache" aria-hidden="true"></i>캐시 읽기</dt>
-          <dd>${economics.avgCacheReadPerTurn !== null ? formatCompactNumber(economics.avgCacheReadPerTurn) : '—'}</dd>
-        </div>
-        ${unsplitVal > 0 && html`
-          <div>
-            <dt><i className="qo-swatch qo-part-unsplit" aria-hidden="true"></i>미분리</dt>
-            <dd>${formatCompactNumber(unsplitVal)}</dd>
-          </div>
-        `}
-        <div>
-          <dt>출력</dt>
-          <dd>${economics.avgOutputPerTurn !== null ? formatCompactNumber(economics.avgOutputPerTurn) : '—'}</dd>
-        </div>
-        <div>
-          <dt>요청/턴</dt>
-          <dd>${economics.readingsPerTurn >= 10 ? Math.round(economics.readingsPerTurn) : economics.readingsPerTurn.toFixed(1)}회</dd>
-        </div>
-      </dl>
-      <p className="qo-card-foot mono tnum">
-        ${Math.round(economics.windowHours)}h ${economics.turns.toLocaleString('en-US')}턴 (${turnsPerHour >= 10 ? Math.round(turnsPerHour) : turnsPerHour.toFixed(1)}/시)
-        ${economics.activeKeepers24h !== null && economics.activeKeepers24h > 0 && economics.turnsPerActiveKeeperDay !== null
-          ? ` · 활동 ${economics.activeKeepers24h}기 (기당 ${Math.round(economics.turnsPerActiveKeeperDay)}턴/일)`
-          : props.keeperCostsError
-            ? ' · 활동 Keeper 조회 실패'
-            : economics.activeKeepers24h === 0
-              ? ' · 활동 Keeper 0기'
-              : ' · 활동 Keeper 미확인'}
-      </p>
-    </article>
-  `
-}
-
-// ── 상단 요약 3: 7일 최소 동시 가동 가능 Keeper ──
-
-function KeeperCapacityCard(props: {
-  readonly accountsRead: OverviewRead<readonly EnrichedQuotaScope[]>
-  readonly metricsRead: OverviewRead<RuntimeMetrics24hSnapshot>
-  readonly capacity: SevenDayKeeperCapacity
-  readonly keeperCostsError?: string | null
-}) {
-  const { accountsRead, metricsRead, capacity } = props
-  // Single-line admin notice rule: LimitsSection owns the sole admin-only notice.
-  if (accountsRead.kind === 'admin_only' || metricsRead.kind === 'admin_only') return null
-  if (accountsRead.kind !== 'ready') {
-    return html`
-      <article className="qo-card" data-testid="qo-keeper-capacity" aria-label="7일 최소 동시 가동 Keeper">
-        <div className="qo-card-head">
-          <span className="qo-card-kicker">7일 최소 동시 가동 Keeper</span>
-        </div>
-        ${readNotice(accountsRead)}
-      </article>
-    `
-  }
-  if (metricsRead.kind !== 'ready') {
-    return html`
-      <article className="qo-card" data-testid="qo-keeper-capacity" aria-label="7일 최소 동시 가동 Keeper">
-        <div className="qo-card-head">
-          <span className="qo-card-kicker">7일 최소 동시 가동 Keeper</span>
-        </div>
-        ${readNotice(metricsRead)}
-      </article>
-    `
-  }
-  if (capacity.kind === 'unavailable') {
-    return html`
-      <article className="qo-card" data-testid="qo-keeper-capacity" aria-label="7일 최소 동시 가동 Keeper">
-        <div className="qo-card-head">
-          <span className="qo-card-kicker">7일 최소 동시 가동 Keeper</span>
-        </div>
-        <p className="qo-note">${capacity.reason}</p>
-      </article>
-    `
-  }
-  if (capacity.kind === 'no_turns') {
-    return html`
-      <article className="qo-card" data-testid="qo-keeper-capacity" aria-label="7일 최소 동시 가동 Keeper">
-        <div className="qo-card-head">
-          <span className="qo-card-kicker">7일 최소 동시 가동 Keeper</span>
-        </div>
-        <div className="qo-card-value mono tnum">—</div>
-        <p className="qo-card-sub">최근 24시간 턴 기록이 없어 계산할 수 없습니다.</p>
-      </article>
-    `
-  }
-  if (capacity.kind === 'uncalibrated') {
-    return html`
-      <article className="qo-card" data-testid="qo-keeper-capacity" aria-label="7일 최소 동시 가동 Keeper">
-        <div className="qo-card-head">
-          <span className="qo-card-kicker">7일 최소 동시 가동 Keeper</span>
-          <span className="qo-pill qo-pill-idle">표본 대기</span>
-        </div>
-        <div className="qo-card-value mono tnum">미산출</div>
-        <p className="qo-card-sub">${capacity.reason}</p>
-        <p className="qo-card-foot mono tnum">
-          쓸 수 있는 제공자 ${capacity.usablePoolCount}개 · 남은 7일 한도 ${capacity.sevenDayWindowUnits.toFixed(1)}개분
-        </p>
-      </article>
-    `
-  }
-
-  const meta = POSTURE_META[capacity.posture]
-  const safeTurnsRounded = Math.round(capacity.safeDailyTurns)
-  const headline =
-    capacity.minConcurrentKeepers !== null
-      ? html`최소 <span className="mono tnum">${capacity.minConcurrentKeepers}기</span> 동시`
-      : html`약 <span className="mono tnum">${formatCompactNumber(safeTurnsRounded)}턴</span> / 일`
-
-  return html`
-    <article className="qo-card" data-testid="qo-keeper-capacity" aria-label="7일 최소 동시 가동 Keeper">
-      <div className="qo-card-head">
-        <span className="qo-card-kicker">7일 최소 동시 가동 Keeper</span>
-        <span className=${`qo-pill ${meta.cls}`}>${meta.label}</span>
-      </div>
-      <div className="qo-card-value">${headline}</div>
-      <p className="qo-card-sub mono tnum">
-        일일 안전 예산 ~${safeTurnsRounded.toLocaleString('en-US')}턴/일
-        ${capacity.safeDailyTokens !== null ? ` (${formatCompactNumber(capacity.safeDailyTokens)} 토큰)` : ''}
-      </p>
-      <p className="qo-card-foot">
-        ${capacity.activeKeepers24h !== null && capacity.activeKeepers24h > 0
-          ? `현재 활동 ${capacity.activeKeepers24h}기 (${Math.round(capacity.currentDailyTurns).toLocaleString('en-US')}턴/일) · `
-          : props.keeperCostsError
-            ? `활동 Keeper 조회 실패(${props.keeperCostsError})로 턴 예산만 표시 · `
-            : capacity.activeKeepers24h === 0
-              ? '24시간 활동 Keeper 0기(비-Keeper 호출)로 턴 예산만 표시 · '
-              : '활동 Keeper 수 미확인으로 턴 예산만 표시 · '}
-        병목: ${capacity.bottleneckSummary}
-        ${capacity.uncalibratedUsablePoolCount > 0 ? ` · 턴을 세어 보지 못한 제공자 ${capacity.uncalibratedUsablePoolCount}개는 뺐습니다` : ''}
-      </p>
-      ${capacity.pools.length > 0 && html`
-        <details className="qo-fold qo-cap-fold" data-testid="qo-capacity-breakdown">
-          <summary>계산한 방법 (제공자 ${capacity.pools.length}개)</summary>
-          <p className="qo-note qo-cap-formula">
-            공식: floor(제공자별 7일 무중단 일일 허용 턴 합계 ÷ 활동 Keeper 1기당 일평균 턴)
-          </p>
-          <ul className="qo-cap-list">
-            ${capacity.pools.map((p) => html`
-              <li key=${p.poolId}>
-                <span className="qo-cap-name">${p.title}</span>
-                <span className="qo-cap-src">${CALIBRATION_LABEL[p.calibration]}</span>
-                <span className="mono tnum qo-cap-val">
-                  ${p.safeDailyTurns !== null ? `~${Math.round(p.safeDailyTurns).toLocaleString('en-US')}턴/일` : '—'}
-                </span>
-              </li>
-            `)}
-          </ul>
-        </details>
-      `}
-    </article>
-  `
 }
 
 // ── 제공자별 한도 ──
@@ -902,27 +637,6 @@ function usePoolView(props: QuotasOverviewProps): ProviderPoolQuotaView | null {
   )
 }
 
-/** A runtime id in the words the pools use for its provider. */
-function useRuntimeNames(
-  props: QuotasOverviewProps,
-  poolViewData: ProviderPoolQuotaView | null,
-): (runtimeId: string) => string {
-  const providerTitleById = poolViewData?.providerTitleById ?? EMPTY_TITLES
-  const runtimeProviderTitleById = poolViewData?.runtimeProviderTitleById ?? EMPTY_TITLES
-  const runtimeById = useMemo(
-    () =>
-      props.resolved.kind === 'ready'
-        ? new Map(props.resolved.data.runtimes.map((rt) => [rt.id, rt]))
-        : new Map<string, RuntimeResolution>(),
-    [props.resolved],
-  )
-  return useMemo(
-    () => (runtimeId: string) =>
-      humanRuntimeLabel(runtimeId, runtimeById, providerTitleById, runtimeProviderTitleById),
-    [runtimeById, providerTitleById, runtimeProviderTitleById],
-  )
-}
-
 /** The now tab: the turns running now, the Exact lane runs open now, who
  *  cannot answer now, and the accounts by the server's standing. */
 export interface QuotasNowOverviewProps extends QuotasOverviewProps {
@@ -975,61 +689,6 @@ export function QuotasLimitsOverview(props: QuotasOverviewProps & {
       ${props.gatewaySpend !== undefined && poolViewData?.pools.some(poolReportsOpencodeGoUsage) && html`
         <${OpencodeGoGatewaySpend} read=${props.gatewaySpend} />
       `}
-    </div>
-  `
-}
-
-/** The usage tab: tokens per turn, the capacity estimate and tokens by runtime. */
-export function QuotasUsageOverview(props: QuotasOverviewProps) {
-  const poolViewData = usePoolView(props)
-  const formatRuntimeName = useRuntimeNames(props, poolViewData)
-
-  const readyMetrics =
-    props.metrics.kind === 'ready' && props.metrics.data.state === 'ready'
-      ? props.metrics.data
-      : null
-
-  const economics = useMemo(
-    () => computeTurnEconomics(props.metrics.kind === 'ready' ? props.metrics.data : null, props.keeperCosts ?? null),
-    [props.metrics, props.keeperCosts],
-  )
-
-  const capacity = useMemo(
-    () =>
-      computeSevenDayCapacity({
-        pools: poolViewData?.pools ?? [],
-        silentScopes: poolViewData?.silentScopes ?? [],
-        metrics: readyMetrics,
-        history: props.history ?? null,
-        economics,
-        nowUnix: props.nowUnix,
-      }),
-    [poolViewData, readyMetrics, props.history, economics, props.nowUnix],
-  )
-
-  // Only an Admin has this tab (quotas-tab.ts), so both cards always draw.
-  return html`
-    <div className="qo" data-testid="quotas-overview">
-      <div className="qo-section qo-summary-wrap">
-        <div className="qo-summary-grid qo-summary-grid-2">
-          <${TurnEconomicsCard}
-            metricsRead=${props.metrics}
-            economics=${economics}
-            keeperCostsError=${props.keeperCostsError}
-          />
-          <${KeeperCapacityCard}
-            accountsRead=${props.accounts}
-            metricsRead=${props.metrics}
-            capacity=${capacity}
-            keeperCostsError=${props.keeperCostsError}
-          />
-        </div>
-      </div>
-
-      <${TokensSection}
-        metrics=${props.metrics}
-        formatRuntimeName=${formatRuntimeName}
-      />
     </div>
   `
 }

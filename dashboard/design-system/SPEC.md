@@ -248,9 +248,9 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 같
 | 영역 | L1 그룹 (`ko` / `en`) | L2 세그먼트 (`ko` / `en`) | 기본 권한 |
 |------|------------------------|---------------------------|-----------|
 | `Observability` | `Pulse` / `Pulse` | — | `member` |
-| `Observability` | `사용량 · 한도` / `Usage & Quotas` | `지금 실행` / `Running Now`, `한도` / `Limits` (`admin`), `사용량` / `Usage` (`admin`), `비용 · 캐시` / `Cost & Cache`, `내부 작업 기록` / `Internal Job Runs` (`admin`) | `member` |
+| `Observability` | `사용량 · 한도` / `Usage & Quotas` | `지금 실행` / `Running Now`, `한도` / `Limits` (`admin`), `사용량 · 비용` / `Usage & Cost`, `내부 작업 기록` / `Internal Job Runs` (`admin`) | `member` |
 | `Observability` | `도구` / `Tools` | — | `member` |
-| `Observability` | `인프라` / `Infra` | `샌드박스 · 디스크` / `Sandboxes & Disk`, `로그` / `Logs` | `admin` |
+| `Observability` | `인프라` / `Infra` | `샌드박스` / `Sandboxes`, `디스크` / `Disk`, `로그` / `Logs` | `admin` |
 | `Account` | `내 계정` / `My Account` | `프로필 · 화면` / `Profile & UI` (`public`), `액세스 토큰` / `Access Tokens` (`member`), `내 모델 계정` / `My Model Accounts` (`member`), `Slack` / `Slack` (`public`) | `public` |
 | `Account` | `접근 관리` / `Access Control` | `구성원` / `Members`, `권한 묶음` / `Permission Sets`, `초대` / `Invites`, `허용 목록` / `Allowlist`, `접근 변경` / `Access Changes` | `admin` |
 | `Keeper Detail` | `대화` / `Chat` | — | `member` |

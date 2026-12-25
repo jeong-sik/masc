@@ -1,7 +1,8 @@
 /**
- * The tokens part of the Quotas overview: input by hour, stacked as cache
- * reads, new input and input that cannot be divided; the day's totals; and
- * the runtimes ranked by input. A table opens beside each chart.
+ * The tokens part of Usage: input by hour, stacked as cache reads, new input
+ * and input that cannot be divided; the day's totals; and the runtimes ranked
+ * by input. A table opens beside each chart. What the day cost, its turns and
+ * its cache hit rate are on the charts above it.
  */
 
 import { html } from '../../lib/html'
@@ -28,7 +29,8 @@ import {
   type InputParts,
   type RuntimeTokenRow,
 } from './quotas-tokens-model'
-import { formatCompactNumber, formatUsd } from './types'
+import { formatCompactNumber } from './types'
+import './quotas-overview.css'
 import './quotas-tokens.css'
 
 function count(value: number | null): string {
@@ -212,16 +214,17 @@ function hourColumns(bucketMinutes: number): readonly DataTableColumn<HourTokens
 }
 
 function PartsBar(props: { readonly parts: InputParts; readonly max: number }) {
-  const total = props.parts.cacheRead + props.parts.fresh + props.parts.unsplit
+  const parts: readonly (readonly [string, number])[] = [
+    ['qo-part-cache', props.parts.cacheRead],
+    ['qo-part-fresh', props.parts.fresh],
+    ['qo-part-unsplit-fill', props.parts.unsplit],
+  ]
+  const total = parts.reduce((sum, [, value]) => sum + value, 0)
   const width = props.max > 0 ? (total / props.max) * 100 : 0
   return html`
     <span className="qo-rank-track" aria-hidden="true">
       <span className="qo-rank-bar" style=${{ width: `${width}%`, height: `${RANK_BAR_HEIGHT}px` }}>
-        ${total > 0 && html`
-          <span className="qo-part-cache" style=${{ flexGrow: props.parts.cacheRead }}></span>
-          <span className="qo-part-fresh" style=${{ flexGrow: props.parts.fresh }}></span>
-          <span className="qo-part-unsplit-fill" style=${{ flexGrow: props.parts.unsplit }}></span>
-        `}
+        ${parts.map(([cls, value]) => value > 0 && html`<span key=${cls} className=${cls} style=${{ flexGrow: value }}></span>`)}
       </span>
     </span>
   `
@@ -382,26 +385,29 @@ function TokensBody(props: {
   `
 }
 
+const TITLE = '모델별 토큰 · 최근 24시간'
+
 export function TokensSection(props: {
   readonly metrics: OverviewRead<RuntimeMetrics24hSnapshot>
   readonly formatRuntimeName?: (runtimeId: string) => string
 }) {
   const read = props.metrics
-  // The limits part already says who may read the operator's records.
-  if (read.kind === 'admin_only') return null
   if (read.kind !== 'ready') {
-    return html`<${Section} title="토큰 · 24시간" testId="qo-tokens">${readNotice(read)}<//>`
+    return html`<${Section} title=${TITLE} testId="qo-tokens">${readNotice(read)}<//>`
   }
   const metrics = read.data
   if (metrics.state !== 'ready') {
-    return html`<${Section} title="토큰 · 24시간" testId="qo-tokens"><p className="qo-note">${metrics.reason}</p><//>`
+    return html`<${Section} title=${TITLE} testId="qo-tokens"><p className="qo-note">${metrics.reason}</p><//>`
+  }
+  if (metrics.runtimes.length === 0 && metrics.unattributedEntries === 0) {
+    return html`<${Section} title=${TITLE} testId="qo-tokens"><p className="qo-note">이 동안 모델을 부르지 않았습니다.</p><//>`
   }
   const totals = tokenTotals(metrics.runtimes)
   return html`
-    <${Section} title="토큰 · 24시간" testId="qo-tokens"
+    <${Section} title=${TITLE} testId="qo-tokens"
       aside=${html`
         <span className="qo-totals mono tnum" data-testid="qo-token-totals">
-          입력 ${count(totals.input)}${totals.avgInputPerTurn !== null ? ` (평균 ${formatCompactNumber(totals.avgInputPerTurn)}/턴)` : ''} · 캐시 히트 ${pct(totals.cacheHitPct)} · 출력 ${count(totals.output)} · 턴 ${totals.turns}${totals.costUsd !== null ? ` · 비용 ${formatUsd(totals.costUsd)}` : ''}
+          입력 ${count(totals.input)} · 출력 ${count(totals.output)}${totals.avgInputPerTurn !== null ? ` · 턴당 입력 ${formatCompactNumber(totals.avgInputPerTurn)}` : ''}
         </span>
       `}>
       <${TokensBody} metrics=${metrics} formatRuntimeName=${props.formatRuntimeName} />

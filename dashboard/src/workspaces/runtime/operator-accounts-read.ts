@@ -4,8 +4,8 @@
  *
  * - `Query.runtimeAccounts` via Relay GraphQL: each account's usage windows,
  *   where its credential lives, and the runtimes that use it.
- * - `Query.providerUsageHistory(days: 1 | 7 | 14)` via Relay GraphQL: the daily
- *   readings of the same accounts, joined by `scope_id`.
+ * - `Query.providerUsageHistory` via Relay GraphQL: the daily readings of the
+ *   same accounts over 14 days, joined by `scope_id`.
  * - `Query.runtimeMetrics` via Relay GraphQL: the calls of every runtime over
  *   the last 24 hours (`api/runtime-metrics.ts`).
  *
@@ -17,9 +17,9 @@
  * new epoch, where these reads answer absent.
  *
  * Every screen reads through these functions, so each answer has one cache
- * entry whichever screen opens first. Quotas and Efficiency read the accounts
- * and their usage history; Quotas and Pulse read the runtime metrics; Pulse
- * reads the accounts too, and no usage history.
+ * entry whichever screen opens first. Quotas reads the accounts and their
+ * usage history; Usage and Pulse read the runtime metrics; Pulse reads the
+ * accounts too, and no usage history.
  */
 
 import { graphql } from 'relay-runtime'
@@ -70,6 +70,9 @@ export const RUNTIME_ACCOUNTS_TOPICS: readonly string[] = [
   'runtime_config',
 ]
 
+const PROVIDER_USAGE_HISTORY_KEY = 'runtime:provider-usage-history'
+/** The longest history the server answers. */
+const PROVIDER_USAGE_HISTORY_DAYS = 14
 const PROVIDER_USAGE_HISTORY_TOPICS: readonly string[] = ['provider_usage']
 
 const RUNTIME_METRICS_KEY = 'runtime:metrics:24h'
@@ -608,27 +611,20 @@ export function readRuntimeAccounts(): Observed<RuntimeAccountsPayload> {
   return resourceCache.observe<RuntimeAccountsPayload>(RUNTIME_ACCOUNTS_KEY).value
 }
 
-function providerUsageHistoryKey(days: 1 | 7 | 14): string {
-  return `runtime:provider-usage-history:${days}`
-}
-
-export function loadProviderUsageHistory(
-  days: 1 | 7 | 14,
-  reason: FetchReason,
-): Promise<Observed<ProviderUsageHistoryResponse>> {
+export function loadProviderUsageHistory(reason: FetchReason): Promise<Observed<ProviderUsageHistoryResponse>> {
   if (!canReadOperatorAccounts(authSession.peek())) {
     return Promise.resolve(observedAbsent(NEEDS_ADMIN))
   }
   return resourceCache.fetch<ProviderUsageHistoryResponse>(
-    providerUsageHistoryKey(days),
-    (signal) => fetchProviderUsageHistory(days, { signal }),
+    PROVIDER_USAGE_HISTORY_KEY,
+    (signal) => fetchProviderUsageHistory(PROVIDER_USAGE_HISTORY_DAYS, { signal }),
     { ttlMs: 30_000, topics: PROVIDER_USAGE_HISTORY_TOPICS, reason },
   )
 }
 
-export function readProviderUsageHistory(days: 1 | 7 | 14): Observed<ProviderUsageHistoryResponse> {
+export function readProviderUsageHistory(): Observed<ProviderUsageHistoryResponse> {
   if (!canReadOperatorAccounts(authSession.value)) return observedAbsent(NEEDS_ADMIN)
-  return resourceCache.observe<ProviderUsageHistoryResponse>(providerUsageHistoryKey(days)).value
+  return resourceCache.observe<ProviderUsageHistoryResponse>(PROVIDER_USAGE_HISTORY_KEY).value
 }
 
 export function loadRuntimeMetrics(reason: FetchReason): Promise<Observed<RuntimeMetrics24hSnapshot>> {

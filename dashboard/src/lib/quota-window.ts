@@ -3,7 +3,7 @@
  * (`window_is_spent` and `gating_reading` in `lib/runtime/runtime_provider_usage_limits.ml`);
  * these follow the same rule to draw it.
  *
- * Used by Runtime (`runtime/types.ts`, `quota-scope-view.ts`, `quotas-usage-view.ts`).
+ * Used by Runtime (`runtime/types.ts`, `quota-scope-view.ts`).
  */
 
 export type QuotaUtilizationLike =

@@ -221,6 +221,7 @@ describe('runtime info clarity surfaces', () => {
     openAccountDrawer(enriched!, {
       nowUnix: NOW,
       canManageProviders: true,
+      historyNote: null,
       credentialsHref: () => '/models',
       onInspect,
       onNavigate: vi.fn(),
@@ -261,6 +262,7 @@ describe('runtime info clarity surfaces', () => {
     openAccountDrawer(enriched!, {
       nowUnix: NOW,
       canManageProviders: true,
+      historyNote: null,
       credentialsHref: () => '/models',
       onInspect,
       onNavigate: vi.fn(),

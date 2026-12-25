@@ -154,6 +154,8 @@ function historyPointValueLabel(pt: ProviderUsageHistoryPoint): string {
 export interface AccountDrawerContext {
   readonly nowUnix: number
   readonly canManageProviders: boolean
+  /** Why the usage history is missing or short of what was reported. */
+  readonly historyNote: string | null
   /** Where this session manages the credentials of an account. */
   readonly credentialsHref: (scope: ProviderUsageScope) => string
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
@@ -400,10 +402,11 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
 
         <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
           <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>
-            최근 이력 통계${history ? ` (${history.days}일)` : ''}
+            지난 사용량${history ? ` (${history.days}일)` : ''}
           </h4>
-          ${history === null || history.points.length === 0
-            ? html`<div className="dtable-absent">선택 기간 내 이 스코프의 저장된 사용량 이력이 없습니다.</div>`
+          ${ctx.historyNote !== null && html`<div className="dtable-absent" role="status">${ctx.historyNote}</div>`}
+          ${history !== null && (history.points.length === 0
+            ? html`<div className="dtable-absent">이 동안 이 계정이 알려 준 사용량이 없습니다.</div>`
             : html`
                 <div className="mono tnum" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)', display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
                   <span>관측 일수 ${history.observedDays}일</span>
@@ -440,7 +443,7 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
                     </tbody>
                   </table>
                 </div>
-              `}
+              `)}
         </section>
 
         <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>

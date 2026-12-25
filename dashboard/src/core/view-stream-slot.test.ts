@@ -40,7 +40,6 @@ import {
   resetTimeWindowForTests,
   setTimeWindow,
   timeWindow,
-  timeWindowProviderDays,
   timeWindowSeconds,
   crosshairCursor,
 } from './time-window'
@@ -345,14 +344,11 @@ describe('core/observer & core/time-window', () => {
     expect(observerConnected.value).toBe(false)
   })
 
-  it('syncs TimeWindow with URL ?win=, maps provider days, and shares uPlot crosshair bus', () => {
+  it('syncs TimeWindow with URL ?win= and shares uPlot crosshair bus', () => {
     setTimeWindow('7d')
     expect(timeWindow.value).toBe('7d')
     expect(window.location.search).toContain('win=7d')
     expect(timeWindowSeconds('7d')).toBe(7 * 86_400)
-    expect(timeWindowProviderDays('24h')).toBe(1)
-    expect(timeWindowProviderDays('7d')).toBe(7)
-    expect(timeWindowProviderDays('30d')).toBe(14)
 
     publishCrosshair(1_700_000_123, 'cost-chart')
     expect(crosshairCursor.value).toEqual({ timestamp: 1_700_000_123, sourceId: 'cost-chart' })

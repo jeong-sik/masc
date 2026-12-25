@@ -1,20 +1,18 @@
 /**
- * Observability → 사용량 · 한도: three screens over one set of reads (RFC
- * quotas-says-who-works-what-is-usable-and-when-limits-free, D1).
+ * Observability → 사용량 · 한도: two screens over one set of reads (RFC
+ * quotas-says-who-works-what-is-usable-and-when-limits-free, D1). What was
+ * spent is on Usage (usage-tab.ts).
  *
  * - 지금 실행 (quotas-now-view.ts): whether Keepers can work, the runtimes resting,
  *   and the requests running now.
  * - 한도 (quotas-limits-view.ts): what each account has left; a row opens
  *   the account drawer (quotas-account-drawer.ts).
- * - 사용량 (quotas-usage-view.ts): tokens over 24 hours and the provider usage
- *   history over the time window.
- * - This file reads for all three, so going from one to another does not read
+ * - This file reads for both, so going from one to the other does not read
  *   again. The header says when the screen's oldest read arrived, or
  *   that a re-read failed and when the last one succeeded (D11,
- *   quotas-freshness.ts). Operator accounts (GraphQL Query.runtimeAccounts), their
- *   usage history (GraphQL Query.providerUsageHistory over 1, 7 or 14 days)
- *   and the metrics (GraphQL Query.runtimeMetrics) are Admin reads (operator-accounts-read.ts), so the menu
- *   opens limits and usage to an Admin alone.
+ *   quotas-freshness.ts). Operator accounts (GraphQL Query.runtimeAccounts) and
+ *   their usage history (GraphQL Query.providerUsageHistory) are Admin reads
+ *   (operator-accounts-read.ts), so the menu opens limits to an Admin alone.
  * - Keys and CLI logins are not managed here: a member's own in Account →
  *   모델 계정, the shared ones on the Models screen (credentialsPath).
  */
@@ -23,10 +21,6 @@ import { html } from '../../lib/html'
 import { NAV_L2_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { graphql } from 'relay-runtime'
-import type {
-  QuotasTabKeeperCostsQuery,
-  QuotasTabKeeperCostsQuery$data,
-} from '../../__generated__/QuotasTabKeeperCostsQuery.graphql'
 import type {
   QuotasTabKeeperGatewaySpendQuery,
   QuotasTabKeeperGatewaySpendQuery$data,
@@ -48,8 +42,6 @@ import {
   subscribeObserverFrames,
   subscribeObserverReconnect,
   subscribeObserverResync,
-  timeWindow,
-  timeWindowProviderDays,
   type AuthSession,
   type Observed,
 } from '../../core'
@@ -62,10 +54,8 @@ import {
   canReadOperatorAccounts,
   loadProviderUsageHistory,
   loadRuntimeAccounts,
-  loadRuntimeMetrics,
   readProviderUsageHistory,
   readRuntimeAccounts,
-  readRuntimeMetrics,
   RUNTIME_ACCOUNTS_TOPICS,
 } from './operator-accounts-read'
 import {
@@ -73,13 +63,11 @@ import {
   modelsPathOf,
   type EnrichedQuotaScope,
 } from './quota-scope-view'
-import type { RuntimeMetrics24hSnapshot } from '../../api/runtime-metrics'
 import type { QuotasOverviewProps } from './quotas-overview'
 import type { OverviewRead } from './quotas-overview-parts'
 import { QuotasLimitsView } from './quotas-limits-view'
 import { QuotasNowView } from './quotas-now-view'
 import { loadRunningLaneRuns, readRunningLaneRuns } from './use-running-lane-runs'
-import { QuotasUsageView } from './quotas-usage-view'
 import { scopeReportsOpencodeGoUsage } from './quotas-gateway-spend'
 import { freshnessText, tabFreshness } from './quotas-freshness'
 import {
@@ -88,7 +76,6 @@ import {
   RUNTIME_RESOLVED_NOTICES,
   RUNTIME_RESOLVED_READS,
   RUNTIME_RESOLVED_TTL_MS,
-  type KeeperCostsPayload,
   type KeeperGatewaySpendPayload,
   type ProviderUsageHistoryResponse,
   type ProviderUsageScope,
@@ -98,60 +85,6 @@ import {
 } from './types'
 import { ROUTE } from '../../routes/paths'
 import { decodeFailed } from '../../core/transport'
-
-/** Distinct from Efficiency's `'runtime:keeper-costs:24h'` cache key so
- *  Quotas's narrower `Query.keeperCosts` selection (without `p95_latency_ms`)
- *  never overwrites Efficiency's full entry. */
-const QUOTAS_KEEPER_COSTS_KEY = 'runtime:quotas:keeper-costs:24h'
-
-const quotasTabKeeperCostsQuery = graphql`
-  query QuotasTabKeeperCostsQuery($windowMinutes: Int!) {
-    keeperCosts(windowMinutes: $windowMinutes) {
-      windowMinutes
-      generatedAt
-      keepers {
-        keeperName
-        recordsRead
-        sampleCount
-        totalTokens
-        totalCostUsd
-        tokensSamples {
-          reported
-        }
-        costSamples {
-          reported
-          unreported
-        }
-      }
-    }
-  }
-`
-
-function mapQuotasKeeperCosts(
-  data: QuotasTabKeeperCostsQuery$data['keeperCosts'] | null | undefined,
-): Result<KeeperCostsPayload, ApiError> {
-  if (!data || !Array.isArray(data.keepers)) {
-    return err(decodeFailed('Query.keeperCosts: "keepers" 는 배열이어야 합니다.', 'invalid_keeper_costs'))
-  }
-  return ok({
-    window_minutes: data.windowMinutes,
-    generated_at: data.generatedAt,
-    keepers: data.keepers.map((k) => ({
-      keeper_name: k.keeperName,
-      records_read: k.recordsRead,
-      sample_count: k.sampleCount,
-      total_tokens: k.totalTokens ?? null,
-      total_cost_usd: k.totalCostUsd ?? null,
-      total_input_tokens: null,
-      total_output_tokens: null,
-      tokens_reported_samples: k.tokensSamples.reported,
-      cost_reported_samples: k.costSamples.reported,
-      cost_unreported_samples: k.costSamples.unreported,
-      p50_latency_ms: null,
-      p95_latency_ms: null,
-    })),
-  })
-}
 
 /** The days of the OpenCode Go table. The server refuses more days than the
  *  ledger keeps (`maintenance.jsonl_retention_days`). */
@@ -234,29 +167,28 @@ function resolvedRead(obs: Observed<RuntimeResolvedPayload>): OverviewRead<Runti
   }
 }
 
-function metricsRead(
-  obs: Observed<RuntimeMetrics24hSnapshot>,
-  isAdmin: boolean,
-): OverviewRead<RuntimeMetrics24hSnapshot> {
-  if (!isAdmin) return { kind: 'admin_only' }
+/** Why the drawer's usage history is missing or short of what was reported. */
+function historyNoteOf(obs: Observed<ProviderUsageHistoryResponse>): string | null {
   switch (obs.kind) {
-    case 'value':
-      return { kind: 'ready', data: obs.data }
     case 'loading':
-      return { kind: 'loading' }
+      return '불러오는 중…'
     case 'failed':
-      return { kind: 'failed', message: `24시간 호출 기록 조회 오류: ${obs.error.message}` }
+      return `읽지 못했습니다: ${obs.error.message}`
     case 'absent':
     case 'unreported':
-      return { kind: 'unread', text: formatObserved(obs) }
+      return null
+    case 'value': {
+      if (obs.data.state === 'unavailable') return `읽지 못했습니다: ${obs.data.reason}`
+      const lost = obs.data.unreadable_reports + obs.data.undecodable_points
+      return lost > 0 ? `읽지 못한 기록 ${lost}건은 빠져 있습니다.` : null
+    }
   }
 }
 
-type QuotasScreen = 'quotas' | 'quotas-limits' | 'quotas-usage'
+type QuotasScreen = 'quotas' | 'quotas-limits'
 
 export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasScreen }) {
   const { screen } = props
-  const providerDays = timeWindowProviderDays(timeWindow.value)
   const session = authSession.value
   const epoch = sessionEpoch.value
   const canManagePersonal = canAccessMemberWorkspace(session)
@@ -273,9 +205,7 @@ export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasS
   // an Admin session is a failed read; the role re-check it starts moves a
   // session that lost Admin to a new epoch, which lands here.
   const accountsAdminOnly = !canReadOperatorAccounts(session)
-  const historyObs = readProviderUsageHistory(providerDays)
-  const runtimeMetricsObs = readRuntimeMetrics()
-  const keeperCostsObs = resourceCache.observe<KeeperCostsPayload>(QUOTAS_KEEPER_COSTS_KEY).value
+  const historyObs = readProviderUsageHistory()
   const gatewaySpendObs = resourceCache.observe<KeeperGatewaySpendPayload>(QUOTAS_GATEWAY_SPEND_KEY).value
   const settings = modelSettings.value
   const laneRunsObs = readRunningLaneRuns()
@@ -311,27 +241,8 @@ export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasS
       const accountsLoad = loadRuntimeAccounts(reason)
       jobs.push(
         accountsLoad,
-        loadProviderUsageHistory(providerDays, reason),
+        loadProviderUsageHistory(reason),
         loadModelSettings(reason),
-        loadRuntimeMetrics(reason),
-        resourceCache.fetch<KeeperCostsPayload>(
-          QUOTAS_KEEPER_COSTS_KEY,
-          async (signal) => {
-            const res = await fetchRelayQuery<QuotasTabKeeperCostsQuery>(
-              quotasTabKeeperCostsQuery,
-              { windowMinutes: 1440 },
-              { signal },
-            )
-            if (!res.ok) return res
-            return mapQuotasKeeperCosts(res.value.keeperCosts)
-          },
-          {
-            ttlMs: 20_000,
-            topics: ['keeper_costs', 'model_metrics', 'keeper_turn_complete', 'cost'],
-            reason,
-            retainOnRetryableError: true,
-          },
-        ),
         // The spend table is the OpenCode Go account's: read it when an
         // account reports that plan's usage window, and no other time. Each
         // read walks the days of the window, so it follows no cost event; it
@@ -363,13 +274,11 @@ export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasS
 
   useEffect(() => {
     void loadAll('mount')
-  }, [providerDays, session.kind, epoch, canManagePersonal, canManageHost])
+  }, [session.kind, epoch, canManagePersonal, canManageHost])
 
   useEffect(() => {
     // The runtime document follows its notice below.
     const watchedTopics = new Set([
-      'runtime_metrics',
-      'keeper_costs',
       'provider_usage',
       'provider_standing',
       'quota',
@@ -411,7 +320,7 @@ export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasS
       unsubReconnect()
       unsubResync()
     }
-  }, [providerDays, session.kind, epoch, canManageHost])
+  }, [session.kind, epoch, canManageHost])
 
   const resolvedData = resolvedObs.kind === 'value' ? resolvedObs.data : null
   useEffect(() => {
@@ -441,7 +350,7 @@ export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasS
       setClockLooks((looks) => looks + 1)
     }, delayMs)
     return () => window.clearTimeout(timer)
-  }, [restEnds, clockLooks, providerDays, session.kind, epoch, canManageHost])
+  }, [restEnds, clockLooks, session.kind, epoch, canManageHost])
   const accountEmails = useMemo(() => loginsOf(settings), [settings])
 
   const historyData: ProviderUsageHistoryResponse | null =
@@ -461,16 +370,10 @@ export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasS
     [accountsData, resolvedData, accountEmails, historyData, nowUnix],
   )
 
-  const historyAdminOnly = !canReadOperatorAccounts(session)
-
   const overview: QuotasOverviewProps = {
     resolved: resolvedRead(resolvedObs),
     accounts: accountsRead(accountsObs, resolvedObs, enrichedScopes, accountsAdminOnly),
     accountEmails,
-    history: historyData,
-    metrics: metricsRead(runtimeMetricsObs, canManageHost),
-    keeperCosts: keeperCostsObs.kind === 'value' ? keeperCostsObs.data : null,
-    keeperCostsError: keeperCostsObs.kind === 'failed' ? keeperCostsObs.error.message : null,
     gatewaySpend: {
       days: GATEWAY_SPEND_WINDOW_DAYS,
       payload: gatewaySpendObs.kind === 'value' ? gatewaySpendObs.data : null,
@@ -486,7 +389,6 @@ export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasS
   const screenReads: Readonly<Record<QuotasScreen, readonly Observed<unknown>[]>> = {
     quotas: [resolvedObs, accountsObs, laneRunsObs],
     'quotas-limits': showGatewaySpend ? [accountsObs, resolvedObs, gatewaySpendObs] : [accountsObs, resolvedObs],
-    'quotas-usage': [runtimeMetricsObs, keeperCostsObs, historyObs, accountsObs, resolvedObs],
   }
   const freshness = tabFreshness(screenReads[screen])
   // The open runs are drawn on 지금 실행 alone, which reads them on mount
@@ -531,18 +433,10 @@ export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasS
           enrichedScopes=${enrichedScopes}
           nowUnix=${nowUnix}
           canManageProviders=${canManageProviders}
+          historyNote=${historyNoteOf(historyObs)}
           credentialsHref=${credentialsHref}
           onInspect=${props.onInspect}
           onNavigate=${props.onNavigate}
-        />
-      `}
-      ${screen === 'quotas-usage' && html`
-        <${QuotasUsageView}
-          overview=${overview}
-          historyObs=${historyObs}
-          historyAdminOnly=${historyAdminOnly}
-          canManagePersonal=${canManagePersonal}
-          providerDays=${providerDays}
         />
       `}
     </div>

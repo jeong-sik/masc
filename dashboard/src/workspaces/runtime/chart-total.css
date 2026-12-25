@@ -1,0 +1,17 @@
+/* The total of a chart, on the line of its title. */
+
+.chart-total {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: var(--sp-0) var(--sp-2);
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+}
+
+.chart-total strong {
+  color: var(--fg-1);
+  font-size: var(--fs-16);
+  font-weight: 600;
+}

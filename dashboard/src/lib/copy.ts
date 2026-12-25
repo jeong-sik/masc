@@ -108,8 +108,7 @@ export const NAV_SUBTAB_COPY = Object.freeze({
 export const NAV_L2_SEGMENT_COPY = Object.freeze({
   quotas: { ko: '지금 실행', en: 'Running Now' },
   'quotas-limits': { ko: '한도', en: 'Limits' },
-  'quotas-usage': { ko: '사용량', en: 'Usage' },
-  efficiency: { ko: '비용 · 캐시', en: 'Cost & Cache' },
+  usage: { ko: '사용량 · 비용', en: 'Usage & Cost' },
   'job-runs': { ko: '내부 작업 기록', en: 'Internal Job Runs' },
   sandboxes: { ko: '샌드박스', en: 'Sandboxes' },
   disk: { ko: '디스크', en: 'Disk' },

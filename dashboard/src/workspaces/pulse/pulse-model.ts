@@ -297,7 +297,7 @@ export function buildPulseKpis(params: {
         exactTooltip: null,
         secondary: null,
         tone: 'default',
-        route: ROUTE.runtimeEfficiency,
+        route: ROUTE.runtimeUsage,
       }
     : turnsTotal === null && shell.kind === 'failed' && keepers.kind === 'failed'
       ? {
@@ -307,7 +307,7 @@ export function buildPulseKpis(params: {
           exactTooltip: shell.error.message,
           secondary: '조회 실패',
           tone: 'bad',
-          route: ROUTE.runtimeEfficiency,
+          route: ROUTE.runtimeUsage,
         }
     : turnsTotal === null
       ? {
@@ -317,7 +317,7 @@ export function buildPulseKpis(params: {
           exactTooltip: null,
           secondary: null,
           tone: 'default',
-          route: ROUTE.runtimeEfficiency,
+          route: ROUTE.runtimeUsage,
         }
       : (() => {
           const turnsFmt = formatCompactCount(turnsTotal)
@@ -336,7 +336,7 @@ export function buildPulseKpis(params: {
               : costs.kind === 'failed' ? '토큰 조회 실패'
               : `토큰 미보고${tokNote}`,
             tone: 'brass',
-            route: ROUTE.runtimeEfficiency,
+            route: ROUTE.runtimeUsage,
           }
         })()
 

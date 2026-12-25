@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<88f36df22405b8af7e0745dc6cf48df0>>
- * @relayHash acf8964ab97d9cde3b8f6703ff0ff785
+ * @generated SignedSource<<51cb361ed71f226d38654b6c7d0b7850>>
+ * @relayHash 5d0ed11654fc33bbdf61731a94ddbc6e
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 802c200309375c4eed78486919f29e3a2d431073d0be5b3fadaa2eaaede21693
+// @relayRequestID 352da5a2b239c2e7d4d335b56f2cf6d2367c74b06baf56c9667076840c42a0a6
 
 import { ConcreteRequest } from 'relay-runtime';
 export type RuntimeMetricsUnavailableCause = "DIRECTORY_UNAVAILABLE" | "FILES_UNREADABLE" | "ROWS_INVALID" | "%future added value";
@@ -32,6 +32,7 @@ export type RuntimeMetricsReadQuery$data = {
         readonly errorCount: number;
         readonly inputTokens: number | null | undefined;
         readonly outputTokens: number | null | undefined;
+        readonly totalCostUsd: number | null | undefined;
         readonly tsStart: number;
       }>;
       readonly cachedInput: {
@@ -45,7 +46,6 @@ export type RuntimeMetricsReadQuery$data = {
       readonly p95LatencyMs: number | null | undefined;
       readonly readingCount: number;
       readonly runtimeId: string;
-      readonly totalCostUsd: number | null | undefined;
       readonly totalInputTokens: number | null | undefined;
       readonly totalOutputTokens: number | null | undefined;
     }>;
@@ -218,13 +218,6 @@ v5 = [
                 "alias": null,
                 "args": null,
                 "kind": "ScalarField",
-                "name": "totalCostUsd",
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
                 "name": "p50LatencyMs",
                 "storageKey": null
               },
@@ -252,6 +245,13 @@ v5 = [
                   },
                   (v0/*:: as any*/),
                   (v1/*:: as any*/),
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "totalCostUsd",
+                    "storageKey": null
+                  },
                   (v2/*:: as any*/),
                   {
                     "alias": null,
@@ -308,16 +308,16 @@ return {
     "selections": (v5/*:: as any*/)
   },
   "params": {
-    "cacheID": "acf8964ab97d9cde3b8f6703ff0ff785",
-    "id": "802c200309375c4eed78486919f29e3a2d431073d0be5b3fadaa2eaaede21693",
+    "cacheID": "5d0ed11654fc33bbdf61731a94ddbc6e",
+    "id": "352da5a2b239c2e7d4d335b56f2cf6d2367c74b06baf56c9667076840c42a0a6",
     "metadata": {},
     "name": "RuntimeMetricsReadQuery",
     "operationKind": "query",
-    "text": "query RuntimeMetricsReadQuery {\n  runtimeMetrics {\n    __typename\n    ... on RuntimeMetricsReady {\n      observedAt\n      windowMinutes\n      bucketMinutes\n      attributedEntries\n      attributedReadings\n      unattributedEntries\n      runtimes {\n        runtimeId\n        entryCount\n        readingCount\n        errorCount\n        totalInputTokens\n        totalOutputTokens\n        cachedInput {\n          inputTokens\n          cacheReadTokens\n          sampleCount\n        }\n        totalCostUsd\n        p50LatencyMs\n        p95LatencyMs\n        buckets {\n          tsStart\n          entryCount\n          errorCount\n          inputTokens\n          outputTokens\n          cacheReadTokens\n          cachedInput {\n            inputTokens\n            cacheReadTokens\n            sampleCount\n          }\n        }\n      }\n    }\n    ... on RuntimeMetricsUnavailable {\n      cause\n    }\n  }\n}\n"
+    "text": "query RuntimeMetricsReadQuery {\n  runtimeMetrics {\n    __typename\n    ... on RuntimeMetricsReady {\n      observedAt\n      windowMinutes\n      bucketMinutes\n      attributedEntries\n      attributedReadings\n      unattributedEntries\n      runtimes {\n        runtimeId\n        entryCount\n        readingCount\n        errorCount\n        totalInputTokens\n        totalOutputTokens\n        cachedInput {\n          inputTokens\n          cacheReadTokens\n          sampleCount\n        }\n        p50LatencyMs\n        p95LatencyMs\n        buckets {\n          tsStart\n          entryCount\n          errorCount\n          totalCostUsd\n          inputTokens\n          outputTokens\n          cacheReadTokens\n          cachedInput {\n            inputTokens\n            cacheReadTokens\n            sampleCount\n          }\n        }\n      }\n    }\n    ... on RuntimeMetricsUnavailable {\n      cause\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "d83c4d9013937cc3788645fd9a1e6b07";
+(node as any).hash = "685ec635a2cd2c881051258e28dbabe3";
 
 export default node;

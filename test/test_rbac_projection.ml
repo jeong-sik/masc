@@ -13,6 +13,39 @@ let portfolio_grants () =
       (Corp_director { corporation_id = "corp" }, false);
       (Farm_governor, false) ]
 
+let companies_that_differ_in_case () =
+  let unwrap = function
+    | Ok value -> value
+    | Error error -> Alcotest.fail (Candle_exchange.error_to_string error) in
+  let incorporate corp_id founder exchange =
+    unwrap (Candle_exchange.incorporate ~corp_id ~charter_digest:"charter"
+              ~founder_allocations:[ founder, Z.of_int 10 ] ~seed_capital_from:[] exchange) in
+  let exchange =
+    unwrap (Candle_exchange.mint_to_keeper ~keeper_id:"holder" ~amount_milli:(Z.of_int 1_000)
+              ~memo:"grant" Candle_exchange.empty)
+    |> incorporate "acme" "founder"
+    |> incorporate "ACME" "holder" in
+  let exchange, _fills =
+    unwrap (Candle_exchange.place_limit_order ~order_id:"bid" ~corp_id:"ACME" ~trader_id:"holder"
+              ~side:Candle_exchange.Bid ~price_milli:(Z.of_int 5) ~shares:(Z.of_int 2) exchange) in
+  let company corporation_id =
+    { corporation_id; display_name = corporation_id; ticker = "ACME"; active_keepers = 0;
+      keeper_queue_depths = []; ssh_endpoint_uris = []; operator_audit_notes = [] } in
+  let view =
+    project_dashboard_view ~role:(Shareholder_observer { holder_id = "holder" }) ~exchange
+      ~corporations:[ company "acme"; company "ACME" ] in
+  let portfolio = Yojson.Safe.Util.member "own_portfolio" view in
+  let column rows name =
+    Yojson.Safe.Util.to_list rows
+    |> List.map (fun row -> Yojson.Safe.to_string (Yojson.Safe.Util.member name row)) in
+  Alcotest.(check (list string)) "best bid of each company" [ "null"; {|"5"|} ]
+    (column (Yojson.Safe.Util.member "corporations" view) "best_bid_mc");
+  Alcotest.(check (list string)) "shares held in each company" [ {|"0"|}; {|"10"|} ]
+    (column (Yojson.Safe.Util.member "positions" portfolio) "available_shares");
+  Alcotest.(check string) "the one bid is counted once" "10"
+    (Yojson.Safe.Util.to_string (Yojson.Safe.Util.member "escrowed_milli" portfolio))
+
 let () =
   Alcotest.run "rbac_projection"
-    [ "dashboard", [ Alcotest.test_case "portfolio grants match projected fields" `Quick portfolio_grants ] ]
+    [ "dashboard", [ Alcotest.test_case "portfolio grants match projected fields" `Quick portfolio_grants;
+                     Alcotest.test_case "companies that differ only in case keep their own prices and shares" `Quick companies_that_differ_in_case ] ]

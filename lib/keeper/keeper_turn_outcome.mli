@@ -66,8 +66,8 @@ val wire_key : string
 val turn_ref_wire_key : string
 (** JSON field name carrying the turn's join key in the keeper reply
     payload: ["turn_ref"].  Shared by the producer
-    ({!Keeper_turn} reply_json) and the consumer
-    ({!turn_ref_of_reply_payload}) so the wire name cannot drift. *)
+    ({!Keeper_turn} reply_json) and the server that reads the payload, so the
+    wire name cannot drift. *)
 
 val of_result_surface : response_text:string -> Runtime_agent.stop_reason -> t
 (** Classify the reply-surface contract for a completed keeper run.
@@ -95,11 +95,3 @@ val of_reply_payload : Yojson.Safe.t option -> (t, decode_error) result
 (** Decode the required current [turn_outcome] contract. Missing, malformed,
     duplicate, or unknown values are explicit errors; there is no legacy
     visible-reply default. *)
-
-val turn_ref_of_reply_payload : Yojson.Safe.t option -> Ids.Turn_ref.t option
-(** Decode the turn's join key ([turn_ref_wire_key]) from a parsed keeper
-    reply payload.  Parse, don't repair: absent payload,
-    absent field, or a malformed value all decode to [None]
-    ([Ids.Turn_ref.of_string] never raises).  The server stamps the
-    result on the persisted chat row via {!Keeper_chat_store.append_turn}
-    [?turn_ref]. *)

@@ -92,13 +92,3 @@ let of_reply_payload payload =
      | [ _ ] -> Error Turn_outcome_not_string
      | _ -> Error Turn_outcome_duplicate)
   | Some _ -> Error Payload_not_object
-
-let turn_ref_of_reply_payload payload =
-  (* Read the turn's join key the keeper minted into the
-     reply payload.  Parse, don't repair — an absent field (legacy or
-     transport-failure rows) or a malformed value both decode to [None];
-     [Ids.Turn_ref.of_string] never raises and never guesses. *)
-  Option.bind payload (fun json ->
-      match Json_util.get_string json turn_ref_wire_key with
-      | None -> None
-      | Some s -> Ids.Turn_ref.of_string s)

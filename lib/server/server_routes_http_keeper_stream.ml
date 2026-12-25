@@ -534,7 +534,6 @@ module For_testing = struct
     |> Result.map_error Server_keeper_chat_operation_input.operation_payload_error_to_string
   ;;
 
-  let operation_execution_of_outcome = Server_keeper_chat_operation_runner.operation_execution_of_outcome
   let parse_request = Server_keeper_chat_request.parse_keeper_chat_stream_request
   let live_event_is_new = live_event_is_new
   let journal_replay_frames = Server_keeper_chat_operation_runner.journal_replay_frames
@@ -556,14 +555,6 @@ module For_testing = struct
   let direct_message_of_request = Server_keeper_chat_request.direct_message_of_request
   let canonical_reply_payload_of_body = Server_keeper_chat_reply.canonical_reply_payload_of_body
   let projection_failure_issue = Server_keeper_chat_reply.projection_failure_issue
-  let publish_turn_failure = Server_keeper_chat_turn.publish_turn_failure
-  let direct_reply_terminal_error = Server_keeper_chat_reply.direct_reply_terminal_error
-  let persisted_reply_blocks = Server_keeper_chat_reply.persisted_reply_blocks
-  let queued_delivery_outcome_of_turn_ref =
-    Server_keeper_chat_turn.queued_delivery_outcome_of_turn_ref
-  let committed_delivery_outcome = Server_keeper_chat_turn.committed_delivery_outcome
-  let empty_reply_delivery_plan = Server_keeper_chat_turn.empty_reply_delivery_plan
-  let control_turn_delivery = Server_keeper_chat_turn.control_turn_delivery
   let surface_context_to_instructions = Server_keeper_chat_request.surface_context_to_instructions
   let keeper_tool_failure_log_details = Server_keeper_chat_reply.keeper_tool_failure_log_details
   type nonrec operation_wire_projection_mode = Server_keeper_chat_operation_runner.operation_wire_projection_mode =

@@ -28,7 +28,15 @@ val operation_runner :
     and joins terminal
     connector delivery before returning. *)
 
-val operation_execution_of_outcome : failure_issue:Connector_laws.issue option -> operation_state:(unit -> (Keeper_chat_operation.state, string) result) -> pending_continuation:(unit -> ('a option, string) result) -> outcome:Server_keeper_chat_turn.queued_turn_outcome option -> delivery:(unit, string) result -> Masc.Keeper_operation_runner.operation_execution
+val operation_execution_of_outcome :
+  operation_state:(unit -> (Keeper_chat_operation.state, string) result) ->
+  pending_continuation:(unit -> ('a option, string) result) ->
+  outcome:Server_keeper_chat_turn.queued_turn_outcome ->
+  delivery:(unit, string) result ->
+  Masc.Keeper_operation_runner.operation_execution
+(** What the Owner records for a turn that returned. The state of the operation
+    decides first: one that is queued again is deferred, whatever the turn or
+    its delivery said. *)
 
 type operation_wire_projection_mode =
   | Adapter_projects

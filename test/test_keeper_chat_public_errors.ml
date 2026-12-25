@@ -89,7 +89,7 @@ let test_typed_failure_boundaries () =
     ; Provider_rate_limited { provider = None; retry_after = Some 2.; detail = private_detail }, "busy"
     ; Operator_cancelled, "interrupted"
     ; Provider_key_refused { provider = private_path; detail = private_secret }, "unavailable"
-    ; No_visible_reply { stage = Terminal_projection; had_blocks = false }, "no_answer"
+    ; No_visible_reply, "no_answer"
     ; Reply_contract_rejected { field = Reply_payload; detail = private_detail }, "check_effect"
     ; ( (of_core_error
            (Keeper_official_client_session_refusal.core_error

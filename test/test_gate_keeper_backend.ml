@@ -4094,22 +4094,18 @@ let test_continuation_preserves_completed_delivery_without_completing_operation 
     (canonical.turn_outcome = Keeper_turn_outcome.Continuation_checkpoint);
   check bool "completed surface post remains available to event projection" true
     (canonical.external_effect_target = Some Keeper_surface_post.Delivered_to_dashboard);
-  let polled = Yojson.Safe.from_string canonical.poll_body in
-  check bool "polling retains completed delivery evidence" true
-    (Yojson.Safe.Util.member Keeper_surface_post.delivery_target_wire_key polled = receipt);
-  check bool "continuation remains a valid direct reply" true
-    (Server_routes_http_keeper_stream.For_testing.direct_reply_terminal_error
-       (Some canonical.payload_json) canonical.visible_reply = None);
+  check bool "continuation remains a valid direct reply" false
+    (Server_keeper_chat_rows.shows_nothing ~reply:canonical.visible_reply
+       ~turn_outcome:canonical.turn_outcome None);
   let checkpoint : Keeper_semantic_execution.official_client_checkpoint =
     { client_kind = Codex; runtime_id = "codex.test"; session_id = "original-thread";
       turn_id = "yielded-turn"; tool_surface_sha256 = String.make 64 'a';
       frame = Keeper_repetition_snapshot.empty } in
-  let execution = Server_routes_http_keeper_stream.For_testing.operation_execution_of_outcome
-      ~failure_issue:None
+  let execution = Server_keeper_chat_operation_runner.operation_execution_of_outcome
       ~operation_state:(fun () -> Ok Keeper_chat_operation.Queued)
       ~pending_continuation:(fun () -> Ok (Some
         (Keeper_direct_gate_continuation.Bound_official_client checkpoint)))
-      ~outcome:(Some (Server_keeper_chat_turn.Delivered {outcome_ref=Ids.Turn_ref.to_string turn_ref}))
+      ~outcome:(Server_keeper_chat_turn.Delivered {outcome_ref=Ids.Turn_ref.to_string turn_ref})
       ~delivery:(Ok ()) in
   match execution with
   | Keeper_operation_runner.Operation_deferred -> ()
@@ -4125,12 +4121,11 @@ let test_a_handed_over_turn_ends_its_running_operation () =
       turn_id = "yielded-turn"; tool_surface_sha256 = String.make 64 'a';
       frame = Keeper_repetition_snapshot.empty } in
   let settled delivery =
-    Server_routes_http_keeper_stream.For_testing.operation_execution_of_outcome
-      ~failure_issue:None
+    Server_keeper_chat_operation_runner.operation_execution_of_outcome
       ~operation_state:(fun () -> Ok (Keeper_chat_operation.Running { started_at = 1. }))
       ~pending_continuation:(fun () -> Ok (Some
         (Keeper_direct_gate_continuation.Bound_official_client checkpoint)))
-      ~outcome:(Some (Server_keeper_chat_turn.Handed_over { outcome_ref = "handed-over#3" }))
+      ~outcome:(Server_keeper_chat_turn.Handed_over { outcome_ref = "handed-over#3" })
       ~delivery in
   (match settled (Ok ()) with
    | Keeper_operation_runner.Operation_handed_over { outcome_ref } ->
@@ -4144,17 +4139,9 @@ let test_a_handed_over_turn_ends_its_running_operation () =
   | Keeper_operation_runner.Operation_succeeded _ | Keeper_operation_runner.Operation_handed_over _ ->
     fail "a channel that failed was not reported"
 
-let test_canonical_reply_payload_redacts_reply_and_preserves_evidence () =
+let test_canonical_reply_payload_redacts_reply () =
   let turn_ref =
     Ids.Turn_ref.make ~trace_id:"canonical-visible" ~absolute_turn:9
-  in
-  let tool_evidence =
-    `List
-      [ `Assoc
-          [ "name", `String "keeper_context_status"
-          ; "status", `String "ok"
-          ]
-      ]
   in
   let body =
     Yojson.Safe.to_string
@@ -4164,8 +4151,6 @@ let test_canonical_reply_payload_redacts_reply_and_preserves_evidence () =
           ("turn_outcome", `String "visible_reply");
           ("turn_ref", Ids.Turn_ref.to_yojson turn_ref);
           ("reply", `String "    api_key=secret Done.  \n\n");
-          ("tool_call_evidence", tool_evidence);
-          ("runtime_note", `String "must not be user-visible");
         ])
   in
   let redact_text = function
@@ -4184,29 +4169,15 @@ let test_canonical_reply_payload_redacts_reply_and_preserves_evidence () =
     check string "visible reply is redacted without changing whitespace"
       "    api_key=[redacted] Done.  \n\n"
       canonical.visible_reply;
-    check string "poll reply keeps the same redacted text"
-      canonical.visible_reply
-      (json_string_field "reply" (Some (Yojson.Safe.from_string canonical.poll_body)));
     check string "stream chunk reassembly keeps the same redacted text"
       canonical.visible_reply
       (String.concat "" (Server_keeper_chat_reply.split_keeper_reply_chunks
          canonical.visible_reply));
     check bool "turn_ref identity is preserved" true
       (Ids.Turn_ref.equal turn_ref canonical.turn_ref);
-    check string "turn outcome label is unchanged" "visible_reply"
-      (json_string_field Keeper_turn_outcome.wire_key
-         (Some canonical.payload_json));
-    check string "non-reply field is preserved" "must not be user-visible"
-      (json_string_field "runtime_note" (Some canonical.payload_json));
-    check bool "tool evidence is preserved semantically" true
-      (match canonical.payload_json with
-       | `Assoc fields ->
-         Option.equal Yojson.Safe.equal
-           (Some tool_evidence)
-           (List.assoc_opt "tool_call_evidence" fields)
-       | _ -> false);
-    check bool "raw reply secret is absent from poll body" false
-      (string_contains canonical.poll_body "api_key=secret")
+    check bool "turn outcome is unchanged" true
+      (Keeper_turn_outcome.equal canonical.turn_outcome
+         Keeper_turn_outcome.Visible_reply)
 
 let test_canonical_reply_payload_rejects_noncanonical_success_bodies () =
   let parse body =
@@ -4248,56 +4219,6 @@ let test_canonical_reply_payload_rejects_noncanonical_success_bodies () =
       | _ -> false)
     {|{"reply":"ok","turn_outcome":"visible_reply","turn_ref":"invalid"}|}
 
-let test_direct_reply_terminal_error_rejects_no_visible_reply () =
-  let payload_json =
-    `Assoc
-      [
-        ("runtime_class", `String "keeper");
-        ("turn_outcome", `String "no_visible_reply");
-        ("reply", `String "");
-      ]
-  in
-  let err =
-    Server_routes_http_keeper_stream.For_testing.direct_reply_terminal_error
-      (Some payload_json) ""
-  in
-  (* The answer is the constructor, not a sentence. *)
-  match err with
-  | Some
-      (Keeper_request_failure.No_visible_reply
-         { stage = Keeper_request_failure.Terminal_projection; had_blocks = false }) -> ()
-  | Some _ | None ->
-    fail "a thinking-only direct reply must project to No_visible_reply"
-
-let test_direct_reply_terminal_error_allows_checkpoint () =
-  let payload_json =
-    `Assoc
-      [
-        ("runtime_class", `String "keeper");
-        ("turn_outcome", `String "continuation_checkpoint");
-        ("reply", `String "");
-      ]
-  in
-  let err =
-    Server_routes_http_keeper_stream.For_testing.direct_reply_terminal_error
-      (Some payload_json) ""
-  in
-  check bool "checkpoint can stay user-only" true (Option.is_none err)
-
-let test_direct_reply_terminal_error_names_the_refused_contract_field () =
-  let payload_json =
-    `Assoc [ ("runtime_class", `String "keeper"); ("reply", `String "hi") ]
-  in
-  match
-    Server_routes_http_keeper_stream.For_testing.direct_reply_terminal_error
-      (Some payload_json) "hi"
-  with
-  | Some
-      (Keeper_request_failure.Reply_contract_rejected
-         { field = Keeper_request_failure.Turn_outcome; _ }) -> ()
-  | Some _ | None ->
-    fail "a payload with no turn_outcome must name the contract field it broke"
-
 let test_keeper_tool_failure_log_details_include_preview_and_class () =
   let error_body = String.make 260 'x' in
   let details =
@@ -4335,47 +4256,6 @@ let test_keeper_tool_failure_log_details_include_preview_and_class () =
         false
         (List.mem_assoc "error_body" fields)
   | _ -> fail "expected Assoc"
-
-let canonical_empty_reply_for_outcome outcome =
-  let body =
-    `Assoc
-      [
-        ("runtime_class", `String "keeper");
-        ("turn_outcome", `String outcome);
-        ("turn_ref", `String "canonical-outcome#1");
-        ("reply", `String "");
-      ]
-    |> Yojson.Safe.to_string
-  in
-  match
-    Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body
-      ~redact_text:Fun.id body
-  with
-  | Ok canonical -> canonical
-  | Error error ->
-    fail
-      (Server_keeper_chat_reply.canonical_reply_payload_error_to_string
-         error)
-
-let test_redacted_reply_rewrite_preserves_typed_no_visible_outcome () =
-  let canonical = canonical_empty_reply_for_outcome "no_visible_reply" in
-  let rewritten = Some canonical.payload_json in
-  check string "redacted reply remains empty" "" canonical.visible_reply;
-  check string "typed no-visible outcome remains unchanged" "no_visible_reply"
-    (json_string_field Keeper_turn_outcome.wire_key rewritten);
-  let err =
-    Server_routes_http_keeper_stream.For_testing.direct_reply_terminal_error
-      rewritten canonical.visible_reply
-  in
-  check bool "stream projection cannot override no-visible terminal contract" true
-    (Option.is_some err)
-
-let test_redacted_reply_rewrite_preserves_checkpoint_payload () =
-  let canonical = canonical_empty_reply_for_outcome "continuation_checkpoint" in
-  let rewritten = Some canonical.payload_json in
-  check string "checkpoint outcome is semantic" "continuation_checkpoint"
-    (json_string_field Keeper_turn_outcome.wire_key rewritten);
-  check string "checkpoint reply remains hidden" "" canonical.visible_reply
 
 let vision_provider_cfg () =
   Llm_provider.Provider_config.make
@@ -5122,22 +5002,12 @@ let () =
             test_continuation_preserves_completed_delivery_without_completing_operation;
           test_case "a handed-over turn ends its running operation" `Quick
             test_a_handed_over_turn_ends_its_running_operation;
-          test_case "canonical reply redacts text and preserves evidence" `Quick
-            test_canonical_reply_payload_redacts_reply_and_preserves_evidence;
+          test_case "canonical reply redacts text" `Quick
+            test_canonical_reply_payload_redacts_reply;
           test_case "canonical reply rejects malformed success bodies" `Quick
             test_canonical_reply_payload_rejects_noncanonical_success_bodies;
           test_case "tool failure log details include error body and failure_class"
             `Quick test_keeper_tool_failure_log_details_include_preview_and_class;
-          test_case "direct reply rejects no visible reply" `Quick
-            test_direct_reply_terminal_error_rejects_no_visible_reply;
-          test_case "direct reply allows continuation checkpoint" `Quick
-            test_direct_reply_terminal_error_allows_checkpoint;
-          test_case "direct reply names the refused contract field" `Quick
-            test_direct_reply_terminal_error_names_the_refused_contract_field;
-          test_case "redacted reply rewrite preserves no-visible outcome" `Quick
-            test_redacted_reply_rewrite_preserves_typed_no_visible_outcome;
-          test_case "redacted reply rewrite preserves checkpoint payload" `Quick
-            test_redacted_reply_rewrite_preserves_checkpoint_payload;
           test_case "runtime run_blocks appends multimodal input to AGENT_CORE agent" `Quick
             test_runtime_run_blocks_appends_multimodal_input_to_agent_core_agent;
           test_case "runtime multimodal gate lists required modalities" `Quick

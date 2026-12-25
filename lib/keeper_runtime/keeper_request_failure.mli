@@ -37,13 +37,6 @@ type reply_contract_field =
   | Turn_ref
   | External_effect_target
 
-(** Where a turn ended with nothing visible to show. The two producers answer
-    different questions — one projects a terminal reply, the other delivers a
-    queued message — and each states its own fact. *)
-type visible_reply_stage =
-  | Terminal_projection
-  | Queued_delivery
-
 (** The closed set of places that catch an exception and terminalize the
     request with it. A site is a code path, not a message. *)
 type failure_site =
@@ -188,10 +181,8 @@ type cause =
       { field : reply_contract_field
       ; detail : string
       }
-  | No_visible_reply of
-      { stage : visible_reply_stage
-      ; had_blocks : bool
-      }
+  | No_visible_reply
+      (** The turn ended with neither words nor media for its reader. *)
   | Raised of
       { site : failure_site
       ; exn : string

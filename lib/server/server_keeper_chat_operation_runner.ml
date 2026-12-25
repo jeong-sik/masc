@@ -1,12 +1,21 @@
 (* Durable queue state owns the yield. A display/transcript failure after a
    committed deferral cannot fail_running a Queued row; a stale binding on a
    still-Running row cannot hide a terminal checkpoint-admission failure. *)
-let operation_execution_of_outcome_with_ref ~failure_outcome_ref ~failure_issue
-    ~operation_state ~pending_continuation ~outcome ~delivery =
+let operation_execution_of_outcome ~operation_state ~pending_continuation
+    ~(outcome : Server_keeper_chat_turn.queued_turn_outcome) ~delivery =
   (* A state read can itself fail after the turn published its terminal.
      Keep that publication alongside whichever failure the Owner accepts. *)
+  let issue =
+    match outcome with
+    | Failed { issue; _ } -> Some issue
+    | Delivered _ | Handed_over _ -> None
+  in
   let failed ?outcome_ref kind detail =
-    Keeper_operation_runner.Operation_failed { kind; detail; issue = failure_issue; outcome_ref } in
+    Keeper_operation_runner.Operation_failed { kind; detail; issue; outcome_ref } in
+  let once_delivered ~outcome_ref execution =
+    match delivery with
+    | Ok () -> execution
+    | Error detail -> failed ~outcome_ref Keeper_chat_operation.Delivery_failed detail in
   match operation_state () with
   | Error detail -> failed Keeper_chat_operation.Store_unavailable detail
   | Ok Keeper_chat_operation.Queued ->
@@ -17,29 +26,16 @@ let operation_execution_of_outcome_with_ref ~failure_outcome_ref ~failure_issue
          "queued operation has no committed continuation")
   | Ok (Keeper_chat_operation.Running _) ->
     (match outcome with
-     | Some (Server_keeper_chat_turn.Failed { kind; detail }) ->
-       failed ?outcome_ref:failure_outcome_ref (Server_keeper_chat_turn.chat_operation_failure_kind_of_queued kind)
+     | Failed { kind; detail; turn_ref; issue = _ } ->
+       failed ?outcome_ref:(Option.map Ids.Turn_ref.to_string turn_ref)
+         (Server_keeper_chat_turn.chat_operation_failure_kind_of_queued kind)
          (Server_keeper_chat_turn.queued_turn_failure_kind_to_string kind ^ ": " ^ detail)
-     | None -> failed ?outcome_ref:failure_outcome_ref Keeper_chat_operation.Turn_invariant
-         "Owner operation returned no terminal turn outcome"
-     | Some (Server_keeper_chat_turn.Delivered { outcome_ref }) ->
-       (match delivery with
-        | Ok () -> Keeper_operation_runner.Operation_succeeded { outcome_ref }
-        | Error detail -> failed ~outcome_ref Keeper_chat_operation.Delivery_failed detail)
-     | Some (Server_keeper_chat_turn.Handed_over { outcome_ref }) ->
-       match delivery with
-       | Ok () -> Keeper_operation_runner.Operation_handed_over { outcome_ref }
-       | Error detail -> failed ~outcome_ref Keeper_chat_operation.Delivery_failed detail)
+     | Delivered { outcome_ref } ->
+       once_delivered ~outcome_ref (Keeper_operation_runner.Operation_succeeded { outcome_ref })
+     | Handed_over { outcome_ref } ->
+       once_delivered ~outcome_ref (Keeper_operation_runner.Operation_handed_over { outcome_ref }))
   | Ok (Keeper_chat_operation.Succeeded _ | Keeper_chat_operation.Failed _ | Keeper_chat_operation.Cancelled _) ->
     failed Keeper_chat_operation.Turn_invariant "claimed operation was already terminal"
-
-let operation_execution_of_outcome ~failure_issue ~operation_state ~pending_continuation ~outcome ~delivery =
-  operation_execution_of_outcome_with_ref
-    ~failure_outcome_ref:None ~failure_issue
-    ~operation_state
-    ~pending_continuation
-    ~outcome
-    ~delivery
 
 (* What a Keeper that asked reads when the request ends this way. *)
 let delegate_goes_on_alone =
@@ -648,36 +644,32 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
                   ~channel_user_id:payload.Server_keeper_chat_request.channel_user_id
               else operation_payload.Server_keeper_chat_operation_input.source.submitted_by
             in
-            let recorded_turn_ref = ref None in
             let run_turn () =
               Server_keeper_chat_turn.process_single_turn
-                ~on_turn_ref:(Some (fun tr -> recorded_turn_ref := Some tr))
                 ~batch_binding:(Option.map (fun (member : Keeper_chat_operation.batch_membership) ->
                   operation.operation_id, member.execution_id) operation.batch_membership)
                 ~user_row_origin:(match batch_members with
                   | [] | [_] -> operation_payload.Server_keeper_chat_operation_input.source.user_row_origin
                   | _ -> Keeper_chat_store.Already_persisted_upstream)
                 ~submission:
-                  (Server_keeper_chat_turn.Owner_operation
-                     { operation_id = operation.operation_id
-                     ; admission_token
-                     ; surface = operation_payload.Server_keeper_chat_operation_input.source.surface
-                     ; speaker =
-                         Server_keeper_chat_request.chat_speaker_of_request
-                           ~chat_writer:operation_payload.chat_writer
-                           payload
-                     ; conversation_id = operation_payload.Server_keeper_chat_operation_input.source.conversation_id
-                     ; external_message_id = operation_payload.Server_keeper_chat_operation_input.source.external_message_id
-                     ; workspace_id = operation_payload.Server_keeper_chat_operation_input.source.workspace_id
-                     ; extra_mentions = operation_payload.Server_keeper_chat_operation_input.source.extra_mentions
-                     ; passive_quote = operation_payload.Server_keeper_chat_operation_input.passive_quote
-                     ; dashboard_sender =
-                         Keeper_chat_operation_payload.dashboard_writer
-                           operation_payload.Server_keeper_chat_operation_input.source
-                     ; input_writers = operation_payload.Server_keeper_chat_operation_input.input_writers
-                     ; input_marker = operation_payload.Server_keeper_chat_operation_input.input_marker
-                     ; chat_writer = operation_payload.Server_keeper_chat_operation_input.chat_writer
-                     })
+                  { operation_id = operation.operation_id
+                  ; admission_token
+                  ; surface = operation_payload.source.surface
+                  ; speaker =
+                      Server_keeper_chat_request.chat_speaker_of_request
+                        ~chat_writer:operation_payload.chat_writer
+                        payload
+                  ; conversation_id = operation_payload.source.conversation_id
+                  ; external_message_id = operation_payload.source.external_message_id
+                  ; workspace_id = operation_payload.source.workspace_id
+                  ; extra_mentions = operation_payload.source.extra_mentions
+                  ; passive_quote = operation_payload.passive_quote
+                  ; dashboard_sender =
+                      Keeper_chat_operation_payload.dashboard_writer operation_payload.source
+                  ; input_writers = operation_payload.input_writers
+                  ; input_marker = operation_payload.input_marker
+                  ; chat_writer = operation_payload.chat_writer
+                  }
                 ~state
                 ~clock
                 ~thread_id:operation_payload.Server_keeper_chat_operation_input.source.thread_id
@@ -692,7 +684,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
                or by exception, nothing can publish again, so the bus closes
                here and the adapter's read ends. A cancelled child cancels the
                adapter as well, so a cancelled close changes nothing. *)
-            let outcome, failure_issue =
+            let outcome =
               match run_turn () with
               | outcome ->
                 Keeper_chat_events.close events;
@@ -711,9 +703,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
               |> Result.map_error Keeper_owner_registry.command_error_to_string
               |> fun result -> Result.bind result (function Some operation -> Ok operation.Keeper_chat_operation.state
                 | None -> Error "claimed operation disappeared before settlement") in
-            operation_execution_of_outcome_with_ref
-              ~failure_issue
-              ~failure_outcome_ref:(Option.map Ids.Turn_ref.to_string !recorded_turn_ref)
+            operation_execution_of_outcome
               ~operation_state ~pending_continuation ~outcome ~delivery))))))))
 
   in

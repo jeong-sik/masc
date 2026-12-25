@@ -369,8 +369,7 @@ let every_cause =
   ; Krf.Reply_contract_rejected { field = Krf.Turn_ref; detail = "invalid" }
   ; Krf.Reply_contract_rejected
       { field = Krf.External_effect_target; detail = "unknown target" }
-  ; Krf.No_visible_reply { stage = Krf.Terminal_projection; had_blocks = false }
-  ; Krf.No_visible_reply { stage = Krf.Queued_delivery; had_blocks = true }
+  ; Krf.No_visible_reply
   ; Krf.Raised { site = Krf.Stream_dispatch; exn = "Not_found" }
   ; Krf.Raised { site = Krf.Stream_streaming_call; exn = "Not_found" }
   ; Krf.Raised { site = Krf.Stream_turn_body; exn = "Not_found" }
@@ -436,10 +435,7 @@ let test_the_decoder_refuses_what_it_does_not_write () =
     (`Assoc
        [ ( "cause"
          , `Assoc
-             [ "kind", `String "no_visible_reply"
-             ; "stage", `String "queued_delivery"
-             ; "had_blocks", `String "true"
-             ] )
+             [ "kind", `String "keeper_not_registered"; "keeper", `Bool true ] )
        ]);
   refused
     "an unknown labelled value"
@@ -586,7 +582,7 @@ let test_split_failure_kinds_stay_distinct () =
     Krf.Operator_cancelled;
   check "no visible reply -> no_visible_reply"
     Krf.Failure_kind.No_visible_reply
-    (Krf.No_visible_reply { stage = Krf.Queued_delivery; had_blocks = false })
+    Krf.No_visible_reply
 ;;
 
 let test_account_refused_driver_and_redaction () =

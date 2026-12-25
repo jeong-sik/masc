@@ -979,8 +979,12 @@ let git_timed_out ~path detail =
   , json_error
       (Printf.sprintf "git did not finish within %.0f seconds" git_history_timeout_sec) )
 
+let git_printed_too_much ~path detail =
+  observe_workspace_route_failure ~site:"git_run" ~path (Failure detail);
+  `Payload_too_large, json_error detail
+
 (* A git that fails reads as no history: blame refuses a file it does not track
-   yet. One that ran out of time says so instead. *)
+   yet. One that ran out of time or printed too much says so instead. *)
 let git_history_answer ~cwd args answer =
   match git_read ~cwd args with
   | Ok lines -> `OK, answer lines
@@ -988,6 +992,7 @@ let git_history_answer ~cwd args answer =
     observe_workspace_route_failure ~site:"git_run" ~path:cwd (Failure detail);
     `OK, answer []
   | Error (Repo_git.Read_timed_out detail) -> git_timed_out ~path:cwd detail
+  | Error (Repo_git.Read_too_large detail) -> git_printed_too_much ~path:cwd detail
 
 (* git does not run on the host over a Keeper playground: its repository is
    written by the Keeper's sandbox, and a repository can make git run programs
@@ -2474,6 +2479,7 @@ let handle_git_diff_get
          (Pool_work.io ~name:__FUNCTION__ (fun () ->
             match git_read ~cwd:repo_root (git_diff_args ~target ~rel) with
             | Error (Repo_git.Read_timed_out detail) -> git_timed_out ~path:rel detail
+            | Error (Repo_git.Read_too_large detail) -> git_printed_too_much ~path:rel detail
             | Error (Repo_git.Read_failed _) -> refuse ~site:"git_run" "git diff failed"
             | Ok diff_lines ->
               (match git_diff_payload diff_lines with

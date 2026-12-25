@@ -28,6 +28,7 @@ val protocol_mode_of_run :
     lets writes land inside the guest. *)
 
 val observe_route_for_endpoint :
+  ?capture_dir:string ->
   ?on_receipt:(Keeper_sandbox_remote.execution_observation -> unit) ->
   run:Keeper_types_profile_sandbox.observation_run ->
   timeout_sec:float ->
@@ -40,7 +41,9 @@ val observe_route_for_endpoint :
     Guest_local both require the endpoint's [private_home] declaration: the
     Observe box reads the whole account and returns what it reads, so on a
     shared account the request keeps the judge. A refusal is [No_box] and does
-    not itself establish isolation of the underlying workspace. *)
+    not itself establish isolation of the underlying workspace.
+
+    [capture_dir] is {!Keeper_sandbox_remote.runner}'s. *)
 
 type guest_dispatch =
   { target : Masc_exec.Sandbox_target.t
@@ -93,7 +96,10 @@ val command_folder
     not establish exclusive workspace ownership. Neither starts its
     container here: the first stage does, and each runtime owns its
     creation-time image check. A caller meta that disagrees with the factory
-    fails before dispatch. *)
+    fails before dispatch.
+
+    With [capture_dir], a stage's result carries both streams as files below it,
+    from either kind of guest and from the observe route. *)
 val guest_target
   :  binding:Keeper_sandbox_factory.runtime_binding
   -> meta:Keeper_meta_contract.keeper_meta
@@ -111,6 +117,7 @@ val ssh_target
   -> meta:Keeper_meta_contract.keeper_meta
   -> timeout_sec:float
   -> ?ssh_bin:string
+  -> ?capture_dir:string
   -> ?on_receipt:(Keeper_sandbox_remote.execution_observation -> unit)
   -> ?access:Keeper_sandbox_remote.access
   -> unit
@@ -127,4 +134,6 @@ val ssh_target
     ({!Keeper_sandbox_ssh.secret_env_for_keeper}) and gives it to every
     command the target and its observe route run
     ({!Keeper_sandbox_ssh.with_secret_env}). A store that cannot be read
-    refuses the target with [remote_ssh_secret_env_unreadable]. *)
+    refuses the target with [remote_ssh_secret_env_unreadable].
+
+    [capture_dir] is {!guest_target}'s. *)

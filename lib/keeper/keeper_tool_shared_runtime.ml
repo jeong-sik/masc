@@ -333,26 +333,36 @@ let search_result_max_bytes = 32_000
    bytes. *)
 let default_max_line_bytes = 2_000
 
+(* The note gives no original size: [text] may be cut already (rg shortens a
+   long line itself), so its own length is not the size of what it came from. *)
 let cut_to_bytes ~max_bytes text =
-  let length = String.length text in
-  if length <= max_bytes
+  if String.length text <= max_bytes
   then text
   else (
     let kept = String_util.utf8_prefix ~max_bytes text in
-    Printf.sprintf "%s...[cut: %d of %d bytes kept]" kept (String.length kept) length)
+    Printf.sprintf
+      "%s...[cut after %d bytes; the rest is not shown]"
+      kept
+      (String.length kept))
 ;;
 
 let lines_to_json
       ?(limit = max_int)
       ?(max_bytes = search_result_max_bytes)
       ?(max_line_bytes = default_max_line_bytes)
+      ?(cut = false)
       (text : string)
   : Yojson.Safe.t
   =
-  let all_nonempty =
-    String.split_on_char '\n' text
-    |> List.filter (fun line -> line <> "")
+  let lines = String.split_on_char '\n' text in
+  (* A cut falls anywhere in a line, so the last piece is not a line the source
+     has. It is counted as one that was not read. *)
+  let lines, unread =
+    match List.rev lines with
+    | _unfinished :: whole when cut -> List.rev whole, 1
+    | _ -> lines, 0
   in
+  let all_nonempty = List.filter (fun line -> line <> "") lines in
   let total = List.length all_nonempty in
   let truncated_by_limit, limit_overflow =
     if total > limit
@@ -380,15 +390,15 @@ let lines_to_json
       else collect (`String line :: acc) (bytes_used + line_len) rest
   in
   let kept, byte_overflow = collect [] 0 truncated_by_limit in
-  let omitted = limit_overflow + byte_overflow in
+  let omitted = limit_overflow + byte_overflow + unread in
   if omitted > 0
   then
     `List
       (kept
        @ [ `String
              (Printf.sprintf
-                "...[%d more lines omitted — narrow your search pattern or add \
-                 --glob/--type filter]"
+                "...[at least %d more lines omitted — narrow your search pattern \
+                 or add --glob/--type filter]"
                 omitted)
          ])
   else `List kept

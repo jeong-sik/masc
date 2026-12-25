@@ -89,18 +89,26 @@ let observe t () : Keeper_gate.observation =
     | Keeper_sandbox_shell_ir_target.Boxed { target = sandbox; run } ->
       (match t.dispatch sandbox with
        | Ok result ->
+         (* Execute publishes the output files of the run it answers with.
+            Nobody else reads those of a run the gate turns down. *)
+         let drop_files observation =
+           Option.iter Process_output_capture.remove result.output_files;
+           observation
+         in
          (match box_evidence ~run (t.execution_evidence ()) with
           | Acknowledged -> Keeper_gate.Observed_result { run; result }
           | Refused refusal_kind ->
-            Keeper_gate.Observed_refused
-              { status = result.status; stderr = result.stderr; refusal_kind }
+            drop_files
+              (Keeper_gate.Observed_refused
+                 { status = result.status; stderr = result.stderr; refusal_kind })
           | Partly_refused refusal_kind ->
-            Keeper_gate.Observed_partly_refused { refusal_kind }
+            drop_files (Keeper_gate.Observed_partly_refused { refusal_kind })
           | Unavailable ->
             (* No acknowledgement: the box may or may not have applied.
                That says nothing about a refusal -- say exactly that,
                never dress an unknown up as an observed refusal. *)
-            Keeper_gate.Observation_unavailable "enforced_box_not_acknowledged")
+            drop_files
+              (Keeper_gate.Observation_unavailable "enforced_box_not_acknowledged"))
        | Error error -> Keeper_gate.Observation_unavailable (unavailable_tag error))
   in
   t.outcome := Some outcome;

@@ -115,6 +115,47 @@ let test_missing_or_refused_box_receipt_is_not_payload_evidence () =
          trailer_of_status (Unix.WEXITED 127)) ] ]
 ;;
 
+(* Execute publishes and then releases the output files of the run it answers
+   with. A run that is not the answer leaves none behind. *)
+let test_a_run_that_is_not_the_answer_leaves_no_output_files () =
+  let capture_dir = Filename.temp_dir "unanswered-observation-" "" in
+  let left () = Array.to_list (Sys.readdir capture_dir) in
+  Fun.protect
+    ~finally:(fun () ->
+      List.iter (fun name -> Unix.unlink (Filename.concat capture_dir name)) (left ());
+      Unix.rmdir capture_dir)
+    (fun () ->
+      List.iter
+        (fun boundaries ->
+          let (), files =
+            Process_output_capture.with_capture ~capture_dir (fun capture ->
+              Process_output_capture.append capture ~stream:Process_output_capture.Stdout "out")
+          in
+          check bool "the run wrote files" true (left () <> []);
+          let stage =
+            Stage.create
+              ~route:boxed
+              ~execution_evidence:(fun () ->
+                List.map
+                  (fun boundary ->
+                    Masc.Keeper_sandbox_remote.Execution_observed
+                      ( { mode = Exec_ssh_protocol.Observe; boundary }
+                      , trailer_of_status (Unix.WEXITED 127) ))
+                  boundaries)
+              ~dispatch:(fun _ ->
+                Ok
+                  { (process_result (Unix.WEXITED 127)) with
+                    Masc_exec.Exec_dispatch.output_files = Some files
+                  })
+          in
+          ignore (Stage.observe stage () : Gate.observation);
+          check (list string) "no file is left" [] (left ()))
+        [ []
+        ; [ Exec_ssh_protocol.Setup_failed ]
+        ; [ Exec_ssh_protocol.Sandbox_applied; Exec_ssh_protocol.Refused_write ]
+        ])
+;;
+
 (* Each way the child can fail to build the box reaches the gate as its own
    kind. A setup failure is not folded into the unattributed kind: the child
    exited before starting the program, and the judge is told which step
@@ -816,6 +857,8 @@ let () =
             test_a_non_zero_run_is_returned_with_its_stderr
         ; test_case "missing/refused receipts cannot prove a box" `Quick
             test_missing_or_refused_box_receipt_is_not_payload_evidence
+        ; test_case "a run that is not the answer leaves no output files" `Quick
+            test_a_run_that_is_not_the_answer_leaves_no_output_files
         ; test_case "each box refusal keeps its kind" `Quick
             test_each_box_refusal_keeps_its_kind
         ; test_case "a refusal beside an applied box is not a refusal" `Quick

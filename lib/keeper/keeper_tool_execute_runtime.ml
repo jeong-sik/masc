@@ -655,6 +655,9 @@ let handle_tool_execute_typed
                [ "microvm_backend", `String (Keeper_microvm_backend.to_string backend) ]
              | Micro_vm, None | Docker, _ | Remote_ssh, _ -> [])
         in
+        let capture_dir =
+          Keeper_execute_output_files.capture_directory ~base_path:config.base_path
+        in
         let resolved_dispatch =
           match Keeper_sandbox_factory.resolve_opt turn_sandbox_factory ~cwd with
           | No_factory ->
@@ -676,8 +679,7 @@ let handle_tool_execute_typed
           | Runtime binding ->
             guest_sandbox_target
               ~on_receipt
-              ~capture_dir:(Keeper_execute_output_files.capture_directory
-                ~base_path:config.base_path)
+              ~capture_dir
               ~binding
               ~meta
               ~cwd
@@ -699,6 +701,7 @@ let handle_tool_execute_typed
                   ~class_:Tool_result.Dependency_unavailable "remote_ssh_endpoint_unavailable")
               | Some endpoint -> Keeper_sandbox_shell_ir_target.ssh_target
                  ~endpoint
+                 ~capture_dir
                  ~on_receipt
                  ~access:(remote_access_of_intent input.intent)
                  ~base_path:config.base_path
@@ -1532,10 +1535,10 @@ let handle_tool_execute_typed
                     ; release_sources = (fun () -> ())
                     }
                     (* Published files mark themselves "complete" in the
-                       fields the model reads. A captured stream carries no
-                       proof that both streams reached EOF; that is the usual
-                       case, so its marker is recorded as evidence only
-                       (#39035). *)
+                       fields the model reads. A lane that failed and a
+                       command another tool answered leave none, and captured
+                       text carries no proof that both streams reached EOF,
+                       so its marker is recorded as evidence only (#39035). *)
                   , [ "output_completeness", `String "capture_only" ] ))
                 |> Result.map_error (fun message ->
                   Keeper_execute_output_files.Persistence_failed message)

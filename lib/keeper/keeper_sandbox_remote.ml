@@ -1749,8 +1749,43 @@ let start_within deadline ~overhead ~timeout_sec take =
          if left <= 0. then no_time_left () else Start (major, Float.min timeout_sec left))
 ;;
 
+(* With a [capture_dir], both streams also go to files, whole where the
+   previews keep a head and a tail, as on the Docker lane. A result and a time
+   limit are read from the trailer, which the shim writes when it has stopped
+   relaying, so the files then hold every byte it sent. It stops
+   [Shim_stream.drain_grace_sec] after the command ended even when output is
+   still on its way, and its trailer does not say so. A lane that failed has no
+   result to go with its files, and nobody would publish them. *)
+let with_output_files capture_dir run =
+  let module Capture = Process_output_capture in
+  let module Target = Masc_exec.Sandbox_target in
+  match capture_dir with
+  | None -> run (fun _stream _bytes -> ())
+  | Some capture_dir ->
+    let outcome, files =
+      Capture.with_capture ~capture_dir (fun capture ->
+        let outcome = run (fun stream bytes -> Capture.append capture ~stream bytes) in
+        (match outcome with
+         | Target.Ran _ | Target.Transport_failed { failure = Payload_timed_out; _ } ->
+           Eio.Cancel.protect (fun () ->
+             Capture.end_of_stream capture ~stream:Stdout;
+             Capture.end_of_stream capture ~stream:Stderr)
+         | Target.Transport_failed { failure = Lane_unavailable | Runner_deadline _; _ } -> ());
+        outcome)
+    in
+    (match outcome with
+     | Target.Ran result -> Target.Ran { result with output_files = Some files }
+     | Target.Transport_failed result ->
+       (match result.failure with
+        | Payload_timed_out ->
+          Target.Transport_failed { result with output_files = Some files }
+        | Lane_unavailable | Runner_deadline _ ->
+          Capture.remove files;
+          outcome))
+;;
+
 let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Effect)
-      ?on_receipt ?deadline ~request_root ~timeout_sec t =
+      ?capture_dir ?on_receipt ?deadline ~request_root ~timeout_sec t =
   (* A real remote exit/signal is [Ran]; a transport that failed before or
      instead of producing one is [Transport_failed]. Every arm below that
      used to return [Unix.WEXITED 1, _, <error>] was a transport failure the
@@ -1865,11 +1900,15 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
        | Ok frame ->
          if Atomic.compare_and_set t.shared.first_dispatch_logged false true
          then log_first_dispatch t;
+         with_output_files capture_dir @@ fun keep ->
            (* Every transport hands back the bytes the endpoint wrote: a
               Keeper reads its own namespace in its output, as it does in its
               cwd. *)
            let binary_capture_failure = ref None in
            let binary_output = match stdout_mode with Binary_bytes -> Some (Buffer.create 4096) | Text_capture -> None in
+           let on_stdout_chunk = Some (fun chunk ->
+             keep Process_output_capture.Stdout chunk;
+             Option.iter (fun emit -> emit chunk) on_stdout_chunk) in
            let stdout_emit = match binary_output with
              | None -> on_stdout_chunk
              | Some buffer -> Some (fun chunk ->
@@ -1893,6 +1932,7 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
              update ();
              let payload = List.rev !pending_stderr_payload in
              pending_stderr_payload := [];
+             List.iter (keep Process_output_capture.Stderr) payload;
              (* Preserve the finite collector's callback-error policy, but
                 only after receipt retention and the payload preview advance
                 through every byte already received in this chunk. *)
@@ -2054,8 +2094,8 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
               | false, Wire_exit_chunk code -> by_trailer (Unix.WEXITED code))))))
 ;;
 
-let runner ?stdout_mode ?mode ?on_receipt ?deadline ~timeout_sec t =
-  runner_for_root ?stdout_mode ?mode ?on_receipt ?deadline
+let runner ?stdout_mode ?mode ?capture_dir ?on_receipt ?deadline ~timeout_sec t =
+  runner_for_root ?stdout_mode ?mode ?capture_dir ?on_receipt ?deadline
     ~request_root:(workspace_root t) ~timeout_sec t
 ;;
 

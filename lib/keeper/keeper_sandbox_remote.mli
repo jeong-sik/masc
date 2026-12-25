@@ -518,6 +518,7 @@ val dispatch_overhead_sec : t -> float
 val runner :
   ?stdout_mode:stdout_mode ->
   ?mode:Exec_ssh_protocol.mode ->
+  ?capture_dir:string ->
   ?on_receipt:(execution_observation -> unit) ->
   ?deadline:Monotonic_deadline.t ->
   timeout_sec:float -> t -> Masc_exec.Sandbox_target.runner
@@ -537,6 +538,14 @@ val runner :
     The local wall-clock budget includes the
     endpoint connect timeout and a bounded drain grace in addition to the
     remote payload timeout.
+
+    With [capture_dir], a delivered result carries [output_files] below it:
+    both payload streams as far as the shim sent them, beside the bounded
+    previews. Output still on its way when the shim's drain grace ended is
+    missing from them, and the result does not say so. A payload that its time
+    budget stopped carries them too. A failed lane carries [None] and leaves no
+    files; a cancelled call leaves its partial ones, as
+    {!Process_output_capture.with_capture} does.
 
     [on_receipt] receives only this runner call's response evidence. The caller
     owns its collection; endpoint-wide [last_dispatch] is never consulted.

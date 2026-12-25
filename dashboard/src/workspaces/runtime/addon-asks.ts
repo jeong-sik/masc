@@ -83,7 +83,7 @@ export function AddonAskCard({ ask, draft, isAdmin, canAnswer, sending, onAnswer
 }) {
   const answered = answersOf(ask.questions, draft)
   return html`
-    <div data-testid="lane-addon-ask" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
+    <div data-testid="lane-addon-ask" data-answering style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
       <div style=${{ fontWeight: 600, fontSize: 'var(--fs-12)' }}>${ask.title}</div>
       <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
         declaration=${ask.declaration_id} · ask=${ask.ask_id}

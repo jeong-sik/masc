@@ -1592,7 +1592,11 @@ resolve it, then send a new `edit` with `expected` set to the returned
 `action: "publish"` with `target` and `draft_revision` publishes that draft as
 the artifact's next revision and moves the draft's `base_publication` to it. If
 the result is `base_uncertain`, send the same call again: it records the base and
-does not publish the revision twice.
+does not publish the revision twice. If someone else has published one revision
+whose body is exactly this draft's text, a call that names a `title`, `summary`,
+`task_id` or `goal_id` it does not have answers `publication_moved`. Publish once
+without those four to take that revision as the draft's base, then publish with
+yours.
 Choose whether a candidate is the same document from the work context, not its
 title alone. Workspace discovery does not enable the separate external-sharing
 switch or make private HTTP reads public.

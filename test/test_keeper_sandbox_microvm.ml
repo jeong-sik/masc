@@ -1938,7 +1938,7 @@ let test_volume_claim_helper_report_decode_is_strict () =
    plain file standing in for the marker. What these cases pin is the
    on-disk format: claims are never dropped, [add] only inserts, [release]
    regenerates without ours and removes the file when ours was the last. *)
-let run_claim_script ~dir ?(claimant = "/ws/fixture") ?path script =
+let run_claim_script ~dir ?(claimant = "/ws/fixture") ?(left = "left.json") ?path script =
   let script_path = Filename.concat dir "script.sh" in
   let stdout_path = Filename.concat dir "stdout" in
   Out_channel.with_open_bin script_path (fun out -> output_string out script);
@@ -1947,10 +1947,11 @@ let run_claim_script ~dir ?(claimant = "/ws/fixture") ?path script =
   let code =
     Sys.command
       (Printf.sprintf
-         "%sMASC_VOLUME_CLAIMANT=%s MASC_VOLUME_LEFT_NAME=left.json MASC_VOLUME_LEFT_ENTRY=%s \
+         "%sMASC_VOLUME_CLAIMANT=%s MASC_VOLUME_LEFT_NAME=%s MASC_VOLUME_LEFT_ENTRY=%s \
           /bin/sh %s > %s 2> %s"
          path_env
          (Filename.quote claimant)
+         (Filename.quote left)
          (Filename.quote ("left " ^ claimant))
          (Filename.quote script_path)
          (Filename.quote stdout_path)
@@ -2100,7 +2101,8 @@ let test_claim_scripts_release_the_last_claim_and_keep_others () =
        Alcotest.(check string) "released-last names the empty marker" "released-last\n" stdout;
        Alcotest.(check bool) "the marker file is gone" true (not (Sys.file_exists marker));
        let code, stdout =
-         run_claim_script ~dir ~claimant:"/ws/never-claimed" (M.volume_claim_release_script_with ~marker)
+         run_claim_script ~dir ~claimant:"/ws/never-claimed" ~left:"never.json"
+           (M.volume_claim_release_script_with ~marker)
        in
        Alcotest.(check int) "an absent marker is not an error" 0 code;
        Alcotest.(check string) "absent is reported" "absent\n" stdout;
@@ -2108,7 +2110,8 @@ let test_claim_scripts_release_the_last_claim_and_keep_others () =
          (Some "left /ws/other\n") (read_file left);
        ignore (run (M.volume_claim_add_script_with ~marker));
        let code, stdout =
-         run_claim_script ~dir ~claimant:"/ws/never-claimed" (M.volume_claim_release_script_with ~marker)
+         run_claim_script ~dir ~claimant:"/ws/never-claimed" ~left:"never.json"
+           (M.volume_claim_release_script_with ~marker)
        in
        Alcotest.(check int) "a foreign release is not an error" 0 code;
        Alcotest.(check string) "not-claimed is reported" "not-claimed\n" stdout;
@@ -2121,6 +2124,49 @@ let test_claim_scripts_release_the_last_claim_and_keep_others () =
        Alcotest.(check string) "read returns the exact content"
          "[\n\"/ws/fixture\"\n]\n"
          stdout)
+;;
+
+let test_a_release_that_is_asked_again () =
+  let dir = temp_dir "volume-claims-again-" in
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree dir)
+    (fun () ->
+       let marker = Filename.concat dir ".masc-volume-claims.json" in
+       let left claimant = Filename.basename claimant ^ ".json" in
+       let run claimant script =
+         let code, stdout = run_claim_script ~dir ~claimant ~left:(left claimant) script in
+         Alcotest.(check int) (claimant ^ " succeeds") 0 code;
+         stdout
+       in
+       let release claimant = run claimant (M.volume_claim_release_script_with ~marker) in
+       let twice label claimant expected =
+         Alcotest.(check string) label expected (release claimant);
+         Alcotest.(check string) (label ^ ", asked again") expected (release claimant)
+       in
+       List.iter
+         (fun claimant ->
+            ignore (run claimant (M.volume_claim_add_script_with ~marker) : string))
+         [ "/ws/first"; "/ws/second" ];
+       twice "another workspace remains" "/ws/first" "kept\n[\n\"/ws/second\"\n]\n";
+       twice "nobody remains" "/ws/second" "released-last\n";
+       Alcotest.(check string) "one that never claimed it did not leave" "absent\n"
+         (release "/ws/never-claimed"))
+;;
+
+let test_a_release_says_first_that_it_leaves () =
+  let dir = temp_dir "volume-claims-order-" in
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree dir)
+    (fun () ->
+       let marker = Filename.concat dir ".masc-volume-claims.json" in
+       ignore (run_claim_script ~dir (M.volume_claim_add_script_with ~marker) : int * string);
+       (* A file where the folder belongs, so that nothing can be written in it. *)
+       Out_channel.with_open_bin (Filename.concat dir ".masc-volume-left") ignore;
+       let code, stdout = run_claim_script ~dir (M.volume_claim_release_script_with ~marker) in
+       Alcotest.(check bool) "the helper stops there" true (code <> 0);
+       Alcotest.(check string) "and reports no success" "" stdout;
+       Alcotest.(check (option string)) "the claim is still there"
+         (Some "[\n\"/ws/fixture\"\n]\n") (read_file marker))
 ;;
 
 let test_claims_read_argv_and_claimant_validation () =
@@ -7075,6 +7121,10 @@ let () =
             test_malformed_marker_cannot_authorize_volume_deletion
         ; Alcotest.test_case "release script drops only our claim" `Quick
             test_claim_scripts_release_the_last_claim_and_keep_others
+        ; Alcotest.test_case "a release that is asked again answers the same" `Quick
+            test_a_release_that_is_asked_again
+        ; Alcotest.test_case "a release says first that it leaves" `Quick
+            test_a_release_says_first_that_it_leaves
         ; Alcotest.test_case "claims argv carries the claimant and validates it" `Quick
             test_claims_read_argv_and_claimant_validation
         ; Alcotest.test_case "release keeps both volumes when the claim was sole" `Quick

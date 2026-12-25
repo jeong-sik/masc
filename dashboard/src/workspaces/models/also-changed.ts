@@ -37,7 +37,7 @@ function factWords(fact: Fact): BilingualCopy {
     case 'efforts':
       return { ko: '받는 추론 강도', en: 'the efforts it takes' }
     case 'images':
-      return { ko: '그림 읽기', en: 'images' }
+      return { ko: '이미지 읽기', en: 'images' }
   }
 }
 

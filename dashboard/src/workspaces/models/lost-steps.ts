@@ -38,7 +38,7 @@ export function LostSteps({ places, bare }: { readonly places: readonly ModelPla
               </ul>
             `}
           ${emptied(stored, 'job', places).length > 0 && html`<p>${say('칸이 다 없어진 작업은 기본 순서를 따릅니다.', 'A job without steps goes by the default order.')}</p>`}
-          ${places.some(({ in: at }) => at.kind === 'seat') && html`<p>${say('비게 된 그림 자리는 MASC가 고릅니다.', 'MASC picks a model for an empty image seat.')}</p>`}
+          ${places.some(({ in: at }) => at.kind === 'seat') && html`<p>${say('비게 된 이미지 모델 자리는 MASC가 고릅니다.', 'MASC picks a model for an empty image seat.')}</p>`}
         `}
     </div>
   `

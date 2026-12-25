@@ -69,7 +69,7 @@ describe('the Exact lane runs open now on 「지금 실행」 (RFC quotas D13)',
     const rows = [...host.querySelectorAll('[data-testid^="qo-now-lane-run-"]')]
       .filter((row) => row.tagName === 'LI')
       .map((row) => [...row.children].slice(0, 2).map((cell) => cell.textContent))
-    expect(rows).toEqual([['Candle 보상', '—'], ['하던 일 적어 두기', 'keeper-a']])
+    expect(rows).toEqual([['Candle 보상', '—'], ['작업 요약 기록', 'keeper-a']])
   })
 
   it('keeps the last rows through a failed re-read and says when it last read, once', () => {

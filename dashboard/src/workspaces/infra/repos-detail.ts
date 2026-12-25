@@ -214,7 +214,7 @@ export function RepoDetail(props: {
         ${repo.status.kind === 'error' && html`
           <div className="rp-notice" data-tone="bad" role="alert">
             ${repo.status.message !== null
-              ? `마지막 동기화 실패: ${repo.status.message}`
+              ? `오류: ${repo.status.message}`
               : '마지막 동기화가 실패했습니다. 서버가 이유를 남기지 않았습니다.'}
           </div>
         `}

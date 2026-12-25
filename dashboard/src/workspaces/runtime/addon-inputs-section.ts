@@ -559,6 +559,7 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
                 const pathsText = (event.currentTarget as HTMLTextAreaElement).value
                 setDraft((prev) => ({ ...prev, pathsText }))
               }} />
+            <span className="rack-inputs-note">경로는 한 줄에 하나씩</span>
           `}
           ${recordKind === 'wiki' && html`
             <span className="rack-inputs-note">추가 필드 없음</span>

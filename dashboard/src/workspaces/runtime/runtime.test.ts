@@ -232,13 +232,13 @@ function followResync(): () => void {
 describe('Models metrics cache-pair decoding', () => {
   it('conserves model outcomes by bucket, including rested turns and ledger-only rows', () => {
     const window = { windowMinutes: 1440, bucketMinutes: 60 }
-    const count = { entry_count: 2, error_count: 0, success_count: 1 }
+    const count = { entry_count: 2, error_count: 0, success_count: 1, total_cost_usd: null }
     const first = { ts_start: 3600, ...count }
-    const usage = { ts_start: 7200, entry_count: 0, error_count: 0, success_count: 0 }
+    const usage = { ts_start: 7200, entry_count: 0, error_count: 0, success_count: 0, total_cost_usd: null }
     function accepts(buckets: unknown[]) {
       const payload = decodeModelsMetricsPayload({
         window_minutes: 1440, bucket_minutes: 60, total_entries: 2, total_error_entries: 0,
-        models: [{ model_id: 'lane-a', ...count, buckets }],
+        models: [{ ...count, buckets }],
       })
       return matchesModelWindow(payload, window)
     }
@@ -252,17 +252,18 @@ describe('Models metrics cache-pair decoding', () => {
   })
 
   it('applies one paired-cache contract to model and bucket rows', () => {
-    const result = decodeModelsMetricsPayload({ models: [
+    const none = { entry_count: 0, error_count: 0, success_count: 0, total_cost_usd: null }
+    const result = decodeModelsMetricsPayload({ window_minutes: 1440, bucket_minutes: 60, total_entries: 0, total_error_entries: 0, models: [
       {
-        model_id: 'lane-a',
+        ...none,
         cached_input: { input_tokens: 100, cache_read_tokens: 0, sample_count: 2 },
         buckets: [
-          { ts_start: 1, cached_input: { input_tokens: 100, cache_read_tokens: 80, sample_count: 3 } },
-          { ts_start: 2, cached_input: { input_tokens: 10.5, cache_read_tokens: 5, sample_count: 1 } },
-          { ts_start: 3, cached_input: { input_tokens: 10, cache_read_tokens: 11, sample_count: 1 } },
-          { ts_start: 4, cached_input: { input_tokens: 10, cache_read_tokens: 5, sample_count: 0 } },
-          { ts_start: 5, cached_input: null },
-          { ts_start: 6 },
+          { ...none, ts_start: 1, cached_input: { input_tokens: 100, cache_read_tokens: 80, sample_count: 3 } },
+          { ...none, ts_start: 2, cached_input: { input_tokens: 10.5, cache_read_tokens: 5, sample_count: 1 } },
+          { ...none, ts_start: 3, cached_input: { input_tokens: 10, cache_read_tokens: 11, sample_count: 1 } },
+          { ...none, ts_start: 4, cached_input: { input_tokens: 10, cache_read_tokens: 5, sample_count: 0 } },
+          { ...none, ts_start: 5, cached_input: null },
+          { ...none, ts_start: 6 },
         ],
       },
     ] })

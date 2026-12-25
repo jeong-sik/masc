@@ -1,32 +1,16 @@
 import { SECONDS_PER_MINUTE } from '../../lib/format-time'
 import type { ModelsMetricsPayload } from './types'
 
-interface OutcomeCounts {
-  readonly entry_count: number
-  readonly success_count: number
-  readonly error_count: number
-}
-
-const count = (n: number) => Number.isSafeInteger(n) && n >= 0
-
-// Rested turns are neither success nor error. Ledger-only buckets can
-// report spend with zero turns. Both are legitimate observations.
-function validOutcomes(m: OutcomeCounts): boolean {
-  return count(m.entry_count) && count(m.success_count) && count(m.error_count)
-    && m.success_count <= m.entry_count - m.error_count
-}
-
 export function matchesModelWindow(
   data: ModelsMetricsPayload,
   expected: { readonly windowMinutes: number; readonly bucketMinutes: number },
 ): boolean {
-  if (data.window_minutes !== expected.windowMinutes || data.bucket_minutes !== expected.bucketMinutes
-    || !count(data.total_entries) || !count(data.total_error_entries)) return false
+  if (data.window_minutes !== expected.windowMinutes || data.bucket_minutes !== expected.bucketMinutes) return false
   const width = expected.bucketMinutes * SECONDS_PER_MINUTE
   let entries = data.total_entries
   let errors = data.total_error_entries
   for (const model of data.models) {
-    if (!validOutcomes(model) || !model.buckets.length || typeof model.model_id !== 'string') return false
+    if (!model.buckets.length) return false
     entries -= model.entry_count
     errors -= model.error_count
     if (entries < 0 || errors < 0) return false
@@ -36,7 +20,7 @@ export function matchesModelWindow(
     let previous = -Infinity
     for (const bucket of model.buckets) {
       const t = bucket.ts_start
-      if (!Number.isSafeInteger(t) || t % width !== 0 || t <= previous || !validOutcomes(bucket)) return false
+      if (t % width !== 0 || t <= previous) return false
       previous = t
       turns -= bucket.entry_count
       succeeded -= bucket.success_count
@@ -86,8 +70,8 @@ export function aggregateModelBuckets(payload: ModelsMetricsPayload | null): rea
         expectedSamples: 0,
       }
       cur.entries += b.entry_count
-      cur.expectedSamples += Math.max(0, b.success_count ?? b.entry_count)
-      if (typeof b.total_cost_usd === 'number' && Number.isFinite(b.total_cost_usd)) {
+      cur.expectedSamples += b.success_count
+      if (b.total_cost_usd !== null) {
         cur.cost += b.total_cost_usd
         cur.costReports += 1
       } else if (b.success_count > 0) {
@@ -123,7 +107,7 @@ export function pairedCacheCoverage(models: ModelsMetricsPayload['models']) {
   let reportedSamples = 0
   let expectedSamples = 0
   for (const model of models) {
-    expectedSamples += Math.max(0, model.success_count ?? model.entry_count)
+    expectedSamples += model.success_count
     const paired = model.cached_input
     if (!paired) continue
     inputTokens += paired.input_tokens

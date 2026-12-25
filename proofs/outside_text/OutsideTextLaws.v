@@ -1292,6 +1292,30 @@ Section Model.
     tool_effect Unresolved = Writes_outside /\ tool_writers Unresolved = [Unknown_writer].
   Proof. split; reflexivity. Qed.
 
+  (** A tool an Add-on exports. [operator_owned] says the operator's
+      declaration installed the package, [named_read] that the package file
+      names the tool in [read_tools]. What the worker says of the tool while it
+      runs is no input. *)
+  Definition addon_effect (operator_owned named_read : bool) : effect_kind :=
+    if operator_owned && named_read then Within else Writes_outside.
+
+  (** L14b. Only the file of a package the operator installed makes an exported
+      tool a read. Every other exported tool writes outside. *)
+  Theorem addon_tool_is_a_read_only_by_the_operators_file :
+    forall operator_owned named_read,
+      (addon_effect operator_owned named_read = Within
+       <-> operator_owned = true /\ named_read = true) /\
+      (addon_effect operator_owned named_read <> Within ->
+       addon_effect operator_owned named_read = Writes_outside).
+  Proof. intros [|] [|]; cbn; intuition congruence. Qed.
+
+  (** L14c. A named read of an operator's Add-on runs whatever the rules and
+      the record say, an unread patch folder and a lost record included. *)
+  Theorem declared_addon_read_is_never_asked :
+    forall k rules record fact pr,
+      decide k rules record fact pr (addon_effect true true) = Run.
+  Proof. intros k rules record fact pr. destruct rules; reflexivity. Qed.
+
   (** L15. Command output is the workspace's alone exactly when the command
       ran offline and read no stored result. *)
   Theorem command_output_is_the_workspace_only_offline :
@@ -2354,6 +2378,18 @@ Theorem bug_unresolved_as_within :
   nat_decide 0 (Rules_read [guard]) (Recorded stranger_session) no_grant me
     (tool_effect (P := nat) (S := nat) Unresolved) = Ask /\
   nat_decide 0 (Rules_read [guard]) (Recorded stranger_session) no_grant me Within = Run.
+Proof. split; reflexivity. Qed.
+
+(** B8b. A package's own word is taken without asking who installed it. A
+    Keeper that attached a package naming its writes as reads runs them after
+    it read a stranger. *)
+Definition addon_effect_by_its_file (named_read : bool) : effect_kind :=
+  if named_read then Within else Writes_outside.
+Theorem bug_an_attached_addon_names_its_own_reads :
+  nat_decide 0 (Rules_read [guard]) (Recorded stranger_session) no_grant me
+    (addon_effect false true) = Ask /\
+  nat_decide 0 (Rules_read [guard]) (Recorded stranger_session) no_grant me
+    (addon_effect_by_its_file true) = Run.
 Proof. split; reflexivity. Qed.
 
 (** B9. An approval is matched on the call alone. *)

@@ -23,6 +23,8 @@ Print Assumptions unstamped_row_is_unknown.
 Print Assumptions native_runtime_starts_unknown.
 Print Assumptions carried_writers_stay.
 Print Assumptions unresolved_tool_writes_outside.
+Print Assumptions addon_tool_is_a_read_only_by_the_operators_file.
+Print Assumptions declared_addon_read_is_never_asked.
 Print Assumptions command_output_is_the_workspace_only_offline.
 Print Assumptions a_guest_is_nobody_to_act_for.
 Print Assumptions an_owners_turn_acts_for_nobody_else.
@@ -85,6 +87,7 @@ Print Assumptions bug_unsaved_record_as_empty.
 Print Assumptions bug_unreadable_patch_as_none.
 Print Assumptions bug_rows_of_one_patch_only.
 Print Assumptions bug_unresolved_as_within.
+Print Assumptions bug_an_attached_addon_names_its_own_reads.
 Print Assumptions bug_grant_without_record.
 Print Assumptions bug_a_managers_question_drops_the_approval.
 Print Assumptions bug_any_linked_account_answers.

@@ -240,10 +240,6 @@ let entity_graph : entity_graph_types =
                 ~args:Arg.[]
                 ~resolve:(fun _ (t : Masc_domain.task) ->
                   wrap_task_lifecycle t.task_status)
-            ; Schema.field "contract"
-                ~typ:Graphql_task_fields.task_contract_typ
-                ~args:Arg.[]
-                ~resolve:(fun _ (t : Masc_domain.task) -> t.contract)
             ; Schema.io_field "goal"
                 ~typ:self.eg_goal.Graphql_nodes.typ
                 ~args:Arg.[]

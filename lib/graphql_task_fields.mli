@@ -1,4 +1,4 @@
-(** GraphQL types for the parts of a Task: lifecycle, contract, rejections, flaws, and handoff. *)
+(** GraphQL types for the parts of a Task: lifecycle, rejections, flaws, and handoff. *)
 
 type task_claimed_view = {
   tc_assignee : string;
@@ -39,9 +39,6 @@ val lifecycle_as_todo :
 val lifecycle_as_cancelled :
   task_cancelled_view ->
   (Graphql_request_context.ctx, [ `TaskLifecycle ]) Gql_field_error.Schema.abstract_value
-
-val task_contract_typ :
-  (Graphql_request_context.ctx, Masc_domain.task_contract option) Gql_field_error.Schema.typ
 
 val task_unanswered_rejection_typ :
   (Graphql_request_context.ctx, Workspace.unanswered_rejection option) Gql_field_error.Schema.typ

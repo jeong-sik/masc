@@ -58,8 +58,6 @@ type cable_waiting_view = {
 }
 
 type cable_passage_view = {
-  delivered_count : int;
-  already_held_count : int;
   undelivered : Patchbay_passage.undelivered_count list;
   cable_waiting : cable_waiting_view option;
       (* [None]: the queue of a Keeper the cable added a row for, or the day

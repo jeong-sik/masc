@@ -27,15 +27,3 @@ let request_headers ~kind ~auth_headers ~body headers =
   | Anthropic -> Backend_anthropic.request_headers ~body headers
   | Kimi | OpenAI_compat | Ollama | Gemini | Glm -> headers
 ;;
-
-let%test "the plan's own entity headers are not carried, in any letter case" =
-  of_binding_headers
-    [ "Content-Type", "application/json"
-    ; "x-opencode-session", "fleet"
-    ; "content-length", "2"
-    ; "CONTENT-TYPE", "text/plain"
-    ; "HTTP-Referer", "https://example.invalid"
-    ]
-  |> to_list
-  = [ "x-opencode-session", "fleet"; "HTTP-Referer", "https://example.invalid" ]
-;;

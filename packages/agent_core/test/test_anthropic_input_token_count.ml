@@ -233,7 +233,7 @@ let test_binding_controls_completion_only () =
     (Some "existing-beta,thinking-binding-controls-2026-08-01")
     (List.assoc_opt "anthropic-beta" headers);
   let without_switch =
-    Env_parse.with_env Backend_anthropic.drop_block_env_var "false" (fun () ->
+    Agent_core_test_deps.with_env Backend_anthropic.drop_block_env_var "false" (fun () ->
       build cfg)
   in
   check bool "measurement switch withholds block_binding" false

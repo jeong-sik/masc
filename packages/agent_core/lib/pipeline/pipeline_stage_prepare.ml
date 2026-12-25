@@ -91,45 +91,6 @@ let stage_input ?raw_trace_run ?clock ~turn agent =
          ~decision:before_decision)
 ;;
 
-
-(* [Agent_turn.last_tool_results_from] reads history blocks as they are: the
-   outcome stays typed and the media, if any, stay by reference. *)
-let%test "last_tool_results_from keeps each result's id, content and outcome" =
-  let failed = Tool_failed { failure_kind = Reported_tool_error; error_class = None } in
-  let msgs =
-    [ { origin = Llm_provider.Types.Conversation;  role = Tool
-      ; content =
-          [ ToolResult
-              { tool_use_id = "t1"
-              ; content = "ok payload"
-              ; outcome = Tool_succeeded
-              ; json = Some (`Assoc [ "rows", `Int 2 ])
-              ; content_blocks = None
-              }
-          ; ToolResult
-              { tool_use_id = "t2"
-              ; content = "boom"
-              ; outcome = failed
-              ; json = None
-              ; content_blocks = None
-              }
-          ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    ]
-  in
-  Agent_turn.last_tool_results_from msgs
-  = [ { Hooks.tool_use_id = "t1"
-      ; content = "ok payload"
-      ; outcome = Tool_succeeded
-      ; content_blocks = None
-      }
-    ; { tool_use_id = "t2"; content = "boom"; outcome = failed; content_blocks = None }
-    ]
-;;
-
 let prepare_turn_for_agent agent ~turn_params =
   let defer_loading =
     match agent.Agent_types.options.provider_config with

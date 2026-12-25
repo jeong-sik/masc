@@ -56,37 +56,6 @@ let transport_exception_disposition exn =
             }))
 ;;
 
-let%test "ordinary unclassified transport exceptions remain typed" =
-  let is_unknown exn =
-    match transport_exception_disposition exn with
-    | Typed_transport_error (ProviderFailure { kind = Unknown_provider_failure _; _ }) ->
-      true
-    | Reserved_transport_exception | Typed_transport_error (HttpError _)
-    | Typed_transport_error (NetworkError _) | Typed_transport_error (Connect_failed _)
-    | Typed_transport_error (TimeoutError _)
-    | Typed_transport_error (AcceptRejected _) | Typed_transport_error (ProviderTerminal _)
-    | Typed_transport_error
-        (ProviderFailure
-           { kind =
-               ( Capacity_exhausted _
-               | Hard_quota _
-               | Capability_mismatch _
-               | Cli_policy_invalid _
-               | Cli_startup_failed _
-               | Provider_parse_error _
-               | Provider_wire_error _
-               | Provider_reported_error _
-               | Provider_interrupted
-               | Response_body_too_large _
-               | Empty_completion _
-               | Context_overflow _
-                )
-           ; _
-           }) -> false
-  in
-  is_unknown (Failure "opaque failure") && is_unknown (Sys_error "opaque sys error")
-;;
-
 let invalid_url url detail =
   Error
     (NetworkError
@@ -297,19 +266,7 @@ let post_sync_once_after_commit
       connection := None;
       close_connection current
   in
-  let staged_error error =
-    match !phase, !status with
-    | Before_dispatch, None -> Before_dispatch_error error
-    (* Same rule as [Http_client.post_sync_once]: [Connect_failed] comes only
-       from [make_connection], which ends before dispatch. *)
-    | (Dispatch_started, None | Response_received, Some _)
-      when Http_error.is_connect_failed error ->
-      invalid_arg "exact-output measurement transport has a connect failure after dispatch"
-    | Dispatch_started, None -> Dispatch_started_error error
-    | Response_received, Some status -> Response_received_error { status; error }
-    | Before_dispatch, Some _ | Dispatch_started, Some _ | Response_received, None ->
-      invalid_arg "exact-output measurement transport has inconsistent receipt state"
-  in
+  let staged_error error = dispatch_failure ~phase:!phase ~status:!status error in
   let fail_exn exn =
     let backtrace = Printexc.get_raw_backtrace () in
     match transport_exception_disposition exn with

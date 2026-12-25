@@ -142,7 +142,6 @@
   (ca-certs (>= 0.2))
   (ppx_deriving_yojson (>= 3.6))
   (ppx_enumerate (>= v0.17.0))
-  (ppx_inline_test (>= v0.17.0))
   (ppx_deriving (>= 5.2))
   (ppxlib (>= 0.30))
   (dune-build-info (>= 3.22))

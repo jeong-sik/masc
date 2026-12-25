@@ -54,37 +54,6 @@ let with_explicit_deadline deadline f =
      | Error `Timeout -> raise Eio.Time.Timeout)
 ;;
 
-let%test "explicit deadline: clock alone remains unbounded" =
-  match
-    resolve_explicit_deadline
-      ~operation:"test"
-      ~parameter:"timeout_s"
-      ~clock:(Some ())
-      ~timeout_s:None
-  with
-  | Ok Unbounded -> true
-  | Ok (Bounded _) | Error _ -> false
-;;
-
-let%test "explicit deadline: timeout without clock is rejected" =
-  match
-    resolve_explicit_deadline
-      ~operation:"test"
-      ~parameter:"timeout_s"
-      ~clock:None
-      ~timeout_s:(Some 1.0)
-  with
-  | Error (Http_error.AcceptRejected _) -> true
-  | Ok _
-  | Error
-      ( Http_error.HttpError _
-      | Http_error.NetworkError _
-      | Http_error.Connect_failed _
-      | Http_error.TimeoutError _
-      | Http_error.ProviderTerminal _
-      | Http_error.ProviderFailure _ ) -> false
-;;
-
 (* ── Public API ────────────────────────────────────────────── *)
 
 type one_dispatch_phase =
@@ -119,75 +88,6 @@ let prepare_sync_request ~url ~headers ~body =
     | Invalid_argument reason -> Error (Http_error.AcceptRejected { reason })
   in
   Ok { origin; header; body }
-;;
-
-let%test "prepare_sync_request rejects missing host before dispatch" =
-  match prepare_sync_request ~url:"http:///v1/messages" ~headers:[] ~body:"{}" with
-  | Error (Http_error.NetworkError { kind = Http_error.Unknown; _ }) -> true
-  | Ok _
-  | Error
-      ( Http_error.HttpError _
-      | Http_error.NetworkError
-          { message = _
-          ; kind =
-              ( Http_error.Connection_refused
-              | Http_error.Dns_failure
-              | Http_error.Unreachable
-              | Http_error.Tls_error
-              | Http_error.Timeout
-              | Http_error.Local_resource_exhaustion
-              | Http_error.Connection_reset
-              | Http_error.End_of_file )
-          }
-      | Http_error.Connect_failed _
-      | Http_error.TimeoutError _
-      | Http_error.AcceptRejected _
-      | Http_error.ProviderTerminal _
-      | Http_error.ProviderFailure _ ) -> false
-;;
-
-let%test "prepare_sync_request rejects unsupported schemes before dispatch" =
-  match prepare_sync_request ~url:"ftp://example.com/v1" ~headers:[] ~body:"{}" with
-  | Error (Http_error.NetworkError { kind = Http_error.Unknown; _ }) -> true
-  | Ok _
-  | Error
-      ( Http_error.HttpError _
-      | Http_error.NetworkError
-          { message = _
-          ; kind =
-              ( Http_error.Connection_refused
-              | Http_error.Dns_failure
-              | Http_error.Unreachable
-              | Http_error.Tls_error
-              | Http_error.Timeout
-              | Http_error.Local_resource_exhaustion
-              | Http_error.Connection_reset
-              | Http_error.End_of_file )
-          }
-      | Http_error.Connect_failed _
-      | Http_error.TimeoutError _
-      | Http_error.AcceptRejected _
-      | Http_error.ProviderTerminal _
-      | Http_error.ProviderFailure _ ) -> false
-;;
-
-let%test "Retry-After is captured once with explicit duplicate ambiguity" =
-  let capture headers =
-    headers |> Http.Header.of_list |> Http_response_headers.capture_response_header_evidence |> snd
-  in
-  let retry_after_header = capture [ "Retry-After", "7" ] in
-  let response =
-    { status = 429
-    ; body = "rate limited"
-    ; retry_after_header
-    ; content_type = None
-    ; rate_limit_headers = None
-    }
-  in
-  let duplicate = capture [ "Retry-After", "7"; "retry-after", "8" ] in
-  response.retry_after_header = Some 7.0
-  && response.retry_after_header = retry_after_header
-  && duplicate = None
 ;;
 
 type post_sync_once_error =
@@ -452,45 +352,16 @@ let post_sync ?cache ?clock ?timeout_s ?max_response_bytes ~sw ~net ~url ~header
           , Reuse_verdict.decide ~request_headers:hdr ~response:resp ~body:`Drained ))))
 ;;
 
-(* The receipt [post_sync_once] returns for [error], read from how far the
-   request got. A phase and status that cannot go together raise
-   [Invalid_argument]. So does a [Connect_failed] after dispatch began: it
-   comes only from a connection function, which ends before the request is
-   dispatched (RFC #52028 §2.3). *)
-let post_sync_once_receipt ~phase ~status error =
+let dispatch_failure ~phase ~status error =
   match phase, status with
-  | Before_dispatch, None -> Error (Before_dispatch_error error)
+  | Before_dispatch, None -> Before_dispatch_error error
   | (Dispatch_started, None | Response_received, Some _)
     when Http_error.is_connect_failed error ->
-    invalid_arg "Http_client.post_sync_once: a connect failure after dispatch started"
-  | Dispatch_started, None -> Error (Dispatch_started_error error)
-  | Response_received, Some status -> Error (Response_received_error { status; error })
+    invalid_arg "Http_client.dispatch_failure: a connect failure after dispatch started"
+  | Dispatch_started, None -> Dispatch_started_error error
+  | Response_received, Some status -> Response_received_error { status; error }
   | Before_dispatch, Some _ | Dispatch_started, Some _ | Response_received, None ->
-    invalid_arg "Http_client.post_sync_once: inconsistent receipt state"
-;;
-
-let%test "post_sync_once_receipt: Connect_failed before dispatch is Before_dispatch_error" =
-  let error = Http_error.Connect_failed { message = "refused"; kind = Http_error.Connection_refused } in
-  match post_sync_once_receipt ~phase:Before_dispatch ~status:None error with
-  | Error (Before_dispatch_error carried) -> carried == error
-  | Ok () | Error (Dispatch_started_error _ | Response_received_error _) -> false
-;;
-
-let%test "post_sync_once_receipt: Connect_failed after dispatch started is refused" =
-  let error = Http_error.Connect_failed { message = "refused"; kind = Http_error.Connection_refused } in
-  let refused phase status =
-    match post_sync_once_receipt ~phase ~status error with
-    | exception Invalid_argument _ -> true
-    | Ok () | Error _ -> false
-  in
-  refused Dispatch_started None && refused Response_received (Some 200)
-;;
-
-let%test "post_sync_once_receipt: NetworkError after dispatch started stays a receipt" =
-  let error = Http_error.NetworkError { message = "reset"; kind = Http_error.Connection_reset } in
-  match post_sync_once_receipt ~phase:Dispatch_started ~status:None error with
-  | Error (Dispatch_started_error carried) -> carried == error
-  | Ok () | Error (Before_dispatch_error _ | Response_received_error _) -> false
+    invalid_arg "Http_client.dispatch_failure: inconsistent phase and status"
 ;;
 
 let post_sync_once_after_validation
@@ -512,7 +383,7 @@ let post_sync_once_after_validation
   let connection = ref None in
   let wire = Request_wire.create () in
   let transport_eof_seen = Request_wire.eof_seen wire in
-  let fail error = post_sync_once_receipt ~phase:!phase ~status:!status error in
+  let fail error = Error (dispatch_failure ~phase:!phase ~status:!status error) in
   let end_request_connection verdict =
     match !connection with
     | None -> ()
@@ -812,7 +683,6 @@ let post_sync_once
   | Error error -> Error error
 ;;
 
-
 (* Which budget bounds the phase before the response headers, so the
    timeout it raises is reported as the budget that was spent. *)
 type pre_header_budget =
@@ -850,28 +720,6 @@ let pre_header_deadline
     if connect_s <= first_event_s
     then Bounded (clock, connect_s), Connect_budget
     else Bounded (clock, first_event_s), First_event_budget
-;;
-
-let%test "pre-header phase: a first-event budget stands in for an undeclared connect budget" =
-  match pre_header_deadline ~connect:Unbounded ~first_event:(Bounded ((), 600.0)) with
-  | Bounded ((), 600.0), First_event_budget -> true
-  | (Unbounded | Bounded (_, _)), (Connect_budget | First_event_budget) -> false
-;;
-
-let%test "pre-header phase: the narrower declared budget names itself" =
-  match
-    ( pre_header_deadline ~connect:(Bounded ((), 30.0)) ~first_event:(Bounded ((), 600.0))
-    , pre_header_deadline ~connect:(Bounded ((), 900.0)) ~first_event:(Bounded ((), 600.0)) )
-  with
-  | (Bounded ((), 30.0), Connect_budget), (Bounded ((), 600.0), First_event_budget) -> true
-  | ( ((Unbounded | Bounded (_, _)), (Connect_budget | First_event_budget))
-    , ((Unbounded | Bounded (_, _)), (Connect_budget | First_event_budget)) ) -> false
-;;
-
-let%test "pre-header phase: nothing declared stays unbounded" =
-  match pre_header_deadline ~connect:Unbounded ~first_event:Unbounded with
-  | Unbounded, Connect_budget -> true
-  | (Unbounded, First_event_budget) | (Bounded (_, _), _) -> false
 ;;
 
 exception Stream_observer_failed of exn * Printexc.raw_backtrace
@@ -1232,44 +1080,4 @@ let with_post_stream
   in
   Http_connection.end_connection conn (reuse ~body);
   body_result
-;;
-
-[@@@coverage off]
-
-let%test "oversized response is typed without draining" =
-  let source =
-    Eio.Flow.string_source (String.make (Api_common.max_response_body + 1) 'x')
-  in
-  match
-    read_response_body
-      ~response:(Cohttp.Response.make ())
-      ~transport_eof_seen:(ref false)
-      source
-  with
-  | Error (Http_error.ProviderFailure { kind = Http_error.Response_body_too_large { limit_bytes }; _ }) ->
-    limit_bytes = Api_common.max_response_body
-  | Ok _
-  | Error
-      ( Http_error.HttpError _
-      | Http_error.NetworkError _
-      | Http_error.Connect_failed _
-      | Http_error.TimeoutError _
-      | Http_error.AcceptRejected _
-      | Http_error.ProviderTerminal _
-      | Http_error.ProviderFailure
-          { kind =
-              ( Http_error.Capacity_exhausted _
-              | Http_error.Hard_quota _
-              | Http_error.Capability_mismatch _
-              | Http_error.Cli_policy_invalid _
-              | Http_error.Cli_startup_failed _
-              | Http_error.Provider_parse_error _
-              | Http_error.Provider_wire_error _
-              | Http_error.Provider_reported_error _
-              | Http_error.Provider_interrupted
-              | Http_error.Empty_completion _
-              | Http_error.Context_overflow _
-              | Http_error.Unknown_provider_failure _ )
-          ; message = _
-          } ) -> false
 ;;

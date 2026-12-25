@@ -180,6 +180,16 @@ type post_sync_once_error =
       ; error : Http_error.http_error
       }
 
+(** The failure evidence for [error], read from how far the request got. A
+    phase and status that cannot go together raise [Invalid_argument]. So does
+    a [Connect_failed] after dispatch began: it comes only from a connection
+    function, which ends before the request is dispatched (RFC #52028 §2.3). *)
+val dispatch_failure
+  :  phase:one_dispatch_phase
+  -> status:int option
+  -> Http_error.http_error
+  -> post_sync_once_error
+
 (** Execute one already-validated request. This is the effect boundary for
     callers that must observe or persist pre-dispatch evidence only after all
     request decoding has succeeded. *)

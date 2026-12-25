@@ -55,38 +55,3 @@ let debug ctx fmt = emit Debug ctx fmt
 let info ctx fmt = emit Info ctx fmt
 let warn ctx fmt = emit Warn ctx fmt
 let error ctx fmt = emit Error ctx fmt
-
-let%test "debug_enabled reads AGENT_CORE_LLM_PROVIDER_DEBUG at call time" =
-  Env_parse.with_env cascade_diag_env_var "" (fun () ->
-    Env_parse.with_env debug_env_var "" (fun () ->
-      (not (debug_enabled ()))
-      &&
-      (Unix.putenv debug_env_var "1";
-       debug_enabled ())))
-;;
-
-let%test "debug_enabled reads AGENT_CORE_CASCADE_DIAG alias at call time" =
-  Env_parse.with_env debug_env_var "" (fun () ->
-    Env_parse.with_env cascade_diag_env_var "" (fun () ->
-      (not (debug_enabled ()))
-      &&
-      (Unix.putenv cascade_diag_env_var "true";
-       debug_enabled ())))
-;;
-
-let%test "debug_enabled rejects invalid values and accepts normalized values" =
-  Env_parse.with_env debug_env_var "maybe" (fun () ->
-    Env_parse.with_env cascade_diag_env_var "  On " (fun () -> debug_enabled ()))
-;;
-
-let%test "debug_enabled sees combined false values as disabled" =
-  Env_parse.with_env debug_env_var "0" (fun () ->
-    Env_parse.with_env cascade_diag_env_var "off" (fun () -> not (debug_enabled ())))
-;;
-
-let%test "Env_parse.with_env restores original truthy value" =
-  Env_parse.with_env cascade_diag_env_var "" (fun () ->
-    Env_parse.with_env debug_env_var "yes" (fun () ->
-      Env_parse.with_env debug_env_var "0" (fun () -> not (debug_enabled ()))
-      && debug_enabled ()))
-;;

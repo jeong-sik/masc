@@ -3,6 +3,7 @@
  (modules agent_core_test_deps)
  (wrapped false)
  (libraries
+  alcotest
   (re_export agent_core)
   (re_export agent_core_strings)
   (re_export llm_provider)
@@ -792,3 +793,115 @@
  (modules test_vendor_error_catalog)
  (libraries llm_provider alcotest yojson)
  (deps ../vendor_errors.toml))
+
+(test
+ (name test_provider_wires)
+ (modules
+  test_provider_wires
+  test_backend_openai
+  test_backend_openai_parse
+  test_backend_openai_serialize
+  test_backend_glm
+  test_backend_ollama
+  test_ollama_wire
+  test_request_wire_ids
+  test_request_wire_observer
+  test_responses_stop_reason
+  test_stop_reason_wire
+  test_reasoning_dialect
+  test_reasoning_history_projection
+  test_tool_call_id_wire
+  test_tool_call_input
+  test_tool_result_projection
+  test_cli_common_json
+  test_utf8_sanitize)
+ (libraries agent_core_test_deps llm_provider alcotest eio_main))
+
+(test
+ (name test_provider_streams)
+ (modules
+  test_provider_streams
+  test_openai_stream
+  test_ollama_stream
+  test_stream_terminals
+  test_complete_stream
+  test_complete_stream_error
+  test_complete_stream_state
+  test_http_stream_reader
+  test_inline_reasoning_split_rules
+  test_wire_observer_rules)
+ (libraries agent_core_test_deps llm_provider alcotest eio_main))
+
+(test
+ (name test_provider_http)
+ (modules
+  test_provider_http
+  test_api_common
+  test_http_client_rules
+  test_http_client_cache_owner
+  test_http_client_diagnostics
+  test_http_error
+  test_http_response_headers
+  test_http_retry_after
+  test_final_response_bytes
+  test_tracked_connection
+  test_openai_error_envelope
+  test_provider_wire_boundary
+  test_retry_rules
+  test_secret
+  test_secret_redactor_rules
+  test_provider_admission_state
+  test_slot_scheduler)
+ (libraries
+  agent_core_test_deps
+  llm_provider
+  alcotest
+  domain-name
+  eio_main
+  ipaddr
+  tls
+  tls-eio))
+
+(test
+ (name test_model_facts)
+ (modules
+  test_model_facts
+  test_capabilities_rules
+  test_capability_profile
+  test_capability_vocab
+  test_model_catalog_rows
+  test_pricing
+  test_input_budget_rules
+  test_provider_http_codec)
+ (libraries agent_core_test_deps llm_provider alcotest eio_main))
+
+(test
+ (name test_completion_requests)
+ (modules
+  test_completion_requests
+  test_complete_common
+  test_complete_sampling
+  test_complete_sync
+  test_exact_output_attempt_usage
+  test_exact_output_catalog_binding
+  test_exact_output_declared_headers
+  test_exact_output_generation_receipt
+  test_exact_output_measurement_transport
+  test_exact_output_plan)
+ (libraries agent_core_test_deps llm_provider alcotest eio_main))
+
+(test
+ (name test_agent_rules)
+ (modules
+  test_agent_rules
+  test_agent_tool_execution_types
+  test_agent_trace
+  test_agent_turn_rules
+  test_hooks_rules
+  test_mcp_rules
+  test_otel_span_scope
+  test_pipeline_rules
+  test_pipeline_stage_prepare)
+ (libraries agent_core_test_deps agent_core agent_core_base agent_core_protocol llm_provider alcotest eio_main)
+ (flags
+  (:standard -alias-deps)))

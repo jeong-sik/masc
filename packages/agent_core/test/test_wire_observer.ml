@@ -4,9 +4,9 @@
    [Secret_redactor.redact_string chunk] and nothing else. What it may lose is
    therefore exactly what the redactor hides, and the span a reader is least
    likely to expect is an [Authorization:] header value, which is hidden to the
-   end of its line or quote span (#54414), not to the end of the token. The
-   inline tests next to the observer pin its metadata and its typed failures;
-   this suite pins that boundary where the observer hands it on, so a change to
+   end of its line or quote span (#54414), not to the end of the token.
+   [Test_wire_observer_rules] pins its metadata and its typed failures; this
+   suite pins that boundary where the observer hands it on, so a change to
    the redactor's stop position is read here too. The boundary itself belongs
    to [test_secret_redactor]. *)
 

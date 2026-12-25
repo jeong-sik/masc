@@ -107,30 +107,7 @@ type instance =
   ; mutable metrics : metric_entry list
   }
 
-(* -- Random hex ID generation ----------------------------------------- *)
-
-exception Entropy_unavailable of string
-
-let otel_id_of_sample ~kind = function
-  | Error detail -> raise (Entropy_unavailable (kind ^ " ID: " ^ detail))
-  | Ok value when String.for_all (Char.equal '0') value ->
-    (* W3C trace-context forbids the all-zero trace-id and parent-id values.
-       Retrying here would turn a broken entropy source into an unbounded
-       observability loop, so reject the invalid sample explicitly. *)
-    raise (Entropy_unavailable (kind ^ " ID: entropy source yielded all-zero"))
-  | Ok value -> value
-;;
-
-let otel_id ~kind ~bytes = Llm_provider.Random_id.hex ~bytes |> otel_id_of_sample ~kind
-let gen_trace_id () = otel_id ~kind:"trace" ~bytes:16
-let gen_span_id () = otel_id ~kind:"span" ~bytes:8
-
-let%test "all-zero trace identifier fails explicitly" =
-  match otel_id_of_sample ~kind:"trace" (Ok (String.make 32 '0')) with
-  | exception Entropy_unavailable detail ->
-    String.equal detail "trace ID: entropy source yielded all-zero"
-  | _ -> false
-;;
+exception Entropy_unavailable = Otel_span_scope.Entropy_unavailable
 
 (* -- Timestamp -------------------------------------------------------- *)
 
@@ -209,8 +186,8 @@ let update_fiber_span stack_ref (span : span) update =
 ;;
 
 let inst_start_span inst (attrs : Tracing.span_attrs) : span =
-  let new_trace_id = gen_trace_id () in
-  let span_id = gen_span_id () in
+  let new_trace_id = Otel_span_scope.trace_id () in
+  let span_id = Otel_span_scope.span_id () in
   match get_fiber_stack inst with
   | Some stack_ref ->
     let parent =
@@ -449,37 +426,6 @@ let inst_record_metric inst ~name ~value ~metric_type =
 
 let entropy_failure_metric = "otel.id_entropy_failures"
 
-let run_span_scope ~start_span ~end_span ~on_entropy_unavailable f =
-  match start_span () with
-  | span ->
-    (match f () with
-     | result ->
-       end_span span ~ok:true;
-       result
-     | exception exn ->
-       let backtrace = Printexc.get_raw_backtrace () in
-       end_span span ~ok:false;
-       Printexc.raise_with_backtrace exn backtrace)
-  | exception Entropy_unavailable detail ->
-    on_entropy_unavailable detail;
-    f ()
-;;
-
-let%test "entropy failure degrades only the observation span" =
-  let degraded = ref None in
-  let body_ran = ref false in
-  let result =
-    run_span_scope
-      ~start_span:(fun () -> raise (Entropy_unavailable "trace ID: unavailable"))
-      ~end_span:(fun (_ : unit) ~ok:_ -> ())
-      ~on_entropy_unavailable:(fun detail -> degraded := Some detail)
-      (fun () ->
-         body_ran := true;
-         42)
-  in
-  result = 42 && !body_ran && !degraded = Some "trace ID: unavailable"
-;;
-
 let inst_get_metrics inst =
   inst_with_lock inst
   @@ fun () -> List.map (fun m -> m.m_name, m.m_value, m.m_type) (List.rev inst.metrics)
@@ -639,7 +585,7 @@ let tracer_of_instance inst : Tracing.t =
 
     let with_span attrs f =
       let run () =
-        run_span_scope
+        Otel_span_scope.run
           ~start_span:(fun () -> inst_start_span inst attrs)
           ~end_span:(inst_end_span inst)
           ~on_entropy_unavailable:(fun _detail ->

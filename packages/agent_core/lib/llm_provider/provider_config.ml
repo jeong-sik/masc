@@ -92,29 +92,6 @@ let find_credential_invalidator (refresh_fn : credential_refresh_fn) =
     scan [] None !invalidators)
 ;;
 
-let%test "make_refreshable_credential prunes GC-reclaimed invalidators" =
-  let allocate_ephemeral () =
-    for _ = 1 to 200 do
-      ignore
-        (make_refreshable_credential
-           ~invalidate:(fun () -> ())
-           (fun () -> Error Credential_unavailable)
-         : credential_source)
-    done
-  in
-  allocate_ephemeral ();
-  Gc.full_major ();
-  Gc.full_major ();
-  (* Trigger pruning via a lookup against a fresh non-registered closure. *)
-  let live_count =
-    ignore
-      (find_credential_invalidator (fun () -> Error Credential_unavailable)
-       : (unit -> unit) option);
-    Stdlib.Mutex.protect invalidators_mu (fun () -> List.length !invalidators)
-  in
-  live_count = 0
-;;
-
 type provider_authentication = No_auth | Api_key
 
 type provider_identity =

@@ -197,7 +197,6 @@ let acquire_until ?wait ?on_queue ~clock ~deadline_at ~admission_class t =
    the slot in full. *)
 let release_after t f = Fun.protect f ~finally:(fun () -> release_slot t)
 
-
 (* A granted wait's finisher runs under the release, so one that raises
    still gives the slot back. *)
 let run_granted finish f () =
@@ -257,60 +256,4 @@ let snapshot t =
   ; available = Int.max 0 (allowance - held)
   ; queue_length = Seat_order_laws.waiting_count seats
   }
-;;
-
-[@@@coverage off]
-(* === Inline tests === *)
-
-let%test "create with valid max_slots" =
-  Eio_main.run (fun _env ->
-    let t = create ~max_slots:4 ~priority_run_limit:None in
-    let s = snapshot t in
-    s.max_slots = 4 && s.available = 4 && s.active = 0)
-;;
-
-let%test "create rejects zero" =
-  try
-    let (_ : t) = create ~max_slots:0 ~priority_run_limit:None in
-    false
-  with
-  | Invalid_argument _ -> true
-;;
-
-let%test "create rejects negative" =
-  try
-    let (_ : t) = create ~max_slots:(-1) ~priority_run_limit:None in
-    false
-  with
-  | Invalid_argument _ -> true
-;;
-
-let%test "with_permit runs immediately when slots available" =
-  Eio_main.run (fun _env ->
-    let t = create ~max_slots:2 ~priority_run_limit:None in
-    let result = with_permit ~admission_class:Standard t (fun () -> 42) in
-    result = 42 && (snapshot t).available = 2)
-;;
-
-let%test "with_permit releases on exception" =
-  Eio_main.run (fun _env ->
-    let t = create ~max_slots:2 ~priority_run_limit:None in
-    (try with_permit ~admission_class:Standard t (fun () -> failwith "boom") with
-     | Failure _ -> ());
-    (snapshot t).available = 2)
-;;
-
-let%test "snapshot reflects current state" =
-  Eio_main.run (fun _env ->
-    let t = create ~max_slots:4 ~priority_run_limit:None in
-    let s = snapshot t in
-    s.max_slots = 4 && s.active = 0 && s.available = 4 && s.queue_length = 0)
-;;
-
-let%test "snapshot during active permit" =
-  Eio_main.run (fun _env ->
-    let t = create ~max_slots:2 ~priority_run_limit:None in
-    with_permit ~admission_class:Standard t (fun () ->
-      let s = snapshot t in
-      s.active = 1 && s.available = 1))
 ;;

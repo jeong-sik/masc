@@ -897,13 +897,6 @@ let ensure_rng_default () =
     Mirage_crypto_rng_unix.use_default ()
 ;;
 
-let%test "the https gate leaves the RNG default installed" =
-  ensure_rng_default ();
-  match Mirage_crypto_rng.default_generator () with
-  | _ -> true
-  | exception Mirage_crypto_rng.No_default_generator -> false
-;;
-
 type certificate_check_runner = (unit -> X509.Validation.r) -> X509.Validation.r
 
 let certificate_check_runner : certificate_check_runner Atomic.t =
@@ -962,30 +955,6 @@ let tls_peer_of_host host =
        (match Domain_name.host domain with
         | Ok name -> Ok (Peer_host name)
         | Error (`Msg reason) -> Error reason))
-;;
-
-let%test "tls peer: an IPv4 literal is an address" =
-  match tls_peer_of_host "127.0.0.1" with
-  | Ok (Peer_ip ip) -> String.equal (Ipaddr.to_string ip) "127.0.0.1"
-  | Ok (Peer_host _) | Error _ -> false
-;;
-
-let%test "tls peer: an IPv6 literal is an address" =
-  match tls_peer_of_host "::1" with
-  | Ok (Peer_ip _) -> true
-  | Ok (Peer_host _) | Error _ -> false
-;;
-
-let%test "tls peer: a host name is a name" =
-  match tls_peer_of_host "api.example.com" with
-  | Ok (Peer_host name) -> String.equal (Domain_name.to_string name) "api.example.com"
-  | Ok (Peer_ip _) | Error _ -> false
-;;
-
-let%test "tls peer: neither is an error, not a nameless handshake" =
-  match tls_peer_of_host "1.2.3.4.5" with
-  | Error _ -> true
-  | Ok _ -> false
 ;;
 
 let make_https_result ?tls_config () : (tls_peer -> _ -> _, https_init_error) result =
@@ -1084,16 +1053,4 @@ let infer_image_mime_of_url_opt url =
   else if String.ends_with ~suffix:".png" path
   then Some "image/png"
   else None
-;;
-
-let%test "fresh_tool_use_id fits within 40-char OpenAI bound and stays unique" =
-  let a = fresh_tool_use_id () in
-  let b = fresh_tool_use_id () in
-  String.starts_with ~prefix:"call_agent_core_" a
-  && String.starts_with ~prefix:"call_agent_core_" b
-  && String.length a <= Tool_call_id_wire.openai_max_length
-  && String.length b <= Tool_call_id_wire.openai_max_length
-  && not (String.equal a b)
-  && String.equal (Tool_call_id_wire.wire_id_for_openai a) a
-  && String.equal (Tool_call_id_wire.wire_id_for_anthropic a) a
 ;;

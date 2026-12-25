@@ -524,6 +524,31 @@ base = "openai_chat_extended"
       (actual = expected))
 ;;
 
+(* A model no catalog row names is the deployment's own, and its capability
+   declaration is the only statement about it. The three tool-choice flags stay
+   separate there: a wire can take an advisory choice and refuse a forced one,
+   which is what DeepSeek's thinking mode does. *)
+let test_declared_capabilities_keep_tool_choices_separate () =
+  with_model_catalog "" (fun () ->
+    let declared =
+      { Llm_provider.Capabilities.default_capabilities with
+        supports_tool_choice = true
+      ; supports_required_tool_choice = false
+      ; supports_named_tool_choice = false
+      } in
+    let config = Llm_provider.Provider_config.make ~kind:OpenAI_compat
+      ~provider_id:"deployment" ~model_id:"unlisted-local-model"
+      ~base_url:"https://example.invalid/v9"
+      ~model_capabilities_override:declared () in
+    let caps = Provider_runtime_binding.capabilities_for_provider_config config in
+    Alcotest.(check (list bool)) "advisory taken, forced and named refused"
+      [ true; false; false ]
+      [ caps.supports_tool_choice
+      ; caps.supports_required_tool_choice
+      ; caps.supports_named_tool_choice
+      ])
+;;
+
 let test_projected_options_match_public_admission () =
   with_model_catalog "" (fun () ->
     List.iter (fun kind ->
@@ -712,6 +737,8 @@ let () =
     ; ( "policy authority",
         [ Alcotest.test_case "anonymous chat versus declared missing policy" `Quick
             test_anonymous_chat_defaults_do_not_restore_declared_missing_policy
+        ; Alcotest.test_case "declared tool choices stay separate" `Quick
+            test_declared_capabilities_keep_tool_choices_separate
         ; Alcotest.test_case "projected options match public admission" `Quick
             test_projected_options_match_public_admission
         ; Alcotest.test_case "missing model policy survives replacement" `Quick

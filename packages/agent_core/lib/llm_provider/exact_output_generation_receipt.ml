@@ -281,91 +281,14 @@ let merge_state current desired =
       | Response_received_state _ ) ) -> desired
 ;;
 
-let rec advance_atomic
-          ?(before_compare_and_set = fun () -> ())
-          ~rank
-          ~merge
-          ~equal
-          state
-          desired
-  =
-  let current = Atomic.get state in
-  if rank desired >= rank current
+let rec advance receipt desired =
+  let current = Atomic.get receipt.state in
+  if state_rank desired >= state_rank current.phase_state
   then (
-    let merged = merge current desired in
-    if not (equal current merged)
-    then (
-      before_compare_and_set ();
-      if not (Atomic.compare_and_set state current merged)
-      then advance_atomic ~before_compare_and_set ~rank ~merge ~equal state desired))
-;;
-
-let advance receipt desired =
-  advance_atomic
-    ~rank:(fun observation -> state_rank observation.phase_state)
-    ~merge:(fun current desired ->
-      { current with phase_state = merge_state current.phase_state desired.phase_state })
-    ~equal:(fun left right -> state_equal left.phase_state right.phase_state)
-    receipt.state
-    { phase_state = desired; execution_started_at = None; execution_finished_at = None }
-;;
-
-let%test "conflicting same-attempt response evidence fails closed" =
-  match
-    try
-      ignore (merge_response_fields (Some 200, None) (Some 503, None));
-      None
-    with
-    | Conflicting_response_evidence field -> Some field
-  with
-  | Some Http_status_field -> true
-  | Some Provider_trace_field | None -> false
-;;
-
-let%test "same-rank receipt evidence joins in either order" =
-  let empty = Response_received_state { status = None; provider_trace = None } in
-  let status = Response_received_state { status = Some 200; provider_trace = None } in
-  let converge desired =
-    let state = Atomic.make empty in
-    List.iter
-      (advance_atomic ~rank:state_rank ~merge:merge_state ~equal:state_equal state)
-      desired;
-    Atomic.get state
-  in
-  state_equal (converge [ empty; status ]) status
-  && state_equal (converge [ status; empty ]) status
-;;
-
-let%test "receipt CAS retry converges after competing rank promotion" =
-  let state = Atomic.make Dispatch_started_state in
-  let competed = ref false in
-  let before_compare_and_set () =
-    if not !competed
-    then (
-      competed := true;
-      advance_atomic
-        ~rank:state_rank
-        ~merge:merge_state
-        ~equal:state_equal
-        state
-        (Response_received_state { status = Some 200; provider_trace = None }))
-  in
-  advance_atomic
-    ~before_compare_and_set
-    ~rank:state_rank
-    ~merge:merge_state
-    ~equal:state_equal
-    state
-    (Terminal_state { status = 200; provider_trace = None });
-  !competed
-  &&
-  match Atomic.get state with
-  | Terminal_state { status = 200; provider_trace = None } -> true
-  | Not_started_state
-  | Before_dispatch_state
-  | Dispatch_started_state
-  | Response_received_state _
-  | Terminal_state _ -> false
+    let phase_state = merge_state current.phase_state desired in
+    if (not (state_equal current.phase_state phase_state))
+       && not (Atomic.compare_and_set receipt.state current { current with phase_state })
+    then advance receipt desired)
 ;;
 
 let observe_phase receipt = function

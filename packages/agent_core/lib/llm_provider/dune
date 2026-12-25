@@ -38,6 +38,8 @@
   http_client_diagnostics
   http_client_cache
   request_wire
+  final_response_bytes
+  tracked_connection
   http_retry_after
   provider_admission_state
   exact_output_catalog_binding
@@ -86,9 +88,8 @@
   domain-name
   ipaddr
   uri)
- (inline_tests)
  (preprocess
-  (pps ppx_deriving_yojson ppx_deriving.show ppx_deriving.eq ppx_enumerate ppx_inline_test))
+  (pps ppx_deriving_yojson ppx_deriving.show ppx_deriving.eq ppx_enumerate))
  (instrumentation
   (backend bisect_ppx)))
 

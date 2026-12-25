@@ -53,31 +53,3 @@ let wire_id_for_anthropic id =
   then id
   else remap_with_digest ~max_len:anthropic_max_length id
 ;;
-
-[@@@coverage off]
-
-let%test "wire_id_for_openai preserves short compliant ids and bounds long ones" =
-  let short = "call_abc-123" in
-  let legacy = "call_agent_core_0123456789abcdef0123456789abcdef_12345_0" in
-  let legacy2 = "call_agent_core_0123456789abcdef0123456789abcdef_12345_1" in
-  let mapped1 = wire_id_for_openai legacy in
-  let mapped2 = wire_id_for_openai legacy2 in
-  String.equal (wire_id_for_openai short) short
-  && String.length mapped1 <= openai_max_length
-  && String.length mapped2 <= openai_max_length
-  && String.equal mapped1 (wire_id_for_openai legacy)
-  && not (String.equal mapped1 mapped2)
-;;
-
-let%test "wire_id_for_anthropic sanitizes disallowed characters and preserves distinctness" =
-  let valid = "toolu_01ABC-def" in
-  let colon_id = "functions.bash:0" in
-  let dot_id = "functions_bash.0" in
-  let mapped_colon = wire_id_for_anthropic colon_id in
-  let mapped_dot = wire_id_for_anthropic dot_id in
-  String.equal (wire_id_for_anthropic valid) valid
-  && String.length mapped_colon <= anthropic_max_length
-  && String.for_all is_anthropic_safe_char mapped_colon
-  && String.for_all is_anthropic_safe_char mapped_dot
-  && not (String.equal mapped_colon mapped_dot)
-;;

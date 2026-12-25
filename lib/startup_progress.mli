@@ -25,8 +25,8 @@ type step =
   | Recovering_transcript_tails  (** Tool cycles the previous process left open. *)
   | Closing_open_turns  (** The turn log line of each Keeper. *)
   | Removing_unnamed_evidence
-      (** What is left of the sweep of Lane evidence, which ran beside the steps
-          above. *)
+      (** Lane evidence that no record leads to: what is left of the reading,
+          which ran beside the steps above, and the deletion. *)
   | Starting_executors  (** Domain pools and the execution runtime. *)
   | Settling_restarts  (** Operations the previous process left unsettled. *)
   | Activating_owner_state  (** Prompt, tool and MCP assets, gate state, lazy tasks. *)

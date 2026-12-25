@@ -1798,8 +1798,12 @@ let test_what_a_package_read_outlives_a_server_start () =
         ~source_id:"masc-repo" ~start:Lane_addon_records.From_beginning) in
     let file = body (Lane_addon_records.read_file ~base_path:root ~store ~grants ~source_id:"masc-repo"
         ~commit:first ~path:"changelog.d/1.md") in
-    (match Lane_addon_retained_gc.sweep_unreachable ~now:(Unix.gettimeofday () +. 3600.)
-             ~lane_addons_root:(Lane_addon_store.root store) () with
+    (match
+       Result.bind
+         (Lane_addon_retained_gc.choose ~now:(Unix.gettimeofday () +. 3600.)
+            ~lane_addons_root:(Lane_addon_store.root store) ())
+         (fun chosen -> Lane_addon_retained_gc.delete chosen)
+     with
      | Ok (_ : Lane_addon_retained_gc.report) -> ()
      | Error detail -> fail detail);
     List.iter (fun (what, bytes) ->

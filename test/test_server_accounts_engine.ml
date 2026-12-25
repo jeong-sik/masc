@@ -1,11 +1,12 @@
 (* The engine of a multi-account installation (RFC
    a-persons-keeper-runs-on-the-engine, S1, §5): the account server starts it
    on the access it published. The engine comes up on that access with no
-   Keeper definition of its own, and a store it refuses ends the process.
+   Keeper definition of its own, and a store, a stored message or a setting it
+   refuses ends the process.
 
    The access, the run registries and the persistence of the Keepers are set
    once per process, so each boot has a process of its own: the boot that
-   comes up runs in this one, and the boot that ends its process runs in a
+   comes up runs in this one, and each boot that ends its process runs in a
    child of this executable. The executable does not link masc_test_deps,
    which publishes the access of a single user when it starts. A process is
    prepared as the HTTP boot prepares it before the engine (bin/main_eio.ml):
@@ -224,15 +225,24 @@ let within_the_stall_limit ~clock what promise =
   | Error `Timeout -> Alcotest.failf "%s did not come within the startup stall limit" what
 ;;
 
-(* ---- the engine that comes up ---- *)
-
-(* The path of evidence with this digest in the Lane store of [base]. *)
-let lane_evidence ~lane_addons digest =
-  List.fold_left
-    Filename.concat
-    lane_addons
-    [ "evidence"; String.sub digest 0 2; digest ^ ".json" ]
+let lane_addons_of base =
+  Lane_addon_store.directory ~masc_dir:(Common.masc_dir_from_base_path ~base_path:base)
 ;;
+
+(* Evidence of a Lane Add-on from long ago, in the store of [base]. *)
+let old_lane_evidence ~base digest =
+  let path =
+    List.fold_left
+      Filename.concat
+      (lane_addons_of base)
+      [ "evidence"; String.sub digest 0 2; digest ^ ".json" ]
+  in
+  write_file path "{}";
+  Unix.utimes path 1.0 1.0;
+  path
+;;
+
+(* ---- the engine that comes up ---- *)
 
 let test_the_engine_comes_up_on_the_access_of_the_installation () =
   listen_on_loopback_alone ();
@@ -245,22 +255,16 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
      gate refuses both (401 Legacy_credential_forbidden). *)
   let old_bearer = Auth.generate_token () in
   let old_internal_token = Auth.generate_token () in
-  (* Evidence of a Lane Add-on from long ago: a record names the first, and
-     none names the second. *)
-  let lane_addons =
-    Lane_addon_store.directory ~masc_dir:(Common.masc_dir_from_base_path ~base_path:base)
-  in
-  let named = String.make 64 'a' in
-  let unnamed = String.make 64 'b' in
-  List.iter
-    (fun digest ->
-      let path = lane_evidence ~lane_addons digest in
-      write_file path "{}";
-      Unix.utimes path 1.0 1.0)
-    [ named; unnamed ];
+  (* A record names the first evidence, and none names the second. *)
+  let digest = String.make 64 'a' in
+  let named = old_lane_evidence ~base digest in
+  let unnamed = old_lane_evidence ~base (String.make 64 'b') in
   write_file
-    (Filename.concat (Filename.concat lane_addons Lane_addon_store.preserved_directory) "one.json")
-    (Printf.sprintf {|{"evidence":"%s"}|} named);
+    (List.fold_left
+       Filename.concat
+       (lane_addons_of base)
+       [ Lane_addon_store.preserved_directory; "one.json" ])
+    (Printf.sprintf {|{"evidence":"%s"}|} digest);
   with_the_process_of_a_server installation
   @@ fun ~env ~runtime_sw ~sw lease ->
   let port = free_port () in
@@ -310,9 +314,7 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
   Alcotest.(check (list bool))
     "the start deleted the evidence that no record names, and no other"
     [ true; false ]
-    (List.map
-       (fun digest -> Sys.file_exists (lane_evidence ~lane_addons digest))
-       [ named; unnamed ]);
+    (List.map Sys.file_exists [ named; unnamed ]);
   (match startup.Server_startup_state.phase with
    | Server_startup_state.Ready | Server_startup_state.Lazy -> ()
    | Server_startup_state.Blocking -> Alcotest.fail "the engine answered while still blocking"
@@ -382,11 +384,11 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
     ]
 ;;
 
-(* ---- the engine that a store refuses ---- *)
+(* ---- the engine that refuses its installation ---- *)
 
-(* The boot of an installation whose store the engine refuses ends its
-   process, so it runs in a child: this executable again, with [child_flag]
-   and the root of the installation. *)
+(* The boot of an installation that the engine refuses ends its process, so it
+   runs in a child: this executable again, with [child_flag] and the root of the
+   installation. *)
 let child_flag = "--boot-the-installation-at"
 
 (* What the child leaves beside the installation for the parent. It makes
@@ -436,22 +438,11 @@ let rec end_of_child pid ~deadline =
   | (_ : int), status -> if Unix.gettimeofday () > deadline then None else Some status
 ;;
 
-let test_a_refused_store_ends_the_process () =
-  listen_on_loopback_alone ();
-  with_installation
-  @@ fun installation ->
-  (* A Keeper Memory snapshot that does not decode, in the folder of the
-     definitions. The account server looks there for definitions only, so it
-     starts the engine; the engine refuses the store
-     (prepare_keeper_persistence without accept_store_quarantine) and ends
-     the process. *)
-  let keepers_dir =
-    Config_dir_resolver.keepers_dir_for_base_path ~base_path:installation.base
-  in
-  Fs_compat.mkdir_p keepers_dir;
-  write_file
-    (Keeper_memory_os_current.path_for_keepers_dir ~keepers_dir ~keeper_id:"refused")
-    "not a memory snapshot";
+(* [installation] boots in a child, where the engine refuses it: the process
+   ends, and has deleted no Lane evidence. *)
+let check_the_engine_refuses installation =
+  (* No record names this evidence, so an engine that comes up deletes it. *)
+  let evidence = old_lane_evidence ~base:installation.base (String.make 64 'b') in
   (* The startup watchdog of the child ends an engine that is not ready one
      stall limit after the engine last reported progress, and the engine
      starts after the spawn. The parent waits one stall limit from before the
@@ -473,6 +464,7 @@ let test_a_refused_store_ends_the_process () =
       "the child ended on an exception of its own: %s"
       (In_channel.with_open_bin (own_failure root) In_channel.input_all);
   Alcotest.(check bool) "the account server started the engine" true (Sys.file_exists (engine_started root));
+  Alcotest.(check bool) "the refused engine deleted no evidence" true (Sys.file_exists evidence);
   match ended with
   | None -> Alcotest.fail "the process did not end before the startup watchdog could end it"
   | Some (Unix.WEXITED 0) -> Alcotest.fail "the process ended with 0"
@@ -481,7 +473,66 @@ let test_a_refused_store_ends_the_process () =
   | Some (Unix.WSTOPPED signal) -> Alcotest.failf "the process stopped on signal %d" signal
 ;;
 
-(* The case of the refused store runs first: it boots in a child, and this
+let test_a_refused_store_ends_the_process () =
+  listen_on_loopback_alone ();
+  with_installation
+  @@ fun installation ->
+  (* A Keeper Memory snapshot that does not decode, in the folder of the
+     definitions. The account server looks there for definitions only, so it
+     starts the engine; the engine refuses the store
+     (prepare_keeper_persistence without accept_store_quarantine) and ends
+     the process. *)
+  let keepers_dir =
+    Config_dir_resolver.keepers_dir_for_base_path ~base_path:installation.base
+  in
+  Fs_compat.mkdir_p keepers_dir;
+  write_file
+    (Keeper_memory_os_current.path_for_keepers_dir ~keepers_dir ~keeper_id:"refused")
+    "not a memory snapshot";
+  check_the_engine_refuses installation
+;;
+
+let test_a_refused_message_ends_the_process () =
+  listen_on_loopback_alone ();
+  with_installation
+  @@ fun installation ->
+  write_file
+    (List.fold_left
+       Filename.concat
+       (Common.masc_dir_from_base_path ~base_path:installation.base)
+       [ Workspace_utils_paths_backend.messages_dirname
+       ; "000000001_operator_refused" ^ Workspace_utils_paths_backend.committed_message_suffix
+       ])
+    "not a message";
+  check_the_engine_refuses installation
+;;
+
+let test_a_refused_setting_ends_the_process () =
+  listen_on_loopback_alone ();
+  with_installation
+  @@ fun installation ->
+  (* The runtime.toml that the engine writes for the installation that comes up
+     below, with more shared pool workers than a host has room for. *)
+  let config_root =
+    Config_dir_resolver.config_root_path_for_base_path ~base_path:installation.base
+  in
+  let (_ : int) =
+    Server_runtime_config_root_bootstrap.backfill_startup_required_from_embedded ~config_root
+  in
+  let runtime_toml = Filename.concat config_root Config_dir_resolver.runtime_toml_filename in
+  (match
+     Toml_line_editor.edit_table_int
+       (In_channel.with_open_bin runtime_toml In_channel.input_all)
+       ~path:"operator"
+       ~key:"executor_domain_count"
+       ~value:1_000_000
+   with
+   | Ok text -> write_file runtime_toml text
+   | Error refusal -> Alcotest.fail (Toml_line_editor.refusal_message refusal));
+  check_the_engine_refuses installation
+;;
+
+(* The cases of a refused installation run first: each boots in a child, and this
    process has started no engine when it spawns one. *)
 let () =
   match Array.to_list Sys.argv with
@@ -499,6 +550,14 @@ let () =
               "a store it refuses ends the process"
               `Quick
               test_a_refused_store_ends_the_process
+          ; Alcotest.test_case
+              "a stored message it refuses ends the process"
+              `Quick
+              test_a_refused_message_ends_the_process
+          ; Alcotest.test_case
+              "a setting it refuses ends the process"
+              `Quick
+              test_a_refused_setting_ends_the_process
           ; Alcotest.test_case
               "it comes up on the access of the installation"
               `Quick

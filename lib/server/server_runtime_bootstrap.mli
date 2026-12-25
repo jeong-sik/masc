@@ -185,6 +185,9 @@ type owner_initialization_error =
       (** The process had published whether a CLI may start on an account
           before the single-user server published it
           ({!Runtime_account_access.publish}). *)
+  | Message_rows_rejected of Workspace_broadcast.message_schema_rejection list
+      (** {!Workspace_broadcast.validate_current_message_schema} found stored
+          messages that this build does not read. *)
   | Keeper_persistence_preparation_failed of
       Server_bootstrap_loops.keeper_persistence_prepare_error
   | Keeper_persistence_claim_failed of

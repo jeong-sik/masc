@@ -841,6 +841,7 @@ type owner_initialization_error =
   | Run_registry_already_installed of
       [ `Exact_lane | `Goal_verification | `Verification ]
   | Account_access_already_published
+  | Message_rows_rejected of Workspace_broadcast.message_schema_rejection list
   | Keeper_persistence_preparation_failed of
       Server_bootstrap_loops.keeper_persistence_prepare_error
   | Keeper_persistence_claim_failed of
@@ -898,6 +899,11 @@ let owner_initialization_error_to_string = function
     "Exact lane run registry already has a process owner"
   | Account_access_already_published ->
     Runtime_account_access.publish_error_to_string Runtime_account_access.Already_published
+  | Message_rows_rejected rejections ->
+    "stored workspace messages refused: "
+    ^ String.concat
+        "; "
+        (List.map Workspace_broadcast.message_schema_rejection_to_string rejections)
   | Keeper_persistence_preparation_failed error ->
     "Keeper persistence preparation failed: "
     ^ Server_bootstrap_loops.keeper_persistence_prepare_error_to_string error
@@ -1344,10 +1350,12 @@ let initialize_owner_state_blocking
        hours
        stale_threshold_hours
    | _ -> ());
-  (* What can write a Lane record starts below this line. *)
-  Startup_progress.enter Startup_progress.Removing_unnamed_evidence;
-  Server_lane_evidence_sweep.finish evidence_sweep;
-  Startup_progress.enter Startup_progress.Starting_executors;
+  (match
+     Workspace_broadcast.validate_current_message_schema (Mcp_server.workspace_config state)
+   with
+   | Ok () -> ()
+   | Error rejections ->
+     raise (Owner_initialization_failed (Message_rows_rejected rejections)));
   (* One budget for every domain of the process. *)
   let budget =
     match
@@ -1357,6 +1365,11 @@ let initialize_owner_state_blocking
     | Ok budget -> budget
     | Error error -> raise (Owner_initialization_failed (Domain_budget_exceeded error))
   in
+  (* What refuses a start for a setting or a stored record is above this line, and
+     what can write a Lane record is below it. *)
+  Startup_progress.enter Startup_progress.Removing_unnamed_evidence;
+  Server_lane_evidence_sweep.finish evidence_sweep;
+  Startup_progress.enter Startup_progress.Starting_executors;
   (* The pools belong to the outer runtime switch, like the codec runtime
      below. Graceful shutdown fails the session switch [sw]. A cancelled
      service may still submit pool work from a [Cancel.protect] cleanup (a

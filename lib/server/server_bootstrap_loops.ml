@@ -1624,10 +1624,6 @@ let start_keeper_loops_owned
       f
   in
   let config = workspace_scope.Mcp_server.config in
-  (match Workspace_broadcast.validate_current_message_schema config with
-   | Ok () -> ()
-   | Error rejections ->
-     raise (Workspace_broadcast.Current_message_schema_rejected rejections));
   (* The owner inventory is installed by [initialize_owner_state_blocking]
      before persistence preparation. Shutdown admission recovery is itself an
      Owner command after the single-owner hard cut, so installing it here was

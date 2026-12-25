@@ -119,8 +119,6 @@ type message_schema_rejection =
   ; detail : string
   }
 
-exception Current_message_schema_rejected of message_schema_rejection list
-
 type reconciliation_report =
   { outbox_rows : int
   ; pending_rows : int
@@ -153,15 +151,6 @@ let message_schema_rejection_to_string rejection =
     rejection.source_name
     (message_schema_rejection_kind_to_string rejection.kind)
     rejection.detail
-;;
-
-let () =
-  Printexc.register_printer (function
-    | Current_message_schema_rejected rejections ->
-      Some
-        ("workspace message current-schema preflight rejected: "
-         ^ String.concat "; " (List.map message_schema_rejection_to_string rejections))
-    | _ -> None)
 ;;
 
 let mention_delivery_kind = function

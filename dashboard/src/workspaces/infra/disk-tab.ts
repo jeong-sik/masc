@@ -13,7 +13,7 @@ import { Ago } from './repos-sections'
 import { FleetReadState, MEASURE_AGAIN, useSandboxFleet } from './sandbox-fleet-read'
 import type { SandboxFleet } from './sandboxes-model'
 import { WordText } from './sandboxes-tables'
-import { volumeGcWord } from './sandboxes-words'
+import { leftVolumesWord, volumeGcWord } from './sandboxes-words'
 import type { WorkspaceInspectPayload, WorkspaceViewProps } from './types'
 import './sandboxes.css'
 
@@ -25,6 +25,7 @@ function MicroVmVolumes({ fleet, onInspect }: {
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
 }) {
   const { volumeGc: report, volumeGcRaw: raw } = fleet
+  const left = leftVolumesWord(report)
   const canDelete = (report?.counts?.reclaimCandidates ?? 0) > 0
   return html`
     <section className="wka-card sbx-gc-row" data-testid="sandbox-volume-gc">
@@ -32,6 +33,7 @@ function MicroVmVolumes({ fleet, onInspect }: {
         <h2>${VOLUMES_TITLE}</h2>
         <span className="sbx-gc-summary">
           <${WordText} word=${volumeGcWord(report)} />
+          ${left !== null && html`<${WordText} word=${left} />`}
           ${report !== null && report.observedAt !== null && html`<${Ago} atSec=${report.observedAt} />`}
         </span>
         ${canDelete && html`<span className="sbx-gc-how">지우는 도구 <code>masc_sandbox_volume_gc</code></span>`}

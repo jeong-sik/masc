@@ -125,6 +125,24 @@ let cleanup_notice ~lang keepers =
     (List.length keepers)
     (String.concat ", " keepers)
 
+let left_volumes_notice ~lang { Inspection.count; size_bytes; size_unknown } =
+  let size =
+    if size_unknown = count
+    then Say.resolve lang (Say.make ~ko:"크기 모름" ~en:"size unknown")
+    else
+      Format_val.format_bytes (Float.of_int size_bytes)
+      ^
+      if size_unknown = 0
+      then ""
+      else
+        Printf.sprintf " (%s %d)"
+          (Say.resolve lang (Say.make ~ko:"크기 모름" ~en:"size unknown"))
+          size_unknown
+  in
+  Printf.sprintf "%s %d · %s"
+    (Say.resolve lang (Say.make ~ko:"옛 볼륨" ~en:"Old volumes"))
+    count size
+
 let draw_quiet_empty_groups grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
     ~bg ~prefix groups =
   if Rect.is_empty rect || groups = [] then ()
@@ -542,6 +560,16 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                          (cleanup_notice ~lang keepers));
                     incr y
                   end);
+             (match Inspection.left_volumes snap with
+              | None -> ()
+              | Some left ->
+                  if !y < bot then begin
+                    ignore
+                      (H.put_clipped ~grid ~clip:i3 ~x:i3.x ~y:!y ~max_w:i3.w
+                         ~style:(H.secondary_style ~theme ())
+                         (left_volumes_notice ~lang left));
+                    incr y
+                  end);
              if snap.unobserved_reasons <> [] && !y < bot then
                ignore
                  (H.put_clipped ~grid ~clip:i3 ~x:i3.x ~y:!y ~max_w:i3.w
@@ -708,6 +736,8 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                    | `Cleanup keepers ->
                      cleanup_notice ~lang keepers,
                      H.status_style ~theme Theme.Status_attention
+                   | `Left_volumes left ->
+                     left_volumes_notice ~lang left, H.secondary_style ~theme ()
                    | `Scopes count ->
                      Printf.sprintf "Unobserved: %d scopes" count, H.whisper_style ~theme ()
                  in

@@ -14,6 +14,7 @@ import {
   reachabilityWord,
   scopeWord,
   shimNeedsAction,
+  leftVolumesWord,
   volumeGcWord,
 } from './sandboxes-words'
 
@@ -211,5 +212,21 @@ describe('volumeGcWord', () => {
     expect(report({ observed_at: 1_700_000_000, outcome: 'skipped', reason: 'apple container not running' }).text)
       .toContain('apple container not running')
     expect(report(null).raw).toBeNull()
+  })
+
+  it('says how many volumes were left and what they take, or that it was not read', () => {
+    const left = (left_volumes: unknown) =>
+      leftVolumesWord(fleetOf({
+        volumeGcReportJson: JSON.stringify({ observed_at: 1, outcome: 'failed', reason: 'no image', left_volumes }),
+      }).volumeGc)?.text
+    const counted = (count: number, size_bytes: number, size_unknown = 0, records_not_read = 0) =>
+      left({ count, size_bytes, size_unknown, records_not_read })
+    expect(counted(3, 42 * 1024 ** 3)).toBe('옛 볼륨 3개 · 42.0 GiB')
+    expect(counted(3, 1024 ** 3, 1)).toBe('옛 볼륨 3개 · 1.0 GiB · 크기 모름 1개')
+    expect(counted(2, 0, 2)).toBe('옛 볼륨 2개 · 크기 모름 2개')
+    expect(counted(0, 0, 0, 1)).toBe('옛 볼륨 0개 · 기록을 읽지 못한 Keeper 1')
+    expect(counted(0, 0)).toBeUndefined()
+    expect(left({ error: 'no answer' })).toBe('옛 볼륨을 읽지 못함 · no answer')
+    expect(left(undefined)).toBeUndefined()
   })
 })

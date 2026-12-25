@@ -139,8 +139,8 @@ let reopen { host = { entry; _ }; settings = { skills_dirs; mode; model; effort 
 ;;
 
 let unresumable turn =
-  Claim.fails_as turn.claim (Transient Pre_dispatch_failed);
   Error Keeper_official_client_session_refusal.(core_error Gate_continuation_unresumable)
+  |> Claim.before_dispatch turn.claim
 ;;
 
 let go_on ({ host = { entry; _ }; settings; _ } as turn) { session_id; prompt; otherwise } =

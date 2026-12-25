@@ -104,6 +104,10 @@ val untouched : t -> unit
     no recovery then puts the record back as {!find} read it. A release would
     drop what the session is known to hold. *)
 
+val before_dispatch : t -> ('a, 'e) result -> ('a, 'e) result
+(** The result. An [Error] here comes before anything reached the client, so
+    the turn {!fails_as} [Transient Pre_dispatch_failed]. *)
+
 val run :
   t ->
   (unit -> ('a, Agent_core.Error.t) result) ->

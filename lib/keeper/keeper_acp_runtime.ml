@@ -822,15 +822,15 @@ let run_without_lifecycle
     Keeper_acp_host.run_turn host (fun () ->
       let* () =
         if goal_images <> [] && not (Runtime_acp_connection.capabilities entry.client).image_prompt
-        then (
-          Claim.fails_as claim (Transient Pre_dispatch_failed);
+        then
           Error
             (Agent_core.Error.Provider
                (Llm_provider.Error.ProviderReportedError
                   { provider = "acp"
                   ; error_type = Some "image_input_unsupported"
                   ; detail = Runtime_acp_client.image_input_unsupported_detail config.driver
-                  })))
+                  }))
+          |> Claim.before_dispatch claim
         else Ok ()
       in
       let caps = Runtime_acp_connection.capabilities entry.client in
@@ -922,12 +922,10 @@ let run_without_lifecycle
         Claim.mark_turn_starting claim ~session_id |> Result.map_error Keeper_acp_error.internal_error
       in
       let* () =
-        match on_official_execution_ready () with
-        | Ok () -> Ok ()
-        | Error error ->
-          if not !input_started then on_input_never_sent ();
-          Claim.fails_as claim (Transient Pre_dispatch_failed);
-          Error error
+        on_official_execution_ready ()
+        |> Keeper_official_client_attempt.before_input
+             ~input_started:!input_started ~on_input_never_sent
+        |> Claim.before_dispatch claim
       in
       let record_input () =
         input_started := true;

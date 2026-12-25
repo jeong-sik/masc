@@ -26,7 +26,4 @@ val task_typ : (Graphql_request_context.ctx, Masc_domain.task option) Gql_field_
 val verification_run_typ :
   (Graphql_request_context.ctx, Verification_run_registry.run option) Gql_field_error.Schema.typ
 
-val goal_verification_review_run_typ :
-  (Graphql_request_context.ctx, Goal_verification_run_registry.run option) Gql_field_error.Schema.typ
-
 val keeper_edge : (Graphql_request_context.ctx, Graphql_keepers.keeper) Graphql_node_ref.pointed

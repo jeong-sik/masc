@@ -18,7 +18,7 @@ type answer =
   ; session_id : string
   ; resumed : bool
   ; stop_reason : Agent_core.Types.stop_reason
-  ; content : Agent_core.Types.content_block list
+  ; content : Llm_provider.Types.content_block list
   ; usage : Agent_core.Types.api_usage option
   ; cache : Agent_core.Types.reported_cache_usage option
   ; usage_scope : Runtime_usage_scope.t

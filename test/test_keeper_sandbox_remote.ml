@@ -1900,12 +1900,10 @@ let test_check_box_requests_belong_to_no_keeper () =
   check bool "the check run left no Keeper a standing" true
     (Option.is_none
        (Keeper_sandbox_remote.lane_standing ~base_path ~keeper_name:"keeper-a"));
-  let report scope = Keeper_sandbox_remote.report_openssh ~scope ~base_path openssh in
-  check bool "the endpoint shows the check run's dispatch" true
-    (Option.is_some (report Keeper_sandbox_remote.Endpoint_dispatch).last_dispatch);
   check bool "no Keeper on the endpoint is shown the check run's dispatch" true
     (Option.is_none
-       (report (Keeper_sandbox_remote.Keeper_dispatch "keeper-a")).last_dispatch)
+       (Keeper_sandbox_remote.report_openssh ~keeper_name:"keeper-a" ~base_path
+          openssh).last_dispatch)
 ;;
 
 let test_openssh_observation_reads_the_dispatch_cache () =
@@ -1930,11 +1928,8 @@ let test_openssh_observation_reads_the_dispatch_cache () =
     { endpoint; ssh_bin; identity_file = "key"; known_hosts_file = "hosts"
     }
   in
-  let cached () =
-    Keeper_sandbox_remote.report_openssh
-      ~scope:Keeper_sandbox_remote.Endpoint_dispatch ~base_path openssh
-  in
-  (match (cached ()).probe with
+  let probe ~base_path = Keeper_sandbox_remote.openssh_probe ~base_path openssh in
+  (match probe ~base_path with
    | Probe_not_asked -> ()
    | _ -> fail "an unused endpoint cannot have a probe observation");
   let state =
@@ -1944,10 +1939,14 @@ let test_openssh_observation_reads_the_dispatch_cache () =
   let status, _, stderr = run_request (Keeper_sandbox_remote.runner ~timeout_sec:2.0 state) () in
   check status_testable ("stub dispatch ran: " ^ stderr) (Unix.WEXITED 3) status;
   Sys.remove ssh_bin;
-  let observed = cached () in
+  let observed =
+    Keeper_sandbox_remote.report_openssh ~keeper_name:"keeper-a" ~base_path openssh
+  in
   (match observed.probe, observed.last_dispatch with
    | Probe_answered _, Some (Payload_finished _) -> ()
    | _ -> fail "the observation must contain the dispatch's probe and outcome");
+  check bool "the endpoint's probe is the one the report shows" true
+    (probe ~base_path = observed.probe);
   check string "cached observation is exactly the runner's report"
     (Yojson.Safe.to_string (Keeper_tool_lane_status.json_of_report (Keeper_sandbox_remote.report state)))
     (Yojson.Safe.to_string (Keeper_tool_lane_status.json_of_report observed));
@@ -1961,8 +1960,8 @@ let test_openssh_observation_reads_the_dispatch_cache () =
   List.iter
     (fun (label, changed) ->
        assert_unobserved (label ^ " projection")
-         (Keeper_sandbox_remote.report_openssh
-            ~scope:Keeper_sandbox_remote.Endpoint_dispatch ~base_path changed);
+         (Keeper_sandbox_remote.report_openssh ~keeper_name:"keeper-a" ~base_path
+            changed);
        let runner = Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name:"keeper-a" changed in
        assert_unobserved (label ^ " runner") (Keeper_sandbox_remote.report runner))
     [ "host", { openssh with endpoint = { endpoint with host = "changed.invalid" } }
@@ -1977,9 +1976,7 @@ let test_openssh_observation_reads_the_dispatch_cache () =
     ; "home policy", { openssh with endpoint = { endpoint with private_home = true } }
     ; "SSH binary", { openssh with ssh_bin = "another-ssh" }
     ];
-  (match (Keeper_sandbox_remote.report_openssh
-            ~scope:Keeper_sandbox_remote.Endpoint_dispatch
-            ~base_path:(base_path ^ "-other") openssh).probe with
+  (match probe ~base_path:(base_path ^ "-other") with
    | Probe_not_asked -> ()
    | _ -> fail "another workspace cannot see this workspace's observation")
 ;;
@@ -2003,8 +2000,7 @@ let test_shared_openssh_dispatches_belong_to_their_keepers () =
   in
   let keeper_a = state "keeper-a" and keeper_b = state "keeper-b" in
   let report keeper_name =
-    Keeper_sandbox_remote.report_openssh
-      ~scope:(Keeper_sandbox_remote.Keeper_dispatch keeper_name) ~base_path openssh
+    Keeper_sandbox_remote.report_openssh ~keeper_name ~base_path openssh
   in
   let expect_status label expected report =
     match report.Keeper_sandbox_remote.last_dispatch with
@@ -2029,10 +2025,7 @@ let test_shared_openssh_dispatches_belong_to_their_keepers () =
   expect_status "keeper A keeps its own result" (Unix.WEXITED 7) (report "keeper-a");
   expect_status "keeper B sees its own result" (Unix.WEXITED 0) (report "keeper-b");
   expect_status "runner A agrees with its projection" (Unix.WEXITED 7)
-    (Keeper_sandbox_remote.report keeper_a);
-  expect_status "endpoint view sees the latest dispatch" (Unix.WEXITED 0)
-    (Keeper_sandbox_remote.report_openssh
-       ~scope:Keeper_sandbox_remote.Endpoint_dispatch ~base_path openssh)
+    (Keeper_sandbox_remote.report keeper_a)
 ;;
 
 (* --- request acceptance frame --- *)

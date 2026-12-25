@@ -335,6 +335,29 @@ let test_oversized_integer_literal_fails_closed () =
     [ "count"; literal; "exact-comparison range" ]
 ;;
 
+(* A field with no bound of its own used to let such a number through, and its
+   handler took it for a field that was left out. *)
+let test_an_integer_the_host_cannot_hold_fails_closed_without_a_bound () =
+  let schema = object_schema [ "occurrence", `Assoc [ "type", `String "integer" ] ] in
+  List.iter
+    (fun (value, keyword) ->
+       let label = "occurrence = " ^ Yojson.Safe.to_string value in
+       let message =
+         expect_out_of_range
+           ~label
+           ~schema
+           ~name:"__constraint_native_integer"
+           ~args:(`Assoc [ "occurrence", value ])
+           ~path:"occurrence"
+           ~keyword:(Tool_input_validation.Numeric_bound keyword)
+       in
+       check_names ~label ~message [ "occurrence" ])
+    [ `Intlit "9223372036854775807", Tool_input_validation.Minimum
+    ; `Float 1e30, Tool_input_validation.Maximum
+    ; `Float (-1e30), Tool_input_validation.Minimum
+    ]
+;;
+
 let title_schema =
   object_schema
     [ ( "title"
@@ -791,6 +814,9 @@ let () =
             test_mixed_int_float_comparison_keeps_integer_precision
         ; Alcotest.test_case "oversized integer literal fails closed" `Quick
             test_oversized_integer_literal_fails_closed
+        ; Alcotest.test_case "an integer the host cannot hold needs no bound to be refused"
+            `Quick
+            test_an_integer_the_host_cannot_hold_fails_closed_without_a_bound
         ; Alcotest.test_case "minLength" `Quick test_min_length_rejects_and_names_the_field
         ; Alcotest.test_case "maxLength" `Quick test_max_length_rejects_and_names_the_field
         ; Alcotest.test_case "length counts characters, not bytes" `Quick

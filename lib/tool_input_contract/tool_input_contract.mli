@@ -118,10 +118,13 @@ val violation_reason : violation -> string
 type argument_contract = Host_tool | Declared_schema | External_export
 (** Host tools own protocol markers and fieldless-call restrictions: a host
     call drops underscore-prefixed keys, and [masc_transition] refuses its
-    retired [to] and [note] aliases. A declared schema (a Lane package's
-    action, binding or output) keeps every other host check and neither of
-    those two rules: an underscore-prefixed member it declares is its own, and
-    a tool name it shares with a host tool brings no host alias. External
+    retired [to] and [note] aliases. The handlers of host tools read an integer
+    as [`Int], so a declared integer leaves the check in that form: [5.0]
+    becomes [5], and a whole number an OCaml [int] cannot hold is out of range.
+    A declared schema (a Lane package's action, binding or output) keeps every
+    other host check and none of those three rules: an underscore-prefixed
+    member it declares is its own, a tool name it shares with a host tool
+    brings no host alias, and its package reads its own numbers. External
     exports own every declared argument name and their open-object schema. *)
 val check_arguments : contract:argument_contract ->
   schema:Yojson.Safe.t -> name:string -> args:Yojson.Safe.t ->

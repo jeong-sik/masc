@@ -1,0 +1,1505 @@
+open Masc_tui_core
+open Masc_tui_keymap
+open Masc_tui_protocol
+open Masc_tui_store
+open Test_store_fixture
+
+let test_p0_actions_settings_safety_and_wired_cmds () =
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
+  let step m ev = Update.step ~now:t0 m (Msg.Key_event ev) in
+  let has_cmd pred cmds = List.exists pred (Cmd.flatten cmds) in
+
+  (* 1. P1-11: Settings [n] NEVER triggers Save; Target_keeper_create edits name; Delete stages Remove_key *)
+  let schema_edit : Wire_config.config_schema =
+    {
+      target = Wire_config.Target_runtime;
+      keeper = None;
+      file_exists = true;
+      file_sha256 = "sha-rt-1";
+      sections =
+        [
+          {
+            id = "gen";
+            category = Wire_config.Cat_general_ui;
+            title = "General";
+            fields =
+              [
+                {
+                  table = "runtime";
+                  key = "default_route";
+                  full_key = "runtime.default_route";
+                  label = "Default Route";
+                  env = None;
+                  description = None;
+                  kind = Wire_config.Field_string;
+                  value = Wire_config.Val_string "sonnet";
+                  default_value = None;
+                  provenance = Wire_config.Prov_global;
+                  value_state = Wire_config.Written_unshipped;
+                  shipped_value = None;
+                  reload_scope = Wire_config.Hot_reload;
+                  secret = false;
+                  writable = true;
+                };
+              ];
+          };
+        ];
+    }
+  in
+  let cfg_dirty =
+    Config_store.empty
+    |> Config_store.set_tab Nav.Settings_general_ui
+    |> Config_store.apply_schema ~observed_at:t0 schema_edit
+    |> Config_store.stage_patch ~full_key:"runtime.default_route"
+         (Wire_config.Set_scalar
+            { table = "runtime"; key = "default_route"; value = "opus" })
+  in
+  let m_set =
+    {
+      m0 with
+      nav = { m0.nav with overlay = Some (Nav.Settings Nav.Settings_general_ui) };
+      config = cfg_dirty;
+    }
+  in
+  let _, cmds_n = step m_set (char_key "n") in
+  let is_any_patch = function
+    | Cmd.Http_post { req = Cmd.Post_config_patch _; _ } -> true
+    | _ -> false
+  in
+  Alcotest.(check bool) "bare [n] in Settings NEVER saves" false
+    (has_cmd is_any_patch cmds_n);
+  let _, cmds_ctrl_s = step m_set (char_key ~ctrl:true "s") in
+  Alcotest.(check bool) "Ctrl+S in Settings triggers dry_run=false save" true
+    (has_cmd
+       (function
+         | Cmd.Http_post
+             { req = Cmd.Post_config_patch { dry_run = false; _ }; _ } ->
+             true
+         | _ -> false)
+       cmds_ctrl_s);
+
+  (* Delete in Settings Inspector toggles Wire_config.Remove_key *)
+  let m_clean_insp =
+    {
+      m_set with
+      config =
+        Config_store.empty
+        |> Config_store.set_tab Nav.Settings_general_ui
+        |> Config_store.apply_schema ~observed_at:t0 schema_edit
+        |> Config_store.set_pane Config_store.Pane_inspector;
+    }
+  in
+  let m_after_del, _ = step m_clean_insp (key Keymap.Input.Delete) in
+  Alcotest.(check bool) "Delete stages Remove_key on writable field" true
+    (match
+       Config_store.String_map.find_opt "runtime.default_route"
+         m_after_del.config.dirty_fields
+     with
+    | Some (Wire_config.Remove_key { table = "runtime"; key = "default_route" }) ->
+        true
+    | _ -> false);
+
+  (* Target_keeper_create: [n] on Tab 4 enters keeper-name edit, typing + Enter calls set_new_keeper_name *)
+  let m_tab4 =
+    {
+      m0 with
+      nav =
+        {
+          m0.nav with
+          overlay = Some (Nav.Settings Nav.Settings_keepers_companies);
+        };
+      config =
+        Config_store.empty
+        |> Config_store.set_tab Nav.Settings_keepers_companies;
+    }
+  in
+  let m_nk0, cmds_nk0 = step m_tab4 (char_key "n") in
+  Alcotest.(check bool) "[n] on Settings tab 4 never saves" false
+    (has_cmd is_any_patch cmds_nk0);
+  Alcotest.(check bool) "[n] on Settings tab 4 fetches Target_keeper_create schema"
+    true
+    (has_cmd
+       (function
+         | Cmd.Http_get
+             { req = Cmd.Get_config_schema Wire_config.Target_keeper_create; _ } ->
+             true
+         | _ -> false)
+       cmds_nk0);
+  Alcotest.(check bool) "[n] on Settings tab 4 enters new_keeper_name edit" true
+    (Config_store.is_editing_new_keeper_name m_nk0.config);
+  let m_nk1 =
+    List.fold_left
+      (fun acc ch -> fst (step acc (char_key (String.make 1 ch))))
+      m_nk0
+      [ 'a'; 'l'; 'p'; 'h'; 'a'; '-'; '2' ]
+  in
+  let m_nk2, _ = step m_nk1 (key Keymap.Input.Enter) in
+  Alcotest.(check string) "new_keeper_name committed via set_new_keeper_name"
+    "alpha-2" m_nk2.config.new_keeper_name;
+  let create_schema =
+    { schema_edit with target = Wire_config.Target_keeper_create }
+  in
+  let cfg_create_ready =
+    m_nk2.config
+    |> Config_store.apply_schema ~observed_at:t0 create_schema
+    |> Config_store.stage_patch ~full_key:"runtime.default_route"
+         (Wire_config.Set_scalar
+            { table = "runtime"; key = "default_route"; value = "opus" })
+  in
+  (match Config_store.build_patch_request ~dry_run:false cfg_create_ready with
+  | Ok req ->
+      Alcotest.(check (option string)) "Target_keeper_create patch carries keeper_name"
+        (Some "alpha-2") req.keeper_name
+  | Error err -> Alcotest.fail ("Expected Target_keeper_create patch Ok: " ^ err));
+
+  (* 2. P0-3 & P0-4: Work Goal/Task/Verification modals & wired Cmds *)
+  let ver1 : Wire_verification.verification_request =
+    {
+      request_id = "ver-100";
+      task_id = "task-100";
+      task_title = "Verify patch";
+      submitted_by = "alpha";
+      created_at_unix = None;
+      completion_contract = [];
+      required_artifacts = [];
+      submitted_evidence = Wire_verification.Submitted [];
+      evidence_projection_error = None;
+      review_observation = None;
+    }
+  in
+  let task1 : Wire_tasks.task =
+    {
+      id = "task-100";
+      title = "Task 100";
+      description = Some "See https://example.com/pr/100";
+      priority = 1;
+      status =
+        Wire_tasks.AwaitingVerification
+          {
+            assignee = "alpha";
+            started_at = "2026-01-01T00:00:00Z";
+            submitted_at = "2026-01-01T01:00:00Z";
+            verification_id = "ver-100";
+          };
+      goal_link = Wire_tasks.Linked "goal-100";
+      created_at = None;
+      updated_at = None;
+      unanswered_rejection = None;
+    }
+  in
+  let goal_confirm : Wire_goals.goal =
+    {
+      id = "goal-100";
+      title = "Ship v2.5";
+      phase = Wire_goals.Awaiting_confirmation;
+      priority = 1;
+      due_date = None;
+      measure = "All checks pass";
+      procedure = "Verify";
+      criterion_revision = Some "rev-7";
+      criterion_verdict = Wire_goals.Criterion_valid;
+      last_review_note = None;
+      last_review_at = None;
+      created_at = None;
+      updated_at = None;
+      linked_task_count = Observed.known ~observed_at:t0 1;
+    }
+  in
+  let goal_exec = { goal_confirm with id = "goal-101"; phase = Wire_goals.Executing } in
+  let ws_id : Wire_common.workspace_identity =
+    {
+      instance_id = Some "inst-9";
+      base_path = "/repo";
+      masc_root = "/repo/.masc";
+      workspace_sha256 = Some "ws-sha";
+    }
+  in
+  let m_work =
+    {
+      m0 with
+      nav = { m0.nav with workspace = Nav.Work };
+      server_identity =
+        {
+          m0.server_identity with
+          workspace = Some ws_id;
+          observer_instance_id = Some "inst-9";
+        };
+      work =
+        Work_store.empty
+        |> Work_store.toggle_verification_view
+        |> Work_store.apply_planning ~observed_at:t0
+             { goals = [ goal_confirm; goal_exec ]; tasks = [ task1 ] }
+        |> Work_store.apply_verifications ~coverage:awaiting_coverage ~observed_at:t0 [ ver1 ];
+    }
+  in
+  (* [n] on Work_pipeline opens direct Goal_upsert_form (measure + procedure); on Work_schedules opens Schedule *)
+  let m_goal_modal, _ = step m_work (char_key "n") in
+  Alcotest.(check bool) "[n] on Work_pipeline opens direct Goal_upsert_form modal" true
+    (Option.equal Nav.equal_overlay m_goal_modal.nav.overlay
+       (Some (Nav.Inline_action (Nav.Goal_upsert_form None)))
+    &&
+    match m_goal_modal.inline_modal with
+    | Some md ->
+        List.exists
+          (fun (f : Model.modal_form_field) ->
+            String.equal f.key "goal_procedure" && f.required)
+          md.fields
+    | None -> false);
+  (* Work_pipeline pane_index=1 reaches Verification hotkeys & dive even when Goals exist *)
+  let m_work_vp = { m_work with nav = { m_work.nav with pane_index = 1 } } in
+  let _, cmds_wp_vapp = step m_work_vp (char_key "a") in
+  Alcotest.(check bool) "Work_pipeline pane 1 [a] approves verification" true
+    (has_cmd
+       (function
+         | Cmd.Http_post
+             {
+               req =
+                 Cmd.Post_verification_verdict
+                   {
+                     verification_id = "ver-100";
+                     verdict = Wire_verification.Verdict_approve;
+                     _;
+                   };
+               _;
+             } ->
+             true
+         | _ -> false)
+       cmds_wp_vapp);
+  let m_wp_vdive, _ = step m_work_vp (key Keymap.Input.Enter) in
+  Alcotest.(check bool) "Work_pipeline pane 1 Enter opens Verification_inspector"
+    true
+    (match Model.active_inspector m_wp_vdive with
+    | Some (Nav.Verification_inspector "ver-100") -> true
+    | _ -> false);
+  let m_sched_tab =
+    {
+      m_work with
+      auth_session = Rbac.admin_session;
+      work = Work_store.set_tab Nav.Work_schedules m_work.work;
+    }
+  in
+  let m_sched_modal, _ = step m_sched_tab (char_key "n") in
+  Alcotest.(check bool) "[n] on Work_schedules opens Schedule_form" true
+    (Option.equal Nav.equal_overlay m_sched_modal.nav.overlay
+       (Some (Nav.Inline_action Nav.Schedule_form)));
+
+  (* Verification_inspector: [a] approve, [x] -> Verification_reject modal -> submit, [Space] JSON *)
+  let m_vdive =
+    {
+      m_work with
+      nav = { m_work.nav with inspector = Some (Nav.Verification_inspector "ver-100") };
+    }
+  in
+  let _, cmds_vapp = step m_vdive (char_key "a") in
+  Alcotest.(check bool) "Verification_inspector [a] emits Verdict_approve" true
+    (has_cmd
+       (function
+         | Cmd.Http_post
+             {
+               req =
+                 Cmd.Post_verification_verdict
+                   {
+                     verification_id = "ver-100";
+                     verdict = Wire_verification.Verdict_approve;
+                     _;
+                   };
+               _;
+             } ->
+             true
+         | _ -> false)
+       cmds_vapp);
+  let m_vrej, _ = step m_vdive (char_key "x") in
+  Alcotest.(check bool) "Verification_inspector [x] opens Verification_reject modal" true
+    (Option.equal Nav.equal_overlay m_vrej.nav.overlay
+       (Some (Nav.Inline_action (Nav.Verification_reject "ver-100"))));
+  let m_vrej_typed, _ = step m_vrej (char_key "b") in
+  let m_vrej_done, cmds_vrej = step m_vrej_typed (key Keymap.Input.Enter) in
+  Alcotest.(check bool) "Verification_reject submit emits Verdict_reject" true
+    (has_cmd
+       (function
+         | Cmd.Http_post
+             {
+               req =
+                 Cmd.Post_verification_verdict
+                   {
+                     verification_id = "ver-100";
+                     verdict = Wire_verification.Verdict_reject _;
+                     _;
+                   };
+               _;
+             } ->
+             true
+         | _ -> false)
+       cmds_vrej);
+  Alcotest.(check bool) "Verification_reject closes modal cleanly on submit (no hang)"
+    true
+    (Option.is_none m_vrej_done.inline_modal
+     && Option.is_none m_vrej_done.nav.overlay);
+  let valid_hash64 =
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  in
+  let m_hov_no_hh, _ = step m_vdive (char_key "h") in
+  Alcotest.(check bool)
+    "Verification_inspector [h] warns instead of opening empty modal when no harness verdict"
+    true
+    (Option.is_none m_hov_no_hh.nav.overlay && Option.is_some m_hov_no_hh.toast);
+  let hh_snap_for_task : Wire_verification.harness_health =
+    {
+      generated_at = 1795254000.0;
+      scope_note = "last 7d";
+      evaluator_status = "healthy";
+      fallback_ratio = Some 0.0;
+      last_signal_at = Some 1795253900.0;
+      calibration =
+        {
+          total_verdicts = 1;
+          approve_count = 1;
+          reject_count = 0;
+          labeled_count = 1;
+          false_positive_count = 0;
+          false_negative_count = 0;
+          agreement_rate = Some 1.0;
+          fallback_count = 0;
+          distinct_runtime_count = 1;
+          verdicts_with_generator_runtime = 1;
+          distinct_runtime_rate = Some 1.0;
+          recent_fallback_reasons = [];
+          unreadable_record_count = 0;
+        };
+      recent_verdicts =
+        [
+          {
+            timestamp = 1700000000.0;
+            task_id = "task-100";
+            task_title = "Task 100";
+            agent_name = "alpha";
+            gate = "completion";
+            decision = Wire_verification.Harness_approve;
+            reason = "";
+            evaluator_runtime = "glm";
+            fallback_reason = None;
+            notes_hash = valid_hash64;
+          };
+        ];
+      unreadable_verdicts_count = 0;
+    }
+  in
+  let m_vdive_hh =
+    {
+      m_vdive with
+      work = Work_store.apply_harness_health ~observed_at:t0 hh_snap_for_task m_vdive.work;
+    }
+  in
+  let m_hov, _ = step m_vdive_hh (char_key "h") in
+  Alcotest.(check bool)
+    "Verification_inspector [h] auto-seeds linked 64-hex notes_hash and focuses reason"
+    true
+    (Option.equal Nav.equal_overlay m_hov.nav.overlay
+       (Some (Nav.Inline_action (Nav.Harness_overrule valid_hash64)))
+     &&
+     match m_hov.inline_modal with
+     | Some md -> md.active_field = 1
+     | None -> false);
+  let m_hov_typed, _ = step m_hov (char_key "r") in
+  let _, cmds_hov = step m_hov_typed (key Keymap.Input.Enter) in
+  Alcotest.(check bool) "Harness_overrule submit emits Post_harness_overrule" true
+    (has_cmd
+       (function
+         | Cmd.Http_post
+             {
+               req =
+                 Cmd.Post_harness_overrule
+                   {
+                     notes_hash;
+                     verdict = `Approve;
+                     reason = "r";
+                   };
+               _;
+             }
+           when String.equal notes_hash valid_hash64 ->
+             true
+         | _ -> false)
+       cmds_hov);
+  let m_vjson, _ = step m_vdive (char_key " ") in
+  Alcotest.(check bool) "Work_dive [Space] toggles show_raw_json" true
+    m_vjson.infra.show_raw_json;
+
+  (* Zoomed Work > Tasks [x] -> Task_cancel modal -> submit *)
+  let m_tdive, _ = Nav_jump.jump_to_task ~zoomed:true m_work "task-100" in
+  let m_tc, _ = step m_tdive (char_key "x") in
+  Alcotest.(check bool) "Zoomed Work > Tasks [x] opens Task_cancel modal" true
+    (Option.equal Nav.equal_overlay m_tc.nav.overlay
+       (Some (Nav.Inline_action (Nav.Task_cancel "task-100"))));
+  let _, cmds_tc = step m_tc (key Keymap.Input.Enter) in
+  Alcotest.(check bool) "Task_cancel submit emits Post_task_cancel" true
+    (has_cmd
+       (function
+         | Cmd.Http_post
+             { req = Cmd.Post_task_cancel { task_id = "task-100"; _ }; _ } ->
+             true
+         | _ -> false)
+       cmds_tc);
+  (* What goes on the wire: the cancel and Goal routes refuse a body that does
+     not name the workspace [/health] reported. *)
+  let posted_requests cmds =
+    List.filter_map
+      (function
+        | Cmd.Http_post { req; _ } -> Some req
+        | Cmd.Batch _ | Cmd.Http_get _ | Cmd.Http_put _ | Cmd.Http_delete _
+        | Cmd.Http_post_stream _ | Cmd.Sync_streams _
+        | Cmd.Open_keeper_gift_windows _
+        | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _ | Cmd.Voice_cmd _
+        | Cmd.Copy_clipboard _ | Cmd.Render_memory_diagram _
+        | Cmd.Cancel_memory_diagram | Cmd.Hang_up_models | Cmd.Fetch_artifact_and_copy _
+        | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
+        | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _ | Cmd.Start_local_server
+        | Cmd.Restart_tui | Cmd.Quit _ ->
+            None)
+      (Cmd.flatten cmds)
+  in
+  let posted_bodies cmds =
+    List.map Cmd.post_request_body (posted_requests cmds)
+  in
+  let posted_field key cmds =
+    List.map
+      (fun body -> Yojson.Safe.to_string (Yojson.Safe.Util.member key body))
+      (posted_bodies cmds)
+  in
+  let health_workspace_json =
+    Yojson.Safe.to_string
+      (`Assoc
+         [
+           ("base_path", `String ws_id.base_path);
+           ("masc_root", `String ws_id.masc_root);
+         ])
+  in
+  Alcotest.(check (list string))
+    "Task_cancel body names the workspace /health reported"
+    [ health_workspace_json ]
+    (posted_field "expected_workspace" cmds_tc);
+  let without_workspace (m : Model.t) =
+    { m with server_identity = { m.server_identity with workspace = None } }
+  in
+  let m_tc_unknown, cmds_tc_unknown =
+    step (without_workspace m_tc) (key Keymap.Input.Enter)
+  in
+  Alcotest.(check int) "Task_cancel posts nothing before /health names the workspace"
+    0
+    (List.length (posted_bodies cmds_tc_unknown));
+  Alcotest.(check bool) "Task_cancel keeps its modal open with an error" true
+    (match m_tc_unknown.inline_modal with
+    | Some md -> Option.is_some md.error
+    | None -> false);
+
+  (* Schedule form -> the masc_schedule_create fields: a Keeper wake, one
+     delay as its due input, and the repeat it reads. *)
+  let fill_modal values (m : Model.t) =
+    match m.inline_modal with
+    | None -> Alcotest.fail "expected an open modal"
+    | Some md ->
+        let fields =
+          List.map
+            (fun (f : Model.modal_form_field) ->
+              match List.assoc_opt f.key values with
+              | Some value -> { f with value }
+              | None -> f)
+            md.fields
+        in
+        { m with inline_modal = Some { md with fields } }
+  in
+  let _, cmds_sched =
+    step
+      (fill_modal
+         [
+           ("keeper", "alpha");
+           ("first_run_in", "10m");
+           ("prompt", "Check the queue");
+         ]
+         m_sched_modal)
+      (key Keymap.Input.Enter)
+  in
+  Alcotest.(check bool) "Schedule form posts keeper_name, message, delay and repeat"
+    true
+    (has_cmd
+       (function
+         | Cmd.Http_post
+             {
+               req =
+                 Cmd.Post_schedule_create
+                   {
+                     keeper_name = "alpha";
+                     message = "Check the queue";
+                     first_due_in_sec = 600;
+                     repeat = Wire_schedules.Repeat_every { interval_sec = 3600 };
+                   };
+               _;
+             } ->
+             true
+         | _ -> false)
+       cmds_sched);
+  let m_sched_bad, cmds_sched_bad =
+    step
+      (fill_modal
+         [
+           ("keeper", "alpha");
+           ("recurrence", "hourly");
+           ("first_run_in", "10m");
+           ("prompt", "Check the queue");
+         ]
+         m_sched_modal)
+      (key Keymap.Input.Enter)
+  in
+  Alcotest.(check int) "Schedule form posts nothing for a repeat it cannot read" 0
+    (List.length (posted_bodies cmds_sched_bad));
+  Alcotest.(check bool) "Schedule form stays open with an error" true
+    (match m_sched_bad.inline_modal with
+    | Some md -> Option.is_some md.error
+    | None -> false);
+
+  (* Connector form -> the bind route's only inputs: the connector as the
+     [name] query parameter, and channel_id and keeper_name in the body. *)
+  let m_conn_modal, _ = Nav_forms.open_inline_modal m_work Nav.Connector_form in
+  let _, cmds_conn =
+    step
+      (fill_modal
+         [ ("connector", "discord"); ("channel", "1234"); ("keeper", "alpha") ]
+         m_conn_modal)
+      (key Keymap.Input.Enter)
+  in
+  Alcotest.(check (list string)) "Connector form names the connector in the query"
+    [ "/api/v1/gate/connector/bind?name=discord" ]
+    (List.map Cmd.post_request_path (posted_requests cmds_conn));
+  Alcotest.(check (list string)) "Connector form posts channel_id and keeper_name"
+    [ {|{"channel_id":"1234","keeper_name":"alpha"}|} ]
+    (List.map Yojson.Safe.to_string (posted_bodies cmds_conn));
+
+  (* A Discord server and a stance go out as target_kind, target_id, trigger
+     and unmentioned; a kind or setting the form cannot read posts nothing. *)
+  let bind_form fields = fill_modal fields m_conn_modal in
+  let _, cmds_server =
+    step
+      (bind_form
+         [
+           ("connector", "discord");
+           ("channel", "5544");
+           ("keeper", "alpha");
+           ("kind", "Server");
+           ("trigger", "all");
+           ("unmentioned", "ignore");
+         ])
+      (key Keymap.Input.Enter)
+  in
+  Alcotest.(check (list string)) "Connector form posts a server row with its stance"
+    [
+      {|{"target_kind":"server","target_id":"5544","keeper_name":"alpha","trigger":"all","unmentioned":"ignore"}|};
+    ]
+    (List.map Yojson.Safe.to_string (posted_bodies cmds_server));
+  let _, cmds_channel_stance =
+    step
+      (bind_form
+         [
+           ("connector", "discord");
+           ("channel", "1234");
+           ("keeper", "alpha");
+           ("unmentioned", "wake");
+         ])
+      (key Keymap.Input.Enter)
+  in
+  Alcotest.(check (list string))
+    "Connector form names a channel's kind once it carries a stance"
+    [
+      {|{"target_kind":"channel","target_id":"1234","keeper_name":"alpha","unmentioned":"wake"}|};
+    ]
+    (List.map Yojson.Safe.to_string (posted_bodies cmds_channel_stance));
+  List.iter
+    (fun (label, fields) ->
+      let m_bad, cmds_bad =
+        step
+          (bind_form
+             ([ ("connector", "discord"); ("channel", "5544"); ("keeper", "alpha") ]
+             @ fields))
+          (key Keymap.Input.Enter)
+      in
+      Alcotest.(check int) (label ^ " posts nothing") 0
+        (List.length (posted_bodies cmds_bad));
+      Alcotest.(check bool) (label ^ " keeps the form open with an error") true
+        (match m_bad.inline_modal with
+        | Some md -> Option.is_some md.error
+        | None -> false))
+    [
+      ("Connector form with kind guild", [ ("kind", "guild") ]);
+      ("Connector form with unmentioned shout", [ ("unmentioned", "shout") ]);
+    ];
+
+  (* Zoomed Work > Goals: Awaiting_confirmation [a] NEVER fabricates proof — opens explicit server-proof modal *)
+  let m_gdive_conf, _ = Nav_jump.jump_to_goal ~zoomed:true m_work "goal-100" in
+  let m_gconf_mod, cmds_gconf0 = step m_gdive_conf (char_key "a") in
+  Alcotest.(check bool) "Zoomed Goal [a] never fires fabricated Post_goal_confirmation directly"
+    false
+    (has_cmd
+       (function
+         | Cmd.Http_post { req = Cmd.Post_goal_confirmation _; _ } -> true
+         | _ -> false)
+       cmds_gconf0);
+  Alcotest.(check bool) "Zoomed Goal [a] opens explicit proof modal with empty server-issued fields"
+    true
+    (match m_gconf_mod.inline_modal with
+    | Some md ->
+        String.equal (Modal_form.modal_field_value ~key:"confirm_request_id" md) ""
+        && String.equal
+             (Modal_form.modal_field_value ~key:"confirm_verification_run_id" md)
+             ""
+        && String.equal (Modal_form.modal_field_value ~key:"confirm_operator_id" md) ""
+    | None -> false);
+  (* Empty proof submit is rejected without POST *)
+  let m_gconf_err, cmds_gconf_empty = step m_gconf_mod (key Keymap.Input.Enter) in
+  Alcotest.(check int) "empty proof modal emits 0 cmds" 0
+    (List.length (Cmd.flatten cmds_gconf_empty));
+  Alcotest.(check bool) "empty proof modal sets validation error" true
+    (match m_gconf_err.inline_modal with
+    | Some { error = Some _; _ } -> true
+    | _ -> false);
+  (* Operator supplies genuine server-issued proof fields -> submits & closes modal *)
+  let m_gconf_filled =
+    match m_gconf_mod.inline_modal with
+    | None -> Alcotest.fail "expected proof modal"
+    | Some md ->
+        let fields =
+          List.map
+            (fun (f : Model.modal_form_field) ->
+              match f.key with
+              | "confirm_request_id" -> { f with value = "srv-req-42" }
+              | "confirm_verification_run_id" -> { f with value = "srv-run-99" }
+              | "confirm_operator_id" -> { f with value = "op-admin" }
+              | _ -> f)
+            md.fields
+        in
+        { m_gconf_mod with inline_modal = Some { md with fields } }
+  in
+  let m_gconf_done, cmds_gconf = step m_gconf_filled (key Keymap.Input.Enter) in
+  Alcotest.(check bool) "Goal confirmation modal with operator proof emits Post_goal_confirmation"
+    true
+    (has_cmd
+       (function
+         | Cmd.Http_post
+             {
+               req =
+                 Cmd.Post_goal_confirmation
+                   {
+                     goal_id = "goal-100";
+                     criterion_revision = "rev-7";
+                     request_id = "srv-req-42";
+                     verification_run_id = "srv-run-99";
+                     expected_operator_id = "op-admin";
+                     expected_runtime_instance_id = "inst-9";
+                     _;
+                   };
+               _;
+             } ->
+             true
+         | _ -> false)
+       cmds_gconf);
+  Alcotest.(check bool) "Goal confirmation modal closes on submit" true
+    (Option.is_none m_gconf_done.inline_modal
+     && Option.is_none m_gconf_done.nav.overlay);
+  (* Opening the modal fetches the server-issued proof instead of asking the
+     operator to type it. *)
+  Alcotest.(check bool) "Goal confirmation open emits Get_goal_confirmation fetch"
+    true
+    (has_cmd
+       (function
+         | Cmd.Http_get { req = Cmd.Get_goal_confirmation { goal_id = "goal-100" }; _ } ->
+             true
+         | _ -> false)
+       cmds_gconf0);
+  let proof_ok : Wire_goals.goal_confirmation_proof =
+    {
+      goal_id = "goal-100";
+      criterion_revision = "rev-7";
+      request_id = Some "srv-req-42";
+      verification_run_id = Some "srv-run-99";
+      inspection_operator_id = "op-admin";
+      state = Wire_goals.Proof_proven;
+    }
+  in
+  let m_gconf_prefilled, _ =
+    Update.step ~now:t2 m_gconf_mod
+      (Msg.Http_reply
+         {
+           epoch = m_gconf_mod.epoch;
+           reply =
+             Msg.Reply_goal_confirmation { goal_id = "goal-100"; result = Ok proof_ok };
+         })
+  in
+  Alcotest.(check bool) "confirmation reply prefills server proof fields" true
+    (match m_gconf_prefilled.inline_modal with
+    | Some md ->
+        String.equal (Modal_form.modal_field_value ~key:"confirm_request_id" md) "srv-req-42"
+        && String.equal
+             (Modal_form.modal_field_value ~key:"confirm_verification_run_id" md)
+             "srv-run-99"
+        && String.equal (Modal_form.modal_field_value ~key:"confirm_operator_id" md) "op-admin"
+        && String.equal
+             (Modal_form.modal_field_value ~key:"confirm_criterion_revision" md)
+             "rev-7"
+    | None -> false);
+  (* A reply for a different goal must not clobber the open modal. *)
+  let m_gconf_other, _ =
+    Update.step ~now:t2 m_gconf_mod
+      (Msg.Http_reply
+         {
+           epoch = m_gconf_mod.epoch;
+           reply =
+             Msg.Reply_goal_confirmation
+               { goal_id = "goal-999"; result = Ok { proof_ok with goal_id = "goal-999" } };
+         })
+  in
+  Alcotest.(check bool) "confirmation reply for other goal leaves modal untouched" true
+    (match m_gconf_other.inline_modal with
+    | Some md ->
+        String.equal (Modal_form.modal_field_value ~key:"confirm_request_id" md) ""
+    | None -> false);
+  (* A proof payload naming another goal than requested must be ignored. *)
+  let m_gconf_mismatch, _ =
+    Update.step ~now:t2 m_gconf_mod
+      (Msg.Http_reply
+         {
+           epoch = m_gconf_mod.epoch;
+           reply =
+             Msg.Reply_goal_confirmation
+               {
+                 goal_id = "goal-100";
+                 result = Ok { proof_ok with goal_id = "goal-999" };
+               };
+         })
+  in
+  Alcotest.(check bool) "proof payload with mismatched goal_id leaves modal untouched"
+    true
+    (match m_gconf_mismatch.inline_modal with
+    | Some md ->
+        String.equal (Modal_form.modal_field_value ~key:"confirm_request_id" md) ""
+    | None -> false);
+  (* Prefilled proof submits with Enter, no typing. *)
+  let _, cmds_gconf_auto = step m_gconf_prefilled (key Keymap.Input.Enter) in
+  Alcotest.(check bool) "prefilled confirmation submits with Enter" true
+    (has_cmd
+       (function
+         | Cmd.Http_post
+             {
+               req =
+                 Cmd.Post_goal_confirmation
+                   {
+                     goal_id = "goal-100";
+                     request_id = "srv-req-42";
+                     verification_run_id = "srv-run-99";
+                     expected_operator_id = "op-admin";
+                     _;
+                   };
+               _;
+             } -> true
+         | _ -> false)
+       cmds_gconf_auto);
+  let m_gdive_exec, _ = Nav_jump.jump_to_goal ~zoomed:true m_work "goal-101" in
+  let _, cmds_greq = step m_gdive_exec (char_key "a") in
+  Alcotest.(check bool) "Zoomed Goal Executing [a] emits Request_complete" true
+    (has_cmd
+       (function
+         | Cmd.Http_post
+             {
+               req =
+                 Cmd.Post_goal_transition
+                   { goal_id = "goal-101"; action = Wire_goals.Request_complete; _ };
+               _;
+             } ->
+             true
+         | _ -> false)
+       cmds_greq);
+  Alcotest.(check (list string))
+    "Goal transition body names the workspace /health reported"
+    [ health_workspace_json ]
+    (posted_field "expected_workspace" cmds_greq);
+  let _, cmds_greq_unknown = step (without_workspace m_gdive_exec) (char_key "a") in
+  Alcotest.(check int)
+    "Goal transition posts nothing before /health names the workspace" 0
+    (List.length (posted_bodies cmds_greq_unknown));
+  let _, cmds_gpause = step m_gdive_exec (char_key "x") in
+  Alcotest.(check bool) "Zoomed Goal Executing [x] emits Pause" true
+    (has_cmd
+       (function
+         | Cmd.Http_post
+             {
+               req =
+                 Cmd.Post_goal_transition
+                   { goal_id = "goal-101"; action = Wire_goals.Pause; _ };
+               _;
+             } ->
+             true
+         | _ -> false)
+       cmds_gpause);
+
+  (* 3. Knowledge: Memory [a] -> Post_memory_act, Wiki [e]/[Ctrl+E] -> Put_wiki_page / Edit_wiki_page *)
+  let m_kmem =
+    {
+      m0 with
+      nav = { m0.nav with workspace = Nav.Knowledge };
+      knowledge =
+        Knowledge_state.empty
+        |> Knowledge_store.set_tab Nav.Knowledge_memory
+        |> Knowledge_memory_store.set_memory_diff_keeper (Some "alpha");
+    }
+  in
+  let _, cmds_mact = step m_kmem (char_key "a") in
+  Alcotest.(check bool) "Knowledge/Memory [a] emits Post_memory_act" true
+    (has_cmd
+       (function
+         | Cmd.Http_post
+             {
+               req =
+                 Cmd.Post_memory_act
+                   { keeper = "alpha"; act = Wire_world_memory.Act_resume };
+               _;
+             } ->
+             true
+         | _ -> false)
+       cmds_mact);
+  let wiki_page : Wire_wiki.wiki_page_detail =
+    {
+      page = "guide";
+      slug = "guide";
+      file = "guide.md";
+      frontmatter =
+        {
+          title = "Guide";
+          summary = "Summary";
+          source = Wire_wiki.Source_observation;
+          author = "alpha";
+          created = "2026-11-20";
+          updated = "2026-11-22";
+          revision = 3;
+          tags = [ "ops" ];
+        };
+      sha256 = "sha-w3";
+      body_markdown = "# Guide\nBody text";
+      outgoing_links = [];
+      embeds = [];
+      backlinks = [];
+      lint_findings = [];
+    }
+  in
+  let m_wiki =
+    let summary : Wire_wiki.wiki_page_summary =
+      {
+        slug = wiki_page.slug;
+        file = wiki_page.file;
+        title = wiki_page.frontmatter.title;
+        summary = "Operator guide";
+        source = wiki_page.frontmatter.source;
+        author = wiki_page.frontmatter.author;
+        created = wiki_page.frontmatter.created;
+        updated = wiki_page.frontmatter.updated;
+        revision = wiki_page.frontmatter.revision;
+        tags = wiki_page.frontmatter.tags;
+        backlink_count = 0;
+        outgoing_link_count = 0;
+        sources_count = 0;
+        hearsay_count = 0;
+        sha256 = wiki_page.sha256;
+      }
+    in
+    let idx : Wire_wiki.wiki_index =
+      {
+        pages_total = 1;
+        pages = [ summary ];
+        lint =
+          {
+            counts =
+              {
+                broken_link = 0;
+                unsupported_link = 0;
+                broken_media_embed = 0;
+                broken_wiki_embed = 0;
+                broken_artifact_embed = 0;
+                invalid_embed = 0;
+                unsupported_embed = 0;
+                orphan = 0;
+                orphan_unconfirmed = 0;
+                missing_sources = 0;
+                hearsay_only = 0;
+                unreadable_page = 0;
+                revision_log_gap = 0;
+                revision_log_hole = 0;
+                duplicate_title_candidates = 0;
+              };
+            orphans = [];
+            duplicate_title_candidates = [];
+          };
+      }
+    in
+    {
+      m0 with
+      nav = { m0.nav with workspace = Nav.Knowledge; zoomed = true };
+      knowledge =
+        Knowledge_state.empty
+        |> Knowledge_store.set_tab Nav.Knowledge_wiki
+        |> Knowledge_documents_store.apply_wiki_index ~observed_at:t0 idx
+        |> Knowledge_documents_store.set_wiki_page ~slug:wiki_page.slug
+             (Observed.known ~observed_at:t0 wiki_page);
+    }
+  in
+  let m_wedit, _ = step m_wiki (char_key "e") in
+  let m_wedit_done, cmds_wput = step m_wedit (key Keymap.Input.Enter) in
+  Alcotest.(check bool) "Wiki [e] inline modal submit emits Put_wiki_page" true
+    (has_cmd
+       (function
+         | Cmd.Http_put
+             {
+               req =
+                 Cmd.Put_wiki_page
+                   { page = "guide"; request = { expected_revision = Some 3; _ } };
+               _;
+             } ->
+             true
+         | _ -> false)
+       cmds_wput);
+  Alcotest.(check bool) "Wiki [e] modal closes on submit (no hang)" true
+    (Option.is_none m_wedit_done.inline_modal
+     && Option.is_none m_wedit_done.nav.overlay);
+  (* The PUT answer names the revision written but no page, so the stored
+     page is stale and the Wiki dive reads it again. *)
+  let saved : Wire_wiki.wiki_put_result =
+    { action = Wire_wiki.Wiki_page_updated; revision = 4; warnings = [] }
+  in
+  let m_wsaved, cmds_wsaved =
+    Update.step ~now:t1 m_wedit_done
+      (Msg.Http_reply
+         {
+           epoch = m_wedit_done.epoch;
+           reply = Msg.Reply_wiki_put { page = "guide"; result = Ok saved };
+         })
+  in
+  Alcotest.(check bool) "a saved wiki page is stale until it is read again" true
+    (Observed.is_stale
+       (Knowledge_documents_store.wiki_page_for ~slug:"guide" m_wsaved.knowledge));
+  Alcotest.(check bool) "the Wiki dive reads the saved page again" true
+    (has_cmd
+       (function
+         | Cmd.Http_get { req = Cmd.Get_wiki_page { page = "guide" }; _ } -> true
+         | _ -> false)
+       cmds_wsaved);
+  (* Until that read lands the slot holds revision 3, so [e] waits for the
+     page instead of opening a form on the text the save replaced, remembers
+     the pending edit intent, and opens the modal automatically once rev 4
+     arrives while still viewing the page (Issue #54490). *)
+  let m_wagain, cmds_wagain = step m_wsaved (char_key "e") in
+  Alcotest.(check bool) "[e] right after a save opens no form yet" true
+    (Option.is_none m_wagain.inline_modal);
+  Alcotest.(check (option string)) "[e] right after a save remembers pending slug"
+    (Some "guide") m_wagain.knowledge.pending_wiki_edit_slug;
+  Alcotest.(check bool) "[e] right after a save asks for the page" true
+    (has_cmd
+       (function
+         | Cmd.Http_get { req = Cmd.Get_wiki_page { page = "guide" }; _ } -> true
+         | _ -> false)
+       cmds_wagain);
+  let page_r4 =
+    {
+      wiki_page with
+      frontmatter = { wiki_page.frontmatter with revision = 4 };
+      sha256 = "sha-w4";
+      body_markdown = "# Guide\n\nRevision 4 body.";
+    }
+  in
+  let m_wauto, _ =
+    Update.step ~now:t1 m_wagain
+      (Msg.Http_reply
+         {
+           epoch = m_wagain.epoch;
+           reply =
+             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok page_r4 };
+         })
+  in
+  Alcotest.(check (option string)) "pending wiki edit slug cleared on auto-open"
+    None m_wauto.knowledge.pending_wiki_edit_slug;
+  (match m_wauto.inline_modal, m_wauto.knowledge.wiki_edit_base with
+  | Some modal, Some base ->
+      Alcotest.(check int) "auto-opened modal uses fresh revision 4" 4
+        base.revision;
+      Alcotest.(check string) "auto-opened modal body uses fresh page"
+        "# Guide\n\nRevision 4 body."
+        (Modal_form.modal_field_value ~key:"wiki_body" modal)
+  | _ -> Alcotest.fail "expected edit modal to auto-open on Reply_wiki_page");
+  (* Navigating away before the reply arrives clears pending without hijacking. *)
+  let m_waway =
+    { m_wagain with nav = { m_wagain.nav with workspace = Nav.Pulse; inspector = None } }
+  in
+  let m_waway_replied, _ =
+    Update.step ~now:t1 m_waway
+      (Msg.Http_reply
+         {
+           epoch = m_waway.epoch;
+           reply =
+             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok page_r4 };
+         })
+  in
+  Alcotest.(check bool) "navigating away suppresses auto-open" true
+    (Option.is_none m_waway_replied.inline_modal
+     && Option.is_none m_waway_replied.knowledge.pending_wiki_edit_slug);
+  (* Fetch error clears pending so a later background reply does not pop open. *)
+  let m_werr, _ =
+    Update.step ~now:t1 m_wagain
+      (Msg.Http_reply
+         {
+           epoch = m_wagain.epoch;
+           reply =
+             Msg.Reply_wiki_page
+               {
+                 page = "guide";
+                 result =
+                   Error
+                     (Msg.Http_error
+                        { status = 503; body = "unavailable"; api_error = None });
+               };
+         })
+  in
+  Alcotest.(check (option string)) "fetch error clears pending wiki edit slug"
+    None m_werr.knowledge.pending_wiki_edit_slug;
+  let m_werr_later, _ =
+    Update.step ~now:t1 m_werr
+      (Msg.Http_reply
+         {
+           epoch = m_werr.epoch;
+           reply =
+             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok page_r4 };
+         })
+  in
+  Alcotest.(check bool) "reply after fetch error does not surprise-open modal"
+    true (Option.is_none m_werr_later.inline_modal);
+  (* Wiki tab (not dive) also auto-opens on first load when [e] is pressed. *)
+  let wiki_summary : Wire_wiki.wiki_page_summary =
+    {
+      slug = "guide";
+      file = "guide.md";
+      title = "Guide";
+      summary = "Operator guide";
+      source = Wire_wiki.Source_observation;
+      author = "operator";
+      created = "2026-11-24T00:00:00Z";
+      updated = "2026-11-24T00:00:00Z";
+      revision = 4;
+      tags = [ "ops" ];
+      backlink_count = 0;
+      outgoing_link_count = 0;
+      sources_count = 0;
+      hearsay_count = 0;
+      sha256 = "sha-w4";
+    }
+  in
+  let wiki_idx : Wire_wiki.wiki_index =
+    {
+      pages_total = 1;
+      pages = [ wiki_summary ];
+      lint =
+        {
+          counts =
+            {
+              broken_link = 0;
+              unsupported_link = 0;
+              broken_media_embed = 0;
+              broken_wiki_embed = 0;
+              broken_artifact_embed = 0;
+              invalid_embed = 0;
+              unsupported_embed = 0;
+              orphan = 0;
+              orphan_unconfirmed = 0;
+              missing_sources = 0;
+              hearsay_only = 0;
+              unreadable_page = 0;
+              revision_log_gap = 0;
+              revision_log_hole = 0;
+              duplicate_title_candidates = 0;
+            };
+          orphans = [];
+          duplicate_title_candidates = [];
+        };
+    }
+  in
+  let m_wtab =
+    {
+      m_wiki with
+      nav = { m_wiki.nav with workspace = Nav.Knowledge; inspector = None };
+      knowledge =
+        Knowledge_state.empty
+        |> Knowledge_store.set_tab Nav.Knowledge_wiki
+        |> Knowledge_documents_store.apply_wiki_index ~observed_at:t1 wiki_idx;
+    }
+  in
+  let m_wtab_req, cmds_wtab_req = step m_wtab (char_key "e") in
+  Alcotest.(check (option string)) "Wiki tab [e] before load records pending slug"
+    (Some "guide") m_wtab_req.knowledge.pending_wiki_edit_slug;
+  Alcotest.(check bool) "Wiki tab [e] before load requests page" true
+    (has_cmd
+       (function
+         | Cmd.Http_get { req = Cmd.Get_wiki_page { page = "guide" }; _ } -> true
+         | _ -> false)
+       cmds_wtab_req);
+  let m_wtab_open, _ =
+    Update.step ~now:t1 m_wtab_req
+      (Msg.Http_reply
+         {
+           epoch = m_wtab_req.epoch;
+           reply =
+             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok page_r4 };
+         })
+  in
+  Alcotest.(check bool) "Wiki tab auto-opens edit modal on Reply_wiki_page" true
+    (Option.is_some m_wtab_open.inline_modal
+     && Option.is_none m_wtab_open.knowledge.pending_wiki_edit_slug);
+  (* Opening an overlay before Reply_wiki_page arrives suppresses auto-open. *)
+  let m_wtab_help =
+    { m_wtab_req with nav = { m_wtab_req.nav with overlay = Some Nav.Help } }
+  in
+  let m_wtab_help_replied, _ =
+    Update.step ~now:t1 m_wtab_help
+      (Msg.Http_reply
+         {
+           epoch = m_wtab_help.epoch;
+           reply =
+             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok page_r4 };
+         })
+  in
+  Alcotest.(check bool) "active overlay suppresses wiki edit auto-open" true
+    (Option.is_none m_wtab_help_replied.inline_modal
+     && Option.equal Nav.equal_overlay m_wtab_help_replied.nav.overlay
+          (Some Nav.Help)
+     && Option.is_none m_wtab_help_replied.knowledge.pending_wiki_edit_slug);
+  (* P2 #1a: Esc on zoomed Knowledge_wiki clears pending edit slug before unzooming. *)
+  let m_zoom_esc, _ = step m_wagain (key Keymap.Input.Escape) in
+  Alcotest.(check (option string)) "Esc on zoomed Knowledge_wiki clears pending slug"
+    None m_zoom_esc.knowledge.pending_wiki_edit_slug;
+  (* P2 #1b: Esc on Knowledge_wiki tab cancels pending edit intent. *)
+  let m_tab_esc, _ = step m_wtab_req (key Keymap.Input.Escape) in
+  Alcotest.(check (option string)) "Esc on Wiki tab cancels pending slug"
+    None m_tab_esc.knowledge.pending_wiki_edit_slug;
+  (* P2 #2: Moving focus to sidebar, filter bar, or composer suppresses auto-open. *)
+  let m_tab_sidebar =
+    {
+      m_wtab_req with
+      nav = { m_wtab_req.nav with sidebar_focused = true; sidebar_open = Some true };
+    }
+  in
+  let m_tab_sidebar_replied, _ =
+    Update.step ~now:t1 m_tab_sidebar
+      (Msg.Http_reply
+         {
+           epoch = m_tab_sidebar.epoch;
+           reply =
+             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok page_r4 };
+         })
+  in
+  Alcotest.(check bool) "sidebar focus suppresses wiki edit auto-open" true
+    (Option.is_none m_tab_sidebar_replied.inline_modal
+     && Option.is_none m_tab_sidebar_replied.knowledge.pending_wiki_edit_slug);
+  let m_tab_filter =
+    { m_wtab_req with nav = { m_wtab_req.nav with filter_focused = true } }
+  in
+  let m_tab_filter_replied, _ =
+    Update.step ~now:t1 m_tab_filter
+      (Msg.Http_reply
+         {
+           epoch = m_tab_filter.epoch;
+           reply =
+             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok page_r4 };
+         })
+  in
+  Alcotest.(check bool) "filter focus suppresses wiki edit auto-open" true
+    (Option.is_none m_tab_filter_replied.inline_modal
+     && Option.is_none m_tab_filter_replied.knowledge.pending_wiki_edit_slug);
+  let m_tab_composer =
+    { m_wtab_req with drafts = Drafts.set_focus true m_wtab_req.drafts }
+  in
+  let m_tab_composer_replied, _ =
+    Update.step ~now:t1 m_tab_composer
+      (Msg.Http_reply
+         {
+           epoch = m_tab_composer.epoch;
+           reply =
+             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok page_r4 };
+         })
+  in
+  Alcotest.(check bool) "composer focus suppresses wiki edit auto-open" true
+    (Option.is_none m_tab_composer_replied.inline_modal
+     && Option.is_none m_tab_composer_replied.knowledge.pending_wiki_edit_slug);
+  (* A form opened on revision 3 saves against revision 3 even when
+     revision 4 lands while it is open: the server then refuses the save
+     instead of writing the old text over revision 4. *)
+  let m_wopen, _ = step m_wiki (char_key "e") in
+  let m_wr4, _ =
+    Update.step ~now:t1 m_wopen
+      (Msg.Http_reply
+         {
+           epoch = m_wopen.epoch;
+           reply =
+             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok page_r4 };
+         })
+  in
+  let _, cmds_wbase = step m_wr4 (key Keymap.Input.Enter) in
+  Alcotest.(check bool) "the save names the revision the form opened on" true
+    (has_cmd
+       (function
+         | Cmd.Http_put
+             {
+               req =
+                 Cmd.Put_wiki_page
+                   {
+                     page = "guide";
+                     request =
+                       {
+                         expected_revision = Some 3;
+                         expected_sha256 = Some "sha-w3";
+                         _;
+                       };
+                   };
+               _;
+             } ->
+             true
+         | _ -> false)
+       cmds_wbase);
+  let m_mact_mod, _ = step m_kmem (char_key "A") in
+  let m_mact_done, cmds_mact_mod = step m_mact_mod (key Keymap.Input.Enter) in
+  Alcotest.(check bool) "Memory [A] modal closes on submit and emits Post_memory_act"
+    true
+    (Option.is_none m_mact_done.inline_modal
+     && Option.is_none m_mact_done.nav.overlay
+     && has_cmd
+          (function
+            | Cmd.Http_post { req = Cmd.Post_memory_act { keeper = "alpha"; _ }; _ } ->
+                true
+            | _ -> false)
+          cmds_mact_mod);
+  let _, cmds_wext = step m_wiki (char_key ~ctrl:true "e") in
+  Alcotest.(check bool) "Wiki [Ctrl+E] emits Edit_wiki_page" true
+    (has_cmd
+       (function
+         | Cmd.Open_editor_escape_hatch (Cmd.Edit_wiki_page "guide") -> true
+         | _ -> false)
+       cmds_wext);
+
+  (* 4. Infra [p] -> Post_sandbox_probe *)
+  let m_infra =
+    {
+      m0 with
+      nav = { m0.nav with workspace = Nav.Infra };
+      infra = Infra_store.set_tab Nav.Infra_sandboxes Infra_store.empty;
+    }
+  in
+  let _, cmds_probe = step m_infra (char_key "p") in
+  Alcotest.(check bool) "Infra Sandboxes [p] emits Post_sandbox_probe" true
+    (has_cmd
+       (function
+         | Cmd.Http_post { req = Cmd.Post_sandbox_probe _; _ } -> true
+         | _ -> false)
+       cmds_probe);
+  (* 5. Keepers: active turn interrupt (Esc & Ctrl+X), Copy ([y]), [c] quick chat, Server_offline [s], /model *)
+  let chat_page : Wire_chat_history.chat_history_page =
+    {
+      messages =
+        [
+          {
+            id = "m1";
+            role = Wire_chat_history.Role_assistant;
+            content = "Latest assistant answer for clipboard";
+            ts_unix = 100.0;
+            turn_ref = None;
+            model_used = None;
+            tool_call_id = None;
+            tool_call_name = None;
+            execution_id = None;
+            provenance = None;
+            failure_kind = None;
+            thinking = None;
+            retained_images = [];
+            tool_meta = None;
+            trace_tools = [];
+          };
+        ];
+      has_more = false;
+      next_cursor = None;
+    }
+  in
+  let m_kchat =
+    {
+      m0 with
+      nav =
+        {
+          m0.nav with
+          workspace = Nav.Keepers;
+          zoomed = true;
+        };
+      fleet =
+        Fleet_state.empty
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat
+        |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper:"alpha" chat_page
+        |> Fleet_turns.apply_turns ~observed_at:t0
+             [
+               {
+                 keeper_name = "alpha";
+                 chat_control_token = Some "ctrl-1";
+                 state =
+                   Wire_keeper_turns.Turn_active
+                     {
+                       lane = Wire_keeper_turns.Lane_chat;
+                       turn_ref = None;
+                       started_at_unix = 100.0;
+                       interrupt_token = "int-tok-7";
+                       preview_observed_through = None;
+                       preview = None;
+                     };
+               };
+             ];
+    }
+  in
+  let _, cmds_int_esc = step m_kchat (key Keymap.Input.Escape) in
+  Alcotest.(check bool) "Keeper_chat active turn Esc emits Post_keeper_turn_interrupt"
+    true
+    (has_cmd
+       (function
+         | Cmd.Http_post
+             {
+               req =
+                 Cmd.Post_keeper_turn_interrupt
+                   { keeper = "alpha"; target = `Turn_token "int-tok-7" };
+               _;
+             } ->
+             true
+         | _ -> false)
+       cmds_int_esc);
+  let _, cmds_int_cx = step m_kchat (char_key ~ctrl:true "x") in
+  Alcotest.(check bool) "Ctrl+X emits Post_keeper_turn_interrupt" true
+    (has_cmd
+       (function
+         | Cmd.Http_post
+             { req = Cmd.Post_keeper_turn_interrupt { keeper = "alpha"; _ }; _ } ->
+             true
+         | _ -> false)
+       cmds_int_cx);
+  let _, cmds_copy = step m_kchat (char_key "y") in
+  Alcotest.(check bool) "Keeper_chat [y] copies latest assistant reply" true
+    (has_cmd
+       (function
+         | Cmd.Copy_clipboard "Latest assistant answer for clipboard" ->
+             true
+         | _ -> false)
+       cmds_copy);
+  (* P2-7a: Finished (active=false) chat_streams MUST NOT shadow newer chat_histories *)
+  let m_kchat_stale_stream =
+    let fleet =
+      m_kchat.fleet
+      |> Fleet_chat_stream.start_chat_stream ~keeper:"alpha" ~request_id:"old-req"
+      |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"alpha" ~request_id:"old-req"
+           (Wire_chat_stream.Chunk_text_delta
+              {
+                operation_id = Some "op-old";
+                delta = "Stale previous stream text";
+                owner = Wire_chat_journal.Server_text;
+              })
+      |> Fleet_chat_stream.finish_chat_stream ~keeper:"alpha" ~request_id:"old-req"
+           ~error:None
+    in
+    { m_kchat with fleet }
+  in
+  let _, cmds_copy_fresh = step m_kchat_stale_stream (char_key "y") in
+  Alcotest.(check bool) "finished stream does NOT shadow newer history on [y]" true
+    (has_cmd
+       (function
+         | Cmd.Copy_clipboard "Latest assistant answer for clipboard" ->
+             true
+         | _ -> false)
+       cmds_copy_fresh);
+  (* P2-7b: Media_viewer [y] copies raw body (or fetches & copies), [H] copies SHA256 *)
+  let art1 : Wire_artifacts.artifact_entry =
+    {
+      id = "artifact-0123456789abcdef0123456789abcdef";
+      revision = 1;
+      title = "Report";
+      summary = "Daily report";
+      author = "alpha";
+      created_at_unix = 1700000000.0;
+      body = { sha256 = "deadbeef0123456789"; bytes = 1024; mime = "text/html" };
+    }
+  in
+  let m_mv =
+    {
+      m0 with
+      nav = { m0.nav with overlay = Some (Nav.System_gate Nav.Media_viewer) };
+      knowledge =
+        Knowledge_state.empty
+        |> Knowledge_documents_store.apply_artifacts ~observed_at:t0 [ art1 ];
+    }
+  in
+  let _, cmds_mv_y = step m_mv (char_key "y") in
+  Alcotest.(check bool) "Media_viewer [y] fetches full body when detail absent"
+    true
+    (has_cmd
+       (function
+         | Cmd.Fetch_artifact_and_copy { id; _ } when String.equal id art1.id ->
+             true
+         | _ -> false)
+       cmds_mv_y);
+  let _, cmds_mv_h = step m_mv (char_key "H") in
+  Alcotest.(check bool) "Media_viewer [H] copies artifact SHA256" true
+    (has_cmd
+       (function
+         | Cmd.Copy_clipboard "deadbeef0123456789" -> true
+         | _ -> false)
+       cmds_mv_h);
+  let art1_detail : Wire_artifacts.published_artifact_detail =
+    {
+      artifact = art1;
+      content = "<!doctype html><h1>Full Report</h1>";
+      revisions = [];
+      sharing = Some { shared = false; version = 0 };
+    }
+  in
+  let m_mv_loaded =
+    {
+      m_mv with
+      knowledge =
+        Knowledge_documents_store.apply_artifact_detail ~observed_at:t0 art1_detail
+          m_mv.knowledge;
+    }
+  in
+  let _, cmds_mv_y2 = step m_mv_loaded (char_key "y") in
+  Alcotest.(check bool) "Media_viewer [y] copies loaded HTML content directly"
+    true
+    (has_cmd
+       (function
+         | Cmd.Copy_clipboard "<!doctype html><h1>Full Report</h1>" -> true
+         | _ -> false)
+       cmds_mv_y2);
+  let m_offline =
+    {
+      m0 with
+      nav =
+        {
+          m0.nav with
+          overlay = Some (Nav.System_gate Nav.Server_offline);
+        };
+    }
+  in
+  let _, cmds_start = step m_offline (char_key "s") in
+  Alcotest.(check bool) "Server_offline [s] emits Start_local_server" true
+    (has_cmd (function Cmd.Start_local_server -> true | _ -> false) cmds_start);
+  let m_mod, cmds_mod = Update.execute_slash ~now:t0 m0 Slash.Model in
+  Alcotest.(check bool) "/model opens Models" true (Pane_focus.models_in_front m_mod);
+  Alcotest.(check bool) "/model reads the model settings" true
+    (has_cmd
+       (function Cmd.Http_get { req = Cmd.Get_model_settings; _ } -> true | _ -> false)
+       cmds_mod)
+
+let suites =
+  [ ( "command_mutations"
+    , [ Alcotest.test_case "P0-3/P0-4/P1-11 Settings safety & all wired Cmd mutations"
+            `Quick test_p0_actions_settings_safety_and_wired_cmds
+      ] )
+  ]

@@ -1,0 +1,848 @@
+open Masc_tui_core
+open Masc_tui_keymap
+open Masc_tui_protocol
+open Masc_tui_store
+open Test_store_fixture
+
+let test_nav_fix2_pulse_company_row_stepping () =
+  let ks =
+    [
+      grouped_keeper ~group:"org-alpha" "alpha-1";
+      grouped_keeper ~group:"org-alpha" "alpha-2";
+      grouped_keeper ~group:"org-alpha" "alpha-3";
+      grouped_keeper ~group:"org-beta" "beta-1";
+      grouped_keeper ~group:"org-beta" "beta-2";
+      grouped_keeper ~group:"org-gamma" "gamma-1";
+      grouped_keeper ~group:"org-gamma" "gamma-2";
+    ]
+  in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
+  let m1, _ =
+    Update.step ~now:t0 m0
+      (Msg.Http_reply
+         { epoch = m0.epoch; reply = roster_reply (Ok (roster_of ks)) })
+  in
+  (* Select 3rd keeper inside org-alpha, switch to Pulse, press Down -> must land on org-beta lead *)
+  let m_pulse =
+    {
+      m1 with
+      nav = { m1.nav with workspace = Nav.Pulse };
+      fleet = Fleet_roster.select_keeper "alpha-3" m1.fleet;
+    }
+  in
+  let m_d1, _ =
+    Update.step ~now:t1 m_pulse (Msg.Key_event (key Keymap.Input.Down))
+  in
+  Alcotest.(check (option string))
+    "Pulse Down from org-alpha member jumps strictly 1 company to beta-1"
+    (Some "beta-1") m_d1.fleet.selected_keeper;
+  let m_d2, _ =
+    Update.step ~now:t1 m_d1 (Msg.Key_event (key Keymap.Input.Down))
+  in
+  Alcotest.(check (option string))
+    "Pulse second Down jumps strictly 1 company to gamma-1" (Some "gamma-1")
+    m_d2.fleet.selected_keeper;
+  let m_u1, _ =
+    Update.step ~now:t2 m_d2 (Msg.Key_event (key Keymap.Input.Up))
+  in
+  Alcotest.(check (option string))
+    "Pulse Up jumps strictly 1 company back to beta-1" (Some "beta-1")
+    m_u1.fleet.selected_keeper;
+  let m_u2, _ =
+    Update.step ~now:t2 m_u1 (Msg.Key_event (key Keymap.Input.Up))
+  in
+  Alcotest.(check (option string))
+    "Pulse second Up jumps strictly 1 company back to alpha-1" (Some "alpha-1")
+    m_u2.fleet.selected_keeper
+
+let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
+  let ks =
+    [
+      grouped_keeper ~group:"co-high" "high-1";
+      grouped_keeper ~group:"co-high" "high-2";
+      grouped_keeper ~group:"co-mid" "mid-1";
+      grouped_keeper ~group:"co-mid" "mid-2";
+      grouped_keeper ~group:"co-tie" "tie-1";
+    ]
+  in
+  let mk_eff keeper cost_usd calls : Wire_keeper_efficiency.keeper_efficiency_row =
+    {
+      keeper;
+      turns = 10;
+      input_tokens = 10000;
+      cache_read_tokens = Observed.known ~observed_at:t0 8000;
+      cache_paired_read_tokens = Some 8000;
+      cache_paired_input_tokens = Some 10000;
+      cache_creation_tokens = Observed.known ~observed_at:t0 0;
+      output_tokens = 500;
+      cache_hit_pct = Observed.known ~observed_at:t0 80.0;
+      cost_usd;
+      cost_complete = true;
+      calls;
+      failed = 0;
+      deferred = 0;
+      tool_ms = 120.0;
+    }
+  in
+  (* Global USD sort would interleave companies: high-1(10), mid-1(8), tie-1(5), high-2(2), mid-2(1).
+     Canonical grouped sort MUST order companies by total USD desc:
+       co-high ($12): high-1, high-2
+       co-mid  ($9):  mid-1, mid-2
+       co-tie  ($5):  tie-1 *)
+  let eff : Wire_keeper_efficiency.efficiency_month =
+    {
+      month = "2026-11";
+      window_kind = Some Wire_keeper_efficiency.Efficiency_month_mtd;
+      generated_at_unix = 1_795_200_000.0;
+      days_covered = 22;
+      keepers =
+        [
+          mk_eff "mid-2" 1.0 10;
+          mk_eff "tie-1" 5.0 30;
+          mk_eff "high-2" 2.0 20;
+          mk_eff "mid-1" 8.0 40;
+          mk_eff "high-1" 10.0 50;
+        ];
+      fleet =
+        {
+          turns_total = 50;
+          calls_per_turn = 3.0;
+          tool_s_per_turn = 1.2;
+          output_tokens_per_turn = 50.0;
+          input_tokens_per_turn = 1000.0;
+          cost_usd_per_turn = 0.52;
+          cost_complete = true;
+          fleet_cache_hit_pct = Observed.known ~observed_at:t0 80.0;
+        };
+      velocity = [];
+    }
+  in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
+  let m1, _ =
+    Update.step ~now:t0 m0
+      (Msg.Http_reply
+         { epoch = m0.epoch; reply = roster_reply (Ok (roster_of ks)) })
+  in
+  let m2, _ =
+    Update.step ~now:t0 m1
+      (Msg.Http_reply
+         { epoch = m1.epoch; reply = Msg.Reply_efficiency (Ok eff) })
+  in
+  let m_rt =
+    {
+      m2 with
+      nav = { m2.nav with workspace = Nav.Runtime };
+      runtime =
+        Runtime_state.set_tab Nav.Runtime_efficiency_spend m2.runtime;
+    }
+  in
+  let display_names =
+    Runtime_spend_store.keeper_spend_display_rows m_rt.runtime
+    |> List.map (fun (r : Runtime_spend_store.keeper_spend_row) -> r.keeper)
+  in
+  Alcotest.(check (list string))
+    "keeper_spend_display_rows follows company total USD desc then member USD desc"
+    [ "high-1"; "high-2"; "mid-1"; "mid-2"; "tie-1" ]
+    display_names;
+  let rec walk_down m steps acc =
+    if steps = 0 then List.rev acc
+    else
+      let m', _ =
+        Update.step ~now:t1 m (Msg.Key_event (key Keymap.Input.Down))
+      in
+      let sel =
+        Option.map (fun (r : Runtime_spend_store.keeper_spend_row) -> r.keeper)
+          (Runtime_spend_store.selected_keeper_spend_row m'.runtime)
+      in
+      walk_down m' (steps - 1) (sel :: acc)
+  in
+  let initial_sel =
+    Option.map (fun (r : Runtime_spend_store.keeper_spend_row) -> r.keeper)
+      (Runtime_spend_store.selected_keeper_spend_row m_rt.runtime)
+  in
+  let trace = walk_down m_rt 4 [ initial_sel ] in
+  Alcotest.(check (list (option string)))
+    "Down on Runtime Efficiency steps monotonically through company-grouped rows"
+    [ Some "high-1"; Some "high-2"; Some "mid-1"; Some "mid-2"; Some "tie-1" ]
+    trace
+
+let test_company_cache_hit_uses_paired_tokens () =
+  let mk name calls paired_input paired_read : Runtime_spend_store.keeper_spend_row =
+    let cache_hit_pct =
+      match paired_input, paired_read with
+      | Some input, Some read when input > 0 ->
+          Observed.known ~observed_at:t0 (100.0 *. Float.of_int read /. Float.of_int input)
+      | Some _, Some _ | Some _, None | None, Some _ | None, None ->
+          Observed.unreported
+    in
+    {
+      keeper = name;
+      company = "core";
+      calls;
+      turns = calls;
+      input_tokens = 10_000;
+      output_tokens = 100;
+      cache_paired_input_tokens = paired_input;
+      cache_paired_read_tokens = paired_read;
+      cache_hit_pct;
+      cost_usd = 0.0;
+      cost_complete = true;
+      cost_per_turn_usd = None;
+    }
+  in
+  let rows =
+    [ mk "small" 1 (Some 100) (Some 50)
+    ; mk "large" 1 (Some 900) (Some 810)
+    ]
+  in
+  Alcotest.(check (option (float 0.001))) "sum paired tokens before dividing"
+    (Some 86.0) (Runtime_spend_store.cache_hit_pct_of_spend_rows rows);
+  let one =
+    { (mk "one" 1 None None) with cache_hit_pct = Observed.known ~observed_at:t0 50.0 }
+  in
+  let two =
+    { (mk "two" 1 None None) with cache_hit_pct = Observed.known ~observed_at:t0 90.0 }
+  in
+  Alcotest.(check (option (float 0.001))) "single legacy ratio remains usable"
+    (Some 50.0) (Runtime_spend_store.cache_hit_pct_of_spend_rows [ one ]);
+  Alcotest.(check (option (float 0.001))) "no unweighted legacy average"
+    None (Runtime_spend_store.cache_hit_pct_of_spend_rows [ one; two ])
+
+let test_p1_pulse_collapsed_company_dive_and_scroll () =
+  let ks =
+    [
+      grouped_keeper ~group:"org-alpha" "alpha-1";
+      grouped_keeper ~group:"org-alpha" "alpha-2";
+      grouped_keeper ~group:"org-beta" "beta-1";
+      grouped_keeper ~group:"org-beta" "beta-2";
+      grouped_keeper ~group:"org-mid" "mid-1";
+      grouped_keeper ~group:"org-zeta" "zeta-1";
+    ]
+  in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
+  let m1, _ =
+    Update.step ~now:t0 m0
+      (Msg.Http_reply
+         { epoch = m0.epoch; reply = roster_reply (Ok (roster_of ks)) })
+  in
+  (* Collapse org-beta in Keepers, then navigate Pulse onto org-beta *)
+  let m_col =
+    {
+      m1 with
+      nav = { m1.nav with workspace = Nav.Pulse };
+      fleet = Fleet_roster.toggle_company_collapsed "org-beta" m1.fleet;
+    }
+  in
+  let m_on_beta, _ =
+    Update.step ~now:t0 m_col (Msg.Key_event (key Keymap.Input.Down))
+  in
+  Alcotest.(check (option string))
+    "Pulse Down lands on collapsed org-beta lead beta-1" (Some "beta-1")
+    m_on_beta.fleet.selected_keeper;
+  Alcotest.(check (option string))
+    "selected_company_keeper resolves beta-1 even when org-beta is collapsed"
+    (Some "beta-1")
+    (Option.map
+       (fun (k : Wire_keepers_roster.keeper_summary) -> k.name)
+       (Fleet_roster.selected_company_keeper m_on_beta.fleet));
+  let m_dived, _ =
+    Update.step ~now:t0 m_on_beta (Msg.Key_event (key Keymap.Input.Enter))
+  in
+  Alcotest.(check bool)
+    "Enter on Pulse collapsed org-beta jumps to Keepers beta-1 (not alpha-1)" true
+    (Nav.equal_workspace m_dived.nav.workspace Nav.Keepers
+     && Option.is_none (Model.active_inspector m_dived)
+     && Option.equal String.equal (Model.selected_keeper_name m_dived)
+          (Some "beta-1")
+     && Nav.equal_keeper_tab m_dived.fleet.keeper_dive_tab Nav.Keeper_chat
+     && Int.equal (List.length m_dived.nav.workspace_return_stack) 1);
+  let m_popped, _ =
+    Update.step ~now:t0 m_dived (Msg.Key_event (key Keymap.Input.Escape))
+  in
+  let m_on_mid, _ =
+    Update.step ~now:t0 m_popped (Msg.Key_event (key Keymap.Input.Down))
+  in
+  Alcotest.(check (option string))
+    "Next Pulse Down advances cleanly to org-mid (mid-1)" (Some "mid-1")
+    m_on_mid.fleet.selected_keeper;
+
+  (* Independent pulse_scroll_offset with 10 companies & viewport_rows=4 *)
+  let ks10 =
+    List.init 10 (fun i ->
+        grouped_keeper
+          ~group:(Printf.sprintf "org-%02d" i)
+          (Printf.sprintf "k-%02d" i))
+  in
+  let f10 = Fleet_roster.apply_keepers ~observed_at:t0 ks10 Fleet_state.empty in
+  let f10_deep =
+    List.fold_left
+      (fun acc _ ->
+        Fleet_roster.move_company_selection ~viewport_rows:4 ~delta:1 acc)
+      f10 (List.init 7 Fun.id)
+  in
+  Alcotest.(check int) "pulse_scroll_offset advances symmetrically (7 - 4 + 1 = 4)"
+    4 f10_deep.pulse_scroll_offset;
+  let f10_up1 =
+    Fleet_roster.move_company_selection ~viewport_rows:4 ~delta:(-1) f10_deep
+  in
+  Alcotest.(check int)
+    "Pulse Up inside window keeps pulse_scroll_offset = 4" 4
+    f10_up1.pulse_scroll_offset
+
+let test_24h_pulse_sparkline_and_sums_use_now_unix () =
+  let slot_now = 1_795_251_600 in
+  let now_unix = Float.of_int (slot_now + 300) in
+  let slot_expired_edge = slot_now - (48 * Wire_turn_pulse.turn_slot_seconds) in
+  let slot_oldest_included = slot_now - (47 * Wire_turn_pulse.turn_slot_seconds) in
+  let slot_future = slot_now + Wire_turn_pulse.turn_slot_seconds in
+  let slot_recent = slot_now - (2 * Wire_turn_pulse.turn_slot_seconds) in
+  let mk_slot starts_at ok failed : Wire_turn_pulse.turn_slot =
+    {
+      starts_at;
+      ok;
+      rested = 1;
+      failed;
+      scheduled = ok;
+      reacted = failed;
+      chat = 0;
+      own = 1;
+      unknown = 0;
+    }
+  in
+  let stale_pulse : Wire_turn_pulse.turn_pulse =
+    {
+      known_since = Float.of_int slot_expired_edge;
+      slots = [ mk_slot slot_expired_edge 10 2; mk_slot slot_future 7 0 ];
+    }
+  in
+  let recent_pulse : Wire_turn_pulse.turn_pulse =
+    {
+      known_since = Float.of_int slot_expired_edge;
+      slots =
+        [
+          mk_slot slot_expired_edge 20 0;
+          mk_slot slot_oldest_included 1 0;
+          mk_slot slot_recent 2 1;
+          mk_slot slot_future 9 0;
+        ];
+    }
+  in
+  let ks =
+    [
+      grouped_keeper ~group:"org-a" "stale-keeper";
+      grouped_keeper ~group:"org-a" "active-keeper";
+      grouped_keeper ~group:"org-b" "no-pulse-keeper";
+    ]
+  in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~wall_unix:now_unix () in
+  let shell_stub : Wire_dashboard_shell.dashboard_shell =
+    {
+      generated_at_unix = Some now_unix;
+      project = Some "test";
+      version = Some "0.1";
+      scorecard_24h =
+        {
+          tasks_done_24h = Observed.unreported;
+          tasks_done_total = Observed.unreported;
+          tasks_in_progress = Observed.unreported;
+          tasks_claimed = Observed.unreported;
+          tasks_awaiting_verification = Observed.unreported;
+          tasks_todo = Observed.unreported;
+          tasks_cancelled = Observed.unreported;
+          verifications_passed_24h = Observed.unreported;
+          verifications_rejected_24h = Observed.unreported;
+          board_posts_24h = Observed.unreported;
+          turns_24h = Observed.unreported;
+          cost_24h_usd = Observed.unreported;
+        };
+      groups = [];
+    }
+  in
+  let fleet =
+    m0.fleet
+    |> Fleet_roster.apply_shell ~observed_at:t0 shell_stub
+    |> Fleet_roster.apply_keepers ~observed_at:t0 ks
+    |> Fleet_roster.apply_roster_extras
+         {
+           sandbox_profiles = [];
+           candle_balances_milli = [];
+           candle_summary = None;
+           turn_pulses =
+             [ ("stale-keeper", stale_pulse); ("active-keeper", recent_pulse) ];
+           diagnostics = [];
+           roster_total = None;
+           roster_truncated = false;
+         }
+  in
+  let check_turns label expected fleet =
+    let hero = Pulse_scorecard.pulse_hero_metrics { m0 with fleet } in
+    Alcotest.(check bool) label true
+      (Observed.equal Int.equal expected hero.turns_24h)
+  in
+  let loading =
+    Observed.reserve
+      (Observed.read ~epoch:m0.epoch ~since_ns:t0 ~deadline_ns:t1)
+      Observed.unreported
+  in
+  let failed = Observed.failed ~reason:"HTTP 503" ~retryable:true ~at:t1 in
+  check_turns "initial shell read stays loading" loading
+    { m0.fleet with shell = loading };
+  check_turns "initial shell error stays failed" failed
+    { m0.fleet with shell = failed };
+  let shell_with_turns turns_24h =
+    { shell_stub with scorecard_24h = { shell_stub.scorecard_24h with turns_24h } }
+  in
+  check_turns "absent turn field survives unavailable roster fallback"
+    Observed.absent
+    (Fleet_roster.apply_shell ~observed_at:t0
+       (shell_with_turns Observed.absent) m0.fleet);
+  check_turns "known roster count stays useful when shell fails"
+    (Observed.known ~observed_at:Clock.Mono.zero 4)
+    { fleet with shell = failed };
+  let reported_zero = Observed.known ~observed_at:t0 0 in
+  check_turns "reported zero takes precedence over roster count" reported_zero
+    (Fleet_roster.apply_shell ~observed_at:t0
+       (shell_with_turns reported_zero) fleet);
+  (* Stale keeper has only the 48-slots-ago expired boundary slot and a future
+     slot: 0 turns in 24h window and 48 zero slots. *)
+  Alcotest.(check (option int)) "stale keeper excludes 48-slots-ago and future slots"
+    (Some 0)
+    (Fleet_roster.keeper_turns_24h ~now_unix ~keeper:"stale-keeper" fleet);
+  Alcotest.(check bool) "stale keeper sparkline is 48 zeros" true
+    (let sp = Fleet_roster.sparkline_24h ~now_unix ~keeper:"stale-keeper" fleet in
+     List.length sp = 48 && List.for_all (fun v -> Float.equal v 0.0) sp);
+  (* Active keeper counts 47-slots-ago boundary (1) + recent slot (2 ok + 1 failed = 3) = 4;
+     excludes 48-slots-ago (20), future (9), and rested. *)
+  Alcotest.(check (option int))
+    "active keeper includes 47-slots-ago & recent, excludes 48-slots-ago & future"
+    (Some 4)
+    (Fleet_roster.keeper_turns_24h ~now_unix ~keeper:"active-keeper" fleet);
+  let active_spark =
+    Fleet_roster.sparkline_24h ~now_unix ~keeper:"active-keeper" fleet
+  in
+  Alcotest.(check int) "active sparkline length is 48" 48
+    (List.length active_spark);
+  Alcotest.(check (float 0.01))
+    "oldest in-window slot (47 slots ago) lands at sparkline index 0" 1.0
+    (List.hd active_spark);
+  Alcotest.(check (list (float 0.01)))
+    "quiet trailing slots after recent turn appear as zeros"
+    [ 3.0; 0.0; 0.0 ]
+    (List.filteri (fun i _ -> i >= 45) active_spark);
+  (* Keeper without pulse returns None / []. *)
+  Alcotest.(check (option int)) "no-pulse keeper returns None" None
+    (Fleet_roster.keeper_turns_24h ~now_unix ~keeper:"no-pulse-keeper" fleet);
+  Alcotest.(check int) "no-pulse keeper sparkline is empty" 0
+    (List.length
+       (Fleet_roster.sparkline_24h ~now_unix ~keeper:"no-pulse-keeper" fleet));
+  (* Fleet total_turns_24h and company_groups sum only in-window turns. *)
+  Alcotest.(check (option int)) "fleet total_turns_24h sums in-window turns only"
+    (Some 4) (Fleet_roster.total_turns_24h ~now_unix fleet);
+  let org_a =
+    List.find
+      (fun (g : Keeper_companies.company_group) -> String.equal g.company "org-a")
+      (Fleet_roster.company_groups ~now_unix fleet)
+  in
+  Alcotest.(check int) "company turns_24h excludes >24h slots" 4 org_a.turns_24h;
+  Alcotest.(check int) "company sparkline has 48 aligned slots" 48
+    (List.length org_a.sparkline_24h);
+  (* Fleet_pulse_wall sorts active-keeper ahead of stale-keeper even though stale
+     keeper has more expired turns in its pulse buffer. *)
+  let f_wall = Fleet_roster.set_fleet_mode Nav.Fleet_pulse_wall fleet in
+  let ordered_names =
+    List.map
+      (fun (k : Wire_keepers_roster.keeper_summary) -> k.name)
+      (Fleet_roster.filtered_keepers f_wall)
+  in
+  Alcotest.(check (list string))
+    "Fleet_pulse_wall ranks in-window active keeper first"
+    [ "active-keeper"; "no-pulse-keeper"; "stale-keeper" ]
+    ordered_names;
+  (* Advancing wall clock via Msg.Tick past 24h refreshes BOTH Fleet_roster.total_turns_24h
+     AND the cached scorecard (m.fleet.shell.scorecard_24h.turns_24h). *)
+  let m1 =
+    { m0 with fleet = f_wall } |> Pulse_scorecard.sync_effective_scorecard ~now:t0
+  in
+  let scorecard_turns (m : Model.t) =
+    match Observed.to_option m.fleet.shell with
+    | Some sh -> Observed.to_option sh.scorecard_24h.turns_24h
+    | None -> None
+  in
+  Alcotest.(check (option int))
+    "scorecard turns_24h starts at 4 before idle Tick" (Some 4)
+    (scorecard_turns m1);
+  let future_unix = now_unix +. (25.0 *. 3600.0) in
+  let m2, _ = Update.step ~now:t1 m1 (Msg.Tick { wall_unix = future_unix }) in
+  Alcotest.(check (option int))
+    "Tick advancing >24h drops fleet total_turns_24h to 0" (Some 0)
+    (Fleet_roster.total_turns_24h ~now_unix:m2.freshness.last_wall_unix m2.fleet);
+  Alcotest.(check (option int))
+    "Tick advancing >24h refreshes cached scorecard turns_24h to 0" (Some 0)
+    (scorecard_turns m2)
+
+let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
+  let t0 = Clock.Mono.of_ns 1_000_000_000L in
+  let mk_approval ~id ~keeper ~tool_name : Wire_approvals.held_tool_approval =
+    {
+      approval_id = id;
+      tool_call_id = "tc-" ^ id;
+      keeper;
+      tool = tool_name;
+      args_preview = "{}";
+      question = "Approve " ^ tool_name ^ "?";
+      because = None;
+      asked_at = 1700000000.0;
+      timeout_sec = Some 60.0;
+      viewer_can_answer = true;
+    }
+  in
+  (* UX-01: Pulse Attention [Y]/[N]/[J] honors triage_index and clears blocking Inbox filter *)
+  let a1 = mk_approval ~id:"apr-1" ~keeper:"alpha" ~tool_name:"shell_exec" in
+  let a2 = mk_approval ~id:"apr-2" ~keeper:"beta" ~tool_name:"git_push" in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
+  let attn =
+    Attention.rebuild ~asks:[] ~tool_approvals:[ a1; a2 ] ~gate_pending:[]
+      ~goals:[] m0.attention
+    |> Attention.select_triage_index 1
+  in
+  let m_pulse = { m0 with attention = attn } in
+  (match Fast_approval_strip.fast_approval_strip_item m_pulse with
+   | Some e ->
+       Alcotest.(check bool) "UX-01 Pulse strip matches triage_index=1 (apr-2)"
+         true
+         (String.ends_with ~suffix:"apr-2" e.id)
+   | None -> Alcotest.fail "UX-01 expected fast_approval_strip_item on Pulse");
+  let _, cmds_y = Update.execute_action ~now:t0 m_pulse Keymap.Fast_approve_top in
+  let approved_id =
+    List.find_map
+      (function
+        | Cmd.Http_post { req = Cmd.Post_tool_approval { approval_id; _ }; _ } ->
+            Some approval_id
+        | _ -> None)
+      cmds_y
+  in
+  Alcotest.(check (option string))
+    "UX-01 Pulse [Y] approves highlighted apr-2, not apr-1" (Some "apr-2")
+    approved_id;
+  let m_pulse_filtered_inbox =
+    { m_pulse with work = Work_store.set_filter "alpha-only" m_pulse.work }
+  in
+  let m_jumped, _ =
+    Update.execute_action ~now:t0 m_pulse_filtered_inbox Keymap.Teleport_blocked
+  in
+  Alcotest.(check bool) "UX-01 [J] switches to Work_inbox" true
+    (Nav.equal_workspace m_jumped.nav.workspace Nav.Work
+     && Nav.equal_work_tab m_jumped.work.active_tab Nav.Work_inbox);
+  Alcotest.(check string) "UX-01 [J] clears stale Inbox filter hiding target" ""
+    m_jumped.work.filter_query;
+  Alcotest.(check int) "UX-01 [J] selects target apr-2 in Inbox" 1
+    m_jumped.attention.triage_index;
+
+  (* UX-02: Micro (<80x24) blurs hidden Composer/Filter and blocks typing & Enter *)
+  let m_comp =
+    {
+      m0 with
+      drafts =
+        m0.drafts |> Drafts.set_active_keeper "alpha"
+        |> Drafts.insert_text "secret-draft"
+        |> Drafts.set_focus true;
+      nav = { m0.nav with filter_focused = true };
+    }
+  in
+  let m_micro, _ =
+    Update.step ~now:t0 m_comp (Msg.Resize { cols = 70; rows = 20 })
+  in
+  Alcotest.(check bool) "UX-02 Resize to Micro blurs composer" false
+    (Drafts.is_focused m_micro.drafts);
+  Alcotest.(check bool) "UX-02 Resize to Micro blurs filter" false
+    m_micro.nav.filter_focused;
+  Alcotest.(check bool) "UX-02 Micro body_has_focus is false" false
+    (Pane_focus.body_has_focus m_micro);
+  (* The resize closed the fields under the typist's hands, so typed keys are
+     held until Esc. This case is about the Micro block, not that hold. *)
+  let m_micro_released, _ =
+    Update.step ~now:t0 m_micro (Msg.Key_event (key Keymap.Input.Escape))
+  in
+  let m_micro_typed, cmds_micro_enter =
+    let m1, _ =
+      Update.step ~now:t0 m_micro_released (Msg.Key_event (char_key "z"))
+    in
+    Update.step ~now:t0 m1
+      (Msg.Key_event
+         {
+           Keymap.Input.key = Keymap.Input.Enter;
+           mods = { ctrl = false; alt = false; shift = false };
+         })
+  in
+  Alcotest.(check string) "UX-02 Micro blocks typing into hidden draft"
+    "secret-draft"
+    (Drafts.draft_for ~keeper:"alpha" m_micro_typed.drafts).text;
+  Alcotest.(check int) "UX-02 Micro blocks Enter submission" 0
+    (List.length cmds_micro_enter);
+  let ctrl_q_ev =
+    Msg.Key_event
+      {
+        Keymap.Input.key = Keymap.Input.Char "q";
+        mods = { ctrl = true; alt = false; shift = false };
+      }
+  in
+  let m_micro_armed, cmds_micro_arm = Update.step ~now:t0 m_micro_typed ctrl_q_ev in
+  Alcotest.(check bool) "UX-02 Micro 1st Ctrl+Q arms quit without exiting" true
+    (Option.is_some m_micro_armed.quit_armed_at
+     && not (List.exists (function Cmd.Quit _ -> true | _ -> false) cmds_micro_arm));
+  let _, cmds_micro_quit = Update.step ~now:t0 m_micro_armed ctrl_q_ev in
+  Alcotest.(check bool) "UX-02 Micro 2nd Ctrl+Q still allows Quit" true
+    (List.exists (function Cmd.Quit _ -> true | _ -> false) cmds_micro_quit);
+  let m_micro_help, _ =
+    Update.step ~now:t0 m_micro_typed (Msg.Key_event (char_key "?"))
+  in
+  Alcotest.(check bool) "UX-02 Micro allows '?' Help overlay" true
+    (match m_micro_help.nav.overlay with Some Nav.Help -> true | _ -> false);
+  let m_micro_attn =
+    let m_ma, _ =
+      Update.step ~now:t0 m_pulse (Msg.Resize { cols = 70; rows = 20 })
+    in
+    m_ma
+  in
+  let m_micro_j, _ =
+    Update.step ~now:t0 m_micro_attn (Msg.Key_event (char_key "J"))
+  in
+  Alcotest.(check bool) "UX-02 Micro allows 'J' Teleport_blocked (visible Queue overlay)" true
+    (Option.equal Nav.equal_overlay m_micro_j.nav.overlay
+       (Some (Nav.Queue_context Nav.Drawer_queue)));
+  let m_micro_settings =
+    let m_s, _ =
+      Update.step ~now:t0 m_micro_typed
+        (Msg.Key_event
+           {
+             Keymap.Input.key = Keymap.Input.Char ",";
+             mods = { ctrl = true; alt = false; shift = false };
+           })
+    in
+    {
+      m_s with
+      nav = { m_s.nav with filter_focused = true };
+      config =
+        {
+          m_s.config with
+          editing_field_key = Some "tui.theme";
+          editing_buffer = "paper";
+          editing_cursor = 5;
+        };
+    }
+  in
+  let m_micro_settings_resized, _ =
+    Update.step ~now:t0 m_micro_settings (Msg.Resize { cols = 72; rows = 21 })
+  in
+  Alcotest.(check bool)
+    "UX-02 Micro resize preserves visible Settings overlay filter_focused" true
+    m_micro_settings_resized.nav.filter_focused;
+  Alcotest.(check bool)
+    "UX-02 Micro resize preserves visible Settings field editing" true
+    (Config_store.is_editing_field m_micro_settings_resized.config);
+  let m_micro_pasted, _ =
+    Update.step ~now:t0
+      { m_micro_settings_resized with nav = { m_micro_settings_resized.nav with filter_focused = false } }
+      (Msg.Paste_text "_light")
+  in
+  Alcotest.(check string)
+    "UX-02 Micro paste works inside visible Settings field editor" "paper_light"
+    m_micro_pasted.config.editing_buffer;
+
+  (* UX-03: Resize clamps pane_index, drops unfocused docked pin, Esc closes unfocused drawer *)
+  let m_keepers_p1 =
+    let m_k =
+      {
+        m0 with
+        fleet =
+          Fleet_roster.apply_roster ~observed_at:t0
+            (roster_of [ sample_keeper "alpha" ])
+            m0.fleet;
+        nav =
+          {
+            m0.nav with
+            workspace = Nav.Keepers;
+            pane_index = 1;
+            sidebar_open = Some true;
+            sidebar_focused = false;
+          };
+      }
+    in
+    m_k
+  in
+  let m_shrunk, _ =
+    Update.step ~now:t0 m_keepers_p1 (Msg.Resize { cols = 90; rows = 28 })
+  in
+  Alcotest.(check int) "UX-03 Resize clamps Keepers pane_index 1 -> 0" 0
+    m_shrunk.nav.pane_index;
+  Alcotest.(check bool)
+    "UX-03 Crossing <132 while sidebar unfocused drops floating drawer" false
+    (Sidebar_layout.sidebar_drawer_open m_shrunk);
+  let m_unfocused_drawer =
+    {
+      m_shrunk with
+      nav = { m_shrunk.nav with sidebar_open = Some true; sidebar_focused = false };
+    }
+  in
+  Alcotest.(check bool) "UX-03 unfocused drawer is open" true
+    (Sidebar_layout.sidebar_drawer_open m_unfocused_drawer);
+  let m_drawer_esc, _ =
+    Update.execute_action ~now:t0 m_unfocused_drawer Keymap.Pop_back_or_close
+  in
+  Alcotest.(check bool) "UX-03 Esc closes unfocused floating drawer" false
+    (Sidebar_layout.sidebar_drawer_open m_drawer_esc);
+
+  (* UX-05: Toggle_zoom keeps truthful ZOOM focus label & restores pane_index on unzoom *)
+  let m_zoomed, _ =
+    Update.execute_action ~now:t0 m_keepers_p1 Keymap.Toggle_zoom
+  in
+  Alcotest.(check bool) "UX-05 zoomed = true" true m_zoomed.nav.zoomed;
+  Alcotest.(check int) "UX-05 zoomed pane_index clamped to 0" 0
+    m_zoomed.nav.pane_index;
+  let m_unzoomed, _ =
+    Update.execute_action ~now:t0 m_zoomed Keymap.Toggle_zoom
+  in
+  Alcotest.(check bool) "UX-05 unzoomed = false" false m_unzoomed.nav.zoomed;
+  Alcotest.(check int) "UX-05 unzoom restores pane_index = 1" 1
+    m_unzoomed.nav.pane_index;
+
+  (* UX-08: Multi-pane Keepers Focus Mode & Focus Pill + Keepers sidebar sub-tab cursor preservation *)
+  let m_tc_split =
+    {
+      m0 with
+      fleet =
+        m0.fleet
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace;
+      keeper_context =
+        Keeper_context_store.set_trace_section ~keeper:"alpha"
+          Keeper_context_store.Trace_tool_calls m0.keeper_context;
+      nav =
+        {
+          m0.nav with
+          workspace = Nav.Keepers;
+          zoomed = false;
+          pane_index = 2;
+        };
+    }
+  in
+  let with_draft =
+    { m_tc_split with
+      drafts =
+        m_tc_split.drafts |> Drafts.set_active_keeper "alpha"
+        |> Drafts.insert_text "unfinished" }
+  in
+  let press m char = Update.step ~now:t0 m (Msg.Key_event (char_key char)) in
+  let focused, _ = press with_draft "z" in
+  Alcotest.(check bool) "Keeper detail enters focus preserving Detail inner pane" true
+    (focused.nav.zoomed && Int.equal focused.nav.pane_index 1
+     && Model.keeper_dive_focused focused);
+  let restored, _ = press focused "z" in
+  Alcotest.(check bool) "Second z restores split Detail pane and menu preference" true
+    ((not restored.nav.zoomed)
+     && Int.equal restored.nav.pane_index 2
+     && Option.equal Bool.equal restored.nav.sidebar_open with_draft.nav.sidebar_open
+     && Nav.equal_workspace restored.nav.workspace Nav.Keepers);
+  let menu, _ = press focused "b" in
+  Alcotest.(check bool) "b exits Keeper focus and hands input to the menu" true
+    ((not menu.nav.zoomed) && Sidebar_layout.sidebar_has_focus menu);
+  Alcotest.(check string) "Focus and menu keep the unsent draft" "unfinished"
+    (Drafts.draft_for ~keeper:"alpha" menu.drafts).text;
+  let m_k_ctx_p0 =
+    {
+      m_keepers_p1 with
+      nav = { m_keepers_p1.nav with pane_index = 0 };
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace m_keepers_p1.fleet;
+    }
+  in
+  Alcotest.(check bool)
+    "UX-08 active_menu_target keeps Keeper_trace even on pane 0" true
+    (match Sidebar_layout.active_menu_target m_k_ctx_p0 with
+     | Nav.Menu_keeper_tab Nav.Keeper_trace -> true
+     | _ -> false);
+
+  (* UX-09: CLI --lang / --theme override survives boot Reply_tui_preferences *)
+  let m_cli =
+    Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_ko ~theme_preset:Theme.Paper_light
+      ~cli_lang_override:true ~cli_theme_override:true ()
+  in
+  let server_prefs : Wire_config.tui_preferences =
+    {
+      language = Some Say.Lang_en;
+      theme = Some "midnight";
+      board_sort = None;
+      reduce_motion = None;
+      hints_visible = None;
+      coalesce_queued_input = None;
+      send_on_stop = None;
+      audio_input_device = None;
+      pele_timeout_s = None;
+    }
+  in
+  let m_after_prefs, _ =
+    Update.step ~now:t0 m_cli
+      (Msg.Http_reply
+         {
+           epoch = m_cli.epoch;
+           reply = Msg.Reply_tui_preferences (Ok server_prefs);
+         })
+  in
+  Alcotest.(check bool) "UX-09 CLI --lang ko survives Reply_tui_preferences" true
+    (Say.equal_lang m_after_prefs.lang Say.Lang_ko);
+  Alcotest.(check bool) "UX-09 CLI --theme paper survives Reply_tui_preferences"
+    true
+    (Theme.equal_preset m_after_prefs.theme_preset Theme.Paper_light);
+  let m_explicit_en, _ =
+    Update.execute_slash ~now:t0 m_after_prefs (Slash.Lang (Some Say.Lang_en))
+  in
+  Alcotest.(check bool) "UX-09 explicit /lang en updates lang" true
+    (Say.equal_lang m_explicit_en.lang Say.Lang_en);
+  Alcotest.(check bool) "UX-09 explicit /lang clears cli_lang_override" false
+    m_explicit_en.cli_lang_override;
+  (* The Board is asked while the saved sort is still on its way. *)
+  let m_board = Model.initial ~auth_session:Rbac.admin_session () in
+  let m_board =
+    { m_board with
+      nav = { m_board.nav with workspace = Nav.Knowledge };
+      knowledge = Knowledge_store.set_tab Nav.Knowledge_board m_board.knowledge }
+  in
+  let _, cmds =
+    Update.step ~now:t0 m_board
+      (Msg.Http_reply
+         {
+           epoch = m_board.epoch;
+           reply =
+             Msg.Reply_tui_preferences (Ok { server_prefs with board_sort = Some "hot" });
+         })
+  in
+  Alcotest.(check int) "the saved sort asks for the Board again" 1
+    (List.length
+       (List.filter
+          ((function
+            | Cmd.Http_get
+                { req =
+                    Cmd.Get_board_feed
+                      { filter = { Wire_board.Feed_filter.sort_by = Wire_board.Sort_hot; _ }; _ }
+                ; _ } ->
+                true
+            | _ -> false) [@warning "-4"])
+          (Cmd.flatten cmds)))
+
+let suites =
+  [ ( "pulse"
+    , [ Alcotest.test_case "Fix 2: Pulse strict 1-company-row Up/Down stepping"
+            `Quick test_nav_fix2_pulse_company_row_stepping
+      ; Alcotest.test_case "Fix 3: Runtime Efficiency SSOT company-grouped display order"
+            `Quick test_nav_fix3_runtime_efficiency_company_grouped_display_order
+      ; Alcotest.test_case "company cache hit uses paired token totals"
+            `Quick test_company_cache_hit_uses_paired_tokens
+      ; Alcotest.test_case "P1 #3: Pulse collapsed-company dive & independent pulse_scroll_offset"
+            `Quick test_p1_pulse_collapsed_company_dive_and_scroll
+      ; Alcotest.test_case
+            "24h pulse sparkline, sums, company rollup & wall sort anchor to now_unix"
+            `Quick test_24h_pulse_sparkline_and_sums_use_now_unix
+      ; Alcotest.test_case
+            "UX Batch 1: Pulse Attention, Micro lock, resize clamp, zoom restore, Focus Pill & CLI prefs"
+            `Quick test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs
+      ] )
+  ]

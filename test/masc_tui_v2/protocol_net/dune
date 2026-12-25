@@ -2,7 +2,20 @@
 
 (test
  (name test_protocol_net)
- (modules test_protocol_net)
+ (modules
+   test_protocol_net
+   test_protocol_net_fixture
+   test_tui_net
+   test_wire_accounts_and_infra
+   test_wire_chat
+   test_wire_feature_waves
+   test_wire_fleet_and_turns
+   test_wire_keeper_detail
+   test_wire_observer_frames
+   test_wire_operator_waves
+   test_wire_settings
+   test_wire_values
+   test_wire_work_and_board)
  (libraries
   bigstringaf
   decompress.de

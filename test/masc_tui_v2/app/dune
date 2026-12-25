@@ -2,7 +2,17 @@
 
 (test
  (name test_app)
- (modules test_app)
+ (modules
+   test_app
+   test_app_cli_args
+   test_app_commands
+   test_app_fixture
+   test_app_local_programs
+   test_app_music_launch
+   test_app_process
+   test_app_reads
+   test_app_scheduler
+   test_app_streams)
  (libraries
   tui_sandbox_fixture
   masc_tui_core

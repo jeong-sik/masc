@@ -1,0 +1,47 @@
+(** What the Korean weather service measured in its cities within the hour.
+
+    Its page is a table for people, so nothing in it is taken as words for a
+    presenter: a place counts by its number and name, and the sky only when it
+    is one of the known conditions. A forecast is never read. *)
+
+type reading = {
+  point : Radio_reports_points.t;
+  tenths : int;  (** Of a degree Celsius. *)
+  humidity : int option;  (** In percent. *)
+  sky : string option;
+}
+
+type t = private {
+  observed : int;  (** The whole second at which it was measured. *)
+  readings : reading list;  (** In the order of the page, each place once. *)
+  cities : reading list;  (** One for each area of the country. *)
+}
+
+val source : string
+(** Its address. *)
+
+val parse : string -> now:float -> (t, string) result
+(** Refuses a page without a current table, or without a place of every area. *)
+
+val expires : t -> int
+(** From this second on it is not read out any more. *)
+
+val holds : t -> at:int -> bool
+
+(** {1 Words} *)
+
+val national : t -> string
+
+val closing : t -> string
+(** What follows {!national} for a listener who has not chosen a place. *)
+
+val local : reading -> string
+(** What follows {!national} instead, for one who has. *)
+
+val local_order : t -> reading list
+(** The order in which to record the words of {!local}, every place once. The
+    recording can stop at any time, so every area comes before any area comes
+    again, and the rest starts at another place each hour. *)
+
+val to_json : reading -> Yojson.Safe.t
+(** For the page of a listener. *)

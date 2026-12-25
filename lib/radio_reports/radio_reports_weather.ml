@@ -1,0 +1,230 @@
+module Digits = Radio_reports_digits
+module Document = Markup_document
+module Json = Addon_records.Json
+module Laws = Radio_reports_laws
+module Points = Radio_reports_points
+module Spoken = Radio_reports_spoken
+module Text = Radio_station.Text
+
+let ( let* ) = Result.bind
+
+type reading = {
+  point : Points.t;
+  tenths : int;
+  humidity : int option;
+  sky : string option;
+}
+
+type t = {
+  observed : int;
+  readings : reading list;
+  cities : reading list;
+}
+
+let source = "https://www.weather.go.kr/w/weather/land/city-obs.do"
+
+(* The capital region, Gangwon, the inland centre, Honam, Yeongnam and Jeju. The
+   first place of an area with a reading speaks for it. *)
+let areas =
+  [ [ 108; 112; 119 ]; [ 105; 101; 114 ]; [ 133; 131; 239 ]; [ 156; 146; 165 ]; [ 159; 143; 152 ]; [ 184; 189; 188 ] ]
+
+(* It measures every hour, and the next table takes a while to appear. *)
+let lasts = 75 * 60
+let expires report = report.observed + lasts
+let holds report ~at = Laws.holds lasts report.observed at
+
+(* -- The page. -- *)
+
+let the_only what = function
+  | [ one ] -> Ok one
+  | [] -> Error ("the page has no " ^ what)
+  | _ :: _ :: _ -> Error ("the page has more than one " ^ what)
+
+let is ~id node = Option.equal String.equal (Document.attribute "id" node) (Some id)
+
+let has_class name node = match Document.attribute "class" node with
+  | Some classes -> List.mem name (Document.html_space_tokens classes)
+  | None -> false
+
+(* The table is of a full hour, and the page says of which: 기상실황표 2026.12.25.09:00 *)
+type hour = {
+  year : int;
+  month : int;
+  day : int;
+  hour : int;
+}
+
+let hour_of node =
+  let ( let* ) = Option.bind in
+  let* shown = Text.after "기상실황표" (String.concat "" (Json.words (Document.text_content node))) in
+  match String.split_on_char '.' shown with
+  | [ year; month; day; time ] ->
+    let* hour = match String.split_on_char ':' time with
+      | [ hour; "00" ] -> Digits.read ~least:2 ~most:2 hour
+      | [] | _ :: _ -> None in
+    let* year = Digits.read ~least:4 ~most:4 year in
+    let* month = Digits.read ~least:2 ~most:2 month in
+    let* day = Digits.read ~least:2 ~most:2 day in
+    Some { year; month; day; hour }
+  | [] | _ :: _ -> None
+
+let second { year; month; day; hour } =
+  match Ptime.of_date_time ((year, month, day), ((hour, 0, 0), Spoken.zone)) with
+  | Some time -> Ok (int_of_float (Ptime.to_float_s time))
+  | None -> Error "the table is of no real date"
+
+(* The links of the rows leave out the first zero of the hour. *)
+let written { year; month; day; hour } =
+  let date = Printf.sprintf "%04d.%02d.%02d" year month day in
+  [ Printf.sprintf "%s.%02d:00" date hour; Printf.sprintf "%s.%d:00" date hour ]
+
+let cells row = match row with
+  | Document.Text _ -> []
+  | Document.Element { children; _ } ->
+    let is_cell node = match node with
+      | Document.Element { name = "td" | "th"; _ } -> true
+      | Document.Element _ | Document.Text _ -> false in
+    List.filter is_cell children
+
+type columns = {
+  count : int;
+  name : int;
+  temperature : int;
+  humidity : int;
+  sky : int;
+}
+
+let columns header =
+  let names = List.map (fun cell -> String.concat "" (Json.words (Document.text_content cell))) (cells header) in
+  let column name =
+    let there = List.filter (fun (_, there) -> String.equal there name) (List.mapi (fun at name -> at, name) names) in
+    Result.map fst (the_only ("column " ^ name) there) in
+  let* name = column "이름" in
+  let* temperature = column "현재기온" in
+  let* humidity = column "습도%" in
+  let* sky = column "현재일기" in
+  Ok { count = List.length names; name; temperature; humidity; sky }
+
+(* -- Its rows. -- *)
+
+let conditions =
+  [ "맑음", "맑음"; "구름조금", "구름 조금"; "구름많음", "구름 많음"; "흐림", "흐림"; "비", "비"; "눈", "눈"; "안개", "안개";
+    "박무", "옅은 안개"; "연무", "연무"; "소나기", "소나기"; "눈 끝", "눈 끝"; "비 끝", "비 끝"; "황사", "황사" ]
+
+let sky shown = match List.assoc_opt shown conditions with
+  | Some said -> Some said
+  | None ->
+    (match String.split_on_char ' ' shown with
+     | [ ("약한" | "보통" | "강한") as strength; ("비" | "눈" | "진눈깨비" | "소나기") as what ]
+     | [ ("약한" | "보통" | "강한") as strength; ("비" | "눈" | "진눈깨비" | "소나기") as what; ("연속적" | "단속적") ] ->
+       Some (strength ^ " " ^ what)
+     | [] | _ :: _ -> None)
+
+let degrees shown = match Text.after "-" shown with
+  | Some below -> Option.map Int.neg (Digits.tenths below)
+  | None -> Digits.tenths shown
+
+let percent shown = if String.equal shown "100" then Some 100 else Digits.read ~least:1 ~most:2 shown
+
+let asked name link =
+  List.filter_map (fun (key, values) -> if String.equal key name then Some (String.concat "," values) else None)
+    (Uri.query link)
+
+(* The point that a row is of, when its link leads to the table of this hour. *)
+let point_of times cell =
+  let ( let* ) = Option.bind in
+  let* anchor = List.nth_opt (List.rev (Document.elements_named "a" [ cell ])) 0 in
+  let link = Uri.of_string (Option.value (Document.attribute "href" anchor) ~default:"") in
+  match asked "tm" link, asked "stn" link with
+  | [ time ], [ number ] when List.mem time times && String.ends_with ~suffix:"city-obs.do" (Uri.path link) ->
+    Option.bind (Digits.read ~least:2 ~most:3 number) Points.find
+  | ([] | _ :: _), ([] | _ :: _) -> None
+
+let add columns times readings row =
+  let shown = List.map (fun cell -> Json.stripped (Document.text_content cell)) (cells row) in
+  let at column = List.nth shown column in
+  match Option.bind (List.nth_opt (cells row) 0) (point_of times) with
+  | Some point when Int.equal (List.length shown) columns.count && String.equal point.name (at columns.name) ->
+    if List.exists (fun reading -> Int.equal reading.point.number point.number) readings then
+      Error (point.name ^ " is in the table twice")
+    else
+      let humidity = percent (at columns.humidity) and sky = sky (at columns.sky) in
+      let reading tenths : reading = { point; tenths; humidity; sky } in
+      Ok (Option.to_list (Option.map reading (degrees (at columns.temperature))) @ readings)
+  | Some _ | None -> Ok readings
+
+let place reading = reading.point.number
+let named readings number = List.find_opt (fun reading -> Int.equal (place reading) number) readings
+
+let parse page ~now =
+  let document = Document.parse_html page in
+  let tables = List.filter (is ~id:"weather_table") (Document.elements_named "table" document) in
+  let headings = List.filter (has_class "cmp-table-topinfo") (Document.elements_named "div" document) in
+  let* table = the_only "table of the cities" tables in
+  let* hour = the_only "hour of the table" (List.filter_map hour_of headings) in
+  let* observed = second hour in
+  if not (Laws.holds lasts observed (int_of_float (Float.floor now))) then
+    Error "the table is of another hour"
+  else
+    let rows = Document.elements_named "tr" [ table ] in
+    let* header = the_only "names of the columns" (List.filter (is ~id:"table_header2") rows) in
+    let* columns = columns header in
+    let add readings row = Result.bind readings (fun readings -> add columns (written hour) readings row) in
+    let* latest_first = List.fold_left add (Ok []) rows in
+    let readings = List.rev latest_first in
+    match Laws.one_of_each (List.map place readings) areas with
+    | Some cities -> Ok { observed; readings; cities = List.filter_map (named readings) cities }
+    | None -> Error "an area of the country has no reading"
+
+(* -- Words. -- *)
+
+let temperature reading =
+  Printf.sprintf "%s %s%s 도" reading.point.name (if reading.tenths < 0 then "영하 " else "")
+    (Spoken.tenths (Int.abs reading.tenths))
+
+let rec in_pairs = function
+  | one :: two :: others -> Printf.sprintf "%s, %s입니다." (temperature one) (temperature two) :: in_pairs others
+  | [ one ] -> [ temperature one ^ "입니다." ]
+  | [] -> []
+
+let national report =
+  let hour = Spoken.hour (Spoken.time report.observed) in
+  String.concat " " (Printf.sprintf "전국 날씨입니다. 기상청 %s 관측입니다." hour :: in_pairs report.cities)
+
+(* The laws compare whole numbers from 0 on, and no reading is below -99.9. *)
+let law reading = { Laws.rd_place = place reading; rd_warmth = reading.tenths + 1000 }
+
+let closing report =
+  let elsewhere = Laws.elsewhere (List.map place report.readings) areas in
+  let others = List.filter_map (named report.readings) elsewhere in
+  let extremes = Option.bind (Laws.extremes (List.map law others)) (fun ((low, high) : Laws.reading * Laws.reading) ->
+    match named others low.rd_place, named others high.rd_place with
+    | Some low, Some high -> Some (low, high)
+    | (Some _ | None), (Some _ | None) -> None) in
+  match extremes with
+  | Some (low, high) -> Printf.sprintf "이어서 %s, %s입니다." (temperature low) (temperature high)
+  | None -> "기상청 관측 지점에 따라 같은 도시 안에서도 기온은 다를 수 있습니다."
+
+let local reading =
+  Printf.sprintf "%s 관측소입니다.%s 기온 %s%s 도%s입니다." reading.point.name
+    (match reading.sky with Some sky -> " " ^ sky ^ "," | None -> "")
+    (if reading.tenths < 0 then "영하 " else "")
+    (Spoken.tenths (Int.abs reading.tenths))
+    (match reading.humidity with Some humidity -> ", 습도 " ^ Spoken.number humidity ^ " 퍼센트" | None -> "")
+
+let local_order report =
+  let places = List.sort Int.compare (List.map place report.readings) in
+  let first = match Laws.elsewhere places areas with
+    | [] -> 0
+    | others -> List.nth others (report.observed / 3600 mod List.length others) in
+  List.filter_map (named report.readings) (Laws.local_order first places areas)
+
+let to_json { point; tenths; humidity; sky } =
+  let latitude, longitude = match point.at with
+    | Some (latitude, longitude) -> `Float latitude, `Float longitude
+    | None -> `Null, `Null in
+  `Assoc
+    [ "id", `Int point.number; "name", `String point.name; "lat", latitude; "lon", longitude;
+      "celsius", `Float (float_of_int tenths /. 10.);
+      "humidity", (match humidity with Some percent -> `Int percent | None -> `Null);
+      "sky", `String (Option.value sky ~default:"") ]

@@ -603,16 +603,7 @@ let of_toml text =
     let* document = table whole_file document in
     of_document document
 
-let others_may_write = 0o022
-
 let load path =
-  let path = if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path else path in
-  match
-    Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ())
-      ~ownership_root:(Filename.dirname path) path
-  with
-  | Error reason -> Error (Fs_compat.owned_regular_file_read_error_to_string reason)
-  | Ok None -> error "%s is not there" path
-  | Ok (Some (file : Fs_compat.owned_regular_file_contents)) ->
-    if file.snapshot.permissions land others_may_write <> 0 then error "%s can be written by others" path
-    else of_toml file.content
+  let* text = Radio_station_file.read path ~most:most_bytes in
+  let* text = Option.to_result text ~none:(path ^ " is not there") in
+  of_toml text

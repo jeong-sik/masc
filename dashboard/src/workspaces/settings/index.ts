@@ -261,8 +261,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     }
     return fieldChanges(allFields, changes)
   }, [staged, allFields])
-  const stagedFields = Object.keys(staged).map((key) => allFields.find((field) => field.full_key === key))
-  const editsApply = hasInvalidNumber ? null : whenEditsApply(stagedFields)
+  // Null while one of the edits cannot be saved or is no longer a known setting.
+  const editsApply = previewChanges.length === drafts.length ? whenEditsApply(previewChanges) : null
   const errorBanner = !failure?.changes || failure.changes === stagedList ? failure?.message : null
   const stagedCount = stagedList.length
   const dryRunResult = preview && !hasInvalidNumber && preview.changes === stagedList

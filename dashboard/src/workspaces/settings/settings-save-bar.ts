@@ -1,6 +1,7 @@
 import { useRef, type MouseEvent, type RefObject } from 'react'
 import type { ConfigFieldSpec } from '../../api/config-schema'
 import { html } from '../../lib/html'
+import { variableAfterSave, type FieldChange } from './settings-change-preview'
 
 /** Something to know about one waiting edit before it is saved. */
 export interface EditNotice {
@@ -24,19 +25,22 @@ export function whenASaveApplies(fields: readonly ConfigFieldSpec[]): string | n
 export interface EditsApply {
   readonly onSave: number
   readonly afterRestart: number
+  /** An environment variable decides these, so the server keeps the value it has. */
+  readonly held: number
 }
 
-/** Null while one of the edits is no longer a known setting. */
-export function whenEditsApply(fields: readonly (ConfigFieldSpec | undefined)[]): EditsApply | null {
-  if (fields.includes(undefined)) return null
-  const afterRestart = fields.filter((field) => field?.reload_scope === 'restart_required').length
-  return { onSave: fields.length - afterRestart, afterRestart }
+export function whenEditsApply(edits: readonly FieldChange[]): EditsApply {
+  const used = edits.filter(({ field, change }) => variableAfterSave(field, change.op === 'remove')?.kind !== 'holds')
+  const afterRestart = used.filter(({ field }) => field.reload_scope === 'restart_required').length
+  return { onSave: used.length - afterRestart, afterRestart, held: edits.length - used.length }
 }
 
-function sayWhenEditsApply({ onSave, afterRestart }: EditsApply): string {
-  if (afterRestart === 0) return '저장하면 적용됩니다'
-  if (onSave === 0) return `저장하고 ${RESTART}`
-  return `저장하면 ${onSave}개가 바로 적용되고, ${afterRestart}개는 ${RESTART}`
+function sayWhenEditsApply({ onSave, afterRestart, held }: EditsApply): string {
+  if (onSave + afterRestart === 0) return '환경변수가 정하는 설정이라 저장해도 서버는 지금 값을 씁니다'
+  const used = afterRestart === 0 ? '저장하면 적용됩니다'
+    : onSave === 0 ? `저장하고 ${RESTART}`
+      : `저장하면 ${onSave}개가 바로 적용되고, ${afterRestart}개는 ${RESTART}`
+  return held === 0 ? used : `${used} · ${held}개는 환경변수가 정해서 그대로입니다`
 }
 
 interface SaveBarProps {

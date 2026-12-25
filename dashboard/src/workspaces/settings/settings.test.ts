@@ -1089,6 +1089,16 @@ describe('workspaces/settings', () => {
     expect(rows()).not.toEqual(['server.log_level'])
   })
 
+  it('shows its front page at a search address to a person who may not change settings', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    resetRouterForTests('/settings')
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+    const page = () => container.querySelector('.set-page')!.textContent
+    const front = page()
+    act(() => { navigate(settingsSearchPath('level server')) })
+    expect(page()).toBe(front)
+  })
+
   // The settings open on a list of pages with the changed values under each. A changed value opens on its own page with focus
   // on its control, or on the field list when the control is read-only.
   it('opens on every page and its changed values', async () => {

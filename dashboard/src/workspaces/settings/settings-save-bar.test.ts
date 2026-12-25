@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ConfigFieldSpec } from '../../api/config-schema'
+import type { FieldChange } from './settings-change-preview'
 import { whenASaveApplies, whenEditsApply } from './settings-save-bar'
 
 const field = (reload_scope: ConfigFieldSpec['reload_scope'], writable = true): ConfigFieldSpec => ({
@@ -21,11 +22,11 @@ describe('what the save bar says before the first edit', () => {
 })
 
 describe('when the waiting edits are used', () => {
-  it('counts the ones a save puts to use apart from the ones that wait for a restart', () => {
-    expect(whenEditsApply([field('hot_reload'), field('restart_required'), field('hot_reload')])).toEqual({ onSave: 2, afterRestart: 1 })
-  })
+  const edit = (spec: ConfigFieldSpec): FieldChange => ({ field: spec, change: { op: 'set_string', table: spec.table, key: spec.key, value: 'x' } })
 
-  it('does not say while one edit is no longer a known setting', () => {
-    expect(whenEditsApply([field('restart_required'), undefined])).toBeNull()
+  it('counts apart the ones a save puts to use, the ones that wait for a restart, and the ones a variable holds', () => {
+    const held: ConfigFieldSpec = { ...field('hot_reload'), env: { name: 'MASC_PORT', precedence: 'env_over_file' }, provenance: 'env_override' }
+    expect(whenEditsApply([field('hot_reload'), field('restart_required'), held, field('hot_reload')].map(edit)))
+      .toEqual({ onSave: 2, afterRestart: 1, held: 1 })
   })
 })

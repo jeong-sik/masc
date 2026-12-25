@@ -775,6 +775,24 @@ let test_pending_measurement_and_ledger_agree () = with_workspace (fun config ->
   Goal_store.write_state config state;
   check string "the intact receipt is still usable" row.event_id (read_latest config goal_id).id)
 
+(* goals.json keeps a control character as a space, so this value is blank to
+   the pass that moves rows to the ledger. Kept in the outbox, the row would
+   stop that pass and every later measurement, of all Goals. *)
+let test_a_measurement_the_ledger_would_refuse_is_not_kept () = with_workspace (fun config ->
+  let goal_id = create config (Person_client "planner") "One unreadable value" in
+  let record observed_value =
+    Goal_measurement.record config ~goal_id
+      ~criterion_revision:(goal config goal_id).criterion_revision ~observed_value
+      ~evidence:"note:observed at source" ~actor:(Goal_event_row.Person "planner") in
+  (match record "\001" with
+   | Error _ -> ()
+   | Ok _ -> fail "a measurement that the ledger cannot read was kept");
+  (match record "one" with
+   | Ok _ -> ()
+   | Error why -> fail (Goal_measurement.error_to_string why));
+  check (list string) "the readable measurement reached the ledger" ["one"]
+    (List.map (text "observed_value") (rows config ~goal_id "measured")))
+
 (* A phase row records a move. A commit that keeps the phase cannot add one,
    and the refusal writes nothing. *)
 let test_a_phase_row_needs_a_phase_move () = with_workspace (fun config ->
@@ -822,6 +840,8 @@ let () =
         ; test_case "a measurement owns its revision" `Quick test_measurement_owns_the_revision
         ; test_case "snapshot and ledger refuse the same invalid measurement" `Quick
             test_pending_measurement_and_ledger_agree
+        ; test_case "a measurement the ledger would refuse is not kept" `Quick
+            test_a_measurement_the_ledger_would_refuse_is_not_kept
         ; test_case "a phase row needs a phase move" `Quick test_a_phase_row_needs_a_phase_move
         ; test_case "a credential acts for its owner" `Quick test_a_credential_acts_for_its_owner
         ; test_case "an unknown caller writes no Goal" `Quick test_an_unknown_caller_writes_no_goal

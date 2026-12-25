@@ -601,23 +601,25 @@ let write_state_result config state =
      one update. The same job decodes the document it encodes -- the state a
      reader decodes from those bytes, with the UTF-8 repair the encoding
      applies -- so the read after this write finds the bytes it reads already
-     decoded. *)
-  let content, reread =
+     decoded, and a ledger that this module could not read back is an error
+     to the caller before either file is touched. *)
+  let* content, prepared =
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       let json = Safe_ops.sanitize_json_utf8 (state_to_yojson state) in
-      ( Workspace_utils.encode_json_pretty json
-      , Result.map prepare_state (state_of_yojson json) ))
+      let+ reread =
+        state_of_yojson json
+        |> Result.map_error (fun detail ->
+          "goal_verification: ledger not written, its reader would refuse it: " ^ detail)
+      in
+      Workspace_utils.encode_json_pretty json, prepare_state reread)
   in
   let* () =
     Fun.protect
       ~finally:(fun () -> File_version_cache.Strict.forget verifications_stat_cache primary)
       (fun () -> Workspace_utils.write_encoded_json_result config primary content)
   in
-  (match reread with
-   | Ok prepared ->
-     Mirrored_store_cache.Content_cache.replace
-       verifications_cache primary (content :> string) prepared
-   | Error (_ : string) -> ());
+  Mirrored_store_cache.Content_cache.replace
+    verifications_cache primary (content :> string) prepared;
   Goal_store.projection_source_changed config;
   Fun.protect
     ~finally:(fun () -> File_version_cache.Strict.forget verifications_stat_cache recovery)

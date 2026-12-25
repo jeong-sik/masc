@@ -811,6 +811,27 @@ let test_write_state_sanitizes_invalid_utf8_before_persisting () =
   let stats = Safe_ops.persistence_utf8_repair_stats () in
   check int "read path did not repair goal store" 0 stats.repaired_reads
 
+(* The writer turns a control character into a space, so a procedure made of
+   nothing else would be blank to the reader, and one such row would stop
+   every Goal. *)
+let test_a_goal_the_reader_would_refuse_is_not_written () =
+  with_workspace @@ fun config ->
+  let upsert ~title ~procedure =
+    Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "author")
+      ~title ~measure:(Goal_measure_fixture.done_when "1") ~procedure ()
+  in
+  (match upsert ~title:"Readable" ~procedure:"proof" with
+   | Ok _ -> ()
+   | Error error -> fail (write_error_msg error));
+  let before = Fs_compat.load_file (Goal_store.goals_path config) in
+  (match upsert ~title:"Unreadable" ~procedure:"\001" with
+   | Error (Goal_store.Persist_failed _) -> ()
+   | Error error -> fail (write_error_msg error)
+   | Ok _ -> fail "a Goal that goals.json cannot give back was accepted");
+  check string "goals.json is unchanged" before
+    (Fs_compat.load_file (Goal_store.goals_path config));
+  check int "the first Goal is still there" 1 (List.length (available config).goals)
+
 let test_goal_publication_uses_local_authority backend_kind () =
   with_goal_publication_backend backend_kind @@ fun config ->
   let independent = seed_goal_memory_documents config in
@@ -2471,6 +2492,8 @@ let () =
             test_update_missing_goal_does_not_bump;
           test_case "write_state sanitizes invalid utf8" `Quick
             test_write_state_sanitizes_invalid_utf8_before_persisting;
+          test_case "a Goal the reader would refuse is not written" `Quick
+            test_a_goal_the_reader_would_refuse_is_not_written;
             test_case "local Goal publication uses FileSystem authority" `Quick
             (test_goal_publication_uses_local_authority Goal_file_system);
           test_case "local Goal publication leaves Memory documents independent" `Quick

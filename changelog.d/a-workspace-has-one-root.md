@@ -27,10 +27,11 @@
   workspace itself. Stop the server first.
 - On macOS, a workspace that was first started under a path beginning with
   `/System/Volumes/Data/` is refused at start, because masc now goes by the
-  short name of the same folder. You have one if
-  `grep -l /System/Volumes/Data ~/.config/masc/authz-install-*.json` names a
-  file. Write the short path in the `base_path` of that file, and put the first
-  16 digits of the SHA-256 of that path in its name.
+  short name of the same folder. The refusal names that install record file and
+  the target filename to rename it to; you can also check with
+  `grep -l /System/Volumes/Data ~/.config/masc/authz-install-*.json`. Write the
+  short path in the `base_path` of that file, and put the first 16 digits of
+  the SHA-256 of that path in its name.
 
 ### Fixed
 

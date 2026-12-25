@@ -62,7 +62,7 @@ val known_volumes : selection -> volume list
 
 val select :
   now:float ->
-  probe:(volume_name:string -> Keeper_sandbox_microvm.volume_probe_outcome) ->
+  list:(unit -> (string list, string) result) ->
   base_path:string ->
   Keeper_meta_contract.keeper_meta ->
   selection option * selection

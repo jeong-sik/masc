@@ -91,25 +91,14 @@ let once read =
       answer
 ;;
 
-(* A listing with a row that cannot be named proves no absence, so each name
-   is then asked for on its own, as boot asks. The names are read from the
-   listing once: a sweep probes several for each Keeper. *)
-let probe_from_list ~list_volumes ~fallback_probe =
-  let listed_names =
-    once (fun () ->
-      Result.map Keeper_sandbox_microvm.volume_names_of_json (list_volumes ()))
-  in
-  fun ~volume_name ->
-  try
-    match listed_names () with
-    | Error detail -> Keeper_sandbox_microvm.Volume_probe_failed detail
-    | Ok (Error _) -> fallback_probe ~volume_name
-    | Ok (Ok names) when List.exists (String.equal volume_name) names ->
-      Keeper_sandbox_microvm.Volume_present
-    | Ok (Ok _) -> Keeper_sandbox_microvm.Volume_absent
-  with
-  | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | exn -> Keeper_sandbox_microvm.Volume_probe_failed (Printexc.to_string exn)
+(* A listing with a row that cannot be named proves no absence, so it answers
+   for no volume, as it does at boot. The names are read from the listing
+   once: a sweep asks for them for each Keeper. *)
+let names_from_list ~list_volumes =
+  once (fun () ->
+    try Result.bind (list_volumes ()) Keeper_sandbox_microvm.volume_names_of_json with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | exn -> Error (Printexc.to_string exn))
 ;;
 
 let inspect_from_list ~list_volumes ~fallback_inspect =
@@ -241,14 +230,13 @@ let warn_uncertain ~keeper_name ~volume ~observed_at ~detail =
     keeper_name volume observed_at detail
 ;;
 
-(* Boot makes the build volume again each time and the work volume only once, so
-   a work volume that is missing after the Keeper ran on one is a loss. *)
+(* The watch can retain an earlier selection. Report both names and leave the
+   decision about the next boot to the volume chooser. *)
 let report_absent ~last_work_volume ~keeper_name (volume : Watch.volume) =
   match volume.kind, last_work_volume ~keeper_name with
   | Watch.Work, Some last ->
     Log.Server.warn
-      "keeper volume gone keeper=%s volume=%s: the Keeper last ran on %s, and the next boot \
-       starts on an empty volume"
+      "keeper volume absent keeper=%s volume=%s last_in_use=%s"
       keeper_name volume.name last
   | Watch.Work, None | Watch.Build, (Some _ | None) ->
     Log.Server.info "keeper volume absent keeper=%s volume=%s" keeper_name volume.name
@@ -346,7 +334,7 @@ let observe_volume ~notices ~now ~inspect ~read_image ~post ~last_work_volume
       keeper_name volume.name (Printexc.to_string exn)
 ;;
 
-let workspace_volumes ~(config : Workspace.config) ~now ~probe () =
+let workspace_volumes ~(config : Workspace.config) ~now ~list () =
   match Keeper_owner_registry.all_projections ~base_path:config.base_path with
   | Error _ -> []
   | Ok projections ->
@@ -356,7 +344,7 @@ let workspace_volumes ~(config : Workspace.config) ~now ~probe () =
          | None -> []
          | Some meta ->
            let previous, selection =
-             Watch.select ~now:(now ()) ~probe ~base_path:config.base_path meta
+             Watch.select ~now:(now ()) ~list ~base_path:config.base_path meta
            in
            (match selection with
             | Watch.Established _ -> ()
@@ -374,13 +362,7 @@ let workspace_volumes ~(config : Workspace.config) ~now ~probe () =
 
 let last_work_volume ~base_path ~keeper_name =
   match Keeper_microvm_volume_record.load ~base_path ~keeper_name with
-  | Ok record ->
-    Option.bind
-      (Keeper_microvm_volume_record.of_this_folder ~base_path record)
-      (fun (record : Keeper_microvm_volume_record.t) ->
-         Option.map
-           (fun (used : Keeper_microvm_volume_record.used) -> used.volume)
-           record.used)
+  | Ok record -> Keeper_microvm_volume_record.last_in_use ~base_path record
   | Error _ ->
     (* The volumes could not have been named either, and that is logged. *)
     None
@@ -443,15 +425,10 @@ let start ~sw ~clock ~config =
          let now = Time_compat.now in
          let list_volumes = once list_volumes in
          let batch_inspect = inspect_from_list ~list_volumes ~fallback_inspect:inspect in
-         let probe =
-           probe_from_list ~list_volumes ~fallback_probe:(fun ~volume_name ->
-             Keeper_sandbox_microvm.apple_volume_probe
-               ~volume_name
-               ~timeout_sec:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ()))
-         in
+         let list = names_from_list ~list_volumes in
          sweep ~notices ~now ~inspect:batch_inspect ~read_image ~post
            ~last_work_volume:(last_work_volume ~base_path:config.Workspace.base_path)
-           ~warn_uncertain ~volumes:(workspace_volumes ~config ~now ~probe);
+           ~warn_uncertain ~volumes:(workspace_volumes ~config ~now ~list);
          Eio.Time.sleep clock (Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec ());
          tick ()
        in

@@ -107,10 +107,7 @@ let test_patchbay_query () =
           refusedPatches { idOrFile reason detail }
           availableTools { toolName category outPorts }
           availableAddons { runId installationId enabled title outputs actions inPorts outPorts }
-          goalThroughput {
-            activeGoalCount patchedGroupCount idleVoiceCount busyVoiceCount
-            activeCableCount linkedGoalIds
-          }
+          goalThroughput { linkedGoalIds }
         }
       }|}
   in
@@ -193,14 +190,10 @@ let test_patchbay_query () =
   Alcotest.(check int)
     "1 refused patch" 1
     (List.length (gql_list (gql_member "refusedPatches" snap)));
-  let tp = gql_member "goalThroughput" snap in
-  Alcotest.(check int) "patchedGroupCount" 1 (gql_int (gql_member "patchedGroupCount" tp));
-  Alcotest.(check int) "idleVoiceCount" 0 (gql_int (gql_member "idleVoiceCount" tp));
-  Alcotest.(check int) "busyVoiceCount" 0 (gql_int (gql_member "busyVoiceCount" tp));
-  Alcotest.(check int) "activeCableCount" 1 (gql_int (gql_member "activeCableCount" tp));
   Alcotest.(check (list string))
     "linkedGoalIds" [ "goal-alpha" ]
-    (List.map gql_string (gql_list (gql_member "linkedGoalIds" tp)))
+    (List.map gql_string
+       (gql_list (gql_member "linkedGoalIds" (gql_member "goalThroughput" snap))))
 
 let test_patchbay_available_addons_visibility () =
   with_workspace @@ fun ~base_path ~config ->
@@ -331,20 +324,21 @@ sources = []
     (query_for mallory)
 
 (* A declaration directory the server cannot read is not "no add-on
-   installed": the snapshot names it in [refusedAddons] for every reader. An
-   invalid declaration file is named to the operator only, since another
-   reader cannot be told which add-on it would have been. *)
+   installed": the person's MCP tool masc_my_patch_jacks names it for every
+   reader. An invalid declaration file is named to the operator only, since
+   another reader cannot be told which add-on it would have been. *)
 let test_patchbay_refused_addons_name_an_unreadable_declaration_load () =
-  with_workspace @@ fun ~base_path ~config ->
+  with_workspace @@ fun ~base_path ~config:_ ->
   let config_root =
     Config_dir_resolver.config_root_path_for_base_path ~base_path
   in
   let addons_dir = Masc.Lane_addon_config.directory ~config_root in
   let refused_for caller =
-    exec_ok ~config ~caller "{ patchbay { refusedAddons { idOrFile reason } } }"
-    |> gql_member "data" |> gql_member "patchbay" |> gql_member "refusedAddons"
-    |> gql_list
-    |> List.map (fun row -> gql_string (gql_member "reason" row))
+    let module Offered = Masc.Patchbay_offered_jacks in
+    Offered.load_addon_config ~base_path ~config_root
+    |> Offered.refused_addons ~access:(Masc.Patchbay_caller.read_access caller)
+    |> List.map (fun (refused : Offered.refused_addon) ->
+           Patchbay_toml.refused_reason_to_string refused.addon_reason)
   in
   let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
@@ -369,13 +363,13 @@ let test_patchbay_refused_addons_name_an_unreadable_declaration_load () =
     "a worker is not told about the invalid declaration" [] (refused_for worker)
 
 (* Whether a jack can ring, as the rack reads it. A Gate a ringing cable
-   triggers rings its out.fire, so the count-to-5 patch's
-   [utility:still-counting.out.fire] is produced on the utility and on the
-   cable that starts from it. An add-on's jack rings only for an add-on the
-   server runs: present under its own run id, enabled, one the reader may
-   see, and announcing the output or taking actions. Inside a patch an
-   action completes only when a cable asks for it from a patch with operator
-   authority: the same patch, or another one that is on. *)
+   triggers rings its out.fire, so the cable of the count-to-5 patch that
+   starts from [utility:still-counting.out.fire] is produced. An add-on's
+   jack rings only for an add-on the server runs: present under its own run
+   id, enabled, one the reader may see, and announcing the output or taking
+   actions. Inside a patch an action completes only when a cable asks for it
+   from a patch with operator authority: the same patch, or another one that
+   is on. *)
 let test_patchbay_produced_counts_utility_outputs_and_installed_addons () =
   with_workspace @@ fun ~base_path ~config ->
   let config_root =
@@ -571,8 +565,7 @@ manifest_path = %S
         ~to_:(inbox_of "c"));
   let snapshot_for caller =
     exec_ok ~config ~caller
-      "{ patchbay { patches { id utilities { id outJacks { jack produced } } \
-       cables { id fromJack fromJackProduced } } \
+      "{ patchbay { patches { id cables { id fromJack fromJackProduced } } \
        availableAddons { installationId inPorts outJacks { jack produced } } } }"
     |> gql_member "data" |> gql_member "patchbay"
   in
@@ -624,16 +617,6 @@ manifest_path = %S
     | None -> Alcotest.failf "cable %s is not in the patch" cable_id
   in
   let cable_produced patch_id = cable_produced_in (patch patch_id) in
-  let still_counting =
-    match gql_list (gql_member "utilities" (patch "count-to-5")) with
-    | [ utility ] -> utility
-    | utilities ->
-        Alcotest.failf "count-to-5 has %d utilities" (List.length utilities)
-  in
-  Alcotest.(check (list (pair string bool)))
-    "the Gate offers its out.fire as produced"
-    [ ((out_of (FC.Mod_utility gate_slug) FC.Out_utility_fire), true) ]
-    (jacks (gql_list (gql_member "outJacks" still_counting)));
   Alcotest.(check bool)
     "a cable from the Gate's out.fire is produced" true
     (cable_produced "count-to-5" "gate-to-c");
@@ -807,130 +790,6 @@ manifest_path = %S
   Alcotest.(check bool)
     "the worker's draft reads the same output as not produced" false
     (draft_produced worker)
-
-(* The rack shows what an Add-on does from the package's own
-   [interface.presentation] description; a package that writes none answers
-   null, not an empty string. *)
-let test_patchbay_available_addons_carry_package_description () =
-  with_workspace @@ fun ~base_path ~config ->
-  let config_root =
-    Config_dir_resolver.config_root_path_for_base_path ~base_path
-  in
-  let addons_dir = Filename.concat config_root "lane-addons" in
-  Fs_compat.mkdir_p addons_dir;
-  let package ~id ~interface =
-    Printf.sprintf
-      {|id = %S
-revision = "1"
-title = "Description Fixture"
-contributions = ["observe"]
-image = "fixture/image"
-command = ["fixture"]
-[resources]
-cpus = 0.5
-memory_bytes = 67108864
-pids = 16
-max_reply_bytes = 4096
-[world.outputs.report]
-all_lanes = true
-%s|}
-      id interface
-  in
-  let described_manifest = Filename.concat base_path "described.toml" in
-  write_raw described_manifest
-    (package ~id:"gql-described-pkg"
-       ~interface:
-         {|[interface]
-presentation = '''{"description":"Summarizes the run reports"}'''
-|});
-  let plain_manifest = Filename.concat base_path "plain.toml" in
-  write_raw plain_manifest (package ~id:"gql-plain-pkg" ~interface:"");
-  let declare ~id ~manifest_path =
-    write_raw
-      (Filename.concat addons_dir (id ^ ".toml"))
-      (Printf.sprintf
-         {|id = %S
-enabled = false
-run_id = "r1"
-manifest_path = %S
-[binding]
-sources = []
-|}
-         id manifest_path)
-  in
-  declare ~id:"described-addon" ~manifest_path:described_manifest;
-  declare ~id:"plain-addon" ~manifest_path:plain_manifest;
-  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
-  let rows =
-    exec_ok ~config ~caller:admin
-      "{ patchbay { availableAddons { installationId description } } }"
-    |> gql_member "data" |> gql_member "patchbay"
-    |> gql_member "availableAddons" |> gql_list
-    |> List.map (fun row ->
-           ( gql_string (gql_member "installationId" row),
-             gql_string_opt (gql_member "description" row) ))
-  in
-  Alcotest.(check (list (pair string (option string))))
-    "the described package's text, null for the one that writes none"
-    [
-      ("described-addon", Some "Summarizes the run reports");
-      ("plain-addon", None);
-    ]
-    rows
-
-let gql_float_opt = function
-  | `Null -> None
-  | `Float f -> Some f
-  | `Int n -> Some (float_of_int n)
-  | other ->
-      Alcotest.failf "expected JSON float/int/null, got %s"
-        (Yojson.Safe.to_string other)
-
-(* Query.patchbay shows why the Goal ledger producer does not read on: null
-   while it reads, a ledger it could not read, a pass that raised, or that
-   its file cannot be read. *)
-let test_patchbay_goal_producer_hold () =
-  with_workspace @@ fun ~base_path ~config ->
-  let path =
-    Masc.Patchbay_runtime.goal_producer_file_path
-      ~config_root:(Config_dir_resolver.config_root_path_for_base_path ~base_path)
-  in
-  Fs_compat.mkdir_p (Filename.dirname path);
-  let hold () =
-    exec_ok ~config ~allow_mutations:false
-      {|{ patchbay { goalProducerHold { __typename
-          ... on PatchbayGoalProducerLedgerUnreadable { detail since }
-          ... on PatchbayGoalProducerPassRaised { detail since }
-          ... on PatchbayGoalProducerFileUnreadable { detail } } } }|}
-    |> gql_member "data" |> gql_member "patchbay" |> gql_member "goalProducerHold"
-  in
-  (match hold () with
-   | `Null -> ()
-   | other -> Alcotest.failf "expected null without a file, got %s" (Yojson.Safe.to_string other));
-  write_raw path
-    {|{"cursor":{"kind":"start_of_file"},"goals":{},"held":null}|};
-  (match hold () with
-   | `Null -> ()
-   | other -> Alcotest.failf "expected null while reading, got %s" (Yojson.Safe.to_string other));
-  List.iter
-    (fun (kind, typename) ->
-      write_raw path
-        (Printf.sprintf
-           {|{"cursor":{"kind":"start_of_file"},"goals":{},"held":{"kind":"%s","detail":"why","since":1700000001.0}}|}
-           kind);
-      let stop = hold () in
-      Alcotest.(check string) kind typename (gql_string (gql_member "__typename" stop));
-      Alcotest.(check string) (kind ^ " detail") "why" (gql_string (gql_member "detail" stop));
-      Alcotest.(check (option (float 0.))) (kind ^ " since") (Some 1700000001.0)
-        (gql_float_opt (gql_member "since" stop)))
-    [ ("ledger_unreadable", "PatchbayGoalProducerLedgerUnreadable")
-    ; ("pass_raised", "PatchbayGoalProducerPassRaised") ];
-  write_raw path "not json";
-  let unreadable = hold () in
-  Alcotest.(check string) "an unreadable file" "PatchbayGoalProducerFileUnreadable"
-    (gql_string (gql_member "__typename" unreadable));
-  Alcotest.(check bool) "with why" true
-    (Option.is_some (gql_string_opt (gql_member "detail" unreadable)))
 
 let test_patchbay_mounted_bays_and_layout () =
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -1142,14 +1001,13 @@ let test_patchbay_out_jacks_produced () =
     |> List.map (fun f -> gql_string (gql_member "name" f))
   in
   Alcotest.(check (list string))
-    "PatchbayOutJack fields omit id" [ "jack"; "produced"; "parts" ] field_names;
+    "PatchbayOutJack fields omit id" [ "jack"; "produced" ] field_names;
   let snap =
     exec_ok ~config ~allow_mutations:false
       {|{
           patchbay {
             outJacks { jack produced }
             groups { id outJacks { jack produced } }
-            availableTools { toolName outJacks { jack produced } }
             patches { id cables { id fromJack fromJackProduced } }
           }
         }|}
@@ -1175,18 +1033,12 @@ let test_patchbay_out_jacks_produced () =
     "the removed Artifacts source is absent from the catalog" false
     (List.exists (fun row -> String.equal (gql_string (gql_member "jack" row))
        "domain:artifacts.out.artifact_published") out_jacks);
-  let tool_row =
-    gql_list (gql_member "availableTools" snap)
-    |> List.find (fun r ->
-           String.equal (gql_string (gql_member "toolName" r)) "masc_transition")
-  in
-  let tool_jacks = gql_list (gql_member "outJacks" tool_row) in
   Alcotest.(check bool)
     "tool:masc_transition.out.succeeded produced" true
-    (find_jack tool_jacks "tool:masc_transition.out.succeeded");
+    (find_jack out_jacks "tool:masc_transition.out.succeeded");
   Alcotest.(check bool)
     "tool:masc_transition.out.called unproduced" false
-    (find_jack tool_jacks "tool:masc_transition.out.called");
+    (find_jack out_jacks "tool:masc_transition.out.called");
   let cables =
     gql_list (gql_member "patches" snap)
     |> List.hd |> gql_member "cables" |> gql_list
@@ -1272,147 +1124,6 @@ let test_patchbay_out_jacks_produced () =
       Alcotest.failf "one form for the one group, got %s"
         (String.concat ", " (List.map In_jacks.in_jack_form_to_string forms))
 
-(* A cable's two ends and every offered out jack carry the grammar's own
-   parse, so the dashboard reads the module, port and argument instead of
-   splitting [fromJack] and [toJack]. *)
-let test_patchbay_jack_parts () =
-  with_workspace @@ fun ~base_path ~config ->
-  let config_root =
-    Config_dir_resolver.config_root_path_for_base_path ~base_path
-  in
-  let groups_dir = Filename.concat config_root "groups" in
-  let patches_dir = Filename.concat config_root "patches" in
-  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  mkdir_p groups_dir;
-  mkdir_p patches_dir;
-  mkdir_p keepers_dir;
-  write_raw (Filename.concat groups_dir "reviewers.toml")
-    "[group]\nname = \"Reviewers\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n";
-  write_raw (Filename.concat keepers_dir "alice.toml")
-    "[keeper]\nname = \"alice\"\ngroup = \"reviewers\"\ninstructions = \"hi\"\n";
-  write_raw (Filename.concat patches_dir "goal-quorum.toml")
-    "[patch]\nname = \"Goal Quorum\"\ndescription = \"\"\nenabled = true\n\
-     operator_authority = false\n\n\
-     [[cables]]\nid = \"c-goal\"\nfrom = \"goal:g-1.out.executing\"\n\
-     to = \"group:reviewers.in.quorum:2\"\nwake = \"now\"\nwhen = \"any\"\n\
-     exclude_actor = false\n\n\
-     [[cables]]\nid = \"c-inbox\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
-     to = \"keeper:alice.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
-     exclude_actor = false\n";
-  let snap =
-    exec_ok ~config ~allow_mutations:false
-      {|{
-          patchbay {
-            outJacks {
-              jack
-              parts { module { kind address name runId installationId } port argument }
-            }
-            refusedPatches { idOrFile reason detail }
-            patches {
-              id
-              cables {
-                id
-                from { module { kind address name runId installationId } port argument }
-                to { module { kind address name runId installationId } port argument quorum }
-              }
-            }
-          }
-        }|}
-    |> gql_member "data" |> gql_member "patchbay"
-  in
-  let cables =
-    match
-      List.find_opt
-        (fun p -> String.equal (gql_string (gql_member "id" p)) "goal-quorum")
-        (gql_list (gql_member "patches" snap))
-    with
-    | Some p -> gql_list (gql_member "cables" p)
-    | None ->
-        Alcotest.failf "patch goal-quorum not loaded; refused: %s"
-          (Yojson.Safe.to_string (gql_member "refusedPatches" snap))
-  in
-  let cable cid =
-    List.find (fun c -> String.equal (gql_string (gql_member "id" c)) cid) cables
-  in
-  let check_module ~what ~kind ~address ?name m =
-    Alcotest.(check string) (what ^ " kind") kind (gql_string (gql_member "kind" m));
-    Alcotest.(check string)
-      (what ^ " address") address
-      (gql_string (gql_member "address" m));
-    Alcotest.(check (option string))
-      (what ^ " name") name
-      (gql_string_opt (gql_member "name" m));
-    Alcotest.(check (option string))
-      (what ^ " runId") None
-      (gql_string_opt (gql_member "runId" m));
-    Alcotest.(check (option string))
-      (what ^ " installationId") None
-      (gql_string_opt (gql_member "installationId" m))
-  in
-  let goal_from = gql_member "from" (cable "c-goal") in
-  check_module ~what:"c-goal from" ~kind:"GOAL" ~address:"goal:g-1" ~name:"g-1"
-    (gql_member "module" goal_from);
-  Alcotest.(check string)
-    "c-goal from port" "GOAL_EXECUTING"
-    (gql_string (gql_member "port" goal_from));
-  Alcotest.(check (option string))
-    "c-goal from argument" None
-    (gql_string_opt (gql_member "argument" goal_from));
-  let goal_to = gql_member "to" (cable "c-goal") in
-  check_module ~what:"c-goal to" ~kind:"GROUP" ~address:"group:reviewers"
-    ~name:"reviewers" (gql_member "module" goal_to);
-  Alcotest.(check string)
-    "c-goal to port" "GROUP_QUORUM"
-    (gql_string (gql_member "port" goal_to));
-  Alcotest.(check int) "c-goal to quorum" 2 (gql_int (gql_member "quorum" goal_to));
-  let inbox_from = gql_member "from" (cable "c-inbox") in
-  check_module ~what:"c-inbox from" ~kind:"TASKS" ~address:"domain:tasks"
-    (gql_member "module" inbox_from);
-  Alcotest.(check string)
-    "c-inbox from port" "TASK_SUBMITTED"
-    (gql_string (gql_member "port" inbox_from));
-  let inbox_to = gql_member "to" (cable "c-inbox") in
-  check_module ~what:"c-inbox to" ~kind:"KEEPER" ~address:"keeper:alice"
-    ~name:"alice" (gql_member "module" inbox_to);
-  Alcotest.(check string)
-    "c-inbox to port" "KEEPER_INBOX"
-    (gql_string (gql_member "port" inbox_to));
-  Alcotest.(check bool)
-    "c-inbox to quorum" true
-    (gql_member "quorum" inbox_to = `Null);
-  (* Every offered out jack: the parts are the grammar's parse of [jack]. *)
-  let out_jacks = gql_list (gql_member "outJacks" snap) in
-  Alcotest.(check bool) "outJacks offered" true (out_jacks <> []);
-  List.iter
-    (fun row ->
-      let raw = gql_string (gql_member "jack" row) in
-      let parts = gql_member "parts" row in
-      let m = gql_member "module" parts in
-      match Patchbay_first_class.parse_out_jack raw with
-      | Error e -> Alcotest.failf "offered %s does not parse: %s" raw e
-      | Ok jack ->
-          let module P = Masc.Graphql_patchbay_jack_parts in
-          Alcotest.(check string)
-            (raw ^ " kind")
-            (P.module_kind_name (P.module_kind_of_addr jack.Patchbay_first_class.owner))
-            (gql_string (gql_member "kind" m));
-          Alcotest.(check string)
-            (raw ^ " address")
-            (Patchbay_first_class.module_addr_to_string jack.Patchbay_first_class.owner)
-            (gql_string (gql_member "address" m));
-          Alcotest.(check (option string))
-            (raw ^ " name") (P.module_name jack.Patchbay_first_class.owner)
-            (gql_string_opt (gql_member "name" m));
-          Alcotest.(check string)
-            (raw ^ " port")
-            (P.out_port_kind_name (P.out_port_kind jack.Patchbay_first_class.port))
-            (gql_string (gql_member "port" parts));
-          Alcotest.(check (option string))
-            (raw ^ " argument")
-            (P.out_port_argument jack.Patchbay_first_class.port)
-            (gql_string_opt (gql_member "argument" parts)))
-    out_jacks
-
 let suites =
   let open Alcotest in
   [ ( "patchbay view"
@@ -1422,23 +1133,16 @@ let suites =
             `Quick test_patchbay_passage_names_the_channel
       ; test_case "patchbay reads a replaced tool at the same registry size"
             `Quick test_patchbay_same_count_replacement
-      ; test_case "patchbay goalProducerHold shows why the Goal producer stopped"
-            `Quick test_patchbay_goal_producer_hold
       ; test_case "Query.patchbay availableAddons visibility"
             `Quick test_patchbay_available_addons_visibility
       ; test_case
             "Query.patchbay produced counts utility outputs and installed add-ons"
             `Quick test_patchbay_produced_counts_utility_outputs_and_installed_addons
-      ; test_case
-            "Query.patchbay refusedAddons names an unreadable declaration load"
+      ; test_case "an unreadable declaration load is named to every reader"
             `Quick test_patchbay_refused_addons_name_an_unreadable_declaration_load
-      ; test_case "Query.patchbay availableAddons carry the package description"
-            `Quick test_patchbay_available_addons_carry_package_description
       ; test_case "patch mounted, pinned bays and stage layout"
             `Quick test_patchbay_mounted_bays_and_layout
       ; test_case "PatchbayOutJack produced flags and cable fromJackProduced"
             `Quick test_patchbay_out_jacks_produced
-      ; test_case "cable ends and offered out jacks carry the grammar's parse"
-            `Quick test_patchbay_jack_parts
       ] )
   ]

@@ -15,19 +15,15 @@ let test_keeper_costs_query () =
   let counts reported unreported unread : Keeper_cost_view.sample_counts =
     { reported; unreported; unread }
   in
-  let row ?total_input_tokens ?total_output_tokens ?cache_read_tokens
-      ?cache_creation_tokens ?cache_hit_pct ?p50_latency_ms ?p95_latency_ms
-      keeper_name ~total_cost_usd ~total_tokens ~cost_samples ~tokens_samples
-      ~sample_count : Keeper_cost_view.keeper_row =
+  let row ?total_input_tokens ?total_output_tokens ?p50_latency_ms
+      ?p95_latency_ms keeper_name ~total_cost_usd ~total_tokens ~cost_samples
+      ~tokens_samples ~sample_count : Keeper_cost_view.keeper_row =
     { keeper_name
     ; total_cost_usd
     ; cost_samples
     ; total_input_tokens
     ; total_output_tokens
     ; total_tokens
-    ; cache_read_tokens
-    ; cache_creation_tokens
-    ; cache_hit_pct
     ; tokens_samples
     ; p50_latency_ms
     ; p95_latency_ms
@@ -39,8 +35,7 @@ let test_keeper_costs_query () =
     Ok
       { Keeper_cost_view.keepers =
           [ row ~total_input_tokens:180 ~total_output_tokens:120
-              ~cache_read_tokens:90 ~cache_creation_tokens:15
-              ~cache_hit_pct:50.0 ~p50_latency_ms:110.5 ~p95_latency_ms:420.25
+              ~p50_latency_ms:110.5 ~p95_latency_ms:420.25
               "alpha" ~total_cost_usd:(Some 1.5) ~total_tokens:(Some 300)
               ~cost_samples:(counts 2 1 1) ~tokens_samples:(counts 3 1 0)
               ~sample_count:4
@@ -56,7 +51,6 @@ let test_keeper_costs_query () =
     "query Q($w: Int!) { keeperCosts(windowMinutes: $w) { windowMinutes \
      generatedAt keepers { keeperName sampleCount totalTokens totalCostUsd \
      totalInputTokens totalOutputTokens p50LatencyMs p95LatencyMs \
-     cacheReadTokens cacheCreationTokens cacheHitPct \
      tokensSamples { reported unreported unread } costSamples { reported \
      unreported unread } } } }"
   in
@@ -97,12 +91,6 @@ let test_keeper_costs_query () =
     (alpha |> member "p50LatencyMs" |> to_float);
   Alcotest.(check (float 0.0)) "a reported p95 latency" 420.25
     (alpha |> member "p95LatencyMs" |> to_float);
-  Alcotest.(check int) "a reported cache read token sum" 90
-    (alpha |> member "cacheReadTokens" |> to_int);
-  Alcotest.(check int) "a reported cache creation token sum" 15
-    (alpha |> member "cacheCreationTokens" |> to_int);
-  Alcotest.(check (float 0.0)) "a reported cache hit pct" 50.0
-    (alpha |> member "cacheHitPct" |> to_float);
   Alcotest.(check int) "sample count" 4 (alpha |> member "sampleCount" |> to_int);
   Alcotest.check triple "cost samples keep reported, null and unread apart"
     (2, 1, 1) (counts_of alpha "costSamples");
@@ -121,9 +109,6 @@ let test_keeper_costs_query () =
     ; "totalOutputTokens"
     ; "p50LatencyMs"
     ; "p95LatencyMs"
-    ; "cacheReadTokens"
-    ; "cacheCreationTokens"
-    ; "cacheHitPct"
     ];
   Alcotest.check triple "a row of nulls counts them as unreported" (0, 2, 0)
     (counts_of beta "costSamples");
@@ -249,12 +234,12 @@ let test_keeper_gateway_spend_rows_reach_their_fields () =
   | rows ->
       Alcotest.failf "expected one row, got %d" (List.length rows)
 
-(* Query.toolSeries hands the chart the buckets, totals, failure classes, and
-   top-by-time tools of Tool_metrics_series. The width is an enum, [sinceHours]
-   left out is 24, [utcOffsetMin] and [toolName] reach the reader as written
-   (inline or as variables, or None when omitted). A reader's refusal, an
-   unknown width, and a caller without CanReadState each end in an error, and
-   the last two never reach the reader. *)
+(* Query.toolSeries hands the chart the buckets, totals and failure classes of
+   Tool_metrics_series. The width is an enum, [sinceHours] left out is 24,
+   [utcOffsetMin] and [toolName] reach the reader as written (inline or as
+   variables, or None when omitted). A reader's refusal, an unknown width, and
+   a caller without CanReadState each end in an error, and the last two never
+   reach the reader. *)
 let test_tool_series_query () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let open Yojson.Safe.Util in
@@ -301,23 +286,6 @@ let test_tool_series_query () =
     asked := ((since_hours, width), (utc_offset_min, tool_name)) :: !asked;
     Ok series
   in
-  let failure_classes_selection =
-    "failureClasses { dependencyUnavailable policyRejection runtimeFailure \
-     workflowRejection operatorCancelled }"
-  in
-  let stat_selection =
-    Printf.sprintf
-      "callCount failureCount %s failureUnclassifiedCount deferredCount \
-       totalMs p50Ms p95Ms maxMs"
-      failure_classes_selection
-  in
-  let selection =
-    Printf.sprintf
-      "generatedAt windowSince total { %s } topByTime { name usage { %s } } \
-       buckets { start callCount failureCount deferredCount p95Ms %s \
-       failureUnclassifiedCount totalMs p50Ms maxMs }"
-      stat_selection stat_selection failure_classes_selection
-  in
   let errors json =
     match json |> member "errors" with `Null -> [] | e -> to_list e
   in
@@ -337,7 +305,11 @@ let test_tool_series_query () =
   in
   let answered =
     exec_ok ~config ~tool_series:reader
-      (Printf.sprintf "{ toolSeries(bucket: HOUR) { %s } }" selection)
+      "{ toolSeries(bucket: HOUR) { generatedAt windowSince total { callCount \
+       failureCount failureClasses { dependencyUnavailable policyRejection \
+       runtimeFailure workflowRejection operatorCancelled } \
+       failureUnclassifiedCount deferredCount totalMs p50Ms p95Ms maxMs } \
+       buckets { start callCount failureCount deferredCount p95Ms } } }"
   in
   Alcotest.(check int) "an answered read has no errors" 0
     (List.length (errors answered));
@@ -348,17 +320,6 @@ let test_tool_series_query () =
     (read |> member "generatedAt" |> to_float);
   Alcotest.(check (float 0.0)) "windowSince is the start of the window" since
     (read |> member "windowSince" |> to_float);
-  let failure_class_counts obj =
-    let fc = obj |> member "failureClasses" in
-    List.map
-      (fun k -> fc |> member k |> to_int)
-      [ "dependencyUnavailable"
-      ; "policyRejection"
-      ; "runtimeFailure"
-      ; "workflowRejection"
-      ; "operatorCancelled"
-      ]
-  in
   let total = read |> member "total" in
   Alcotest.(check (list int)) "total counts" [ 5; 2; 1; 1 ]
     [ total |> member "callCount" |> to_int
@@ -367,7 +328,14 @@ let test_tool_series_query () =
     ; total |> member "deferredCount" |> to_int
     ];
   Alcotest.(check (list int)) "total failureClasses" [ 0; 0; 1; 0; 0 ]
-    (failure_class_counts total);
+    (List.map
+       (fun k -> total |> member "failureClasses" |> member k |> to_int)
+       [ "dependencyUnavailable"
+       ; "policyRejection"
+       ; "runtimeFailure"
+       ; "workflowRejection"
+       ; "operatorCancelled"
+       ]);
   Alcotest.(check (float 0.0)) "total totalMs" 700.0
     (total |> member "totalMs" |> to_float);
   Alcotest.(check (list (option (float 0.0)))) "total percentiles and max"
@@ -375,15 +343,6 @@ let test_tool_series_query () =
     (List.map
        (fun k -> to_float_option (total |> member k))
        [ "p50Ms"; "p95Ms"; "maxMs" ]);
-  let top = read |> member "topByTime" |> to_list in
-  Alcotest.(check (list (pair string (float 0.0))))
-    "topByTime ordered by totalMs descending"
-    [ ("tool_execute", 600.0); ("tool_read", 100.0) ]
-    (List.map
-       (fun row ->
-         ( row |> member "name" |> to_string
-         , row |> member "usage" |> member "totalMs" |> to_float ))
-       top);
   let buckets = read |> member "buckets" |> to_list in
   Alcotest.(check (list (float 0.0))) "one bucket per hour, oldest first"
     [ since; since +. hour; since +. (2.0 *. hour) ]
@@ -391,28 +350,16 @@ let test_tool_series_query () =
   let counts b =
     List.map
       (fun k -> b |> member k |> to_int)
-      [ "callCount"; "failureCount"; "deferredCount"; "failureUnclassifiedCount" ]
+      [ "callCount"; "failureCount"; "deferredCount" ]
   in
   Alcotest.(check (list (list int))) "the counts of each bucket"
-    [ [ 3; 1; 0; 0 ]; [ 2; 1; 1; 1 ]; [ 0; 0; 0; 0 ] ]
+    [ [ 3; 1; 0 ]; [ 2; 1; 1 ]; [ 0; 0; 0 ] ]
     (List.map counts buckets);
-  Alcotest.(check (list (list int))) "per-bucket failureClasses"
-    [ [ 0; 0; 1; 0; 0 ]; [ 0; 0; 0; 0; 0 ]; [ 0; 0; 0; 0; 0 ] ]
-    (List.map failure_class_counts buckets);
-  Alcotest.(check (list (float 0.0))) "per-bucket totalMs"
-    [ 600.0; 100.0; 0.0 ]
-    (List.map (fun b -> b |> member "totalMs" |> to_float) buckets);
   (* The three durations 100, 200 and 300 ms give a p50 of 200 and a p95 of
      300, so a field read from the wrong percentile shows. *)
-  Alcotest.(check (list (option (float 0.0)))) "a bucket where nothing ran has no p50"
-    [ Some 200.0; Some 50.0; None ]
-    (List.map (fun b -> to_float_option (b |> member "p50Ms")) buckets);
   Alcotest.(check (list (option (float 0.0)))) "a bucket where nothing ran has no p95"
     [ Some 300.0; Some 50.0; None ]
     (List.map (fun b -> to_float_option (b |> member "p95Ms")) buckets);
-  Alcotest.(check (list (option (float 0.0)))) "a bucket where nothing ran has no max"
-    [ Some 300.0; Some 50.0; None ]
-    (List.map (fun b -> to_float_option (b |> member "maxMs")) buckets);
   asked := [];
   ignore
     (exec_ok ~config ~tool_series:reader
@@ -489,8 +436,6 @@ let test_tool_series_query () =
       Alcotest.check asked_t (label ^ " never reaches the reader") [] !asked)
     [ ("a player", player); ("a worker narrowed away from CanReadState", narrowed) ]
 
-(* 19. Query.harnessHealth exposes closed rail/gate/decision enums, exact
-       calibration math, modelIdentityObservation, and separate decision+reason. *)
 (* Query.gateToolEvents: an absent window is one hour, a window outside
    [5, 1440] is clamped to it, and the approval queue is a union whose
    readable member carries the depth. *)

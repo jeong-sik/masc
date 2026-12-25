@@ -137,6 +137,8 @@ let test_task_loop_query_and_enum_variable () =
     Alcotest.(check bool) "unreadable error non-empty" true
       (String.length (unreadable |> member "error" |> to_string) > 0))
 
+(* 19. Query.harnessHealth exposes closed rail/gate/decision enums, exact
+       calibration math, and separate decision+reason. *)
 let test_harness_health_query () =
   with_workspace @@ fun ~base_path ~config ->
   let query =
@@ -147,14 +149,12 @@ let test_harness_health_query () =
           overview {
             evaluatorStatus
             lastSignalAt
-            staleAt
             fallbackRatio
           }
           calibration {
             totalVerdicts
             approveCount
             rejectCount
-            gateDistribution { gate count }
             labeledCount
             falsePositiveCount
             falseNegativeCount
@@ -163,14 +163,6 @@ let test_harness_health_query () =
             verdictsWithGeneratorRuntime
             distinctRuntimeCount
             distinctRuntimeRate
-            modelIdentityObservation {
-              observedVerdictCount
-              unobservedVerdictCount
-              sameModelIdentityCount
-              distinctModelIdentityCount
-              distinctModelIdentityRate
-              unobservedCauses { producer evaluator both }
-            }
             recentFallbackReasons
             unreadableRecordCount
           }
@@ -283,15 +275,8 @@ let test_harness_health_query () =
     (cal |> member "falseNegativeCount" |> to_int);
   Alcotest.(check (float 1e-6)) "agreementRate" 0.0
     (cal |> member "agreementRate" |> to_float);
-  Alcotest.(check (list (pair string int))) "gateDistribution sorted"
-    [ ("INVALID_VERDICT", 1); ("STRUCTURED_TOOL", 1) ]
-    (cal |> member "gateDistribution" |> to_list
-     |> List.map (fun g -> (g |> member "gate" |> to_string, g |> member "count" |> to_int)));
   Alcotest.(check (list string)) "recentFallbackReasons" [ "parse failed" ]
     (cal |> member "recentFallbackReasons" |> to_list |> List.map to_string);
-  Alcotest.(check int) "unobserved both count" 2
-    (cal |> member "modelIdentityObservation" |> member "unobservedCauses"
-     |> member "both" |> to_int);
   let recent = snap |> member "recentVerdicts" |> to_list in
   Alcotest.(check int) "2 recentVerdicts" 2 (List.length recent);
   let find_verdict tid =
@@ -331,94 +316,6 @@ let test_harness_health_query () =
   in
   Alcotest.(check int) "out-of-range window has 0 verdicts" 0
     (empty_window |> member "calibration" |> member "totalVerdicts" |> to_int)
-
-(* Two runtime names can serve one model, and one name can change its model, so
-   the pairs are compared by the response identities the ledger recorded. A
-   pair with a missing side stays unobserved and leaves the rate alone. *)
-let test_harness_health_model_identity_pairs () =
-  let open Yojson.Safe.Util in
-  with_workspace @@ fun ~base_path ~config ->
-  let module Review = Masc.Task.Anti_rationalization in
-  let identity ~actor ~runtime_id ~model_id suffix =
-    ok_or_fail "response identity"
-      (Runtime_response_identity.make ~execution_id:("execution-" ^ suffix)
-         ~actor ~runtime_id ~response_id:("response-" ^ suffix)
-         ~provider_id:"provider" ~model_id ~tool_use_id:("call-" ^ suffix)
-         ~provider_turn:1 ~source_tool_use_ordinal:0)
-  in
-  let producer =
-    identity ~actor:"producer-a" ~runtime_id:"producer-alias"
-      ~model_id:"model-a" "producer"
-  in
-  let same =
-    identity ~actor:"judge" ~runtime_id:"other-alias" ~model_id:"model-a" "same"
-  in
-  let changed =
-    identity ~actor:"judge" ~runtime_id:"producer-alias" ~model_id:"model-b"
-      "changed"
-  in
-  let fallback =
-    identity ~actor:"judge" ~runtime_id:"fallback-winner" ~model_id:"model-b"
-      "fallback"
-  in
-  let record task_id ?producer_execution ?evaluator_execution evaluator_runtime =
-    let req : Review.review_request =
-      { task_title = task_id
-      ; task_description = "desc"
-      ; task_id
-      ; completion_notes = "notes"
-      ; agent_name = "producer-a"
-      ; evidence_refs = []
-      ; evidence_images = []
-      }
-    in
-    let result : Review.review_result =
-      { verdict = Some (Review.Approve "")
-      ; evaluator_runtime
-      ; generator_runtime = None
-      ; evaluator_execution
-      ; gate = Review.Structured_tool
-      ; fallback_reason = None
-      ; retryable_runtimes = []
-      ; model_absent_runtimes = []
-      }
-    in
-    Masc.Eval_calibration.record_verdict ?producer_execution ~base_path ~task_id
-      ~req ~result ()
-  in
-  record "same-model-two-aliases" ~producer_execution:producer
-    ~evaluator_execution:same "other-alias";
-  record "same-alias-changed-model" ~producer_execution:producer
-    ~evaluator_execution:changed "producer-alias";
-  record "fallback-winner" ~producer_execution:producer
-    ~evaluator_execution:fallback "fallback-winner";
-  record "producer-missing" ~evaluator_execution:same "other-alias";
-  record "judge-missing" ~producer_execution:producer "other-alias";
-  record "both-missing" "other-alias";
-  Graphql_harness_health.invalidate_harness_health_cache ~base_path ();
-  let observation =
-    exec_ok ~config ~allow_mutations:false
-      "{ harnessHealth { calibration { modelIdentityObservation { \
-       observedVerdictCount unobservedVerdictCount sameModelIdentityCount \
-       distinctModelIdentityCount distinctModelIdentityRate unobservedCauses { \
-       producer evaluator both } } } } }"
-    |> member "data" |> member "harnessHealth" |> member "calibration"
-    |> member "modelIdentityObservation"
-  in
-  let count name = observation |> member name |> to_int in
-  Alcotest.(check int) "complete pairs" 3 (count "observedVerdictCount");
-  Alcotest.(check int) "incomplete pairs" 3 (count "unobservedVerdictCount");
-  Alcotest.(check int) "one model behind two names" 1
-    (count "sameModelIdentityCount");
-  Alcotest.(check int) "a changed model and a fallback winner" 2
-    (count "distinctModelIdentityCount");
-  Alcotest.(check (float 1e-6)) "the rate is over complete pairs" (2. /. 3.)
-    (observation |> member "distinctModelIdentityRate" |> to_number);
-  List.iter
-    (fun side ->
-      Alcotest.(check int) (side ^ " missing") 1
-        (observation |> member "unobservedCauses" |> member side |> to_int))
-    [ "producer"; "evaluator"; "both" ]
 
 let test_harness_health_validation_and_cache () =
   with_workspace @@ fun ~base_path ~config ->
@@ -672,14 +569,6 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
      with
      | Ok v -> v
      | Error err -> Alcotest.fail (Goal_store.write_error_to_string err));
-  let contract : Masc_domain.task_contract =
-    {
-      completion_contract = [ "all tests pass" ];
-      required_evidence = [ "ci-log" ];
-      inspect_gate_evidence = [ "diff-review" ];
-      verify_gate_evidence = [ "typecheck" ];
-    }
-  in
   let decoded_handoff : Masc_domain.task_handoff_context =
     {
       summary = "handed off to verifier";
@@ -700,8 +589,7 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
   in
   let tasks =
     [ make_test_task ~id:"t-todo" ~title:"Todo task" ~description:"d0"
-        ~priority:1 ~created_at:"2026-01-01T00:00:01Z" ~contract
-        Masc_domain.Todo
+        ~priority:1 ~created_at:"2026-01-01T00:00:01Z" Masc_domain.Todo
     ; make_test_task ~id:"t-claimed" ~title:"Claimed task"
         ~created_at:"2026-01-01T00:00:02Z"
         ~handoff_context:(Masc_domain.Handoff_decoded decoded_handoff)
@@ -764,70 +652,64 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
     };
   Masc_test_deps.write_goal_links config [ "goal-tasks-1", [ "t-todo" ] ];
   let query =
-    {|{
-        tasks {
-          __typename
-          ... on TasksSnapshot {
-            generatedAt
-            backlog { todo claimed inProgress awaitingVerification done cancelled }
-            currentTasks { taskId }
-            tasksConnection(first: 100) {
-              edges {
-                node {
-              id
-              taskId
-              title
-              description
-              priority
-              createdAt
-              lastTransitionAt
-              goalId
-              contract {
-                completionContract
-                requiredEvidence
-                inspectGateEvidence
-                verifyGateEvidence
-              }
-              lifecycle {
-                __typename
-                ... on TaskTodo { todo }
-                ... on TaskClaimed { assignee { name } assigneeName claimedAt }
-                ... on TaskInProgress { assignee { name } assigneeName startedAt }
-                ... on TaskAwaitingVerification {
-                  assignee { name } assigneeName startedAt submittedAt verificationId
-                }
-                ... on TaskDone { assignee { name } assigneeName completedAt notes }
-                ... on TaskCancelled { cancelledBy cancelledAt reason }
-              }
-              unansweredRejection {
-                committedAt
-                delivery
-              }
-              handoff {
-                __typename
-                ... on TaskHandoffDecoded {
-                  summary
-                  reason
-                  nextStep
-                  failureMode
-                  evidenceRefs
-                  updatedAt
-                  updatedBy
-                }
-                ... on TaskHandoffUnreadable {
-                  detail
-                }
-              }
-                }
-              }
+    Printf.sprintf
+      {|{
+          tasks {
+            __typename
+            ... on TasksSnapshot {
+              backlog { todo claimed inProgress awaitingVerification done cancelled }
+              currentTasks { ...TaskRow }
             }
           }
-          ... on TasksBacklogUnavailable { detail }
+          doneTask: node(id: %S) { ...TaskRow }
+          cancelledTask: node(id: %S) { ...TaskRow }
         }
-      }|}
+        fragment TaskRow on Task {
+          id
+          taskId
+          title
+          description
+          priority
+          createdAt
+          lastTransitionAt
+          goalId
+          lifecycle {
+            __typename
+            ... on TaskTodo { todo }
+            ... on TaskClaimed { assignee { name } assigneeName claimedAt }
+            ... on TaskInProgress { assignee { name } assigneeName startedAt }
+            ... on TaskAwaitingVerification {
+              assignee { name } assigneeName startedAt submittedAt verificationId
+            }
+            ... on TaskDone { assignee { name } assigneeName completedAt notes }
+            ... on TaskCancelled { cancelledBy cancelledAt reason }
+          }
+          unansweredRejection {
+            committedAt
+            delivery
+          }
+          handoff {
+            __typename
+            ... on TaskHandoffDecoded {
+              summary
+              reason
+              nextStep
+              failureMode
+              evidenceRefs
+              updatedAt
+              updatedBy
+            }
+            ... on TaskHandoffUnreadable {
+              detail
+            }
+          }
+        }|}
+      Graphql_node_ref.(encode (Task "t-done"))
+      Graphql_node_ref.(encode (Task "t-cancel"))
   in
   let open Yojson.Safe.Util in
-  let snap = exec_ok ~config query |> member "data" |> member "tasks" in
+  let data = exec_ok ~config query |> member "data" in
+  let snap = data |> member "tasks" in
   Alcotest.(check string) "typename" "TasksSnapshot"
     (snap |> member "__typename" |> to_string);
   let backlog = snap |> member "backlog" in
@@ -840,16 +722,14 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
   Alcotest.(check int) "done count" 1 (backlog |> member "done" |> to_int);
   Alcotest.(check int) "cancelled count" 1
     (backlog |> member "cancelled" |> to_int);
-  let rows =
-    snap |> member "tasksConnection" |> member "edges" |> to_list
-    |> List.map (fun e -> member "node" e)
-  in
-  Alcotest.(check int) "6 tasks returned" 6 (List.length rows);
+  let current = snap |> member "currentTasks" |> to_list in
   Alcotest.(check (list string))
     "currentTasks leaves out the two that ended long ago"
     [ "t-todo"; "t-claimed"; "t-inprog"; "t-await" ]
-    (snap |> member "currentTasks" |> to_list
-     |> List.map (fun r -> r |> member "taskId" |> to_string));
+    (List.map (fun r -> r |> member "taskId" |> to_string) current);
+  let rows =
+    current @ [ data |> member "doneTask"; data |> member "cancelledTask" ]
+  in
   let find_row tid =
     List.find (fun r -> r |> member "taskId" |> to_string = tid) rows
   in
@@ -859,10 +739,6 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
     (r_todo |> member "id" |> to_string);
   Alcotest.(check (option string)) "t-todo goalId" (Some "goal-tasks-1")
     (r_todo |> member "goalId" |> to_string_option);
-  Alcotest.(check (list string)) "t-todo completionContract"
-    [ "all tests pass" ]
-    (r_todo |> member "contract" |> member "completionContract" |> to_list
-     |> List.map to_string);
   Alcotest.(check string) "t-todo lifecycle" "TaskTodo"
     (r_todo |> member "lifecycle" |> member "__typename" |> to_string);
   Alcotest.(check bool) "t-todo flag" true
@@ -948,7 +824,11 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
   if Sys.file_exists recovery_path then Unix.unlink recovery_path;
   write_raw (Workspace_backlog.backlog_path config) "{corrupt-backlog";
   Workspace_backlog.invalidate_backlog_cache config;
-  let unavailable = exec_ok ~config query |> member "data" |> member "tasks" in
+  let unavailable =
+    exec_ok ~config
+      "{ tasks { __typename ... on TasksBacklogUnavailable { detail } } }"
+    |> member "data" |> member "tasks"
+  in
   Alcotest.(check string) "unavailable typename" "TasksBacklogUnavailable"
     (unavailable |> member "__typename" |> to_string);
   Alcotest.(check bool) "unavailable detail non-empty" true
@@ -1058,88 +938,6 @@ let test_task_flaw_rejections_read_as_stored () =
    | _ -> Alcotest.fail "three rejections");
   Alcotest.(check int) "a Task never rejected with flaws has none" 0
     (List.length (rejections "t-clean"))
-
-let test_tasks_connection_keyset_prepend_eviction_and_bad_cursor () =
-  with_workspace @@ fun ~base_path:_ ~config ->
-  let t1 =
-    make_test_task ~id:"task-1" ~title:"One" ~created_at:"2026-01-01T00:00:01Z"
-      Masc_domain.Todo
-  in
-  let t2 =
-    make_test_task ~id:"task-2" ~title:"Two" ~created_at:"2026-01-01T00:00:02Z"
-      Masc_domain.Todo
-  in
-  let t3 =
-    make_test_task ~id:"task-3" ~title:"Three"
-      ~created_at:"2026-01-01T00:00:03Z" Masc_domain.Todo
-  in
-  let t4 =
-    make_test_task ~id:"task-4" ~title:"Four" ~created_at:"2026-01-01T00:00:04Z"
-      Masc_domain.Todo
-  in
-  write_test_tasks config [ t1; t2; t3 ];
-  let open Yojson.Safe.Util in
-  let run_page ?after first =
-    let after_arg =
-      match after with
-      | None -> ""
-      | Some c -> Printf.sprintf ", after: %S" c
-    in
-    let q =
-      Printf.sprintf
-        {|{
-            tasks {
-              ... on TasksSnapshot {
-                tasksConnection(first: %d%s) {
-                  totalCount
-                  pageInfo { hasNextPage hasPreviousPage startCursor endCursor }
-                  edges { cursor node { taskId } }
-                }
-              }
-            }
-          }|}
-        first after_arg
-    in
-    exec_ok ~config q
-  in
-  let p1 = run_page 1 |> member "data" |> member "tasks" |> member "tasksConnection" in
-  Alcotest.(check int) "totalCount 3" 3 (p1 |> member "totalCount" |> to_int);
-  Alcotest.(check bool) "hasNextPage true" true
-    (p1 |> member "pageInfo" |> member "hasNextPage" |> to_bool);
-  let p1_ids =
-    p1 |> member "edges" |> to_list
-    |> List.map (fun e -> e |> member "node" |> member "taskId" |> to_string)
-  in
-  Alcotest.(check (list string)) "newest first page 1" [ "task-3" ] p1_ids;
-  let c3 = p1 |> member "pageInfo" |> member "endCursor" |> to_string in
-  (* Prepend newer task-4; after=c3 must continue at [task-2; task-1] without duplicating task-3. *)
-  write_test_tasks config [ t1; t2; t3; t4 ];
-  let p2 =
-    run_page ~after:c3 2 |> member "data" |> member "tasks"
-    |> member "tasksConnection"
-  in
-  let p2_ids =
-    p2 |> member "edges" |> to_list
-    |> List.map (fun e -> e |> member "node" |> member "taskId" |> to_string)
-  in
-  Alcotest.(check (list string)) "prepend stable page 2" [ "task-2"; "task-1" ]
-    p2_ids;
-  (* Evict anchor task-3; keyset fallback still continues at [task-2; task-1]. *)
-  write_test_tasks config [ t1; t2; t4 ];
-  let p3 =
-    run_page ~after:c3 2 |> member "data" |> member "tasks"
-    |> member "tasksConnection"
-  in
-  let p3_ids =
-    p3 |> member "edges" |> to_list
-    |> List.map (fun e -> e |> member "node" |> member "taskId" |> to_string)
-  in
-  Alcotest.(check (list string)) "eviction fallback" [ "task-2"; "task-1" ]
-    p3_ids;
-  (* Malformed cursor is rejected. *)
-  let bad = run_page ~after:"not-a-cursor" 2 in
-  Alcotest.(check bool) "malformed cursor returns error" true
-    (List.length (bad |> member "errors" |> to_list) >= 1)
 
 let test_node_resolves_task_verification_run_keeper_group_and_auth () =
   with_workspace @@ fun ~base_path ~config ->
@@ -1350,14 +1148,14 @@ let test_node_answers_like_its_root () =
         ~created_at:"2026-01-01T00:00:00Z" Masc_domain.Todo
     ];
   let root_query = function
-    | Graphql_node_ref.Goal_node -> "{ goals { __typename } }"
+    | Graphql_node_ref.Goal_node
+    | Graphql_node_ref.Goal_verification_review_run_node ->
+        "{ goals { __typename } }"
     | Graphql_node_ref.Mcp_client_node -> "{ mcpClients { __typename } }"
     | Graphql_node_ref.Task_node -> "{ tasks { __typename } }"
     | Graphql_node_ref.Verification_run_node ->
         "{ verificationRuns { __typename } }"
     | Graphql_node_ref.Keeper_group_node -> "{ keeperGroups { __typename } }"
-    | Graphql_node_ref.Goal_verification_review_run_node ->
-        "{ goalVerificationRuns { __typename } }"
     | Graphql_node_ref.Keeper_tool_approval_node ->
         "{ keeperToolApprovals { __typename } }"
     | Graphql_node_ref.Wiki_page_node ->
@@ -1584,12 +1382,10 @@ let test_only_node_lets_any_caller_in () =
 let suites =
   let open Alcotest in
   [ ( "tasks"
-    , [ test_case "all 6 TaskLifecycle variants, goalId, contract, and TasksBacklogUnavailable"
+    , [ test_case "all 6 TaskLifecycle variants, goalId, and TasksBacklogUnavailable"
             `Quick test_tasks_query_all_lifecycles_and_unavailable
       ; test_case "a Task's flaw rejections read as stored"
             `Quick test_task_flaw_rejections_read_as_stored
-      ; test_case "tasksConnection keyset pagination (prepend, eviction, bad cursor)"
-            `Quick test_tasks_connection_keyset_prepend_eviction_and_bad_cursor
       ; test_case "Query.node resolves Task, VerificationRun, KeeperGroup (incl. ungrouped) and enforces auth"
             `Quick test_node_resolves_task_verification_run_keeper_group_and_auth
       ; test_case "Query.node answers each caller the way the id's root field does"
@@ -1606,8 +1402,6 @@ let suites =
   ; ( "harnessHealth"
     , [ test_case "idle/healthy overview, calibration math, closed decision/reason, date window"
             `Quick test_harness_health_query
-      ; test_case "model identity pairs compare recorded responses, not runtime names"
-            `Quick test_harness_health_model_identity_pairs
       ; test_case "strict YYYY-MM-DD validation, one-sided bounds, TTL cache, observer invalidation"
             `Quick test_harness_health_validation_and_cache
       ; test_case "bounded 64-entry cache deterministically evicts oldest entry"

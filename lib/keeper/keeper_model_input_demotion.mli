@@ -249,14 +249,15 @@ val replay_materialized :
     arguments, without retrying a failed Result write inside the comparison. *)
 
 type address_memo
-(** The content addresses {!materialize} has already computed in one provider
-    attempt, keyed by original message/block position and guarded by physical
-    identity of the immutable original block. *)
+(** What {!materialize} has already computed for the bodies of one provider
+    attempt: each body's content address and the preview its marker carries.
+    Keyed by original message/block position and guarded by physical identity
+    of the immutable original block. *)
 
 val create_address_memo : unit -> address_memo
-(** One memo per provider attempt and blob store. Repeated requests reuse the
-    address only for the same original block at the same position. A changed
-    history or reused tool ID cannot reuse another payload's address. *)
+(** One memo per provider attempt and blob store. Repeated requests reuse an
+    entry only for the same original block at the same position. A changed
+    history or reused tool ID cannot reuse another payload's entry. *)
 
 val materialize
   :  store:Tool_blob_store.t

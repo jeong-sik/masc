@@ -403,7 +403,7 @@ let resolve_catalog ~catalog ~origin =
        let matches =
          List.filter
            (fun (repo : Repo_manager_types.repository) ->
-             match canonical_url repo.url with
+             match canonical_url (repo.url :> string) with
              | Some catalog_id -> String.equal catalog_id origin_id
              | None -> false)
            catalog.repositories
@@ -528,7 +528,7 @@ let freshness_of_catalog ~budget ~local_path = function
             if behind = 0 && ahead = 0 then
               target_ref_last_observed_at_unix ~budget
                 ~cwd:local_path ~target_ref ~upstream_head
-                ~origin_url:catalog_repo.url
+                ~origin_url:(catalog_repo.url :> string)
             else None in
           freshness_from_counts ~now_unix:(Time_compat.now ()) ~target_ref
             ~upstream_head ~last_observed_at_unix ~behind ~ahead))

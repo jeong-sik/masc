@@ -6,14 +6,14 @@ let sample_repo ?(auto_sync = true) ?(sync_interval = 300) ?(updated_at = Int64.
   {
     id;
     name = "repo-" ^ id;
-    url = "https://github.com/test/" ^ id;
+    url = Result.get_ok (Git_url.of_string ("https://github.com/test/" ^ id));
     local_path = "repos/" ^ id;
     aliases = [];
-    default_branch = "main";
+    default_branch = Branch.main;
     keepers = [];
     status = Active;
     auto_sync;
-    sync_interval;
+    sync_interval = Result.get_ok (Sync_interval.of_int sync_interval);
     created_at = Int64.of_int 1700000000;
     updated_at;
   }
@@ -157,14 +157,14 @@ let fixture_repo ~origin ~clone id =
   {
     id;
     name = id;
-    url = origin;
+    url = Result.get_ok (Git_url.of_string origin);
     local_path = clone;
     aliases = [];
-    default_branch = "main";
+    default_branch = Branch.main;
     keepers = [];
     status = Active;
     auto_sync = true;
-    sync_interval = 300;
+    sync_interval = Sync_interval.default;
     created_at = Int64.of_int 1700000000;
     updated_at = Int64.of_int 1700000000;
   }
@@ -205,7 +205,7 @@ let test_sync_advances_clean_clone () =
                Alcotest.(check int) "advanced over one commit" 1 behind
            | other -> check_outcome "advanced" other);
           (match
-             Repo_git.ahead_behind ~local_path:clone ~branch:"main" ()
+             Repo_git.ahead_behind ~local_path:clone ~branch:Branch.main ()
            with
            | Ok (behind, ahead) ->
                Alcotest.(check (pair int int))
@@ -378,7 +378,13 @@ let test_sync_all_resumes_an_unrecorded_sync () =
   with_temp_base_path (fun base_path ->
       with_advance_fixture base_path (fun ~origin ~clone repo ->
           commit_origin origin "two\n" "second";
-          let gone = { repo with id = "gone"; url = origin ^ "-gone"; local_path = clone ^ "-gone" } in
+          let gone =
+            { repo with
+              id = "gone";
+              url = Result.get_ok (Git_url.of_string (origin ^ "-gone"));
+              local_path = clone ^ "-gone"
+            }
+          in
           let status id = (row ~base_path id).status in
           (match
              Repo_store.save_all ~base_path [ { repo with status = Cloning }; gone ]

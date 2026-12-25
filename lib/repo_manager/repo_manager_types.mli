@@ -1,6 +1,41 @@
 type repository_id = string
 [@@deriving yojson, show, eq]
 
+(** The address of a repository, as git takes it. *)
+module Git_url : sig
+  type t = private string
+
+  val of_string : string -> (t, string) result
+  (** The text without the blanks around it. [Error] is the end of a sentence
+      that starts with the name of the field: the text is blank, holds a NUL
+      byte, or starts with [-], which git would read as an option. *)
+end
+
+(** A branch by its short name, without [refs/heads/] or a remote. *)
+module Branch : sig
+  type t = private string
+
+  val main : t
+  (** The branch of a repository for which none was given. *)
+
+  val of_string : string -> (t, string) result
+  (** The rule of {!Git_url.of_string}. *)
+end
+
+(** The seconds between two periodic syncs of a repository. *)
+module Sync_interval : sig
+  type t = private int
+
+  val zero : t
+  (** Every pass of the periodic sync. *)
+
+  val default : t
+  (** Five minutes, for a request that gives none. *)
+
+  val of_int : int -> (t, string) result
+  (** [Error], as {!Git_url.of_string} words it, below zero. *)
+end
+
 type repository_status =
   | Active
   | Paused
@@ -17,15 +52,14 @@ val status_error_message : repository_status -> string option
 type repository = {
   id : repository_id;
   name : string;
-  url : string;
+  url : Git_url.t;
   local_path : string;
-  aliases : string list [@default []];
-  default_branch : string;
+  aliases : string list;
+  default_branch : Branch.t;
   keepers : string list;
   status : repository_status;
   auto_sync : bool;
-  sync_interval : int;
+  sync_interval : Sync_interval.t;
   created_at : int64;
   updated_at : int64;
 }
-[@@deriving yojson, show, eq]

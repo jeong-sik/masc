@@ -111,7 +111,7 @@ let resolve_file_activity_repository ~base_path ~repo_id =
   match find_registered_repository ~base_path ~repo_id with
   | Error (`Unavailable _ | `Not_found _ | `Ambiguous _ as error) -> Error error
   | Ok (repository : Repo_manager_types.repository) -> (
-      match Agent_observation.canonical_url_of_remote repository.url with
+      match Agent_observation.canonical_url_of_remote (repository.url :> string) with
       | Some codebase -> Ok (repository, codebase)
       | None ->
         Error
@@ -481,7 +481,7 @@ let add_routes router =
           | Error (`Ambiguous detail) ->
             Http.Response.json_value ~status:`Conflict ~request (json_error detail) reqd
           | Ok (repository : Repo_manager_types.repository) ->
-            let codebase = Agent_observation.canonical_url_of_remote repository.url in
+            let codebase = Agent_observation.canonical_url_of_remote (repository.url :> string) in
             let data = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
               repository_activity_json ~repo_id ~codebase ~window_hours) in
             Http.Response.json_value ~compress:true ~request (json_ok data) reqd)

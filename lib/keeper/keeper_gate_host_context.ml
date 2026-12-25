@@ -145,7 +145,7 @@ let repository_reference_candidates argv =
 let repository_catalog_match repositories canonical_id =
   List.filter
     (fun (repository : Repo_manager_types.repository) ->
-       match canonical_repository_id repository.url with
+       match canonical_repository_id (repository.url :> string) with
        | Some candidate -> String.equal candidate canonical_id
        | None -> false)
     repositories

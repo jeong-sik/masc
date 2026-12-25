@@ -1,11 +1,6 @@
 open Repo_manager_types
 
-val validate_argument : field:string -> string -> (unit, string) result
-(** Reject a blank argument, NUL, or a leading [-] after trimming. Repository
-    URL and ref declarations use this at HTTP, catalog and Git boundaries so
-    they cannot become command options. *)
-
-val origin_ref : string -> string
+val origin_ref : Branch.t -> string
 (** The ref that holds the last fetched state of a branch, [origin/<branch>]. *)
 
 val inspection_timeout_sec : float
@@ -165,7 +160,7 @@ val current_branch :
 val ahead_behind :
   ?timeout_sec:float ->
   local_path:string ->
-  branch:string ->
+  branch:Branch.t ->
   unit ->
   (int * int, string) result
 (** [ahead_behind ~local_path ~branch] returns [(behind, ahead)]:

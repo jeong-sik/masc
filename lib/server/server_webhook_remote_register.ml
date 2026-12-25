@@ -1014,7 +1014,7 @@ let targets_json ?(http_post = default_http_post) ~config ~protocol ~keepers
         let seen = Hashtbl.create (List.length items) in
         List.filter_map
           (fun (repo : Repo_manager_types.repository) ->
-             match Server_repository_pulls.github_slug_of_remote repo.url with
+             match Server_repository_pulls.github_slug_of_remote (repo.url :> string) with
              | None -> None
              | Some slug ->
                let key = String.lowercase_ascii slug in

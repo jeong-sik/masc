@@ -85,14 +85,14 @@ let sample_repo ~id ~url local_path =
   {
     id;
     name = id;
-    url;
+    url = Result.get_ok (Git_url.of_string url);
     local_path;
     aliases = [];
-    default_branch = "main";
+    default_branch = Branch.main;
     keepers = [];
     status = Active;
     auto_sync = false;
-    sync_interval = 0;
+    sync_interval = Sync_interval.zero;
     created_at = Int64.zero;
     updated_at = Int64.zero;
   }
@@ -154,7 +154,7 @@ let test_e2e_full_lifecycle () =
           (match Repo_store.find ~base_path added.id with
            | Error e -> Alcotest.fail ("find failed: " ^ e)
            | Ok found ->
-               Alcotest.(check string) "found url" source found.url);
+               Alcotest.(check string) "found url" source (found.url :> string));
           (* 3. Clone *)
           (match Repo_git.clone ~repository:added with
            | Error e -> Alcotest.fail ("clone failed: " ^ e)

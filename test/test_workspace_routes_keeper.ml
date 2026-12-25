@@ -1290,8 +1290,10 @@ let test_a_git_view_names_where_a_link_led () =
 module A = Masc.Keeper_write_attribution.For_testing
 
 let registered ?(url = "https://github.com/jeong-sik/masc.git") id : Repo_manager_types.repository =
-  { id; name = id; url; local_path = "repos/" ^ id; aliases = []; default_branch = "main"
-  ; keepers = []; status = Repo_manager_types.Active; auto_sync = false; sync_interval = 0
+  { id; name = id; url = Result.get_ok (Repo_manager_types.Git_url.of_string url)
+  ; local_path = "repos/" ^ id; aliases = []; default_branch = Repo_manager_types.Branch.main
+  ; keepers = []; status = Repo_manager_types.Active; auto_sync = false
+  ; sync_interval = Repo_manager_types.Sync_interval.zero
   ; created_at = 0L; updated_at = 0L }
 
 let catalog repositories = { Repo_store.repositories; unreadable = [] }

@@ -2240,14 +2240,17 @@ let test_repositories_roundtrip () =
         {
           id = Printf.sprintf "repo-%d" i;
           name = Printf.sprintf "repo-%d" i;
-          url = Printf.sprintf "https://github.com/example/repo-%d" i;
+          url =
+            Result.get_ok
+              (Repo_manager_types.Git_url.of_string
+                 (Printf.sprintf "https://github.com/example/repo-%d" i));
           local_path = Printf.sprintf "repos/repo-%d" i;
           aliases = [];
-          default_branch = "main";
+          default_branch = Repo_manager_types.Branch.main;
           keepers = [ "alpha" ];
           status;
           auto_sync = true;
-          sync_interval = 300;
+          sync_interval = Repo_manager_types.Sync_interval.default;
           created_at = 0L;
           updated_at = 0L;
         })
@@ -2283,11 +2286,11 @@ let test_repositories_roundtrip () =
                          [
                            ("repositoryId", `String r.id);
                            ("name", `String r.name);
-                           ("url", `String r.url);
+                           ("url", `String (r.url :> string));
                            ("codebase", `Null);
                            ( "resolvedLocalPath",
                              `String (Repo_store.local_path ~base_path r) );
-                           ("defaultBranch", `String r.default_branch);
+                           ("defaultBranch", `String (r.default_branch :> string));
                            ( "status",
                              `String
                                (String.uppercase_ascii

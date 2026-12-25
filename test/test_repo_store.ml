@@ -12,18 +12,20 @@ let with_temp_base_path f =
   Unix.mkdir config_subdir 0o755;
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 
+let git_url text = Result.get_ok (Git_url.of_string text)
+
 let sample_repo id =
   {
     id;
     name = "test-repo-" ^ id;
-    url = "https://github.com/test/" ^ id;
+    url = git_url ("https://github.com/test/" ^ id);
     local_path = "repos/" ^ id;
     aliases = [];
-    default_branch = "main";
+    default_branch = Branch.main;
     keepers = [ "keeper-a"; "keeper-b" ];
     status = Active;
     auto_sync = true;
-    sync_interval = 300;
+    sync_interval = Sync_interval.default;
     created_at = Int64.of_int 1700000000;
     updated_at = Int64.of_int 1700000100;
   }
@@ -233,14 +235,14 @@ let test_update_existing () =
       | Error e -> Alcotest.fail ("add failed: " ^ e)
       | Ok _ -> (
           let updated =
-            { repo with name = "updated-name"; url = "https://github.com/test/updated" }
+            { repo with name = "updated-name"; url = git_url "https://github.com/test/updated" }
           in
           match Repo_store.update ~base_path "update-test" updated with
           | Error e -> Alcotest.fail ("update failed: " ^ e)
           | Ok persisted ->
               Alcotest.(check string) "name updated" "updated-name" persisted.name;
               Alcotest.(check string) "url updated" "https://github.com/test/updated"
-                persisted.url;
+                (persisted.url :> string);
               Alcotest.(check bool) "updated_at non-zero" true (Int64.compare persisted.updated_at Int64.zero > 0)))
 
 let test_guarded_update () =
@@ -249,16 +251,16 @@ let test_guarded_update () =
       let repo = sample_repo "guarded" in
       let incoming = { repo with name = "imported" } in
       let _ = Repo_store.add ~base_path repo |> get in
-      let edited = { repo with url = "https://github.com/test/edited" } in
+      let edited = { repo with url = git_url "https://github.com/test/edited" } in
       let _ = Repo_store.update ~base_path repo.id edited |> get in
       let update expected =
         Repo_store.update_if_current ~base_path repo.id incoming
-          ~matches:(fun current -> String.equal current.url expected) |> get
+          ~matches:(fun (current : repository) -> current.url = expected) |> get
       in
       Alcotest.(check bool) "stale settings conflict" true (Option.is_none (update repo.url));
       let after_conflict = Repo_store.find ~base_path repo.id |> get in
-      Alcotest.(check string) "the later edit is preserved" edited.url
-        after_conflict.url;
+      Alcotest.(check string) "the later edit is preserved" (edited.url :> string)
+        (after_conflict.url :> string);
       Repo_store.update_status ~base_path repo.id Paused |> get;
       match update edited.url with
       | None -> Alcotest.fail "matching settings should commit"
@@ -406,7 +408,7 @@ let test_load_accepts_zero_sync_interval () =
       match Repo_store.load_all ~base_path with
       | Error error -> Alcotest.fail ("zero sync_interval must be accepted: " ^ error)
       | Ok { Repo_store.repositories = [ repo ]; _ } ->
-        Alcotest.(check int) "sync_interval is 0" 0 repo.sync_interval
+        Alcotest.(check int) "sync_interval is 0" 0 (repo.sync_interval :> int)
       | Ok { Repo_store.repositories; _ } ->
         Alcotest.failf "expected one repository, got %d" (List.length repositories))
 
@@ -465,6 +467,19 @@ let test_a_row_that_is_not_read_stops_no_other () =
     ; "an interval below zero", "sync_interval", broken ~sync_interval:(-1) ()
     ]
 
+let test_an_address_and_a_branch_lose_the_blanks_around_them () =
+  with_temp_base_path (fun base_path ->
+      write_file
+        (Filename.concat base_path ".masc/config/repositories.toml")
+        (complete_repository_toml ~url:" https://github.com/example/demo.git "
+           ~default_branch:" main" ());
+      match Repo_store.find ~base_path "demo" with
+      | Error error -> Alcotest.fail error
+      | Ok repo ->
+        Alcotest.(check (pair string string)) "address and branch"
+          ("https://github.com/example/demo.git", "main")
+          ((repo.url :> string), (repo.default_branch :> string)))
+
 let test_load_reads_a_file_changed_at_once () =
   with_temp_base_path (fun base_path ->
       let path = Filename.concat base_path ".masc/config/repositories.toml" in
@@ -475,7 +490,7 @@ let test_load_reads_a_file_changed_at_once () =
           match Repo_store.load_all ~base_path with
           | Ok { Repo_store.repositories = [ repo ]; _ } ->
             Alcotest.(check int) "the interval in the file" sync_interval
-              repo.sync_interval
+              (repo.sync_interval :> int)
           | Ok { Repo_store.repositories; _ } ->
             Alcotest.failf "expected one repository, got %d" (List.length repositories)
           | Error error -> Alcotest.fail error)
@@ -594,7 +609,7 @@ let test_discover_finds_git_repos () =
             let repo = List.hd repos in
             Alcotest.(check string) "id" "project-a" repo.id;
             Alcotest.(check string) "url" "https://github.com/test/project-a"
-              repo.url;
+              (repo.url :> string);
             Alcotest.(check string) "local_path" (canonical_path repo_a) repo.local_path)
 
 let test_discover_ignores_masc_dir () =
@@ -926,32 +941,6 @@ let test_lookup_preserves_catalog_error () =
           (String_util.contains_substring error "repository must be a table")
       | Ok _ -> Alcotest.fail "catalog error must not become a missing lookup")
 
-let test_catalog_writers_reject_option_shaped_git_arguments () =
-  with_temp_base_path (fun base_path ->
-      let original = sample_repo "safe" in
-      (match Repo_store.save_all ~base_path [ original ] with
-       | Ok () -> ()
-       | Error error -> Alcotest.fail error);
-      let reject = function
-        | Stdlib.Error _ -> ()
-        | Stdlib.Ok _ -> Alcotest.fail "option-shaped Git argument was persisted"
-      in
-      List.iter
-        (fun invalid ->
-          reject (Repo_store.add ~base_path { invalid with id = "new" });
-          reject (Repo_store.update ~base_path original.id invalid);
-          reject (Repo_store.save_all ~base_path [ invalid ]);
-          match Repo_store.find ~base_path original.id with
-          | Error error -> Alcotest.fail error
-          | Ok preserved ->
-            Alcotest.(check string) "original URL is preserved" original.url preserved.url;
-            Alcotest.(check string) "original branch is preserved"
-              original.default_branch preserved.default_branch)
-        [ { original with url = "--upload-pack=touch /tmp/unwanted" }
-        ; { original with url = "  -c core.sshCommand=unwanted" }
-        ; { original with default_branch = "--output=unwanted" }
-        ])
-
 let test_load_all_settled_cache_hit_and_invalidation () =
   with_temp_base_path (fun base_path ->
       let path = Filename.concat base_path ".masc/config/repositories.toml" in
@@ -998,8 +987,6 @@ let () =
           Alcotest.test_case "save and load roundtrip" `Quick test_save_and_load_roundtrip;
           Alcotest.test_case "empty catalog roundtrip" `Quick
             test_empty_catalog_roundtrip;
-          Alcotest.test_case "writers refuse option-shaped Git arguments without overwrite" `Quick
-            test_catalog_writers_reject_option_shaped_git_arguments;
           Alcotest.test_case "settled load_all cache hit and invalidation" `Quick
             test_load_all_settled_cache_hit_and_invalidation;
         ] );
@@ -1068,6 +1055,8 @@ let () =
             test_load_rejects_repeated_repository;
           Alcotest.test_case "a row that is not read stops no other" `Quick
             test_a_row_that_is_not_read_stops_no_other;
+          Alcotest.test_case "an address and a branch lose the blanks around them" `Quick
+            test_an_address_and_a_branch_lose_the_blanks_around_them;
           Alcotest.test_case "reads a file changed at once" `Quick
             test_load_reads_a_file_changed_at_once;
           Alcotest.test_case "decodes rows once, on the pool" `Quick

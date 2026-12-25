@@ -292,14 +292,17 @@ let test_repositories_and_repository_pulls_fields () =
     {
       id = "repo-b1b";
       name = "MASC";
-      url = "https://github.com/example/masc";
+      url =
+        ok_or_fail "address"
+          (Repo_manager_types.Git_url.of_string "https://github.com/example/masc");
       local_path = "repos/masc";
       aliases = [ "work"; "main-repo" ];
-      default_branch = "main";
+      default_branch = Repo_manager_types.Branch.main;
       keepers = [ "alpha" ];
       status = Repo_manager_types.Active;
       auto_sync = true;
-      sync_interval = 420;
+      sync_interval =
+        ok_or_fail "interval" (Repo_manager_types.Sync_interval.of_int 420);
       created_at = 1790000000L;
       updated_at = 1790000123L;
     }

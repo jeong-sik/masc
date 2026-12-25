@@ -75,14 +75,14 @@ let sample_repo ~url local_path =
   {
     id = "test-repo";
     name = "test-repo";
-    url;
+    url = Result.get_ok (Git_url.of_string url);
     local_path;
     aliases = [];
-    default_branch = "main";
+    default_branch = Branch.main;
     keepers = [];
     status = Active;
     auto_sync = false;
-    sync_interval = 0;
+    sync_interval = Sync_interval.zero;
     created_at = Int64.zero;
     updated_at = Int64.zero;
   }
@@ -108,18 +108,14 @@ let test_clone_bad_url () =
       | Ok () -> Alcotest.fail "expected clone to fail"
       | Error _ -> ())
 
-let test_clone_rejects_options_before_creating_checkout_parent () =
-  with_temp_dir (fun tmp ->
-      List.iteri
-        (fun index url ->
-          let parent = Filename.concat tmp ("uncreated-" ^ string_of_int index) in
-          let repository = sample_repo ~url (Filename.concat parent "dest") in
-          (match Repo_git.clone ~repository with
-           | Error _ -> ()
-           | Ok () -> Alcotest.fail "option-shaped clone source was admitted");
-          Alcotest.(check bool) "rejected input has no checkout side effect"
-            false (Sys.file_exists parent))
-        [ "--upload-pack=unwanted"; "  -c core.sshCommand=unwanted" ])
+let test_an_option_is_no_address_and_no_branch () =
+  List.iter
+    (fun text ->
+      Alcotest.(check bool) (Printf.sprintf "%S as an address" text) true
+        (Result.is_error (Git_url.of_string text));
+      Alcotest.(check bool) (Printf.sprintf "%S as a branch" text) true
+        (Result.is_error (Branch.of_string text)))
+    [ "--upload-pack=unwanted"; "  -c core.sshCommand=unwanted"; " "; "main\000" ]
 
 let test_get_branches () =
   with_temp_dir (fun tmp ->
@@ -1108,7 +1104,7 @@ let test_refused_output_is_not_quoted () =
   let status_summary local_path = Repo_git.status_summary ~local_path () in
   let status_files local_path = Repo_git.status_files_at ~local_path () in
   let ahead_behind local_path =
-    Repo_git.ahead_behind ~local_path ~branch:"main" ()
+    Repo_git.ahead_behind ~local_path ~branch:Branch.main ()
   in
   let branch_status output = Result.map ignore (Repo_git.branch_status_of_porcelain_v2_z output) in
   let branches fields =
@@ -1169,8 +1165,8 @@ let () =
         [
           Alcotest.test_case "ok" `Quick test_clone_ok;
           Alcotest.test_case "bad_url" `Quick test_clone_bad_url;
-          Alcotest.test_case "options rejected before checkout creation" `Quick
-            test_clone_rejects_options_before_creating_checkout_parent;
+          Alcotest.test_case "an option is no address and no branch" `Quick
+            test_an_option_is_no_address_and_no_branch;
         ] );
       ( "get_branches",
         [ Alcotest.test_case "returns branches" `Quick test_get_branches ] );

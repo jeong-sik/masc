@@ -592,13 +592,13 @@ type repository_row = {
 let row_of_repository ~base_path (r : Repo_manager_types.repository) =
   { repository_id = r.id
   ; repository_name = r.name
-  ; repository_url = r.url
+  ; repository_url = (r.url :> string)
   ; repository_resolved_local_path = Repo_store.local_path ~base_path r
-  ; repository_default_branch = r.default_branch
+  ; repository_default_branch = (r.default_branch :> string)
   ; repository_status = r.status
   ; repository_keepers = r.keepers
   ; repository_auto_sync = r.auto_sync
-  ; repository_sync_interval = r.sync_interval
+  ; repository_sync_interval = (r.sync_interval :> int)
   ; repository_updated_at = Int64.to_float r.updated_at
   ; repository_aliases = r.aliases
   }

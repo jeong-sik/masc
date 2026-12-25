@@ -475,7 +475,7 @@ let read_repositories ~base_path =
   let secret_places =
     List.filter_map
       (fun (repository : Repo_manager_types.repository) ->
-        if url_holds_an_account repository.url then Some (Repository_url repository.id) else None)
+        if url_holds_an_account (repository.url :> string) then Some (Repository_url repository.id) else None)
       repositories
   in
   Ok

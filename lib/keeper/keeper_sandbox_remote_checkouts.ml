@@ -521,8 +521,8 @@ let catalog_to_json_arg catalog =
       (fun (r : Repo_manager_types.repository) ->
          `Assoc
            [ "id", `String r.id
-           ; "url", `String r.url
-           ; "default_branch", `String r.default_branch
+           ; "url", `String (r.url :> string)
+           ; "default_branch", `String (r.default_branch :> string)
            ])
       repos
   in

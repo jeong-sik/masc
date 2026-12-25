@@ -22,14 +22,14 @@ let on_tool_result f = function
 let sample_repo =
   { id = "masc"
   ; name = "masc"
-  ; url = "https://github.com/jeong-sik/masc.git"
+  ; url = Result.get_ok (Git_url.of_string "https://github.com/jeong-sik/masc.git")
   ; local_path = "repos/masc"
   ; aliases = []
-  ; default_branch = "main"
+  ; default_branch = Branch.main
   ; keepers = []
   ; status = Active
   ; auto_sync = false
-  ; sync_interval = 300
+  ; sync_interval = Sync_interval.default
   ; created_at = 1L
   ; updated_at = 1L
   }

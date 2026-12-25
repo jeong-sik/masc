@@ -876,7 +876,7 @@ let refresh ~now ~http_post ~(config : Workspace.config) ~previous =
       | Error _ -> default_github_host
     in
     let entry (repo : Repo_manager_types.repository) =
-      let slug = github_slug_of_remote ~host repo.url in
+      let slug = github_slug_of_remote ~host (repo.url :> string) in
       let pulls =
         match slug, credential with
         | None, _ -> Pulls_not_github
@@ -894,7 +894,7 @@ let refresh ~now ~http_post ~(config : Workspace.config) ~previous =
            longer vouch for; [reader] says why nothing is read now. *)
         | Some _, Error _ -> Pulls_not_read
       in
-      { repository_id = repo.id; url = repo.url; slug; pulls }
+      { repository_id = repo.id; url = (repo.url :> string); slug; pulls }
     in
     (* Its address is not known, so it is listed and nothing is read for it. *)
     let unread_entry (row : Repo_store.unreadable_row) =
@@ -962,7 +962,7 @@ let lane_addon_github ~now ~http_post ~(config : Workspace.config) : Lane_addon_
     (match Repo_store.find ~base_path:config.base_path repository_id with
      | Error detail -> Error detail
      | Ok repo ->
-       (match github_slug_of_remote ~host:endpoint.github_host repo.Repo_manager_types.url with
+       (match github_slug_of_remote ~host:endpoint.github_host (repo.Repo_manager_types.url :> string) with
         | None -> Error (Printf.sprintf "repository %s has no remote on %s" repository_id endpoint.github_host)
         | Some slug ->
           let owner, name =

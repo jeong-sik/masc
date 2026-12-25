@@ -41,11 +41,10 @@ let parse_origin ~checkout raw =
 ;;
 
 let catalog_slug (repo : Repo_manager_types.repository) =
-  if String.equal (String.trim repo.url) "" then Error Reason.Blank_remote_url
-  else
-    match Agent_observation.canonical_url_of_remote repo.url with
-    | None -> Error (Reason.Unparseable_remote_url repo.url)
-    | Some slug -> Ok slug
+  let url = (repo.url :> string) in
+  match Agent_observation.canonical_url_of_remote url with
+  | None -> Error (Reason.Unparseable_remote_url url)
+  | Some slug -> Ok slug
 ;;
 
 let catalog_root ~base_dir (repo : Repo_manager_types.repository) =

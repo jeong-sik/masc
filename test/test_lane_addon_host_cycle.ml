@@ -1521,8 +1521,11 @@ let repository root =
   side := commit "changelog.d/1.md" "rewritten on a side branch\n" "rewrite on side";
   ignore (git dir [ "checkout"; "-q"; "main" ]);
   let repository : Repo_manager_types.repository =
-    { id = "masc"; name = "masc"; url = "file://" ^ dir; local_path = dir; aliases = []; default_branch = "main"
-    ; keepers = []; status = Repo_manager_types.Active; auto_sync = false; sync_interval = 0
+    { id = "masc"; name = "masc"
+    ; url = Result.get_ok (Repo_manager_types.Git_url.of_string ("file://" ^ dir))
+    ; local_path = dir; aliases = []; default_branch = Repo_manager_types.Branch.main
+    ; keepers = []; status = Repo_manager_types.Active; auto_sync = false
+    ; sync_interval = Repo_manager_types.Sync_interval.zero
     ; created_at = 0L; updated_at = 0L } in
   ignore (Repo_store.add ~base_path:root repository |> unwrap);
   first, second, third

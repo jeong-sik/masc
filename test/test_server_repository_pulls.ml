@@ -308,14 +308,14 @@ let test_rate_limit_carries_reset () =
 let repository ~id ~url =
   { Repo_manager_types.id
   ; name = id
-  ; url
+  ; url = Result.get_ok (Repo_manager_types.Git_url.of_string url)
   ; local_path = "repos/" ^ id
   ; aliases = []
-  ; default_branch = "main"
+  ; default_branch = Repo_manager_types.Branch.main
   ; keepers = []
   ; status = Repo_manager_types.Active
   ; auto_sync = false
-  ; sync_interval = 0
+  ; sync_interval = Repo_manager_types.Sync_interval.zero
   ; created_at = Int64.zero
   ; updated_at = Int64.zero
   }

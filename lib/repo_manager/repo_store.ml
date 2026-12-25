@@ -9,11 +9,6 @@ let repos_toml_path base_path =
 
 let now_unix_seconds () = Int64.of_float (Unix.time ())
 
-let validate_git_arguments (repo : repository) =
-  let* () = Repo_git.validate_argument ~field:"url" repo.url in
-  Repo_git.validate_argument ~field:"default_branch" repo.default_branch
-;;
-
 type unreadable_row =
   { row_id : repository_id
   ; row : Otoml.t
@@ -114,17 +109,19 @@ let repository_of_toml toml id =
         (Printf.sprintf "repositories.toml: field %s must be %s (%s)"
            (String.concat "." path) expected message)
   in
-  let git_argument field value =
-    Repo_git.validate_argument ~field:(String.concat "." (path field)) value
-    |> Result.map_error (fun reason -> "repositories.toml: " ^ reason)
+  let parsed field of_value value =
+    of_value value
+    |> Result.map_error (fun reason ->
+         Printf.sprintf "repositories.toml: field %s %s"
+           (String.concat "." (path field)) reason)
   in
   let* name = required_string "name" in
   let* url = required_string "url" in
-  let* () = git_argument "url" url in
+  let* url = parsed "url" Git_url.of_string url in
   let* local_path = required_string "local_path" in
   let* aliases = required_strings "aliases" in
   let* default_branch = required_string "default_branch" in
-  let* () = git_argument "default_branch" default_branch in
+  let* default_branch = parsed "default_branch" Branch.of_string default_branch in
   let* keepers = required_strings "keepers" in
   let* status_name = required_string "status" in
   let* status =
@@ -148,13 +145,7 @@ let repository_of_toml toml id =
   in
   let* auto_sync = required_bool "auto_sync" in
   let* sync_interval = required_int "sync_interval" in
-  let* () =
-    if sync_interval < 0 then
-      Error
-        (Printf.sprintf "repositories.toml: field %s must be >= 0"
-           (String.concat "." (path "sync_interval")))
-    else Ok ()
-  in
+  let* sync_interval = parsed "sync_interval" Sync_interval.of_int sync_interval in
   let* created_at = required_int "created_at" in
   let* updated_at = required_int "updated_at" in
   Ok
@@ -177,18 +168,18 @@ let toml_of_repository repo =
   let fields =
     [
       ("name", Otoml.string repo.name);
-      ("url", Otoml.string repo.url);
+      ("url", Otoml.string (repo.url :> string));
       ("local_path", Otoml.string repo.local_path);
       ( "aliases",
         Otoml.TomlArray (List.map (fun s -> Otoml.TomlString s) repo.aliases)
       );
-      ("default_branch", Otoml.string repo.default_branch);
+      ("default_branch", Otoml.string (repo.default_branch :> string));
       ( "keepers",
         Otoml.TomlArray (List.map (fun s -> Otoml.TomlString s) repo.keepers)
       );
       ("status", Otoml.string (string_of_status repo.status));
       ("auto_sync", Otoml.boolean repo.auto_sync);
-      ("sync_interval", Otoml.integer repo.sync_interval);
+      ("sync_interval", Otoml.integer (repo.sync_interval :> int));
       ("created_at", Otoml.integer (Int64.to_int repo.created_at));
       ("updated_at", Otoml.integer (Int64.to_int repo.updated_at));
     ]
@@ -348,11 +339,6 @@ let with_store_lock ~base_path (f : unit -> ('value, string) result) :
   | Sys_error message -> Stdlib.Error message
 
 let save_all ~base_path repositories =
-  let* () =
-    List.fold_left
-      (fun checked repo -> let* () = checked in validate_git_arguments repo)
-      (Ok ()) repositories
-  in
   with_store_lock ~base_path (fun () ->
     write_all ~base_path { repositories; unreadable = [] })
 
@@ -366,7 +352,6 @@ let find ~base_path id =
   | None -> not_found id
 
 let add ~base_path (repo : repository) =
-  let* () = validate_git_arguments repo in
   if String.trim repo.local_path = "" then
     Stdlib.Error "Repository local_path must be non-empty"
   else
@@ -427,7 +412,6 @@ let end_sync ~base_path id status =
     | Active | Paused -> None)
 
 let update_with ~base_path id (repo : repository) choose =
-  let* () = validate_git_arguments repo in
   if String.trim repo.local_path = "" then
     Stdlib.Error "Repository local_path must be non-empty"
   else
@@ -638,8 +622,9 @@ let discover_repositories_with_budget_impl
            | Ok timeout_sec ->
              (match
                 Repo_git.get_origin_url ~timeout_sec ~local_path:abs_repo_dir ()
+                |> Result.map Git_url.of_string
               with
-              | Ok url ->
+              | Ok (Ok url) ->
               let name = Filename.basename abs_repo_dir in
               let id = slugify_id name in
               let candidate =
@@ -648,16 +633,20 @@ let discover_repositories_with_budget_impl
                 ; url
                 ; local_path = abs_repo_dir
                 ; aliases = []
-                ; default_branch = "main"
+                ; default_branch = Branch.main
                 ; keepers = []
                 ; status = Active
                 ; auto_sync = false
-                ; sync_interval = 0
+                ; sync_interval = Sync_interval.zero
                 ; created_at = Int64.zero
                 ; updated_at = Int64.zero
                 }
               in
               collect_candidates (inspected + 1) (candidate :: acc) rest
+              | Ok (Error reason) ->
+                Log.Misc.warn "%s"
+                  (discovery_skip_log_line ~abs_repo_dir ~detail:("the address " ^ reason));
+                collect_candidates (inspected + 1) acc rest
               (* Typed origin failures let a real timeout fail the incomplete
                  scan while a missing remote remains a normal skip. The
                  rendered fields use OCaml string escaping so repository

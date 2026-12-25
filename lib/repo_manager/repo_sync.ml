@@ -38,7 +38,7 @@ let advance_working_tree ~repository : advance_outcome =
   | Ok (behind, _ahead) -> (
       match Repo_git.current_branch ~local_path () with
       | Error reason -> Advance_inspect_failed { reason }
-      | Ok current when not (String.equal current default_branch) ->
+      | Ok current when not (String.equal current (default_branch :> string)) ->
           Skipped_not_on_default_branch { current }
       | Ok _default -> (
           match Repo_git.status_summary ~local_path () with
@@ -146,7 +146,7 @@ let should_sync repo ~syncing ~now =
   | Paused -> false
   | Cloning -> true
   | Active | Error _ ->
-    Int64.sub now repo.updated_at >= Int64.of_int repo.sync_interval
+    Int64.sub now repo.updated_at >= Int64.of_int (repo.sync_interval :> int)
 
 let sync_all ~base_path ~now =
   let* catalog = Repo_store.load_all ~base_path in

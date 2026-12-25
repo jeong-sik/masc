@@ -110,7 +110,8 @@ let put_draft ~keeper (d : Drafts.keeper_draft) =
   Drafts.set_keeper_draft_slot ~keeper ~text:d.text ~cursor:d.cursor
     ~attachments:d.attachments ~uploading_count:d.uploading_count
 
-let choose_command ~now (m : Model.t) (menu : Composer_popup.menu) choice =
+let choose_command ~now (m : Model.t) (menu : Composer_popup.menu)
+    (choice : Composer_popup.candidate option) =
   let written = String.trim (Drafts.current_draft m.drafts).text in
   let write text = ({ m with drafts = Drafts.set_current_text text m.drafts }, []) in
   match choice with

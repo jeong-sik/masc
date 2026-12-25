@@ -70,11 +70,11 @@ CREATE TABLE episodes(
   decided_by TEXT,
   decided_at INTEGER,
   PRIMARY KEY(programme, episode),
-  CHECK(result IS NOT 'nothing_sent' OR sent_at IS NULL),
+  CHECK(result IS NULL OR (sent_at IS NULL) = (result IN ('nothing_sent', 'missed'))),
   CHECK((result IS 'heard') = (until IS NOT NULL)),
   CHECK(coalesce(result IN ('nothing_sent', 'no_transcript', 'unanswered'), 0) = (reason IS NOT NULL)),
   CHECK(result IS 'heard' OR (words IS NULL AND decision IS NULL)),
-  CHECK(decision IS 'wrote' OR passage IS NULL),
+  CHECK((passage IS NOT NULL) = (words IS NOT NULL AND decision IS 'wrote')),
   CHECK((decision IS 'wrote') = (piece IS NOT NULL)),
   CHECK((decision IS 'passed_over') = (why IS NOT NULL)),
   CHECK((decision IS NULL) = (decided_by IS NULL)),
@@ -84,11 +84,23 @@ CREATE TABLE episodes(
 
 let single db sql = Result.bind (Db.rows db sql [] (fun row -> Db.number_at row 0)) Db.only
 
+let set db name value =
+  let* () = Db.run db (Printf.sprintf "PRAGMA %s = %d" name value) in
+  let* found = single db ("PRAGMA " ^ name) in
+  if found = value then Ok () else Error (Printf.sprintf "SQLite does not take %s = %d" name value)
+
+let on = 1
+let extra = 3
+
 let prepare db =
   let* () = Sqlite_file.configure_lock_wait db in
   (* The write-ahead log would keep the words after they are removed. *)
   let* () = Result.map_error Sqlite_file.journal_error_to_string (Sqlite_file.set_journal db Sqlite_file.Delete) in
-  let* () = Db.run db "PRAGMA secure_delete = ON" in
+  let* () = set db "secure_delete" on in
+  (* A commit removes the journal. When the power fails before the folder is on
+     the disk too, the journal is back and undoes the commit, and a recording
+     that was handed over would be sent again. *)
+  let* () = set db "synchronous" extra in
   Db.within db "BEGIN IMMEDIATE" (fun db ->
     let* found = single db "PRAGMA user_version" in
     let* tables = single db "SELECT count(*) FROM sqlite_schema" in
@@ -278,23 +290,6 @@ let settle t =
           ~heard:None)
       left)
 
-let open_ ~state =
-  Db.caught (fun () ->
-    let lock = own_file (Filename.concat state "heard.lock") in
-    let opened =
-      Db.caught (fun () ->
-        if not (Storage_file_lock.try_lock lock Storage_file_lock.Exclusive) then
-          Error "another program listens for this station"
-        else
-          let path = Filename.concat state "heard.sqlite3" in
-          Unix.close (own_file path);
-          let t = { db = Sqlite3.db_open path; lock } in
-          match Result.bind (Db.caught (fun () -> prepare t.db)) (fun () -> settle t) with
-          | Ok () -> Ok t
-          | Error _ as error -> ignore (Sqlite3.db_close t.db : bool); error) in
-    if Result.is_error opened then Unix.close lock;
-    opened)
-
 (* -- The words. -- *)
 
 let tidy t ~now ~chosen =
@@ -308,6 +303,27 @@ let tidy t ~now ~chosen =
             (of_key record.key)
         | Some { Laws.k_text = Some _; _ } | Some { Laws.k_passage = Some _; _ } | None -> Ok ())
       records)
+
+let open_ ~state ~now ~chosen =
+  Db.caught (fun () ->
+    let lock = own_file (Filename.concat state "heard.lock") in
+    let opened =
+      Db.caught (fun () ->
+        if not (Storage_file_lock.try_lock lock Storage_file_lock.Exclusive) then
+          Error "another program listens for this station"
+        else
+          let path = Filename.concat state "heard.sqlite3" in
+          Unix.close (own_file path);
+          let t = { db = Sqlite3.db_open path; lock } in
+          let ready =
+            let* () = Db.caught (fun () -> prepare t.db) in
+            let* () = settle t in
+            tidy t ~now ~chosen in
+          match ready with
+          | Ok () -> Ok t
+          | Error _ as error -> ignore (Sqlite3.db_close t.db : bool); error) in
+    if Result.is_error opened then Unix.close lock;
+    opened)
 
 let kept_in db key =
   let* record = find db key in
@@ -346,7 +362,7 @@ let decide t ~now ~chosen key ~by verdict =
          | None, None -> refuse No_words_to_decide_on
          | Some made, _ ->
            let transcript = Option.value kept.k_text ~default:"" in
-           let said passage = passage <> "" && Json.contains transcript ~sub:passage in
+           let said passage = (not (Json.is_blank passage)) && Json.contains transcript ~sub:passage in
            if Option.fold ~none:true ~some:said made.k_passage then
              Result.map Result.ok (store_decision db ~now key ~by ~why made)
            else refuse Not_in_the_transcript)) in

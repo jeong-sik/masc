@@ -16,18 +16,20 @@ type about = {
   page : string;  (** The address that is named as the source on the air. *)
 }
 
-val open_ : state:string -> (t, string) result
-(** Opens the file in this folder, or makes one that only its owner can read,
-    and settles the episodes that the program before this one left unfinished.
-    [Error] while another program has it open, and for a file of another
-    edition. *)
+val open_ : state:string -> now:int -> chosen:(string -> bool) -> (t, string) result
+(** Opens the file in this folder, or makes one that only its owner can read.
+    Then settles the episodes that the program before this one left unfinished,
+    and calls {!tidy}: a removal that was cut short is undone by SQLite, so the
+    words may be there again. [chosen] says whether a programme is still in the
+    settings, here and below. [Error] while another program has the file open,
+    and for a file of another edition. *)
 
 val close : t -> unit
 
 (** {1 Listening to an episode}
     Each step is on the disk when its function returns. A step that does not
-    follow from what is written is an [Error] and changes nothing. [chosen] says
-    whether a programme is still in the settings. *)
+    follow from what is written, or that cannot be written, is an [Error] and
+    changes nothing. *)
 
 val known : t -> key -> (Radio_heard_laws.episode option, string) result
 

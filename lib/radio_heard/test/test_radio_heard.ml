@@ -14,8 +14,11 @@ let in_folder act () =
       Unix.rmdir state)
     (fun () -> act state)
 
-let using state act =
-  let records = ok (Records.open_ ~state) in
+let every _ = true
+let open_ ?(now = 100) state = Records.open_ ~state ~now ~chosen:every
+
+let using ?now state act =
+  let records = ok (open_ ?now state) in
   Fun.protect ~finally:(fun () -> Records.close records) (fun () -> act records)
 
 let morning = { Records.programme = "morning-news"; episode = "guid-1" }
@@ -26,7 +29,6 @@ let about source =
   { Records.source; publisher = "Example Radio"; title = "The Morning"; episode_title = Some "Rain"; aired_at = Some 90;
     page = "https://example.org/morning" }
 
-let every _ = true
 let again = Alcotest.(check bool) "it is fetched again"
 let start records ~now key source = Records.start records ~now key (about source)
 
@@ -80,7 +82,7 @@ let test_an_answer_that_nobody_waits_for state =
 
 let test_one_program_at_a_time state =
   using state (fun _ ->
-    match Records.open_ ~state with
+    match open_ state with
     | Error reason -> Alcotest.(check string) "why" "another program listens for this station" reason
     | Ok second -> Records.close second; Alcotest.fail "two programs have it open");
   using state ignore
@@ -123,6 +125,42 @@ let test_no_byte_is_left_after_its_time state =
       (standing records morning = Records.Written { by = "editor"; at = 500; piece = "A bridge has news." });
     again false (Result.is_ok (start records ~now:2000 morning Laws.Podcast)))
 
+let sqlite state act =
+  let db = Sqlite3.db_open (Filename.concat state "heard.sqlite3") in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () -> act (fun sql ->
+    Sqlite3.Rc.check (Sqlite3.exec db sql)))
+
+(* The power fails while the words are removed: the journal is still there. *)
+let test_a_removal_that_was_cut_short state =
+  using state (fun records -> hear records morning ~until:1000 long_words);
+  let journal = Filename.concat state "heard.sqlite3-journal" in
+  sqlite state (fun run ->
+    run "PRAGMA secure_delete = ON; BEGIN IMMEDIATE; UPDATE episodes SET words = NULL";
+    Unix.link journal (journal ^ "-kept");
+    run "COMMIT");
+  let file = In_channel.with_open_bin (Filename.concat state "heard.sqlite3") In_channel.input_all in
+  Alcotest.(check bool) "the words are gone" false (holds file ~sub:"harbour bridge");
+  Sys.rename (journal ^ "-kept") journal;
+  using ~now:999 state (fun records ->
+    Alcotest.(check bool) "they are back" true
+      (ok (Records.words records ~now:999 ~chosen:every morning) = Some long_words));
+  using ~now:1000 state (fun _ ->
+    Alcotest.(check bool) "removed when it is opened" false (holds (on_disk state) ~sub:"harbour bridge"))
+
+let test_a_step_that_cannot_be_written state =
+  using state (fun records ->
+    hear records harbour ~until:1000 sentence;
+    ok (start records ~now:100 morning Laws.Podcast);
+    let failed what result = Alcotest.(check bool) what true (Result.is_error result) in
+    sqlite state (fun run ->
+      run "CREATE TRIGGER full BEFORE UPDATE ON episodes BEGIN SELECT RAISE(ABORT, 'the disk is full'); END");
+    failed "handed over" (Records.hand_over records ~now:101 morning);
+    failed "removed" (Records.tidy records ~now:1000 ~chosen:every);
+    sqlite state (fun run -> run "DROP TRIGGER full");
+    ok (Records.hand_over records ~now:102 morning);
+    ok (Records.tidy records ~now:1000 ~chosen:every);
+    Alcotest.(check bool) "removed after all" false (holds (on_disk state) ~sub:"harbour bridge"))
+
 let test_words_that_come_too_late state =
   using state (fun records ->
     let late key ~now ~chosen =
@@ -152,6 +190,7 @@ let test_a_decision state =
     let refused what why verdict = Alcotest.(check bool) what true (decide morning verdict = Error why) in
     refused "words that nobody said" Records.Not_in_the_transcript (writes "closes at nine");
     refused "no words" Records.Not_in_the_transcript (writes "");
+    refused "only a blank" Records.Not_in_the_transcript (writes " ");
     Alcotest.(check bool) "too late" true
       (decide ~now:1000 morning (writes sentence) = Error Records.No_words_to_decide_on);
     Alcotest.(check bool) "never heard" true
@@ -165,7 +204,7 @@ let test_a_file_of_another_edition state =
   let db = Sqlite3.db_open (Filename.concat state "heard.sqlite3") in
   Sqlite3.Rc.check (Sqlite3.exec db "CREATE TABLE episodes(id TEXT); PRAGMA user_version = 7");
   ignore (Sqlite3.db_close db : bool);
-  Alcotest.(check bool) "refused" true (Result.is_error (Records.open_ ~state))
+  Alcotest.(check bool) "refused" true (Result.is_error (open_ state))
 
 let () =
   let case name act = Alcotest.test_case name `Quick (in_folder act) in
@@ -174,10 +213,12 @@ let () =
         [ case "what was handed over is not sent again" test_what_was_handed_over_is_not_sent_again;
           case "what did not leave is fetched again" test_what_did_not_leave_is_fetched_again;
           case "an answer that nobody waits for" test_an_answer_that_nobody_waits_for;
+          case "a step that cannot be written" test_a_step_that_cannot_be_written;
           case "one program at a time" test_one_program_at_a_time;
           case "a file of another edition" test_a_file_of_another_edition ] );
       ( "the words",
         [ case "no byte is left after its time" test_no_byte_is_left_after_its_time;
+          case "a removal that was cut short" test_a_removal_that_was_cut_short;
           case "words that come too late" test_words_that_come_too_late;
           case "they are not read after their time" test_the_words_are_not_read_after_their_time;
           case "a decision" test_a_decision ] ) ]

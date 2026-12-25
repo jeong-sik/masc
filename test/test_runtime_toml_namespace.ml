@@ -205,6 +205,17 @@ let test_undeclared_provider_table_is_refused () =
   | Error errors -> Alcotest.(check bool) "unsupported table has its exact provider path"
       true (refused_at "providers.first.log" errors)
 
+(* 0.91.0 and earlier wrote this table when they connected an account. *)
+let test_a_healthcheck_of_an_earlier_version_is_read_past () =
+  let without = parse_config (provider_named "first") in
+  List.iter
+    (fun (label, text) ->
+      Alcotest.(check bool) (label ^ " changes nothing") true
+        (Runtime_schema.equal_config without (parse_config (provider_named "first" ^ text))))
+    [ "the table MASC wrote", "[providers.first.healthcheck]\npath = \"/models\"\n"
+    ; "an inline table", "healthcheck = { url = \"https://example.invalid/health\" }\n"
+    ]
+
 let test_unknown_provider_fields_are_refused_in_all_table_forms () =
   List.iter
     (fun (path, text) ->
@@ -361,6 +372,8 @@ let () =
             test_provider_request_path_survives_unknown_key_validation
         ; Alcotest.test_case "undeclared provider table is refused" `Quick
             test_undeclared_provider_table_is_refused
+        ; Alcotest.test_case "a healthcheck of an earlier version is read past" `Quick
+            test_a_healthcheck_of_an_earlier_version_is_read_past
         ; Alcotest.test_case "unknown provider fields in all table forms" `Quick
             test_unknown_provider_fields_are_refused_in_all_table_forms
         ; Alcotest.test_case "provider typo is refused by the file loader" `Quick

@@ -19,17 +19,6 @@ let with_model_catalog toml f =
          f ())
 ;;
 
-let expect_binding label =
-  match Provider_runtime_binding.find label with
-  | Some binding -> binding
-  | None -> Alcotest.failf "expected provider binding for %S" label
-;;
-
-let expect_ok = function
-  | Ok value -> value
-  | Error err -> Alcotest.fail (Error.to_string err)
-;;
-
 let test_local_openai_compat_capabilities_not_inflated_by_locality () =
   (* Agent Core contract: host locality must not grant the extended capability preset.
      A local OpenAI-compatible endpoint on a non-default port serving an
@@ -44,7 +33,7 @@ let test_local_openai_compat_capabilities_not_inflated_by_locality () =
       ~request_path:"/v1/chat/completions"
       ()
   in
-  let caps = Provider_runtime_binding.capabilities_for_provider_config cfg in
+  let caps = Llm_provider.Provider_config.request_capabilities_for_config cfg in
   Alcotest.(check bool) "no reasoning from locality" false caps.supports_reasoning
 ;;
 
@@ -61,11 +50,11 @@ let test_capabilities_host_invariant_local_vs_remote () =
       ()
   in
   let local =
-    Provider_runtime_binding.capabilities_for_provider_config
+    Llm_provider.Provider_config.request_capabilities_for_config
       (make "http://127.0.0.1:8199")
   in
   let remote =
-    Provider_runtime_binding.capabilities_for_provider_config
+    Llm_provider.Provider_config.request_capabilities_for_config
       (make "https://remote.example/v1")
   in
   Alcotest.(check bool)
@@ -116,7 +105,7 @@ reasoning_replay = "preserve_always"
            ~request_path:"/chat/completions"
            ()
        in
-       let caps = Provider_runtime_binding.capabilities_for_provider_config cfg in
+       let caps = Llm_provider.Provider_config.request_capabilities_for_config cfg in
        Alcotest.(check bool)
          "ollama cloud row disables forced tool_choice"
          false
@@ -368,99 +357,6 @@ supports_named_tool_choice = false
        expect_required_tool_choice_rejected "ollama cloud minimax any" hosted_minimax_any)
 ;;
 
-let test_find_empty_and_unknown_are_missing () =
-  Alcotest.(check bool)
-    "empty missing"
-    true
-    (Option.is_none (Provider_runtime_binding.find " "));
-  Alcotest.(check bool)
-    "unknown missing"
-    true
-    (Option.is_none (Provider_runtime_binding.find "not-a-provider"))
-;;
-
-let test_builtin_binding_requires_exact_model () =
-  let binding = expect_binding "claude" in
-  Alcotest.(check string) "builtin id" "claude" binding.id;
-  Alcotest.(check bool)
-    "builtin kind"
-    true
-    (binding.kind = Llm_provider.Provider_config.Anthropic);
-  Alcotest.(check bool)
-    "missing model rejected"
-    true
-    (Result.is_error
-       (Provider_runtime_binding.resolve_model binding ~requested_model:None));
-  Alcotest.(check string)
-    "exact requested model"
-    "claude-exact-model"
-    (expect_ok
-       (Provider_runtime_binding.resolve_model
-          binding
-          ~requested_model:(Some "claude-exact-model")))
-;;
-
-let test_embedded_mimo_binding_preserves_default_model () =
-  let binding = expect_binding "mimo" in
-  Alcotest.(check (option string))
-    "embedded default model"
-    (Some "mimo-v2.5-pro")
-    binding.default_model;
-  Alcotest.(check string)
-    "resolved embedded default"
-    "mimo-v2.5-pro"
-    (expect_ok (Provider_runtime_binding.resolve_model binding ~requested_model:None))
-;;
-
-let test_registry_bindings_do_not_invent_model_defaults () =
-  [ "gemini"; "glm"; "kimi"; "deepseek"; "groq"; "openrouter" ]
-  |> List.iter (fun provider_id ->
-    let binding = expect_binding provider_id in
-    Alcotest.(check bool)
-      (provider_id ^ " missing model rejected")
-      true
-      (Result.is_error
-         (Provider_runtime_binding.resolve_model binding ~requested_model:None)))
-;;
-
-let test_builtin_selectors_are_exact () =
-  let cases =
-    [ "claude", "claude"
-    ; "kimi", "kimi"
-    ; "gemini", "gemini"
-    ; "glm", "glm"
-    ]
-  in
-  List.iter
-    (fun (input, expected_id) ->
-       let binding = expect_binding input in
-       Alcotest.(check string) input expected_id binding.id)
-    cases;
-  Alcotest.(check bool)
-    "undeclared provider alias is absent"
-    true
-    (Option.is_none (Provider_runtime_binding.find "anthropic"));
-  Alcotest.(check bool)
-    "openai_compat is a kind, not a provider selector"
-    true
-    (Option.is_none (Provider_runtime_binding.find "openai_compat"))
-;;
-
-let test_unregistered_openai_compat_identity_remains_typed () =
-  let cfg =
-    Llm_provider.Provider_config.make
-      ~kind:Llm_provider.Provider_config.OpenAI_compat
-      ~model_id:"unlisted-model"
-      ~base_url:"https://unlisted.example/v1"
-      ~request_path:"/chat/completions"
-      ()
-  in
-  Alcotest.(check string)
-    "unmatched openai compat"
-    "openai_compat"
-    (Provider_runtime_binding.provider_id_of_provider_config cfg)
-;;
-
 let test_wire_fallback_preserves_provider_authority () =
   with_model_catalog
     {|[[providers]]
@@ -480,7 +376,7 @@ capabilities_base = "openai_chat_extended"
       Alcotest.(check bool) "primary anonymous lookup has no scoped or bare fact" true
         (Llm_provider.Provider_config.capabilities_for_config_model anonymous = None);
       let check_native_fallback label config =
-        let caps = Provider_runtime_binding.capabilities_for_provider_config config in
+        let caps = Llm_provider.Provider_config.request_capabilities_for_config config in
         Alcotest.(check bool) (label ^ " native tools remain supported") true caps.supports_tools;
         Alcotest.(check bool) (label ^ " tool choice is undeclared") false caps.supports_tool_choice;
         Alcotest.(check bool) (label ^ " required choice is undeclared") false caps.supports_required_tool_choice;
@@ -490,7 +386,7 @@ capabilities_base = "openai_chat_extended"
             {config with tool_choice=Some Llm_provider.Types.Any})) in
       check_native_fallback "anonymous wire" anonymous;
       Alcotest.(check bool) "declared wire alias resolves its provider base" true
-        (Provider_runtime_binding.capabilities_for_provider_config
+        (Llm_provider.Provider_config.request_capabilities_for_config
           (config ~provider_id:"gemini" ())
           = Llm_provider.Capabilities.openai_compat_chat_extended_capabilities);
       check_native_fallback "unknown declaration" (config ~provider_id:"unknown" ()))
@@ -516,7 +412,7 @@ base = "openai_chat_extended"
     (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (replacement))));
     Alcotest.(check bool) "low-level policy retains its observed absence" true
       (Llm_provider.Provider_config.capabilities_for_config_model config = None);
-    let actual = Provider_runtime_binding.capabilities_for_provider_config config in
+    let actual = Llm_provider.Provider_config.request_capabilities_for_config config in
     let expected = Option.value
       (Llm_provider.Provider_config.capabilities_for_config_model config)
       ~default:Llm_provider.Capabilities.default_capabilities in
@@ -540,7 +436,7 @@ let test_declared_capabilities_keep_tool_choices_separate () =
       ~provider_id:"deployment" ~model_id:"unlisted-local-model"
       ~base_url:"https://example.invalid/v9"
       ~model_capabilities_override:declared () in
-    let caps = Provider_runtime_binding.capabilities_for_provider_config config in
+    let caps = Llm_provider.Provider_config.request_capabilities_for_config config in
     Alcotest.(check (list bool)) "advisory taken, forced and named refused"
       [ true; false; false ]
       [ caps.supports_tool_choice
@@ -555,7 +451,7 @@ let test_projected_options_match_public_admission () =
       let config = Llm_provider.Provider_config.make ~kind
         ~model_id:"undeclared-request-model" ~base_url:"https://example.invalid" ()
         |> Llm_provider.Provider_config.freeze_for_request in
-      let caps = Provider_runtime_binding.capabilities_for_provider_config config in
+      let caps = Llm_provider.Provider_config.request_capabilities_for_config config in
       List.iter (fun choice ->
         let advertised = match choice with
           | Llm_provider.Types.Any -> caps.supports_tool_choice && caps.supports_required_tool_choice
@@ -568,7 +464,7 @@ let test_projected_options_match_public_admission () =
       Llm_provider.Provider_config.all_provider_kinds;
     let config = Llm_provider.Provider_config.make ~kind:OpenAI_compat
       ~model_id:"undeclared-request-model" ~base_url:"https://example.invalid" () in
-    let caps = Provider_runtime_binding.capabilities_for_provider_config config in
+    let caps = Llm_provider.Provider_config.request_capabilities_for_config config in
     Alcotest.(check bool) "anonymous chat wire retains its schema protocol" true
       caps.supports_structured_output;
     Alcotest.(check bool) "anonymous chat schema uses its retained wire protocol" true
@@ -594,8 +490,8 @@ let test_anonymous_chat_defaults_do_not_restore_declared_missing_policy () =
       ; "anonymous schema protocol", caps.supports_structured_output
       ; "anonymous image protocol", caps.supports_image_input ];
     Alcotest.(check bool) "runtime reads the same anonymous request authority" true
-      (Provider_runtime_binding.capabilities_for_provider_config anonymous = caps);
-    let declared_caps = Provider_runtime_binding.capabilities_for_provider_config declared in
+      (Llm_provider.Provider_config.request_capabilities_for_config anonymous = caps);
+    let declared_caps = Llm_provider.Provider_config.request_capabilities_for_config declared in
     Alcotest.(check bool) "declared missing policy retains conservative tools" false
       declared_caps.supports_tools;
     Alcotest.(check bool) "declared missing policy retains conservative streaming" false
@@ -616,7 +512,6 @@ kind = "openai_compat"
 base_url = "https://captured.example.invalid"
 request_path = "/v1/chat/completions"
 auth = "none"
-default_model = "captured-model"
 capabilities_base = "openai_chat"
 serves_bare_models = ["bare-model"]
 
@@ -633,29 +528,24 @@ supports_required_tool_choice = %b
   | Ok catalog -> catalog | Error error -> Alcotest.fail error
 ;;
 
-let captured_binding catalog =
-  let declarations = match Llm_provider.Catalog_snapshot.of_model_catalog (Some catalog) with
-    | Ok declarations -> declarations
-    | Error error -> Alcotest.fail (Llm_provider.Catalog_snapshot.error_to_string error) in
-  match Provider_runtime_binding.find_in_declarations declarations "captured-provider" with
-  | Some binding -> binding | None -> Alcotest.fail "missing captured provider"
+let captured_config ?(model_id = "captured-model") catalog =
+  Agent_core_test_deps.selected_config ~model_id
+    (Agent_core_test_deps.admit_catalogs ~models:(Some catalog)) "captured-provider"
 ;;
 
-let test_selection_survives_model_replacement ~before_construction =
+let test_selection_survives_model_replacement () =
   let module C = Llm_provider.Provider_config in
   let original = captured_catalog ~reasoning:false ~bare:false in
   let replacement = captured_catalog ~reasoning:true ~bare:false in
   (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (original))));
   Fun.protect ~finally:Llm_provider.Catalog_snapshot.reset (fun () ->
-    let binding = captured_binding original in
-    if before_construction then (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (replacement))));
-    let config = expect_ok (Provider_runtime_binding.to_provider_config binding) in
+    let config = captured_config original in
     (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (replacement))));
     let config = {config with base_url="https://override.example.invalid";
       tool_choice=Some Llm_provider.Types.Any} in
     let frozen = C.freeze_for_request config in
     Alcotest.(check bool) "selected model policy remains the captured declaration" false
-      (Provider_runtime_binding.capabilities_for_provider_config frozen).supports_reasoning;
+      (Llm_provider.Provider_config.request_capabilities_for_config frozen).supports_reasoning;
     Alcotest.(check bool) "actual forcing admission uses captured prohibition" true
       (Result.is_error (C.validate_tool_choice_request_typed frozen));
     Alcotest.(check (option string)) "endpoint override retains canonical identity"
@@ -671,7 +561,6 @@ base_url = "https://captured.example.invalid"
 request_path = "/v1/messages"
 auth = "none"
 capabilities_base = "anthropic"
-default_model = "captured-model"
 [[models]]
 model_id = "captured-model"
 provider_name = "captured-provider"
@@ -682,10 +571,9 @@ base = "anthropic"
     | Ok catalog -> catalog | Error error -> Alcotest.fail error in
   let original = catalog "" in
   let replacement = catalog "anthropic_thinking_control = \"adaptive_default\"" in
-  let binding = captured_binding original in
+  let config = captured_config original in
   (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (replacement))));
   Fun.protect ~finally:Llm_provider.Catalog_snapshot.reset (fun () ->
-    let config = expect_ok (Provider_runtime_binding.to_provider_config binding) in
     let frozen = Llm_provider.Provider_config.freeze_for_request config in
     Alcotest.(check bool) "absent captured thinking control remains absent" true
       (Llm_provider.Provider_config.anthropic_thinking_control frozen = None))
@@ -701,7 +589,6 @@ request_path = "/chat/completions"
 auth = "none"
 capabilities_base = "openai_chat"
 capabilities_base_by_identity_kind = { openai_compat = "cohere" }
-default_model = "captured-model"
 [[models]]
 model_id = "captured-model"
 provider_name = "captured-provider"
@@ -710,8 +597,7 @@ base = "openai_chat"
   let catalog = match Llm_provider.Model_catalog.of_toml_string ~source:"wire-capture-fixture" toml with
     | Ok catalog -> catalog | Error error -> Alcotest.fail error in
   let check model =
-    let binding = captured_binding catalog in
-    let config = expect_ok (Provider_runtime_binding.to_provider_config ~model binding) in
+    let config = captured_config ~model_id:model catalog in
     let config = {config with response_format=Llm_provider.Types.JsonSchema
       (Llm_provider.Types.Raw_schema (`Assoc ["type",`String "object"]))} in
     let body = Llm_provider.Backend_openai.build_request ~config
@@ -725,12 +611,10 @@ base = "openai_chat"
 
 let () =
   Alcotest.run
-    "Provider_runtime_binding"
+    "request capabilities"
     [ ( "selection capture",
-        [ Alcotest.test_case "model replacement before construction" `Quick
-            (fun () -> test_selection_survives_model_replacement ~before_construction:true)
-        ; Alcotest.test_case "model replacement after construction" `Quick
-            (fun () -> test_selection_survives_model_replacement ~before_construction:false)
+        [ Alcotest.test_case "a selected config outlives its catalog" `Quick
+            test_selection_survives_model_replacement
         ; Alcotest.test_case "captured Anthropic absence" `Quick test_captured_anthropic_absence
         ; Alcotest.test_case "selected wire base controls model and provider fallback" `Quick
             test_selected_wire_base ])
@@ -755,10 +639,6 @@ let () =
             `Quick
             test_forced_tool_choice_provider_invariants
         ; Alcotest.test_case
-            "find empty and unknown"
-            `Quick
-            test_find_empty_and_unknown_are_missing
-        ; Alcotest.test_case
             "local capabilities not inflated by locality"
             `Quick
             test_local_openai_compat_capabilities_not_inflated_by_locality
@@ -766,28 +646,6 @@ let () =
             "capabilities host-invariant local vs remote"
             `Quick
             test_capabilities_host_invariant_local_vs_remote
-        ] )
-    ; ( "builtins"
-      , [ Alcotest.test_case
-            "builtin requires exact model"
-            `Quick
-            test_builtin_binding_requires_exact_model
-        ; Alcotest.test_case
-            "embedded MiMo binding preserves default model"
-            `Quick
-            test_embedded_mimo_binding_preserves_default_model
-        ; Alcotest.test_case
-            "non-Claude builtin defaults do not use Claude model"
-            `Quick
-            test_registry_bindings_do_not_invent_model_defaults
-        ; Alcotest.test_case
-            "builtin selectors are exact"
-            `Quick
-            test_builtin_selectors_are_exact
-        ; Alcotest.test_case
-            "unregistered OpenAI-compatible identity remains typed"
-            `Quick
-            test_unregistered_openai_compat_identity_remains_typed
         ] )
     ]
 ;;

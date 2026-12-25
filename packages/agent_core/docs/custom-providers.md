@@ -74,7 +74,6 @@ kind = "openai_compat"
 base_url = "http://127.0.0.1:8000"
 request_path = "/v1/chat/completions"
 auth = "api-key"
-default_model = "my-finetuned-model"
 capabilities_base = "openai_chat"
 ```
 
@@ -92,38 +91,43 @@ let resolve_catalog_provider ~path ~provider_id ~model ~api_key =
     Llm_provider.Catalog_snapshot.of_model_catalog (Some models)
     |> Result.map_error Llm_provider.Catalog_snapshot.error_to_string
   in
-  let* binding =
-    match Provider_runtime_binding.find_in_declarations snapshot provider_id with
-    | Some binding -> Ok binding
-    | None -> Error (Printf.sprintf "unknown catalog provider: %s" provider_id)
-  in
-  let* provider_config =
-    Provider_runtime_binding.to_provider_config ~model binding
-    |> Result.map_error Error.to_string
-  in
-  Ok
-    { provider_config with
-      api_key = Llm_provider.Secret.of_string api_key
-    }
+  match Llm_provider.Catalog_snapshot.find snapshot provider_id with
+  | None -> Error (Printf.sprintf "unknown catalog provider: %s" provider_id)
+  | Some entry ->
+    let policy =
+      Llm_provider.Capabilities.resolve_snapshot_request_policy
+        ~snapshot
+        ~wire:entry.kind
+        ~provider_id:entry.id
+        ~model_id:model
+    in
+    Ok
+      (Llm_provider.Provider_config.make
+         ~kind:entry.kind
+         ~provider_id:entry.id
+         ~model_id:model
+         ~base_url:entry.base_url
+         ~request_path:entry.request_path
+         ~api_key
+         ()
+       |> Llm_provider.Provider_config.with_request_policy policy)
 ```
 
 This example selects without changing process-global state; application-wide
 replacement uses `Catalog_snapshot.publish` on the admitted value.
 
-`Provider_runtime_binding.to_provider_config` preserves the catalog identity,
-wire kind, endpoint, request path, model, context limit, and declared
-capabilities. Credential material is attached separately so catalog metadata
-never becomes a secret store.
+The policy comes from the same snapshot as the connection, so replacing the
+catalog later does not change a config already made. Credential material is
+given separately and is never part of the catalog.
 
 ## Failure Contract
 
 - `Agent.options.provider_config = None` does not mean “local” or
   “Anthropic”; execution returns a configuration error.
-- `Provider_runtime_binding.find_in_declarations` returning `None` is terminal for that
+- `Catalog_snapshot.find` returning `None` is terminal for that
   selection. Do not fall back to a similarly named provider.
 - A missing credential is terminal. Do not replace it with an empty token.
-- Unknown models are not rewritten or expanded. Supply an exact model or a
-  catalog `default_model`.
+- Unknown models are not rewritten or expanded. Supply an exact model.
 - Catalog parse errors reject the whole catalog; malformed rows are not
   skipped.
 

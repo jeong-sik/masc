@@ -110,7 +110,7 @@ let stage_route
            | Sync -> Sync, None
            | Stream _ ->
              let capabilities =
-               Provider_runtime_binding.capabilities_for_provider_config provider_config
+               Llm_provider.Provider_config.request_capabilities_for_config provider_config
              in
              if capabilities.supports_native_streaming then
                api_strategy, Option.map Raw_trace.active_run_id raw_trace_run
@@ -139,7 +139,7 @@ let stage_route
   in
   match retry_failed_attempt, api_strategy with
     | Some retry_failed_attempt, Stream { on_event; on_telemetry }
-      when (Provider_runtime_binding.capabilities_for_provider_config provider_config)
+      when (Llm_provider.Provider_config.request_capabilities_for_config provider_config)
                 .supports_native_streaming ->
       let blocked = ref false in
       let on_event event =
@@ -169,7 +169,7 @@ let stage_route
                    ~messages:fixed.request.effective_messages
                    ~tool_names:fixed.request.visible_tool_names with
            | Some candidate
-             when (Provider_runtime_binding.capabilities_for_provider_config candidate)
+             when (Llm_provider.Provider_config.request_capabilities_for_config candidate)
                       .supports_native_streaming ->
              (match retry_failed_attempt second.request_provenance with
               | Ok true ->

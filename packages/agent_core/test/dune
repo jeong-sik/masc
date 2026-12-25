@@ -130,6 +130,7 @@
   test_mcp_integration
   test_model_catalog_default
   test_model_catalog_composition
+  test_request_capabilities
   test_request_pricing_snapshot
   test_model_identifiers
   test_multimodal
@@ -146,7 +147,6 @@
   test_provider_admission
   test_provider_failure_attribution
   test_provider_config
-  test_provider_runtime_binding
   test_raw_trace
   test_raw_trace_deep
   test_retry
@@ -227,6 +227,7 @@
   test_mcp_integration
   test_model_catalog_default
   test_model_catalog_composition
+  test_request_capabilities
   test_request_pricing_snapshot
   test_model_identifiers
   test_multimodal
@@ -250,7 +251,6 @@
   test_provider_admission
   test_provider_failure_attribution
   test_provider_config
-  test_provider_runtime_binding
   test_raw_trace
   test_raw_trace_deep
   test_retry

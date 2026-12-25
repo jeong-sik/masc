@@ -1364,8 +1364,7 @@ let provider_config_from_declared_provider ?person_account ?binding_max_context 
                ([provider_name = "<id>"]) resolve per declared provider instead of
                collapsing every OpenAI-compatible endpoint into the "openai_compat"
                label (which no catalog row carries — the 2026-07-15 boot-gate
-               wipeout). AGENT_CORE's own binding layer passes it the same way
-               (provider_runtime_binding.ml [runtime_binding_provider_config]). *)
+               wipeout). *)
             ~provider_id:(Runtime_schema.catalog_provider_id provider)
             ~model_id:spec.api_name
             ~base_url

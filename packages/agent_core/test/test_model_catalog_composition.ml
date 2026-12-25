@@ -10,7 +10,6 @@ base_url = "https://catalog.invalid"
 request_path = "/v1/chat/completions"
 auth = "none"
 capabilities_base = "openai_chat"
-default_model = "catalog-model"
 serves_bare_models = ["catalog-model"]
 [[models]]
 model_id = "catalog-model"
@@ -25,12 +24,8 @@ let with_catalog run =
     (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)))); run catalog)
 
 let selected_config catalog =
-  let declarations = Catalog_snapshot.of_model_catalog (Some catalog)
-      |> Result.map_error Catalog_snapshot.error_to_string |> get in
-  let binding = match Agent_core.Provider_runtime_binding.find_in_declarations declarations "catalog-provider" with
-    | Some binding -> binding | None -> Alcotest.fail "provider selection disappeared" in
-  Agent_core.Provider_runtime_binding.to_provider_config binding
-  |> Result.map_error Agent_core.Error.to_string |> get
+  Agent_core_test_deps.selected_config ~model_id:"catalog-model"
+    (Agent_core_test_deps.admit_catalogs ~models:(Some catalog)) "catalog-provider"
 
 let raw_config () = Provider_config.make ~kind:OpenAI_compat ~provider_id:"catalog-provider"
     ~model_id:"catalog-model" ~base_url:"https://catalog.invalid" ()

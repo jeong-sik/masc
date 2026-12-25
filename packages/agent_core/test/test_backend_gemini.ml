@@ -1739,42 +1739,6 @@ let test_explicit_cached_content_request_omits_prefix_fields () =
   in
   check bool "distinct Vertex project base_url produces distinct prefix key" true
     (not (String.equal rk1 rk_other_proj));
-  let policy =
-    Capabilities.resolve_request_policy
-      ~wire:Provider_config.Gemini
-      ~provider:(Model_catalog.Declared_provider "vertex")
-      ~model_id:refreshable_cfg.model_id
-  in
-  let scoped_a =
-    Provider_config.with_binding_policy
-      ~authentication:Provider_config.Api_key
-      ~credential_scope:(Some "scope-alpha")
-      policy
-      { refreshable_cfg with provider_id = Some "vertex" }
-  in
-  let scoped_b =
-    Provider_config.with_binding_policy
-      ~authentication:Provider_config.Api_key
-      ~credential_scope:(Some "scope-beta")
-      policy
-      { refreshable_cfg with provider_id = Some "vertex" }
-  in
-  let rks_a =
-    Gemini_context_cache.prefix_key
-      ~auth_headers:[ "Authorization", "Bearer fixture-token-hour-1" ]
-      ~config:scoped_a
-      ~prefix
-      ()
-  in
-  let rks_b =
-    Gemini_context_cache.prefix_key
-      ~auth_headers:[ "Authorization", "Bearer fixture-token-hour-1" ]
-      ~config:scoped_b
-      ~prefix
-      ()
-  in
-  check bool "distinct credential_scope produces distinct prefix key" true
-    (not (String.equal rks_a rks_b));
   let proj_cfg =
     { refreshable_cfg with headers = [ "x-goog-user-project", "proj-b" ] }
   in

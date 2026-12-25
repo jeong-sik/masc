@@ -6,7 +6,7 @@ let cannot_judge (runtime : Runtime_instance.t) =
   match runtime.execution with
   | Runtime_execution.Agent_core sealed ->
     let capabilities =
-      Agent_core.Provider_runtime_binding.capabilities_for_provider_config
+      Llm_provider.Provider_config.request_capabilities_for_config
         (Runtime_account_access.api_declaration sealed)
     in
     if not capabilities.supports_tools

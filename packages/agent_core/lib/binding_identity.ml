@@ -15,7 +15,6 @@ type provider_identity =
 type auth_scheme =
   | No_auth
   | Api_key
-  | Provider_defined
 
 type t =
   { provider : provider_identity
@@ -23,8 +22,6 @@ type t =
   ; transport : transport
   ; endpoint : Uri.t
   ; request_path : Uri.t
-  ; auth_scheme : auth_scheme
-  ; credential_scope : string option
   ; credential_identity : Secret.identity option
   }
 
@@ -36,30 +33,17 @@ let provider_of_config config =
   | None -> Unregistered config.PC.kind
 ;;
 
-let auth_scheme_of_selection (identity : PC.provider_identity) =
-  match identity.authentication with
-  | PC.No_auth -> No_auth
-  | PC.Api_key -> Api_key
-;;
-
 let transport_for_call ~injected = if injected then Injected else Http
 
 let of_provider_config ~transport config =
   let open Result.Syntax in
   let provider = provider_of_config config in
-  let auth_scheme, credential_scope =
-    match PC.selected_provider_identity config with
-    | Some identity -> auth_scheme_of_selection identity, identity.credential_scope
-    | None -> (if Secret.is_empty config.PC.api_key then No_auth else Api_key), None
-  in
   let+ model_id = Llm_provider.Model_id.of_string config.PC.model_id in
   { provider
   ; model_id
   ; transport
   ; endpoint = canonical_uri config.PC.base_url
   ; request_path = canonical_uri config.PC.request_path
-  ; auth_scheme
-  ; credential_scope
   ; credential_identity = Secret.identity config.PC.api_key
   }
 ;;
@@ -84,8 +68,6 @@ let equal left right =
   && left.transport = right.transport
   && Uri.equal left.endpoint right.endpoint
   && Uri.equal left.request_path right.request_path
-  && left.auth_scheme = right.auth_scheme
-  && Option.equal String.equal left.credential_scope right.credential_scope
   && equal_credential left.credential_identity right.credential_identity
 ;;
 
@@ -99,7 +81,6 @@ let transport_to_string = function
 let auth_scheme_to_string = function
   | No_auth -> "none"
   | Api_key -> "api_key"
-  | Provider_defined -> "provider_defined"
 ;;
 
 let redacted_uri uri =
@@ -144,8 +125,8 @@ let redacted_snapshot (identity : t) =
   ; transport = identity.transport
   ; endpoint = redacted_uri identity.endpoint
   ; request_path = redacted_uri identity.request_path
-  ; auth_scheme = identity.auth_scheme
-  ; credential_scope = identity.credential_scope
+  ; auth_scheme = (if has_credential_identity identity then Api_key else No_auth)
+  ; credential_scope = None
   ; credential_fingerprint =
       Option.map Secret.Identity_fingerprint.of_identity identity.credential_identity
   }
@@ -246,7 +227,6 @@ module Redacted_snapshot = struct
   let auth_scheme_of_string = function
     | "none" -> Ok No_auth
     | "api_key" -> Ok Api_key
-    | "provider_defined" -> Ok Provider_defined
     | value -> Error ("unknown binding auth_scheme: " ^ value)
   ;;
 

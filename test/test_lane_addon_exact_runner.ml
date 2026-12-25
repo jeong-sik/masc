@@ -94,16 +94,33 @@ let publish_responses ?body_timeouts ~base_path targets =
 
 let run_request ?(package=package) ?runner ?schema ?guard ?messages ~base_path ~store id =
   let runner = Option.value runner ~default:(Server_lane_addon_exact.runner ~base_path) in
-  match Exact.run ~authorize_request:(Server_lane_addon_exact.authorize_request ~base_path) ~store ~declaration_id ~package ~runner (request ?schema ?guard ?messages id) with
+  match Exact.run ~store ~declaration_id ~package ~runner (request ?schema ?guard ?messages id) with
   | Ok attempt -> attempt
   | Error detail -> fail detail
 
-let original_receipt ~store id =
-  match Eio_unix.run_in_systhread (fun () -> Exact.read_original_execution ~store
-    ~declaration_id ~schema ~attempt_ordinal:1 (request id)) with
-  | Ok (Exact.Completed_original result) -> result.receipt
-  | Ok Exact.No_completed_original -> fail "actual original walk proof was not retained"
+(* The proof the store keeps for one attempt of [original]. *)
+let retained_proof ?(attempt_ordinal=1) ~store (original : Exact.request) =
+  let tuple values = Yojson.Safe.to_string (`List values) in
+  let instance_id = tuple [`String "exact-original-execution";`String declaration_id] in
+  let request_id = tuple
+    [`String "original-request";`String original.request_id;`String (Exact.digest original)] in
+  match Lane_addon_store.load_host_result store ~instance_id ~request_id with
   | Error detail -> fail detail
+  | Ok None -> fail "the request has no proof"
+  | Ok (Some link) ->
+    let of_attempt proof =
+      Yojson.Safe.Util.(proof |> member "attempt_ordinal" |> to_int) = attempt_ordinal in
+    (match List.find_opt of_attempt Yojson.Safe.Util.(link |> member "executions" |> to_list) with
+     | Some proof -> proof
+     | None -> fail "the attempt has no proof")
+
+let receipt_of ?attempt_ordinal ~store original =
+  match Keeper_exact_walk_receipt.of_json
+      (Yojson.Safe.Util.member "receipt" (retained_proof ?attempt_ordinal ~store original)) with
+  | Ok receipt -> receipt
+  | Error detail -> fail detail
+
+let original_receipt ?attempt_ordinal ~store id = receipt_of ?attempt_ordinal ~store (request id)
 
 let original_slot_observations ~store id = Eio_unix.run_in_systhread (fun () ->
   Exact.read_latest_slot_observations ~store ~declaration_id ~schema (request id))
@@ -434,11 +451,7 @@ let test_measurement_failure_is_not_a_terminal_input_size_refusal () =
     (match run_request ~base_path ~store "measurement-unavailable" with
      | Exact.Not_final (Exact.Provider_refused (Exact.Provider_unavailable _)) -> ()
      | Exact.Final _ | Exact.Not_final _ -> fail "missing measurement is not proof that input is too big");
-    let receipt=match Eio_unix.run_in_systhread (fun () -> Exact.read_original_execution ~store
-      ~declaration_id ~schema ~attempt_ordinal:1 (request "measurement-unavailable")) with
-      | Ok (Exact.Completed_original result) -> result.receipt
-      | Ok Exact.No_completed_original -> fail "missing original measurement walk"
-      | Error detail -> fail detail in
+    let receipt=original_receipt ~store "measurement-unavailable" in
     check bool "measurement never grants a generation fact or an input refusal" true
       (Keeper_exact_walk_receipt.http_slot_answers receipt=[]);
     check (list string) "only token measurement was dispatched" ["/v1/messages/count_tokens"] (F.request_paths server))
@@ -572,14 +585,9 @@ let test_provider_error_type_is_not_exposed_in_the_refusal_detail () =
          (Astring.String.is_infix ~affix:credential detail)
      | Exact.Final _ | Exact.Not_final _ -> fail "expected the typed provider failure");
     let reopened = Lane_addon_store.create ~root:(Lane_addon_store.root store) in
-    (match Eio_unix.run_in_systhread (fun () ->
-       Exact.read_original_execution ~store:reopened ~declaration_id ~schema ~attempt_ordinal:1
-         (request "provider-error-type")) with
-     | Ok (Exact.Completed_original { outcome = Exact.Call_refused (Exact.Provider_unavailable { detail }); _ }) ->
-       check bool "reopened refusal detail does not contain the credential" false
-         (Astring.String.is_infix ~affix:credential detail)
-     | Ok (Exact.Completed_original _) | Ok Exact.No_completed_original | Error _ ->
-       fail "expected the retained provider failure");
+    check bool "the retained proof does not contain the credential" false
+      (Astring.String.is_infix ~affix:credential
+         (Yojson.Safe.to_string (retained_proof ~store:reopened (request "provider-error-type"))));
     check int "only the original request was sent" 1 (F.post_count server))
 
 let test_an_auth_refusal_is_not_final () =
@@ -1066,16 +1074,9 @@ let test_the_newest_answer_of_a_slot_decides () =
         (run_request ~base_path ~store "skip6");
       check int "the slot is sent the request on the held wake" 3 (F.post_count changing)))
 
-let attempt_receipt ~store ~attempt_ordinal id =
-  match Eio_unix.run_in_systhread (fun () -> Exact.read_original_execution ~store
-    ~declaration_id ~schema ~attempt_ordinal (request id)) with
-  | Ok (Exact.Completed_original result) -> result.receipt
-  | Ok Exact.No_completed_original -> fail "the walk left no proof"
-  | Error detail -> fail detail
-
 let excluded ~store ~attempt_ordinal id =
   Yojson.Safe.Util.(
-    Keeper_exact_walk_receipt.to_json (attempt_receipt ~store ~attempt_ordinal id) |> member "excluded" |> to_list
+    Keeper_exact_walk_receipt.to_json (original_receipt ~attempt_ordinal ~store id) |> member "excluded" |> to_list
     |> List.map to_string)
 
 let held_steps receipt =
@@ -1108,7 +1109,7 @@ let test_a_left_out_slot_is_an_exclusion_in_the_receipt () =
         (excluded ~store ~attempt_ordinal:2 "skip4");
       List.iter (fun attempt_ordinal ->
         check (list string) "each walk passes the held slot without a call" [ "held" ]
-          (held_steps (attempt_receipt ~store ~attempt_ordinal "skip4"))) [ 1; 2 ]))
+          (held_steps (original_receipt ~attempt_ordinal ~store "skip4"))) [ 1; 2 ]))
 
 (* On a lane that declares HTTP slots only, a slot held by its own
    Retry-After is not called, and with no other slot the lane ends held. *)
@@ -1323,12 +1324,7 @@ let test_cli_picture_review () =
     check bool "a reversed pair cannot reuse the answer" true
       (run ~messages:[picture_message (List.rev pictures)] "client-reading"
        = Exact.Final Exact.Request_id_reused);
-    let receipt =
-      match Eio_unix.run_in_systhread (fun () -> Exact.read_original_execution ~store
-          ~declaration_id ~schema ~attempt_ordinal:1 (request ~messages ~guard "client-reading")) with
-      | Ok (Exact.Completed_original original) -> original.receipt
-      | Ok Exact.No_completed_original -> fail "missing client receipt"
-      | Error detail -> fail detail in
+    let receipt = receipt_of ~store (request ~messages ~guard "client-reading") in
     check (option string) "client confirmed in receipt" (Some id)
       (Keeper_exact_walk_receipt.answered_slot receipt);
     match !seen with
@@ -1410,12 +1406,7 @@ supports-image-input = true
       check bool "rerouting disqualifies the turn" true (run () = final);
       check bool "the terminal refusal is retained" true (run () = final);
       check (list string) "no fallback or replay" [first] !calls;
-      let receipt =
-        match Eio_unix.run_in_systhread (fun () -> Exact.read_original_execution ~store
-          ~declaration_id ~schema ~attempt_ordinal:1 (request ~messages ~guard key)) with
-        | Ok (Exact.Completed_original original) -> original.receipt
-        | Ok Exact.No_completed_original -> fail "missing rerouted dispatch"
-        | Error detail -> fail detail in
+      let receipt = receipt_of ~store (request ~messages ~guard key) in
       check (option string) "the first slot received the prompt" (Some first)
         (Keeper_exact_walk_receipt.last_dispatched_slot receipt);
       check (option string) "no vote credited" None (Keeper_exact_walk_receipt.answered_slot receipt);
@@ -1430,7 +1421,7 @@ supports-image-input = true
           | None -> fail "fixture must publish both account limits" in
         let busy = seats second in
         let admission_class = Agent_core.Llm_provider.Admission_class.Standard in
-        let call = match runner ~before_dispatch:(fun _ -> Ok ()) ~after_failed_call:ignore ~admission_class
+        let call = match runner ~before_dispatch:(fun _ -> Ok ()) ~after_failed_call:ignore
           ~lane_key:lane_id ~schema ~size_refused:[] (request ~messages ~guard "busy-peer") with
           | Ok call -> call
           | Error _ -> fail "both clients must be admitted" in
@@ -1602,30 +1593,23 @@ let test_consumer_act_answer_survives_host_proof action_kind () =
     let server=F.start_server ~sw ~net ~clock (F.Reply (F.openai_response answer)) in
     publish ~base_path [{F.id="act";base_url=server.base_url}];
     let run store=match Exact.run ~store ~declaration_id ~package
-      ~runner:(Server_lane_addon_exact.runner ~base_path)
-      ~authorize_request:(Server_lane_addon_exact.authorize_request ~base_path) original with
+      ~runner:(Server_lane_addon_exact.runner ~base_path) original with
       | Ok attempt -> attempt | Error detail -> fail detail in
     let first=run store in
-    let final=match first with
-      | Exact.Final (Call_final (Answered {output;_}) as final) ->
-          check bool "HTTP answer survives original proof publication" true (Exact.checked_json output=answer); final
-      | Exact.Final _ | Exact.Not_final _ -> fail "the valid act response must answer" in
+    (match answered_by first with
+     | Some (output,_,_) ->
+       check bool "HTTP answer survives original proof publication" true (output=answer)
+     | None -> fail "the valid act response must answer");
     let reopened=Lane_addon_store.create ~root:(Lane_addon_store.root store) in
-    let read f=match Eio_unix.run_in_systhread f with Ok value -> value | Error detail -> fail detail in
-    (match read (fun () -> Exact.read_original_execution ~store:reopened ~declaration_id
-        ~schema:requested ~attempt_ordinal:1 original) with
-     | Exact.Completed_original {outcome=Call_ended (Answered {output;_});_} ->
-         check bool "reopened execution proof preserves the act answer" true (Exact.checked_json output=answer)
-     | Exact.Completed_original _ | Exact.No_completed_original -> fail "completed original proof missing");
-    check bool "retained observation uses the original consumer shape" true
-      (read (fun () -> Exact.observe_retained ~store:reopened ~declaration_id ~schema:requested original)
-        =Exact.Retained_terminal (Retained_call (match final with Call_final value -> value
-          | Outcome_unknown | Not_allowed _ | Request_id_reused -> fail "answered final expected")));
+    check bool "the retained proof preserves the act answer" true
+      (Yojson.Safe.equal answer
+         Yojson.Safe.Util.(retained_proof ~store:reopened original |> member "outcome" |> member "output"));
     check bool "reopened host replay returns the original result" true (run reopened=first);
     check int "proof reads and replay never resend" 1 (F.post_count server))
 
-let get = function Ok value -> value | Error detail -> fail detail
-let test_http_flow_preserves_host_admission_class ?(revoke_while_queued=false) admission_class () =
+(* A call that waits for a provider admission permit has sent nothing. It asks
+   its dispatch guard after the wait, and a refusal there sends nothing. *)
+let test_a_queued_http_flow_asks_its_guard_after_the_permit_wait ~refuse () =
   with_case (fun ~sw ~net ~clock ~base_path ~store:_ ->
     let module Provider = Agent_core.Llm_provider in
     let module Admission = Provider.Provider_admission in
@@ -1648,22 +1632,14 @@ let test_http_flow_preserves_host_admission_class ?(revoke_while_queued=false) a
     let remove=Admission.install_wait_observer (fun wait -> observed:=wait::!observed) in
     Eio.Switch.on_release sw remove;
     let original=request "actual-host-admission" in
-    let permitted=ref true and dispatch_checks=ref 0 and guarded=ref [] in
-    let authorization : Exact.request_authorization =
-      {admission_class; before_dispatch=(fun () -> incr dispatch_checks;
-          if !permitted then Ok ()
-          else Error (Exact.Not_now {detail="original configuration changed while awaiting admission"}));
-       with_execution=(fun run -> run ()); validate_output=(fun _ -> Ok ())} in
+    let guarded=ref [] in
     let call=match Server_lane_addon_exact.runner ~base_path
         ~before_dispatch:(fun dispatch -> guarded:=dispatch::!guarded;
-          authorization.before_dispatch () |> Result.map_error Exact.dispatch_veto_detail)
+          if refuse then Error "synthetic marker failure" else Ok ())
         ~after_failed_call:ignore
-        ~admission_class:authorization.admission_class ~lane_key:lane_id ~schema ~size_refused:[] original with
+        ~lane_key:lane_id ~schema ~size_refused:[] original with
       | Ok call -> call | Error _ -> fail "actual HTTP runner refused the fixture lane" in
-    let validate raw=match Exact.validate_answer ~output:(List.hd package.exact_outputs) original raw with
-      | Error detail -> Error detail
-      | Ok checked ->
-        Result.map (fun () -> checked) (authorization.validate_output (Exact.checked_json checked)) in
+    let validate=Exact.validate_answer ~output:(List.hd package.exact_outputs) original in
     let finished,resolve=Eio.Promise.create () in
     Admission.with_admission ~config:binding (fun () ->
       (* This fixture target requires no remote measurement. The real runner's
@@ -1677,31 +1653,29 @@ let test_http_flow_preserves_host_admission_class ?(revoke_while_queued=false) a
         check int "one permit remains held" 1 state.active;
         check int "the real Exact flow queued before release" 1 state.queue_length;
         check int "a queued flow has not sent HTTP" 0 (F.post_count server);
-        check int "a queued flow has not reached its generation guard" 0 (List.length !guarded);
-        if revoke_while_queued then permitted:=false);
+        check int "a queued flow has not reached its generation guard" 0 (List.length !guarded));
     let result=F.await_within_fixture_budget ~clock
-      ~failure:"actual host-class HTTP flow did not finish" finished in
-    check int "actual dispatch rechecks after the permit wait" 1 !dispatch_checks;
-    check bool "the guard after the permit wait names the generation dispatch" true
+      ~failure:"the queued HTTP flow did not finish" finished in
+    check bool "the guard is asked once after the permit wait, for the generation dispatch" true
       (!guarded=[Exact.Generation]);
     check (option string) "only a permitted original names an accepted transport"
-      (if revoke_while_queued then None else Some target.target_ref)
+      (if refuse then None else Some target.target_ref)
       (Keeper_exact_walk_receipt.answered_slot result.receipt);
     (match result.outcome with
      | Exact.Call_ended (Exact.Answered {output;_}) ->
-       check bool "a vetoed generation cannot answer" false revoke_while_queued;
+       check bool "a refused generation cannot answer" false refuse;
        check bool "the real HTTP response is accepted" true (Exact.checked_json output=question)
-     | Call_refused _ when revoke_while_queued -> ()
+     | Call_refused _ when refuse -> ()
      | Call_ended (Invalid_output _ | Input_refused _ | Output_limit_reached _)
-     | Call_refused _ -> fail "unexpected actual host-class HTTP outcome");
+     | Call_refused _ -> fail "unexpected outcome of the queued HTTP flow");
     (match !observed with
      | [wait] ->
-       check bool "provider admission saw the host's actual class" true
-         (wait.Admission.admission_class=admission_class);
+       check bool "a package's request waits as Standard work" true
+         (wait.Admission.admission_class=Provider.Admission_class.Standard);
        check string "the original bound model reached admission" binding.model_id wait.model_id;
        check bool "the queued request was granted" true (wait.outcome=Admission.Wait_granted)
      | [] | _::_ -> fail "expected one original provider admission wait");
-    check int "only permitted original sends HTTP" (if revoke_while_queued then 0 else 1) (F.post_count server))
+    check int "only permitted original sends HTTP" (if refuse then 0 else 1) (F.post_count server))
 
 (* RFC exact-lane-walks-one-slot-list 3.4: a request a CLI slot cannot be
    asked (here an assistant turn) skips the CLI slots without taking their
@@ -1735,7 +1709,6 @@ let test_a_conversation_waits_for_its_http_seat_beside_a_free_cli_seat () =
     let original=request ~messages:conversation "busy-http-seat" in
     let call=match Server_lane_addon_exact.For_testing.runner ~base_path ~cli_runner
         ~before_dispatch:(fun _ -> Ok ()) ~after_failed_call:ignore
-        ~admission_class:Provider.Admission_class.Standard
         ~lane_key:lane_id ~schema ~size_refused:[] original with
       | Ok call -> call | Error _ -> fail "the runner refused the busy-seat lane" in
     let validate=Exact.validate_answer ~output:(List.hd package.exact_outputs) original in
@@ -1800,86 +1773,26 @@ let test_a_request_cut_while_its_walk_waits_is_asked_again () =
      | None -> fail "a request cut while its walk waited must be asked again");
     check int "the client ran once" 1 !cli_calls)
 
-let test_returned_answer_survives_dispatch_authority_change () =
-  with_case (fun ~sw ~net ~clock ~base_path ~store ->
-    let permitted=ref true in
-    let server=F.start_server ~sw ~net ~clock (F.Reply_with (fun _ _ ->
-      permitted:=false;
-      `OK,F.openai_response question)) in
-    publish ~base_path [{F.id="original";base_url=server.base_url}];
-    let authorize_request ~store:_ ~declaration_id:_ ~package:_ _ =
-      Ok {Exact.admission_class=Agent_core.Llm_provider.Admission_class.Background;
-        before_dispatch=(fun () -> if !permitted then Ok ()
-          else Error (Exact.Not_now {detail="configuration changed"}));
-        with_execution=(fun run -> run ()); validate_output=(fun _ -> Ok ())} in
-    let original=request "returned-before-reconfiguration" in
-    let execute ()=get (Exact.run ~store ~declaration_id ~package ~authorize_request
-      ~runner:(Server_lane_addon_exact.runner ~base_path) original) in
-    check bool "a result from the admitted original survives later config drift" true
-      (Option.is_some (answered_by (execute ())));
-    check bool "retained delivery does not run the execution guard" true
-      (Option.is_some (answered_by (execute ())));
-    check int "neither result validation nor replay resends" 1 (F.post_count server))
-
-(* The guard runs once when the execution starts and once before each CLI
-   dispatch. Its second answer here is the one before the first CLI slot. *)
-let test_cli_dispatch_veto_never_advances () =
-  with_case (fun ~sw:_ ~net:_ ~clock:_ ~base_path ~store ->
+(* A dispatch guard that refuses stops the walk before the client runs and
+   before every later slot. *)
+let test_a_refused_cli_dispatch_never_advances () =
+  with_case (fun ~sw:_ ~net:_ ~clock:_ ~base_path ~store:_ ->
     publish ~base_path ~cli_slots:[F.cli_primary_runtime;F.cli_secondary_runtime] [];
-    let checks=ref 0 and calls=ref 0 in
-    let authorize_request ~store:_ ~declaration_id:_ ~package:_ _ =
-      Ok {Exact.admission_class=Agent_core.Llm_provider.Admission_class.Background;
-        before_dispatch=(fun () -> incr checks;
-          if !checks=2 then Error (Exact.Not_now {detail="original configuration changed before CLI"})
-          else Ok ());
-        with_execution=(fun run -> run ()); validate_output=(fun _ -> Ok ())} in
-    let cli_runner : Keeper_lane_cli_oneshot.runner =
-      fun ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ ->
-        incr calls;Ok (Yojson.Safe.to_string question) in
-    let original=request "cli-authority-veto" in
-    let execute ()=get (Exact.run ~store ~declaration_id ~package ~authorize_request
-      ~runner:(Server_lane_addon_exact.For_testing.runner ~base_path ~cli_runner) original) in
-    (match execute () with
-     | Exact.Not_final (Exact.Provider_refused (Exact.Provider_unavailable _)) -> ()
-     | Exact.Final _ | Exact.Not_final _ ->
-       fail "a guard refusal before a CLI dispatch leaves the request open, as it does before HTTP");
+    let calls,cli_runner=counted_cli_runner () in
+    let guarded=ref [] in
+    let original=request "refused-cli-dispatch" in
+    let call=match Server_lane_addon_exact.For_testing.runner ~base_path ~cli_runner
+        ~before_dispatch:(fun dispatch -> guarded:=dispatch::!guarded; Error "synthetic marker failure")
+        ~after_failed_call:ignore ~lane_key:lane_id ~schema ~size_refused:[] original with
+      | Ok call -> call | Error _ -> fail "the runner refused the CLI lane" in
+    let result=call ~validate:(Exact.validate_answer ~output:(List.hd package.exact_outputs) original) in
+    (match result.outcome with
+     | Exact.Call_refused (Exact.Provider_unavailable _) -> ()
+     | Exact.Call_refused _ | Exact.Call_ended _ -> fail "a refused dispatch must end as a refusal that may pass");
+    check bool "the guard is asked once, for the generation dispatch" true (!guarded=[Exact.Generation]);
     check int "neither the refused slot nor the later slot is sent to" 0 !calls;
-    check (option string) "the retained walk names no answering slot" None
-      (Keeper_exact_walk_receipt.answered_slot (original_receipt ~store "cli-authority-veto"));
-    (match answered_by (execute ()) with
-     | Some (_,slot,_) -> check string "the first declared slot answers once the guard allows" F.cli_primary_runtime slot
-     | None -> fail "the same request must run again once the guard allows");
-    check int "the allowed run sends once" 1 !calls;
-    check bool "the retained answer is delivered" true (Option.is_some (answered_by (execute ())));
-    check int "delivery does not send again" 1 !calls)
-
-(* Inside a walk a replaced declaration only stops the walk. The request ends
-   when the next run reads the same veto before it starts an execution. *)
-let test_a_replaced_declaration_stops_a_cli_walk_and_ends_the_request_on_the_next_run () =
-  with_case (fun ~sw:_ ~net:_ ~clock:_ ~base_path ~store ->
-    publish ~base_path ~cli_slots:[F.cli_primary_runtime;F.cli_secondary_runtime] [];
-    let checks=ref 0 and calls=ref 0 in
-    let authorize_request ~store:_ ~declaration_id:_ ~package:_ _ =
-      Ok {Exact.admission_class=Agent_core.Llm_provider.Admission_class.Background;
-        before_dispatch=(fun () -> incr checks;
-          if !checks=1 then Ok () else Error Exact.Declaration_replaced);
-        with_execution=(fun run -> run ()); validate_output=(fun _ -> Ok ())} in
-    let cli_runner : Keeper_lane_cli_oneshot.runner =
-      fun ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ ->
-        incr calls;Ok (Yojson.Safe.to_string question) in
-    let original=request "cli-walk-replaced-declaration" in
-    let execute ()=get (Exact.run ~store ~declaration_id ~package ~authorize_request
-      ~runner:(Server_lane_addon_exact.For_testing.runner ~base_path ~cli_runner) original) in
-    (match execute () with
-     | Exact.Not_final (Exact.Provider_refused (Exact.Provider_unavailable _)) -> ()
-     | Exact.Final _ | Exact.Not_final _ ->
-       fail "a veto before a CLI dispatch stops the walk and leaves the request open");
-    (match execute () with
-     | Exact.Final (Exact.Not_allowed _) -> ()
-     | Exact.Final _ | Exact.Not_final _ ->
-       fail "the next run ends the request whose declaration was replaced");
-    check int "no CLI slot was ever sent to" 0 !calls;
-    check int "the guard was asked at the first start, before the slot, and at the second start" 3 !checks)
+    check (option string) "the walk names no answering slot" None
+      (Keeper_exact_walk_receipt.answered_slot result.receipt))
 
 (* An explicit synthetic CLI walk: [declared] slots with no runtime. *)
 let cli_slot runtime_id = Exact_lane_slots.Cli_slot {runtime_id;runtime=None}
@@ -1918,6 +1831,7 @@ let test_cli_stop_before_dispatch_receipt () =
      check bool "the stopped slot is itself a step" true
        (Result.is_error (Receipt.of_json (with_steps (List.filteri (fun i _ -> i<>1))))))
 
+let get = function Ok value -> value | Error detail -> fail detail
 let test_terminal_cli_dispatch_receipt () =
   let module Receipt = Keeper_exact_walk_receipt in
   let module Walk = Exact_lane_walk in
@@ -1946,16 +1860,6 @@ let test_terminal_cli_dispatch_receipt () =
     (Result.is_error (stop (fail_on "peer")));
   check bool "a client that never ran cannot report a reroute" true
     (Result.is_error (stop (Keeper_lane_cli_oneshot.Unknown_runtime {runtime_id=id})))
-
-let test_worker_names_do_not_grant_background () =
-  with_case (fun ~sw:_ ~net:_ ~clock:_ ~base_path ~store ->
-    let original=request "named-like-librarian" in
-    let authorization=match Server_lane_addon_exact.authorize_request ~base_path ~store
-        ~declaration_id:"librarian" ~package:{package with id="librarian"} original with
-      | Ok authorization -> authorization
-      | Error (Exact.Unowned {reason=detail} | Exact.Undecided {detail}) -> fail detail in
-    check bool "worker package and installation names are no Background grant" true
-      (authorization.admission_class=Agent_core.Llm_provider.Admission_class.Standard))
 
 let test_original_mixed_failure_proof () =
   with_case (fun ~sw ~net ~clock ~base_path ~store ->
@@ -2037,12 +1941,11 @@ let () =
         ; test_case "undispatched CLI failures preserve actual order" `Quick test_original_undispatched_cli_visit_order
         ; test_case "actual mixed failure proof survives Store reopen" `Quick test_original_mixed_failure_proof
         ; test_case "actual CLI success retains prior failure" `Quick test_original_cli_prior_failure_proof
-        ; test_case "queued generation rechecks execution authority after permit" `Quick
-            (test_http_flow_preserves_host_admission_class ~revoke_while_queued:true Agent_core.Llm_provider.Admission_class.Background)
-        ; test_case "returned output survives later configuration changes" `Quick test_returned_answer_survives_dispatch_authority_change
-        ; test_case "a CLI authority veto sends nothing and leaves the request open" `Quick test_cli_dispatch_veto_never_advances
-        ; test_case "a replaced declaration stops a CLI walk and ends the request on the next run" `Quick
-            test_a_replaced_declaration_stops_a_cli_walk_and_ends_the_request_on_the_next_run
+        ; test_case "a queued HTTP flow asks its guard after the permit wait" `Quick
+            (test_a_queued_http_flow_asks_its_guard_after_the_permit_wait ~refuse:false)
+        ; test_case "a guard that refuses after the permit wait sends nothing" `Quick
+            (test_a_queued_http_flow_asks_its_guard_after_the_permit_wait ~refuse:true)
+        ; test_case "a refused CLI dispatch never advances" `Quick test_a_refused_cli_dispatch_never_advances
         ; test_case "a CLI stop before dispatch leaves the stopped slot without a step" `Quick test_cli_stop_before_dispatch_receipt
         ; test_case "a CLI reroute requires the dispatch and preserves prior receipts" `Quick
             test_terminal_cli_dispatch_receipt
@@ -2130,9 +2033,4 @@ let () =
         ; test_case "act object survives HTTP proof reopen and Browser delivery" `Quick
             (test_consumer_act_answer_survives_host_proof Object_action)
         ; test_case "act null survives HTTP proof reopen and Browser delivery" `Quick
-            (test_consumer_act_answer_survives_host_proof Null_action)
-        ; test_case "real HTTP admission preserves trusted Background" `Quick
-            (test_http_flow_preserves_host_admission_class Agent_core.Llm_provider.Admission_class.Background)
-        ; test_case "real HTTP admission preserves trusted Standard" `Quick
-            (test_http_flow_preserves_host_admission_class Agent_core.Llm_provider.Admission_class.Standard)
-        ; test_case "worker names cannot select Background" `Quick test_worker_names_do_not_grant_background ] ) ]
+            (test_consumer_act_answer_survives_host_proof Null_action) ] ) ]

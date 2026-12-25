@@ -4,7 +4,8 @@
     ({!Exact_lane_slots.walk}, RFC exact-lane-walks-one-slot-list): an HTTP
     slot as a flow of its one candidate, a CLI slot as a one-shot official
     client, and an answer that does not match the schema advances to the next
-    slot. A full slot gives its turn to the next slot with a free seat. HTTP
+    slot. A full slot gives its turn to the next slot with a free seat. Every
+    HTTP request takes [Standard] provider admission. HTTP
     preserves each user/assistant role and ordered images. A one-shot CLI
     can take text-only user turns or a single user turn with pictures.
     Both transports require image input capability for pictures. A lane
@@ -49,12 +50,6 @@
     and 9 D1). *)
 
 val runner : base_path:string -> Lane_addon_exact.runner
-val authorize_request : base_path:string -> Lane_addon_exact.execution_authority
-(** Host-owned consumer authority. Register together with [runner]. Every
-    request receives Standard admission, and its answer is checked only by the
-    package and request schemas the common Exact owner applies. Worker
-    package/lane names never select another class. [runner] preserves the
-    supplied host class through the real HTTP flow. *)
 
 module For_testing : sig
   val runner : base_path:string -> cli_runner:Keeper_lane_cli_oneshot.runner -> Lane_addon_exact.runner

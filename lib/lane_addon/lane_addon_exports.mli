@@ -133,10 +133,7 @@ val browser_reading_exports : Lane_addon_instance.live_reading -> Lane_addon_too
 val export_current :
   reserved:string list -> Lane_addon_instance.live_reading -> tool_export -> bool
 
-val installation_ended : string
-
-val ended_export :
-  ended:string -> Lane_addon_instance.live_reading -> tool_export -> tool_call_error
+val ended_export : Lane_addon_instance.live_reading -> tool_export -> tool_call_error
 
 val current_reading :
   config:Workspace_utils_backend_setup.config -> access:Lane_addon_sources.access ->

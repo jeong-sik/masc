@@ -13,6 +13,7 @@ type step =
   | Reconciling_keeper_stores
   | Recovering_transcript_tails
   | Closing_open_turns
+  | Removing_unnamed_evidence
   | Starting_executors
   | Settling_restarts
   | Activating_owner_state
@@ -26,4 +27,4 @@ val say : step -> Say.t
 (** What the server is doing in this step. *)
 
 val progress : step -> Say.t
-(** {!say} followed by the position, for example ["... (9/12)"]. *)
+(** {!say} followed by the position, for example ["... (9/13)"]. *)

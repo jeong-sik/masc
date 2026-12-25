@@ -25,10 +25,6 @@ let executed outcome =
 module Store = Masc.Lane_addon_store
 module Types = Masc.Lane_addon_types
 
-let authorize_request ~store:_ ~declaration_id:_ ~package:_ _ =
-  Ok {Exact.admission_class=Agent_core.Llm_provider.Admission_class.Standard;
-      before_dispatch=(fun () -> Ok ()); with_execution=(fun run -> run ()); validate_output=(fun _ -> Ok ())}
-
 let require = function Ok value -> value | Error error -> fail error
 
 (* A symbolic link is removed itself, not followed. *)
@@ -91,7 +87,7 @@ type step =
    before it sends, as a call must. *)
 let counting_runner store steps =
   let sends = ref 0 and seen = ref [] in
-  let runner ~before_dispatch ~after_failed_call:_ ~admission_class:_ ~lane_key ~schema:_ ~size_refused:_ (request : Exact.request) =
+  let runner ~before_dispatch ~after_failed_call:_ ~lane_key ~schema:_ ~size_refused:_ (request : Exact.request) =
     match !steps with
     | [] -> fail "the runner was asked more often than the test expected"
     | step :: rest ->
@@ -114,7 +110,7 @@ let counting_runner store steps =
   in
   runner, sends, seen
 
-let run_request store runner request = require (Exact.run ~authorize_request ~store ~declaration_id ~package ~runner request)
+let run_request store runner request = require (Exact.run ~store ~declaration_id ~package ~runner request)
 
 let attempts store id =
   match require (Store.load_exact_request store ~declaration_id ~request_id:id) with
@@ -125,12 +121,49 @@ let other_process_marker = `Assoc ["started", `String (String.make 32 '0')]
 let one_started_marker = function
   | [`Assoc ["started", `String incarnation]] -> String.length incarnation = 32
   | _ -> false
-let observe store request = Eio_unix.run_in_systhread (fun () ->
-  Exact.observe_retained ~store ~declaration_id ~schema request)
-let recover store request = Eio.Cancel.protect (fun () ->
-  Eio_unix.run_in_systhread (fun () ->
-    Exact.recover_retained ~store ~declaration_id ~schema request)
-  |> Result.map_error Exact.describe_recovery_error)
+
+(* A started attempt whose outcome the host does not know, with its cause. *)
+let unknown cause = `Assoc ["status", `String "outcome_unknown"; "cause", `String cause]
+
+let retained_record store (original : Exact.request) =
+  match require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id) with
+  | Some record -> record
+  | None -> fail "the request has no retained record"
+
+(* [`Null] while the request is open. *)
+let retained_final store original = Yojson.Safe.Util.member "final" (retained_record store original)
+
+(* Where the store keeps the proof link of a request. *)
+let proof_address original =
+  let tuple values=Yojson.Safe.to_string (`List values) in
+  tuple [`String "exact-original-execution";`String declaration_id],
+  tuple [`String "original-request";`String original.Exact.request_id;`String (Exact.digest original)]
+
+let proof_link store original =
+  let instance_id,request_id=proof_address original in
+  require (Store.load_host_result store ~instance_id ~request_id)
+
+(* The proofs of a request, one for each attempt that ended a call. *)
+let proofs store original = match proof_link store original with
+  | Some link -> Yojson.Safe.Util.(link |> member "executions" |> to_list)
+  | None -> []
+let proof_ordinal proof = Yojson.Safe.Util.(proof |> member "attempt_ordinal" |> to_int)
+let first_proof store original = match proofs store original with
+  | proof :: _ -> proof
+  | [] -> fail "the request has no proof"
+
+(* The reads [run] applies to a record and its link before it reuses them. *)
+let reads store original =
+  let record = retained_record store original in
+  Exact.check_retained_record ~store ~first:record ~proof:(proof_link store original) ~second:record
+
+(* Keeps an empty slot observation beside the proof of one attempt. *)
+let retain_observation store (original : Exact.request) ~attempt_ordinal =
+  match List.find_opt (fun proof -> proof_ordinal proof = attempt_ordinal) (proofs store original) with
+  | None -> fail "the attempt has no proof"
+  | Some proof ->
+    require (Masc.Lane_addon_exact_observation.retain ~store ~declaration_id
+      ~request_id:original.request_id ~attempt_ordinal ~proof [])
 
 (* The run republishes its record while an observer reads it (#45134). The
    seam republishes a larger record once, after the reader opened the old one
@@ -232,22 +265,20 @@ let test_a_started_attempt_without_outcome_is_unknown () =
       (run_request store runner pending = Exact.Final Exact.Outcome_unknown);
     check int "so it does not send again" 0 !sends;
     check bool "and the verdict is retained" true (run_request store runner pending = Exact.Final Exact.Outcome_unknown);
-    check bool "a different server incarnation is interrupted" true
-      (require (observe store pending)=Exact.Retained_terminal (Exact.Retained_unknown Exact.Interrupted));
-    check bool "recovery replaces the start with its cause" true
-      (attempts store pending.request_id=[Exact.retained_final_to_json (Exact.Retained_unknown Exact.Interrupted)]))
+    check bool "the start of another server incarnation is replaced with its cause" true
+      (attempts store pending.request_id=[unknown "interrupted"]))
 
 let test_an_exception_ends_the_request_as_unknown () =
   with_root (fun root ->
     let store = Store.create ~root in
-    let runner ~before_dispatch ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ = Ok (fun ~validate:_ ->
+    let runner ~before_dispatch ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ = Ok (fun ~validate:_ ->
       require (before_dispatch Exact.Generation);
       failwith "connection reset after send") in
     check bool "an exception is Outcome_unknown" true (run_request store runner (request "r5") = Exact.Final Exact.Outcome_unknown);
-    check bool "the host preserves the raised cause" true
-      (require (observe store (request "r5"))=Exact.Retained_terminal (Exact.Retained_unknown Exact.Raised));
     match attempts store "r5" with
     | [ attempt ] ->
+      check string "the host keeps the raised cause" "raised"
+        Yojson.Safe.Util.(attempt |> member "cause" |> to_string);
       check bool "its text stays in the attempt" true
         (Yojson.Safe.Util.(attempt |> member "exception") <> `Null)
     | _ -> fail "one attempt expected")
@@ -259,12 +290,12 @@ let test_an_exception_before_the_first_generation_dispatch_is_an_error () =
   List.iter (fun measures -> with_root (fun root ->
     let store = Store.create ~root in
     let original = request "raised-before-dispatch" in
-    let raising ~before_dispatch ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ = Ok (fun ~validate:_ ->
+    let raising ~before_dispatch ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ = Ok (fun ~validate:_ ->
       if measures then require (before_dispatch Exact.Measurement);
       invalid_arg "two settings of one endpoint disagree") in
     check bool "the run fails" true
-      (Result.is_error (Exact.run ~authorize_request ~store ~declaration_id ~package ~runner:raising original));
-    check bool "the request stays open" true (require (observe store original) = Exact.Retained_open);
+      (Result.is_error (Exact.run ~store ~declaration_id ~package ~runner:raising original));
+    check bool "the request stays open" true (retained_final store original = `Null);
     check int "with no attempt" 0 (List.length (attempts store original.request_id));
     let runner, sends, _ = counting_runner store (ref [ Answer question ]) in
     check bool "the next run sends it" true (answered_with question (run_request store runner original));
@@ -282,7 +313,7 @@ let test_an_undeclared_output_is_not_allowed () =
       (run_request restarted runner (request "r6") = Exact.Final Exact.Request_id_reused);
     let allowed = {package with exact_outputs = [{Types.name="grade";schema;request_schema=Types.Package_schema_only}]} in
     check bool "the same denied request retains its final after permission changes" true
-      (match require (Exact.run ~authorize_request ~store:restarted ~declaration_id ~package:allowed ~runner (request ~output:"grade" "r6")) with
+      (match require (Exact.run ~store:restarted ~declaration_id ~package:allowed ~runner (request ~output:"grade" "r6")) with
        | Exact.Final (Exact.Not_allowed _) -> true | _ -> false);
     check int "without a send" 0 !sends)
 
@@ -291,22 +322,15 @@ let test_selection_hides_but_preserves_a_retained_answer () =
     let store = Store.create ~root in
     let runner, sends, _ = counting_runner store (ref [Answer question]) in
     ignore (run_request store runner (request "selected"));
-    let off request = require (Exact.run ~authorize_request ~store ~declaration_id ~package:{package with exact_outputs=[]} ~runner request) in
+    let off request = require (Exact.run ~store ~declaration_id ~package:{package with exact_outputs=[]} ~runner request) in
     check bool "permission does not mask a changed identity" true
       (off (request ~output:"grade" "selected") = Exact.Final Exact.Request_id_reused);
     check bool "disabled output does not disclose the original answer" true
       (match off (request "selected") with Exact.Final (Exact.Not_allowed _) -> true | _ -> false);
     check int "the delivery refusal is retained alongside the original attempt" 2 (List.length (attempts store "selected"));
-    let latest () = require (Exact.read_latest_execution ~store:(Store.create ~root)
-        ~declaration_id ~schema (request "selected")) in
-    let expect_original_proof () = match latest () with
-      | Exact.Executed {attempt_ordinal=1;execution={outcome=Exact.Call_ended (Exact.Answered _);_}} -> ()
-      | Exact.Not_retained | Exact.Without_proof | Exact.Executed _ -> fail "delivery refusal hid the original proof" in
-    expect_original_proof ();
     check bool "a second refusal remains a refusal" true
       (match off (request "selected") with Exact.Final (Exact.Not_allowed _) -> true | _ -> false);
     check int "both delivery refusals remain in the audit" 3 (List.length (attempts store "selected"));
-    expect_original_proof ();
     check bool "reenabling replays the original answer" true
       (answered_with question (run_request store runner (request "selected")));
     check int "one provider call across selection changes" 1 !sends)
@@ -318,7 +342,7 @@ let test_a_request_in_flight_is_not_run_twice () =
   with_root (fun root ->
     let entered, enter = Eio.Promise.create () in
     let released, release = Eio.Promise.create () in
-    let blocking ~before_dispatch ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+    let blocking ~before_dispatch ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
       Ok
         (fun ~validate ->
            require (before_dispatch Exact.Generation);
@@ -338,7 +362,7 @@ let test_a_request_in_flight_is_not_run_twice () =
         Unix.symlink root alias_path;
         List.iter (fun alias_root ->
           let alias=Store.create ~root:alias_root in
-          let unused, _, _ = counting_runner alias (ref []) in
+          let unused,_,_=counting_runner alias (ref []) in
           check bool "an alias cannot acquire a second execution claim" true
             (run_request alias unused (request "r7") = Exact.Not_final Exact.Attempt_in_progress))
           [Filename.concat root ".";alias_path;Filename.concat (Filename.concat alias_path "missing") ".."];
@@ -358,21 +382,23 @@ let test_a_request_in_flight_is_not_run_twice () =
 let test_a_cancelled_call_leaves_its_attempt_started () =
   with_root (fun root ->
     let store = Store.create ~root in
-    let cancelled ~before_dispatch ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ = Ok (fun ~validate:_ ->
+    let cancelled ~before_dispatch ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ = Ok (fun ~validate:_ ->
       require (before_dispatch Exact.Generation);
       raise (Eio.Cancel.Cancelled Exit)) in
-    (match Exact.run ~authorize_request ~store ~declaration_id ~package ~runner:cancelled (request "r10") with
+    (match Exact.run ~store ~declaration_id ~package ~runner:cancelled (request "r10") with
      | _ -> fail "a cancellation must reach the caller"
      | exception Eio.Cancel.Cancelled _ -> ());
     check bool "the started attempt stays" true (one_started_marker (attempts store "r10"));
     let runner, sends, _ = counting_runner store (ref []) in
     check bool "disabled output refuses delivery of an unresolved attempt" true
-      (match require (Exact.run ~authorize_request ~store ~declaration_id ~package:{package with exact_outputs=[]} ~runner (request "r10")) with
+      (match require (Exact.run ~store ~declaration_id ~package:{package with exact_outputs=[]} ~runner (request "r10")) with
        | Exact.Final (Exact.Not_allowed _) -> true | _ -> false);
     check bool "the next run reads it as unknown, so the claim was released" true
       (run_request store runner (request "r10") = Exact.Final Exact.Outcome_unknown);
-    check bool "recovery in this process retains cut even after a delivery denial" true
-      (require (observe store (request "r10"))=Exact.Retained_terminal (Exact.Retained_unknown Exact.Cut));
+    (match attempts store "r10" with
+     | [ attempt; _delivery_denial ] ->
+       check bool "recovery in this process retains cut even after a delivery denial" true (attempt = unknown "cut")
+     | _ -> fail "expected the cut attempt and the delivery denial");
     check int "without a send" 0 !sends)
 
 let test_a_retained_answer_is_checked_against_the_schema_declared_now () =
@@ -391,7 +417,7 @@ let test_a_retained_answer_is_checked_against_the_schema_declared_now () =
                   ; "properties", `Assoc [ "question", `Assoc [ "type", `String "integer" ] ]
                   ; "additionalProperties", `Bool false ] } ] }
     in
-    (match require (Exact.run ~authorize_request ~store ~declaration_id ~package:changed ~runner (request "r11")) with
+    (match require (Exact.run ~store ~declaration_id ~package:changed ~runner (request "r11")) with
      | Exact.Final (Exact.Call_final (Exact.Invalid_output _)) -> ()
      | _ -> fail "an answer retained under the old schema must not be delivered as answered");
     check int "and the provider is not called again" 1 !sends;
@@ -401,7 +427,7 @@ let test_confirmed_proof_recovers_lost_outcome_publication () =
   with_root (fun root ->
     let store = Store.create ~root in
     let directory = Filename.concat (Filename.concat root "exact-requests") (Store.digest declaration_id) in
-    let locking ~before_dispatch ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+    let locking ~before_dispatch ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
       Ok
         (fun ~validate ->
            require (before_dispatch Exact.Generation);
@@ -410,7 +436,7 @@ let test_confirmed_proof_recovers_lost_outcome_publication () =
            | Ok output -> executed (Exact.Call_ended (Exact.Answered { output; slot = "s"; usage = None }))
            | Error detail -> fail detail)
     in
-    let result = Exact.run ~authorize_request ~store ~declaration_id ~package ~runner:locking (request "r12") in
+    let result = Exact.run ~store ~declaration_id ~package ~runner:locking (request "r12") in
     Unix.chmod directory 0o700;
     check bool "the run reports the failed write" true (Result.is_error result);
     let wire=Option.get (require (Store.load_exact_request store ~declaration_id ~request_id:"r12")) in
@@ -418,84 +444,11 @@ let test_confirmed_proof_recovers_lost_outcome_publication () =
       | `Assoc fields -> `Assoc (("attempts",`List [other_process_marker])::List.remove_assoc "attempts" fields)
       | _ -> fail "original Exact record expected" in
     require (Store.save_exact_request store ~declaration_id ~request_id:"r12" from_another_process);
-    check bool "publication recovery refuses another original schema" true
-      (Result.is_error (Eio.Cancel.protect (fun () -> Eio_unix.run_in_systhread (fun () ->
-        Exact.recover_retained ~store ~declaration_id
-          ~schema:(`Assoc ["type",`String "object";"title",`String "another schema"])
-          (request "r12")))));
-    check bool "owner restores the proven terminal without a worker listing" true
-      (match require (recover (Store.create ~root) (request "r12")) with
-       | Exact.Retained_terminal (Exact.Retained_call (Exact.Answered {output;_})) ->
-           Exact.checked_json output=question
-       | Exact.Retained_absent | Retained_open | Retained_terminal _ -> false);
     let runner, sends, _ = counting_runner store (ref []) in
     check bool "the original answer is published without another send" true (answered_with question (run_request store runner (request "r12")));
-    check bool "completed proof wins over another process's marker" true
-      (match require (observe store (request "r12")) with
-       | Exact.Retained_terminal (Exact.Retained_call (Exact.Answered _)) -> true
-       | _ -> false);
+    check string "completed proof wins over another process's marker" "answered"
+      Yojson.Safe.Util.(retained_final store (request "r12") |> member "status" |> to_string);
     check int "without a send" 0 !sends)
-
-let test_v2_proof_recovers_lost_outcome_publication () =
-  with_root (fun root ->
-    let module Receipt=Masc.Keeper_exact_walk_receipt in
-    let store=Store.create ~root in
-    let directory=Filename.concat (Filename.concat root "exact-requests") (Store.digest declaration_id) in
-    let original=request "v2-publication-recovery" in
-    let sent=ref 0 in
-    let locking ~before_dispatch ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
-      Ok (fun ~validate ->
-        require (before_dispatch Exact.Generation);
-        incr sent;
-        Unix.chmod directory 0o500;
-        let output=require (validate question) in
-        let receipt=require (synthetic_cli_receipt ~slot:"s" output) in
-        {Exact.outcome=Exact.Call_ended (Exact.Answered {output;slot="s";usage=None});receipt}) in
-    let result=Exact.run ~authorize_request ~store ~declaration_id ~package ~runner:locking original in
-    Unix.chmod directory 0o700;
-    check bool "outcome index publication failed" true (Result.is_error result);
-    (match require (Exact.read_original_execution ~store ~declaration_id ~schema ~attempt_ordinal:1 original) with
-     | Exact.Completed_original {receipt;_} ->
-       check bool "the confirmed original proof is v2" true (Receipt.response_observations receipt=[])
-     | Exact.No_completed_original -> fail "the v2 proof did not survive the failed index publication");
-    let wire=Option.get (require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id)) in
-    let interrupted=match wire with
-      | `Assoc fields -> `Assoc (("attempts",`List [other_process_marker])::List.remove_assoc "attempts" fields)
-      | _ -> fail "original Exact record expected" in
-    require (Store.save_exact_request store ~declaration_id ~request_id:original.request_id interrupted);
-    check bool "owner restores the v2 proven terminal without a worker listing" true
-      (match require (recover (Store.create ~root) original) with
-       | Exact.Retained_terminal (Exact.Retained_call (Exact.Answered {output;_})) ->
-           Exact.checked_json output=question
-       | Exact.Retained_absent | Retained_open | Retained_terminal _ -> false);
-    let unused,sends,_=counting_runner store (ref []) in
-    check bool "v2 proof restores the original answer" true (answered_with question (run_request store unused original));
-    check int "the original runner was called once" 1 !sent;
-    check int "recovery did not call a provider" 0 !sends)
-
-let test_publication_recovery_preserves_unproven_original () =
-  with_root (fun root ->
-    let store=Store.create ~root in
-    let original=request "unproven-publication" in
-    check bool "absent remains absent" true
-      (require (recover store original)=Exact.Retained_absent);
-    check bool "an absence read creates no store" false (Sys.file_exists root);
-    let wire=`Assoc ["declaration_id",`String declaration_id;
-      "request_id",`String original.request_id;"digest",`String (Exact.digest original);
-      "request",Exact.request_to_json original;"attempts",`List [other_process_marker];"final",`Null] in
-    require (Store.save_exact_request store ~declaration_id ~request_id:original.request_id wire);
-    check bool "no proof leaves the old start open without inventing interrupted" true
-      (require (recover store original)=Exact.Retained_open);
-    check bool "the unproven original is unchanged" true
-      (require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id)=Some wire))
-
-let original_execution store ?(attempt_ordinal=1) original =
-  Exact.read_original_execution ~store ~declaration_id ~schema ~attempt_ordinal original
-
-let proof_address original =
-  let tuple values=Yojson.Safe.to_string (`List values) in
-  tuple [`String "exact-original-execution";`String declaration_id],
-  tuple [`String "original-request";`String original.Exact.request_id;`String (Exact.digest original)]
 
 (* A proof names its request by request_id and digest and holds no request
    body (RFC exact-request-skips-a-slot-that-refused-its-input, section 3.3).
@@ -507,9 +460,6 @@ let test_a_proof_holds_no_request_body_and_is_read_as_version_2 () =
     let refuse original=
       let runner,_,_=counting_runner store (ref [Refused busy]) in
       ignore (run_request store runner original) in
-    let link original=
-      let instance_id,request_id=proof_address original in
-      Option.get (require (Store.load_host_result store ~instance_id ~request_id)) in
     let link_bytes original=
       let instance_id,request_id=proof_address original in
       In_channel.with_open_bin
@@ -519,27 +469,21 @@ let test_a_proof_holds_no_request_body_and_is_read_as_version_2 () =
     let long=request ~message:(String.make 100_000 'q') "proof-body-b" in
     refuse short;
     refuse long;
-    let proofs original=match Yojson.Safe.Util.member "executions" (link original) with
-      | `List proofs -> proofs
-      | _ -> fail "a proof link lists its proofs" in
     List.iter (fun proof ->
       check bool "a proof holds no request body" true (Yojson.Safe.Util.member "request" proof=`Null);
       check int "a proof is version 2" 2 Yojson.Safe.Util.(proof |> member "version" |> to_int))
-      (proofs short @ proofs long);
+      (proofs store short @ proofs store long);
     check int "the stored link does not grow with the request body" (link_bytes short) (link_bytes long);
     let reopened=Store.create ~root in
-    check bool "the stored proof reads" true
-      (match original_execution reopened short with
-       | Ok (Exact.Completed_original _) -> true
-       | Ok Exact.No_completed_original | Error _ -> false);
+    check bool "the stored proof reads" true (Result.is_ok (reads reopened short));
     let instance_id,request_id=proof_address short in
-    let stored=link short in
+    let stored=Option.get (proof_link store short) in
     let unused,sends,_=counting_runner store (ref []) in
     let refused reason value=
       require (Store.save_host_result store ~instance_id ~request_id value);
-      check bool reason true (Result.is_error (original_execution reopened short));
+      check bool reason true (Result.is_error (reads reopened short));
       check bool "and the run stops on it" true
-        (Result.is_error (Exact.run ~authorize_request ~store:reopened ~declaration_id ~package ~runner:unused short)) in
+        (Result.is_error (Exact.run ~store:reopened ~declaration_id ~package ~runner:unused short)) in
     let replace field transform = function
       | `Assoc fields -> `Assoc (List.map (fun (key,value) -> key,if key=field then transform value else value) fields)
       | _ -> fail "expected a JSON object" in
@@ -564,54 +508,41 @@ let test_a_proof_holds_no_request_body_and_is_read_as_version_2 () =
           else Some (key,if key="version" then `Int 1 else value)) fields)
       | _ -> fail "expected a receipt object")));
     require (Store.save_host_result store ~instance_id ~request_id stored);
-    check bool "the restored proof reads again" true
-      (match original_execution reopened short with
-       | Ok (Exact.Completed_original _) -> true
-       | Ok Exact.No_completed_original | Error _ -> false);
+    check bool "the restored proof reads again" true (Result.is_ok (reads reopened short));
     check int "no refused proof sent a call" 0 !sends)
 
-let test_original_execution_is_bound_to_one_attempt () =
+let test_each_attempt_keeps_its_own_proof () =
   with_root (fun root ->
     let store=Store.create ~root in
     let original=request "attempt-proofs" in
     let busy=Exact.Provider_unavailable {detail="synthetic original refusal"} in
     let runner,sends,_=counting_runner store (ref [Refused busy;Answer question]) in
     ignore (run_request store runner original);
-    (match require (original_execution (Store.create ~root) original) with
-     | Exact.Completed_original {outcome=Exact.Call_refused refusal;_} ->
-       check bool "first original refusal is retained" true (refusal=busy)
-     | Exact.No_completed_original | Exact.Completed_original _ -> fail "missing first original execution");
-    check bool "a future attempt cannot borrow the first proof" true
-      (require (original_execution store ~attempt_ordinal:2 original)=Exact.No_completed_original);
+    check (list int) "the refused attempt has its proof" [1] (List.map proof_ordinal (proofs store original));
+    let refused=first_proof store original in
     check bool "second trigger can answer" true (answered_with question (run_request store runner original));
-    (match require (original_execution store ~attempt_ordinal:2 original) with
-     | Exact.Completed_original {outcome=Exact.Call_ended (Exact.Answered {output;_});_} ->
-       check bool "second original answer has its own proof" true (Exact.checked_json output=question)
-     | Exact.No_completed_original | Exact.Completed_original _ -> fail "missing second original execution");
-    check int "only the two explicit triggers send" 2 !sends;
-    let changed=request ~message:"different original" original.request_id in
-    check bool "read refuses a rebound request" true (Result.is_error (original_execution store changed));
-    check bool "read refuses a schema from another original" true
-      (Result.is_error (Exact.read_original_execution ~store ~declaration_id ~schema:(`Assoc []) ~attempt_ordinal:2 original));
-    check bool "read refuses a zero ordinal" true (Result.is_error (original_execution store ~attempt_ordinal:0 original)))
+    check (list int) "the answered attempt has its own" [1;2] (List.map proof_ordinal (proofs store original));
+    check bool "and the first proof stays as it was" true
+      (Yojson.Safe.equal refused (first_proof store original));
+    check int "only the two explicit triggers send" 2 !sends)
 
-let test_latest_execution_never_borrows_an_earlier_proof () =
+(* The slot observations a consumer reads are those of the last attempt. An
+   attempt without a proof has none, and a refusal to deliver a retained
+   answer is not an attempt to call. *)
+let test_latest_observations_never_borrow_an_earlier_attempt () =
   with_root (fun root ->
     let store=Store.create ~root in
-    let original=request "latest-original-proof" in
+    let original=request "latest-observations" in
     let busy=Exact.Provider_unavailable {detail="original refusal"} in
     let runner,sends,_=counting_runner store
       (ref [Refused busy;Unavailable Exact.Lane_off;Answer question]) in
-    let latest ()=require (Exact.read_latest_execution ~store:(Store.create ~root)
+    let latest ()=require (Exact.read_latest_slot_observations ~store:(Store.create ~root)
       ~declaration_id ~schema original) in
-    check bool "absent original has no latest proof" true (latest ()=Exact.Not_retained);
+    check bool "an absent original has none" true (latest ()=None);
     ignore (run_request store runner original);
-    (match latest () with
-     | Exact.Executed {attempt_ordinal;execution={outcome=Exact.Call_refused refusal;_}} ->
-       check int "actual refusal ordinal" 1 attempt_ordinal;
-       check bool "actual original refusal" true (refusal=busy)
-     | Exact.Not_retained | Exact.Without_proof | Exact.Executed _ -> fail "latest refusal is missing");
-    let retained=Option.get (require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id)) in
+    retain_observation store original ~attempt_ordinal:1;
+    check bool "those of the refused attempt are read" true (latest ()=Some []);
+    let retained=retained_record store original in
     let started=match retained with
       | `Assoc fields -> `Assoc (List.map (fun (key,value) -> key,
           if key="attempts" then (match value with
@@ -619,34 +550,20 @@ let test_latest_execution_never_borrows_an_earlier_proof () =
             | _ -> fail "expected attempt history") else value) fields)
       | _ -> fail "expected retained original" in
     require (Store.save_exact_request store ~declaration_id ~request_id:original.request_id started);
-    check bool "a later started attempt cannot borrow a completed predecessor" true
-      (latest ()=Exact.Without_proof);
-    check bool "publication recovery cannot borrow the earlier proof either" true
-      (require (recover store original)=Exact.Retained_open);
-    check bool "unproven latest attempt is not rewritten" true
-      (require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id)=Some started);
+    check bool "a later started attempt cannot borrow them" true (latest ()=None);
     require (Store.save_exact_request store ~declaration_id ~request_id:original.request_id retained);
     ignore (run_request store runner original);
-    check bool "a later unstarted attempt cannot borrow a completed predecessor" true
-      (latest ()=Exact.Without_proof);
-    check bool "the earlier proof remains separately readable" true
-      (match require (original_execution store original) with
-       | Exact.Completed_original _ -> true | Exact.No_completed_original -> false);
+    check bool "a later unstarted attempt cannot borrow them" true (latest ()=None);
     check bool "a later explicit trigger can answer" true
       (answered_with question (run_request store runner original));
-    (match latest () with
-     | Exact.Executed {attempt_ordinal;execution={outcome=Exact.Call_ended (Exact.Answered _);_}} ->
-       check int "the reader reports the real ordinal including the unsent attempt" 3 attempt_ordinal
-     | Exact.Not_retained | Exact.Without_proof | Exact.Executed _ -> fail "latest answer is missing");
+    retain_observation store original ~attempt_ordinal:3;
+    check bool "those of the answered attempt are read" true (latest ()=Some []);
     let off = {package with exact_outputs=[]} in
-    (match require (Exact.run ~authorize_request ~store ~declaration_id ~package:off ~runner original) with
+    (match require (Exact.run ~store ~declaration_id ~package:off ~runner original) with
      | Exact.Final (Exact.Not_allowed _) -> ()
      | Exact.Final _ | Exact.Not_final _ -> fail "disabled output must refuse delivery");
-    (match latest () with
-     | Exact.Executed {attempt_ordinal;execution={outcome=Exact.Call_ended (Exact.Answered _);_}} ->
-       check int "delivery refusal preserves the original ordinal, including earlier attempts" 3 attempt_ordinal
-     | Exact.Not_retained | Exact.Without_proof | Exact.Executed _ -> fail "the original answer proof was hidden");
-    check int "proof reads never dispatch" 2 !sends)
+    check bool "a delivery refusal does not hide them" true (latest ()=Some []);
+    check int "the reads never dispatch" 2 !sends)
 
 let test_proof_publication_failure_never_exposes_an_answer () =
   with_root (fun root ->
@@ -654,13 +571,13 @@ let test_proof_publication_failure_never_exposes_an_answer () =
     let original=request "blocked-proof" in
     let sends=ref 0 in
     let obstruction=Filename.concat root "host-results" in
-    let runner ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ = Ok (fun ~validate ->
+    let runner ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ = Ok (fun ~validate ->
       incr sends;
       Out_channel.with_open_bin obstruction (fun channel -> output_string channel "not a proof directory");
       let output=require (validate question) in
       executed (Exact.Call_ended (Exact.Answered {output;slot="synthetic";usage=None}))) in
     check bool "failed proof publication is an Error" true
-      (Result.is_error (Exact.run ~authorize_request ~store ~declaration_id ~package ~runner original));
+      (Result.is_error (Exact.run ~store ~declaration_id ~package ~runner original));
     let record=Option.get (require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id)) in
     check bool "answer is not exposed as final before proof confirmation" true
       (Yojson.Safe.Util.member "final" record=`Null);
@@ -669,9 +586,8 @@ let test_proof_publication_failure_never_exposes_an_answer () =
     check bool "missing proof preserves unknown without replay" true
       (run_request store unused original=Exact.Final Exact.Outcome_unknown);
     check bool "proof publication failure in this incarnation retains cut" true
-      (require (observe store original)=Exact.Retained_terminal (Exact.Retained_unknown Exact.Cut));
-    check bool "an old generic unknown grants no execution proof" true
-      (require (original_execution store original)=Exact.No_completed_original);
+      (attempts store original.request_id=[unknown "cut"]);
+    check int "the unknown attempt has no proof" 0 (List.length (proofs store original));
     check int "the original call ran once" 1 !sends)
 
 let test_malformed_proof_refuses_publication_recovery () =
@@ -682,12 +598,12 @@ let test_malformed_proof_refuses_publication_recovery () =
     let store=Store.create ~root in
     let original=request ("malformed-proof-"^label) in
     let directory=Filename.concat (Filename.concat root "exact-requests") (Store.digest declaration_id) in
-    let runner ~before_dispatch ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ = Ok (fun ~validate ->
+    let runner ~before_dispatch ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ = Ok (fun ~validate ->
       require (before_dispatch Exact.Generation);
       let output=require (validate question) in
       Unix.chmod directory 0o500;
       executed (Exact.Call_ended (Exact.Answered {output;slot="synthetic";usage=None}))) in
-    let result=Exact.run ~authorize_request ~store ~declaration_id ~package ~runner original in
+    let result=Exact.run ~store ~declaration_id ~package ~runner original in
     Unix.chmod directory 0o700;
     check bool "actual final publication failed" true (Result.is_error result);
     let instance_id,request_id=proof_address original in
@@ -698,16 +614,11 @@ let test_malformed_proof_refuses_publication_recovery () =
             | _ -> fail "expected one original attempt") else value) fields)
       | _ -> fail "expected original execution link" in
     require (Store.save_host_result store ~instance_id ~request_id changed);
-    check bool "publication-only recovery refuses malformed proof" true
-      (Result.is_error (recover store original));
     let unused,_,_=counting_runner store (ref []) in
     check bool "malformed original refuses rather than becoming absence" true
-      (Result.is_error (Exact.run ~authorize_request ~store:(Store.create ~root) ~declaration_id ~package ~runner:unused original));
-    check bool "trusted original read refuses the malformed evidence" true
-      (Result.is_error (original_execution store original));
-    let record=Option.get (require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id)) in
+      (Result.is_error (Exact.run ~store:(Store.create ~root) ~declaration_id ~package ~runner:unused original));
     check bool "refusal neither publishes final nor erases started uncertainty" true
-      (Yojson.Safe.Util.member "final" record=`Null)))
+      (retained_final store original=`Null && one_started_marker (attempts store original.request_id))))
     ["request",mutate "request_id" (`String "another original");
      "digest",mutate "digest" (`String (String.make 64 '0'));
      "ordinal",mutate "attempt_ordinal" (`Int 2);
@@ -723,12 +634,12 @@ let test_recovery_refuses_malformed_earlier_attempt () =
     let first,_,_=counting_runner store (ref [Refused (Exact.Provider_unavailable {detail="first original refusal"})]) in
     ignore (run_request store first original);
     let directory=Filename.concat (Filename.concat root "exact-requests") (Store.digest declaration_id) in
-    let second ~before_dispatch ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ = Ok (fun ~validate ->
+    let second ~before_dispatch ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ = Ok (fun ~validate ->
       require (before_dispatch Exact.Generation);
       let output=require (validate question) in
       Unix.chmod directory 0o500;
       executed (Exact.Call_ended (Exact.Answered {output;slot="second";usage=None}))) in
-    let result=Exact.run ~authorize_request ~store ~declaration_id ~package ~runner:second original in
+    let result=Exact.run ~store ~declaration_id ~package ~runner:second original in
     Unix.chmod directory 0o700;
     check bool "second final publication failed after its proof" true (Result.is_error result);
     let original_wire=Option.get (require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id)) in
@@ -740,7 +651,7 @@ let test_recovery_refuses_malformed_earlier_attempt () =
     require (Store.save_exact_request store ~declaration_id ~request_id:original.request_id broken);
     let unused,_,_=counting_runner store (ref []) in
     check bool "completed second proof cannot bypass malformed prior history" true
-      (Result.is_error (Exact.run ~authorize_request ~store ~declaration_id ~package ~runner:unused original));
+      (Result.is_error (Exact.run ~store ~declaration_id ~package ~runner:unused original));
     check bool "failed recovery preserves the original record bytes" true
       (require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id)=Some broken))
 
@@ -751,12 +662,12 @@ let test_a_call_cut_off_before_its_dispatch_is_tried_again () =
   with_root (fun root ->
     let store = Store.create ~root in
     let original = request "cut-before-dispatch" in
-    let waiting ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+    let waiting ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
       Ok (fun ~validate:_ -> raise (Eio.Cancel.Cancelled Exit)) in
-    (match Exact.run ~authorize_request ~store ~declaration_id ~package ~runner:waiting original with
+    (match Exact.run ~store ~declaration_id ~package ~runner:waiting original with
      | _ -> fail "a cancellation must reach the caller"
      | exception Eio.Cancel.Cancelled _ -> ());
-    check bool "the request is retained" true (require (observe store original) = Exact.Retained_open);
+    check bool "the request is retained" true (retained_final store original = `Null);
     check int "with no started attempt" 0 (List.length (attempts store original.request_id));
     let restarted = Store.create ~root in
     let runner, sends, _ = counting_runner restarted (ref [ Answer question ]) in
@@ -773,7 +684,7 @@ let test_a_call_cut_off_after_a_failed_slot_is_tried_again () =
     let original = request "cut-after-a-failed-slot" in
     let in_flight = ref [] in
     (match Eio.Cancel.sub (fun context ->
-       let cut ~before_dispatch ~after_failed_call ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+       let cut ~before_dispatch ~after_failed_call ~lane_key:_ ~schema:_ ~size_refused:_ _ =
          Ok (fun ~validate:_ ->
            require (before_dispatch Exact.Generation);
            in_flight := attempts store original.request_id;
@@ -782,12 +693,12 @@ let test_a_call_cut_off_after_a_failed_slot_is_tried_again () =
            if not cancelled_first then Eio.Cancel.cancel context Exit;
            Eio.Fiber.check ();
            fail "a cancelled call went on") in
-       Exact.run ~authorize_request ~store ~declaration_id ~package ~runner:cut original) with
+       Exact.run ~store ~declaration_id ~package ~runner:cut original) with
      | _ -> fail "a cancellation must reach the caller"
      | exception Eio.Cancel.Cancelled _ -> ());
     check bool "the slot was called under the started marker" true (one_started_marker !in_flight);
     check int "the marker is gone once it failed" 0 (List.length (attempts store original.request_id));
-    check bool "the request stays open" true (require (observe store original) = Exact.Retained_open);
+    check bool "the request stays open" true (retained_final store original = `Null);
     let restarted = Store.create ~root in
     let runner, sends, _ = counting_runner restarted (ref [ Answer question ]) in
     check bool "the next run sends it" true (answered_with question (run_request restarted runner original));
@@ -800,13 +711,13 @@ let test_a_call_cut_off_at_its_second_slot_is_unknown () =
   with_root (fun root ->
     let store = Store.create ~root in
     let original = request "cut-at-the-second-slot" in
-    let cut ~before_dispatch ~after_failed_call ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+    let cut ~before_dispatch ~after_failed_call ~lane_key:_ ~schema:_ ~size_refused:_ _ =
       Ok (fun ~validate:_ ->
         require (before_dispatch Exact.Generation);
         after_failed_call "first: refused";
         require (before_dispatch Exact.Generation);
         raise (Eio.Cancel.Cancelled Exit)) in
-    (match Exact.run ~authorize_request ~store ~declaration_id ~package ~runner:cut original with
+    (match Exact.run ~store ~declaration_id ~package ~runner:cut original with
      | _ -> fail "a cancellation must reach the caller"
      | exception Eio.Cancel.Cancelled _ -> ());
     check bool "the second dispatch wrote the marker again" true
@@ -824,7 +735,7 @@ let test_a_marker_that_cannot_be_taken_back_does_not_end_the_call () =
     let original = request "marker-not-taken-back" in
     let directory = Filename.concat (Filename.concat root "exact-requests") (Store.digest declaration_id) in
     let kept = ref [] in
-    let runner ~before_dispatch ~after_failed_call ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+    let runner ~before_dispatch ~after_failed_call ~lane_key:_ ~schema:_ ~size_refused:_ _ =
       Ok (fun ~validate ->
         require (before_dispatch Exact.Generation);
         Unix.chmod directory 0o500;
@@ -847,7 +758,7 @@ let test_the_started_marker_is_written_at_the_first_generation_dispatch () =
     let original = request "marker-at-dispatch" in
     let retained () = require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id) in
     let entered = ref None and measured = ref [] and dispatched = ref [] and again = ref [] in
-    let runner ~before_dispatch ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+    let runner ~before_dispatch ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
       Ok (fun ~validate ->
         entered := retained ();
         require (before_dispatch Exact.Measurement);
@@ -875,7 +786,7 @@ let test_a_call_that_ends_without_a_dispatch_retains_its_proof () =
     let store = Store.create ~root in
     let original = request "ended-without-dispatch" in
     let resting = Exact.Provider_unavailable { detail = "no candidate was admitted" } in
-    let undispatched ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+    let undispatched ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
       Ok (fun ~validate:_ -> executed (Exact.Call_refused resting)) in
     check bool "the refusal does not end the request" true
       (run_request store undispatched original = Exact.Not_final (Exact.Provider_refused resting));
@@ -883,11 +794,12 @@ let test_a_call_that_ends_without_a_dispatch_retains_its_proof () =
       (match attempts store original.request_id with
        | [ `Assoc fields ] -> not (List.mem_assoc "started" fields)
        | _ -> false);
-    (match require (original_execution store original) with
-     | Exact.Completed_original { outcome = Exact.Call_refused refusal; _ } ->
-       check bool "the proof holds the refusal" true (refusal = resting)
-     | Exact.Completed_original { outcome = Exact.Call_ended _; _ } | Exact.No_completed_original ->
-       fail "the refused call left no proof");
+    (match proofs store original with
+     | [ proof ] ->
+       check bool "the proof holds the refusal" true
+         (Yojson.Safe.equal (Yojson.Safe.Util.member "outcome" proof)
+            (Exact.not_final_to_json (Exact.Provider_refused resting)))
+     | [] | _ :: _ :: _ -> fail "expected one proof of the refused call");
     let runner, sends, _ = counting_runner store (ref [ Answer question ]) in
     check bool "the next run sends it" true (answered_with question (run_request store runner original));
     check int "once" 1 !sends)
@@ -902,7 +814,7 @@ let test_a_marker_that_cannot_be_written_is_an_error () =
     let original = request "unwritable-marker" in
     let directory = Filename.concat (Filename.concat root "exact-requests") (Store.digest declaration_id) in
     let sends = ref 0 in
-    let stopped ~before_dispatch ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+    let stopped ~before_dispatch ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
       Ok (fun ~validate:_ ->
         Unix.chmod directory 0o500;
         match before_dispatch Exact.Generation with
@@ -910,11 +822,11 @@ let test_a_marker_that_cannot_be_written_is_an_error () =
         | Error detail ->
           if raises then failwith detail
           else executed (Exact.Call_refused (Exact.Provider_unavailable { detail }))) in
-    let result = Exact.run ~authorize_request ~store ~declaration_id ~package ~runner:stopped original in
+    let result = Exact.run ~store ~declaration_id ~package ~runner:stopped original in
     Unix.chmod directory 0o700;
     check bool "the run reports the failed write" true (Result.is_error result);
     check int "nothing was sent" 0 !sends;
-    check bool "the request stays open" true (require (observe store original) = Exact.Retained_open);
+    check bool "the request stays open" true (retained_final store original = `Null);
     check int "with no attempt" 0 (List.length (attempts store original.request_id));
     let runner, later, _ = counting_runner store (ref [ Answer question ]) in
     check bool "the next run sends it" true (answered_with question (run_request store runner original));
@@ -929,15 +841,15 @@ let test_an_ended_call_whose_marker_cannot_be_written_is_an_error () =
     let original = request "ended-unwritable-marker" in
     let directory = Filename.concat (Filename.concat root "exact-requests") (Store.digest declaration_id) in
     let resting = Exact.Provider_unavailable { detail = "no candidate was admitted" } in
-    let undispatched ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+    let undispatched ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
       Ok (fun ~validate:_ ->
         Unix.chmod directory 0o500;
         executed (Exact.Call_refused resting)) in
-    let result = Exact.run ~authorize_request ~store ~declaration_id ~package ~runner:undispatched original in
+    let result = Exact.run ~store ~declaration_id ~package ~runner:undispatched original in
     Unix.chmod directory 0o700;
     check bool "the run reports the failed write" true (Result.is_error result);
     check int "no attempt is written" 0 (List.length (attempts store original.request_id));
-    check bool "and no proof" true (require (original_execution store original) = Exact.No_completed_original);
+    check int "and no proof" 0 (List.length (proofs store original));
     let runner, sends, _ = counting_runner store (ref [ Answer question ]) in
     check bool "the next run sends it" true (answered_with question (run_request store runner original));
     check int "once" 1 !sends)
@@ -953,20 +865,19 @@ let test_an_ended_call_writes_its_marker_before_its_proof () =
     let original = request "ended-blocked-proof" in
     let obstruction = Filename.concat root "host-results" in
     let resting = Exact.Provider_unavailable { detail = "no candidate was admitted" } in
-    let undispatched ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+    let undispatched ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
       Ok (fun ~validate:_ ->
         Out_channel.with_open_bin obstruction (fun channel -> output_string channel "not a proof directory");
         executed (Exact.Call_refused resting)) in
     check bool "failed proof publication is an Error" true
-      (Result.is_error (Exact.run ~authorize_request ~store ~declaration_id ~package ~runner:undispatched original));
+      (Result.is_error (Exact.run ~store ~declaration_id ~package ~runner:undispatched original));
     check bool "the marker was written before the proof" true
       (one_started_marker (attempts store original.request_id));
     Sys.remove obstruction;
     let unused, sends, _ = counting_runner store (ref []) in
     check bool "the next run ends it as unknown" true
       (run_request store unused original = Exact.Final Exact.Outcome_unknown);
-    check bool "cut off in this incarnation" true
-      (require (observe store original) = Exact.Retained_terminal (Exact.Retained_unknown Exact.Cut));
+    check bool "cut off in this incarnation" true (attempts store original.request_id = [unknown "cut"]);
     check int "and sends nothing" 0 !sends)
 
 let test_orphaned_proof_prevents_another_dispatch () =
@@ -980,13 +891,11 @@ let test_orphaned_proof_prevents_another_dispatch () =
     let path=Filename.concat (Filename.concat (Filename.concat root "exact-requests") (Store.digest declaration_id))
       (Store.digest original.request_id ^ ".json") in
     Sys.remove path;
-    check bool "publication-only recovery refuses an orphan proof" true
-      (Result.is_error (recover store original));
     let unused,_,_=counting_runner store (ref []) in
     check bool "orphan proof is not permission to run the original again" true
-      (Result.is_error (Exact.run ~authorize_request ~store:(Store.create ~root) ~declaration_id ~package ~runner:unused original));
-    check bool "trusted read also refuses proof without its original record" true
-      (Result.is_error (original_execution store original));
+      (Result.is_error (Exact.run ~store:(Store.create ~root) ~declaration_id ~package ~runner:unused original));
+    check bool "the slot observation read refuses it too" true
+      (Result.is_error (Exact.read_latest_slot_observations ~store ~declaration_id ~schema original));
     check int "the completed original was dispatched once" 1 !sends)) [false;true]
 
 let test_recovered_refusal_is_returned_before_a_later_retry () =
@@ -996,31 +905,25 @@ let test_recovered_refusal_is_returned_before_a_later_retry () =
     let directory=Filename.concat (Filename.concat root "exact-requests") (Store.digest declaration_id) in
     let busy=Exact.Provider_unavailable {detail="original refusal before publication loss"} in
     let sends=ref 0 in
-    let first ~before_dispatch ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ = Ok (fun ~validate:_ ->
+    let first ~before_dispatch ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ = Ok (fun ~validate:_ ->
       require (before_dispatch Exact.Generation);
       incr sends;
       Unix.chmod directory 0o500;
       executed (Exact.Call_refused busy)) in
-    let result=Exact.run ~authorize_request ~store ~declaration_id ~package ~runner:first original in
+    let result=Exact.run ~store ~declaration_id ~package ~runner:first original in
     Unix.chmod directory 0o700;
     check bool "original not-final outcome publication failed" true (Result.is_error result);
-    let before=require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id) in
-    check bool "proven provider refusal does not become a terminal or a new attempt" true
-      (require (recover store original)=Exact.Retained_open);
-    check bool "publication-only recovery leaves the nonterminal original unchanged" true
-      (before=require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id));
     let unused,_,_=counting_runner store (ref []) in
     check bool "recovery returns that original refusal without a new trigger" true
       (run_request store unused original=Exact.Not_final (Exact.Provider_refused busy));
     check int "only the original call ran before recovery" 1 !sends;
+    let refused=first_proof store original in
     let later,later_sends,_=counting_runner store (ref [Answer question]) in
     check bool "a separate later trigger can run the next attempt" true
       (answered_with question (run_request store later original));
     check int "later trigger starts its own one call" 1 !later_sends;
-    (match require (original_execution store original) with
-     | Exact.Completed_original {outcome=Exact.Call_refused refusal;_} ->
-       check bool "later success does not replace the original refusal proof" true (refusal=busy)
-     | Exact.No_completed_original | Exact.Completed_original _ -> fail "lost original refusal proof"))
+    check bool "later success does not replace the original refusal proof" true
+      (Yojson.Safe.equal refused (first_proof store original)))
 
 let test_completed_attempt_cannot_lose_its_final_and_dispatch_again () =
   with_root (fun root ->
@@ -1035,9 +938,9 @@ let test_completed_attempt_cannot_lose_its_final_and_dispatch_again () =
     require (Store.save_exact_request store ~declaration_id ~request_id:original.request_id broken);
     let unused,_,_=counting_runner store (ref []) in
     check bool "a terminal attempt with a lost final refuses instead of dispatching" true
-      (Result.is_error (Exact.run ~authorize_request ~store ~declaration_id ~package ~runner:unused original));
-    check bool "original proof read also rejects contradictory final state" true
-      (Result.is_error (original_execution store original));
+      (Result.is_error (Exact.run ~store ~declaration_id ~package ~runner:unused original));
+    check bool "the preflight read refuses the contradictory final too" true
+      (Result.is_error (reads store original));
     check int "only the actual original was sent" 1 !sends)
 
 let test_request_decoding_is_strict () =
@@ -1114,7 +1017,7 @@ let consumer_schema = `Assoc ["$schema",`String "https://json-schema.org/draft/2
     `Assoc ["type",`String "string"];`Assoc ["type",`String "null"]]]]]
 let consumer_package = {package with exact_outputs=[{
   Types.name="author";schema;request_schema=Types.Consumer_request_schema}]}
-let consumer_run store runner request = require (Exact.run ~authorize_request ~store ~declaration_id
+let consumer_run store runner request = require (Exact.run ~store ~declaration_id
   ~package:consumer_package ~runner request)
 
 let test_request_schema_authority_and_retention () =
@@ -1142,7 +1045,7 @@ let test_request_schema_is_provider_requirement_not_baseline_replacement () =
   with_root (fun root ->
     let store=Store.create ~root in
     let sent_schema=ref None in
-    let runner ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema ~size_refused:_ _request =
+    let runner ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema ~size_refused:_ _request =
       sent_schema:=Some schema;
       Ok (fun ~validate -> match validate (`Assoc ["question",`Null]) with
         | Ok output -> executed (Exact.Call_ended (Answered {output;slot="fixture";usage=None}))
@@ -1274,15 +1177,11 @@ let test_wide_consumer_limit_survives_proof_roundtrip () =
     let answer = `Assoc ["x", `Int 1; "y", `List [`Int 1]] in
     let runner, sends, _ = counting_runner store (ref [Answer answer]) in
     let run store =
-      require (Exact.run ~authorize_request ~store ~declaration_id ~package ~runner original)
+      require (Exact.run ~store ~declaration_id ~package ~runner original)
     in
     check bool "answer admitted" true (answered_with answer (run store));
     let reopened = Store.create ~root in
-    (match require (Exact.read_original_execution ~store:reopened ~declaration_id
-                      ~schema ~attempt_ordinal:1 original) with
-     | Exact.Completed_original { outcome = Exact.Call_ended (Exact.Answered _); _ } -> ()
-     | Exact.No_completed_original | Exact.Completed_original _ ->
-       fail "valid original answer with a wide consumer limit became unreadable");
+    check bool "the proof of the answer stays readable" true (Result.is_ok (reads reopened original));
     check bool "retained answer is deliverable" true (answered_with answer (run reopened));
     check int "no repeat dispatch" 1 !sends)
 
@@ -1311,75 +1210,11 @@ let test_unknown_is_preserved_before_schema_grant_refusal () =
       (consumer_run store runner pending=Exact.Final Exact.Outcome_unknown);
     check int "provider never re-entered" 0 !sends)
 
-let test_observe_missing_and_original_terminal_without_another_call ()=with_root (fun root ->
+let test_a_malformed_record_is_never_replayed_or_run_again ()=with_root (fun root ->
   let store=Store.create ~root in
-  let original=request "readonly-original" in
-  check bool "strict missing record stays absent" true (require (observe store original)=Exact.Retained_absent);
-  check bool "absence does not create a store" false (Sys.file_exists root);
-  let runner,sends,_=counting_runner store (ref [Answer question]) in
-  ignore (run_request store runner original);
-  let before=require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id) in
-  let read store=match require (observe store original) with
-    | Exact.Retained_terminal (Exact.Retained_call (Exact.Answered {output;_})) ->
-      check bool "original answer is observed" true (Exact.checked_json output=question)
-    | _ -> fail "terminal observation did not preserve the original result" in
-  read store;read (Store.create ~root);
-  check int "read never invokes the provider" 1 !sends;
-  check bool "terminal record is unchanged" true (before=require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id));
-  check bool "same ID with another original input refuses" true
-    (Result.is_error (observe store (request ~message:"Different input" original.request_id))))
-let test_observe_started_is_open_while_provider_is_running ()=with_root (fun root ->
-  let store=Store.create ~root in
-  let original=request "readonly-running" in
-  let runner ~before_dispatch ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _=Ok (fun ~validate ->
-    require (before_dispatch Exact.Generation);
-    let before=require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id) in
-    check bool "actual provider's started record remains open" true
-      (require (observe (Store.create ~root) original)=Exact.Retained_open);
-    check bool "publication recovery respects the active original claim" true
-      (require (recover (Store.create ~root) original)=Exact.Retained_open);
-    check bool "read cannot infer terminal uncertainty or rewrite started history" true
-      (before=require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id));
-    let output=require (validate question) in executed (Exact.Call_ended (Exact.Answered {output;slot="original";usage=None}))) in
-  check bool "the actual in-flight call can still answer" true (answered_with question (run_request store runner original)))
-let test_observe_exception_and_later_denial_preserves_original ()=with_root (fun root ->
-  let store=Store.create ~root in
-  let original=request "readonly-exception" in
-  let runner ~before_dispatch ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _=Ok (fun ~validate:_ ->
-    require (before_dispatch Exact.Generation);
-    raise Exit) in
-  ignore (run_request store runner original);
-  let hidden={package with exact_outputs=[]} in
-  ignore (require (Exact.run ~authorize_request ~store ~declaration_id ~package:hidden ~runner original));
-  check bool "exception evidence and denial audit do not replace the original unknown" true
-    (require (observe (Store.create ~root) original)=Exact.Retained_terminal (Exact.Retained_unknown Exact.Raised));
-  let valid=request "readonly-denied-answer" in
-  let answer,_,_=counting_runner store (ref [Answer question]) in
-  ignore (run_request store answer valid);
-  ignore (require (Exact.run ~authorize_request ~store ~declaration_id ~package:hidden ~runner:answer valid));
-  check bool "host observation is the original answer, not package redelivery" true
-    (match require (observe store valid) with
-     | Exact.Retained_terminal (Exact.Retained_call (Exact.Answered {output;_})) -> Exact.checked_json output=question
-     | _ -> false))
-let test_observe_interrupted_attempt_with_later_denial ()=with_root (fun root ->
-  let store=Store.create ~root in
-  let original=request "readonly-interrupted" in
-  require (Store.save_exact_request store ~declaration_id ~request_id:original.request_id (`Assoc [
-    "declaration_id",`String declaration_id;"request_id",`String original.request_id;
-    "digest",`String (Exact.digest original);"request",Exact.request_to_json original;
-    "attempts",`List [other_process_marker];"final",`Null]));
-  check bool "read alone leaves the interrupted attempt open" true (require (observe store original)=Exact.Retained_open);
-  let runner,sends,_=counting_runner store (ref []) in
-  ignore (require (Exact.run ~authorize_request ~store ~declaration_id ~package:{package with exact_outputs=[]} ~runner original));
-  check bool "recovered cause survives later delivery denial" true
-    (require (observe store original)=Exact.Retained_terminal (Exact.Retained_unknown Exact.Interrupted));
-  check int "observing recovery never sends again" 0 !sends)
-let test_observe_rejects_malformed_identity_attempts_and_schema ()=with_root (fun root ->
-  let store=Store.create ~root in
-  let original=request "readonly-tampered" in
+  let original=request "tampered-record" in
   let runner,_,_=counting_runner store (ref [Answer question]) in ignore (run_request store runner original);
-  let wire=match require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id) with
-    | Some wire -> wire | None -> fail "original fixture record" in
+  let wire=retained_record store original in
   let replace key value=match wire with `Assoc fields -> `Assoc (List.map (fun (name,old) -> name,if name=key then value else old) fields)
     | _ -> fail "original fixture object" in
   let variants=[replace "declaration_id" (`String "another-installation");replace "request_id" (`String "another-request");
@@ -1388,400 +1223,11 @@ let test_observe_rejects_malformed_identity_attempts_and_schema ()=with_root (fu
     replace "attempts" (`List [`Assoc ["status",`String "answered";"slot",`String "slot";"output",question;"exception",`String "not unknown"]]);
     replace "final" (`Assoc ["status",`String "answered";"slot",`String "slot";"output",`String "wrong shape"]);
     (match wire with `Assoc fields -> `Assoc (("extra",`Bool true)::fields) | _ -> fail "object")] in
+  let unused,_,_=counting_runner store (ref []) in
   List.iter (fun invalid ->
     require (Store.save_exact_request store ~declaration_id ~request_id:original.request_id invalid);
-    check bool "malformed stored evidence is neither absent nor terminal authority" true (Result.is_error (observe store original))) variants;
-  require (Store.save_exact_request store ~declaration_id ~request_id:original.request_id wire);
-  let granted=request ~schema "readonly-granted" in
-  check bool "a supplied schema cannot weaken the original request grant" true
-    (Result.is_error (Exact.observe_retained ~store ~declaration_id ~schema:(`Assoc ["type",`String "string"]) granted)))
-
-let test_host_admission_class_is_forwarded admission_class () =
-  with_root (fun root ->
-    let store=Store.create ~root in
-    let original=request "host-policy" in
-    let expected_wire=Exact.request_to_json original and expected_digest=Exact.digest original in
-    let observed=ref [] in
-    let authorize_request ~store:_ ~declaration_id:_ ~package:_ _ =
-      Ok {Exact.admission_class; before_dispatch=(fun () -> Ok ()); with_execution=(fun run -> run ()); validate_output=(fun _ -> Ok ())} in
-    let runner ~before_dispatch:_ ~after_failed_call:_ ~admission_class ~lane_key:_ ~schema:_ ~size_refused:_ _ =
-      observed:=admission_class :: !observed;
-      Ok (fun ~validate ->
-        match validate question with
-        | Ok output -> executed (Exact.Call_ended (Exact.Answered {output;slot="host-slot";usage=None}))
-        | Error detail -> fail detail) in
-    check bool "host-authorized request answers" true
-      (answered_with question (require (Exact.run ~store ~declaration_id ~package
-        ~authorize_request ~runner original)));
-    check bool "the broker forwards the host's exact typed class" true (!observed=[admission_class]);
-    let stored=match require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id) with
-      | Some stored -> stored | None -> fail "original execution record was not retained" in
-    check bool "host policy does not change the retained worker request" true
-      (Yojson.Safe.equal expected_wire (Yojson.Safe.Util.member "request" stored));
-    check string "host policy does not change the retained request digest" expected_digest
-      (Yojson.Safe.Util.member "digest" stored |> Yojson.Safe.Util.to_string))
-
-let test_retained_delivery_rechecks_host_authority () =
-  with_root (fun root ->
-    let store=Store.create ~root in
-    let original=request "fresh-host-authority" in
-    let permitted=ref true and checks=ref 0 in
-    let authorize_request ~store:_ ~declaration_id:_ ~package:_ _ =
-      incr checks;
-      if !permitted then
-        Ok {Exact.admission_class=Agent_core.Llm_provider.Admission_class.Background;
-            before_dispatch=(fun () -> Ok ()); with_execution=(fun run -> run ()); validate_output=(fun _ -> Ok ())}
-      else Error (Exact.Undecided {detail="original host authority is unavailable"}) in
-    let runner,sends,_=counting_runner store (ref [Answer question]) in
-    let execute store = Exact.run ~store ~declaration_id ~package ~authorize_request ~runner original in
-    check bool "original answers" true (answered_with question (require (execute store)));
-    let original_record=require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id) in
-    permitted:=false;
-    let reopened=Store.create ~root in
-    check bool "reopened retained delivery needs fresh host authority" true (Result.is_error (execute reopened));
-    check bool "authority refusal preserves the complete original result" true
-      (original_record=require (Store.load_exact_request reopened ~declaration_id ~request_id:original.request_id));
-    permitted:=true;
-    check bool "restored authority delivers the original answer" true
-      (answered_with question (require (execute reopened)));
-    check int "authority is read on every new and retained request" 3 !checks;
-    check int "retained delivery never resolves or runs another provider" 1 !sends;
-    check bool "successful replay preserves the original record too" true
-      (original_record=require (Store.load_exact_request reopened ~declaration_id ~request_id:original.request_id)))
-
-let test_authority_refusal_does_not_start_a_request () =
-  with_root (fun root ->
-    let store=Store.create ~root in
-    let original=request "host-refused-before-start" in
-    let authorize_request ~store:_ ~declaration_id:_ ~package:_ _ =
-      Error (Exact.Undecided {detail="original binding is unreadable"}) in
-    let runner ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ = fail "refused original reached the runner" in
-    check bool "new request preserves host refusal" true
-      (Result.is_error (Exact.run ~store ~declaration_id ~package ~authorize_request ~runner original));
-    check bool "no admission or started record was published" true
-      (require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id)=None))
-
-let owned_authority owned ~store:_ ~declaration_id:_ ~package:_ _ =
-  if !owned then Ok {Exact.admission_class=Agent_core.Llm_provider.Admission_class.Standard;
-                     before_dispatch=(fun () -> Ok ());
-                     with_execution=(fun run -> run ());
-                     validate_output=(fun _ -> Ok ())}
-  else Error (Exact.Unowned {reason="no original host request owns it"})
-
-let test_an_unowned_request_ends_as_not_allowed () =
-  with_root (fun root ->
-    let owned=ref false in
-    let runner,sends,_=counting_runner (Store.create ~root) (ref []) in
-    let execute store = require (Exact.run ~store ~declaration_id ~package
-        ~authorize_request:(owned_authority owned) ~runner (request "unowned")) in
-    check bool "an unowned request ends as not_allowed with the owner's reason" true
-      (match execute (Store.create ~root) with
-       | Exact.Final (Exact.Not_allowed {reason=Permission_refused {detail=reason}}) ->
-           reason="no original host request owns it"
-       | Exact.Final (Exact.Not_allowed {reason=Replaced_declaration}) -> false
-       | Exact.Final _ | Exact.Not_final _ -> false);
-    owned:=true;
-    check bool "the refusal is retained across a restart and a later grant" true
-      (match execute (Store.create ~root) with
-       | Exact.Final (Exact.Not_allowed _) -> true | Exact.Final _ | Exact.Not_final _ -> false);
-    check int "without a send" 0 !sends)
-
-let test_an_unowned_retained_answer_is_refused_and_kept () =
-  with_root (fun root ->
-    let store=Store.create ~root in
-    let owned=ref true in
-    let runner,sends,_=counting_runner store (ref [Answer question]) in
-    let execute () = require (Exact.run ~store ~declaration_id ~package
-        ~authorize_request:(owned_authority owned) ~runner (request "kept-answer")) in
-    check bool "the owned request answers" true (answered_with question (execute ()));
-    owned:=false;
-    check bool "once unowned the answer is refused" true
-      (match execute () with Exact.Final (Exact.Not_allowed _) -> true | Exact.Final _ | Exact.Not_final _ -> false);
-    check int "the refusal is recorded beside the original answer" 2 (List.length (attempts store "kept-answer"));
-    owned:=true;
-    check bool "the original answer is delivered once it is owned again" true (answered_with question (execute ()));
-    check int "one provider call across the refusal" 1 !sends)
-
-(* A request with no result and no open attempt ends when its declaration was
-   replaced, whether it never ran or only has a deferred attempt. *)
-let replaced_declaration_ends ~steps ~deferred_first id =
-  with_root (fun root ->
-    let store=Store.create ~root in
-    let original=request id in
-    let veto=ref (if deferred_first then None else Some Exact.Declaration_replaced) and checks=ref 0 in
-    let authorize_request ~store:_ ~declaration_id:_ ~package:_ _ =
-      Ok {Exact.admission_class=Agent_core.Llm_provider.Admission_class.Background;
-        with_execution=(fun run -> run ()); validate_output=(fun _ -> Ok ());
-        before_dispatch=(fun () -> incr checks;
-          match !veto with Some veto -> Error veto | None -> Ok ())} in
-    let runner,sends,_=counting_runner store (ref steps) in
-    let execute ()=require (Exact.run ~store ~declaration_id ~package ~authorize_request ~runner original) in
-    let replacement_ending = function
-      | Exact.Final (Exact.Not_allowed {reason=Replaced_declaration}) -> true
-      | Exact.Final _ | Exact.Not_final _ -> false in
-    if deferred_first then begin
-      check bool "the lane has no slot, so the first run defers" true
-        (match execute () with Exact.Not_final _ -> true | Exact.Final _ -> false);
-      veto:=Some Exact.Declaration_replaced
-    end;
-    check bool "the request ends with the typed replacement reason" true (replacement_ending (execute ()));
-    check int "no provider was asked" 0 !sends;
-    check bool "the host record holds that result" true
-      (match require (Exact.observe_retained ~store ~declaration_id ~schema original) with
-       | Exact.Retained_terminal (Retained_not_allowed {reason=Replaced_declaration}) -> true
-       | Retained_absent | Retained_open | Retained_terminal _ -> false);
-    let before= !checks in
-    veto:=None;
-    check bool "a guard that allows later does not reinterpret it" true (replacement_ending (execute ()));
-    check int "a finished record does not ask the guard" before !checks;
-    check int "and still no provider was asked" 0 !sends)
-
-let test_a_replaced_declaration_ends_a_request_that_never_ran () =
-  replaced_declaration_ends ~steps:[] ~deferred_first:false "replaced-never-ran"
-
-let test_a_replaced_declaration_ends_a_deferred_request () =
-  replaced_declaration_ends ~steps:[Unavailable Exact.Lane_unconfigured] ~deferred_first:true
-    "replaced-after-deferral"
-
-let test_execution_guard_is_not_retained_delivery_authority () =
-  with_root (fun root ->
-    let store=Store.create ~root in
-    let original=request "execution-only-guard" in
-    let permit=ref false and checks=ref 0 and scopes=ref 0 and active=ref false in
-    let authorize_request ~store:_ ~declaration_id:_ ~package:_ _ =
-      Ok {Exact.admission_class=Agent_core.Llm_provider.Admission_class.Background;
-        with_execution=(fun run ->
-          incr scopes;active:=true;
-          Fun.protect ~finally:(fun () -> active:=false) (fun () ->
-            let result=run () in
-            if !permit then
-              check bool "scope owns final publication before it exits" true
-                (match require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id) with
-                 | Some wire -> Yojson.Safe.Util.member "final" wire<>`Null
-                 | None -> false);
-            result));
-        validate_output=(fun _ -> Ok ());
-        before_dispatch=(fun () ->
-          check bool "lifecycle registration precedes initial authority" true !active;incr checks;
-          if !permit then Ok ()
-          else Error (Exact.Not_now {detail="original semantic configuration changed"}))} in
-    let runner,sends,_=counting_runner store (ref [Answer question]) in
-    let execute ()=Exact.run ~store ~declaration_id ~package ~authorize_request ~runner original in
-    check bool "a semantic revision veto does not resolve a provider" true (Result.is_error (execute ()));
-    check int "no provider sends before execution authority" 0 !sends;
-    check bool "initial veto leaves no started marker" true
-      (require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id)=None);
-    permit:=true;
-    check bool "permitted original answers" true (answered_with question (require (execute ())));
-    let retained=require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id) in
-    let before= !checks and scopes_before= !scopes in
-    permit:=false;
-    check bool "a returned original answer survives execution authority changing" true
-      (answered_with question (require (execute ())));
-    check int "retained delivery never asks the execution-only guard" before !checks;
-    check int "retained delivery never opens an external lifecycle scope" scopes_before !scopes;
-    check bool "every inline execution scope has already exited" false !active;
-    check int "the original provider was called once" 1 !sends;
-    check bool "local observation still sees the original terminal while dispatch is forbidden" true
-      (match require (Exact.observe_retained ~store ~declaration_id ~schema original) with
-       | Exact.Retained_terminal (Retained_call (Answered _)) -> true
-       | Retained_absent | Retained_open | Retained_terminal _ -> false);
-    check bool "execution authority changes preserve original bytes" true
-      (retained=require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id)))
-
-let replacement_authority guard ~store ~declaration_id ~package request =
-  let original=require (authorize_request ~store ~declaration_id ~package request
-    |> Result.map_error (function Exact.Unowned {reason} -> reason | Undecided {detail} -> detail)) in
-  Ok {original with Exact.before_dispatch=guard}
-let reconcile_replacement ?(package=package) store authorize_request original =
-  let schema=match original.Exact.schema with Some schema -> schema | None -> schema in
-  Exact.reconcile_replaced ~store ~declaration_id ~schema ~package ~authorize_request original
-  |> Result.map_error Exact.describe_recovery_error
-let replacement_terminal = function
-  | Exact.Reconciled_terminal (Exact.Retained_not_allowed {reason=Replaced_declaration}) -> true
-  | Reconciled_terminal (Retained_call _ | Retained_unknown _
-      | Retained_not_allowed {reason=Permission_refused _} | Retained_request_id_reused)
-  | Reconciliation_pending _ -> false
-let original_wire store original =
-  require (Store.load_exact_request store ~declaration_id ~request_id:original.Exact.request_id)
-let original_proof store original =
-  let instance_id,request_id=proof_address original in
-  require (Store.load_host_result store ~instance_id ~request_id)
-let replace_wire_field name value = function
-  | `Assoc fields -> `Assoc ((name,value)::List.remove_assoc name fields)
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> fail "expected original object"
-
-let test_runner_free_replacement_ends_absent_and_survives_rollback () = with_root (fun root ->
-  let store=Store.create ~root and checks=ref 0 and scopes=ref 0 in
-  let original=request "runner-free-absent" in
-  let authority ~store ~declaration_id ~package request =
-    let base=require (replacement_authority (fun () -> incr checks;Error Exact.Declaration_replaced)
-      ~store ~declaration_id ~package request |> Result.map_error (fun _ -> "fixture authority refused")) in
-    Ok {base with Exact.with_execution=(fun run ->
-      incr scopes;
-      let result=run () in
-      check bool "real ending is readable before its lifecycle leaves" true
-        (match original_wire store original with Some wire -> Yojson.Safe.Util.member "final" wire<>`Null | None -> false);
-      result)} in
-  check bool "runner-free API retains actual typed ending" true
-    (replacement_terminal (require (reconcile_replacement store authority original)));
-  check int "both fresh authority checks ran" 2 !checks;
-  check int "one actual lifecycle scope" 1 !scopes;
-  let retained=original_wire store original in
-  check bool "same ID cannot end another immutable request" true
-    (Result.is_error (reconcile_replacement store authority (request ~message:"another input" original.request_id)));
-  check bool "identity refusal preserves the original ending" true (original_wire store original=retained);
-  check bool "rollback does not reopen the original" true
-    (replacement_terminal (require (reconcile_replacement (Store.create ~root)
-      (fun ~store:_ ~declaration_id:_ ~package:_ _ -> fail "terminal must win over newer authority") original)));
-  check bool "same original bytes remain" true (original_wire store original=retained);
-  check bool "ending fabricates no execution proof" true (original_proof store original=None))
-
-let test_runner_free_replacement_current_unavailable_and_changed_authority () =
-  List.iter (fun (name,guard,expected) -> with_root (fun root ->
-    let store=Store.create ~root in
-    let original=request name in
-    let result=require (reconcile_replacement store (replacement_authority guard) original) in
-    check bool "no ending without actual replacement authority" true
-      (result=Exact.Reconciliation_pending expected);
-    check bool "read-only pending leaves the store absent" false (Sys.file_exists root)))
-    ["runner-free-current",(fun () -> Ok ()),Exact.Declaration_current;
-     "runner-free-unavailable",(fun () -> Error (Exact.Not_now {detail="not ready"})),
-       Exact.Declaration_unavailable {detail="not ready"}];
-  List.iter (fun refusal -> with_root (fun root ->
-    let store=Store.create ~root and original=request "runner-free-permission" in
-    check bool "permission is not a replacement ending" true
-      (Result.is_error (reconcile_replacement store
-        (fun ~store:_ ~declaration_id:_ ~package:_ _ -> Error refusal) original));
-    check bool "permission refusal writes nothing" false (Sys.file_exists root)))
-    [Exact.Unowned {reason="another owner"};Exact.Undecided {detail="owner unavailable"}];
-  List.iter (fun second -> with_root (fun root ->
-    let store=Store.create ~root and checks=ref 0 in
-    let original=request "runner-free-authority-changed" in
-    let authority=replacement_authority (fun () -> incr checks;
-      if !checks=1 then Error Exact.Declaration_replaced else second) in
-    check bool "authority changing inside actual lifecycle refuses publication" true
-      (Result.is_error (reconcile_replacement store authority original));
-    check int "publication rechecked authority" 2 !checks;
-    check bool "changed authority writes no original" false (Sys.file_exists root)))
-    [Ok ();Error (Exact.Not_now {detail="replacement no longer ready"})]
-
-let test_runner_free_replacement_preserves_started_unknown_and_busy () = with_root (fun root ->
-  let store=Store.create ~root in
-  let authority=replacement_authority (fun () -> Error Exact.Declaration_replaced) in
-  let started=request "runner-free-started" in
-  require (Store.save_exact_request store ~declaration_id ~request_id:started.request_id (`Assoc [
-    "declaration_id",`String declaration_id;"request_id",`String started.request_id;
-    "digest",`String (Exact.digest started);"request",Exact.request_to_json started;
-    "attempts",`List [other_process_marker];"final",`Null]));
-  let before=original_wire store started in
-  check bool "old unproven Started is not no-send authority" true
-    (require (reconcile_replacement store authority started)=Exact.Reconciliation_pending Exact.Execution_unresolved);
-  check bool "Started is neither cut nor rewritten" true (original_wire store started=before);
-  let unknown=request "runner-free-unknown" in
-  let raised ~before_dispatch ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
-    Ok (fun ~validate:_ -> require (before_dispatch Exact.Generation);raise Exit) in
-  ignore (run_request store raised unknown);
-  let before=original_wire store unknown in
-  check bool "actual unknown terminal wins over replacement authority" true
-    (require (reconcile_replacement store authority unknown)=
-      Exact.Reconciled_terminal (Exact.Retained_unknown Exact.Raised));
-  check bool "actual unknown bytes survive" true (original_wire store unknown=before);
-  let active=request "runner-free-active" in
-  let runner ~before_dispatch ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
-    Ok (fun ~validate ->
-      require (before_dispatch Exact.Generation);
-      let before=original_wire store active in
-      let alias=Store.create ~root:(Filename.concat root ".") in
-      check bool "actual canonical Exact claim remains exclusive" true
-        (require (reconcile_replacement alias authority active)=
-          Exact.Reconciliation_pending Exact.Replacement_claim_busy);
-      check bool "busy claim writes nothing" true (original_wire store active=before);
-      let output=require (validate question) in
-      executed (Exact.Call_ended (Exact.Answered {output;slot="actual";usage=None}))) in
-  check bool "owner of the real claim can still answer" true (answered_with question (run_request store runner active)))
-
-let test_runner_free_replacement_completed_and_latest_proof_priority () = with_root (fun root ->
-  let store=Store.create ~root in
-  let ending=replacement_authority (fun () -> Error Exact.Declaration_replaced) in
-  let completed=request ~schema:consumer_schema "runner-free-completed" in
-  let runner,sends,_=counting_runner store (ref [Answer question]) in
-  ignore (consumer_run store runner completed);
-  let wire=Option.get (original_wire store completed) in
-  let proof=original_proof store completed in
-  let proof_bytes ()=let instance_id,request_id=proof_address completed in
-    In_channel.with_open_bin
-      (Filename.concat (Store.root store) (Store.host_result_path ~instance_id ~request_id)) In_channel.input_all in
-  let original_proof_bytes=proof_bytes () and permission_checks=ref 0 in
-  let lost=replace_wire_field "final" `Null (replace_wire_field "attempts" (`List [other_process_marker]) wire) in
-  require (Store.save_exact_request store ~declaration_id ~request_id:completed.request_id lost);
-  let denied ~store:_ ~declaration_id:_ ~package:_ _=
-    incr permission_checks;Error (Exact.Unowned {reason="later permission changed"}) in
-  check bool "actual completed proof recovers before newer permission" true
-    (match require (reconcile_replacement ~package:{consumer_package with exact_outputs=[]}
-      store denied completed) with
-     | Exact.Reconciled_terminal (Retained_call (Answered {output;_})) -> Exact.checked_json output=question
-     | Reconciled_terminal (Retained_call (Invalid_output _ | Input_refused _ | Output_limit_reached _)
-         | Retained_unknown _ | Retained_not_allowed _ | Retained_request_id_reused)
-     | Reconciliation_pending _ -> false);
-  (* Recovery replaces the Started marker with the completed attempt and
-     canonicalizes its bound request. Every record field must survive; object
-     member order is not part of that original identity. *)
-  let recovered=Option.get (original_wire store completed) in
-  check (testable Yojson.Safe.pp Yojson.Safe.equal) "actual completed terminal was durably recovered"
-    (require (Masc.Lane_addon_action.canonical wire))
-    (require (Masc.Lane_addon_action.canonical recovered));
-  check bool "the reconstructed record retains the actual typed completed terminal" true
-    (match require (Eio_unix.run_in_systhread (fun () -> Exact.observe_retained ~store ~declaration_id
-      ~schema:(Option.get completed.schema) completed)) with
-     | Exact.Retained_terminal (Retained_call (Answered {output;_})) -> Exact.checked_json output=question
-     | Retained_absent | Retained_open
-     | Retained_terminal (Retained_call (Invalid_output _ | Input_refused _ | Output_limit_reached _)
-         | Retained_unknown _ | Retained_not_allowed _ | Retained_request_id_reused) -> false);
-  check bool "completed proof unchanged" true (original_proof store completed=proof);
-  check string "completed proof bytes unchanged" original_proof_bytes (proof_bytes ());
-  check int "actual completed recovery does not consult newer permission" 0 !permission_checks;
-  check int "only the original fixture dispatch ran" 1 !sends;
-  let deferred=request "runner-free-deferral" in
-  let runner,_,_=counting_runner store (ref [Refused (Exact.Provider_unavailable {detail="actual deferred call"})]) in
-  ignore (run_request store runner deferred);
-  let wire=Option.get (original_wire store deferred) and proof=original_proof store deferred in
-  let later=replace_wire_field "attempts"
-    (`List (Yojson.Safe.Util.(wire |> member "attempts" |> to_list) @ [other_process_marker])) wire in
-  require (Store.save_exact_request store ~declaration_id ~request_id:deferred.request_id later);
-  check bool "a later Started cannot borrow the earlier actual proof" true
-    (require (reconcile_replacement store ending deferred)=Exact.Reconciliation_pending Exact.Execution_unresolved);
-  check bool "latest ambiguity remains exact" true (original_wire store deferred=Some later);
-  let closed_proof_pending=replace_wire_field "attempts" (`List [other_process_marker]) wire in
-  require (Store.save_exact_request store ~declaration_id ~request_id:deferred.request_id closed_proof_pending);
-  check bool "current authority does not normalize a closed refusal into an ending" true
-    (require (reconcile_replacement store (replacement_authority (fun () -> Ok ())) deferred)=
-      Exact.Reconciliation_pending Exact.Declaration_current);
-  check bool "known refusal stays byte-identical until actual replacement grant" true
-    (original_wire store deferred=Some closed_proof_pending && original_proof store deferred=proof);
-  check bool "the actual bound closed refusal can end without another call" true
-    (replacement_terminal (require (reconcile_replacement store ending deferred)));
-  check bool "earlier real refusal proof retained" true (original_proof store deferred=proof);
-  check bool "latest proof is the actual prior refusal, not a fabricated execution" true
-    (match require (Exact.read_latest_execution ~store ~declaration_id ~schema deferred) with
-     | Exact.Executed {execution={outcome=Exact.Call_refused _;_};_} -> true
-     | Not_retained | Without_proof | Executed {execution={outcome=Call_ended _;_};_} -> false))
-
-let test_runner_free_replacement_refuses_corrupt_and_orphan_proof () =
-  List.iter (fun corrupt -> with_root (fun root ->
-    let store=Store.create ~root and original=request "runner-free-bad-proof" in
-    let runner,_,_=counting_runner store (ref [Answer question]) in
-    ignore (run_request store runner original);
-    let instance_id,request_id=proof_address original in
-    if corrupt then require (Store.save_host_result store ~instance_id ~request_id (`Assoc ["bad",`Bool true]))
-    else Sys.remove (Filename.concat (Filename.concat (Filename.concat root "exact-requests")
-      (Store.digest declaration_id)) (Store.digest original.request_id ^ ".json"));
-    let before=original_wire store original and proof=original_proof store original in
-    check bool "corrupt/orphan actual proof is not an ending grant" true
-      (Result.is_error (reconcile_replacement store
-        (replacement_authority (fun () -> Error Exact.Declaration_replaced)) original));
-    check bool "original record not rewritten or recreated" true (original_wire store original=before);
-    check bool "proof bytes not replaced" true (original_proof store original=proof))) [true;false]
+    check bool "malformed stored evidence is neither absent nor an answer" true
+      (Result.is_error (Exact.run ~store ~declaration_id ~package ~runner:unused original))) variants)
 
 let test_worker_cannot_select_admission_policy () =
   let original=request "untrusted-policy" in
@@ -1847,7 +1293,7 @@ let test_unconfigured_policy_refuses_missing_lane_config_only () =
       let req = require (make_request id [ "unconfigured", `String "refuse" ]) in
       let runner, _, _ = counting_runner store (ref [ Unavailable unavailable ]) in
       let expected =
-        Exact.Final (Exact.Not_allowed { reason = Exact.Permission_refused { detail = expected_detail } })
+        Exact.Final (Exact.Not_allowed { reason = expected_detail })
       in
       check bool (id ^ " ends as not_allowed with config detail") true
         (run_request store runner req = expected);
@@ -1877,15 +1323,6 @@ let test_unconfigured_policy_refuses_missing_lane_config_only () =
       ; "wait-no-slots", Exact.No_admitted_slots
       ])
 
-let test_host_cause_codec_keeps_worker_wire () =
-  List.iter (fun cause ->
-    let retained=Exact.Retained_unknown cause in
-    let wire=Exact.retained_final_to_json retained in
-    check bool "worker receives the unchanged unknown shape" true
-      (Exact.final_to_json (Exact.delivered retained)=`Assoc ["status",`String "outcome_unknown"]);
-    check bool "worker decoder cannot accept host-only cause" true
-      (Result.is_error (Exact.final_of_json ~schema wire))) [Exact.Interrupted;Exact.Cut;Exact.Raised]
-
 let test_host_record_hard_cut_and_attempt_order ()=with_root (fun root ->
   let store=Store.create ~root in
   let original=request "strict-host-attempts" in
@@ -1896,9 +1333,8 @@ let test_host_record_hard_cut_and_attempt_order ()=with_root (fun root ->
     | `Assoc fields -> `Assoc (("attempts",`List attempts)::("final",final)::
         (fields |> List.remove_assoc "attempts" |> List.remove_assoc "final"))
     | _ -> fail "original Exact object expected" in
+  let interrupted=unknown "interrupted" and cut=unknown "cut" in
   let unknown=`Assoc ["status",`String "outcome_unknown"] in
-  let interrupted=Exact.retained_final_to_json (Exact.Retained_unknown Exact.Interrupted) in
-  let cut=Exact.retained_final_to_json (Exact.Retained_unknown Exact.Cut) in
   let raised=`Assoc ["status",`String "outcome_unknown";"cause",`String "raised";"exception",`String "original error"] in
   List.iter (fun wire -> check bool "preflight decoder accepts new host attempt shapes" true
     (Result.is_ok (Exact.check_retained_record ~store ~first:wire ~proof:None ~second:wire)))
@@ -1908,9 +1344,11 @@ let test_host_record_hard_cut_and_attempt_order ()=with_root (fun root ->
     check bool "preflight decoder rejects old or inconsistent attempt evidence" true
       (Result.is_error (Exact.check_retained_record ~store ~first:wire ~proof:None ~second:wire));
     require (Store.save_exact_request store ~declaration_id ~request_id:original.request_id wire);
-    check bool "read-only host observation refuses the same malformed record" true
-      (Result.is_error (observe store original)))
+    let unused,_,_=counting_runner store (ref []) in
+    check bool "the run refuses the same malformed record" true
+      (Result.is_error (Exact.run ~store ~declaration_id ~package ~runner:unused original)))
     [record [`Null] `Null; record [`Null] unknown; record [unknown] unknown;
+     record [other_process_marker;other_process_marker] `Null;
      record [interrupted] `Null;record [interrupted] answered;
      record [other_process_marker;cut] unknown;record [other_process_marker] unknown;
      record [`Assoc ["started",`String "not-an-incarnation"]] `Null;
@@ -2333,8 +1771,7 @@ let test_preflight_skips_a_staged_write () =
 let () =
   run "lane add-on exact requests"
     [ ( "retention"
-      , [ test_case "host cause codec preserves worker wire" `Quick test_host_cause_codec_keeps_worker_wire
-        ; test_case "host hard cut validates attempt order and cause evidence" `Quick test_host_record_hard_cut_and_attempt_order
+      , [ test_case "host hard cut validates attempt order and cause evidence" `Quick test_host_record_hard_cut_and_attempt_order
         ; test_case "a record republished during a read is read again" `Quick test_republished_record_is_read_again
         ; test_case "retained before the call and replayed after a restart" `Quick test_retained_before_the_call_and_replayed
         ; test_case "an unavailable lane sends nothing and survives a restart" `Quick
@@ -2374,14 +1811,11 @@ let () =
             test_a_retained_answer_is_checked_against_the_schema_declared_now
         ; test_case "confirmed proof recovers lost outcome publication" `Quick
             test_confirmed_proof_recovers_lost_outcome_publication
-        ; test_case "v2 proof recovers lost outcome publication" `Quick
-            test_v2_proof_recovers_lost_outcome_publication
-        ; test_case "publication recovery preserves an unproven original" `Quick
-            test_publication_recovery_preserves_unproven_original
-        ; test_case "original execution binds request schema and actual attempt" `Quick test_original_execution_is_bound_to_one_attempt
+        ; test_case "each attempt keeps its own proof" `Quick test_each_attempt_keeps_its_own_proof
         ; test_case "a proof holds no request body and is read as version 2" `Quick
             test_a_proof_holds_no_request_body_and_is_read_as_version_2
-        ; test_case "latest original evidence cannot borrow a previous attempt" `Quick test_latest_execution_never_borrows_an_earlier_proof
+        ; test_case "latest slot observations cannot borrow a previous attempt" `Quick
+            test_latest_observations_never_borrow_an_earlier_attempt
         ; test_case "proof failure leaves uncertainty without exposing an answer" `Quick test_proof_publication_failure_never_exposes_an_answer
         ; test_case "malformed proof refuses local recovery without provider replay" `Quick test_malformed_proof_refuses_publication_recovery
         ; test_case "recovery validates the complete original attempt history" `Quick test_recovery_refuses_malformed_earlier_attempt
@@ -2405,34 +1839,8 @@ let () =
             test_wide_consumer_limit_survives_proof_roundtrip
         ; test_case "request schema wire is canonical" `Quick test_request_schema_canonical_wire
         ; test_case "unknown outcome survives schema grant changes" `Quick test_unknown_is_preserved_before_schema_grant_refusal
-        ; test_case "host observes original terminal without replay or package delivery" `Quick test_observe_missing_and_original_terminal_without_another_call
-        ; test_case "started provider remains open during a read" `Quick test_observe_started_is_open_while_provider_is_running
-        ; test_case "exception and denial audit preserve the original terminal" `Quick test_observe_exception_and_later_denial_preserves_original
-        ; test_case "interrupted started marker and denial audit remain valid" `Quick test_observe_interrupted_attempt_with_later_denial
-        ; test_case "strict original identity attempt and schema validation" `Quick test_observe_rejects_malformed_identity_attempts_and_schema
-        ; test_case "trusted Background reaches the runner" `Quick
-            (test_host_admission_class_is_forwarded Agent_core.Llm_provider.Admission_class.Background)
-        ; test_case "trusted Standard reaches the runner" `Quick
-            (test_host_admission_class_is_forwarded Agent_core.Llm_provider.Admission_class.Standard)
-        ; test_case "retained delivery rechecks authority without replacing original" `Quick test_retained_delivery_rechecks_host_authority
-        ; test_case "host refusal prevents a new admission and dispatch" `Quick test_authority_refusal_does_not_start_a_request
-        ; test_case "an unowned request ends as not_allowed" `Quick test_an_unowned_request_ends_as_not_allowed
-        ; test_case "an unowned retained answer is refused and kept" `Quick test_an_unowned_retained_answer_is_refused_and_kept
-        ; test_case "execution authority does not gate retained local delivery" `Quick test_execution_guard_is_not_retained_delivery_authority
-        ; test_case "a replaced declaration ends a request that never ran" `Quick
-            test_a_replaced_declaration_ends_a_request_that_never_ran
-        ; test_case "a replaced declaration ends a deferred request" `Quick
-            test_a_replaced_declaration_ends_a_deferred_request
-        ; test_case "runner-free replacement ends absent original and survives rollback" `Quick
-            test_runner_free_replacement_ends_absent_and_survives_rollback
-        ; test_case "runner-free replacement preserves current and changed authority" `Quick
-            test_runner_free_replacement_current_unavailable_and_changed_authority
-        ; test_case "runner-free replacement preserves Started Unknown and actual busy claim" `Quick
-            test_runner_free_replacement_preserves_started_unknown_and_busy
-        ; test_case "runner-free replacement honors actual completed and latest proof" `Quick
-            test_runner_free_replacement_completed_and_latest_proof_priority
-        ; test_case "runner-free replacement refuses corrupt and orphan proof" `Quick
-            test_runner_free_replacement_refuses_corrupt_and_orphan_proof
+        ; test_case "a malformed record is never replayed or run again" `Quick
+            test_a_malformed_record_is_never_replayed_or_run_again
         ; test_case "worker wire cannot select admission policy" `Quick test_worker_cannot_select_admission_policy
         ; test_case "unconfigured policy refuses missing lane config only" `Quick
             test_unconfigured_policy_refuses_missing_lane_config_only ] )

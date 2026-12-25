@@ -240,6 +240,26 @@ base64, computes SHA-256, and writes a content-addressed blob. No URI is fetched
 to obtain an artifact. Existing URI references are references, not evidence that
 MASC has read or retained their destination bytes.
 
+The blob stays while a stored record leads to it, directly or through another
+stored JSON blob. Once no record does, a later server start deletes it. MASC
+removes the records of an instance once a newer instance of the same
+installation has replaced it, so an ordinary artifact is gone about two server
+starts after it was sent.
+
+Add `"preserve": true` to an artifact that has to stay longer, such as an
+exported log:
+
+```json
+{"id": "log", "mime_type": "application/x-ndjson", "data_base64": "e30K", "preserve": true}
+```
+
+MASC then writes a record that names the blob below
+`.masc/lane-addons/preserved/` and deletes neither of the two. To let go of the
+bytes, delete that record: the next server start deletes the blob unless another
+record leads to it. Leave the mark out for bytes that every observation sends
+anew, such as frames. A host that does not know the mark refuses the whole
+packet, so update the host before the package.
+
 The `artifacts` member is optional when there are no bytes to publish. Producing
 evidence does not require an `act` contribution.
 

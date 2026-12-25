@@ -24,5 +24,7 @@ only through an existing authorized execution tool if that helps your task.
 
 Capture sequence counts delivered screen captures, not emulated frames or turns.
 The guest counter is a uint16 count modulo 65536. Evidence applies to its exact
-machine incarnation. A replacement worker starts a new machine; previous
-artifacts remain historical evidence rather than its current state.
+machine incarnation. A replacement worker starts a new machine. An artifact of
+the previous one says nothing about its current state, and it goes after the
+records of the previous worker are removed. Keep what you need later with
+`masc_lane_evidence`.

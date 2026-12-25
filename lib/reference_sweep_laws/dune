@@ -1,0 +1,8 @@
+;; Pure Rocq-extracted rule for what a sweep may delete from a store of files
+;; named by their digest (proofs/reference_sweep/ReferenceSweepLaws.v).
+(include_subdirs no)
+
+(library
+ (name masc_reference_sweep_laws)
+ (public_name masc.reference_sweep_laws)
+ (wrapped false))

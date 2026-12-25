@@ -256,7 +256,7 @@ cycle():
 - 목록에서 이번 cycle 에 시작한 id 를 빼므로, 돌고 있는 요청은 목록에 나오지 않는다. 그러니 전달한 id 가 목록에 나오면 worker 가 약속을 어긴 것이다. 지금처럼 멈춘다.
 - 이 빼기는 worker 목록 약속을 바꾼다(`addons/exact_worker.py` 486~503행). 그래서 `exact_protocol` 을 올린다. 서버가 싣는 package 는 같은 판에서 같이 오른다.
   - 빼지 않으면 다시 읽을 때마다 돌고 있는 요청의 본문까지 worker 연결 하나로 다시 받는다. Librarian 요청 62개면 한 번에 수십 MB 다.
-- 같이 도는 요청 수는 목록이 정한다. 목록의 요청은 host 원본이 있어야 실행된다(`Lane_addon_exact.execution_authority`). 원본이 없는 요청은 `Not_allowed` 로 끝난다.
+- 같이 도는 요청 수는 목록이 정한다. 목록의 요청은 package 선언이 그 output 과 요청 schema 를 허락하면 실행된다. 허락하지 않은 요청은 `Not_allowed` 로 끝난다.
 - Librarian 은 Keeper·종류마다 끝나지 않은 원본을 하나만 둔다(`keeper_librarian_durable_execution.ml` 596행·696~707행, `keeper_librarian_admission_owner.ml` 621~625행). 그래서 같이 도는 요청은 Keeper 수의 두 배를 넘지 않는다. 운영 Keeper 31명이면 62개다.
 - 요청 본문은 하나에 4 MiB(`max_reply_bytes`)를 넘지 않는다. 62개면 248 MiB 다.
 - provider 에 나가는 요청 수는 §3.1·§3.2 의 자리가 묶는다.

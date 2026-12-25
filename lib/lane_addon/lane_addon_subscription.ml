@@ -134,14 +134,15 @@ let write path bytes =
   Fs_compat.mkdir_p (Filename.dirname path);
   Fs_compat.save_file_atomic_strict path bytes
 let key s = Store.digest (Yojson.Safe.to_string (identity_json s))
-let cursor_path config s = Filename.concat (Filename.concat (root config) "subscriptions") (key s ^ ".json")
+let cursors_directory = "subscriptions"
+let cursor_path config s = Filename.concat (Filename.concat (root config) cursors_directory) (key s ^ ".json")
 let is_cursor_filename name =
   Filename.check_suffix name ".json"
   &&
   let stem = Filename.chop_suffix name ".json" in
   String_util.is_lowercase_sha256_hex stem
 let prune_unreferenced_cursors config rows =
-  let sub_dir = Filename.concat (root config) "subscriptions" in
+  let sub_dir = Filename.concat (root config) cursors_directory in
   match Unix.lstat sub_dir with
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
   | exception Unix.Unix_error (err, fn, _) ->

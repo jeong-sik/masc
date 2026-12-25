@@ -46,13 +46,12 @@ let export_current ~reserved (reading : Lane_addon_instance.live_reading) (expor
   List.exists same (Lane_addon_tool_export.isolate ~reserved (reading_exports reading)).exports
   || List.exists same (browser_reading_exports reading)
 (* A held export that is no longer live names its own incarnation's state when
-   that incarnation is still visible; [ended] is the text when it is not. *)
-let installation_ended = "Add-on tool installation is no longer available"
-let ended_export ~ended (reading : Lane_addon_instance.live_reading) (export : tool_export) =
+   that incarnation is still visible. *)
+let ended_export (reading : Lane_addon_instance.live_reading) (export : tool_export) =
   match List.find_opt (fun (unready : Lane_addon_unready.t) ->
     String.equal unready.instance_id export.instance_id) reading.Lane_addon_instance.unready with
   | Some unready -> Unavailable (Lane_addon_unready.message unready)
-  | None -> Unavailable ended
+  | None -> Unavailable "Add-on tool installation is no longer available"
 
 type export_snapshot = {
   exports : tool_export list;

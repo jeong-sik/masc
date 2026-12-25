@@ -232,13 +232,19 @@ let take_page ~measure ~max_bytes ~empty_body items =
   in
   take [] None 0 items
 
+(* Retains the bytes that an answer names by their digest. The worker keeps that
+   digest in its own state, which the sweep of a server start does not read, so
+   the store gets a record of it before the answer goes out. *)
+let retain ~label store bytes =
+  Systhread_host.run ~label (fun () ->
+    let* reference = Lane_addon_store.write_blob store bytes in
+    let* () = Lane_addon_store.preserve store reference in
+    Ok reference)
+
 (* Retains the page's records, then answers it. *)
 let answer_page ?head ~store ~source_id ~start { records; passed; complete } =
   let next_cursor = match passed with Some cursor -> Some cursor | None -> start_cursor start in
-  match
-    Systhread_host.run ~label:"addon-records-write" (fun () ->
-      Lane_addon_store.write_blob store (Yojson.Safe.to_string (`List records)))
-  with
+  match retain ~label:"addon-records-write" store (Yojson.Safe.to_string (`List records)) with
   | Error detail -> Unavailable ("the page could not be retained: " ^ detail)
   | Ok { Lane_addon_types.sha256 = None; _ } -> Unavailable "the retained page has no digest"
   | Ok { Lane_addon_types.sha256 = Some sha256; _ } ->
@@ -785,7 +791,7 @@ let read_file ~base_path ~store ~grants ~source_id ~commit ~path =
                | Ok true | Error _ -> unreadable detail)
             | Error (Repo_git.Output_too_large _) -> Not_allowed ("path " ^ path ^ " is too large to read")
             | Ok bytes ->
-              (match Systhread_host.run ~label:"addon-records-blob-write" (fun () -> Lane_addon_store.write_blob store bytes) with
+              (match retain ~label:"addon-records-blob-write" store bytes with
                | Error detail -> Unavailable ("the file could not be retained: " ^ detail)
                | Ok { Lane_addon_types.sha256 = None; _ } -> Unavailable "the retained file has no digest"
                | Ok { Lane_addon_types.sha256 = Some sha256; _ } ->

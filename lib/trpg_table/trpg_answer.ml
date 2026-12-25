@@ -10,7 +10,7 @@ type response = Chose of string list | Wrote of string | Skipped
 type answered = { responses : response list; responder : Trpg_event.responder; at : float }
 
 (* Where the host says more of a status. It sends one of these at most. *)
-let explained = [ "detail"; "kind"; "reason"; "cause" ]
+let explained = [ "detail"; "kind"; "reason" ]
 let get fields key = Option.value (List.assoc_opt key fields) ~default:`Null
 
 let words_of fields =

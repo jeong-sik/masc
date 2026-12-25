@@ -101,8 +101,9 @@ val schema_for_request : output:Lane_addon_types.exact_output -> request -> (Yoj
 (** Check the exact output name and its request-schema grant, then return the
     provider requirement. Does not resolve a route or call a provider. *)
 val validate_answer : output:Lane_addon_types.exact_output -> request -> Yojson.Safe.t -> (checked, string) result
-(** Recheck authority and the package baseline, plus the same partial shape
-    check for new and retained results. The request cannot weaken the baseline. *)
+(** Recheck the request-schema grant and the package baseline, plus the same
+    partial shape check for new and retained results. The request cannot
+    weaken the baseline. *)
 
 type input_refusal =
   | Input_capacity
@@ -131,53 +132,20 @@ type call_final =
           rejection. This final never permits replay of the original request;
           any smaller successor is a separate consumer-owned decision. *)
 
-type not_allowed_reason =
-  | Permission_refused of { detail : string }
-      (** An ordinary host permission or ownership refusal. Its text is not
-          execution or declaration-replacement evidence. *)
-  | Replaced_declaration
-      (** The host ended the original before execution under a confirmed
-          replacement declaration. This reason survives storage and delivery;
-          a later declaration change cannot reinterpret it. *)
-
-val not_allowed_reason_detail : not_allowed_reason -> string
-(** Text for display only. Consumers select behavior on the typed reason. *)
-
 (** What a package receives. Each one ends the request. *)
 type final =
   | Call_final of call_final
   | Outcome_unknown
       (** A call may have been sent and no outcome was retained. *)
-  | Not_allowed of { reason : not_allowed_reason }
-      (** The effective package does not permit this output, the host has no
-          original for the request, or the declaration the request was
-          captured for was replaced while the request had no result and no
-          call under way. A newly refused
-          request retains this final result, even after the selection changes.
-          A refusal to deliver an already retained answer leaves that original
-          answer intact; it can be delivered when the output is selected again. *)
+  | Not_allowed of { reason : string }
+      (** The effective package does not permit this output or its request
+          schema, or a request that asked for [Refuse_when_unconfigured] has
+          no lane to run on. A newly refused request retains this final
+          result, even after the selection changes. A refusal to deliver an
+          already retained answer leaves that original answer intact; it can
+          be delivered when the output is selected again. [reason] is text for
+          a person. *)
   | Request_id_reused
-
-(** Why a started call has no retained outcome. Only host code sees this;
-    workers continue receiving [Outcome_unknown] without a cause. *)
-type unknown_cause = Interrupted | Cut | Raised
-(** [Interrupted] means another server incarnation left the started marker;
-    [Cut] means this process no longer runs its own started attempt; [Raised]
-    means the call raised after its started marker. Same-process recovery during graceful shutdown is
-    still [Cut]. A completed original proof takes priority over either marker
-    cause. The incarnation is a process-wide, memory-only random 128-bit value. *)
-
-type retained_final =
-  | Retained_call of call_final
-  | Retained_unknown of unknown_cause
-  | Retained_not_allowed of { reason : not_allowed_reason }
-  | Retained_request_id_reused
-
-val delivered : retained_final -> final
-(** Remove host-only cause evidence for worker delivery. *)
-val retained_final_to_json : retained_final -> Yojson.Safe.t
-(** Host evidence. An unknown outcome names its cause, one of [interrupted],
-    [cut], [raised]. *)
 
 (** Why the add-on lane could not take a call. Nothing was sent. *)
 type lane_unavailable =
@@ -255,46 +223,16 @@ type call = validate:(Yojson.Safe.t -> (checked, string) result) -> execution_re
     declared schema. Raising other than [Eio.Cancel.Cancelled] while a
     generation request may be in flight is recorded as [Outcome_unknown]. *)
 
-type dispatch_veto =
-  | Not_now of { detail : string }
-      (** The authority cannot be confirmed now: the declaration is off or
-          unreadable, no worker is attached for it yet, or the owner's own
-          check failed. Read where a run would start an execution, nothing
-          is written and the request stays listed. *)
-  | Declaration_replaced
-      (** The declaration the request was captured for has been replaced. A
-          complete fresh reading names exactly one enabled declaration of the
-          request's installation and package, exactly one live worker is
-          attached for the revision that declaration has now, and that
-          revision is not the request's. Read where a run would start an
-          execution, the request ends as [Not_allowed], and it stays ended
-          when the declaration is put back. *)
-
-val dispatch_veto_detail : dispatch_veto -> string
-(** The veto as text, for a log line or a caller that only stops. *)
-
-type dispatch_guard = unit -> (unit, dispatch_veto) result
-(** Fresh execution authority, checked before each actual provider/measurement
-    dispatch. A veto stops the walk; it never invalidates an answer already
-    returned by a provider. Not used for local retained terminal observation.
-    {!run} reads which veto it is only where it would start an execution: the
-    request has no result and no open attempt. [Declaration_replaced] there
-    ends the request as [Not_allowed {reason=Replaced_declaration}] and
-    [Not_now] leaves it listed. Inside a
-    walk either veto only stops the walk; the stopped attempt stays deferred
-    and the next run reads the veto at its start. *)
-
 type dispatch = Measurement | Generation
 (** What a call is about to send. [Measurement] is a token-count request: it
     returns no answer, so it leaves no started attempt. [Generation] is the
     request whose answer ends the call, over HTTP or through an official
     client. An official client's own admission, its account authorization and
-    subscription probe, runs after this guard, so a client cut off there
-    leaves a started attempt. *)
+    subscription probe, runs after [before_dispatch], so a client cut off
+    there leaves a started attempt. *)
 
 type runner = before_dispatch:(dispatch -> (unit, string) result) ->
   after_failed_call:(string -> unit) ->
-  admission_class:Agent_core.Llm_provider.Admission_class.t ->
   lane_key:string -> schema:Yojson.Safe.t ->
   size_refused:Keeper_exact_walk_receipt.http_slot list -> request -> (call, lane_unavailable) result
 (** Resolves the add-on lane [lane_key] for the permitted provider [schema]
@@ -304,62 +242,18 @@ type runner = before_dispatch:(dispatch -> (unit, string) result) ->
     as {!run} read them from the request's retained proofs; the runner sends
     such a slot this request again only when no slot is held
     (RFC-exact-request-skips-a-slot-that-refused-its-input 3.2).
-    [admission_class] comes only from the
-    trusted host authority for this original request and is retained by the
-    returned call, never selected by worker data. It governs the HTTP Exact
-    flow, not an official client's separate process admission.
     It sends nothing and does not call [before_dispatch]; the returned [call]
     does both. The call must invoke the supplied [before_dispatch] after any
     provider admission wait, before every measurement, generation or
     official-client dispatch, naming which one it is. {!run} writes the
-    started marker inside a [Generation] guard, unless it is written already,
-    and then checks the authority. A guard error stops candidate progression;
-    it is not a provider/input refusal. A guard is never called to rejudge an
-    already returned provider result.
+    started marker inside a [Generation] one, unless it is written already.
+    An error of [before_dispatch] stops candidate progression; it is not a
+    provider/input refusal.
     The call must invoke [after_failed_call] with what the slot said when a
     slot failed and it goes on to another, before it waits for that one: it has
     no request in flight then, and {!run} takes the started marker back. If the
-    run is cut later, {!run} logs what the failed slots said, because the
-    request's record names none of them. *)
-
-type output_validator = Yojson.Safe.t -> (unit, string) result
-type execution_scope = (unit -> (attempt, string) result) -> (attempt, string) result
-(** Inline host lifecycle scope covering fresh initial authority, admission,
-    started intent, actual provider walk and proof/final publication. New
-    execution only; retained terminals never register another effect scope. *)
-type request_authorization = {
-  admission_class : Agent_core.Llm_provider.Admission_class.t;
-  validate_output : output_validator;
-  before_dispatch : dispatch_guard;
-  with_execution : execution_scope;
-}
-(** Why the host consumer grants no authority for a request. *)
-type authority_refusal =
-  | Unowned of { reason : string }
-      (** The host has no original request with this ID, so none can grant
-          it later. The request ends as [Not_allowed]. *)
-  | Undecided of { detail : string }
-      (** The owner cannot decide now: its record could not be read, or it
-          does not match the request. Nothing is written under the ID, which
-          its original may still own, and the request stays listed. *)
-type execution_authority =
-  store:Lane_addon_store.t -> declaration_id:string -> package:Lane_addon_types.package ->
-  request -> (request_authorization, authority_refusal) result
-(** Trusted host binding to an original consumer's pure domain validator and
-    execution admission policy. Resolution may read host-owned state; the
-    returned validator must perform no effects. All fields belong to the same
-    verified original request. Worker package/lane names are not policy grants.
-    A worker cannot supply this port or disable it through Hooks.
-    Either refusal refuses both dispatch and delivery without replacing the
-    original result. Authority is resolved again on every [run], including
-    replay; delivering a retained result never invokes the runner. The
-    authorization is not serialized into the worker request or a durable
-    admission-class audit.
-    [before_dispatch] is execution-only: an initial refusal occurs before the
-    started marker, later guard vetoes stop the actual walk. An initial
-    [Declaration_replaced] ends the request as
-    [Not_allowed {reason=Replaced_declaration}]. Retained terminal
-    replay uses only original validation and never invokes this guard. *)
+    run ends without a proof, {!run} logs what the failed slots said, because
+    the request's record names none of them. *)
 
 module Retained_key : sig
   type t = private { declaration_id : string; request_id : string; digest : string }
@@ -395,32 +289,6 @@ val check_retained_record : store:Lane_addon_store.t -> first:Yojson.Safe.t ->
     proof n, so a link read between two reads of a live record matches the
     second one. Reads nothing and writes nothing. *)
 
-type retained_observation = Retained_absent | Retained_open | Retained_terminal of retained_final
-
-type original_execution =
-  | No_completed_original
-  | Completed_original of execution_result
-
-val read_original_execution : store:Lane_addon_store.t -> declaration_id:string ->
-  schema:Yojson.Safe.t -> attempt_ordinal:int -> request ->
-  (original_execution, string) result
-(** Read the original host call evidence under the caller's original Store,
-    request, schema and one-based attempt identity. Missing proof remains
-    unproven; malformed, conflicting and unreadable evidence returns [Error].
-    Package-only answers use the declared value schema; consumer-schema
-    answers use the same partial shape guard as {!validate_answer}. The
-    proof names the original request by its [request_id] and [digest] and
-    keeps the canonical schema; it holds no request body. A proof of another
-    version returns [Error] before its receipt, schema or outcome is
-    decoded. This
-    read does not establish full consumer-dialect compliance or replace the
-    fresh package baseline and consumer authority checks before delivery.
-    A complete proof may precede final publication. This read never claims,
-    writes, resolves a route, delivers to a worker or calls a provider. It grants
-    no Memory, queue-consumption or new execution authority. Proof identity
-    includes the original Store root; moving the workspace directory makes
-    that proof a conflicting identity and returns [Error]. Offload the whole
-    blocking scope to a system thread. *)
 type latest_execution =
   | Not_retained  (** The host holds no record of the request. *)
   | Without_proof
@@ -448,122 +316,43 @@ val read_latest_slot_observations : store:Lane_addon_store.t -> declaration_id:s
 val proof_directory : declaration_id:string -> string
 (** The Store directory below {!Lane_addon_store.root} that holds the original
     execution link of every request [declaration_id] ran. *)
-val observe_retained : store:Lane_addon_store.t -> declaration_id:string ->
-  schema:Yojson.Safe.t -> request -> (retained_observation, string) result
-(** Read only the original host Exact record under the caller's workspace
-    authority. Strictly check the complete canonical envelope, declaration and
-    request ID, original request/digest, attempt outcomes and terminal against
-    the caller's original schema, using the package value contract or original
-    consumer partial shape contract as in {!read_original_execution}.
-    Missing/malformed/conflicting records remain
-    distinct. A started attempt without a final is [Retained_open], since this
-    read cannot determine whether its provider is still running. It does not
-    claim, write, resolve a route, call a provider or synthesize Outcome_unknown.
-
-    This is an observation for the trusted original consumer, including while
-    the worker is Off. It grants no package/worker delivery, new execution or
-    domain write authority. That consumer first restores its immutable capture
-    and acknowledged ancestry, supplies the original request/schema, validates
-    the full domain answer and rechecks authority before its separate effects.
-    Run the complete blocking read/validation scope on a system thread in Eio. *)
-
-type recovery_error =
-  | Recovery_unavailable of string
-      (** The record could not be read at all. A later attempt may find it. *)
-  | Recovery_invalid of string
-      (** A record exists but is not a trustworthy original: it fails decoding,
-          schema or domain validation, or its proof does not belong to it.
-          Retrying cannot repair that, so the caller must refuse rather than
-          wait for a record that will never become valid. *)
-
-val describe_recovery_error : recovery_error -> string
-
-val recover_retained : store:Lane_addon_store.t -> declaration_id:string ->
-  schema:Yojson.Safe.t -> request -> (retained_observation, recovery_error) result
-(** Restore a lost terminal publication from the latest started attempt's
-    confirmed original host execution proof. The caller holds the workspace
-    process lease. This operation claims the original request, rereads and
-    validates its complete record and sparse proofs, checks the original
-    schema, publishes only a proven [Call_ended] result and rereads it before
-    returning. No runner, route, worker RPC or provider is invoked.
-
-    An active claim is observed without writing. Missing proof and a proven
-    provider refusal remain open without changing the started marker or
-    synthesizing an unknown outcome. An absent record with an orphaned proof
-    is an error. This grants no new execution, Memory write or source ACK;
-    the immutable original consumer still validates its answer and authority.
-    In Eio, protect the complete system-thread call from cancellation so
-    publication and confirmation finish before returning its observation. *)
-
-type replacement_pending =
-  | Replacement_claim_busy
-  | Declaration_current
-  | Declaration_unavailable of { detail : string }
-  | Execution_unresolved
-type replacement_reconciliation =
-  | Reconciled_terminal of retained_final
-  | Reconciliation_pending of replacement_pending
-val reconcile_replaced : store:Lane_addon_store.t -> declaration_id:string ->
-  schema:Yojson.Safe.t -> package:Lane_addon_types.package ->
-  authorize_request:execution_authority -> request ->
-  (replacement_reconciliation, recovery_error) result
-(** End only an original whose actual trusted initial guard confirms
-    [Declaration_replaced]. This has no runner, worker or provider port. Try the
-    same canonical claim as [run]; busy is not exclusion. Strictly recover the
-    original and its bound proofs first, preserving every actual terminal and
-    completed call. An unresolved started generation is never a no-send grant.
-    Only an absent original or a record containing closed deferrals can acquire
-    the existing typed [Replaced_declaration] ending. Permission failures never
-    synthesize an ending. Same/not-ready authority leaves it pending.
-    Publication enters the original's real execution lifetime, rechecks its
-    authority, and strictly reads back the saved record and proofs before
-    returning the terminal. A changed authority during publication is an error,
-    with no permission to submit or declare the original unexecuted. Caller
-    holds the workspace lease and domain owner; blocking store work is joined
-    through the existing offload boundary. *)
 
 val run :
   store:Lane_addon_store.t ->
   declaration_id:string ->
   package:Lane_addon_types.package ->
   runner:runner ->
-  authorize_request:execution_authority ->
   request ->
   (attempt, string) result
 (** Request-schema permission is checked before dispatch and delivery without
     replacing an already retained final. A retained [Answered] is checked against
     the current package baseline and the original request's partial required
-    shape and trusted consumer semantics before delivery. The same pure checks
-    are supplied inside the original HTTP/CLI candidate walk before acceptance.
-    One that no longer matches is delivered as
-    [Invalid_output] and the provider is not called again.
+    shape before delivery. The same pure checks are supplied inside the
+    original HTTP/CLI candidate walk before acceptance. One that no longer
+    matches is delivered as [Invalid_output] and the provider is not called
+    again.
 
     Request identity is checked before output selection. A refused output
     cannot reuse a retained id with another body. New refusals are retained;
     refusing delivery of an existing final records the refusal without
-    replacing the original final. An [Unowned] authority refusal is one of
-    these refusals: the worker receives [Not_allowed] and the request leaves
-    its listing. A started attempt without an outcome or
+    replacing the original final. A started attempt without an outcome or
     confirmed execution proof is retained as [Outcome_unknown] before selection is checked, so disabling an
     output cannot erase that uncertainty. Cancellation is checked after the
     request is retained and before the call is entered, and again after the
     started marker is written and before the generation request is sent.
 
-    [Error] when [declaration_id] cannot own an add-on lane, when the
-    record cannot be read or written, when the authority is
-    [Undecided], or when the guard answers [Not_now] where the run would
-    start an execution. Nothing is delivered then. A returned
+    [Error] when [declaration_id] cannot own an add-on lane or when the
+    record cannot be read or written. Nothing is delivered then. A returned
     call's original host proof is saved and strictly confirmed before outcome
     publication. Confirmed proof plus its original started marker permits
     publication-only recovery without resolving or invoking a runner. Missing
     proof keeps [Outcome_unknown]; invalid or unreadable proof refuses recovery.
-    A call cancelled after a generation guard wrote the marker leaves its
+    A call cancelled after a generation dispatch wrote the marker leaves its
     attempt started, even when the request was not sent yet. A call cancelled
     while no marker is on the record, before its first dispatch or once a slot
     failed, leaves the request retained with no started attempt, and the next
-    run reads the guard for it again: the request is tried from its first slot,
-    or ended when its declaration was replaced. A call that ends with no marker
-    on the record writes one before its proof. A marker save that reports a
+    run tries it again from its first slot. A call that ends with no marker on
+    the record writes one before its proof. A marker save that reports a
     failure stops the call before its dispatch and is an [Error]. A marker that
     cannot be taken back stays, and the call goes on. An exception
     from the runner's resolution step propagates; nothing was sent and no

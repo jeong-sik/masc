@@ -1,12 +1,9 @@
 open Lane_addon_types
-module Lifecycle = Lane_addon_lifecycle
 open Result.Syntax
 
 type browser_service = {instance_id:string;owner:Lane_addon_tool_export.owner;
   installation:Lane_addon_tool_request_owner.installation;backend:Browser_lane.Backend.t;
   caller_opened:bool}
-type browser_service_status = Browser_ready of browser_service
-  | Browser_refresh_needed of browser_service | Browser_unavailable | Browser_retired
 
 (* An enabled browser declaration that stands for no installation, with what
    the last configuration pass recorded against it. *)
@@ -233,41 +230,3 @@ let read_browser_document m ~access ~visibility ~shared_storage ~installation_id
     | Browser_narrower_than_consumer when shared_storage -> Error Lane_addon_visibility.storage_input_error
     | Browser_narrower_than_consumer ->
         Error "the attached browser Add-on is visible to fewer readers than this installation's output, so its document is not read")
-let browser_service_status ~config ~access ~instance_id = Eio_context.run_on_owner_domain (fun () ->
-  let root = Lane_addon_instance.store_directory config in
-  match Hashtbl.find_opt Lane_addon_instance.managers root with
-  | None -> Browser_unavailable
-  | Some m -> match Hashtbl.find_opt m.Lane_addon_instance.entries instance_id with
-    | Some e when Lane_addon_visibility.can_read access e.Lane_addon_instance.visibility ->
-        if e.Lane_addon_instance.stopping then Browser_retired else
-        (match Lane_addon_instance.phase_of e with
-         | Detaching|Detached -> Browser_retired
-         | Failed _ ->
-             (match e.Lane_addon_instance.connection with
-              | Some connection when e.Lane_addon_instance.started ->
-                  (match browser_service_of e connection with
-                   | Some service -> Browser_refresh_needed service
-                   | None -> Browser_unavailable)
-              | None|Some _ -> Browser_unavailable)
-         | Attached|Observing ->
-             if not e.Lane_addon_instance.started then Browser_unavailable else
-             match e.Lane_addon_instance.connection with
-             | Some connection ->
-                 (match browser_service_of e connection with
-                  | Some service -> Browser_ready service
-                  | None -> Browser_unavailable)
-             | None -> Browser_unavailable)
-    | Some _ -> Browser_unavailable
-    | None ->
-        (match Lane_addon_inventory.read_retained_binding m ~instance_id with
-         | Error _ -> Browser_unavailable
-         | Ok reading ->
-             let named binding=Lane_addon_json.text binding.Lane_addon_retained_binding.binding_fields "instance_id"=Ok instance_id in
-             if List.exists (fun fault -> fault.Lane_addon_retained_binding.fault_instance=Some instance_id) reading.Lane_addon_retained_binding.faults
-             then Browser_unavailable else
-             match List.filter named reading.Lane_addon_retained_binding.readable with
-             | [binding] when Lane_addon_visibility.can_read access binding.Lane_addon_retained_binding.read_visibility ->
-                 (match Lane_addon_retained_binding.lifecycle_of_fields binding.Lane_addon_retained_binding.binding_fields with
-                  | Ok (Lifecycle.Detached _|Detaching _) -> Browser_retired
-                  | Ok (Attached|Observing|Failed _) | Error _ -> Browser_unavailable)
-             | []|[_]|(_::_::_) -> Browser_unavailable))

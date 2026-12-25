@@ -197,8 +197,7 @@ let look_at ~registry ~base_path ~call ~slot_endings ~observe_slots intent =
            (Exact.final_to_json final))))
     | Exact.Not_allowed {reason} ->
       Ok (Laws.Lost (A.Execution_rejected
-        (receipted ~slot:None ~code:"candle_appraisal_not_allowed"
-           (Exact.not_allowed_reason_detail reason)
+        (receipted ~slot:None ~code:"candle_appraisal_not_allowed" reason
            (Exact.final_to_json final))))
     | Exact.Request_id_reused ->
       Ok (Laws.Lost (A.Execution_rejected

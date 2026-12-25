@@ -689,11 +689,9 @@ let test_lane_addon_tool_request_owners () = with_lane_store (fun base root ->
     (P.fresh_state_step (List.hd refusals)))
 
 
-(* The check runs beside a live server, which settles an original by moving
-   its record and then its body. A record read just before that move, whose
-   body the check then finds gone, is absent. A body lost under a record that
-   stays is still refused. *)
-let test_a_record_settled_while_it_is_checked_is_absent () = with_lane_store (fun base root ->
+(* A record read just before it is removed, whose body the check then finds
+   gone, is absent. A body lost under a record that stays is still refused. *)
+let test_a_record_removed_while_it_is_checked_is_absent () = with_lane_store (fun base root ->
   let path id = grouped root Lane_addon_store.tool_request_owners_directory ~group:"scope" ~id in
   let body_of request =
     let bytes = Yojson.Safe.to_string request in
@@ -703,18 +701,18 @@ let test_a_record_settled_while_it_is_checked_is_absent () = with_lane_store (fu
     write body bytes;
     request_digest, body in
   let owner = tool_request_owner ~scope:"scope" ~schema:"lane.addon.tool-request-owner.v4" in
-  let settled_digest, settled_body = body_of (`Assoc ["query", `String "settled rows"]) in
+  let removed_digest, removed_body = body_of (`Assoc ["query", `String "removed rows"]) in
   let kept_digest, kept_body = body_of (`Assoc ["query", `String "kept rows"]) in
-  put (path "settled") (owner ~request_id:"settled" ~request_digest:settled_digest);
+  put (path "removed") (owner ~request_id:"removed" ~request_digest:removed_digest);
   put (path "kept") (owner ~request_id:"kept" ~request_digest:kept_digest);
   let after_read read =
-    if String.equal read (path "settled") then (Sys.remove read; Sys.remove settled_body)
+    if String.equal read (path "removed") then (Sys.remove read; Sys.remove removed_body)
     else if String.equal read (path "kept") then Sys.remove kept_body in
   match P.For_testing.scan ~after_read P.Store.Tool_request_owners ~base_path:base with
   | Error detail -> fail detail
   | Ok report ->
     check int "only the record that stayed is read" 1 report.P.rows;
-    check (list string) "the record whose body went under it is refused, the settled one is not"
+    check (list string) "the record whose body went under it is refused, the removed one is not"
       [path "kept"] (List.map (fun (refusal : P.refusal) -> refusal.path) report.P.refusals))
 
 let test_body_reuse_observes_current_bytes () =
@@ -725,7 +723,12 @@ let test_body_reuse_observes_current_bytes () =
   let reader=Reader.create ~read_body:(fun ~scope:read_scope ~request_digest:read_digest ->
     incr reads;
     if read_scope=scope && read_digest=request_digest then !current else Ok None) in
-  let request ()=Reader.request reader ~scope ~request_digest in
+  let request_of scope=
+    Reader.read reader ~directory_name:(Lane_addon_store.digest scope)
+      ~file_name:(Lane_addon_store.digest "original" ^ ".json")
+      (tool_request_owner ~scope ~request_id:"original" ~schema:"lane.addon.tool-request-owner.v4" ~request_digest)
+    |> Result.map (fun (original:Lane_addon_tool_request_owner.retained) -> original.request) in
+  let request ()=request_of scope in
   let first=Result.get_ok (request ()) in
   (* A fresh string containing identical bytes can reuse the checked JSON,
      but must still go through the current read port. *)
@@ -741,7 +744,7 @@ let test_body_reuse_observes_current_bytes () =
   current:=Ok (Some owner_request_bytes);
   check bool "a recovered body is checked again" true (Result.is_ok (request ()));
   check bool "another scope cannot borrow the checked body" true
-    (Result.is_error (Reader.request reader ~scope:"other" ~request_digest))
+    (Result.is_error (request_of "other"))
 
 let test_body_changed_between_records_is_refused () =
   List.iter (fun remove -> with_lane_store (fun base root ->
@@ -764,66 +767,6 @@ let test_body_changed_between_records_is_refused () =
       check int "both remaining records are checked" 2 report.P.rows;
       check int "changed body cannot borrow the first record's verdict" 1 (List.length report.P.refusals)))
     [false;true]
-
-(* A record a check reads again from the bytes it was decoded from is the
-   record decoded then, so the check can tell a parent that reads the same by
-   identity. The record and its body are still read each time: the same bytes
-   written again give the same record, a changed record is read anew, and a
-   record whose body is gone is refused. *)
-let test_a_record_read_again_from_the_same_bytes_is_the_same_record () = with_lane_store (fun base root ->
-  let scope="scope" in
-  let path id = grouped root Lane_addon_store.tool_request_owners_directory ~group:scope ~id in
-  let request_digest=Lane_addon_store.digest owner_request_bytes in
-  let body=Filename.concat root (Lane_addon_store.tool_request_body_path ~scope ~request_digest) in
-  Fs_compat.mkdir_p (Filename.dirname body);
-  write body owner_request_bytes;
-  let owner ~request_id = tool_request_owner ~scope ~request_id ~schema:"lane.addon.tool-request-owner.v4" ~request_digest in
-  let parent = owner ~request_id:"parent" in
-  let summarized = match parent with
-    | `Assoc fields -> `Assoc (List.map (fun (key, value) ->
-        key, if String.equal key "summary" then `String "another summary" else value) fields)
-    | json -> json in
-  put (path "parent") parent;
-  put (path "checked") (owner ~request_id:"checked");
-  let reads = ref None in
-  let validate () ~read ~read_scope:_ ~read_records:_ ~read_body:_ ~read_archive:_
-      (original : P.original) =
-    match original.restore () with
-    | Error detail -> P.Body_unreadable detail
-    | Ok record ->
-    if String.equal record.request_id "checked" then begin
-      let read_parent () = match read ~scope ~request_id:"parent" with
-        | Ok (Some parent) -> Ok parent
-        | Ok None -> Error "the parent is absent"
-        | Error detail -> Error detail in
-      let first = read_parent () in
-      let again = read_parent () in
-      put (path "parent") parent;
-      let rewritten = read_parent () in
-      put (path "parent") summarized;
-      let changed = read_parent () in
-      Sys.remove body;
-      let without_body = read_parent () in
-      write body owner_request_bytes;
-      reads := Some (first, again, rewritten, changed, without_body)
-    end;
-    P.Payload_valid in
-  match P.scan ~validate_tool_request:validate P.Store.Tool_request_owners ~base_path:base with
-  | Error detail -> fail detail
-  | Ok report ->
-    check int "both records are checked" 2 report.P.rows;
-    check int "and none is refused" 0 (List.length report.P.refusals);
-    let read = function Ok value -> value | Error detail -> fail detail in
-    match !reads with
-    | None -> fail "the check never read the parent"
-    | Some (first, again, rewritten, changed, without_body) ->
-      let first = read first in
-      check bool "a second read of unchanged bytes is the same record" true (read again == first);
-      check bool "the same bytes written again are the same record" true (read rewritten == first);
-      let changed = read changed in
-      check bool "a changed record is read anew" true
-        (changed != first && Yojson.Safe.equal changed.summary (`String "another summary"));
-      check bool "a record whose body is gone is refused" true (Result.is_error without_body))
 
 (* The deploy gate itself: a refused Lane Add-on record stops validate-stores. *)
 let test_lane_addon_record_refuses_deploy exe () = with_lane_store (fun base root ->
@@ -909,10 +852,8 @@ let () =
       test_case "tool request owners" `Quick test_lane_addon_tool_request_owners;
       test_case "body reuse observes current bytes" `Quick test_body_reuse_observes_current_bytes;
       test_case "a body changed between records is refused" `Quick test_body_changed_between_records_is_refused;
-      test_case "a record read again from the same bytes is the same record" `Quick
-        test_a_record_read_again_from_the_same_bytes_is_the_same_record;
-      test_case "a record settled while it is checked is absent" `Quick
-        test_a_record_settled_while_it_is_checked_is_absent;
+      test_case "a record removed while it is checked is absent" `Quick
+        test_a_record_removed_while_it_is_checked_is_absent;
       test_case "a refused record stops validate-stores" `Quick
         (test_lane_addon_record_refuses_deploy exe);
       test_case "--base-path forms read the store the server serves" `Quick

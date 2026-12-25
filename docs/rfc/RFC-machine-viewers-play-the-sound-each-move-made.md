@@ -139,7 +139,7 @@ MSX:
 5. 워커의 답은 `max_reply_bytes = 4194304` 안이어야 한다(`addons/dos-machine/lane.toml` 30행, `addons/msx-machine/lane.toml` 31행).
    - host 가 이 한도를 지킨다. 워커는 이 숫자를 받지 않는다(`lane_addon_native_worker.ml` 200행).
 6. DOS `change_count` 는 기계를 돌린 호출마다, load·eject 마다 오른다. 「한 값이 두 화면을 가리키지 않는다」(`dos_lane.ml` 236-248행, 460-477행).
-7. lane evidence blob 을 지우는 곳은 찾지 못했다. `server_settled_archive_sweep` 는 tool request 기록만 본다.
+7. lane evidence blob 은 서버가 켜질 때 지운다. 남아 있는 기록이 가리키지 않는 것만 지운다(`lib/lane_addon/lane_addon_retained_gc.mli`).
 
 ### 2.6 브라우저로 가는 전송과 인증
 
@@ -202,7 +202,7 @@ MSX:
   - 수와 수 사이는 조용하다. 기계 시간이 멈추기 때문이다. 사람이 생각하는 동안 흐르는 배경 음악은 없다.
   - 그림은 수가 끝난 모습 하나뿐이다. 소리가 나는 동안의 중간 그림은 없다. 그림과 소리를 프레임 단위로 맞출 수 없다.
   - 바이트가 든다. 게스트 1초에 99,432 바이트다(49,716 × 2). MSX 300 프레임 호출은 497,800 바이트다. DOS 는 S0 에서 잰다.
-  - 쌓인다. lane evidence blob 은 지우는 곳이 없다(Q3).
+  - 쌓인다. lane evidence blob 은 기록이 가리키는 동안 남는다(Q3).
   - 답 크기에 걸린다. 관측 답은 4MiB 안이어야 한다. base64 를 빼면 3MiB, 게스트 약 31.6초다. 넘는 토막은 잘라야 한다(5.6).
   - 목표 게임의 음악은 코어가 OPL2(DOS)와 PSG·OPLL(MSX)을 합성한 뒤에야 난다.
 
@@ -381,10 +381,10 @@ GET /api/v1/lane-addons/live/sound.wav?source_kind=dos_capture&incarnation=<i>&c
   - (a, 추천) host 가 manifest 명령의 자리표시 `{max_reply_bytes}` 를 채운다. `{state_dir}` 를 채우는 방식과 같다. 새 숫자가 없다. host 코드가 바뀐다.
   - (b) manifest 명령에 `--sound-clip-max-bytes N` 을 적는다. 같은 파일에 숫자가 둘이 되어 어긋날 수 있다.
 - **Q3. 토막을 얼마나 둘까?** — (a) 로 정했다(2026-12-11). S1 에서 하루치 크기를 잰 뒤 다시 본다.
-  - (a, 추천) lane evidence blob 으로 둔다. 길이 하나다. 같은 소리는 한 파일이다. 지우는 곳이 없어 쌓인다. S1 에서 하루치 크기를 잰다.
+  - (a, 추천) lane evidence blob 으로 둔다. 길이 하나다. 같은 소리는 한 파일이다. 기록이 가리키는 동안 쌓인다. S1 에서 하루치 크기를 잰다.
     - 아래 한계: 소리가 늘 난다면 주어진 3억 걸음(1.5시간)은 적어도 12.5MB 다(2.4 의 계산).
   - (b) host 메모리에만 둔다. 쌓이지 않는다. 「묶음 artifact 는 모두 저장한다」는 지금 규칙에 예외가 생긴다. 재시작하면 마지막 토막을 잃는다.
-  - (c) (a) 에 시작 때 청소를 더한다. 지금 관측이 가리키지 않는 `.wav` 를 지운다. 무엇이 그것을 가리킬 수 있는지 먼저 세야 한다.
+  - (c) (a) 에 시작 때 청소를 더한다. 남아 있는 기록이 가리키지 않는 소리·그림·JSON 을 지운다. 이 청소가 지금 들어 있다(2.5 의 7).
 - **Q4. 수가 소리보다 빨리 오면?** — (a) 로 정했다(2026-12-11).
   - (a, 추천) 가장 새 토막만 튼다. 앞 토막은 끊는다. 그림 규칙과 같다.
   - (b) 맞닿은 토막(`first_sample` 이 이어지는 것)은 줄을 세워 끊김 없이 튼다. 소리가 그림보다 점점 늦을 수 있다.

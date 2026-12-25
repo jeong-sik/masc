@@ -48,6 +48,10 @@ val shared_pool_kept_first : int
 (** Shared pool workers kept before the codec runtime or the read pool gets
     a second worker: 2. *)
 
+val room : recommended:int -> fixed:int -> int
+(** The domains that [fixed] leaves of the limit, for the three pools. Zero or
+    less on a host too small for the limit. *)
+
 val plan : recommended:int -> fixed:int -> override:int option -> (plan, error) result
 (** [override] is the shared pool size the operator set; [None] takes the
     rest of the limit. Each pool keeps at least one worker, so a host with

@@ -176,16 +176,18 @@ let test_valid helper () = with_fixture (fun fixture ->
     "real helper did not accept the retained original row";
   check_unchanged fixture before)
 
+let ended_in_a_refusal output = match output.status with
+  | Unix.WEXITED code -> code <> 0
+  | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> false
+
 let test_refused helper corrupt expected_detail () = with_fixture (fun fixture ->
   corrupt fixture;
   (* Generic restoration must succeed, so the CLI failure cannot be a raw
      owner/body digest failure instead of the media consumer's decoder. *)
   let before = generic_load fixture in
   let output = invoke helper fixture in
-  let refused = match output.status with
-    | Unix.WEXITED code -> code <> 0
-    | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> false in
-  check_output output refused "semantic corruption did not produce a normal CLI refusal";
+  check_output output (ended_in_a_refusal output)
+    "semantic corruption did not produce a normal CLI refusal";
   check_output output
     (List.mem "lane-addon tool request owners rows=1 refused=1" (String.split_on_char '\n' output.stdout))
     "real helper did not refuse exactly the media original row";
@@ -194,6 +196,28 @@ let test_refused helper corrupt expected_detail () = with_fixture (fun fixture -
   check_output output (contains output.stdout expected_detail)
     "refusal did not identify the intended semantic boundary";
   check_unchanged fixture before)
+
+(* A scope no consumer of this build names has no reader, so its original is
+   refused although its record and body are intact. *)
+let test_scope_without_a_consumer helper () = with_fixture (fun fixture ->
+  owned (Owner.retain ~store:fixture.store ~scope:"a-consumer-this-build-does-not-have"
+    ~request_id:"original" ~installation_id:(Owner.installation_id (Owner.Manual "elsewhere"))
+    ~package_id:"elsewhere" ~tool:"read" ~summary:`Null ~request:(`Assoc []));
+  let output = invoke helper fixture in
+  check_output output (ended_in_a_refusal output)
+    "an original without a consumer did not stop validate-stores";
+  check_output output
+    (List.mem "lane-addon tool request owners rows=2 refused=1" (String.split_on_char '\n' output.stdout))
+    "real helper did not refuse exactly the original without a consumer")
+
+module Consumer = Server_tool_request_consumer
+
+(* No two consumers share a scope, so a stored scope names one of them. *)
+let test_a_consumer_is_found_by_its_scope () =
+  List.iter (fun consumer ->
+    let scope = Consumer.scope consumer in
+    check bool scope true (Consumer.of_scope scope = Some consumer))
+    Consumer.all
 
 let () =
   match Array.to_list Sys.argv with
@@ -205,5 +229,8 @@ let () =
         test_case "valid hashes do not hide corrupt adapter input" `Quick
           (test_refused helper corrupt_semantic_body "input URI does not name the exact source MIME");
         test_case "foreign host header is refused" `Quick
-          (test_refused helper corrupt_host_header "different host scope, installation, package or tool")]]
+          (test_refused helper corrupt_host_header "different host scope, installation, package or tool");
+        test_case "an original no consumer reads is refused" `Quick (test_scope_without_a_consumer helper)];
+       "consumers",
+       [test_case "a consumer is found by its scope" `Quick test_a_consumer_is_found_by_its_scope]]
   | [] | [_] | _ :: _ :: _ :: _ -> fail "expected the real deployment preflight helper path"

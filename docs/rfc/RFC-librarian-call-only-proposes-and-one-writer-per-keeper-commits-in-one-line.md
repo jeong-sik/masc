@@ -2263,11 +2263,11 @@ changelog 는 「Fresh state required」 제목 아래 한 문장이다. 무엇�
 |---|---|
 | 같이 지운다. 하는 일이 전부 옛 경로다. 지우는 집합에 넣었다 | `bin/masc_librarian_continuity`, `bin/masc_librarian_replay`, `bin/masc_librarian_preflight_eval`, `server_librarian_addon_validation`, `server_librarian_addon_wake` |
 | 이름만 따라 바꾼다 | `input_refusal` 을 부르는 `keeper_exact_walk_failure`, `keeper_exact_walk_receipt`, `exact_lane_failure` 와 `queue_signal` 을 부르는 `keeper_agent_run_post_turn_memory`, `keeper_owner_registry`, `keeper_registry_event_queue` (위 a). 이 여섯은 지우는 모듈을 부르지 않아서 51개에 들지 않는다 |
-| Librarian 을 가르던 곳만 지운다. 나머지는 다른 add-on 이 쓴다 | `server_lane_addon_exact`(`authorize_request` 가 Librarian 요청이면 `Background` 와 Librarian 의 출력 검사를 골랐다), `server_unowned_exact_sweep`(`original_required` 의 Librarian 항), `server_settled_archive_sweep`(Librarian 의 gate 모듈로 기록을 가르던 갈래) |
+| 이 컷에서는 Librarian 을 가르던 곳만 지운다 | `server_lane_addon_exact`(Librarian 요청이면 `Background` 와 Librarian 의 출력 검사를 고르던 갈래), `server_unowned_exact_sweep`(`original_required` 의 Librarian 항), `server_settled_archive_sweep`(Librarian 의 gate 모듈로 기록을 가르던 갈래) |
 | 고쳐 쓴다. 부르는 코드를 지우거나 새 모듈로 바꾼다 | 나머지 48개. 턴 기록으로 옮기는 것(위 d), Memory 저장소(위 b), Keeper 와 만나는 곳(§11), 화면과 route(§12, 위 g), purge(§5.6), boot 의 등록(`server_runtime_bootstrap` 은 add-on wake 설치를 지운다. `keeper_working_context_pass` 의 설치는 이미 부른다) |
 
 - 같이 지우는 단위를 집합에 넣으면 그 단위를 부르는 곳이 다음 출력에 나온다. 그렇게 다시 돌려 새로 나온 단위가 셋이다(`server_lane_addon_exact`, `server_unowned_exact_sweep`, `server_runtime_bootstrap`). 셋 다 통째로 지우는 단위가 아니어서 거기서 멈춘다.
-- Librarian 이 Lane Add-on 틀에서 나가면(§4) 틀의 Exact 요청은 모두 `Standard` 로 받는다. 틀 안에서 `Background` 를 고르던 곳은 Librarian 갈래 하나였다(`server_lane_addon_exact` 의 `authorize_request`).
+- Librarian 이 Lane Add-on 틀에서 나가면(§4) 틀의 Exact 요청은 모두 `Standard` 로 받는다. 틀 안에서 `Background` 를 고르던 곳은 Librarian 갈래 하나였다(`server_lane_addon_exact`).
 - **이 목록은 하한이다.** 모듈 이름을 직접 적은 `.ml`, `.mli` 만 잡는다. 다음은 잡지 못한다.
   - 지우지 않는 facade 를 거쳐 부르는 곳. `keeper_memory_os_current` 를 거쳐 `recover_publication` 을 부르는 `keeper_store_boot_reconcile` 이 그렇다. facade 를 추릴 때 드러난다. 지우는 `include` 모듈 아홉에 정의된 값을 facade 로 쓰는 파일은 `lib/` 에 51개, `test/` 에 46개다. 이름을 맞춰 센 값이다(§23.1).
   - dune 파일. `lib/dune` 의 `private_modules` 에 오른 지우는 모듈과 `bin/dune` 의 실행 파일 정의 셋이다.
@@ -2378,7 +2378,7 @@ changelog 는 「Fresh state required」 제목 아래 한 문장이다. 무엇�
 컷(L10a~L11)은 층마다 따로 병합하지 않는다. 까닭은 셋이다. 셋 다 그 층이 든 빌드를 설치하려면 운영자가 서버를 세우고 설정이나 디스크를 고쳐야 한다는 뜻이다. 따로 병합하면 그 일을 층마다 한다.
 
 1. **모르는 키.** `runtime.toml` 읽기는 모르는 키를 거절한다. `absorb_gate` 와 `librarian_preflight` 를 읽는 코드를 지운 빌드는 그 키가 남은 파일을 읽지 못한다(§18.2 의 2단계).
-2. **주인 없는 scope.** 소비자 목록에서 Librarian 을 빼면 Librarian scope 의 기록에 주인이 없다. 시작할 때 도는 sweep 은 주인 없는 scope 에 산 기록이 있으면 거절한다(`server_settled_archive_sweep`).
+2. **주인 없는 scope.** 소비자 목록에서 Librarian 을 빼면 Librarian scope 의 기록에 주인이 없다. 배포 preflight 의 `validate-stores` 는 주인 없는 scope 에 기록이 있으면 실패한다.
 3. **분류 없는 파일.** 옛 파일의 검증과 blob 분류 행을 지운 빌드에서 그 파일은 분류 안 된 파일이다. `validate-stores` 와 blob sweep 의 dry run 이 0개를 알리지 못한다(§18.2 의 4단계).
 
 그래서 stack 을 맨 위 PR 로 한 번에 병합하고, 운영자는 서버를 한 번 세운다.

@@ -62,8 +62,8 @@ let with_operator_connection ~config ~access ~instance_id ~expected_incarnation 
     let root = Lane_addon_instance.store_directory config in
     let* m = Option.to_result ~none:Lane_addon_instance.Operator_unavailable (Hashtbl.find_opt Lane_addon_instance.managers root) in
     (* Capture the original generative owner before a fresh disk read yields.
-       No global serializer is acquired under the per-worker RPC mutex: the
-       captured-request path acquires those in the opposite order. *)
+       No global serializer is acquired under the per-worker RPC mutex: one
+       held by a caller that waits for this worker would never be released. *)
     let* e, original = match List.find_opt (fun ((e : Lane_addon_instance.entry), _) ->
         e.Lane_addon_instance.instance_id = instance_id) (Lane_addon_instance.live_reading m access).Lane_addon_instance.ready with
       | Some pair -> Ok pair | None -> Error Lane_addon_instance.Operator_unavailable in
@@ -146,7 +146,7 @@ let retain_tool_request_owner ~config ~access ~reserved ~(export : Lane_addon_ex
       | Some m -> Ok m | None -> Error (Lane_addon_exports.Unavailable "Add-on owner is unavailable") in
     let reading = Lane_addon_instance.live_reading m access in
     let* () = if Lane_addon_exports.export_current ~reserved reading export
-      then Ok () else Error (Lane_addon_exports.ended_export ~ended:Lane_addon_exports.installation_ended reading export) in
+      then Ok () else Error (Lane_addon_exports.ended_export reading export) in
     let* e = match Hashtbl.find_opt m.Lane_addon_instance.entries export.Lane_addon_exports.instance_id with
       | Some e -> Ok e | None -> Error (Lane_addon_exports.Unavailable "Add-on tool connection is unavailable") in
     let installation_id = Lane_addon_tool_request_owner.installation_id (match e.Lane_addon_instance.configuration with
@@ -160,68 +160,6 @@ let retain_tool_request_owner ~config ~access ~reserved ~(export : Lane_addon_ex
         | (Binding_conflict | Invalid_identity _ | Invalid_request _) as error ->
           Lane_addon_exports.Host_refusal (Lane_addon_call_context.Rejected (Lane_addon_tool_request_owner.error_to_string error)))))
 
-type tool_request_destination = {
-  installation_id : string; package_id : string; tool : string;
-  source_revision : string; configuration_revision : string; max_reply_bytes : int;
-}
-let with_tool_request_destination_on_owner ~config ~access ~reserved ~(export : Lane_addon_exports.tool_export) ~prepare ~use =
-    let root = Lane_addon_instance.store_directory config in
-    let* m = match Hashtbl.find_opt Lane_addon_instance.managers root with
-      | Some m -> Ok m | None -> Error (Lane_addon_exports.Unavailable "Add-on owner is unavailable") in
-    Eio.Mutex.use_ro m.Lane_addon_instance.configuration_mutex (fun () ->
-    Eio.Mutex.use_ro m.Lane_addon_instance.action_mutex (fun () ->
-    let* prepared=Eio.Cancel.protect (fun () ->
-      (* Acquiring the serializer can yield. Inspect authority only afterwards. *)
-      let reading = Lane_addon_instance.live_reading m access in
-      let* () = if Lane_addon_exports.export_current ~reserved reading export
-        then Ok () else Error (Lane_addon_exports.ended_export ~ended:Lane_addon_exports.installation_ended reading export) in
-      let* e, owner = match Hashtbl.find_opt m.Lane_addon_instance.entries export.Lane_addon_exports.instance_id with
-        | Some ({Lane_addon_instance.configuration=Some owner;connection=Some connection;_} as e)
-          when Lane_addon_tool_export.equal_owner connection.Lane_addon_instance.export_owner export.Lane_addon_exports.owner -> Ok (e,owner)
-        | _ -> Error (Lane_addon_exports.Unavailable "New captured work requires its configured live installation") in
-      let* directory = match m.Lane_addon_instance.configuration_status with
-        | None -> Error (Lane_addon_exports.Unavailable "Add-on configuration has not been observed")
-        | Some reading -> Ok reading.Lane_addon_instance.directory in
-      let snapshot = Lane_addon_instance.offload (fun () -> Lane_addon_config.load ~packages:(Lane_addon_instance.carried_packages m) ~workspace:m.Lane_addon_instance.base_path ~directory) in
-      let* () = if snapshot.complete then Ok ()
-        else Error (Lane_addon_exports.Unavailable "New work requires a complete fresh Add-on declaration reading") in
-      let* declaration = match List.find_opt (fun (d : Lane_addon_config.declaration) ->
-          d.id=owner.Lane_addon_retained_binding.id && d.source_path=owner.Lane_addon_retained_binding.source_path && d.revision=owner.Lane_addon_retained_binding.revision
-          && d.enabled && same_execution_package d.package e.Lane_addon_instance.package) snapshot.declarations with
-        | Some declaration -> Ok declaration
-        | None -> Error (Lane_addon_exports.Unavailable "Fresh Add-on declaration no longer permits the configured installation") in
-      let reading = Lane_addon_instance.live_reading m access in
-      let* ()=if Lane_addon_exports.export_current ~reserved reading export
-        then Ok () else Error (Lane_addon_exports.ended_export ~ended:"Add-on export ended during declaration confirmation" reading export) in
-      let destination = {
-        installation_id=Lane_addon_tool_request_owner.installation_id
-          (Lane_addon_tool_request_owner.Configuration owner.Lane_addon_retained_binding.id);
-        package_id=e.Lane_addon_instance.package.id;tool=export.Lane_addon_exports.tool.name;
-        source_revision=declaration.source_revision;configuration_revision=owner.Lane_addon_retained_binding.revision;
-        max_reply_bytes=Lane_addon_types.max_reply_bytes e.Lane_addon_instance.package} in
-      prepare destination) in
-    (* Local publication is protected; the worker RPC is cancellable while
-       these same serializers still preserve the admitted configuration. *)
-    Eio.Fiber.check ();
-    use prepared))
-let with_tool_request_destination ~config ~access ~reserved ~export ~publish =
-  Eio_context.run_on_owner_domain_joined (fun () ->
-    with_tool_request_destination_on_owner ~config ~access ~reserved ~export
-      ~prepare:publish ~use:(fun value -> Ok value))
-let capture_tool_request_owner ~config ~access ~reserved ~export ~scope ~request_id ~capture =
-  with_tool_request_destination ~config ~access ~reserved ~export ~publish:(fun destination ->
-    let* value,request,summary = capture destination |> Result.map_error (fun detail ->
-      Lane_addon_exports.Host_refusal (Lane_addon_call_context.Rejected detail)) in
-    let store=Lane_addon_store.of_config config in
-    let* () = Lane_addon_instance.offload (fun () -> Lane_addon_tool_request_owner.retain ~store ~scope ~request_id
-      ~installation_id:destination.installation_id ~package_id:destination.package_id
-      ~tool:destination.tool ~summary ~request)
-      |> Result.map_error (function
-        | Lane_addon_tool_request_owner.Store_unavailable detail -> Lane_addon_exports.Unavailable detail
-        | (Binding_conflict | Invalid_identity _ | Invalid_request _) as error ->
-          Lane_addon_exports.Host_refusal (Lane_addon_call_context.Rejected (Lane_addon_tool_request_owner.error_to_string error))) in
-    Ok value)
-
 let call_exported_tool_on_owner ~webhook ~on_complete ~on_result ~authorize ~principal ~config ~access ~reserved ~(export : Lane_addon_exports.tool_export) ~arguments =
     Fun.protect ~finally:on_complete (fun () ->
     let root = Lane_addon_instance.store_directory config in
@@ -234,7 +172,7 @@ let call_exported_tool_on_owner ~webhook ~on_complete ~on_result ~authorize ~pri
         List.exists (fun candidate -> candidate == export)
           (Lane_addon_exports.directed_exports reading ~reserved ~route).exports in
     let* () = if current then Ok ()
-      else Error (Lane_addon_exports.ended_export ~ended:Lane_addon_exports.installation_ended reading export) in
+      else Error (Lane_addon_exports.ended_export reading export) in
     let* e, original = match Hashtbl.find_opt m.Lane_addon_instance.entries export.Lane_addon_exports.instance_id with
       | Some ({Lane_addon_instance.connection=Some connection; _} as e)
         when Lane_addon_tool_export.equal_owner connection.Lane_addon_instance.export_owner export.Lane_addon_exports.owner -> Ok (e, connection)
@@ -323,69 +261,6 @@ let call_exported_tool_with_authority ~on_complete ~on_result ~authorize ~princi
     ~config ~access ~reserved ~export ~arguments =
   with_tool_call_owner (fun () -> call_exported_tool_on_owner ~webhook:None ~on_complete ~on_result
     ~authorize ~principal ~config ~access ~reserved ~export ~arguments)
-
-let call_captured_tool_request ~config ~access ~reserved ~export ~installation_id
-    ~package_id ~tool ~configuration_revision ~(original : Lane_addon_tool_request_owner.Record.t)
-    ~prepare_arguments =
-  with_tool_call_owner (fun () ->
-    with_tool_request_destination_on_owner ~config ~access ~reserved ~export
-      ~prepare:(fun destination ->
-        let* () = if destination.installation_id=installation_id
-            && destination.package_id=package_id && destination.tool=tool
-            && destination.configuration_revision=configuration_revision
-            && Lane_addon_tool_request_owner.Record.installation_id original=installation_id
-            && Lane_addon_tool_request_owner.Record.package_id original=package_id
-            && Lane_addon_tool_request_owner.Record.tool original=tool
-          then Ok () else Error (Lane_addon_exports.Host_refusal (Lane_addon_call_context.Rejected
-            "Captured request no longer owns this configured tool destination")) in
-        let store=Lane_addon_store.of_config config in
-        (* The caller retained this original before it could reach a call, so
-           the call writes nothing: it reads the record again and checks that
-           it still names what the caller holds. *)
-        let* ()=Lane_addon_instance.offload (fun () -> Lane_addon_tool_request_owner.confirm_listed ~store original)
-          |> Result.map_error (fun error ->
-            Lane_addon_exports.Unavailable (Lane_addon_tool_request_owner.error_to_string error)) in
-        Lane_addon_instance.offload (fun () -> prepare_arguments ~max_reply_bytes:destination.max_reply_bytes)
-        |> Result.map_error (fun detail -> Lane_addon_exports.Host_refusal (Lane_addon_call_context.Rejected detail)))
-      ~use:(fun arguments -> call_exported_tool_on_owner ~webhook:None ~on_complete:(fun () -> ()) ~on_result:(fun _ -> ())
-          ~authorize:None ~principal:(Some Lane_addon_call_context.Operator)
-          ~config ~access ~reserved ~export ~arguments))
-
-let reconcile_captured_exact_replacement ~config ~access ~reserved ~export
-    ~(original:Lane_addon_tool_request_owner.Record.t) ~(request:Lane_addon_exact.request) =
-  Eio_context.run_on_owner_domain_joined (fun () ->
-    let* prepared=with_tool_request_destination_on_owner ~config ~access ~reserved ~export
-      ~prepare:(fun destination ->
-        let* ()=if Lane_addon_tool_request_owner.Record.installation_id original=destination.installation_id
-            && Lane_addon_tool_request_owner.Record.package_id original=destination.package_id
-            && Lane_addon_tool_request_owner.Record.tool original=destination.tool
-            && Lane_addon_tool_request_owner.Record.request_id original=request.request_id
-          then Ok () else Error (Lane_addon_exports.Host_refusal (Lane_addon_call_context.Rejected
-            "Original Exact ending belongs to another configured tool owner")) in
-        let* m=match Hashtbl.find_opt Lane_addon_instance.managers (Lane_addon_instance.store_directory config) with
-          | Some m -> Ok m | None -> Error (Lane_addon_exports.Unavailable "Original Add-on Runtime owner is unavailable") in
-        let* e,owner=match Hashtbl.find_opt m.Lane_addon_instance.entries export.Lane_addon_exports.instance_id with
-          | Some ({Lane_addon_instance.configuration=Some owner;_} as e) -> Ok (e,owner)
-          | None | Some {Lane_addon_instance.configuration=None;_} ->
-            Error (Lane_addon_exports.Unavailable "Original Exact ending requires its configured installation") in
-        let* ()=Lane_addon_instance.offload (fun () -> Lane_addon_tool_request_owner.confirm_listed ~store:m.Lane_addon_instance.store original)
-          |> Result.map_error (fun error -> Lane_addon_exports.Unavailable (Lane_addon_tool_request_owner.error_to_string error)) in
-        let* authorize_request=match !Lane_addon_host_cycle.exact_runner with
-          | Some (_,authorize_request) -> Ok authorize_request
-          | None -> Error (Lane_addon_exports.Unavailable "Original Exact host authority is unavailable") in
-        let* _=authorize_request ~store:m.Lane_addon_instance.store ~declaration_id:owner.Lane_addon_retained_binding.id ~package:e.Lane_addon_instance.package request
-          |> Result.map_error (function
-            | Lane_addon_exact.Unowned {reason} -> Lane_addon_exports.Host_refusal (Lane_addon_call_context.Rejected reason)
-            | Undecided {detail} -> Lane_addon_exports.Unavailable detail) in
-        let* schema=Option.to_result ~none:(Lane_addon_exports.Host_refusal (Lane_addon_call_context.Rejected
-          "Original Exact ending lacks its captured schema")) request.schema in
-        Ok (m.Lane_addon_instance.store,owner.Lane_addon_retained_binding.id,e.Lane_addon_instance.package,authorize_request,schema))
-      ~use:(fun value -> Ok value) in
-    let store,declaration_id,package,authorize_request,schema=prepared in
-    Lane_addon_exact.reconcile_replaced ~store ~declaration_id ~schema ~package ~authorize_request request
-    |> Result.map_error (function
-      | Lane_addon_exact.Recovery_invalid detail -> Lane_addon_exports.Host_refusal (Lane_addon_call_context.Rejected detail)
-      | Recovery_unavailable detail -> Lane_addon_exports.Unavailable detail))
 
 let call_exported_tool_with_principal = call_exported_tool_with_authority ~on_complete:(fun () -> ()) ~on_result:(fun _ -> ()) ~authorize:None
 

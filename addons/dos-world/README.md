@@ -55,7 +55,9 @@ and uses WASM's virtual filesystem; the CI scenario runs with `--read-only` and
 MASC's existing TOML reconciliation applies the declaration. Desired configuration,
 applied revision and current observation phase remain distinct. Removing the
 declaration removes its own worker through the existing owner lifecycle. A worker
-replacement starts a new DOS machine; prior evidence is preserved by the host.
+replacement starts a new DOS machine. The records of the earlier one go once the
+new one has taken its place, and its evidence goes at a later server start
+([lane actions](../../docs/guides/lane-world-actions.md)).
 
 ## Observe and act
 

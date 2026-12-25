@@ -3506,14 +3506,10 @@ let test_exact_scalar_identity_survives_real_submit_and_original_store () =
           {approval_id=integer_id; matching_approval_ids=[approval_id]}))
 ;;
 
-let archive_refused_original ~store retained =
-  let retained = owner_advance ~store ~expected:retained
-      (Original_progress.Refused {stage = Original_progress.Before_dispatch;
-        evidence = `Assoc ["reason", `String "fixture settled without dispatch"]}) in
-  let record = Original_owner.load_record ~store ~scope:retained.scope
-      ~request_id:retained.request_id |> owner_result |> require_some "original record vanished" in
-  match Original_owner.settle ~store ~date:"2026-11-17" record with
-  | Ok () -> () | Error error -> Alcotest.fail (Original_owner.settle_error_to_string error)
+(* The originals leave the store as an operator removes them: the owner
+   directory goes. *)
+let remove_originals ~store =
+  cleanup_dir (Filename.concat (Original_store.root store) Original_store.tool_request_owners_directory)
 ;;
 
 let test_unlinked_original_intent_keeps_rejected_delivery () =
@@ -3521,7 +3517,7 @@ let test_unlinked_original_intent_keeps_rejected_delivery () =
     let input = `Assoc ["target", `String "unlinked-original"] in
     let approval_id = submit ~base_path ~keeper_name ~input in
     let request = exact_request_of_entry (pending_entry_exn approval_id) in
-    let store, retained = retain_approval_reader ~base_path
+    let store, _ = retain_approval_reader ~base_path
         ~request_id:"unlinked-original" ~request ~approval_id:None in
     (match aq_resolve ~base_path ~id:approval_id ~decision:(Rule_types.Decision.Reject "declined") with
      | Ok () -> () | Error error -> Alcotest.fail (AQ.resolve_error_to_string error));
@@ -3531,9 +3527,9 @@ let test_unlinked_original_intent_keeps_rejected_delivery () =
     check_delivery_kept ~base_path approval_id;
     check_exact_state "lost link recovers original rejected decision"
       (Queue_result.Exact_rejected "declined") request;
-    archive_refused_original ~store retained;
+    remove_originals ~store;
     let retired = reinstall_exn ~base_path in
-    Alcotest.(check int) "archiving actual original releases reader" 1 retired.retired_deliveries;
+    Alcotest.(check int) "removing the actual original releases its reader" 1 retired.retired_deliveries;
     check_delivery_retired ~base_path approval_id;
     Alcotest.(check bool) "known retired approval remains missing, not new intent" true
       (exact_lookup ~approval_id request = Queue_result.Known_approval_missing
@@ -3545,7 +3541,7 @@ let test_linked_original_keeps_consumed_delivery_for_gone_keeper () =
     let input = `Assoc ["target", `String "linked-original"] in
     let approval_id = submit ~base_path ~keeper_name ~input in
     let request = exact_request_of_entry (pending_entry_exn approval_id) in
-    let store, retained = retain_approval_reader ~base_path
+    let store, _ = retain_approval_reader ~base_path
         ~request_id:"linked-original" ~request ~approval_id:(Some approval_id) in
     (match aq_resolve ~base_path ~id:approval_id ~decision:Rule_types.Decision.Approve with
      | Ok () -> () | Error error -> Alcotest.fail (AQ.resolve_error_to_string error));
@@ -3559,7 +3555,7 @@ let test_linked_original_keeps_consumed_delivery_for_gone_keeper () =
     check_delivery_kept ~base_path approval_id;
     check_exact_state "consumed without outcome is not replayable"
       (Queue_result.Exact_approved (Spent None)) request;
-    archive_refused_original ~store retained;
+    remove_originals ~store;
     let retired = reinstall_exn ~base_path in
     Alcotest.(check int) "gone Keeper delivery retires after original leaves" 1 retired.retired_deliveries;
     check_delivery_retired ~base_path approval_id)

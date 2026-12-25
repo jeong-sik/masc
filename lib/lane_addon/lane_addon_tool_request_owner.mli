@@ -77,7 +77,7 @@ val reload : store:Lane_addon_store.t -> retained -> (retained option, error) re
     body by, so a record with the same digest, binding and summary names the
     body {!load} already verified; only progress can differ. A record that
     names another digest or binding is an error, and [None] means the record
-    is gone (settled or removed). *)
+    is gone. *)
 val load_record : store:Lane_addon_store.t -> scope:string -> request_id:string ->
   (Record.t option, error) result
 (** One record as {!discover} reads it, by its ID, without reading the request
@@ -150,11 +150,10 @@ module Published_reader : sig
       exactly, under the same scope and digest. Missing, changed and unreadable
       bodies cannot borrow a previous verdict. Discard the reader after the
       scope scan; it observes no live authority and authorizes no effects. *)
-  val request : t -> scope:string -> request_digest:string -> (Yojson.Safe.t, string) result
   val read : t -> directory_name:string -> file_name:string -> Yojson.Safe.t -> (retained, string) result
   (** Decode the complete current record and its physical scope/file identity,
-      then read its current body through {!request}. Returns the verified
-      original for the consumer's pure payload decoder. *)
+      then read its current body. Returns the verified original for the
+      consumer's pure payload decoder. *)
 end
 val decode_published : directory_name:string -> file_name:string -> Yojson.Safe.t ->
   (Record.t, string) result
@@ -168,8 +167,7 @@ val retain : store:Lane_addon_store.t -> scope:string -> request_id:string ->
     original destination is idempotent and preserves advanced progress; the
     request is compared by its digest. Invalid JSON is refused before writing. A retain
     interrupted between the two writes leaves a body no record names.
-    Retaining the same request again writes that body again; startup inventory
-    preserves bodies that no observed active intent or archived record names.
+    Retaining the same request again writes that body again.
     A record whose body is missing is an error.
     Publication failure is not proof of absence: a retry strictly reads the
     original record again. *)
@@ -216,11 +214,6 @@ val rebind : retained -> Record.t -> retained option
     the record names that request: same scope, ID, installation, package,
     tool, digest and summary. Progress may differ. [None] for any other
     record. No store is read. *)
-val confirm_listed : store:Lane_addon_store.t -> Record.t -> (unit, error) result
-(** Read the record of this ID again and check that it still names the same
-    installation, package, tool, digest and summary. Progress may differ. A
-    record naming anything else is [Binding_conflict]; an absent record is
-    [Store_unavailable]. The body is not read and nothing is written. *)
 module For_testing : sig
   val fold_all : store:Lane_addon_store.t -> after_inventory:(unit -> unit) ->
     init:'a -> f:('a -> retained -> 'a) -> ('a, error) result
@@ -248,22 +241,5 @@ val same_record : retained -> retained -> bool
 val record_to_json : Record.t -> Yojson.Safe.t
 (** Complete canonical owner metadata, including the original destination,
     summary and progress. Carries no request body or execution authority. *)
-val load_settled : store:Lane_addon_store.t -> scope:string -> date:string -> request_id:string ->
-  (Record.t option, error) result
-(** Strict current owner-schema decoding of an archived record under its
-    exact scope, date and ID. Does not restore its removed body, prove a
-    domain commit/ACK or authorize settlement. *)
-type settle_error = Settle_unavailable of string | Settle_changed
-val settle : store:Lane_addon_store.t -> date:string -> Record.t -> (unit, settle_error) result
-(** Move one original's record into the settled archive under [date], then
-    remove its body, if the scope still holds exactly this record;
-    [Settle_changed] otherwise, and nothing changes. A record already in the
-    archive completes the settle, removing a body still left. The caller settles only originals no pass
-    needs again and whose body no other record names. The expected-record check
-    and move share the scope serializer, under the caller's workspace lease. *)
-val settled : store:Lane_addon_store.t -> scope:string -> date:string -> request_id:string ->
-  (bool, error) result
-(** Whether the archive holds the record of [request_id] under [date]. *)
-val settle_error_to_string : settle_error -> string
 val update_error_to_string : update_error -> string
 val error_to_string : error -> string

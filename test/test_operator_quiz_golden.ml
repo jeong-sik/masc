@@ -7,7 +7,8 @@
    from addons/operator-quiz as of 8b99be90f7c.
 
    - export: the two-week Seoul history of the projection tests, observed
-     for an export.
+     for an export. Python did not write the artifact's mark [preserve]: it
+     was added to the output by hand.
    - grading: New York. A multiple-choice key answered in another order, a
      skip, a failed grade with its detail, a void judgment, a dispute judged
      right and a second one whose grade waits, one question answered twice

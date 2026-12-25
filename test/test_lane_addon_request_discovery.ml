@@ -490,138 +490,13 @@ let test_held_root_through_a_symlink_reads_entries_by_relative_path () =
         (String.length (Fs_compat.load_file (path root "original"))) bytes
     | Error error -> Alcotest.fail (Fs_compat.owned_regular_file_read_error_to_string error))
 
-(* Each original with its own body, so settling one removes no body another
-   record names. *)
+(* Each original with its own body. *)
 let request_of id = `Assoc ["input",`String ("original evidence of " ^ id)]
 let retain_own store id = owned (Owner.retain ~store ~scope ~request_id:id
   ~installation_id:"original-installation" ~package_id:"curator" ~tool:"classify" ~summary:`Null
   ~request:(request_of id))
 let own_body root id = Filename.concat root
     (Store.tool_request_body_path ~scope ~request_digest:(get (Owner.request_digest (request_of id))))
-let day = "2026-10-23"
-let settled_path root id = Filename.concat root (Store.tool_request_archive_record_path ~scope ~date:day ~request_id:id)
-(* What the settled day holds: only records, never a body. *)
-let settled_day_entries root id =
-  Sys.readdir (Filename.dirname (Filename.dirname (settled_path root id))) |> Array.to_list
-let listed store id = match List.find_opt (fun record -> Owner.Record.request_id record=id)
-    (owned (Owner.discover ~store ~scope)) with
-  | Some record -> record | None -> Alcotest.fail "the original is not in its scope"
-let settle ?(date=day) store record = Owner.settle ~store ~date record
-let settled_ok value = match value with
-  | Ok () -> ()
-  | Error error -> Alcotest.fail (Owner.settle_error_to_string error)
-let is_settled ?(date=day) store id = owned (Owner.settled ~store ~scope ~date ~request_id:id)
-
-let test_a_settled_original_leaves_the_scope_and_its_body_is_removed () = with_store (fun root store ->
-  retain_own store "settled";retain_own store "kept";
-  let record = listed store "settled" in
-  let record_bytes = Fs_compat.load_file (path root "settled") in
-  settled_ok (settle store record);
-  Alcotest.(check (list string)) "discovery no longer lists it" ["kept"]
-    (List.map Owner.Record.request_id (owned (Owner.discover ~store ~scope)));
-  Alcotest.(check bool) "a load finds no original" true (owned (load store "settled")=None);
-  Alcotest.(check bool) "its record is under the date" true (is_settled store "settled");
-  Alcotest.(check bool) "and under no other date" false (is_settled ~date:"2026-10-24" store "settled");
-  Alcotest.(check string) "the record moved unchanged" record_bytes (Fs_compat.load_file (settled_path root "settled"));
-  Alcotest.(check (list string)) "the day keeps no body" ["records"] (settled_day_entries root "settled");
-  Alcotest.(check bool) "no body is left beside the scope" false (Sys.file_exists (own_body root "settled"));
-  Alcotest.check json "the other original keeps its body" (request_of "kept") (some (owned (load store "kept"))).request;
-  settled_ok (settle store record);
-  Alcotest.(check string) "settling again finds it settled and changes nothing" record_bytes
-    (Fs_compat.load_file (settled_path root "settled")))
-
-let test_a_changed_record_is_not_settled () = with_store (fun root store ->
-  retain_own store "original";
-  let read = listed store "original" in
-  (match get (Result.map_error Owner.update_error_to_string
-      (Owner.advance ~store ~expected:(some (owned (load store "original"))) ~event:Progress.Dispatch_intended)) with
-   | Owner.Stored _ -> ()
-   | Owner.Already_stored _ | Owner.Unconfirmed _ -> Alcotest.fail "dispatch intent not stored");
-  (match settle store read with
-   | Error Owner.Settle_changed -> ()
-   | Error (Owner.Settle_unavailable detail) -> Alcotest.fail detail
-   | Ok () -> Alcotest.fail "a record that changed after it was read was settled");
-  Alcotest.(check bool) "the record stays in its scope" true (Sys.file_exists (path root "original"));
-  Alcotest.(check bool) "its body stays" true (Sys.file_exists (own_body root "original"));
-  Alcotest.(check bool) "nothing is under the date" false (is_settled store "original"))
-
-let test_archived_metadata_preserves_the_complete_record_without_a_body () = with_store (fun root store ->
-  Alcotest.(check bool) "an absent archive is absent" true
-    (owned (Owner.load_settled ~store ~scope ~date:day ~request_id:"original")=None);
-  Alcotest.(check bool) "observation creates no store" false (Sys.file_exists root);
-  retain_own store "original";
-  let original=some (owned (load store "original")) in
-  let advanced=match get (Result.map_error Owner.update_error_to_string
-    (Owner.advance ~store ~expected:original ~event:Progress.Dispatch_intended)) with
-    | Owner.Stored value -> value
-    | Owner.Already_stored _ | Owner.Unconfirmed _ -> Alcotest.fail "intent was not stored" in
-  let expected=Owner.listed advanced in
-  settled_ok (settle store expected);
-  let actual=some (owned (Owner.load_settled ~store:(Store.create ~root) ~scope ~date:day ~request_id:"original")) in
-  Alcotest.check json "all original metadata and progress survive"
-    (Owner.record_to_json expected) (Owner.record_to_json actual);
-  Alcotest.(check bool) "metadata does not reconstruct a removed body" false
-    (Sys.file_exists (own_body root "original"));
-  Alcotest.(check bool) "another date grants no archive observation" true
-    (owned (Owner.load_settled ~store ~scope ~date:"2026-10-24" ~request_id:"original")=None))
-
-let test_archived_metadata_refuses_changed_schema_and_binding () = with_store (fun root store ->
-  retain_own store "original";
-  let original=listed store "original" in
-  settled_ok (settle store original);
-  let record=Owner.record_to_json original in
-  let fields=Yojson.Safe.Util.to_assoc record in
-  List.iter (fun (key,value) ->
-    save (settled_path root "original") (Yojson.Safe.to_string
-      (`Assoc (List.map (fun (name,old) -> name,if name=key then value else old) fields)));
-    fail_load (Owner.load_settled ~store ~scope ~date:day ~request_id:"original"))
-    ["schema",`String "old-owner-schema";"scope",`String "another-owner";
-     "request_id",`String "another-original";"request_digest",`String "not-a-digest";
-     "progress",`List [`Assoc ["event",`String "unknown"]]];
-  save (settled_path root "original") "{broken";
-  fail_load (Owner.load_settled ~store ~scope ~date:day ~request_id:"original"))
-
-let test_archived_metadata_refuses_unsafe_files_and_dates () = with_store (fun root store ->
-  retain_own store "original";
-  settled_ok (settle store (listed store "original"));
-  let archive=settled_path root "original" in
-  let bytes=Fs_compat.load_file archive in
-  let alias=Filename.concat root "archive-alias" in
-  Unix.link archive alias;
-  fail_load (Owner.load_settled ~store ~scope ~date:day ~request_id:"original");
-  Sys.remove alias;
-  Sys.remove archive;
-  save alias bytes;
-  Unix.symlink alias archive;
-  fail_load (Owner.load_settled ~store ~scope ~date:day ~request_id:"original");
-  Sys.remove archive;
-  Unix.mkfifo archive 0o600;
-  fail_load (Owner.load_settled ~store ~scope ~date:day ~request_id:"original");
-  Sys.remove archive;
-  save archive bytes;
-  Unix.chmod archive 0o666;
-  fail_load (Owner.load_settled ~store ~scope ~date:day ~request_id:"original");
-  Unix.chmod archive 0o600;
-  List.iter (fun date -> fail_load (Owner.load_settled ~store ~scope ~date ~request_id:"original"))
-    ["../escaped";"2026-10-23/x";"2026-10-2"])
-
-let test_settling_again_removes_a_body_left_after_the_record_moved () = with_store (fun root store ->
-  retain_own store "original";
-  let record = listed store "original" in
-  let body_bytes = Fs_compat.load_file (own_body root "original") in
-  settled_ok (settle store record);
-  Alcotest.(check bool) "removing the last body removes its empty scope dir" false
-    (Sys.file_exists (Filename.dirname (own_body root "original")));
-  (* What a settle interrupted between the record move and the body removal
-     leaves: the record under the date, the body still beside the scope. *)
-  Fs_compat.mkdir_p (Filename.dirname (own_body root "original"));
-  save (own_body root "original") body_bytes;
-  Alcotest.(check int) "the scope no longer lists it" 0 (List.length (owned (Owner.discover ~store ~scope)));
-  settled_ok (settle store record);
-  Alcotest.(check bool) "the body is gone from beside the scope" false (Sys.file_exists (own_body root "original"));
-  Alcotest.(check bool) "the empty scope dir is removed on retry too" false
-    (Sys.file_exists (Filename.dirname (own_body root "original")));
-  Alcotest.(check (list string)) "and the day still keeps no body" ["records"] (settled_day_entries root "original"))
 
 let test_prune_removes_only_empty_body_scope_dirs () =
   with_store (fun root store ->
@@ -629,7 +504,7 @@ let test_prune_removes_only_empty_body_scope_dirs () =
       (get (Store.prune_empty_tool_request_body_scopes store));
     retain_own store "live";
     let bodies_root = Filename.concat root "tool-request-bodies" in
-    let empty_scope_dir = Filename.concat bodies_root (Store.digest "settled-empty-scope") in
+    let empty_scope_dir = Filename.concat bodies_root (Store.digest "empty-scope") in
     let staged_scope_dir = Filename.concat bodies_root (Store.digest "staged-scope") in
     let staged_file = Filename.concat staged_scope_dir ".atomic_incomplete.tmp" in
     Unix.mkdir empty_scope_dir 0o700;
@@ -643,38 +518,6 @@ let test_prune_removes_only_empty_body_scope_dirs () =
     Alcotest.(check bool) "staged scope dir is kept" true (Sys.file_exists staged_scope_dir);
     Alcotest.(check bool) "staged atomic orphan is kept" true (Sys.file_exists staged_file);
     Alcotest.(check bool) "live body remains on disk" true (Sys.file_exists (own_body root "live")))
-
-(* The record moves first, so a settle that cannot move it moves nothing:
-   the original stays whole in its scope, never a record without its body. *)
-let test_a_settle_that_cannot_move_the_record_moves_nothing () = with_store (fun root store ->
-  retain_own store "earlier";retain_own store "original";
-  settled_ok (settle store (listed store "earlier"));
-  let records = Filename.dirname (settled_path root "original") in
-  Unix.chmod records 0o500;
-  let result = settle store (listed store "original") in
-  Unix.chmod records 0o700;
-  (match result with
-   | Error (Owner.Settle_unavailable _) -> ()
-   | Error Owner.Settle_changed | Ok () -> Alcotest.fail "a settle that could not move its record succeeded");
-  Alcotest.check json "the original still loads with its body" (request_of "original")
-    (some (owned (load store "original"))).request)
-
-let test_a_settle_refuses_a_date_that_is_not_a_day_and_a_missing_original () = with_store (fun root store ->
-  retain_own store "original";
-  let record = listed store "original" in
-  List.iter (fun date ->
-    (match settle ~date store record with
-     | Error (Owner.Settle_unavailable _) -> ()
-     | Error Owner.Settle_changed | Ok () -> Alcotest.fail ("a settle under " ^ date ^ " was not refused"));
-    match Owner.settled ~store ~scope ~date ~request_id:"original" with
-    | Error _ -> ()
-    | Ok _ -> Alcotest.fail ("a lookup under " ^ date ^ " was not refused"))
-    ["2026-10-2";"../escaped";"2026/10/23";"2026-10-23/x"];
-  Alcotest.(check bool) "nothing moved" true (Sys.file_exists (path root "original"));
-  Sys.remove (path root "original");Sys.remove (own_body root "original");
-  match settle store record with
-  | Error (Owner.Settle_unavailable _) -> ()
-  | Error Owner.Settle_changed | Ok () -> Alcotest.fail "an original in neither place was settled")
 
 let test_all_scopes_survive_restart_without_metadata () = with_store (fun root store ->
   retain store "original-a";
@@ -693,73 +536,11 @@ let test_all_scopes_survive_restart_without_metadata () = with_store (fun root s
     Alcotest.(check bool) "the original scope remains its own binding" true
       (record.scope=(if record.request_id="original-a" then scope else "history-physical-owner"))) records)
 
-let test_sweep_barrier_serializes_settlement_across_store_aliases () = with_store (fun root store ->
-  retain_own store "original"; retain_own store "kept";
-  let record = listed store "original" in
-  let alias = Filename.concat (Filename.dirname root) "parent-alias" in
-  Unix.symlink (Filename.dirname root) alias;
-  let writer = Store.create ~root:(Filename.concat alias (Filename.basename root)) in
-  let other = Store.create ~root:(Filename.concat (Filename.dirname root) "independent-store") in
-  retain_own other "independent";
-  let other_record = listed other "independent" in
-  Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
-    let gate = Stdlib.Mutex.create () and changed = Condition.create () and released = ref false in
-    let release () = Stdlib.Mutex.protect gate (fun () -> released:=true; Condition.broadcast changed) in
-    let inventoried, inventoried_resolver = Eio.Promise.create () in
-    let reading, reading_resolver = Eio.Promise.create () in
-    let moving, moving_resolver = Eio.Promise.create () in
-    Fun.protect ~finally:release (fun () ->
-      Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10. (fun () ->
-        Eio.Fiber.fork ~sw (fun () ->
-          let result = Store.with_tool_request_settlement_barrier store (fun () ->
-              Owner.For_testing.fold_all ~store ~init:[]
-                ~after_inventory:(fun () ->
-                  Eio.Promise.resolve inventoried_resolver ();
-                  Stdlib.Mutex.protect gate (fun () ->
-                    while not !released do Condition.wait changed gate done))
-                ~f:(fun found (original:Owner.retained) ->
-                  (* Wake's admission callback re-enters this scope. *)
-                  let nested = owned (Owner.load_scope ~store ~scope) in
-                  Alcotest.(check int) "nested scope read remains available" 2 (List.length nested);
-                  original.request_id :: found)) in
-          Eio.Promise.resolve reading_resolver result);
-        Eio.Promise.await inventoried;
-        let key = Filename.concat (Unix.realpath root) "tool-request-settlement-barrier" in
-        let rec await_mover () =
-          if File_lock_eio.For_testing.holders_and_waiters ~lock_path:key=2 then ()
-          else (Eio.Fiber.yield (); await_mover ()) in
-        let context,resolve_context=Eio.Promise.create () in
-        let cancelled=Eio.Fiber.fork_promise ~sw (fun () -> Eio.Cancel.sub (fun context ->
-          Eio.Promise.resolve resolve_context context;
-          settle writer record)) in
-        let context=Eio.Promise.await context in
-        await_mover ();
-        Eio.Cancel.cancel context Exit;
-        (match Eio.Promise.await cancelled with
-         | Error (Eio.Cancel.Cancelled _) -> ()
-         | Error exn -> raise exn
-         | Ok _ -> Alcotest.fail "cancelled waiter performed a settle");
-        Alcotest.(check bool) "cancelled settle leaves the original active" true
-          (Sys.file_exists (path root "original"));
-        Eio.Fiber.fork ~sw (fun () ->
-          let result = settle writer record in
-          Eio.Promise.resolve moving_resolver result);
-        await_mover ();
-        Alcotest.(check bool) "inventoried original has not moved" true (Sys.file_exists (path root "original"));
-        Eio_unix.run_in_systhread (fun () -> settled_ok (settle other other_record));
-        release ();
-        let found = Eio.Promise.await reading |> get |> owned |> List.sort String.compare in
-        Alcotest.(check (list string)) "both originals reach the completed sweep" ["kept";"original"] found;
-        settled_ok (Eio.Promise.await moving);
-        Alcotest.(check bool) "the waiting settle completes after the sweep" true (is_settled store "original"))))))
-
-let test_barrier_does_not_hide_an_external_disappearance () = with_store (fun root store ->
+let test_a_listing_does_not_hide_an_external_disappearance () = with_store (fun root store ->
   retain_own store "lost";
-  let result = Store.with_tool_request_settlement_barrier store (fun () ->
-    Owner.For_testing.fold_all ~store ~init:[]
-      ~after_inventory:(fun () -> Sys.remove (path root "lost"))
-      ~f:(fun found original -> original::found)) |> get in
-  fail_inventory result)
+  fail_inventory (Owner.For_testing.fold_all ~store ~init:[]
+    ~after_inventory:(fun () -> Sys.remove (path root "lost"))
+    ~f:(fun found original -> original::found)))
 
 (* The listing and each read after it hold the scope serializer on their own,
    so another review can advance a listed record in between. *)
@@ -796,51 +577,6 @@ let test_a_listing_refuses_a_record_whose_identity_changed_after_it () = with_st
   | Error error -> Alcotest.fail (Owner.error_to_string error)
   | Ok _ -> Alcotest.fail "a record whose identity changed after the listing was returned")
 
-let test_admitted_barrier_survives_cancellation () = with_store (fun root store ->
-  retain_own store "original";
-  let record = listed store "original" in
-  Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
-    let gate=Stdlib.Mutex.create () and changed=Condition.create () and released=ref false in
-    let release ()=Stdlib.Mutex.protect gate (fun () -> released:=true; Condition.broadcast changed) in
-    let entered,resolve_entered=Eio.Promise.create () in
-    let context,resolve_context=Eio.Promise.create () in
-    let moved,resolve_moved=Eio.Promise.create () in
-    let completed=Atomic.make false in
-    Fun.protect ~finally:release (fun () ->
-      Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10. (fun () ->
-        let admitted=Eio.Fiber.fork_promise ~sw (fun () -> Eio.Cancel.sub (fun context ->
-          Eio.Promise.resolve resolve_context context;
-          Store.with_tool_request_settlement_barrier store (fun () ->
-            Eio.Promise.resolve resolve_entered ();
-            Stdlib.Mutex.protect gate (fun () ->
-              while not !released do Condition.wait changed gate done);
-            Atomic.set completed true))) in
-        let context=Eio.Promise.await context in
-        Eio.Promise.await entered;
-        Eio.Cancel.cancel context Exit;
-        Eio.Fiber.fork ~sw (fun () -> Eio.Promise.resolve resolve_moved (settle store record));
-        let key=Filename.concat (Unix.realpath root) "tool-request-settlement-barrier" in
-        let rec await_mover () =
-          if File_lock_eio.For_testing.holders_and_waiters ~lock_path:key=2 then ()
-          else (Eio.Fiber.yield (); await_mover ()) in
-        await_mover ();
-        Alcotest.(check bool) "cancelled admitted work remains protected" false (Atomic.get completed);
-        Alcotest.(check bool) "settle still waits for admitted work" true (Sys.file_exists (path root "original"));
-        release ();
-        (match Eio.Promise.await admitted with
-         | Error (Eio.Cancel.Cancelled _) -> ()
-         | Error exn -> raise exn
-         | Ok _ -> Alcotest.fail "pending cancellation did not propagate");
-        Alcotest.(check bool) "admitted work finished before release" true (Atomic.get completed);
-        settled_ok (Eio.Promise.await moved))))))
-
-let test_barrier_released_after_exception () = with_store (fun _root store ->
-  Eio_main.run (fun _env ->
-    (try ignore (Store.with_tool_request_settlement_barrier store (fun () -> raise Exit));
-         Alcotest.fail "exception did not escape"
-     with Exit -> ());
-    ignore (get (Store.with_tool_request_settlement_barrier store (fun () -> ())))))
-
 let test_all_scope_refusals_never_become_partial_success () =
   with_store (fun root store ->
     Alcotest.(check int) "initial absence is read-only" 0 (List.length (owned (Owner.discover_all ~store)));
@@ -861,49 +597,16 @@ let test_all_scope_refusals_never_become_partial_success () =
     fail_inventory (Owner.discover_all ~store);
     fail_inventory (Owner.fold_all ~store ~init:[] ~f:(fun acc r -> r::acc)))
 
-(* The work under test can block inside a system-thread mutex. An Eio timeout
-   cannot join a truly deadlocked system thread, so run this one scenario in
-   its own process group and kill it if the outer hang guard expires. *)
-let run_guarded_scenario key =
-  let program = "import os,signal,subprocess,sys\n" ^
-    "env=os.environ.copy(); env[sys.argv[2]]='1'\n" ^
-    "child=subprocess.Popen([sys.argv[1]],env=env,start_new_session=True)\n" ^
-    "try: code=child.wait(timeout=180)\n" ^
-    "except subprocess.TimeoutExpired:\n" ^
-    " os.killpg(child.pid,signal.SIGKILL); child.wait(); sys.exit(124)\n" ^
-    "sys.exit(code if code>=0 else 128-code)\n" in
-  let exe = Unix.realpath Sys.executable_name in
-  let pid=Unix.create_process "python3" [|"python3";"-c";program;exe;key|]
-    Unix.stdin Unix.stdout Unix.stderr in
-  match snd (Masc_test_deps.waitpid_nointr pid) with
-  | Unix.WEXITED 0 -> ()
-  | Unix.WEXITED 124 -> Alcotest.fail "scenario exceeded the process hang guard"
-  | Unix.WEXITED code -> Alcotest.fail (Printf.sprintf "scenario exited %d" code)
-  | Unix.WSIGNALED signal | Unix.WSTOPPED signal ->
-    Alcotest.fail (Printf.sprintf "scenario ended with signal %d" signal)
-
 let () =
-  if Sys.getenv_opt "MASC_TEST_46252_SWEEP" = Some "1" then (
-    test_sweep_barrier_serializes_settlement_across_store_aliases (); exit 0);
-  if Sys.getenv_opt "MASC_TEST_46252_ADMITTED" = Some "1" then (
-    test_admitted_barrier_survives_cancellation (); exit 0);
-  if Sys.getenv_opt "MASC_TEST_46252_EXCEPTION" = Some "1" then (
-    test_barrier_released_after_exception (); exit 0);
   Alcotest.run "Original Add-on request discovery" ["inventory",[
   Alcotest.test_case "all original scopes survive restart without a metadata index" `Quick
     test_all_scopes_survive_restart_without_metadata;
-  Alcotest.test_case "sweep barrier waits for settle across store aliases" `Quick
-    (fun () -> run_guarded_scenario "MASC_TEST_46252_SWEEP");
-  Alcotest.test_case "barrier does not hide external disappearance" `Quick
-    test_barrier_does_not_hide_an_external_disappearance;
+  Alcotest.test_case "a listing does not hide an external disappearance" `Quick
+    test_a_listing_does_not_hide_an_external_disappearance;
   Alcotest.test_case "a listing returns progress another review wrote after it" `Quick
     test_a_listing_returns_progress_written_after_it;
   Alcotest.test_case "a listing refuses a record whose identity changed after it" `Quick
     test_a_listing_refuses_a_record_whose_identity_changed_after_it;
-  Alcotest.test_case "admitted barrier finishes before cancellation releases it" `Quick
-    (fun () -> run_guarded_scenario "MASC_TEST_46252_ADMITTED");
-  Alcotest.test_case "barrier is released after an exception" `Quick
-    (fun () -> run_guarded_scenario "MASC_TEST_46252_EXCEPTION");
   Alcotest.test_case "all-scope key and symlink refusals never return partial success" `Quick
     test_all_scope_refusals_never_become_partial_success;
   Alcotest.test_case "owned relative paths are names only" `Quick test_owned_relative_path_refuses_non_names;
@@ -929,22 +632,6 @@ let () =
     test_large_original_reverification_checks_every_chunk_and_eof;
   Alcotest.test_case "fresh ownership and permissions after I/O" `Quick test_fresh_ancestor_and_file_permissions_are_checked_after_io;
   Alcotest.test_case "actual held read serializes aliased publication without blocking other scopes" `Quick
-    test_original_publication_waits_for_actual_read_across_store_aliases];
-  "settle",[
-  Alcotest.test_case "archived metadata preserves the complete original without its body" `Quick
-    test_archived_metadata_preserves_the_complete_record_without_a_body;
-  Alcotest.test_case "archived metadata refuses changed schema and binding" `Quick
-    test_archived_metadata_refuses_changed_schema_and_binding;
-  Alcotest.test_case "archived metadata refuses unsafe files and dates" `Quick
-    test_archived_metadata_refuses_unsafe_files_and_dates;
-  Alcotest.test_case "a settled original leaves the scope and its body is removed" `Quick
-    test_a_settled_original_leaves_the_scope_and_its_body_is_removed;
-  Alcotest.test_case "a changed record is not settled" `Quick test_a_changed_record_is_not_settled;
-  Alcotest.test_case "settling again removes a body left after the record moved" `Quick
-    test_settling_again_removes_a_body_left_after_the_record_moved;
+    test_original_publication_waits_for_actual_read_across_store_aliases;
   Alcotest.test_case "the prune removes only empty body scope dirs" `Quick
-    test_prune_removes_only_empty_body_scope_dirs;
-  Alcotest.test_case "a settle that cannot move the record moves nothing" `Quick
-    test_a_settle_that_cannot_move_the_record_moves_nothing;
-  Alcotest.test_case "a date that is not a day and a missing original are refused" `Quick
-    test_a_settle_refuses_a_date_that_is_not_a_day_and_a_missing_original]]
+    test_prune_removes_only_empty_body_scope_dirs]]

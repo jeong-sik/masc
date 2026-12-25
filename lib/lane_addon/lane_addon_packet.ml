@@ -10,6 +10,13 @@ let retained_as = function
   | "image/png" -> Png_file
   | "audio/wav" -> Wav_file
   | _ -> Json_blob
+(* Whether an artifact's bytes have to stay after the records of the instance
+   that sent them are gone. Only the package knows: a log somebody exported has
+   to stay, one of many frames of a machine has not. *)
+let preserve_of fields = match List.assoc_opt "preserve" fields with
+  | None -> Ok false
+  | Some (`Bool preserve) -> Ok preserve
+  | Some _ -> Error "artifact preserve must be a boolean"
 let decode ?store json =
   let* fields =
     Json_decode_fields.object_fields
@@ -25,18 +32,23 @@ let decode ?store json =
           Json_decode_fields.object_fields
             ~context:"Add-on artifact"
             ~required:["id"; "mime_type"; "data_base64"]
+            ~optional:["preserve"]
             value
         in
+        let* preserve = preserve_of fields in
         let* id = text (List.assoc "id" fields) in
         let* mime = text (List.assoc "mime_type" fields) in
         let* encoded = match List.assoc "data_base64" fields with
           | `String value -> Ok value | _ -> Error "artifact data_base64 must be a string" in
         let* bytes = Base64.decode encoded |> Result.map_error (fun (`Msg message) -> message) in
+        let retain write store bytes =
+          let* reference = write store bytes in
+          if preserve then Lane_addon_store.preserve store reference else Ok () in
         if Base64.encode_string bytes <> encoded then Error "artifact bytes require canonical padded base64"
         else match retained_as mime with
-          | Png_file -> Ok (id, bytes, Lane_addon_store.png_blob_reference bytes, Lane_addon_store.write_png_blob)
-          | Wav_file -> Ok (id, bytes, Lane_addon_store.wav_blob_reference bytes, Lane_addon_store.write_wav_blob)
-          | Json_blob -> Ok (id, bytes, Lane_addon_store.blob_reference bytes, Lane_addon_store.write_blob)) values
+          | Png_file -> Ok (id, bytes, Lane_addon_store.png_blob_reference bytes, retain Lane_addon_store.write_png_blob)
+          | Wav_file -> Ok (id, bytes, Lane_addon_store.wav_blob_reference bytes, retain Lane_addon_store.write_wav_blob)
+          | Json_blob -> Ok (id, bytes, Lane_addon_store.blob_reference bytes, retain Lane_addon_store.write_blob)) values
     | _ -> Error "artifacts must be an array" in
   let ids = List.map (fun (id, _, _, _) -> id) artifacts in
   let* () = if List.length ids = List.length (List.sort_uniq String.compare ids) then Ok ()

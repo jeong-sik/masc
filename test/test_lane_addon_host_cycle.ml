@@ -78,7 +78,7 @@ type worker = {
 type runner_mode = Answer of Yojson.Safe.t | Off
 type runner_state = { mode : runner_mode ref; resolutions : int ref }
 
-let runner state : Exact.runner = fun ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ ->
+let runner state : Exact.runner = fun ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ ->
   incr state.resolutions;
   match !(state.mode) with
   | Off -> Error Exact.Lane_off
@@ -193,11 +193,7 @@ let cycles config = match member "cycles" (host_requests config) with `Int n -> 
 let await clock predicate =
   let rec loop () = if predicate () then () else (Eio.Time.sleep clock 0.001; loop ()) in loop ()
 
-let permit : Exact.execution_authority = fun ~store:_ ~declaration_id:_ ~package:_ _ ->
-  Ok {Exact.admission_class=Agent_core.Llm_provider.Admission_class.Standard;
-      before_dispatch=(fun () -> Ok ()); with_execution=(fun run -> run ()); validate_output=(fun _ -> Ok ())}
-
-let with_installation ?action ?deliver_reply ?during_delivery ?owner_setup ?before_listing ?page ?before_stop ?exported_tool ?reader_observed ?(make_runner = runner) ?(authorize_request = permit) ?(manifest = manifest) ?(declaration = declaration) ?(listing = []) ?(mode = Answer (`Assoc [ "question", `String "Q?" ])) ?(consume = true) f =
+let with_installation ?action ?deliver_reply ?during_delivery ?owner_setup ?before_listing ?page ?before_stop ?exported_tool ?reader_observed ?(make_runner = runner) ?(manifest = manifest) ?(declaration = declaration) ?(listing = []) ?(mode = Answer (`Assoc [ "question", `String "Q?" ])) ?(consume = true) f =
   let root = Filename.temp_dir "lane-host-cycle-" "" |> Unix.realpath in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     let config_root = Filename.concat root ".masc/config" in
@@ -221,7 +217,7 @@ let with_installation ?action ?deliver_reply ?during_delivery ?owner_setup ?befo
                   ~base_path:(Env_config_core.base_path ())
                   ~recipient_lookup:Recipient_lookup.none_declared ());
                 let state = { mode = ref mode; resolutions = ref 0 } in
-                Lane_addon_host_cycle.register_exact_runner ~authorize_request (make_runner state);
+                Lane_addon_host_cycle.register_exact_runner (make_runner state);
                 let config = Workspace.default_config root in
                 Lane_addon_runtime.For_testing.with_backend (backend ?action ?deliver_reply ?during_delivery ?before_listing ?page ?before_stop ?exported_tool ?reader_observed worker) (fun () ->
                   let unsubscribe=match owner_setup with None -> (fun () -> ()) | Some setup -> setup clock config in
@@ -243,62 +239,6 @@ let publish_lane_change () =
   ignore (F.publish_registry ~lane_id:"quiz/author" ~slot_ids:[ slot ] snapshot : Runtime_exact_output_registry.t)
 
 let delivered_status arguments = text "status" (member "result" arguments)
-
-let test_original_exact_semantic_dispatch_authority () =
-  with_installation (fun clock config _worker _state root ->
-    let directory=Filename.concat root ".masc/config/lane-addons" in
-    let source=Filename.concat directory "quiz.toml" in
-    let snapshot=Lane_addon_config.load ~packages:(carried_packages config) ~workspace:config.Workspace.base_path ~directory in
-    let original=match snapshot.declarations with [d] -> d | [] | _::_::_ -> fail "one original declaration" in
-    let store=Lane_addon_store.create ~root:(Filename.concat root ".masc/lane-addons") in
-    let guard ()=Lane_addon_host_cycle.authorize_captured_exact_dispatch ~store ~declaration_id:original.id
-      ~package_id:original.package.id ~configuration_revision:original.revision in
-    await clock (fun () -> Result.is_ok (guard ()));
-    let waits = function Error (Exact.Not_now _) -> true | Ok () | Error Exact.Declaration_replaced -> false in
-    let replaced = function Error Exact.Declaration_replaced -> true | Ok () | Error (Exact.Not_now _) -> false in
-    let live_instances () =
-      Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_operation.Inspect (`Assoc [])
-      |> Result.map_error Lane_addon_operation.error_to_string |> unwrap
-      |> member "instances" |> Yojson.Safe.Util.to_list
-      |> List.filter (fun item -> text "runtime_presence" item = "live") in
-    let original_instance_id = match live_instances () with
-      | [instance] -> text "instance_id" instance
-      | [] | _::_::_ -> fail "one original live Runtime entry" in
-    write source ("# formatting retains the original semantic authority\n" ^ declaration);
-    check bool "raw-source formatting does not change original dispatch authority" true (Result.is_ok (guard ()));
-    write source ("enabled=false\n" ^ declaration);
-    check bool "Off forbids new provider effects before reconciliation" true (Result.is_error (guard ()));
-    check bool "Off is not a replacement: the original waits" true (waits (guard ()));
-    write source declaration;
-    check bool "On restores the same semantic original" true (Result.is_ok (guard ()));
-    let changed_source="id=\"quiz\"\nrun_id=\"changed-world\"\nmanifest_path=\"../../package.toml\"\n[binding]\nsources=[]\n" in
-    write source changed_source;
-    check bool "a pending original cannot dispatch under a new semantic revision" true (Result.is_error (guard ()));
-    check bool "an edited file with no worker attached for it is not yet a replacement" true (waits (guard ()));
-    ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
-    let changed=match (Lane_addon_config.load ~packages:(carried_packages config) ~workspace:config.Workspace.base_path ~directory).declarations with
-      | [d] -> d | [] | _::_::_ -> fail "one replacement declaration" in
-    let changed_guard ()=Lane_addon_host_cycle.authorize_captured_exact_dispatch ~store ~declaration_id:changed.id
-      ~package_id:changed.package.id ~configuration_revision:changed.revision in
-    (* The first reconciliation retires the old revision. This fixture has no
-       configuration service to attach its replacement on the next beat. *)
-    await clock (fun () -> not (List.exists (fun instance ->
-      text "instance_id" instance = original_instance_id) (live_instances ())));
-    check bool "a replacement declaration alone grants no provider authority" true (Result.is_error (changed_guard ()));
-    check bool "between retirement and attachment the old original waits" true (waits (guard ()));
-    ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
-    await clock (fun () -> Result.is_ok (changed_guard ()));
-    check bool "the replacement worker cannot execute the old original" true (Result.is_error (guard ()));
-    check bool "once the replacement worker is attached the old original's declaration is replaced" true
-      (replaced (guard ()));
-    write source ("enabled=false\n" ^ changed_source);
-    check bool "a replacement that is switched off ends nothing: the old original waits" true (waits (guard ()));
-    write source changed_source;
-    check bool "switched on again it is the replacement" true (replaced (guard ()));
-    write source "invalid TOML = [";
-    check bool "an incomplete fresh read grants no dispatch" true (Result.is_error (guard ()));
-    check bool "an unreadable file is not a replacement" true (waits (guard ()));
-    write source declaration)
 
 (* Review 5612102961: a submit that lands between the retirement of one
    worker and the attach of its replacement never reaches a worker. Runtime
@@ -446,7 +386,7 @@ let test_only_accepted_exact_results_wake_owner kind () =
 let test_retirement_cancels_exact_before_worker_cleanup_finishes () =
   let entered, enter = Eio.Promise.create () and finished, finish = Eio.Promise.create () in
   let cleaning, clean = Eio.Promise.create () and released, release = Eio.Promise.create () in
-  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
     incr state.resolutions;
     Ok (fun ~validate:_ ->
       Fun.protect ~finally:(fun () -> Eio.Promise.resolve finish ()) (fun () ->
@@ -484,7 +424,7 @@ let side_by_side_declaration = "max_exact_in_flight=2\n" ^ declaration
 let test_retirement_cancels_every_exact_call_running_side_by_side () =
   let entered = ref 0 and causes = ref [] in
   let together, reached = Eio.Promise.create () and both_ended, ended = Eio.Promise.create () in
-  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
     incr state.resolutions;
     Ok (fun ~validate:_ ->
       incr entered;
@@ -523,7 +463,7 @@ let test_retirement_cancels_every_exact_call_running_side_by_side () =
    reaches the worker that is already running. *)
 let test_a_declared_count_reaches_the_running_worker () =
   let blocking = ref false and entered = ref 0 in
-  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
     incr state.resolutions;
     if not !blocking then Error Exact.Lane_off
     else Ok (fun ~validate:_ -> incr entered; Eio.Fiber.await_cancel ()) in
@@ -561,20 +501,20 @@ let test_a_started_worker_gets_its_final_result_once () =
     check bool "the cycle settled" true (member "issue" (host_requests config) = `Null);
     await clock (fun () -> !(worker.observations) >= 1))
 
-(* A request no original host request owns ends as not_allowed, and the rest
-   of the listing still runs in the same cycle (#45223). *)
-let test_an_unowned_request_ends_and_the_cycle_goes_on () =
-  let authorize_request ~store ~declaration_id ~package (request : Exact.request) =
-    if String.equal request.request_id "unowned" then Error (Exact.Unowned {reason="no original host request owns it"})
-    else permit ~store ~declaration_id ~package request in
-  with_installation ~authorize_request ~listing:[ exact "unowned"; exact "owned" ] (fun clock config worker state _root ->
+(* A request for an output the package does not declare ends as not_allowed,
+   and the rest of the listing still runs in the same cycle (#45223). *)
+let test_an_undeclared_output_ends_and_the_cycle_goes_on () =
+  let undeclared = match exact "undeclared" with
+    | `Assoc fields -> `Assoc (("output", `String "grade") :: List.remove_assoc "output" fields)
+    | _ -> fail "a listed request is an object" in
+  with_installation ~listing:[ undeclared; exact "declared" ] (fun clock config worker state _root ->
     await clock (fun () -> List.length !(worker.delivered) >= 2);
     let status request_id = match List.find_opt (fun arguments -> text "request_id" arguments = request_id) !(worker.delivered) with
       | Some arguments -> delivered_status arguments
       | None -> failf "%s was not delivered" request_id in
-    check string "the unowned request ends as not_allowed" "not_allowed" (status "unowned");
-    check string "the request listed after it is still answered" "answered" (status "owned");
-    check int "only the owned request reaches the runner" 1 !(state.resolutions);
+    check string "the undeclared output ends as not_allowed" "not_allowed" (status "undeclared");
+    check string "the request listed after it is still answered" "answered" (status "declared");
+    check int "only the declared output reaches the runner" 1 !(state.resolutions);
     check bool "the cycle settled" true (member "issue" (host_requests config) = `Null);
     check int "both requests leave the listing" 0 (List.length !(worker.listing)))
 
@@ -664,80 +604,6 @@ sources=[]
      | Ok _ | Error (Lane_addon_exports.Outcome_unknown _ | Lane_addon_exports.Host_refusal _) -> fail "a stale worker handle retained authority");
     check int "binding never invokes a worker tool" 0 !calls)
 
-let test_capture_factory_uses_actual_live_declaration_before_any_rpc () =
-  let tool=Mcp_protocol.Mcp_types.tool_of_yojson (`Assoc ["name",`String "queue_question";
-    "inputSchema",`Assoc ["type",`String "object"]]) |> unwrap in
-  let calls=ref 0 in
-  let invoke _=incr calls;Ok (Mcp_protocol.Mcp_types.tool_result_of_text "unused") in
-  let manifest=manifest ^ "[world.tools]\nexport=[\"queue_question\"]\n" in
-  with_installation ~manifest ~exported_tool:(tool,invoke) (fun clock config _worker _state _root ->
-    let access=Lane_addon_sources.Operator_configuration in
-    let current ()=match (Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved:[]).exports with
-      | [export] -> Some export | _ -> None in
-    await clock (fun () -> Option.is_some (current ()));
-    let export=Option.get (current ()) in
-    let source=Filename.concat (Lane_addon_declaration_files.configuration_directory config) "quiz.toml" in
-    let declaration=Lane_addon_config.load_file ~packages:(carried_packages config) ~workspace:config.Workspace.base_path ~path:source |> unwrap in
-    let capture (destination : Lane_addon_tool_call.tool_request_destination) =
-      let json=`Assoc ["installation",`String destination.installation_id;
-        "package",`String destination.package_id;"tool",`String destination.tool;
-        "source_revision",`String destination.source_revision;
-        "configuration_revision",`String destination.configuration_revision;
-        "max_reply_bytes",`Int destination.max_reply_bytes] in Ok (json,json,`Assoc ["index",`String "fixture"]) in
-    let captured=match Lane_addon_tool_call.capture_tool_request_owner ~config ~access ~reserved:[] ~export
-      ~scope:"trusted-capture" ~request_id:"original" ~capture with
-      | Ok json -> json | Error _ -> fail "live configured capture was refused" in
-    check string "source bytes come from the actual declaration" declaration.source_revision (text "source_revision" captured);
-    check string "configuration comes from the admitted payload" declaration.revision (text "configuration_revision" captured);
-    check int "the frame comes from the installed package declaration" fixture_frame
-      (member "max_reply_bytes" captured |> Yojson.Safe.Util.to_int);
-    check string "configured logical identity uses the original codec"
-      (Lane_addon_tool_request_owner.installation_id (Lane_addon_tool_request_owner.Configuration declaration.id))
-      (text "installation" captured);
-    let store=Lane_addon_store.create ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") in
-    (match Lane_addon_tool_request_owner.load ~store ~scope:"trusted-capture" ~request_id:"original" with
-     | Ok (Some record) ->
-       check bool "factory output is durably retained before return" true (Yojson.Safe.equal record.request captured);
-       check bool "with the summary the factory returned" true
-         (Yojson.Safe.equal record.summary (`Assoc ["index",`String "fixture"]))
-     | Ok None | Error _ -> fail "capture returned before retaining its original request");
-    (match Lane_addon_tool_call.with_tool_request_destination ~config ~access ~reserved:[] ~export
-      ~publish:(fun _ -> Error (Lane_addon_exports.Outcome_unknown "controlled local publication uncertainty")) with
-     | Error (Lane_addon_exports.Outcome_unknown _) -> ()
-     | Ok _ | Error (Lane_addon_exports.Unavailable _ | Lane_addon_exports.Host_refusal _) -> fail "publication uncertainty lost its typed meaning");
-    (match Lane_addon_tool_call.with_tool_request_destination ~config ~access ~reserved:[] ~export
-      ~publish:(fun _ -> Eio.Fiber.yield ();raise (Sys_error "controlled local publication interruption")) with
-     | exception Sys_error _ -> ()
-     | Ok _ | Error _ -> fail "publication interruption was silently converted");
-    (match Lane_addon_tool_call.capture_tool_request_owner ~config ~access ~reserved:[] ~export
-       ~scope:"trusted-capture" ~request_id:"original" ~capture with
-     | Ok replay -> check bool "serializer survives journal callback failure and reuses original ID" true
-         (Yojson.Safe.equal replay captured)
-     | Error _ -> fail "local publication exception poisoned configured admission");
-    let forbidden _=fail "stale or conflicting export called the capture factory" in
-    (match Lane_addon_tool_call.capture_tool_request_owner ~config ~access ~reserved:["queue_question"] ~export
-       ~scope:"trusted-capture" ~request_id:"collision" ~capture:forbidden with
-     | Error (Lane_addon_exports.Unavailable _) -> ()
-     | Ok _ | Error (Lane_addon_exports.Outcome_unknown _ | Lane_addon_exports.Host_refusal _) -> fail "reserved name admitted capture");
-    let document=Lane_addon_declaration_files.read_declaration ~access ~config (`Assoc ["source_path",`String source])
-      |> Result.map_error (fun error -> error.Lane_addon_declaration.message) |> unwrap in
-    Lane_addon_declaration_files.save_declaration ~access ~config (`Assoc ["mode",`String "save";"file_name",`String "quiz.toml";
-      "expected_source_revision",member "source_revision" document;
-      "source_text",`String ("enabled=false\n" ^ In_channel.with_open_bin source In_channel.input_all)])
-      |> Result.map_error (fun error -> error.Lane_addon_declaration.message) |> unwrap |> ignore;
-    check bool "saved Off has not yet been reconciled out of the cached export" true (Option.is_some (current ()));
-    (match Lane_addon_tool_call.capture_tool_request_owner ~config ~access ~reserved:[] ~export
-       ~scope:"trusted-capture" ~request_id:"off-before-reconcile" ~capture:forbidden with
-     | Error (Lane_addon_exports.Unavailable _) -> ()
-     | Ok _ | Error (Lane_addon_exports.Outcome_unknown _ | Lane_addon_exports.Host_refusal _) -> fail "committed Off reused stale configured authority");
-    ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory:(Lane_addon_declaration_files.configuration_directory config) |> unwrap);
-    await clock (fun () -> current ()=None);
-    (match Lane_addon_tool_call.capture_tool_request_owner ~config ~access ~reserved:[] ~export
-       ~scope:"trusted-capture" ~request_id:"off" ~capture:forbidden with
-     | Error (Lane_addon_exports.Unavailable _) -> ()
-     | Ok _ | Error (Lane_addon_exports.Outcome_unknown _ | Lane_addon_exports.Host_refusal _) -> fail "Off export admitted capture");
-    check int "capture and refusal perform no worker RPC" 0 !calls)
-
 let test_category_edit_preserves_original_export_and_worker () =
   let tool = Mcp_protocol.Mcp_types.tool_of_yojson (`Assoc ["name",`String "queue_question";
     "inputSchema",`Assoc ["type",`String "object"]]) |> unwrap in
@@ -758,18 +624,19 @@ let test_category_edit_preserves_original_export_and_worker () =
         |> List.find (fun item -> text "instance_id" item=original.instance_id) in
       let source = Filename.concat (Lane_addon_declaration_files.configuration_directory config) "quiz.toml" in
       let before = Lane_addon_config.load_file ~packages:(carried_packages config) ~workspace:config.Workspace.base_path ~path:source |> unwrap in
-      let admit () = match Lane_addon_tool_call.with_tool_request_destination ~config ~access ~reserved:[] ~export:original
-          ~publish:(fun destination -> Ok destination.configuration_revision) with
-        | Ok revision -> check string "original destination keeps its worker inputs" before.revision revision
-        | Error _ -> fail "category edit revoked the original configured destination" in
+      let bind ~reserved = Lane_addon_tool_call.retain_tool_request_owner ~config ~access ~reserved ~export:original
+        ~scope:"original-consumer" ~request_id:"original-request" ~summary:`Null
+        ~request:(`Assoc ["input",`String "original"]) in
+      let admit () = match bind ~reserved:[] with
+        | Ok Lane_addon_tool_request_owner.This_installation -> ()
+        | Ok Lane_addon_tool_request_owner.Another_installation | Error _ ->
+          fail "category edit revoked the original configured destination" in
       let call () = match Lane_addon_tool_call.call_exported_tool ~config ~access ~reserved:[] ~export:original
           ~arguments:(`Assoc []) with
         | Ok reply -> check bool "the original handler still reaches its worker" false (reply.is_error=Some true)
         | Error _ -> fail "category edit revoked the original tool handler" in
       admit (); call ();
       write (Filename.concat root ".masc/package.toml") (categorized "memory_judgment");
-      (* Fresh declaration admission happens before cached reconciliation too. *)
-      admit ();
       let observed = Lane_addon_configuration_pass.reconcile_configuration ~config
         ~directory:(Lane_addon_declaration_files.configuration_directory config) |> unwrap in
       let declared = observed |> member "declarations" |> Yojson.Safe.Util.to_list in
@@ -779,12 +646,6 @@ let test_category_edit_preserves_original_export_and_worker () =
        | _ -> fail "category rewrite lost the actual declaration");
       let after = Lane_addon_config.load_file ~packages:(carried_packages config) ~workspace:config.Workspace.base_path ~path:source |> unwrap in
       check string "navigation edit preserves the configuration authority" before.revision after.revision;
-      let store = Lane_addon_store.create ~root:(Filename.concat root ".masc/lane-addons") in
-      (match Lane_addon_host_cycle.authorize_captured_exact_dispatch ~store ~declaration_id:after.id
-          ~package_id:after.package.id ~configuration_revision:after.revision with
-       | Ok () -> ()
-       | Error veto ->
-         fail ("category edit revoked the original Exact dispatch: " ^ Exact.dispatch_veto_detail veto));
       let updated = Option.to_result ~none:"category rewrite lost the original export" (current ()) |> unwrap in
       check string "navigation edit preserves the live incarnation" original.instance_id updated.instance_id;
       check bool "navigation edit preserves the exact tool owner" true
@@ -793,8 +654,7 @@ let test_category_edit_preserves_original_export_and_worker () =
         (worker () |> member "package" |> text "ui_category");
       admit (); call ();
       check int "both original handler calls reached the original worker" 2 !calls;
-      (match Lane_addon_tool_call.with_tool_request_destination ~config ~access ~reserved:["queue_question"]
-          ~export:original ~publish:(fun _ -> fail "category granted a reserved tool name") with
+      (match bind ~reserved:["queue_question"] with
        | Error (Lane_addon_exports.Unavailable _) -> ()
        | Ok _ | Error (Lane_addon_exports.Outcome_unknown _ | Lane_addon_exports.Host_refusal _) ->
            fail "category changed reserved-name authority");
@@ -805,11 +665,6 @@ let test_category_edit_preserves_original_export_and_worker () =
         (Yojson.Safe.Util.to_list (member "issues" invalid)<>[]);
       check int "invalid current declaration does not borrow worker metadata" 0
         (List.length (Yojson.Safe.Util.to_list (member "declarations" invalid)));
-      (match Lane_addon_tool_call.with_tool_request_destination ~config ~access ~reserved:[] ~export:original
-          ~publish:(fun _ -> fail "unreadable declaration reused old category as authority") with
-       | Error (Lane_addon_exports.Unavailable _) -> ()
-       | Ok _ | Error (Lane_addon_exports.Outcome_unknown _ | Lane_addon_exports.Host_refusal _) ->
-           fail "invalid category was silently admitted");
       check int "refusals send no extra worker calls" 2 !calls)
 
 (* A declaration revision sorts object keys, so a schema saved with its keys in
@@ -831,18 +686,18 @@ let test_schema_key_order_edit_preserves_original_export_and_worker () =
       let original = Option.get (current ()) in
       let source = Filename.concat (Lane_addon_declaration_files.configuration_directory config) "quiz.toml" in
       let before = Lane_addon_config.load_file ~packages:(carried_packages config) ~workspace:config.Workspace.base_path ~path:source |> unwrap in
-      let admit () = match Lane_addon_tool_call.with_tool_request_destination ~config ~access ~reserved:[] ~export:original
-          ~publish:(fun destination -> Ok destination.configuration_revision) with
-        | Ok revision -> check string "original destination keeps its worker inputs" before.revision revision
-        | Error _ -> fail "schema key order revoked the original configured destination" in
+      let admit () = match Lane_addon_tool_call.retain_tool_request_owner ~config ~access ~reserved:[] ~export:original
+          ~scope:"original-consumer" ~request_id:"original-request" ~summary:`Null
+          ~request:(`Assoc ["input",`String "original"]) with
+        | Ok Lane_addon_tool_request_owner.This_installation -> ()
+        | Ok Lane_addon_tool_request_owner.Another_installation | Error _ ->
+          fail "schema key order revoked the original configured destination" in
       let call () = match Lane_addon_tool_call.call_exported_tool ~config ~access ~reserved:[] ~export:original
           ~arguments:(`Assoc []) with
         | Ok reply -> check bool "the original handler still reaches its worker" false (reply.is_error=Some true)
         | Error _ -> fail "schema key order revoked the original tool handler" in
       admit (); call ();
       write (Filename.concat root ".masc/schemas/author.json") reordered_author_schema;
-      (* Fresh declaration admission happens before cached reconciliation too. *)
-      admit ();
       let (_ : Yojson.Safe.t) = Lane_addon_configuration_pass.reconcile_configuration ~config
         ~directory:(Lane_addon_declaration_files.configuration_directory config) |> unwrap in
       let after = Lane_addon_config.load_file ~packages:(carried_packages config) ~workspace:config.Workspace.base_path ~path:source |> unwrap in
@@ -853,12 +708,6 @@ let test_schema_key_order_edit_preserves_original_export_and_worker () =
         | [] | _ :: _ :: _ -> fail "the fixture declares one exact output" in
       check bool "the reread package holds the schema in its new key order" false
         (String.equal (schema_text before) (schema_text after));
-      let store = Lane_addon_store.create ~root:(Filename.concat root ".masc/lane-addons") in
-      (match Lane_addon_host_cycle.authorize_captured_exact_dispatch ~store ~declaration_id:after.id
-          ~package_id:after.package.id ~configuration_revision:after.revision with
-       | Ok () -> ()
-       | Error veto ->
-         fail ("schema key order revoked the original Exact dispatch: " ^ Exact.dispatch_veto_detail veto));
       let updated = Option.to_result ~none:"schema rewrite lost the original export" (current ()) |> unwrap in
       check string "key order keeps the live incarnation" original.instance_id updated.instance_id;
       admit (); call ();
@@ -867,7 +716,7 @@ let test_schema_key_order_edit_preserves_original_export_and_worker () =
 let test_export_reading_retains_typed_provider_wait_without_dispatch () =
   let tool=Mcp_protocol.Mcp_types.tool_of_yojson (`Assoc ["name",`String "queue_question";
     "inputSchema",`Assoc ["type",`String "object"]]) |> unwrap in
-  let make_runner state : Exact.runner = fun ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ ->
+  let make_runner state : Exact.runner = fun ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ ->
     incr state.resolutions;
     Ok (fun ~validate:_ -> executed
       (Exact.Call_refused (Exact.Provider_unavailable {detail="fixture provider is resting"}))) in
@@ -961,7 +810,7 @@ let answered ~validate =
   | Error detail -> executed (Exact.Call_ended (Exact.Invalid_output { detail }))
 
 (* Every request stays not final, so a cycle is one pass. *)
-let not_final state ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+let not_final state ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
   incr state.resolutions;
   Error Exact.Lane_off
 
@@ -987,7 +836,7 @@ let test_a_one_answer_worker_is_asked_without_a_cursor () =
 
 let test_a_waiting_request_does_not_take_the_turn_of_the_next_page () =
   (* The request of the first page is asked first and stays not final. *)
-  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
     incr state.resolutions;
     if !(state.resolutions) = 1 then Error Exact.Lane_off else Ok answered in
   with_installation ~make_runner ~manifest:paged_manifest ~page:(pages_of 1)
@@ -1005,7 +854,7 @@ let test_a_waiting_request_does_not_take_the_turn_of_the_next_page () =
 let test_requests_of_two_pages_run_side_by_side () =
   let entered = ref 0 in
   let together, reached = Eio.Promise.create () and released, release = Eio.Promise.create () in
-  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
     incr state.resolutions;
     Ok (fun ~validate ->
       incr entered;
@@ -1027,7 +876,7 @@ let held_pair ?third () =
   let first, release_first = Eio.Promise.create () in
   let second, release_second = Eio.Promise.create () in
   let entered = ref 0 in
-  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
     incr state.resolutions;
     Ok (fun ~validate ->
       incr entered;
@@ -1397,7 +1246,7 @@ let test_a_page_that_does_not_rise_above_its_cursor_ends_the_cycle () =
   let released, release = Eio.Promise.create () in
   (* The call is still under way when the next page is read, so a walk that
      took the request from that page too would start it a second time. *)
-  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
     incr state.resolutions;
     Eio.Promise.await released;
     Error Exact.Lane_off in
@@ -1927,6 +1776,35 @@ let test_a_file_under_the_grant_is_read_at_a_commit () =
     check string "a directory" "not_allowed" (text "status" (result_of "h5" worker));
     check string "a name git would tidy" "not_allowed" (text "status" (result_of "h6" worker)))
 
+(* A package cites what it read by the digest in the answer. Until the question
+   that cites it is asked, only the package's own log holds that digest, and the
+   sweep of a server start does not read that log. *)
+let test_what_a_package_read_outlives_a_server_start () =
+  with_installation ~declaration:repository_granted (fun _clock _config _worker _ root ->
+    let first, _second, _third = repository root in
+    (* A store that no worker writes to while it is swept. *)
+    let store = Lane_addon_store.create ~root:(Filename.concat root "read") in
+    let grants = [ Lane_addon_records.Repository
+                     { source_id = "masc-repo"; repository_id = "masc"; paths = [ "changelog.d/" ] } ] in
+    let body = function
+      | Lane_addon_records.Page body -> body
+      | Lane_addon_records.Not_allowed reason | Lane_addon_records.Unavailable reason -> fail reason in
+    let page = body (Lane_addon_records.read_records ~base_path:root ~store ~grants
+        ~github:(fun ~repository_id:_ -> Error "no GitHub reader")
+        ~measure:(fun json -> String.length (Yojson.Safe.to_string json)) ~max_bytes:fixture_frame
+        ~source_id:"masc-repo" ~start:Lane_addon_records.From_beginning) in
+    let file = body (Lane_addon_records.read_file ~base_path:root ~store ~grants ~source_id:"masc-repo"
+        ~commit:first ~path:"changelog.d/1.md") in
+    (match Lane_addon_retained_gc.sweep_unreachable ~now:(Unix.gettimeofday () +. 3600.)
+             ~lane_addons_root:(Lane_addon_store.root store) () with
+     | Ok (_ : Lane_addon_retained_gc.report) -> ()
+     | Error detail -> fail detail);
+    List.iter (fun (what, bytes) ->
+        check (result string string) what (Ok bytes)
+          (Lane_addon_store.read_blob store (Lane_addon_store.blob_reference bytes)))
+      [ "the page is still there", Yojson.Safe.to_string (member "records" page)
+      ; "and so is the file", text "content" file ])
+
 let test_an_unregistered_repository_waits () =
   with_installation ~declaration:repository_granted (fun clock config worker _ _root ->
     worker.listing := [ read "u1" "masc-repo" ];
@@ -2316,7 +2194,7 @@ let test_an_answer_clears_an_open_ask_during_another_request () =
   let delivering, start_delivering = Eio.Promise.create () in
   let delivery_ready, finish_delivering = Eio.Promise.create () in
   let grade_delivered = ref false in
-  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
     incr state.resolutions;
     Ok (fun ~validate ->
       Eio.Promise.resolve start_grading ();
@@ -2741,11 +2619,11 @@ let () =
   Mirage_crypto_rng_unix.use_default ();
   run "lane add-on host request cycle"
     [ ( "cycle"
-      , [ test_case "fresh semantic authority precedes original Exact dispatch" `Quick test_original_exact_semantic_dispatch_authority
-        ; test_case "a submit in the replacement gap is not sent and reaches the next worker" `Quick
+      , [ test_case "a submit in the replacement gap is not sent and reaches the next worker" `Quick
             test_submit_in_the_replacement_gap_is_not_sent_and_reaches_the_next_worker
         ; test_case "a started worker gets its final result once" `Quick test_a_started_worker_gets_its_final_result_once
-        ; test_case "an unowned request ends and the cycle goes on" `Quick test_an_unowned_request_ends_and_the_cycle_goes_on
+        ; test_case "an undeclared output ends and the cycle goes on" `Quick
+            test_an_undeclared_output_ends_and_the_cycle_goes_on
         ; test_case "an exported reply starts its pending host work" `Quick
             (test_an_exported_reply_starts_its_pending_host_work ~is_error:false)
         ; test_case "an exported worker error can retain pending host work" `Quick
@@ -2756,8 +2634,6 @@ let () =
         ; test_case "a declared count reaches the running worker" `Quick test_a_declared_count_reaches_the_running_worker
         ; test_case "original tool destination survives replacement and reattachment" `Quick
             test_original_tool_destination_survives_replacement_and_reattachment
-        ; test_case "capture uses actual live provenance before RPC" `Quick
-            test_capture_factory_uses_actual_live_declaration_before_any_rpc
         ; test_case "UI category edits preserve original workers and tool authority" `Quick
             test_category_edit_preserves_original_export_and_worker
         ; test_case "schema key order edits preserve original workers and tool authority" `Quick
@@ -2845,6 +2721,8 @@ let () =
         ; test_case "a read waits while git fails" `Quick test_a_read_waits_while_git_fails
         ; test_case "a since read compares commit times" `Quick test_a_since_read_compares_commit_times
         ; test_case "a file under the grant is read at a commit" `Quick test_a_file_under_the_grant_is_read_at_a_commit
+        ; test_case "what a package read outlives a server start" `Quick
+            test_what_a_package_read_outlives_a_server_start
         ; test_case "an unregistered repository waits" `Quick test_an_unregistered_repository_waits
         ; test_case "large text and binary files reconstruct their original bytes" `Quick
             test_large_text_and_binary_files_reconstruct_the_original_bytes

@@ -1,5 +1,4 @@
 type report = {
-  reachable_digests : int;
   kept_files : int;
   protected_in_flight : int;
   deleted_evidence_files : int;
@@ -8,31 +7,34 @@ type report = {
   pruned_shard_dirs : int;
 }
 
+module Names = Set.Make (String)
+
 type retained_area = Evidence | Sequences
 
-type candidate = {
+(* Only a JSON file names other files. *)
+type content = Json | Media
+
+type retained_file = {
   area : retained_area;
   path : string;
   shard_dir : string option;
-  expected_dev : int;
-  expected_ino : int;
-  expected_size : int;
+  digest : string;
+  content : content;
+}
+
+(* A retained file as it is on disk, and the digests that are written in it. *)
+type inspected = { file : retained_file; stat : Unix.stats; names : string list }
+
+type chosen = {
+  forgotten : inspected list;
+  kept : int;
+  just_written : int;
+  quiet : Unix.stats -> bool;
 }
 
 let evidence_directory = "evidence"
 let sequences_directory = Lane_addon_store.sequences_directory
 let native_state_directory = Lane_addon_worker_state.native_state_directory
-
-let zero_report =
-  {
-    reachable_digests = 0;
-    kept_files = 0;
-    protected_in_flight = 0;
-    deleted_evidence_files = 0;
-    deleted_sequence_files = 0;
-    deleted_bytes = 0L;
-    pruned_shard_dirs = 0;
-  }
 
 let ( let* ) = Result.bind
 
@@ -40,28 +42,27 @@ let is_lower_hex = function
   | '0' .. '9' | 'a' .. 'f' -> true
   | _ -> false
 
+let digest_length = 64
+
 let is_shard_name s =
   String.length s = 2 && is_lower_hex s.[0] && is_lower_hex s.[1]
 
 let match_suffix ~ext name =
   let ext_len = String.length ext in
-  if String.length name = 64 + ext_len && Filename.check_suffix name ext then
-    let stem = String.sub name 0 64 in
+  if String.length name = digest_length + ext_len && Filename.check_suffix name ext then
+    let stem = String.sub name 0 digest_length in
     if String_util.is_lowercase_sha256_hex stem then Some stem else None
   else None
 
+let extensions = function
+  | Evidence -> [ (".json", Json); (".png", Media); (".wav", Media) ]
+  | Sequences -> [ (".json", Json) ]
+
 let classify_retained_name area name =
-  if String.starts_with ~prefix:".tmp" name then None
-  else
-    match area with
-    | Evidence -> (
-        match match_suffix ~ext:".json" name with
-        | Some _ as matched -> matched
-        | None -> (
-            match match_suffix ~ext:".png" name with
-            | Some _ as matched -> matched
-            | None -> match_suffix ~ext:".wav" name))
-    | Sequences -> match_suffix ~ext:".json" name
+  List.find_map
+    (fun (ext, content) ->
+      Option.map (fun digest -> (digest, content)) (match_suffix ~ext name))
+    (extensions area)
 
 let list_dir path =
   match Unix.opendir path with
@@ -89,100 +90,136 @@ let list_dir path =
 let same_identity (a : Unix.stats) (b : Unix.stats) =
   a.st_dev = b.st_dev && a.st_ino = b.st_ino
 
-let scan_buffer_size = 65536
-
-(* Stream-scans a regular file for maximal 64-character lowercase hex tokens
-   using O(1) memory. Rejects symlinks and non-regular files, and verifies
-   device/inode match between [lstat] and [fstat] because OCaml's [Unix] does
-   not expose [O_NOFOLLOW]. *)
-let scan_file ~refuse_symlink ~on_digest path =
+(* [None]: the entry is gone since its directory was listed. *)
+let lstat path =
   match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
   | exception Unix.Unix_error (err, _, _) ->
       Error (Printf.sprintf "lstat %s: %s" path (Unix.error_message err))
-  | before -> (
-      match before.st_kind with
-      | Unix.S_LNK ->
-          if refuse_symlink then
-            Error (Printf.sprintf "%s: refusing symlink in retained store" path)
-          else Ok ()
-      | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
-          if refuse_symlink then
-            Error (Printf.sprintf "%s: refusing non-regular reachable file" path)
-          else Ok ()
-      | Unix.S_REG -> (
-          match Unix.openfile path [ Unix.O_RDONLY; Unix.O_NONBLOCK; Unix.O_CLOEXEC ] 0 with
-          | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+  | stat -> Ok (Some stat)
+
+(* An entry that went away may have moved to where it was not listed. What it
+   names would then be missing, so nothing may be deleted. *)
+let gone path = Error (Printf.sprintf "%s: gone since it was listed" path)
+
+let read_size = 65536
+
+(* The digests in one regular file: the runs of lowercase hex digits that are
+   exactly [digest_length] long. [before] is what [lstat] said. The opened file
+   has to be the same one, because OCaml's [Unix] does not expose [O_NOFOLLOW].
+   [buffer] starts with the last [digest_length] bytes that were read before, so
+   a digest that two reads cut is still whole in it. *)
+let read_names ~buffer path (before : Unix.stats) =
+  match Unix.openfile path [ Unix.O_RDONLY; Unix.O_NONBLOCK; Unix.O_CLOEXEC ] 0 with
+  | exception Unix.Unix_error (err, _, _) ->
+      Error (Printf.sprintf "open %s: %s" path (Unix.error_message err))
+  | fd ->
+      Fun.protect
+        ~finally:(fun () -> try Unix.close fd with Unix.Unix_error _ -> ())
+        (fun () ->
+          let rec read_on names run =
+            match Unix.read fd buffer digest_length read_size with
+            | exception Unix.Unix_error (Unix.EINTR, _, _) -> read_on names run
+            | exception Unix.Unix_error (err, _, _) ->
+                Error (Printf.sprintf "read %s: %s" path (Unix.error_message err))
+            | 0 ->
+                Ok
+                  (if run = digest_length then
+                     Names.add (Bytes.sub_string buffer 0 digest_length) names
+                   else names)
+            | count ->
+                let names = ref names in
+                let run = ref run in
+                for index = digest_length to digest_length + count - 1 do
+                  match Bytes.get buffer index with
+                  | '0' .. '9' | 'a' .. 'f' -> incr run
+                  | _ ->
+                      if !run = digest_length then
+                        names :=
+                          Names.add
+                            (Bytes.sub_string buffer (index - digest_length) digest_length)
+                            !names;
+                      run := 0
+                done;
+                Bytes.blit buffer count buffer 0 digest_length;
+                read_on !names !run
+          in
+          match Unix.fstat fd with
           | exception Unix.Unix_error (err, _, _) ->
-              Error (Printf.sprintf "open %s: %s" path (Unix.error_message err))
-          | fd ->
-              Fun.protect
-                ~finally:(fun () ->
-                  try Unix.close fd with Unix.Unix_error _ -> ())
-                (fun () ->
-                  match Unix.fstat fd with
-                  | exception Unix.Unix_error (err, _, _) ->
-                      Error (Printf.sprintf "fstat %s: %s" path (Unix.error_message err))
-                  | opened ->
-                      if opened.st_kind <> Unix.S_REG || not (same_identity before opened) then
-                        Error (Printf.sprintf "%s: file identity or kind changed during open" path)
-                      else
-                        let chunk = Bytes.create scan_buffer_size in
-                        let run_buf = Buffer.create 64 in
-                        let overflow = ref false in
-                        let flush () =
-                          if (not !overflow) && Buffer.length run_buf = 64 then
-                            on_digest (Buffer.contents run_buf);
-                          Buffer.clear run_buf;
-                          overflow := false
-                        in
-                        let rec read_loop () =
-                          match Unix.read fd chunk 0 scan_buffer_size with
-                          | 0 ->
-                              flush ();
-                              Ok ()
-                          | n ->
-                              for i = 0 to n - 1 do
-                                let c = Bytes.get chunk i in
-                                if is_lower_hex c then begin
-                                  if not !overflow then
-                                    if Buffer.length run_buf < 64 then
-                                      Buffer.add_char run_buf c
-                                    else begin
-                                      overflow := true;
-                                      Buffer.clear run_buf
-                                    end
-                                end
-                                else flush ()
-                              done;
-                              read_loop ()
-                          | exception Unix.Unix_error (Unix.EINTR, _, _) -> read_loop ()
-                          | exception Unix.Unix_error (err, _, _) ->
-                              Error (Printf.sprintf "read %s: %s" path (Unix.error_message err))
-                        in
-                        read_loop ())))
+              Error (Printf.sprintf "fstat %s: %s" path (Unix.error_message err))
+          | opened ->
+              if opened.st_kind <> Unix.S_REG || not (same_identity before opened) then
+                Error (Printf.sprintf "%s: file identity or kind changed during open" path)
+              else read_on Names.empty 0)
 
-let rec walk_live_entry ~on_digest path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
-  | exception Unix.Unix_error (err, _, _) ->
-      Error (Printf.sprintf "lstat %s: %s" path (Unix.error_message err))
-  | stat -> (
-      match stat.st_kind with
+(* Folds [items] on [domains] domains, this one included: each takes the next
+   item that nobody took, until none is left, and the folds of all of them come
+   back. A domain stops at the first refusal of [go_on] or [f]. The other domains
+   end with the fold, because the server starts its own ones later. *)
+let fold_on_domains ~domains ~go_on ~init ~f items =
+  let items = Array.of_list items in
+  let next = Atomic.make 0 in
+  let work () =
+    let buffer = Bytes.create (digest_length + read_size) in
+    let rec take folded =
+      let* () = go_on () in
+      let index = Atomic.fetch_and_add next 1 in
+      if index >= Array.length items then Ok folded
+      else
+        let* folded = f ~buffer folded items.(index) in
+        take folded
+    in
+    take init
+  in
+  let others =
+    List.init
+      (Int.max 0 (Int.min (Array.length items) domains - 1))
+      (fun _ ->
+        Domain.spawn (fun () ->
+            Minor_heap.apply Minor_heap.Server;
+            work ()))
+  in
+  let mine = work () in
+  List.fold_left
+    (fun folds fold ->
+      let* folds = folds in
+      let* fold = fold in
+      Ok (fold :: folds))
+    (Ok [])
+    (mine :: List.map Domain.join others)
+
+(* One entry of the live store: the digests in a file, or what a directory
+   holds. *)
+let visit_live ~buffer (names, below) path =
+  let* stat = lstat path in
+  match stat with
+  | None -> gone path
+  | Some stat -> (
+      match stat.Unix.st_kind with
       | Unix.S_DIR -> (
           let* entries = list_dir path in
           match entries with
-          | None -> Ok ()
-          | Some names ->
-              List.fold_left
-                (fun acc name ->
-                  let* () = acc in
-                  walk_live_entry ~on_digest (Filename.concat path name))
-                (Ok ()) names)
-      | Unix.S_REG -> scan_file ~refuse_symlink:true ~on_digest path
+          | None -> gone path
+          | Some entries ->
+              Ok (names, List.rev_append (List.rev_map (Filename.concat path) entries) below))
+      | Unix.S_REG ->
+          let* found = read_names ~buffer path stat in
+          Ok (Names.union found names, below)
       | Unix.S_LNK -> Error (Printf.sprintf "%s: refusing symlink in live store" path)
       | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
           Error (Printf.sprintf "%s: refusing special file in live store" path))
+
+(* The digests in every file below [paths], one level of directories at a time. *)
+let rec names_below ~domains ~go_on names paths =
+  match paths with
+  | [] -> Ok names
+  | _ :: _ ->
+      let* folds =
+        fold_on_domains ~domains ~go_on ~init:(Names.empty, []) ~f:visit_live paths
+      in
+      names_below ~domains ~go_on
+        (List.fold_left (fun names (found, _) -> Names.union found names) names folds)
+        (List.concat_map snd folds)
 
 let check_optional_dir path =
   match Unix.lstat path with
@@ -195,10 +232,6 @@ let check_optional_dir path =
       | Unix.S_LNK -> Error (Printf.sprintf "%s: refusing symlink directory" path)
       | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
           Error (Printf.sprintf "%s: expected directory" path))
-
-let scan_shard_json_if_present ~on_digest ~shard_dir ~file_path =
-  let* shard_present = check_optional_dir shard_dir in
-  if shard_present then scan_file ~refuse_symlink:true ~on_digest file_path else Ok ()
 
 let is_excluded_top_level name =
   String.equal name evidence_directory
@@ -219,218 +252,192 @@ let validate_removable_file ~euid path (stat : Unix.stats) =
   | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
       Error (Printf.sprintf "%s: refusing non-regular retained file" path)
 
-let collect_area_candidates ~euid ~now ~in_flight_grace_sec ~reachable ~area ~dir_path
-    ~kept_files ~protected_in_flight ~candidates =
-  let* present = check_optional_dir dir_path in
-  if not present then Ok ()
+let list_optional_dir path =
+  let* present = check_optional_dir path in
+  if not present then Ok []
   else
-    let* entries = list_dir dir_path in
-    match entries with
-    | None -> Ok ()
-    | Some names ->
-        let inspect_candidate ~shard_dir ~hash full_path =
-          if Hashtbl.mem reachable hash then (
-            incr kept_files;
-            Ok ())
-          else
-            match Unix.lstat full_path with
-            | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
-            | exception Unix.Unix_error (err, _, _) ->
-                Error (Printf.sprintf "lstat %s: %s" full_path (Unix.error_message err))
-            | stat ->
-                let* () = validate_removable_file ~euid full_path stat in
-                if now -. stat.st_mtime < in_flight_grace_sec then (
-                  incr protected_in_flight;
-                  Ok ())
-                else (
-                  candidates :=
-                    {
-                      area;
-                      path = full_path;
-                      shard_dir;
-                      expected_dev = stat.st_dev;
-                      expected_ino = stat.st_ino;
-                      expected_size = stat.st_size;
-                    }
-                    :: !candidates;
-                  Ok ())
-        in
-        List.fold_left
-          (fun acc name ->
-            let* () = acc in
-            let entry_path = Filename.concat dir_path name in
-            if is_shard_name name then (
-              let* shard_present = check_optional_dir entry_path in
-              if not shard_present then Ok ()
-              else
-                let* shard_entries = list_dir entry_path in
-                match shard_entries with
-                | None -> Ok ()
-                | Some child_names ->
-                    List.fold_left
-                      (fun child_acc child_name ->
-                        let* () = child_acc in
-                        match classify_retained_name area child_name with
-                        | Some hash when String.equal (String.sub hash 0 2) name ->
-                            inspect_candidate ~shard_dir:(Some entry_path) ~hash
-                              (Filename.concat entry_path child_name)
-                        | Some _ | None -> Ok ())
-                      (Ok ()) child_names)
-            else (
-              match classify_retained_name area name with
-              | Some hash -> inspect_candidate ~shard_dir:None ~hash entry_path
-              | None -> Ok ()))
-          (Ok ()) names
+    let* entries = list_dir path in
+    Ok (Option.value entries ~default:[])
 
-let sweep_unreachable ?(now = Unix.gettimeofday ()) ?(in_flight_grace_sec = 300.0) ~lane_addons_root
-    () =
+(* The retained files of one area: in its directory, and in the shards, which
+   are named by the first two digits of the digests they hold. *)
+let retained_files area area_dir =
+  let retained_in ~shard_dir ~belongs directory names =
+    List.filter_map
+      (fun name ->
+        match classify_retained_name area name with
+        | Some (digest, content) when belongs digest ->
+            Some { area; path = Filename.concat directory name; shard_dir; digest; content }
+        | Some _ | None -> None)
+      names
+  in
+  let* names = list_optional_dir area_dir in
+  let shards, flat = List.partition is_shard_name names in
+  List.fold_left
+    (fun files shard ->
+      let* files = files in
+      let shard_dir = Filename.concat area_dir shard in
+      let* names = list_optional_dir shard_dir in
+      Ok
+        (List.rev_append
+           (retained_in ~shard_dir:(Some shard_dir)
+              ~belongs:(fun digest -> String.equal (String.sub digest 0 2) shard)
+              shard_dir names)
+           files))
+    (Ok (retained_in ~shard_dir:None ~belongs:(fun _ -> true) area_dir flat))
+    shards
+
+let inspect ~buffer inspected file =
+  let* stat = lstat file.path in
+  match stat with
+  | None -> gone file.path
+  | Some stat -> (
+      match stat.Unix.st_kind with
+      | Unix.S_REG ->
+          let* names =
+            match file.content with
+            | Json -> read_names ~buffer file.path stat
+            | Media -> Ok Names.empty
+          in
+          Ok ({ file; stat; names = Names.elements names } :: inspected)
+      | Unix.S_LNK ->
+          Error (Printf.sprintf "%s: refusing symlink in retained store" file.path)
+      | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
+          Error (Printf.sprintf "%s: refusing non-regular file in retained store" file.path))
+
+let choose ?(now = Unix.gettimeofday ()) ?(in_flight_grace_sec = 300.0)
+    ?(domains = Domain.recommended_domain_count ()) ?(go_on = fun () -> Ok ())
+    ~lane_addons_root () =
   if not (Float.is_finite now) then Error "now must be finite"
   else if (not (Float.is_finite in_flight_grace_sec)) || in_flight_grace_sec < 0.0 then
     Error "in_flight_grace_sec must be finite and non-negative"
   else
-    let* root_present = check_optional_dir lane_addons_root in
-    if not root_present then Ok zero_report
-    else
-      let evidence_dir = Filename.concat lane_addons_root evidence_directory in
-      let sequences_dir = Filename.concat lane_addons_root sequences_directory in
-      let* evidence_present = check_optional_dir evidence_dir in
-      let* sequences_present = check_optional_dir sequences_dir in
-      let reachable = Hashtbl.create 256 in
-      let worklist = Queue.create () in
-      let mark hash =
-        if not (Hashtbl.mem reachable hash) then (
-          Hashtbl.add reachable hash ();
-          Queue.push hash worklist)
-      in
-      (* Phase 1: fail-closed mark over every top-level entry except retained
-         blobs, retained sequences, and native worker state. *)
-      let* top_entries = list_dir lane_addons_root in
-      let* () =
-        match top_entries with
+    (* Phase 1: read what the records name, in every top-level entry except
+       retained blobs, retained sequences, and native worker state. *)
+    let* top_entries = list_optional_dir lane_addons_root in
+    let* named =
+      top_entries
+      |> List.filter (fun name -> not (is_excluded_top_level name))
+      |> List.map (Filename.concat lane_addons_root)
+      |> names_below ~domains ~go_on Names.empty
+    in
+    (* Phase 2: look at every retained file, and read what the JSON ones
+       name. *)
+    let* evidence =
+      retained_files Evidence (Filename.concat lane_addons_root evidence_directory)
+    in
+    let* sequences =
+      retained_files Sequences (Filename.concat lane_addons_root sequences_directory)
+    in
+    let* inspected =
+      fold_on_domains ~domains ~go_on ~init:[] ~f:inspect (List.rev_append evidence sequences)
+    in
+    let inspected = List.concat inspected in
+    let named_in = Hashtbl.create (List.length inspected) in
+    let names_of digest = Option.value (Hashtbl.find_opt named_in digest) ~default:[] in
+    List.iter
+      (fun { file; names; stat = _ } ->
+        Hashtbl.replace named_in file.digest (List.rev_append names (names_of file.digest)))
+      inspected;
+    (* Phase 3: the proved rule says which files go. Validate every file that
+       no record leads to before any is unlinked, so safety errors fail closed
+       with zero deletions. *)
+    let quiet (stat : Unix.stats) = now -. stat.st_mtime >= in_flight_grace_sec in
+    let euid = Unix.geteuid () in
+    let* kept, just_written, forgotten =
+      List.fold_left
+        (fun counted (one, (verdict : Reference_sweep_laws.verdict)) ->
+          let* kept, just_written, forgotten = counted in
+          match verdict with
+          | Named -> Ok (kept + 1, just_written, forgotten)
+          | Just_written ->
+              let* () = validate_removable_file ~euid one.file.path one.stat in
+              Ok (kept, just_written + 1, forgotten)
+          | Forgotten ->
+              let* () = validate_removable_file ~euid one.file.path one.stat in
+              Ok (kept, just_written, one :: forgotten))
+        (Ok (0, 0, []))
+        (Reference_sweep_laws.verdicts Names.empty Names.mem Names.add
+           (fun one -> one.file.digest)
+           (fun one -> quiet one.stat)
+           names_of inspected (Names.elements named))
+    in
+    Ok { forgotten; kept; just_written; quiet }
+
+let delete ?(go_on = fun () -> Ok ()) { forgotten; kept = kept_files; just_written; quiet } =
+  let euid = Unix.geteuid () in
+  (* Phase 4: unlink the validated files and re-check identity and grace
+     right before unlink to guard against concurrent swaps. *)
+  let protected_in_flight = ref just_written in
+  let deleted_evidence_files = ref 0 in
+  let deleted_sequence_files = ref 0 in
+  let deleted_bytes = ref 0L in
+  let touched_shards = Hashtbl.create 32 in
+  let* () =
+    List.fold_left
+      (fun acc { file; stat = expected; names = _ } ->
+        let* () = acc in
+        let* () = go_on () in
+        let* stat = lstat file.path in
+        match stat with
         | None -> Ok ()
-        | Some names ->
-            List.fold_left
-              (fun acc name ->
-                let* () = acc in
-                if is_excluded_top_level name then Ok ()
-                else walk_live_entry ~on_digest:mark (Filename.concat lane_addons_root name))
-              (Ok ()) names
-      in
-      (* Phase 2: transitive closure through sharded and flat JSON nodes in
-         [evidence/] and [sequences/]. *)
-      let rec close_worklist () =
-        if Queue.is_empty worklist then Ok ()
-        else
-          let hash = Queue.pop worklist in
-          let shard = String.sub hash 0 2 in
-          let filename = hash ^ ".json" in
-          let* () =
-            if evidence_present then
-              let* () =
-                scan_shard_json_if_present ~on_digest:mark
-                  ~shard_dir:(Filename.concat evidence_dir shard)
-                  ~file_path:(Filename.concat (Filename.concat evidence_dir shard) filename)
-              in
-              scan_file ~refuse_symlink:true ~on_digest:mark (Filename.concat evidence_dir filename)
-            else Ok ()
-          in
-          let* () =
-            if sequences_present then
-              let* () =
-                scan_shard_json_if_present ~on_digest:mark
-                  ~shard_dir:(Filename.concat sequences_dir shard)
-                  ~file_path:(Filename.concat (Filename.concat sequences_dir shard) filename)
-              in
-              scan_file ~refuse_symlink:true ~on_digest:mark (Filename.concat sequences_dir filename)
-            else Ok ()
-          in
-          close_worklist ()
-      in
-      let* () = close_worklist () in
-      (* Phase 3: collect and validate every sweep candidate before unlinking
-         any file so safety errors fail closed with zero deletions. *)
-      let euid = Unix.geteuid () in
-      let kept_files = ref 0 in
-      let protected_in_flight = ref 0 in
-      let candidates = ref [] in
-      let* () =
-        collect_area_candidates ~euid ~now ~in_flight_grace_sec ~reachable ~area:Evidence
-          ~dir_path:evidence_dir ~kept_files ~protected_in_flight ~candidates
-      in
-      let* () =
-        collect_area_candidates ~euid ~now ~in_flight_grace_sec ~reachable ~area:Sequences
-          ~dir_path:sequences_dir ~kept_files ~protected_in_flight ~candidates
-      in
-      (* Phase 4: unlink validated unreachable candidates and re-check identity
-         and grace right before unlink to guard against concurrent swaps. *)
-      let deleted_evidence_files = ref 0 in
-      let deleted_sequence_files = ref 0 in
-      let deleted_bytes = ref 0L in
-      let touched_shards = Hashtbl.create 32 in
-      let* () =
-        List.fold_left
-          (fun acc candidate ->
-            let* () = acc in
-            match Unix.lstat candidate.path with
-            | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
-            | exception Unix.Unix_error (err, _, _) ->
-                Error (Printf.sprintf "lstat %s: %s" candidate.path (Unix.error_message err))
-            | stat ->
-                let* () = validate_removable_file ~euid candidate.path stat in
-                if stat.st_dev <> candidate.expected_dev || stat.st_ino <> candidate.expected_ino
-                then
-                  Error
-                    (Printf.sprintf "%s: retained file identity changed before unlink"
-                       candidate.path)
-                else if now -. stat.st_mtime < in_flight_grace_sec then (
-                  incr protected_in_flight;
+        | Some stat ->
+            let* () = validate_removable_file ~euid file.path stat in
+            if not (same_identity expected stat) then
+              Error
+                (Printf.sprintf "%s: retained file identity changed before unlink" file.path)
+            else if not (quiet stat) then (
+              incr protected_in_flight;
+              Ok ())
+            else
+              match Unix.unlink file.path with
+              | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+              | exception Unix.Unix_error (err, _, _) ->
+                  Error (Printf.sprintf "unlink %s: %s" file.path (Unix.error_message err))
+              | () ->
+                  (match file.area with
+                   | Evidence -> incr deleted_evidence_files
+                   | Sequences -> incr deleted_sequence_files);
+                  deleted_bytes := Int64.add !deleted_bytes (Int64.of_int expected.Unix.st_size);
+                  (match file.shard_dir with
+                   | Some shard_dir -> Hashtbl.replace touched_shards shard_dir ()
+                   | None -> ());
                   Ok ())
-                else
-                  match Unix.unlink candidate.path with
-                  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
-                  | exception Unix.Unix_error (err, _, _) ->
-                      Error (Printf.sprintf "unlink %s: %s" candidate.path (Unix.error_message err))
-                  | () ->
-                      (match candidate.area with
-                       | Evidence -> incr deleted_evidence_files
-                       | Sequences -> incr deleted_sequence_files);
-                      deleted_bytes := Int64.add !deleted_bytes (Int64.of_int candidate.expected_size);
-                      (match candidate.shard_dir with
-                       | Some shard_dir -> Hashtbl.replace touched_shards shard_dir ()
-                       | None -> ());
-                      Ok ())
-          (Ok ()) (List.rev !candidates)
-      in
-      (* Phase 5: prune shard subdirectories that became empty after unlinking. *)
-      let pruned_shard_dirs = ref 0 in
-      let shard_list =
-        Hashtbl.fold (fun shard_dir () acc -> shard_dir :: acc) touched_shards []
-        |> List.sort String.compare
-      in
-      let* () =
-        List.fold_left
-          (fun acc shard_dir ->
-            let* () = acc in
-            match Unix.rmdir shard_dir with
-            | () ->
-                incr pruned_shard_dirs;
-                Ok ()
-            | exception Unix.Unix_error ((Unix.ENOTEMPTY | Unix.ENOENT | Unix.EEXIST), _, _) ->
-                Ok ()
-            | exception Unix.Unix_error (err, _, _) ->
-                Error (Printf.sprintf "rmdir %s: %s" shard_dir (Unix.error_message err)))
-          (Ok ()) shard_list
-      in
-      Ok
-        {
-          reachable_digests = Hashtbl.length reachable;
-          kept_files = !kept_files;
-          protected_in_flight = !protected_in_flight;
-          deleted_evidence_files = !deleted_evidence_files;
-          deleted_sequence_files = !deleted_sequence_files;
-          deleted_bytes = !deleted_bytes;
-          pruned_shard_dirs = !pruned_shard_dirs;
-        }
+      (Ok ()) forgotten
+  in
+  (* Phase 5: prune shard subdirectories that became empty after unlinking. *)
+  let pruned_shard_dirs = ref 0 in
+  let shard_list =
+    Hashtbl.fold (fun shard_dir () acc -> shard_dir :: acc) touched_shards []
+    |> List.sort String.compare
+  in
+  let* () =
+    List.fold_left
+      (fun acc shard_dir ->
+        let* () = acc in
+        match Unix.rmdir shard_dir with
+        | () ->
+            incr pruned_shard_dirs;
+            Ok ()
+        | exception Unix.Unix_error ((Unix.ENOTEMPTY | Unix.ENOENT | Unix.EEXIST), _, _) ->
+            Ok ()
+        | exception Unix.Unix_error (err, _, _) ->
+            Error (Printf.sprintf "rmdir %s: %s" shard_dir (Unix.error_message err)))
+      (Ok ()) shard_list
+  in
+  Ok
+    {
+      kept_files;
+      protected_in_flight = !protected_in_flight;
+      deleted_evidence_files = !deleted_evidence_files;
+      deleted_sequence_files = !deleted_sequence_files;
+      deleted_bytes = !deleted_bytes;
+      pruned_shard_dirs = !pruned_shard_dirs;
+    }
+
+let sweep_unreachable ?now ?in_flight_grace_sec ?domains ?go_on ~lane_addons_root () =
+  let* chosen = choose ?now ?in_flight_grace_sec ?domains ?go_on ~lane_addons_root () in
+  delete ?go_on chosen
 
 let rec verify_owned_subtree ~euid path =
   match Unix.lstat path with

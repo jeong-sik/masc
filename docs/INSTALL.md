@@ -846,6 +846,11 @@ changes in the prompt presets.
 Versions after `v0.90.0` refuse `provider` and `fallbacks` in `[web_search]` of
 `runtime.toml` and do not boot while they are there. **Before you install one**, follow
 [the guide from 0.90.0 to 0.91.0 (Korean)](guides/upgrade-0.90-to-0.91.ko.md).
+They also delete, at every start, the evidence files of Add-ons that no record leads
+to. If you kept evidence with `masc_lane_evidence` or exported a log, run the command
+in the guide's
+[section on kept evidence](guides/upgrade-0.90-to-0.91.ko.md#보관한-add-on-증거)
+**before the first start**.
 
 A running server is not replaced by the install alone. Wind down the work in
 progress, restart the server, and check `masc --version`, `/health?full=1`,

@@ -35,7 +35,7 @@ type output = { rows : Operator_quiz_row.t list; export : export option }
 
 val output_to_json : output -> Yojson.Safe.t
 (** [{"rows", "coverage": []}], and [artifacts] holding the export when
-    there is one. *)
+    there is one, marked for the host to preserve. *)
 
 val observation :
   ?scopes:(string -> Operator_quiz_parts.History_scope.t option) ->

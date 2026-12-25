@@ -232,8 +232,7 @@ let test_a_question_that_one_slot_took_is_asked_again () =
   let serve () = match listed worker with
     | [original] ->
       let request = Lane_addon_exact.request_of_json original |> unwrap in
-      (match Lane_addon_exact.run ~store ~declaration_id ~package ~runner
-         ~authorize_request:(Server_lane_addon_exact.authorize_request ~base_path) request |> unwrap with
+      (match Lane_addon_exact.run ~store ~declaration_id ~package ~runner request |> unwrap with
        | Lane_addon_exact.Final final ->
          deliver worker ~request_id:request.request_id final;
          Lane_addon_exact.final_status final

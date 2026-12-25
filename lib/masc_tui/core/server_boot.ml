@@ -7,6 +7,7 @@ type step =
   | Reconciling_keeper_stores
   | Recovering_transcript_tails
   | Closing_open_turns
+  | Removing_unnamed_evidence
   | Starting_executors
   | Settling_restarts
   | Activating_owner_state
@@ -21,6 +22,7 @@ let of_wire = function
   | "reconciling_keeper_stores" -> Some Reconciling_keeper_stores
   | "recovering_transcript_tails" -> Some Recovering_transcript_tails
   | "closing_open_turns" -> Some Closing_open_turns
+  | "removing_unnamed_evidence" -> Some Removing_unnamed_evidence
   | "starting_executors" -> Some Starting_executors
   | "settling_restarts" -> Some Settling_restarts
   | "activating_owner_state" -> Some Activating_owner_state
@@ -36,10 +38,11 @@ let position = function
   | Reconciling_keeper_stores -> 6
   | Recovering_transcript_tails -> 7
   | Closing_open_turns -> 8
-  | Starting_executors -> 9
-  | Settling_restarts -> 10
-  | Activating_owner_state -> 11
-  | Starting_keeper_loops -> 12
+  | Removing_unnamed_evidence -> 9
+  | Starting_executors -> 10
+  | Settling_restarts -> 11
+  | Activating_owner_state -> 12
+  | Starting_keeper_loops -> 13
 
 let total = position Starting_keeper_loops
 
@@ -65,6 +68,9 @@ let say = function
         ~en:"Tidying tool calls left open last time"
   | Closing_open_turns ->
       Say.make ~ko:"끝내지 못한 턴을 닫는 중이에요" ~en:"Closing turns left unfinished"
+  | Removing_unnamed_evidence ->
+      Say.make ~ko:"더 쓰지 않는 Add-on 파일을 지우는 중이에요"
+        ~en:"Deleting Add-on files that nothing uses any more"
   | Starting_executors ->
       Say.make ~ko:"일꾼(executor)을 깨우는 중이에요" ~en:"Waking the executors"
   | Settling_restarts ->

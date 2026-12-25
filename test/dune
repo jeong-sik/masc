@@ -4733,7 +4733,7 @@
 (test
  (name test_lane_addon_request_discovery)
  (modules test_lane_addon_request_discovery)
- (libraries alcotest yojson masc masc.fs_compat masc_process masc_test_deps
+ (libraries alcotest yojson masc masc.fs_compat masc_process
   eio eio_main eio.unix threads unix))
 
 (test
@@ -4746,11 +4746,6 @@
  (name test_lane_addon_superseded)
  (modules test_lane_addon_superseded)
  (libraries alcotest masc unix))
-
-(test
- (name test_server_settled_archive_sweep)
- (modules test_server_settled_archive_sweep)
- (libraries alcotest masc masc.fs_compat masc.server unix))
 
 (test
  (name test_workspace_memory_log)

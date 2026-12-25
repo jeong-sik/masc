@@ -71,17 +71,9 @@ let clear_agent_current_task_cache config ~task_id =
              with_file_lock config path (fun () ->
                match read_agent config path with
                | Ok agent when agent.current_task = Some task_id ->
-                 let status =
-                   match agent.status with
-                   | Masc_domain.Inactive -> Masc_domain.Inactive
-                   | Masc_domain.Active | Masc_domain.Busy | Masc_domain.Listening ->
-                     Masc_domain.Active
-                 in
                  let updated =
-                   { agent with
-                     status
-                   ; current_task = None
-                   ; last_seen = Masc_domain.now_iso ()
+                   { (Masc_domain.agent_with_task agent None) with
+                     last_seen = Masc_domain.now_iso ()
                    }
                  in
                  Workspace_agent_record.write config path ~previous:(Some agent) updated;

@@ -681,10 +681,10 @@ let perform_task_transition
               Option.iter (fun agent_name ->
               update_local_agent_state config ~agent_name (fun agent ->
                 match set_current with
-                | Some _ -> { agent with status = Busy; current_task = Some task_id }
+                | Some _ -> agent_with_task agent (Some task_id)
                 | None ->
                   if agent.current_task = Some task_id
-                  then { agent with status = Active; current_task = None }
+                  then agent_with_task agent None
                   else agent)) projection_owner);
               run_post_commit "transition_log" (fun () ->
               log_event
@@ -1297,7 +1297,7 @@ let commit_verdict_r
                        ~current_task:agent.current_task
                        ~tasks:new_backlog.tasks
                    in
-                   { agent with status = Busy; current_task = Some current_task })
+                   agent_with_task agent (Some current_task))
                | None ->
                  Task_cache_invariant.clear_stale_agent_task
                    config

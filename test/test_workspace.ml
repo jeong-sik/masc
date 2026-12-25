@@ -607,9 +607,6 @@ let test_lifecycle_messages_are_typed () =
     let join_result = Workspace.bind_session config ~agent_name:"gemini" ~capabilities:[] () in
     Alcotest.(check bool) "join success" true
       (str_contains join_result "session bound");
-    let leave_result = Workspace.end_session config ~agent_name:"gemini" in
-    Alcotest.(check bool) "leave success" true (str_contains leave_result "left");
-    ignore (Workspace.bind_session config ~agent_name:"gemini" ~capabilities:[] ());
 
     let messages = Workspace.get_all_messages_raw config ~since_seq:0 in
     let has_msg_type msg_type =
@@ -618,8 +615,6 @@ let test_lifecycle_messages_are_typed () =
         messages
     in
     Alcotest.(check bool) "join typed" true (has_msg_type "session_bound");
-    Alcotest.(check bool) "leave typed" true (has_msg_type "session_ended");
-    Alcotest.(check bool) "rejoin typed" true (has_msg_type "session_rebound");
     Alcotest.(check bool) "lifecycle pings not plain broadcasts" false
       (List.exists
          (fun (message : Types.message) ->
@@ -724,30 +719,43 @@ let test_double_complete () =
       (str_contains result "no-op")
   )
 
-(* --- Join/Leave Edge Cases --- *)
-
-let test_leave_removes_agent () =
+(* An agent that binds again is the same agent: its name, its session and the
+   Task it holds stay, and only what the new bind says about it changes. *)
+let test_binding_again_keeps_the_agent () =
   with_test_env (fun config ->
-    let _ = Workspace.bind_session config ~agent_name:"gemini" ~capabilities:["test"] () in
-
-    (* Check agent exists *)
-    let status1 = Workspace.status config in
-    Alcotest.(check bool) "gemini in status" true (String.length status1 > 0);
-
-    (* Leave *)
-    let result = Workspace.end_session config ~agent_name:"gemini" in
-    Alcotest.(check bool) "leave success" true (contains_check result)
-  )
-
-let test_double_join () =
-  with_test_env (fun config ->
-    let _ = Workspace.bind_session config ~agent_name:"gemini" ~capabilities:["test"] () in
-
-    (* Join again - should update or warn *)
-    let result = Workspace.bind_session config ~agent_name:"gemini" ~capabilities:["updated"] () in
-    (* Either success (update) or warning is acceptable *)
-    Alcotest.(check bool) "double join handled" true (String.length result > 0)
-  )
+    let bind capabilities =
+      ignore (Workspace.bind_session config ~agent_name:"gemini" ~capabilities ())
+    in
+    let gemini () =
+      match
+        List.filter
+          (String.starts_with ~prefix:"gemini")
+          (Workspace.read_state config).active_agents
+      with
+      | [ name ] -> name
+      | names -> Alcotest.failf "expected one gemini, found %d" (List.length names)
+    in
+    let record name =
+      match
+        Workspace_utils_ops.read_agent config
+          (Filename.concat (Workspace.agents_dir config) (name ^ ".json"))
+      with
+      | Ok agent -> agent
+      | Error detail -> Alcotest.fail detail
+    in
+    bind [ "test" ];
+    let name = gemini () in
+    ignore (Masc_test_deps.add_task config ~title:"Held" ~priority:1 ~description:"");
+    ignore (Workspace.claim_task_r config ~agent_name:name ~task_id:"task-001" ());
+    let before = record name in
+    Alcotest.(check bool) "the claim makes it busy" true
+      (before.status = Types.Busy && before.current_task = Some "task-001");
+    bind [ "updated" ];
+    Alcotest.(check string) "one name" name (gemini ());
+    let after = record name in
+    Alcotest.(check bool) "the same record with the new capabilities" true
+      (after = { before with capabilities = [ "updated" ]; last_seen = after.last_seen }))
+;;
 
 (* --- Portal Edge Cases --- *)
 
@@ -2101,6 +2109,19 @@ let test_default_task_done_requires_verification_submission () =
        | Some { task_status = Masc_domain.Claimed _; _ } -> true
        | Some _ | None -> false))
 
+(* What deleting an agent from the dashboard leaves: no record and no name. *)
+let delete_agent config ~agent_name =
+  let name = Workspace.resolve_agent_name config agent_name in
+  ignore
+    (Workspace.update_state config (fun state ->
+       { state with
+         active_agents =
+           List.filter (fun active -> not (String.equal active name)) state.active_agents
+       }));
+  Workspace_utils_ops.delete_path config
+    (Filename.concat (Workspace.agents_dir config) (name ^ ".json"))
+;;
+
 let test_audit_orphan_tasks () =
   with_test_env (fun config ->
     let _ = Masc_test_deps.add_task config ~title:"Orphan Candidate" ~priority:1 ~description:"" in
@@ -2109,8 +2130,7 @@ let test_audit_orphan_tasks () =
     (* While agent is active, no orphans *)
     let orphans_before = Workspace.audit_orphan_tasks config in
     Alcotest.(check int) "no orphans while active" 0 (List.length orphans_before);
-    (* Remove agent file to simulate it disappearing *)
-    let _ = Workspace.end_session config ~agent_name:test_agent_a in
+    delete_agent config ~agent_name:test_agent_a;
     (* Now the task is orphaned (claimed by test_agent_a but agent is gone) *)
     let orphans_after = Workspace.audit_orphan_tasks config in
     Alcotest.(check int) "one orphan detected" 1 (List.length orphans_after);
@@ -2145,7 +2165,7 @@ let test_audit_orphan_awaiting_verification_tasks () =
             let orphans_before = Workspace.audit_orphan_tasks config in
             Alcotest.(check int) "no verification orphans while active" 0
               (List.length orphans_before);
-            let _ = Workspace.end_session config ~agent_name:test_agent_a in
+            delete_agent config ~agent_name:test_agent_a;
             let orphans_after = Workspace.audit_orphan_tasks config in
             Alcotest.(check int) "one verification orphan detected" 1
               (List.length orphans_after);
@@ -2243,8 +2263,7 @@ let test_read_backlog_snapshot_excludes_self_owned_orphan () =
     let keeper = "keeper-self-filter-agent" in
     let _ = Workspace.bind_session config ~agent_name:keeper ~capabilities:[] () in
     let _ = Workspace.claim_task_r config ~agent_name:keeper ~task_id:"task-001" () in
-    (* Remove the agent file to simulate a keeper with no active registry record. *)
-    let _ = Workspace.end_session config ~agent_name:keeper in
+    delete_agent config ~agent_name:keeper;
     let meta = keeper_meta_for_self_filter keeper in
     let snapshot =
       Keeper_world_observation_inputs.read_backlog_snapshot
@@ -2457,8 +2476,7 @@ let test_keeper_tasks_audit_excludes_self_owned_orphan () =
     let keeper = "keeper-task-audit-self-filter-agent" in
     let _ = Workspace.bind_session config ~agent_name:keeper ~capabilities:[] () in
     let _ = Workspace.claim_task_r config ~agent_name:keeper ~task_id:"task-001" () in
-    (* Remove the agent file to simulate a keeper with no active registry record. *)
-    let _ = Workspace.end_session config ~agent_name:keeper in
+    delete_agent config ~agent_name:keeper;
     let meta = keeper_meta_for_self_filter keeper in
     let payload =
       Keeper_tool_task_runtime.handle_keeper_task_tool
@@ -2472,84 +2490,6 @@ let test_keeper_tasks_audit_excludes_self_owned_orphan () =
       Yojson.Safe.Util.(payload |> member "orphan_count" |> to_int)
     in
     Alcotest.(check int) "keeper's own orphan excluded from audit" 0 orphan_count
-  )
-
-(* --- Rejoin Identity Preservation (BUG-003) --- *)
-
-let test_rejoin_preserves_identity () =
-  with_test_env (fun config ->
-    (* 1. Join: get a nickname *)
-    let join1 = Workspace.bind_session config ~agent_name:"claude" ~capabilities:["code"] () in
-    Alcotest.(check bool) "first join success" true (contains_check join1);
-
-    (* Extract nickname from active_agents *)
-    let state1 = Workspace.read_state config in
-    let nick1 = List.find (fun name ->
-      String.length name > 6 && String.sub name 0 6 = "claude"
-    ) state1.active_agents in
-
-    (* 2. Leave *)
-    let leave_result = Workspace.end_session config ~agent_name:"claude" in
-    Alcotest.(check bool) "leave success" true (contains_check leave_result);
-
-    (* Agent should be removed from active_agents but file preserved *)
-    let state2 = Workspace.read_state config in
-    let still_active = List.exists (fun name ->
-      String.length name > 6 && String.sub name 0 6 = "claude"
-    ) state2.active_agents in
-    Alcotest.(check bool) "not in active_agents after leave" false still_active;
-
-    (* 3. Re-join: should get the SAME nickname *)
-    let join2 = Workspace.bind_session config ~agent_name:"claude" ~capabilities:["code"; "review"] () in
-    Alcotest.(check bool) "rejoin success" true (contains_check join2);
-
-    let state3 = Workspace.read_state config in
-    let nick2 = List.find (fun name ->
-      String.length name > 6 && String.sub name 0 6 = "claude"
-    ) state3.active_agents in
-
-    (* The key assertion: same nickname after rejoin *)
-    Alcotest.(check string) "same identity after rejoin" nick1 nick2
-  )
-
-let test_rejoin_restores_active_status () =
-  with_test_env (fun config ->
-    let _ = Workspace.bind_session config ~agent_name:"gemini" ~capabilities:["search"] () in
-    let _ = Workspace.end_session config ~agent_name:"gemini" in
-
-    (* Re-join *)
-    let result = Workspace.bind_session config ~agent_name:"gemini" ~capabilities:["search"] () in
-    Alcotest.(check bool) "rejoin success" true (contains_check result);
-
-    (* Should be back in active_agents *)
-    let state = Workspace.read_state config in
-    let is_active = List.exists (fun name ->
-      String.length name > 6 && String.sub name 0 6 = "gemini"
-    ) state.active_agents in
-    Alcotest.(check bool) "back in active_agents" true is_active
-  )
-
-let test_multiple_rejoin_cycles () =
-  with_test_env (fun config ->
-    let _ = Workspace.bind_session config ~agent_name:"codex" ~capabilities:["impl"] () in
-    let state1 = Workspace.read_state config in
-    let nick1 = List.find (fun name ->
-      String.length name > 5 && String.sub name 0 5 = "codex"
-    ) state1.active_agents in
-
-    (* Three leave/rejoin cycles *)
-    for _ = 1 to 3 do
-      let _ = Workspace.end_session config ~agent_name:"codex" in
-      let _ = Workspace.bind_session config ~agent_name:"codex" ~capabilities:["impl"] () in
-      ()
-    done;
-
-    let state_final = Workspace.read_state config in
-    let nick_final = List.find (fun name ->
-      String.length name > 5 && String.sub name 0 5 = "codex"
-    ) state_final.active_agents in
-
-    Alcotest.(check string) "identity stable across 3 cycles" nick1 nick_final
   )
 
 (* ============================================================ *)
@@ -2618,25 +2558,6 @@ let test_a_verdict_row_comes_before_its_follow_ups () =
         Alcotest.(check bool) "approved" true (Result.is_ok approved);
         Alcotest.(check (list int)) "the row is there at the first step" [ 1 ] !at_first_step;
         Alcotest.(check int) "the row is written once" 1 (verdict_rows ())))
-
-(** BUG-1: Workspace-scoped rejoin records event log *)
-let test_rejoin_event_log () =
-  with_test_env (fun config ->
-    (* Join then leave to create Inactive agent *)
-    let _ = Workspace.bind_session config ~agent_name:"logcheck" ~capabilities:[] () in
-    let _ = Workspace.end_session config ~agent_name:"logcheck" in
-
-    (* Rejoin — should produce event log with "session_rebound":true *)
-    let _ = Workspace.bind_session config ~agent_name:"logcheck" ~capabilities:[] () in
-
-    (* Read event log and check for rejoin entry *)
-    let events = read_event_log config in
-    let has_rejoin = List.exists (fun line ->
-      str_contains line "\"session_rebound\":true"
-      && str_contains line "agent_session_bound"
-    ) events in
-    Alcotest.(check bool) "rejoin event logged" true has_rejoin
-  )
 
 (** The task surface compares actors by exact identity: a task claimed under the
     canonical "keeper-bob-agent" is not transitionable by the alias
@@ -3463,15 +3384,8 @@ let () =
     ];
     "join", [
       Alcotest.test_case "creates agent" `Quick test_join_creates_agent;
-      Alcotest.test_case "double join" `Quick test_double_join;
-    ];
-    "leave", [
-      Alcotest.test_case "removes agent" `Quick test_leave_removes_agent;
-    ];
-    "rejoin", [
-      Alcotest.test_case "preserves identity" `Quick test_rejoin_preserves_identity;
-      Alcotest.test_case "restores active status" `Quick test_rejoin_restores_active_status;
-      Alcotest.test_case "stable across 3 cycles" `Quick test_multiple_rejoin_cycles;
+      Alcotest.test_case "binding again keeps the agent" `Quick
+        test_binding_again_keeps_the_agent;
     ];
     "tasks", [
       Alcotest.test_case "add and claim" `Quick test_add_and_claim_task;
@@ -3688,7 +3602,6 @@ let () =
 
     (* === Lifecycle Bug Fix Tests (#1655) === *)
     "lifecycle_bugs", [
-      Alcotest.test_case "BUG-1: rejoin event log" `Quick test_rejoin_event_log;
       Alcotest.test_case "a verdict row comes before its follow-ups" `Quick
         test_a_verdict_row_comes_before_its_follow_ups;
     ];

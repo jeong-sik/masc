@@ -723,8 +723,7 @@ let rewrite_task_cache_signal config ~msg_type ~task_cache_signal ~content =
     if
       (match msg_type with
        | Msg_broadcast -> false
-       | Msg_session_bound | Msg_session_rebound | Msg_session_ended
-       | Msg_cache_invalidated -> true)
+       | Msg_session_bound | Msg_cache_invalidated -> true)
     then
       (* Only a broadcast carries the invalidation replacement, so accepting a
          signal here would drop it after the caller was told it was applied. *)

@@ -200,13 +200,7 @@ let status_summary_string (ctx : context) =
                 with
                 | Some assignee -> String.equal assignee agent.name
                 | None -> false) ->
-        let status =
-          match agent.status with
-          | Masc_domain.Inactive -> Masc_domain.Inactive
-          | Masc_domain.Active | Masc_domain.Busy | Masc_domain.Listening ->
-            Masc_domain.Active
-        in
-        { agent with status; current_task = None }
+        Masc_domain.agent_with_task agent None
       | Some _ | None -> agent)
     |> List.sort (fun (a : Masc_domain.agent) (b : Masc_domain.agent) ->
       String.compare a.name b.name)

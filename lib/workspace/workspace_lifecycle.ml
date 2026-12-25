@@ -1,7 +1,7 @@
 (** Workspace Lifecycle - Agent session binding operations.
 
-    Extracted from Workspace module. Handles agent entry, re-entry, and departure
-    including nickname resolution, dedup, metadata, and relation materialization. *)
+    Extracted from Workspace module. Handles agent entry and re-entry,
+    including nickname resolution, dedup and metadata. *)
 
 open Masc_domain
 open Workspace_utils
@@ -29,16 +29,6 @@ let agent_parse_error_snapshot ~agent_name ~agent_file =
     (("agent_name", `String agent_name)
      :: ("agent_file", `String agent_file)
      :: head_fields)
-
-let log_lifecycle_broadcast_result ~operation ~agent_name = function
-  | Ok _ -> ()
-  | Error error ->
-    Log.Workspace.error
-      "agent lifecycle committed but broadcast was not persisted operation=%s agent=%s detail=%s"
-      operation
-      agent_name
-      (broadcast_error_to_string error)
-;;
 
 (** Bind agent session - with auto-generated nickname and metadata *)
 let bind_session config ~agent_name ?(agent_type_override=None) ~capabilities
@@ -94,59 +84,27 @@ let bind_session config ~agent_name ?(agent_type_override=None) ~capabilities
        match read_agent config agent_file_dedup with
        | Error e -> Error e
        | Ok existing_agent ->
-       let is_inactive = existing_agent.status = Inactive in
-       let new_session_id = if is_inactive then generate_session_id () else
-         match existing_agent.meta with Some m -> m.session_id | None -> generate_session_id ()
-       in
-       let new_meta : agent_meta = {
-         session_id = new_session_id;
-         agent_type;
-         pid;
-         hostname = (match hostname with Some h -> Some h | None -> get_hostname ());
-         tty = (match tty with Some t -> Some t | None -> get_tty ());
-         parent_task;
-         keeper_name;
-         keeper_id;
-       } in
-       let updated = { existing_agent with
-         status = Active;
-         last_seen = now_iso ();
-         capabilities;
-         meta = Some new_meta;
-       } in
-       Workspace_agent_record.write config agent_file_dedup ~previous:(Some existing_agent) updated;
-       Ok (is_inactive, new_session_id)) with
-     | Ok (is_inactive, new_session_id) ->
-       if is_inactive then begin
-         (* Restore to active_agents on session rebound *)
-         let _state = update_state config (fun s ->
-           let agents = nickname :: List.filter ((<>) nickname) s.active_agents in
-           { s with active_agents = agents }
-         ) in
-         broadcast ~audience:System_record config ~from_agent:nickname
-           ~msg_type:Msg_session_rebound
-           ~content:(Printf.sprintf "%s rebound the namespace session" nickname)
-         |> log_lifecycle_broadcast_result
-              ~operation:"session_rebound"
-              ~agent_name:nickname;
-         log_event config (`Assoc [
-           ("type", `String "agent_session_bound");
-           ("agent", `String nickname);
-           ("agent_type", `String agent_type);
-           ("session_id", `String new_session_id);
-           ("session_rebound", `Bool true);
-           ("ts", `String (now_iso ()));
-         ]);
-         (Atomic.get Workspace_hooks.observe_agent_lifecycle_fn) config ~agent_id:nickname
-           ~event:Agent_session_event.Session_rebound
-           ~details:
-             (`Assoc
-               [
-                 ("agent_type", `String agent_type);
-                 ("session_id", `String new_session_id);
-                 ("session_rebound", `Bool true);
-               ]);
-       end
+         let new_meta : agent_meta = {
+           session_id =
+             (match existing_agent.meta with
+              | Some m -> m.session_id
+              | None -> generate_session_id ());
+           agent_type;
+           pid;
+           hostname = (match hostname with Some h -> Some h | None -> get_hostname ());
+           tty = (match tty with Some t -> Some t | None -> get_tty ());
+           parent_task;
+           keeper_name;
+           keeper_id;
+         } in
+         let updated = { (agent_with_task existing_agent existing_agent.current_task) with
+           last_seen = now_iso ();
+           capabilities;
+           meta = Some new_meta;
+         } in
+         Ok (Workspace_agent_record.write config agent_file_dedup
+               ~previous:(Some existing_agent) updated)) with
+     | Ok () -> ()
      | Error e ->
          let snapshot =
            agent_parse_error_snapshot ~agent_name:nickname
@@ -154,7 +112,7 @@ let bind_session config ~agent_name ?(agent_type_override=None) ~capabilities
          in
          Log.Workspace.warn
            ~diagnostic_kind:Log.Agent_decode_failure
-           "agent session rebound: invalid agent JSON for %s: %s | snapshot=%s"
+           "agent session bind: invalid agent JSON for %s: %s | snapshot=%s"
            nickname e (Yojson.Safe.to_string snapshot));
     Printf.sprintf "%s already bound in the namespace (last_seen updated)" nickname
   end else begin
@@ -196,9 +154,11 @@ let bind_session config ~agent_name ?(agent_type_override=None) ~capabilities
   broadcast ~audience:System_record config ~from_agent:nickname
     ~msg_type:Msg_session_bound
     ~content:(Printf.sprintf "%s bound the namespace session" nickname)
-  |> log_lifecycle_broadcast_result
-       ~operation:"session_bound"
-       ~agent_name:nickname;
+  |> Result.iter_error (fun error ->
+       Log.Workspace.error
+         "agent session bound but its broadcast was not persisted agent=%s detail=%s"
+         nickname
+         (broadcast_error_to_string error));
 
   (* Log event with metadata *)
   log_event config (`Assoc [
@@ -209,8 +169,7 @@ let bind_session config ~agent_name ?(agent_type_override=None) ~capabilities
     ("capabilities", `List (List.map (fun s -> `String s) capabilities));
     ("ts", `String (now_iso ()));
   ]);
-  (Atomic.get Workspace_hooks.observe_agent_lifecycle_fn) config ~agent_id:nickname
-    ~event:Agent_session_event.Session_bound
+  (Atomic.get Workspace_hooks.observe_agent_session_bound_fn) config ~agent_id:nickname
     ~details:
       (`Assoc
         [
@@ -223,59 +182,3 @@ let bind_session config ~agent_name ?(agent_type_override=None) ~capabilities
   Printf.sprintf "%s session bound\n  Nickname: %s\n  Type: %s\n  Session: %s"
     nickname nickname agent_type session_id
   end
-
-(** End agent session *)
-let end_session config ~agent_name =
-  ensure_initialized config;
-
-  (* Support both exact nickname match and agent_type prefix match *)
-  let actual_name = resolve_agent_name config agent_name in
-
-  let agent_file = Filename.concat (agents_dir config) (safe_filename actual_name ^ ".json") in
-  let in_fs = path_exists config agent_file in
-  if in_fs then begin
-    (* Mark agent as Inactive instead of deleting, so a future session can restore
-       identity without orphan state. *)
-    (match with_file_lock config agent_file (fun () ->
-       match read_agent config agent_file with
-       | Error e -> Error e
-       | Ok existing_agent ->
-         let updated = { existing_agent with status = Inactive; last_seen = now_iso () } in
-         Ok (Workspace_agent_record.write config agent_file ~previous:(Some existing_agent) updated))
-     with
-     | Ok () -> ()
-     | Error e ->
-         let snapshot =
-           agent_parse_error_snapshot ~agent_name:actual_name ~agent_file
-         in
-         Log.Workspace.warn
-           ~diagnostic_kind:Log.Agent_decode_failure
-           "agent session end: invalid agent JSON for %s: %s | snapshot=%s"
-           actual_name e (Yojson.Safe.to_string snapshot));
-
-    let _state = update_state config (fun s ->
-      { s with active_agents = List.filter ((<>) actual_name) s.active_agents }
-    ) in
-    (* The pruned name was also a workspace-state row of the roster. *)
-    Workspace_agent_record.report_roster_changed config;
-
-    broadcast ~audience:System_record config ~from_agent:"system"
-      ~msg_type:Msg_session_ended
-      ~content:(Printf.sprintf "%s ended the namespace session" actual_name)
-    |> log_lifecycle_broadcast_result
-         ~operation:"session_ended"
-         ~agent_name:actual_name;
-
-    (* Log event *)
-    log_event config (`Assoc [
-      ("type", `String "agent_session_ended");
-      ("agent", `String actual_name);
-      ("ts", `String (now_iso ()));
-    ]);
-    (Atomic.get Workspace_hooks.observe_agent_lifecycle_fn) config ~agent_id:actual_name
-      ~event:Agent_session_event.Session_ended
-      ~details:`Null;
-
-    Printf.sprintf "%s left the namespace" actual_name
-  end else
-    Printf.sprintf "%s was not in the namespace" actual_name

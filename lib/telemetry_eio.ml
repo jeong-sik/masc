@@ -30,7 +30,6 @@ let pp_error_kind fmt kind =
 (** Telemetry event types *)
 type event =
   | Agent_session_bound of { agent_id: string; capabilities: string list }
-  | Agent_unbound of { agent_id: string; reason: string }
   | Task_started of { task_id: string; agent_id: string }
   | Task_completed of { task_id: string; duration_ms: int option [@default None]; success: bool }
   | Error_occurred of { code: string; message: string; context: string }
@@ -223,7 +222,7 @@ let summarize_tool_usage ?fs config : tool_usage_summary =
             incr total_calls;
             update_tool_usage stats_by_tool ~tool_name ~success
               ~timestamp:record.timestamp
-        | Agent_session_bound _ | Agent_unbound _ | Task_started _ | Task_completed _
+        | Agent_session_bound _ | Task_started _ | Task_completed _
         | Error_occurred _ | Tool_assigned _ -> ()
       ) records;
       let summary = {
@@ -255,9 +254,6 @@ let tool_usage_fields summary tool_name =
 (** Convenience tracking functions *)
 let track_agent_session_bound ?fs config ~agent_id ?(capabilities=[]) () =
   track ?fs config (Agent_session_bound { agent_id; capabilities })
-
-let track_agent_unbound ?fs config ~agent_id ~reason =
-  track ?fs config (Agent_unbound { agent_id; reason })
 
 let track_task_started ?fs config ~task_id ~agent_id =
   track ?fs config (Task_started { task_id; agent_id })

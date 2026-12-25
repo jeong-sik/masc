@@ -40,61 +40,28 @@ let merge_detail_fields fields details =
   | other -> `Assoc (fields @ [ "payload", other ])
 ;;
 
-let observe_agent_lifecycle
-      config
-      ~agent_id
-      ~(event : Agent_session_event.t)
-      ~details
-  =
-  let event_kind = Agent_session_event.to_string event in
+let observe_agent_session_bound config ~agent_id ~details =
   let details =
     merge_detail_fields
       [ "event_family", `String "agent_lifecycle"
-      ; "event_kind", `String event_kind
+      ; "event_kind", `String "session_bound"
       ; "agent_id", `String agent_id
       ]
       details
   in
-  let level =
-    match event with
-    | Session_bound | Session_rebound | Session_ended -> Log.Info
-  in
-  let message =
-    match event with
-    | Session_bound -> Printf.sprintf "agent session bound: %s" agent_id
-    | Session_rebound -> Printf.sprintf "agent session rebound: %s" agent_id
-    | Session_ended -> Printf.sprintf "agent session ended: %s" agent_id
-  in
-  Log.Workspace.emit level ~details message;
-  (match event with
-   | Session_ended -> (Atomic.get Workspace_hooks.active_agents_change_fn) `Dec
-   | Session_bound | Session_rebound ->
-     (Atomic.get Workspace_hooks.active_agents_change_fn) `Inc);
-  let audit_details =
-    match event with
-    | Session_rebound -> merge_detail_fields [ "session_rebound", `Bool true ] details
-    | Session_bound | Session_ended -> details
-  in
-  let action =
-    match event with
-    | Session_ended -> Audit_log.Custom "agent_session_ended"
-    | Session_bound | Session_rebound -> Audit_log.Custom "agent_session_bound"
-  in
+  Log.Workspace.emit Log.Info ~details (Printf.sprintf "agent session bound: %s" agent_id);
   try
     Audit_log.log_action
       config
       ~agent_id
-      ~action
-      ~details:audit_details
+      ~action:(Audit_log.Custom "agent_session_bound")
+      ~details
       ~outcome:Audit_log.Success
       ();
-    (match event with
-     | Session_ended -> Telemetry_eio.track_agent_unbound config ~agent_id ~reason:"session_ended"
-     | Session_bound | Session_rebound ->
-       Telemetry_eio.track_agent_session_bound config ~agent_id ())
+    Telemetry_eio.track_agent_session_bound config ~agent_id ()
   with
   | Stdlib.Effect.Unhandled _ as exn ->
-    warn_telemetry_drop ~event:(Agent_lifecycle event) exn
+    warn_telemetry_drop ~event:Agent_session_bound exn
 ;;
 
 let observe_task_transition_event config (observation : Workspace_hooks.task_observation) =
@@ -202,11 +169,6 @@ let record_distributed_lock_acquire_failed ~key ~attempts =
     ()
 ;;
 
-let record_active_agents_change = function
-  | `Inc -> Otel_metric_store.inc_gauge Otel_metric_store.metric_active_agents ()
-  | `Dec -> Otel_metric_store.dec_gauge Otel_metric_store.metric_active_agents ()
-;;
-
 let record_anti_rationalization_outcome ~outcome ~runtime =
   Otel_metric_store.inc_counter
     Otel_metric_store.metric_anti_rationalization_outcome
@@ -225,8 +187,7 @@ let install () =
     | Ok (Some _) -> Ok true
     | Ok None -> Ok false
     | Error detail -> Error detail);
-  Atomic.set Workspace_hooks.observe_agent_lifecycle_fn (fun config ~agent_id ~event ~details ->
-    observe_agent_lifecycle config ~agent_id ~event ~details);
+  Atomic.set Workspace_hooks.observe_agent_session_bound_fn observe_agent_session_bound;
   Atomic.set Workspace_hooks.observe_task_fn observe_task_transition_event;
 
   Atomic.set Workspace_hooks.activity_emit_fn (fun config ~actor ?subject ~kind ~payload ~tags () ->
@@ -255,7 +216,6 @@ let install () =
   Atomic.set File_lock_eio.on_cas_retry_fn record_file_lock_table_cas_retry;
   Atomic.set Process_eio.process_timeout_observer_fn record_process_timeout;
   Atomic.set Workspace_hooks.distributed_lock_acquire_failed_fn record_distributed_lock_acquire_failed;
-  Atomic.set Workspace_hooks.active_agents_change_fn record_active_agents_change;
 
   Atomic.set Task.Anti_rationalization.outcome_observer_fn record_anti_rationalization_outcome;
 

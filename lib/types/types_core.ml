@@ -85,6 +85,10 @@ type agent = {
   meta: agent_meta option; [@default None] (* session metadata *)
 } [@@deriving yojson { strict = false }, show]
 
+let agent_with_task agent current_task =
+  let status = match current_task with Some _ -> Busy | None -> Active in
+  { agent with status; current_task }
+
 (* Name kept because 73 call sites reach it through [Masc_domain]; renaming
    them to [Time_codec.rfc3339_of_unix] is tracked in #27131. *)
 let iso8601_of_unix_seconds = Time_codec.rfc3339_of_unix
@@ -886,16 +890,12 @@ type message_mention_delivery =
 type message_kind =
   | Msg_broadcast
   | Msg_session_bound
-  | Msg_session_rebound
-  | Msg_session_ended
   | Msg_cache_invalidated
 [@@deriving enumerate]
 
 let message_kind_to_string = function
   | Msg_broadcast -> "broadcast"
   | Msg_session_bound -> "session_bound"
-  | Msg_session_rebound -> "session_rebound"
-  | Msg_session_ended -> "session_ended"
   | Msg_cache_invalidated -> "cache_invalidated"
 
 let message_kind_of_string raw =

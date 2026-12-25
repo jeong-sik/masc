@@ -24,10 +24,10 @@
 (** Drop event identifies which Workspace sub-path raised
     [Stdlib.Effect.Unhandled]. *)
 type t =
-  | Agent_lifecycle of Agent_session_event.t
-      (** Lifecycle observer ([observe_agent_lifecycle]) caught
+  | Agent_session_bound
+      (** Session observer ([observe_agent_session_bound]) caught
           [Effect.Unhandled] from [Audit_log.log_action] or
-          [Telemetry_eio.track_agent_*]. *)
+          [Telemetry_eio.track_agent_session_bound]. *)
   | Task_transition of Masc_domain.task_action
       (** Task transition observer ([observe_task_transition_event])
           caught [Effect.Unhandled] from [Audit_log.log_action] or
@@ -41,9 +41,7 @@ type t =
 val family_to_wire : t -> string
 
 (** Wire label for the [event_kind] Otel_metric_store label. For
-    [Agent_lifecycle] this is one of ["session_bound" / "session_rebound" /
-    "session_ended"]
-    (matching {!Agent_session_event.to_string}). For
+    [Agent_session_bound] this is ["session_bound"]. For
     [Task_transition] it is
     {!Masc_domain.task_action_to_string} of the carried action
     (["claim" / "start" / "done" / ...]).

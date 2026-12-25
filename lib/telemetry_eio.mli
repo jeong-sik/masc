@@ -36,7 +36,6 @@ val error_kind_to_string : error_kind -> string
 
 type event =
   | Agent_session_bound of { agent_id : string; capabilities : string list }
-  | Agent_unbound of { agent_id : string; reason : string }
   | Task_started of { task_id : string; agent_id : string }
   | Task_completed of {
       task_id : string;
@@ -119,9 +118,6 @@ val track_agent_session_bound :
   ?capabilities:string list ->
   unit ->
   unit
-
-val track_agent_unbound :
-  ?fs:'a -> config -> agent_id:string -> reason:string -> unit
 
 val track_task_started :
   ?fs:'a -> config -> task_id:string -> agent_id:string -> unit

@@ -731,13 +731,20 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (c : Graphql_patch_view.cable_view) -> c.Graphql_patch_view.cable_gate)
           (* The editor writes the patch back from these fields, so an answer
-             cable's reviewer must reach it or a save would drop the review. *)
+             cable's reviewer and a tool cable's judge must reach it or a save
+             would drop them. *)
         ; Schema.field "review"
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (c : Graphql_patch_view.cable_view) ->
               Option.map Patchbay_first_class.slug_to_string
                 (Patchbay_first_class.connector_review c.Graphql_patch_view.from_jack))
+        ; Schema.field "judge"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : Graphql_patch_view.cable_view) ->
+              Option.map Patchbay_first_class.slug_to_string
+                (Patchbay_first_class.tool_judge c.Graphql_patch_view.from_jack))
         ; Schema.field "lastSubjectKey"
             ~typ:Schema.string
             ~args:Arg.[]

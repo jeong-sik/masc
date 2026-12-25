@@ -25,6 +25,7 @@ type in_port_kind =
   | Kind_walk_run
   | Kind_connector_turn
   | Kind_connector_reply
+  | Kind_tool_run
 [@@deriving enumerate]
 
 let kind_of_in_port : F.in_port -> in_port_kind = function
@@ -40,6 +41,7 @@ let kind_of_in_port : F.in_port -> in_port_kind = function
   | F.In_walk_run -> Kind_walk_run
   | F.In_connector_turn -> Kind_connector_turn
   | F.In_connector_reply -> Kind_connector_reply
+  | F.In_tool_run -> Kind_tool_run
 
 (* What the offer outside a patch does with a kind of in port. *)
 type in_port_offer =
@@ -65,6 +67,7 @@ let offer_of_kind = function
   | Kind_walk_run -> Tried_at_each_module F.In_walk_run
   | Kind_connector_turn -> Tried_at_each_module F.In_connector_turn
   | Kind_connector_reply -> Tried_at_each_module F.In_connector_reply
+  | Kind_tool_run -> Tried_at_each_module F.In_tool_run
 
 (* ppx_enumerate makes no promise about the order of [all_of_in_port_kind],
    so nothing an answer shows follows it: the ports tried at each module are

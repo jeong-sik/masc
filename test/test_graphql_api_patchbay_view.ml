@@ -1239,6 +1239,7 @@ let test_patchbay_out_jacks_produced () =
       ("keeper:alice.in.inbox", "any patch");
       ("keeper:alice.in.connector_turn", "a patch that vouches for the Keeper");
       ("keeper:alice.in.connector_reply", "a patch that vouches for the Keeper");
+      ("keeper:alice.in.tool_run", "an operator's patch");
     ]
     (in_jacks "keeper:alice");
   Alcotest.(check (option string))

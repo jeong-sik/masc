@@ -307,7 +307,8 @@ let walk_end_of_port = function
   | FC.Out_switch_branch _
   | FC.Out_connector_message
   | FC.Out_owner_mention
-  | FC.Out_connector_answer _ ->
+  | FC.Out_connector_answer _
+  | FC.Out_tool_input _ ->
       None
 
 (* A walk port on another module, or another port on a walk, is refused by
@@ -320,13 +321,13 @@ let law_source ~patch_id (jack : FC.out_jack) : (law_walk, connector_keeper) Law
       | None -> Laws.From_other)
   | FC.Mod_keeper keeper -> (
       let guests = { connector_keeper = keeper; patch_id } in
-      match FC.connector_source_of_port jack.port with
+      match FC.path_source_of_port jack.port with
       | Some FC.Connector_message_source -> Laws.From_connector_message guests
       | Some (FC.Connector_answer_source review) ->
           (* The reviewer is a walk of this patch, as every walk address is. *)
           Laws.From_connector_answer
             (guests, Option.map (fun walk_id -> (patch_id, walk_id)) review)
-      | None -> Laws.From_other)
+      | Some (FC.Tool_input_source (_ : FC.slug option)) | None -> Laws.From_other)
   | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
   | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
   | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
@@ -358,7 +359,7 @@ let law_target ~patch_id ~walks ~source (jack : FC.in_jack) :
       | FC.In_keeper_inbox | FC.In_group_dispatch_one | FC.In_group_route_owner
       | FC.In_group_broadcast | FC.In_group_quorum _ | FC.In_fusion_deliberate
       | FC.In_addon_refresh | FC.In_addon_act _ | FC.In_utility_trigger
-      | FC.In_connector_turn | FC.In_connector_reply ->
+      | FC.In_connector_turn | FC.In_connector_reply | FC.In_tool_run ->
           Laws.To_other)
   | FC.Mod_keeper keeper -> (
       match jack.port with
@@ -369,7 +370,8 @@ let law_target ~patch_id ~walks ~source (jack : FC.in_jack) :
       | FC.In_connector_reply -> Laws.To_connector_reply { connector_keeper = keeper; patch_id }
       | FC.In_group_dispatch_one | FC.In_group_route_owner | FC.In_group_broadcast
       | FC.In_group_quorum _ | FC.In_fusion_deliberate | FC.In_addon_refresh
-      | FC.In_addon_act _ | FC.In_utility_trigger | FC.In_walk_run ->
+      | FC.In_addon_act _ | FC.In_utility_trigger | FC.In_walk_run
+      | FC.In_tool_run ->
           Laws.To_other)
   | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
   | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _

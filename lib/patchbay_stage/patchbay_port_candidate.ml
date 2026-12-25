@@ -36,7 +36,7 @@ let default_wake_of_in_port = function
   | FC.In_addon_act _
   | FC.In_utility_trigger
   | FC.In_walk_run
-  | FC.In_connector_turn | FC.In_connector_reply ->
+  | FC.In_connector_turn | FC.In_connector_reply | FC.In_tool_run ->
       FC.Wake_now
 
 let default_exclude_of_in_port ~is_feedback = function
@@ -50,7 +50,7 @@ let default_exclude_of_in_port ~is_feedback = function
   | FC.In_addon_act _
   | FC.In_utility_trigger
   | FC.In_walk_run
-  | FC.In_connector_turn | FC.In_connector_reply ->
+  | FC.In_connector_turn | FC.In_connector_reply | FC.In_tool_run ->
       is_feedback
 
 let is_undeclared_switch_branch = function

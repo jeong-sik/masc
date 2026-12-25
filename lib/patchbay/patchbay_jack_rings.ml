@@ -14,6 +14,7 @@ type source =
   | Observer
   | Connector_path
   | Owner_mention
+  | Tool_input
   | Utility_output
   | Addon_output of string
   | Addon_action of string
@@ -23,6 +24,7 @@ let source ({ owner; port } : FC.out_jack) =
   match port with
   | FC.Out_connector_message | FC.Out_connector_answer _ -> Connector_path
   | FC.Out_owner_mention -> Owner_mention
+  | FC.Out_tool_input _ -> Tool_input
   | FC.Out_utility_fire | FC.Out_switch_branch _ -> Utility_output
   | FC.Out_addon_output output_id -> Addon_output output_id
   | FC.Out_addon_action_completed action_id -> Addon_action action_id
@@ -105,7 +107,7 @@ let acts_asked_by (patch : Patchbay_toml.patch_doc) =
         | FC.In_group_route_owner | FC.In_group_broadcast
         | FC.In_group_quorum _ | FC.In_fusion_deliberate | FC.In_addon_refresh
         | FC.In_utility_trigger | FC.In_walk_run | FC.In_connector_turn
-        | FC.In_connector_reply ->
+        | FC.In_connector_reply | FC.In_tool_run ->
             None)
       patch.cables
 
@@ -136,6 +138,8 @@ let rings ~installed ~kinds ~walks ~asks ~fired (jack : FC.out_jack) =
   match source jack with
   | Observer -> Patchbay_producer.produces ~walks jack
   | Connector_path | Owner_mention -> true
+  (* The Gate does not follow the cable yet. *)
+  | Tool_input -> false
   | Utility_output -> fired jack
   | Addon_output output_id ->
       declares ~installed jack (fun addon ->
@@ -196,7 +200,7 @@ let utilities_that_fire ~rings_alone ~utilities ~cables =
       match (source cable.from_jack, utility_id_of cable.from_jack.owner) with
       | Utility_output, Some utility_id -> Hashtbl.add outgoing utility_id cable
       | Utility_output, None -> ()
-      | ( ( Observer | Connector_path | Owner_mention | Addon_output _
+      | ( ( Observer | Connector_path | Owner_mention | Tool_input | Addon_output _
           | Addon_action _ | Addon_any ),
           (Some _ | None) ) ->
           if may_open cable.gate && rings_alone cable.from_jack then
@@ -220,7 +224,7 @@ let utilities_that_fire ~rings_alone ~utilities ~cables =
         | FC.In_keeper_inbox | FC.In_group_dispatch_one | FC.In_group_route_owner
         | FC.In_group_broadcast | FC.In_group_quorum _ | FC.In_fusion_deliberate
         | FC.In_addon_refresh | FC.In_addon_act _ | FC.In_walk_run
-        | FC.In_connector_turn | FC.In_connector_reply -> ());
+        | FC.In_connector_turn | FC.In_connector_reply | FC.In_tool_run -> ());
         if not (Hashtbl.mem fired utility_id) && passes_something utility_id spec then begin
           Hashtbl.replace fired utility_id ();
           List.iter (fun (out : S.cable) ->

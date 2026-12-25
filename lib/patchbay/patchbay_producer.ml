@@ -764,7 +764,7 @@ let at_witness : FC.out_port -> FC.out_port = function
     | FC.Out_walk_failed | FC.Out_check_passed | FC.Out_check_failed
     | FC.Out_check_stopped | FC.Out_check_invalid | FC.Out_connector_message
     | FC.Out_owner_mention
-    | FC.Out_connector_answer _ ) as
+    | FC.Out_connector_answer _ | FC.Out_tool_input _ ) as
     port ->
       port
 
@@ -788,6 +788,8 @@ let has_runtime_source ?utilities ?walks (jack : FC.out_jack) =
   | FC.Out_owner_mention
   | FC.Out_connector_answer _ ->
       true
+  (* The Gate does not follow the cable yet, so a save refuses it. *)
+  | FC.Out_tool_input _ -> false
   | FC.Out_all | FC.Out_turn_closed | FC.Out_approval_requested
   | FC.Out_approval_approved | FC.Out_approval_rejected | FC.Out_task_submitted
   | FC.Out_task_created | FC.Out_task_claimed | FC.Out_task_started

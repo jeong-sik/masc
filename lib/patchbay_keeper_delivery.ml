@@ -227,7 +227,8 @@ let undelivered_cables ~(config : Workspace.config) ~reading
           | Patchbay_first_class.In_utility_trigger
           | Patchbay_first_class.In_walk_run
           | Patchbay_first_class.In_connector_turn
-          | Patchbay_first_class.In_connector_reply ),
+          | Patchbay_first_class.In_connector_reply
+          | Patchbay_first_class.In_tool_run ),
           (_ : Patchbay_first_class.module_addr) ) ->
           None)
     patch.cables

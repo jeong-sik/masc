@@ -91,6 +91,7 @@ type out_port_kind =
   | Out_connector_message
   | Out_owner_mention
   | Out_connector_answer
+  | Out_tool_input
 [@@deriving enumerate]
 
 val out_port_kind_name : out_port_kind -> string
@@ -113,6 +114,7 @@ type in_port_kind =
   | In_walk_run
   | In_connector_turn
   | In_connector_reply
+  | In_tool_run
 [@@deriving enumerate]
 
 val in_port_kind_name : in_port_kind -> string

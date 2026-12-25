@@ -694,7 +694,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
     | In_group_dispatch_one | In_group_broadcast -> enough 1
     | In_keeper_inbox | In_addon_refresh | In_addon_act _
     | In_fusion_deliberate | In_utility_trigger | In_walk_run | In_connector_turn
-    | In_connector_reply ->
+    | In_connector_reply | In_tool_run ->
         false
   in
   let outgoing (patch : Patchbay_toml.patch_doc) utility port =
@@ -817,7 +817,8 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
         | Patchbay_first_class.In_utility_trigger
         | Patchbay_first_class.In_walk_run
         | Patchbay_first_class.In_connector_turn
-        | Patchbay_first_class.In_connector_reply ->
+        | Patchbay_first_class.In_connector_reply
+        | Patchbay_first_class.In_tool_run ->
             [])
     | Patchbay_first_class.Mod_group gid -> (
         let candidates = group_candidates patch cable gid in
@@ -864,7 +865,8 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
               | In_group_route_owner | In_group_dispatch_one | In_group_broadcast
               | In_keeper_inbox | In_addon_refresh | In_addon_act _
               | In_fusion_deliberate | In_utility_trigger | In_walk_run
-              | In_connector_turn | In_connector_reply -> [no_member])
+              | In_connector_turn | In_connector_reply | In_tool_run ->
+                  [no_member])
         | Roles.Absent -> [no_member]
         | Roles.Listed ->
             match cable.to_jack.port with
@@ -900,7 +902,8 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
             | Patchbay_first_class.In_utility_trigger
             | Patchbay_first_class.In_walk_run
             | Patchbay_first_class.In_connector_turn
-            | Patchbay_first_class.In_connector_reply ->
+            | Patchbay_first_class.In_connector_reply
+            | Patchbay_first_class.In_tool_run ->
                 [])
     | Patchbay_first_class.Mod_addon { run_id; installation_id } -> (
         match cable.to_jack.port with
@@ -952,7 +955,8 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
         | Patchbay_first_class.In_utility_trigger
         | Patchbay_first_class.In_walk_run
         | Patchbay_first_class.In_connector_turn
-        | Patchbay_first_class.In_connector_reply ->
+        | Patchbay_first_class.In_connector_reply
+        | Patchbay_first_class.In_tool_run ->
             [])
     | Patchbay_first_class.Mod_fusion preset -> (
         match cable.to_jack.port with
@@ -984,7 +988,8 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
         | Patchbay_first_class.In_utility_trigger
         | Patchbay_first_class.In_walk_run
         | Patchbay_first_class.In_connector_turn
-        | Patchbay_first_class.In_connector_reply ->
+        | Patchbay_first_class.In_connector_reply
+        | Patchbay_first_class.In_tool_run ->
             [])
     (* A Gate or a Switch delivers nothing itself. It passes the same event
        on to the cables that leave it in the same patch, each with its own
@@ -1111,7 +1116,8 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
         | Patchbay_first_class.In_fusion_deliberate
         | Patchbay_first_class.In_walk_run
         | Patchbay_first_class.In_connector_turn
-        | Patchbay_first_class.In_connector_reply ->
+        | Patchbay_first_class.In_connector_reply
+        | Patchbay_first_class.In_tool_run ->
             [])
     (* The walk is this patch's own: an address to a walk the patch does not
        declare is refused when the patch is read. So is a walk that names a
@@ -1150,7 +1156,8 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
         | Patchbay_first_class.In_fusion_deliberate
         | Patchbay_first_class.In_utility_trigger
         | Patchbay_first_class.In_connector_turn
-        | Patchbay_first_class.In_connector_reply ->
+        | Patchbay_first_class.In_connector_reply
+        | Patchbay_first_class.In_tool_run ->
             [])
     (* Output-only modules: [validate_in_jack] refuses a cable into them. *)
     | Patchbay_first_class.Mod_goal _

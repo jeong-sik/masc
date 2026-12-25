@@ -25,7 +25,7 @@ type t =
   | Job of string
   | Follows_default of string
       (** Under the name of a job, in place of steps of its own. *)
-  | Quiet_jobs  (** Folds and unfolds the jobs that ask nothing of a person. *)
+  | Quiet_jobs  (** Folds and unfolds {!jobs.quiet}. *)
 
 val equal : t -> t -> bool
 
@@ -87,8 +87,11 @@ type jobs = {
   asking : work list;
       (** On, and nobody does it now or the server goes past one of its steps. Where
           the job itself does not say why, the default order or the headline does. *)
-  quiet : work list;  (** The rest. A person has nothing to do about them. *)
+  quiet : work list;  (** The rest: somebody does them now, or they are off. *)
 }
+
+val is_undone : work -> bool
+(** On, and nobody does it now. A seat MASC picks a model for is never said to be. *)
 
 val jobs : Wire_models.t -> jobs
 

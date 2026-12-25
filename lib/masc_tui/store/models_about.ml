@@ -334,8 +334,8 @@ let of_row ~clock (settings : Wire_models.t) (row : Models_rows.t) =
       let names = Say.concat ~sep:", " (List.map name (Models_rows.jobs settings).quiet) in
       [
         Say.make
-          ~ko:(Printf.sprintf "손댈 것이 없는 작업: %s." names.ko)
-          ~en:(Printf.sprintf "Jobs that need nothing: %s." names.en);
+          ~ko:(Printf.sprintf "접힌 작업: %s." names.ko)
+          ~en:(Printf.sprintf "Folded jobs: %s." names.en);
       ]
 
 let line ~clock settings row =

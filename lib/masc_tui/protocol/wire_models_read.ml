@@ -244,7 +244,7 @@ let media path (m : G.media_seat) : (media, string) result =
       (path ^ ".seat") m.seat
   in
   let* step = optional (step (path ^ ".step")) m.step in
-  Ok { seat; step }
+  Ok { seat; step; answers_now = Option.map position m.answers_now }
 
 let settings (s : G.model_settings) =
   let* file = file s in

@@ -69,6 +69,7 @@ let everybody (settings : Wire_models.t) =
     |> List.filter (fun (s : step) -> Option.is_some s.refusal)
     |> List.length
   in
+  let undone = List.filter Models_rows.is_undone (Models_rows.jobs settings).asking in
   let keepers = plural count "Keeper" "Keepers" in
   let runs = Option.is_none (Models_rows.halt settings) in
   let all =
@@ -133,6 +134,19 @@ let everybody (settings : Wire_models.t) =
                passed_on
                (plural passed_on "order" "orders"));
       ]
+  in
+  let idle_jobs =
+    match List.length undone with
+    | 0 -> []
+    | _ when not runs -> []
+    | idle ->
+        [
+          urgent
+            ~ko:(Printf.sprintf "내부 작업 %d개는 지금 맡을 모델이 없습니다." idle)
+            ~en:
+              (Printf.sprintf "No model can do %d internal %s right now." idle
+                 (plural idle "job" "jobs"));
+        ]
   in
   let of_accounts ?(is_it = fun (_ : account) -> true) help ~one ~many =
     match wanting ~is_it help with
@@ -206,8 +220,8 @@ let everybody (settings : Wire_models.t) =
   in
   List.concat
     [
-      halted settings; all; cannot; no_model; may_not; later; absent; login; key; keyless;
-      refused; to_change;
+      halted settings; all; cannot; no_model; may_not; later; idle_jobs; absent; login;
+      key; keyless; refused; to_change;
     ]
 
 let stuck ~clock settings (order : order) =

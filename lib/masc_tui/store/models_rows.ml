@@ -89,15 +89,22 @@ let followers (settings : Wire_models.t) name =
 type work = Internal of job | Image_seat of media
 type jobs = { waiting : job list; asking : work list; quiet : work list }
 
+let is_undone = function
+  | Internal { enabled; lacks; answers_now; _ } ->
+      enabled && (Option.is_some lacks || Option.is_none answers_now)
+  | Image_seat { step; answers_now; _ } ->
+      Option.is_some step && Option.is_none answers_now
+
 let asks work =
-  let is_passed_over (s : step) = Option.is_some s.refusal in
+  is_undone work
+  ||
   match work with
   | Internal job ->
       job.enabled
-      && (Option.is_some job.lacks
-         || Option.is_none job.answers_now
-         || List.exists is_passed_over (Models_edit.own_steps job))
-  | Image_seat { step; _ } -> Option.fold ~none:false ~some:is_passed_over step
+      && List.exists
+           (fun (s : step) -> Option.is_some s.refusal)
+           (Models_edit.own_steps job)
+  | Image_seat _ -> false
 
 let jobs (settings : Wire_models.t) =
   let waits (j : job) =
@@ -163,7 +170,7 @@ let list { unused; off; quiet } (settings : Wire_models.t) =
     in
     Job j.name :: below
   in
-  let of_seat ({ seat; step } : media) =
+  let of_seat ({ seat; step; answers_now = _ } : media) =
     match step with
     | None -> Empty_seat seat
     | Some (only : step) -> Step { owner = In_seat seat; step = 0; was = only.spec }

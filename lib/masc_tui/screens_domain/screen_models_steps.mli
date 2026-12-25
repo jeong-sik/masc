@@ -24,6 +24,7 @@ val alone :
   Screen_models_line.view ->
   columns ->
   Models_rows.t ->
+  answers_now:Wire_models.position option ->
   Wire_models.step ->
   Screen_models_line.line list
 (** A step that is no list's, without a number. *)

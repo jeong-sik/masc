@@ -283,6 +283,7 @@ let types ~standing ~failed_attempt ~request_value ~job_lack =
             (req (enum "ModelMediaSeatKind" media_seat_name Runtime_schema.all_of_media_seat))
             (fun (seat : View.seat) -> seat.seat)
         ; field "step" step_type (fun (seat : View.seat) -> seat.step)
+        ; field "answersNow" position_type (fun (seat : View.seat) -> seat.answers_now)
         ]
   in
   let usage_type =

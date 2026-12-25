@@ -89,6 +89,12 @@ export interface Named {
   readonly about: BilingualCopy | null
 }
 
+/** The Add-on a job belongs to, or `null` for one of MASC itself. The id of an Add-on can have slashes of its own, the name of its job cannot. */
+export function addonOf(job: string): string | null {
+  const slash = job.lastIndexOf('/')
+  return slash === -1 ? null : job.slice(0, slash)
+}
+
 /** An internal job by its id. An Add-on's job is named after the Add-on, and an id this build does not know is shown as it is. */
 export function jobWords(id: string): Named {
   switch (id) {
@@ -128,11 +134,9 @@ export function jobWords(id: string): Named {
         about: { ko: '끝난 일의 보상을 매깁니다.', en: 'Sets the reward for finished work.' },
       }
     default: {
-      // The id of an Add-on can have slashes of its own, the name of its job cannot.
-      const slash = id.lastIndexOf('/')
-      if (slash === -1) return { name: same(id), about: null }
-      const addon = id.slice(0, slash)
-      return { name: same(id.slice(slash + 1)), about: { ko: `Add-on 「${addon}」 작업입니다.`, en: `A job of the Add-on “${addon}”.` } }
+      const addon = addonOf(id)
+      if (addon === null) return { name: same(id), about: null }
+      return { name: same(id.slice(addon.length + 1)), about: { ko: `Add-on 「${addon}」 작업입니다.`, en: `A job of the Add-on “${addon}”.` } }
     }
   }
 }

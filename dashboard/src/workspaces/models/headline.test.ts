@@ -1,7 +1,7 @@
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
 import { html } from '../../lib/html'
-import { makeAccount, makeKeeper, makeOrder, makeService, makeSettings, makeStep, makeView } from '../../test-support/model-settings'
+import { makeAccount, makeJob, makeKeeper, makeOrder, makeService, makeSettings, makeStep, makeView } from '../../test-support/model-settings'
 import { Headline } from './headline'
 import type { ModelSettings } from './model-types'
 import { ModelsContext } from './models-view'
@@ -31,6 +31,16 @@ it('blames no account while the server has not read a file that is fine', () => 
   expect(unread).toContain('서버가 아직 읽지 않아서')
   expect(unread).not.toContain(CANNOT)
   expect(headlineOf({ changedRevision: 'r2' })).toContain(CANNOT)
+})
+
+it('counts the internal jobs that nobody does, and the seats for images whose one model rests', () => {
+  const luna = makeStep('codex', 'luna')
+  const jobs = [makeJob('stuck', [luna]), makeJob('well', [luna], { answersNow: { step: 0, account: 'a' } }), makeJob('off', [luna], { enabled: false })]
+  const media = [{ seat: 'READS_IMAGES' as const, step: null, answersNow: null }, { seat: 'MAKES_IMAGES' as const, step: luna, answersNow: null }]
+  expect(headlineOf({ jobs, media })).toContain('내부 작업 2개')
+  expect(headlineOf({ jobs: jobs.slice(1) })).not.toContain('내부 작업')
+  // What the first order brings a model is not said to want one.
+  expect(headlineOf({ orders: [], jobs: [makeJob('new', [], { lacks: 'MODEL' })] })).not.toContain('내부 작업')
 })
 
 it('names the one account that waits for a person, as another service can have one of the same name', () => {

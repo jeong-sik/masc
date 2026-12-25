@@ -259,6 +259,8 @@ type media_seat =
 type media = {
   seat : media_seat;
   step : step option;  (** [None] leaves the choice to MASC. *)
+  answers_now : position option;
+      (** The one call of [step], when it is answered now. *)
 }
 
 type t = {

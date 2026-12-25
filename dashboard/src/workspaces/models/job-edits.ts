@@ -100,7 +100,7 @@ export function setSeat(seat: SeatName, was: StepDraft | null, draft: StepDraft 
       if (!media || now?.service !== was?.service || now?.model !== was?.model) return null
       const described = drawDescribed(settings, drafts)
       const step: ModelStep | null = draft && drawStep(described, now && was ? changedOnto(now, was, draft) : draft)
-      return { ...described, media: described.media.map((entry) => (seatName(entry.seat) === seat ? { ...entry, step } : entry)) }
+      return { ...described, media: described.media.map((entry) => (seatName(entry.seat) === seat ? { ...entry, step, answersNow: null } : entry)) }
     },
     changes: (drawn, before) => {
       const step = drawn.media.find((entry) => seatName(entry.seat) === seat)?.step

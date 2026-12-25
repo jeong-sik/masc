@@ -161,6 +161,7 @@ type job = {
 type media_seat = {
   seat : string;
   step : step nullable;
+  answers_now <json name="answersNow"> : position nullable;
 }
 
 type model_settings = {

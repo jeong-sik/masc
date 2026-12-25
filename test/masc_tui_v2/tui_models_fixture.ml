@@ -427,7 +427,11 @@ let settings : Wire_models.t =
     services;
     keepers;
     jobs;
-    media = [ { seat = Reads_images; step = Some haiku }; { seat = Makes_images; step = None } ];
+    media =
+      [
+        { seat = Reads_images; step = Some haiku; answers_now = Some (answered_by 0 haiku) };
+        { seat = Makes_images; step = None; answers_now = None };
+      ];
   }
 
 let undecided = { settings with services = settings.services @ [ kimi_code ] }
@@ -442,7 +446,11 @@ let blank : Wire_models.t =
     services = [];
     keepers = [];
     jobs = [];
-    media = [ { seat = Reads_images; step = None }; { seat = Makes_images; step = None } ];
+    media =
+      [
+        { seat = Reads_images; step = None; answers_now = None };
+        { seat = Makes_images; step = None; answers_now = None };
+      ];
   }
 
 (* {1 Connecting an account} *)

@@ -81,7 +81,8 @@ let answer =
     "maxOutputTokens": null, "followsDefault": false, "steps": [],
     "lacks": "OUTPUT_LIMIT", "answersNow": null, "resumesAt": null
   }],
-  "media": [{ "seat": "READS_IMAGES", "step": null }, { "seat": "MAKES_IMAGES", "step": null }]
+  "media": [{ "seat": "READS_IMAGES", "step": null, "answersNow": null },
+            { "seat": "MAKES_IMAGES", "step": null, "answersNow": null }]
 }}}|}
 
 let read text = Wire_models_read.decode (Yojson.Safe.from_string text)

@@ -38,7 +38,7 @@ const at = (revision: string, over: Partial<ModelSettings> = {}): ModelSettings 
   ],
   orders: [makeOrder('main', [sol, terra]), makeOrder('review', [terra]), makeOrder('old', [sol])],
   jobs: [makeJob('librarian_memory', [terra])],
-  media: [{ seat: 'READS_IMAGES', step: null }],
+  media: [{ seat: 'READS_IMAGES', step: null, answersNow: null }],
   ...over,
 })
 const first = at('r1')
@@ -173,7 +173,7 @@ it('asks for each number a job needs as it is refused for it, and sends all of t
   expect(server.sent[3]?.changes).toMatchObject([{ steps: [{ model: 'nova' }] }, { max_output_tokens: 9000 }])
 })
 
-it('folds the jobs that need nothing, and leaves one in sight that was put right there', async () => {
+it('folds the jobs somebody does, and leaves one in sight that was put right there', async () => {
   const answersNow = { step: 0, account: 'a' }
   const jobs = (over: Parameters<typeof makeJob>[2]) => [
     makeJob('stuck', [terra], { answersNow, ...over }),
@@ -188,7 +188,7 @@ it('folds the jobs that need nothing, and leaves one in sight that was put right
   expect(inSight()).toEqual([true, true, true, false, false])
   act(() => { server.held.value = server.now = at('r2', { jobs: jobs({}) }) })
   expect(inSight()).toEqual([true, true, true, false, false])
-  await press(screen.getByRole('button', { name: /^손댈 것이 없는 작업/ }))
+  await press(screen.getByRole('button', { name: /^다른 작업 .*보기/ }))
   expect(inSight()).toEqual([true, true, true, true, true])
 })
 
@@ -208,6 +208,21 @@ it('keeps in sight each job that is on and that nobody does, where the row itsel
   server.begin(at('r2', { running: false, refusal: 'no such effort', jobs }))
   open()
   expect(inSight()).toEqual([true, true, false])
+})
+
+it('keeps in sight a seat for images whose one model rests, and folds it once that answers', () => {
+  const media = (answersNow: { step: number; account: string } | null) => [
+    { seat: 'READS_IMAGES' as const, step: null, answersNow: null },
+    { seat: 'MAKES_IMAGES' as const, step: terra, answersNow },
+  ]
+  const inSight = () => screen.getAllByTestId('models-seat').map((row) => !row.hidden)
+  server.begin(at('r1', { media: media(null) }))
+  open()
+  expect(inSight()).toEqual([false, true])
+  cleanup()
+  server.begin(at('r1', { media: media({ step: 0, account: 'a' }) }))
+  open()
+  expect(inSight()).toEqual([false, false])
 })
 
 it('shows the job that a link leads to, also one that is off', () => {
@@ -268,7 +283,7 @@ it('offers to save a step only while something of it is changed: a move is saved
   await press(asItWas)
   expect(acts()).toEqual(['닫기'])
   server.saves(at('r2', { orders: [makeOrder('main', [terra, sol])] }))
-  await press(within(editor()).getByRole('button', { name: '앞으로' }))
+  await press(within(editor()).getByRole('button', { name: '한 칸 앞으로' }))
   expect([server.sent.length, acts()]).toEqual([1, ['닫기']])
 })
 
@@ -375,7 +390,7 @@ it('shows the models of a job that is off: they may have to be changed before it
   server.begin(at('r1', { jobs: [makeJob('librarian_memory', [terra], { enabled: false })] }))
   open()
   server.next(() => ({ kind: 'refused', refusals: [{ code: 'cannot_judge', place: { kind: 'job', name: 'librarian_memory', step: 0 } }] }))
-  await press(screen.getByRole('button', { name: /^손댈 것이 없는 작업/ }))
+  await press(screen.getByRole('button', { name: /^작업 .*보기/ }))
   await press(screen.getByRole('button', { name: /작업 켜기/ }))
   expect([notes().length, within(screen.getByTestId('models-job')).getAllByTestId('models-step').length]).toEqual([1, 1])
 })

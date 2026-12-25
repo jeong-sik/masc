@@ -50,17 +50,17 @@ let job view columns (job : job) =
     | { steps = Own steps; answers_now; _ } ->
         idle
         @ Screen_models_steps.steps view columns (In_job job.name) ~answers_now
-            ~is_awaited:false steps
+            ~is_awaited:true steps
   in
   named view ~row:(Job job.name) ~right (Models_words.job job.name) @ models
 
-let seat view columns ({ seat; step } : media) =
+let seat view columns ({ seat; step; answers_now } : media) =
   named view (Models_words.seat seat)
   @
   match step with
   | Some step ->
       let row = Models_rows.Step { owner = In_seat seat; step = 0; was = step.spec } in
-      Screen_models_steps.alone view columns row step
+      Screen_models_steps.alone view columns row ~answers_now step
   | None ->
       selectable view (Empty_seat seat)
         (T.line
@@ -96,15 +96,23 @@ let lines view =
     | _ :: _ ->
         let count = List.length quiet in
         let is_open = view.folds.quiet in
+        let jobs = if count = 1 then "job" else "jobs" in
         let line =
-          fold view Quiet_jobs ~is_open
-            ~open_:(say view ~ko:"손댈 것이 없는 작업 접기" ~en:"Hide the jobs that need nothing")
-            ~closed:
-              (say view
-                 ~ko:(Printf.sprintf "손댈 것이 없는 작업 %d개 보기" count)
-                 ~en:
-                   (if count = 1 then "Show 1 job that needs nothing"
-                    else Printf.sprintf "Show %d jobs that need nothing" count))
+          match asking with
+          | [] ->
+              fold view Quiet_jobs ~is_open
+                ~open_:(say view ~ko:"작업 접기" ~en:"Hide the jobs")
+                ~closed:
+                  (say view
+                     ~ko:(Printf.sprintf "작업 %d개 보기" count)
+                     ~en:(Printf.sprintf "Show %d %s" count jobs))
+          | _ :: _ ->
+              fold view Quiet_jobs ~is_open
+                ~open_:(say view ~ko:"다른 작업 접기" ~en:"Hide the other jobs")
+                ~closed:
+                  (say view
+                     ~ko:(Printf.sprintf "다른 작업 %d개 보기" count)
+                     ~en:(Printf.sprintf "Show %d other %s" count jobs))
         in
         line :: (if is_open then List.map (work view columns) quiet else [])
   in

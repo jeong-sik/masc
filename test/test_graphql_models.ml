@@ -192,7 +192,8 @@ let query =
       jobs { name required enabled maxOutputTokens followsDefault lacks resumesAt
         steps { refusal calls { account runtimeId } }
         answersNow { step account runtimeId } }
-      media { seat step { refusal calls { account runtimeId } } }
+      media { seat step { refusal calls { account runtimeId } }
+        answersNow { step account runtimeId } }
     } }|}
 ;;
 
@@ -1156,15 +1157,15 @@ let test_the_media_seats () =
           Some
             ( step |> member "calls" |> to_list
               |> List.map (fun call -> call |> member "runtimeId" |> to_string)
-            , step |> member "refusal" = `Null ) ))
+            , seat |> member "answersNow" |> to_option (fun at -> at |> member "runtimeId" |> to_string) ) ))
   in
-  let seat = pair string (option (pair (list string) bool)) in
-  check (list seat) "one calls a model nobody says reads images, and MASC chooses for the other"
-    [ "READS_IMAGES", Some ([ own ], false); "MAKES_IMAGES", None ]
+  let seat = pair string (option (pair (list string) (option string))) in
+  check (list seat) "nobody says that this model reads images, and MASC chooses for the other seat"
+    [ "READS_IMAGES", Some ([ own ], None); "MAKES_IMAGES", None ]
     (seats {|{ service = "own", model = "big/model:1", temperature = 0.5 }|});
   check (list seat) "the first account that is on is called, and no other"
     [ ( "READS_IMAGES"
-      , Some ([ first; "resting.claude-opus-5-6-high" ], true) )
+      , Some ([ first; "resting.claude-opus-5-6-high" ], Some first) )
     ; "MAKES_IMAGES", None
     ]
     (seats {|{ service = "claude-code", model = "claude-opus-5-6", effort = "high" }|})

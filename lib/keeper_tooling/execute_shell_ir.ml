@@ -1,7 +1,5 @@
 module Shell_gate = Masc_exec_command_gate.Shell_command_gate
 
-let lit text = Masc_exec.Shell_ir.Lit (text, Masc_exec.Shell_ir.default_meta)
-
 let simple_bin
       ?cwd_raw
       ?(sandbox = Masc_exec.Sandbox_target.host ())
@@ -15,7 +13,7 @@ let simple_bin
   in
   Masc_exec.Shell_ir.Simple
     { bin
-    ; args = List.map lit args
+    ; args = List.map Masc_exec.Shell_ir.argv_word args
     ; env = []
     ; cwd
     ; redirects = []

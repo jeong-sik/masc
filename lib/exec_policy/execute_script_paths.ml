@@ -412,19 +412,18 @@ let literal_stage_destinations (stage : Masc_exec.Shell_ir.simple) : destination
 (* Script pass (operator: cd_promote): re-open the [sh -c] subscript.  *)
 (* ------------------------------------------------------------------ *)
 
-(* A word behind a ksh operand as the parser takes one more word. A glob
-   pattern is a literal, with its mark, and lands where the parser puts a
-   pattern written in the text. Adjacent literal pieces are one literal,
-   joined. The text of a word that holds a variable or a substitution is not
-   on the line. *)
+(* A word behind a ksh operand as the parser takes one more word. ksh gets
+   its text as a value, so nothing in it is unquoted. A glob pattern is a
+   literal that keeps its mark, and lands where the parser puts a pattern
+   written in the text. The text of a word that holds a variable or a
+   substitution is not on the line. *)
 let word_behind (arg : Masc_exec.Shell_ir.arg) : Masc_exec_bash_parser.Bash.word_behind =
-  match arg with
-  | Masc_exec.Shell_ir.Lit (text, meta) -> Masc_exec_bash_parser.Bash.Literal (text, meta)
-  | Masc_exec.Shell_ir.Concat _ ->
-    (match Masc_exec.Shell_ir.literal_text arg with
-     | Some text -> Masc_exec_bash_parser.Bash.Literal (text, Masc_exec.Shell_ir.default_meta)
-     | None -> Masc_exec_bash_parser.Bash.Unknown_text)
-  | Masc_exec.Shell_ir.Var _ | Masc_exec.Shell_ir.Subst _ ->
+  match Masc_exec.Shell_ir.literal_text arg, arg with
+  | Some text, _ ->
+    Masc_exec_bash_parser.Bash.Literal (text, { Masc_exec.Shell_ir.quoted = true })
+  | None, Masc_exec.Shell_ir.Lit (text, meta) ->
+    Masc_exec_bash_parser.Bash.Literal (text, meta)
+  | None, (Masc_exec.Shell_ir.Concat _ | Masc_exec.Shell_ir.Var _ | Masc_exec.Shell_ir.Subst _) ->
     Masc_exec_bash_parser.Bash.Unknown_text
 ;;
 

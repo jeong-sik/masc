@@ -17,35 +17,16 @@ let is_env_name_char = function
   | _other -> false
 
 (* An env binding is a fact about a whole word, so it is read from the
-   assembled [Shell_ir.arg], not from a token.  A literal word keeps the
-   original [NAME=value] reading; a concatenated word ([FOO=$BAR],
-   [FOO=bar$BAZ]) splits at the first [=] of its leading literal piece,
-   which is where the lexer ended the word it had and started the
-   expansion. *)
+   assembled [Shell_ir.arg], not from a token.  The name and the [=] behind
+   it are the start of the word and stand in no quotes: ['FOO=bar'] and
+   [F"OO"=bar] name a program in every shell.  The value is the rest of that
+   piece and the pieces behind it ([FOO=$BAR], [FOO=bar"$BAZ"]). *)
 let binding_of_literal_name_value name (value : Shell_ir.arg) =
   if String.length name > 0
      && is_env_name_start name.[0]
      && String.for_all is_env_name_char name
   then Some (name, value)
   else None
-
-(* The name and the [=] of an assignment stand outside quotes, as in the shell:
-   [A="1"] assigns, ["A=1"] is a word like any other. The value keeps the mark
-   of the word, with its first quote counted from the value's own start. *)
-let split_at_unquoted_equals word (meta : Shell_ir.arg_meta) =
-  match String.index_opt word '=' with
-  | None | Some 0 -> None
-  | Some idx ->
-    let split quoted_from =
-      Some
-        ( String.sub word 0 idx
-        , String.sub word (idx + 1) (String.length word - idx - 1)
-        , { meta with Shell_ir.quoted_from } )
-    in
-    (match meta.Shell_ir.quoted_from with
-     | None -> split None
-     | Some before when before > idx -> split (Some (before - idx - 1))
-     | Some _ -> None)
 
 let value_of_pieces (pieces : Shell_ir.arg list) : Shell_ir.arg =
   match pieces with
@@ -54,25 +35,33 @@ let value_of_pieces (pieces : Shell_ir.arg list) : Shell_ir.arg =
 
 let arg_as_assignment (arg : Shell_ir.arg) :
     (string * Shell_ir.arg) option =
-  match arg with
-  | Shell_ir.Var _ -> None
-  | Shell_ir.Subst _ -> None
-  | Shell_ir.Lit (word, meta) -> (
-    match split_at_unquoted_equals word meta with
-    | None -> None
-    | Some (name, value, meta) ->
-      binding_of_literal_name_value name (Shell_ir.Lit (value, meta)))
-  | Shell_ir.Concat (Shell_ir.Lit (word, meta) :: rest) -> (
-    match split_at_unquoted_equals word meta with
-    | None -> None
-    | Some (name, value_literal, meta) ->
+  let binding first rest =
+    match String.index_opt first '=' with
+    | None | Some 0 -> None
+    | Some idx ->
+      let name = String.sub first 0 idx in
+      let value = String.sub first (idx + 1) (String.length first - idx - 1) in
       let pieces =
-        if String.length value_literal = 0 then rest
-        else Shell_ir.Lit (value_literal, meta) :: rest
+        match value, rest with
+        | "", _ :: _ -> rest
+        | _, _ -> Shell_ir.Lit (value, Shell_ir.default_meta) :: rest
       in
-      binding_of_literal_name_value name (value_of_pieces pieces))
-  | Shell_ir.Concat [] -> None
-  | Shell_ir.Concat ((Shell_ir.Var _ | Shell_ir.Concat _ | Shell_ir.Subst _) :: _) ->
+      binding_of_literal_name_value name (value_of_pieces pieces)
+  in
+  match arg with
+  | Shell_ir.Lit (word, { Shell_ir.quoted = false }) -> binding word []
+  | Shell_ir.Concat (Shell_ir.Lit (word, { Shell_ir.quoted = false }) :: rest) ->
+    binding word rest
+  | Shell_ir.Lit (_, { Shell_ir.quoted = true })
+  | Shell_ir.Var _
+  | Shell_ir.Subst _
+  | Shell_ir.Concat
+      ( []
+      | ( Shell_ir.Lit (_, { Shell_ir.quoted = true })
+        | Shell_ir.Var _
+        | Shell_ir.Concat _
+        | Shell_ir.Subst _ )
+        :: _ ) ->
     (* A binding name is literal text. [$FOO=bar] assigns nothing in bash
        either — it runs the expansion as a program, and [$(x)=1] is the
        same shape. Spelled out rather than left to a catch-all so a new
@@ -117,19 +106,16 @@ let raw_to_simple
   match split_env_prefix args with
   | Error e -> Error (Stage_parse_error e)
   | Ok (env, bin_arg, arg_words) -> (
-    let bin_word =
-      match bin_arg with
-      | Shell_ir.Lit (value, _) -> `Word value
-      | Shell_ir.Var _ | Shell_ir.Concat _ -> `Expansion
-      | Shell_ir.Subst _ -> `Substituted
-    in
-    match bin_word with
-    | `Expansion -> Error (Stage_outside_subset `Param_expansion)
-    | `Substituted ->
-      (* A substituted program name is not opened: [$(cmd) args] stays
-         refused. *)
-      Error (Stage_outside_subset `Cmd_subst)
-    | `Word bin_str -> (
+    match Shell_ir.word_text bin_arg with
+    | None ->
+      (* A program name that is not on the line is not opened: [$(cmd) args]
+         and [$CMD args] stay refused. *)
+      Error
+        (Stage_outside_subset
+           (match Shell_ir.subst_children_of_arg bin_arg with
+            | [] -> `Param_expansion
+            | _ :: _ -> `Cmd_subst))
+    | Some bin_str -> (
       if List.mem bin_str shell_builtins
       then Error (Stage_outside_subset (`Shell_builtin bin_str))
       else
@@ -240,7 +226,7 @@ let parse ~(then_word : word_behind option) (source : string)
         ref
           (Option.map
              (function
-               | Literal (text, meta) -> Bash_subset.WORD (text, meta)
+               | Literal (text, meta) -> Bash_subset.WORD (text, Shell_ir.Lit (text, meta))
                | Unknown_text -> Bash_subset.UNKNOWN_WORD)
              then_word)
       in

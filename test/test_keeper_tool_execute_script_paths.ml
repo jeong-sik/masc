@@ -102,6 +102,12 @@ let judge_suite =
   ; judge_test "a destination written as adjacent quoted pieces is judged" ~expect_ok:false
       "mkdir '/etc/'x"
   ; judge_test "the same, inside" ~expect_ok:true "mkdir '/tmp/'x"
+  ; judge_test "a quote behind a backslash hides no command" ~expect_ok:false
+      {|echo \'; rm -rf /etc/x; echo \'|}
+  ; judge_test "a space behind a backslash is part of the path" ~expect_ok:true
+      {|mkdir /tmp/a\ /etc/b|}
+  ; judge_test "the words of a comment name nothing" ~expect_ok:true
+      "mkdir -p /tmp/build # see /etc/hosts"
   ; judge_test "a cd target written as adjacent quoted pieces is judged" ~expect_ok:false
       "cd '/e'tc && ls"
   ; judge_test "a command string written as adjacent quoted pieces is the script" ~expect_ok:false
@@ -183,12 +189,10 @@ let program bin =
   | Error _ -> Alcotest.failf "literal %s executable must parse" bin
 ;;
 
-let lit_arg value = Masc_exec.Shell_ir.Lit (value, Masc_exec.Shell_ir.default_meta) ;;
-
 let argv_ir bin args =
   Masc_exec.Shell_ir.Simple
     { bin = program bin
-    ; args = List.map lit_arg args
+    ; args = List.map Masc_exec.Shell_ir.argv_word args
     ; env = []
     ; cwd = None
     ; redirects = []

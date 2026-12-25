@@ -83,7 +83,7 @@ let test_ignores_plain_files () =
       hint)
 ;;
 
-let lit value = Masc_exec.Shell_ir.Lit (value, Masc_exec.Shell_ir.default_meta)
+let lit = Masc_exec.Shell_ir.argv_word
 
 let shell_ir ?cwd ?(redirects = []) args =
   let cwd =

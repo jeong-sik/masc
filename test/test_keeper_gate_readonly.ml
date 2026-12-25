@@ -588,6 +588,10 @@ let test_script_classification_unit () =
   observation "stderr discarded" "ls repos/_build 2>/dev/null | head -5";
   observation "stdin from a file" "wc -l < f";
   observation "tilde is a path the read resolves" "cat ~/notes";
+  observation "a space behind a backslash" {|cat my\ file|};
+  observation "a command that goes on in the next line" "ls \\\n -la";
+  observation "a comment" "ls -la # list; everything";
+  observation "brackets with nothing between them" "jq .[].name pr.json";
   (* The tab cases: the parser splits the flag out, so the guards see it. *)
   script_requires_observation "tab splits the sed in-place flag out" "sed -e\t-i s/a/b/ f";
   script_requires_observation "tab splits the rg preprocessor flag out" "rg --pre\trm x";
@@ -596,6 +600,15 @@ let test_script_classification_unit () =
   (* Where the argv depends on the guest at run time. *)
   script_requires_observation "glob" "ls *.ml";
   script_requires_observation "bracket glob" "ls [a-z]*";
+  (* What a line holds for the shell and not for a reader that takes a
+     backslash for a letter, [>&] for a join, or a quoted name for a
+     setting. *)
+  script_requires_observation "a quote behind a backslash opens nothing"
+    {|echo \'; touch x; echo \'|};
+  script_requires_observation "an option behind a backslash" {|find . \-delete|};
+  script_requires_observation "an option that a bracket may name" "find . [-]delete";
+  script_requires_observation "a file name behind >&" "cat a >&2026-12-25.md";
+  script_requires_observation "a quoted assignment names a program" "'TERM=x/run' ls";
   script_requires_observation "brace expansion" "cat {a,b}";
   script_requires_observation "variable" "echo $HOME";
   script_requires_observation "command substitution" "echo $(whoami)";
@@ -634,8 +647,10 @@ let test_script_classification_unit () =
   observation "TZ zone abbreviation stays inert" "TZ=UTC git rev-parse HEAD"
 ;;
 
-(* Text the shell resolves keeps the judge, as a glob does; the same characters
-   inside quotes are plain text. *)
+(* Unquoted bracket patterns, commands whose real program is outside the table,
+   and unsupported or ambiguous redirects keep the judge; plain reads whose
+   backslashes, line continuations and comments the parser resolves as the
+   shell does are answered at once. *)
 let test_text_the_shell_reads_keeps_the_judge () =
   let answered_at_once line = is_static (Readonly.classify_script line) in
   check (list string) "answered at once" []
@@ -643,11 +658,6 @@ let test_text_the_shell_reads_keeps_the_judge () =
     [ "ls [a]b"
     ; "ls [a]\"b\""
     ; "ls a[b]'c'"
-    ; "ls \\a"
-    ; "ls a\\ b"
-    ; "echo \\'a; pwd; echo b\\'"
-    ; "ls -l\\\nls"
-    ; "ls <a\\\nls b"
     ; "LANG=a\\ ls b"
     ; "echo a >&1b"
     ; "echo a 2>&1b"
@@ -657,14 +667,19 @@ let test_text_the_shell_reads_keeps_the_judge () =
     ; "echo 12>/dev/null"
     ; "echo 02>&1"
     ; "echo 02>/dev/null"
-    ; "ls # a"
-    ; "ls #'a'"
     ; "echo a >'/dev/null'b"
     ; "echo a >\"/dev/null\"b"
     ]);
   check (list string) "not answered at once" []
     (List.filter (fun line -> not (answered_at_once line))
-    [ "printf '[%s]\\n' x"
+    [ "ls \\a"
+    ; "ls a\\ b"
+    ; "echo \\'a; pwd; echo b\\'"
+    ; "ls -l\\\nls"
+    ; "ls <a\\\nls b"
+    ; "ls # a"
+    ; "ls #'a'"
+    ; "printf '[%s]\\n' x"
     ; "grep '[a-z]' f"
     ; "grep 'a\\.b' f"
     ; "grep -n \"a\\|b\" f"

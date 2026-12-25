@@ -1,10 +1,6 @@
-type arg_meta = {
-  quoted_from : int option;
-  glob : bool;
-  shell_reads : bool;
-}
+type arg_meta = { quoted : bool }
 
-let default_meta = { quoted_from = None; glob = false; shell_reads = false }
+let default_meta = { quoted = false }
 
 (* [Sequence] keeps its first command in a separate field so an empty
    sequence is not representable. Each connector decides from the status of
@@ -154,26 +150,57 @@ and has_variable_expansion = function
     || List.exists (fun (_, stage) -> has_variable_expansion stage) tail
 ;;
 
-let rec literal_text = function
-  | Lit (_, { glob = true; _ }) -> None
+let argv_word text = Lit (text, { quoted = true })
+
+let rec word_text = function
   | Lit (text, _) -> Some text
   | Var _ | Subst _ -> None
   | Concat parts ->
     let rec join acc = function
       | [] -> Some (String.concat "" (List.rev acc))
       | part :: rest ->
-        (match literal_text part with
+        (match word_text part with
          | Some text -> join (text :: acc) rest
          | None -> None)
     in
     join [] parts
 ;;
 
-let rec has_text_the_shell_reads = function
-  | Lit (_, { shell_reads; _ }) -> shell_reads
-  | Var _ | Subst _ -> false
-  | Concat parts -> List.exists has_text_the_shell_reads parts
+(* How much of a file name pattern the word holds so far. The character
+   behind an opening bracket is a member of it even when it closes brackets
+   elsewhere, so [.[].name] is no pattern and [[]]] is one. *)
+type pattern_scan =
+  | No_pattern
+  | Bracket_opened
+  | Bracket_with_a_member
+  | Pattern
+
+let scan_unquoted scan character =
+  match scan, character with
+  | Pattern, _ | _, ('*' | '?') | Bracket_with_a_member, ']' -> Pattern
+  | No_pattern, '[' -> Bracket_opened
+  | No_pattern, _ -> No_pattern
+  | (Bracket_opened | Bracket_with_a_member), _ -> Bracket_with_a_member
 ;;
+
+(* A quoted character opens and closes nothing. Between brackets it is a
+   member. *)
+let rec scan_piece scan = function
+  | Lit (text, { quoted = false }) -> String.fold_left scan_unquoted scan text
+  | Lit (_, { quoted = true }) | Var _ | Subst _ ->
+    (match scan with
+     | Bracket_opened -> Bracket_with_a_member
+     | No_pattern | Bracket_with_a_member | Pattern -> scan)
+  | Concat parts -> List.fold_left scan_piece scan parts
+;;
+
+let is_pattern arg =
+  match scan_piece No_pattern arg with
+  | Pattern -> true
+  | No_pattern | Bracket_opened | Bracket_with_a_member -> false
+;;
+
+let literal_text arg = if is_pattern arg then None else word_text arg
 
 let rec subst_children_of_arg = function
   | Subst child -> [ child ]

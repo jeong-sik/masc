@@ -216,13 +216,13 @@ let test_multiple_env_prefixes_preserve_order () =
     assert
       (s.env
        = [ "A", Shell_ir.Lit ("1", Shell_ir.default_meta)
-         ; "B", Shell_ir.Lit ("two words", { Shell_ir.default_meta with quoted_from = Some 0 })
+         ; "B", Shell_ir.argv_word "two words"
          ])
   | _ -> assert false
 
 (* The name and the [=] of an assignment stand outside quotes, as in the shell.
    A line without an assignment names the whole word as its program, or is not
-   read at all when the word comes in more than one piece. *)
+   read at all when the word holds a substitution. *)
 let test_a_quoted_name_or_equals_is_no_assignment () =
   let program_of line =
     match Bash.parse_string line with
@@ -240,10 +240,7 @@ let test_a_quoted_name_or_equals_is_no_assignment () =
     ; "A\"B=1\" printenv A"
     ; "AB'=1' printenv A"
     ; "AB\"=1\" printenv A"
-    ];
-  List.iter
-    (fun line -> assert (program_of line = None))
-    [ "'AB='1 printenv A"
+    ; "'AB='1 printenv A"
     ; "\"AB=\"1 printenv A"
     ; "A'B='1 printenv A"
     ; "A\"B=\"1 printenv A"
@@ -254,7 +251,10 @@ let test_a_quoted_name_or_equals_is_no_assignment () =
     ; "A'B'=1 printenv A"
     ; "AB''=1 printenv A"
     ; "''AB=1 printenv A"
-    ; "\"AB=$(echo 1)\" printenv A"
+    ];
+  List.iter
+    (fun line -> assert (program_of line = None))
+    [ "\"AB=$(echo 1)\" printenv A"
     ; "\"AB=\"$(echo 1) printenv A"
     ]
 
@@ -281,8 +281,11 @@ let test_a_quoted_value_is_an_assignment () =
     ; "AB=c'=1' printenv A", "c=1"
     ];
   (match Bash.parse_string "AB=1'2 3' printenv A" with
-   | Parsed.Parsed (Shell_ir.Simple { env = [ (_, Shell_ir.Lit (_, meta)) ]; _ }) ->
-     assert (meta.quoted_from = Some 1)
+   | Parsed.Parsed (Shell_ir.Simple { env = [ (_, value) ]; _ }) ->
+     assert
+       (value
+        = Shell_ir.Concat
+            [ Shell_ir.Lit ("1", Shell_ir.default_meta); Shell_ir.argv_word "2 3" ])
    | _ -> assert false);
   match Bash.parse_string "AB=\"$(echo 1)\" printenv A" with
   | Parsed.Parsed (Shell_ir.Simple { env = [ ("AB", Shell_ir.Subst _) ]; _ }) -> ()
@@ -602,7 +605,7 @@ let test_single_quoted_arg () =
   | Parsed.Parsed (Shell_ir.Simple s) ->
     assert (Exec_program.to_string s.bin = "echo");
     (match s.args with
-     | [ Shell_ir.Lit ("hello world", meta) ] -> assert (meta.quoted_from = Some 0)
+     | [ Shell_ir.Lit ("hello world", meta) ] -> assert meta.quoted
      (* "single-quoted content must land as one Lit" *)
      | _ -> assert false)
   | _ -> assert false
@@ -659,7 +662,7 @@ let test_double_quoted_arg () =
   | Parsed.Parsed (Shell_ir.Simple s) ->
     assert (Exec_program.to_string s.bin = "echo");
     (match s.args with
-     | [ Shell_ir.Lit ("hello world", meta) ] -> assert (meta.quoted_from = Some 0)
+     | [ Shell_ir.Lit ("hello world", meta) ] -> assert meta.quoted
      (* "double-quoted content must land as one Lit" *)
      | _ -> assert false)
   | _ -> assert false
@@ -715,7 +718,8 @@ let test_double_quote_with_escaped_regex_pipe () =
 let test_word_with_double_quoted_suffix () =
   (* Bash treats [--include="*.ml"] as one argv item.  The unquoted
      prefix is inert option text; the quoted suffix carries the glob
-     literal without opening the unquoted glob surface. *)
+     literal without opening the unquoted glob surface.  The two stay
+     apart, so a reader can tell which part was quoted. *)
   match Bash.parse_string {|grep -rn "exec_semantic" lib/ --include="*.ml"|} with
   | Parsed.Parsed (Shell_ir.Simple s) ->
     assert (Exec_program.to_string s.bin = "grep");
@@ -724,8 +728,8 @@ let test_word_with_double_quoted_suffix () =
          Shell_ir.Lit ("-rn", _);
          Shell_ir.Lit ("exec_semantic", _);
          Shell_ir.Lit ("lib/", _);
-         Shell_ir.Lit ("--include=*.ml", meta);
-       ] -> assert (meta.quoted_from = Some (String.length "--include="))
+         include_option;
+       ] -> assert (Shell_ir.literal_text include_option = Some "--include=*.ml")
      | _ -> assert false)
   | _ -> assert false
 
@@ -951,7 +955,7 @@ let test_then_word_is_not_lexed () =
   | _ -> assert false
 
 let test_then_word_keeps_a_glob_mark () =
-  let pattern = Bash.Literal ("/etc/*", { Shell_ir.default_meta with glob = true }) in
+  let pattern = word "/etc/*" in
   (match Bash.parse_string_then_word "echo hi >" pattern with
    | Parsed.Parsed (Shell_ir.Simple { redirects = [ Redirect_scope.File { target; _ } ]; _ }) ->
      assert (Path_scope.raw (Redirect_scope.target_as_written target) = "/etc/*")
@@ -964,8 +968,13 @@ let test_then_word_that_reads_as_an_assignment () =
   (match Bash.parse_string_then_word "true;" (word "A=1") with
    | Parsed.Parse_error _ -> ()
    | _ -> assert false);
-  match Bash.parse_string_then_word "echo" (word "A=1") with
-  | Parsed.Parsed (Shell_ir.Simple s) -> assert (s.env = [] && s.args = [ lit_word "A=1" ])
+  (match Bash.parse_string_then_word "echo" (word "A=1") with
+   | Parsed.Parsed (Shell_ir.Simple s) -> assert (s.env = [] && s.args = [ lit_word "A=1" ])
+   | _ -> assert false);
+  (* A word of ["$@"] is a value, and names a program there. *)
+  match Bash.parse_string_then_word "true;" (Bash.Literal ("A=1", { Shell_ir.quoted = true })) with
+  | Parsed.Parsed (Shell_ir.Sequence { tail = [ (Shell_ir.Seq, Shell_ir.Simple s) ]; _ }) ->
+    assert (s.env = [] && Exec_program.to_string s.bin = "A=1")
   | _ -> assert false
 
 (* A word whose text is not known stands only as an argument behind a
@@ -1017,16 +1026,15 @@ let test_literal_text () =
   assert (Shell_ir.literal_text (first_argument "'/tmp/'*") = None);
   assert (Shell_ir.literal_text (first_argument "$(echo a)") = None);
   assert (Shell_ir.literal_text (first_argument "'a'$(echo b)") = None);
-  assert (Shell_ir.literal_text (first_argument "app/[id]/page.tsx") = Some "app/[id]/page.tsx");
-  assert (Shell_ir.literal_text (first_argument "a\\b") = Some "a\\b")
-
-let test_text_the_shell_reads () =
-  List.iter
-    (fun word -> assert (Shell_ir.has_text_the_shell_reads (first_argument word)))
-    [ "[a]"; "[a]\"b\""; "[a]'b'"; "'a'[b]"; "a\\b"; "#a"; "#'a'" ];
-  List.iter
-    (fun word -> assert (not (Shell_ir.has_text_the_shell_reads (first_argument word))))
-    [ "a"; "'[a]'"; "\"[a]\""; "'a\\b'"; "'#a'"; "a#b"; "a'[b]'"; "/dev/null" ]
+  assert (Shell_ir.literal_text (first_argument {|my\ file|}) = Some "my file");
+  assert (Shell_ir.literal_text (first_argument {|\-delete|}) = Some "-delete");
+  assert (Shell_ir.literal_text (first_argument {|\*|}) = Some "*");
+  assert (Shell_ir.literal_text (first_argument "[-]exec") = None);
+  assert (Shell_ir.literal_text (first_argument "['-']exec") = None);
+  assert (Shell_ir.literal_text (first_argument "[]]") = None);
+  assert (Shell_ir.literal_text (first_argument {|\[a]|}) = Some "[a]");
+  assert (Shell_ir.literal_text (first_argument "[") = Some "[");
+  assert (Shell_ir.literal_text (first_argument ".[].name") = Some ".[].name")
 
 let test_a_joined_descriptor_ends_its_word () =
   List.iter
@@ -1042,6 +1050,64 @@ let test_a_joined_descriptor_ends_its_word () =
 let test_dev_null_is_a_word_like_any_other () =
   let argument = first_argument "'/dev/null'a" in
   assert (Shell_ir.literal_text argument = Some "/dev/nulla")
+
+(* sh, bash 3.2, bash 5.3, dash, zsh and ksh were given each of these texts
+   with a program in the place of [touch] that leaves a mark. All six read
+   them as asserted here. *)
+let programs source =
+  let rec names = function
+    | Shell_ir.Simple s -> [ Exec_program.to_string s.bin ]
+    | Shell_ir.Pipeline stages -> List.concat_map names stages
+    | Shell_ir.Sequence { head; tail } -> names head @ List.concat_map (fun (_, ir) -> names ir) tail
+  in
+  match Bash.parse_string source with
+  | Parsed.Parsed ir -> names ir
+  | Parsed.Parse_error _ | Parsed.Parse_aborted _ | Parsed.Too_complex _ -> assert false
+
+let test_a_quote_behind_a_backslash_opens_nothing () =
+  assert (programs {|echo \'; touch x; echo \'|} = [ "echo"; "touch"; "echo" ]);
+  assert (programs {|echo \"; touch x; echo \"|} = [ "echo"; "touch"; "echo" ]);
+  assert (programs {|t\ouch x|} = [ "touch" ]);
+  assert (programs {|"to"'uch' x|} = [ "touch" ]);
+  match Bash.parse_string {|echo a\|} with
+  | Parsed.Parse_error _ -> ()
+  | _ -> assert false
+
+let test_a_backslash_and_a_newline_leave_no_trace () =
+  assert (programs "echo a \\\n b" = [ "echo" ]);
+  assert (programs "to\\\nuch x" = [ "touch" ]);
+  match Bash.parse_string "TER\\\nM=x ls" with
+  | Parsed.Parsed (Shell_ir.Simple s) ->
+    assert (Exec_program.to_string s.bin = "ls");
+    assert (s.env = [ "TERM", Shell_ir.Lit ("x", Shell_ir.default_meta) ])
+  | _ -> assert false
+
+let test_a_comment_ends_with_its_line () =
+  assert (programs "# touch x\nls # touch y; touch z\npwd" = [ "ls"; "pwd" ]);
+  (match Bash.parse_string "ls # -la" with
+   | Parsed.Parsed (Shell_ir.Simple s) -> assert (s.args = [])
+   | _ -> assert false);
+  match Bash.parse_string "echo a#b" with
+  | Parsed.Parsed (Shell_ir.Simple s) -> assert (s.args = [ Shell_ir.Lit ("a#b", Shell_ir.default_meta) ])
+  | _ -> assert false
+
+let test_a_descriptor_that_goes_on_is_a_file_name () =
+  List.iter
+    (fun source ->
+       match Bash.parse_string source with
+       | Parsed.Too_complex `Redirect -> ()
+       | _ -> assert false)
+    [ {|cat a >&1\x|}; "cat a <&3-"; "cat a >&out"; "cat a >& out"; "cat a 2>&-" ];
+  match Bash.parse_string "cat a >&12|cat" with
+  | Parsed.Parsed (Shell_ir.Pipeline [ Shell_ir.Simple s; _ ]) ->
+    assert (s.redirects = [ Redirect_scope.Fd_to_fd { src = 1; dst = 12 } ])
+  | _ -> assert false
+
+let test_a_redirect_target_in_pieces_is_one_path () =
+  match Bash.parse_string {|echo hi >/tmp/'a b'\ c|} with
+  | Parsed.Parsed (Shell_ir.Simple { redirects = [ Redirect_scope.File { target; _ } ]; _ }) ->
+    assert (Path_scope.raw (Redirect_scope.target_as_written target) = "/tmp/a b c")
+  | _ -> assert false
 
 let () =
   test_ls_single_command ();
@@ -1149,7 +1215,11 @@ let () =
   test_then_unknown_word_is_no_program_name ();
   test_then_unknown_word_is_no_redirect_target ();
   test_literal_text ();
-  test_text_the_shell_reads ();
   test_a_joined_descriptor_ends_its_word ();
   test_dev_null_is_a_word_like_any_other ();
+  test_a_quote_behind_a_backslash_opens_nothing ();
+  test_a_backslash_and_a_newline_leave_no_trace ();
+  test_a_comment_ends_with_its_line ();
+  test_a_descriptor_that_goes_on_is_a_file_name ();
+  test_a_redirect_target_in_pieces_is_one_path ();
   print_endline "[test_bash_parser] all tests passed"

@@ -106,6 +106,7 @@ let%test "OpenAI-compatible parser reads only the declared reasoning member" =
    clean stream finalizes [Ok] -- never a false truncation. The OpenAI-compat
    OpenAI-compatible parser outcome is converted through one event projection,
    including its terminal sentinel and typed failures. *)
+let%test_module "clean streams" = (module struct
 let accumulate_events acc events =
   List.iter (Complete_stream_acc.accumulate_event acc) events
 ;;
@@ -299,6 +300,9 @@ let%test "OpenAI-compatible provider error result finalizes Error" =
   match Complete_stream_acc.finalize_stream_acc acc with
   | Error _ -> true
   | Ok _ -> false
+;;
+
+end)
 ;;
 
 (* One call to the provider: what every attempt it makes is given. *)

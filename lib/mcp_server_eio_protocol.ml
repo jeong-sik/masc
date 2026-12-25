@@ -1111,7 +1111,7 @@ let handle_request
                           | Mcp_transport_protocol.Stateless_protocol _ -> true
                           | Mcp_transport_protocol.Legacy_protocol -> false
                         in
-                        let { Auth.agent_name = audit_agent; role; pat_binding; narrowing; token; _ } =
+                        let { Auth.agent_name = audit_agent; role; pat_binding; narrowing; credential; _ } =
                           sender
                         in
                         let elicitation_owner, authorization =
@@ -1120,7 +1120,10 @@ let handle_request
                             ( Some (Mcp_elicitation.owner
                                 ~workspace:base_path
                                 ~profile:(Mcp_server_eio_types.tool_profile_to_string call_profile)
-                                ~agent_name:audit_agent ~credential:token)
+                                ~agent_name:audit_agent
+                                (* The id of the session, PAT or service
+                                   credential the gate admitted. *)
+                                ~credential:credential.Masc_domain.token)
                             , Auth.authorize_tool_for_principal
                                 ~agent_name:audit_agent ~role ~pat_binding ~narrowing
                                 ~tool_name:name )

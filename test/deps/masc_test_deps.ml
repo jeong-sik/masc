@@ -747,11 +747,15 @@ let ensure_rng_initialized () =
 
 (** The principal [Auth_gate] admits for [agent_name] holding [role], built
     the way the gate builds every MCP principal. A test names the caller it
-    means; no token is minted or read. *)
+    means; no token is minted or read. [binding_id] is the session, PAT or
+    service credential it came with. *)
 let gate_principal ?(role = Masc_domain.Worker)
-    ?(pat_binding = Authz_types.Pat_binding.Not_pat) agent_name =
+    ?(pat_binding = Authz_types.Pat_binding.Not_pat) ?binding_id agent_name =
+  let binding_id =
+    Option.value binding_id ~default:("test-binding:" ^ agent_name)
+  in
   Auth.request_principal_of_auth_gate ~agent_name ~role ~pat_binding
-    ~narrowing:Auth.Unnarrowed ~binding_id:("test-binding:" ^ agent_name)
+    ~narrowing:Auth.Unnarrowed ~binding_id
 
 (** The credential the gate admits for [agent_name] holding [role] (a Worker
     unless named), as the transport hands it to {!Masc.Sse.register}. *)

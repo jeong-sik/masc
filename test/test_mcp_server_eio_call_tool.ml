@@ -339,6 +339,34 @@ let test_a_confirmed_call_gets_its_task_id_after_the_answer () =
     check int "ran once" 1 !calls)
 ;;
 
+let test_another_credential_cannot_answer_the_question () =
+  with_parked_call (fun ~clock:_ ~sw:_ ~calls ~release ~rpc ->
+    release ();
+    let sender binding_id =
+      Masc_test_deps.gate_principal ~role:Masc_domain.Admin ~binding_id "test-operator"
+    in
+    let delete binding_id extra =
+      rpc ~sender:(sender binding_id) ~extension:false ~elicitation:true "tools/call"
+        ([ "name", `String "masc_board_delete"
+         ; "arguments", `Assoc [ "post_id", `String "p-none" ] ]
+         @ extra)
+    in
+    let asked = delete "asked" [] in
+    let accept =
+      match result_field "inputRequests" asked with
+      | `Assoc [ (key, _) ] ->
+        [ "requestState", result_field "requestState" asked
+        ; "inputResponses", `Assoc [ key, `Assoc [ "action", `String "accept" ] ] ]
+      | other -> failf "expected one question, got %s" (Yojson.Safe.to_string other)
+    in
+    check yojson "the account's other credential is refused" (`Bool true)
+      (result_field "isError" (delete "other" accept));
+    check int "and nothing ran" 0 !calls;
+    check yojson "the question still waits for the credential it was asked of" (`Bool false)
+      (result_field "isError" (delete "asked" accept));
+    check int "whose answer runs the call once" 1 !calls)
+;;
+
 let test_only_a_permitted_caller_is_asked_to_confirm () =
   with_parked_call (fun ~clock:_ ~sw:_ ~calls ~release:_ ~rpc ->
     let worker = Masc_test_deps.gate_principal "test-worker" in
@@ -1592,6 +1620,8 @@ let () =
             test_a_confirmed_call_gets_its_task_id_after_the_answer;
           test_case "only a permitted caller is asked to confirm" `Quick
             test_only_a_permitted_caller_is_asked_to_confirm;
+          test_case "another credential of the account cannot answer" `Quick
+            test_another_credential_cannot_answer_the_question;
           test_case "a client that cannot poll waits for the result" `Quick
             test_a_client_that_cannot_poll_waits_for_the_result;
           test_case "typed outcome alone controls projection" `Quick

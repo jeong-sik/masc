@@ -90,12 +90,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_work.tool_approval ~now ~keeper ~approval_id ~attention_id ~decision result m
   | Msg.Reply_board_feed { filter; result } ->
       Update_http_knowledge.board_feed ~now ~filter result m
-  | Msg.Reply_board_feed_meta { filter; meta } ->
-      Update_http_knowledge.board_feed_meta ~filter meta m
   | Msg.Reply_board_thread { post_id; result } ->
       Update_http_knowledge.board_thread ~now ~post_id result m
-  | Msg.Reply_board_thread_meta meta ->
-      Update_http_knowledge.board_thread_meta meta m
   | Msg.Reply_board_hearths result ->
       Update_http_knowledge.board_hearths ~now result m
   | Msg.Reply_board_comment { post_id; modal_submission_id; result } ->

@@ -798,7 +798,7 @@ let test_account_cost_state_credit_and_quota () =
     (runtime_resolved_answer ~lanes:[ resolved_lane_json ~id:"empty" [] ]
        ~runtimes:[] ())
 
-let test_layer3_repos_pulls_observation_and_board_meta () =
+let test_layer3_repos_pulls_and_observation () =
   (* 1. Repository open PRs decoder *)
   let pulls_json =
     parse_json
@@ -893,127 +893,7 @@ let test_layer3_repos_pulls_observation_and_board_meta () =
   Alcotest.(check bool) "sync_currency behind=2 ahead=1" true
     (match obs.sync_currency with
      | Some sc -> sc.available && sc.behind = 2 && sc.ahead = 1
-     | None -> false);
-
-  (* 3. Board feed & thread sidecar metadata (GraphQL Query.boardPosts / Query.boardPost) *)
-  let feed_json =
-    parse_json
-      {|{
-        "data": {
-          "boardPosts": {
-            "hasMore": true,
-            "filteredOutCount": 7,
-            "signalScanTruncated": true,
-            "count": 1,
-            "sortBy": "RECENT",
-            "signalOnly": true,
-            "posts": [
-              {
-                "postId": "p-1",
-                "author": "leader",
-                "authorKarma": 5,
-                "title": "Decision",
-                "body": "Body",
-                "postKind": "HUMAN",
-                "visibility": "PUBLIC",
-                "audience": { "__typename": "BoardAudienceTargets", "targets": ["alpha", "beta"] },
-                "isSignal": true,
-                "hearth": "ops",
-                "pinned": false,
-                "votes": 2,
-                "replyCount": 0,
-                "createdAt": 1795252000.0,
-                "updatedAt": 1795253000.0,
-                "closed": { "closedBy": "leader", "successorId": "p-2" },
-                "flair": { "name": "decision", "emoji": "📌", "label": "Decision" },
-                "reactions": [{ "emoji": "👍", "count": 3 }, { "emoji": "🚀", "count": 1 }],
-                "attachments": [],
-                "metaJson": null,
-                "successionChainRootId": null,
-                "chainDepth": 0
-              }
-            ]
-          }
-        }
-      }|}
-  in
-  let fm =
-    expect_ok "decode_board_feed_meta"
-      (Wire_board.decode_board_feed_meta feed_json)
-  in
-  Alcotest.(check bool) "feed has_more" true fm.has_more;
-  Alcotest.(check int) "feed filtered_out_count" 7 fm.filtered_out_count;
-  Alcotest.(check bool) "feed signal_scan_truncated" true
-    fm.signal_scan_truncated;
-  let ex = List.assoc "p-1" fm.post_extras in
-  Alcotest.(check (option string)) "audience targets" (Some "@alpha, @beta")
-    ex.audience_label;
-  Alcotest.(check (option string)) "closed_by" (Some "leader") ex.closed_by;
-  Alcotest.(check (option string)) "closed_successor_id" (Some "p-2")
-    ex.closed_successor_id;
-  Alcotest.(check (option string)) "flair_label" (Some "Decision")
-    ex.flair_label;
-  Alcotest.(check (option string)) "reactions mapped safely without raw wide emojis"
-    (Some "+1:3 ship:1") ex.reaction_summary;
-
-  let thread_json =
-    parse_json
-      {|{
-        "data": {
-          "boardPost": {
-            "__typename": "BoardPostFound",
-            "post": {
-              "postId": "p-1",
-              "author": "leader",
-              "authorKarma": 5,
-              "title": "Decision",
-              "body": "Body",
-              "postKind": "HUMAN",
-              "visibility": "PUBLIC",
-              "audience": null,
-              "isSignal": true,
-              "hearth": "ops",
-              "pinned": false,
-              "votes": 2,
-              "replyCount": 95,
-              "createdAt": 1795252000.0,
-              "updatedAt": 1795253000.0,
-              "closed": null,
-              "flair": null,
-              "reactions": [],
-              "attachments": [],
-              "metaJson": null,
-              "successionChainRootId": null,
-              "chainDepth": 0
-            },
-            "commentPage": { "offset": 0, "returned": 40, "total": 95, "nextOffset": 40 },
-            "comments": [
-              {
-                "commentId": "c-1",
-                "postId": "p-1",
-                "parentId": null,
-                "author": "alice",
-                "content": "ping",
-                "audience": { "__typename": "BoardAudienceBroadcast", "broadcast": true },
-                "createdAt": 1795252100.0,
-                "votes": 1,
-                "attachments": []
-              }
-            ]
-          }
-        }
-      }|}
-  in
-  let tm =
-    expect_ok "decode_board_thread_meta"
-      (Wire_board.decode_board_thread_meta thread_json)
-  in
-  Alcotest.(check bool) "comment_page 40/95 next=40" true
-    (match tm.comment_page with
-     | Some cp -> cp.offset = 0 && cp.returned = 40 && cp.total = 95 && cp.next_offset = Some 40
-     | None -> false);
-  Alcotest.(check (option string)) "comment audience = @all" (Some "@all")
-    (List.assoc_opt "c-1" tm.comment_audiences)
+     | None -> false)
 
 (* Query.dashboardTools reads [visibility] and [requiredPermission] on
    each inventory row. A null field is not reported; a string the TUI does not
@@ -1143,8 +1023,8 @@ let suites =
       ; Alcotest.test_case "account cost state: credit and quota windows" `Quick
             test_account_cost_state_credit_and_quota
       ; Alcotest.test_case "wire_infra" `Quick test_wire_infra
-      ; Alcotest.test_case "layer3_repos_pulls_observation_and_board_meta" `Quick
-            test_layer3_repos_pulls_observation_and_board_meta
+      ; Alcotest.test_case "layer3_repos_pulls_and_observation" `Quick
+            test_layer3_repos_pulls_and_observation
       ; Alcotest.test_case "tools dashboard: visibility and requiredPermission per row" `Quick
             test_tools_dashboard_access_fields
       ] )

@@ -8,10 +8,9 @@
 import { html } from '../../lib/html'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import type { Rack } from '../runtime/addon-rack'
-import type { GoalItem } from '../work/types'
 import type { FlowArrival, FlowCableGroup, FlowSideKind } from './lanes-flow-hops'
 import { buildFlowList, type FlowList, type FlowRow, type FlowStation } from './lanes-flows'
-import type { LaneActivity } from './lanes-model'
+import type { LaneActivity, LanesGoal } from './lanes-model'
 import { addonAct, LampFace, ModuleLamps } from './module-lamps'
 import { FoldedDiagram, PatchDiagram } from './patchbay-diagram-view'
 import { patchOwnerLabel, type PatchbayPatch, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
@@ -32,7 +31,7 @@ export interface FlowSectionProps {
   readonly read: FlowRead
   readonly activityByKeeper: ReadonlyMap<string, LaneActivity> | null
   readonly rack: Rack | null
-  readonly goals: readonly GoalItem[]
+  readonly goals: readonly LanesGoal[]
   /** Whether the switched-off patches are unfolded. The tab holds it, so a redraw of the board keeps it. */
   readonly offOpen: boolean
   readonly onOffOpenChange: (open: boolean) => void

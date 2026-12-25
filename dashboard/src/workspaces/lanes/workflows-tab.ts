@@ -13,6 +13,7 @@ import { Suspense, type ReactNode, type RefObject, type SyntheticEvent, useCallb
 import { computed, useSignal } from '@preact/signals-react'
 import { RelayEnvironmentProvider, usePreloadedQuery, useRelayEnvironment } from 'react-relay'
 import type { WorkflowsTabQuery } from '../../__generated__/WorkflowsTabQuery.graphql'
+import { relayGoalStoreUnavailableError } from '../../api/dashboard-goals'
 import { refreshIcon } from '../../components/common/list-head-buttons'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { isMobileViewport } from '../../shell/shell-state'
@@ -63,16 +64,16 @@ import { useKeeperTurnsObservation } from '../keepers/turn-elapsed'
 import { readLaneAddons } from '../runtime/addon-address'
 import { rackOf } from '../runtime/addon-rack'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../runtime/types'
-import { mapRelayGoalToItem, readGoalsTabCoreGoal, relayGoalStoreUnavailableError } from '../work/planning-relay'
+import { mapRelayPhaseKind } from '../work/planning-relay'
 import { executionKey, loadTaskSources, type ExecutionTasks } from '../work/task-sources'
-import type { GoalItem, TaskItem } from '../work/types'
+import type { TaskItem } from '../work/types'
 import type { WorkspaceViewProps } from '../types'
 import { buildFlowList, type FlowList, type FlowRow } from './lanes-flows'
 import { FlowSection, type FlowRead } from './lanes-flows-view'
 import { listStepOrOpen, nextNavIndex } from '../../lib/list-keyboard-shortcuts'
 import { matchesSearchQuery, useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { KEEPER_CARDS_COLLAPSED_LIMIT, KeeperSection, type CountRead } from './lanes-keeper-section'
-import { buildLanesList, turnViewOf, type SpotlightActor } from './lanes-model'
+import { buildLanesList, turnViewOf, type LanesGoal, type SpotlightActor } from './lanes-model'
 import { LOOKS, type LookId } from '../../flow-views/catalogue'
 import { LookPicker } from './looks/look-picker'
 import { LookRoom } from './looks/look-room'
@@ -116,13 +117,13 @@ const RELEVANT_TOPICS = new Set([
   'dataset_invalidation',
 ])
 
-const EMPTY_GOALS: readonly GoalItem[] = []
+const EMPTY_GOALS: readonly LanesGoal[] = []
 const EMPTY_TASKS: readonly TaskItem[] = []
 const EMPTY_WARNINGS: readonly string[] = []
 const EMPTY_KEEPER_NAMES: readonly string[] = []
 
 interface ResolvedWorkflowsGraphql {
-  readonly goals: readonly GoalItem[]
+  readonly goals: readonly LanesGoal[]
   readonly goalsKnown: boolean
   readonly goalsInitialLoading: boolean
   readonly warnings: readonly string[]
@@ -169,7 +170,7 @@ function countReadOf(obs: Observed<unknown>): CountRead {
 }
 
 function extractGoalsFromPlanning(planning: WorkflowsTabQueryData['planning']): {
-  readonly goals: readonly GoalItem[]
+  readonly goals: readonly LanesGoal[]
   readonly goalsKnown: boolean
   readonly warning: string | null
 } {
@@ -182,7 +183,11 @@ function extractGoalsFromPlanning(planning: WorkflowsTabQueryData['planning']): 
       }
     }
     if (planning.__typename === 'PlanningSnapshot') {
-      const goals = planning.goals.map((ref) => mapRelayGoalToItem(readGoalsTabCoreGoal(ref)))
+      const goals = planning.goals.map((goal) => ({
+        id: goal.goalId,
+        title: goal.title,
+        phase: mapRelayPhaseKind(goal.phase.kind),
+      }))
       return { goals, goalsKnown: true, warning: null }
     }
     return {
@@ -213,7 +218,7 @@ function extractWorkflowsGraphqlFromStore(
   const warnings: string[] = []
   const retainedWarnings: string[] = []
 
-  let goals: readonly GoalItem[] = EMPTY_GOALS
+  let goals: readonly LanesGoal[] = EMPTY_GOALS
   let goalsKnown = false
   let goalsInitialLoading = false
   if (keptObs.kind === 'failed') {

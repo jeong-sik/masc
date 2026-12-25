@@ -24,16 +24,17 @@ type question =
       ; source_present : bool
       ; can_keep : bool
       }
+  | Missing of { volume : string }
 
 type decision =
   | Use of string
   | Make of string
   | Ask of question
-  | Gone of string
   | Unknown of string
 
 let answers = function
   | Shared _ -> [ Record.Copy; Record.Start_empty; Record.Keep ]
+  | Missing _ -> [ Record.Start_empty ]
   | Moved _ | Removed_keeper { must_copy = true; _ } -> [ Record.Copy; Record.Start_empty ]
   | Removed_keeper { must_copy = false; _ } -> [ Record.Keep; Record.Start_empty ]
   | Copy_unfinished { source_present; can_keep; _ } ->
@@ -42,6 +43,11 @@ let answers = function
     else if can_keep
     then [ Record.Copy; Record.Start_empty; Record.Keep ]
     else [ Record.Copy; Record.Start_empty ]
+;;
+
+let source = function
+  | Shared { volume; _ } | Moved { volume; _ } | Removed_keeper { volume; _ } | Missing { volume }
+  | Copy_unfinished { source = volume; _ } -> volume
 ;;
 
 let mem volume = List.exists (String.equal volume)
@@ -115,7 +121,7 @@ let on_recorded_volume
                 { source = volume; source_present = present; can_keep = not moved }))
     | None, Record.Making when not present ->
       if moved then own_or_new () else Ok (Make volume)
-    | None, Record.In_use when not present -> Ok (Gone volume)
+    | None, Record.In_use when not present -> Ok (Ask (Missing { volume }))
     | None, (Record.Making | Record.In_use) ->
       if moved
       then Ok (Ask (Moved { volume; from = record.Record.workspace }))

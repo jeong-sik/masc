@@ -436,13 +436,9 @@ let test_volume_sweep_names_volumes_from_effective_meta () =
       (Microvm.scoped_work_volume_name ~base_path ~keeper_name:name)
       (Microvm.scoped_build_volume_name ~base_path ~keeper_name:name)
   in
-  let select probe = snd (Watch.select ~now:1. ~probe ~base_path durable) in
-  let failed ~volume_name:_ = Microvm.Volume_probe_failed "listing failed" in
-  let present listed ~volume_name =
-    if List.exists (fun (volume : Watch.volume) -> String.equal volume.name volume_name) listed
-    then Microvm.Volume_present
-    else Microvm.Volume_absent
-  in
+  let select list = snd (Watch.select ~now:1. ~list ~base_path durable) in
+  let failed () = Error "listing failed" in
+  let present listed () = Ok (List.map (fun (volume : Watch.volume) -> volume.name) listed) in
   let check label volumes answer =
     Alcotest.(check bool) label true (answer = Watch.Established volumes)
   in

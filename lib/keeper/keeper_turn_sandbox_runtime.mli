@@ -362,9 +362,10 @@ module For_testing_microvm : sig
   (** Exercise the boot provisioning path without exposing its private record. *)
 
   val resolve_apple_volume_names_with :
-    probe:(volume_name:string -> Keeper_sandbox_microvm.volume_probe_outcome) ->
+    list:(unit -> (string list, string) result) ->
     base_path:string ->
     keeper_name:string ->
+    created_at:string ->
     ([ `Legacy of string * string | `Workspace_scoped of string * string ], string) result
 end
 

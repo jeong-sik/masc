@@ -54,12 +54,12 @@ let image_backed (meta : Keeper_meta_contract.keeper_meta) =
           | Keeper_microvm_backend.Nerdctl_kata ) ) ) -> false
 ;;
 
-let volumes_of_meta ~probe ~base_path (meta : Keeper_meta_contract.keeper_meta) =
+let volumes_of_meta ~list ~base_path (meta : Keeper_meta_contract.keeper_meta) =
   if not (image_backed meta)
   then Ok []
   else
     Keeper_sandbox_microvm.resolve_apple_volume_names_with
-      ~probe ~base_path ~keeper_name:meta.name
+      ~list ~base_path ~keeper_name:meta.name ~created_at:meta.created_at
     |> Result.map (function
       | `Legacy (work, build) | `Workspace_scoped (work, build) ->
         [ { name = work; kind = Work }; { name = build; kind = Build } ])
@@ -96,11 +96,11 @@ let rec record_selection ~key ~now answer =
   else record_selection ~key ~now answer
 ;;
 
-let select ~now ~probe ~base_path (meta : Keeper_meta_contract.keeper_meta) =
+let select ~now ~list ~base_path (meta : Keeper_meta_contract.keeper_meta) =
   let volumes =
     Result.bind
       (Keeper_meta_contract.effective_meta_result ~base_path meta)
-      (volumes_of_meta ~probe ~base_path)
+      (volumes_of_meta ~list ~base_path)
   in
   record_selection ~key:(keeper_key ~base_path ~keeper_name:meta.name) ~now volumes
 ;;

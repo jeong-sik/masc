@@ -773,6 +773,7 @@
   test_keeper_volume_gc
   test_keeper_microvm_volume_choice
   test_keeper_microvm_volume_copy
+  test_keeper_microvm_volume_asking
   test_keeper_transition_audit
   test_keeper_tool_search_files_containment
   test_keeper_efficiency_protocol
@@ -1142,6 +1143,7 @@
   test_keeper_volume_gc
   test_keeper_microvm_volume_choice
   test_keeper_microvm_volume_copy
+  test_keeper_microvm_volume_asking
   test_keeper_transition_audit
   test_keeper_tool_search_files_containment
   test_keeper_efficiency_protocol

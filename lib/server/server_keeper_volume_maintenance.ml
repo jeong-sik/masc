@@ -89,21 +89,12 @@ let once read =
       answer
 ;;
 
-(* A listing with a row that cannot be named proves no absence, so each name
-   is then asked for on its own, as boot asks. *)
-let probe_from_list ~list_volumes ~fallback_probe ~volume_name =
-  try
-    match list_volumes () with
-    | Error detail -> Keeper_sandbox_microvm.Volume_probe_failed detail
-    | Ok json ->
-      (match Keeper_sandbox_microvm.volume_names_of_json json with
-       | Error _ -> fallback_probe ~volume_name
-       | Ok names when List.exists (String.equal volume_name) names ->
-         Keeper_sandbox_microvm.Volume_present
-       | Ok _ -> Keeper_sandbox_microvm.Volume_absent)
-  with
+(* A listing with a row that cannot be named proves no absence, so it answers
+   for no volume, as it does at boot. *)
+let names_from_list ~list_volumes () =
+  try Result.bind (list_volumes ()) Keeper_sandbox_microvm.volume_names_of_json with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | exn -> Keeper_sandbox_microvm.Volume_probe_failed (Printexc.to_string exn)
+  | exn -> Error (Printexc.to_string exn)
 ;;
 
 let inspect_from_list ~list_volumes ~fallback_inspect =
@@ -316,7 +307,7 @@ let observe_volume ~notices ~now ~inspect ~read_image ~post
       keeper_name volume.name (Printexc.to_string exn)
 ;;
 
-let workspace_volumes ~(config : Workspace.config) ~now ~probe () =
+let workspace_volumes ~(config : Workspace.config) ~now ~list () =
   match Keeper_owner_registry.all_projections ~base_path:config.base_path with
   | Error _ -> []
   | Ok projections ->
@@ -326,7 +317,7 @@ let workspace_volumes ~(config : Workspace.config) ~now ~probe () =
          | None -> []
          | Some meta ->
            let previous, selection =
-             Watch.select ~now:(now ()) ~probe ~base_path:config.base_path meta
+             Watch.select ~now:(now ()) ~list ~base_path:config.base_path meta
            in
            (match selection with
             | Watch.Established _ -> ()
@@ -398,14 +389,9 @@ let start ~sw ~clock ~config =
          let now = Time_compat.now in
          let list_volumes = once list_volumes in
          let batch_inspect = inspect_from_list ~list_volumes ~fallback_inspect:inspect in
-         let probe =
-           probe_from_list ~list_volumes ~fallback_probe:(fun ~volume_name ->
-             Keeper_sandbox_microvm.apple_volume_probe
-               ~volume_name
-               ~timeout_sec:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ()))
-         in
+         let list = names_from_list ~list_volumes in
          sweep ~notices ~now ~inspect:batch_inspect ~read_image ~post ~warn_uncertain
-           ~volumes:(workspace_volumes ~config ~now ~probe);
+           ~volumes:(workspace_volumes ~config ~now ~list);
          Eio.Time.sleep clock (Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec ());
          tick ()
        in

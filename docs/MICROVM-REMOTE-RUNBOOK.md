@@ -34,7 +34,7 @@ Linux에서 Keeper를 만드는 방법은
 
 | 값 | 부팅 결과 | 작업 볼륨·격리 동작 |
 |---|---|---|
-| `apple_container` | 뜬다 | sparse ext4 작업 볼륨(`masc-keeper-ws-<작업 공간 해시>-work-<keeper>`)과 부팅마다 새로 만드는 빌드 볼륨(`masc-keeper-ws-<작업 공간 해시>-build-<keeper>`)을 붙인다. 그 작업 볼륨이 없고 옛 이름(`masc-keeper-work-<keeper>`)의 볼륨이 있으면 그 작업 볼륨을 붙인다. 빌드 볼륨은 이때도 작업 공간 이름이 든 것을 쓴다. Keeper 해산 시 소유권을 확인할 수 없으면 볼륨 자동 삭제를 건너뛴다 |
+| `apple_container` | 뜬다 | sparse ext4 작업 볼륨(`masc-keeper-ws-<작업 공간 해시>-work-<keeper>`)과 부팅마다 새로 만드는 빌드 볼륨(`masc-keeper-ws-<작업 공간 해시>-build-<keeper>`)을 붙인다. 그 작업 볼륨이 없고 옛 이름(`masc-keeper-work-<keeper>`)의 볼륨이 있으면 그 작업 볼륨을 붙이되, 표식에 다른 작업 공간이 적혀 있으면 켜지 않고 운영자에게 묻는다(아래 「볼륨을 묻는 때」). 빌드 볼륨은 이때도 작업 공간 이름이 든 것을 쓴다. Keeper 해산 시 소유권을 확인할 수 없으면 볼륨 자동 삭제를 건너뛴다 |
 | `nerdctl_kata` | 뜬다 (`network_mode = "none"` 또는 `"inherit"`) | `nerdctl volume create` + `inspect` 로 호스트 관리형 디렉터리 볼륨을 확인해 붙인다 (`capacity_enforced=false; host filesystem capacity applies`). `network_mode = "policy"` 는 지원하지 않는다 |
 | `microsandbox` | `microvm_constraint_unexpressible` | 작업 볼륨(`msb volume create --kind dir`)은 준비되지만, `msb 0.6.16` 에 `--cap-drop` 과 `--read-only` 가 없어 프로필이 요구하는 격리 플래그를 줄 수 없으므로 부팅을 거절한다 |
 
@@ -44,6 +44,23 @@ Linux에서 Keeper를 만드는 방법은
 남는다. 실행 중인 게스트 목록이 비어 있어도 중지된 Keeper의 소유권을 알 수
 없다. Apple 볼륨 자동 정리는 소유권 확인 기능이 생길 때까지 건너뛰며, 남은 볼륨은
 디스크를 차지할 수 있다.
+
+#### 볼륨을 묻는 때 (`apple_container`)
+
+어느 볼륨으로 켜야 하는지 masc가 정할 수 없으면 게스트를 켜지 않고, 그 Keeper의 질문이 보이는 곳에
+질문을 하나 올린다. 답할 때까지 샌드박스 명령은 `microvm_volume_choice_waiting`으로 끝난다.
+
+| 언제 | 고를 답 |
+|---|---|
+| 옛 이름의 볼륨에 다른 작업 공간이 적혀 있다 | 복사, 새로 시작, 그대로 쓰기 |
+| 작업 공간 폴더를 옮겼다 | 복사, 새로 시작 |
+| 같은 이름의 지운 Keeper가 쓰던 볼륨이 남아 있다 | 이어 쓰기(폴더도 옮겼으면 복사), 새로 시작 |
+| 복사가 끝나지 않았다 | 다시 복사, 새로 시작, 그대로 쓰기(폴더를 옮겼으면 뺀다) |
+| 쓰던 볼륨이 없다 | 새로 시작. 볼륨을 되살리면 답하지 않아도 켜진다 |
+
+복사하는 동안 명령은 `microvm_volume_copying`으로 끝난다. 복사가 끝나도 Keeper를 따로 깨우지 않으며,
+다음 샌드박스 명령에서 복사본으로 켜진다. 복사가 실패하면 까닭을 적은 새 질문이 올라온다. 어느 답이든
+원본 볼륨은 지우지 않는다.
 
 이 표는 **이미지가 그 런타임 저장소에 있을 때** 나오는 답이다. 부팅은
 이미지 확인 → 작업 볼륨 → 부팅 argv 순서로 가기 때문에, 이미지가 없으면 위

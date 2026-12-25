@@ -166,6 +166,31 @@ val copied :
 val partial_copy_left : base_path:string -> copy:string -> t option -> t
 (** [copy] did not finish, and the record does not name it. *)
 
+val starting_empty :
+  base_path:string ->
+  created_at:string ->
+  source:string option ->
+  volume:string ->
+  legacy_work:string ->
+  at:string ->
+  t option ->
+  t
+(** The operator answered {!Start_empty}: [volume] is to be made. [source] is
+    the volume the question was about, when it is still on disk, and is left as
+    {!copied} leaves the volume it was made from. *)
+
+val staying :
+  base_path:string ->
+  created_at:string ->
+  volume:string ->
+  shared_with:string list ->
+  legacy_work:string ->
+  at:string ->
+  t option ->
+  t
+(** The operator answered {!Keep} about [volume], warned that [shared_with] may
+    use it too. *)
+
 val deleted : volume:string -> t option -> t option
 (** [volume], a leftover, is not on disk any more. *)
 
@@ -194,6 +219,15 @@ val note_in_use :
   created_at:string ->
   volume:string ->
   (unit, string) result
+
+val note_making :
+  base_path:string ->
+  keeper_name:string ->
+  created_at:string ->
+  volume:string ->
+  (unit, string) result
+(** Written before an empty [volume] is made, so that a boot that stops in
+    between goes on with it. *)
 
 val note_keeper_removed : base_path:string -> keeper_name:string -> (unit, string) result
 (** {!removing}. It writes a record for a Keeper that had none: such a Keeper

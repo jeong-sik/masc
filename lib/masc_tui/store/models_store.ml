@@ -62,6 +62,7 @@ let stand_on spot t =
 let left t = { t with asked = Models_asked.left_behind t.asked }
 let move by t = in_list (left t) (fun settings -> Models_place.move settings by)
 let jump by t = in_list (left t) (fun settings -> Models_place.jump settings by)
+let go_to spot t = stand_on spot (left t)
 let next spots t = in_list (left t) (fun settings -> Models_place.next settings spots)
 let fold folds t = { t with place = { t.place with folds } }
 let show panel t = { t with panel = Some panel; setback = None }

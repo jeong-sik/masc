@@ -147,8 +147,9 @@ let follow ~(before : Wire_models.t) ~(after : Wire_models.t) panel =
   (* Other steps can call only this account by now, so the question starts over. *)
   | Disconnect { account; cost = _ } when not (String.equal before.revision after.revision) ->
       Disconnect { account; cost = Not_asked }
+  | Find finder -> Find (Models_find.follow ~before ~after finder)
   | Orders { subject = Users_go _; _ }
-  | Find _ | Menu _ | Value _ | Connect _ | Get_in _ | Joining _ | Check _ | Disconnect _
+  | Menu _ | Value _ | Connect _ | Get_in _ | Joining _ | Check _ | Disconnect _
   | Remove_login _ ->
       panel
 

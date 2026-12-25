@@ -1708,7 +1708,7 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
           | None ->
               Nav.equal_workspace model.nav.workspace Nav.Pulse
               || (Pane_focus.models_in_front model
-                  && not (Pane_focus.models_takes_keys model))
+                  && not (Pane_focus.models_finds_lines model))
               || Model.is_in_keeper_chat model
               || (Nav.equal_workspace model.nav.workspace Nav.Keepers
                   && Model.is_zoomed_active model)

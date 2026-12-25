@@ -7,7 +7,6 @@ type line = {
   row : Models_rows.t;
   name : Say.t;
   kind : Say.t;  (** What it is, or where it stands: [Order], [main, number 2]. *)
-  words : string list;  (** What else finds it: its service, the order it is in. *)
 }
 
 type t = {
@@ -18,10 +17,10 @@ type t = {
 val row : line -> Models_rows.t
 
 val lines : Wire_models.t -> query:string -> line list
-(** What the typed words leave, also of what is folded away. Those that have the words in
-    their name go first and the models of orders and jobs last, each in the order of the
-    screen. A line that only folds others, or stands under a job in place of its models,
-    is not among them. *)
+(** What the typed words leave, also of what is folded away: first the lines that have
+    them in their name, then those that have them in their kind, then those that need
+    both, each in the order of the screen. A line that only folds others, or stands under
+    a job in place of its models, is not among them. *)
 
 val start : Wire_models.t -> t
 
@@ -30,3 +29,6 @@ val write : Wire_models.t -> (string -> string) -> t -> t
 
 val move : Wire_models.t -> int -> t -> t
 val current : Wire_models.t -> t -> line option
+
+val follow : before:Wire_models.t -> after:Wire_models.t -> t -> t
+(** When the settings are read again. *)

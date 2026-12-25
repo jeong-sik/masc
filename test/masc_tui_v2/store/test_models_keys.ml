@@ -570,7 +570,10 @@ let test_a_line_is_found_by_its_name () =
   stands "an account goes before the models of its service"
     (Account { service = "claude-code"; account = "claude-team-b" })
     (found "claude b");
-  stands "an order before the models in it" (Order "reviewers") (found "reviewers")
+  stands "an order before the models in it" (Order "reviewers") (found "reviewers");
+  stands "a model by where it stands, as the line says it"
+    (Step { owner = In_order "main"; step = 1; was = List.nth (specs Fixture.settings "main") 1 })
+    (found "main 2")
 
 let test_one_key_goes_to_what_needs_a_person () =
   let settings = Fixture.settings in
@@ -645,6 +648,41 @@ let test_a_step_somebody_else_took_out () =
     (store.panel = None && Option.is_some store.told);
   Alcotest.(check bool) "until the person goes to it" true
     (is_on "main" 1 left (fst (press [ down ] store)))
+
+let with_steps order change (settings : Wire_models.t) =
+  let changed (o : order) =
+    if String.equal o.name order then { o with steps = change o.steps } else o
+  in
+  { settings with revision = "r2"; orders = List.map changed settings.orders }
+
+let test_a_line_that_is_looked_for_while_the_settings_change () =
+  let settings = Fixture.settings in
+  let to_reviewers = letters "/reviewers" @ [ enter ] in
+  let store, _ =
+    press ((letters "+grok-4.7" @ [ enter ]) @ to_reviewers) (on_order "main" settings)
+  in
+  let store, _ =
+    Models_store.answered
+      (Ok (Saved { revision = "r2"; undo = None; keys_left = []; warnings = []; connected = None }))
+      store
+  in
+  let one_more = function
+    | (first : step) :: _ as steps ->
+        steps @ [ { first with spec = plain_spec "openrouter" "x-ai/grok-4.7" } ]
+    | [] -> Alcotest.fail "the fixture's order has steps"
+  in
+  let store = read (with_steps "main" one_more settings) store in
+  Alcotest.(check bool) "the save does not take the person back to its line" true
+    (store.place.row = Some (Order "reviewers"));
+  let warmer index (s : step) =
+    if index = 1 then { s with spec = { s.spec with request = [ ("top_p", `Float 0.9) ] } }
+    else s
+  in
+  let changed = with_steps "main" (List.mapi warmer) settings in
+  let looking, _ = press (letters "/main 2") (opened settings) in
+  let store, _ = press [ enter ] (read changed looking) in
+  Alcotest.(check bool) "a step somebody else gave a value is still chosen" true
+    (is_on "main" 1 changed store)
 
 let test_the_other_step_with_the_same_model () =
   let steps (o : order) =
@@ -739,6 +777,8 @@ let () =
           case "what needs a person" test_one_key_goes_to_what_needs_a_person;
           case "the last step, taken out twice" test_the_last_step_taken_out_twice;
           case "a step somebody else took out" test_a_step_somebody_else_took_out;
+          case "a line that is looked for meanwhile"
+            test_a_line_that_is_looked_for_while_the_settings_change;
           case "two steps with one model" test_the_other_step_with_the_same_model;
           case "a question over the list" test_a_question_is_about_the_line_it_was_asked_of;
           case "a menu item that is gone" test_a_menu_item_that_is_gone;

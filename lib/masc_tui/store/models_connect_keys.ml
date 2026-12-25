@@ -68,7 +68,7 @@ let to_account row says : act =
  fun t ->
   let t = Models_store.close t in
   tell says
-    (Option.fold ~none:t ~some:(fun row -> Models_store.stand_on (Line row) t) row)
+    (Option.fold ~none:t ~some:(fun row -> Models_store.go_to (Line row) t) row)
 
 let install page : act =
  fun t ->

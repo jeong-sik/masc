@@ -218,7 +218,7 @@ let find settings (finder : Models_find.t) =
   match Models_find.current settings finder with
   | None -> [ give_up ]
   | Some { row; _ } ->
-      let go t = Models_store.close t |> Models_store.stand_on (Line row) in
+      let go t = Models_store.go_to (Line row) (Models_store.close t) in
       [ on ~key:Enter "Enter" ~ko:"여기로 이동" ~en:"Go here" (quiet go); give_up ]
 
 (* {1 A menu and a value} *)

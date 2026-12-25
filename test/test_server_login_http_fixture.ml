@@ -284,6 +284,18 @@ let start_instant =
    installation has its own. *)
 let config_home = "XDG_CONFIG_HOME"
 
+(* The process has one Board store, bound to the first BasePath that opens it,
+   and a second BasePath is refused (#47388). [f] starts and ends with no Board
+   store bound. *)
+let with_unbound_board f =
+  let unbind () =
+    Masc.Board_dispatch.reset_for_test ();
+    Masc.Board.reset_global_for_test ()
+  in
+  unbind ();
+  Fun.protect ~finally:unbind f
+;;
+
 let with_installation f =
   Eio_main.run (fun env ->
     Eio.Switch.run (fun sw ->
@@ -296,6 +308,8 @@ let with_installation f =
          | None -> Unix.unsetenv config_home);
         remove_tree root)
       (fun () ->
+        with_unbound_board
+        @@ fun () ->
         Unix.putenv config_home (Filename.concat root "xdg");
         let base = Filename.concat root "base" in
         Unix.mkdir base 0o700;
@@ -731,18 +745,4 @@ let send_async ~clock browser router ~meth ~path ?(headers = []) ?(body = "") ()
   let reply = parse (Buffer.contents output) in
   keep browser reply;
   reply
-;;
-
-(* The process has one Board store, and [create_state_eio] binds it to the
-   first BasePath it opens. A second root in the same process is refused
-   (#47388). A test that opens a root of its own deletes it on the way out, so
-   it starts and ends with no Board store bound. *)
-let with_unbound_board f =
-  Fun.protect ~finally:Masc.Board.reset_global_for_test
-  @@ fun () ->
-  Fun.protect ~finally:Masc.Board_dispatch.reset_for_test
-  @@ fun () ->
-  Masc.Board.reset_global_for_test ();
-  Masc.Board_dispatch.reset_for_test ();
-  f ()
 ;;

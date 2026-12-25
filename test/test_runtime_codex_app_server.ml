@@ -5033,6 +5033,7 @@ steps = [%s]
                                 ~speaker:(Keeper_turn_principal.Spoke (Person Owner))
                                 ~opening:(Keeper_turn_opening.Message
                                   { person_caller = None; dashboard_sender = None })
+                                ~resume:Keeper_turn_resume.Admitted_input
                                 ~skill_snapshot:
                                   (Skill_catalog_snapshot.config_unreadable
                                      ~detail:"test fixture has no Skill publication")

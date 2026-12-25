@@ -1143,6 +1143,7 @@ description: Keeper refusal fixture
           ~user_message:"continue the saved work"
           ~speaker:(Keeper_turn_principal.Spoke (Person Owner))
           ~opening:(Keeper_turn_opening.Message { person_caller = None; dashboard_sender = None })
+          ~resume:Keeper_turn_resume.Admitted_input
           ~skill_snapshot:(Skill_catalog_snapshot.config_unreadable ~detail:"unused fixture")
           ~tool_authority:
             (Keeper_turn_tool_authority.capture ~config ~keeper_name:meta.name
@@ -1208,6 +1209,7 @@ let test_checkpoint_read_error_stops_turn ~io_failure () =
       ~user_message:"continue the saved work"
       ~speaker:(Keeper_turn_principal.Spoke (Person Owner))
       ~opening:(Keeper_turn_opening.Message { person_caller = None; dashboard_sender = None })
+      ~resume:Keeper_turn_resume.Admitted_input
       ~skill_snapshot:(Skill_catalog_snapshot.config_unreadable ~detail:"unused fixture")
       ~tool_authority:
         (Keeper_turn_tool_authority.capture ~config ~keeper_name:meta.name
@@ -1263,6 +1265,7 @@ let test_unreadable_constitution_stops_turn_and_the_next_tick_resumes () =
       ~user_message:"continue the saved work"
       ~speaker:(Keeper_turn_principal.Spoke (Person Owner))
       ~opening:(Keeper_turn_opening.Message { person_caller = None; dashboard_sender = None })
+      ~resume:Keeper_turn_resume.Admitted_input
       ~skill_snapshot:(Skill_catalog_snapshot.config_unreadable ~detail:"unused fixture")
       ~tool_authority:
         (Keeper_turn_tool_authority.capture ~config ~keeper_name:meta.name

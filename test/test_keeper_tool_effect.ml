@@ -96,6 +96,27 @@ let test_an_exported_tool_names_its_addon () =
          ; writers = E.Before_call [ L.Unknown_writer; L.Addon_output ("inbox", "inbox_read") ]
          })
 
+let test_a_named_read_keeps_its_writers () =
+  let export =
+    Lane_addon_tool_export.create
+      ~owner:
+        (Lane_addon_tool_export.naming_reads
+           (Lane_addon_tool_export.create_owner ~installation_id:"inbox" ~package_id:"inbox"
+             ~instance_id:"inbox-1")
+           ~operator_owned:true ~read_tools:[ "inbox_read" ])
+      ~tool:(Mcp_protocol.Mcp_types.make_tool ~name:"inbox_read" ())
+  in
+  let actual =
+    E.of_call ~sandbox:Sandbox.(Docker, Network_none)
+      (Keeper_lane_addon_descriptor.create export) (`Assoc [])
+  in
+  Alcotest.(check bool) "a read brings in the same writers" true
+    (actual
+     = E.Known
+         { effect_kind = E.Before_call L.Within
+         ; writers = E.Before_call [ L.Unknown_writer; L.Addon_output ("inbox", "inbox_read") ]
+         })
+
 let test_a_dispatch_reads_its_vocabulary () =
   let keeper name = descriptor (Keeper_tool_name.to_string name) in
   let call d = E.of_call ~sandbox:Sandbox.(Docker, Network_none) d (`Assoc []) in
@@ -330,6 +351,8 @@ let () =
             test_a_piped_result_is_not_the_workspaces
         ; Alcotest.test_case "an exported tool names its Add-on" `Quick
             test_an_exported_tool_names_its_addon
+        ; Alcotest.test_case "a named read of an Add-on keeps its writers" `Quick
+            test_a_named_read_keeps_its_writers
         ; Alcotest.test_case "a dispatch reads its vocabulary" `Quick
             test_a_dispatch_reads_its_vocabulary
         ; Alcotest.test_case "a post answers only its own conversation" `Quick

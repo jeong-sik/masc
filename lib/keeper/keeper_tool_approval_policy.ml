@@ -5,10 +5,12 @@ type verdict =
   | Run
 
 let unclassifiable_because = "no descriptor declares what this tool does"
+let leaves_masc_because = "this call reaches outside masc"
 
 type undescribed =
   | Control
   | Attached_service of Keeper_identity_tool_index.use
+  | Addon_export of Lane_addon_tool_export.t
   | Unknown
 
 let descriptor_for tool_name =
@@ -100,7 +102,8 @@ let undescribed_kind ~identity_tool_index tool_name =
   then Control
   else (
     match Keeper_identity_tool_index.find identity_tool_index ~tool_name with
-    | Some use -> Attached_service use
+    | Some (Keeper_identity_tool_index.Service_tool use) -> Attached_service use
+    | Some (Keeper_identity_tool_index.Addon_export export) -> Addon_export export
     | None -> Unknown)
 ;;
 
@@ -109,6 +112,7 @@ let undescribed_effect ~identity_tool_index ~tool_name =
   | Control -> Outside_text_laws.Within
   (* As [Tool_identity_resource]: a query the model chose goes to the service. *)
   | Attached_service Declared_read -> Outside_text_laws.Sends_to_network
+  | Addon_export export -> Lane_addon_tool_export.effect_kind export
   | Attached_service Undeclared | Unknown -> Outside_text_laws.Writes_outside
 ;;
 
@@ -117,6 +121,11 @@ let verdict_for ~identity_tool_index ~tool_name ~input =
   | None ->
     (match undescribed_kind ~identity_tool_index tool_name with
      | Control | Attached_service (Declared_read | Undeclared) -> Run
+     | Addon_export export ->
+       (match Lane_addon_tool_export.effect_kind export with
+        | Outside_text_laws.Within -> Run
+        | Answers_here | Posts_elsewhere | Hands_off | Persists | Writes_outside
+        | Sends_to_network | Runs_code -> Ask { because = leaves_masc_because })
      | Unknown -> Ask { because = unclassifiable_because })
   | Some descriptor ->
     if producer_authorizes descriptor ~input
@@ -126,7 +135,7 @@ let verdict_for ~identity_tool_index ~tool_name ~input =
        | Some true -> Run
        | Some false | None ->
          if descriptor.Descriptor.policy.Descriptor.leaves_masc
-         then Ask { because = "this call reaches outside masc" }
+         then Ask { because = leaves_masc_because }
          else Run)
 ;;
 
@@ -135,7 +144,7 @@ let classifies ~identity_tool_index ~tool_name =
   | Some _ -> true
   | None ->
     (match undescribed_kind ~identity_tool_index tool_name with
-     | Control | Attached_service (Declared_read | Undeclared) -> true
+     | Control | Attached_service (Declared_read | Undeclared) | Addon_export _ -> true
      | Unknown -> false)
 ;;
 

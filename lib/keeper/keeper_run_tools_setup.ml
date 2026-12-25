@@ -840,6 +840,7 @@ let prepare_agent_setup
   let ctx : Keeper_run_tools_hooks.ctx =
     { workspace_root
     ; identity_tool_index = Keeper_identity_tool_index.of_tools
+        ~descriptors:turn_model_visible_descriptors
         identity_allow.Keeper_identity_tool_allow.kept
     ; acc
     ; agent_cell

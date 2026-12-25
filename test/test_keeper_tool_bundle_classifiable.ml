@@ -1208,7 +1208,7 @@ let test_the_bundle_reads_a_skill_outside_the_selection_by_name () =
 let test_every_bundle_tool_is_classifiable () =
   with_bundle (fun () names ->
     let identity_tool_index =
-      Masc.Keeper_identity_tool_index.of_tools (identity_tools ())
+      Masc.Keeper_identity_tool_index.of_tools ~descriptors:[] (identity_tools ())
     in
     let unclassifiable =
       List.filter

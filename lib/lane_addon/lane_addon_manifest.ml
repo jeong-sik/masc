@@ -72,6 +72,17 @@ let replacement_check ~tool_invocation ~worker_service ~state_storage ~exported_
           else Ok (Some {read_tool;scope_field;revision_field;checked_tools})
       with Otoml.Type_error _ -> invalid
 
+let read_tools ~exported_tools fields =
+  let invalid = Error "world.tools.read_tools requires distinct names from world.tools.export" in
+  match List.assoc_opt "read_tools" fields with
+  | None -> Ok []
+  | Some value ->
+      try
+        let names = Otoml.get_array Otoml.get_string value in
+        let* names = validate_exported_tools ~action_tool:None names in
+        if List.for_all (fun name -> List.mem name exported_tools) names then Ok names else invalid
+      with Otoml.Type_error _ -> invalid
+
 let output_ports world =
   let parse_port (id, value) =
     let* () = if String.trim id = "" then Error "world.outputs has a blank port name" else Ok () in
@@ -294,13 +305,13 @@ let inspect ~path =
     let* tool_fields = match List.assoc_opt "tools" world with
       | None -> Ok []
       | Some (Otoml.TomlTable fields | Otoml.TomlInlineTable fields)
-        when List.for_all (fun (key,_) -> List.mem key ["export";"invocation";"hooks";"replacement_check"]) fields
+        when List.for_all (fun (key,_) -> List.mem key ["export";"read_tools";"invocation";"hooks";"replacement_check"]) fields
           && List.length fields = List.length (List.sort_uniq String.compare (List.map fst fields)) -> Ok fields
       | Some ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
              | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
              | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _
              | Otoml.TomlArray _ | Otoml.TomlTable _ | Otoml.TomlInlineTable _
-             | Otoml.TomlTableArray _ ) -> Error "world.tools accepts export, invocation, hooks and replacement_check only" in
+             | Otoml.TomlTableArray _ ) -> Error "world.tools accepts export, read_tools, invocation, hooks and replacement_check only" in
     let* tool_hooks = match List.assoc_opt "hooks" tool_fields with
       | None -> Ok []
       | Some (Otoml.TomlArray values) ->
@@ -344,6 +355,7 @@ let inspect ~path =
              | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _
              | Otoml.TomlTable _ | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _ ) ->
           Error "world.tools requires an export array" in
+    let* read_tools = read_tools ~exported_tools tool_fields in
     let* state_storage = match List.assoc_opt "state" world with
       | None -> Ok Ephemeral
       | Some (Otoml.TomlTable [("mode", Otoml.TomlString "persistent")]
@@ -520,7 +532,7 @@ let inspect ~path =
     else
       let package = { id; revision; title; ui_category; contributions = List.rev contributions; execution; worker_service; command;
         directory = Filename.dirname path; skills_directory; action_tool; state_storage;
-        tool_invocation; replacement_check; exported_tools; tool_hooks; outputs; refresh_policy; model_access;
+        tool_invocation; replacement_check; exported_tools; read_tools; tool_hooks; outputs; refresh_policy; model_access;
         binding_schema; presentation; exact_outputs; operator_asks; web_search; shared_storage; host_request_listing } in
       match host_request_listing with
       | Pages when not (uses_host_requests package) ->

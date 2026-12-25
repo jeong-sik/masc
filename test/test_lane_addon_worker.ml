@@ -368,7 +368,7 @@ let package directory mode : Types.package = {
   ui_category = None; contributions = [ Types.Observe ];
   execution = Types.Container {runtime=Types.Docker;image="fixture/image";
     resources={cpus=0.5;memory_bytes=67_108_864L;pids=Some 16;max_reply_bytes=4096}};
-  command = [ "observer"; mode ]; directory; skills_directory = None; action_tool = None; state_storage=Types.Ephemeral;tool_invocation=Types.Direct; replacement_check = None; exported_tools = []; outputs = [];
+  command = [ "observer"; mode ]; directory; skills_directory = None; action_tool = None; state_storage=Types.Ephemeral;tool_invocation=Types.Direct; replacement_check = None; exported_tools = []; read_tools = []; outputs = [];
   binding_schema=None;presentation=Masc.Lane_addon_presentation.empty;refresh_policy=Types.Every_hint;
   model_access=Types.Model_disabled; exact_outputs = []; tool_hooks = []; operator_asks = false; web_search = false; worker_service=Types.Mcp_tools;
   shared_storage = false; host_request_listing = Types.One_answer;

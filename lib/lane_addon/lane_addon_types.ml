@@ -80,6 +80,7 @@ type package = {
   tool_invocation : tool_invocation;
   replacement_check : replacement_check option;
   exported_tools : string list;
+  read_tools : string list;
   tool_hooks : tool_hook list;
   outputs : output_ports;
   refresh_policy : refresh_policy;
@@ -297,11 +298,11 @@ let package_to_json (p : package) =
      [same_execution_package] see a package only through this value. *)
   let ({ id = _; revision = _; title = _; ui_category = _; contributions = _; execution = _;
          worker_service = _; command = _; directory = _; action_tool = _; state_storage = _;
-         tool_invocation = _; replacement_check = _; exported_tools = _; tool_hooks = _; outputs = _;
+         tool_invocation = _; replacement_check = _; exported_tools = _; read_tools = _; tool_hooks = _; outputs = _;
          refresh_policy = _; model_access = _; binding_schema = _; presentation = _;
          skills_directory = _; exact_outputs = _; operator_asks = _; web_search = _;
          shared_storage = _; host_request_listing = _ } : package) = p in
-  (* runtime, command_lookup, exact_outputs, operator_asks and
+  (* runtime, command_lookup, exact_outputs, operator_asks, read_tools and
      host_request_pages are written only when they differ from what a package without
      the key means, so such a package keeps its revision. *)
   let runtime, image, resources = match p.execution with
@@ -345,6 +346,7 @@ let package_to_json (p : package) =
            ["replacement_check", `Assoc [
              "read", string check.read_tool; "scope", string check.scope_field;
              "revision", string check.revision_field; "tools", strings check.checked_tools]])
+    @ (match p.read_tools with [] -> [] | names -> ["read_tools", strings names])
     @ ["id", string p.id; "revision", string p.revision; "title", string p.title;
     "contributions", strings (List.map (function Observe -> "observe" | Derive -> "derive" | Act -> "act") p.contributions);
     ] @ image @ ["command", strings p.command; "directory", string p.directory;

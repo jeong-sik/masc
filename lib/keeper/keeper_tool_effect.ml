@@ -29,7 +29,7 @@ let classify ~command_writers (descriptor : D.t) input =
   match descriptor.D.runtime_handler with
   | D.Tool_lane_addon (export : Lane_addon_tool_export.t) ->
     known
-      L.Writes_outside
+      (Lane_addon_tool_export.effect_kind export)
       (Before_call
          (L.addon_writers
             [ Lane_addon_tool_export.installation_id export.owner, export.tool.name ]))

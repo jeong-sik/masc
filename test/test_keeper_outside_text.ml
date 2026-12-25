@@ -117,6 +117,46 @@ let test_policy () =
   | Run -> fail "a missing session cannot clear the rule"
 ;;
 
+(* The turn's own list says what an exported tool does; the table of masc's
+   tools holds none. *)
+let test_an_addon_read_runs () =
+  with_session ~ask:{|"writes_outside"|}
+  @@ fun ~clock:_ ~installation:_ ~turn ~restart:_ ~place ~write:_ ->
+  ok (Record.enter place [L.Web_domain "docs.example.org"]);
+  let index ~operator_owned =
+    let owner =
+      Lane_addon_tool_export.naming_reads
+        (Lane_addon_tool_export.create_owner ~installation_id:"inbox" ~package_id:"inbox"
+          ~instance_id:"inbox-1")
+        ~operator_owned ~read_tools:["inbox_read"]
+    in
+    let descriptor name =
+      Keeper_lane_addon_descriptor.create
+        (Lane_addon_tool_export.create ~owner
+           ~tool:(Mcp_protocol.Mcp_types.make_tool ~name ()))
+    in
+    Keeper_identity_tool_index.of_tools
+      ~descriptors:[descriptor "inbox_read"; descriptor "inbox_send"] []
+  in
+  let runs ~operator_owned tool_name =
+    let identity_tool_index = index ~operator_owned in
+    let ordinary =
+      match Keeper_tool_approval_policy.verdict_for ~identity_tool_index ~tool_name ~input:(`Assoc []) with
+      | Run -> true
+      | Ask _ -> false
+    in
+    match Outside.check turn ~identity_tool_index ~tool_name ~input:(`Assoc []) with
+    | Outside.Run -> ordinary
+    | Ask _ ->
+      check bool "both policies ask" false ordinary;
+      false
+    | Reject detail -> fail detail
+  in
+  check bool "the operator's package names the read" true (runs ~operator_owned:true "inbox_read");
+  check bool "a tool it does not name asks" false (runs ~operator_owned:true "inbox_send");
+  check bool "a package nobody vouched for names none" false (runs ~operator_owned:false "inbox_read")
+;;
+
 let rule_reads_on_the_pool () =
   let open Yojson.Safe.Util in
   let counted = Pool_wait.to_json () in
@@ -1294,6 +1334,7 @@ let test_the_queue_shows_what_runs_behind_a_secret () =
 let () =
   run "Keeper approvals for outside text"
     [ "source", [ test_case "fresh record and live rules" `Quick test_policy
+                ; test_case "an Add-on's named read runs" `Quick test_an_addon_read_runs
                 ; test_case "a call reads its rules on the pool" `Quick
                     test_a_call_reads_its_rules_on_the_pool
                 ; test_case "a manager's words in a turn nobody opened" `Quick

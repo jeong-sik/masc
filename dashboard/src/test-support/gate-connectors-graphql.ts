@@ -151,7 +151,6 @@ export function gqlGateConnectorFromRest(raw: Record<string, unknown>): Record<s
     displayName: String(raw.display_name ?? ''),
     channel: String(raw.channel ?? ''),
     connection: mapConnection(status, connected),
-    connected,
     enabled: raw.enabled !== false,
     configState: {
       state: mapEnumUpper(cs.state, 'ENABLED'),

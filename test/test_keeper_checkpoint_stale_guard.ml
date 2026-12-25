@@ -1141,9 +1141,8 @@ description: Keeper refusal fixture
             prompt_built := true;
             fail "an invalid shared prompt reached model prompt construction")
           ~user_message:"continue the saved work"
-          ~input_speaker:(Keeper_input_speaker.Person Keeper_input_speaker.Owner)
-          ~woken_by:[]
-          ~turn_kind:Turn_record.Direct
+          ~speaker:(Keeper_turn_principal.Spoke (Person Owner))
+          ~opening:(Keeper_turn_opening.Message { person_caller = None; dashboard_sender = None })
           ~skill_snapshot:(Skill_catalog_snapshot.config_unreadable ~detail:"unused fixture")
           ~tool_authority:
             (Keeper_turn_tool_authority.capture ~config ~keeper_name:meta.name
@@ -1207,9 +1206,8 @@ let test_checkpoint_read_error_stops_turn ~io_failure () =
         prompt_built := true;
         fail "a failed checkpoint read reached prompt construction")
       ~user_message:"continue the saved work"
-      ~input_speaker:(Keeper_input_speaker.Person Keeper_input_speaker.Owner)
-      ~woken_by:[]
-      ~turn_kind:Turn_record.Direct
+      ~speaker:(Keeper_turn_principal.Spoke (Person Owner))
+      ~opening:(Keeper_turn_opening.Message { person_caller = None; dashboard_sender = None })
       ~skill_snapshot:(Skill_catalog_snapshot.config_unreadable ~detail:"unused fixture")
       ~tool_authority:
         (Keeper_turn_tool_authority.capture ~config ~keeper_name:meta.name
@@ -1263,9 +1261,8 @@ let test_unreadable_constitution_stops_turn_and_the_next_tick_resumes () =
         prompt_built := true;
         fail "an unreadable constitution reached prompt construction")
       ~user_message:"continue the saved work"
-      ~input_speaker:(Keeper_input_speaker.Person Keeper_input_speaker.Owner)
-      ~woken_by:[]
-      ~turn_kind:Turn_record.Direct
+      ~speaker:(Keeper_turn_principal.Spoke (Person Owner))
+      ~opening:(Keeper_turn_opening.Message { person_caller = None; dashboard_sender = None })
       ~skill_snapshot:(Skill_catalog_snapshot.config_unreadable ~detail:"unused fixture")
       ~tool_authority:
         (Keeper_turn_tool_authority.capture ~config ~keeper_name:meta.name

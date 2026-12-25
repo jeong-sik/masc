@@ -920,7 +920,8 @@ val release_apple_work_volume_claim :
     present and even when the owner listing itself fails. A failed or
     interrupted helper does not prove whether the claim was released. When
     ours was the last recorded claim the helper removes the marker and
-    this call returns [Kept_unclaimed]. If owner containers are present, this call keeps the
+    this call returns [Kept_unclaimed]. A claim that was
+    released before gets the same answer as one released now. If owner containers are present, this call keeps the
     volumes with [Kept_for_containers]. [Kept_for_claimants] carries the
     claimants that remain. *)
 

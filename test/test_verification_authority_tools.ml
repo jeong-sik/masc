@@ -301,16 +301,6 @@ let test_schemas_are_the_descriptor_schemas () =
                  schema.description
              | _ -> descriptor.Descriptor.description
            in
-           (match schema.name with
-            | "keeper_artifact_read" ->
-              (* The Keeper description speaks of blob markers a review never
-                 sees. The review's reader states its two sources. *)
-              Alcotest.(check bool)
-                "artifact reader description names both of its sources" true
-                (Astring.String.is_infix ~affix:"by its exact reference" schema.description
-                 && Astring.String.is_infix ~affix:"full_text_sha256" schema.description
-                 && not (Astring.String.is_infix ~affix:"masc:blob" schema.description))
-            | _ -> ());
            Alcotest.(check string)
              (schema.name ^ " description is the descriptor's")
              expected
@@ -341,22 +331,16 @@ let test_schemas_are_the_descriptor_schemas () =
                 (schema.input_schema |> member "properties" |> member "cursor"
                  |> member "required" |> to_list |> List.map to_string |> List.sort String.compare)
             | "keeper_artifact_read" ->
-              (* The stored-page members are the Keeper reader's own. A
-                 submitted artifact's reference and the source cursor are the
-                 additions, and no member is required: a call names reference
-                 or sha256. *)
+              (* The request is the Keeper reader's own. A submitted
+                 artifact's reference is the one addition, and no member is
+                 required: a call names reference or sha256. *)
               let open Yojson.Safe.Util in
               Alcotest.(check (list string))
-                "artifact reader keeps the Keeper members and adds reference and cursor"
+                "artifact reader keeps the Keeper members and adds reference"
                 (List.sort String.compare
-                   ("cursor" :: "reference"
+                   ("reference"
                     :: (descriptor.Descriptor.input_schema |> member "properties" |> keys)))
                 (schema.input_schema |> member "properties" |> keys |> List.sort String.compare);
-              Alcotest.(check (list string))
-                "a stored text carries no selection in its cursor"
-                [ "byte_offset"; "source_sha256" ]
-                (schema.input_schema |> member "properties" |> member "cursor"
-                 |> member "properties" |> keys |> List.sort String.compare);
               Alcotest.(check bool)
                 "artifact reader requires no member"
                 true

@@ -16,15 +16,14 @@
     descriptor over immutable submitted bytes, never a live backlog listing.
     That descriptor is offered only when the submission contains a Task source;
     Task-free retained originals keep their existing lookup authority.
-    A text artifact of the submitted record is read back through a narrowed
-    keeper_artifact_read descriptor, by its reference; it never reads the
-    producer's current file. The same descriptor pages and searches two other
-    stored texts by sha256: the full text a masc_web_fetch of this review
-    stored, by the full_text_sha256 that fetch's result named, and a text
-    artifact too large for the record's inline cap, by the sha256 the
-    submission recorded. No other content of the workspace blob store is
-    readable, so neither surface grants general access to the MASC storage
-    directory.
+    A narrowed keeper_artifact_read descriptor pages, searches and filters the
+    texts of this review. A text artifact of the submitted record is named by
+    its reference or by the sha256 of the captured bytes, whether the record
+    holds it or the blob store does, and the producer's current file is never
+    read. The full text a masc_web_fetch of this review stored is named by the
+    full_text_sha256 that fetch's result gave. No other content of the
+    workspace blob store is readable, so neither surface grants general access
+    to the MASC storage directory.
     Mutating execution is absent: a verifier has no turn continuation that
     could resume an approved Gate effect. *)
 
@@ -177,4 +176,5 @@ val dispatch : t -> name:string -> args:Yojson.Safe.t -> Tool_result.result
     PPTX files additionally expose ordered source slide text and speaker notes,
     with every slide rendered from the captured presentation. Animations and
     embedded audio/video playback remain explicitly uninspected.
-    Other binary output is a stated lookup failure, never text or visual proof. *)
+    Other binary output is a stated lookup failure, never text or visual proof.
+    A failed lookup keeps the failure class its tool gave it. *)

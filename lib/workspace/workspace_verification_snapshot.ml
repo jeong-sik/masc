@@ -466,9 +466,9 @@ let submitted_evidence_item_transport_to_yojson = function
         , `String
             (Printf.sprintf
                "file is %d bytes, stored whole at submission; read it page by \
-                page or search it with keeper_artifact_read(sha256, offset), \
-                passing this sha256. It is the content captured at submission, \
-                not the producer's current file"
+                page or search it with keeper_artifact_read, passing this \
+                reference. It is the content captured at submission, not the \
+                producer's current file"
                blob.Tool_output.bytes) )
       ]
   | Evidence_invalid_reference ->
@@ -525,9 +525,10 @@ let submitted_evidence_item_withheld_to_yojson = function
                "file is %d bytes; the evidence block for this request is \
                 capped at %d bytes and this item is past the cap, so its \
                 content is withheld from this request; read the submitted \
-                content page by page with the artifact read tool listed in \
-                your tools. It is the content captured at submission, not \
-                the producer's current file"
+                content page by page or search it with the artifact read tool \
+                listed in your tools, passing this reference. It is the \
+                content captured at submission, not the producer's current \
+                file"
                bytes
                evidence_transport_max_bytes) )
       ]

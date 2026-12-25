@@ -269,6 +269,27 @@ let test_invalid_redirect_is_workflow_rejection () =
         (Tool_result.failure_class result
         |> Option.map Tool_result.tool_failure_class_to_string))
 
+(* The page is there and holds no text, so the caller picks another address.
+   Nothing broke. *)
+let test_a_page_without_text_is_workflow_rejection () =
+  Masc.Tool_misc_web_fetch.with_http_fetch_for_test
+    (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ url ->
+      Ok
+        { Masc.Tool_misc_web_fetch.http_status = Some 200
+        ; final_url = url
+        ; redirect_count = 0
+        ; content_type = Some "application/pdf"
+        ; downloaded_bytes = Some 4
+        ; body = "%PDF"
+        })
+    (fun () ->
+      check
+        (option string)
+        "failure class"
+        (Some "workflow_rejection")
+        (Tool_result.failure_class (handle "https://example.com/report.pdf")
+        |> Option.map Tool_result.tool_failure_class_to_string))
+
 (* Feature contract: past maxChars the text becomes a deterministic
    head/tail window around a [TRUNCATED ...] marker, and the complete
    extraction is offloaded content-addressed into the Tool_blob_store —
@@ -711,6 +732,8 @@ let () =
             (test_extraction_matches_on_the_pool ~env);
           test_case "invalid redirect class" `Quick
             test_invalid_redirect_is_workflow_rejection;
+          test_case "a page without text" `Quick
+            test_a_page_without_text_is_workflow_rejection;
           test_case "truncation offloads full text" `Quick
             test_truncation_offloads_full_text;
           test_case "url trim and workspace base_path isolation" `Quick

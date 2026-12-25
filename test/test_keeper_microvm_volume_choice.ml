@@ -197,6 +197,8 @@ let test_after_a_keeper_was_removed () =
       (Choice.Make own_here);
     check ~here ~record:(record ?used:(used own_here) ~removal:Record.Unfinished here)
       ~listed:[ own_here ] "its removal stopped, and it is still here" (Choice.Use own_here);
+    check ~here ~record:(record ?used:(used own_here) ~removal:Record.Unfinished here)
+      ~listed:[ legacy ] "its removal stopped after its volume was deleted" (Choice.Gone own_here);
     check ~here
       ~record:
         (record ?used:(used ~keeper_created_at:earlier own_here) ~removal:Record.Unfinished here)

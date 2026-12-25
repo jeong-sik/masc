@@ -3,5 +3,12 @@ val sanitize_command_for_log_of_ir :
 val sanitize_parts : string list -> string
 (** Redact one command already split into words: a word after a flag that
     {!Command_secret_mask.is_secret_flag} knows and any [key=value] word holding
-    a secret become [[REDACTED]]. Matching is case-insensitive. *)
+    a secret become [[REDACTED]]. Matching is case-insensitive.
+
+    A word hidden this way can say that more is a secret, as in the words
+    [--with-token], [Bearer], [x]: [x] is hidden too. After a header name that is
+    a word of its own ([--with-token], [Cookie:], [a=x]), or an [Authorization]
+    header that names its scheme only ([--with-token], [Authorization: Bearer],
+    [x]), the rest of the command is hidden, with any command joined to it:
+    nothing says where the value of the header ends. *)
 val truncate_for_log : ?max_len:int -> string -> string

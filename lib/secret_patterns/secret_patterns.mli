@@ -120,6 +120,12 @@ val find_header_name : string -> (int * int) option
     and where the value behind it starts. {!redact_text} masks that value up to the
     line end. *)
 
+val ends_in_a_scheme : string -> bool
+(** Whether the text ends in an [Authorization] or [Proxy-Authorization] header with
+    one word behind the colon, as in [Authorization: Bearer]: the credentials are
+    still to come. A header that holds a key with no scheme in front of it reads the
+    same way. *)
+
 val bearer_token_re : Re.re
 (** [Bearer <token>], on the reading of {!with_ascii_words}. The token holds at
     least one digit, so [Bearer token] in a sentence is no match. Group 1 is the

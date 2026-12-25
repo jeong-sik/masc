@@ -59,22 +59,16 @@ let job id =
       named ~ko:"Candle 보상" ~en:"Candle rewards"
         ~about_ko:"완료된 작업의 Candle 보상을 산정합니다."
         ~about_en:"Calculates Candle rewards for completed work."
-  | id -> (
-      (* An Add-on declares its own: [<declaration>/<output>]. Only the
-         declaration can hold the separator too. *)
-      match String.rindex_opt id '/' with
-      | Some slash when slash > 0 && slash < String.length id - 1 ->
-          let addon = String.sub id 0 slash in
-          let output = String.sub id (slash + 1) (String.length id - slash - 1) in
-          {
-            name = Say.literal output;
-            about =
-              Some
-                (Say.make
-                   ~ko:(Printf.sprintf "Add-on 「%s」 작업입니다." addon)
-                   ~en:(Printf.sprintf "A job of the Add-on “%s”." addon));
-          }
-      | Some _ | None -> { name = Say.literal id; about = None })
+  | id ->
+      (* An Add-on's job goes by the whole id, [<declaration>/<output>]: two of
+         them can name an output alike. *)
+      {
+        name = Say.literal id;
+        about =
+          (if String.contains id '/' then
+             Some (Say.make ~ko:"Add-on이 하는 작업입니다." ~en:"A job of an Add-on.")
+           else None);
+      }
 
 let about_job (it : Wire_models.job) =
   Option.to_list (Option.map Say.literal it.description) @ Option.to_list (job it.name).about

@@ -192,6 +192,21 @@ it('folds the jobs somebody does, and leaves one in sight that was put right the
   expect(inSight()).toEqual([true, true, true, true, true])
 })
 
+it('shows only the job whose name is pressed, with the focus on it', async () => {
+  const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
+  const answersNow = { step: 0, account: 'a' }
+  server.begin(at('r1', { jobs: [
+    makeJob('quiz/author', [terra], { answersNow }),
+    makeJob('quiz/grade', [terra], { answersNow, description: 'Grades the answer' }),
+  ] }))
+  open()
+  await press(screen.getByRole('button', { name: 'Grades the answer' }))
+  const rows = screen.getAllByTestId('models-job')
+  expect(rows.map((row) => !row.hidden)).toEqual([false, true])
+  expect(document.activeElement).toBe(rows[1])
+  scrolled.mockRestore()
+})
+
 it('keeps in sight each job that is on and that nobody does, where the row itself does not say why', () => {
   const inSight = () => screen.getAllByTestId('models-job').map((row) => !row.hidden)
   const jobs = [

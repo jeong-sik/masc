@@ -1,10 +1,10 @@
 /**
  * What MASC itself calls models for, besides the answers of the Keepers: its internal jobs, and the two that deal
- * with images. A job nobody chose a model for goes by the default order. Those somebody does now, and those that are off,
- * are folded away.
+ * with images. A job nobody chose a model for goes by the default order. Of those somebody does now, and those that are
+ * off, only the names are listed, and each opens its own row.
  */
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { PopoverMenu, type PopoverMenuItem } from '../../components/primitives/popover-menu'
 import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
@@ -24,7 +24,7 @@ import type { Save } from './saving'
 import { StepChip } from './step-chip'
 import { draftOf, type StepDraft } from './step-draft'
 import { Misfit, StepEditor } from './step-editor'
-import { accountName, addonOf, counted, jobWords, modelWords, say, seatKindWords, seatWords, tokenText, tokenWords } from './words'
+import { accountName, counted, jobWords, modelWords, say, seatKindWords, seatWords, tokenText, tokenWords } from './words'
 
 /** Gives the focus back to the button that opened something, once that is closed. */
 function useFocusBack(isOpen: boolean): (element: HTMLElement | null) => void {
@@ -74,30 +74,37 @@ function JobMenu({ job, onLength }: { readonly job: ModelJob; readonly onLength:
   `
 }
 
-function JobRow({ job, stuck, isFolded, isLinked }: {
+/** Brings a row into sight with the focus on it, once a person asked for it by its name. */
+function useCalled(isCalled: boolean): RefObject<HTMLLIElement | null> {
+  const row = useRef<HTMLLIElement | null>(null)
+  useEffect(() => {
+    if (!isCalled) return
+    row.current?.focus({ preventScroll: true })
+    row.current?.scrollIntoView({ block: 'center' })
+  }, [isCalled])
+  return row
+}
+
+function JobRow({ job, stuck, isFolded, isCalled }: {
   readonly job: ModelJob
   /** Why nobody does it now. */
   readonly stuck: string | null
   readonly isFolded: boolean
-  /** Whether a link on another screen led to it. */
-  readonly isLinked: boolean
+  readonly isCalled: boolean
 }) {
   const { mayChange, canChange, change } = useModels()
-  const row = useRef<HTMLLIElement | null>(null)
-  useEffect(() => {
-    if (isLinked) row.current?.scrollIntoView({ block: 'center' })
-  }, [isLinked])
+  const row = useCalled(isCalled)
   const [writes, setWrites] = useState(false)
   // Whether the steps of the default order are laid out here, for the first of them to be changed.
   const [chooses, setChooses] = useState(false)
   const register = useFocusBack(chooses)
   const words = jobWords(job.name)
+  const about = [job.description, words.about && resolveCopy(words.about)].filter(Boolean).join(' ')
   return html`
-    <li ref=${row} className="mdl-job" data-testid="models-job" data-undone=${isUndone(job) || undefined} hidden=${isFolded} data-off=${job.enabled ? undefined : 'true'}>
+    <li ref=${row} tabIndex=${-1} className="mdl-job" data-testid="models-job" data-undone=${isUndone(job) || undefined} hidden=${isFolded} data-off=${job.enabled ? undefined : 'true'}>
       <div>
         <h3>${resolveCopy(words.name)}</h3>
-        ${job.description && html`<p className="mdl-hint">${job.description}</p>`}
-        ${words.about && html`<p className="mdl-hint">${resolveCopy(words.about)}</p>`}
+        ${about && html`<p className="mdl-hint">${about}</p>`}
       </div>
       <div className="mdl-job-body">
         ${!job.enabled && html`<p className="mdl-hint">${say('꺼 두었습니다.', 'Turned off.')}</p>`}
@@ -143,7 +150,8 @@ function pickedWords(stored: ModelSettings, { seat: kind, step }: ModelMediaSeat
     : say('지금은 대신 부르는 모델이 없습니다.', 'No other model is called instead right now.')
 }
 
-function SeatRow({ media, isFolded }: { readonly media: ModelMediaSeat; readonly isFolded: boolean }) {
+function SeatRow({ media, isFolded, isCalled }: { readonly media: ModelMediaSeat; readonly isFolded: boolean; readonly isCalled: boolean }) {
+  const row = useCalled(isCalled)
   const { seat: kind, step, answersNow } = media
   const { stored, mayChange, canChange } = useModels()
   /** The step as it was when the editor was opened, `was: null` for a seat that had none. */
@@ -157,7 +165,7 @@ function SeatRow({ media, isFolded }: { readonly media: ModelMediaSeat; readonly
   const close = () => setOpen(null)
   const toggle = seat === null ? undefined : () => setOpen(open === null ? { was: step ? draftOf(stored, step) : null } : null)
   return html`
-    <li className="mdl-job" data-testid="models-seat" data-undone=${isVacant(media) || undefined} hidden=${isFolded}>
+    <li ref=${row} tabIndex=${-1} className="mdl-job" data-testid="models-seat" data-undone=${isVacant(media) || undefined} hidden=${isFolded}>
       <div>
         <h3>${name}</h3>
         ${words.about && html`<p className="mdl-hint">${resolveCopy(words.about)}</p>`}
@@ -211,7 +219,7 @@ const wantsModel = (job: ModelJob): boolean =>
 /** A row of the list, and whether a person has something to do or to know there. */
 interface Row {
   readonly spot: Spot
-  /** What it is told by while it is folded away. The jobs of an Add-on share its name. */
+  /** What it is told by while it is folded away. What an Add-on says of its job tells more than the name does. */
   readonly name: string
   readonly asks: boolean
   readonly draw: (isFolded: boolean) => ReactNode
@@ -226,6 +234,8 @@ export function Jobs({ linked }: {
   const [all, setAll] = useState(false)
   /** The rows that asked for a person since the screen was opened. What was put right does not go away under their hands. */
   const [asked, setAsked] = useState<ReadonlySet<Spot>>(new Set())
+  /** The row whose name was pressed last. */
+  const [called, setCalled] = useState<Spot | null>(null)
   if (shown.jobs.length === 0 && shown.media.length === 0) return null
   const idle = stored.jobs.filter((job) => waitsForAnOrder(stored, job))
   const jobs = shown.jobs.filter((job) => !idle.some(({ name }) => name === job.name))
@@ -236,9 +246,9 @@ export function Jobs({ linked }: {
       const isLinked = job.name === linked
       return {
         spot,
-        name: addonOf(job.name) ?? resolveCopy(jobWords(job.name).name),
+        name: job.description ?? resolveCopy(jobWords(job.name).name),
         asks: isLinked || noteSpot === spot || wantsModel(job) || stored.jobs.some((entry) => entry.name === job.name && isUndone(entry)),
-        draw: (isFolded) => html`<${JobRow} key=${spot} job=${job} stuck=${stuck} isFolded=${isFolded} isLinked=${isLinked} />`,
+        draw: (isFolded) => html`<${JobRow} key=${spot} job=${job} stuck=${stuck} isFolded=${isFolded} isCalled=${isLinked || called === spot} />`,
       }
     }),
     ...shown.media.map((media): Row => {
@@ -248,7 +258,7 @@ export function Jobs({ linked }: {
         spot,
         name: resolveCopy(seatKindWords(media.seat).name),
         asks: stored.media.some((entry) => entry.seat === media.seat && (isAway(entry) || isUnfilled(stored, entry))) || (name !== null && noteSpot === `seat ${name}`),
-        draw: (isFolded) => html`<${SeatRow} key=${spot} media=${media} isFolded=${isFolded} />`,
+        draw: (isFolded) => html`<${SeatRow} key=${spot} media=${media} isFolded=${isFolded} isCalled=${called === spot} />`,
       }
     }),
   ]
@@ -257,6 +267,10 @@ export function Jobs({ linked }: {
   const isQuiet = ({ asks, spot }: Row) => !asks && !asked.has(spot)
   const quiet = rows.filter(isQuiet)
   const isAll = quiet.length === rows.length
+  const call = (spot: Spot) => {
+    setAsked(new Set([...asked, spot]))
+    setCalled(spot)
+  }
   return html`
     <section className="mdl-jobs" aria-labelledby="mdl-jobs-title">
       <header className="mdl-section-head">
@@ -269,13 +283,17 @@ export function Jobs({ linked }: {
       )}</p>`}
       <ul className="mdl-job-list" hidden=${!all && isAll}>${rows.map((row) => row.draw(!all && isQuiet(row)))}</ul>
       ${quiet.length > 0 && html`
-        <button type="button" className="mdl-fold" aria-expanded=${all ? 'true' : 'false'} onClick=${() => setAll(!all)}>
-          ${all
-            ? isAll ? say('작업 접기', 'Hide the jobs') : say('다른 작업 접기', 'Hide the other jobs')
-            : isAll ? say(`작업 ${quiet.length}개 보기`, `Show ${counted(quiet.length, 'job')}`)
-              : say(`다른 작업 ${quiet.length}개 보기`, `Show ${counted(quiet.length, 'other job')}`)}
-          ${!all && html`<span className="mdl-fold-names">${[...new Set(quiet.map(({ name }) => name))].join(', ')}</span>`}
-        </button>
+        <div className="mdl-folded">
+          ${!all && html`<ul className="mdl-toggles">${quiet.map(({ spot, name }) => html`
+            <li key=${spot}><button type="button" className="mdl-toggle" onClick=${() => call(spot)}>${name}</button></li>
+          `)}</ul>`}
+          <button type="button" className="mdl-fold" aria-expanded=${all ? 'true' : 'false'} onClick=${() => setAll(!all)}>
+            ${all
+              ? isAll ? say('작업 접기', 'Hide the jobs') : say('다른 작업 접기', 'Hide the other jobs')
+              : isAll ? say(`작업 ${quiet.length}개 모두 보기`, `Show ${counted(quiet.length, 'job')}`)
+                : say(`다른 작업 ${quiet.length}개 모두 보기`, `Show ${counted(quiet.length, 'other job')}`)}
+          </button>
+        </div>
       `}
     </section>
   `

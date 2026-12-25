@@ -1,6 +1,6 @@
 import { commitMutation, createOperationDescriptor } from 'relay-runtime'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import rosterQuery, { type KeepersApiRosterQuery } from '../__generated__/KeepersApiRosterQuery.graphql'
+import rosterQuery, { type KeeperRosterRelayQuery } from '../__generated__/KeeperRosterRelayQuery.graphql'
 import deleteMutation, { type WebPushDeviceDeleteMutation } from '../__generated__/WebPushDeviceDeleteMutation.graphql'
 import { resetAuthStateForTests } from './auth'
 import {
@@ -36,7 +36,7 @@ afterEach(() => {
 describe('Relay snapshot scope', () => {
   it.each([true, false])('shares ordinary reads only (noStore=%s)', async noStore => {
     const { fetchImpl, calls, release } = server()
-    const read = () => fetchRelaySnapshot<KeepersApiRosterQuery>(rosterQuery, small, { noStore, fetchImpl })
+    const read = () => fetchRelaySnapshot<KeeperRosterRelayQuery>(rosterQuery, small, { noStore, fetchImpl })
     const a = read()
     const b = read()
     release()
@@ -50,7 +50,7 @@ describe('Relay snapshot scope', () => {
       const { fetchImpl, calls, release } = server()
       const environment = getRelayEnvironment()
       const descriptor = createOperationDescriptor(rosterQuery, variables)
-      const read = fetchRelaySnapshot<KeepersApiRosterQuery>(rosterQuery, variables, {
+      const read = fetchRelaySnapshot<KeeperRosterRelayQuery>(rosterQuery, variables, {
         noStore: true, environment, fetchImpl,
       })
       release()
@@ -70,7 +70,7 @@ describe('Relay snapshot scope', () => {
       return Response.json({ data: { keepers: null } }, { headers: { ETag: tag } })
     })
     for (const noStore of [false, true, false]) {
-      const answer = await fetchRelaySnapshot<KeepersApiRosterQuery>(rosterQuery, small, { noStore, fetchImpl })
+      const answer = await fetchRelaySnapshot<KeeperRosterRelayQuery>(rosterQuery, small, { noStore, fetchImpl })
       expect(answer).toMatchObject({ ok: true, value: { keepers: null } })
     }
     expect(validators).toEqual([null, null, '"ordinary"'])
@@ -80,7 +80,7 @@ describe('Relay snapshot scope', () => {
     const { fetchImpl, release } = server()
     const controller = new AbortController()
     const read = (signal?: AbortSignal) =>
-      fetchRelaySnapshot<KeepersApiRosterQuery>(rosterQuery, small, { noStore: true, fetchImpl, signal })
+      fetchRelaySnapshot<KeeperRosterRelayQuery>(rosterQuery, small, { noStore: true, fetchImpl, signal })
     const canceled = read(controller.signal)
     const active = read()
     controller.abort()
@@ -94,8 +94,8 @@ describe('Relay snapshot scope', () => {
   it('does not join a stored query when a private reader is given the same environment', async () => {
     const { fetchImpl, calls, release } = server()
     const environment = getRelayEnvironment()
-    const shared = fetchRelayQuery<KeepersApiRosterQuery>(rosterQuery, small, { environment, fetchImpl })
-    const privateRead = fetchRelaySnapshot<KeepersApiRosterQuery>(rosterQuery, small, { environment, fetchImpl, noStore: true })
+    const shared = fetchRelayQuery<KeeperRosterRelayQuery>(rosterQuery, small, { environment, fetchImpl })
+    const privateRead = fetchRelaySnapshot<KeeperRosterRelayQuery>(rosterQuery, small, { environment, fetchImpl, noStore: true })
     release()
     expect((await Promise.all([shared, privateRead])).every(result => result.ok)).toBe(true)
     expect(calls()).toEqual([{ method: 'GET', cache: 'no-cache' }, { method: 'GET', cache: 'no-store' }])
@@ -103,8 +103,8 @@ describe('Relay snapshot scope', () => {
 
   it.each(['query', 'mutation'])('keeps an older read available only across a read-only POST (%s)', async kind => {
     const { fetchImpl, calls, release } = server(kind === 'mutation' ? { deleteWebPushSubscription: true } : undefined)
-    const snapshot = (variables: KeepersApiRosterQuery['variables']) =>
-      fetchRelaySnapshot<KeepersApiRosterQuery>(rosterQuery, variables, { fetchImpl })
+    const snapshot = (variables: KeeperRosterRelayQuery['variables']) =>
+      fetchRelaySnapshot<KeeperRosterRelayQuery>(rosterQuery, variables, { fetchImpl })
     const before = snapshot(small)
     if (kind === 'query') {
       expect((await snapshot(large)).ok).toBe(true)

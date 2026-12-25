@@ -140,7 +140,7 @@ related: []
   - 재생 뒤 보충(`operation_terminal_after_replay`, `:3589`)은 operation 기록이 `Failed` 이고 그 끝을 아직 보내지 않았을 때만 `RUN_ERROR` 를 만든다. seq 는 없고 timestamp 는 기록의 `completed_at` 이다.
   - heartbeat(`operation_heartbeat_decision`, `:3539`)는 stream 이 조용할 때 기록을 읽는다. 기록이 끝 상태면 끝 frame 없이 stream 을 닫는다.
 - 묶인 턴: `Keeper_chat_operation_batch.event_for_member` 가 member operation 마다 runId 를 바꿔 각자의 journal 에 쓴다. 지금도 run 은 operation 마다다.
-- TUI 와 Dashboard 의 journal 재구성은 `RUN_STARTED` 를 「턴이 시작됐다」로 읽는다. Dashboard 는 journal 을 다시 쌓을 때(`workspaces/keepers/keepers-api.ts` 의 `reconstructJournalReply`, `:1772`) 쌓은 text 를 비운다. TUI `fleet_store.ml` 의 `Chunk_run_started` 처리는 text·thinking·대기 도구를 비운다. Dashboard 대화 stream 의 `RUN_STARTED`(`:2357`)는 수락 응답으로 읽는다.
+- TUI 와 Dashboard 의 journal 재구성은 `RUN_STARTED` 를 「턴이 시작됐다」로 읽는다. Dashboard 는 journal 을 다시 쌓을 때(`workspaces/keepers/chat-reply-journal.ts` 의 `reconstructJournalReply`) 쌓은 text 를 비운다. TUI `fleet_store.ml` 의 `Chunk_run_started` 처리는 text·thinking·대기 도구를 비운다. Dashboard 대화 stream 의 `RUN_STARTED` 는 수락 응답으로 읽는다.
 
 ## 2. 제안
 
@@ -201,7 +201,7 @@ related: []
 - `Event_error` 는 run 의 끝이 아닐 수 있다. continuation 이 남은 operation 은 턴 outcome 을 보지 않고 `Operation_deferred` 로 `Queued` 에 돌아간다. 그 뒤의 display·transcript 실패도 `Event_error` 를 낸다(`operation_execution_of_outcome_with_ref` 주석). projection 은 journal 만의 함수라 그 이벤트가 마지막인지 모른다.
 - settle 이 쓰는 `Event_error`(`record_terminal_error`, `synthesize_wire_terminal_on_settle`)도 journal 에서는 같은 이벤트라 `masc.KEEPER_TURN_FAILED` 가 된다. run 의 실패 끝은 기록에서 따로 만든다(「run 의 끝」).
 - `next_sequence` 의 경계 조건, settle 보정, `content_generation` 의 원천은 바뀌지 않는다.
-- masc 클라이언트는 「대기」를 `RUN_STARTED` 로, 「실행 시작」을 `masc.KEEPER_TURN_STARTED` 로 구분한다. Dashboard 의 `run_started` 처리(`workspaces/keepers/keepers-api.ts:1772`)와 TUI 의 `Chunk_run_started` 처리를 턴 CUSTOM 으로 옮긴다.
+- masc 클라이언트는 「대기」를 `RUN_STARTED` 로, 「실행 시작」을 `masc.KEEPER_TURN_STARTED` 로 구분한다. Dashboard 의 `run_started` 처리(`workspaces/keepers/chat-reply-journal.ts`)와 TUI 의 `Chunk_run_started` 처리를 턴 CUSTOM 으로 옮긴다.
 - masc 클라이언트는 `masc.KEEPER_TURN_FINISHED`·`_FAILED` 로 run 을 닫지 않고, `_FAILED` 를 오류로 그리지 않는다. run 의 실패는 기록으로 만든 `RUN_ERROR` 하나로 그린다. 턴이 `Event_error` 를 낸 뒤 settle 이 `Event_error` 를 또 쓰면 `_FAILED` 가 두 번 오기 때문이다.
 - 묶인 턴(`masc.KEEPER_CHAT_BATCH_BOUND`)은 지금처럼 member operation 마다 run 이다.
 
@@ -283,7 +283,7 @@ related: []
   - 묶인 턴은 모델 호출 하나를 member 마다 보낸다. member 마다 runId 가 달라서 `toolCallId` 도 다르고, `providerToolCallId` 는 같다.
   - masc 클라이언트는 tool 행을 지금처럼 occurrence 로 고른다. 행이 가진 provider id 는 admission, 결과 준비, 기록 행과 맞대는 데 쓴다.
     - AG-UI `TOOL_CALL_*` frame 에서는 그 값을 `metadata.masc.providerToolCallId` 에서 읽는다. frame 의 `toolCallId` 는 읽지 않는다.
-    - Dashboard 에서 frame 을 받는 곳은 `workspaces/keepers/keepers-api.ts` 의 stream dispatcher(`createChatStreamFrameDispatcher`)의 `TOOL_CALL_START`·`ARGS`·`END` 갈래(`:2382-2397`) 하나다.
+    - Dashboard 에서 frame 을 받는 곳은 `workspaces/keepers/chat-stream-frames.ts` 의 stream dispatcher(`createChatStreamFrameDispatcher`)의 `TOOL_CALL_START`·`ARGS`·`END` 갈래 하나다.
     - 이 reader 는 `schemas/sse.ts` 의 `keeperChatEventFields`(`:109`)가 올린 모양을 읽는다. 올릴 때 `metadata.masc.providerToolCallId` 를 도메인 `toolCallId` 자리에 넣고, frame 의 `toolCallId` 는 버린다. 그래서 reader 와 `KeeperChatStreamEvent` 의 뜻은 그대로다.
     - Dashboard 에서 그 값을 맞대는 곳: dispatcher 의 admission(`:2445`)과 결과 준비(`:2454`) 갈래가 `keeper-chat-tab.ts` 의 `onToolAdmitted`(`:1427`)·`onToolResultReady`(`:1495`)를 부르고, 둘 다 `workspaces/keepers/chat-blocks.ts` 의 `findToolCallIndex`(`:584`)로 행을 고른다.
     - TUI 의 `resolve_tool_reference`(`lib/masc_tui/protocol/wire_fleet.ml:3332`)는 `TOOL_CALL_START` frame, CUSTOM value, snake_case chunk 를 같이 읽는다. frame 을 읽는 갈래를 나눠 `metadata.masc.providerToolCallId` 를 읽게 한다. value 와 chunk 는 지금처럼 `toolCallId` 를 읽는다.
@@ -326,7 +326,7 @@ related: []
 - journal 이벤트 하나가 frame 여럿이 된다. `REASONING_START`·`REASONING_MESSAGE_START`, 턴 끝·재시도 앞의 `_END` 가 그렇다. 응답의 첫 글 조각도 그렇다. 그 응답의 `TEXT_MESSAGE_START` 와 `TEXT_MESSAGE_CONTENT` 를 같이 낸다. projection(`Server_keeper_chat_agui_projection.project`)은 이벤트 하나에 frame 목록을 낸다.
   - route 는 operation 마다 같은 id `keeper-operation-message-<operation>` 로 journal 에 `Text_message_start` 를 쓴다(`server_routes_http_keeper_stream.ml:3350`). 이 이벤트는 frame 을 내지 않아서 continuation 턴들이 한 messageId 를 다시 쓰지 않는다.
 - frame 위치는 (journal seq, 순번)이다. 순번은 그 이벤트가 낸 frame 안에서 0 부터 센다. projection 은 journal 만의 함수라 live, 재생, observer 가 같은 위치를 낸다.
-- SSE `id:` 는 `<seq>:<순번>` 이다. TUI `cmd_executor.ml` 은 두 부분을 음이 아닌 십진 정수로 엄격하게 디코드한다. Dashboard 의 대화 stream(`keepers-api.ts`)은 `id:` 를 읽지 않고 `since_seq` 로 다시 붙지 않는다. 1.0 클라이언트는 이 필드를 무시한다. observer 는 정수 `seq` 와 `frame_index` 를 함께 보내고, 위치 없는 frame 은 둘 다 생략한다.
+- SSE `id:` 는 `<seq>:<순번>` 이다. TUI `cmd_executor.ml` 은 두 부분을 음이 아닌 십진 정수로 엄격하게 디코드한다. Dashboard 의 대화 stream(`chat-stream.ts`)은 `id:` 를 읽지 않고 `since_seq` 로 다시 붙지 않는다. 1.0 클라이언트는 이 필드를 무시한다. observer 는 정수 `seq` 와 `frame_index` 를 함께 보내고, 위치 없는 frame 은 둘 다 생략한다.
 - 이어 받기: `since_seq` 는 그대로 정수 seq 다. 재생은 그 seq 의 이벤트부터(포함) 보내고, 소비자가 위치로 거른다. 묶음 중간에서 끊긴 클라이언트도 나머지 frame 을 받는다. 포함 규칙은 chat SSE 재생에만 해당한다. journal 조회와 Dashboard·TUI 의 journal 커서, `seq_is_after` 는 기존 배타 규칙을 유지한다.
   - 재생은 열린 item 을 알아야 하므로 journal 을 처음부터 projection 하고, 앞의 frame 은 보내지 않는다.
 - 소비자 중복 제거는 이미 (seq, 순번)으로 거른다. Dashboard observer 의 `recordObserverPosition`(`keeper-chat-tab.ts:405`, 키는 `lib/keeper-chat-frame-position.ts:42`)과 TUI `fleet_store.ml` 의 `seen_positions`(`:97`)다.
@@ -337,7 +337,7 @@ related: []
 #### observer 길
 
 - `Keeper_chat_broadcast.operation_event` 는 operation 의 frame 을 `keeper_chat_operation_event` 로 runtime observer 에게 보낸다. 다른 곳에서 시작한 operation 을 보는 길이다.
-- 읽는 곳: Dashboard `workspaces/keepers/keeper-chat-tab.ts` 와 `workspaces/keepers/keepers-api.ts` 의 `createChatStreamFrameDispatcher`(`:2331`), TUI `lib/masc_tui/protocol/wire_observer.ml:439`.
+- 읽는 곳: Dashboard `workspaces/keepers/keeper-chat-tab.ts` 와 `workspaces/keepers/chat-stream-frames.ts` 의 `createChatStreamFrameDispatcher`, TUI `lib/masc_tui/protocol/wire_observer.ml:439`.
 - frame 은 `chat/stream` 과 같은 projection 과 같은 위치를 쓴다. 끝도 같은 두 곳(settle hook, 큐 취소 길)에서 받는다(「run 의 끝」).
 - observer 가 연결이 끊겨 끝을 놓치면 operation 기록을 다시 읽어 정리해야 한다. Dashboard·TUI 가 지금 그 길을 갖는지는 층 2-b 에서 확인하고, 없으면 더한다.
 
@@ -351,7 +351,7 @@ related: []
 
 - 옛 모양 reader 는 두지 않는다(hard cut). 아래는 CUSTOM 이름, `RUN_STARTED`, `timestamp` 를 읽는 곳을 `rg` 로 모은 목록이다. 시험 파일은 뺐다.
 - 서버: `lib/ag_ui/ag_ui.ml`·`.mli`, `lib/server/server_keeper_chat_agui_projection.ml`, `lib/server/server_routes_http_keeper_stream.ml`, `lib/server/server_keeper_chat_replay.ml`, `lib/server/server_sse_response.ml`, `lib/server/server_mcp_transport_http_agui.ml`, `lib/keeper/keeper_chat_broadcast.ml`, `lib/keeper/keeper_chat_events.mli`, `lib/keeper/keeper_chat_types.ml`, `lib/keeper_chat_operations/keeper_chat_operation.mli`.
-- Dashboard(`dashboard/src/`): `api/attachments.ts`, `lib/keeper-chat-stream-contract.ts`, `schemas/sse.ts`(`:890` 수락 모양 검사, `:952` timestamp 검사), `workspaces/keepers/keeper-chat-tab.ts`, `workspaces/keepers/keepers-api.ts`.
+- Dashboard(`dashboard/src/`): `api/attachments.ts`, `lib/keeper-chat-stream-contract.ts`, `schemas/sse.ts`(`:890` 수락 모양 검사, `:952` timestamp 검사), `workspaces/keepers/keeper-chat-tab.ts`, `workspaces/keepers/chat-stream-frames.ts`.
 - TUI: `lib/masc_tui/app/cmd_executor.ml`(SSE 위치 디코드), `lib/masc_tui/protocol/wire_fleet.ml`·`.mli`, `lib/masc_tui/protocol/wire_observer.ml`, `lib/masc_tui/screens_ops/keeper_dive.ml`, `lib/masc_tui/store/fleet_store.ml`·`.mli`.
 - 스크립트: `scripts/keeper-first-turn-smoke.py:214-229`.
   - 지금은 수락 → `RUN_STARTED` → `KEEPER_REPLY_DETAILS` → `RUN_FINISHED` 순서를 단언한다.

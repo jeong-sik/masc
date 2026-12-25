@@ -6,7 +6,7 @@ import {
   providerRetryLabel,
   runtimeAttemptLabel,
 } from './chat-stream-notices'
-import { dispatchContractNotice, type StreamKeeperChatCallbacks } from './keepers-api'
+import { dispatchContractNotice, type StreamKeeperChatCallbacks } from './chat-stream-frames'
 
 const custom = (name: string, value: unknown) => ({
   type: 'CUSTOM', timestamp: 1, name, value, metadata: { masc: { threadId: 'keeper:wkbl-growth' } },

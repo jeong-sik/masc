@@ -22,7 +22,8 @@ import { canAccessKeeperPrivateContent, isOperatorKeeper, isSignedInAccountMembe
 import { identityConnectionsFailure, loadKeeperIdentityConnections, readKeeperIdentityConnections } from './keeper-identity-connections'
 import { nextAccount } from './keeper-model-words'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
-import { fetchKeeperToolCallsApi, type KeeperListing } from './keepers-api'
+import type { KeeperListing } from './keeper-roster-read'
+import { fetchKeeperToolCallsApi } from './keeper-turn-evidence-api'
 import type { KeeperRosterItem } from './types'
 import { ConnectorOAuthSummary } from '../settings/connector-oauth-summary'
 

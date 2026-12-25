@@ -8,8 +8,8 @@ import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { keeperBarSlot, screenShortSide, viewportHeight, viewportWidth } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { KeeperHeader } from './keeper-header'
-import { mapRelayKeeperRosterPage } from './keepers-api'
-import rosterQuery, { type KeepersApiRosterQuery } from '../../__generated__/KeepersApiRosterQuery.graphql'
+import { mapRelayKeeperRosterPage } from './keeper-roster-relay'
+import rosterQuery, { type KeeperRosterRelayQuery } from '../../__generated__/KeeperRosterRelayQuery.graphql'
 import { fetchRelayQuery, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { makeKeepersRosterGqlEnvelope } from '../../test-support/keepers-graphql'
 import { keeperRosterRows } from '../../test-support/keeper-rows'
@@ -106,7 +106,7 @@ describe('the waiting rows of the Keeper header', () => {
     }
     const body = makeKeepersRosterGqlEnvelope({ keepers: [observation] })
     try {
-      const result = await fetchRelayQuery<KeepersApiRosterQuery>(rosterQuery, {}, {
+      const result = await fetchRelayQuery<KeeperRosterRelayQuery>(rosterQuery, {}, {
         fetchImpl: async () => new Response(JSON.stringify(body), {
           headers: { 'Content-Type': 'application/json' },
         }),

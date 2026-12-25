@@ -18,7 +18,7 @@ import { KeeperChatApprovals, type KeeperChatApprovalsHandle } from './keeper-ch
 import type { KeeperChatDraft } from './keeper-chat-draft'
 import { TurnProgressLine } from './keeper-chat-live-turn'
 import type { SendIntent } from './keeper-chat-send'
-import { formatContextDetail, observeRosterContextPct } from './keepers-api'
+import { formatContextDetail, observeRosterContextPct } from './keeper-roster-view'
 import type { KeeperRosterItem } from './types'
 
 const RING_RADIUS = 8.5

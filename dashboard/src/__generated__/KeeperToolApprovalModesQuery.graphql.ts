@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<1eed72d6414c08d45a31441f64591f13>>
- * @relayHash 14c61708cf80af85a5b26c41e8630eab
+ * @generated SignedSource<<f5b039cd19c4ff4c818c34f76f2203bd>>
+ * @relayHash 628982745dbdd2ea90df2489d830256b
  * @lightSyntaxTransform
  */
 
@@ -8,12 +8,12 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID d6a45d092efc244b8f218795c3c959009670bed3c50e4f2e209e6dbdf0c83025
+// @relayRequestID d9b52f0a50ebea2ca367c3ece16c444b62ab98d959f612798be84a9c7c157d6f
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperToolApprovalMode = "AUTO" | "YOLO" | "%future added value";
-export type KeepersApiToolApprovalModesQuery$variables = Record<PropertyKey, never>;
-export type KeepersApiToolApprovalModesQuery$data = {
+export type KeeperToolApprovalModesQuery$variables = Record<PropertyKey, never>;
+export type KeeperToolApprovalModesQuery$data = {
   readonly keeperToolApprovalModes: {
     readonly defaultMode: KeeperToolApprovalMode;
     readonly overrides: ReadonlyArray<{
@@ -23,9 +23,9 @@ export type KeepersApiToolApprovalModesQuery$data = {
     readonly restoreError: string | null | undefined;
   };
 };
-export type KeepersApiToolApprovalModesQuery = {
-  response: KeepersApiToolApprovalModesQuery$data;
-  variables: KeepersApiToolApprovalModesQuery$variables;
+export type KeeperToolApprovalModesQuery = {
+  response: KeeperToolApprovalModesQuery$data;
+  variables: KeeperToolApprovalModesQuery$variables;
 };
 
 const node: ConcreteRequest = (function(){
@@ -86,7 +86,7 @@ return {
     "argumentDefinitions": [],
     "kind": "Fragment",
     "metadata": null,
-    "name": "KeepersApiToolApprovalModesQuery",
+    "name": "KeeperToolApprovalModesQuery",
     "selections": (v0/*:: as any*/),
     "type": "Query",
     "abstractKey": null
@@ -95,20 +95,20 @@ return {
   "operation": {
     "argumentDefinitions": [],
     "kind": "Operation",
-    "name": "KeepersApiToolApprovalModesQuery",
+    "name": "KeeperToolApprovalModesQuery",
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "14c61708cf80af85a5b26c41e8630eab",
-    "id": "d6a45d092efc244b8f218795c3c959009670bed3c50e4f2e209e6dbdf0c83025",
+    "cacheID": "628982745dbdd2ea90df2489d830256b",
+    "id": "d9b52f0a50ebea2ca367c3ece16c444b62ab98d959f612798be84a9c7c157d6f",
     "metadata": {},
-    "name": "KeepersApiToolApprovalModesQuery",
+    "name": "KeeperToolApprovalModesQuery",
     "operationKind": "query",
-    "text": "query KeepersApiToolApprovalModesQuery {\n  keeperToolApprovalModes {\n    defaultMode\n    overrides {\n      keeper\n      mode\n    }\n    restoreError\n  }\n}\n"
+    "text": "query KeeperToolApprovalModesQuery {\n  keeperToolApprovalModes {\n    defaultMode\n    overrides {\n      keeper\n      mode\n    }\n    restoreError\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "8c6886b1cdbcefe952d62d4a904f44ce";
+(node as any).hash = "a94c0041591062b6b460d3f831b39c14";
 
 export default node;

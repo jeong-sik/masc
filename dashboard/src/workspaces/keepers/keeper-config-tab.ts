@@ -62,9 +62,7 @@ import { KeeperWebhooksCard } from './keeper-webhooks-card'
 import { GoogleDriveQuotaLines } from './google-drive-quota'
 import { AddIdentityAccount, IdentityAccountChips, RevokeChoice, accountChoicesOf, readiedAccountsOf } from './keeper-identity-accounts'
 import { SharedLogins, canShareOwnLogin, sharedLoginUsedBy } from './keeper-shared-logins'
-import {
-  fetchKeeperOAuthAttachedToolsApi,
-} from './keepers-api'
+import { fetchKeeperOAuthAttachedToolsApi } from './keeper-attached-tools-api'
 import type {
   KeeperAttachedProvider,
   KeeperOwnership,

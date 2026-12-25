@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { authSession, canAccessAdmin } from '../../core/auth'
 import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
 import type { ChatScope } from './keeper-chat-scope'
-import { fetchKeeperToolResultApi } from './keepers-api'
+import { fetchKeeperToolResultApi } from './keeper-tool-result-read'
 import {
   TOOL_RESULT_PAGE_BYTES,
   applyToolResultError,

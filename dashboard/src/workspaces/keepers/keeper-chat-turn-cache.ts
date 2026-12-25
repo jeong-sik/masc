@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { TurnRecordsResponse } from '../../api/dashboard-turn-records'
 import { subscribeObserverResync } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
-import { fetchKeeperTurnRecordsApi } from './keepers-api'
+import { fetchKeeperTurnRecordsApi } from './keeper-turn-evidence-api'
 import { indexTurnCacheHitsByRef, keeperTurnRecordsCacheKey, type TurnCacheHitMetric } from './turn-cache-hit'
 import type { ChatTranscriptEntry } from './types'
 

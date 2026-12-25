@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<3e48dec83c05e66c0ff38856aaf09942>>
- * @relayHash 0b3167677433a6c027b80e4f4caf02a9
+ * @generated SignedSource<<158e7fdd679a7652691f0207a867f4b6>>
+ * @relayHash 47fb7a614ce84ea3d596c4c8041637f6
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 8ad543902fa1e5d7808d8952787634c0762bc6423cb7d09a15f3e57fcfdb3077
+// @relayRequestID 8ce8322de96085421f5107c19806427e6dc5a3d8ec90faf0169e000057cb62ec
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperTurnActivity = "AWAITING_RESPONSE" | "FAILED" | "PREPARING" | "RECEIVING_RESPONSE" | "TOOL_OBSERVED" | "%future added value";
@@ -18,8 +18,8 @@ export type KeeperTurnPreparationState = "ACTIVE" | "CANCELLED" | "PREPARED" | "
 export type KeeperTurnResponseChannel = "NO_CONTENT" | "PREFILL" | "TEXT" | "THINKING" | "%future added value";
 export type KeeperTurnToolStage = "EXECUTING" | "REQUESTED" | "%future added value";
 export type KeeperTurnWaitingState = "BUSY" | "DEFERRED" | "IDLE" | "WAITING" | "%future added value";
-export type KeepersApiTurnsQuery$variables = Record<PropertyKey, never>;
-export type KeepersApiTurnsQuery$data = {
+export type KeeperTurnsRelayQuery$variables = Record<PropertyKey, never>;
+export type KeeperTurnsRelayQuery$data = {
   readonly keeperTurns: {
     readonly keepers: ReadonlyArray<{
       readonly __typename: "KeeperTurnReady";
@@ -130,9 +130,9 @@ export type KeepersApiTurnsQuery$data = {
     }>;
   };
 };
-export type KeepersApiTurnsQuery = {
-  response: KeepersApiTurnsQuery$data;
-  variables: KeepersApiTurnsQuery$variables;
+export type KeeperTurnsRelayQuery = {
+  response: KeeperTurnsRelayQuery$data;
+  variables: KeeperTurnsRelayQuery$variables;
 };
 
 const node: ConcreteRequest = (function(){
@@ -638,7 +638,7 @@ return {
     "argumentDefinitions": [],
     "kind": "Fragment",
     "metadata": null,
-    "name": "KeepersApiTurnsQuery",
+    "name": "KeeperTurnsRelayQuery",
     "selections": (v10/*:: as any*/),
     "type": "Query",
     "abstractKey": null
@@ -647,20 +647,20 @@ return {
   "operation": {
     "argumentDefinitions": [],
     "kind": "Operation",
-    "name": "KeepersApiTurnsQuery",
+    "name": "KeeperTurnsRelayQuery",
     "selections": (v10/*:: as any*/)
   },
   "params": {
-    "cacheID": "0b3167677433a6c027b80e4f4caf02a9",
-    "id": "8ad543902fa1e5d7808d8952787634c0762bc6423cb7d09a15f3e57fcfdb3077",
+    "cacheID": "47fb7a614ce84ea3d596c4c8041637f6",
+    "id": "8ce8322de96085421f5107c19806427e6dc5a3d8ec90faf0169e000057cb62ec",
     "metadata": {},
-    "name": "KeepersApiTurnsQuery",
+    "name": "KeeperTurnsRelayQuery",
     "operationKind": "query",
-    "text": "query KeepersApiTurnsQuery {\n  keeperTurns {\n    observerInstanceId\n    waitingErrors {\n      source\n      waitingOn\n      what\n      wakeProducer\n      nextAction\n    }\n    keepers {\n      __typename\n      ... on KeeperTurnReady {\n        keeperName\n        chatControlToken\n        turn {\n          lane\n          turnRef\n          startedAtUnix\n          interruptToken\n          ownerKey\n          previewObservedThrough\n          preview {\n            statusText\n            runtimeId\n            activity\n            openActivities {\n              __typename\n              ... on KeeperTurnOpenResponse {\n                channel\n                prefill {\n                  processedTokens\n                  totalTokens\n                }\n                startedAtUnix\n                sinceUnix\n              }\n              ... on KeeperTurnOpenTool {\n                toolUseId\n                name\n                stage\n                startedAtUnix\n                sinceUnix\n                cohort {\n                  batchIndex\n                  batchSize\n                  concurrent\n                }\n                reach\n              }\n            }\n            textTail\n            lastTool\n            lastFailure\n            updatedAtUnix\n            revision\n            preparation {\n              phase\n              startedAtUnix\n              state\n            }\n            workContext {\n              taskId\n              startReasons\n            }\n          }\n        }\n        waiting {\n          state\n          waitingCount\n          stateHoldingCount\n          sources {\n            source\n            count\n          }\n          dueAt\n          waitingHeads {\n            source\n            what\n            dueAt\n            nextAction\n          }\n        }\n      }\n      ... on KeeperTurnUnavailable {\n        keeperName\n        detail\n        waiting {\n          state\n          waitingCount\n          stateHoldingCount\n          sources {\n            source\n            count\n          }\n          dueAt\n          waitingHeads {\n            source\n            what\n            dueAt\n            nextAction\n          }\n        }\n      }\n    }\n  }\n}\n"
+    "text": "query KeeperTurnsRelayQuery {\n  keeperTurns {\n    observerInstanceId\n    waitingErrors {\n      source\n      waitingOn\n      what\n      wakeProducer\n      nextAction\n    }\n    keepers {\n      __typename\n      ... on KeeperTurnReady {\n        keeperName\n        chatControlToken\n        turn {\n          lane\n          turnRef\n          startedAtUnix\n          interruptToken\n          ownerKey\n          previewObservedThrough\n          preview {\n            statusText\n            runtimeId\n            activity\n            openActivities {\n              __typename\n              ... on KeeperTurnOpenResponse {\n                channel\n                prefill {\n                  processedTokens\n                  totalTokens\n                }\n                startedAtUnix\n                sinceUnix\n              }\n              ... on KeeperTurnOpenTool {\n                toolUseId\n                name\n                stage\n                startedAtUnix\n                sinceUnix\n                cohort {\n                  batchIndex\n                  batchSize\n                  concurrent\n                }\n                reach\n              }\n            }\n            textTail\n            lastTool\n            lastFailure\n            updatedAtUnix\n            revision\n            preparation {\n              phase\n              startedAtUnix\n              state\n            }\n            workContext {\n              taskId\n              startReasons\n            }\n          }\n        }\n        waiting {\n          state\n          waitingCount\n          stateHoldingCount\n          sources {\n            source\n            count\n          }\n          dueAt\n          waitingHeads {\n            source\n            what\n            dueAt\n            nextAction\n          }\n        }\n      }\n      ... on KeeperTurnUnavailable {\n        keeperName\n        detail\n        waiting {\n          state\n          waitingCount\n          stateHoldingCount\n          sources {\n            source\n            count\n          }\n          dueAt\n          waitingHeads {\n            source\n            what\n            dueAt\n            nextAction\n          }\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "6219ee0d7accfcb45d1b6a5876e6ae35";
+(node as any).hash = "1ecb9810aa9fd1186f925b886a5fd407";
 
 export default node;

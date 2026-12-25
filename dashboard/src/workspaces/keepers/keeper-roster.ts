@@ -41,7 +41,7 @@ import {
   isKeeperPathResting,
   needsRosterAttention,
   observeRosterContextPct,
-} from './keepers-api'
+} from './keeper-roster-view'
 import { KEEPER_RETRYING_LABEL, keeperOperatorAction } from '../../api/keeper-diagnostics'
 import { withObservedTurn, type FleetTurnPreviews } from './fleet-turn-previews'
 import { TURN_RUNNING_PHRASE, turnDoing, turnDoingBrief } from './turn-doing'

@@ -41,20 +41,24 @@ import {
 } from './keeper-access'
 import {
   bootKeeperAction,
-  contextPillTone,
   deleteKeeperAction,
-  followKeeperToolApprovalModes,
-  formatContextDetail,
   interruptKeeperTurnAction,
-  isKeeperPathResting,
-  loadKeeperToolApprovalModes,
-  needsRosterAttention,
-  observeRosterContextPct,
   pauseKeeperAction,
   resumeKeeperAction,
   shutdownKeeperAction,
+} from './keeper-lifecycle-api'
+import {
+  contextPillTone,
+  formatContextDetail,
+  isKeeperPathResting,
+  needsRosterAttention,
+  observeRosterContextPct,
+} from './keeper-roster-view'
+import {
+  followKeeperToolApprovalModes,
+  loadKeeperToolApprovalModes,
   TOOL_APPROVAL_MODES_KEY,
-} from './keepers-api'
+} from './keeper-tool-approval-modes'
 import { KEEPER_ACTION } from './keeper-action-words'
 import { KEEPER_RETRYING_LABEL } from '../../api/keeper-diagnostics'
 import { keeperPath, keeperToolsPath } from '../../routes/paths'

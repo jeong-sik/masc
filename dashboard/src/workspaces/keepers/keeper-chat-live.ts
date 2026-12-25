@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { currentSessionEpoch, sessionEpoch } from '../../core/auth'
+import { accessLost, isMoot } from '../../core/transport'
 import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import type { AssistantStreamHost } from './chat-assistant-stream'
 import { createObserverFollower } from './chat-observer-follower'
@@ -19,7 +20,8 @@ import type { ChatMessages } from './keeper-chat-messages'
 import type { ChatQueue } from './keeper-chat-queue'
 import type { ChatScope } from './keeper-chat-scope'
 import type { ChatSend } from './keeper-chat-send'
-import { fetchKeeperWaitingInventoryApi, parseKeeperLiveObserverEvent } from './keepers-api'
+import { parseKeeperLiveObserverEvent } from './keeper-observer-events'
+import { fetchKeeperWaitingInventoryApi } from './keeper-waiting-inventory-api'
 import type { KeeperOwnership, KeeperWaitingInventoryData } from './types'
 
 /** Asks for reads from anywhere in the chat. It does nothing while no Keeper is followed. */
@@ -40,6 +42,16 @@ export function useChatRefresh(): ChatRefresh {
   }
 }
 
+/** What the Keeper waits for, as it was last read. */
+export interface WaitingRead {
+  /** The last list that could be read. It stays when a later read fails. */
+  readonly inventory: KeeperWaitingInventoryData | null
+  /** Why the latest read failed. */
+  readonly problem: string | null
+}
+
+const NOT_READ: WaitingRead = { inventory: null, problem: null }
+
 /**
  * Keeps the chat of one Keeper current: reads what it shows, and reads again
  * or draws along when the observer reports a change. Answers what the Keeper
@@ -58,7 +70,7 @@ export function useChatLive(keeperName: string, ownership: KeeperOwnership | und
   readonly follow: ChatRefresh['follow']
   readonly report: (problem: string | null) => void
   readonly rereadAutonomous: () => void
-}): KeeperWaitingInventoryData | null {
+}): WaitingRead {
   const { scope, operations, streamHost, report, rereadAutonomous, follow } = chat
   const { write, edit, drawn, updateEntry } = chat.messages
   const { loadLatest, dropEarlierRead, clearCursor, markLoading } = chat.history
@@ -66,8 +78,8 @@ export function useChatLive(keeperName: string, ownership: KeeperOwnership | und
   const { receivePreview, invalidate: invalidateTurn, reset: resetTurn } = chat.liveTurn
   const { abandon: abandonSend } = chat.send
   const { abort: abortBtw, reset: resetBtw } = chat.btw
-  const [waiting, setWaiting] = useState<KeeperWaitingInventoryData | null>(null)
-  useEffect(() => setWaiting(null), [keeperName])
+  const [waiting, setWaiting] = useState<WaitingRead>(NOT_READ)
+  useEffect(() => setWaiting(NOT_READ), [keeperName])
 
   useEffect(() => {
     let stopped = false
@@ -84,7 +96,14 @@ export function useChatLive(keeperName: string, ownership: KeeperOwnership | und
     }
     const readWaiting = async (run: ChatReadRun) => {
       const result = await fetchKeeperWaitingInventoryApi(keeperName, run.signal)
-      if (run.isCurrent() && result.ok) setWaiting(result.value)
+      if (!run.isCurrent()) return
+      if (result.ok) {
+        setWaiting({ inventory: result.value, problem: null })
+        return
+      }
+      const { error } = result
+      if (isMoot(error)) return
+      setWaiting(({ inventory }) => ({ inventory: accessLost(error) ? null : inventory, problem: error.message }))
     }
 
     const reads = createChatReads({
@@ -162,7 +181,7 @@ export function useChatLive(keeperName: string, ownership: KeeperOwnership | und
       write(keeperName, () => [])
       resetQueue()
       clearCursor()
-      setWaiting(null)
+      setWaiting(NOT_READ)
       resetTurn()
       report(null)
       markLoading()

@@ -13,7 +13,7 @@
 
 import { authSession, canAccessMemberWorkspace } from '../../core/auth'
 import { timeWindow } from '../../core/time-window'
-import { loadKeeperRoster } from '../keepers/keepers-api'
+import { loadKeeperRoster } from '../keepers/keeper-roster-read'
 import { loadPulseBundle } from './pulse-data'
 import { refreshTaskLoop } from './pulse-task-loop-reads'
 

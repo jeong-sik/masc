@@ -8,7 +8,10 @@ import { html } from '../../lib/html'
 import { accountNameProblem, DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import { connectorTimelinePath, keeperToolsPath } from '../../routes/paths'
 import type { IdentityConnection, KeeperIdentityConnections } from '../keepers/keeper-identity-connections'
-import { fetchKeeperOAuthAttachedToolsApi, type KeeperAttachedToolsSnapshot } from '../keepers/keepers-api'
+import {
+  fetchKeeperOAuthAttachedToolsApi,
+  type KeeperAttachedToolsSnapshot,
+} from '../keepers/keeper-attached-tools-api'
 import type { KeeperAttachedAccount } from '../keepers/types'
 import { ActivityTime } from './connector-activity'
 import { AccountCheck } from './connector-catalog-check'

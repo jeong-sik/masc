@@ -263,7 +263,7 @@ val decode : string -> node_ref option
 | 2단계: `Keeper implements Node` | 다르게 함. 행 자체가 `union KeeperRosterRow`(Ready, Declared, Unreadable)이고 id 가 없다. 입구는 `keepers(fresh, limit, name, offset): KeeperRosterPage!` 다 | `schema.graphql:3814-3893,6534` |
 | `chat_control_token` 은 옮기지 않음 | 반대로 함. `KeeperTurnReady.chatControlToken: String!` | `schema.graphql:4213`, `lib/graphql_keepers.ml:1072-1075` |
 | 3단계: 간선 | 0개 | |
-| 4단계: Dashboard | 일부만. Relay query 를 쓰지만 `fetchRelayQuery` 로 받아 손 디코더로 옮긴다. 목록과 턴을 맞추는 코드가 남았다 | `dashboard/src/workspaces/keepers/keepers-api.ts` |
+| 4단계: Dashboard | 일부만. Relay query 를 쓰지만 `fetchRelayQuery` 로 받아 손 디코더로 옮긴다. 목록과 턴을 맞추는 코드가 남았다 | `dashboard/src/workspaces/keepers/keeper-roster-read.ts` |
 | 5단계: TUI | 다르게 함. ATD 로 만든 GraphQL query 로 읽는다 | `lib/masc_tui/protocol/wire_fleet.ml` |
 | 6단계: REST 지우기 | 안 됨. Linux 앱이 REST 를 읽는다 | `apps/linux/net/server_reads.ml:15` |
 

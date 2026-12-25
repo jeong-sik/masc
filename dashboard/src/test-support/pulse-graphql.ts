@@ -47,9 +47,9 @@ export function quietPulseResponse(input: RequestInfo | URL, init?: RequestInit)
   const operation = graphqlOperation(input, init)
   switch (operation) {
     case 'PulseDataKeepersQuery':
-    case 'KeepersApiRosterQuery':
+    case 'KeeperRosterRelayQuery':
       return Response.json(makeKeepersRosterGqlEnvelope({ keepers: [] }))
-    case 'KeepersApiTurnsQuery':
+    case 'KeeperTurnsRelayQuery':
       return Response.json(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
     case RUNTIME_ACCOUNTS_GQL_OP:
       return Response.json(runtimeAccountsGqlBody([]))

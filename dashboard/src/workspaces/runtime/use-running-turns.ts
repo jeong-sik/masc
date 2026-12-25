@@ -21,12 +21,8 @@ import {
 } from '../../core'
 import { keeperRosterSources } from '../../core/observer'
 import { NO_FLEET_TURN_PREVIEWS, retainFleetTurnPreview, type FleetTurnPreviews } from '../keepers/fleet-turn-previews'
-import {
-  loadKeeperRoster,
-  loadKeeperRosterSource,
-  parseKeeperTurnPreviewEvent,
-  readKeeperRosterSources,
-} from '../keepers/keepers-api'
+import { parseKeeperTurnPreviewEvent } from '../keepers/keeper-observer-events'
+import { loadKeeperRoster, loadKeeperRosterSource, readKeeperRosterSources } from '../keepers/keeper-roster-read'
 import type { KeeperTurnRead } from './running-turns-view'
 
 export interface RunningTurnsRead {

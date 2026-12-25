@@ -2,7 +2,7 @@ import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { keeperOwnershipKey } from './keeper-access'
-import type { KeeperListing } from './keepers-api'
+import type { KeeperListing } from './keeper-roster-read'
 import type { KeeperRosterItem } from './types'
 import { decodeFailed } from '../../core/transport'
 

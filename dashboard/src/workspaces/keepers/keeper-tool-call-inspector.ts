@@ -20,7 +20,8 @@ import { CallInput, callInputFields } from './connector-call-input'
 import type { ReadTimelinePage } from './connector-timeline-read'
 import { connectorPresentation } from './connector-recorded'
 import { connectorTemplate } from './connector-results'
-import { fetchKeeperToolResultApi, recordedToolOutcomeTone } from './keepers-api'
+import { recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
+import { fetchKeeperToolResultApi } from './keeper-tool-result-read'
 import {
   TOOL_RESULT_MAX_PAGES_PER_BURST,
   TOOL_RESULT_PAGE_BYTES,

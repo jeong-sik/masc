@@ -27,7 +27,7 @@ import { KeeperMemoryPostcards } from './keeper-memory-postcards'
 import { FactDigest, FactSeen } from './keeper-memory-fact-cells'
 import { fetchKeeperPersonalMemoryApi, personalMemoryIdPattern, type PersonalMemoryFact } from './keeper-personal-memory-api'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
-import { postKeeperMemoryRetractions } from './keepers-api'
+import { postKeeperMemoryRetractions } from './keeper-memory-actions-api'
 
 interface RetractionIdentity {
   readonly id: string

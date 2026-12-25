@@ -26,16 +26,13 @@ import {
   summarizeToolHistogram,
   upsertStreamToolCall,
 } from './chat-blocks'
-import {
-  createChatStreamFrameDispatcher,
-  decodeHistoryRow,
-  fetchKeeperChatHistoryPageApi,
-  fetchKeeperToolResultApi,
-  fetchKeeperWaitingInventoryApi,
-  parseKeeperLiveObserverEvent,
-  streamKeeperChat,
-} from './keepers-api'
 import { createAssistantStream } from './chat-assistant-stream'
+import { decodeHistoryRow, fetchKeeperChatHistoryPageApi } from './chat-history-api'
+import { streamKeeperChat } from './chat-stream'
+import { createChatStreamFrameDispatcher } from './chat-stream-frames'
+import { parseKeeperLiveObserverEvent } from './keeper-observer-events'
+import { fetchKeeperToolResultApi } from './keeper-tool-result-read'
+import { fetchKeeperWaitingInventoryApi } from './keeper-waiting-inventory-api'
 import { screenShortSide, viewportHeight, viewportWidth } from '../../shell/shell-state'
 import { KeeperChatTab } from './keeper-chat-tab'
 import { previewForObservedTurn, retainTurnPreview, type ReceivedTurnPreview } from './chat-turn-progress'
@@ -1491,7 +1488,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     const waitRes = await fetchKeeperWaitingInventoryApi('code-reviewer-sister')
     expect(waitRes.ok).toBe(true)
     if (waitRes.ok) {
-      expect(waitRes.value?.rows).toHaveLength(1)
+      expect(waitRes.value.rows).toHaveLength(1)
     }
 
     const onSelectKeeper = vi.fn()

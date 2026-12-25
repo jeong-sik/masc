@@ -100,7 +100,7 @@ related: []
     - 첨부 meta: `Attachment_store.meta_to_wire_json`(`lib/attachment_store/attachment_store.ml:866`)
     - Keeper 목록 행: `lib/keeper/keeper_tool_surface_ops.ml:431`
   - `chat/stream` 요청 본문은 손으로 쓴 parser 가 읽는다(`server_routes_http_keeper_stream.ml:324`).
-- Dashboard: `dashboard/src/workspaces/keepers/keepers-api.ts`, `dashboard/src/api/schemas/keeper-chat-history.ts`(손으로 쓴 valibot).
+- Dashboard: `dashboard/src/workspaces/keepers/chat-history-api.ts`, `dashboard/src/api/schemas/keeper-chat-history.ts`(손으로 쓴 valibot).
 - TUI: `lib/masc_tui/protocol/wire_fleet.ml:2747`(요청), `:3314`(기록 쪽), `:3651`(CUSTOM), `:4030`(스트림 조각). 손으로 쓴 decoder 다.
 - `/api/v1/openapi.json`(`lib/server/server_routes_http_routes_frontend.ml:91`)에는 대화·첨부 길이 없다.
 
@@ -126,7 +126,7 @@ related: []
   - `KEEPER_TOOL_CALL_ARGS_REPLACED`: 도구 인자 글 전체를 바꾼다.
   - 이것들을 무시하는 앱은 실패한 시도의 글을 답에 섞어 그린다.
 - TUI 가 `value` 를 읽는 CUSTOM 은 20개다(`wire_fleet.ml:3651-4005`). `KEEPER_TURN_STARTED`·`KEEPER_EXTERNAL_EFFECT_COMPLETED` 는 이름만 본다.
-- `KEEPER_TURN_FAILED` 는 둘 다 그리지 않는다(`wire_fleet.ml:3660`, `keepers-api.ts:2187-2189`). 턴이 아니라 run 이 `RUN_FINISHED`·`RUN_ERROR` 로 끝나기 때문이다.
+- `KEEPER_TURN_FAILED` 는 둘 다 그리지 않는다(`wire_fleet.ml:3660`, `chat-stream-frames.ts`). 턴이 아니라 run 이 `RUN_FINISHED`·`RUN_ERROR` 로 끝나기 때문이다.
 - 진행 중 항목은 기록 쪽 행이 받아 간다. 기록 행 provenance 의 operation id(또는 `KEEPER_CHAT_BATCH_BOUND` 의 id)에 terminal result 가 있으면 진행 중 항목을 숨긴다. TUI 는 `chat_transcript.ml:1288-1301`, Dashboard 는 `chat-blocks.ts:1017-1024` 에서 한다.
 - 두 클라이언트는 19곳에서 다르게 그린다. 예:
   - `KEEPER_TURN_STARTED` 때 TUI 만 text 를 비운다.

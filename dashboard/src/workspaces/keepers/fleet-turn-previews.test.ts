@@ -20,7 +20,7 @@ import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import type { ReceivedTurnPreview } from './chat-turn-progress'
 import { NO_FLEET_TURN_PREVIEWS, retainFleetTurnPreview, withObservedTurn } from './fleet-turn-previews'
 import { KeepersWorkspace } from './index'
-import { parseKeeperTurnPreviewEvent } from './keepers-api'
+import { parseKeeperTurnPreviewEvent } from './keeper-observer-events'
 import type { KeeperActiveTurn, KeeperActiveTurnPreview, KeeperRosterItem } from './types'
 
 const preview = (revision: number | null, statusText = `at ${revision}`): KeeperActiveTurnPreview => ({

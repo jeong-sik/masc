@@ -1,8 +1,8 @@
 /** The rows the screens hold for snake_case Keeper fixtures, read through the
  *  mappers of the live GraphQL reads. */
-import type { KeepersApiRosterQuery$data } from '../__generated__/KeepersApiRosterQuery.graphql'
+import type { KeeperRosterRelayQuery$data } from '../__generated__/KeeperRosterRelayQuery.graphql'
 import type { PulseDataKeepersQuery$data } from '../__generated__/PulseDataKeepersQuery.graphql'
-import { mapRelayKeeperRosterPage } from '../workspaces/keepers/keepers-api'
+import { mapRelayKeeperRosterPage } from '../workspaces/keepers/keeper-roster-relay'
 import type { KeeperRosterItem } from '../workspaces/keepers/types'
 import { mapRelayPulseKeepers } from '../workspaces/pulse/pulse-data'
 import type { PulseKeeperRow } from '../workspaces/pulse/types'
@@ -12,7 +12,7 @@ type Fixtures = readonly Readonly<Record<string, unknown>>[]
 
 export function keeperRosterRows(keepers: Fixtures): readonly KeeperRosterItem[] {
   const page = makeKeepersRosterGqlEnvelope({ keepers }).data.keepers as unknown
-  const mapped = mapRelayKeeperRosterPage(page as KeepersApiRosterQuery$data['keepers'], 1)
+  const mapped = mapRelayKeeperRosterPage(page as KeeperRosterRelayQuery$data['keepers'], 1)
   if (!mapped.ok) throw new Error(mapped.error.message)
   return mapped.value.listing.rows
 }

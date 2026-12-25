@@ -1,6 +1,6 @@
 /**
- * Test helper for mocking Relay `KeepersApiRosterQuery`, `PulseDataKeepersQuery`,
- * `KeeperRosterNamesQuery`, and `KeepersApiTurnsQuery` responses from snake_case
+ * Test helper for mocking Relay `KeeperRosterRelayQuery`, `PulseDataKeepersQuery`,
+ * `KeeperRosterNamesQuery`, and `KeeperTurnsRelayQuery` responses from snake_case
  * roster and turns test fixtures.
  */
 import { isRecord } from '../lib/type-guards'
@@ -8,11 +8,11 @@ import { parseGraphqlRequest } from './graphql-request'
 
 export function isKeepersRosterGqlUrl(url: string, init?: RequestInit): boolean {
   const op = parseGraphqlRequest(url, init)?.op
-  return op === 'KeepersApiRosterQuery' || op === 'PulseDataKeepersQuery' || op === 'KeeperRosterNamesQuery'
+  return op === 'KeeperRosterRelayQuery' || op === 'PulseDataKeepersQuery' || op === 'KeeperRosterNamesQuery'
 }
 
 export function isKeepersTurnsGqlUrl(url: string, init?: RequestInit): boolean {
-  return parseGraphqlRequest(url, init)?.op === 'KeepersApiTurnsQuery'
+  return parseGraphqlRequest(url, init)?.op === 'KeeperTurnsRelayQuery'
 }
 
 export function parseKeepersGqlVariables(url: string, init?: RequestInit): Record<string, unknown> {

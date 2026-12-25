@@ -31,7 +31,7 @@ import {
 } from './keeper-identity-connections'
 import { KeeperHeader } from './keeper-header'
 import { KeeperRoster } from './keeper-roster'
-import { readKeeperRosterSources } from './keepers-api'
+import { readKeeperRosterSources } from './keeper-roster-read'
 import type { KeeperRosterItem } from './types'
 
 vi.mock(import('../../core/relay-environment'), async (importOriginal) => ({
@@ -44,7 +44,7 @@ vi.mock(import('../../core/transport'), async (importOriginal) => ({
   apiMutate: vi.fn(),
 }))
 
-vi.mock(import('./keepers-api'), async (importOriginal) => ({
+vi.mock(import('./keeper-roster-read'), async (importOriginal) => ({
   ...(await importOriginal()),
   readKeeperRosterSources: vi.fn(),
 }))

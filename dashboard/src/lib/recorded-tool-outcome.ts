@@ -14,3 +14,14 @@ export function readRecordedToolOutcome(raw: unknown): RecordedToolOutcome {
       return 'malformed'
   }
 }
+
+/** The tone of a recorded tool call's outcome. */
+export function recordedToolOutcomeTone(
+  outcome: RecordedToolOutcome,
+  hydratedError = false,
+): 'ok' | 'warn' | 'bad' {
+  if (hydratedError) return 'bad'
+  if (outcome === 'failed' || outcome === 'malformed') return 'bad'
+  if (outcome === 'deferred' || outcome === 'unsettled') return 'warn'
+  return 'ok'
+}

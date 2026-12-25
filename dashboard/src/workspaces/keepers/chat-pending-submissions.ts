@@ -10,11 +10,8 @@ import { isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { hasSettledOperation, waitingWordsTurn } from './chat-blocks'
 import type { ChatRead, ChatReadRun } from './chat-reads'
 import { acceptedReplyState } from './chat-stream-notices'
-import {
-  fetchQueuedChatOperations,
-  recoverCutReplyFromJournal,
-  type RecoveredChatOperationState,
-} from './keepers-api'
+import { fetchQueuedChatOperations } from './chat-queue-api'
+import { recoverCutReplyFromJournal, type RecoveredChatOperationState } from './chat-reply-journal'
 import type { ChatTranscriptEntry, KeeperOwnership } from './types'
 
 interface PendingStreamSubmission {

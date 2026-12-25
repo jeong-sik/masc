@@ -9,7 +9,7 @@ import { keeperToolsPath, patchbayTriggerSetupPath, ROUTE, settingsConnectorsPat
 import { navigate } from '../../routes/router'
 import { filterWizardTriggers, type WizardTriggerChoice } from '../lanes/patchbay-trigger-choices'
 import { channels as messengers, providerAliases, providers } from './external-activity'
-import { fetchKeeperOAuthAttachedToolsApi } from './keepers-api'
+import { fetchKeeperOAuthAttachedToolsApi } from './keeper-attached-tools-api'
 import type { KeeperAttachedProvider } from './types'
 import './connector-setup.css'
 

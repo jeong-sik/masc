@@ -41,10 +41,10 @@ describe('the Relay operation observed by dashboard fixtures', () => {
   })
 
   it('reads the same values for a document id and a text fallback', () => {
-    const op = 'KeepersApiRosterQuery'
+    const op = 'KeeperRosterRelayQuery'
     const vars = { active: false, offset: 0, filter: null, text: '서울 + %' }
     const url = get(op, vars)
-    const post = { method: 'POST', body: JSON.stringify({ operationName: op, query: 'query KeepersApiRosterQuery { __typename }', variables: vars }) }
+    const post = { method: 'POST', body: JSON.stringify({ operationName: op, query: 'query KeeperRosterRelayQuery { __typename }', variables: vars }) }
     expect(parseGraphqlRequest(url)).toEqual({ op, vars })
     expect(parseKeepersGqlVariables('/graphql', post)).toEqual(vars)
     expect(isKeepersRosterGqlUrl('/graphql', post)).toBe(true)

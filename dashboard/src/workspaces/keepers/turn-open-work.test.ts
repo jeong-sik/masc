@@ -9,7 +9,7 @@ import {
   openWorkLeadPhrase,
   openWorkPieces,
 } from './turn-open-work'
-import { parseKeeperLiveObserverEvent } from './keepers-api'
+import { parseKeeperLiveObserverEvent } from './keeper-observer-events'
 
 const thinking = { kind: 'response', channel: 'thinking', started_at_unix: 10, since_unix: 12 }
 const tool = (id: string, name: string, cohort: unknown, reach: unknown = null) => ({

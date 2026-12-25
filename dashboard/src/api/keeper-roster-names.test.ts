@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import keeperRosterNamesArtifact from '../__generated__/KeeperRosterNamesQuery.graphql'
-import keepersApiRosterArtifact from '../__generated__/KeepersApiRosterQuery.graphql'
-import keepersApiTurnsArtifact from '../__generated__/KeepersApiTurnsQuery.graphql'
+import keeperRosterArtifact from '../__generated__/KeeperRosterRelayQuery.graphql'
+import keeperTurnsArtifact from '../__generated__/KeeperTurnsRelayQuery.graphql'
 import pulseDataKeepersArtifact from '../__generated__/PulseDataKeepersQuery.graphql'
 import { buildGraphqlGetPath, GRAPHQL_GET_URL_LIMIT, resetRelayEnvironmentForTest } from '../core/relay-environment'
-import { mapRelayKeeperRosterPage, mapRelayKeeperTurnsSnapshot } from '../workspaces/keepers/keepers-api'
+import { mapRelayKeeperRosterPage } from '../workspaces/keepers/keeper-roster-relay'
+import { mapRelayKeeperTurnsSnapshot } from '../workspaces/keepers/keeper-turns-relay'
 import { mapRelayPulseKeepers } from '../workspaces/pulse/pulse-data'
 import { fetchKeeperRosterRowsGql, mapRelayKeeperRosterNames } from './keeper-roster-names'
 
@@ -21,12 +22,12 @@ describe('Keepers & KeeperTurns Relay GraphQL contract', () => {
       { name: 'KeeperRosterNamesQuery', text: keeperRosterNamesArtifact.params.text ?? '', vars: { withOwnership: true }, ids: 1 },
       { name: 'PulseDataKeepersQuery', text: pulseDataKeepersArtifact.params.text ?? '', vars: {}, ids: 1 },
       {
-        name: 'KeepersApiRosterQuery',
-        text: keepersApiRosterArtifact.params.text ?? '',
+        name: 'KeeperRosterRelayQuery',
+        text: keeperRosterArtifact.params.text ?? '',
         vars: { fresh: true, name: 'code-reviewer-sister', offset: 200 },
         ids: 1,
       },
-      { name: 'KeepersApiTurnsQuery', text: keepersApiTurnsArtifact.params.text ?? '', vars: {}, ids: 0 },
+      { name: 'KeeperTurnsRelayQuery', text: keeperTurnsArtifact.params.text ?? '', vars: {}, ids: 0 },
     ]
     for (const q of queries) {
       expect(q.text.length).toBeGreaterThan(0)

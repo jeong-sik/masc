@@ -66,7 +66,7 @@ import {
   cancelQueuedChatOperation,
   moveQueuedChatOperationToEndApi,
   runQueuedChatOperationNext,
-} from './keepers-api'
+} from './chat-queue-api'
 import { isWaitingUnavailable } from './turn-context'
 import type { ChatToolBlock, ChatTranscriptEntry, KeeperRosterItem, KeeperWaitingInventoryData } from './types'
 
@@ -148,7 +148,7 @@ function needsWaitingStrip(
   waiting: KeeperWaitingInventoryData | null,
   summary: KeeperRosterItem['waiting_summary'],
   mobile: boolean,
-): waiting is KeeperWaitingInventoryData {
+): boolean {
   if (waiting === null || waiting.rows.length === 0) return false
   const chipSaysIt = summary != null && !isWaitingUnavailable(summary)
     && waiting.rows.every((row) => row.detail_lines.length === 0)
@@ -282,6 +282,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
     scope, messages, history, queue, liveTurn, operations, streamHost, send, btw,
     follow: reads.follow, report: setProblem, rereadAutonomous: autonomous.reread,
   })
+
+  const isStripShown = needsWaitingStrip(waiting.inventory, keeper.waiting_summary, mobile)
 
   // Global shortcuts: ⌘. / Ctrl+. (Debug Companion) and Alt+T (Thinking block visibility)
   const { toggleCompanion } = panel
@@ -451,9 +453,12 @@ function KeeperChatView(props: KeeperChatTabProps) {
           `}
         </div>
 
-        ${needsWaitingStrip(waiting, keeper.waiting_summary, mobile) && html`
-          <${KeeperWaitingStrip} inventory=${waiting} />
+        ${waiting.problem !== null && html`
+          <div className="ap-error" role="alert" data-testid="chat-waiting-problem">
+            기다리는 일을 읽지 못했습니다: ${waiting.problem}${isStripShown ? ' 아래는 그 전에 읽은 목록입니다.' : ''}
+          </div>
         `}
+        ${isStripShown && html`<${KeeperWaitingStrip} inventory=${waiting.inventory} />`}
         <${QueuedMessages}
           queue=${queue}
           keeperName=${keeperName}

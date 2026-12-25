@@ -26,14 +26,10 @@ import type { BtwQuery } from './keeper-chat-btw'
 import { keeperChatDraftScope, type KeeperChatDraft } from './keeper-chat-draft'
 import type { ChatMessages } from './keeper-chat-messages'
 import type { ChatScope } from './keeper-chat-scope'
-import {
-  enqueueKeeperChat,
-  fetchKeeperChatControl,
-  recoverCutReplyFromJournal,
-  streamKeeperChat,
-  type ChatSubmitMode,
-  type SteerTarget,
-} from './keepers-api'
+import { recoverCutReplyFromJournal } from './chat-reply-journal'
+import { streamKeeperChat } from './chat-stream'
+import { type ChatSubmitMode, enqueueKeeperChat, type SteerTarget } from './chat-submit'
+import { fetchKeeperChatControl } from './keeper-roster-read'
 import type { ChatDeliveryState, ChatTranscriptEntry, KeeperRosterItem } from './types'
 
 const STEERED_STREAM = Symbol('steered chat stream')

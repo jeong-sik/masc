@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import rosterQuery from '../__generated__/KeepersApiRosterQuery.graphql'
+import rosterQuery from '../__generated__/KeeperRosterRelayQuery.graphql'
 import { err, ok, type Result } from '../lib/result'
 import { bumpSessionEpoch, resetAuthStateForTests } from './auth'
 import { documentIdOf, sendDocument, type GraphqlDocument } from './graphql-document'

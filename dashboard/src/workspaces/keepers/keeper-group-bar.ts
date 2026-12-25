@@ -9,7 +9,7 @@ import { defaultPatchbayTransport, type PatchbayTransport } from '../lanes/patch
 import { canAdminOperatorKeeper } from './keeper-access'
 import { KeeperGroupSettings, type GroupSettingsTransport } from './keeper-group-settings'
 import type { KeeperRosterItem } from './types'
-import { needsRosterAttention } from './keepers-api'
+import { needsRosterAttention } from './keeper-roster-view'
 
 export type KeeperGroupFilter = { readonly group: KeeperGroupObservation } | null
 

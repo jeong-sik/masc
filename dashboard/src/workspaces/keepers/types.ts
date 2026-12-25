@@ -112,11 +112,9 @@ export interface KeeperActiveTurn {
 }
 
 export interface KeeperWaitingRow {
-  readonly keeper_name: string | null
   readonly source: string
   readonly waiting_on: string
   readonly what: string
-  readonly wake_producer: string
   readonly since: number | null
   readonly due_at: number | null
   readonly next_action: string
@@ -127,10 +125,6 @@ export interface KeeperWaitingRow {
 }
 
 export interface KeeperWaitingInventoryData {
-  readonly schema: string
-  readonly keeper_count: number
-  readonly waiting_keeper_count: number
-  readonly row_count: number
   readonly total_row_count: number
   readonly oldest_age_seconds: number | null
   readonly rows: readonly KeeperWaitingRow[]

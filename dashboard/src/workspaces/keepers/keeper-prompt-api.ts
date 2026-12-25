@@ -3,7 +3,7 @@
  * history (`/prompt-captures`, `/prompt-capture`, `/prompt-diff`).
  *
  * Delegates existing `/turn-records` and `/provider-input*` reads to
- * `keepers-api.ts` so this module adds zero churn to shared keeper APIs.
+ * `keeper-turn-evidence-api.ts`.
  */
 
 import { apiGet, type ApiError } from '../../core'
@@ -12,7 +12,7 @@ import {
   fetchKeeperProviderInputApi,
   fetchKeeperProviderInputPartApi,
   fetchKeeperTurnRecordsApi,
-} from './keepers-api'
+} from './keeper-turn-evidence-api'
 import {
   decodePromptCapture,
   decodePromptCaptureIndex,

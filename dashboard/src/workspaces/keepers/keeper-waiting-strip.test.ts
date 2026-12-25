@@ -12,7 +12,7 @@ function row(
   extra: Partial<KeeperWaitingRow> = {},
 ): KeeperWaitingRow {
   return {
-    keeper_name: 'k', source, waiting_on: waitingOn, what, wake_producer: 'p',
+    source, waiting_on: waitingOn, what,
     since, due_at: null, next_action: 'keeper_drain_event_queue', detail_lines: [],
     ...extra,
   }
@@ -20,10 +20,6 @@ function row(
 
 function inventory(rows: readonly KeeperWaitingRow[]): KeeperWaitingInventoryData {
   return {
-    schema: 'masc.dashboard.keeper_waiting_inventory.v4',
-    keeper_count: 1,
-    waiting_keeper_count: 1,
-    row_count: rows.length,
     total_row_count: rows.length,
     oldest_age_seconds: null,
     rows,

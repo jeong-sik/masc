@@ -116,7 +116,7 @@ export type KeeperStreamDeltaUsage = Partial<Record<typeof KEEPER_DELTA_COUNTERS
 // with the OCaml emitter (Keeper_chat_events.stream_protocol_error_kind_to_string).
 // A kind missing here is not "unknown": the decoder rejects the frame. The
 // chat reads this notice through the decoder (dispatchContractNotice in
-// workspaces/keepers/keepers-api.ts) and reports a rejected one as a stream
+// workspaces/keepers/chat-stream-frames.ts) and reports a rejected one as a stream
 // protocol error.
 export const KEEPER_STREAM_PROTOCOL_ERROR_KINDS = [
   'tool_start_duplicate_index',

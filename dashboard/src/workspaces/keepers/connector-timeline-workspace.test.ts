@@ -29,7 +29,7 @@ import { useTimelineDecisions } from './connector-decision-read'
 import { connectorTimeline } from './connector-timeline-entry'
 import { activityScope, webhookScope } from './connector-timeline-scope'
 import { KeepersWorkspace } from './index'
-import { loadKeeperRosterSource, readKeeperRosterSources } from './keepers-api'
+import { loadKeeperRosterSource, readKeeperRosterSources } from './keeper-roster-read'
 import { readKeeperIdentityConnections, type IdentityConnection } from './keeper-identity-connections'
 
 vi.mock(import('./keeper-identity-connections'), async original => ({

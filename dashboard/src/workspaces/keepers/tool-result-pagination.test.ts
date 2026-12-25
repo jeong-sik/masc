@@ -12,7 +12,7 @@ import { resetObserverStateForTests } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { releaseAllViewStreams } from '../../core/view-stream-slot'
 import type { WorkspaceInspectPayload } from '../types'
-import { fetchKeeperToolResultApi } from './keepers-api'
+import { fetchKeeperToolResultApi } from './keeper-tool-result-read'
 import { KeeperChatTab } from './keeper-chat-tab'
 import { KeeperWorkSandboxTab } from './keeper-work-sandbox-tab'
 import { KeeperDebugCompanion } from './keeper-debug-companion'
@@ -483,6 +483,7 @@ describe('A stored reference in the chat tool card', () => {
         const params = new URL(url, 'http://localhost').searchParams
         return artifact(params.get('offset'), params.get('source_id'))
       }
+      if (url.includes('/waiting-inventory')) return jsonResponse({ total_row_count: 0, oldest_age_seconds: null, rows: [] })
       return jsonResponse({})
     }))
     return routes
@@ -1640,7 +1641,7 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
       if (isKeeperSandboxGqlUrl(url, 'code-reviewer-sister')) {
         return jsonResponse(keeperSandboxFoundGqlBody({ keeper: 'code-reviewer-sister', backend: 'microvm' }))
       }
-      if (op === 'KeepersApiLinkedTasksQuery') {
+      if (op === 'KeeperLinkedTasksApiQuery') {
         return jsonResponse({
           data: {
             tasks: {

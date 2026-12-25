@@ -6,7 +6,7 @@ import type { ChatReadRun } from './chat-reads'
 import type { ChatMessages } from './keeper-chat-messages'
 import type { ChatScope } from './keeper-chat-scope'
 import type { TranscriptScroll } from './keeper-chat-scroll'
-import { fetchKeeperChatHistoryPageApi } from './keepers-api'
+import { fetchKeeperChatHistoryPageApi } from './chat-history-api'
 
 const PAGE_ROWS = 40
 const INITIAL_RENDER_WINDOW = 120

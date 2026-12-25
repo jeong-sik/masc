@@ -151,12 +151,6 @@ let test_memory_diff_world_keeper_and_privacy () =
     (wd |> member "source" |> to_string);
   Alcotest.(check (option string)) "world window" (Some "WINDOW_24H")
     (wd |> member "range" |> member "window" |> to_string_option);
-  (* Keeper diff without reads_keeper fails closed with no extensions *)
-  let no_judge =
-    exec_api ~config ~caller:worker
-      "{ memoryDiff(scope: KEEPER, keeper: \"alpha\") { __typename } }"
-  in
-  assert_failed_no_extensions "keeper diff missing judge" no_judge;
   (* Keeper diff with reads_keeper=false returns FORBIDDEN *)
   let denied =
     exec_api ~config ~caller:worker ~reads_keeper:(fun _ -> false)

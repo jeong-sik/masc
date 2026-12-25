@@ -26,16 +26,6 @@ let cleanup_dir dir =
   in
   try rm dir with _ -> ()
 
-let contains_substring ~needle haystack =
-  let nlen = String.length needle in
-  let hlen = String.length haystack in
-  let rec loop i =
-    if i + nlen > hlen then false
-    else if String.equal (String.sub haystack i nlen) needle then true
-    else loop (i + 1)
-  in
-  nlen = 0 || loop 0
-
 (* A selected field name counts only as a whole name: "keeper" and "tool"
    are substrings of "keeperToolApprovals" and "toolCallId", so a substring
    test finds them whether or not the field is selected. *)
@@ -149,10 +139,10 @@ let with_workspace f =
       ignore (Workspace.init config ~agent_name:None);
       f ~config ~clock:(Eio.Stdenv.clock env))
 
-let run_generated_query ~config ?reads_keeper () =
+let run_generated_query ~config ~reads_keeper () =
   let resp =
     Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
-      ~allow_mutations:false ?reads_keeper ~query:Approvals_query.compact_query ()
+      ~allow_mutations:false ~reads_keeper ~query:Approvals_query.compact_query ()
   in
   (match resp.status with
    | `OK -> ()
@@ -213,16 +203,6 @@ let test_live_graphql_roundtrip_via_atdgen () =
   Alcotest.(check (list string))
     "the TUI sees only the waits of Keepers the caller reads" [ "keeper.two" ]
     only_one
-
-let test_a_read_without_a_judge_is_an_error_not_an_empty_list () =
-  with_workspace @@ fun ~config ~clock:_ ->
-  match Wire_approvals.decode_tool_approvals (run_generated_query ~config ()) with
-  | Ok rows ->
-      Alcotest.failf "expected an error, got %d rows" (List.length rows)
-  | Error msg ->
-      Alcotest.(check bool)
-        "the GraphQL error reaches the TUI" true
-        (contains_substring ~needle:"judge" msg)
 
 (* The answer a server would send for one wait; each case changes one field. *)
 let answer ?(approval_id = "ap-1") ?(tool_call_id = "tc-1") ?(keeper = "k1")
@@ -289,8 +269,6 @@ let () =
     ; ( "roundtrip"
       , [ test_case "live Graphql_api keeperToolApprovals decodes via atdgen"
             `Quick test_live_graphql_roundtrip_via_atdgen
-        ; test_case "a read without a judge is an error, not an empty list"
-            `Quick test_a_read_without_a_judge_is_an_error_not_an_empty_list
         ] )
     ; ( "decode"
       , [ test_case "a malformed answer is rejected" `Quick

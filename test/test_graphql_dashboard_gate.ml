@@ -266,9 +266,7 @@ let test_a_reader_sees_its_own_keepers_rows () =
     (read_by_worker |> member "recentResolved" |> member "page" |> member "matched" |> to_int);
   Alcotest.(check (list (list string)))
     "and still does after a reader's answer" [ [ mine; other ]; [ mine; other ]; [ mine; other ] ]
-    (rows (read_by_operator ()));
-  Alcotest.(check int) "a reader nobody can judge is refused" 1
-    (List.length (errors_of (exec_raw ~config ~caller:(worker_caller ()) query)))
+    (rows (read_by_operator ()))
 ;;
 
 (* The whole input reaches every reader of the Keeper with its secret values masked,

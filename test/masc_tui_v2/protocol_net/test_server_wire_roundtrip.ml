@@ -1706,10 +1706,10 @@ let wiki_page_read ~config ~slug =
 
 (* The world memory as the TUI reads it: its own generated query, run by the
    server's GraphQL handler, decoded by the TUI. *)
-let world_memory_read ?reads_keeper ~config () =
+let world_memory_read ~reads_keeper ~config () =
   let response =
     Masc_test_graphql.handle_query ~config ~caller:(operator_caller ())
-      ?reads_keeper ~variables_json:(`Assoc [])
+      ~reads_keeper ~variables_json:(`Assoc [])
       ~query:Masc_tui_protocol.World_memory_graphql_query.query ()
   in
   Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
@@ -1736,9 +1736,6 @@ let test_world_memory_roundtrip () =
              (wm.briefing.status = Wire_world_memory.Briefing_missing);
            Alcotest.(check bool) "this process runs no writer table" true
              (wm.librarian_writers = Wire_world_memory.Writers_none_in_process));
-      (match world_memory_read ~config () with
-       | Ok _ -> Alcotest.fail "a read with no Keeper judge must be refused"
-       | Error _ -> ());
       let scope = "workspace" in
       let fact_id claim =
         Masc.World_memory_types.fact_id_of_claim

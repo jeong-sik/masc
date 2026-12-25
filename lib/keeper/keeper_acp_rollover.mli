@@ -9,7 +9,7 @@ type rollover =
 
 val rollover_of_usage : context_used:int option -> context_size:int option -> input_limit:Llm_provider.Input_budget.t -> threshold:float option -> rollover option
 
-val rollover_before_resume : is_gate_continuation:bool -> threshold:float option -> input_limit:Llm_provider.Input_budget.t -> Runtime_acp_connection.session_context option -> rollover option
+val rollover_before_resume : threshold:float option -> input_limit:Llm_provider.Input_budget.t -> Runtime_acp_connection.session_context option -> rollover option
 
 val record_rollover_marker : base_path:string -> keeper_id:string -> runtime_id:string -> session_id:string -> unit
 

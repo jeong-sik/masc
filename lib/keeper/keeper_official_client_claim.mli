@@ -36,6 +36,14 @@ val find :
 (** A claim an earlier process left open is marked for recovery first. The
     error is a record that cannot be read or allows no turn. *)
 
+val admit_continuation :
+  found ->
+  tool_surface_sha256:string ->
+  Keeper_semantic_execution.official_client_checkpoint ->
+  (unit, Agent_core.Error.t) result
+(** Whether a turn that must go on in the checkpoint's session finds it here
+    as it was left, with the same tools. *)
+
 type t
 
 (** Whether the client keeps the session where a later turn can resume it. *)
@@ -95,6 +103,11 @@ val untouched : t -> unit
 (** The client failed before it asked for the session. A failure that needs
     no recovery then puts the record back as {!find} read it. A release would
     drop what the session is known to hold. *)
+
+val before_dispatch : t -> ('a, 'e) result -> ('a, 'e) result
+(** The result. An [Error] here comes before any of the turn's input was sent,
+    so the turn {!fails_as} [Transient Pre_dispatch_failed]. The client may
+    have answered a setup request by then. *)
 
 val run :
   t ->

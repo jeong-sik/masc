@@ -54,6 +54,12 @@ include
        and type canonical_system_guard := canonical_system_guard
 )
 
+let git_author_environment_of_name keeper_name =
+  Keeper_id.Keeper_name.of_string keeper_name
+  |> Result.map git_author_environment
+  |> Result.map_error (config_error ~field:"keeper_name")
+;;
+
 let hook_error ~runtime_label ~hook_name ~stage detail =
   internal_error
     (Printf.sprintf
@@ -137,89 +143,6 @@ let with_run_lifecycle_events ~event_bus ~keeper_name run =
     ~current_run_id:(fun () -> None)
     ~classify:lifecycle_outcome
     run
-;;
-
-let host_stop_result
-      ~keeper_name
-      ?keeper_turn_id
-      ~runtime_id
-      ~model
-      ~session_id
-      ~turn_id
-      ~provider_turn_ordinal
-      ~turns_used
-      ~latency_ms
-      ~request_context
-    stop =
-  let ok_result stop_reason =
-    let response : Agent_core.Types.api_response =
-      { id = turn_id
-      ; model
-      ; unreadable_tool_uses = []
-      ; stop_reason = Agent_core.Types.EndTurn
-      ; content = []
-      ; usage = None
-      ; telemetry =
-          Some
-            { Agent_core.Types.default_inference_telemetry with
-              canonical_model_id = Some model
-            }
-      }
-    in
-    (* masc#31312: this host-stop path was the one producer that returned
-       [runtime_observation = None] on a successful or yielded turn, so every
-       tool-boundary stop (completed, deferred stimulus, external effect)
-       reached the execution receipt as
-       [Runtime_not_observed] and the operator disposition fell to
-       "unmapped_runtime_state". The vendor loop ran exactly one attempt to
-       get here, so record that attempt the same way the in-loop terminal
-       does. *)
-    let capture =
-      Runtime_observation.create_attempt_capture
-        ~keeper_name ?turn_id:keeper_turn_id ~runtime_id ()
-    in
-    Runtime_observation.record_attempt_terminal
-      capture
-      ~model_id:model
-      ~latency_ms
-      ~error:None;
-    let runtime_observation =
-      Runtime_observation.runtime_observation_of_capture
-        ~selected_model:(Some model)
-        ~capture
-        ~attempt_details_source:"official_client_host_stop"
-        ~agent_core_internal_runtime_allowed:false
-        ~usage_scope:Runtime_usage_scope.Usage_scope_unavailable
-        ?request_context
-        ()
-    in
-    Ok
-      { Runtime_agent.response
-      ; checkpoint = None
-      ; session_id
-      ; session_resumed = None
-      ; turns = turns_used
-      ; trace_ref = None
-      ; run_validation = None
-      ; runtime_observation = Some runtime_observation
-      ; cooperative_boundary = None
-      ; stop_reason
-      }
-  in
-  match stop with
-  | Terminal_tool_boundary
-      { outcome = Terminal_failed { failure_class; effect_disposition; detail }
-      ; _
-      } ->
-    Error
-      (Keeper_internal_error.core_error_of_masc_internal_error
-         (Keeper_internal_error.Terminal_effect_failed
-            { failure_class; effect_disposition; detail }))
-  | Terminal_tool_boundary { outcome = Terminal_completed; _ } ->
-    ok_result (Runtime_agent.Completed { provider_turn_ordinal })
-  | Terminal_tool_boundary { outcome = Durable_stimulus_deferred; _ } ->
-    ok_result
-      (Runtime_agent.Yielded_to_durable_stimulus { turns_used; provider_turn_ordinal })
 ;;
 
 type prepared_turn =
@@ -2350,6 +2273,10 @@ let dynamic_tools ~result_scope ?base_path ~continuation_channel ~arrived_stimul
     ~hooks ~event_bus ~context_injector ~context ~terminal_effect_state
     ~terminal_error ~pre_tool_rejects
     ?on_tool_boundary ~raw_trace_run () =
+  Result.map_error (fun error ->
+    finish_raw_error ~keeper_name raw_trace_run error;
+    error)
+  @@
   match tools, context with
   | [], _ -> Ok ([], None)
   | _ :: _, None ->

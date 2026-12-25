@@ -78,7 +78,8 @@ type active_turn_binding =
 
 (* The owner's switch keeps the ACP child and its MCP bridge alive between turns. *)
 type pool_entry =
-  { client : Runtime_acp_connection.t
+  { key : Keeper_acp_pool.key
+  ; client : Runtime_acp_connection.t
   ; bridge : Runtime_official_client_mcp_http.t
   ; mcp_server : Runtime_acp_protocol.mcp_http_server
   ; acp_cwd : string
@@ -173,8 +174,8 @@ let with_slot_lock mutex f =
     raise exn
 ;;
 
-let evict_entry_if_same key (target : pool_entry) =
-  Keeper_acp_pool.evict_if_same pool ~key ~target ~close:release_pool_entry
+let evict_entry_if_same (target : pool_entry) =
+  Keeper_acp_pool.evict_if_same pool ~key:target.key ~target ~close:release_pool_entry
 ;;
 
 (* The host record answers for every host of the name, the evicted one
@@ -400,21 +401,115 @@ let folders_made_for_host (cwd : Keeper_acp_pool.host_cwd) acp_cwd =
   | Keeper_acp_pool.Keeper_folder _ -> []
 ;;
 
-let spawn_persistent_entry
-      ~on_initialize_error
-      ~root_sw
+type launch =
+  { keeper_name : string
+  ; runtime_id : string
+  ; tool_surface_sha256 : string
+  ; cwd : Keeper_acp_pool.host_cwd
+  ; config : Runtime_execution.acp_client
+  ; native_posture : Runtime_native_tools.posture
+  ; skills_dirs : string list
+  ; pinned_tool_specs : Yojson.Safe.t list
+  ; agent_compaction : Runtime_acp_protocol.agent_compaction option
+  ; git_author_environment : (string * string) list
+  ; kept_home : string option
+  ; keeps_session : bool
+  }
+
+let skips_permissions : Runtime_native_tools.posture -> bool = function
+  | Native_full -> true
+  | Native_none | Native_read -> false
+;;
+
+let key_of_launch
+      { keeper_name; runtime_id; tool_surface_sha256; cwd; config; native_posture; skills_dirs
+      ; agent_compaction; _
+      }
+  : Keeper_acp_pool.key
+  =
+  { keeper_name
+  ; runtime_id
+  ; tool_surface_sha256
+  ; process_config_sha256 =
+      process_config_sha256 ~native_posture ~skills_dirs ~agent_compaction config
+  ; cwd
+  ; dangerously_skip_permissions = skips_permissions native_posture
+  }
+;;
+
+let start_host ~on_initialize_error ~sw ~env ~proc_mgr ~clock ~key ~stop_owner launch =
+  let { keeper_name; config; native_posture; skills_dirs; pinned_tool_specs; agent_compaction
+      ; git_author_environment; kept_home; keeps_session; _
+      }
+    =
+    launch
+  in
+  let* acp_cwd =
+    match launch.cwd with
+    | Keeper_acp_pool.Isolated_per_spawn ->
+      Runtime_acp_host_folders.create_isolated_workspace ~sw ~prefix:("keeper-" ^ keeper_name) ()
+    | Keeper_acp_pool.Keeper_folder dir -> Ok dir
+  in
+  let turn_slot = ref None in
+  let turn_slot_mutex = Stdlib.Mutex.create () in
+  let bridge =
+    start_mcp_bridge
+      ~driver:config.driver
+      ~keeper_name
+      ~sw
       ~env
+      ~pinned_tool_specs
+      ~turn_slot
+      ~turn_slot_mutex
+  in
+  let mcp_server = Runtime_acp_protocol.mcp_http_server_of_bridge bridge in
+  let acp_config : Runtime_acp_protocol.config =
+    { driver = config.driver
+    ; cli_path = config.cli_path
+    ; args = config.args
+    ; strip_env = config.strip_env
+    ; skills_dirs
+    ; contributor_mode = config.contributor_mode
+    ; start_effort = config.effort
+    ; cwd = acp_cwd
+    ; oauth_source = config.oauth_source
+    ; dangerously_skip_permissions = skips_permissions native_posture
+    ; agent_compaction
+    ; git_author_environment
+    }
+  in
+  let+ client =
+    Acp.start
+      ~on_initialize_error
+      ~sw
       ~proc_mgr
       ~clock
-      ~(key : Keeper_acp_pool.key)
+      ~fs:(Eio.Stdenv.fs env)
+      ~config:acp_config
+      ~mcp_server
       ~native_posture
-      ~skills_dirs
-      ~pinned_tool_specs
-      ~agent_compaction
-      ~git_author_environment
-      ~kept_home
+      ?kept_home
       ~keeps_session
-      ~(config : Runtime_execution.acp_client)
+      ~remove_with_host:(folders_made_for_host launch.cwd acp_cwd)
+      ~on_host_event:(observe_host ~keeper_name)
+      ()
+  in
+  { key
+  ; client
+  ; bridge
+  ; mcp_server
+  ; acp_cwd
+  ; turn_slot
+  ; turn_slot_mutex
+  ; turn_mutex = Eio.Mutex.create ()
+  ; in_flight = Atomic.make false
+  ; last_used_at = Time_compat.now ()
+  ; session = Session.create ()
+  ; stop_owner
+  }
+;;
+
+let spawn_persistent_entry ~on_initialize_error ~root_sw ~env ~proc_mgr ~clock ~key launch
   : (pool_entry, Runtime_acp_error.error) result
   =
   let ready_promise, resolve_ready = Eio.Promise.create () in
@@ -424,91 +519,26 @@ let spawn_persistent_entry
     if Atomic.compare_and_set stop_flag false true
     then Eio.Promise.resolve resolve_shutdown ()
   in
-  let turn_slot = ref None in
-  let turn_slot_mutex = Stdlib.Mutex.create () in
   Eio.Fiber.fork_daemon ~sw:root_sw (fun () ->
     (try
-       Eio.Switch.run (fun keeper_sw ->
-         if Atomic.get stop_flag
-         then Eio.Promise.resolve resolve_ready (Error Runtime_acp_error.Client_closed)
-         else (
-           let acp_cwd_res =
-             match key.cwd with
-             | Keeper_acp_pool.Isolated_per_spawn ->
-               Runtime_acp_host_folders.create_isolated_workspace ~sw:keeper_sw ~prefix:("keeper-" ^ key.keeper_name) ()
-             | Keeper_acp_pool.Keeper_folder dir -> Ok dir
-           in
-           match acp_cwd_res with
-           | Error err -> Eio.Promise.resolve resolve_ready (Error err)
-           | Ok acp_cwd ->
-             let bridge =
-               start_mcp_bridge
-                 ~driver:config.driver
-                 ~keeper_name:key.keeper_name
-                 ~sw:keeper_sw
-                 ~env
-                 ~pinned_tool_specs
-                 ~turn_slot
-                 ~turn_slot_mutex
-             in
-             let mcp_server = Runtime_acp_protocol.mcp_http_server_of_bridge bridge in
-             let acp_config : Runtime_acp_protocol.config =
-               { driver = config.driver
-               ; cli_path = config.cli_path
-               ; args = config.args
-               ; strip_env = config.strip_env
-               ; skills_dirs
-               ; contributor_mode = config.contributor_mode
-               ; start_effort = config.effort
-               ; cwd = acp_cwd
-               ; oauth_source = config.oauth_source
-               ; dangerously_skip_permissions = key.dangerously_skip_permissions
-               ; agent_compaction
-               ; git_author_environment
-               }
-             in
-             match
-               start_unless_stopped ~stop:shutdown_promise (fun () ->
-                 Acp.start
-                   ~on_initialize_error
-                   ~sw:keeper_sw
-                   ~proc_mgr
-                   ~clock
-                   ~fs:(Eio.Stdenv.fs env)
-                   ~config:acp_config
-                   ~mcp_server
-                   ~native_posture
-                   ?kept_home
-                   ~keeps_session
-                   ~remove_with_host:(folders_made_for_host key.cwd acp_cwd)
-                   ~on_host_event:(observe_host ~keeper_name:key.keeper_name)
-                   ())
-             with
-             | Error err -> Eio.Promise.resolve resolve_ready (Error err)
-             | Ok client ->
-               if Atomic.get stop_flag
-               then (
-                 Runtime_acp_connection.close client;
-                 Eio.Promise.resolve resolve_ready (Error Runtime_acp_error.Client_closed))
-               else (
-                 let entry =
-                   { client
-                   ; bridge
-                   ; mcp_server
-                   ; acp_cwd
-                   ; turn_slot
-                   ; turn_slot_mutex
-                   ; turn_mutex = Eio.Mutex.create ()
-                   ; in_flight = Atomic.make false
-                   ; last_used_at = Time_compat.now ()
-                   ; session = Session.create ()
-                   ; stop_owner
-                   }
-                 in
-                 Eio.Switch.on_release keeper_sw (fun () ->
-                   Keeper_acp_pool.evict_if_same pool ~key ~target:entry ~close:ignore);
-                 Eio.Promise.resolve resolve_ready (Ok entry);
-                 Eio.Promise.await shutdown_promise)))
+       Eio.Switch.run (fun sw ->
+         let started =
+           if Atomic.get stop_flag
+           then Error Runtime_acp_error.Client_closed
+           else
+             start_unless_stopped ~stop:shutdown_promise (fun () ->
+               start_host ~on_initialize_error ~sw ~env ~proc_mgr ~clock ~key ~stop_owner launch)
+         in
+         match started with
+         | Error _ -> Eio.Promise.resolve resolve_ready started
+         | Ok entry when Atomic.get stop_flag ->
+           Runtime_acp_connection.close entry.client;
+           Eio.Promise.resolve resolve_ready (Error Runtime_acp_error.Client_closed)
+         | Ok entry ->
+           Eio.Switch.on_release sw (fun () ->
+             Keeper_acp_pool.evict_if_same pool ~key ~target:entry ~close:ignore);
+           Eio.Promise.resolve resolve_ready started;
+           Eio.Promise.await shutdown_promise)
      with
      | Eio.Cancel.Cancelled _ as exn ->
        (match Eio.Promise.peek ready_promise with
@@ -533,23 +563,10 @@ let spawn_persistent_entry
     raise exn
 ;;
 
-let acquire_persistent_entry
-      ~on_initialize_error
-      ~root_sw
-      ~env
-      ~proc_mgr
-      ~clock
-      ~(key : Keeper_acp_pool.key)
-      ~native_posture
-      ~skills_dirs
-      ~pinned_tool_specs
-      ~agent_compaction
-      ~git_author_environment
-      ~kept_home
-      ~keeps_session
-      ~(config : Runtime_execution.acp_client)
+let acquire_persistent_entry ~on_initialize_error ~root_sw ~env ~proc_mgr ~clock launch
   : (pool_entry, Runtime_acp_error.error) result
   =
+  let key = key_of_launch launch in
   ensure_root_switch_cleanup root_sw;
   Keeper_acp_pool.evict_idle
     pool
@@ -561,8 +578,8 @@ let acquire_persistent_entry
   match Keeper_acp_pool.find_opt pool key with
   | Some entry when Runtime_acp_connection.is_alive entry.client -> Ok entry
   | previous ->
-    Option.iter (evict_entry_if_same key) previous;
-    (match config.driver, kept_home with
+    Option.iter evict_entry_if_same previous;
+    (match launch.config.driver, launch.kept_home with
      | Runtime_acp_driver.Antigravity, Some _ ->
        (* The next host starts in the folder an earlier Antigravity host runs in
           and replaces its files, so that one is closed first. Its conversation
@@ -570,38 +587,89 @@ let acquire_persistent_entry
           until the next one has started. *)
        Keeper_acp_pool.evict_keeper_if
          pool
-         ~keeper_name:key.keeper_name
+         ~keeper_name:launch.keeper_name
          ~matches:(fun (entry : pool_entry) -> Runtime_acp_connection.driver entry.client = Runtime_acp_driver.Antigravity)
          ~close:release_pool_entry
      | Runtime_acp_driver.Antigravity, None
      | (Runtime_acp_driver.Kimi_code | Runtime_acp_driver.Mistral_vibe | Runtime_acp_driver.Muse_code | Runtime_acp_driver.Grok_build), (Some _ | None) ->
        ());
-    let* fresh =
-      spawn_persistent_entry
-        ~on_initialize_error
-        ~root_sw
-        ~env
-        ~proc_mgr
-        ~clock
-        ~key
-        ~native_posture
-        ~skills_dirs
-        ~pinned_tool_specs
-        ~agent_compaction
-        ~git_author_environment
-        ~kept_home
-        ~keeps_session
-        ~config
+    let+ fresh =
+      spawn_persistent_entry ~on_initialize_error ~root_sw ~env ~proc_mgr ~clock ~key launch
     in
-    let winner =
-      Keeper_acp_pool.install_for_keeper
-        pool
-        ~key
-        ~fresh
-        ~is_alive:(fun entry -> Runtime_acp_connection.is_alive entry.client)
-        ~close:release_pool_entry
+    Keeper_acp_pool.install_for_keeper
+      pool
+      ~key
+      ~fresh
+      ~is_alive:(fun entry -> Runtime_acp_connection.is_alive entry.client)
+      ~close:release_pool_entry
+;;
+
+type host =
+  { entry : pool_entry
+  ; pooled : bool
+  ; leave : unit -> unit
+  }
+
+let with_host ~env ~proc_mgr ~clock ~not_started launch run =
+  (* A start can lose to a stop. The error its initialization answered with is
+     seen before the child is reaped, and dates the failure only when that
+     start's own error is the one returned. *)
+  let answered = Atomic.make None in
+  let on_initialize_error error = Atomic.set answered (Some (error, Time_compat.now ())) in
+  let not_started error =
+    let answered_at =
+      match Atomic.get answered with
+      | Some (seen, at) when seen == error -> Some at
+      | Some _ | None -> None
     in
-    Ok winner
+    not_started ~answered_at error
+  in
+  match Eio_context.get_root_switch_opt () with
+  | Some root_sw when Eio_context.root_switch_on_current_domain () ->
+    let* entry =
+      acquire_persistent_entry ~on_initialize_error ~root_sw ~env ~proc_mgr ~clock launch
+      |> Result.map_error not_started
+    in
+    run { entry; pooled = true; leave = (fun () -> evict_entry_if_same entry) }
+  | Some _ | None ->
+    Eio.Switch.run (fun sw ->
+      let* entry =
+        start_host ~on_initialize_error ~sw ~env ~proc_mgr ~clock ~key:(key_of_launch launch)
+          ~stop_owner:ignore launch
+        |> Result.map_error not_started
+      in
+      let leave () = Runtime_acp_connection.close entry.client in
+      (* Close stdin before the switch cancels the process daemon, also when
+         the turn ends early. Some ends have already closed it. *)
+      Fun.protect
+        ~finally:(fun () -> if Runtime_acp_connection.is_alive entry.client then leave ())
+        (fun () -> run { entry; pooled = false; leave }))
+;;
+
+let run_turn { entry; leave; pooled = _ } turn =
+  let idle () = Atomic.set entry.in_flight false in
+  run_serialized_turn
+    ~mutex:entry.turn_mutex
+    ~on_holder_exception:(fun () ->
+      idle ();
+      leave ())
+    (fun () ->
+      Atomic.set entry.in_flight true;
+      Fun.protect
+        ~finally:(fun () ->
+          entry.last_used_at <- Time_compat.now ();
+          idle ())
+        turn)
+;;
+
+let serve_tools (entry : pool_entry) ~tools ~on_tool_started ~on_tool_finished run =
+  let bind binding =
+    with_slot_lock entry.turn_slot_mutex (fun () -> entry.turn_slot := binding)
+  in
+  let withdraw () = bind None in
+  Runtime_official_client_mcp_http.begin_turn entry.bridge;
+  bind (Some { client = entry.client; tools; on_tool_started; on_tool_finished });
+  Fun.protect ~finally:withdraw (fun () -> run ~withdraw)
 ;;
 
 (* Where a Keeper's host runs. A [Native_none] host gets an empty folder each

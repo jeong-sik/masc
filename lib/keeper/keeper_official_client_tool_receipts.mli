@@ -25,3 +25,10 @@ val hooks : t -> Agent_core.Hooks.hooks -> Agent_core.Hooks.hooks
 (** The pre-hook binds the invocation before execution. The post-hook reports
     only a committed receipt, before the event bus consumes its join, including
     when the original hook is cancelled after committing the log row. *)
+
+val attach :
+  notify:(Keeper_client_event.t -> unit) option ->
+  Agent_core.Hooks.hooks option ->
+  t option * Agent_core.Hooks.hooks
+(** The hooks a turn runs with: its own if it has any, with the receipts bound
+    to them when somebody wants to be told. *)

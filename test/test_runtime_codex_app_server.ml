@@ -648,7 +648,7 @@ let test_concurrent_tool_stops_keep_authoritative_outcome ~first ~second
       | Some expected, Error (Runtime_codex_error.Stopped_by_host actual) ->
         (* This is the same consumer used by Keeper_codex_runtime's settled
            host-stop branch, rather than a test-only outcome projection. *)
-        let consumed = Keeper_official_client_host.host_stop_result
+        let consumed = Keeper_official_client_finish.host_stop_result
           ~keeper_name:"fixture-keeper"
           ~runtime_id:"codex.fixture" ~model:"fixture" ~session_id:"thread-1"
           ~turn_id:"turn-1" ~provider_turn_ordinal:1 ~turns_used:1

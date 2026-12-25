@@ -3,6 +3,7 @@ open Masc
 
 module Effort = Llm_provider.Reasoning_effort
 module Host = Keeper_official_client_host
+module Finish = Keeper_official_client_finish
 module Posture = Keeper_native_posture.For_testing
 
 (* A System with no amendments, as a turn without a basis issues it. *)
@@ -281,6 +282,33 @@ let test_cancellation_records_terminal_raw_observation () =
     check int "one tool finish" 1 (count Agent_core.Raw_trace.Tool_execution_finished))
 ;;
 
+let test_refused_tools_close_the_trace () =
+  with_active_raw_trace (fun ~path ~active ->
+    let tool =
+      Agent_core.Tool.create ~name:"effect" ~description:"test effect" ~parameters:[] (fun _ ->
+        Ok { Agent_core.Types.content = ""; content_blocks = None; _meta = None })
+    in
+    (match
+       Host.dynamic_tools ~continuation_channel:None ~result_scope:None
+         ~arrived_stimuli:Host.Arrived_stimuli_disabled ~accepts_image_input:true
+         ~content_transport:Runtime_official_client_tool.Mcp ~tool_approval:None
+         ~runtime_label:"test" ~keeper_name:"keeper-raw-authority" ~turn_count:1 ~tools:[ tool ]
+         ~loading_plan:Host.All_on_demand ~hooks:Agent_core.Hooks.empty ~event_bus:None
+         ~context_injector:None ~context:None
+         ~terminal_effect_state:(fun () -> Keeper_tools_agent_core.Terminal_effect_open)
+         ~terminal_error:(ref None) ~pre_tool_rejects:(ref []) ~raw_trace_run:(Some active) ()
+     with
+     | Error _ -> ()
+     | Ok _ -> fail "tools without a Keeper context were accepted");
+    match Agent_core.Raw_trace.read_all ~path () with
+    | Error error -> fail (Agent_core.Error.to_string error)
+    | Ok records ->
+      check bool "the run is over" true
+        (List.exists
+           (fun (record : Agent_core.Raw_trace.record) -> record.record_type = Run_finished)
+           records))
+;;
+
 let scoped_observation : Masc.Keeper_agent_result.tool_call_detail =
   let hash text = Agent_core_sha256.(digest_string text |> to_hex) in
   { tool_name = "effect"; provider = "fixture"; execution_outcome = Tool_result.Ok
@@ -397,7 +425,7 @@ let test_scoped_boundary_error_stops_immediately () =
            (String.ends_with
               ~suffix:cause.Keeper_request_failure_core.message
               (Option.value ~default:"" !terminal_error));
-         (match Host.host_stop_result ~keeper_name:"keeper-terminal" ~provider_turn_ordinal:23
+         (match Finish.host_stop_result ~keeper_name:"keeper-terminal" ~provider_turn_ordinal:23
              ~runtime_id:runtime_label ~model:"fixture"
              ~session_id:"session" ~turn_id:"turn" ~turns_used:1
              ~latency_ms:None ~request_context:None stop with
@@ -654,7 +682,7 @@ let test_terminal_media_delivery_failure_keeps_applied_effect () =
            ; detail=Keeper_terminal_effect_detail.Result_delivery_failed
                {message="official-client tool result cannot deliver document content"; _}
            ; _}; _} as stop) ->
-      (match Host.host_stop_result ~keeper_name:"keeper-terminal" ~provider_turn_ordinal:23
+      (match Finish.host_stop_result ~keeper_name:"keeper-terminal" ~provider_turn_ordinal:23
         ~runtime_id:"official-fixture" ~model:"fixture"
         ~session_id:"session-media" ~turn_id:"turn-media" ~turns_used:1
         ~latency_ms:None ~request_context:None stop with
@@ -1011,7 +1039,7 @@ let test_host_stop_carries_request_context_not_spend () =
   in
   let project request_context =
     match
-      Host.host_stop_result ~keeper_name:"keeper-terminal" ~provider_turn_ordinal:23
+      Finish.host_stop_result ~keeper_name:"keeper-terminal" ~provider_turn_ordinal:23
         ~runtime_id:"claude-code"
         ~model:"claude-fixture"
         ~session_id:"session-usage"
@@ -1045,7 +1073,7 @@ let test_host_stop_carries_request_context_not_spend () =
 
 let test_terminal_host_stop_preserves_completed_deferred_and_failed () =
   let project outcome =
-    Host.host_stop_result ~keeper_name:"keeper-terminal" ~provider_turn_ordinal:23
+    Finish.host_stop_result ~keeper_name:"keeper-terminal" ~provider_turn_ordinal:23
       ~runtime_id:"official-client-runtime"
       ~model:"official-client-model"
       ~session_id:"session-terminal"
@@ -1108,7 +1136,7 @@ let test_terminal_host_stop_runs_completion_hooks_in_order () =
     }
   in
   let projected =
-    Host.host_stop_result ~keeper_name:"keeper-terminal" ~provider_turn_ordinal:23
+    Finish.host_stop_result ~keeper_name:"keeper-terminal" ~provider_turn_ordinal:23
       ~runtime_id:"official-client-runtime"
       ~model:"official-client-model"
       ~session_id:"session-terminal"
@@ -4520,7 +4548,8 @@ let () =
             "cancellation records terminal RAW observation"
             `Quick
             test_cancellation_records_terminal_raw_observation
-
+        ; test_case "tools the host refuses close the RAW run" `Quick
+            test_refused_tools_close_the_trace
         ; test_case "scope observations survive a shared-host attempt replacement" `Quick
             test_scoped_boundary_spans_official_attempts
 

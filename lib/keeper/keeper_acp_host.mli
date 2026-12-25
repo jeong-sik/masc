@@ -39,7 +39,8 @@ type active_turn_binding =
   }
 
 type pool_entry =
-  { client : Runtime_acp_connection.t
+  { key : Keeper_acp_pool.key
+  ; client : Runtime_acp_connection.t
   ; bridge : Runtime_official_client_mcp_http.t
   ; mcp_server : Runtime_acp_protocol.mcp_http_server
   ; acp_cwd : string
@@ -54,10 +55,6 @@ type pool_entry =
 
 val observe_host : keeper_name:string -> Runtime_acp_host_folders.host_event -> unit
 
-val with_slot_lock : Mutex.t -> (unit -> 'a) -> 'a
-
-val evict_entry_if_same : Keeper_acp_pool.key -> pool_entry -> unit
-
 val run_serialized_turn : mutex:Eio.Mutex.t -> on_holder_exception:(unit -> unit) -> (unit -> ('a, Agent_core.Error.t) result) -> ('a, Agent_core.Error.t) result
 
 val start_mcp_bridge : driver:Runtime_acp_driver.driver -> keeper_name:string -> sw:Eio.Switch.t -> env:< net : [ `Generic | `Unix ] Eio.Net.ty Eio.Net.t; secure_random : Eio.Flow.source_ty Eio.Flow.source; .. > -> pinned_tool_specs:Yojson.Safe.t list -> turn_slot:active_turn_binding option ref -> turn_slot_mutex:Mutex.t -> Runtime_official_client_mcp_http.t
@@ -66,9 +63,77 @@ val declared_skills_dirs : config_dir:string option -> base_path:string -> Runti
 
 val start_unless_stopped : stop:unit Eio.Promise.t -> (unit -> ('a, Runtime_acp_error.error) result) -> ('a, Runtime_acp_error.error) result
 
-val folders_made_for_host : Keeper_acp_pool.host_cwd -> 'a -> 'a list
+type launch =
+  { keeper_name : string
+  ; runtime_id : string
+  ; tool_surface_sha256 : string
+  ; cwd : Keeper_acp_pool.host_cwd
+  ; config : Runtime_execution.acp_client
+  ; native_posture : Runtime_native_tools.posture
+  ; skills_dirs : string list
+  ; pinned_tool_specs : Yojson.Safe.t list
+  ; agent_compaction : Runtime_acp_protocol.agent_compaction option
+  ; git_author_environment : (string * string) list
+  ; kept_home : string option
+  ; keeps_session : bool
+  }
+(** What a Keeper's host is started as. A running host serves another turn
+    only when that turn's launch has the same {!Keeper_acp_pool.key}. *)
 
-val acquire_persistent_entry : on_initialize_error:(Runtime_acp_error.error -> unit) -> root_sw:Eio.Switch.t -> env:< fs : Eio.Fs.dir_ty Eio.Path.t; net : [ `Generic | `Unix ] Eio.Net.ty Eio.Net.t; secure_random : Eio.Flow.source_ty Eio.Flow.source; .. > -> proc_mgr:[> [> `Generic ] Eio.Process.mgr_ty ] Eio.Resource.t -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> key:Keeper_acp_pool.key -> native_posture:Runtime_native_tools.posture -> skills_dirs:string list -> pinned_tool_specs:Yojson.Safe.t list -> agent_compaction:Runtime_acp_protocol.agent_compaction option -> git_author_environment:(string * string) list -> kept_home:string option -> keeps_session:bool -> config:Runtime_execution.acp_client -> (pool_entry, Runtime_acp_error.error) result
+val acquire_persistent_entry
+  :  on_initialize_error:(Runtime_acp_error.error -> unit)
+  -> root_sw:Eio.Switch.t
+  -> env:
+       < fs : Eio.Fs.dir_ty Eio.Path.t
+       ; net : [ `Generic | `Unix ] Eio.Net.ty Eio.Net.t
+       ; secure_random : Eio.Flow.source_ty Eio.Flow.source
+       ; .. >
+  -> proc_mgr:[> [> `Generic ] Eio.Process.mgr_ty ] Eio.Resource.t
+  -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t
+  -> launch
+  -> (pool_entry, Runtime_acp_error.error) result
+
+(** The host one turn runs on. *)
+type host =
+  { entry : pool_entry
+  ; pooled : bool  (** It stays for the Keeper's next turn. *)
+  ; leave : unit -> unit
+      (** Ends it, for a turn after which nobody can go on with it. *)
+  }
+
+val with_host
+  :  env:
+       < fs : Eio.Fs.dir_ty Eio.Path.t
+       ; net : [ `Generic | `Unix ] Eio.Net.ty Eio.Net.t
+       ; secure_random : Eio.Flow.source_ty Eio.Flow.source
+       ; .. >
+  -> proc_mgr:[> [> `Generic ] Eio.Process.mgr_ty ] Eio.Resource.t
+  -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t
+  -> not_started:(answered_at:float option -> Runtime_acp_error.error -> 'e)
+  -> launch
+  -> (host -> ('a, 'e) result)
+  -> ('a, 'e) result
+(** The Keeper's running host, or one started for it. Without a root switch on
+    this domain the host lives for this call alone. [answered_at] is when the
+    host itself answered with the error that ended its start. *)
+
+val run_turn
+  :  host
+  -> (unit -> ('a, Agent_core.Error.t) result)
+  -> ('a, Agent_core.Error.t) result
+(** Runs one turn at a time on the host. An exception out of the turn ends the
+    host before it goes on. *)
+
+val serve_tools
+  :  pool_entry
+  -> tools:Keeper_official_client_host.dynamic_tool list
+  -> on_tool_started:
+       (call_id:string -> tool_name:string -> arguments:Yojson.Safe.t -> bool)
+  -> on_tool_finished:(call_id:string -> unit)
+  -> (withdraw:(unit -> unit) -> 'a)
+  -> 'a
+(** Answers the agent's tool calls with this turn's tools until the body ends
+    or calls [withdraw]. *)
 
 val native_cwd_of_posture : config_dir:string option -> temp_dir:string -> base_path:string -> keeper_name:string -> sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile option -> driver:Runtime_acp_driver.driver -> posture_source:Runtime_native_tools.posture_source -> Runtime_native_tools.posture -> (Keeper_acp_pool.host_cwd, Agent_core.Error.t) result
 

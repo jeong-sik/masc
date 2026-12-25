@@ -45,15 +45,14 @@ let rollover_of_usage ~context_used ~context_size ~input_limit ~threshold =
    Before the next turn resumes that session, its newest count decides what
    the settlement would have. A Gate continuation stays on its settled
    session. *)
-let rollover_before_resume ~is_gate_continuation ~threshold ~input_limit latest =
-  match latest with
-  | Some { Runtime_acp_connection.held_tokens; window_tokens } when not is_gate_continuation ->
+let rollover_before_resume ~threshold ~input_limit = function
+  | Some { Runtime_acp_connection.held_tokens; window_tokens } ->
     rollover_of_usage
       ~threshold
       ~context_used:(Some held_tokens)
       ~context_size:window_tokens
       ~input_limit
-  | Some _ | None -> None
+  | None -> None
 ;;
 
 let rollover_dir_for_base_path ~base_path =

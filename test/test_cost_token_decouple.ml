@@ -923,20 +923,27 @@ let test_unreported_wire_cache_is_null_not_zero () =
   check int "reported zero cache read yields 100 non-cached" 100
     (int_field openai_zero_payload "non_cached_input_tokens");
   let claude_turn_resp ?cache_creation ?cache_read () =
-    Masc.Keeper_claude_code_runtime.For_testing.completed_turn_response
-      ~latency_ms:10
-      ~turn_id:"turn-claude"
-      ~model:"claude-sonnet-4-6"
-      ~text:"ok"
-      ~turn_total:
-        (Some
-           { Runtime_claude_turn.input_tokens = 120
-           ; output_tokens = 30
-           ; cache_creation_input_tokens = Option.value cache_creation ~default:0
-           ; cache_read_input_tokens = Option.value cache_read ~default:0
-           ; reported_cache_creation_input_tokens = cache_creation
-           ; reported_cache_read_input_tokens = cache_read
-           })
+    let turn_total : Runtime_claude_turn.turn_usage =
+      { input_tokens = 120
+      ; output_tokens = 30
+      ; cache_creation_input_tokens = Option.value cache_creation ~default:0
+      ; cache_read_input_tokens = Option.value cache_read ~default:0
+      ; reported_cache_creation_input_tokens = cache_creation
+      ; reported_cache_read_input_tokens = cache_read
+      }
+    in
+    Masc.Keeper_claude_code_runtime.For_testing.answer_of_turn
+      { session_id = "session-claude"
+      ; turn_id = "turn-claude"
+      ; model = "claude-sonnet-4-6"
+      ; text = "ok"
+      ; dynamic_tool_calls = 0
+      ; subscription =
+          { authentication = Claude_ai; subscription_type = None; api_provider = First_party }
+      ; resumed = false
+      ; usage = { latest_request_input = None; turn_total = Some turn_total }
+      }
+    |> Masc.Keeper_official_client_finish.response ~latency_ms:10
   in
   let claude_unreported_resp = claude_turn_resp () in
   let claude_unreported_usage = Option.get claude_unreported_resp.usage in

@@ -5,6 +5,7 @@ let internal_error = Keeper_official_client_host.internal_error
 
 module Host = Keeper_official_client_host
 module Claim = Keeper_official_client_claim
+module Finish = Keeper_official_client_finish
 
 type successful_tool_completion =
   | No_successful_tool_completion
@@ -1097,6 +1098,56 @@ let failed_before_turn_start = function
   | Runtime_codex_error.Runtime_shutting_down -> false
 ;;
 
+(* The spend is the thread's running count, resolved against the previous count
+   of the same thread; a repeated frame adds nothing. The newest request's
+   [last] rides apart as the context it occupied, the way the Claude Code lane
+   keeps its request context. A turn whose count a context-window fill replaced
+   has no one count that measures it, so it reports no spend rather than the
+   count that restarted from zero. *)
+let answer_of_turn (turn : Runtime_codex_turn.turn_result) : Finish.answer =
+  let usage, cache, request_context =
+    match turn.usage with
+    | Some (Runtime_codex_turn.Thread_count { last; thread_total }) ->
+      ( Some (api_usage_of_token_usage thread_total)
+      , Some (reported_cache_usage_of_token_usage thread_total)
+      , Some (request_context_of_last_usage last) )
+    | Some Runtime_codex_turn.Thread_count_replaced | None -> None, None, None
+  in
+  let images =
+    List.map
+      (fun (media : Runtime_codex_turn.media_output) -> media.mime_type, media.data_bytes)
+      turn.media_outputs
+  in
+  { id = turn.turn_id
+  ; model = turn.model
+  ; session_id = turn.thread_id
+  ; resumed = turn.resumed
+  ; stop_reason = EndTurn
+  ; content = Finish.content ~text:turn.text ~images
+  ; usage
+  ; cache
+  ; usage_scope =
+      (match usage with
+       | Some _ -> Runtime_usage_scope.Conversation_cumulative
+       | None -> Runtime_usage_scope.Usage_scope_unavailable)
+  ; request_context
+  ; context_window = turn.model_context_window
+  }
+;;
+
+(* A refusal that can come while Codex is set up (initialize, account/read),
+   before any thread request. The reach of this rule is the caller's fence that
+   no thread request was transmitted: a PR that adds an RPC between
+   account/read and the first thread request must read it alongside
+   (#47715, #47921). *)
+let refuses_a_setup_request : Runtime_codex_error.error -> bool = function
+  | Rpc_error _ | Account_read_failed _ -> true
+  | Invalid_config _ | Spawn_refused _ | Reasoning_effort_admission_failed _ | Thread_not_isolated
+  | Turn_input_write_failed _ | Protocol_error _ | Subscription_required _
+  | Unsupported_server_request _ | Context_window_exceeded _ | Turn_failed _ | Stopped_by_host _
+  | Turn_interrupted | Runtime_shutting_down | Process_exited _ | Timeout _ -> false
+;;
+
 let observe_failed_dispatch ~observe_transport_uncertain = function
   | Runtime_codex_error.Turn_input_write_failed _
   | Runtime_codex_error.Timeout { turn_accepted = Some true; _ }
@@ -1118,6 +1169,123 @@ let observe_failed_dispatch ~observe_transport_uncertain = function
   | Runtime_codex_error.Stopped_by_host _
   | Runtime_codex_error.Turn_interrupted
   | Runtime_codex_error.Runtime_shutting_down -> ()
+;;
+
+(* The only size this tree reports for a turn is [keeper_unified_turn.ml]'s
+   [system_and_user_bytes], which sums [system_prompt + world_state +
+   user_message] and nothing else. The history and the tool declarations reach
+   the provider through [thread/inject_items] and [thread/start]'s
+   [dynamicTools], so a live keeper can report 6,971 bytes used of a 128,000
+   budget while the server answers that the context window is full (#28071). A
+   [Start] also injects the whole history into the new thread, so "fresh" does
+   not mean "empty context" — the mode is recorded because the injection only
+   happens on that branch. Sizes are the bytes this process holds, not provider
+   tokens; they bound the request, they do not price it.
+
+   [tool_surface_bytes] counts every declared tool, including those the spec
+   marks [deferLoading]. [upfront_*] is the share declared [Upfront], which the
+   model has in context from the start. *)
+let log_composition ~keeper_name ~runtime_label ~thread_mode ~prompt ~developer_instructions
+      ~developer_context ~history dynamic_tools =
+  let upfront_tools = Runtime_official_client_tool.upfront_tools dynamic_tools in
+  let tool_surface_bytes, upfront_bytes =
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      ( Runtime_codex_turn.dynamic_tool_bytes dynamic_tools
+      , Runtime_codex_turn.dynamic_tool_bytes upfront_tools ))
+  in
+  Log.Keeper.info
+    ~keeper_name
+    "%s turn composition: mode=%s prompt_bytes=%d developer_instructions_bytes=%d developer_context_bytes=%d \
+     history_messages=%d history_bytes=%d tools=%d tool_surface_bytes=%d \
+     upfront_tools=%d upfront_bytes=%d"
+    runtime_label
+    (match thread_mode with
+     | Runtime_codex_config.Start -> "start"
+     | Runtime_codex_config.Resume _ -> "resume")
+    (String.length prompt)
+    (Option.fold ~none:0 ~some:String.length developer_instructions)
+    (List.fold_left (fun bytes text -> bytes + String.length text) 0 developer_context)
+    (List.length history)
+    (Runtime_codex_turn.history_bytes history)
+    (List.length dynamic_tools)
+    tool_surface_bytes
+    (List.length upfront_tools)
+    upfront_bytes
+;;
+
+(* [Host.observe_raw_trace] logs a trace error itself, and none of them changes
+   what the turn does. *)
+let note_admitted_effort ~keeper_name ~raw_trace_run ~model ~requested ~effective =
+  let name = Llm_provider.Reasoning_effort.to_string in
+  (match requested, effective with
+   | Some asked, Some admitted when Llm_provider.Reasoning_effort.compare asked admitted <> 0 ->
+     Log.Keeper.info ~keeper_name
+       "Codex reasoning effort clamped to account metadata: model=%s asked=%s effective=%s"
+       model (name asked) (name admitted)
+   | (Some _ | None), (Some _ | None) -> ());
+  let wire = Option.fold ~none:`Null ~some:(fun effort -> `String (name effort)) in
+  Option.iter
+    (fun active ->
+       ignore
+         (Host.observe_raw_trace ~keeper_name ~stage:Host.Reasoning_effort (fun () ->
+            Agent_core.Raw_trace.record_hook_invoked
+              active
+              ~hook_name:"codex_reasoning_effort"
+              ~hook_decision:"admitted"
+              ~hook_detail:
+                (Yojson.Safe.to_string
+                   (`Assoc
+                      [ "model", `String model
+                      ; "requested", wire requested
+                      ; "effective", wire effective
+                      ]))
+              ())))
+    raw_trace_run
+;;
+
+(* The receipt is committed even if this cannot commit: startup and the
+   maintenance pulse find it again. *)
+let wake_for_retained_result ~base_path ~keeper_name =
+  match Keeper_client_tool_outbox_wake.notify ~base_path ~keeper_name with
+  | Ok () -> ()
+  | Error (Keeper_client_tool_outbox_wake.Intake_shutdown_reserved operation_id) ->
+    Log.Keeper.routine ~keeper_name
+      "retained tool result notification held by shutdown operation=%s"
+      (Keeper_shutdown_types.Operation_id.to_string operation_id)
+  | Error (Keeper_client_tool_outbox_wake.Notify_failed detail) ->
+    Log.Keeper.warn ~keeper_name "retained tool result notification deferred: %s" detail
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn ->
+    Log.Keeper.warn ~keeper_name "retained tool result notification raised: %s"
+      (Printexc.to_string exn)
+;;
+
+(* Every later request reads a retained receipt again until a completed turn
+   acknowledges it, so it names large bytes by blob address, as a host receipt
+   does. *)
+let retain_undelivered_result ~base_path ~keeper_name ~input_source ~continuation_channel
+      (undelivered : Runtime_codex_turn.undelivered_tool_result) =
+  let* response =
+    Keeper_client_tool_outbox.codex_response ~base_path
+      ~min_result_bytes:Keeper_carried_range.aged_result_min_bytes
+      undelivered.response
+  in
+  let+ () =
+    Keeper_client_tool_outbox.retain ~base_path ~keeper_name
+      ~origin:(Host.tool_result_origin continuation_channel)
+      { thread_id = undelivered.thread_id
+      ; turn_id = undelivered.turn_id
+      ; call_id = undelivered.call_id
+      ; tool_name = undelivered.tool_name
+      ; arguments = Known undelivered.arguments
+      ; response
+      }
+  in
+  match input_source with
+  | Keeper_request_source.Keeper_history _ -> wake_for_retained_result ~base_path ~keeper_name
+  (* It runs in a disposable workspace, a base path and name no Keeper owns, so
+     there is no heartbeat loop to wake. *)
+  | Keeper_request_source.Sessionless _ -> ()
 ;;
 
 let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
@@ -1142,19 +1310,9 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
          ~field:"eio_clock"
          "Codex app-server runtime requires the initialized Eio clock")
   | Some env, Some clock ->
-    let* git_author_environment =
-      Keeper_id.Keeper_name.of_string keeper_name
-      |> Result.map Host.git_author_environment
-      |> Result.map_error (config_error ~field:"keeper_name")
-    in
-    let receipts =
-      Option.map (fun notify -> Keeper_official_client_tool_receipts.create ~notify) on_client_event
-    in
-    let hooks = match hooks with Some hooks -> hooks | None -> Agent_core.Hooks.empty in
-    let hooks =
-      match receipts with
-      | Some receipts -> Keeper_official_client_tool_receipts.hooks receipts hooks
-      | None -> hooks
+    let* git_author_environment = Host.git_author_environment_of_name keeper_name in
+    let receipts, hooks =
+      Keeper_official_client_tool_receipts.attach ~notify:on_client_event hooks
     in
     let* ({ Claim.stored = stored_session; plan = claim_plan; _ } as found) =
       Claim.find ~base_path ~keeper_name ~client_kind:Codex ~runtime_id
@@ -1228,13 +1386,11 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         ~native_posture
         tools
     in
-    let* () = match official_client_continuation with
+    let* () =
+      match official_client_continuation with
       | None -> Ok ()
-      | Some checkpoint ->
-        Keeper_official_client_session_store.validate_continuation ~checkpoint
-          ~expected:stored_session ~client_kind:Codex ~runtime_id ~tool_surface_sha256
-        |> Result.map_error (fun (_ : string) ->
-          Keeper_official_client_session_refusal.core_error Keeper_official_client_session_refusal.Gate_continuation_unresumable) in
+      | Some checkpoint -> Claim.admit_continuation found ~tool_surface_sha256 checkpoint
+    in
     let claim_plan =
       Keeper_official_client_session_store.reconcile_tool_surface
         claim_plan
@@ -1257,12 +1413,10 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         Runtime_codex_config.Persistent resume, resume, Claim.Saved
     in
     let turn_count = claim_plan.turn_count in
-    let* historical_task_message = match official_task_reference with
-      | None -> Ok None
-      | Some reference -> Keeper_official_task_reference.message
-          ~current:official_client_continuation reference
-        |> Result.map Option.some
-        |> Result.map_error Keeper_official_client_session_refusal.core_error in
+    let* historical_task_message =
+      Keeper_official_task_reference.message ~current:official_client_continuation
+        official_task_reference
+    in
     let initial_messages = Option.to_list historical_task_message @ initial_messages in
     let* prepared =
       Host.prepare_turn
@@ -1293,11 +1447,10 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       |> String.concat "\n\n"
       |> String.trim
     in
-    let* () = Keeper_official_task_reference.require_preserved
-      ~reference:historical_task_message prepared.messages
-      (* The host's own model-input projection removed the reference it was
-         given: a MASC contract break, not a setting or a session state. *)
-      |> Result.map_error internal_error in
+    let* () =
+      Keeper_official_task_reference.require_preserved ~reference:historical_task_message
+        prepared.messages
+    in
     (* Preserve the declaration until the selected account admits it. The raw
        run start records this request; the admission hook records the wire
        effort after live negotiation, including on every resumed turn. *)
@@ -1486,11 +1639,12 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       ; full_shell_boundary
       }
     in
-    let* (host_dynamic_tools, _) =
+    let host_tools ?base_path ~result_scope ~arrived_stimuli ~raw_trace_run tools =
       Host.dynamic_tools
         ~continuation_channel
-        ~result_scope:None
-        ~arrived_stimuli:Host.Arrived_stimuli_disabled
+        ~result_scope
+        ?base_path
+        ~arrived_stimuli
         ~content_transport:Runtime_official_client_tool.Codex
         ~accepts_image_input
         (* These lanes drive a provider CLI that has no place to show an
@@ -1500,7 +1654,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         ~runtime_label
         ~keeper_name
         ~turn_count
-        ~tools:prepared.tools
+        ~tools
         ~loading_plan
         ~hooks
         ~event_bus
@@ -1509,9 +1663,15 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         ~terminal_effect_state
         ~terminal_error
         ~pre_tool_rejects
-        ~raw_trace_run:None
+        ~raw_trace_run
         ?on_tool_boundary:on_official_client_tool_boundary
         ()
+    in
+    (* Only to see whether the client takes these tools. The ones the turn
+       runs are made once its trace is open. *)
+    let* host_dynamic_tools, _ =
+      host_tools ~result_scope:None ~arrived_stimuli:Host.Arrived_stimuli_disabled
+        ~raw_trace_run:None prepared.tools
     in
     let dynamic_tools =
       List.map
@@ -1520,45 +1680,9 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
            ~observe_successful_tool_completion)
         host_dynamic_tools
     in
-    (* The only size this tree reports for a turn is
-       [keeper_unified_turn.ml]'s [system_and_user_bytes], which sums
-       [system_prompt + world_state + user_message] and nothing else. The
-       history and the tool declarations reach the provider through
-       [thread/inject_items] and [thread/start]'s [dynamicTools], so a live
-       keeper can report 6,971 bytes used of a 128,000 budget while the server
-       answers that the context window is full (#28071). A [Start] also injects
-       the whole history into the new thread, so "fresh" does not mean "empty
-       context" — the mode is recorded because the injection only happens on
-       that branch. Sizes are the bytes this process holds, not provider
-       tokens; they bound the request, they do not price it.
-
-       [tool_surface_bytes] counts every declared tool, including those the
-       spec marks [deferLoading]. [upfront_*] is the share declared [Upfront],
-       which the model has in context from the start. *)
-    let upfront_tools = Runtime_official_client_tool.upfront_tools dynamic_tools in
-    let tool_surface_bytes, upfront_bytes =
-      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-        ( Runtime_codex_turn.dynamic_tool_bytes dynamic_tools
-        , Runtime_codex_turn.dynamic_tool_bytes upfront_tools ))
-    in
-    Log.Keeper.info
-      ~keeper_name
-      "%s turn composition: mode=%s prompt_bytes=%d developer_instructions_bytes=%d developer_context_bytes=%d \
-       history_messages=%d history_bytes=%d tools=%d tool_surface_bytes=%d \
-       upfront_tools=%d upfront_bytes=%d"
-      runtime_label
-      (match thread_mode with
-       | Runtime_codex_config.Start -> "start"
-       | Runtime_codex_config.Resume _ -> "resume")
-      (String.length prompt)
-      (Option.fold ~none:0 ~some:String.length client_config.developer_instructions)
-      (List.fold_left (fun bytes text -> bytes + String.length text) 0 developer_context)
-      (List.length history)
-      (Runtime_codex_turn.history_bytes history)
-      (List.length dynamic_tools)
-      tool_surface_bytes
-      (List.length upfront_tools)
-      upfront_bytes;
+    log_composition ~keeper_name ~runtime_label ~thread_mode ~prompt
+      ~developer_instructions:client_config.developer_instructions
+      ~developer_context ~history dynamic_tools;
     let* () =
       (match
          Runtime_codex_app_server.validate_turn
@@ -1575,48 +1699,19 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
            ~input_started:!turn_start_written ~on_input_never_sent
     in
     let raw_trace_run =
-      match raw_trace with
-      | None -> None
-      | Some sink ->
-        Host.observe_raw_trace ~keeper_name ~stage:Host.Run_start (fun () ->
-          Agent_core.Raw_trace.start_run
-            sink
-            ~agent_name:keeper_name
-            ~prompt
-            ?model:config.model
-            ?reasoning_effort:
-              (Option.map
-                 Llm_provider.Reasoning_effort.to_string
-                 requested_reasoning_effort)
-            ())
-    in
-    let* (host_dynamic_tools, result_producer) =
-      Host.dynamic_tools
-        ~continuation_channel
-        ~result_scope:(Some result_scope)
-        ~base_path
-        ~arrived_stimuli:(Host.arrived_stimuli_of_input_source input_source)
-        ~content_transport:Runtime_official_client_tool.Codex
-        ~accepts_image_input
-        (* These lanes drive a provider CLI that has no place to show an
-           operator prompt mid-turn, so a decision asking for one is rejected
-           rather than admitted. *)
-        ~tool_approval:None
-        ~runtime_label
+      Host.start_raw_trace
         ~keeper_name
-        ~turn_count
-        ~tools:prepared.tools
-        ~loading_plan
-        ~hooks
-        ~event_bus
-        ~context_injector
-        ~context
-        ~terminal_effect_state
-        ~terminal_error
-        ~pre_tool_rejects
-        ~raw_trace_run
-        ?on_tool_boundary:on_official_client_tool_boundary
+        ~raw_trace
+        ~prompt
+        ?model:config.model
+        ?reasoning_effort:
+          (Option.map Llm_provider.Reasoning_effort.to_string requested_reasoning_effort)
         ()
+    in
+    let* host_dynamic_tools, result_producer =
+      host_tools ~base_path ~result_scope:(Some result_scope)
+        ~arrived_stimuli:(Host.arrived_stimuli_of_input_source input_source)
+        ~raw_trace_run prepared.tools
     in
     let produced_results = ref None in
     let confirmed_tool_calls = ref [] in
@@ -1642,56 +1737,117 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        submission, so a refusal with this unset never disturbed the vendor
        thread ([Claim.untouched]). *)
     let thread_request_transmitted = ref false in
-    let started_at = Time_compat.now () in
+    let model = Option.value config.model ~default:runtime_id in
+    let finish : Finish.turn =
+      { runtime_label
+      ; keeper_name
+      ; keeper_turn_id
+      ; runtime_id
+      ; ordinal = turn_count
+      ; turns_used = turn_count
+      ; started_at = Time_compat.now ()
+      ; hooks
+      }
+    in
+    let settle ~holding ~session_id ~turn_id () =
+      let+ settled = Claim.settle ~holding claim ~session_id ~turn_id in
+      Option.iter on_session_settled settled
+    in
     let settle_host_stop stop =
       match (Claim.held claim).Keeper_official_client_session_store.phase with
       | Turn_inflight { session_id; turn_id = Some turn_id; _ } ->
-        let projected =
-          Host.host_stop_result
-            ~keeper_name
-            ?keeper_turn_id
-            ~runtime_id
-            ~model:(Option.value client_config.model ~default:runtime_id)
-            ~session_id
-            ~turn_id
-            ~provider_turn_ordinal:turn_count
-            ~turns_used:turn_count
-            ~latency_ms:
-              (Some (Int.of_float ((Time_compat.now () -. started_at) *. 1000.0)))
-              (* A host stop ends the turn from inside a tool call, before
-                 the app-server's thread/tokenUsage/updated for the response
-                 that asked for it arrives. Frames of earlier responses in
-                 the turn were already reported on the stream. *)
+        let+ result =
+          Finish.stopped finish ~model ~session_id ~turn_id
+            (* A host stop ends the turn from inside a tool call, before the
+               app-server's thread/tokenUsage/updated for the response that
+               asked for it arrives. Frames of earlier responses in the turn
+               were already reported on the stream. *)
             ~request_context:None
+            (* A tool boundary does not report whether Codex compacted the
+               thread. Re-send context on the next Resume rather than treating
+               an unobserved copy as held. The standing System is held either
+               way: a compaction re-renders it from [developerInstructions]. *)
+            ~settle:(settle ~holding:system_plan.persistent_context ~session_id ~turn_id)
             stop
         in
-        let* () =
-          match projected with
-          | Error _ -> Ok ()
-          | Ok result ->
-            Host.invoke_turn_completion_hooks
-              ~runtime_label
-              ~keeper_name
-              ~turn_count
-              ~hooks
-              result.response
-        in
-        (* A tool boundary does not report whether Codex compacted the
-           thread. Re-send context on the next Resume rather than treating
-           an unobserved copy as held. The standing System is held either
-           way: a compaction re-renders it from [developerInstructions]. *)
-        let* settled =
-          Claim.settle ~holding:system_plan.persistent_context claim ~session_id ~turn_id
-        in
-        Option.iter on_session_settled settled;
-        let* result = projected in
         on_results_ready (Some (Keeper_client_tool_outbox.pending_consumption [tool_outbox]));
-        Ok result
+        result
       | Ready | Start _ | Active _ | Turn_inflight { turn_id = None; _ }
       | Recovery_required _ | Settled _ ->
         Error
           (internal_error
              "Codex host stop arrived without an acknowledged provider turn")
+    in
+    let settle_failure error =
+      observe_failed_dispatch ~observe_transport_uncertain error;
+      let refused_at_setup =
+        (not !thread_request_transmitted) && refuses_a_setup_request error
+      in
+      (* No turn/start was written, so a retained review may move to its next
+         slot (#59302). *)
+      if (refused_at_setup || failed_before_turn_start error) && not !turn_start_written
+      then on_input_never_sent ();
+      if Runtime_codex_error.refused_for_spent_usage error
+      then
+        read_usage_after_quota_refusal ~keeper_name ~quota_scope ~clock ~cwd:process_cwd ~account
+          config;
+      let failed = Error (codex_error_to_core_error ~runtime_id error) in
+      if refused_at_setup
+      then (
+        (* No thread request reached the vendor, so the settled session,
+           ordinal and frontier stay exactly as the claim found them. *)
+        Claim.untouched claim;
+        Claim.before_dispatch claim failed)
+      else (
+        Claim.fails_as claim
+          (session_failure_of_attempt ~thread_mode
+             ~gate_continuation:(Option.is_some official_client_continuation)
+             ~reading:(effect_reading ()) error);
+        (match !prompt_sent_at, !terminal_http_failure with
+         | Some sent, Some (status, received) ->
+           on_failed_execution
+             (Finish.refused_over_http finish ~source:"codex_http_error" ~model ~status ~sent
+                ~received)
+         | None, _ | Some _, None -> ());
+        failed)
+    in
+    let settle_answer (turn : Runtime_codex_turn.turn_result) =
+      (* A zero-pending terminal does not emit Tool_delivery_closed. Freeze
+         its confirmed writes here; an earlier in-flight terminal has already
+         frozen its own frontier, excluding later results. *)
+      close_delivery_frontier ();
+      Claim.fails_as claim (Recovery Protocol_failed);
+      let expected_resumed =
+        match thread_mode with
+        | Runtime_codex_config.Start -> false
+        | Runtime_codex_config.Resume _ -> true
+      in
+      let* () =
+        if Bool.equal expected_resumed turn.resumed
+        then Ok ()
+        else
+          Error
+            (internal_error
+               "Codex app-server reported a thread mode different from the requested session plan")
+      in
+      Claim.fails_as claim (Recovery Host_hook_failed);
+      let* () =
+        match !terminal_error with
+        | None -> Ok ()
+        | Some detail -> Error (internal_error detail)
+      in
+      let+ result =
+        Finish.completed finish ~source:"codex_app_server"
+          ~settle:(fun () ->
+            settle ~holding:!settled_held_context ~session_id:turn.thread_id
+              ~turn_id:turn.turn_id ())
+          (answer_of_turn turn)
+      in
+      on_results_ready
+        (Some
+           (Keeper_client_tool_outbox.pending_consumption
+              (tool_outbox :: Option.to_list !produced_results)));
+      result
     in
     let turn_result =
       Claim.run claim (fun () ->
@@ -1727,13 +1883,13 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
            | Usage_windows_reported _ | Turn_finished _ -> ());
           Option.iter (fun observe -> observe event) observe_stream
         in
-        match on_official_execution_ready () with
-        | Error error ->
-          if not !turn_start_written then on_input_never_sent ();
-          Claim.fails_as claim (Transient Pre_dispatch_failed);
-          Error error
-        | Ok () ->
-        (match
+        let* () =
+          on_official_execution_ready ()
+          |> Keeper_official_client_attempt.before_input
+               ~input_started:!turn_start_written ~on_input_never_sent
+          |> Claim.before_dispatch claim
+        in
+        match
        Runtime_codex_app_server.run_turn
          ~on_protocol_result:(fun _ ->
            Keeper_official_client_attempt.Response_clock.record response_clock (Time_compat.now ()))
@@ -1743,63 +1899,12 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
          ~cwd:process_cwd
          ~dynamic_tools
          ?reasoning_effort:requested_reasoning_effort
-         ~on_reasoning_effort_resolved:(fun ~model ~requested ~effective ->
-           let wire effort = match effort with
-             | None -> `Null
-             | Some value -> `String (Llm_provider.Reasoning_effort.to_string value) in
-           (match requested, effective with
-            | Some asked, Some admitted when Llm_provider.Reasoning_effort.compare asked admitted <> 0 ->
-              Log.Keeper.info ~keeper_name
-                "Codex reasoning effort clamped to account metadata: model=%s asked=%s effective=%s"
-                model (Llm_provider.Reasoning_effort.to_string asked)
-                (Llm_provider.Reasoning_effort.to_string admitted)
-            | _ -> ());
-           Option.iter (fun active ->
-             (* See Host.observe_raw_trace: it already logs trace errors without changing admission. *)
-             ignore (Host.observe_raw_trace ~keeper_name ~stage:Host.Reasoning_effort (fun () ->
-               Agent_core.Raw_trace.record_hook_invoked active
-                 ~hook_name:"codex_reasoning_effort" ~hook_decision:"admitted"
-                 ~hook_detail:(Yojson.Safe.to_string (`Assoc [
-                   "model", `String model; "requested", wire requested; "effective", wire effective])) ()))) raw_trace_run)
+         ~on_reasoning_effort_resolved:(note_admitted_effort ~keeper_name ~raw_trace_run)
          ~thread
          ~history
          ~developer_context
          ~on_undelivered_tool_result:
-           (fun (receipt : Runtime_codex_turn.undelivered_tool_result) ->
-             (* Every later request re-reads a retained receipt until a
-                completed turn acknowledges it, so it names large bytes by blob
-                address, as a host receipt does. *)
-             let* response = Keeper_client_tool_outbox.codex_response ~base_path
-                 ~min_result_bytes:Keeper_carried_range.aged_result_min_bytes
-                 receipt.response in
-             let receipt : Keeper_client_tool_outbox.receipt =
-               {thread_id=receipt.thread_id;turn_id=receipt.turn_id;call_id=receipt.call_id;
-                tool_name=receipt.tool_name;
-                arguments=Keeper_client_tool_outbox.Known receipt.arguments;
-                response} in
-             let* () =
-               Keeper_client_tool_outbox.retain ~base_path ~keeper_name
-                 ~origin:(Host.tool_result_origin continuation_channel) receipt in
-             (* The receipt is committed even if notification cannot commit.
-                Startup and the existing maintenance pulse rediscover it.
-                A sessionless input runs in a disposable workspace (a base
-                path and name no Keeper owns) with no Keeper heartbeat loop
-                to wake. *)
-             (match input_source with
-              | Keeper_request_source.Sessionless _ -> ()
-              | Keeper_request_source.Keeper_history _ ->
-                (match Keeper_client_tool_outbox_wake.notify ~base_path ~keeper_name with
-                 | Ok () -> ()
-                 | Error (Keeper_client_tool_outbox_wake.Intake_shutdown_reserved operation_id) ->
-                   Log.Keeper.routine ~keeper_name
-                     "retained tool result notification held by shutdown operation=%s"
-                     (Keeper_shutdown_types.Operation_id.to_string operation_id)
-                 | Error (Keeper_client_tool_outbox_wake.Notify_failed detail) -> Log.Keeper.warn ~keeper_name
-                     "retained tool result notification deferred: %s" detail
-                 | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-                 | exception exn -> Log.Keeper.warn ~keeper_name
-                     "retained tool result notification raised: %s" (Printexc.to_string exn)));
-             Ok ())
+           (retain_undelivered_result ~base_path ~keeper_name ~input_source ~continuation_channel)
          ~on_tool_response_confirmed:(fun ~call_id ->
            confirmed_tool_calls := call_id :: !confirmed_tool_calls)
          ~on_stream_event
@@ -1819,225 +1924,21 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
          client_config
          ~prompt
          ~images
-     with
-     | Error (Runtime_codex_error.Stopped_by_host stop) ->
-       Claim.fails_as claim (Recovery Host_hook_failed);
-       (match stop, !terminal_error with
-        | Host.Terminal_tool_boundary _, _
-          when Option.is_some on_official_client_tool_boundary -> settle_host_stop stop
-        | ( Host.Terminal_tool_boundary _
-          , Some detail ) -> Error (internal_error detail)
-        | ( Host.Terminal_tool_boundary _
-          , None ) -> settle_host_stop stop)
-     | Error
-           ( ( Runtime_codex_error.Rpc_error _
-             | Runtime_codex_error.Account_read_failed _ )
-             as error )
-       when not !thread_request_transmitted ->
-       (* Setup-stage refusal (initialize, account/read): no thread request
-          reached the vendor, so the settled session, ordinal and frontier
-          stay exactly as the claim found them.
-          [Account_read_failed] joined [Rpc_error] here after #47921 split
-          it into its own variant: the account/read handshake refusal is
-          still a setup-stage refusal (#47715). The arm's reach is the
-          [thread_request_transmitted] flag: an RPC stage added between
-          account/read and the first thread request will be put back here
-          too, so a PR adding one must read this arm alongside it. *)
-       observe_failed_dispatch ~observe_transport_uncertain error;
-       (* No thread request was transmitted, so no turn/start can have been
-          written: signal the same never-sent witness the turn-start fence
-          records for a setup refusal, or the attempt still reads as
-          dispatched even though its session went back as pre-dispatch. *)
-       if not !turn_start_written then on_input_never_sent ();
-       if Runtime_codex_error.refused_for_spent_usage error
-       then
-         read_usage_after_quota_refusal
-           ~keeper_name ~quota_scope ~clock
-           ~cwd:process_cwd
-           ~account
-           config;
-       Claim.untouched claim;
-       Claim.fails_as claim (Transient Pre_dispatch_failed);
-       Error (codex_error_to_core_error ~runtime_id error)
-     | Error
-         (( Runtime_codex_error.Invalid_config _
-          | Runtime_codex_error.Spawn_refused _
-          | Runtime_codex_error.Reasoning_effort_admission_failed _
-          | Runtime_codex_error.Thread_not_isolated
-          | Runtime_codex_error.Account_read_failed _
-          | Runtime_codex_error.Turn_input_write_failed _
-          | Runtime_codex_error.Protocol_error _
-          | Runtime_codex_error.Rpc_error _
-          | Runtime_codex_error.Subscription_required _
-          | Runtime_codex_error.Unsupported_server_request _
-          | Runtime_codex_error.Context_window_exceeded _
-          | Runtime_codex_error.Turn_failed _
-          | Runtime_codex_error.Turn_interrupted
-          | Runtime_codex_error.Runtime_shutting_down
-          | Runtime_codex_error.Process_exited _
-          | Runtime_codex_error.Timeout _ ) as error) ->
-       observe_failed_dispatch ~observe_transport_uncertain error;
-       (* An admission step timed out or the app-server exited, and no
-          turn/start was written, so a retained review may move to its next
-          slot (#59302). *)
-       if failed_before_turn_start error && not !turn_start_written
-       then on_input_never_sent ();
-       if Runtime_codex_error.refused_for_spent_usage error
-       then
-         read_usage_after_quota_refusal
-           ~keeper_name ~quota_scope ~clock
-           ~cwd:process_cwd
-           ~account
-           config;
-       Claim.fails_as claim
-         (session_failure_of_attempt ~thread_mode
-            ~gate_continuation:(Option.is_some official_client_continuation)
-            ~reading:(effect_reading ()) error);
-       (match !prompt_sent_at, !terminal_http_failure with
-        | Some sent, Some (status, received) ->
-            let latency_ms =
-              Int.of_float (Mtime.Span.to_float_ns (Mtime.span sent received) /. 1e6)
-            in
-            let capture =
-              Runtime_observation.create_attempt_capture
-                ~runtime_id ~keeper_name ?turn_id:keeper_turn_id ()
-            in
-            Runtime_observation.record_attempt_terminal capture
-              ~model_id:(Option.value config.model ~default:runtime_id)
-              ~latency_ms:(Some latency_ms)
-              ~error:(Some (Printf.sprintf "Codex reported HTTP %d" status));
-            on_failed_execution
-              (Runtime_observation.runtime_observation_of_capture ~selected_model:None
-                 ~capture ~attempt_details_source:"codex_http_error"
-                 ~agent_core_internal_runtime_allowed:false ())
-        | None, _ | Some _, None -> ());
-       Error (codex_error_to_core_error ~runtime_id error)
-     | Ok turn ->
-       (* A zero-pending terminal does not emit Tool_delivery_closed. Freeze
-          its confirmed writes here; an earlier in-flight terminal has already
-          frozen its own frontier, excluding later results. *)
-       close_delivery_frontier ();
-       Claim.fails_as claim (Recovery Protocol_failed);
-       let expected_resumed =
-         match thread_mode with
-         | Runtime_codex_config.Start -> false
-         | Runtime_codex_config.Resume _ -> true
-       in
-       let* () =
-         if Bool.equal expected_resumed turn.resumed
-         then Ok ()
-         else
-           Error
-             (internal_error
-                "Codex app-server reported a thread mode different from the requested session plan")
-       in
-       Claim.fails_as claim (Recovery Host_hook_failed);
-       let* () =
-         match !terminal_error with
-         | None -> Ok ()
-         | Some detail -> Error (internal_error detail)
-       in
-       let latency_ms = Int.of_float ((Time_compat.now () -. started_at) *. 1000.0) in
-       (* The spend is the thread's running count, resolved against the
-          previous count of the same thread; a repeated frame adds nothing.
-          The newest request's [last] rides apart as the context it
-          occupied, the way the Claude Code lane keeps its request context.
-          A turn whose count a context-window fill replaced has no one count
-          that measures it, so it reports no spend rather than the count
-          that restarted from zero. *)
-       let spend, reported_cache_usage, request_context =
-         match turn.usage with
-         | Some (Runtime_codex_turn.Thread_count { last; thread_total }) ->
-           ( Some (api_usage_of_token_usage thread_total)
-           , Some (reported_cache_usage_of_token_usage thread_total)
-           , Some (request_context_of_last_usage last) )
-         | Some Runtime_codex_turn.Thread_count_replaced | None -> None, None, None
-       in
-       let media_blocks =
-         List.map
-           (fun (media : Runtime_codex_turn.media_output) ->
-              Agent_core.Types.Image
-                { media_type = media.mime_type
-                ; source =
-                    Llm_provider.Types.Base64
-                      (Base64.encode_string media.data_bytes)
-                })
-           turn.media_outputs
-       in
-       let text_blocks =
-         if String.equal turn.text "" && media_blocks <> []
-         then []
-         else [ Agent_core.Types.Text turn.text ]
-       in
-       let response =
-         { Agent_core.Types.id = turn.turn_id
-         ; model = turn.model
-         ; unreadable_tool_uses = []
-         ; stop_reason = EndTurn
-         ; content = text_blocks @ media_blocks
-         ; usage = spend
-         ; telemetry =
-             Some
-               { Agent_core.Types.default_inference_telemetry with
-                 request_latency_ms = Some latency_ms
-               ; canonical_model_id = Some turn.model
-               ; reported_cache_usage
-               }
-         }
-       in
-       let* () =
-         Host.invoke_turn_completion_hooks
-           ~runtime_label
-           ~keeper_name
-           ~turn_count
-           ~hooks
-           response
-       in
-       let* settled =
-         Claim.settle ~holding:!settled_held_context claim ~session_id:turn.thread_id
-           ~turn_id:turn.turn_id
-       in
-       Option.iter on_session_settled settled;
-       let stop_reason : Runtime_agent.stop_reason =
-         Completed { provider_turn_ordinal = turn_count }
-       in
-       on_results_ready (Some (Keeper_client_tool_outbox.pending_consumption
-         (tool_outbox :: Option.to_list !produced_results)));
-       let capture =
-         Runtime_observation.create_attempt_capture
-           ~runtime_id ~keeper_name ?turn_id:keeper_turn_id ()
-       in
-       Runtime_observation.record_attempt_terminal
-         capture
-         ~model_id:turn.model
-         ~latency_ms:(Some latency_ms)
-         ~error:None;
-       let runtime_observation =
-         Runtime_observation.runtime_observation_of_capture
-           ~selected_model:(Some turn.model)
-           ~capture
-           ~attempt_details_source:"codex_app_server"
-           ~agent_core_internal_runtime_allowed:false
-           ~usage_scope:
-             (match spend with
-              | Some _ -> Runtime_usage_scope.Conversation_cumulative
-              | None -> Runtime_usage_scope.Usage_scope_unavailable)
-           ?request_context
-           ?reported_context_window:turn.model_context_window
-           ()
-       in
-       Ok
-         { Runtime_agent.response
-         ; checkpoint = None
-         ; session_id = turn.thread_id
-         ; session_resumed = Some turn.resumed
-         ; turns = turn_count
-         ; trace_ref = None
-         ; run_validation = None
-         ; runtime_observation = Some runtime_observation
-         ; cooperative_boundary = None
-         ; stop_reason
-         }))
+        with
+        | Ok turn -> settle_answer turn
+        | Error (Stopped_by_host stop) ->
+          Claim.fails_as claim (Recovery Host_hook_failed);
+          (match !terminal_error with
+           | Some detail when Option.is_none on_official_client_tool_boundary ->
+             Error (internal_error detail)
+           | Some _ | None -> settle_host_stop stop)
+        | Error
+            (( Invalid_config _ | Spawn_refused _ | Reasoning_effort_admission_failed _
+             | Thread_not_isolated | Account_read_failed _ | Turn_input_write_failed _
+             | Protocol_error _ | Rpc_error _ | Subscription_required _
+             | Unsupported_server_request _ | Context_window_exceeded _ | Turn_failed _
+             | Turn_interrupted | Runtime_shutting_down | Process_exited _ | Timeout _ ) as error) ->
+          settle_failure error)
     in
     let outcome =
       Result.map (Host.finish_raw_success ~keeper_name raw_trace_run) turn_result

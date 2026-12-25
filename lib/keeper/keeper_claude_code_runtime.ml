@@ -7,6 +7,7 @@ module Host = Keeper_official_client_host
 module Capacity = Keeper_context_overflow.Observation
 module Session_store = Keeper_official_client_session_store
 module Claim = Keeper_official_client_claim
+module Finish = Keeper_official_client_finish
 module Effect_cell = Keeper_official_client_attempt.Effect_cell
 
 let runtime_label = "Claude Code"
@@ -900,23 +901,24 @@ let request_context_of_request_input (input : Runtime_claude_turn.request_input)
   }
 ;;
 
-let completed_turn_response ~latency_ms ~turn_id ~model ~text ~turn_total
-  : Agent_core.Types.api_response
+let answer_of_turn
+      ({ session_id; turn_id; model; text; resumed; usage; _ } : Runtime_claude_turn.turn_result)
+  : Finish.answer
   =
-  { Agent_core.Types.id = turn_id
+  { id = turn_id
   ; model
-  ; unreadable_tool_uses = []
+  ; session_id
+  ; resumed
   ; stop_reason = EndTurn
-  ; content = [ Text text ]
-  ; usage = Option.map api_usage_of_turn_usage turn_total
-  ; telemetry =
-      Some
-        { Agent_core.Types.default_inference_telemetry with
-          request_latency_ms = Some latency_ms
-        ; canonical_model_id = Some model
-        ; reported_cache_usage =
-            Option.map reported_cache_usage_of_turn_usage turn_total
-        }
+  ; content = Finish.content ~text ~images:[]
+  ; usage = Option.map api_usage_of_turn_usage usage.turn_total
+  ; cache = Option.map reported_cache_usage_of_turn_usage usage.turn_total
+  ; usage_scope =
+      (match usage.turn_total with
+       | Some _ -> Runtime_usage_scope.Turn_total
+       | None -> Runtime_usage_scope.Usage_scope_unavailable)
+  ; request_context = Option.map request_context_of_request_input usage.latest_request_input
+  ; context_window = None
   }
 ;;
 
@@ -925,7 +927,7 @@ module For_testing = struct
     claude_error_to_core_error ~account error
   let claude_error_to_core_error error = claude_error_to_core_error error
   let request_context_of_request_input = request_context_of_request_input
-  let completed_turn_response = completed_turn_response
+  let answer_of_turn = answer_of_turn
 
   let host_stop_turn_identity = host_stop_turn_identity
   let session_failure_of_client_error = session_failure_of_client_error
@@ -1045,6 +1047,76 @@ let provider_http_failure_status (error : Runtime_claude_error.error) =
   | Unhandled_exception _ | Timeout _ -> None
 ;;
 
+(* Same gap #28101 closed for Codex, on the other official-client path. A
+   claude_code turn resumes a server-side session, so the accumulated
+   conversation is not held here and cannot be measured from this process.
+   What this process does send every turn - the prompt, the system prompt
+   and the tool declarations - is measurable, and a live refusal says that
+   part alone is the problem: a live Keeper was told the request is ~2,226,104
+   tokens against a 1,000,000 limit while "this conversation is only
+   ~1,094,432 tokens - the rest is system prompt, tool definitions, and
+   attachment content" (#27427). Recording the half this process controls
+   is what lets that sentence be checked against a number rather than
+   believed. Sizes are bytes this process holds, not provider tokens.
+
+   [tool_surface_bytes] counts every declared tool, including those behind
+   Claude Code's tool search ([ENABLE_TOOL_SEARCH=true]), so it is an upper
+   bound on what the model reads. [upfront_*] is the share declared
+   [Upfront], which Claude Code keeps in context from the start. *)
+let log_composition ~keeper_name ~runtime_label ~session_mode ~prompt ~system_prompt dynamic_tools =
+  let upfront_tools = Runtime_official_client_tool.upfront_tools dynamic_tools in
+  let tool_surface_bytes, upfront_bytes =
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      ( Runtime_claude_tool_calls.dynamic_tool_bytes dynamic_tools
+      , Runtime_claude_tool_calls.dynamic_tool_bytes upfront_tools ))
+  in
+  Log.Keeper.info
+    ~keeper_name
+    "%s turn composition: mode=%s prompt_bytes=%d system_prompt_bytes=%d \
+     tools=%d tool_surface_bytes=%d upfront_tools=%d upfront_bytes=%d"
+    runtime_label
+    (match session_mode with
+     | Runtime_claude_turn.Start -> "start"
+     | Runtime_claude_turn.Start_unsaved -> "start_unsaved"
+     | Runtime_claude_turn.Resume _ -> "resume")
+    (String.length prompt)
+    (Option.fold ~none:0 ~some:String.length system_prompt)
+    (List.length dynamic_tools)
+    tool_surface_bytes
+    (List.length upfront_tools)
+    upfront_bytes
+;;
+
+(* What a failed run says of the effects it may have had.
+
+   A provider can reject after the prompt was sent but before any response or
+   MCP tool effect. That typed no-effect fact is kept, so failover is allowed
+   for that narrow case. An overflow with no activity is the same fact: when
+   the halving walk finds no view that fits, the lane moves to its next runtime
+   instead of fencing the turn as if the client might have acted. An incomplete
+   user-message write or an exit after admission leaves the transport
+   uncertain. *)
+type effect_evidence =
+  | Refused_before_start  (** Before [initialize] finished: nothing was written. *)
+  | Proven_quiet
+  | Transport_uncertain
+  | Says_nothing
+
+let effect_evidence_of_error : Runtime_claude_error.error -> effect_evidence = function
+  | Startup_refused _ -> Refused_before_start
+  | Turn_failed_with_observation { tool_effect_attempted = false; response_emitted = false; _ }
+  | Quota_blocked { tool_effect_attempted = false; response_emitted = false; _ }
+  | Context_window_exceeded { tool_effect_attempted = false; response_emitted = false; _ } ->
+    Proven_quiet
+  | Turn_transport_interrupted _ | Process_exited { turn_admitted = true; _ } ->
+    Transport_uncertain
+  | Turn_failed_with_observation _ | Quota_blocked _ | Context_window_exceeded _
+  | Process_exited { turn_admitted = false; _ }
+  | Invalid_config _ | Spawn_refused _ | Protocol_error _ | Subscription_required _
+  | Unsupported_control_request _ | Turn_failed _ | Stopped_by_host _ | Unhandled_exception _
+  | Timeout _ -> Says_nothing
+;;
+
 let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~input_write_started ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~autocompact_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
     ~pre_tool_rejects ~base_path ~goal ~goal_blocks ~system_prompt
     ~tools ~loading_plan ~initial_messages ~model_input_projection_for
@@ -1065,23 +1137,9 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
          ~field:"eio_clock"
          "Claude Code runtime requires the initialized Eio clock")
   | Some env, Some clock ->
-    let* git_author_environment =
-      Keeper_id.Keeper_name.of_string keeper_name
-      |> Result.map Host.git_author_environment
-      |> Result.map_error (config_error ~field:"keeper_name")
-    in
-    let hooks =
-      match hooks with
-      | Some hooks -> hooks
-      | None -> Agent_core.Hooks.empty
-    in
-    let receipts =
-      Option.map (fun notify -> Keeper_official_client_tool_receipts.create ~notify) on_client_event
-    in
-    let hooks =
-      match receipts with
-      | Some receipts -> Keeper_official_client_tool_receipts.hooks receipts hooks
-      | None -> hooks
+    let* git_author_environment = Host.git_author_environment_of_name keeper_name in
+    let receipts, hooks =
+      Keeper_official_client_tool_receipts.attach ~notify:on_client_event hooks
     in
     let* ({ Claim.stored = stored_session; plan = claim_plan; _ } as found) =
       Claim.find ~base_path ~keeper_name ~client_kind:Claude_code ~runtime_id
@@ -1147,13 +1205,11 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         ?account_home:(Some (Runtime_official_account.home (Runtime_account_access.account account)))
         ~native_cwd ~native_posture tools
     in
-    let* () = match official_client_continuation with
+    let* () =
+      match official_client_continuation with
       | None -> Ok ()
-      | Some checkpoint ->
-        Keeper_official_client_session_store.validate_continuation ~checkpoint
-          ~expected:stored_session ~client_kind:Claude_code ~runtime_id ~tool_surface_sha256
-        |> Result.map_error (fun (_ : string) ->
-          Keeper_official_client_session_refusal.core_error Keeper_official_client_session_refusal.Gate_continuation_unresumable) in
+      | Some checkpoint -> Claim.admit_continuation found ~tool_surface_sha256 checkpoint
+    in
     let claim_plan =
       Session_store.reconcile_tool_surface claim_plan ~tool_surface_sha256
     in
@@ -1173,12 +1229,10 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         Runtime_claude_turn.Resume { session_id }
     in
     let turn_count = claim_plan.turn_count in
-    let* historical_task_message = match official_task_reference with
-      | None -> Ok None
-      | Some reference -> Keeper_official_task_reference.message
-          ~current:official_client_continuation reference
-        |> Result.map Option.some
-        |> Result.map_error Keeper_official_client_session_refusal.core_error in
+    let* historical_task_message =
+      Keeper_official_task_reference.message ~current:official_client_continuation
+        official_task_reference
+    in
     let initial_messages = Option.to_list historical_task_message @ initial_messages in
     let* prepared =
       Host.prepare_turn
@@ -1204,11 +1258,12 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
           ~media_store ~runtime_label ~field:"goal_blocks" blocks
     in
     let terminal_error = ref None in
-    let* (host_dynamic_tools, _) =
+    let host_tools ?base_path ~result_scope ~arrived_stimuli ~raw_trace_run tools =
       Host.dynamic_tools
         ~continuation_channel
-        ~result_scope:None
-        ~arrived_stimuli:Host.Arrived_stimuli_disabled
+        ~result_scope
+        ?base_path
+        ~arrived_stimuli
         ~content_transport:Runtime_official_client_tool.Mcp
         ~accepts_image_input
         (* These lanes drive a provider CLI that has no place to show an
@@ -1218,7 +1273,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         ~runtime_label
         ~keeper_name
         ~turn_count
-        ~tools:prepared.tools
+        ~tools
         ~loading_plan
         ~hooks
         ~event_bus
@@ -1227,9 +1282,15 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         ~terminal_effect_state
         ~terminal_error
         ~pre_tool_rejects
-        ~raw_trace_run:None
+        ~raw_trace_run
         ?on_tool_boundary:on_official_client_tool_boundary
         ()
+    in
+    (* Only to see whether the client takes these tools. The ones the turn
+       runs are made once its trace is open. *)
+    let* host_dynamic_tools, _ =
+      host_tools ~result_scope:None ~arrived_stimuli:Host.Arrived_stimuli_disabled
+        ~raw_trace_run:None prepared.tools
     in
     let dynamic_tools =
       List.map (recording_effect_attempt ~effect_cell) host_dynamic_tools
@@ -1308,11 +1369,10 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
              session_mode)
         prepared
     in
-    let* () = Keeper_official_task_reference.require_preserved
-      ~reference:historical_task_message prepared.messages
-      (* The host's own model-input projection removed the reference it was
-         given: a MASC contract break, not a setting or a session state. *)
-      |> Result.map_error internal_error in
+    let* () =
+      Keeper_official_task_reference.require_preserved ~reference:historical_task_message
+        prepared.messages
+    in
     (* Every attempt of the run carries the snapshot its first attempt loaded,
        in the form the run holds by then, and acknowledges that snapshot (RFC
        retained-results-carrier-shrinks-to-an-address §5.1, §6.1). The form is
@@ -1480,52 +1540,25 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
              effective_reasoning_effort)
         ()
     in
-    let* (host_dynamic_tools, result_producer) =
-      Host.dynamic_tools
-        ~continuation_channel
-        ~result_scope:(Some result_scope)
-        ~base_path
+    let* host_dynamic_tools, result_producer =
+      host_tools ~base_path ~result_scope:(Some result_scope)
         ~arrived_stimuli:(Host.arrived_stimuli_of_input_source input_source)
-        ~content_transport:Runtime_official_client_tool.Mcp
-        ~accepts_image_input
-        (* These lanes drive a provider CLI that has no place to show an
-           operator prompt mid-turn, so a decision asking for one is rejected
-           rather than admitted. *)
-        ~tool_approval:None
-        ~runtime_label
-        ~keeper_name
-        ~turn_count
-        ~tools:prepared.tools
-        ~loading_plan
-        ~hooks
-        ~event_bus
-        ~context_injector
-        ~context
-        ~terminal_effect_state
-        ~terminal_error
-        ~pre_tool_rejects
-        ~raw_trace_run
-        ?on_tool_boundary:on_official_client_tool_boundary
-        ()
+        ~raw_trace_run prepared.tools
     in
     let produced_results = ref None in
     let close_delivery_frontier () =
       if Option.is_none !produced_results then
         produced_results := Option.map Keeper_client_tool_outbox.close_delivery_frontier result_producer
     in
-    let natural_completion = ref false in
     let dynamic_tools =
       List.map (recording_effect_attempt ~effect_cell) host_dynamic_tools
     in
-    (* Measured before the claim is taken. From [Claim.take] to [Claim.run]
-       this fiber must not wait: a cancellation there would leave the claim
-       open, and an open claim refuses every later turn of this process. *)
-    let upfront_tools = Runtime_official_client_tool.upfront_tools dynamic_tools in
-    let tool_surface_bytes, upfront_bytes =
-      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-        ( Runtime_claude_tool_calls.dynamic_tool_bytes dynamic_tools
-        , Runtime_claude_tool_calls.dynamic_tool_bytes upfront_tools ))
-    in
+    (* Before the claim is taken: it waits for the pool. From [Claim.take] to
+       [Claim.run] this fiber must not wait: a cancellation there would leave
+       the claim open, and an open claim refuses every later turn of this
+       process. *)
+    log_composition ~keeper_name ~runtime_label ~session_mode ~prompt
+      ~system_prompt:client_config.system_prompt dynamic_tools;
     let* claim =
       Claim.take found
         ~session:
@@ -1545,38 +1578,18 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       Option.iter on_session_settled settled;
       Ok ()
     in
-    (* Same gap #28101 closed for Codex, on the other official-client path. A
-       claude_code turn resumes a server-side session, so the accumulated
-       conversation is not held here and cannot be measured from this process.
-       What this process does send every turn - the prompt, the system prompt
-       and the tool declarations - is measurable, and a live refusal says that
-       part alone is the problem: a live Keeper was told the request is ~2,226,104
-       tokens against a 1,000,000 limit while "this conversation is only
-       ~1,094,432 tokens - the rest is system prompt, tool definitions, and
-       attachment content" (#27427). Recording the half this process controls
-       is what lets that sentence be checked against a number rather than
-       believed. Sizes are bytes this process holds, not provider tokens.
-
-       [tool_surface_bytes] counts every declared tool, including those behind
-       Claude Code's tool search ([ENABLE_TOOL_SEARCH=true]), so it is an upper
-       bound on what the model reads. [upfront_*] is the share declared
-       [Upfront], which Claude Code keeps in context from the start. *)
-    Log.Keeper.info
-      ~keeper_name
-      "%s turn composition: mode=%s prompt_bytes=%d system_prompt_bytes=%d \
-       tools=%d tool_surface_bytes=%d upfront_tools=%d upfront_bytes=%d"
-      runtime_label
-      (match session_mode with
-       | Runtime_claude_turn.Start -> "start"
-       | Runtime_claude_turn.Start_unsaved -> "start_unsaved"
-       | Runtime_claude_turn.Resume _ -> "resume")
-      (String.length prompt)
-      (Option.fold ~none:0 ~some:String.length client_config.Runtime_claude_command.system_prompt)
-      (List.length dynamic_tools)
-      tool_surface_bytes
-      (List.length upfront_tools)
-      upfront_bytes;
-    let started_at = Time_compat.now () in
+    let model = Option.value config.model ~default:runtime_id in
+    let finish : Finish.turn =
+      { runtime_label
+      ; keeper_name
+      ; keeper_turn_id
+      ; runtime_id
+      ; ordinal = turn_count
+      ; turns_used = turn_count
+      ; started_at = Time_compat.now ()
+      ; hooks
+      }
+    in
     let settle_host_stop ~latest_request_input stop =
       match (Claim.held claim).Session_store.phase with
       | Turn_inflight { session_id; turn_id; _ } ->
@@ -1589,39 +1602,78 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
             |> Result.map (fun () -> turn_id)
             |> Result.map_error internal_error
         in
-        let projected =
-          Host.host_stop_result
-            ~keeper_name
-            ?keeper_turn_id
-            ~runtime_id
-            ~model:(Option.value config.model ~default:runtime_id)
-            ~session_id
-            ~turn_id
-            ~provider_turn_ordinal:turn_count
-            ~turns_used:turn_count
-            ~latency_ms:
-              (Some (Int.of_float ((Time_compat.now () -. started_at) *. 1000.0)))
-            ~request_context:
-              (Option.map request_context_of_request_input latest_request_input)
-            stop
-        in
-        let* () =
-          match projected with
-          | Error _ -> Ok ()
-          | Ok result ->
-            Host.invoke_turn_completion_hooks
-              ~runtime_label
-              ~keeper_name
-              ~turn_count
-              ~hooks
-              result.response
-        in
-        let* () = settle_session ~session_id ~turn_id in
-        projected
+        Finish.stopped finish ~model ~session_id ~turn_id
+          ~request_context:(Option.map request_context_of_request_input latest_request_input)
+          ~settle:(fun () -> settle_session ~session_id ~turn_id)
+          stop
       | Ready | Start _ | Active _ | Recovery_required _ | Settled _ ->
         Error
           (internal_error
              "Claude Code host stop arrived without an acknowledged provider turn")
+    in
+    let built_ins =
+      Runtime_native_tools.claude_code_built_ins
+        ~mcp_resources:(process_config.mcp_servers <> [])
+        native_posture
+    in
+    let note_uncertain_delivery () =
+      note_uncertainty_beyond_masc_tools ~built_ins ~declared_servers:process_config.mcp_servers
+        effect_cell
+    in
+    let prompt_sent_at = ref None in
+    let terminal_received_at = ref None in
+    let settle_failure error =
+      let never_sent_unless_written () =
+        if not !input_write_started then on_input_never_sent ()
+      in
+      (match effect_evidence_of_error error with
+       | Refused_before_start ->
+         Effect_cell.quiet effect_cell;
+         never_sent_unless_written ()
+       | Proven_quiet -> Effect_cell.quiet effect_cell
+       | Transport_uncertain -> note_uncertain_delivery ()
+       | Says_nothing ->
+         (* Without a write of the turn input the client cannot have acted on
+            it, so a retained review may move to its next slot (#59302). *)
+         never_sent_unless_written ());
+      Claim.fails_as claim
+        (session_failure_of_attempt
+           ~session_mode
+           ~gate_continuation:(Option.is_some official_client_continuation)
+           error
+         |> guard_pre_dispatch_phase ~phase:(Claim.held claim).Session_store.phase);
+      (match !prompt_sent_at, !terminal_received_at, provider_http_failure_status error with
+       | Some sent, Some received, Some status ->
+         on_failed_execution
+           (Finish.refused_over_http finish ~source:"claude_code_http_error" ~model ~status ~sent
+              ~received)
+       | None, _, _ | Some _, None, _ | Some _, Some _, None -> ());
+      Error (claude_error_to_core_error ~response_clock ~account error)
+    in
+    let settle_answer (turn : Runtime_claude_turn.turn_result) =
+      Claim.fails_as claim (Recovery Protocol_failed);
+      let expected_resumed =
+        match session_mode with
+        | Runtime_claude_turn.Start | Runtime_claude_turn.Start_unsaved -> false
+        | Runtime_claude_turn.Resume _ -> true
+      in
+      let* () =
+        if Bool.equal expected_resumed turn.resumed
+        then Ok ()
+        else
+          Error
+            (internal_error
+               "Claude Code reported a session mode different from the durable claim plan")
+      in
+      Claim.fails_as claim (Recovery Host_hook_failed);
+      let* () =
+        match !terminal_error with
+        | None -> Ok ()
+        | Some detail -> Error (internal_error detail)
+      in
+      Finish.completed finish ~source:"claude_code"
+        ~settle:(fun () -> settle_session ~session_id:turn.session_id ~turn_id:turn.turn_id)
+        (answer_of_turn turn)
     in
     let turn_result =
       Claim.run claim (fun () ->
@@ -1629,11 +1681,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
            its capacity retries. Input observations precede native registration. *)
         let client_events =
           Option.map (fun report -> Keeper_claude_task_binding.create (), report) on_client_event
-        in
-        let built_ins =
-          Runtime_native_tools.claude_code_built_ins
-            ~mcp_resources:(process_config.mcp_servers <> [])
-            native_posture
         in
         let on_input_observation
             (observation : Runtime_claude_input_attribution.observation) =
@@ -1645,10 +1692,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
           (match observation.phase with
            | Runtime_claude_input_attribution.Write_unknown ->
              input_write_started := true;
-             note_uncertainty_beyond_masc_tools
-                 ~built_ins
-                 ~declared_servers:process_config.mcp_servers
-                 effect_cell
+             note_uncertain_delivery ()
            | Runtime_claude_input_attribution.Written
            | Runtime_claude_input_attribution.Consumed
            | Runtime_claude_input_attribution.Settled _ ->
@@ -1676,15 +1720,13 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
               observe_stream_effect ~built_ins ~effect_cell event;
               observe_stream event)
         in
-        let prompt_sent_at = ref None in
-        let terminal_received_at = ref None in
-        match on_official_execution_ready () with
-        | Error error ->
-          if not !input_write_started then on_input_never_sent ();
-          Claim.fails_as claim (Transient Pre_dispatch_failed);
-          Error error
-        | Ok () ->
-        let client_result =
+        let* () =
+          on_official_execution_ready ()
+          |> Keeper_official_client_attempt.before_input
+               ~input_started:!input_write_started ~on_input_never_sent
+          |> Claim.before_dispatch claim
+        in
+        match
            Runtime_claude_code.run_turn
              ?authorize_input:(Keeper_request_source.before_fork_write input_source on_guidance_prepared)
              ~on_protocol_result:(fun _ ->
@@ -1700,10 +1742,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
              ~on_prompt_sent:(fun () ->
                input_write_started := true;
                prompt_sent_at := Some (Mtime_clock.now ());
-               note_uncertainty_beyond_masc_tools
-                 ~built_ins
-                 ~declared_servers:process_config.mcp_servers
-                 effect_cell;
+               note_uncertain_delivery ();
                report_transmitted_input ())
              ~on_turn_starting:(Claim.mark_turn_starting claim)
              ~on_turn_started:(Claim.mark_turn_started claim)
@@ -1715,195 +1754,32 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
              client_config
              ~prompt
              ~images
-        in
-        (match client_result with
-         | Error (Runtime_claude_error.Stopped_by_host { stop; latest_request_input }) ->
-           Claim.fails_as claim (Recovery Host_hook_failed);
-           (match stop, !terminal_error with
-            | Host.Terminal_tool_boundary _, _
-          when Option.is_some on_official_client_tool_boundary ->
-              settle_host_stop ~latest_request_input stop
-            | ( Host.Terminal_tool_boundary _
-              , Some detail ) -> Error (internal_error detail)
-            | ( Host.Terminal_tool_boundary _
-              , None ) -> settle_host_stop ~latest_request_input stop)
-         | Error
-             (( Runtime_claude_error.Invalid_config _
-              | Runtime_claude_error.Spawn_refused _
-              | Runtime_claude_error.Protocol_error _
-              | Runtime_claude_error.Subscription_required _
-              | Runtime_claude_error.Unsupported_control_request _
-              | Runtime_claude_error.Turn_transport_interrupted _
-              | Runtime_claude_error.Context_window_exceeded _
-              | Runtime_claude_error.Turn_failed _
-              | Runtime_claude_error.Turn_failed_with_observation _
-              | Runtime_claude_error.Startup_refused _
-              | Runtime_claude_error.Quota_blocked _
-              | Runtime_claude_error.Process_exited _
-              | Runtime_claude_error.Unhandled_exception _
-              | Runtime_claude_error.Timeout _ ) as error) ->
-           (* A provider can reject after the prompt was sent but before any
-              response or MCP tool effect. Preserve the typed no-effect fact so
-              failover is allowed for that narrow case.
-              An overflow with no activity is the same fact: when the halving
-              walk finds no view that fits, the lane moves to its next runtime
-              instead of fencing the turn as if the client might have acted.
-              An incomplete user-message write or post-admission exit marks
-              transport uncertainty without downgrading an observed effect,
-              under a posture whose effects can bypass MASC. *)
-           (match error with
-            | Runtime_claude_error.Startup_refused _ ->
-              (* Refused before [initialize] finished, so nothing was written. *)
-              Effect_cell.quiet effect_cell;
-              if not !input_write_started then on_input_never_sent ()
-            | Runtime_claude_error.Turn_failed_with_observation
-                { tool_effect_attempted = false; response_emitted = false; _ }
-            | Runtime_claude_error.Quota_blocked
-                { tool_effect_attempted = false; response_emitted = false; _ }
-            | Runtime_claude_error.Context_window_exceeded
-                { tool_effect_attempted = false; response_emitted = false; _ } ->
-              Effect_cell.quiet effect_cell
-            | Runtime_claude_error.Turn_transport_interrupted _
-            | Runtime_claude_error.Process_exited { turn_admitted = true; _ } ->
-              note_uncertainty_beyond_masc_tools
-                 ~built_ins
-                 ~declared_servers:process_config.mcp_servers
-                 effect_cell
-            | Runtime_claude_error.Turn_failed_with_observation _
-            | Runtime_claude_error.Quota_blocked _
-            | Runtime_claude_error.Context_window_exceeded _
-            | Runtime_claude_error.Process_exited { turn_admitted = false; _ }
-            | Runtime_claude_error.Invalid_config _
-            | Runtime_claude_error.Spawn_refused _
-            | Runtime_claude_error.Protocol_error _
-            | Runtime_claude_error.Subscription_required _
-            | Runtime_claude_error.Unsupported_control_request _
-            | Runtime_claude_error.Turn_failed _
-            | Runtime_claude_error.Stopped_by_host _
-            | Runtime_claude_error.Unhandled_exception _
-            | Runtime_claude_error.Timeout _ ->
-              (* This arm covers every failure in this or-pattern, not only
-                 the time-out. Without a write of the turn input the client cannot
-                 have acted on it, so a retained review may move to its next
-                 slot (#59302). *)
-              if not !input_write_started then on_input_never_sent ());
-           Claim.fails_as claim
-             (session_failure_of_attempt
-                ~session_mode
-                ~gate_continuation:(Option.is_some official_client_continuation)
-                error
-              |> guard_pre_dispatch_phase ~phase:(Claim.held claim).Session_store.phase);
-           (match !prompt_sent_at, !terminal_received_at, provider_http_failure_status error with
-            | Some sent, Some received, Some status ->
-                let latency_ms =
-                  Int.of_float (Mtime.Span.to_float_ns (Mtime.span sent received) /. 1e6)
-                in
-                let capture =
-                  Runtime_observation.create_attempt_capture
-                    ~runtime_id ~keeper_name ?turn_id:keeper_turn_id ()
-                in
-                Runtime_observation.record_attempt_terminal capture
-                  ~model_id:(Option.value config.model ~default:runtime_id)
-                  ~latency_ms:(Some latency_ms)
-                  ~error:(Some (Printf.sprintf "Claude Code reported HTTP %d" status));
-                on_failed_execution
-                  (Runtime_observation.runtime_observation_of_capture ~selected_model:None
-                     ~capture ~attempt_details_source:"claude_code_http_error"
-                     ~agent_core_internal_runtime_allowed:false ())
-            | None, _, _ | Some _, None, _ | Some _, Some _, None -> ());
-           Error (claude_error_to_core_error
-             ~response_clock
-             ~account error)
-         | Ok turn ->
-           natural_completion := true;
-           Claim.fails_as claim (Recovery Protocol_failed);
-           let expected_resumed =
-             match session_mode with
-             | Runtime_claude_turn.Start | Runtime_claude_turn.Start_unsaved -> false
-             | Runtime_claude_turn.Resume _ -> true
-           in
-           let* () =
-             if Bool.equal expected_resumed turn.resumed
-             then Ok ()
-             else
-               Error
-                 (internal_error
-                    "Claude Code reported a session mode different from the durable claim plan")
-           in
-           Claim.fails_as claim (Recovery Host_hook_failed);
-           let* () =
-             match !terminal_error with
-             | None -> Ok ()
-             | Some detail -> Error (internal_error detail)
-           in
-           let latency_ms =
-             Int.of_float ((Time_compat.now () -. started_at) *. 1000.0)
-           in
-           (* The response usage is what the turn spent, from the result
-              frame; the newest request's input rides apart as the context it
-              occupied. *)
-           let usage_scope =
-             match turn.usage.turn_total with
-             | Some _ -> Runtime_usage_scope.Turn_total
-             | None -> Runtime_usage_scope.Usage_scope_unavailable
-           in
-           let request_context =
-             Option.map request_context_of_request_input turn.usage.latest_request_input
-           in
-           let response =
-             completed_turn_response
-               ~latency_ms
-               ~turn_id:turn.turn_id
-               ~model:turn.model
-               ~text:turn.text
-               ~turn_total:turn.usage.turn_total
-           in
-           let* () =
-             Host.invoke_turn_completion_hooks
-               ~runtime_label
-               ~keeper_name
-               ~turn_count
-               ~hooks
-               response
-           in
-           let* () = settle_session ~session_id:turn.session_id ~turn_id:turn.turn_id in
-           let capture =
-             Runtime_observation.create_attempt_capture
-               ~runtime_id ~keeper_name ?turn_id:keeper_turn_id ()
-           in
-           Runtime_observation.record_attempt_terminal
-             capture
-             ~model_id:turn.model
-             ~latency_ms:(Some latency_ms)
-             ~error:None;
-           let runtime_observation =
-             Runtime_observation.runtime_observation_of_capture
-               ~selected_model:(Some turn.model)
-               ~capture
-               ~attempt_details_source:"claude_code"
-               ~agent_core_internal_runtime_allowed:false
-               ~usage_scope
-               ?request_context
-               ()
-           in
-           Ok
-             { Runtime_agent.response
-             ; checkpoint = None
-             ; session_id = turn.session_id
-             ; session_resumed = None
-             ; turns = turn_count
-             ; trace_ref = None
-             ; run_validation = None
-             ; runtime_observation = Some runtime_observation
-             ; cooperative_boundary = None
-             ; stop_reason = Completed { provider_turn_ordinal = turn_count }
-             }))
+        with
+        | Ok turn ->
+          let+ result = settle_answer turn in
+          result, !produced_results
+        | Error (Stopped_by_host { stop; latest_request_input }) ->
+          Claim.fails_as claim (Recovery Host_hook_failed);
+          (match !terminal_error with
+           | Some detail when Option.is_none on_official_client_tool_boundary ->
+             Error (internal_error detail)
+           | Some _ | None ->
+             let+ result = settle_host_stop ~latest_request_input stop in
+             result, None)
+        | Error
+            (( Invalid_config _ | Spawn_refused _ | Protocol_error _ | Subscription_required _
+             | Unsupported_control_request _ | Turn_transport_interrupted _
+             | Context_window_exceeded _ | Turn_failed _ | Turn_failed_with_observation _
+             | Startup_refused _ | Quota_blocked _ | Process_exited _ | Unhandled_exception _
+             | Timeout _ ) as error) -> settle_failure error)
     in
     let turn_result =
-      let* result = turn_result in
-      let produced = if !natural_completion then Option.to_list !produced_results else [] in
-      on_results_ready (Some (Keeper_client_tool_outbox.pending_consumption (tool_outbox :: produced)));
-      Ok result
+      let+ result, produced = turn_result in
+      on_results_ready
+        (Some
+           (Keeper_client_tool_outbox.pending_consumption
+              (tool_outbox :: Option.to_list produced)));
+      result
     in
     Result.map (Host.finish_raw_success ~keeper_name raw_trace_run) turn_result
 ;;

@@ -673,15 +673,6 @@ let is_supported_protocol_version version =
 let is_stateless_protocol_version version =
   String.equal version protocol_version_2026_07_28
 
-let validate_protocol_version version =
-  if is_supported_protocol_version version then
-    Ok version
-  else
-    Error
-      (Printf.sprintf
-         "Unsupported protocolVersion '%s' (supported: %s)" version
-         (String.concat ", " supported_protocol_versions))
-
 let negotiate_initialize_version requested =
   if List.mem requested initialize_versions then requested else default_protocol_version
 

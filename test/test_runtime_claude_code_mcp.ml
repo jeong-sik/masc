@@ -815,12 +815,20 @@ let test_shared_mcp_protocol_is_negotiated () =
        |> member "serverInfo"
        |> member "version"
        |> to_string);
-    (match
-       handle (initialize "2099-01-01")
-     with
-     | Error { stage = "MCP initialize"; _ } -> ()
-     | Error _ -> fail "unsupported protocol version had the wrong stage"
-     | Ok _ -> fail "unsupported protocol version was silently normalized");
+    List.iter
+      (fun requested ->
+        match handle (initialize requested) with
+        | Error error -> fail (error.stage ^ ": " ^ error.detail)
+        | Ok dispatch ->
+          check string
+            (requested ^ " is answered with a session revision this server has")
+            "2025-11-25"
+            (dispatch.response
+             |> Option.get
+             |> member "result"
+             |> member "protocolVersion"
+             |> to_string))
+      [ "2099-01-01"; "2024-11-05"; "2026-07-28" ];
     (match
        handle
          (`Assoc

@@ -218,13 +218,9 @@ let params_object stage fields =
 ;;
 
 let protocol_version params =
-  let stage = "MCP initialize" in
-  let* requested =
-    Mcp_transport_protocol.initialize_protocol_version (Some params)
-    |> Result.map_error (fun detail -> { stage; detail })
-  in
-  Mcp_transport_protocol.validate_protocol_version requested
-  |> Result.map_error (fun detail -> { stage; detail })
+  Mcp_transport_protocol.initialize_protocol_version (Some params)
+  |> Result.map Mcp_transport_protocol.negotiate_initialize_version
+  |> Result.map_error (fun detail -> { stage = "MCP initialize"; detail })
 ;;
 
 let tool_result_json ~id (result : tool_result) =

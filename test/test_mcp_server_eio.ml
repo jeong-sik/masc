@@ -452,18 +452,7 @@ let test_is_notification () =
 let test_protocol_version () =
   let params = Some (`Assoc [("protocolVersion", `String "2025-06-18")]) in
   let version = Mcp_transport_protocol.protocol_version_from_params params in
-  Alcotest.(check string) "version extracted" "2025-06-18" version;
-
-  (match Mcp_transport_protocol.validate_protocol_version "2025-06-18" with
-   | Ok version ->
-       Alcotest.(check string) "2025-06-18 is supported" "2025-06-18" version
-   | Error msg -> Alcotest.fail msg);
-
-  match Mcp_transport_protocol.validate_protocol_version "unknown" with
-  | Error msg ->
-      Alcotest.(check bool) "unsupported version rejected" true
-        (String_util.contains_substring msg "Unsupported protocolVersion")
-  | Ok _ -> Alcotest.fail "expected unsupported protocol version to be rejected"
+  Alcotest.(check string) "version extracted" "2025-06-18" version
 
 (* ===== Unit Tests for Response Builders ===== *)
 

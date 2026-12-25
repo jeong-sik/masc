@@ -1407,6 +1407,58 @@ let test_reinitialize_without_protocol_header_from_ready () =
   check int "tool executed once" 1 !calls
 ;;
 
+(* A client newer or older than this server keeps its tools: the answer to
+   [initialize] names a session revision, and the client goes on with it. *)
+let test_a_client_of_another_revision_gets_its_tools () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let bridge =
+    Runtime_official_client_mcp_http.start
+      ~sw
+      ~net:env#net
+      ~secure_random:env#secure_random
+      ~server_name:"masc"
+      ~tool_specs:(fun () -> [ `Assoc [ "name", `String "masc_probe" ] ])
+      ~tool_execution_mode:(fun ~name:_ ~arguments:_ -> None)
+      ~call_tool:(fun ~name:_ ~call_id:_ ~arguments:_ -> None)
+      ()
+  in
+  let endpoint, authorization = config_fields bridge in
+  let post = request ~sw ~net:env#net ~endpoint ~authorization in
+  List.iter
+    (fun offered ->
+      let initialized =
+        post
+          (json_request
+             1
+             "initialize"
+             (`Assoc
+                [ "protocolVersion", `String offered
+                ; "clientInfo", `Assoc [ "name", `String "vendor"; "version", `String "9" ]
+                ; "capabilities", `Assoc []
+                ]))
+      in
+      check int (offered ^ ": initialize") 200 initialized.status;
+      let agreed =
+        Yojson.Safe.from_string initialized.body
+        |> member "result"
+        |> member "protocolVersion"
+        |> Yojson.Safe.Util.to_string
+      in
+      let session_id = List.assoc "mcp-session-id" initialized.headers in
+      check int (offered ^ ": initialized") 202
+        (post ~protocol_version:agreed ~session_id
+           {|{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}|})
+          .status;
+      let list_tools protocol_version =
+        post ~protocol_version ~session_id (json_request 2 "tools/list" (`Assoc []))
+      in
+      check int (offered ^ ": tools/list") 200 (list_tools agreed).status;
+      check int (offered ^ ": the revision that was not agreed") 400
+        (list_tools offered).status)
+    [ "2024-11-05"; "2099-01-01"; "2026-07-28" ]
+;;
+
 let test_concurrent_per_call_sessions_isolate_handshakes_and_delete () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -1642,6 +1694,10 @@ let () =
             "re-initialize without protocol header succeeds from Ready"
             `Quick
             test_reinitialize_without_protocol_header_from_ready
+        ; test_case
+            "a client of another revision gets its tools"
+            `Quick
+            test_a_client_of_another_revision_gets_its_tools
         ; test_case
             "concurrent per-call sessions isolate handshakes and DELETE"
             `Quick

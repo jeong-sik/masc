@@ -331,3 +331,12 @@ val invoke_validated
     If [outer] returns a non-Continue decision, [inner] is bypassed.
     If [outer] returns [Continue], [inner] fires and its decision is used. *)
 val compose : outer:hooks -> inner:hooks -> hooks
+
+(** [on_before_turn listen] only listens: [listen] hears each [BeforeTurn] and
+    the turn always continues. *)
+val on_before_turn : (turn:int -> unit) -> hooks
+
+(** [on_after_turn listen] only listens: [listen] hears each answer a provider
+    gave and the turn always continues. A restored turn ([AfterRestoredTurn])
+    sent no request, so [listen] does not hear it. *)
+val on_after_turn : (turn:int -> Types.api_response -> unit) -> hooks

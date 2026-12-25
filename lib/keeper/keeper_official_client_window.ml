@@ -78,27 +78,14 @@ let hooks t inner =
   match t.on_response with
   | None -> inner
   | Some observe ->
-    let after_turn = function
-      | Agent_core.Hooks.AfterTurn _ ->
+    let outer =
+      Agent_core.Hooks.on_after_turn (fun ~turn:_ _ ->
         Option.iter
           (fun window ->
              observe
                { Turn_record.runtime_profile = t.runtime_id; window = durable_shape window })
-          (take_in_flight t);
-        Agent_core.Hooks.Continue
-      (* A restored turn sent no request, so it has no transmitted model input
-         to observe. *)
-      | Agent_core.Hooks.AfterRestoredTurn _
-      | Agent_core.Hooks.BeforeTurn _
-      | Agent_core.Hooks.BeforeTurnParams _
-      | Agent_core.Hooks.PreToolUse _
-      | Agent_core.Hooks.PostToolUse _
-      | Agent_core.Hooks.PostToolUseFailure _
-      | Agent_core.Hooks.OnStop _
-      | Agent_core.Hooks.OnError _
-      | Agent_core.Hooks.OnToolError _ -> Agent_core.Hooks.Continue
+          (take_in_flight t))
     in
-    let outer = { Agent_core.Hooks.empty with after_turn = Some after_turn } in
     Some
       (match inner with
        | None -> outer

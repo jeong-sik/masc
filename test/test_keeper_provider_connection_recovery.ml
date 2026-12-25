@@ -12,17 +12,17 @@ let test_lost_connection_reconnects () =
     let observed = ref [] in
     let result = Keeper_turn_driver_try_provider.connection_recovery_sequence
       ~same_run_retry_authorized:(fun () -> true)
-      ~attempt:(fun () -> Error (network kind), None, "failed")
+      ~attempt:(fun () -> Error (network kind), None)
       ~on_reconnect:(fun value -> observed := value :: !observed)
-      ~reconnect:(fun () -> Ok "done", Some "fresh checkpoint", "fresh usage") () in
-    check bool "fresh response, checkpoint and usage survive" true
-      (result = (Ok "done", Some "fresh checkpoint", "fresh usage"));
+      ~reconnect:(fun () -> Ok "done", Some "fresh checkpoint") () in
+    check bool "fresh response and checkpoint survive" true
+      (result = (Ok "done", Some "fresh checkpoint"));
     check bool "the exact transport cause is observed" true (!observed = [kind]))
     [Http_error.Connection_reset; End_of_file; Timeout; Unreachable]
 ;;
 
 let test_progress_fences_reconnect () =
-  let failed = Error (network Http_error.End_of_file), Some "saved progress", "usage" in
+  let failed = Error (network Http_error.End_of_file), Some "saved progress" in
   let result = Keeper_turn_driver_try_provider.connection_recovery_sequence
     ~same_run_retry_authorized:(fun () -> false)
     ~attempt:(fun () -> failed)
@@ -36,7 +36,7 @@ let test_non_connection_failures_remain () =
     [Http_error.Connection_refused; Dns_failure; Tls_error; Local_resource_exhaustion; Unknown]
     @ [Agent_core.Error.Config (Agent_core.Error.InvalidConfig {field="fixture"; detail="fixture"})] in
   List.iter (fun error ->
-    let failed = Error error, None, () in
+    let failed = Error error, None in
     let result = Keeper_turn_driver_try_provider.connection_recovery_sequence
       ~same_run_retry_authorized:(fun () -> fail "not a lost connection")
       ~attempt:(fun () -> failed)
@@ -53,7 +53,7 @@ let connect_failed kind =
 
 let test_connect_failed_does_not_reconnect () =
   List.iter (fun kind ->
-    let failed = Error (connect_failed kind), None, () in
+    let failed = Error (connect_failed kind), None in
     let result = Keeper_turn_driver_try_provider.connection_recovery_sequence
       ~same_run_retry_authorized:(fun () -> fail "a connection that never opened")
       ~attempt:(fun () -> failed)
@@ -65,10 +65,10 @@ let test_connect_failed_does_not_reconnect () =
 
 let test_fresh_failure_is_not_replayed () =
   let reconnects = ref 0 in
-  let fresh_failure = Error (network Http_error.Connection_reset), Some "fresh state", "usage" in
+  let fresh_failure = Error (network Http_error.Connection_reset), Some "fresh state" in
   let result = Keeper_turn_driver_try_provider.connection_recovery_sequence
     ~same_run_retry_authorized:(fun () -> true)
-    ~attempt:(fun () -> Error (network Http_error.End_of_file), None, "old usage")
+    ~attempt:(fun () -> Error (network Http_error.End_of_file), None)
     ~on_reconnect:(fun _ -> incr reconnects)
     ~reconnect:(fun () -> fresh_failure) () in
   check int "one transport transition, without another loop" 1 !reconnects;
@@ -77,7 +77,7 @@ let test_fresh_failure_is_not_replayed () =
 
 let test_progress_during_request_revokes_reconnect () =
   let authorized = ref true in
-  let failed = Error (network Http_error.End_of_file), None, () in
+  let failed = Error (network Http_error.End_of_file), None in
   let result = Keeper_turn_driver_try_provider.connection_recovery_sequence
     ~same_run_retry_authorized:(fun () -> !authorized)
     ~attempt:(fun () -> authorized := false; failed)

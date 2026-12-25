@@ -132,6 +132,4 @@ type history_rungs =
 
 val history_rungs : Keeper_attempt_context.try_provider_ctx -> state:Keeper_attempt_state.attempt_state -> continuity:Keeper_turn_continuity.continuity -> history_rungs
 
-val in_run_narrower : carrier:('a -> (Keeper_memory_delivery_reprojection.reduction, string) result) -> boundary:('a -> front_move) -> demotion:('a -> demotion_move) -> this_turn:('a -> front_move) -> current_turn_tools_blob:('a -> ('b option, 'c) result) -> current_turn_tools_preview:('a -> ('b option, 'c) result) -> drop_current_turn_rounds:('a -> ('b option, 'c) result) list -> compose:(unit -> ('b, 'c) result) -> ('a -> ('b option, 'c) result) list
-
 val settle_in_run_answer : Keeper_attempt_context.try_provider_ctx -> state:Keeper_attempt_state.attempt_state -> ('a, Agent_core.Error.t) result -> unit

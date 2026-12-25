@@ -84,27 +84,30 @@ let argument_binding_error_to_string = function
   | Argument_occurrence_mismatch -> "completed ToolUse sequence differs from the dispatch request"
 ;;
 
+type composed =
+  { history : Agent_core.Types.message list
+  ; wire : Llm_provider.Types.message list
+  }
+
 let bounded_model_input_projection
       (ctx : Keeper_attempt_context.try_provider_ctx)
       ~(state : Keeper_attempt_state.attempt_state)
       ~agent_cell
       ~media_store
-      ~on_resolved
       ~(provider_config : Llm_provider.Provider_config.t)
-  : Agent_core.Types.message list
-    -> (Llm_provider.Types.message list, Agent_core.Error.t) result
+  : Agent_core.Types.message list -> (composed, Agent_core.Error.t) result
   =
   match ctx.Keeper_attempt_context.request_input with
   | Keeper_turn_continuity.Sessionless _ ->
     (fun messages ->
        let open Result.Syntax in
-       let* messages =
+       let* history =
          match ctx.Keeper_attempt_context.turn.model_input_projection with
          | None -> Ok messages
          | Some project -> project messages
        in
-       on_resolved messages;
-       Agent_core.History.to_wire_messages media_store messages
+       Agent_core.History.to_wire_messages media_store history
+       |> Result.map (fun wire -> { history; wire })
        |> Result.map_error (fun error -> Agent_core.Error.Media error))
   | Keeper_turn_continuity.Keeper_history _ ->
   let reserved_bytes, prefix_digest =
@@ -826,10 +829,10 @@ let bounded_model_input_projection
                   ~sends_from:(Keeper_request_start.From_message place)))
            (Keeper_turn_continuity.input_trace_id ctx.Keeper_attempt_context.request_input)
      | Error _, (Ok _ | Error _) | Ok _, Error _ -> ());
-    let* projected = result in
-    on_resolved projected;
+    let* history = result in
     (* Only the request is resolved, after every projection: the carried
        messages are already in the attempt's conversion memo from [view]. *)
-    Keeper_request_view.resolve_carried ~to_wire projected
+    Keeper_request_view.resolve_carried ~to_wire history
+    |> Result.map (fun wire -> { history; wire })
     |> Result.map_error (fun error -> Agent_core.Error.Media error)
 ;;

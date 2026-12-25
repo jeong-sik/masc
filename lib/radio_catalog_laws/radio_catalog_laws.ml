@@ -424,34 +424,39 @@ let nearest_first lines =
 (** val lines_of : 'a1 choice list -> 'a1 choice list list **)
 
 let lines_of songs =
-  nearest_first
-    (map (fun s -> filter (is_from s) (by_nearness songs)) turns)
+  nearest_first (map (fun s -> filter (is_from s) (by_nearness songs)) turns)
 
 (** val heads : 'a1 choice list list -> 'a1 choice list **)
 
-let rec heads = function
-| [] -> []
-| line :: rest ->
-  (match line with
-   | [] -> heads rest
-   | c :: _ -> c :: (heads rest))
+let heads lines =
+  let rec heads0 = function
+  | [] -> []
+  | line :: rest ->
+    (match line with
+     | [] -> heads0 rest
+     | c :: _ -> c :: (heads0 rest))
+  in heads0 lines
 
 (** val tails : 'a1 choice list list -> 'a1 choice list list **)
 
-let rec tails = function
-| [] -> []
-| line :: rest ->
-  (match line with
-   | [] -> tails rest
-   | _ :: more -> more :: (tails rest))
+let tails lines =
+  let rec tails0 = function
+  | [] -> []
+  | line :: rest ->
+    (match line with
+     | [] -> tails0 rest
+     | _ :: more -> more :: (tails0 rest))
+  in tails0 lines
 
 (** val in_rounds :
     'a1 choice list -> 'a1 choice list list -> 'a1 choice list **)
 
-let rec in_rounds rounds lines =
-  match rounds with
-  | [] -> []
-  | _ :: more -> app (heads lines) (in_rounds more (tails lines))
+let in_rounds rounds =
+  let rec in_rounds0 rounds0 lines =
+    match rounds0 with
+    | [] -> []
+    | _ :: more -> app (heads lines) (in_rounds0 more (tails lines))
+  in in_rounds0 rounds
 
 (** val mixed : 'a1 choice list -> 'a1 choice list **)
 
@@ -486,14 +491,16 @@ let ranked songs =
 (** val page :
     ('a1 choice -> bool) -> int -> int -> 'a1 choice list -> 'a1 choice list **)
 
-let rec page saved most taken = function
-| [] -> []
-| c :: more ->
-  if saved c
-  then c :: (page saved most taken more)
-  else if (<=) most taken
-       then page saved most taken more
-       else c :: (page saved most (Stdlib.Int.succ taken) more)
+let page saved =
+  let rec page0 saved0 most taken = function
+  | [] -> []
+  | c :: more ->
+    if saved0 c
+    then c :: (page0 saved0 most taken more)
+    else if (<=) most taken
+         then page0 saved0 most taken more
+         else c :: (page0 saved0 most (Stdlib.Int.succ taken) more)
+  in page0 saved
 
 (** val shown :
     ('a1 choice -> bool) -> int -> 'a1 choice list -> 'a1 choice list **)
@@ -515,14 +522,16 @@ let can_be_heard ready c =
     ('a1 choice -> bool) -> int -> int -> int -> 'a1 choice list -> 'a1
     choice list **)
 
-let rec shortlisted ready enough most taken = function
-| [] -> []
-| c :: more ->
-  if (<=) most taken
-  then []
-  else if (&&) ((<=) enough taken) (is_at Loose c)
-       then []
-       else if can_be_heard ready c
-            then c :: (shortlisted ready enough most (Stdlib.Int.succ taken)
-                        more)
-            else shortlisted ready enough most taken more
+let shortlisted ready =
+  let rec shortlisted0 ready0 enough most taken = function
+  | [] -> []
+  | c :: more ->
+    if (<=) most taken
+    then []
+    else if (&&) ((<=) enough taken) (is_at Loose c)
+         then []
+         else if can_be_heard ready0 c
+              then c :: (shortlisted0 ready0 enough most (Stdlib.Int.succ
+                          taken) more)
+              else shortlisted0 ready0 enough most taken more
+  in shortlisted0 ready

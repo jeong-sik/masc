@@ -156,6 +156,21 @@ val paint_selected_row_bg :
     ([▎]) when [focused = true] (default), or muted [surface_2] without an
     accent rail when [focused = false]. *)
 
+val draw_selectable_rows :
+  grid:Cell_grid.t ->
+  rect:Rect.t ->
+  theme:Theme.t ->
+  focused:bool ->
+  ?bg:Theme.rgb ->
+  scroll:int ->
+  selected:int ->
+  draw:(line:Rect.t -> bg:Theme.rgb -> selected:bool -> 'row -> unit) ->
+  'row list ->
+  unit
+(** The rows of a list that fit in [rect], one line each, scrolled so that the
+    selected one shows. The line of the selected row is painted before [draw]
+    is called; [bg] is what is behind the text of a row. *)
+
 val draw_pills :
   grid:Cell_grid.t ->
   rect:Rect.t ->

@@ -175,6 +175,24 @@ let paint_selected_row_bg ~grid ~clip ~(row_rect : Rect.t) ~(theme : Theme.t)
       Card.draw_left_rail ~bg:sel_bg ?tone grid ~x:row_rect.x ~y:row_rect.y ~h:1
         ~theme
 
+let draw_selectable_rows ~grid ~(rect : Rect.t) ~(theme : Theme.t) ~focused
+    ?(bg = theme.surface_1) ~scroll ~selected ~draw rows =
+  let total = List.length rows in
+  let selected = Text_util.clamp_index total selected in
+  let start, _ =
+    Table.compute_viewport ~total_rows:total ~viewport_rows:rect.h ~scroll
+      ~selected:(Some selected)
+  in
+  List.iteri
+    (fun i row ->
+      let line = Rect.make ~x:rect.x ~y:(rect.y + i) ~w:rect.w ~h:1 in
+      let selected = Int.equal (start + i) selected in
+      if selected then
+        paint_selected_row_bg ~grid ~clip:rect ~row_rect:line ~theme ~focused ();
+      let bg = if selected then selected_row_bg ~theme ~focused else bg in
+      draw ~line ~bg ~selected row)
+    (List.take rect.h (List.drop start rows))
+
 let draw_pills ~grid ~(rect : Rect.t) ~(theme : Theme.t) ?bg ?right_hint pills =
   if Rect.is_empty rect then 0
   else

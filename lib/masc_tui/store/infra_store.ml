@@ -1246,12 +1246,17 @@ let sandbox_inspector_event_count ~keeper t =
 
 let adjust_scroll = Store_scroll.adjust_scroll
 
+let code_answer t reading =
+  match Observed.to_option reading with
+  | Some (scope, answer)
+    when Wire_infra.equal_workspace_scope scope t.code.scope ->
+      Some answer
+  | Some _ | None -> None
+
 let review_changes t =
-  match Observed.to_option t.code.git_status with
-  | Some (sc, (st : Wire_infra.git_status_snapshot))
-    when Wire_infra.equal_workspace_scope sc t.code.scope ->
-      st.changes
-  | Some _ | None -> []
+  match code_answer t t.code.git_status with
+  | Some (status : Wire_infra.git_status_snapshot) -> status.changes
+  | None -> []
 
 let review_selected_index t =
   match t.code.active_file_path with
@@ -1474,11 +1479,9 @@ let move_selection ~fleet ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~d
             { t with code = { t.code with file_cursor_line; file_scroll_offset } })
         | Code_search_results ->
             let len =
-              match Observed.to_option t.code.search_result with
-              | Some (sc, sr)
-                when Wire_infra.equal_workspace_scope sc t.code.scope ->
-                  List.length sr.matches
-              | Some _ | None -> 0
+              match code_answer t t.code.search_result with
+              | Some found -> List.length found.matches
+              | None -> 0
             in
             let search_selected_index =
               Text_util.clamp_index len (t.code.search_selected_index + delta)
@@ -2075,13 +2078,16 @@ let apply_workspace_file ~observed_at ~scope ~path content t =
         };
     }
 
-let open_file_for_current t =
-  match Observed.to_option t.code.open_file with
-  | Some (sc, p, content)
-    when Wire_infra.equal_workspace_scope sc t.code.scope
-         && path_matches_active_code ~path:p t ->
-      Some content
+let code_file_answer t reading =
+  match Observed.to_option reading with
+  | Some (scope, path, answer)
+    when Wire_infra.equal_workspace_scope scope t.code.scope
+         && path_matches_active_code ~path t ->
+      Some (path, answer)
   | Some _ | None -> None
+
+let open_file_for_current t =
+  Option.map snd (code_file_answer t t.code.open_file)
 
 (* --- the names on the cursor's line ------------------------------------- *)
 

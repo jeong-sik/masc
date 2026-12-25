@@ -15,11 +15,22 @@ val data_of_worker_result : Mcp_protocol.Mcp_types.tool_result -> Yojson.Safe.t
     annotations that is the serialization of [structuredContent]
     ({!Keeper_mcp_content.restates_structured}) is left out, because the
     value is already there. Other text blocks, [structuredContent],
-    [isError] and [_meta] are unchanged. *)
+    [isError] and [_meta] are unchanged. A file is stored before this
+    ({!call}), so what is left of it here is texts. *)
 
 val call :
   config:Workspace.config -> keeper_name:string ->
   export:Lane_addon_tool_export.t -> arguments:Yojson.Safe.t -> Keeper_tool_execution.t
+(** Call the tool and return its reply for the Keeper.
+
+    A file in the reply, an embedded resource with a [blob], goes to the blob
+    store and its base64 to no reader. In its place the reply has one text
+    with its URI, declared type and size, and one that is exactly its
+    [masc:blob] marker, whose sha256 [keeper_artifact_transfer] takes. The
+    result retains the blob. A blob that is not canonical padded base64, is
+    larger than {!Tool_blob_store.max_served_bytes} or could not be written is
+    not stored, and one text names it and says why. Either way the reply stays
+    the success or failure the worker said it is. *)
 
 val call_admitted :
   config:Workspace.config -> keeper_name:string -> surface:Keeper_capability_surface.t ->

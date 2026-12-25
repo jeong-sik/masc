@@ -21,6 +21,58 @@ let content_block (content : Mcp_protocol.Mcp_types.tool_content) =
       Llm_provider.Types.Text
         (Yojson.Safe.to_string (Mcp_protocol.Mcp_types.tool_content_to_yojson content))
 
+let store_file ~base_path ~mime blob =
+  let open Result.Syntax in
+  let* bytes = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    Keeper_mcp_content.decode_base64 blob) in
+  let size = String.length bytes in
+  if size > Tool_blob_store.max_served_bytes then
+    Error (Printf.sprintf "%d bytes is over the limit of %d bytes"
+      size Tool_blob_store.max_served_bytes)
+  else
+    match Tool_blob_store.put_durable (Tool_blob_store.create ~base_path) ~bytes ~mime with
+    | file -> Ok (Tool_output.with_preview file "")
+    | exception Sys_error detail -> Error detail
+
+(* What the Keeper reads in a file's place. MCP gives an embedded resource a
+   URI and no name, so the whole URI names the file. The marker is a text of
+   its own: the blob store's collection counts a transcript's text as a
+   reference only when all of it is a marker. *)
+let file_texts ~base_path (resource : Mcp_protocol.Mcp_types.embedded_resource) blob =
+  let declared = Option.value resource.mime_type ~default:"" in
+  let type_ = if String.equal (String.trim declared) "" then "no type given" else declared in
+  match store_file ~base_path ~mime:(Keeper_mcp_content.external_blob_mime declared) blob with
+  | Ok file ->
+      [ Printf.sprintf
+          "File %s (%s, %d bytes) is stored. keeper_artifact_transfer action=materialize \
+           writes it to a path in your sandbox; pass the sha256 below as its artifact."
+          resource.uri type_ file.Tool_output.bytes
+      ; Tool_output.encode_for_agent_core (Tool_output.Stored file) ], Some file
+  | Error reason ->
+      [ Printf.sprintf "File %s (%s) was not stored: %s." resource.uri type_ reason ], None
+
+(* A file in a worker's reply is an embedded resource with a [blob]. It is
+   stored before anything else reads the reply and its texts take its place, so
+   its base64 is in no content block, no [data] and no failure message. *)
+let store_files ~base_path (result : Mcp_protocol.Mcp_types.tool_result) =
+  let stored (content : Mcp_protocol.Mcp_types.tool_content) =
+    match content with
+    | ResourceContent { type_; resource = ({ blob = Some blob; _ } as resource); annotations } ->
+        let texts, file = file_texts ~base_path resource blob in
+        let texts = List.map (fun text ->
+          Mcp_protocol.Mcp_types.make_text_content ?annotations text) texts in
+        let beside = match resource.text with
+          | None -> []
+          | Some _ ->
+              [ Mcp_protocol.Mcp_types.ResourceContent
+                  { type_; resource = { resource with blob = None }; annotations } ] in
+        beside @ texts, Option.to_list file
+    | ResourceContent { resource = { blob = None; _ }; _ }
+    | TextContent _ | ImageContent _ | AudioContent _ | ResourceLinkContent _ -> [ content ], []
+  in
+  let contents, files = List.split (List.map stored result.content) in
+  { result with content = List.concat contents }, List.concat files
+
 (* A worker's reply reaches the Keeper twice. Its content blocks become the
    result's [content_blocks], which is what a model reads. The whole reply
    becomes [data], which the ledger and the inline-size limit read. With the
@@ -176,6 +228,7 @@ let complete ~config ~keeper_name ~tool_name ~start_time
         Tool_result.make_err ~tool_name ~start_time ~class_:Tool_result.Runtime_failure message
         |> finish
     | Ok result ->
+        let result, files = store_files ~base_path:config.Workspace.base_path result in
         let persist_media =
           match result.is_error with
           | Some true -> None
@@ -189,6 +242,7 @@ let complete ~config ~keeper_name ~tool_name ~start_time
             Tool_result.make_err ~tool_name ~start_time ~class_ ~effect_disposition
               ?metadata:result._meta ~data (Agent_core.Mcp.text_of_tool_result result)
             |> finish
+            |> Keeper_tool_execution.with_retained_artifacts files
         | None | Some false ->
             let already_observed_by =
               Option.bind result.structured_content
@@ -199,6 +253,7 @@ let complete ~config ~keeper_name ~tool_name ~start_time
               ~content_blocks:(List.map content_block result.content @ stored_media_block data) ()
             |> Keeper_tool_execution.of_tool_result ?already_observed_by
             |> Keeper_tool_execution.with_made_attachments stored
+            |> Keeper_tool_execution.with_retained_artifacts files
 
 let call ~config ~keeper_name ~(export:Lane_addon_tool_export.t) ~arguments =
   let start_time = Tool_timing.start () in

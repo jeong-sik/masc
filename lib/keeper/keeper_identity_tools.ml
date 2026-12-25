@@ -894,15 +894,6 @@ type call_projection =
   ; shared_images : Keeper_mcp_content.shared_image list
   }
 
-let external_blob_mime declared =
-  let mime = Tool_blob_media_store.blob_mime declared in
-  if String.equal mime Tool_output.artifact_manifest_mime
-     || String.equal mime Keeper_mcp_content.private_result_mime
-     || String.equal mime Keeper_mcp_view.mime
-  then "application/octet-stream"
-  else mime
-;;
-
 (* The beginning of a reply that is stored instead of inlined. It reaches the
    model as a text block of its own, ahead of the marker. Every runtime sends
    content_blocks to the model, and what a person reads is `content`, which
@@ -1073,7 +1064,7 @@ let project (type e) ?(resource_source = Keeper_mcp_content.mcp_source) ~base_pa
                let text = description ^ "\n"
                  ^ Tool_output.encode_for_agent_core (Tool_output.Stored reference) in
                Llm_provider.Types.Text text, Some (text, reference))
-               (store ~mime:(external_blob_mime mime) bytes)
+               (store ~mime:(Keeper_mcp_content.external_blob_mime mime) bytes)
            in
            let artifact_block ~media_type source =
              let bytes = match source with

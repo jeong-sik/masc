@@ -451,6 +451,42 @@ read_tools = ["inbox_read"]
 - 읽은 글의 글쓴이는 그대로 기록된다. 그 뒤에 밖으로 나가는 일은 계속 묻는다.
 - 이 키를 읽는 서버를 먼저 설치한다. 이전 서버는 `[world.tools]`에 모르는 키가 있는 패키지를 거절한다.
 
+### 답에 파일 넣기
+
+도구가 만든 파일은 답의 `content`에 `resource` 항목으로 넣는다. 종류는 가리지 않는다.
+`blob`에는 파일을 표준 base64로 적는다. 줄을 바꾸지 않고, 끝의 `=`도 빼지 않는다.
+
+```json
+{
+  "content": [
+    {"type": "text", "text": "보고서를 만들었다."},
+    {"type": "resource", "resource": {
+      "uri": "file:///reports/december.pdf",
+      "mimeType": "application/pdf",
+      "blob": "JVBERi0xLjcK..."
+    }}
+  ]
+}
+```
+
+서버는 파일을 저장하고 그 자리에 글 두 개를 넣는다. Keeper는 이 글만 읽는다. 파일 내용은 모델에게 가지 않는다.
+
+```text
+File file:///reports/december.pdf (application/pdf, 48213 bytes) is stored. keeper_artifact_transfer action=materialize writes it to a path in your sandbox; pass the sha256 below as its artifact.
+[masc:blob sha256=<64자리 16진수> bytes=48213 mime=application/pdf preview=""]
+```
+
+Keeper는 이 sha256으로 파일을 자기 작업 폴더에 꺼낸다. 그다음 대화에 붙이거나 게시한다.
+
+- `resource`에는 이름 칸이 없어서 Keeper가 `uri`를 이름으로 읽는다. 파일 이름이 보이게 적는다.
+- `mimeType`이 없으면 `no type given`이라고 알리고 `application/octet-stream`으로 저장한다.
+- 파일 하나는 32 MiB까지다. 더 크거나 base64가 잘못된 파일은 저장하지 않고, 그 자리에 까닭을 적는다.
+  답의 나머지는 그대로 전한다.
+- base64는 파일보다 3분의 1 길다. 답 전체가 `[resources] max_reply_bytes`를 넘으면 연결이 끊기고 작업자가 멈춘다.
+  Keeper는 그 호출이 어떻게 끝났는지 알 수 없다. 가장 큰 파일이 들어가도록 값을 정한다.
+- 실패한 답(`"isError": true`)에 든 파일도 저장한다.
+- 모델이 봐야 하는 그림은 `image` 항목으로 넣는다. `resource`로 넣은 그림은 파일로만 남는다.
+
 ### 같은 턴에서 교체된 작업자의 상태 확인
 
 운영자가 선언한 공유 설치는 다음처럼 패키지의 상태 조회와 재확인할 도구를 지정할 수 있다.

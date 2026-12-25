@@ -168,7 +168,18 @@ type archive_gc_inputs =
   ; live_task_ids : Workspace_backlog.Task_id_set.t
   ; blocked_task_ids : Workspace_backlog.Task_id_set.t
   ; withheld_open_ids : Workspace_backlog.Task_id_set.t
+  ; unread_rows : string list
   }
+
+let unread_row entry detail =
+  let ids =
+    match entry with
+    | `Assoc fields -> Archive_id_set.elements (add_id_fields Archive_id_set.empty fields)
+    | _ -> []
+  in
+  match ids with
+  | [] -> "a row without a Task id: " ^ detail
+  | ids -> String.concat ", " ids ^ ": " ^ detail
 
 let read_archive_for_gc config ~backlog =
   let open Result.Syntax in
@@ -181,7 +192,7 @@ let read_archive_for_gc config ~backlog =
   let closed = List.fold_left (fun ids (approval : pending_completion_approval) ->
     Archive_id_set.add (String.trim approval.task_id) ids)
       closed backlog.pending_completion_approvals in
-  let collect (candidates, references) entry =
+  let collect (candidates, references, unread) entry =
     let every_id () =
       match entry with
       | `Assoc fields -> add_id_fields references fields
@@ -190,24 +201,27 @@ let read_archive_for_gc config ~backlog =
     match task_of_yojson entry with
     (* What a row that does not read still owes is unknown, so the messages
        about it stay. *)
-    | Error _ -> candidates, every_id ()
-    | Ok task when task_status_is_terminal task.task_status -> candidates, references
+    | Error detail -> candidates, every_id (), unread_row entry detail :: unread
+    | Ok task when task_status_is_terminal task.task_status -> candidates, references, unread
     | Ok task ->
       let id = String.trim task.id in
-      if id = "" || Archive_id_set.mem id blocked_task_ids then candidates, every_id ()
+      if id = "" || Archive_id_set.mem id blocked_task_ids then
+        candidates, every_id (), unread
       else if not (Archive_id_set.mem id live_task_ids) && Archive_id_set.mem id closed then
         (* Recovery may have committed a restore, then crashed before
            dropping its copy. A later deletion or approval wins. *)
-        candidates, Archive_id_set.add id references
-      else task :: candidates, references
+        candidates, Archive_id_set.add id references, unread
+      else task :: candidates, references, unread
   in
-  let reversed, withheld_open_ids = List.fold_left collect ([], Archive_id_set.empty) entries in
+  let reversed, withheld_open_ids, unread =
+    List.fold_left collect ([], Archive_id_set.empty, []) entries in
   let blocked_task_ids =
     Archive_id_set.union blocked_task_ids (Archive_id_set.inter closed withheld_open_ids) in
   { orphan_candidates = List.rev reversed
   ; live_task_ids
   ; blocked_task_ids
   ; withheld_open_ids = Archive_id_set.diff withheld_open_ids closed
+  ; unread_rows = List.rev unread
   }
 
 (** Remove archive entries whose task id is in [ids], under the archive lock.

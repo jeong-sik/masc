@@ -367,6 +367,19 @@ let test_task_codec_refuses_a_field_it_cannot_read () =
     ; "created_by", `Int 7
     ; "predecessor_task_id", `Int 7
     ; "cycle_count", `String "2"
+    ];
+  let ended status = Masc_domain.task_status_to_yojson status in
+  List.iter
+    (fun (key, status) ->
+       match Masc_domain.task_status_of_yojson (set_json_member key (`Int 7) status) with
+       | Error _ -> ()
+       | Ok _ -> Alcotest.failf "a number as %s was read as none" key)
+    [ ( "notes"
+      , ended (Masc_domain.Done
+          { assignee = "claude"; completed_at = gc_ancient_ts; notes = Some "done" }) )
+    ; ( "reason"
+      , ended (Masc_domain.Cancelled
+          { cancelled_by = "claude"; cancelled_at = gc_ancient_ts; reason = Some "moot" }) )
     ]
 ;;
 

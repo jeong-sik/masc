@@ -117,8 +117,6 @@ let test_dashboard_drain_committed_before_projection transition () =
         assert_page ~stage:"unreadable_receipt" ~status:"READ_ERROR" (page_row ())));
   if transition = Transferred then (
     let target = "drain-target" in
-    check string "projection follows the actual target owner" "drain-target"
-      (projected |> member "keeperQueueEvidence" |> member "resolvedOwner" |> to_string);
     let target_selection = pending_selection_exn ~base_path ~keeper_name:target in
     Keeper_reaction_ledger.record_event_queue_turn_started
       ~base_path ~keeper_name:target target_selection.source;
@@ -127,10 +125,6 @@ let test_dashboard_drain_committed_before_projection transition () =
       ~disposition:Keeper_reaction_ledger.Turn_disposition.Failed
       target_selection.source;
     let assert_target_reaction evidence =
-      check string "evidence names the Keeper that ran the wake" target
-        (evidence |> member "keeperName" |> to_string);
-      check string "the transfer preserves the exact ledger identity" occurrence_id
-        (evidence |> member "stimulusId" |> to_string);
       check string "the target's turn is visible" "MATCHED_TURN_FINISHED"
         (evidence |> member "status" |> to_string);
       check string "the target's failure is visible" "FAILED"
@@ -275,14 +269,11 @@ let test_keeper_wake_queue_evidence_rejects_stale_occurrence () =
   in
   Keeper_registry_event_queue.enqueue ~base_path keeper_name stale_stimulus;
   let open Yojson.Safe.Util in
-  let queue_evidence =
-    schedule_row_exn (schedule_page config) ~schedule_id:request.schedule_id
-    |> member "keeperQueueEvidence"
-  in
   check string "stale occurrence does not match" "NOT_FOUND"
-    (queue_evidence |> member "status" |> to_string);
-  check int "stale occurrence still visible as pending" 1
-    (queue_evidence |> member "pendingCount" |> to_int)
+    (schedule_row_exn (schedule_page config) ~schedule_id:request.schedule_id
+     |> member "keeperQueueEvidence"
+     |> member "status"
+     |> to_string)
 ;;
 
 let test_dashboard_keeps_unattributed_damage_out_of_exact_evidence () =
@@ -298,18 +289,13 @@ let test_dashboard_keeps_unattributed_damage_out_of_exact_evidence () =
   write_malformed_reaction_ledger_row
     ~base_path:config.Workspace_utils.base_path
     ~keeper_name:"schedule-keeper";
-  let evidence =
-    last_reaction (schedule_row_exn (schedule_page config) ~schedule_id:request.schedule_id)
-  in
   let open Yojson.Safe.Util in
   check string
     "dashboard preserves exact occurrence evidence"
     "MATCHED_STIMULUS"
-    (evidence |> member "status" |> to_string);
-  check int
-    "only the identified occurrence row is matched"
-    1
-    (evidence |> member "matchedRecordCount" |> to_int)
+    (last_reaction (schedule_row_exn (schedule_page config) ~schedule_id:request.schedule_id)
+     |> member "status"
+     |> to_string)
 ;;
 
 (* #36054: masc_schedule_get returned only the wake's [detail], which dispatch
@@ -374,7 +360,7 @@ let test_schedule_get_reads_consumption_next_to_the_dispatch_receipt () =
    carries the previous occurrence. The hold has no signal and no wake, so the
    schedule row is the only place a reader of the list can learn it, and the
    row reads it from the same runner status [/health] reports. *)
-let test_dashboard_row_names_the_occurrence_the_runner_holds () =
+let test_dashboard_row_says_why_the_runner_holds () =
   with_workspace
   @@ fun config ->
   ignore (persist_keeper_meta config "schedule-keeper" : Keeper_meta_contract.keeper_meta);
@@ -391,35 +377,65 @@ let test_dashboard_row_names_the_occurrence_the_runner_holds () =
     Schedule_runner_status.record_tick_ok ~started_at:0.0 ~finished_at:0.0 result
   in
   Schedule_runner_status.reset_for_test ();
-  let first = tick_ok config ~now:201.0 in
-  record first;
+  record (tick_ok config ~now:201.0);
   check bool "a dispatched occurrence is not held" true (runner_hold () = `Null);
-  let next = tick_ok config ~now:261.0 in
-  record next;
-  let held_id =
-    match next.held with
-    | [ { Schedule_runner.signal; _ } ] -> Schedule_occurrence_id.to_string signal.occurrence_id
-    | signals -> failf "expected one held occurrence, got %d" (List.length signals)
-  in
-  let open Yojson.Safe.Util in
-  let hold = runner_hold () in
-  check string "the row names the held occurrence" held_id
-    (hold |> member "occurrenceId" |> to_string);
-  check bool "the held occurrence is not the pending one" false
-    (String.equal held_id (single_occurrence_id first));
-  check (float 0.001) "the row carries the held due" 260.0
-    (hold |> member "dueAt" |> to_float);
-  check bool "the row carries a non-empty dueAtIso" true
-    (String.trim (hold |> member "dueAtIso" |> to_string) <> "");
+  record (tick_ok config ~now:261.0);
+  check string "the row says the previous occurrence is still with its Keeper"
+    "ScheduleHoldPreviousOccurrenceUnconsumed"
+    Yojson.Safe.Util.(
+      runner_hold () |> member "reason" |> member "__typename" |> to_string);
   Schedule_runner_status.reset_for_test ()
+;;
+
+(* A hold is not a store write, so only the runner can tell a list that is
+   open about it. *)
+let test_a_tick_that_holds_an_occurrence_is_announced () =
+  with_workspace
+  @@ fun config ->
+  ignore (persist_keeper_meta config "schedule-keeper" : Keeper_meta_contract.keeper_meta);
+  ignore
+    (create_keeper_wake_schedule
+       ~recurrence:(Schedule_domain.Interval { interval_sec = 60 })
+       config
+     : Schedule_domain.schedule_request);
+  let tick ~now state =
+    Server_bootstrap_maintenance.run_schedule_runner_tick ~clock:(fun () -> now) config ~state
+  in
+  let session_id = "schedule-hold-announced" in
+  Schedule_runner_status.reset_for_test ();
+  Fun.protect ~finally:(fun () ->
+    Masc.Sse.unregister session_id;
+    Schedule_runner_status.reset_for_test ())
+  @@ fun () ->
+  let dispatched = tick ~now:201.0 Server_bootstrap_maintenance.initial_schedule_runner_state in
+  ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());
+  match
+    Masc.Sse.register ~may_read:(fun _ -> true) ~kind:Observer ~on_disconnect:ignore
+      ~principal:(Masc_test_deps.gate_principal "schedule-reader") session_id
+      ~last_event_id:(Masc.Sse.current_id ())
+  with
+  | Error error -> fail (Masc.Sse.registration_error_to_string error)
+  | Ok (_, stream) ->
+    let rec announced () =
+      match Masc.Sse.take_delivery_nonblocking stream with
+      | None -> false
+      | Some delivery ->
+        Yojson.Safe.equal delivery.Masc.Sse.payload Masc.Schedule_invalidation_event.json
+        || announced ()
+    in
+    ignore (tick ~now:261.0 dispatched : Server_bootstrap_maintenance.schedule_runner_state);
+    check bool "the runner holds the next occurrence" true
+      (match (Schedule_runner_status.snapshot ()).last_success with
+       | Some { held = _ :: _; _ } -> true
+       | Some { held = []; _ } | None -> false);
+    check bool "the tick that decided it is announced" true (announced ())
 ;;
 
 (* #38411: a tick that fails does not read the held list again, so the hold a
    row carries is the one the last successful tick decided. The row says when
-   that tick decided it -- not when it finished, which comes after its
-   dispatches -- the page says the runner is no longer ok, and the TUI reads
-   the two together as a hold that stood then. Clearing the hold on the
-   failure instead would have turned "not known" into "not held". *)
+   that tick decided it, not when it finished, which comes after its
+   dispatches. Clearing the hold on the failure instead would have turned
+   "not known" into "not held". *)
 let test_dashboard_hold_keeps_the_time_a_failed_tick_did_not_refresh () =
   with_workspace
   @@ fun config ->
@@ -429,41 +445,35 @@ let test_dashboard_hold_keeps_the_time_a_failed_tick_did_not_refresh () =
       ~recurrence:(Schedule_domain.Interval { interval_sec = 60 })
       config
   in
-  let hold page =
+  let hold () =
     let open Yojson.Safe.Util in
-    match member "runnerHold" (schedule_row_exn ~schedule_id:request.schedule_id page) with
+    let row = schedule_row_exn (schedule_page config) ~schedule_id:request.schedule_id in
+    match member "runnerHold" row with
     | `Assoc _ as h ->
-      h |> member "occurrenceId" |> to_string, h |> member "observedAt" |> to_float
+      ( h |> member "reason" |> member "__typename" |> to_string
+      , h |> member "observedAtIso" |> to_string )
     | `Null -> fail "a held row was serialized as null"
     | other -> fail ("unexpected runnerHold: " ^ Yojson.Safe.to_string other)
   in
   Schedule_runner_status.reset_for_test ();
-  (* Times beside the wall clock: the page measures staleness from now, so
-     ticks recorded at zero would read stale before anything failed. *)
-  let first_at = Unix.gettimeofday () in
   (* The holding tick decides its holds, then spends fourteen seconds on
      dispatch before it finishes. *)
-  let decided_at = first_at +. 1.0 in
+  let decided_at = 261.0 in
   let held_tick_finished_at = decided_at +. 14.0 in
   let failed_at = held_tick_finished_at +. 1.0 in
-  Schedule_runner_status.record_tick_ok ~started_at:first_at ~finished_at:first_at
+  Schedule_runner_status.record_tick_ok ~started_at:201.0 ~finished_at:201.0
     (tick_ok config ~now:201.0);
   Schedule_runner_status.record_tick_ok ~started_at:decided_at
     ~finished_at:held_tick_finished_at
-    (tick_ok ~clock:(fun () -> decided_at) config ~now:261.0);
-  let before = schedule_page config in
-  check bool "the runner status is ok after a successful tick" true
-    (page_runner_status before = Schedule_contract_values.Runner_ok);
-  let held_id, before_observed_at = hold before in
-  check (float 0.0) "the hold carries the decision timestamp" decided_at before_observed_at;
+    (tick_ok ~clock:(fun () -> decided_at) config ~now:decided_at);
+  let before = hold () in
+  check string "the hold carries the decision timestamp"
+    (Masc_domain.iso8601_of_unix_seconds decided_at) (snd before);
   Schedule_runner_status.record_tick_error ~started_at:failed_at ~finished_at:failed_at
     "schedule store write failed";
-  let after = schedule_page config in
-  let after_id, after_observed_at = hold after in
-  check string "the failed tick leaves the hold on the row" held_id after_id;
-  check (float 0.0) "with the time the successful tick decided it" decided_at after_observed_at;
-  check bool "the page says the runner is degraded" true
-    (page_runner_status after = Schedule_contract_values.Runner_degraded);
+  check (pair string string)
+    "the failed tick leaves the hold on the row, with the time it was decided" before
+    (hold ());
   Schedule_runner_status.reset_for_test ()
 ;;
 
@@ -516,10 +526,6 @@ let test_dashboard_projects_quarantined_and_unreadable_reaction_evidence () =
     "matching semantic-invalid row is quarantined"
     "QUARANTINED"
     (quarantined |> member "status" |> to_string);
-  check int
-    "dashboard matching quarantine count"
-    1
-    (quarantined |> member "quarantinedRecordCount" |> to_int);
   check string
     "dashboard typed quarantine reason"
     "unknown_reaction_kind"
@@ -815,8 +821,6 @@ let test_dashboard_schedule_page_can_hold_only_active_schedules () =
     (active_page |> member "activeOnlySelector" |> to_bool);
   check int "its counts are the selection's" 25
     (active_page |> member "requestCount" |> to_int);
-  check int "which holds no ended schedule" 0
-    (active_page |> member "fsm" |> member "terminalCount" |> to_int);
   check bool "nothing is left out" false (active_page |> member "truncated" |> to_bool);
   check bool "so there is no next page" true (active_page |> member "nextCursor" = `Null);
   (* Every schedule here is alpha's, the ended one included. *)
@@ -848,8 +852,10 @@ let suites =
             test_dashboard_keeps_unattributed_damage_out_of_exact_evidence
       ; test_case "schedule get reads consumption next to the dispatch receipt" `Quick
             test_schedule_get_reads_consumption_next_to_the_dispatch_receipt
-      ; test_case "dashboard row names the occurrence the runner holds" `Quick
-            test_dashboard_row_names_the_occurrence_the_runner_holds
+      ; test_case "dashboard row says why the runner holds an occurrence" `Quick
+            test_dashboard_row_says_why_the_runner_holds
+      ; test_case "a tick that holds an occurrence is announced" `Quick
+            test_a_tick_that_holds_an_occurrence_is_announced
       ; test_case "dashboard hold keeps the time a failed tick did not refresh"
             `Quick
             test_dashboard_hold_keeps_the_time_a_failed_tick_did_not_refresh

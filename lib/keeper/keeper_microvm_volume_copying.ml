@@ -102,6 +102,25 @@ let delete_unfinished ~run ~timeout_sec ~base_path ~keeper_name ~copy =
   | None | Some _ -> Ok ()
 ;;
 
+(* A helper of a server that stopped may still write to the copy. It goes with
+   the copy, and only reads the volume the Keeper goes on with. *)
+let go_on_without_copy ~run ~timeout_sec ~base_path ~keeper_name ~created_at =
+  let open Result.Syntax in
+  let* record = Record.load ~base_path ~keeper_name in
+  match Record.stopped_while_working ~base_path ~created_at record with
+  | None -> Ok false
+  | Some copy ->
+    let+ () = Record.update ~base_path ~keeper_name Record.copy_given_up in
+    (match
+       delete_unfinished ~run ~timeout_sec ~base_path ~keeper_name ~copy
+     with
+     | Ok () -> ()
+     | Error detail ->
+       Log.Keeper.warn ~keeper_name "unfinished copy %s, which no Keeper uses, was not deleted: %s"
+         copy detail);
+    true
+;;
+
 (* The Keeper was removed while its copy was made, and the removal did not see
    the copy: no record names it, and a new Keeper of this name would not start
    beside it. On the list of leftovers it stops nothing, if deleting it fails. *)
@@ -126,7 +145,7 @@ let forget_unrecorded ~run ~timeout_sec ~base_path ~keeper_name ~copy =
 ;;
 
 let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name ~created_at ~now
-      ~source ~image ~expected =
+      ~source ~image ~expected ~while_working =
   let open Result.Syntax in
   let list () = Probe.list_apple_volumes ~run ~timeout_sec in
   let done_ =
@@ -153,6 +172,7 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
         ~listed:(List.filter (fun volume -> not (is_unfinished volume)) listed)
     in
     let* recorded = Record.copying ~base_path ~created_at ~source ~copy ~given_up ~at:(now ()) record in
+    let recorded = if while_working then Record.copying_while_working recorded else recorded in
     (* A helper of an earlier try outlives the server that started it, and
        writes only to the unfinished copy. That it is gone is read from the
        listing below. *)

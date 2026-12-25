@@ -27,6 +27,7 @@
 WATCHERS=/path/to/scripts
 grep -rnE \
   -e '(runtimeProbe|RuntimeProbe|runtime_probe)' \
+  -e '/graphql([^a-zA-Z]|$)' \
   "$WATCHERS"
 ```
 
@@ -34,6 +35,35 @@ grep -rnE \
 이것을 묻는 쿼리는 거절됩니다. 대신할 값은 없습니다. 서버가 30초마다 모든 모델 서비스에 요청을 보내 만들던
 값인데, 0.90.0부터는 화면에도 보이지 않았습니다. 계정마다 지금 부를 수 있는지는 관리자가 `runtimeAccounts`의
 `standing`으로 봅니다.
+
+**GraphQL에서 대시보드와 TUI가 읽지 않던 칸 334개와 타입 65개가 없어집니다** (#62929). 화면에서 달라지는
+것은 없습니다. 직접 만든 쿼리가 없어진 것을 하나라도 물으면 쿼리 전체가 거절됩니다. 위 명령에 `/graphql`이
+나온 앱은 두 버전의 스키마를 비교해 그 앱이 묻는 칸이 남는지 봅니다.
+
+```sh
+for v in v0.91.0 v0.92.0; do
+  curl -fsSL -o "schema-$v.graphql" "https://raw.githubusercontent.com/jeong-sik/masc/$v/schema.graphql"
+done
+diff -U0 -F '^[a-z]' schema-v0.91.0.graphql schema-v0.92.0.graphql | grep -E '^(@@|-)'
+```
+
+`@@` 줄의 끝에 타입이 나오고, 그 아래 `-` 줄이 그 타입에서 없어지는 것입니다. 위에서 말한 다른 변경도 함께
+나옵니다. 감시 도구가 읽을 만한 것은 이렇게 바꿉니다.
+
+| 없어지는 것 | 대신 읽을 것 |
+|---|---|
+| `goalVerificationRuns` | Goal의 `verificationRuns` |
+| Goal과 `tasks`의 `tasksConnection` | Goal의 `tasks`, `tasks`의 `currentTasks` |
+| `runsConnection`, `recentVerdictsConnection` | `runs`, `recentVerdicts` |
+| `dashboardTools`의 `usageByTool`, `neverCalled` | `tools`마다 있는 `usage` |
+| `gateConnectors`의 `connected` | `connection` |
+| `hostDisk`의 바이트 수 | `GET /health?full=1`의 `disk_observation` |
+| `dashboardShell`의 `paths`에 있던 진단 | `GET /health`의 `paths` |
+| `scheduledAutomation`의 `runnerStatus` | `GET /health`의 `schedule_runner` |
+| `runtimeObservables`에서 `stores`가 아닌 것 | OpenTelemetry로 내보내는 지표 |
+| `dashboardLogs`의 개수와 순서 번호 | `GET /api/v1/dashboard/logs` |
+| `Keeper`의 `keeperId` | `name` |
+| `KeeperGroup`의 `groupId` | `patchbay`의 `groups`에 있는 `id` |
 
 ## 모델 계정의 `healthcheck`
 

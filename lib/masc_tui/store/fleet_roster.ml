@@ -1149,11 +1149,11 @@ let mark_keepers_stale t =
 let keeper_health_glyph_and_tone = function
   | Wire_keepers_roster.Keeper_healthy -> (Glyph.Live_healthy, Theme.Status_ok)
   | Wire_keepers_roster.Keeper_working -> (Glyph.Live_working, Theme.Status_active)
-  | Wire_keepers_roster.Keeper_idle | Wire_keepers_roster.Keeper_offline ->
-      (Glyph.Live_idle, Theme.Status_historical)
+  | Wire_keepers_roster.Keeper_idle -> (Glyph.Live_idle, Theme.Status_historical)
   | Wire_keepers_roster.Keeper_degraded ->
       (Glyph.Warning_triangle, Theme.Status_attention)
   | Wire_keepers_roster.Keeper_recovering | Wire_keepers_roster.Keeper_booting ->
       (Glyph.Transport_reconnecting, Theme.Status_active)
-  | Wire_keepers_roster.Keeper_failing -> (Glyph.Live_failing, Theme.Status_critical)
+  | Wire_keepers_roster.Keeper_failing | Wire_keepers_roster.Keeper_offline ->
+      (Glyph.Live_failing, Theme.Status_critical)
   | Wire_keepers_roster.Keeper_paused -> (Glyph.Live_paused, Theme.Status_historical)

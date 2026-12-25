@@ -26,10 +26,6 @@ type authorized =
 (* Keeper Asks projection types and helpers                                   *)
 (* ------------------------------------------------------------------------- *)
 
-type ask_scope =
-  | Ask_scope_keeper
-  | Ask_scope_fleet
-
 (* Where the turn an answer wakes may speak. An operator who answers on the
    dashboard cannot see that conversation, and one that is not a direct message
    has other readers. The route marks only direct messages: a channel, a group
@@ -81,15 +77,6 @@ type ask_turn_state =
   | Ask_turn_started
   | Ask_turn_finished
   | Ask_turn_cancelled
-
-type asks_list_view =
-  { scope : ask_scope
-  ; keeper : string option
-  ; keeper_count : int option
-  ; open_count : int
-  ; returned : int
-  ; asks : ask_row_view list
-  }
 
 type 'ctx bundle =
   { query_fields : ('ctx, unit) Schema.field list
@@ -154,19 +141,10 @@ let ask_row_view ~base_path ~keeper_name ~can_answer ask_id (ask, resolution) =
 
 let project_ask_rows ~base_path ~include_resolved ~keeper_name ~can_answer
     (rows : Keeper_ask_store.row list) =
-  let open_count =
-    List.fold_left
-      (fun count (_, (_, resolution)) ->
-        if ask_is_open resolution then count + 1 else count)
-      0 rows
-  in
-  let projected =
-    rows
-    |> List.filter (fun (_, (_, resolution)) ->
-           include_resolved || ask_is_open resolution)
-    |> List.map (fun (ask_id, row) -> ask_row_view ~base_path ~keeper_name ~can_answer ask_id row)
-  in
-  open_count, projected
+  rows
+  |> List.filter (fun (_, (_, resolution)) ->
+         include_resolved || ask_is_open resolution)
+  |> List.map (fun (ask_id, row) -> ask_row_view ~base_path ~keeper_name ~can_answer ask_id row)
 
 let load_keeper_ask (auth : authorized)
     ({ keeper_name; ask_id } : Graphql_node_ref.keeper_ask) =
@@ -206,43 +184,11 @@ let sanitize_schedule_store_read_error (err : Schedule_store.read_error) =
   | Schedule_store.Corrupt_read_ledger { recovery_err = Some _; _ } ->
       "schedule store ledger and recovery mirror could not be read"
 
-let schedule_status_count schedules status =
-  List.fold_left
-    (fun count (request : Schedule_domain.schedule_request) ->
-      if request.status = status then count + 1 else count)
-    0 schedules
-
-let schedule_due_candidate (request : Schedule_domain.schedule_request) =
-  match request.status with
-  | Schedule_domain.Scheduled | Schedule_domain.Due -> true
-  | Schedule_domain.Running
-  | Schedule_domain.Succeeded
-  | Schedule_domain.Failed
-  | Schedule_domain.Cancelled
-  | Schedule_domain.Expired -> false
-
-let schedule_next_due_at schedules =
+let schedules_due schedules =
   schedules
-  |> List.filter schedule_due_candidate
-  |> List.fold_left
-       (fun acc (request : Schedule_domain.schedule_request) ->
-         match acc with
-         | None -> Some request.due_at
-         | Some ts -> Some (Float.min ts request.due_at))
-       None
-
-type schedule_fsm_state =
-  | Fsm_running
-  | Fsm_due
-  | Fsm_scheduled
-  | Fsm_idle
-
-let schedule_fsm_state schedules =
-  let count status = schedule_status_count schedules status in
-  if count Schedule_domain.Running > 0 then Fsm_running
-  else if count Schedule_domain.Due > 0 then Fsm_due
-  else if count Schedule_domain.Scheduled > 0 then Fsm_scheduled
-  else Fsm_idle
+  |> List.filter (fun (request : Schedule_domain.schedule_request) ->
+         request.status = Schedule_domain.Due)
+  |> List.length
 
 (* ------------------------------------------------------------------------- *)
 (* Schedule view records                                                      *)
@@ -258,52 +204,16 @@ type dispatch_receipt_kind =
 type dispatch_receipt_view =
   { dr_kind : dispatch_receipt_kind
   ; dr_raw_kind : string option
-  ; dr_keeper_name : string option
-  ; dr_installation_id : string option
-  ; dr_instance_id : string option
-  ; dr_request_id : string option
-  ; dr_occurrence_id : string option
-  ; dr_stimulus_id : string option
-  ; dr_occurrence_status : string option
-  ; dr_activation_status : string option
-  ; dr_activation_reason : string option
-  ; dr_activation_detail : string option
-  ; dr_reason : string option
-  }
-
-type queue_evidence_view =
-  { qe_status : Schedule_contract_values.queue_projection_status
-  ; qe_keeper_name : string option
-  ; qe_resolved_owner : string option
-  ; qe_transfer_target : string option
-  ; qe_terminal_outcome : string option
-  ; qe_terminal_reason : string option
-  ; qe_transition_id : string option
-  ; qe_pending_count : int option
-  ; qe_matched_bucket : string option
-  ; qe_matched_arrived_at : float option
-  ; qe_matched_age_seconds : float option
-  ; qe_reason : string option
   }
 
 type reaction_evidence_view =
   { re_status : Schedule_contract_values.reaction_projection_status
-  ; re_keeper_name : string option
-  ; re_stimulus_id : string option
-  ; re_stimulus_seen : bool option
-  ; re_turn_started_seen : bool option
   ; re_turn_finished_disposition :
       Keeper_reaction_ledger.Turn_disposition.t option
-  ; re_event_queue_ack_seen : bool option
-  ; re_event_queue_cancelled_seen : bool option
-  ; re_matched_record_count : int option
-  ; re_quarantined_record_count : int option
-  ; re_stimulus_recorded_at : float option
   ; re_turn_started_recorded_at : float option
   ; re_turn_finished_recorded_at : float option
   ; re_event_queue_ack_recorded_at : float option
   ; re_event_queue_cancelled_recorded_at : float option
-  ; re_latest_recorded_at : float option
   ; re_reason : string option
   }
 
@@ -331,102 +241,59 @@ type lane_act_def_view =
   ; la_action_json : string
   }
 
-type opaque_payload_def_view =
-  { op_kind : string option
-  ; op_payload_json : string
-  }
-
 type payload_definition_view =
   | Def_keeper_wake of keeper_wake_def_view
   | Def_lane_act of lane_act_def_view
-  | Def_opaque of opaque_payload_def_view
+  | Def_opaque of string option  (* the kind the payload names *)
 
 type request_view =
   { rv_request : Schedule_domain.schedule_request
   ; rv_next_due_at : float option
   ; rv_payload_kind : string option
   ; rv_payload_support : Schedule_payload_projection.support_status
-  ; rv_payload_dispatch_tool : string option
   ; rv_payload_target : string option
   ; rv_payload_keeper_name : string option
   ; rv_payload_summary : string option
   ; rv_definition : payload_definition_view
   ; rv_last_wake : wake_view option
-  ; rv_queue_evidence : queue_evidence_view option
+  ; rv_queue_status : Schedule_contract_values.queue_projection_status option
   ; rv_runner_hold : Schedule_runner_status.held_occurrence option
   }
 
-type status_counts_view =
-  { sc_scheduled : int
-  ; sc_due : int
-  ; sc_running : int
-  ; sc_succeeded : int
-  ; sc_failed : int
-  ; sc_cancelled : int
-  ; sc_expired : int
-  }
-
 type wake_counts_view =
-  { wc_retained : int
-  ; wc_running : int
-  ; wc_succeeded : int
+  { wc_succeeded : int
   ; wc_failed : int
-  ; wc_active_with_failed_newest_wake : int
-  ; wc_retention_per_schedule : int
-  }
-
-type fsm_view =
-  { fsm_state : schedule_fsm_state
-  ; fsm_active_count : int
-  ; fsm_terminal_count : int
-  ; fsm_next_due_at : float option
   }
 
 type page_view =
-  { pv_generated_at : string
-  ; pv_payload_target_selector : string option
+  { pv_payload_target_selector : string option
   ; pv_active_only_selector : bool
-  ; pv_runner_status : Schedule_contract_values.runner_status
   ; pv_request_count : int
-  ; pv_request_limit : int
   ; pv_keeper_targets : string list option
   ; pv_truncated : bool
   ; pv_page_cursor : string option
   ; pv_next_cursor : string option
-  ; pv_counts : status_counts_view
+  ; pv_due_count : int
+  ; pv_active_count : int
   ; pv_wake_counts : wake_counts_view
-  ; pv_fsm : fsm_view
   ; pv_requests : request_view list
   }
 
 type detail_view =
-  { dv_generated_at : string
-  ; dv_schedule_id : string
-  ; dv_runner_status : Schedule_contract_values.runner_status
+  { dv_schedule_id : string
   ; dv_request : request_view
   ; dv_wakes : wake_view list
   ; dv_prior_wakes : wake_view list
-  ; dv_wake_count : int
   ; dv_wake_retention_per_schedule : int
-  }
-
-type not_found_view =
-  { snf_generated_at : string
-  ; snf_schedule_id : string
-  }
-
-type detail_error_view =
-  { de_generated_at : string
-  ; de_detail : string
   }
 
 type scheduled_automation_outcome =
   | Outcome_page of page_view
   | Outcome_detail of detail_view
-  | Outcome_not_found of not_found_view
+  | Outcome_not_found of string  (* the schedule id asked for *)
   | Outcome_invalid_cursor of string
-  | Outcome_invalid_id of detail_error_view
-  | Outcome_unavailable of detail_error_view
+  | Outcome_invalid_id of string
+  | Outcome_unavailable of string
 
 (* ------------------------------------------------------------------------- *)
 (* Projection builders for wakes, evidence, payloads, requests, pages         *)
@@ -435,122 +302,33 @@ type scheduled_automation_outcome =
 let project_dispatch_receipt (wake : Schedule_domain.wake_record) =
   match wake.detail with
   | None -> None
-  | Some detail -> (
-      match Schedule_dispatch_receipt.dispatch_receipt_of_detail detail with
-      | Error reason ->
-          Some
-            { dr_kind = Receipt_kind_unrecognized
-            ; dr_raw_kind = None
-            ; dr_keeper_name = None
-            ; dr_installation_id = None
-            ; dr_instance_id = None
-            ; dr_request_id = None
-            ; dr_occurrence_id = None
-            ; dr_stimulus_id = None
-            ; dr_occurrence_status = None
-            ; dr_activation_status = None
-            ; dr_activation_reason = None
-            ; dr_activation_detail = None
-            ; dr_reason = Some reason
-            }
-      | Ok
-          (Schedule_dispatch_receipt.Keeper_wake_enqueued
-             { keeper_name
-             ; stimulus_id
-             ; occurrence_status
-             ; activation_outcome
-             ; _
-             }) ->
-          let activation_status, activation_reason, activation_detail =
-            match activation_outcome with
-            | Schedule_dispatch_receipt.Keeper_wake_activation_signaled ->
-                Some "signaled", None, None
-            | Schedule_dispatch_receipt.Keeper_wake_activation_not_required ->
-                Some "not_required", None, None
-            | Schedule_dispatch_receipt.Keeper_wake_activation_deferred deferred ->
-                let reason, detail =
-                  Schedule_dispatch_receipt
-                  .keeper_wake_activation_deferred_reason_fields deferred
-                in
-                Some "deferred", Some reason, detail
-          in
-          Some
+  | Some detail ->
+      Some
+        (match Schedule_dispatch_receipt.dispatch_receipt_of_detail detail with
+        | Error _ -> { dr_kind = Receipt_kind_unrecognized; dr_raw_kind = None }
+        | Ok (Schedule_dispatch_receipt.Keeper_wake_enqueued _) ->
             { dr_kind = Receipt_kind_keeper_wake_enqueued
             ; dr_raw_kind =
                 Some Schedule_dispatch_receipt.keeper_wake_enqueued_kind
-            ; dr_keeper_name = Some keeper_name
-            ; dr_installation_id = None
-            ; dr_instance_id = None
-            ; dr_request_id = None
-            ; dr_occurrence_id = None
-            ; dr_stimulus_id = stimulus_id
-            ; dr_occurrence_status =
-                Some
-                  (Schedule_dispatch_receipt
-                   .keeper_wake_occurrence_status_to_string occurrence_status)
-            ; dr_activation_status = activation_status
-            ; dr_activation_reason = activation_reason
-            ; dr_activation_detail = activation_detail
-            ; dr_reason = None
             }
-      | Ok
-          (Schedule_dispatch_receipt.Lane_act_handed_over
-             { installation_id; instance_id; request_id; _ }) ->
-          Some
+        | Ok (Schedule_dispatch_receipt.Lane_act_handed_over _) ->
             { dr_kind = Receipt_kind_lane_act_handed_over
             ; dr_raw_kind = Some "masc.lane_act.handed_over"
-            ; dr_keeper_name = None
-            ; dr_installation_id = Some installation_id
-            ; dr_instance_id = Some instance_id
-            ; dr_request_id = Some request_id
-            ; dr_occurrence_id = None
-            ; dr_stimulus_id = None
-            ; dr_occurrence_status = None
-            ; dr_activation_status = None
-            ; dr_activation_reason = None
-            ; dr_activation_detail = None
-            ; dr_reason = None
             }
-      | Ok (Schedule_dispatch_receipt.Keeper_receipt_delivered { keeper_name; _ })
-        ->
-          Some
+        | Ok (Schedule_dispatch_receipt.Keeper_receipt_delivered _) ->
             { dr_kind = Receipt_kind_keeper_receipt_delivered
             ; dr_raw_kind = Some "masc.keeper_receipt.delivered"
-            ; dr_keeper_name = Some keeper_name
-            ; dr_installation_id = None
-            ; dr_instance_id = None
-            ; dr_request_id = None
-            ; dr_occurrence_id = None
-            ; dr_stimulus_id = None
-            ; dr_occurrence_status = None
-            ; dr_activation_status = None
-            ; dr_activation_reason = None
-            ; dr_activation_detail = None
-            ; dr_reason = None
             }
-      | Ok (Schedule_dispatch_receipt.Patchbay_tick_emitted { occurrence_id; _ })
-        ->
-          Some
+        | Ok (Schedule_dispatch_receipt.Patchbay_tick_emitted _) ->
             { dr_kind = Receipt_kind_patchbay_tick_emitted
             ; dr_raw_kind = Some "masc.patchbay.tick_emitted"
-            ; dr_keeper_name = None
-            ; dr_installation_id = None
-            ; dr_instance_id = None
-            ; dr_request_id = None
-            ; dr_occurrence_id = Some occurrence_id
-            ; dr_stimulus_id = None
-            ; dr_occurrence_status = None
-            ; dr_activation_status = None
-            ; dr_activation_reason = None
-            ; dr_activation_detail = None
-            ; dr_reason = None
             })
 
-let schedule_queue_match ~schedule_instance_id ~schedule_id ~due_at
+let schedule_queue_holds ~schedule_instance_id ~schedule_id ~due_at
     ~payload_digest ~post_id ~stimulus_label (queue : Keeper_event_queue.t) =
   queue
   |> Keeper_event_queue.to_list
-  |> List.find_opt (fun (stimulus : Keeper_event_queue.stimulus) ->
+  |> List.exists (fun (stimulus : Keeper_event_queue.stimulus) ->
          String.equal stimulus.post_id post_id
          && String.equal
               (Keeper_event_queue.payload_kind_label stimulus.payload)
@@ -567,7 +345,7 @@ let schedule_queue_match ~schedule_instance_id ~schedule_id ~due_at
              && String.equal wake.payload_digest payload_digest
          | None -> false)
 
-let project_queue_evidence ~now ~evidence_snapshot
+let project_queue_status ~evidence_snapshot
     ~(request : Schedule_domain.schedule_request)
     (wake : Schedule_domain.wake_record option) =
   let schedule_cancelled =
@@ -580,21 +358,6 @@ let project_queue_evidence ~now ~evidence_snapshot
     | Schedule_domain.Failed
     | Schedule_domain.Expired -> false
   in
-  let empty_evidence status =
-    { qe_status = status
-    ; qe_keeper_name = None
-    ; qe_resolved_owner = None
-    ; qe_transfer_target = None
-    ; qe_terminal_outcome = None
-    ; qe_terminal_reason = None
-    ; qe_transition_id = None
-    ; qe_pending_count = None
-    ; qe_matched_bucket = None
-    ; qe_matched_arrived_at = None
-    ; qe_matched_age_seconds = None
-    ; qe_reason = None
-    }
-  in
   match wake with
   | None -> None
   | Some wake -> (
@@ -602,13 +365,7 @@ let project_queue_evidence ~now ~evidence_snapshot
       | None -> None
       | Some detail -> (
           match Schedule_dispatch_receipt.dispatch_receipt_of_detail detail with
-          | Error reason ->
-              Some
-                { (empty_evidence
-                     Schedule_contract_values.Queue_unrecognized_receipt)
-                  with
-                  qe_reason = Some reason
-                }
+          | Error _ -> Some Schedule_contract_values.Queue_unrecognized_receipt
           | Ok
               ( Schedule_dispatch_receipt.Lane_act_handed_over _
               | Schedule_dispatch_receipt.Keeper_receipt_delivered _
@@ -622,224 +379,118 @@ let project_queue_evidence ~now ~evidence_snapshot
               let { Keeper_event_queue_persistence.pending; read_errors } =
                 Evidence.queue evidence_snapshot ~keeper_name
               in
-              let pending_count = Keeper_event_queue.length pending in
-              let pending_match =
-                schedule_queue_match
+              let holds_occurrence =
+                schedule_queue_holds
                   ~schedule_instance_id:wake.schedule_instance_id ~schedule_id
                   ~due_at ~payload_digest ~post_id ~stimulus_label:stimulus
-                  pending
-              in
-              let base status =
-                { (empty_evidence status) with
-                  qe_keeper_name = Some keeper_name
-                ; qe_pending_count = Some pending_count
-                }
-              in
-              let with_match bucket (s : Keeper_event_queue.stimulus) view =
-                { view with
-                  qe_matched_bucket = Some bucket
-                ; qe_matched_arrived_at = Some s.arrived_at
-                ; qe_matched_age_seconds =
-                    Some (Float.max 0.0 (now -. s.arrived_at))
-                }
               in
               let source_matches source =
-                let full_matches source =
-                  schedule_queue_match
-                    ~schedule_instance_id:wake.schedule_instance_id ~schedule_id
-                    ~due_at ~payload_digest ~post_id ~stimulus_label:stimulus
-                    (Keeper_event_queue.enqueue Keeper_event_queue.empty source)
-                in
                 let arrived_at =
                   match source with
                   | Keeper_event_queue_state.Full_source s -> s.arrived_at
                   | Keeper_event_queue_state.Compact_source compact ->
                       compact.arrived_at
                 in
-                if
-                  not
-                    (String.equal payload_digest
-                       (Schedule_domain.payload_digest request.payload))
-                then
-                  Error
-                    "current schedule payload cannot verify the durable occurrence"
-                else
+                (* A payload edited after the dispatch cannot verify what was
+                   dispatched. *)
+                String.equal payload_digest
+                  (Schedule_domain.payload_digest request.payload)
+                &&
+                match
                   let* _, expected =
                     Keeper_schedule_input.for_occurrence ~request
                       ~occurrence_id:post_id ~due_at ~arrived_at
                   in
-                  let* actual =
-                    Keeper_schedule_input.verify_source ~expected source
-                  in
-                  match full_matches actual with
-                  | Some matched -> Ok matched
-                  | None ->
-                      Error
-                        "durable source does not match this schedule occurrence"
+                  Keeper_schedule_input.verify_source ~expected source
+                with
+                | Ok actual ->
+                    holds_occurrence
+                      (Keeper_event_queue.enqueue Keeper_event_queue.empty actual)
+                | Error _ -> false
               in
-              let invalid detail =
-                Some
-                  { (base Schedule_contract_values.Queue_evidence_invalid) with
-                    qe_reason = Some detail
-                  }
+              let when_source_matches source status =
+                if source_matches source then status
+                else Schedule_contract_values.Queue_evidence_invalid
               in
-              let terminal owner source evidence ~status outcome reason =
-                match source_matches source with
-                | Error detail -> invalid detail
-                | Ok matched ->
-                    let final_status, transition_id =
-                      match evidence with
-                      | Keeper_event_queue_state.Terminal_evidence_pending id ->
-                          ( Schedule_contract_values
-                            .Queue_terminal_projection_pending
-                          , Some id )
-                      | Keeper_event_queue_state.Terminal_evidence_recorded ->
-                          status, None
-                    in
-                    Some
-                      (with_match "terminal" matched
-                         { (base final_status) with
-                           qe_resolved_owner = Some owner
-                         ; qe_terminal_outcome = Some outcome
-                         ; qe_terminal_reason = reason
-                         ; qe_transition_id = transition_id
-                         })
+              let terminal source evidence status =
+                when_source_matches source
+                  (match evidence with
+                  | Keeper_event_queue_state.Terminal_evidence_pending _ ->
+                      Schedule_contract_values.Queue_terminal_projection_pending
+                  | Keeper_event_queue_state.Terminal_evidence_recorded -> status)
               in
-              (match stimulus_id with
-              | None ->
-                  Some
-                    { (base Schedule_contract_values.Queue_unrecognized_receipt)
-                      with
-                      qe_reason =
-                        Some "dispatch receipt has no exact stimulus identity"
-                    }
-              | Some sid -> (
-                  match read_errors with
-                  | _ :: _ ->
-                      Log.Misc.warn
-                        "graphql scheduledAutomation queue read error keeper=%s: %s"
-                        keeper_name
-                        (String.concat "; "
-                           (List.map
-                              (fun (e :
-                                     Keeper_event_queue_persistence
-                                     .snapshot_read_error) -> e.message)
-                              read_errors));
-                      Some
-                        { (base Schedule_contract_values.Queue_read_error) with
-                          qe_reason = Some "keeper event queue could not be read"
-                        }
-                  | [] -> (
-                      match
-                        Evidence.disposition evidence_snapshot ~keeper_name
-                          ~stimulus_id:sid
-                      with
-                      | Error reason ->
-                          Log.Misc.warn
-                            "graphql scheduledAutomation queue disposition error keeper=%s: %s"
-                            keeper_name reason;
-                          Some
-                            { (base Schedule_contract_values.Queue_read_error)
-                              with
-                              qe_reason =
-                                Some
-                                  "keeper event queue disposition could not be read"
-                            }
-                      | Ok (Evidence.Terminal_completed_at (owner, source, evidence)) ->
-                          terminal owner source evidence
-                            ~status:
-                              Schedule_contract_values
-                              .Queue_matched_terminal_completed
-                            "completed" None
-                      | Ok
-                          (Evidence.Terminal_cancelled_at
-                             (owner, source, reason, evidence)) ->
-                          terminal owner source evidence
-                            ~status:
-                              Schedule_contract_values
-                              .Queue_matched_terminal_cancelled
-                            "cancelled" (Some reason)
-                      | Ok (Evidence.Transfer_projecting_at (owner, target, source)) -> (
-                          match source_matches source with
-                          | Error detail -> invalid detail
-                          | Ok matched ->
-                              Some
-                                (with_match "transfer" matched
-                                   { (base
-                                        Schedule_contract_values
-                                        .Queue_transfer_projection_pending)
-                                     with
-                                     qe_resolved_owner = Some owner
-                                   ; qe_transfer_target = Some target
-                                   }))
-                      | Ok (Evidence.Pending_at { owner; source; _ }) -> (
-                          match
-                            source_matches
-                              (Keeper_event_queue_state.Full_source source)
-                          with
-                          | Error detail -> invalid detail
-                          | Ok matched ->
-                              let status, bucket =
-                                if schedule_cancelled then
-                                  ( Schedule_contract_values
-                                    .Queue_retained_terminal_wake
-                                  , "retained" )
-                                else
-                                  ( Schedule_contract_values.Queue_matched_pending
-                                  , "pending" )
-                              in
-                              Some
-                                (with_match bucket matched
-                                   { (base status) with
-                                     qe_resolved_owner = Some owner
-                                   }))
-                      | Ok (Evidence.Absent_at _) -> (
-                          match pending_match with
-                          | Some _ ->
-                              invalid
-                                "pending source conflicts with exact durable occurrence identity"
-                          | None ->
-                              let status =
-                                if schedule_cancelled then
-                                  Schedule_contract_values
-                                  .Queue_withdrawn_at_cancel
-                                else Schedule_contract_values.Queue_not_found
-                              in
-                              Some (base status)))))))
+              Some
+                (match stimulus_id, read_errors with
+                | None, _ -> Schedule_contract_values.Queue_unrecognized_receipt
+                | Some _, _ :: _ ->
+                    Log.Misc.warn
+                      "graphql scheduledAutomation queue read error keeper=%s: %s"
+                      keeper_name
+                      (String.concat "; "
+                         (List.map
+                            (fun (e :
+                                   Keeper_event_queue_persistence
+                                   .snapshot_read_error) -> e.message)
+                            read_errors));
+                    Schedule_contract_values.Queue_read_error
+                | Some stimulus_id, [] -> (
+                    match
+                      Evidence.disposition evidence_snapshot ~keeper_name
+                        ~stimulus_id
+                    with
+                    | Error reason ->
+                        Log.Misc.warn
+                          "graphql scheduledAutomation queue disposition error keeper=%s: %s"
+                          keeper_name reason;
+                        Schedule_contract_values.Queue_read_error
+                    | Ok (Evidence.Terminal_completed_at (_, source, evidence)) ->
+                        terminal source evidence
+                          Schedule_contract_values
+                          .Queue_matched_terminal_completed
+                    | Ok (Evidence.Terminal_cancelled_at (_, source, _, evidence))
+                      ->
+                        terminal source evidence
+                          Schedule_contract_values
+                          .Queue_matched_terminal_cancelled
+                    | Ok (Evidence.Transfer_projecting_at (_, _, source)) ->
+                        when_source_matches source
+                          Schedule_contract_values
+                          .Queue_transfer_projection_pending
+                    | Ok (Evidence.Pending_at { source; _ }) ->
+                        when_source_matches
+                          (Keeper_event_queue_state.Full_source source)
+                          (if schedule_cancelled then
+                             Schedule_contract_values.Queue_retained_terminal_wake
+                           else Schedule_contract_values.Queue_matched_pending)
+                    | Ok (Evidence.Absent_at _) ->
+                        (* A pending source conflicts with the exact durable
+                           occurrence identity. *)
+                        if holds_occurrence pending then
+                          Schedule_contract_values.Queue_evidence_invalid
+                        else if schedule_cancelled then
+                          Schedule_contract_values.Queue_withdrawn_at_cancel
+                        else Schedule_contract_values.Queue_not_found))))
 
 let project_reaction_evidence ~evidence_snapshot
     (wake : Schedule_domain.wake_record) =
-  let empty_reaction status =
-    { re_status = status
-    ; re_keeper_name = None
-    ; re_stimulus_id = None
-    ; re_stimulus_seen = None
-    ; re_turn_started_seen = None
-    ; re_turn_finished_disposition = None
-    ; re_event_queue_ack_seen = None
-    ; re_event_queue_cancelled_seen = None
-    ; re_matched_record_count = None
-    ; re_quarantined_record_count = None
-    ; re_stimulus_recorded_at = None
-    ; re_turn_started_recorded_at = None
-    ; re_turn_finished_recorded_at = None
-    ; re_event_queue_ack_recorded_at = None
-    ; re_event_queue_cancelled_recorded_at = None
-    ; re_latest_recorded_at = None
-    ; re_reason = None
-    }
+  let without_evidence status reason =
+    Some
+      { re_status = status
+      ; re_turn_finished_disposition = None
+      ; re_turn_started_recorded_at = None
+      ; re_turn_finished_recorded_at = None
+      ; re_event_queue_ack_recorded_at = None
+      ; re_event_queue_cancelled_recorded_at = None
+      ; re_reason = Some reason
+      }
   in
   match wake.detail with
   | None -> None
   | Some detail -> (
       match Schedule_dispatch_receipt.dispatch_receipt_of_detail detail with
       | Error reason ->
-          Some
-            { (empty_reaction
-                 Schedule_contract_values.Reaction_unrecognized_receipt)
-              with
-              re_reason = Some reason
-            }
+          without_evidence Schedule_contract_values.Reaction_unrecognized_receipt
+            reason
       | Ok
           ( Schedule_dispatch_receipt.Lane_act_handed_over _
           | Schedule_dispatch_receipt.Keeper_receipt_delivered _
@@ -849,14 +500,9 @@ let project_reaction_evidence ~evidence_snapshot
              { keeper_name; stimulus_id; _ }) -> (
           match stimulus_id with
           | None ->
-              Some
-                { (empty_reaction
-                     Schedule_contract_values.Reaction_missing_stimulus_id)
-                  with
-                  re_keeper_name = Some keeper_name
-                ; re_reason =
-                    Some "dispatch receipt predates stimulus_id projection"
-                }
+              without_evidence
+                Schedule_contract_values.Reaction_missing_stimulus_id
+                "dispatch receipt predates stimulus_id projection"
           | Some stimulus_id ->
               let owner, reaction =
                 Evidence.reaction evidence_snapshot ~keeper_name ~stimulus_id
@@ -866,18 +512,7 @@ let project_reaction_evidence ~evidence_snapshot
                      Keeper_reaction_ledger.event_queue_reaction_evidence) =
                 Some
                   { re_status = status
-                  ; re_keeper_name = Some owner
-                  ; re_stimulus_id = Some stimulus_id
-                  ; re_stimulus_seen = Some evidence.stimulus_seen
-                  ; re_turn_started_seen = Some evidence.turn_started_seen
                   ; re_turn_finished_disposition = evidence.turn_finished
-                  ; re_event_queue_ack_seen = Some evidence.event_queue_ack_seen
-                  ; re_event_queue_cancelled_seen =
-                      Some evidence.event_queue_cancelled_seen
-                  ; re_matched_record_count = Some evidence.matched_record_count
-                  ; re_quarantined_record_count =
-                      Some evidence.quarantined_record_count
-                  ; re_stimulus_recorded_at = evidence.stimulus_recorded_at
                   ; re_turn_started_recorded_at =
                       evidence.turn_started_recorded_at
                   ; re_turn_finished_recorded_at =
@@ -886,25 +521,17 @@ let project_reaction_evidence ~evidence_snapshot
                       evidence.event_queue_ack_recorded_at
                   ; re_event_queue_cancelled_recorded_at =
                       evidence.event_queue_cancelled_recorded_at
-                  ; re_latest_recorded_at = evidence.latest_recorded_at
                   ; re_reason = reason
                   }
               in
               (match reaction with
               | Evidence.Failed
-                  Keeper_reaction_ledger.Evidence_invalid_stimulus_id ->
-                  Some
-                    { (empty_reaction
-                         Schedule_contract_values.Reaction_invalid_stimulus_id)
-                      with
-                      re_keeper_name = Some owner
-                    ; re_stimulus_id = Some stimulus_id
-                    ; re_reason =
-                        Some
-                          (Keeper_reaction_ledger
-                           .event_queue_reaction_evidence_error_to_string
-                             Keeper_reaction_ledger.Evidence_invalid_stimulus_id)
-                    }
+                  (Keeper_reaction_ledger.Evidence_invalid_stimulus_id as error)
+                ->
+                  without_evidence
+                    Schedule_contract_values.Reaction_invalid_stimulus_id
+                    (Keeper_reaction_ledger
+                     .event_queue_reaction_evidence_error_to_string error)
               | Evidence.Failed
                   (Keeper_reaction_ledger.Evidence_read_error _ as error) ->
                   Log.Misc.warn
@@ -912,25 +539,11 @@ let project_reaction_evidence ~evidence_snapshot
                     owner
                     (Keeper_reaction_ledger
                      .event_queue_reaction_evidence_error_to_string error);
-                  Some
-                    { (empty_reaction
-                         Schedule_contract_values.Reaction_read_error)
-                      with
-                      re_keeper_name = Some owner
-                    ; re_stimulus_id = Some stimulus_id
-                    ; re_reason = Some "keeper reaction ledger could not be read"
-                    }
+                  without_evidence Schedule_contract_values.Reaction_read_error
+                    "keeper reaction ledger could not be read"
               | Evidence.Not_captured ->
-                  Some
-                    { (empty_reaction
-                         Schedule_contract_values.Reaction_read_error)
-                      with
-                      re_keeper_name = Some owner
-                    ; re_stimulus_id = Some stimulus_id
-                    ; re_reason =
-                        Some
-                          "reaction evidence was not captured in the request snapshot"
-                    }
+                  without_evidence Schedule_contract_values.Reaction_read_error
+                    "reaction evidence was not captured in the request snapshot"
               | Evidence.Observed
                   (Keeper_reaction_ledger.Evidence_complete evidence) ->
                   let status =
@@ -957,10 +570,7 @@ let project_wake ~evidence_snapshot (wake : Schedule_domain.wake_record) =
 let project_payload_definition (request : Schedule_domain.schedule_request) =
   let payload_json = Schedule_domain.payload_to_yojson request.payload in
   let opaque () =
-    Def_opaque
-      { op_kind = Schedule_payload_projection.kind request
-      ; op_payload_json = Yojson.Safe.to_string (Schedule_payload_projection.public_payload_json payload_json)
-      }
+    Def_opaque (Schedule_payload_projection.kind request)
   in
   match Schedule_payload_projection.dispatch_view_detailed request with
   | Error _ -> opaque ()
@@ -1023,7 +633,7 @@ let project_payload_definition (request : Schedule_domain.schedule_request) =
       | Ok def -> Def_keeper_wake def
       | Error _ -> opaque ())
 
-let project_request ~now ~evidence_snapshot ~runner_status ~last_wake
+let project_request ~evidence_snapshot ~runner_status ~last_wake
     (request : Schedule_domain.schedule_request) =
   let next_due_at =
     match request.status with
@@ -1037,103 +647,44 @@ let project_request ~now ~evidence_snapshot ~runner_status ~last_wake
   let payload_target, payload_summary =
     Schedule_payload_projection.target_summary request
   in
-  let payload_dispatch_tool =
-    match
-      Schedule_payload_projection.dispatch_tool_for_request_result request
-    with
-    | Ok tool_name -> Some tool_name
-    | Error _ -> None
-  in
   { rv_request = request
   ; rv_next_due_at = next_due_at
   ; rv_payload_kind = Schedule_payload_projection.kind request
   ; rv_payload_support = Schedule_payload_projection.support_status request
-  ; rv_payload_dispatch_tool = payload_dispatch_tool
   ; rv_payload_target = payload_target
   ; rv_payload_keeper_name = Schedule_payload_projection.wake_keeper_name request
   ; rv_payload_summary = payload_summary
   ; rv_definition = project_payload_definition request
   ; rv_last_wake = Option.map (project_wake ~evidence_snapshot) last_wake
-  ; rv_queue_evidence =
-      project_queue_evidence ~now ~evidence_snapshot ~request last_wake
+  ; rv_queue_status =
+      project_queue_status ~evidence_snapshot ~request last_wake
   ; rv_runner_hold =
       Schedule_runner_status.held_occurrence runner_status
         ~schedule_instance_id:request.schedule_instance_id
         ~schedule_id:request.schedule_id
   }
 
-let runner_status_of ~now snapshot =
-  let stale_after_sec =
-    Env_config_runtime_services.ScheduleRunner.interval_sec_live () *. 4.0
-  in
-  Schedule_runner_status.status ~now ~stale_after_sec snapshot
-
-let compute_status_counts schedules =
-  { sc_scheduled = schedule_status_count schedules Schedule_domain.Scheduled
-  ; sc_due = schedule_status_count schedules Schedule_domain.Due
-  ; sc_running = schedule_status_count schedules Schedule_domain.Running
-  ; sc_succeeded = schedule_status_count schedules Schedule_domain.Succeeded
-  ; sc_failed = schedule_status_count schedules Schedule_domain.Failed
-  ; sc_cancelled = schedule_status_count schedules Schedule_domain.Cancelled
-  ; sc_expired = schedule_status_count schedules Schedule_domain.Expired
-  }
-
-let compute_wake_counts ~selected_instances schedules
-    (state : Schedule_store.state) =
-  let retained, running, succeeded, failed =
+let compute_wake_counts ~selected_instances (state : Schedule_store.state) =
+  let succeeded, failed =
     List.fold_left
-      (fun (retained, running, succeeded, failed)
-           (wake : Schedule_domain.wake_record) ->
+      (fun (succeeded, failed) (wake : Schedule_domain.wake_record) ->
         if
           Instance_set.mem
             (wake.schedule_id, wake.schedule_instance_id)
             selected_instances
         then
           match wake.status with
-          | Schedule_domain.Wake_running ->
-              retained, running + 1, succeeded, failed
-          | Schedule_domain.Wake_succeeded ->
-              retained + 1, running, succeeded + 1, failed
-          | Schedule_domain.Wake_failed ->
-              retained + 1, running, succeeded, failed + 1
-        else retained, running, succeeded, failed)
-      (0, 0, 0, 0) state.wakes
+          | Schedule_domain.Wake_running -> succeeded, failed
+          | Schedule_domain.Wake_succeeded -> succeeded + 1, failed
+          | Schedule_domain.Wake_failed -> succeeded, failed + 1
+        else succeeded, failed)
+      (0, 0) state.wakes
   in
-  let active_with_failed_newest_wake =
-    List.fold_left
-      (fun count (request : Schedule_domain.schedule_request) ->
-        if not (Schedule_page.is_active request) then count
-        else
-          match
-            Schedule_store.last_wake_for_schedule_instance state
-              ~schedule_instance_id:request.schedule_instance_id
-              ~schedule_id:request.schedule_id
-          with
-          | Some { Schedule_domain.status = Schedule_domain.Wake_failed; _ } ->
-              count + 1
-          | Some
-              { status =
-                  Schedule_domain.Wake_running | Schedule_domain.Wake_succeeded
-              ; _
-              }
-          | None -> count)
-      0 schedules
-  in
-  { wc_retained = retained
-  ; wc_running = running
-  ; wc_succeeded = succeeded
-  ; wc_failed = failed
-  ; wc_active_with_failed_newest_wake = active_with_failed_newest_wake
-  ; wc_retention_per_schedule =
-      Schedule_store.terminal_wakes_retained_per_schedule
-  }
+  { wc_succeeded = succeeded; wc_failed = failed }
 
 let load_scheduled_automation_page ~config ~payload_target ~active_only ~cursor
     ~after =
-  let now = Unix.gettimeofday () in
-  let generated_at = unix_iso now in
   let runner_snapshot = Schedule_runner_status.snapshot () in
-  let runner_status = runner_status_of ~now runner_snapshot in
   let narrowed = active_only || Option.is_some payload_target in
   let request_limit =
     if narrowed then schedule_projection_selected_request_limit
@@ -1150,11 +701,7 @@ let load_scheduled_automation_page ~config ~payload_target ~active_only ~cursor
         | None, _ -> false)
   in
   match Schedule_store.read_state_result config with
-  | Error err ->
-      Outcome_unavailable
-        { de_generated_at = generated_at
-        ; de_detail = sanitize_schedule_store_read_error err
-        }
+  | Error err -> Outcome_unavailable (sanitize_schedule_store_read_error err)
   | Ok state ->
       let schedules = List.filter selects state.schedules in
       let selected_instances =
@@ -1189,7 +736,6 @@ let load_scheduled_automation_page ~config ~payload_target ~active_only ~cursor
             if Schedule_page.is_active request then count + 1 else count)
           0 schedules
       in
-      let terminal_count = List.length schedules - active_count in
       let sorted = List.sort Schedule_page.compare_requests schedules in
       let remaining =
         match after with
@@ -1224,56 +770,35 @@ let load_scheduled_automation_page ~config ~payload_target ~active_only ~cursor
       let requests =
         List.map
           (fun (request, last_wake) ->
-            project_request ~now ~evidence_snapshot
-              ~runner_status:runner_snapshot ~last_wake request)
+            project_request ~evidence_snapshot ~runner_status:runner_snapshot
+              ~last_wake request)
           request_rows_with_wakes
       in
       Outcome_page
-        { pv_generated_at = generated_at
-        ; pv_payload_target_selector = payload_target
+        { pv_payload_target_selector = payload_target
         ; pv_active_only_selector = active_only
-        ; pv_runner_status = runner_status
         ; pv_request_count = List.length schedules
-        ; pv_request_limit = request_limit
         ; pv_keeper_targets = keeper_targets
         ; pv_truncated = List.length schedules > List.length request_rows
         ; pv_page_cursor = cursor
         ; pv_next_cursor = next_cursor
-        ; pv_counts = compute_status_counts schedules
-        ; pv_wake_counts =
-            compute_wake_counts ~selected_instances schedules state
-        ; pv_fsm =
-            { fsm_state = schedule_fsm_state schedules
-            ; fsm_active_count = active_count
-            ; fsm_terminal_count = terminal_count
-            ; fsm_next_due_at = schedule_next_due_at schedules
-            }
+        ; pv_due_count = schedules_due schedules
+        ; pv_active_count = active_count
+        ; pv_wake_counts = compute_wake_counts ~selected_instances state
         ; pv_requests = requests
         }
 
 let load_scheduled_automation_detail ~config ~schedule_id =
-  let now = Unix.gettimeofday () in
-  let generated_at = unix_iso now in
   if String.trim schedule_id = "" then
-    Outcome_invalid_id
-      { de_generated_at = generated_at
-      ; de_detail = "schedule_id must be non-empty"
-      }
+    Outcome_invalid_id "schedule_id must be non-empty"
   else
     match Schedule_store.read_state_result config with
-    | Error err ->
-        Outcome_unavailable
-          { de_generated_at = generated_at
-          ; de_detail = sanitize_schedule_store_read_error err
-          }
+    | Error err -> Outcome_unavailable (sanitize_schedule_store_read_error err)
     | Ok state -> (
         match Schedule_store.find_schedule state ~schedule_id with
-        | None ->
-            Outcome_not_found
-              { snf_generated_at = generated_at; snf_schedule_id = schedule_id }
+        | None -> Outcome_not_found schedule_id
         | Some request ->
             let runner_snapshot = Schedule_runner_status.snapshot () in
-            let runner_status = runner_status_of ~now runner_snapshot in
             let wakes =
               Schedule_store.wakes_for_schedule_instance state
                 ~schedule_instance_id:request.schedule_instance_id
@@ -1295,8 +820,8 @@ let load_scheduled_automation_detail ~config ~schedule_id =
               Evidence.capture ~config (wakes @ prior_wakes)
             in
             let request_view =
-              project_request ~now ~evidence_snapshot
-                ~runner_status:runner_snapshot ~last_wake request
+              project_request ~evidence_snapshot ~runner_status:runner_snapshot
+                ~last_wake request
             in
             let projected_wakes =
               List.map (project_wake ~evidence_snapshot) wakes
@@ -1305,13 +830,10 @@ let load_scheduled_automation_detail ~config ~schedule_id =
               List.map (project_wake ~evidence_snapshot) prior_wakes
             in
             Outcome_detail
-              { dv_generated_at = generated_at
-              ; dv_schedule_id = schedule_id
-              ; dv_runner_status = runner_status
+              { dv_schedule_id = schedule_id
               ; dv_request = request_view
               ; dv_wakes = projected_wakes
               ; dv_prior_wakes = projected_prior_wakes
-              ; dv_wake_count = List.length projected_wakes
               ; dv_wake_retention_per_schedule =
                   Schedule_store.terminal_wakes_retained_per_schedule
               })
@@ -1325,13 +847,6 @@ let make_bundle (type ctx)
        ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result)
     ~(keeper : (ctx, _) Graphql_node_ref.pointed) =
   (* --- Keeper Asks types --- *)
-  let keeper_ask_scope_enum =
-    Schema.enum "KeeperAskScope"
-      ~values:
-        [ Schema.enum_value "KEEPER" ~value:Ask_scope_keeper
-        ; Schema.enum_value "FLEET" ~value:Ask_scope_fleet
-        ]
-  in
   let keeper_ask_returns_to_enum =
     Schema.enum "KeeperAskReturnsTo"
       ~values:
@@ -1400,18 +915,6 @@ let make_bundle (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null keeper_ask_choice_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (q : Keeper_ask.question) -> q.choices)
-        ]
-  in
-  let keeper_ask_source_turn_ref_typ =
-    Schema.obj "KeeperAskSourceTurnRef"
-      ~fields:
-        [ Schema.field "traceId" ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : Ids.Turn_ref.t) -> Ids.Turn_ref.trace_id r)
-        ; Schema.field "absoluteTurn" ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : Ids.Turn_ref.t) ->
-              Ids.Turn_ref.absolute_turn r)
         ]
   in
   let keeper_ask_open_typ =
@@ -1581,9 +1084,6 @@ let make_bundle (type ctx)
         ; Schema.field "askedAt" ~typ:(Schema.non_null Schema.float)
             ~args:Arg.[]
             ~resolve:(fun _ (r : ask_row_view) -> r.ask.asked_at)
-        ; Schema.field "sourceTurnRef" ~typ:keeper_ask_source_turn_ref_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : ask_row_view) -> r.ask.source_turn_ref)
         ; Schema.field "context" ~typ:Schema.string ~args:Arg.[]
             ~resolve:(fun _ (r : ask_row_view) -> r.ask.context)
         ; Schema.field "returnsTo"
@@ -1632,23 +1132,13 @@ let make_bundle (type ctx)
   let keeper_asks_list_typ =
     Schema.obj "KeeperAsksList"
       ~fields:
-        [ Schema.field "scope" ~typ:(Schema.non_null keeper_ask_scope_enum)
+        [ Schema.field "returned" ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (v : asks_list_view) -> v.scope)
-        ; Schema.field "keeper" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (v : asks_list_view) -> v.keeper)
-        ; Schema.field "keeperCount" ~typ:Schema.int ~args:Arg.[]
-            ~resolve:(fun _ (v : asks_list_view) -> v.keeper_count)
-        ; Schema.field "openCount" ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (v : asks_list_view) -> v.open_count)
-        ; Schema.field "returned" ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (v : asks_list_view) -> v.returned)
+            ~resolve:(fun _ (asks : ask_row_view list) -> List.length asks)
         ; Schema.field "asks"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null keeper_ask_typ)))
             ~args:Arg.[]
-            ~resolve:(fun _ (v : asks_list_view) -> v.asks)
+            ~resolve:(fun _ (asks : ask_row_view list) -> asks)
         ]
   in
   let keeper_asks_not_found_typ =
@@ -1713,19 +1203,10 @@ let make_bundle (type ctx)
                        ; nf_detail = "keeper has no recorded questions"
                        })
               | Single_rows rows ->
-                  let open_count, asks =
-                    project_ask_rows ~base_path ~include_resolved ~keeper_name
-                      ~can_answer:(auth.answers_keeper keeper_name) rows
-                  in
                   Ok
                     (asks_as_list
-                       { scope = Ask_scope_keeper
-                       ; keeper = Some keeper_name
-                       ; keeper_count = None
-                       ; open_count
-                       ; returned = List.length asks
-                       ; asks
-                       }))
+                       (project_ask_rows ~base_path ~include_resolved ~keeper_name
+                          ~can_answer:(auth.answers_keeper keeper_name) rows)))
         | None ->
             let discovered =
               Domain_pool_ref.submit_io_or_inline
@@ -1753,31 +1234,16 @@ let make_bundle (type ctx)
             | Fleet_unavailable err ->
                 Ok (asks_as_unavailable (sanitize_ask_read_error err))
             | Fleet_owners owners ->
-                let admitted =
+                let asks =
                   owners
                   |> List.filter (fun (keeper_name, _) ->
                          auth.reads_keeper keeper_name)
                   |> List.sort (fun (ka, _) (kb, _) -> String.compare ka kb)
+                  |> List.concat_map (fun (keeper_name, rows) ->
+                         project_ask_rows ~base_path ~include_resolved ~keeper_name
+                           ~can_answer:(auth.answers_keeper keeper_name) rows)
                 in
-                let open_count, asks =
-                  List.fold_left
-                    (fun (total, all) (keeper_name, rows) ->
-                      let count, projected =
-                        project_ask_rows ~base_path ~include_resolved ~keeper_name
-                          ~can_answer:(auth.answers_keeper keeper_name) rows
-                      in
-                      total + count, all @ projected)
-                    (0, []) admitted
-                in
-                Ok
-                  (asks_as_list
-                     { scope = Ask_scope_fleet
-                     ; keeper = None
-                     ; keeper_count = Some (List.length admitted)
-                     ; open_count
-                     ; returned = List.length asks
-                     ; asks
-                     }))))
+                Ok (asks_as_list asks))))
   in
 
   (* --- Scheduled Automation enums --- *)
@@ -1850,28 +1316,6 @@ let make_bundle (type ctx)
             ~value:Schedule_domain.Cancelled_schedule
         ; Schema.enum_value "ORPHANED_ATTEMPT"
             ~value:Schedule_domain.Orphaned_attempt
-        ]
-  in
-  let schedule_runner_status_enum =
-    Schema.enum "ScheduleRunnerStatus"
-      ~values:
-        [ Schema.enum_value "NOT_STARTED"
-            ~value:Schedule_contract_values.Runner_not_started
-        ; Schema.enum_value "RUNNING"
-            ~value:Schedule_contract_values.Runner_running
-        ; Schema.enum_value "STALE" ~value:Schedule_contract_values.Runner_stale
-        ; Schema.enum_value "DEGRADED"
-            ~value:Schedule_contract_values.Runner_degraded
-        ; Schema.enum_value "OK" ~value:Schedule_contract_values.Runner_ok
-        ]
-  in
-  let schedule_fsm_state_enum =
-    Schema.enum "ScheduleFsmState"
-      ~values:
-        [ Schema.enum_value "RUNNING" ~value:Fsm_running
-        ; Schema.enum_value "DUE" ~value:Fsm_due
-        ; Schema.enum_value "SCHEDULED" ~value:Fsm_scheduled
-        ; Schema.enum_value "IDLE" ~value:Fsm_idle
         ]
   in
   let schedule_queue_status_enum =
@@ -1986,8 +1430,6 @@ let make_bundle (type ctx)
         ; Schema.field "kind" ~typ:(Schema.non_null schedule_actor_kind_enum)
             ~args:Arg.[]
             ~resolve:(fun _ (a : Schedule_domain.actor) -> a.kind)
-        ; Schema.field "displayName" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (a : Schedule_domain.actor) -> a.display_name)
         ]
   in
   let schedule_cancellation_typ =
@@ -2064,16 +1506,7 @@ let make_bundle (type ctx)
   let schedule_github_run_watch_typ =
     Schema.obj "ScheduleGithubRunWatch"
       ~fields:
-        [ Schema.field "repo" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (t : Schedule_run_watch.target) ->
-              Schedule_run_watch.repo_to_string t.repo)
-        ; Schema.field "runId" ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (t : Schedule_run_watch.target) ->
-              Int.to_string t.run_id)
-        ; Schema.field "runAttempt" ~typ:Schema.int ~args:Arg.[]
-            ~resolve:(fun _ (t : Schedule_run_watch.target) -> t.run_attempt)
-        ; Schema.field "url" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+        [ Schema.field "url" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
             ~resolve:(fun _ (t : Schedule_run_watch.target) ->
               Schedule_run_watch.target_url t)
         ]
@@ -2081,13 +1514,7 @@ let make_bundle (type ctx)
   let schedule_github_checks_watch_typ =
     Schema.obj "ScheduleGithubChecksWatch"
       ~fields:
-        [ Schema.field "repo" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (t : Schedule_checks_watch.target) ->
-              Schedule_run_watch.repo_to_string t.repo)
-        ; Schema.field "sha" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (t : Schedule_checks_watch.target) ->
-              Schedule_checks_watch.sha_to_string t.sha)
-        ; Schema.field "url" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+        [ Schema.field "url" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
             ~resolve:(fun _ (t : Schedule_checks_watch.target) ->
               Schedule_checks_watch.target_url t)
         ]
@@ -2143,10 +1570,7 @@ let make_bundle (type ctx)
     Schema.obj "ScheduleOpaquePayloadDefinition"
       ~fields:
         [ Schema.field "kind" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (d : opaque_payload_def_view) -> d.op_kind)
-        ; Schema.field "payloadJson" ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (d : opaque_payload_def_view) -> d.op_payload_json)
+            ~resolve:(fun _ (kind : string option) -> kind)
         ]
   in
   let schedule_payload_definition_typ :
@@ -2187,24 +1611,16 @@ let make_bundle (type ctx)
       ~fields:
         [ Schema.field "target" ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ ((target, _) : string * string) -> target)
-        ; Schema.field "fenceOwner" ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ ((_, fence_owner) : string * string) -> fence_owner)
+            ~resolve:(fun _ (target : string) -> target)
         ]
   in
   let schedule_hold_target_not_started_typ =
     Schema.obj "ScheduleHoldTargetNotStarted"
       ~fields:
-        [ Schema.field "target" ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ ((target, _) : string * Schedule_runner.start_wait) ->
-              target)
-        ; Schema.field "wait"
+        [ Schema.field "wait"
             ~typ:(Schema.non_null schedule_hold_start_wait_enum)
             ~args:Arg.[]
-            ~resolve:(fun _ ((_, wait) : string * Schedule_runner.start_wait) ->
-              wait)
+            ~resolve:(fun _ (wait : Schedule_runner.start_wait) -> wait)
         ]
   in
   let schedule_hold_reason_typ :
@@ -2226,18 +1642,7 @@ let make_bundle (type ctx)
   let schedule_runner_hold_typ =
     Schema.obj "ScheduleRunnerHold"
       ~fields:
-        [ Schema.field "occurrenceId" ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (h : Schedule_runner_status.held_occurrence) ->
-              Schedule_occurrence_id.to_string h.signal.occurrence_id)
-        ; Schema.field "dueAt" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
-            ~resolve:(fun _ (h : Schedule_runner_status.held_occurrence) ->
-              h.signal.due_at)
-        ; Schema.field "dueAtIso" ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (h : Schedule_runner_status.held_occurrence) ->
-              unix_iso h.signal.due_at)
-        ; Schema.field "reason" ~typ:(Schema.non_null schedule_hold_reason_typ)
+        [ Schema.field "reason" ~typ:(Schema.non_null schedule_hold_reason_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (h : Schedule_runner_status.held_occurrence) ->
               match h.reason with
@@ -2245,14 +1650,11 @@ let make_bundle (type ctx)
                   hold_as_waiting_until until
               | Schedule_runner.Previous_occurrence_unconsumed ->
                   hold_as_prev_unconsumed ()
-              | Schedule_runner.Target_intake_fenced { target; fence_owner } ->
-                  hold_as_target_fenced (target, fence_owner)
-              | Schedule_runner.Target_not_started { target; wait } ->
-                  hold_as_target_not_started (target, wait))
-        ; Schema.field "observedAt" ~typ:(Schema.non_null Schema.float)
-            ~args:Arg.[]
-            ~resolve:(fun _ (h : Schedule_runner_status.held_occurrence) ->
-              h.observed_at)
+              | Schedule_runner.Target_intake_fenced { target; fence_owner = _ }
+                ->
+                  hold_as_target_fenced target
+              | Schedule_runner.Target_not_started { target = _; wait } ->
+                  hold_as_target_not_started wait)
         ; Schema.field "observedAtIso" ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (h : Schedule_runner_status.held_occurrence) ->
@@ -2268,32 +1670,6 @@ let make_bundle (type ctx)
             ~resolve:(fun _ (r : dispatch_receipt_view) -> r.dr_kind)
         ; Schema.field "rawKind" ~typ:Schema.string ~args:Arg.[]
             ~resolve:(fun _ (r : dispatch_receipt_view) -> r.dr_raw_kind)
-        ; Schema.field "keeperName" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (r : dispatch_receipt_view) -> r.dr_keeper_name)
-        ; Schema.field "installationId" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (r : dispatch_receipt_view) -> r.dr_installation_id)
-        ; Schema.field "instanceId" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (r : dispatch_receipt_view) -> r.dr_instance_id)
-        ; Schema.field "requestId" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (r : dispatch_receipt_view) -> r.dr_request_id)
-        ; Schema.field "occurrenceId" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (r : dispatch_receipt_view) -> r.dr_occurrence_id)
-        ; Schema.field "stimulusId" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (r : dispatch_receipt_view) -> r.dr_stimulus_id)
-        ; Schema.field "occurrenceStatus" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (r : dispatch_receipt_view) ->
-              r.dr_occurrence_status)
-        ; Schema.field "activationStatus" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (r : dispatch_receipt_view) ->
-              r.dr_activation_status)
-        ; Schema.field "activationReason" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (r : dispatch_receipt_view) ->
-              r.dr_activation_reason)
-        ; Schema.field "activationDetail" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (r : dispatch_receipt_view) ->
-              r.dr_activation_detail)
-        ; Schema.field "reason" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (r : dispatch_receipt_view) -> r.dr_reason)
         ]
   in
   let schedule_queue_evidence_typ =
@@ -2302,31 +1678,10 @@ let make_bundle (type ctx)
         [ Schema.field "status"
             ~typ:(Schema.non_null schedule_queue_status_enum)
             ~args:Arg.[]
-            ~resolve:(fun _ (q : queue_evidence_view) -> q.qe_status)
-        ; Schema.field "keeperName" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (q : queue_evidence_view) -> q.qe_keeper_name)
-        ; Schema.field "resolvedOwner" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (q : queue_evidence_view) -> q.qe_resolved_owner)
-        ; Schema.field "transferTarget" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (q : queue_evidence_view) -> q.qe_transfer_target)
-        ; Schema.field "terminalOutcome" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (q : queue_evidence_view) -> q.qe_terminal_outcome)
-        ; Schema.field "terminalReason" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (q : queue_evidence_view) -> q.qe_terminal_reason)
-        ; Schema.field "transitionId" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (q : queue_evidence_view) -> q.qe_transition_id)
-        ; Schema.field "pendingCount" ~typ:Schema.int ~args:Arg.[]
-            ~resolve:(fun _ (q : queue_evidence_view) -> q.qe_pending_count)
-        ; Schema.field "matchedBucket" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (q : queue_evidence_view) -> q.qe_matched_bucket)
-        ; Schema.field "matchedArrivedAt" ~typ:Schema.float ~args:Arg.[]
-            ~resolve:(fun _ (q : queue_evidence_view) ->
-              q.qe_matched_arrived_at)
-        ; Schema.field "matchedAgeSeconds" ~typ:Schema.float ~args:Arg.[]
-            ~resolve:(fun _ (q : queue_evidence_view) ->
-              q.qe_matched_age_seconds)
-        ; Schema.field "reason" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (q : queue_evidence_view) -> q.qe_reason)
+            ~resolve:(fun _
+                          (status :
+                            Schedule_contract_values.queue_projection_status) ->
+              status)
         ]
   in
   let schedule_reaction_evidence_typ =
@@ -2336,37 +1691,10 @@ let make_bundle (type ctx)
             ~typ:(Schema.non_null schedule_reaction_status_enum)
             ~args:Arg.[]
             ~resolve:(fun _ (r : reaction_evidence_view) -> r.re_status)
-        ; Schema.field "keeperName" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (r : reaction_evidence_view) -> r.re_keeper_name)
-        ; Schema.field "stimulusId" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (r : reaction_evidence_view) -> r.re_stimulus_id)
-        ; Schema.field "stimulusSeen" ~typ:Schema.bool ~args:Arg.[]
-            ~resolve:(fun _ (r : reaction_evidence_view) -> r.re_stimulus_seen)
-        ; Schema.field "turnStartedSeen" ~typ:Schema.bool ~args:Arg.[]
-            ~resolve:(fun _ (r : reaction_evidence_view) ->
-              r.re_turn_started_seen)
         ; Schema.field "turnFinishedDisposition"
             ~typ:schedule_turn_disposition_enum ~args:Arg.[]
             ~resolve:(fun _ (r : reaction_evidence_view) ->
               r.re_turn_finished_disposition)
-        ; Schema.field "eventQueueAckSeen" ~typ:Schema.bool ~args:Arg.[]
-            ~resolve:(fun _ (r : reaction_evidence_view) ->
-              r.re_event_queue_ack_seen)
-        ; Schema.field "eventQueueCancelledSeen" ~typ:Schema.bool ~args:Arg.[]
-            ~resolve:(fun _ (r : reaction_evidence_view) ->
-              r.re_event_queue_cancelled_seen)
-        ; Schema.field "matchedRecordCount" ~typ:Schema.int ~args:Arg.[]
-            ~resolve:(fun _ (r : reaction_evidence_view) ->
-              r.re_matched_record_count)
-        ; Schema.field "quarantinedRecordCount" ~typ:Schema.int ~args:Arg.[]
-            ~resolve:(fun _ (r : reaction_evidence_view) ->
-              r.re_quarantined_record_count)
-        ; Schema.field "stimulusRecordedAt" ~typ:Schema.float ~args:Arg.[]
-            ~resolve:(fun _ (r : reaction_evidence_view) ->
-              r.re_stimulus_recorded_at)
-        ; Schema.field "stimulusRecordedAtIso" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (r : reaction_evidence_view) ->
-              unix_iso_opt r.re_stimulus_recorded_at)
         ; Schema.field "turnStartedRecordedAt" ~typ:Schema.float ~args:Arg.[]
             ~resolve:(fun _ (r : reaction_evidence_view) ->
               r.re_turn_started_recorded_at)
@@ -2396,12 +1724,6 @@ let make_bundle (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (r : reaction_evidence_view) ->
               unix_iso_opt r.re_event_queue_cancelled_recorded_at)
-        ; Schema.field "latestRecordedAt" ~typ:Schema.float ~args:Arg.[]
-            ~resolve:(fun _ (r : reaction_evidence_view) ->
-              r.re_latest_recorded_at)
-        ; Schema.field "latestRecordedAtIso" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (r : reaction_evidence_view) ->
-              unix_iso_opt r.re_latest_recorded_at)
         ; Schema.field "reason" ~typ:Schema.string ~args:Arg.[]
             ~resolve:(fun _ (r : reaction_evidence_view) -> r.re_reason)
         ]
@@ -2443,9 +1765,6 @@ let make_bundle (type ctx)
             ~resolve:(fun _ (w : wake_view) -> w.wv_wake.finished_at)
         ; Schema.field "finishedAtIso" ~typ:Schema.string ~args:Arg.[]
             ~resolve:(fun _ (w : wake_view) -> unix_iso_opt w.wv_wake.finished_at)
-        ; Schema.field "payloadDigest" ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (w : wake_view) -> w.wv_wake.payload_digest)
         ; Schema.field "error" ~typ:Schema.string ~args:Arg.[]
             ~resolve:(fun _ (w : wake_view) -> w.wv_wake.error)
         ; Schema.field "dispatchReceipt" ~typ:schedule_dispatch_receipt_typ
@@ -2495,8 +1814,6 @@ let make_bundle (type ctx)
         ; Schema.field "editedAtIso" ~typ:Schema.string ~args:Arg.[]
             ~resolve:(fun _ (r : request_view) ->
               unix_iso_opt r.rv_request.edited_at)
-        ; Schema.field "cancelledAt" ~typ:Schema.float ~args:Arg.[]
-            ~resolve:(fun _ (r : request_view) -> r.rv_request.cancelled_at)
         ; Schema.field "cancelledAtIso" ~typ:Schema.string ~args:Arg.[]
             ~resolve:(fun _ (r : request_view) ->
               unix_iso_opt r.rv_request.cancelled_at)
@@ -2537,18 +1854,12 @@ let make_bundle (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (r : request_view) ->
               Schedule_domain.recurrence_summary r.rv_request.recurrence)
-        ; Schema.field "payloadDigest" ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : request_view) ->
-              Schedule_domain.payload_digest r.rv_request.payload)
         ; Schema.field "payloadKind" ~typ:Schema.string ~args:Arg.[]
             ~resolve:(fun _ (r : request_view) -> r.rv_payload_kind)
         ; Schema.field "payloadSupport"
             ~typ:(Schema.non_null schedule_payload_support_enum)
             ~args:Arg.[]
             ~resolve:(fun _ (r : request_view) -> r.rv_payload_support)
-        ; Schema.field "payloadDispatchTool" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (r : request_view) -> r.rv_payload_dispatch_tool)
         ; Schema.field "payloadTarget" ~typ:Schema.string ~args:Arg.[]
             ~resolve:(fun _ (r : request_view) -> r.rv_payload_target)
         ; Schema.field "payloadKeeperName" ~typ:Schema.string ~args:Arg.[]
@@ -2562,12 +1873,12 @@ let make_bundle (type ctx)
               match r.rv_definition with
               | Def_keeper_wake def -> def_as_keeper_wake def
               | Def_lane_act def -> def_as_lane_act def
-              | Def_opaque def -> def_as_opaque def)
+              | Def_opaque kind -> def_as_opaque kind)
         ; Schema.field "lastWake" ~typ:schedule_wake_typ ~args:Arg.[]
             ~resolve:(fun _ (r : request_view) -> r.rv_last_wake)
         ; Schema.field "keeperQueueEvidence" ~typ:schedule_queue_evidence_typ
             ~args:Arg.[]
-            ~resolve:(fun _ (r : request_view) -> r.rv_queue_evidence)
+            ~resolve:(fun _ (r : request_view) -> r.rv_queue_status)
         ; Schema.field "runnerHold" ~typ:schedule_runner_hold_typ ~args:Arg.[]
             ~resolve:(fun _ (r : request_view) -> r.rv_runner_hold)
         ]
@@ -2575,89 +1886,39 @@ let make_bundle (type ctx)
   let schedule_status_counts_typ =
     Schema.obj "ScheduleStatusCounts"
       ~fields:
-        [ Schema.field "scheduled" ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : status_counts_view) -> c.sc_scheduled)
-        ; Schema.field "due" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
-            ~resolve:(fun _ (c : status_counts_view) -> c.sc_due)
-        ; Schema.field "running" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
-            ~resolve:(fun _ (c : status_counts_view) -> c.sc_running)
-        ; Schema.field "succeeded" ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : status_counts_view) -> c.sc_succeeded)
-        ; Schema.field "failed" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
-            ~resolve:(fun _ (c : status_counts_view) -> c.sc_failed)
-        ; Schema.field "cancelled" ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : status_counts_view) -> c.sc_cancelled)
-        ; Schema.field "expired" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
-            ~resolve:(fun _ (c : status_counts_view) -> c.sc_expired)
+        [ Schema.field "due" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
+            ~resolve:(fun _ (due : int) -> due)
         ]
   in
   let schedule_wake_counts_typ =
     Schema.obj "ScheduleWakeCounts"
       ~fields:
-        [ Schema.field "retained" ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : wake_counts_view) -> c.wc_retained)
-        ; Schema.field "running" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
-            ~resolve:(fun _ (c : wake_counts_view) -> c.wc_running)
-        ; Schema.field "succeeded" ~typ:(Schema.non_null Schema.int)
+        [ Schema.field "succeeded" ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
             ~resolve:(fun _ (c : wake_counts_view) -> c.wc_succeeded)
         ; Schema.field "failed" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
             ~resolve:(fun _ (c : wake_counts_view) -> c.wc_failed)
-        ; Schema.field "activeWithFailedNewestWake"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : wake_counts_view) ->
-              c.wc_active_with_failed_newest_wake)
-        ; Schema.field "retentionPerSchedule"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : wake_counts_view) ->
-              c.wc_retention_per_schedule)
         ]
   in
   let schedule_fsm_typ =
     Schema.obj "ScheduleFsm"
       ~fields:
-        [ Schema.field "state" ~typ:(Schema.non_null schedule_fsm_state_enum)
+        [ Schema.field "activeCount" ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (f : fsm_view) -> f.fsm_state)
-        ; Schema.field "activeCount" ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (f : fsm_view) -> f.fsm_active_count)
-        ; Schema.field "terminalCount" ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (f : fsm_view) -> f.fsm_terminal_count)
-        ; Schema.field "nextDueAt" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (f : fsm_view) -> unix_iso_opt f.fsm_next_due_at)
-        ; Schema.field "nextDueAtUnix" ~typ:Schema.float ~args:Arg.[]
-            ~resolve:(fun _ (f : fsm_view) -> f.fsm_next_due_at)
+            ~resolve:(fun _ (active : int) -> active)
         ]
   in
   let scheduled_automation_page_typ =
     Schema.obj "ScheduledAutomationPage"
       ~fields:
-        [ Schema.field "generatedAt" ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : page_view) -> p.pv_generated_at)
-        ; Schema.field "payloadTargetSelector" ~typ:Schema.string ~args:Arg.[]
+        [ Schema.field "payloadTargetSelector" ~typ:Schema.string ~args:Arg.[]
             ~resolve:(fun _ (p : page_view) -> p.pv_payload_target_selector)
         ; Schema.field "activeOnlySelector" ~typ:(Schema.non_null Schema.bool)
             ~args:Arg.[]
             ~resolve:(fun _ (p : page_view) -> p.pv_active_only_selector)
-        ; Schema.field "runnerStatus"
-            ~typ:(Schema.non_null schedule_runner_status_enum)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : page_view) -> p.pv_runner_status)
         ; Schema.field "requestCount" ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
             ~resolve:(fun _ (p : page_view) -> p.pv_request_count)
-        ; Schema.field "requestLimit" ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : page_view) -> p.pv_request_limit)
         ; Schema.field "keeperTargets"
             ~typ:(Schema.list (Schema.non_null Schema.string))
             ~args:Arg.[]
@@ -2672,14 +1933,14 @@ let make_bundle (type ctx)
         ; Schema.field "counts"
             ~typ:(Schema.non_null schedule_status_counts_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (p : page_view) -> p.pv_counts)
+            ~resolve:(fun _ (p : page_view) -> p.pv_due_count)
         ; Schema.field "wakeCounts"
             ~typ:(Schema.non_null schedule_wake_counts_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (p : page_view) -> p.pv_wake_counts)
         ; Schema.field "fsm" ~typ:(Schema.non_null schedule_fsm_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (p : page_view) -> p.pv_fsm)
+            ~resolve:(fun _ (p : page_view) -> p.pv_active_count)
         ; Schema.field "requests"
             ~typ:
               (Schema.non_null
@@ -2691,16 +1952,9 @@ let make_bundle (type ctx)
   let scheduled_automation_detail_typ =
     Schema.obj "ScheduledAutomationDetail"
       ~fields:
-        [ Schema.field "generatedAt" ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (d : detail_view) -> d.dv_generated_at)
-        ; Schema.field "scheduleId" ~typ:(Schema.non_null Schema.string)
+        [ Schema.field "scheduleId" ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (d : detail_view) -> d.dv_schedule_id)
-        ; Schema.field "runnerStatus"
-            ~typ:(Schema.non_null schedule_runner_status_enum)
-            ~args:Arg.[]
-            ~resolve:(fun _ (d : detail_view) -> d.dv_runner_status)
         ; Schema.field "request" ~typ:(Schema.non_null schedule_request_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (d : detail_view) -> d.dv_request)
@@ -2714,9 +1968,6 @@ let make_bundle (type ctx)
               (Schema.non_null (Schema.list (Schema.non_null schedule_wake_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (d : detail_view) -> d.dv_prior_wakes)
-        ; Schema.field "wakeCount" ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (d : detail_view) -> d.dv_wake_count)
         ; Schema.field "wakeRetentionPerSchedule"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
@@ -2727,12 +1978,9 @@ let make_bundle (type ctx)
   let scheduled_automation_not_found_typ =
     Schema.obj "ScheduledAutomationNotFound"
       ~fields:
-        [ Schema.field "generatedAt" ~typ:(Schema.non_null Schema.string)
+        [ Schema.field "scheduleId" ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (n : not_found_view) -> n.snf_generated_at)
-        ; Schema.field "scheduleId" ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (n : not_found_view) -> n.snf_schedule_id)
+            ~resolve:(fun _ (schedule_id : string) -> schedule_id)
         ]
   in
   let scheduled_automation_invalid_cursor_typ =
@@ -2746,23 +1994,17 @@ let make_bundle (type ctx)
   let scheduled_automation_invalid_id_typ =
     Schema.obj "ScheduledAutomationInvalidId"
       ~fields:
-        [ Schema.field "generatedAt" ~typ:(Schema.non_null Schema.string)
+        [ Schema.field "detail" ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (e : detail_error_view) -> e.de_generated_at)
-        ; Schema.field "detail" ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : detail_error_view) -> e.de_detail)
+            ~resolve:(fun _ (detail : string) -> detail)
         ]
   in
   let scheduled_automation_unavailable_typ =
     Schema.obj "ScheduledAutomationUnavailable"
       ~fields:
-        [ Schema.field "generatedAt" ~typ:(Schema.non_null Schema.string)
+        [ Schema.field "detail" ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (e : detail_error_view) -> e.de_generated_at)
-        ; Schema.field "detail" ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : detail_error_view) -> e.de_detail)
+            ~resolve:(fun _ (detail : string) -> detail)
         ]
   in
   let scheduled_automation_result_typ :
@@ -2796,10 +2038,10 @@ let make_bundle (type ctx)
   let wrap_outcome = function
     | Outcome_page page -> sa_as_page page
     | Outcome_detail detail -> sa_as_detail detail
-    | Outcome_not_found nf -> sa_as_not_found nf
+    | Outcome_not_found schedule_id -> sa_as_not_found schedule_id
     | Outcome_invalid_cursor detail -> sa_as_invalid_cursor detail
-    | Outcome_invalid_id err -> sa_as_invalid_id err
-    | Outcome_unavailable err -> sa_as_unavailable err
+    | Outcome_invalid_id detail -> sa_as_invalid_id detail
+    | Outcome_unavailable detail -> sa_as_unavailable detail
   in
   let scheduled_automation_field =
     Schema.io_field "scheduledAutomation"

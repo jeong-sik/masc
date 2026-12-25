@@ -130,15 +130,14 @@ let mk_question ~id ~header ~prompt ~mode ~free_text ~choices =
   | Ok q -> q
   | Error err -> Alcotest.fail (Keeper_ask.invalid_question_to_string err)
 
-let mk_ask ~ask_id ~keeper_name ~asked_at ?context ?source_turn_ref ?task_id
-    ?goal_id
+let mk_ask ~ask_id ~keeper_name ~asked_at ?context ?task_id ?goal_id
     ?(continuation =
       ok_or_fail "continuation"
         (Keeper_continuation_channel.dashboard ~thread_id:"thread-gate-1"))
     ?discord_origin ~questions () =
   match
-    Keeper_ask.ask ~ask_id ~keeper_name ~questions ?context ?source_turn_ref
-      ?task_id ?goal_id ~continuation ?discord_origin ~asked_at ()
+    Keeper_ask.ask ~ask_id ~keeper_name ~questions ?context ?task_id ?goal_id
+      ~continuation ?discord_origin ~asked_at ()
   with
   | Ok a -> a
   | Error err -> Alcotest.fail (Keeper_ask.invalid_ask_to_string err)
@@ -288,11 +287,10 @@ let test_keeper_asks_single_and_fleet_lifecycle () =
       ~mode:Keeper_ask.Single ~free_text:Keeper_ask.Choices_only
       ~choices:[ mk_choice ~id:"yes" ~label:"Yes" () ]
   in
-  let turn_ref = Ids.Turn_ref.make ~trace_id:"trace-42" ~absolute_turn:7 in
   let ask_open =
     mk_ask ~ask_id:"ask-open" ~keeper_name:"alpha" ~asked_at:1000.0
-      ~context:"needs rollout choice" ~source_turn_ref:turn_ref
-      ~task_id:"task-9" ~goal_id:"goal-3" ~questions:[ q_multi ] ()
+      ~context:"needs rollout choice" ~task_id:"task-9" ~goal_id:"goal-3"
+      ~questions:[ q_multi ] ()
   in
   let ask_answered =
     mk_ask ~ask_id:"ask-answered" ~keeper_name:"alpha" ~asked_at:1010.0
@@ -337,10 +335,9 @@ let test_keeper_asks_single_and_fleet_lifecycle () =
       {|{ keeperAsks(keeper: "alpha") {
             __typename
             ... on KeeperAsksList {
-              scope keeper keeperCount openCount returned
+              returned
               asks {
                 askId keeperName askedAt context taskId goalId
-                sourceTurnRef { traceId absoluteTurn }
                 questions {
                   questionId header prompt mode
                   freeText { allowed hint }
@@ -357,14 +354,6 @@ let test_keeper_asks_single_and_fleet_lifecycle () =
   in
   Alcotest.(check string) "single typename" "KeeperAsksList"
     (single_open |> member "__typename" |> to_string);
-  Alcotest.(check string) "single scope" "KEEPER"
-    (single_open |> member "scope" |> to_string);
-  Alcotest.(check string) "single keeper" "alpha"
-    (single_open |> member "keeper" |> to_string);
-  Alcotest.(check bool) "single keeperCount null" true
-    (single_open |> member "keeperCount" = `Null);
-  Alcotest.(check int) "single openCount" 1
-    (single_open |> member "openCount" |> to_int);
   Alcotest.(check int) "single returned" 1
     (single_open |> member "returned" |> to_int);
   let row = single_open |> member "asks" |> index 0 in
@@ -374,10 +363,6 @@ let test_keeper_asks_single_and_fleet_lifecycle () =
     (row |> member "taskId" |> to_string);
   Alcotest.(check string) "goalId" "goal-3"
     (row |> member "goalId" |> to_string);
-  Alcotest.(check string) "traceId" "trace-42"
-    (row |> member "sourceTurnRef" |> member "traceId" |> to_string);
-  Alcotest.(check int) "absoluteTurn" 7
-    (row |> member "sourceTurnRef" |> member "absoluteTurn" |> to_int);
   let q0 = row |> member "questions" |> index 0 in
   Alcotest.(check string) "mode MULTI" "MULTI"
     (q0 |> member "mode" |> to_string);
@@ -392,7 +377,7 @@ let test_keeper_asks_single_and_fleet_lifecycle () =
     exec_ok ~config ~reads_keeper:(fun k -> k = "alpha")
       {|{ keeperAsks(includeResolved: true, keeper: "alpha") {
             ... on KeeperAsksList {
-              openCount returned
+              returned
               asks {
                 askId
                 resolution {
@@ -405,8 +390,6 @@ let test_keeper_asks_single_and_fleet_lifecycle () =
           } }|}
     |> member "data" |> member "keeperAsks"
   in
-  Alcotest.(check int) "all openCount" 1
-    (all_alpha |> member "openCount" |> to_int);
   Alcotest.(check int) "all returned" 3
     (all_alpha |> member "returned" |> to_int);
   let res_types =
@@ -426,18 +409,12 @@ let test_keeper_asks_single_and_fleet_lifecycle () =
     exec_ok ~config ~reads_keeper:(fun k -> k = "alpha")
       {|{ keeperAsks {
             ... on KeeperAsksList {
-              scope keeper keeperCount openCount returned
+              returned
               asks { keeperName askId }
             }
           } }|}
     |> member "data" |> member "keeperAsks"
   in
-  Alcotest.(check string) "fleet scope" "FLEET"
-    (fleet_filtered |> member "scope" |> to_string);
-  Alcotest.(check bool) "fleet keeper null" true
-    (fleet_filtered |> member "keeper" = `Null);
-  Alcotest.(check int) "filtered keeperCount" 1
-    (fleet_filtered |> member "keeperCount" |> to_int);
   Alcotest.(check (list string)) "filtered asks exclude beta" [ "alpha" ]
     (fleet_filtered |> member "asks" |> to_list
     |> List.map (fun r -> r |> member "keeperName" |> to_string));
@@ -445,14 +422,12 @@ let test_keeper_asks_single_and_fleet_lifecycle () =
     exec_ok ~config ~reads_keeper:(Fun.const true)
       {|{ keeperAsks {
             ... on KeeperAsksList {
-              keeperCount openCount returned
+              returned
               asks { keeperName askId }
             }
           } }|}
     |> member "data" |> member "keeperAsks"
   in
-  Alcotest.(check int) "fleet keeperCount" 2
-    (fleet_all |> member "keeperCount" |> to_int);
   Alcotest.(check (list string)) "fleet sorted owners" [ "alpha"; "beta" ]
     (fleet_all |> member "asks" |> to_list
     |> List.map (fun r -> r |> member "keeperName" |> to_string))
@@ -486,7 +461,6 @@ let test_keeper_asks_unreadable_log_sanitizes_host_paths () =
 (* Every field of a KeeperAsk, so the list and the Node are compared whole. *)
 let keeper_ask_selection =
   {|__typename id askId keeper { name } keeperName askedAt
-    sourceTurnRef { traceId absoluteTurn }
     context returnsTo taskId goalId
     questions {
       questionId header prompt mode
@@ -604,7 +578,6 @@ let test_keeper_ask_node_is_the_listed_question () =
   in
   let ask ~ask_id ~keeper_name ~asked_at =
     mk_ask ~ask_id ~keeper_name ~asked_at ~context:("about " ^ ask_id)
-      ~source_turn_ref:(Ids.Turn_ref.make ~trace_id:"trace-7" ~absolute_turn:3)
       ~task_id:"task-9" ~goal_id:"goal-3" ~questions:[ question ] ()
   in
   (* Two Keepers use one ask id, and a third id holds the character that
@@ -764,11 +737,11 @@ let test_scheduled_automation_empty_and_validation () =
       {|{ scheduledAutomation {
             __typename
             ... on ScheduledAutomationPage {
-              activeOnlySelector payloadTargetSelector runnerStatus
-              requestCount requestLimit truncated keeperTargets
-              counts { scheduled due running succeeded failed cancelled expired }
-              wakeCounts { retained running succeeded failed activeWithFailedNewestWake retentionPerSchedule }
-              fsm { state activeCount terminalCount nextDueAt nextDueAtUnix }
+              activeOnlySelector payloadTargetSelector
+              requestCount truncated keeperTargets
+              counts { due }
+              wakeCounts { succeeded failed }
+              fsm { activeCount }
               requests { scheduleId }
             }
           } }|}
@@ -776,18 +749,8 @@ let test_scheduled_automation_empty_and_validation () =
   in
   Alcotest.(check string) "empty page typename" "ScheduledAutomationPage"
     (empty_page |> member "__typename" |> to_string);
-  Alcotest.(check string) "runner NOT_STARTED" "NOT_STARTED"
-    (empty_page |> member "runnerStatus" |> to_string);
   Alcotest.(check int) "requestCount 0" 0
     (empty_page |> member "requestCount" |> to_int);
-  Alcotest.(check int) "requestLimit 20" 20
-    (empty_page |> member "requestLimit" |> to_int);
-  Alcotest.(check string) "fsm IDLE" "IDLE"
-    (empty_page |> member "fsm" |> member "state" |> to_string);
-  Alcotest.(check int) "retentionPerSchedule"
-    Schedule_store.terminal_wakes_retained_per_schedule
-    (empty_page |> member "wakeCounts" |> member "retentionPerSchedule"
-    |> to_int);
   (* Invalid cursor returns ScheduledAutomationInvalidCursor. *)
   let bad_cursor =
     exec_ok ~config
@@ -803,7 +766,7 @@ let test_scheduled_automation_empty_and_validation () =
   let blank_id =
     exec_ok ~config
       {|{ scheduledAutomation(scheduleId: "   ") {
-            __typename ... on ScheduledAutomationInvalidId { generatedAt detail }
+            __typename ... on ScheduledAutomationInvalidId { detail }
           } }|}
     |> member "data" |> member "scheduledAutomation"
   in
@@ -953,13 +916,13 @@ let test_scheduled_automation_page_definitions_filters_pagination_and_detail ()
     exec_ok ~config
       {|{ scheduledAutomation {
             ... on ScheduledAutomationPage {
-              requestCount requestLimit truncated keeperTargets
-              counts { scheduled due running succeeded failed cancelled expired }
-              wakeCounts { retained running succeeded failed activeWithFailedNewestWake }
-              fsm { state activeCount terminalCount nextDueAtUnix }
+              requestCount truncated keeperTargets
+              counts { due }
+              wakeCounts { succeeded failed }
+              fsm { activeCount }
               requests {
                 scheduleId status payloadSupport payloadTarget payloadKeeperName
-                cancellation { reason cancelledBy { actorId kind displayName } }
+                cancellation { reason cancelledBy { actorId kind } }
                 recurrence {
                   __typename
                   ... on ScheduleRecurrenceOneShot { oneShot }
@@ -973,15 +936,15 @@ let test_scheduled_automation_page_definitions_filters_pagination_and_detail ()
                     keeperName message title urgency delivery
                     watch {
                       __typename
-                      ... on ScheduleGithubRunWatch { repo runId runAttempt url }
+                      ... on ScheduleGithubRunWatch { url }
                     }
                   }
                   ... on ScheduleLaneActDefinition { installationId actionJson }
-                  ... on ScheduleOpaquePayloadDefinition { kind payloadJson }
+                  ... on ScheduleOpaquePayloadDefinition { kind }
                 }
                 lastWake {
                   status settlementKind
-                  dispatchReceipt { kind rawKind installationId instanceId requestId }
+                  dispatchReceipt { kind rawKind }
                 }
               }
             }
@@ -992,18 +955,10 @@ let test_scheduled_automation_page_definitions_filters_pagination_and_detail ()
     (page |> member "requestCount" |> to_int);
   Alcotest.(check (list string)) "keeperTargets" [ "alpha"; "beta" ]
     (page |> member "keeperTargets" |> to_list |> List.map to_string);
-  Alcotest.(check int) "counts.scheduled" 3
-    (page |> member "counts" |> member "scheduled" |> to_int);
-  Alcotest.(check int) "counts.cancelled" 1
-    (page |> member "counts" |> member "cancelled" |> to_int);
   Alcotest.(check int) "wakeCounts.succeeded" 1
     (page |> member "wakeCounts" |> member "succeeded" |> to_int);
-  Alcotest.(check string) "fsm.state SCHEDULED" "SCHEDULED"
-    (page |> member "fsm" |> member "state" |> to_string);
   Alcotest.(check int) "fsm.activeCount" 3
     (page |> member "fsm" |> member "activeCount" |> to_int);
-  Alcotest.(check int) "fsm.terminalCount" 1
-    (page |> member "fsm" |> member "terminalCount" |> to_int);
   let rows = page |> member "requests" |> to_list in
   let ids = List.map (fun r -> r |> member "scheduleId" |> to_string) rows in
   (* Active schedules sorted by soonest dueAt (200, 300, 450), then terminal (250). *)
@@ -1031,10 +986,6 @@ let test_scheduled_automation_page_definitions_filters_pagination_and_detail ()
     (watch_def |> member "urgency" |> to_string);
   Alcotest.(check string) "delivery QUEUE" "QUEUE"
     (watch_def |> member "delivery" |> to_string);
-  Alcotest.(check string) "11-digit runId preserved as String" "12345678901"
-    (watch_def |> member "watch" |> member "runId" |> to_string);
-  Alcotest.(check int) "runAttempt" 2
-    (watch_def |> member "watch" |> member "runAttempt" |> to_int);
   let opaque_row = List.nth rows 1 in
   Alcotest.(check string) "opaque support UNSUPPORTED" "UNSUPPORTED"
     (opaque_row |> member "payloadSupport" |> to_string);
@@ -1054,12 +1005,12 @@ let test_scheduled_automation_page_definitions_filters_pagination_and_detail ()
     (cancelled_row |> member "cancellation" |> member "reason" |> to_string);
   Alcotest.(check string) "daily timezone" "UTC+09:00"
     (cancelled_row |> member "recurrence" |> member "timezone" |> to_string);
-  (* activeOnly: true narrows to 3 active schedules with limit 200. *)
+  (* activeOnly: true narrows to 3 active schedules. *)
   let active_page =
     exec_ok ~config
       {|{ scheduledAutomation(activeOnly: true) {
             ... on ScheduledAutomationPage {
-              activeOnlySelector requestCount requestLimit
+              activeOnlySelector requestCount
               requests { scheduleId }
             }
           } }|}
@@ -1069,8 +1020,6 @@ let test_scheduled_automation_page_definitions_filters_pagination_and_detail ()
     (active_page |> member "activeOnlySelector" |> to_bool);
   Alcotest.(check int) "active requestCount" 3
     (active_page |> member "requestCount" |> to_int);
-  Alcotest.(check int) "narrowed requestLimit" 200
-    (active_page |> member "requestLimit" |> to_int);
   (* payloadTarget narrows to keeper:alpha and returns keeperTargets = null. *)
   let target_page =
     exec_ok ~config
@@ -1135,11 +1084,11 @@ let test_scheduled_automation_page_definitions_filters_pagination_and_detail ()
       {|{ scheduledAutomation(scheduleId: "sched-lane") {
             __typename
             ... on ScheduledAutomationDetail {
-              scheduleId wakeCount wakeRetentionPerSchedule
+              scheduleId wakeRetentionPerSchedule
               request { scheduleId status }
               wakes {
                 status settlementKind
-                dispatchReceipt { kind installationId requestId }
+                dispatchReceipt { kind }
               }
               priorWakes { scheduleId }
             }
@@ -1148,13 +1097,8 @@ let test_scheduled_automation_page_definitions_filters_pagination_and_detail ()
   in
   Alcotest.(check string) "detail typename" "ScheduledAutomationDetail"
     (detail |> member "__typename" |> to_string);
-  Alcotest.(check int) "detail wakeCount" 1
-    (detail |> member "wakeCount" |> to_int);
   Alcotest.(check string) "detail wake settlementKind" "ACCEPTED"
-    (detail |> member "wakes" |> index 0 |> member "settlementKind" |> to_string);
-  Alcotest.(check string) "detail receipt installationId" "quiz"
-    (detail |> member "wakes" |> index 0 |> member "dispatchReceipt"
-    |> member "installationId" |> to_string)
+    (detail |> member "wakes" |> index 0 |> member "settlementKind" |> to_string)
 
 let test_scheduled_automation_corrupt_store_sanitizes_host_paths () =
   let open Yojson.Safe.Util in

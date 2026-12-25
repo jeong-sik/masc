@@ -99,6 +99,13 @@ for line in sys.stdin:
         continue
     if method is None or req_id is None:
         continue
+    # A host that gives no answer and ends only when the test lets it go.
+    if scenario == "linger":
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        stamp(method)
+        while not os.path.exists(cwd_marker + ".let-go"):
+            time.sleep(0.01)
+        break
     if scenario == method:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         stamp(method)
@@ -123,7 +130,8 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": req_id, "result": {
             "protocolVersion": 1, "agentCapabilities": caps}})
     elif method == "session/new":
-        session = "fresh" if recovering else "host-folders"
+        # muse names a session by a UUID.
+        session = "fresh" if recovering else "01a2113e-b6c0-7f71-bab2-c29018711194"
         with open(cwd_marker, "w") as marker:
             marker.write(os.getcwd())
         if lock:
@@ -227,6 +235,11 @@ let exists path =
 ;;
 
 let read_file path = In_channel.with_open_bin path In_channel.input_all
+
+let events marker =
+  In_channel.with_open_bin (marker ^ ".events") In_channel.input_lines
+  |> List.map (fun line -> Scanf.sscanf line "%s %f" (fun name at -> name, at))
+;;
 
 let skip_as_root () =
   if Unix.geteuid () = 0
@@ -525,6 +538,45 @@ let test_only_a_keepers_turn_keeps_its_antigravity_folder host_switch () =
       (read_file (Filename.concat turn "antigravity-cli/conversations/of-a-host")))
 ;;
 
+(* A Keeper's pooled host with no turn on it. *)
+let acquire_host ?(scenario = "answer") ~env ~sw ~base_path ~keeper_name ~script ~cwd_marker
+      ~runtime_id ~kept_home driver cli_path =
+  let config : Runtime_execution.acp_client =
+    { driver
+    ; cli_path
+    ; args = [ script; cwd_marker; "keep"; scenario ]
+    ; strip_env = []
+    ; skills_dirs = []
+    ; model = Runtime_acp_driver.keep_cli_default
+    ; effort = None
+    ; mode = None
+    ; contributor_mode = Runtime_acp_driver.default_contributor_mode
+    ; oauth_source = None
+    }
+  in
+  let clock = Eio.Stdenv.clock env in
+  Keeper_acp_host.acquire_persistent_entry
+    ~on_initialize_error:(fun (_ : Runtime_acp_error.error) -> ())
+    ~root_sw:sw
+    ~env
+    ~proc_mgr:(Runtime_acp_client.foreground_process_mgr ~clock ())
+    ~clock
+    { keeper_name
+    ; base_path
+    ; runtime_id
+    ; tool_surface_sha256 = Agent_core_sha256.digest_string "tools"
+    ; cwd = Keeper_acp_pool.Isolated_per_spawn
+    ; config
+    ; native_posture = Runtime_native_tools.Native_none
+    ; skills_dirs = []
+    ; pinned_tool_specs = []
+    ; agent_compaction = None
+    ; git_author_environment = []
+    ; kept_home
+    ; keeps_session = Option.is_some kept_home
+    }
+;;
+
 (* Two Antigravity hosts of a Keeper never run in the folder at once: a start
    that fails would take the files of a host that goes on. A host of another
    client has no part in the folder and outlives that start. *)
@@ -543,40 +595,7 @@ let test_an_antigravity_start_that_fails ~earlier ~earlier_stays () =
     Eio_main.run (fun env ->
       Eio_context.set_env env;
       Eio.Switch.run (fun sw ->
-        let acquire ~runtime_id ~kept_home driver cli_path =
-          let config : Runtime_execution.acp_client =
-            { driver
-            ; cli_path
-            ; args = [ script; cwd_marker; "keep"; "answer" ]
-            ; strip_env = []
-            ; skills_dirs = []
-            ; model = Runtime_acp_driver.keep_cli_default
-            ; effort = None
-            ; mode = None
-            ; contributor_mode = Runtime_acp_driver.default_contributor_mode
-            ; oauth_source = None
-            }
-          in
-          Keeper_acp_host.acquire_persistent_entry
-            ~on_initialize_error:(fun (_ : Runtime_acp_error.error) -> ())
-            ~root_sw:sw
-            ~env
-            ~proc_mgr:(Eio.Stdenv.process_mgr env)
-            ~clock:(Eio.Stdenv.clock env)
-            { keeper_name
-            ; runtime_id
-            ; tool_surface_sha256 = Agent_core_sha256.digest_string "tools"
-            ; cwd = Keeper_acp_pool.Isolated_per_spawn
-            ; config
-            ; native_posture = Runtime_native_tools.Native_none
-            ; skills_dirs = []
-            ; pinned_tool_specs = []
-            ; agent_compaction = None
-            ; git_author_environment = []
-            ; kept_home
-            ; keeps_session = Option.is_some kept_home
-            }
-        in
+        let acquire = acquire_host ~env ~sw ~base_path ~keeper_name ~script ~cwd_marker in
         let kept_by driver =
           if driver = Runtime_acp_driver.Antigravity then Some kept_home else None
         in
@@ -643,6 +662,130 @@ let test_a_linked_antigravity_folder_is_refused_and_left () =
      | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ());
     check int "a sweep fails on nothing" 0 (List.length (Kept.sweep folder)));
   check bool "the operator's login stays" true (exists login)
+;;
+
+(* A folder in [home] as muse leaves one for a session it saved. *)
+let save_muse_session ~home session_id =
+  let folder =
+    Filename.concat home (".local/share/muse/sessions/2026/12/23/" ^ session_id)
+  in
+  Fs_compat.mkdir_p folder;
+  Out_channel.with_open_bin (Filename.concat folder "session.jsonl") ignore;
+  folder
+;;
+
+let unnamed_muse_session = "01a20c17-4e5a-7d02-9b11-5a1f0c3d7e21"
+
+(* The claim a turn stored names the session its host resumes, so that one is
+   there after the start, and the others muse saved are not. *)
+let test_a_muse_turn_resumes_in_a_home_without_unnamed_sessions () =
+  let keeper_name = "muse-named" in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    Eio_main.run (fun env ->
+      let turn () =
+        let settled : Keeper_official_client_session_store.t option ref = ref None in
+        let closed =
+          run_turn ~driver:Runtime_acp_driver.Muse_code ~env ~base_path ~keeper_name ~script
+            ~cwd_marker ~lock:false ~posture:Runtime_native_tools.Native_none ~scenario:"resume"
+            ~check_attempt:(fun outcome ->
+              expect_answer outcome;
+              settled := outcome.settled_session)
+            Root_switch
+        in
+        check string "evicted between turns" "closed" (outcome_label closed);
+        match !settled with
+        | Some { phase = Settled { session_id; turn_id = _ }; _ } -> session_id
+        | Some _ | None -> fail "the turn settled no session"
+      in
+      let first = turn () in
+      let home = read_file (cwd_marker ^ ".home") in
+      let named = save_muse_session ~home first
+      and unnamed = save_muse_session ~home unnamed_muse_session in
+      Unix.unlink (cwd_marker ^ ".events");
+      check string "the next turn settles the same session" first (turn ());
+      check bool "a new host resumed it" true
+        (List.mem_assoc "session/resume" (events cwd_marker));
+      check bool "its folder stays" true (exists named);
+      check bool "the folder no binding names is gone" false (exists unnamed)))
+;;
+
+(* [f] gets the home of a Muse Code Keeper and what starts a pooled host in it,
+   with no turn on it. *)
+let with_muse_home keeper_name f =
+  with_keeper keeper_name (fun ~config_dir ~base_path ~script ~cwd_marker ->
+    let home =
+      match Keeper_native_cwd.muse_home ~config_dir:(Some config_dir) ~base_path ~keeper_name with
+      | Ok home -> home
+      | Error detail -> fail detail
+    in
+    let snapshot = Eio_context.snapshot_state () in
+    Fun.protect ~finally:(fun () -> Eio_context.restore_state snapshot) @@ fun () ->
+    Eio_main.run (fun env ->
+      Eio_context.set_env env;
+      Eio.Switch.run (fun sw ->
+        let start ?scenario ?(runtime_id = "first") () =
+          match
+            acquire_host ?scenario ~env ~sw ~base_path ~keeper_name ~script ~cwd_marker
+              ~runtime_id ~kept_home:(Some home) Runtime_acp_driver.Muse_code "python3"
+          with
+          | Ok (host : Keeper_acp_host.pool_entry) -> host
+          | Error error -> failf "the host: %s" (Runtime_acp_error.error_to_string error)
+        in
+        f ~clock:(Eio.Stdenv.clock env) ~base_path ~cwd_marker ~home ~start)))
+;;
+
+(* A turn that goes on with a live host leaves its home alone. A host for
+   another runtime of the Keeper starts after that one has ended, so the
+   sessions can go. *)
+let test_a_live_muse_host_keeps_its_home () =
+  with_muse_home "muse-live" (fun ~clock:_ ~base_path:_ ~cwd_marker:_ ~home ~start ->
+    let first = start () in
+    let saved = save_muse_session ~home unnamed_muse_session in
+    check bool "the next turn gets the same host" true (start () == first);
+    check bool "and the session it saved stays" true (exists saved);
+    let (_ : Keeper_acp_host.pool_entry) = start ~runtime_id:"second" () in
+    check bool "a host of another runtime starts without it" false (exists saved))
+;;
+
+let test_an_unreadable_binding_keeps_every_muse_session () =
+  let keeper_name = "muse-unreadable" in
+  with_muse_home keeper_name (fun ~clock:_ ~base_path ~cwd_marker:_ ~home ~start ->
+    let binding =
+      match Keeper_official_client_session_store.path ~base_path ~keeper_name with
+      | Ok path -> path
+      | Error detail -> fail detail
+    in
+    Fs_compat.mkdir_p (Filename.dirname binding);
+    Out_channel.with_open_bin binding (fun output -> output_string output "{}");
+    let saved = save_muse_session ~home unnamed_muse_session in
+    let (_ : Keeper_acp_host.pool_entry) = start () in
+    check bool "the session may be one it names" true (exists saved))
+;;
+
+(* A turn cancelled while its host starts leaves that host in no pool, and the
+   child can take a while to end. *)
+let test_a_muse_host_that_is_still_ending_keeps_its_home () =
+  let keeper_name = "muse-ending" in
+  with_muse_home keeper_name (fun ~clock ~base_path:_ ~cwd_marker ~home ~start ->
+    let wait_until condition =
+      Eio.Time.with_timeout_exn clock 30. (fun () ->
+        while not (condition ()) do
+          Eio.Time.sleep clock 0.01
+        done)
+    in
+    Eio.Fiber.first
+      (fun () ->
+         let (_ : Keeper_acp_host.pool_entry) = start ~scenario:"linger" () in
+         fail "a host that gives no answer started")
+      (fun () -> wait_until (fun () -> exists (cwd_marker ^ ".events")));
+    let saved = save_muse_session ~home unnamed_muse_session in
+    let (_ : Keeper_acp_host.pool_entry) = start () in
+    check bool "the session stays while that host is in the home" true (exists saved);
+    Out_channel.with_open_bin (cwd_marker ^ ".let-go") ignore;
+    wait_until (fun () ->
+      let (_ : Runtime_acp_host_folders.close_outcome) = Keeper_acp_host.evict_keeper ~keeper_name in
+      let (_ : Keeper_acp_host.pool_entry) = start () in
+      not (exists saved)))
 ;;
 
 (* A [Native_none] host's folder that its removal cannot empty is what the
@@ -824,11 +967,6 @@ let test_declared_folders_stay_out_of_private_folders () =
     ; "a folder holding <base-path>/.masc", base_path
     ; "a folder holding the MASC user folder", root
     ]
-;;
-
-let events marker =
-  In_channel.with_open_bin (marker ^ ".events") In_channel.input_lines
-  |> List.map (fun line -> Scanf.sscanf line "%s %f" (fun name at -> name, at))
 ;;
 
 let test_cancelled_admission () =
@@ -1577,6 +1715,15 @@ let () =
                test_a_replaced_host_leaves_the_files_of_the_next
            ; test_case "a link to another folder is refused and left" `Quick
                test_a_linked_antigravity_folder_is_refused_and_left
+           ] ]
+     @ [ "a Muse Code home"
+         , [ test_case "a turn resumes in a home without unnamed sessions" `Quick
+               test_a_muse_turn_resumes_in_a_home_without_unnamed_sessions
+           ; test_case "a live host keeps its home" `Quick test_a_live_muse_host_keeps_its_home
+           ; test_case "an unreadable binding keeps every session" `Quick
+               test_an_unreadable_binding_keeps_every_muse_session
+           ; test_case "a host that is still ending keeps its home" `Quick
+               test_a_muse_host_that_is_still_ending_keeps_its_home
            ] ]
      @ [ "handoff list"
          , [ test_case "a fresh start sends every turn Memory has not read" `Quick

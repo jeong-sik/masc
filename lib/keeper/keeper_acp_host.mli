@@ -69,6 +69,7 @@ val start_unless_stopped : stop:unit Eio.Promise.t -> (unit -> ('a, Runtime_acp_
 
 type launch =
   { keeper_name : string
+  ; base_path : string  (** Holds the Keeper's stored session bindings. *)
   ; runtime_id : string
   ; tool_surface_sha256 : Agent_core_sha256.t
   ; cwd : Keeper_acp_pool.host_cwd
@@ -96,6 +97,13 @@ val acquire_persistent_entry
   -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t
   -> launch
   -> (pool_entry, Runtime_acp_error.error) result
+(** The Keeper's live pooled host for this launch, or a new one. Before a host
+    starts in [kept_home], the Keeper's pooled host of the same driver is closed,
+    and a [kept_home] of Muse Code loses the saved sessions that no binding
+    stored under [base_path] names ({!Runtime_muse_home.remove_unnamed_sessions}).
+    All of them stay when a binding cannot be read, or when a host closed earlier
+    is still in the home. Call it with the turn's session claim stored: the claim
+    names the session the new host may resume. *)
 
 (** The host one turn runs on. *)
 type host =

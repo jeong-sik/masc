@@ -2444,6 +2444,72 @@ let test_per_runtime_session_retention_survives_runtime_switch () =
       (retained_bindings ~base_path ~keeper_name = Ok []))
 ;;
 
+(* A saved session that no stored binding names is removed for good, so every
+   binding of the client counts: the retained ones of its other runtimes, and
+   the claim of a turn that has not settled. *)
+let test_named_sessions_are_those_of_every_binding () =
+  with_workspace "masc-named-sessions-" (fun base_path ->
+    let keeper_name = "named-sessions" in
+    let named client_kind =
+      named_sessions ~base_path ~keeper_name ~client_kind
+      |> Result.map_error read_error_to_string
+    in
+    let claimed = claim_new ~base_path ~keeper_name ~owner_epoch in
+    let settled claimed ~session_id ~at =
+      let turn_id = "turn-of-" ^ session_id in
+      let active =
+        mark_active ~base_path ~keeper_name ~expected:claimed ~session_id ~updated_at:at
+        |> Result.get_ok
+      in
+      let starting =
+        mark_turn_starting ~base_path ~keeper_name ~expected:active ~session_id ~updated_at:at
+        |> Result.get_ok
+      in
+      let started =
+        mark_turn_started ~base_path ~keeper_name ~expected:starting ~session_id ~turn_id
+          ~turn_count:starting.turn_count ~updated_at:at
+        |> Result.get_ok
+      in
+      settle ~base_path ~keeper_name ~expected:started ~session_id ~turn_id ~updated_at:at
+      |> Result.get_ok
+    in
+    check (result (list string) string) "no binding names none" (Ok []) (named Acp);
+    let _muse =
+      settled ~session_id:"muse-1" ~at:2.
+        (claimed ~client_kind:Acp ~runtime_id:"muse.one" ~at:1.)
+    in
+    let _codex =
+      settled ~session_id:"thread-1" ~at:4.
+        (claimed ~client_kind:Codex ~runtime_id:"codex.default" ~at:3.)
+    in
+    let other = claimed ~client_kind:Acp ~runtime_id:"muse.two" ~at:5. in
+    let retained =
+      Filename.concat (Filename.dirname (Result.get_ok (path ~base_path ~keeper_name))) "runtimes"
+    in
+    let at_the_claim =
+      Sys.readdir retained
+      |> Array.to_list
+      |> List.map (fun name ->
+        let file = Filename.concat retained name in
+        file, Fs_compat.load_file file)
+    in
+    let _open =
+      mark_active ~base_path ~keeper_name ~expected:other ~session_id:"muse-2" ~updated_at:6.
+      |> Result.get_ok
+    in
+    check (result (list string) string) "both runtimes of the client" (Ok [ "muse-1"; "muse-2" ])
+      (named Acp);
+    check (result (list string) string) "another client's own" (Ok [ "thread-1" ]) (named Codex);
+    (* As after a stop between the write of the record and the write of its
+       retained copy. *)
+    List.iter (fun (file, content) -> write_file file content) at_the_claim;
+    check (result (list string) string) "the record counts when its retained copy is older"
+      (Ok [ "muse-1"; "muse-2" ]) (named Acp);
+    write_file (Filename.concat retained "unreadable.json") "{}";
+    check bool "which sessions are named is unknown while a binding cannot be read" true
+      (Result.is_error (named Acp)))
+;;
+
 let () =
   run
     "official client session store"
@@ -2542,6 +2608,8 @@ let () =
             "per-runtime session retention survives runtime switch"
             `Quick
             test_per_runtime_session_retention_survives_runtime_switch
+        ; test_case "named sessions are those of every binding" `Quick
+            test_named_sessions_are_those_of_every_binding
         ] )
     ]
 ;;

@@ -657,6 +657,7 @@ let run_without_lifecycle
   in
   let launch : Keeper_acp_host.launch =
     { keeper_name
+    ; base_path
     ; runtime_id
     ; tool_surface_sha256
     ; cwd = native_cwd

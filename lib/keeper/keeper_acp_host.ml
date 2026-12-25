@@ -410,6 +410,7 @@ let folders_made_for_host (cwd : Keeper_acp_pool.host_cwd) acp_cwd =
 
 type launch =
   { keeper_name : string
+  ; base_path : string
   ; runtime_id : string
   ; tool_surface_sha256 : Agent_core_sha256.t
   ; cwd : Keeper_acp_pool.host_cwd
@@ -444,7 +445,7 @@ let key_of_launch
   }
 ;;
 
-let start_host ~on_initialize_error ~sw ~env ~proc_mgr ~clock ~key ~stop_owner launch =
+let start_host ~on_initialize_error ~on_host_event ~sw ~env ~proc_mgr ~clock ~key ~stop_owner launch =
   let { keeper_name; config; native_posture; skills_dirs; pinned_tool_specs; agent_compaction
       ; git_author_environment; kept_home; keeps_session; _
       }
@@ -498,7 +499,7 @@ let start_host ~on_initialize_error ~sw ~env ~proc_mgr ~clock ~key ~stop_owner l
       ?kept_home
       ~keeps_session
       ~remove_with_host:(folders_made_for_host launch.cwd acp_cwd)
-      ~on_host_event:(observe_host ~keeper_name)
+      ~on_host_event
       ()
   in
   { key
@@ -514,6 +515,30 @@ let start_host ~on_initialize_error ~sw ~env ~proc_mgr ~clock ~key ~stop_owner l
   ; session = Session.create ()
   ; stop_owner
   }
+;;
+
+(* The kept homes a pooled host is in, with one binding for each host. A host
+   can be out of the pool and still in its home: its child outlived the reap
+   wait, or its turn was cancelled while it was starting. Only the root switch's
+   domain reads and writes this. *)
+let occupied_homes : (string, unit) Hashtbl.t = Hashtbl.create 16
+let enter_home home = Hashtbl.add occupied_homes home ()
+let leave_home home = Hashtbl.remove occupied_homes home
+
+(* [Acp.start] works in the home before the host reports that it began, so the
+   home is held for the whole start. *)
+let start_in_home kept_home start =
+  Option.iter enter_home kept_home;
+  Fun.protect ~finally:(fun () -> Option.iter leave_home kept_home) start
+;;
+
+let observe_pooled_host { keeper_name; kept_home; _ } (event : Runtime_acp_host_folders.host_event) =
+  Option.iter
+    (match event with
+     | Runtime_acp_host_folders.Host_began -> enter_home
+     | Runtime_acp_host_folders.Host_ended _ -> leave_home)
+    kept_home;
+  observe_host ~keeper_name event
 ;;
 
 let spawn_persistent_entry ~on_initialize_error ~root_sw ~env ~proc_mgr ~clock ~key launch
@@ -533,8 +558,10 @@ let spawn_persistent_entry ~on_initialize_error ~root_sw ~env ~proc_mgr ~clock ~
            if Atomic.get stop_flag
            then Error Runtime_acp_error.Client_closed
            else
+             start_in_home launch.kept_home @@ fun () ->
              start_unless_stopped ~stop:shutdown_promise (fun () ->
-               start_host ~on_initialize_error ~sw ~env ~proc_mgr ~clock ~key ~stop_owner launch)
+               start_host ~on_initialize_error ~on_host_event:(observe_pooled_host launch) ~sw ~env
+                 ~proc_mgr ~clock ~key ~stop_owner launch)
          in
          match started with
          | Error _ -> Eio.Promise.resolve resolve_ready started
@@ -570,6 +597,45 @@ let spawn_persistent_entry ~on_initialize_error ~root_sw ~env ~proc_mgr ~clock ~
     raise exn
 ;;
 
+(* muse keeps every session it saved, and a Keeper resumes only one that a
+   stored binding names. The claim of the turn that starts this host is stored by
+   now: it names the session the turn may resume, and it keeps every other turn
+   of the Keeper from starting a host in the home. *)
+let remove_unnamed_muse_sessions ~base_path ~keeper_name ~home =
+  if Hashtbl.mem occupied_homes home
+  then
+    Log.Keeper.info
+      ~keeper_name
+      "the sessions saved in %s stay: a host closed earlier has not left it yet"
+      home
+  else (
+    match
+      Keeper_official_client_session_store.named_sessions
+        ~base_path
+        ~keeper_name
+        ~client_kind:Keeper_semantic_execution.Acp
+    with
+    | Error error ->
+      Log.Keeper.warn
+        ~keeper_name
+        "the sessions saved in %s stay: %s"
+        home
+        (Keeper_official_client_session_store.read_error_to_string error)
+    | Ok named ->
+      (match
+         Eio_guard.run_in_systhread ~label:"muse-unnamed-sessions" (fun () ->
+           Runtime_muse_home.remove_unnamed_sessions ~home ~named)
+       with
+       | [] -> ()
+       | (path, reason) :: rest ->
+         Log.Keeper.warn
+           ~keeper_name
+           "%d paths of Muse sessions no binding names could not be removed, the first %s: %s"
+           (1 + List.length rest)
+           path
+           reason))
+;;
+
 let acquire_persistent_entry ~on_initialize_error ~root_sw ~env ~proc_mgr ~clock launch
   : (pool_entry, Runtime_acp_error.error) result
   =
@@ -586,20 +652,22 @@ let acquire_persistent_entry ~on_initialize_error ~root_sw ~env ~proc_mgr ~clock
   | Some entry when Runtime_acp_connection.is_alive entry.client -> Ok entry
   | previous ->
     Option.iter evict_entry_if_same previous;
-    (match launch.config.driver, launch.kept_home with
-     | Runtime_acp_driver.Antigravity, Some _ ->
-       (* The next host starts in the folder an earlier Antigravity host runs in
-          and replaces its files, so that one is closed first. Its conversation
-          stays there for the next host to resume. Another client's host stays
-          until the next one has started. *)
-       Keeper_acp_pool.evict_keeper_if
-         pool
-         ~keeper_name:launch.keeper_name
-         ~matches:(fun (entry : pool_entry) -> Runtime_acp_connection.driver entry.client = Runtime_acp_driver.Antigravity)
-         ~close:release_pool_entry
-     | Runtime_acp_driver.Antigravity, None
-     | (Runtime_acp_driver.Kimi_code | Runtime_acp_driver.Mistral_vibe | Runtime_acp_driver.Muse_code | Runtime_acp_driver.Grok_build), (Some _ | None) ->
-       ());
+    Option.iter
+      (fun home ->
+         (* The next host starts in the folder an earlier host of its driver
+            runs in, and files there are replaced or removed before it does, so
+            that one is closed first. The session to resume stays there.
+            Another client's host stays until the next one has started. *)
+         Keeper_acp_pool.evict_keeper_if
+           pool
+           ~keeper_name:launch.keeper_name
+           ~matches:(fun (entry : pool_entry) -> Runtime_acp_connection.driver entry.client = launch.config.driver)
+           ~close:release_pool_entry;
+         match launch.config.driver with
+         | Runtime_acp_driver.Muse_code ->
+           remove_unnamed_muse_sessions ~base_path:launch.base_path ~keeper_name:launch.keeper_name ~home
+         | Runtime_acp_driver.Antigravity | Runtime_acp_driver.Kimi_code | Runtime_acp_driver.Mistral_vibe | Runtime_acp_driver.Grok_build -> ())
+      launch.kept_home;
     let+ fresh =
       spawn_persistent_entry ~on_initialize_error ~root_sw ~env ~proc_mgr ~clock ~key launch
     in
@@ -641,8 +709,8 @@ let with_host ~env ~proc_mgr ~clock ~not_started launch run =
   | Some _ | None ->
     Eio.Switch.run (fun sw ->
       let* entry =
-        start_host ~on_initialize_error ~sw ~env ~proc_mgr ~clock ~key:(key_of_launch launch)
-          ~stop_owner:ignore launch
+        start_host ~on_initialize_error ~on_host_event:(observe_host ~keeper_name:launch.keeper_name)
+          ~sw ~env ~proc_mgr ~clock ~key:(key_of_launch launch) ~stop_owner:ignore launch
         |> Result.map_error not_started
       in
       let leave () = Runtime_acp_connection.close entry.client in

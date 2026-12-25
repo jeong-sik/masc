@@ -1800,6 +1800,18 @@ let forgotten_sessions ~before ~after =
     then Same_client session_ids
     else Other_client { client_kind = before.client_kind; runtime_id = before.runtime_id; session_ids }
 
+(* [retained_bindings] gives the retained copy of the primary's runtime in place
+   of the primary. A write that stopped between the two files leaves that copy
+   older, so the primary is read for itself. *)
+let named_sessions ~base_path ~keeper_name ~client_kind =
+  let* primary = load ~base_path ~keeper_name in
+  let* retained = retained_bindings ~base_path ~keeper_name in
+  Ok
+    (Option.to_list primary @ retained
+     |> List.filter (fun (binding : t) -> binding.client_kind = client_kind)
+     |> List.concat_map (fun (binding : t) -> phase_sessions binding.phase)
+     |> List.sort_uniq String.compare)
+
 let gate_context_refusal = function
   | Context_frontier_missing ->
     Keeper_official_client_session_refusal.Gate_context_frontier_missing

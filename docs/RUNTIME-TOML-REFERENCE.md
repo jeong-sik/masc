@@ -332,7 +332,12 @@ credential naming an absolute path (`oauth_source` for Antigravity); `env` and
   and the effort of the step may not take effect: which of the two a model runs
   at was not measured.
 - Sessions live under `.local/share/muse` in the host's own `HOME` (first
-  bullet), not in the operator's store. Every run's skill catalog holds Muse's
+  bullet), not in the operator's store. Muse keeps every session it saved, and
+  a Keeper resumes only one that its own session records name
+  (`.masc/keepers/<Keeper>/official-client-runtime`). So before a new Muse host
+  of a Keeper starts, MASC removes the other sessions from the Keeper's `HOME`,
+  with the index and the views muse makes from them. A record that cannot be
+  read leaves them all in place. Every run's skill catalog holds Muse's
   bundled skills and its bundled plugins' skills; the operator's personal
   skills and installed plugins are not in that `HOME`. The host reports no
   per-turn token counts over ACP, only the

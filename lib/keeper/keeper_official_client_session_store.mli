@@ -485,6 +485,16 @@ val forgotten_sessions : before:t option -> after:t -> forgotten
     forgets the session its fresh turn opened; a resume or a settlement of the
     same session forgets none. Nothing reads a forgotten id again. *)
 
+val named_sessions :
+  base_path:string ->
+  keeper_name:string ->
+  client_kind:client_kind ->
+  (string list, read_error) result
+(** Every session id that a stored binding of [client_kind], the primary or a
+    retained one, names in whatever phase it is, sorted and without repeats.
+    The Keeper resumes no other session of that client. [Error] when a binding
+    cannot be read, since the ones it names are then unknown. *)
+
 val claim_with_context_frontier :
   context_frontier:context_frontier option ->
   base_path:string ->

@@ -1377,6 +1377,69 @@ let test_muse_hosts_share_what_muse_unpacks () =
     [ fourth; fifth ]
 ;;
 
+let test_muse_home_keeps_only_the_named_sessions () =
+  let root = Filename.temp_dir "masc-muse-named-sessions-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
+  let home = Filename.concat root "keeper-home" in
+  let data = Filename.concat home ".local/share/muse" in
+  let named = "01a2113e-b6c0-7f71-bab2-c29018711194"
+  and other = "01a20c17-4e5a-7d02-9b11-5a1f0c3d7e21"
+  and older = "01a0f3d8-92cd-7a64-8c35-0e9b7a64d1f3" in
+  let stays =
+    [ Printf.sprintf "sessions/2026/12/24/%s/session.jsonl" named
+    ; "sessions/2026/12/24/no-session/session.jsonl"
+    ; "sessions/.msp-maintenance-owner.lock"
+    ; "skills/bundled/SKILL.md"
+    ]
+  and goes =
+    [ Printf.sprintf "sessions/2026/12/24/%s/session.jsonl" other
+    ; Printf.sprintf "sessions/2026/11/02/%s/session.jsonl" older
+    ; Printf.sprintf "sessions/.msp-view-g20/%s/view" other
+    ; "session-index.db"
+    ; "session-index.db-wal"
+    ; "rewind-progress-v2/6b1d7c52-0f0e-4c86-9f5e-8f5b0e6d2a10.log"
+    ]
+  in
+  List.iter
+    (fun file ->
+       let path = Filename.concat data file in
+       Fs_compat.mkdir_p (Filename.dirname path);
+       Out_channel.with_open_bin path ignore)
+    (stays @ goes);
+  let left files = List.filter (fun file -> Sys.file_exists (Filename.concat data file)) files in
+  let remove_unnamed ~named =
+    check (list (pair string string)) "nothing refuses to go" []
+      (Runtime_muse_home.remove_unnamed_sessions ~home ~named)
+  in
+  remove_unnamed ~named:[ named; other; older ];
+  check (list string) "with every session named, what muse made from them stays too" goes
+    (left goes);
+  remove_unnamed ~named:[ named ];
+  check (list string) "the others go, and what muse made from the sessions" [] (left goes);
+  check (list string) "the named one stays, and so does all that is no session" stays (left stays)
+;;
+
+(* A link in the HOME can lead to the operator's own sessions. *)
+let test_muse_sessions_behind_a_link_stay () =
+  let root = Filename.temp_dir "masc-muse-linked-sessions-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
+  let operator = Filename.concat root "operator" in
+  let day = ".local/share/muse/sessions/2026/12/24" in
+  let session = Filename.concat day "01a20c17-4e5a-7d02-9b11-5a1f0c3d7e21" in
+  Fs_compat.mkdir_p (Filename.concat operator session);
+  List.iter
+    (fun linked ->
+       let home = Filename.concat root ("home-of-" ^ Filename.basename linked) in
+       let link = Filename.concat home linked in
+       Fs_compat.mkdir_p (Filename.dirname link);
+       Unix.symlink (Filename.concat operator linked) link;
+       check (list (pair string string)) (linked ^ " is no failure") []
+         (Runtime_muse_home.remove_unnamed_sessions ~home ~named:[]);
+       check bool ("the session behind " ^ linked ^ " stays") true
+         (Sys.file_exists (Filename.concat operator session)))
+    [ ".local"; ".local/share/muse/sessions"; day; session ]
+;;
+
 let test_muse_host_environment () =
   let env =
     Runtime_muse_home.host_environment
@@ -1726,6 +1789,10 @@ let suites =
             test_muse_home_links_to_the_operator_sign_in
       ; test_case "Muse hosts share what muse unpacks" `Quick
             test_muse_hosts_share_what_muse_unpacks
+      ; test_case "a Muse HOME keeps only the named sessions" `Quick
+            test_muse_home_keeps_only_the_named_sessions
+      ; test_case "Muse sessions behind a link stay" `Quick
+            test_muse_sessions_behind_a_link_stay
       ; test_case "Muse host environment" `Quick test_muse_host_environment
       ; test_case "Muse host starts in the HOME it is given" `Quick
             test_muse_host_starts_in_the_home_it_is_given

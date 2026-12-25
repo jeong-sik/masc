@@ -93,6 +93,25 @@ val share_unpacked : home:string -> config_dir:string -> (unit, string) result
     operation fails. [home] then has neither link, so the host unpacks its own
     copy of both; a link that could not be removed is named in the error. *)
 
+val remove_unnamed_sessions : home:string -> named:string list -> (string * string) list
+(** Remove every session saved in [home] whose id is not in [named], with what
+    muse makes from its sessions and makes again: the session index, the logs
+    that name it and the view folders. [home] is a Keeper's kept home with no
+    host in it.
+
+    muse saves each session it opens and removes none: a host of 1.5.5 offers
+    no ACP request for that, and its own [session_retention_days] setting
+    removed nothing at an ACP start.
+
+    A saved session is a folder at [sessions/YYYY/MM/DD/<session id>] in muse's
+    data folder, [.local/share/muse], its id a UUID. Nothing else is taken for
+    one, no link is followed, and nothing at all is removed when [named] holds
+    every saved session.
+
+    Returns each path that could not be removed or read, and why. A removal
+    that fails does not stop the others; when the sessions cannot be listed,
+    none is removed. *)
+
 val variables_left_out : string list
 (** [XDG_CONFIG_HOME], [XDG_DATA_HOME], [XDG_STATE_HOME], [CODEX_HOME],
     [CLAUDE_CONFIG_DIR] and [TBH_USER_SKILLS_HOME]: the variables muse 1.4.25

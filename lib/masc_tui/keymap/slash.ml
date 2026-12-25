@@ -126,13 +126,11 @@ type addon_action =
 
 type browser_action =
   | Browser_scene of {
-      client_id : string option;
       tab_id : int option;
       view : [ `Content | `Regions ];
     }
-  | Browser_screenshot of { client_id : string option; tab_id : int option }
+  | Browser_screenshot of { tab_id : int option }
   | Browser_interact of {
-      client_id : string option;
       tab_id : int option;
       action : string option;
       selector : string option;
@@ -206,450 +204,387 @@ type spec = {
   description : Say.t;
 }
 
-let command_id_rank = function
-  | Cmd_pulse -> 0
-  | Cmd_work -> 1
-  | Cmd_knowledge -> 2
-  | Cmd_keepers -> 3
-  | Cmd_runtime -> 4
-  | Cmd_infra -> 5
-  | Cmd_keeper -> 6
-  | Cmd_model -> 7
-  | Cmd_config -> 8
-  | Cmd_incidents -> 9
-  | Cmd_jump -> 10
-  | Cmd_voice -> 11
-  | Cmd_btw -> 12
-  | Cmd_wake -> 13
-  | Cmd_up -> 14
-  | Cmd_resume -> 15
-  | Cmd_pause -> 16
-  | Cmd_down -> 17
-  | Cmd_queue -> 18
-  | Cmd_context -> 19
-  | Cmd_ctl -> 20
-  | Cmd_gate -> 21
-  | Cmd_exec -> 22
-  | Cmd_skill -> 23
-  | Cmd_prompt -> 24
-  | Cmd_preset -> 25
-  | Cmd_addon -> 27
-  | Cmd_browser -> 28
-  | Cmd_tools -> 29
-  | Cmd_clear -> 30
-  | Cmd_theme -> 31
-  | Cmd_lang -> 32
-  | Cmd_help -> 33
-  | Cmd_restart -> 34
-  | Cmd_quit -> 35
-  | Cmd_discord_reply -> 36
-  | Cmd_account -> 37
-  | Cmd_attach -> 38
-  | Cmd_detach -> 39
-  | Cmd_paste_image -> 40
-  | Cmd_play -> 41
-  | Cmd_stop -> 42
-  | Cmd_music -> 43
-  | Cmd_page -> 44
+let equal_command_id (a : command_id) b = a = b
+let equal_tools_mode (a : tools_mode) b = a = b
 
-let equal_command_id a b = Int.equal (command_id_rank a) (command_id_rank b)
+(* How the text after a command is read. The refusals, the hints and the
+   completion all take their words from here. *)
+type grammar =
+  | Argument of parsed Slash_args.reader
+  | Subcommands of {
+      alone : parsed option;  (** The command with nothing after it. *)
+      table : (string * parsed Slash_args.reader) list;
+    }
+  | Choice of {
+      alone : parsed;
+      names : string list;
+      find : string -> parsed option;
+    }
 
-let tools_mode_rank = function
-  | Tools_compact -> 0
-  | Tools_results -> 1
-  | Tools_full -> 2
+let words = function
+  | Argument _ -> []
+  | Subcommands { table; _ } -> List.map fst table
+  | Choice { names; _ } -> names
 
-let equal_tools_mode a b = Int.equal (tools_mode_rank a) (tools_mode_rank b)
+open Slash_args
 
-let keeper_ctl_action_rank = function
-  | Ctl_boot -> 0
-  | Ctl_up -> 1
-  | Ctl_shutdown -> 2
-  | Ctl_pause -> 3
-  | Ctl_resume -> 4
-  | Ctl_wakeup -> 5
-  | Ctl_reset -> 6
-  | Ctl_clear -> 7
-  | Ctl_checkpoints -> 8
-  | Ctl_purge_preview -> 9
-  | Ctl_purge_apply -> 10
-  | Ctl_delete_history -> 11
-  | Ctl_note -> 12
-  | Ctl_run_next -> 13
+let subcommands ?alone wrap table =
+  let wrapped (word, read) = (word, fun arg -> Result.map wrap (read arg)) in
+  Subcommands { alone; table = List.map wrapped table }
 
-let equal_keeper_ctl_action a b =
-  Int.equal (keeper_ctl_action_rank a) (keeper_ctl_action_rank b)
+let file_path = Say.make ~ko:"<파일 경로>" ~en:"<file path>"
 
-let gate_action_rank = function
-  | Gate_mode_set _ -> 0
-  | Gate_external_mode_set _ -> 1
-  | Gate_rule_delete _ -> 2
-  | Gate_approve_always _ -> 3
-  | Gate_retry _ -> 4
-  | Gate_keeper_mode_set _ -> 5
-  | Gate_ack_uncertain _ -> 6
-  | Gate_restore_late -> 7
+(* Digits only: int_of_string_opt would also take 0x10 and 1_0. *)
+let positive_int digits =
+  if String.for_all (function '0' .. '9' -> true | _ -> false) digits then
+    Option.bind (int_of_string_opt digits) (fun n -> if n > 0 then Some n else None)
+  else None
 
-let equal_gate_action a b =
-  if not (Int.equal (gate_action_rank a) (gate_action_rank b)) then false
-  else
-    match (a, b) with
-    | Gate_mode_set x, Gate_mode_set y
-    | Gate_external_mode_set x, Gate_external_mode_set y
-    | Gate_rule_delete x, Gate_rule_delete y
-    | Gate_approve_always x, Gate_approve_always y
-    | Gate_retry x, Gate_retry y ->
-        String.equal x y
-    | Gate_keeper_mode_set x, Gate_keeper_mode_set y ->
-        String.equal x.keeper y.keeper && String.equal x.mode y.mode
-    | Gate_ack_uncertain x, Gate_ack_uncertain y ->
-        String.equal x.keeper y.keeper && String.equal x.consume_id y.consume_id
-    | Gate_restore_late, Gate_restore_late -> true
-    | ( Gate_mode_set _
-      | Gate_external_mode_set _
-      | Gate_rule_delete _
-      | Gate_approve_always _
-      | Gate_retry _
-      | Gate_keeper_mode_set _
-      | Gate_ack_uncertain _
-      | Gate_restore_late ),
-      _ ->
-        false
+let ctl =
+  let on_target (word, action) = (word, fun target -> Ok (Ctl { action; target })) in
+  subcommands Fun.id
+    (List.map on_target
+       [
+         ("boot", Ctl_boot);
+         ("up", Ctl_up);
+         ("shutdown", Ctl_shutdown);
+         ("pause", Ctl_pause);
+         ("resume", Ctl_resume);
+         ("wakeup", Ctl_wakeup);
+         ("reset", Ctl_reset);
+         ("clear", Ctl_clear);
+         ("checkpoints", Ctl_checkpoints);
+         ("purge-preview", Ctl_purge_preview);
+         ("purge-apply", Ctl_purge_apply);
+         ("delete-history", Ctl_delete_history);
+         ("note", Ctl_note);
+         ("run-next", Ctl_run_next);
+       ])
 
-let skill_action_rank = function
-  | Skill_refresh -> 0
-  | Skill_new -> 1
-  | Skill_read _ -> 2
-  | Skill_edit _ -> 3
-  | Skill_delete _ -> 4
+let gate_keeper_mode arg =
+  match pieces 2 arg with
+  | [ keeper; mode ] ->
+      one_of [ "auto"; "yolo" ] (fun mode -> Gate_keeper_mode_set { keeper; mode }) (Some mode)
+  | _ -> expected (Say.literal "<keeper> <auto|yolo>") arg
 
-let equal_skill_action a b =
-  if not (Int.equal (skill_action_rank a) (skill_action_rank b)) then false
-  else
-    match (a, b) with
-    | Skill_refresh, Skill_refresh | Skill_new, Skill_new -> true
-    | Skill_read x, Skill_read y
-    | Skill_edit x, Skill_edit y
-    | Skill_delete x, Skill_delete y ->
-        String.equal x y
-    | (Skill_refresh | Skill_new | Skill_read _ | Skill_edit _ | Skill_delete _),
-      _ ->
-        false
+let gate_ack_uncertain arg =
+  match pieces 3 arg with
+  | [ keeper; consume_id ] -> Ok (Gate_ack_uncertain { keeper; consume_id })
+  | [ _; _; left_over ] -> Error (Left_over left_over)
+  | _ -> expected (Say.literal "<keeper> <consume_id>") arg
 
-let prompt_action_rank = function
-  | Prompt_set _ -> 0
-  | Prompt_clear _ -> 1
+let gate =
+  let mode make = one_of [ "manual"; "auto_judge"; "always_allow" ] make in
+  let approval_id = Say.literal "<approval_id>" in
+  subcommands
+    (fun action -> Gate action)
+    [
+      ("mode", mode (fun mode -> Gate_mode_set mode));
+      ("external-mode", mode (fun mode -> Gate_external_mode_set mode));
+      ("del-rule", word (Say.literal "<rule_id>") (fun id -> Gate_rule_delete id));
+      ("approve-always", word approval_id (fun id -> Gate_approve_always id));
+      ("retry", word approval_id (fun id -> Gate_retry id));
+      ("keeper-mode", gate_keeper_mode);
+      ("ack-uncertain", gate_ack_uncertain);
+      ("restore-late", nothing Gate_restore_late);
+    ]
 
-let equal_prompt_action a b =
-  if not (Int.equal (prompt_action_rank a) (prompt_action_rank b)) then false
-  else
-    match (a, b) with
-    | Prompt_set x, Prompt_set y ->
-        String.equal x.key y.key && Option.equal String.equal x.value y.value
-    | Prompt_clear x, Prompt_clear y -> String.equal x y
-    | (Prompt_set _ | Prompt_clear _), _ -> false
+let skill =
+  let skill_ref = Say.literal "<skill_ref>" in
+  subcommands
+    (fun action -> Skill action)
+    [
+      ("refresh", nothing Skill_refresh);
+      ("new", nothing Skill_new);
+      ("read", text skill_ref (fun skill -> Skill_read skill));
+      ("edit", text skill_ref (fun skill -> Skill_edit skill));
+      ("delete", text skill_ref (fun skill -> Skill_delete skill));
+    ]
 
-let preset_action_rank = function
-  | Preset_list -> 0
-  | Preset_show _ -> 1
-  | Preset_save _ -> 2
-  | Preset_create _ -> 3
-  | Preset_restore _ -> 4
-  | Preset_delete _ -> 5
+let prompt =
+  subcommands
+    (fun action -> Prompt action)
+    [
+      ( "set"
+      , word_and_rest (Say.literal "<key> [value]") (fun key value -> Prompt_set { key; value }) );
+      ("clear", word (Say.literal "<key>") (fun key -> Prompt_clear key));
+    ]
 
-let equal_preset_action a b =
-  if not (Int.equal (preset_action_rank a) (preset_action_rank b)) then false
-  else
-    match (a, b) with
-    | Preset_list, Preset_list -> true
-    | Preset_show x, Preset_show y
-    | Preset_restore x, Preset_restore y
-    | Preset_delete x, Preset_delete y ->
-        String.equal x y
-    | Preset_save x, Preset_save y ->
-        String.equal x.name y.name && String.equal x.description y.description
-    | Preset_create x, Preset_create y ->
-        Option.equal String.equal x.name y.name
-        && String.equal x.description y.description
-    | ( Preset_list
-      | Preset_show _
-      | Preset_save _
-      | Preset_create _
-      | Preset_restore _
-      | Preset_delete _ ),
-      _ ->
-        false
+let preset_create arg =
+  let name, description =
+    match Option.map first_word arg with
+    | None -> (None, None)
+    | Some (name, description) -> (Some name, description)
+  in
+  Ok (Preset_create { name; description = Option.value description ~default:"" })
 
-let addon_action_rank = function
-  | Addon_attach _ -> 0
-  | Addon_detach _ -> 1
-  | Addon_observe _ -> 2
-  | Addon_retain _ -> 3
-  | Addon_act _ -> 4
-  | Addon_evidence _ -> 5
-  | Addon_decl_read _ -> 6
-  | Addon_decl_new _ -> 7
-  | Addon_slice _ -> 8
-  | Addon_asks _ -> 9
-  | Addon_ask_answer _ -> 10
-  | Addon_operator _ -> 11
-  | Addon_status _ -> 12
+let preset =
+  let name = Say.literal "<name>" in
+  subcommands ~alone:(Preset Preset_list)
+    (fun action -> Preset action)
+    [
+      ("list", nothing Preset_list);
+      ("show", word name (fun name -> Preset_show name));
+      ( "save"
+      , word_and_rest (Say.literal "<name> [description]") (fun name description ->
+            Preset_save { name; description = Option.value description ~default:"" }) );
+      ("create", preset_create);
+      ("restore", word name (fun name -> Preset_restore name));
+      ("delete", word name (fun name -> Preset_delete name));
+    ]
 
-let equal_addon_action a b =
-  if not (Int.equal (addon_action_rank a) (addon_action_rank b)) then false
-  else
-    match (a, b) with
-    | Addon_attach x, Addon_attach y ->
-        String.equal x.manifest_path y.manifest_path
-        && String.equal x.run_id y.run_id
-        && Option.equal String.equal x.binding_json y.binding_json
-    | Addon_detach x, Addon_detach y
-    | Addon_observe x, Addon_observe y
-    | Addon_retain x, Addon_retain y
-    | Addon_decl_read x, Addon_decl_read y
-    | Addon_decl_new x, Addon_decl_new y ->
-        String.equal x y
-    | Addon_act x, Addon_act y ->
-        String.equal x.instance_id y.instance_id
-        && Option.equal String.equal x.action_json y.action_json
-    | Addon_evidence x, Addon_evidence y ->
-        String.equal x.instance_id y.instance_id
-        && List.equal String.equal x.row_ids y.row_ids
-        && Option.equal String.equal x.keeper_name y.keeper_name
-    | Addon_slice x, Addon_slice y ->
-        Option.equal String.equal x.run_id y.run_id
-        && Option.equal String.equal x.lane_id y.lane_id
-    | Addon_asks x, Addon_asks y ->
-        Bool.equal x.include_resolved y.include_resolved
-    | Addon_ask_answer x, Addon_ask_answer y ->
-        String.equal x.declaration_id y.declaration_id
-        && String.equal x.ask_id y.ask_id
-        && String.equal x.answers_json y.answers_json
-    | Addon_operator x, Addon_operator y ->
-        String.equal x.instance_id y.instance_id
-        && Option.equal String.equal x.args_json y.args_json
-    | Addon_status x, Addon_status y ->
-        String.equal x.instance_id y.instance_id
-        && String.equal x.request_id y.request_id
-    | ( Addon_attach _
-      | Addon_detach _
-      | Addon_observe _
-      | Addon_retain _
-      | Addon_act _
-      | Addon_evidence _
-      | Addon_decl_read _
-      | Addon_decl_new _
-      | Addon_slice _
-      | Addon_asks _
-      | Addon_ask_answer _
-      | Addon_operator _
-      | Addon_status _ ),
-      _ ->
-        false
+let addon_attach arg =
+  let attach ?(run_id = "operator-run") ?binding_json manifest_path =
+    Ok (Addon_attach { manifest_path; run_id; binding_json })
+  in
+  match pieces 3 arg with
+  | [ manifest_path ] -> attach manifest_path
+  | [ manifest_path; run_id ] -> attach manifest_path ~run_id
+  | [ manifest_path; run_id; binding_json ] -> attach manifest_path ~run_id ~binding_json
+  | _ -> expected (Say.literal "<manifest_path> [run_id] [binding_json]") arg
 
-let browser_action_rank = function
-  | Browser_scene _ -> 0
-  | Browser_screenshot _ -> 1
-  | Browser_interact _ -> 2
-  | Browser_command _ -> 3
+let addon_evidence arg =
+  let usage = Say.literal "<instance_id> <row1,row2> [keeper]" in
+  let evidence instance_id rows keeper_name =
+    let named row = not (String.equal row "") in
+    match String.split_on_char ',' rows |> List.map String.trim |> List.filter named with
+    | [] -> expected usage arg
+    | row_ids -> Ok (Addon_evidence { instance_id; row_ids; keeper_name })
+  in
+  match pieces 4 arg with
+  | [ instance_id; rows ] -> evidence instance_id rows None
+  | [ instance_id; rows; keeper ] -> evidence instance_id rows (Some keeper)
+  | [ _; _; _; left_over ] -> Error (Left_over left_over)
+  | _ -> expected usage arg
 
-let equal_browser_action a b =
-  if not (Int.equal (browser_action_rank a) (browser_action_rank b)) then false
-  else
-    match (a, b) with
-    | Browser_scene x, Browser_scene y ->
-        Option.equal String.equal x.client_id y.client_id
-        && Option.equal Int.equal x.tab_id y.tab_id
-        && (match (x.view, y.view) with
-           | `Content, `Content | `Regions, `Regions -> true
-           | `Content, `Regions | `Regions, `Content -> false)
-    | Browser_screenshot x, Browser_screenshot y ->
-        Option.equal String.equal x.client_id y.client_id
-        && Option.equal Int.equal x.tab_id y.tab_id
-    | Browser_interact x, Browser_interact y ->
-        Option.equal String.equal x.client_id y.client_id
-        && Option.equal Int.equal x.tab_id y.tab_id
-        && Option.equal String.equal x.action y.action
-        && Option.equal String.equal x.selector y.selector
-        && Option.equal String.equal x.text y.text
-    | Browser_command x, Browser_command y -> String.equal x y
-    | ( Browser_scene _
-      | Browser_screenshot _
-      | Browser_interact _
-      | Browser_command _ ),
-      _ ->
-        false
+let addon_slice arg =
+  match pieces 3 arg with
+  | [ _; _; left_over ] -> Error (Left_over left_over)
+  | named -> Ok (Addon_slice { lane_id = List.nth_opt named 0; run_id = List.nth_opt named 1 })
 
-let equal_music_action a b =
-  match (a, b) with
-  | Music_workbench, Music_workbench -> true
-  | Music_open_file x, Music_open_file y
-  | Music_import_midi x, Music_import_midi y -> String.equal x y
-  | (Music_workbench | Music_open_file _ | Music_import_midi _), _ -> false
+let addon_asks arg =
+  match Option.map String.lowercase_ascii arg with
+  | None | Some ("open" | "false") -> Ok (Addon_asks { include_resolved = false })
+  | Some ("all" | "true") -> Ok (Addon_asks { include_resolved = true })
+  | Some _ -> expected (Say.literal "open|all") arg
 
-let parsed_tag = function
-  | Pulse -> 0
-  | Work -> 1
-  | Knowledge -> 2
-  | Keepers -> 3
-  | Runtime -> 4
-  | Infra -> 5
-  | Keeper _ -> 6
-  | Model -> 7
-  | Config _ -> 8
-  | Incidents -> 9
-  | Jump -> 10
-  | Voice -> 11
-  | Btw _ -> 12
-  | Wake _ -> 13
-  | Up _ -> 14
-  | Resume _ -> 15
-  | Pause _ -> 16
-  | Down _ -> 17
-  | Queue -> 18
-  | Context -> 19
-  | Ctl _ -> 20
-  | Gate _ -> 21
-  | Exec _ -> 22
-  | Skill _ -> 23
-  | Prompt _ -> 24
-  | Preset _ -> 25
-  | Addon _ -> 27
-  | Browser _ -> 28
-  | Tools _ -> 29
-  | Clear -> 30
-  | Theme _ -> 31
-  | Lang _ -> 32
-  | Help -> 33
-  | Restart -> 34
-  | Quit -> 35
-  | Music _ -> 36
-  | Score _ -> 37
-  | Discord_reply -> 38
-  | Account -> 39
-  | Attach _ -> 40
-  | Detach _ -> 41
-  | Paste_image -> 42
-  | Play _ -> 43
-  | Stop -> 44
-  | Page _ -> 45
+let addon_answer arg =
+  match pieces 3 arg with
+  | [ declaration_id; ask_id; answers_json ] ->
+      Ok (Addon_ask_answer { declaration_id; ask_id; answers_json })
+  | _ -> expected (Say.literal "<declaration_id> <ask_id> <answers_json>") arg
 
-let equal_detach_target a b =
-  match a, b with
-  | `Last, `Last | `All, `All -> true
-  | `Index x, `Index y -> Int.equal x y
-  | (`Last | `All | `Index _), (`Last | `All | `Index _) -> false
+let addon_status arg =
+  match pieces 3 arg with
+  | [ instance_id; request_id ] -> Ok (Addon_status { instance_id; request_id })
+  | [ _; _; left_over ] -> Error (Left_over left_over)
+  | _ -> expected (Say.literal "<instance_id> <request_id>") arg
 
-let equal_parsed a b =
-  if not (Int.equal (parsed_tag a) (parsed_tag b)) then false
-  else
-    match (a, b) with
-    | Keeper x, Keeper y -> Option.equal String.equal x y
-    | Config x, Config y -> Option.equal String.equal x y
-    | Attach x, Attach y -> String.equal x y
-    | Detach x, Detach y -> equal_detach_target x y
-    | Play x, Play y -> Option.equal String.equal x y
-    | Page x, Page y ->
-        Int.equal x.page y.page && Option.equal String.equal x.target y.target
-    | Btw x, Btw y -> String.equal x y
-    | Wake x, Wake y -> Option.equal String.equal x y
-    | Up x, Up y -> Option.equal String.equal x y
-    | Resume x, Resume y -> Option.equal String.equal x y
-    | Pause x, Pause y -> Option.equal String.equal x y
-    | Down x, Down y -> Option.equal String.equal x y
-    | Ctl x, Ctl y ->
-        equal_keeper_ctl_action x.action y.action
-        && Option.equal String.equal x.target y.target
-    | Gate x, Gate y -> equal_gate_action x y
-    | Exec x, Exec y ->
-        String.equal x.tool_name y.tool_name
-        && Option.equal String.equal x.args_json y.args_json
-    | Skill x, Skill y -> equal_skill_action x y
-    | Prompt x, Prompt y -> equal_prompt_action x y
-    | Preset x, Preset y -> equal_preset_action x y
-    | Addon x, Addon y -> equal_addon_action x y
-    | Browser x, Browser y -> equal_browser_action x y
-    | Tools x, Tools y -> Option.equal equal_tools_mode x y
-    | Theme x, Theme y -> Option.equal Theme.equal_preset x y
-    | Lang x, Lang y -> Option.equal Say.equal_lang x y
-    | Music x, Music y -> equal_music_action x y
-    | Score x, Score y -> Int.equal x y
-    | Pulse, Pulse
-    | Work, Work
-    | Knowledge, Knowledge
-    | Keepers, Keepers
-    | Runtime, Runtime
-    | Infra, Infra
-    | Model, Model
-    | Incidents, Incidents
-    | Jump, Jump
-    | Voice, Voice
-    | Paste_image, Paste_image
-    | Stop, Stop
-    | Discord_reply, Discord_reply
-    | Queue, Queue
-    | Context, Context
-    | Clear, Clear
-    | Account, Account
-    | Help, Help
-    | Restart, Restart
-    | Quit, Quit ->
-        true
-    | ( Pulse
-      | Work
-      | Knowledge
-      | Keepers
-      | Runtime
-      | Infra
-      | Keeper _
-      | Model
-      | Config _
-      | Incidents
-      | Jump
-      | Voice
-      | Attach _
-      | Detach _
-      | Paste_image
-      | Play _
-      | Stop
-      | Page _
-      | Btw _
-      | Discord_reply
-      | Wake _
-      | Up _
-      | Resume _
-      | Pause _
-      | Down _
-      | Queue
-      | Context
-      | Ctl _
-      | Gate _
-      | Exec _
-      | Skill _
-      | Prompt _
-      | Preset _
-      | Addon _
-      | Browser _
-      | Tools _
-      | Clear
-      | Theme _
-      | Lang _
-      | Account
-      | Help
-      | Restart
-      | Quit
-      | Music _
-      | Score _ ),
-      _ ->
-        false
+let addon =
+  let instance_id = Say.literal "<instance_id>" in
+  subcommands
+    (fun action -> Addon action)
+    [
+      ("attach", addon_attach);
+      ("detach", word instance_id (fun id -> Addon_detach id));
+      ("observe", word instance_id (fun id -> Addon_observe id));
+      ("retain", word instance_id (fun id -> Addon_retain id));
+      ( "act"
+      , word_and_rest (Say.literal "<instance_id> [action_json]") (fun instance_id action_json ->
+            Addon_act { instance_id; action_json }) );
+      ("evidence", addon_evidence);
+      ("decl-read", text (Say.literal "<source_path>") (fun path -> Addon_decl_read path));
+      ("decl-new", word (Say.literal "<file_name.toml>") (fun name -> Addon_decl_new name));
+      ("slice", addon_slice);
+      ("asks", addon_asks);
+      ("answer", addon_answer);
+      ( "operator"
+      , word_and_rest (Say.literal "<instance_id> [args_json]") (fun instance_id args_json ->
+            Addon_operator { instance_id; args_json }) );
+      ("status", addon_status);
+    ]
+
+let browser_scene arg =
+  let scene tab_id view = Ok (Browser_scene { tab_id; view }) in
+  let view_of word =
+    match String.lowercase_ascii word with
+    | "content" -> Some `Content
+    | "regions" -> Some `Regions
+    | _ -> None
+  in
+  let refused () = expected (Say.literal "[tab_id] [content|regions]") arg in
+  match pieces 3 arg with
+  | [] -> scene None `Content
+  | [ word ] -> (
+      match (view_of word, int_of_string_opt word) with
+      | Some view, _ -> scene None view
+      | None, Some tab_id -> scene (Some tab_id) `Content
+      | None, None -> refused ())
+  | [ tab; view ] -> (
+      match (int_of_string_opt tab, view_of view) with
+      | Some tab_id, Some view -> scene (Some tab_id) view
+      | Some _, None | None, _ -> refused ())
+  | _ :: _ :: left_over :: _ -> Error (Left_over left_over)
+
+let browser_screenshot arg =
+  match pieces 2 arg with
+  | [] -> Ok (Browser_screenshot { tab_id = None })
+  | [ tab ] -> (
+      match int_of_string_opt tab with
+      | Some tab_id -> Ok (Browser_screenshot { tab_id = Some tab_id })
+      | None -> expected (Say.literal "<tab_id>") arg)
+  | _ :: left_over :: _ -> Error (Left_over left_over)
+
+let browser_interact arg =
+  let typed = List.nth_opt (pieces 3 arg) in
+  Ok
+    (Browser_interact
+       {
+         tab_id = None;
+         action = Option.map String.lowercase_ascii (typed 0);
+         selector = typed 1;
+         text = typed 2;
+       })
+
+let browser =
+  subcommands
+    (fun action -> Browser action)
+    [
+      ("scene", browser_scene);
+      ("screenshot", browser_screenshot);
+      ("interact", browser_interact);
+      ("command", text (Say.literal "<json_object>") (fun json -> Browser_command json));
+    ]
+
+let music =
+  subcommands ~alone:(Music Music_workbench)
+    (fun action -> Music action)
+    [
+      ("open", text file_path (fun path -> Music_open_file path));
+      ("midi", text file_path (fun path -> Music_import_midi path));
+    ]
+
+let tools =
+  let modes =
+    [ ("compact", Tools_compact); ("results", Tools_results); ("full", Tools_full) ]
+  in
+  Choice
+    {
+      alone = Tools None;
+      names = List.map fst modes;
+      find = (fun name -> List.assoc_opt name modes |> Option.map (fun mode -> Tools (Some mode)));
+    }
+
+let theme =
+  Choice
+    {
+      alone = Theme None;
+      names = List.map Theme.preset_name Theme.all_presets;
+      find = (fun name -> Theme.preset_of_name name |> Option.map (fun p -> Theme (Some p)));
+    }
+
+let lang =
+  Choice
+    {
+      alone = Lang None;
+      names = List.map Say.lang_code [ Say.Lang_ko; Say.Lang_en ];
+      find = (fun code -> Say.lang_of_code code |> Option.map (fun lang -> Lang (Some lang)));
+    }
+
+let detach arg =
+  match Option.map String.lowercase_ascii arg with
+  | None | Some "last" -> Ok (Detach `Last)
+  | Some "all" -> Ok (Detach `All)
+  | Some number -> (
+      match positive_int number with
+      | Some n -> Ok (Detach (`Index n))
+      | None ->
+          let usage =
+            Say.make ~ko:"all | <1부터 시작하는 번호>" ~en:"all | <1-based index>"
+          in
+          expected usage arg)
+
+let page arg =
+  let numbered (number, target) =
+    Option.map (fun page -> Page { page; target }) (positive_int number)
+  in
+  match Option.bind (Option.map first_word arg) numbered with
+  | Some page -> Ok page
+  | None ->
+      let usage =
+        Say.make ~ko:"<1 이상의 쪽 번호> [번호|ID|파일명]"
+          ~en:"<page >= 1> [index|att_id|name]"
+      in
+      expected usage arg
+
+let score arg =
+  match Option.fold arg ~none:(Some 1) ~some:positive_int with
+  | Some index -> Ok (Score index)
+  | None ->
+      let usage =
+        Say.make ~ko:"1 이상의 정수 (최신순)" ~en:"positive integer (newest first)"
+      in
+      expected usage arg
+
+let grammar : command_id -> grammar = function
+  | Cmd_pulse -> Argument (nothing Pulse)
+  | Cmd_work -> Argument (nothing Work)
+  | Cmd_knowledge -> Argument (nothing Knowledge)
+  | Cmd_keepers -> Argument (nothing Keepers)
+  | Cmd_runtime -> Argument (nothing Runtime)
+  | Cmd_infra -> Argument (nothing Infra)
+  | Cmd_keeper -> Argument (fun name -> Ok (Keeper name))
+  | Cmd_model -> Argument (nothing Model)
+  | Cmd_config -> Argument (fun query -> Ok (Config query))
+  | Cmd_incidents -> Argument (nothing Incidents)
+  | Cmd_jump -> Argument (nothing Jump)
+  | Cmd_voice -> Argument (nothing Voice)
+  | Cmd_attach -> Argument (text file_path (fun path -> Attach path))
+  | Cmd_detach -> Argument detach
+  | Cmd_paste_image -> Argument (nothing Paste_image)
+  | Cmd_play -> Argument (fun which -> Ok (Play which))
+  | Cmd_stop -> Argument (nothing Stop)
+  | Cmd_page -> Argument page
+  | Cmd_music -> music
+  | Cmd_btw ->
+      let question = Say.make ~ko:"비어 있지 않은 질문" ~en:"non-empty question" in
+      Argument (text question (fun question -> Btw question))
+  | Cmd_discord_reply -> Argument (nothing Discord_reply)
+  | Cmd_wake -> Argument (fun name -> Ok (Wake name))
+  | Cmd_up -> Argument (fun name -> Ok (Up name))
+  | Cmd_resume -> Argument (fun name -> Ok (Resume name))
+  | Cmd_pause -> Argument (fun name -> Ok (Pause name))
+  | Cmd_down -> Argument (fun name -> Ok (Down name))
+  | Cmd_queue -> Argument (nothing Queue)
+  | Cmd_context -> Argument (nothing Context)
+  | Cmd_ctl -> ctl
+  | Cmd_gate -> gate
+  | Cmd_exec ->
+      Argument
+        (word_and_rest (Say.literal "<tool_name> [json_args]") (fun tool_name args_json ->
+             Exec { tool_name; args_json }))
+  | Cmd_skill -> skill
+  | Cmd_prompt -> prompt
+  | Cmd_preset -> preset
+  | Cmd_addon -> addon
+  | Cmd_browser -> browser
+  | Cmd_tools -> tools
+  | Cmd_clear -> Argument (nothing Clear)
+  | Cmd_theme -> theme
+  | Cmd_lang -> lang
+  | Cmd_account -> Argument (nothing Account)
+  | Cmd_help -> Argument (nothing Help)
+  | Cmd_restart -> Argument (nothing Restart)
+  | Cmd_quit -> Argument (nothing Quit)
 
 let mk id name ?arg_hint ~ko ~en () =
   { id; name; arg_hint; description = Say.make ~ko ~en }
 
-(* The preset names [/theme] accepts, joined by [sep]. They come from
-   [Theme.all_presets], so a new preset needs no edit here. *)
-let theme_names ~sep =
-  String.concat sep (List.map Theme.preset_name Theme.all_presets)
+(* The words the command accepts first, then what goes after them. *)
+let subcommand_hint id after =
+  Say.map (fun after -> "<" ^ String.concat "|" (words (grammar id)) ^ "> " ^ after) after
+
+let choice_hint id = Say.literal ("[" ^ String.concat "|" (words (grammar id)) ^ "]")
 
 let all : spec list =
   [
@@ -739,68 +674,49 @@ let all : spec list =
     mk Cmd_context "/context" ~ko:"Keeper 컨텍스트 윈도우 및 캐시 서랍 열기"
       ~en:"Open Keeper Context & Cache drawer" ();
     mk Cmd_ctl "/ctl"
-      ~arg_hint:
-        (Say.make
-           ~ko:"<boot|up|shutdown|pause|resume|wakeup|reset|clear|checkpoints|purge-preview|purge-apply|delete-history|note|run-next> [대상]"
-           ~en:"<boot|up|shutdown|pause|resume|wakeup|reset|clear|checkpoints|purge-preview|purge-apply|delete-history|note|run-next> [target]")
+      ~arg_hint:(subcommand_hint Cmd_ctl (Say.make ~ko:"[대상]" ~en:"[target]"))
       ~ko:"Keeper 수명주기·체크포인트·운영자 노트·우선실행 제어"
       ~en:"Keeper lifecycle, checkpoints, operator note, and run-next control" ();
     mk Cmd_gate "/gate"
-      ~arg_hint:
-        (Say.make
-           ~ko:"<mode|external-mode|del-rule|approve-always|retry|keeper-mode|ack-uncertain|restore-late> ..."
-           ~en:"<mode|external-mode|del-rule|approve-always|retry|keeper-mode|ack-uncertain|restore-late> ...")
+      ~arg_hint:(subcommand_hint Cmd_gate (Say.literal "..."))
       ~ko:"승인 게이트 모드·규칙·재시도·Keeper 승인모드·지연승인 복구"
       ~en:"HITL gate mode, always-approve rules, retry, keeper approval mode & recovery" ();
     mk Cmd_exec "/exec"
-      ~arg_hint:
-        (Say.make ~ko:"<tool_name> [json_args]" ~en:"<tool_name> [json_args]")
+      ~arg_hint:(Say.literal "<tool_name> [json_args]")
       ~ko:"MCP 도구 대화형 실행 (POST /mcp tools/call)"
       ~en:"Execute MCP tool interactively via POST /mcp tools/call" ();
     mk Cmd_skill "/skill"
-      ~arg_hint:
-        (Say.make ~ko:"<refresh|new|read|edit|delete> [ref]"
-           ~en:"<refresh|new|read|edit|delete> [ref]")
+      ~arg_hint:(subcommand_hint Cmd_skill (Say.literal "[ref]"))
       ~ko:"스킬 카탈로그 새로고침 · 생성 · 열람 · 편집 · 삭제"
       ~en:"Refresh, create, read, edit, or delete Skill packages" ();
     mk Cmd_prompt "/prompt"
-      ~arg_hint:
-        (Say.literal "<set|clear> <key> [value]")
+      ~arg_hint:(subcommand_hint Cmd_prompt (Say.literal "<key> [value]"))
       ~ko:"프롬프트 오버라이드 설정/해제"
       ~en:"Override or clear prompts" ();
     mk Cmd_preset "/preset"
-      ~arg_hint:
-        (Say.make ~ko:"<list|show|save|create|restore|delete> [name]"
-           ~en:"<list|show|save|create|restore|delete> [name]")
+      ~arg_hint:(subcommand_hint Cmd_preset (Say.literal "[name]"))
       ~ko:"프롬프트 프리셋 조회 · 저장 · 생성 · 복원 · 삭제"
       ~en:"List, inspect, save, create, restore, or delete prompt presets" ();
     mk Cmd_addon "/addon"
-      ~arg_hint:
-        (Say.make
-           ~ko:"<attach|detach|observe|retain|act|evidence|decl-read|decl-new|slice|asks|answer|operator|status> ..."
-           ~en:"<attach|detach|observe|retain|act|evidence|decl-read|decl-new|slice|asks|answer|operator|status> ...")
+      ~arg_hint:(subcommand_hint Cmd_addon (Say.literal "..."))
       ~ko:"Lane Add-on 운영 제어 (attach/detach/observe/act/선언/질문 응답)"
       ~en:"Lane Add-ons operator control (attach, detach, observe, act, decl, asks)" ();
     mk Cmd_browser "/browser"
-      ~arg_hint:
-        (Say.make ~ko:"<scene|screenshot|interact|command> ..."
-           ~en:"<scene|screenshot|interact|command> ...")
+      ~arg_hint:(subcommand_hint Cmd_browser (Say.literal "..."))
       ~ko:"브라우저 레인 제어 (장면 조회 · 스크린샷 · 인터랙션 · 명령)"
       ~en:"Browser lane control (scene, screenshot, interact, command)" ();
     mk Cmd_tools "/tools"
-      ~arg_hint:(Say.make ~ko:"[compact|results|full]" ~en:"[compact|results|full]")
+      ~arg_hint:(choice_hint Cmd_tools)
       ~ko:"도구 상세 표시 모드 전환"
       ~en:"Toggle or set tool call detail mode" ();
     mk Cmd_clear "/clear" ~ko:"현재 컴포저 초안 또는 화면 필터 초기화"
       ~en:"Clear active composer draft or filter" ();
     mk Cmd_theme "/theme"
-      ~arg_hint:
-        (let names = "[" ^ theme_names ~sep:"|" ^ "]" in
-         Say.make ~ko:names ~en:names)
+      ~arg_hint:(choice_hint Cmd_theme)
       ~ko:"테마 프리셋 변경"
       ~en:"Switch color theme preset" ();
     mk Cmd_lang "/lang"
-      ~arg_hint:(Say.make ~ko:"[ko|en]" ~en:"[ko|en]")
+      ~arg_hint:(choice_hint Cmd_lang)
       ~ko:"UI 언어 전환 (한국어/English)"
       ~en:"Switch UI language (ko/en)" ();
     mk Cmd_account "/account"
@@ -812,947 +728,58 @@ let all : spec list =
       ~en:"Request graceful TUI restart" ();
     mk Cmd_quit "/quit" ~ko:"MASC TUI 안전 종료"
       ~en:"Quit MASC TUI cleanly" ();
-
   ]
 
-let tools_mode_of_string s =
-  match String.lowercase_ascii (String.trim s) with
-  | "compact" -> Some Tools_compact
-  | "results" -> Some Tools_results
-  | "full" -> Some Tools_full
-  | _ -> None
+(* The one command [parse] accepts and [all] does not list. *)
+let unlisted_word = "/score"
 
-let keeper_ctl_action_names =
-  [
-    "boot";
-    "up";
-    "shutdown";
-    "pause";
-    "resume";
-    "wakeup";
-    "reset";
-    "clear";
-    "checkpoints";
-    "purge-preview";
-    "purge-apply";
-    "delete-history";
-    "note";
-    "run-next";
-  ]
+let command_of_word = function
+  | "/boot" -> Some Cmd_up
+  | "/paste-img" -> Some Cmd_paste_image
+  | word ->
+      List.find_opt (fun spec -> String.equal spec.name word) all
+      |> Option.map (fun spec -> spec.id)
 
-let keeper_ctl_action_of_string s =
-  match String.lowercase_ascii (String.trim s) with
-  | "boot" -> Some Ctl_boot
-  | "up" -> Some Ctl_up
-  | "shutdown" -> Some Ctl_shutdown
-  | "pause" -> Some Ctl_pause
-  | "resume" -> Some Ctl_resume
-  | "wakeup" -> Some Ctl_wakeup
-  | "reset" -> Some Ctl_reset
-  | "clear" -> Some Ctl_clear
-  | "checkpoints" -> Some Ctl_checkpoints
-  | "purge-preview" -> Some Ctl_purge_preview
-  | "purge-apply" -> Some Ctl_purge_apply
-  | "delete-history" -> Some Ctl_delete_history
-  | "note" -> Some Ctl_note
-  | "run-next" -> Some Ctl_run_next
-  | _ -> None
+let grammar_of_word word =
+  if String.equal word unlisted_word then Some (Argument score)
+  else Option.map grammar (command_of_word word)
 
-let no_arg cmd value rest =
-  match rest with
-  | None -> Ok value
-  | Some arg -> Error (Unexpected_argument { command = cmd; arg })
+let command_and_argument text =
+  let word, arg = first_word text in
+  (String.lowercase_ascii word, arg)
 
-let split_first_token trimmed =
-  let len = String.length trimmed in
-  let rec find_ws i =
-    if i >= len then len
-    else
-      match trimmed.[i] with
-      | ' ' | '\t' | '\n' | '\r' -> i
-      | _ -> find_ws (i + 1)
+let read ~command reader arg =
+  match reader arg with
+  | Ok parsed -> Ok parsed
+  | Error (Left_over arg) -> Error (Unexpected_argument { command; arg })
+  | Error (Expected { expected; got }) -> Error (Invalid_argument { command; expected; got })
+
+let read_subcommand ~command table arg =
+  let word, rest =
+    Option.fold arg ~none:("", None) ~some:command_and_argument
   in
-  let ws = find_ws 0 in
-  let first = String.sub trimmed 0 ws in
-  let arg =
-    if ws >= len then None
-    else
-      let rest = String.trim (String.sub trimmed ws (len - ws)) in
-      if String.length rest = 0 then None else Some rest
-  in
-  (first, arg)
-
-let split_command_and_arg trimmed =
-  let first, arg = split_first_token trimmed in
-  (String.lowercase_ascii first, arg)
-
-(* The commands [parse] accepts and [all] does not list. This is the one place
-   that names them; [parse] and [filter] both go through it. *)
-type unlisted_word = Score_word
-
-let unlisted_word_of_command = function
-  | "/score" -> Some Score_word
-  | _ -> None
-
-let parse_music ~cmd arg =
-  match arg with
-  | None -> Ok (Music Music_workbench)
-  | Some raw_arg -> (
-      match split_command_and_arg raw_arg with
-      | "open", Some path -> Ok (Music (Music_open_file path))
-      | "midi", Some path -> Ok (Music (Music_import_midi path))
-      | _ ->
-          Error
-            (Invalid_argument
-               {
-                 command = cmd;
-                 expected =
-                   Say.make ~ko:"인자 없음 | open <파일 경로> | midi <파일 경로>"
-                     ~en:"no argument | open <file path> | midi <file path>";
-                 got = raw_arg;
-               }))
-
-(* Digits only: int_of_string_opt would also take 0x10 and 1_0. *)
-let positive_int_of_string raw =
-  let digits = String.trim raw in
-  if
-    String.length digits > 0
-    && String.for_all (function '0' .. '9' -> true | _ -> false) digits
-  then
-    match int_of_string_opt digits with
-    | Some n when n > 0 -> Some n
-    | Some _ | None -> None
-  else None
-
-let parse_score ~cmd arg =
-  match arg with
-  | None -> Ok (Score 1)
-  | Some raw_arg -> (
-      match positive_int_of_string raw_arg with
-      | Some index -> Ok (Score index)
-      | None ->
-          Error
-            (Invalid_argument
-               {
-                 command = cmd;
-                 expected =
-                   Say.make ~ko:"1 이상의 정수 (최신순)"
-                     ~en:"positive integer (newest first)";
-                 got = raw_arg;
-               }))
+  match List.assoc_opt word table with
+  | Some reader -> read ~command:(command ^ " " ^ word) reader rest
+  | None ->
+      let expected = Say.literal (String.concat "|" (List.map fst table)) in
+      Error (Invalid_argument { command; expected; got = word })
 
 let parse raw =
   let trimmed = String.trim raw in
-  if String.length trimmed = 0 || not (Char.equal trimmed.[0] '/') then
-    Error Not_a_slash_command
-  else if String.length trimmed = 1 then Error Empty_command
+  if not (String.starts_with ~prefix:"/" trimmed) then Error Not_a_slash_command
+  else if String.equal trimmed "/" then Error Empty_command
   else
-    let cmd, arg = split_command_and_arg trimmed in
-    match cmd with
-    | "/pulse" -> no_arg cmd Pulse arg
-    | "/work" -> no_arg cmd Work arg
-    | "/knowledge" -> no_arg cmd Knowledge arg
-    | "/keepers" -> no_arg cmd Keepers arg
-    | "/runtime" -> no_arg cmd Runtime arg
-    | "/infra" -> no_arg cmd Infra arg
-    | "/keeper" -> Ok (Keeper arg)
-    | "/model" -> no_arg cmd Model arg
-    | "/config" -> Ok (Config arg)
-    | "/incidents" -> no_arg cmd Incidents arg
-    | "/jump" -> no_arg cmd Jump arg
-    | "/voice" -> no_arg cmd Voice arg
-    | "/discord-reply" -> no_arg cmd Discord_reply arg
-    | "/btw" -> (
-        match arg with
-        | Some q -> Ok (Btw q)
-        | None ->
-            Error
-              (Invalid_argument
-                 {
-                   command = cmd;
-                   expected = Say.make ~ko:"비어 있지 않은 질문" ~en:"non-empty question";
-                   got = "";
-                 }))
-    | "/wake" -> Ok (Wake arg)
-    | "/up" | "/boot" -> Ok (Up arg)
-    | "/resume" -> Ok (Resume arg)
-    | "/pause" -> Ok (Pause arg)
-    | "/down" -> Ok (Down arg)
-    | "/queue" -> no_arg cmd Queue arg
-    | "/context" -> no_arg cmd Context arg
-    | "/ctl" -> (
-        match arg with
-        | None ->
-            Error
-              (Invalid_argument
-                 {
-                   command = cmd;
-                   expected =
-                     Say.make
-                       ~ko:"boot|up|shutdown|pause|resume|wakeup|reset|clear|checkpoints|purge-preview|purge-apply|delete-history|note|run-next"
-                       ~en:"boot|up|shutdown|pause|resume|wakeup|reset|clear|checkpoints|purge-preview|purge-apply|delete-history|note|run-next";
-                   got = "";
-                 })
-        | Some raw_arg -> (
-            let act_raw, target = split_command_and_arg raw_arg in
-            match keeper_ctl_action_of_string act_raw with
-            | Some action -> Ok (Ctl { action; target })
-            | None ->
-                Error
-                  (Invalid_argument
-                     {
-                       command = cmd;
-                       expected =
-                         Say.make
-                           ~ko:"boot|up|shutdown|pause|resume|wakeup|reset|clear|checkpoints|purge-preview|purge-apply|delete-history|note|run-next"
-                           ~en:"boot|up|shutdown|pause|resume|wakeup|reset|clear|checkpoints|purge-preview|purge-apply|delete-history|note|run-next";
-                       got = act_raw;
-                     })))
-    | "/gate" -> (
-        let valid_gate_mode s =
-          match String.lowercase_ascii (String.trim s) with
-          | ("manual" | "auto_judge" | "always_allow") as m -> Some m
-          | _ -> None
-        in
-        let valid_keeper_mode s =
-          match String.lowercase_ascii (String.trim s) with
-          | ("auto" | "yolo") as m -> Some m
-          | _ -> None
-        in
-        let invalid ~expected got =
-          Error (Invalid_argument { command = cmd; expected; got })
-        in
-        match arg with
-        | None ->
-            invalid
-              ~expected:
-                (Say.literal
-                   "mode|external-mode|del-rule|approve-always|retry|keeper-mode|ack-uncertain|restore-late")
-              ""
-        | Some raw_arg -> (
-            let sub_raw, rest = split_command_and_arg raw_arg in
-            let sub = String.lowercase_ascii sub_raw in
-            let require_single_token ~cmd_label value =
-              let first, extra = split_first_token value in
-              match extra with
-              | None -> Ok first
-              | Some tok ->
-                  Error (Unexpected_argument { command = cmd_label; arg = tok })
-            in
-            match (sub, rest) with
-            | "mode", Some m -> (
-                match valid_gate_mode m with
-                | Some mode -> Ok (Gate (Gate_mode_set mode))
-                | None ->
-                    invalid
-                      ~expected:(Say.literal "manual | auto_judge | always_allow")
-                      m)
-            | "mode", None ->
-                invalid
-                  ~expected:(Say.literal "manual | auto_judge | always_allow")
-                  ""
-            | "external-mode", Some m -> (
-                match valid_gate_mode m with
-                | Some mode -> Ok (Gate (Gate_external_mode_set mode))
-                | None ->
-                    invalid
-                      ~expected:(Say.literal "manual | auto_judge | always_allow")
-                      m)
-            | "external-mode", None ->
-                invalid
-                  ~expected:(Say.literal "manual | auto_judge | always_allow")
-                  ""
-            | "del-rule", Some rid_raw -> (
-                match require_single_token ~cmd_label:"/gate del-rule" rid_raw with
-                | Ok rid -> Ok (Gate (Gate_rule_delete rid))
-                | Error _ as err -> err)
-            | "del-rule", None ->
-                invalid ~expected:(Say.literal "<rule_id>") ""
-            | "approve-always", Some aid_raw -> (
-                match
-                  require_single_token ~cmd_label:"/gate approve-always" aid_raw
-                with
-                | Ok aid -> Ok (Gate (Gate_approve_always aid))
-                | Error _ as err -> err)
-            | "approve-always", None ->
-                invalid ~expected:(Say.literal "<approval_id>") ""
-            | "retry", Some aid_raw -> (
-                match require_single_token ~cmd_label:"/gate retry" aid_raw with
-                | Ok aid -> Ok (Gate (Gate_retry aid))
-                | Error _ as err -> err)
-            | "retry", None ->
-                invalid ~expected:(Say.literal "<approval_id>") ""
-            | "keeper-mode", Some km_arg -> (
-                let k, m_opt = split_first_token km_arg in
-                match m_opt with
-                | Some m -> (
-                    match valid_keeper_mode m with
-                    | Some mode ->
-                        Ok (Gate (Gate_keeper_mode_set { keeper = k; mode }))
-                    | None ->
-                        invalid ~expected:(Say.literal "auto | yolo") m)
-                | None ->
-                    invalid ~expected:(Say.literal "<keeper> <auto|yolo>") km_arg)
-            | "keeper-mode", None ->
-                invalid ~expected:(Say.literal "<keeper> <auto|yolo>") ""
-            | "ack-uncertain", Some ack_arg -> (
-                let k, cid_opt = split_first_token ack_arg in
-                match cid_opt with
-                | Some cid_raw -> (
-                    match
-                      require_single_token ~cmd_label:"/gate ack-uncertain"
-                        cid_raw
-                    with
-                    | Ok cid ->
-                        Ok
-                          (Gate
-                             (Gate_ack_uncertain { keeper = k; consume_id = cid }))
-                    | Error _ as err -> err)
-                | None ->
-                    invalid ~expected:(Say.literal "<keeper> <consume_id>")
-                      ack_arg)
-            | "ack-uncertain", None ->
-                invalid ~expected:(Say.literal "<keeper> <consume_id>") ""
-            | "restore-late", None -> Ok (Gate Gate_restore_late)
-            | "restore-late", Some extra ->
-                Error (Unexpected_argument { command = "/gate restore-late"; arg = extra })
-            | other, _ ->
-                invalid
-                  ~expected:
-                    (Say.literal
-                       "mode|external-mode|del-rule|approve-always|retry|keeper-mode|ack-uncertain|restore-late")
-                  other))
-    | "/exec" -> (
-        match arg with
-        | None ->
-            Error
-              (Invalid_argument
-                 {
-                   command = cmd;
-                   expected = Say.literal "<tool_name> [json_args]";
-                   got = "";
-                 })
-        | Some raw_arg ->
-            let tool_name, args_json = split_first_token raw_arg in
-            Ok (Exec { tool_name; args_json }))
-    | "/skill" -> (
-        let invalid ~expected got =
-          Error (Invalid_argument { command = cmd; expected; got })
-        in
-        match arg with
-        | None ->
-            invalid ~expected:(Say.literal "refresh|new|read|edit|delete") ""
-        | Some raw_arg -> (
-            let sub_raw, rest = split_command_and_arg raw_arg in
-            let sub = String.lowercase_ascii sub_raw in
-            match (sub, rest) with
-            | "refresh", None -> Ok (Skill Skill_refresh)
-            | "refresh", Some extra ->
-                Error
-                  (Unexpected_argument { command = "/skill refresh"; arg = extra })
-            | "new", None -> Ok (Skill Skill_new)
-            | "new", Some extra ->
-                Error (Unexpected_argument { command = "/skill new"; arg = extra })
-            | "read", Some r -> Ok (Skill (Skill_read r))
-            | "read", None -> invalid ~expected:(Say.literal "<skill_ref>") ""
-            | "edit", Some r -> Ok (Skill (Skill_edit r))
-            | "edit", None -> invalid ~expected:(Say.literal "<skill_ref>") ""
-            | "delete", Some r -> Ok (Skill (Skill_delete r))
-            | "delete", None -> invalid ~expected:(Say.literal "<skill_ref>") ""
-            | other, _ ->
-                invalid ~expected:(Say.literal "refresh|new|read|edit|delete")
-                  other))
-    | "/prompt" -> (
-        let invalid ~expected got =
-          Error (Invalid_argument { command = cmd; expected; got })
-        in
-        match arg with
-        | None ->
-            invalid ~expected:(Say.literal "set|clear") ""
-        | Some raw_arg -> (
-            let sub_raw, rest = split_command_and_arg raw_arg in
-            let sub = String.lowercase_ascii sub_raw in
-            match (sub, rest) with
-            | "set", Some a ->
-                let k, v = split_first_token a in
-                Ok (Prompt (Prompt_set { key = k; value = v }))
-            | "set", None ->
-                invalid ~expected:(Say.literal "<key> [value]") ""
-            | "clear", Some a -> (
-                let k, extra = split_first_token a in
-                match extra with
-                | None -> Ok (Prompt (Prompt_clear k))
-                | Some tok ->
-                    Error
-                      (Unexpected_argument
-                         { command = "/prompt clear"; arg = tok }))
-            | "clear", None -> invalid ~expected:(Say.literal "<key>") ""
-            | other, _ ->
-                invalid ~expected:(Say.literal "set|clear") other))
-    | "/preset" -> (
-        let invalid ~expected got =
-          Error (Invalid_argument { command = cmd; expected; got })
-        in
-        match arg with
-        | None -> Ok (Preset Preset_list)
-        | Some raw_arg -> (
-            let sub_raw, rest = split_command_and_arg raw_arg in
-            let sub = String.lowercase_ascii sub_raw in
-            match (sub, rest) with
-            | "list", None -> Ok (Preset Preset_list)
-            | "list", Some extra ->
-                Error
-                  (Unexpected_argument { command = "/preset list"; arg = extra })
-            | "show", Some a -> (
-                let name, extra = split_first_token a in
-                match extra with
-                | None -> Ok (Preset (Preset_show name))
-                | Some tok ->
-                    Error
-                      (Unexpected_argument
-                         { command = "/preset show"; arg = tok }))
-            | "show", None -> invalid ~expected:(Say.literal "<name>") ""
-            | "save", Some a ->
-                let name, desc_opt = split_first_token a in
-                Ok
-                  (Preset
-                     (Preset_save
-                        { name; description = Option.value desc_opt ~default:"" }))
-            | "save", None ->
-                invalid ~expected:(Say.literal "<name> [description]") ""
-            | "create", None ->
-                Ok (Preset (Preset_create { name = None; description = "" }))
-            | "create", Some a ->
-                let name, desc_opt = split_first_token a in
-                Ok
-                  (Preset
-                     (Preset_create
-                        {
-                          name = Some name;
-                          description = Option.value desc_opt ~default:"";
-                        }))
-            | "restore", Some a -> (
-                let name, extra = split_first_token a in
-                match extra with
-                | None -> Ok (Preset (Preset_restore name))
-                | Some tok ->
-                    Error
-                      (Unexpected_argument
-                         { command = "/preset restore"; arg = tok }))
-            | "restore", None -> invalid ~expected:(Say.literal "<name>") ""
-            | "delete", Some a -> (
-                let name, extra = split_first_token a in
-                match extra with
-                | None -> Ok (Preset (Preset_delete name))
-                | Some tok ->
-                    Error
-                      (Unexpected_argument
-                         { command = "/preset delete"; arg = tok }))
-            | "delete", None -> invalid ~expected:(Say.literal "<name>") ""
-            | other, _ ->
-                invalid
-                  ~expected:(Say.literal "list|show|save|create|restore|delete")
-                  other))
-    | "/addon" -> (
-        let invalid ~expected got =
-          Error (Invalid_argument { command = cmd; expected; got })
-        in
-        let split_csv s =
-          String.split_on_char ',' s
-          |> List.map String.trim
-          |> List.filter (fun x -> not (String.equal x ""))
-        in
-        match arg with
-        | None ->
-            invalid
-              ~expected:
-                (Say.literal
-                   "attach|detach|observe|retain|act|evidence|decl-read|decl-new|slice|asks|answer|operator|status")
-              ""
-        | Some raw_arg -> (
-            let sub_raw, rest = split_command_and_arg raw_arg in
-            let sub = String.lowercase_ascii sub_raw in
-            match (sub, rest) with
-            | "attach", Some a ->
-                let manifest_path, r1 = split_first_token a in
-                let run_id, binding_json =
-                  match r1 with
-                  | None -> ("operator-run", None)
-                  | Some s1 -> split_first_token s1
-                in
-                Ok
-                  (Addon
-                     (Addon_attach { manifest_path; run_id; binding_json }))
-            | "attach", None ->
-                invalid
-                  ~expected:
-                    (Say.literal "<manifest_path> [run_id] [binding_json]")
-                  ""
-            | "detach", Some a -> (
-                let id, extra = split_first_token a in
-                match extra with
-                | None -> Ok (Addon (Addon_detach id))
-                | Some tok ->
-                    Error
-                      (Unexpected_argument
-                         { command = "/addon detach"; arg = tok }))
-            | "detach", None -> invalid ~expected:(Say.literal "<instance_id>") ""
-            | "observe", Some a -> (
-                let id, extra = split_first_token a in
-                match extra with
-                | None -> Ok (Addon (Addon_observe id))
-                | Some tok ->
-                    Error
-                      (Unexpected_argument
-                         { command = "/addon observe"; arg = tok }))
-            | "observe", None ->
-                invalid ~expected:(Say.literal "<instance_id>") ""
-            | "retain", Some a -> (
-                let id, extra = split_first_token a in
-                match extra with
-                | None -> Ok (Addon (Addon_retain id))
-                | Some tok ->
-                    Error
-                      (Unexpected_argument
-                         { command = "/addon retain"; arg = tok }))
-            | "retain", None -> invalid ~expected:(Say.literal "<instance_id>") ""
-            | "act", Some a ->
-                let instance_id, action_json = split_first_token a in
-                Ok (Addon (Addon_act { instance_id; action_json }))
-            | "act", None ->
-                invalid ~expected:(Say.literal "<instance_id> [action_json]") ""
-            | "evidence", Some a -> (
-                let instance_id, r1 = split_first_token a in
-                match r1 with
-                | Some s1 ->
-                    let rows_s, keeper_raw = split_first_token s1 in
-                    let row_ids = split_csv rows_s in
-                    if row_ids = [] then
-                      invalid
-                        ~expected:
-                          (Say.literal "<instance_id> <row1,row2> [keeper]")
-                        a
-                    else (
-                      match keeper_raw with
-                      | None ->
-                          Ok
-                            (Addon
-                               (Addon_evidence
-                                  { instance_id; row_ids; keeper_name = None }))
-                      | Some kr -> (
-                          let kp, extra = split_first_token kr in
-                          match extra with
-                          | None ->
-                              Ok
-                                (Addon
-                                   (Addon_evidence
-                                      {
-                                        instance_id;
-                                        row_ids;
-                                        keeper_name = Some kp;
-                                      }))
-                          | Some tok ->
-                              Error
-                                (Unexpected_argument
-                                   { command = "/addon evidence"; arg = tok })))
-                | None ->
-                    invalid
-                      ~expected:
-                        (Say.literal "<instance_id> <row1,row2> [keeper]")
-                      a)
-            | "evidence", None ->
-                invalid
-                  ~expected:(Say.literal "<instance_id> <row1,row2> [keeper]")
-                  ""
-            | "decl-read", Some a -> Ok (Addon (Addon_decl_read a))
-            | "decl-read", None ->
-                invalid ~expected:(Say.literal "<source_path>") ""
-            | "decl-new", Some a -> (
-                let fn, extra = split_first_token a in
-                match extra with
-                | None -> Ok (Addon (Addon_decl_new fn))
-                | Some tok ->
-                    Error
-                      (Unexpected_argument
-                         { command = "/addon decl-new"; arg = tok }))
-            | "decl-new", None ->
-                invalid ~expected:(Say.literal "<file_name.toml>") ""
-            | "slice", None ->
-                Ok (Addon (Addon_slice { run_id = None; lane_id = None }))
-            | "slice", Some a -> (
-                let lane_id, run_raw = split_first_token a in
-                match run_raw with
-                | None ->
-                    Ok
-                      (Addon
-                         (Addon_slice
-                            { run_id = None; lane_id = Some lane_id }))
-                | Some rr -> (
-                    let rid, extra = split_first_token rr in
-                    match extra with
-                    | None ->
-                        Ok
-                          (Addon
-                             (Addon_slice
-                                { run_id = Some rid; lane_id = Some lane_id }))
-                    | Some tok ->
-                        Error
-                          (Unexpected_argument
-                             { command = "/addon slice"; arg = tok })))
-            | "asks", None -> Ok (Addon (Addon_asks { include_resolved = false }))
-            | "asks", Some a -> (
-                match String.lowercase_ascii (String.trim a) with
-                | "all" | "true" ->
-                    Ok (Addon (Addon_asks { include_resolved = true }))
-                | "open" | "false" ->
-                    Ok (Addon (Addon_asks { include_resolved = false }))
-                | other -> invalid ~expected:(Say.literal "open|all") other)
-            | "answer", Some a -> (
-                let declaration_id, r1 = split_first_token a in
-                match r1 with
-                | Some s1 -> (
-                    let ask_id, r2 = split_first_token s1 in
-                    match r2 with
-                    | Some answers_json ->
-                        Ok
-                          (Addon
-                             (Addon_ask_answer
-                                { declaration_id; ask_id; answers_json }))
-                    | None ->
-                        invalid
-                          ~expected:
-                            (Say.literal
-                               "<declaration_id> <ask_id> <answers_json>")
-                          a)
-                | None ->
-                    invalid
-                      ~expected:
-                        (Say.literal "<declaration_id> <ask_id> <answers_json>")
-                      a)
-            | "answer", None ->
-                invalid
-                  ~expected:
-                    (Say.literal "<declaration_id> <ask_id> <answers_json>")
-                  ""
-            | "operator", Some a ->
-                let instance_id, args_json = split_first_token a in
-                Ok (Addon (Addon_operator { instance_id; args_json }))
-            | "operator", None ->
-                invalid ~expected:(Say.literal "<instance_id> [args_json]") ""
-            | "status", Some a -> (
-                let instance_id, r1 = split_first_token a in
-                match r1 with
-                | Some s1 -> (
-                    let request_id, extra = split_first_token s1 in
-                    match extra with
-                    | None ->
-                        Ok (Addon (Addon_status { instance_id; request_id }))
-                    | Some tok ->
-                        Error
-                          (Unexpected_argument
-                             { command = "/addon status"; arg = tok }))
-                | None ->
-                    invalid
-                      ~expected:(Say.literal "<instance_id> <request_id>")
-                      a)
-            | "status", None ->
-                invalid ~expected:(Say.literal "<instance_id> <request_id>") ""
-            | other, _ ->
-                invalid
-                  ~expected:
-                    (Say.literal
-                       "attach|detach|observe|retain|act|evidence|decl-read|decl-new|slice|asks|answer|operator|status")
-                  other))
-    | "/browser" -> (
-        let invalid ~expected got =
-          Error (Invalid_argument { command = cmd; expected; got })
-        in
-        match arg with
-        | None ->
-            invalid ~expected:(Say.literal "scene|screenshot|interact|command")
-              ""
-        | Some raw_arg -> (
-            let sub_raw, rest = split_command_and_arg raw_arg in
-            let sub = String.lowercase_ascii sub_raw in
-            match (sub, rest) with
-            | "scene", None ->
-                Ok
-                  (Browser
-                     (Browser_scene
-                        { client_id = None; tab_id = None; view = `Content }))
-            | "scene", Some a -> (
-                let first, second = split_first_token a in
-                match String.lowercase_ascii first with
-                | "content" -> (
-                    match second with
-                    | None ->
-                        Ok
-                          (Browser
-                             (Browser_scene
-                                {
-                                  client_id = None;
-                                  tab_id = None;
-                                  view = `Content;
-                                }))
-                    | Some tok ->
-                        Error
-                          (Unexpected_argument
-                             { command = "/browser scene"; arg = tok }))
-                | "regions" -> (
-                    match second with
-                    | None ->
-                        Ok
-                          (Browser
-                             (Browser_scene
-                                {
-                                  client_id = None;
-                                  tab_id = None;
-                                  view = `Regions;
-                                }))
-                    | Some tok ->
-                        Error
-                          (Unexpected_argument
-                             { command = "/browser scene"; arg = tok }))
-                | _ -> (
-                    match int_of_string_opt first with
-                    | Some tid -> (
-                        match second with
-                        | None ->
-                            Ok
-                              (Browser
-                                 (Browser_scene
-                                    {
-                                      client_id = None;
-                                      tab_id = Some tid;
-                                      view = `Content;
-                                    }))
-                        | Some v -> (
-                            let v_tok, extra = split_first_token v in
-                            match extra with
-                            | Some tok ->
-                                Error
-                                  (Unexpected_argument
-                                     { command = "/browser scene"; arg = tok })
-                            | None -> (
-                                match String.lowercase_ascii v_tok with
-                                | "content" ->
-                                    Ok
-                                      (Browser
-                                         (Browser_scene
-                                            {
-                                              client_id = None;
-                                              tab_id = Some tid;
-                                              view = `Content;
-                                            }))
-                                | "regions" ->
-                                    Ok
-                                      (Browser
-                                         (Browser_scene
-                                            {
-                                              client_id = None;
-                                              tab_id = Some tid;
-                                              view = `Regions;
-                                            }))
-                                | other ->
-                                    invalid
-                                      ~expected:(Say.literal "content|regions")
-                                      other)))
-                    | None ->
-                        invalid
-                          ~expected:
-                            (Say.literal "[tab_id] [content|regions]")
-                          first))
-            | "screenshot", None ->
-                Ok
-                  (Browser
-                     (Browser_screenshot { client_id = None; tab_id = None }))
-            | "screenshot", Some a -> (
-                let tid_s, extra = split_first_token a in
-                match extra with
-                | Some tok ->
-                    Error
-                      (Unexpected_argument
-                         { command = "/browser screenshot"; arg = tok })
-                | None -> (
-                    match int_of_string_opt tid_s with
-                    | Some tid ->
-                        Ok
-                          (Browser
-                             (Browser_screenshot
-                                { client_id = None; tab_id = Some tid }))
-                    | None -> invalid ~expected:(Say.literal "<tab_id>") tid_s))
-            | "interact", None ->
-                Ok
-                  (Browser
-                     (Browser_interact
-                        {
-                          client_id = None;
-                          tab_id = None;
-                          action = None;
-                          selector = None;
-                          text = None;
-                        }))
-            | "interact", Some a ->
-                let act, r1 = split_first_token a in
-                let selector, text =
-                  match r1 with
-                  | None -> (None, None)
-                  | Some s1 ->
-                      let sel, txt = split_first_token s1 in
-                      (Some sel, txt)
-                in
-                Ok
-                  (Browser
-                     (Browser_interact
-                        {
-                          client_id = None;
-                          tab_id = None;
-                          action = Some (String.lowercase_ascii act);
-                          selector;
-                          text;
-                        }))
-            | "command", Some a -> Ok (Browser (Browser_command a))
-            | "command", None ->
-                invalid ~expected:(Say.literal "<json_object>") ""
-            | other, _ ->
-                invalid
-                  ~expected:(Say.literal "scene|screenshot|interact|command")
-                  other))
-    | "/tools" -> (
-        match arg with
-        | None -> Ok (Tools None)
-        | Some raw_mode -> (
-            match tools_mode_of_string raw_mode with
-            | Some mode -> Ok (Tools (Some mode))
-            | None ->
-                Error
-                  (Invalid_argument
-                     {
-                       command = cmd;
-                       expected =
-                         Say.make ~ko:"compact | results | full"
-                           ~en:"compact | results | full";
-                       got = raw_mode;
-                     })))
-    | "/clear" -> no_arg cmd Clear arg
-    | "/theme" -> (
-        match arg with
-        | None -> Ok (Theme None)
-        | Some raw_theme -> (
-            match Theme.preset_of_name raw_theme with
-            | Some preset -> Ok (Theme (Some preset))
-            | None ->
-                Error
-                  (Invalid_argument
-                     {
-                       command = cmd;
-                       expected =
-                         (let names = theme_names ~sep:" | " in
-                          Say.make ~ko:names ~en:names);
-                       got = raw_theme;
-                     })))
-    | "/lang" -> (
-        match arg with
-        | None -> Ok (Lang None)
-        | Some raw_lang -> (
-            match Say.lang_of_code raw_lang with
-            | Some lang -> Ok (Lang (Some lang))
-            | None ->
-                Error
-                  (Invalid_argument
-                     {
-                       command = cmd;
-                       expected = Say.make ~ko:"ko | en" ~en:"ko | en";
-                       got = raw_lang;
-                     })))
-    | "/account" -> no_arg cmd Account arg
-    | "/help" -> no_arg cmd Help arg
-    | "/restart" -> no_arg cmd Restart arg
-    | "/quit" -> no_arg cmd Quit arg
-    | "/attach" -> (
-        match arg with
-        | Some path when not (String.equal (String.trim path) "") ->
-            Ok (Attach (String.trim path))
-        | Some _ | None ->
-            Error
-              (Invalid_argument
-                 {
-                   command = cmd;
-                   expected = Say.make ~ko:"<파일 경로>" ~en:"<file path>";
-                   got = "";
-                 }))
-    | "/detach" -> (
-        match arg with
-        | None -> Ok (Detach `Last)
-        | Some raw -> (
-            let low = String.lowercase_ascii (String.trim raw) in
-            if String.equal low "" || String.equal low "last" then
-              Ok (Detach `Last)
-            else if String.equal low "all" then Ok (Detach `All)
-            else
-              match int_of_string_opt low with
-              | Some n when n >= 1 -> Ok (Detach (`Index n))
-              | Some _ | None ->
-                  Error
-                    (Invalid_argument
-                       {
-                         command = cmd;
-                         expected =
-                           Say.make ~ko:"all | <1부터 시작하는 번호>"
-                             ~en:"all | <1-based index>";
-                         got = raw;
-                       })))
-    | "/paste-image" | "/paste-img" -> no_arg cmd Paste_image arg
-    | "/play" -> Ok (Play arg)
-    | "/stop" -> no_arg cmd Stop arg
-    | "/page" -> (
-        let invalid got =
-          Error
-            (Invalid_argument
-               {
-                 command = cmd;
-                 expected =
-                   Say.make ~ko:"<1 이상의 쪽 번호> [번호|ID|파일명]"
-                     ~en:"<page >= 1> [index|att_id|name]";
-                 got;
-               })
-        in
-        match arg with
-        | None -> invalid ""
-        | Some raw -> (
-            let trimmed = String.trim raw in
-            if String.equal trimmed "" then invalid ""
-            else
-              let len = String.length trimmed in
-              let split_at =
-                let rec scan i =
-                  if i >= len then len
-                  else if
-                    Char.equal trimmed.[i] ' ' || Char.equal trimmed.[i] '\t'
-                  then i
-                  else scan (i + 1)
-                in
-                scan 0
-              in
-              let page_tok = String.sub trimmed 0 split_at in
-              let target =
-                if split_at >= len then None
-                else
-                  let rest =
-                    String.trim (String.sub trimmed split_at (len - split_at))
-                  in
-                  if String.equal rest "" then None else Some rest
-              in
-              match int_of_string_opt page_tok with
-              | Some page
-                when page >= 1 && String.equal (Int.to_string page) page_tok ->
-                  Ok (Page { page; target })
-              | Some _ | None -> invalid raw))
-    | "/music" -> parse_music ~cmd arg
-    | other -> (
-        match unlisted_word_of_command other with
-        | Some Score_word -> parse_score ~cmd arg
-        | None -> Error (Unknown_command other))
+    let command, arg = command_and_argument trimmed in
+    match (grammar_of_word command, arg) with
+    | None, _ -> Error (Unknown_command command)
+    | Some (Argument reader), _ -> read ~command reader arg
+    | Some (Subcommands { alone = Some parsed; _ }), None -> Ok parsed
+    | Some (Subcommands { table; _ }), _ -> read_subcommand ~command table arg
+    | Some (Choice { alone; _ }), None -> Ok alone
+    | Some (Choice { names; find; _ }), Some typed -> (
+        match find (String.lowercase_ascii typed) with
+        | Some parsed -> Ok parsed
+        | None -> read ~command (expected (Say.literal (String.concat " | " names))) arg)
 
 (* UTF-8 Unicode scalar decomposition with ASCII case-folding so multi-byte
    Hangul/CJK syllables never produce byte-prefix false positives. *)
@@ -1813,8 +840,8 @@ let strip_leading_slash s =
    that popup would run /discord-reply instead. Only the first word names the
    command, so the arguments after it do not matter. *)
 let names_unlisted_command text =
-  let command, _ = split_command_and_arg (String.trim text) in
-  Option.is_some (unlisted_word_of_command command)
+  let command, _ = command_and_argument (String.trim text) in
+  String.equal command unlisted_word
 
 let filter ~query ~lang =
   let needle = String.lowercase_ascii (strip_leading_slash query) in
@@ -1871,7 +898,7 @@ type completion_prefix =
 let completion_prefix prefix =
   let text = trim_leading prefix in
   if String.contains text ' ' || String.contains text '\t' then
-    let command, argument = split_command_and_arg text in
+    let command, argument = command_and_argument text in
     Command_argument { command; argument = Option.value ~default:"" argument }
   else Command_word text
 
@@ -1887,53 +914,6 @@ let complete ~prefix =
       |> List.filter (fun spec -> String.starts_with ~prefix:needle spec.name)
       |> List.map (fun spec -> spec.name)
   | Command_argument { command = cmd; argument = arg_prefix } ->
-    match cmd with
-    | "/theme" ->
-        complete_args ~cmd ~arg_prefix
-          (List.map Theme.preset_name Theme.all_presets)
-    | "/lang" -> complete_args ~cmd ~arg_prefix [ "ko"; "en" ]
-    | "/ctl" -> complete_args ~cmd ~arg_prefix keeper_ctl_action_names
-    | "/gate" ->
-        complete_args ~cmd ~arg_prefix
-          [
-            "mode";
-            "external-mode";
-            "del-rule";
-            "approve-always";
-            "retry";
-            "keeper-mode";
-            "ack-uncertain";
-            "restore-late";
-          ]
-    | "/skill" ->
-        complete_args ~cmd ~arg_prefix
-          [ "refresh"; "new"; "read"; "edit"; "delete" ]
-    | "/prompt" ->
-        complete_args ~cmd ~arg_prefix
-          [ "set"; "clear" ]
-    | "/preset" ->
-        complete_args ~cmd ~arg_prefix
-          [ "list"; "show"; "save"; "create"; "restore"; "delete" ]
-    | "/addon" ->
-        complete_args ~cmd ~arg_prefix
-          [
-            "attach";
-            "detach";
-            "observe";
-            "retain";
-            "act";
-            "evidence";
-            "decl-read";
-            "decl-new";
-            "slice";
-            "asks";
-            "answer";
-            "operator";
-            "status";
-          ]
-    | "/browser" ->
-        complete_args ~cmd ~arg_prefix
-          [ "scene"; "screenshot"; "interact"; "command" ]
-    | "/tools" ->
-        complete_args ~cmd ~arg_prefix [ "compact"; "results"; "full" ]
-    | _ -> []
+      command_of_word cmd
+      |> Option.fold ~none:[] ~some:(fun id -> words (grammar id))
+      |> complete_args ~cmd ~arg_prefix

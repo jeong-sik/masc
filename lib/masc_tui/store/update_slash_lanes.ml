@@ -275,160 +275,75 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
               m
           , [] ))
 
+(* The client chosen on screen, the tab, and the address the tab showed when it
+   was last read. *)
+let browser_tab (m : Model.t) tab_id =
+  match (Runtime_browser_store.selected_browser_client m.runtime, tab_id) with
+  | None, _ -> None
+  | Some { client_id; _ }, Some tab_id ->
+      let url_in (listed : Wire_browser_lane.browser_tabs_response) =
+        List.find_opt
+          (fun (tab : Wire_browser_lane.browser_tab_row) -> Int.equal tab.id tab_id)
+          listed.tabs
+        |> Option.map (fun (tab : Wire_browser_lane.browser_tab_row) -> tab.url)
+      in
+      let listed = Runtime_browser_store.browser_tabs_for ~client_id m.runtime in
+      Some (client_id, tab_id, Option.bind (Observed.to_option listed) url_in)
+  | Some { client_id; _ }, None ->
+      Runtime_browser_store.selected_browser_tab m.runtime
+      |> Option.map (fun (tab : Wire_browser_lane.browser_tab_row) ->
+             (client_id, tab.id, Some tab.url))
+
 let browser ~now (m : Model.t) (act : Slash.browser_action) =
-  let resolve_client_and_tab ~client_opt ~tab_opt =
-    let cid =
-      match client_opt with
-      | Some c -> Some c
-      | None ->
-          Option.map
-            (fun (cl : Wire_browser_lane.browser_client_row) -> cl.client_id)
-            (Runtime_browser_store.selected_browser_client m.runtime)
-    in
-    let tid, url_opt =
-      match tab_opt with
-      | Some t ->
-          let found_url =
-            match cid with
-            | None -> None
-            | Some c -> (
-                match
-                  Observed.to_option
-                    (Runtime_browser_store.browser_tabs_for ~client_id:c m.runtime)
-                with
-                | Some resp -> (
-                    match
-                      List.find_opt
-                        (fun (tb : Wire_browser_lane.browser_tab_row) ->
-                          Int.equal tb.id t)
-                        resp.tabs
-                    with
-                    | Some tb -> Some tb.url
-                    | None -> None)
-                | None -> None)
-          in
-          (Some t, found_url)
-      | None -> (
-          match Runtime_browser_store.selected_browser_tab m.runtime with
-          | Some tb -> (Some tb.id, Some tb.url)
-          | None -> (None, None))
-    in
-    (cid, tid, url_opt)
+  let on_tab tab_id run =
+    match browser_tab m tab_id with
+    | Some tab -> run tab
+    | None ->
+        ( Model.with_toast ~now ~level:Model.Toast_warning
+            (Say.make
+               ~ko:"브라우저 클라이언트와 탭을 먼저 선택하세요 (런타임 > Add-on · 브라우저)"
+               ~en:"Select a browser client and tab first (Runtime > Add-ons & Browser)")
+            m
+        , [] )
+  in
+  let post ~ko ~en req =
+    ( Model.with_toast ~now ~level:Model.Toast_info (Say.make ~ko ~en) m
+    , [ Cmd.Http_post { epoch = m.epoch; req } ] )
   in
   match act with
-  | Slash.Browser_scene { client_id; tab_id; view } -> (
-      match resolve_client_and_tab ~client_opt:client_id ~tab_opt:tab_id with
-      | Some cid, Some tid, _ ->
-          ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make
-                 ~ko:(Printf.sprintf "브라우저 장면 조회 중 (#%d)…" tid)
-                 ~en:(Printf.sprintf "Fetching browser scene (#%d)…" tid))
-              m
-          , [
-              Cmd.Http_post
-                {
-                  epoch = m.epoch;
-                  req =
-                    Cmd.Post_browser_scene
-                      { client_id = cid; tab_id = tid; view };
-                };
-            ] )
-      | _ ->
-          ( Model.with_toast ~now ~level:Model.Toast_warning
-              (Say.make
-                 ~ko:"브라우저 클라이언트와 탭을 먼저 선택하세요 (런타임 > Add-on · 브라우저)"
-                 ~en:"Select a browser client and tab first (Runtime > Add-ons & Browser)")
-              m
-          , [] ))
-  | Slash.Browser_screenshot { client_id; tab_id } -> (
-      match resolve_client_and_tab ~client_opt:client_id ~tab_opt:tab_id with
-      | Some cid, Some tid, _ ->
-          ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make
-                 ~ko:(Printf.sprintf "브라우저 스크린샷 캡처 중 (#%d)…" tid)
-                 ~en:(Printf.sprintf "Capturing browser screenshot (#%d)…" tid))
-              m
-          , [
-              Cmd.Http_post
-                {
-                  epoch = m.epoch;
-                  req =
-                    Cmd.Post_browser_screenshot
-                      { client_id = cid; tab_id = tid };
-                };
-            ] )
-      | _ ->
-          ( Model.with_toast ~now ~level:Model.Toast_warning
-              (Say.make
-                 ~ko:"브라우저 클라이언트와 탭을 먼저 선택하세요"
-                 ~en:"Select a browser client and tab first")
-              m
-          , [] ))
-  | Slash.Browser_interact { client_id; tab_id; action = None; _ } -> (
-      match resolve_client_and_tab ~client_opt:client_id ~tab_opt:tab_id with
-      | Some cid, Some tid, expected_url ->
+  | Browser_scene { tab_id; view } ->
+      on_tab tab_id (fun (client_id, tab_id, _) ->
+          post
+            ~ko:(Printf.sprintf "브라우저 장면 조회 중 (#%d)…" tab_id)
+            ~en:(Printf.sprintf "Fetching browser scene (#%d)…" tab_id)
+            (Post_browser_scene { client_id; tab_id; view }))
+  | Browser_screenshot { tab_id } ->
+      on_tab tab_id (fun (client_id, tab_id, _) ->
+          post
+            ~ko:(Printf.sprintf "브라우저 스크린샷 캡처 중 (#%d)…" tab_id)
+            ~en:(Printf.sprintf "Capturing browser screenshot (#%d)…" tab_id)
+            (Post_browser_screenshot { client_id; tab_id }))
+  | Browser_interact { tab_id; action = None; _ } ->
+      on_tab tab_id (fun (client_id, tab_id, expected_url) ->
           Nav_forms.open_inline_modal m
-            (Nav.Browser_interact_form
-               { client_id = cid; tab_id = tid; expected_url })
-      | _ ->
-          ( Model.with_toast ~now ~level:Model.Toast_warning
-              (Say.make
-                 ~ko:"브라우저 클라이언트와 탭을 먼저 선택하세요"
-                 ~en:"Select a browser client and tab first")
-              m
-          , [] ))
-  | Slash.Browser_interact
-      { client_id; tab_id; action = Some action; selector; text } -> (
-      match resolve_client_and_tab ~client_opt:client_id ~tab_opt:tab_id with
-      | Some cid, Some tid, expected_url ->
-          let y =
-            if String.equal action "scroll" then
-              Option.bind selector int_of_string_opt
-            else None
+            (Nav.Browser_interact_form { client_id; tab_id; expected_url }))
+  | Browser_interact { tab_id; action = Some action; selector; text } ->
+      on_tab tab_id (fun (client_id, tab_id, expected_url) ->
+          (* What follows [scroll] is a distance, not a selector. *)
+          let selector, y =
+            if String.equal action "scroll" then (None, Option.bind selector int_of_string_opt)
+            else (selector, None)
           in
-          let sel =
-            if String.equal action "scroll" then None else selector
-          in
-          ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make
-                 ~ko:(Printf.sprintf "브라우저 인터랙션 실행 중 (%s · #%d)…" action tid)
-                 ~en:(Printf.sprintf "Running browser interact (%s · #%d)…" action tid))
-              m
-          , [
-              Cmd.Http_post
-                {
-                  epoch = m.epoch;
-                  req =
-                    Cmd.Post_browser_interact
-                      {
-                        client_id = cid;
-                        tab_id = tid;
-                        expected_url;
-                        action;
-                        selector = sel;
-                        text;
-                        x = None;
-                        y;
-                      };
-                };
-            ] )
-      | _ ->
-          ( Model.with_toast ~now ~level:Model.Toast_warning
-              (Say.make
-                 ~ko:"브라우저 클라이언트와 탭을 먼저 선택하세요"
-                 ~en:"Select a browser client and tab first")
-              m
-          , [] ))
-  | Slash.Browser_command raw -> (
+          post
+            ~ko:(Printf.sprintf "브라우저 인터랙션 실행 중 (%s · #%d)…" action tab_id)
+            ~en:(Printf.sprintf "Running browser interact (%s · #%d)…" action tab_id)
+            (Post_browser_interact
+               { client_id; tab_id; expected_url; action; selector; text; x = None; y }))
+  | Browser_command raw -> (
       match Yojson.Safe.from_string raw with
       | `Assoc _ as arguments ->
-          ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make ~ko:"브라우저 명령 전송 중…" ~en:"Sending browser command…")
-              m
-          , [
-              Cmd.Http_post
-                { epoch = m.epoch; req = Cmd.Post_browser_command { arguments } };
-            ] )
+          post ~ko:"브라우저 명령 전송 중…" ~en:"Sending browser command…"
+            (Post_browser_command { arguments })
       | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _
       | `List _ ->
           ( Model.with_toast ~now ~level:Model.Toast_error

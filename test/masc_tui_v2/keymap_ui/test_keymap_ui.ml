@@ -389,15 +389,14 @@ let test_slash_37_commands () =
       ( "/browser scene 7 regions",
         Slash.Browser
           (Slash.Browser_scene
-             { client_id = None; tab_id = Some 7; view = `Regions }) );
+             { tab_id = Some 7; view = `Regions }) );
       ( "/browser screenshot 7",
         Slash.Browser
-          (Slash.Browser_screenshot { client_id = None; tab_id = Some 7 }) );
+          (Slash.Browser_screenshot { tab_id = Some 7 }) );
       ( "/browser interact click #go",
         Slash.Browser
           (Slash.Browser_interact
              {
-               client_id = None;
                tab_id = None;
                action = Some "click";
                selector = Some "#go";
@@ -457,7 +456,7 @@ let test_slash_37_commands () =
       | Ok actual ->
           Alcotest.(check bool)
             ("parse " ^ input) true
-            (Slash.equal_parsed expected actual)
+            (expected = actual)
       | Error _ -> Alcotest.fail ("expected Ok for " ^ input))
     cases;
   (* Strict errors: unknown command, invalid enum, missing /btw question *)
@@ -526,7 +525,7 @@ let test_slash_37_commands () =
       match Slash.parse input with
       | Ok actual ->
           Alcotest.(check bool) ("parse " ^ input) true
-            (Slash.equal_parsed (Slash.Theme (Some preset)) actual)
+            (Slash.Theme (Some preset) = actual)
       | Error _ -> Alcotest.fail ("expected Ok for " ^ input))
     Theme.all_presets
 

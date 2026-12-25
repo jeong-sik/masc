@@ -34,17 +34,6 @@ let is_local_operator_session ~state (caller : Auth_gate.authenticated) =
     false
 ;;
 
-let effective_tool_role (caller : Auth_gate.authenticated) =
-  match caller.Auth_gate.role, caller.Auth_gate.pat_binding with
-  | Masc_domain.Admin, Authz_types.Pat_binding.Not_pat -> Masc_domain.Admin
-  | Masc_domain.Admin, Authz_types.Pat_binding.Pat (_ : Authz_types.Pat_scope.t) ->
-    Masc_domain.Worker
-  | Masc_domain.Worker, (Authz_types.Pat_binding.Not_pat | Authz_types.Pat_binding.Pat _) ->
-    Masc_domain.Worker
-  | Masc_domain.Player, (Authz_types.Pat_binding.Not_pat | Authz_types.Pat_binding.Pat _) ->
-    Masc_domain.Player
-;;
-
 let actor_of_principal = Auth_gate.actor_of_principal
 
 let owned_keeper_names ~state (caller : Auth_gate.authenticated) =

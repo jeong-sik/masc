@@ -922,7 +922,7 @@ let test_stdio_task_outlives_its_request_but_not_the_server () =
     let cancelled, set_cancelled = Eio.Promise.create () in
     let released, set_released = Eio.Promise.create () in
     let handle_call_tool_eio ~sw:_ ~clock:_ ~profile:_ ~protocol:_ ?mcp_session_id:_
-          ~bearer:_ ?keeper_caller:_ _state id _request =
+          ~bearer:_ _state id _request =
       Eio.Promise.resolve set_entered ();
       (try Eio.Promise.await released
        with Eio.Cancel.Cancelled _ as exn -> Eio.Promise.resolve set_cancelled (); raise exn);
@@ -930,7 +930,7 @@ let test_stdio_task_outlives_its_request_but_not_the_server () =
     in
     let handle_request ~clock ~sw ~task_sw ~mcp_session_id state request =
       Masc.Mcp_server_eio_protocol.handle_request ~handle_call_tool_eio
-        ~handle_read_resource_eio:(fun ?caller:_ ?keeper_caller:_ _ _ _ -> `Assoc [])
+        ~handle_read_resource_eio:(fun ~sender:_ _ _ _ -> `Assoc [])
         ~sender:Masc_test_deps.operator_principal ~clock ~sw ~task_sw ?mcp_session_id state
         request
     in
@@ -3302,7 +3302,7 @@ let tool_names_from_list_response response =
    other caller has no Lane authority. *)
 let test_lane_access_follows_the_admitted_credential () =
   let caller ?keeper principal =
-    { Masc.Mcp_server_eio_caller_identity.agent_name = principal.Auth.agent_name
+    { Masc.Mcp_server_eio_caller_identity.agent_name = principal.Masc.Request_principal.agent_name
     ; agent_name_is_ephemeral = false
     ; bearer = principal
     ; has_explicit_agent_name = true
@@ -4345,15 +4345,6 @@ let test_handle_request_keeper_memory_access_and_readership () =
        with
        | Ok () -> ()
        | Error err -> Alcotest.fail ("snapshot write failed: " ^ err));
-      (* 1. Default omitted caller on handle_read_resource_eio fails closed (-32001). *)
-      let read_direct ?caller id_num uri =
-        Resource.handle_read_resource_eio ?caller state (`Int id_num)
-          (Some (`Assoc [ ("uri", `String uri) ]))
-      in
-      Alcotest.(check int) "default caller refused on keeper/memory" (-32001)
-        (error_code_exn (read_direct 1 "masc://keepers/alpha/memory"));
-      Alcotest.(check int) "default caller refused on keeper/memory/health" (-32001)
-        (error_code_exn (read_direct 2 "masc://keepers/alpha/memory/health"));
       let read_via_protocol ~sender uri =
         let req =
           Yojson.Safe.to_string
@@ -4366,7 +4357,7 @@ let test_handle_request_keeper_memory_access_and_readership () =
         in
         Mcp_eio.handle_request ~sender ~clock ~sw state (Mcp_request_body.parse req)
       in
-      (* 2. Under D7 (RFC keeper-events-reach-their-readers), an Admin session
+      (* 1. Under D7 (RFC keeper-events-reach-their-readers), an Admin session
             reads an Operator Keeper's memory and still reads board deliveries
             as the target keeper (N2-B1 / #54377), withholding beta's 2
             Direct-derived facts. A Worker principal gets Insufficient_scope
@@ -4410,12 +4401,12 @@ let test_handle_request_keeper_memory_access_and_readership () =
       in
       Alcotest.(check int) "worker named alpha also gets Insufficient_scope (-32007) under D7" (-32007)
         (error_code_exn alpha_resp);
-      (* 3. Uncanonical Keeper names (uppercase, leading/trailing whitespace) return Invalid_params (-32602). *)
+      (* 2. Uncanonical Keeper names (uppercase, leading/trailing whitespace) return Invalid_params (-32602). *)
       Alcotest.(check int) "uppercase keeper name returns Invalid_params (-32602)" (-32602)
         (error_code_exn (read_via_protocol ~sender:admin "masc://keepers/Alpha/memory"));
       Alcotest.(check int) "padded keeper name returns Invalid_params (-32602)" (-32602)
         (error_code_exn (read_via_protocol ~sender:admin "masc://keepers/%20alpha/memory"));
-      (* 4. For_testing delta scrub: removed/invalidated withhold unreadable Board and ungrounded Derived. *)
+      (* 3. For_testing delta scrub: removed/invalidated withhold unreadable Board and ungrounded Derived. *)
       let dirty_snap : Memory_current.t =
         { snap with
           change =
@@ -4439,7 +4430,7 @@ let test_handle_request_keeper_memory_access_and_readership () =
         (List.length filtered_dirty.change.removed);
       Alcotest.(check int) "invalidated drops withheld direct and derived" 0
         (List.length filtered_dirty.change.invalidated);
-      (* 5. Memory health denies workers (-32007, including a worker named alpha
+      (* 4. Memory health denies workers (-32007, including a worker named alpha
             under D7), allows admin, and returns closed G16 tokens/counts without
             free-text detail/rejection/rejected_path. *)
       let beta_health_resp =
@@ -4471,7 +4462,7 @@ let test_handle_request_keeper_memory_access_and_readership () =
         (String_util.contains_substring health_text "\"rejection\"");
       Alcotest.(check bool) "admin: no rejected_path field on health" false
         (String_util.contains_substring health_text "\"rejected_path\"");
-      (* 6. Undecodable/unreadable errors on keeper/memory scrub free-text host paths/parser details. *)
+      (* 5. Undecodable/unreadable errors on keeper/memory scrub free-text host paths/parser details. *)
       let ordinary_path = Memory_current.path_for_keepers_dir ~keepers_dir ~keeper_id:"alpha" in
       Fs_compat.save_file ordinary_path "{bad /secret/host/path/sentinel";
       let bad_mem_resp =
@@ -4819,7 +4810,7 @@ let test_posted_message_resources () =
   let second = post () in
   let last = send Workspace_broadcast.System_record in
   let read uri =
-    Resource.handle_read_resource_eio ~caller:Resource.Operator_admin state (`Int 1)
+    Resource.handle_read_resource_eio ~sender:Masc_test_deps.operator_principal state (`Int 1)
       (Some (`Assoc [ "uri", `String uri ]))
     |> Yojson.Safe.Util.(fun response ->
          response |> member "result" |> member "contents" |> to_list |> List.hd
@@ -4960,8 +4951,8 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   ignore
     (WM_store.commit_digest ~base_path ~now:14.0 ~actor:"world_curator" () |> Result.get_ok);
 
-  let read_direct ?caller id_num uri =
-    Resource.handle_read_resource_eio ?caller state (`Int id_num)
+  let read_direct ~sender id_num uri =
+    Resource.handle_read_resource_eio ~sender state (`Int id_num)
       (Some (`Assoc [ ("uri", `String uri) ]))
   in
   let error_code_of resp =
@@ -4972,54 +4963,30 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
       resp |> member "result" |> member "contents" |> to_list |> List.hd |> member "text" |> to_string)
   in
 
-  (* 1. Anonymous_reader (and omitted ?caller) fail closed with -32001 on ALL World_memory_* URIs. *)
-  List.iteri
-    (fun i uri ->
-       Alcotest.(check int) ("omitted caller refused on " ^ uri) (-32001)
-         (error_code_of (read_direct (100 + i) uri));
-       Alcotest.(check int) ("explicit Anonymous_reader refused on " ^ uri) (-32001)
-         (error_code_of (read_direct ~caller:Resource.Anonymous_reader (200 + i) uri)))
-    [ "masc://world-memory/claims"
-    ; "masc://world-memory/digest"
-    ; "masc://world-memory/index"
-    ; "masc://world-memory/facts/" ^ shared_id
-    ; "masc://world-memory/log"
-    ];
-
-  (* 2. Non-admin Authenticated_reader ("keeper-beta"):
+  (* 1. A caller who is not an Admin ("keeper-beta"):
         - blocked (-32007) on world-memory/log and keeper:keeper-alpha fact
         - sees shared claims with cross-Keeper source_fact_ids scrubbed to [] *)
-  let beta_caller =
-    Resource.Authenticated_reader
-      { agent_name = "keeper-beta"
-      ; board_reader = Masc_board_handlers.Board_access.named "keeper-beta"
-      }
-  in
+  let beta_caller = Masc_test_deps.gate_principal "keeper-beta" in
   Alcotest.(check int) "non-admin blocked on world-memory/log (-32007)" (-32007)
-    (error_code_of (read_direct ~caller:beta_caller 301 "masc://world-memory/log"));
+    (error_code_of (read_direct ~sender:beta_caller 301 "masc://world-memory/log"));
   Alcotest.(check int) "non-admin blocked on sibling private fact scope (-32007)" (-32007)
-    (error_code_of (read_direct ~caller:beta_caller 302 ("masc://world-memory/facts/" ^ private_id)));
+    (error_code_of (read_direct ~sender:beta_caller 302 ("masc://world-memory/facts/" ^ private_id)));
   Alcotest.(check int) "non-admin blocked on mixed-case Keeper: scope (-32007)" (-32007)
     (error_code_of
-       (read_direct ~caller:beta_caller 306 ("masc://world-memory/facts/" ^ mixed_case_private_id)));
+       (read_direct ~sender:beta_caller 306 ("masc://world-memory/facts/" ^ mixed_case_private_id)));
   Alcotest.(check int) "non-admin blocked on uppercase PRIVATE: scope (-32007)" (-32007)
     (error_code_of
-       (read_direct ~caller:beta_caller 307 ("masc://world-memory/facts/" ^ upper_private_id)));
-  let alpha_caller =
-    Resource.Authenticated_reader
-      { agent_name = "keeper-alpha"
-      ; board_reader = Masc_board_handlers.Board_access.named "keeper-alpha"
-      }
-  in
+       (read_direct ~sender:beta_caller 307 ("masc://world-memory/facts/" ^ upper_private_id)));
+  let alpha_caller = Masc_test_deps.gate_principal "keeper-alpha" in
   let alpha_mixed =
     Yojson.Safe.from_string
       (text_of
-         (read_direct ~caller:alpha_caller 308 ("masc://world-memory/facts/" ^ mixed_case_private_id)))
+         (read_direct ~sender:alpha_caller 308 ("masc://world-memory/facts/" ^ mixed_case_private_id)))
   in
   Alcotest.(check string) "owning keeper reads own mixed-case Keeper: fact" mixed_case_private_id
     Yojson.Safe.Util.(alpha_mixed |> member "fact" |> member "fact_id" |> to_string);
   let beta_claims =
-    Yojson.Safe.from_string (text_of (read_direct ~caller:beta_caller 303 "masc://world-memory/claims"))
+    Yojson.Safe.from_string (text_of (read_direct ~sender:beta_caller 303 "masc://world-memory/claims"))
   in
   let beta_claim_list = Yojson.Safe.Util.(beta_claims |> member "claims" |> to_list) in
   List.iter
@@ -5038,7 +5005,7 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   Alcotest.(check bool) "private keeper:keeper-alpha claim absent from claims briefing" false
     (String_util.contains_substring beta_briefing_text private_claim);
   let beta_digest =
-    Yojson.Safe.from_string (text_of (read_direct ~caller:beta_caller 305 "masc://world-memory/digest"))
+    Yojson.Safe.from_string (text_of (read_direct ~sender:beta_caller 305 "masc://world-memory/digest"))
   in
   let beta_digest_rendered =
     Yojson.Safe.Util.(beta_digest |> member "digest" |> member "rendered" |> to_string)
@@ -5047,7 +5014,7 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
     (String_util.contains_substring beta_digest_rendered private_claim);
   let beta_shared_fact =
     Yojson.Safe.from_string
-      (text_of (read_direct ~caller:beta_caller 304 ("masc://world-memory/facts/" ^ shared_id)))
+      (text_of (read_direct ~sender:beta_caller 304 ("masc://world-memory/facts/" ^ shared_id)))
   in
   let beta_source_ids =
     Yojson.Safe.Util.(
@@ -5082,7 +5049,7 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
      |> Result.get_ok);
   let joint_proposals =
     Yojson.Safe.from_string
-      (text_of (read_direct ~caller:alpha_caller 309 ("masc://world-memory/facts/" ^ joint_id)))
+      (text_of (read_direct ~sender:alpha_caller 309 ("masc://world-memory/facts/" ^ joint_id)))
     |> Yojson.Safe.Util.(fun json -> json |> member "fact" |> member "provenance" |> member "proposals" |> to_list)
     |> List.map (fun proposal ->
       Yojson.Safe.Util.(
@@ -5094,17 +5061,17 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
     [ "keeper-alpha", [ "sha256:alpha-joint" ]; "keeper-beta", [] ]
     joint_proposals;
 
-  (* 3. Operator_admin sees world-memory/log and full provenance, while Superseded facts
+  (* 2. An Admin sees world-memory/log and full provenance, while Superseded facts
         remain filtered out by default (-32602). *)
   let admin_log =
     Yojson.Safe.from_string
-      (text_of (read_direct ~caller:Resource.Operator_admin 401 "masc://world-memory/log"))
+      (text_of (read_direct ~sender:Masc_test_deps.operator_principal 401 "masc://world-memory/log"))
   in
   Alcotest.(check bool) "admin reads world-memory/log" true
     (Yojson.Safe.Util.(admin_log |> member "last_committed_seq" |> to_int) >= 1);
   let admin_shared =
     Yojson.Safe.from_string
-      (text_of (read_direct ~caller:Resource.Operator_admin 402 ("masc://world-memory/facts/" ^ shared_id)))
+      (text_of (read_direct ~sender:Masc_test_deps.operator_principal 402 ("masc://world-memory/facts/" ^ shared_id)))
   in
   Alcotest.(check int) "admin retains full source_fact_ids" 1
     (List.length
@@ -5112,9 +5079,9 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
          admin_shared |> member "fact" |> member "provenance" |> member "source_fact_ids" |> to_list));
   Alcotest.(check int) "Superseded fact filtered out by default (-32602)" (-32602)
     (error_code_of
-       (read_direct ~caller:Resource.Operator_admin 403 ("masc://world-memory/facts/" ^ obsolete_id)));
+       (read_direct ~sender:Masc_test_deps.operator_principal 403 ("masc://world-memory/facts/" ^ obsolete_id)));
 
-  (* 4. ?limit=1000000000 clamped to <= 500 on Messages_* and Events_*, and corrupt/unreadable
+  (* 3. ?limit=1000000000 clamped to <= 500 on Messages_* and Events_*, and corrupt/unreadable
         message files are skipped without raising (honoring .mli Never raises). *)
   let msgs_dir = Masc.Workspace.messages_dir config in
   Fs_compat.mkdir_p msgs_dir;
@@ -5143,7 +5110,7 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   Fs_compat.save_file (Filename.concat msgs_dir "999999_corrupt.json") "{broken-json";
   Unix.mkdir (Filename.concat msgs_dir "999998_dir.json") 0o755;
   let msgs_resp =
-    read_direct ~caller:Resource.Operator_admin 501 "masc://messages.json?limit=1000000000"
+    read_direct ~sender:Masc_test_deps.operator_principal 501 "masc://messages.json?limit=1000000000"
   in
   let msgs_json = Yojson.Safe.from_string (text_of msgs_resp) |> Yojson.Safe.Util.to_list in
   Alcotest.(check int) "messages.json clamps ?limit=1000000000 to 500 and survives corrupt files"
@@ -5155,7 +5122,7 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   in
   Fs_compat.save_file (Filename.concat events_dir "events.jsonl") event_lines;
   let events_resp =
-    read_direct ~caller:Resource.Operator_admin 502 "masc://events.json?limit=1000000000"
+    read_direct ~sender:Masc_test_deps.operator_principal 502 "masc://events.json?limit=1000000000"
   in
   let events_json = Yojson.Safe.from_string (text_of events_resp) |> Yojson.Safe.Util.to_list in
   Alcotest.(check bool) "events.json clamps ?limit=1000000000 to <= 500" true

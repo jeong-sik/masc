@@ -6,7 +6,6 @@
     {!Types}.  Adds:
 
     - {!agent_role} (Worker / Admin / Player) + serialisers.
-    - {!agent_credential} record.
     - {!auth_config} record + JSON round-trip + default value.
     - {!permission} variant + role->permissions table.
     - Rate-limit role multipliers ({!multiplier_for_role},
@@ -55,19 +54,6 @@ val agent_role_to_string : agent_role -> string
 
 val all_agent_roles : agent_role list
 (** Every role, in declaration order. *)
-
-(** {1 Agent credential} *)
-
-type agent_credential = {
-  id : Ids.Credential_id.t option;  [@default None]
-  agent_id : Ids.Agent_id.t option;  [@default None]
-  agent_name : string;
-  token : string;  (** The id of the binding the gate admitted. *)
-  role : agent_role;
-  created_at : string;  (** ISO 8601 timestamp. *)
-  expires_at : string option;  [@default None]
-}
-(** The credential [Auth_gate] names for an admitted caller. *)
 
 (** {1 Auth configuration} *)
 

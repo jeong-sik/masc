@@ -572,7 +572,7 @@ type request_credential_standing =
 let request_credential_standing () =
   match Server_auth_context.current () with
   | Some { Server_auth_context.caller; _ } ->
-    (match Server_auth_context.effective_tool_role caller with
+    (match Auth_gate.tool_role caller with
      | Masc_domain.Admin -> Operator_credential
      | Masc_domain.Worker -> Agent_credential
      | Masc_domain.Player -> Player_credential)

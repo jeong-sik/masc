@@ -48,7 +48,7 @@ type t = {
   agent_name_is_ephemeral : bool;
       (** Ephemerality of [agent_name] from the carried origin, for the
           resolved-name cache (no substring re-probe on read). *)
-  bearer : Auth.request_principal;
+  bearer : Request_principal.t;
       (** The caller [Auth_gate] admitted
           (RFC a-request-reads-its-bearer-once-at-the-door, D5). *)
   has_explicit_agent_name : bool;
@@ -85,7 +85,7 @@ val resolve :
   arguments:Yojson.Safe.t ->
   identity:Client_identity.t ->
   cached_resolved_agent:(string * bool) option ->
-  bearer:Auth.request_principal ->
+  bearer:Request_principal.t ->
   direct_call_authority:direct_call_authority ->
   workspace_initialized:(unit -> bool) ->
   log_mcp_exn:(label:string -> exn -> unit) ->

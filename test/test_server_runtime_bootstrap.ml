@@ -3703,7 +3703,7 @@ let test_mcp_transport_requires_explicit_readiness () =
               ~base_path:rbac.Masc_test_rbac_fixture.base_path);
        let deps =
          Server_routes_http_common.mcp_transport_http_deps
-           ~admitted:Masc_test_deps.operator_principal ()
+           ~caller:(Masc_test_deps.operator_caller ()) ()
        in
        Alcotest.(check bool)
          "state publication alone does not admit MCP"

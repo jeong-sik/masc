@@ -1864,7 +1864,7 @@ let test_a_large_batch_leaves_a_reading_observer_connected () =
   let queue =
     match
       Sse.register ~kind:Sse.Observer ~may_read:(fun _ -> true) ~on_disconnect:ignore
-        ~credential:(Masc_test_deps.sse_credential "large-batch-observer") session_id
+        ~principal:(Masc_test_deps.gate_principal "large-batch-observer") session_id
         ~last_event_id:0
     with
     | Ok (_, queue) -> queue

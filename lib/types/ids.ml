@@ -89,9 +89,3 @@ module Keeper_id = struct
     let input = Printf.sprintf "masc-keeper:%s:%s" name path in
     Uuidm.v5 Uuidm.ns_dns input |> Uuidm.to_string |> of_string
 end
-
-(** Credential identifier - random UUIDv4 *)
-module Credential_id = struct
-  include String_id (struct let kind = "Credential_id" end)
-  let generate () = new_uuid_v4 () |> of_string
-end

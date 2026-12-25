@@ -1762,7 +1762,7 @@ let seat_response ~config ~name =
      | Some { Server_auth_context.caller; _ } ->
        (* As [POST /api/v1/dos/press] admits the same credential. *)
        let standing : Machine_pad_laws.standing =
-         match Server_auth_context.effective_tool_role caller with
+         match Auth_gate.tool_role caller with
          | Masc_domain.Admin | Masc_domain.Player -> Checked_seat
          | Masc_domain.Worker -> Named_only in
        let game, saves_name = match observation with
@@ -1834,7 +1834,7 @@ let add_routes router =
                  session_response
                    ~config:(Mcp_server.workspace_config state)
                    ~name
-                   ~role:(Server_auth_context.effective_tool_role caller)
+                   ~role:(Auth_gate.tool_role caller)
                    body
                | None -> bearer_required ()
              in

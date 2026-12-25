@@ -102,9 +102,9 @@ val buffer_ttl_seconds : float
 (** {1 Registration} *)
 
 (** Failure modes for SSE registration.  Transport callers translate these
-    into typed HTTP responses and close the connection cleanly. The credential
-    itself is the one the gate admitted; registration checks only the session
-    it names. *)
+    into typed HTTP responses and close the connection cleanly. The gate
+    admitted the caller already; registration checks only the session it
+    names. *)
 type registration_error =
   | Unknown_session of { session_id : string }
   | Session_expired of { session_id : string }
@@ -119,16 +119,16 @@ val fresh_client_id : unit -> int
 (** Reserve a process-global connection generation. Dedicated SSE adapters
     share this allocator with registered MCP observers so presence replacement
     and disconnect compare generations from the same sequence. Reserving an
-    id alone neither registers a client nor admits a credential. *)
+    id alone neither registers a client nor admits a caller. *)
 
 val register :
   ?kind:session_kind -> on_disconnect:(removal -> unit) -> ?observer_instance_id:string ->
   may_read:(About.t -> bool) ->
-  credential:Masc_domain.agent_credential -> string -> last_event_id:int ->
+  principal:Request_principal.t -> string -> last_event_id:int ->
   (int * delivery_stream, registration_error) result
-(** [register ~credential session_id ~last_event_id] checks that the MCP
-    session exists, has not expired and belongs to [credential] before
-    admitting the client. [credential] is the one the gate admitted.
+(** [register ~principal session_id ~last_event_id] checks that the MCP
+    session exists, has not expired and belongs to [principal] before
+    admitting the client.
 
     [may_read] is the session's reader function ({!delivery_stream}). The
     session still receives every delivery its target reaches; it reads a
@@ -156,7 +156,7 @@ val register :
 val register_with_client :
   ?kind:session_kind -> on_disconnect:(removal -> unit) -> ?observer_instance_id:string ->
   may_read:(About.t -> bool) ->
-  credential:Masc_domain.agent_credential -> string -> last_event_id:int ->
+  principal:Request_principal.t -> string -> last_event_id:int ->
   (client * client option, registration_error) result
 (** As {!register}, but returns the exact committed client and the replaced
     same-session client. An older registration cannot replace a newer
@@ -169,17 +169,16 @@ type 'admission_error standalone_observer_error =
 val register_standalone_observer_with_client :
   on_disconnect:(removal -> unit) -> observer_instance_id:string ->
   may_read:(About.t -> bool) ->
-  admit:(Masc_domain.agent_credential -> (unit, 'admission_error) result) ->
-  credential:Masc_domain.agent_credential -> string -> last_event_id:int ->
+  admit:(Request_principal.t -> (unit, 'admission_error) result) ->
+  principal:Request_principal.t -> string -> last_event_id:int ->
   (client * client option, 'admission_error standalone_observer_error) result
 (** Register a read-only Observer on a fresh server-generated connection id.
     The transport must authenticate and admit the workspace before calling
     this entrypoint, and must not pass a client-supplied session id. Role,
     workspace scope and client lifetime are the same as
     {!register_with_client}; no initialized MCP session is required or created.
-    [admit] receives the credential once, before any client is published. A
-    refusal creates no client, queue or cap eviction. On success that same
-    credential is used for publication.
+    [admit] receives the caller once, before any client is published. A
+    refusal creates no client, queue or cap eviction.
     Client-supplied ids and agent streams use {!register_with_client} or
     {!register_session_with_client}, which retain the existing session, expiry
     and owner checks. *)
@@ -187,10 +186,10 @@ val register_standalone_observer_with_client :
 val register_session_with_client :
   ?kind:session_kind -> on_disconnect:(removal -> unit) -> ?observer_instance_id:string ->
   may_read:(About.t -> bool) ->
-  admit:(Masc_domain.agent_credential -> (unit, 'admission_error) result) ->
-  credential:Masc_domain.agent_credential -> string -> last_event_id:int ->
+  admit:(Request_principal.t -> (unit, 'admission_error) result) ->
+  principal:Request_principal.t -> string -> last_event_id:int ->
   (client * client option, 'admission_error standalone_observer_error) result
-(** As {!register_with_client}, but invokes [admit credential] only after
+(** As {!register_with_client}, but invokes [admit principal] only after
     verifying an existing, non-expired, owner-matching session, preventing unauthenticated or unknown session ids from consuming
     reconnect cooldown state. *)
 

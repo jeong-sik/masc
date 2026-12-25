@@ -87,7 +87,7 @@ related: ["a-persons-keeper-runs-on-the-engine"]
    - GET 은 같은 출처이거나 Origin 이 없으면 쿠키가 통한다(`lib/auth/authz_browser_request.ml:151`).
    - PAT 는 범위에 읽기 권한이 있어야 한다(`lib/auth_gate.ml:260`).
    - 쿼리의 `token` 은 받지 않는다. `token` 이 없으면 `sse_kind=observer` 만으로는 쿼리 자격이 아니다(`lib/server/server_auth.ml:82`, `:126`).
-5. 통과하면 `principal_of_auth_gate_caller`(`lib/server/server_routes_http_common.ml:65`)가 허브 신원을 만든다.
+5. 통과하면 `Request_principal.of_caller`(`lib/request_principal.ml`)가 그 호출자로 허브 신원을 만든다.
 6. 허브는 검증된 자격을 그대로 받는다(`lib/sse.ml:496`). 역할은 다시 보지 않고 연결 속도 제한만 본다.
 
 TUI 는 `/mcp` Observer 세션을 연다. 자격은 `--token`, `MASC_TOKEN`, 디스크의 로컬 운영자 세션 쿠키, 로컬 운영자 PAT 순서로 고른다(`lib/masc_tui/app/cmd_executor.ml:133`, `:154`). PAT 파일(`local-operator.pat`)은 `masc login` 이 쓴다(`bin/masc_cli_login.ml:392`).
@@ -420,7 +420,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 | `Operator_keeper_turn` | 운영자 Keeper 의 턴 | Admin 세션 규칙으로 판정한다. 운영자 Keeper 는 모두 다루고, 사람 Keeper 는 멈추기와 풀에 든 Keeper 읽기만 한다(§6-7) |
 | `Unresolved_turn` | `engine_keeper_admission` 이 `Owner_disabled`, `Unregistered_keeper`, `Authz_uncertain` 으로 답한 턴 | 늘 거짓이다 |
 
-- MCP executor 는 지금 이름 문자열·역할·PAT 묶음만 남긴 `Auth.request_principal` 을 받는다(`lib/auth/auth.ml:25`). 서버가 `Auth_gate.authenticated` 를 함께 넘긴다.
+- MCP executor 는 `Request_principal.t` 를 받는다. 그 안의 `caller` 가 서버가 들인 `Auth_gate.authenticated` 다.
 - stdio 는 붙을 때가 아니라 부를 때마다 자격을 판정한다. 붙을 때 한 번 읽은 역할을 계속 쓰지 않는다(D2 와 같다).
 - handler 를 부르는 callback 도 이 값을 넘긴다. lane evidence 의 전달 callback(`Lane_addon_runtime.register_delivery_handler`, `lib/lane_addon/lane_addon_runtime.mli:13`)처럼 지금 `~caller:string` 만 받는 것은 타입을 바꾼다.
 - Keeper 의 턴은 HTTP 문을 지나지 않는다. 지금은 턴을 도는 Keeper 이름으로 부른다(`Own_turn`, `lib/keeper/keeper_tool_surface.ml:806`).

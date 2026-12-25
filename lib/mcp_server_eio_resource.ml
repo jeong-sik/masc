@@ -34,13 +34,16 @@ let run_blocking_resource_result f =
       Error (Mcp_error_code.Internal_error, Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message err)))
 ;;
 
+(* An Admin reads every scope; anyone else reads as the name they act under. *)
 type resource_caller =
   | Operator_admin
-  | Authenticated_reader of
-      { agent_name : string
-      ; board_reader : Masc_board_handlers.Board_access.reader
-      }
-  | Anonymous_reader
+  | Named_reader of string
+
+let resource_caller_of (sender : Request_principal.t) =
+  match sender.role with
+  | Masc_domain.Admin -> Operator_admin
+  | Masc_domain.Worker | Masc_domain.Player -> Named_reader sender.agent_name
+;;
 
 type resource_target =
   | Tool_help_index
@@ -174,25 +177,18 @@ let briefing_to_json = function
       ]
 ;;
 
-let authorize_world_memory_caller ~require_admin ~resource_label ~caller =
-  match caller with
+let authorize_world_memory_log_reader = function
   | Operator_admin -> Ok ()
-  | Anonymous_reader ->
-    Error (Mcp_error_code.Auth_error, resource_label ^ " requires authentication")
-  | Authenticated_reader _ ->
-    if require_admin
-    then
-      Error
-        ( Mcp_error_code.Insufficient_scope
-        , resource_label ^ " requires admin permission" )
-    else Ok ()
+  | Named_reader (_ : string) ->
+    Error
+      ( Mcp_error_code.Insufficient_scope
+      , "World memory change log resource requires admin permission" )
 ;;
 
 let world_scope_visible_to_caller ~caller (scope : World_memory_types.scope) =
   match caller with
   | Operator_admin -> true
-  | Anonymous_reader -> false
-  | Authenticated_reader { agent_name; _ } ->
+  | Named_reader agent_name ->
     (match World_memory_types.private_scope_owner scope with
      | None -> true
      | Some owner ->
@@ -201,15 +197,13 @@ let world_scope_visible_to_caller ~caller (scope : World_memory_types.scope) =
 
 let world_memory_reader = function
   | Operator_admin -> World_memory_types.Operator_reader
-  | Authenticated_reader { agent_name; _ } -> World_memory_types.Keeper_reader agent_name
-  | Anonymous_reader -> World_memory_types.Workspace_reader
+  | Named_reader agent_name -> World_memory_types.Keeper_reader agent_name
 ;;
 
 let legacy_fact_ref_visible_to_caller ~caller (fact_ref : Workspace_memory_ledger.fact_ref) =
   match caller with
   | Operator_admin -> true
-  | Anonymous_reader -> false
-  | Authenticated_reader { agent_name; _ } ->
+  | Named_reader agent_name ->
     (match fact_ref with
      | Workspace_memory_ledger.Ordinary { keeper_id; _ }
      | Workspace_memory_ledger.Source_bound { keeper_id; _ } ->
@@ -238,7 +232,7 @@ let read_world_memory_mvcc_claims_json ~caller ~base_path =
     let visible_edges =
       match caller with
       | Operator_admin -> edges
-      | Anonymous_reader | Authenticated_reader _ ->
+      | Named_reader (_ : string) ->
         List.filter
           (fun (e : World_memory_types.world_edge) ->
              Set_util.StringSet.mem e.from_fact_id visible_ids
@@ -305,7 +299,7 @@ let read_world_memory_fact_json ~caller ~base_path ~fact_id =
   let visible_scope =
     match caller with
     | Operator_admin -> None
-    | Anonymous_reader | Authenticated_reader _ ->
+    | Named_reader (_ : string) ->
       Some (world_scope_visible_to_caller ~caller)
   in
   match
@@ -603,48 +597,16 @@ let filter_ordinary_snapshot_for_reader
     { snap with facts = surviving_facts; change }, withheld_count)
 ;;
 
-let fallback_keeper_caller_of_resource_caller ~caller =
-  match caller with
-  | Anonymous_reader -> None
-  | Operator_admin ->
-    Some
-      (Keeper_access.caller_of_request_principal
-         (Auth.request_principal_of_auth_gate
-            ~agent_name:"resource-operator"
-            ~role:Masc_domain.Admin
-            ~pat_binding:Authz_types.Pat_binding.Not_pat
-            ~narrowing:Auth.Unnarrowed
-            ~binding_id:"resource-operator"))
-  | Authenticated_reader { agent_name; board_reader = _ } ->
-    Some
-      (Keeper_access.caller_of_request_principal
-         (Auth.request_principal_of_auth_gate
-            ~agent_name
-            ~role:Masc_domain.Worker
-            ~pat_binding:Authz_types.Pat_binding.Not_pat
-            ~narrowing:Auth.Unnarrowed
-            ~binding_id:("resource-reader:" ^ agent_name)))
-;;
-
-let authorize_keeper_memory_caller ~resource_label ~caller ~keeper_caller ~keeper =
-  let effective_caller =
-    match keeper_caller with
-    | Some _ as kc -> kc
-    | None -> fallback_keeper_caller_of_resource_caller ~caller
-  in
-  match effective_caller with
-  | None ->
-    Error (Mcp_error_code.Auth_error, resource_label ^ " requires authentication")
-  | Some kc ->
-    if Keeper_access.check_in_process
-         ~caller:kc
-         ~scope:Keeper_access_scope.Private_read
-         ~keeper:(Keeper_id.Keeper_name.to_string keeper)
-    then Ok ()
-    else
-      Error
-        ( Mcp_error_code.Insufficient_scope
-        , resource_label ^ ": " ^ Keeper_access.denial_to_string Keeper_access.Denied_access )
+let authorize_keeper_memory_caller ~resource_label ~(sender : Request_principal.t) ~keeper =
+  if Keeper_access.check_in_process
+       ~caller:(Keeper_access.Caller sender.caller)
+       ~scope:Keeper_access_scope.Private_read
+       ~keeper:(Keeper_id.Keeper_name.to_string keeper)
+  then Ok ()
+  else
+    Error
+      ( Mcp_error_code.Insufficient_scope
+      , resource_label ^ ": " ^ Keeper_access.denial_to_string Keeper_access.Denied_access )
 ;;
 
 (* The board reader a keeper-memory read acts as: the one Keeper named in the
@@ -660,41 +622,11 @@ let keeper_memory_board_reader ~config ~keeper =
     Error (Mcp_error_code.Insufficient_scope, "Keeper readership metadata unavailable")
 ;;
 
-let read_keeper_memory_inputs_blocking ~config ~caller ~keeper_caller ~keeper =
+(* The caller was let in by [authorize_keeper_memory_caller]. *)
+let read_keeper_memory_inputs_blocking ~config ~keeper =
   let keeper_str = Keeper_id.Keeper_name.to_string keeper in
   let base_path = config.Workspace.base_path in
-  let reader_res =
-    match
-      authorize_keeper_memory_caller
-        ~resource_label:"Keeper memory resource" ~caller ~keeper_caller ~keeper
-    with
-    | Error _ as err -> err
-    | Ok () ->
-      (match caller with
-       | Operator_admin -> keeper_memory_board_reader ~config ~keeper:keeper_str
-       | Anonymous_reader ->
-         (match keeper_caller with
-          | Some _ -> keeper_memory_board_reader ~config ~keeper:keeper_str
-          | None ->
-            Error (Mcp_error_code.Auth_error, "Keeper memory resource requires authentication"))
-       | Authenticated_reader { agent_name = _; board_reader } ->
-         (* The readership metadata is resolved before the reader is chosen, so a
-            Keeper whose metadata is missing or stale stays fail-closed even for
-            a caller the resource would only read public posts for. [Anonymous]
-            is unreachable from today's only producer ([resource_caller_for]
-            always passes [named]); the order keeps that true if a second
-            producer ever appears. *)
-         (match keeper_memory_board_reader ~config ~keeper:keeper_str with
-          | Error _ as err -> err
-          | Ok reader ->
-            (match board_reader with
-             | Masc_board_handlers.Board_access.Anonymous ->
-               Ok Masc_board_handlers.Board_access.Anonymous
-             | Masc_board_handlers.Board_access.Named _
-             | Masc_board_handlers.Board_access.Workspace_member _
-             | Masc_board_handlers.Board_access.Operator -> Ok reader)))
-  in
-  match reader_res with
+  match keeper_memory_board_reader ~config ~keeper:keeper_str with
   | Error _ as err -> err
   | Ok reader ->
     let binding = Keeper_memory_writers.binding ~base_path in
@@ -723,20 +655,20 @@ let read_keeper_memory_inputs_blocking ~config ~caller ~keeper_caller ~keeper =
          | Ok source_opt -> Ok (Some (binding, reader, ordinary_ok, source_opt))))
 ;;
 
-let read_keeper_memory_json ~config ~caller ~keeper_caller ~keeper:raw_keeper =
+let read_keeper_memory_json ~config ~sender ~keeper:raw_keeper =
   match parse_keeper_name raw_keeper with
   | Error err -> Error err
   | Ok keeper ->
     let keeper_str = Keeper_id.Keeper_name.to_string keeper in
     (match
        authorize_keeper_memory_caller
-         ~resource_label:"Keeper memory resource" ~caller ~keeper_caller ~keeper
+         ~resource_label:"Keeper memory resource" ~sender ~keeper
      with
      | Error err -> Error err
      | Ok () ->
        (match
           run_blocking_resource_result (fun () ->
-            read_keeper_memory_inputs_blocking ~config ~caller ~keeper_caller ~keeper)
+            read_keeper_memory_inputs_blocking ~config ~keeper)
         with
         | Error err -> Error err
         | Ok None -> Ok None
@@ -802,7 +734,7 @@ let commit_entry_summary ~retained (commit : Librarian_log.commit) =
     ]
 ;;
 
-let read_keeper_memory_health_json ~base_path ~caller ~keeper_caller ~keeper:raw_keeper =
+let read_keeper_memory_health_json ~base_path ~sender ~keeper:raw_keeper =
   match parse_keeper_name raw_keeper with
   | Error err -> Error err
   | Ok parsed_keeper ->
@@ -810,8 +742,7 @@ let read_keeper_memory_health_json ~base_path ~caller ~keeper_caller ~keeper:raw
     (match
        authorize_keeper_memory_caller
          ~resource_label:"Keeper memory health resource"
-         ~caller
-         ~keeper_caller
+         ~sender
          ~keeper:parsed_keeper
      with
      | Error err -> Error err
@@ -1219,7 +1150,8 @@ let read_world_resource ~base_path ~world ~curator =
   Result.map (fun json -> Some (`Text ("application/json", Yojson.Safe.pretty_to_string json))) data
 ;;
 
-let handle_read_resource_eio ?(caller = Anonymous_reader) ?keeper_caller state id params =
+let handle_read_resource_eio ~sender state id params =
+  let caller = resource_caller_of sender in
   match params with
   | None -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params "Missing params"
   | Some (`Assoc _ as p) ->
@@ -1595,58 +1527,31 @@ let handle_read_resource_eio ?(caller = Anonymous_reader) ?keeper_caller state i
           | Wiki_page_markdown topic -> as_text_outcome (read_wiki_resource ~is_json:false ~topic)
           | Wiki_page_json topic -> as_text_outcome (read_wiki_resource ~is_json:true ~topic)
           | World_memory_claims ->
-              (match
-                 authorize_world_memory_caller ~require_admin:false
-                   ~resource_label:"World memory claims resource" ~caller
-               with
-               | Error err -> Error err
-               | Ok () ->
-                 let base_path = config.base_path in
-                 read_world_resource ~base_path
-                   ~world:(fun () -> read_world_memory_mvcc_claims_json ~caller ~base_path)
-                   ~curator:(fun () ->
-                     let briefing_template =
-                       (Prompt_registry.resolve_prompt Prompt_names.workspace_memory_briefing).effective
-                     in
-                     run_blocking_resource_result (fun () ->
-                       read_world_memory_claims_json ~caller ~briefing_template ~base_path ())))
+              let base_path = config.base_path in
+              read_world_resource ~base_path
+                ~world:(fun () -> read_world_memory_mvcc_claims_json ~caller ~base_path)
+                ~curator:(fun () ->
+                  let briefing_template =
+                    (Prompt_registry.resolve_prompt Prompt_names.workspace_memory_briefing).effective
+                  in
+                  run_blocking_resource_result (fun () ->
+                    read_world_memory_claims_json ~caller ~briefing_template ~base_path ()))
           | World_memory_digest ->
-              (match
-                 authorize_world_memory_caller ~require_admin:false
-                   ~resource_label:"World memory digest resource" ~caller
-               with
-               | Error err -> Error err
-               | Ok () ->
-                 (match read_world_memory_digest_json ~base_path:config.base_path with
-                  | Ok json -> Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
-                  | Error err -> Error err))
+              (match read_world_memory_digest_json ~base_path:config.base_path with
+               | Ok json -> Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
+               | Error err -> Error err)
           | World_memory_index ->
-              (match
-                 authorize_world_memory_caller ~require_admin:false
-                   ~resource_label:"World memory index resource" ~caller
-               with
-               | Error err -> Error err
-               | Ok () ->
-                 (match read_world_memory_index_json ~base_path:config.base_path with
-                  | Ok json -> Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
-                  | Error err -> Error err))
+              (match read_world_memory_index_json ~base_path:config.base_path with
+               | Ok json -> Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
+               | Error err -> Error err)
           | World_memory_fact fact_id ->
-              (match
-                 authorize_world_memory_caller ~require_admin:false
-                   ~resource_label:"World memory fact resource" ~caller
-               with
-               | Error err -> Error err
-               | Ok () ->
-                 (match read_world_memory_fact_json ~caller ~base_path:config.base_path ~fact_id with
-                  | Ok None -> Ok None
-                  | Ok (Some json) ->
-                    Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
-                  | Error err -> Error err))
+              (match read_world_memory_fact_json ~caller ~base_path:config.base_path ~fact_id with
+               | Ok None -> Ok None
+               | Ok (Some json) ->
+                 Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
+               | Error err -> Error err)
           | World_memory_log ->
-              (match
-                 authorize_world_memory_caller ~require_admin:true
-                   ~resource_label:"World memory change log resource" ~caller
-               with
+              (match authorize_world_memory_log_reader caller with
                | Error err -> Error err
                | Ok () ->
                  let since_seq = max 0 (Mcp_server.int_query_param uri "since_seq" ~default:0) in
@@ -1661,7 +1566,7 @@ let handle_read_resource_eio ?(caller = Anonymous_reader) ?keeper_caller state i
                      run_blocking_resource_result (fun () ->
                        read_world_memory_log_json ~since_seq ~limit ~base_path)))
           | Keeper_memory keeper ->
-              (match read_keeper_memory_json ~config ~caller ~keeper_caller ~keeper with
+              (match read_keeper_memory_json ~config ~sender ~keeper with
                | Ok None -> Ok None
                | Ok (Some json) ->
                  Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
@@ -1669,7 +1574,7 @@ let handle_read_resource_eio ?(caller = Anonymous_reader) ?keeper_caller state i
           | Keeper_memory_health keeper ->
               (match
                  read_keeper_memory_health_json
-                   ~base_path:config.base_path ~caller ~keeper_caller ~keeper
+                   ~base_path:config.base_path ~sender ~keeper
                with
                | Ok None -> Ok None
                | Ok (Some json) ->
@@ -1694,11 +1599,7 @@ let handle_read_resource_eio ?(caller = Anonymous_reader) ?keeper_caller state i
                        | Attachment_store.Ephemeral _ ->
                          (match caller with
                           | Operator_admin -> Ok ()
-                          | Anonymous_reader ->
-                            Error
-                              ( Mcp_error_code.Auth_error
-                              , "Ephemeral attachment resource requires authentication" )
-                          | Authenticated_reader { agent_name; _ } ->
+                          | Named_reader agent_name ->
                             if Attachment_store.has_ephemeral_pin store ~keeper:agent_name ~sha256
                             then Ok ()
                             else

@@ -14,7 +14,7 @@ type t = {
           which only rewrites [Stable] (explicit) names — those carry
           [false], and a [false] bit re-derives correctly on read-back,
           so the pre-alias computation stays behavior-exact. *)
-  bearer : Auth.request_principal;
+  bearer : Request_principal.t;
       (** The caller [Auth_gate] admitted
           (RFC a-request-reads-its-bearer-once-at-the-door, D5). The
           executor takes its credential and role instead of reading a
@@ -238,10 +238,10 @@ let resolve ~(config : Workspace_utils_backend_setup.config) ~tool_name ~argumen
   let minted_name =
     resolve_initial_agent_name ~identity ~cached_resolved_agent ~explicit_agent_name
   in
-  (* Who holds the bearer: the owner of the credential the gate's verdict
-     names. It answers the keeper-owner projection, the alias guard and the
-     auth fallback below. *)
-  let credential_owner = bearer.Auth.credential.Masc_domain.agent_name in
+  (* Who holds the bearer: the name of the caller the gate admitted. It answers
+     the keeper-owner projection, the alias guard and the auth fallback
+     below. *)
+  let credential_owner = bearer.Request_principal.agent_name in
   let owner_keeper_identity =
     resolve_owner_keeper_identity config credential_owner
   in

@@ -170,7 +170,6 @@ let test_invalid_call_params_do_not_reach_dispatch_handler () =
           ~protocol:_
           ?mcp_session_id:_
           ~bearer:_
-          ?keeper_caller:_
           _state
           _id
           _request
@@ -192,7 +191,7 @@ let test_invalid_call_params_do_not_reach_dispatch_handler () =
          let response =
            Masc.Mcp_server_eio_protocol.handle_request ~sender:Masc_test_deps.operator_principal
              ~handle_call_tool_eio
-             ~handle_read_resource_eio:(fun ?caller:_ ?keeper_caller:_ _state _id _params -> `Assoc [])
+             ~handle_read_resource_eio:(fun ~sender:_ _state _id _params -> `Assoc [])
              ~clock:(Eio.Stdenv.clock env)
              ~sw
              state
@@ -216,7 +215,7 @@ let test_invalid_call_params_do_not_reach_dispatch_handler () =
          let response =
            Masc.Mcp_server_eio_protocol.handle_request ~sender:Masc_test_deps.operator_principal
              ~handle_call_tool_eio
-             ~handle_read_resource_eio:(fun ?caller:_ ?keeper_caller:_ _state _id _params -> `Assoc [])
+             ~handle_read_resource_eio:(fun ~sender:_ _state _id _params -> `Assoc [])
              ~clock:(Eio.Stdenv.clock env) ~sw state
              (request (`Assoc
                  [ "_meta", meta; "name", `String "masc_status"; key, value ]))
@@ -230,7 +229,7 @@ let test_invalid_call_params_do_not_reach_dispatch_handler () =
       (fun (key, value) ->
          ignore (Masc.Mcp_server_eio_protocol.handle_request ~sender:Masc_test_deps.operator_principal
            ~handle_call_tool_eio
-           ~handle_read_resource_eio:(fun ?caller:_ ?keeper_caller:_ _state _id _params -> `Assoc [])
+           ~handle_read_resource_eio:(fun ~sender:_ _state _id _params -> `Assoc [])
            ~clock:(Eio.Stdenv.clock env) ~sw state
            (request (`Assoc [ "name", `String "masc_status"; key, value ]))))
       [ "requestState", `String "legacy-extension"; "inputResponses", `Assoc [] ];
@@ -249,7 +248,7 @@ let with_parked_call f =
     let released, set_released = Eio.Promise.create () in
     let calls = ref 0 in
     let handle_call_tool_eio ~sw:_ ~clock:_ ~profile:_ ~protocol:_ ?mcp_session_id:_
-          ~bearer:_ ?keeper_caller:_ _state id _request =
+          ~bearer:_ _state id _request =
       incr calls;
       Eio.Promise.await released;
       Mcp_transport_protocol.make_response ~id
@@ -270,7 +269,7 @@ let with_parked_call f =
       in
       Masc.Mcp_server_eio_protocol.handle_request ~sender
         ~handle_call_tool_eio
-        ~handle_read_resource_eio:(fun ?caller:_ ?keeper_caller:_ _state _id _params -> `Assoc [])
+        ~handle_read_resource_eio:(fun ~sender:_ _state _id _params -> `Assoc [])
         ~clock ~sw ~profile state
         (Mcp_request_body.Json
            (`Assoc
@@ -451,7 +450,6 @@ let call_with_result ?mcp_session_id ?observe_invocation ?protocol ?wire_result 
         ?mcp_session_id:_
         ?invocation_ref
         ~bearer:_
-        ?keeper_caller:_
         ?on_caller_resolved:_
         _state
         ~name:_
@@ -727,7 +725,7 @@ let test_addon_null_projection_follows_protocol () =
 
 let test_admitted_protocol_selects_structured_content () =
   with_call_tool_state (fun env sw state ->
-    let handle_call_tool_eio ~sw ~clock ~profile ~protocol ?mcp_session_id ~bearer ?keeper_caller state id call =
+    let handle_call_tool_eio ~sw ~clock ~profile ~protocol ?mcp_session_id ~bearer state id call =
       Masc.Mcp_server_eio_call_tool.handle_call_tool_eio
         ~execute_tool_eio:
           (fun
@@ -738,7 +736,6 @@ let test_admitted_protocol_selects_structured_content () =
             ?mcp_session_id:_
             ?invocation_ref:_
             ~bearer:_
-            ?keeper_caller:_
             ?on_caller_resolved:_
             _state
             ~name
@@ -756,7 +753,6 @@ let test_admitted_protocol_selects_structured_content () =
         ~profile
         ?mcp_session_id
         ~bearer
-        ?keeper_caller
         state
         id
         call
@@ -772,7 +768,7 @@ let test_admitted_protocol_selects_structured_content () =
       Masc.Mcp_server_eio_protocol.handle_request
         ~sender:Masc_test_deps.operator_principal
         ~handle_call_tool_eio
-        ~handle_read_resource_eio:(fun ?caller:_ ?keeper_caller:_ _state _id _params -> `Assoc [])
+        ~handle_read_resource_eio:(fun ~sender:_ _state _id _params -> `Assoc [])
         ~clock:(Eio.Stdenv.clock env)
         ~sw
         state
@@ -824,7 +820,6 @@ let test_handle_call_executes_transient_failure_once () =
               ?mcp_session_id:_
               ?invocation_ref:_
               ~bearer:_
-              ?keeper_caller:_
               ?on_caller_resolved:_
               _state
               ~name
@@ -890,7 +885,6 @@ let test_call_captures_admission_scope_across_workspace_switch () =
               ?mcp_session_id:_
               ?invocation_ref:_
               ~bearer:_
-              ?keeper_caller:_
               ?on_caller_resolved:_
               callback_state
               ~name
@@ -1422,7 +1416,7 @@ let with_runtime_mcp_board_call
     let produced = ref None in
     let response = Masc.Mcp_server_eio_call_tool.handle_call_tool_eio
       ~execute_tool_eio:(fun ~sw:_ ~clock:_ ~workspace_scope:_ ?profile:_
-        ?mcp_session_id:_ ?invocation_ref:_ ~bearer:_ ?keeper_caller:_
+        ?mcp_session_id:_ ?invocation_ref:_ ~bearer:_
         ?on_caller_resolved state ~name:_ ~arguments ->
         if attributed then
           Option.iter (fun notify ->

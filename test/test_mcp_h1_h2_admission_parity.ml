@@ -87,25 +87,24 @@ let metric_value name labels =
 let context ?(session_id = "ctx-session") ?(session_was_provided = true) () =
   Request_context.make
     ~session_id_opt:(if session_was_provided then Some session_id else None)
-    ~generated_session_id:session_id ~auth_token:None
+    ~generated_session_id:session_id
     ~protocol_version:"2025-11-25" ~origin:"*" ~base_path:"/tmp/masc-test"
 
 let test_request_context_make_records_session_source () =
   let supplied =
     Request_context.make ~session_id_opt:(Some "supplied-session")
-      ~generated_session_id:"generated-session" ~auth_token:(Some "token")
+      ~generated_session_id:"generated-session"
       ~protocol_version:"2025-11-25" ~origin:"https://example.test"
       ~base_path:"/tmp/base"
   in
   check string "supplied session wins" "supplied-session" supplied.session_id;
   check bool "supplied flag" true supplied.session_was_provided;
-  check (option string) "auth token" (Some "token") supplied.auth_token;
   check string "protocol version" "2025-11-25" supplied.protocol_version;
   check string "origin" "https://example.test" supplied.origin;
   check string "base path" "/tmp/base" supplied.base_path;
   let generated =
     Request_context.make ~session_id_opt:None
-      ~generated_session_id:"generated-session" ~auth_token:None
+      ~generated_session_id:"generated-session"
       ~protocol_version:"2025-11-25" ~origin:"*" ~base_path:"/tmp/base"
   in
   check string "generated fallback" "generated-session" generated.session_id;
@@ -400,27 +399,19 @@ let test_failed_initialize_does_not_start_session_duration_metric () =
     before_count
     after_count
 
-let principal_for ?(role = Masc_domain.Worker) ?(narrowing = Auth.Unnarrowed) agent_name =
-  Auth.request_principal_of_auth_gate
-    ~agent_name
-    ~role
-    ~pat_binding:Authz_types.Pat_binding.Not_pat
-    ~narrowing
-    ~binding_id:("parity-binding:" ^ agent_name)
-
 let test_session_owner_binding_activity_refresh_and_cleanup () =
   let session_id = "h1-h2-parity-owned-session" in
   let presence_id = Transport.presence_session_id session_id in
-  let owner = principal_for "agent-a" in
-  let intruder = principal_for "agent-b" in
-  let admin = principal_for ~role:Masc_domain.Admin "admin-c" in
+  let owner = Masc_test_deps.gate_principal "agent-a" in
+  let intruder = Masc_test_deps.gate_principal "agent-b" in
+  let admin = Masc_test_deps.gate_principal ~role:Masc_domain.Admin "admin-c" in
   let narrowed_admin =
     let ps_id =
       match Authz_types.Permission_set_id.of_string "ps-no-admin" with
       | Ok id -> id
       | Error _ -> fail "invalid permission set id"
     in
-    principal_for ~role:Masc_domain.Admin
+    Masc_test_deps.gate_principal ~role:Masc_domain.Admin
       ~narrowing:
         (Auth.Narrowed_by
            { permission_set_id = ps_id
@@ -443,7 +434,7 @@ let test_session_owner_binding_activity_refresh_and_cleanup () =
   Fun.protect ~finally:cleanup (fun () ->
     cleanup ();
     Transport.remember_protocol_version_if_initialize_succeeded
-      ~owner:owner.Auth.agent_name
+      ~owner:owner.agent_name
       session_id
       ~request_body:initialize_body
       ~response_json;
@@ -456,7 +447,7 @@ let test_session_owner_binding_activity_refresh_and_cleanup () =
      | None -> fail "initialize must sync McpSessionStore");
     (* Repeated initialize cannot overwrite the established owner. *)
     Transport.remember_protocol_version_if_initialize_succeeded
-      ~owner:intruder.Auth.agent_name
+      ~owner:intruder.agent_name
       session_id
       ~request_body:initialize_body
       ~response_json;

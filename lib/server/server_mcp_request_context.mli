@@ -1,7 +1,6 @@
 type t = {
   session_id : string;
   session_was_provided : bool;
-  auth_token : string option;
   protocol_version : string;
   origin : string;
   base_path : string;
@@ -10,7 +9,6 @@ type t = {
 val make :
   session_id_opt:string option ->
   generated_session_id:string ->
-  auth_token:string option ->
   protocol_version:string ->
   origin:string ->
   base_path:string ->

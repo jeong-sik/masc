@@ -33,18 +33,15 @@ let with_workspace f =
         let clock = Eio.Stdenv.clock env in
         Eio.Switch.run (fun sw ->
           let state = Mcp_eio.For_testing.create_state ~base_path () in
-          (* The bearer the request carried. [Auth_gate] admitted worker1
-             for it before the dispatcher runs. *)
-          let token = Auth.generate_token () in
           let list_tools () =
             ignore
               (Mcp_eio.handle_request ~clock ~sw
                  ~sender:(Masc_test_deps.gate_principal "worker1")
-                 ~auth_token:token state
+                 state
                  (Mcp_request_body.parse
                     {|{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}|}))
           in
-          f ~base_path ~token list_tools)))
+          f ~base_path list_tools)))
 
 let telemetry_location base_path =
   Dated_jsonl.Store.(at (root_of_base_path ~base_path) Root.Tool_events)
@@ -55,32 +52,13 @@ let assigned_agents base_path =
   |> List.filter (fun row -> row |> member "event_type" |> to_string = "Assigned")
   |> List.map (fun row -> row |> member "agent_id" |> to_string)
 
-let rec file_contents dir =
-  if not (Sys.file_exists dir) then []
-  else
-    Array.to_list (Sys.readdir dir)
-    |> List.concat_map (fun name ->
-      let path = Filename.concat dir name in
-      if Sys.is_directory path then file_contents path
-      else [ In_channel.with_open_bin path In_channel.input_all ])
-
-let contains ~sub text =
-  let n = String.length sub and m = String.length text in
-  let rec at i = i + n <= m && (String.sub text i n = sub || at (i + 1)) in
-  at 0
-
 let test_the_assignment_names_the_credential_owner () =
-  with_workspace (fun ~base_path ~token list_tools ->
+  with_workspace (fun ~base_path list_tools ->
     list_tools ();
     check (list string) "the assignment names the credential's owner" [ "worker1" ]
       (assigned_agents base_path);
     check bool "tools/call can find it by that name" true
-      (Option.is_some (Telemetry.find_latest_assignment_id ~agent_id:"worker1"));
-    let telemetry = file_contents (Dated_jsonl.Store.dir (telemetry_location base_path)) in
-    check bool "the assignment is in a telemetry file" true
-      (List.exists (contains ~sub:"worker1") telemetry);
-    check bool "the bearer is in no telemetry file" false
-      (List.exists (contains ~sub:token) telemetry))
+      (Option.is_some (Telemetry.find_latest_assignment_id ~agent_id:"worker1")))
 
 let () =
   run "tools_list_assignment_agent"

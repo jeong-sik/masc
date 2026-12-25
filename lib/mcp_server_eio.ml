@@ -112,8 +112,6 @@ let handle_request
       ?otel_mcp_protocol_version
       ?otel_transport_context
       ~sender
-      ?keeper_caller
-      ?auth_token
       state
       request_body
   =
@@ -126,7 +124,6 @@ let handle_request
         ~protocol
         ?mcp_session_id
         ~bearer
-        ?keeper_caller
         state
         id
         call ->
@@ -141,7 +138,6 @@ let handle_request
         ~protocol
         ?mcp_session_id
         ~bearer
-        ?keeper_caller
         state
         id
         call)
@@ -154,8 +150,6 @@ let handle_request
     ?otel_mcp_protocol_version
     ?otel_transport_context
     ~sender
-    ?keeper_caller
-    ?auth_token
     state
     request_body
 ;;
@@ -212,23 +206,14 @@ let stdio_admission ~zone ~auth_token ~now_ms request_body =
                 | Auth.Permission_allowed ->
                   if Authz_types.Effect_scope.mem Authz_types.Effect.Read_state allowed_effects
                   then (
-                    let pat_binding = Authz_types.Pat_binding.Pat pat_scope in
-                    let authenticated : Auth_gate.authenticated =
-                      { Auth_gate.principal
-                      ; binding = Auth_gate.Pat pat_id
-                      ; pat_binding
-                      ; role = Auth_gate.role_of state principal
-                      ; narrowing
-                      }
-                    in
                     Ok
-                      ( Auth.request_principal_of_auth_gate
-                          ~agent_name:(Auth_gate.actor_of_principal principal)
-                          ~role
-                          ~pat_binding
-                          ~narrowing
-                          ~binding_id:(Authz_types.Pat_id.to_string pat_id)
-                      , Keeper_access.Caller authenticated ))
+                      (Request_principal.of_caller
+                         { Auth_gate.principal
+                         ; binding = Auth_gate.Pat pat_id
+                         ; pat_binding = Authz_types.Pat_binding.Pat pat_scope
+                         ; role = Auth_gate.role_of state principal
+                         ; narrowing
+                         }))
                   else
                     Error
                       ( Mcp_error_code.Auth_error
@@ -241,22 +226,14 @@ let stdio_admission ~zone ~auth_token ~now_ms request_body =
                let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
                let principal = Authz_types.Principal.Service service_id in
                let narrowing = Auth.narrowing_of_principal state principal in
-               let authenticated : Auth_gate.authenticated =
-                 { Auth_gate.principal
-                 ; binding = Auth_gate.Service_credential credential_id
-                 ; pat_binding = Authz_types.Pat_binding.Not_pat
-                 ; role = Masc_domain.Worker
-                 ; narrowing
-                 }
-               in
                Ok
-                 ( Auth.request_principal_of_auth_gate
-                     ~agent_name:(Auth_gate.actor_of_principal principal)
-                     ~role:Masc_domain.Worker
-                     ~pat_binding:Authz_types.Pat_binding.Not_pat
-                     ~narrowing
-                     ~binding_id:(Authz_types.Service_credential_id.to_string credential_id)
-                 , Keeper_access.Caller authenticated )
+                 (Request_principal.of_caller
+                    { Auth_gate.principal
+                    ; binding = Auth_gate.Service_credential credential_id
+                    ; pat_binding = Authz_types.Pat_binding.Not_pat
+                    ; role = Masc_domain.Worker
+                    ; narrowing
+                    })
              | Error (_ : Authz_service_credential.refusal) ->
                Error (Mcp_error_code.Auth_error, "Unauthorized: invalid or expired bearer token"))
           | Authz_credential_token.Player_credential_token (_ : Authz_credential_token.Player_credential.t) ->
@@ -270,11 +247,10 @@ let stdio_admission ~zone ~auth_token ~now_ms request_body =
             Error (Mcp_error_code.Auth_error, "Unauthorized: invalid or expired bearer token")))
   in
   Result.map
-    (fun ((principal : Auth.request_principal), (keeper_caller : Keeper_access.caller)) ->
+    (fun (principal : Request_principal.t) ->
       ( principal
-      , keeper_caller
       , Mcp_actor_injection.inject_agent_name_into_body
-          ~agent_name:principal.Auth.agent_name
+          ~agent_name:principal.agent_name
           request_body ))
     principal
 ;;
@@ -303,9 +279,8 @@ let run_stdio ~zone ?auth_token ~sw ~env state =
       | Json _ | Malformed _ -> None
     in
     match authorization with
-    | Ok (principal, keeper_caller, named_request) ->
-      handle_request ~clock ~sw ~task_sw ?mcp_session_id ~sender:principal ~keeper_caller
-        ?auth_token state named_request
+    | Ok (principal, named_request) ->
+      handle_request ~clock ~sw ~task_sw ?mcp_session_id ~sender:principal state named_request
     | Error (code, message) ->
       (match rejection ~code ~message with
        | Some response -> response

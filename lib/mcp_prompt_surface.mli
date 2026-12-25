@@ -23,10 +23,8 @@ type prompt_argument = {
   description : string;
   required : bool;
 }
-(** Concrete record because both consumers
-    ({!Mcp_sdk_adapter_masc} and {!Mcp_server_eio_protocol}) destructure
-    it field-by-field when projecting to the SDK / wire JSON shape.
-    Hiding would break those at the type seam. *)
+(** Concrete because {!Mcp_server_eio_protocol} reads it field by field when it
+    writes the wire JSON. *)
 
 (** {1 Prompt definition} *)
 
@@ -57,10 +55,8 @@ val prompt_defs : prompt_def list
     2. extending the [match] in {!get_json} with a new arm,
     3. updating the operator runbook for the new prompt name.
 
-    The file is the SSOT — both {!Mcp_sdk_adapter_masc} and
-    {!Mcp_server_eio_protocol} consume this list to build their respective
-    paginated [prompts/list] responses (sorted by name, paginated
-    independently per transport). *)
+    {!Mcp_server_eio_protocol} builds its paginated [prompts/list] answer from
+    this list, sorted by name. *)
 
 val prompt_json : prompt_def -> Yojson.Safe.t
 (** [prompt_json def] returns the canonical JSON object for one

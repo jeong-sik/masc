@@ -18,7 +18,7 @@
     guest [Player] and a [Player_credential] token have ONLY the permissions of
     [Player] ([CanPlayMachine], strictly denied [CanReadState], [CanAdmin],
     and all workspace state); another active Human and a service have those of
-    [Worker]. No [agent_credential] role is read.
+    [Worker].
 
     {b PATs} (design 4.4, user decision 2026-11-08). A request that comes with
     a PAT never gets [CanInit], [CanReset] or [CanAdmin]. Its other
@@ -171,6 +171,10 @@ val role_of : Authz_state.t -> Authz_types.Principal.t -> Masc_domain.agent_role
     credential has one name over HTTP and over stdio (RFC
     keeper-events-reach-their-readers D7). *)
 val actor_of_principal : Authz_types.Principal.t -> string
+
+(** The role the caller's tools are judged by: an Admin's PAT is a [Worker],
+    so no role check downstream can grant [CanAdmin] to a PAT. *)
+val tool_role : authenticated -> Masc_domain.agent_role
 
 (** What the server took from the request. [method_], [origin] and [csrf] are
     read for a browser session (design 5.3). *)

@@ -9,19 +9,6 @@
     \[public_tool_help_schemas\] (delegate to {!Config.visible_tool_schemas})
     stay private — none have external callers. *)
 
-type resource_caller =
-  | Operator_admin
-  | Authenticated_reader of
-      { agent_name : string
-      ; board_reader : Masc_board_handlers.Board_access.reader
-      }
-  | Anonymous_reader
-(** Authenticated caller identity governing Keeper memory and World Memory
-    resource access. Non-admin callers only read their own Keeper memory
-    (filtered through current Board readership), cannot read
-    [masc://world-memory/log], and receive World Memory claims/facts with
-    private sibling-Keeper scopes and cross-Keeper [source_fact_ids] withheld. *)
-
 type resource_target =
   | Tool_help_index
   | Tool_help of string
@@ -83,15 +70,17 @@ val notify_world_memory_updated : unit -> unit
     {!world_memory_log_uri}. *)
 
 val handle_read_resource_eio :
-  ?caller:resource_caller ->
-  ?keeper_caller:Keeper_access.caller ->
+  sender:Request_principal.t ->
   Mcp_server.server_state ->
   Yojson.Safe.t ->
   Yojson.Safe.t option ->
   Yojson.Safe.t
-(** [handle_read_resource_eio ?caller state id params] handles a
-    [resources/read] JSON-RPC call. Defaults to {!Anonymous_reader} so
-    callers that omit identity fail closed on gated Keeper memory targets.
+(** [handle_read_resource_eio ~sender state id params] handles a
+    [resources/read] JSON-RPC call. An Admin reads everything here. Anyone else
+    reads the Keeper memory {!Keeper_access} lets them read (filtered through
+    that Keeper's current Board readership), cannot read
+    [masc://world-memory/log], and receives World Memory claims and facts with
+    other Keepers' private scopes and [source_fact_ids] withheld.
 
     Parameter contract:
     - [state]: server state (provides config + session registry).

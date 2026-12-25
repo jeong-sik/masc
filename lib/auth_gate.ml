@@ -182,6 +182,16 @@ let actor_of_principal = function
   | Principal.Service service_id -> Authz_types.Service_id.to_string service_id
 ;;
 
+let tool_role (caller : authenticated) =
+  match caller.role, caller.pat_binding with
+  | Masc_domain.Admin, Pat_binding.Not_pat -> Masc_domain.Admin
+  | Masc_domain.Admin, Pat_binding.Pat (_ : Pat_scope.t) -> Masc_domain.Worker
+  | Masc_domain.Worker, (Pat_binding.Not_pat | Pat_binding.Pat (_ : Pat_scope.t)) ->
+    Masc_domain.Worker
+  | Masc_domain.Player, (Pat_binding.Not_pat | Pat_binding.Pat (_ : Pat_scope.t)) ->
+    Masc_domain.Player
+;;
+
 (* The role and permission-set narrowing are read in the snapshot that
    authenticated the credential. *)
 let authenticated (trusted : Authz_zone.trusted) principal binding pat_binding =

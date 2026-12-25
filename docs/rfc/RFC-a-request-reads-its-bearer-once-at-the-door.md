@@ -29,7 +29,7 @@ related: ["0340", "main-domain-scheduler-latency"]
 - **bearer 조회**: token 에서 credential 을 찾는 일이다. OAuth access 기록을 먼저 보고, 없으면 static 색인(60초 TTL, 식으면 auth 디렉터리 전체를 다시 훑는다)에서 찾은 뒤 owner 의 현재 파일과 대조한다. 조회 한 번은 읽기 여러 번이다.
 - **입구**: HTTP 인증 단계다. `/mcp` 는 `Server_auth.verify_mcp_auth_unscoped`(`server_auth.ml:258`)가 맡는다. 응답 헤더의 `mcp_http_auth` 구간이 이 단계다.
 - **아래 층**: 입구 뒤에 요청을 다루는 층이다. 신원 단계(`Mcp_identity` 구간), MCP dispatch, 도구 실행이다.
-- **요청 주체**: 입구가 판정해 만든 값이다. `Auth.request_principal` 이다(D1).
+- **요청 주체**: 입구가 판정해 만든 값이다. `Request_principal.t` 이다(D1).
 
 ## 0. 요약
 
@@ -120,31 +120,29 @@ stdio 는 `Mcp_server_eio.run_stdio`(`mcp_server_eio.ml:161`)가 요청마다 au
 
 ### 3.2 결정: 후보 A
 
-**D1. 요청 주체 타입.** `Auth` 에 `private` 레코드를 둔다.
+**D1. 요청 주체 타입.** `Request_principal`(`lib/request_principal.ml`)에 `private` 레코드를 둔다.
 
 ```ocaml
-type request_principal = private
-  { agent_name : string
+type t = private
+  { caller : Auth_gate.authenticated
+  ; agent_name : string
   ; role : agent_role
-  ; pat_binding : Authz_types.Pat_binding.t
-  ; credential : agent_credential
-  ; token : string
   }
 ```
 
-- 값은 `Auth.request_principal_of_auth_gate` 만 만든다. `Auth_gate` 의 판정에서 만든다.
-- `credential` 은 판정이 가리키는 agent credential 이다. 그 `token` 자리에는 binding id 가 든다.
-- `token` 은 비어 있다. 입구는 raw bearer 를 넘기지 않는다.
+- 값은 `Request_principal.of_caller` 만 만든다. `Auth_gate` 가 들인 호출자를 그대로 담는다.
+- `agent_name` 과 `role` 은 `caller` 에서 계산한다. 이름은 `Auth_gate.actor_of_principal`, 역할은 `Auth_gate.tool_role` 이다. Admin 이 PAT 로 오면 `role` 은 Worker 다.
+- raw bearer 는 담지 않는다. 요청이 어느 session·PAT·credential 로 왔는지는 `Request_principal.credential_id` 가 답한다.
 
 **D2. 입구가 만들어 넘긴다.**
 
-- 입구는 `Auth_gate` 다. HTTP `/mcp` 는 `with_multi_account_mcp_gate` 가 판정한다. stdio(`run_stdio`)는 authorization zone 으로 PAT·Service credential 을 확인한다. 둘 다 `Auth.request_principal_of_auth_gate` 로 주체를 만든다.
+- 입구는 `Auth_gate` 다. HTTP `/mcp` 는 `with_multi_account_mcp_gate` 가 판정한다. stdio(`run_stdio`)는 authorization zone 으로 PAT·Service credential 을 확인한다. 둘 다 `Request_principal.of_caller` 로 주체를 만든다.
 - `runtime.handle_request` 는 `?auth_token` 대신 `~principal` 을 받는다. 내부 서명이라 hard cut 이다. 호환용 인자를 남기지 않는다.
 - internal Keeper token 은 입구를 지나지 못한다. 입구가 legacy bearer 를 `Legacy_credential_forbidden` 으로 거절한다.
 
-**D3. dispatch.** dispatch 는 `Auth.request_principal` 을 받는다. 입구를 지나지 않은 요청은 dispatch 에 닿지 않는다.
+**D3. dispatch.** dispatch 는 `Request_principal.t` 를 받는다. 입구를 지나지 않은 요청은 dispatch 에 닿지 않는다.
 
-- 공개 메서드는 주체의 credential 을 보지 않는다. `Requires_auth` 메서드는 주체의 credential 로 답한다. 둘 다 읽기가 없다.
+- dispatch 는 다시 인증하지 않는다. 호출자를 보는 메서드는 주체를 읽는다. 파일 읽기가 없다.
 - dispatch 를 직접 부르는 시험도 입구가 만드는 모양의 주체를 넘긴다(`Masc_test_deps.gate_principal`).
 
 **D4. 신원 단계.**
@@ -221,12 +219,12 @@ type request_principal = private
 | 단계 | 내용 | 확인 |
 |---|---|---|
 | 0 | 계기와 기준선. §4.2 의 측정을 남긴다 | 측정 기록이 PR 에 붙는다 |
-| 1a | `Auth.request_principal` 타입과 입구 함수 `Auth.admit_request`. `/mcp`·observer 판정이 이것을 쓴다. 판정 함수의 반환은 아직 `unit` 이라 transport 와 시험 stub 은 그대로다 | L1 의 입구 부분 |
+| 1a | 요청 주체 타입과 입구 함수 `Auth.admit_request`. `/mcp`·observer 판정이 이것을 쓴다. 판정 함수의 반환은 아직 `unit` 이라 transport 와 시험 stub 은 그대로다 | L1 의 입구 부분 |
 | 1b | transport `deps` 의 판정이 요청 주체를 돌려주고, POST 신원 단계가 그 주체로 답한다(D4). 아래 층은 아직 raw token 을 받는다 | L1, 시험 stub 갱신 |
 | 2 | `runtime.handle_request` 에 `~principal` 을 더하고 dispatch `require_auth` 를 주체로 바꾼다(D3) | L1, `initialize`·`tools/list` 의 L2 |
 | 3a | 실행부(호출자 신원, 실행 권한, lane·browser·board 조회)가 `bearer` 를 받는다(D5). `handle_call_tool_eio`·`execute_tool_eio` 의 `?auth_token`·`?internal_keeper_runtime` 을 지운다 | L1(같은 호출을 입구의 답과 token 으로 풀어 비교), `tools/call` 의 L2 |
 | 3b | Add-on 노출(`addon_exports_for_request`)이 `bearer` 를 받는다. `tools/list` 와 `tools/call` 이 같은 값을 쓴다 | L1, `tools/list` 의 L2 |
-| 3c | transport 의 OAuth step-up(`Server_oauth_step_up.required_scope`)이 주체의 OAuth credential 을 쓴다. Keeper stream 과 SDK adapter 가 받고 버리는 `?auth_token` 을 지운다 | L1 |
+| 3c | transport 의 OAuth step-up(`Server_oauth_step_up.required_scope`)이 주체의 OAuth credential 을 쓴다. Keeper stream 이 받고 버리는 `?auth_token` 을 지운다 | L1 |
 | 4a | 네 legacy API의 정적 참조 허용 목록 검사(D6) | 검사 스크립트의 단위 시험, 지금 트리에서 통과 |
 | 4b | 입구와 아래 층의 판정을 같은 요청에 묶는다 | §5.3의 도달 상태 불변식과 두 반례 |
 
@@ -238,7 +236,7 @@ D4 는 처음에 단계 2 에 있었다. 1b 로 옮긴 이유는 두 가지다.
 ## 7. 열린 질문
 
 1. 아래 층에서 raw token 이 신원 판정 말고 다른 데 쓰이는가. 예를 들어 Add-on worker 나 Keeper stream 으로 전달되는가. 단계 1 전에 `auth_token` 을 넘기는 자리를 모두 분류한다. 판정에만 쓰이면 D1 의 `token` 필드는 D5 의 「이름이 다르다」와 OAuth `verify_token` 에만 남는다.
-   - 답(3a 조사). 아래 층에서는 신원·권한 판정에만 쓰인다. 호출자 신원, 실행 권한, lane·browser·board 조회, Add-on 노출이다. Keeper stream 은 `process_single_turn` 이 `~auth_token:None` 을 넘기고, `execute_keeper_stream_tool_streaming` 이 `?auth_token:_` 로 버린다. SDK adapter(`Mcp_sdk_adapter_masc.dispatch_request`)도 `?auth_token:_` 로 버린다. transport 에서는 OAuth step-up 이 OAuth access 기록을 한 번 읽는다. actor 주입(`Mcp_actor_injection`)은 token 을 보지 않고 자격 이름을 넣는다(RFC keeper-events-reach-their-readers D7).
+   - 답(3a 조사). 아래 층에서는 신원·권한 판정에만 쓰인다. 호출자 신원, 실행 권한, lane·browser·board 조회, Add-on 노출이다. Keeper stream 은 `process_single_turn` 이 `~auth_token:None` 을 넘기고, `execute_keeper_stream_tool_streaming` 이 `?auth_token:_` 로 버린다. transport 에서는 OAuth step-up 이 OAuth access 기록을 한 번 읽는다. actor 주입(`Mcp_actor_injection`)은 token 을 보지 않고 자격 이름을 넣는다(RFC keeper-events-reach-their-readers D7).
 2. 후보 B(메모리 스냅샷)를 따로 할 것인가. 「요청마다 owner 현재 파일과 대조」 결정을 바꾸므로 운영자 결정이 먼저 필요하다. 이 RFC 가 끝난 뒤 남는 조회 한 번이 여전히 문제일 때 다시 묻는다.
 3. 이름이 token 주인과 다른 `tools/call` 의 alias 규칙을 주체 위의 순수 함수로 옮길 것인가. canonical alias credential 이 있는지는 여전히 파일을 봐야 하므로, 읽기가 0 이 되지는 않는다.
 4. stdio 는 프로세스가 사는 동안 token 이 고정이다. 요청마다 한 번 대조하는 결정을 stdio 에도 그대로 둘 것인가. 이 RFC 는 그대로 둔다.

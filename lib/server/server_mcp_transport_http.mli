@@ -13,9 +13,7 @@ type runtime = Server_mcp_transport_http_types.runtime = {
     ?mcp_session_id:string ->
     ?otel_mcp_protocol_version:string ->
     ?otel_transport_context:Otel_dispatch_hook.transport_context ->
-    principal:Auth.request_principal ->
-    ?keeper_caller:Keeper_access.caller ->
-    ?auth_token:string ->
+    principal:Request_principal.t ->
     Mcp_request_body.t ->
     Yojson.Safe.t;
   clear_resource_subscriptions_for_session : string -> unit;
@@ -34,8 +32,7 @@ type deps = Server_mcp_transport_http_types.deps = {
   get_runtime_result : unit -> (runtime, string) result;
   get_base_path : unit -> string;
   get_server_state : unit -> Mcp_server.server_state option;
-  principal : Auth.request_principal;
-  keeper_caller : Keeper_access.caller option;
+  principal : Request_principal.t;
 }
 
 val respond_mcp_session_forbidden :
@@ -71,11 +68,11 @@ val remember_protocol_version_if_initialize_succeeded :
 val session_owner : string -> string option
 val presence_session_id : string -> string
 val verify_post_session_owner :
-  principal:Auth.request_principal ->
+  principal:Request_principal.t ->
   session_id:string ->
   (unit, Masc_domain.masc_error) result
 val verify_delete_session_owner :
-  principal:Auth.request_principal ->
+  principal:Request_principal.t ->
   session_id:string ->
   (unit, Masc_domain.masc_error) result
 
@@ -98,7 +95,7 @@ val method_from_body : Mcp_request_body.t -> string option
     ({!Mcp_actor_injection.inject_agent_name_into_body}). Other bodies are
     returned as they were. *)
 val body_with_canonical_http_actor :
-  principal:Auth.request_principal ->
+  principal:Request_principal.t ->
   Mcp_request_body.t ->
   Mcp_request_body.t
 val validate_session_requirement :

@@ -15,9 +15,7 @@ type runtime = Server_mcp_transport_http_types.runtime = {
     ?mcp_session_id:string ->
     ?otel_mcp_protocol_version:string ->
     ?otel_transport_context:Otel_dispatch_hook.transport_context ->
-    principal:Auth.request_principal ->
-    ?keeper_caller:Keeper_access.caller ->
-    ?auth_token:string ->
+    principal:Request_principal.t ->
     Mcp_request_body.t ->
     Yojson.Safe.t;
   clear_resource_subscriptions_for_session : string -> unit;
@@ -189,11 +187,11 @@ let should_stream_post_tools_call request body accept_mode =
 
 (* Every credential, a browser session too, names the caller (RFC
    keeper-events-reach-their-readers D7): a name in the arguments is replaced. *)
-let body_with_canonical_http_actor ~(principal : Auth.request_principal) body =
+let body_with_canonical_http_actor ~(principal : Request_principal.t) body =
   match body_jsonrpc_method body with
   | Some ("tools/call", _) ->
       Mcp_actor_injection.inject_agent_name_into_body
-        ~agent_name:principal.Auth.agent_name body
+        ~agent_name:principal.agent_name body
   | _ ->
       (* Only tool arguments carry a caller identity. HTTP admission and
          protocol authorization still run for every request. *)
@@ -214,11 +212,11 @@ let resolved_session_owner session_id =
        | Some { Session.McpSessionStore.agent_name = Some _ as owner; _ } -> owner
        | Some { Session.McpSessionStore.agent_name = None; _ } | None -> None)
 
-let verify_post_session_owner ~(principal : Auth.request_principal) ~session_id =
+let verify_post_session_owner ~(principal : Request_principal.t) ~session_id =
   match resolved_session_owner session_id with
   | None -> Ok ()
   | Some owner_agent ->
-      let { Auth.agent_name = caller_agent; _ } = principal in
+      let caller_agent = principal.agent_name in
       if String.equal caller_agent owner_agent then Ok ()
       else
         Error
@@ -228,15 +226,15 @@ let verify_post_session_owner ~(principal : Auth.request_principal) ~session_id 
                 ; action = "use MCP session owned by " ^ owner_agent
                 }))
 
-let verify_delete_session_owner ~(principal : Auth.request_principal) ~session_id =
+let verify_delete_session_owner ~(principal : Request_principal.t) ~session_id =
   match resolved_session_owner session_id with
   | None -> Ok ()
   | Some owner_agent ->
-    let { Auth.agent_name = caller_agent; role; narrowing; _ } = principal in
+    let { Request_principal.agent_name = caller_agent; role; caller } = principal in
     if String.equal caller_agent owner_agent
     then Ok ()
     else (
-      match Auth.check_permission ~role ~narrowing ~permission:Masc_domain.CanAdmin with
+      match Auth.check_permission ~role ~narrowing:caller.narrowing ~permission:Masc_domain.CanAdmin with
       | Auth.Permission_allowed -> Ok ()
       | Auth.Permission_outside_role | Auth.Permission_outside_set _ ->
         Error
@@ -286,12 +284,10 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
   let context =
     Server_mcp_request_context.make ~session_id_opt
       ~generated_session_id:session_id
-      ~auth_token:(deps.auth_token_from_request request)
       ~protocol_version:(get_protocol_version_for_session ~session_id request)
       ~origin:(deps.get_origin request) ~base_path:(deps.get_base_path ())
   in
   let session_id = context.session_id in
-  let auth_token = context.auth_token in
   let protocol_version = context.protocol_version in
   let origin = context.origin in
   let principal = deps.principal in
@@ -479,8 +475,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                                 in
                                 Server_timing.measure timing Mcp_dispatch (fun () ->
                                   runtime.handle_request ~principal
-                                    ?keeper_caller:deps.keeper_caller
-                                    ?auth_token ~profile
+                                    ~profile
                                     ?mcp_session_id:
                                       (if stateless_request then None
                                        else Some session_id)
@@ -490,7 +485,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                               in
                               remember_protocol_version_if_initialize_succeeded
                                 ~otel_transport_context
-                                ~owner:principal.Auth.agent_name
+                                ~owner:principal.agent_name
                                 session_id
                                 ~request_body
                                 ~response_json;
@@ -715,8 +710,7 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
             ~session_id
             ~protocol_version
             failure
-      | Ok principal ->
-          let credential = principal.Auth.credential in
+      | Ok (principal : Request_principal.t) ->
           (match last_event_id with
           | Error error ->
               respond_mcp_error ~code:Mcp_error_code.Invalid_request ~deps
@@ -800,7 +794,7 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
             Option.iter (fun (client, scope) ->
               match Server_play_room_events.disconnect ~base_path
                 ~agent_name:client.Sse.agent_name ~role:client.Sse.role
-                ~narrowing:principal.Auth.narrowing ~scope
+                ~narrowing:principal.caller.narrowing ~scope
                 ~sse_client_id:client.Sse.id with
               | Ok () -> ()
               | Error error ->
@@ -822,7 +816,7 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
             Option.iter (fun (client, scope) ->
               match Server_play_room_events.renew ~base_path
                 ~agent_name:client.Sse.agent_name ~role:client.Sse.role
-                ~narrowing:principal.Auth.narrowing ~scope
+                ~narrowing:principal.caller.narrowing ~scope
                 ~sse_client_id:client.Sse.id with
               | Ok () -> ()
               | Error error ->
@@ -846,7 +840,7 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
             | Some scope ->
               (match Server_play_room_events.connect ~base_path
                 ~agent_name:client.Sse.agent_name ~role:client.Sse.role
-                ~narrowing:principal.Auth.narrowing ~scope
+                ~narrowing:principal.caller.narrowing ~scope
                 ~sse_client_id:client.Sse.id with
                | Ok Server_play_room_events.Connected ->
                  if Atomic.get disconnected then begin
@@ -883,15 +877,15 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
              (let last_event_id = Option.value ~default:0 last_event_id in
                match standalone_observer_instance with
                | Some observer_instance_id ->
-                 Sse.register_standalone_observer_with_client ~credential
+                 Sse.register_standalone_observer_with_client ~principal
                     ~observer_instance_id ~may_read
-                    ~admit:(fun credential ->
-                      check_standalone_observer_connect_guard ~observer_instance_id ~credential)
+                    ~admit:(fun principal ->
+                      check_standalone_observer_connect_guard ~observer_instance_id ~principal)
                     ~on_disconnect session_id ~last_event_id
                | None ->
-                 Sse.register_session_with_client ~kind:session_kind ~credential ?observer_instance_id
+                 Sse.register_session_with_client ~kind:session_kind ~principal ?observer_instance_id
                     ~may_read
-                    ~admit:(fun _credential -> check_sse_connect_guard session_id)
+                    ~admit:(fun (_ : Request_principal.t) -> check_sse_connect_guard session_id)
                     ~on_disconnect session_id ~last_event_id)
            with
             | Error (Sse.Admission_refused (reason, retry_after_s)) ->

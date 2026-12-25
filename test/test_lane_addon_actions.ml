@@ -1204,16 +1204,16 @@ let test_every_commit_announces_its_own_instance () = with_fixture (fun clock fi
 
 let test_private_addon_events_are_scoped_to_their_readers () =
   let workspace = Masc_test_deps.setup_test_workspace () in
-  let owner_auth = Masc_test_deps.sse_credential "owner" in
-  let other_auth = Masc_test_deps.sse_credential "other" in
-  let admin_auth = Masc_test_deps.sse_credential ~role:Masc_domain.Admin "operator" in
+  let owner_auth = Masc_test_deps.gate_principal "owner" in
+  let other_auth = Masc_test_deps.gate_principal "other" in
+  let admin_auth = Masc_test_deps.gate_principal ~role:Masc_domain.Admin "operator" in
   let owner_session = "private-owner-" ^ string_of_int (Random.bits ()) in
   let other_session = "private-other-" ^ string_of_int (Random.bits ()) in
   let admin_session = "private-admin-" ^ string_of_int (Random.bits ()) in
   let subscription = "private-addon-external-" ^ string_of_int (Random.bits ()) in
   let register session_id auth =
     ignore (Session.McpSessionStore.get_or_create ~id:session_id ());
-    match Sse.register ~may_read:(fun _ -> true) ~kind:Sse.Observer ~on_disconnect:ignore ~credential:auth session_id ~last_event_id:0 with
+    match Sse.register ~may_read:(fun _ -> true) ~kind:Sse.Observer ~on_disconnect:ignore ~principal:auth session_id ~last_event_id:0 with
     | Ok (client_id, stream) -> client_id, stream
     | Error error -> fail (Sse.registration_error_to_string error)
   in
@@ -1295,14 +1295,14 @@ let test_private_addon_events_are_scoped_to_their_readers () =
 
 let test_replay_rejects_replaced_session_identity () =
   let workspace = Masc_test_deps.setup_test_workspace () in
-  let owner_auth = Masc_test_deps.sse_credential "owner" in
+  let owner_auth = Masc_test_deps.gate_principal "owner" in
   let admin_auth =
-    Masc_test_deps.sse_credential ~role:Masc_domain.Admin "replacement-admin"
+    Masc_test_deps.gate_principal ~role:Masc_domain.Admin "replacement-admin"
   in
   let session_id = "private-replacement-" ^ string_of_int (Random.bits ()) in
   ignore (Session.McpSessionStore.get_or_create ~id:session_id ());
   let register auth =
-    match Sse.register ~may_read:(fun _ -> true) ~kind:Sse.Observer ~on_disconnect:ignore ~credential:auth session_id ~last_event_id:0 with
+    match Sse.register ~may_read:(fun _ -> true) ~kind:Sse.Observer ~on_disconnect:ignore ~principal:auth session_id ~last_event_id:0 with
     | Ok (client_id, _) -> client_id
     | Error error -> fail (Sse.registration_error_to_string error)
   in

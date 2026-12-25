@@ -61,19 +61,6 @@ type tool_profile = Mcp_server_eio_types.tool_profile =
     {!Mcp_server_eio_types.tool_profile}, which {!handle_request} accepts
     through [?profile]. *)
 
-(** {1 Authentication requirement} *)
-
-module Auth_requirement : sig
-  type t =
-    | Public
-    | Requires_auth
-end
-(** Per-handler authentication classification.  The
-    {!handle_request} dispatcher is the single enforcement
-    point; every method routes through it before invoking
-    its handler. It decides from the principal [Auth_gate]
-    admitted, not by reading the bearer again. *)
-
 (** {1 Session-bound resource subscription cleanup} *)
 
 val clear_resource_subscriptions_for_session : string -> unit
@@ -112,15 +99,13 @@ val handle_request :
      profile:tool_profile ->
      protocol:Mcp_transport_protocol.request_protocol ->
      ?mcp_session_id:string ->
-     bearer:Auth.request_principal ->
-     ?keeper_caller:Keeper_access.caller ->
+     bearer:Request_principal.t ->
      Mcp_server.server_state ->
      Yojson.Safe.t ->
      Mcp_server_eio_call_request.t ->
      Yojson.Safe.t) ->
   handle_read_resource_eio:
-    (?caller:Mcp_server_eio_resource.resource_caller ->
-     ?keeper_caller:Keeper_access.caller ->
+    (sender:Request_principal.t ->
      Mcp_server.server_state ->
      Yojson.Safe.t ->
      Yojson.Safe.t option ->
@@ -132,17 +117,14 @@ val handle_request :
   ?mcp_session_id:string ->
   ?otel_mcp_protocol_version:string ->
   ?otel_transport_context:Otel_dispatch_hook.transport_context ->
-  sender:Auth.request_principal ->
-  ?keeper_caller:Keeper_access.caller ->
-  ?auth_token:string ->
+  sender:Request_principal.t ->
   Mcp_server.server_state ->
   Mcp_request_body.t ->
   Yojson.Safe.t
 (** [handle_request ~handle_call_tool_eio
     ~handle_read_resource_eio ~clock ~sw ?profile
     ?mcp_session_id ?otel_mcp_protocol_version ?otel_transport_context
-    ~sender ?auth_token
-    state request_body] reads [request_body] as JSON-RPC,
+    ~sender state request_body] reads [request_body] as JSON-RPC,
     routes the [method] to the matching internal handler
     (server/discover / initialize / tools/list / tools/call
     / resources/list / resources/read / resources/subscribe /

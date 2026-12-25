@@ -517,7 +517,7 @@ let invoke_disconnect_hook_for session_id client removal =
 
 (** A supplied MCP session retains its existence, expiry and owner checks.
     Reading it must not create a session or refresh its activity window. *)
-let validate_registration ~(credential : Masc_domain.agent_credential) session_id =
+let validate_registration ~(principal : Request_principal.t) session_id =
   match Session.McpSessionStore.peek session_id with
   | None -> Error (Unknown_session { session_id })
   | Some session ->
@@ -526,12 +526,12 @@ let validate_registration ~(credential : Masc_domain.agent_credential) session_i
       Error (Session_expired { session_id })
     else
       match session.agent_name with
-      | Some session_agent when not (String.equal session_agent credential.agent_name) ->
-        Error (Session_owner_mismatch { session_agent; token_agent = credential.agent_name })
-      | Some _ | None -> Ok credential
+      | Some session_agent when not (String.equal session_agent principal.agent_name) ->
+        Error (Session_owner_mismatch { session_agent; token_agent = principal.agent_name })
+      | Some _ | None -> Ok principal
 
 let register_validated_client ~kind ~on_disconnect ?observer_instance_id ~may_read
-    (credential : Masc_domain.agent_credential) session_id ~last_event_id =
+    (principal : Request_principal.t) session_id ~last_event_id =
   let client_id = fresh_client_id () in
   (* Ids only grow within one process, so a cursor above the last id handed
      out came from an earlier one: MCP sessions outlive a restart, the counter
@@ -545,8 +545,8 @@ let register_validated_client ~kind ~on_disconnect ?observer_instance_id ~may_re
   let base_client = {
     id = client_id;
     kind;
-    agent_name = credential.Masc_domain.agent_name;
-    role = credential.Masc_domain.role;
+    agent_name = principal.agent_name;
+    role = principal.role;
     observer_instance_id;
     event_stream;
     last_event_id;
@@ -629,12 +629,12 @@ let register_validated_client ~kind ~on_disconnect ?observer_instance_id ~may_re
     Ok (client, previous)
 
 let register_with_client ?(kind = Agent_stream) ~on_disconnect ?observer_instance_id
-    ~may_read ~credential session_id ~last_event_id =
-  match validate_registration ~credential session_id with
+    ~may_read ~principal session_id ~last_event_id =
+  match validate_registration ~principal session_id with
   | Error error -> Error error
-  | Ok credential ->
+  | Ok principal ->
     register_validated_client ~kind ~on_disconnect ?observer_instance_id ~may_read
-      credential session_id ~last_event_id
+      principal session_id ~last_event_id
 
 type 'admission_error standalone_observer_error =
   | Credential_refused of registration_error
@@ -643,32 +643,32 @@ type 'admission_error standalone_observer_error =
 let register_admitted_client ~kind ~on_disconnect ?observer_instance_id ~may_read
     ~admit session_id ~last_event_id = function
   | Error error -> Error (Credential_refused error)
-  | Ok credential ->
-    match admit credential with
+  | Ok principal ->
+    match admit principal with
     | Error error -> Error (Admission_refused error)
     | Ok () ->
       register_validated_client ~kind ~on_disconnect ?observer_instance_id ~may_read
-        credential session_id ~last_event_id
+        principal session_id ~last_event_id
       |> Result.map_error (fun error -> Credential_refused error)
 
 let register_standalone_observer_with_client ~on_disconnect ~observer_instance_id
-    ~may_read ~admit ~credential session_id ~last_event_id =
-  Ok credential
+    ~may_read ~admit ~principal session_id ~last_event_id =
+  Ok principal
   |> register_admitted_client ~kind:Observer ~on_disconnect ~observer_instance_id
        ~may_read ~admit session_id ~last_event_id
 
 let register_session_with_client ?(kind = Agent_stream) ~on_disconnect ?observer_instance_id
-    ~may_read ~admit ~credential session_id ~last_event_id =
-  validate_registration ~credential session_id
+    ~may_read ~admit ~principal session_id ~last_event_id =
+  validate_registration ~principal session_id
   |> register_admitted_client ~kind ~on_disconnect ?observer_instance_id
        ~may_read ~admit session_id ~last_event_id
 
 (** Register a new SSE client.
     Returns (client_id, event_stream). *)
 let register ?kind ~on_disconnect ?observer_instance_id ~may_read
-    ~credential session_id ~last_event_id =
+    ~principal session_id ~last_event_id =
   match register_with_client ?kind ~on_disconnect ?observer_instance_id ~may_read
-    ~credential session_id ~last_event_id with
+    ~principal session_id ~last_event_id with
   | Error _ as error -> error
   | Ok (client, _) -> Ok (client.id, client.event_stream)
 

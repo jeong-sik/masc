@@ -1137,6 +1137,7 @@ let test_mcp_attachment_resource () =
     let uri = "masc://attachments/" ^ meta.id in
     let resp =
       Masc.Mcp_server_eio_resource.handle_read_resource_eio
+        ~sender:(Masc_test_deps.gate_principal "reader")
         state
         (`Int 7)
         (Some (`Assoc [ "uri", `String uri ]))
@@ -1161,22 +1162,20 @@ let test_mcp_attachment_resource () =
       |> Result.get_ok
     in
     let eph_uri = "masc://attachments/" ^ eph_meta.id in
-    let dummy_reader = Masc_board_handlers.Board_access.named "alpha" in
     let eph_admin =
       Masc.Mcp_server_eio_resource.handle_read_resource_eio
-        ~caller:Masc.Mcp_server_eio_resource.Operator_admin
+        ~sender:Masc_test_deps.operator_principal
         state
         (`Int 10)
         (Some (`Assoc [ "uri", `String eph_uri ]))
     in
     Alcotest.(check int)
-      "MCP Operator_admin reads ephemeral"
+      "an Admin reads an ephemeral attachment"
       1
       (eph_admin |> member "result" |> member "contents" |> to_list |> List.length);
     let eph_owner =
       Masc.Mcp_server_eio_resource.handle_read_resource_eio
-        ~caller:(Masc.Mcp_server_eio_resource.Authenticated_reader
-                   { agent_name = "alpha"; board_reader = dummy_reader })
+        ~sender:(Masc_test_deps.gate_principal "alpha")
         state
         (`Int 11)
         (Some (`Assoc [ "uri", `String eph_uri ]))
@@ -1187,8 +1186,7 @@ let test_mcp_attachment_resource () =
       (eph_owner |> member "result" |> member "contents" |> to_list |> List.length);
     let eph_other =
       Masc.Mcp_server_eio_resource.handle_read_resource_eio
-        ~caller:(Masc.Mcp_server_eio_resource.Authenticated_reader
-                   { agent_name = "beta"; board_reader = Masc_board_handlers.Board_access.named "beta" })
+        ~sender:(Masc_test_deps.gate_principal "beta")
         state
         (`Int 12)
         (Some (`Assoc [ "uri", `String eph_uri ]))
@@ -1197,20 +1195,10 @@ let test_mcp_attachment_resource () =
       "MCP sibling keeper denied ephemeral (-32007 Insufficient_scope)"
       (-32007)
       (eph_other |> member "error" |> member "code" |> to_int);
-    let eph_anon =
-      Masc.Mcp_server_eio_resource.handle_read_resource_eio
-        ~caller:Masc.Mcp_server_eio_resource.Anonymous_reader
-        state
-        (`Int 13)
-        (Some (`Assoc [ "uri", `String eph_uri ]))
-    in
-    Alcotest.(check bool)
-      "MCP anonymous denied ephemeral"
-      true
-      (eph_anon |> member "error" <> `Null);
     (* Invalid attachment id -> JSON-RPC Invalid_params (-32602) *)
     let bad_resp =
       Masc.Mcp_server_eio_resource.handle_read_resource_eio
+        ~sender:(Masc_test_deps.gate_principal "reader")
         state
         (`Int 8)
         (Some (`Assoc [ "uri", `String "masc://attachments/not-valid" ]))
@@ -1222,6 +1210,7 @@ let test_mcp_attachment_resource () =
     (* Absent valid id -> JSON-RPC -32602 Resource not found *)
     let missing_resp =
       Masc.Mcp_server_eio_resource.handle_read_resource_eio
+        ~sender:(Masc_test_deps.gate_principal "reader")
         state
         (`Int 9)
         (Some (`Assoc [ "uri", `String ("masc://attachments/att_" ^ String.make 64 'f') ]))

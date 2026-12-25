@@ -260,14 +260,14 @@ val check_sse_connect_guard :
 
 val check_standalone_observer_connect_guard :
   observer_instance_id:string ->
-  credential:Masc_domain.agent_credential ->
+  principal:Request_principal.t ->
   (unit, Sse_reject_reason.t * float) result
 (** Bound fresh standalone Observer registrations by the existing configured
-    sliding window, shared by the validated credential's agent and the admitted
+    sliding window, shared by the admitted caller's name and the admitted
     workspace instance. Different agents and instances have independent windows.
     Session cleanup does not reset this history. This includes concurrent first
     subscriptions; it is not a reconnect-only limit. The per-session minimum
     interval is not applied, so tabs can open concurrently within the window.
     Use this as the required admission callback of
-    {!Sse.register_standalone_observer_with_client}, so the exact credential
-    charged is the one published. No raw bearer token is kept in the guard. *)
+    {!Sse.register_standalone_observer_with_client}, so the caller charged
+    is the one published. *)

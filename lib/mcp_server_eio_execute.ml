@@ -12,7 +12,7 @@ let wait_for_message_eio = Mcp_server_eio_helpers.wait_for_message_eio
    configures, and a Worker credential whose owner is a Keeper acts as that
    Keeper. *)
 let lane_access_for_caller (caller : Mcp_server_eio_caller_identity.t) =
-  match caller.bearer.Auth.credential.Masc_domain.role with
+  match caller.bearer.role with
   | Masc_domain.Admin -> Lane_addon_sources.Operator_configuration
   | Masc_domain.Worker ->
     (match caller.owner_keeper_identity with
@@ -26,7 +26,7 @@ let browser_principal_for_caller (caller : Mcp_server_eio_caller_identity.t) =
   | Lane_addon_sources.Keeper name -> Lane_addon_call_context.Keeper name
   | Operator_configuration | Unauthenticated ->
     Lane_addon_call_context.Authenticated_agent
-      caller.bearer.Auth.credential.Masc_domain.agent_name
+      caller.bearer.agent_name
 ;;
 
 let board_reader_for_caller ~config (caller : Mcp_server_eio_caller_identity.t) =
@@ -35,18 +35,18 @@ let board_reader_for_caller ~config (caller : Mcp_server_eio_caller_identity.t) 
     | Ok (Keeper_meta_store.Meta_present meta) -> Keeper_board_audience.reader_for_keeper meta
     | Ok (Keeper_meta_store.Meta_absent | Keeper_meta_store.Meta_not_current _) | Error _ -> Masc_board_handlers.Board_access.Anonymous
   in
-  let credential = caller.bearer.Auth.credential in
-  match credential.Masc_domain.role with
+  let agent_name = caller.bearer.agent_name in
+  match caller.bearer.role with
   (* An Admin credential reads what is addressed to that person, not every
      Keeper's Direct posts (design D1); the branch used to answer
      [Operator]. *)
   | Masc_domain.Admin ->
     Masc_board_handlers.Board_access.Workspace_member
-      { actor_id = credential.agent_name; owned_keeper_ids = [] }
+      { actor_id = agent_name; owned_keeper_ids = [] }
   | Masc_domain.Worker | Masc_domain.Player ->
     (match caller.owner_keeper_identity with
      | Some (name, _) -> keeper_reader name
-     | None -> Masc_board_handlers.Board_access.named credential.agent_name)
+     | None -> Masc_board_handlers.Board_access.named agent_name)
 ;;
 
 (* The answer for a tag whose tools this endpoint cannot run with any
@@ -110,8 +110,7 @@ let execute_tool_eio
       ?(profile = Mcp_server_eio_tool_profile.Full)
       ?mcp_session_id
       ?invocation_ref
-      ~bearer
-      ?keeper_caller
+      ~(bearer : Request_principal.t)
       ?on_caller_resolved
       state
       ~name
@@ -162,11 +161,7 @@ let execute_tool_eio
       ~log_mcp_exn:Mcp_server_eio_helpers.log_mcp_exn
   in
   Option.iter (fun observe -> observe caller_identity) on_caller_resolved;
-  let keeper_caller =
-    match keeper_caller with
-    | Some c -> c
-    | None -> Keeper_access.caller_of_request_principal caller_identity.bearer
-  in
+  let keeper_caller = Keeper_access.Caller bearer.caller in
   let agent_name = caller_identity.agent_name in
   let owner_keeper_identity = caller_identity.owner_keeper_identity in
   let mode_gate_error = caller_identity.mode_gate_error in
@@ -253,7 +248,8 @@ let execute_tool_eio
        credential replaced or revoked, or the authorization record becoming
        unreadable. *)
     let auth_result =
-      let { Auth.role; pat_binding; narrowing; _ } = caller_identity.bearer in
+      let role = bearer.role in
+      let { Auth_gate.pat_binding; narrowing; _ } = bearer.caller in
       match profile with
       | Mcp_server_eio_tool_profile.Operator_remote ->
         Result.bind
@@ -420,20 +416,11 @@ let execute_tool_eio
                    (* The credential's owner, not the supplied name, says
                       whether a Goal row names a Keeper or a person. *)
                    let caller () =
-                     match keeper_caller with
-                     | Keeper_access.Caller authenticated ->
-                       Mcp_server_eio_caller_identity.credential_caller ~config
-                         ~role:authenticated.Auth_gate.role
-                         ~principal:authenticated.Auth_gate.principal
-                         ~credential_owner:caller_identity.bearer.Auth.credential.Masc_domain.agent_name
-                         ~agent_name
-                     | Keeper_access.Person_keeper_turn engine ->
-                       Ok (Goal_event_row.Keeper (Authz_types.Engine_name.to_string engine))
-                     | Keeper_access.Operator_keeper_turn -> Ok (Goal_event_row.Keeper agent_name)
-                     | Keeper_access.Unresolved_turn ->
-                       Error "the Keeper turn resolved to no acting owner"
-                     | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
-                       Error "a person asking through a Slack app calls no MCP tool"
+                     Mcp_server_eio_caller_identity.credential_caller ~config
+                       ~role:bearer.caller.role
+                       ~principal:bearer.caller.principal
+                       ~credential_owner:bearer.agent_name
+                       ~agent_name
                    in
                    Tool_workspace.dispatch_for_credential ~caller
                      { Tool_workspace.config; agent_name }

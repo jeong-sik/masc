@@ -17,7 +17,10 @@ it('surfaces a refused request list even without a queue, and only refreshes on 
   const issue = { kind: 'listing_refused', detail: 'private worker input' }
   const instance = { ...worker, host_requests: { issue, waiting: [] } }
   const view = render(html`<${AddonHostStatus} instance=${instance} refresh=${refresh} />`)
-  const area = within(screen.getByRole('region', { name: 'Add-on 요청' }))
+  const section = screen.getByRole('region', { name: 'Add-on 요청' })
+  const area = within(section)
+  expect(section.hasAttribute('data-attention')).toBe(true)
+  expect(area.getByRole('status').textContent?.trim()).toBeTruthy()
   expect(screen.queryByText(/private|listing_refused/)).toBeNull()
   expect(refresh).not.toHaveBeenCalled()
   fireEvent.click(area.getByRole('button'))
@@ -28,11 +31,21 @@ it('surfaces a refused request list even without a queue, and only refreshes on 
 
 it('identifies a failed worker separately from the last known queue without leaking diagnostics', () => {
   const refresh = vi.fn()
+  const hostRequests = { issue: { kind: 'listing_refused' },
+    waiting: [{ request_id: 'one', reason: { reason: 'every_slot_held' } }] }
+  const healthy = { ...worker, host_requests: hostRequests }
+  const view = render(html`<${AddonHostStatus} instance=${healthy} refresh=${refresh} />`)
+  const healthyStatus = within(screen.getByRole('region', { name: 'Add-on 요청' })).getByRole('status').textContent
+  const healthySummary = view.container.querySelector('details summary')?.textContent
+
   const instance = { ...worker, phase: { kind: 'failed', message: 'private worker diagnostic' },
-    host_requests: { issue: { kind: 'listing_refused' },
-      waiting: [{ request_id: 'one', reason: { reason: 'every_slot_held' } }] } }
-  render(html`<${AddonHostStatus} instance=${instance} refresh=${refresh} />`)
-  const area = within(screen.getByRole('region', { name: 'Add-on 요청' }))
+    host_requests: hostRequests }
+  view.rerender(html`<${AddonHostStatus} instance=${instance} refresh=${refresh} />`)
+  const section = screen.getByRole('region', { name: 'Add-on 요청' })
+  const area = within(section)
+  expect(section.hasAttribute('data-attention')).toBe(true)
+  expect(area.getByRole('status').textContent).not.toBe(healthyStatus)
+  expect(view.container.querySelector('details summary')?.textContent).not.toBe(healthySummary)
   expect(area.getByText(/1건/)).toBeTruthy()
   expect(screen.queryByText(/private|listing_refused/)).toBeNull()
   expect(refresh).not.toHaveBeenCalled()
@@ -43,8 +56,16 @@ it('separates a delivery failure from account waits and keeps request numbers in
   const issue = { kind: 'result_delivery_failed', detail: 'private error' }
   const waiting = ['one', 'two'].map(request_id => ({ request_id,
     reason: { reason: 'provider_auth_refused', detail: 'private challenge' } }))
+  const listingInstance = { ...worker, host_requests: { issue: { kind: 'listing_refused' }, waiting } }
+  const view = render(html`<${AddonHostStatus} instance=${listingInstance} refresh=${refresh} />`)
+  const listingStatus = within(screen.getByRole('region', { name: 'Add-on 요청' })).getByRole('status').textContent
+
   const instance = { ...worker, host_requests: { issue, waiting } }
-  const view = render(html`<${AddonHostStatus} instance=${instance} refresh=${refresh} />`)
+  view.rerender(html`<${AddonHostStatus} instance=${instance} refresh=${refresh} />`)
+  const section = screen.getByRole('region', { name: 'Add-on 요청' })
+  expect(section.hasAttribute('data-attention')).toBe(true)
+  const liveStatus = within(section).getByRole('status').textContent
+  expect(liveStatus).not.toBe(listingStatus)
   const summary = view.container.querySelector('details summary')!
   const details = summary.closest('details')!
   expect(details.open).toBe(false)
@@ -53,6 +74,7 @@ it('separates a delivery failure from account waits and keeps request numbers in
   expect(screen.queryByText(/private|provider_auth_refused/)).toBeNull()
   const retained = { ...instance, runtime_presence: 'retained' }
   view.rerender(html`<${AddonHostStatus} instance=${retained} refresh=${refresh} />`)
+  expect(within(screen.getByRole('region', { name: 'Add-on 요청' })).getByRole('status').textContent).not.toBe(liveStatus)
   expect(screen.queryByRole('button')).toBeNull()
   expect(refresh).not.toHaveBeenCalled()
 })

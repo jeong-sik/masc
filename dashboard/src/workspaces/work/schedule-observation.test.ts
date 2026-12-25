@@ -228,20 +228,30 @@ describe('schedule run status labels', () => {
 
   it('shows results from either axis before problems', () => {
     // A receipt older than stimulus_id: the server writes these two together.
+    expect(labelFor('missing_stimulus_id', 'unrecognized_receipt')).toEqual(labelFor('missing_stimulus_id', null))
     expect(labelFor('missing_stimulus_id', 'unrecognized_receipt')[1]).toBe('warn')
+    expect(labelFor('read_error', 'matched_terminal_completed')).toEqual(labelFor(null, 'matched_terminal_completed'))
     expect(labelFor('read_error', 'matched_terminal_completed')[1]).toBe('ok')
-    expect(labelFor('quarantined', 'matched_pending')[1]).toBe('warn')
-    expect(labelFor('conflicting_terminal_evidence', 'matched_pending')[1]).toBe('warn')
+    expect(labelFor('quarantined', 'matched_pending')).toEqual(labelFor(null, 'matched_pending'))
+    expect(labelFor('conflicting_terminal_evidence', 'matched_pending')).toEqual(labelFor('conflicting_terminal_evidence', null))
+    expect(labelFor('quarantined', null)).not.toEqual(labelFor(null, 'matched_pending'))
+    expect(labelFor('conflicting_terminal_evidence', null)).not.toEqual(labelFor(null, 'matched_pending'))
   })
 
   it('keeps reaction tones distinct and falls through on matched_stimulus and not_found', () => {
-    expect(labelFor('matched_turn_started', null)[1]).toBe('info')
-    expect(labelFor('matched_terminal_cancelled', null)[1]).toBe('idle')
-    expect(labelFor('matched_consumed_ack', null)[1]).toBe('info')
+    const turnStarted = labelFor('matched_turn_started', null)
+    const cancelled = labelFor('matched_terminal_cancelled', null)
+    const consumedAck = labelFor('matched_consumed_ack', null)
+    expect(turnStarted[1]).toBe('info')
+    expect(turnStarted[0]).not.toBe(SUCCESS_LABEL)
+    expect(cancelled[1]).toBe('idle')
+    expect(cancelled[0]).not.toBe(SUCCESS_LABEL)
+    expect(consumedAck[1]).toBe('info')
+    expect(consumedAck[0]).not.toBe(SUCCESS_LABEL)
     expect(labelFor('matched_stimulus', null)).toEqual([SUCCESS_LABEL, 'info'])
     expect(labelFor('not_found', null)).toEqual([SUCCESS_LABEL, 'info'])
-    expect(labelFor('matched_stimulus', 'matched_pending')[1]).toBe('warn')
-    expect(labelFor('not_found', 'evidence_invalid')[1]).toBe('warn')
+    expect(labelFor('matched_stimulus', 'matched_pending')).toEqual(labelFor(null, 'matched_pending'))
+    expect(labelFor('not_found', 'evidence_invalid')).toEqual(labelFor(null, 'evidence_invalid'))
   })
 
   it('gives each queue value its semantic tone when there is no reaction', () => {
@@ -262,6 +272,11 @@ describe('schedule run status labels', () => {
       const [label, gotTone] = labelFor(null, status)
       expect.soft(label.length, status).toBeGreaterThan(0)
       expect.soft(gotTone, status).toBe(tone)
+      if (status === 'not_found') {
+        expect.soft(label, status).toBe(SUCCESS_LABEL)
+      } else {
+        expect.soft(label, status).not.toBe(SUCCESS_LABEL)
+      }
     }
     expect(labelFor(null, null)).toEqual([SUCCESS_LABEL, 'info'])
   })

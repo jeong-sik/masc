@@ -325,6 +325,7 @@ let job ?(required = false) ?(enabled = true) ?max_output_tokens ?answers_now ?r
     name steps : job =
   {
     name;
+    description = None;
     required;
     enabled;
     max_output_tokens;

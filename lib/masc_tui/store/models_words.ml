@@ -76,6 +76,9 @@ let job id =
           }
       | Some _ | None -> { name = Say.literal id; about = None })
 
+let about_job (it : Wire_models.job) =
+  Option.to_list (Option.map Say.literal it.description) @ Option.to_list (job it.name).about
+
 let seat = function
   | Reads_images ->
       named ~ko:"이미지 읽기" ~en:"Image reading"

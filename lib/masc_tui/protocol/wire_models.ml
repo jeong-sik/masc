@@ -161,6 +161,7 @@ type job_lack = Output_limit | Model | Able_account
 
 type job = {
   name : string;
+  description : string option;
   required : bool;
   enabled : bool;
   max_output_tokens : int option;

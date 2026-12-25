@@ -43,6 +43,11 @@ val live_of_declaration :
 (** The ids of the {!live_instances} that one declaration runs in one world, in
     order. A cable names an add-on this way. *)
 
+val described_jobs : config:Workspace.config -> (Runtime_schema.addon_lane * string) list
+(** What the installed add-ons say of the jobs they ask a model for
+    ([[world.exact_outputs.<name>] description]). Reads the last reading of the
+    declarations from memory, so there are none before the first one. *)
+
 type inventory_issue = {
   issue_path : string;
   issue_owner : Lane_addon_retained_binding.retained_owner;

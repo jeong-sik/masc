@@ -598,7 +598,7 @@ let test_host_result_continuations_cross_the_real_worker_port () = with_fixture 
     | Ok value -> value
     | Error (Delivery.Refused detail | Storage_failed detail) -> fail detail in
   let host_package mode = {(package dir mode) with
-    exact_outputs=[{Types.name="author"; schema=`Assoc ["type", `String "object"];
+    exact_outputs=[{Types.name="author"; description = None; schema=`Assoc ["type", `String "object"];
       request_schema=Types.Package_schema_only}]} in
   let start_host mode instance_id = Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec ~installation_id:"fixture-installation"
     ~mgr:(Eio.Stdenv.process_mgr env) ~instance_id ~package:(host_package mode) ~docker_command:docker () in

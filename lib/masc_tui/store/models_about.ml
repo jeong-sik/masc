@@ -245,9 +245,8 @@ let service settings name =
 (* {1 A job} *)
 
 let job (settings : Wire_models.t) name =
-  let about = Option.to_list (Models_words.job name).about in
   match List.find_opt (fun (j : job) -> String.equal j.name name) settings.jobs with
-  | None -> about
+  | None -> Option.to_list (Models_words.job name).about
   | Some job ->
       let longest =
         match job.max_output_tokens with
@@ -260,7 +259,7 @@ let job (settings : Wire_models.t) name =
                 ~en:(Printf.sprintf "Maximum output length is %s tokens." tokens);
             ]
       in
-      about @ longest
+      Models_words.about_job job @ longest
 
 let follows_default (settings : Wire_models.t) =
   match settings.default_order with

@@ -148,6 +148,7 @@ type keeper = {
 
 type job = {
   name : string;
+  description : string nullable;
   required : bool;
   enabled : bool;
   max_output_tokens <json name="maxOutputTokens"> : int nullable;

@@ -89,9 +89,16 @@ type tool_hook = Validate_input | Validate_output
 type worker_service = Mcp_tools | Browser_service of Browser_lane.Backend.t
 
 type request_schema_policy = Package_schema_only | Consumer_request_schema
-type exact_output = { name : string; schema : Yojson.Safe.t; request_schema : request_schema_policy }
+type exact_output = {
+  name : string;
+  description : string option;
+  schema : Yojson.Safe.t;
+  request_schema : request_schema_policy;
+}
 (** A named exact output the package asks the host to run: [[world.exact_outputs.<name>]]
-    in the manifest, with the JSON Schema read from the package file it names. The
+    in the manifest, with the JSON Schema read from the package file it names.
+    [description] is one line for the person who chooses its model, saying what
+    the model does; no model reads it. The
     operator binds its slots per installation in [runtime.toml]. The package
     schema is always enforced. [Consumer_request_schema] additionally permits a
     request schema as the model requirement, with a partial required-shape check;

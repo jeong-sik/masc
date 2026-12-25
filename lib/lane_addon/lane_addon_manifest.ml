@@ -123,7 +123,8 @@ let output_ports world =
   | Some (Otoml.TomlBoolean _) | Some (Otoml.TomlOffsetDateTime _)
   | Some (Otoml.TomlLocalDateTime _) | Some (Otoml.TomlLocalDate _) | Some (Otoml.TomlLocalTime _)
   | Some (Otoml.TomlArray _) | Some (Otoml.TomlTableArray _) -> Error "world.outputs must be a table"
-(* [world.exact_outputs.<name>] schema = "<path>": the schema file ships in the
+(* [world.exact_outputs.<name>] schema = "<path>", with an optional line on what
+   the model does for the person who chooses it. The schema file ships in the
    package, so it is read here and becomes part of the package value. The path is
    package-relative like world.skills.directory and must stay inside the package
    after symlinks resolve. *)
@@ -160,7 +161,7 @@ let exact_outputs ~tracked_files ~directory world =
       else Error ("world.exact_outputs." ^ name ^ " requires a name of a-z, 0-9 and _ starting with a letter") in
     match value with
     | Otoml.TomlTable fields | Otoml.TomlInlineTable fields
-      when List.for_all (fun (key,_) -> List.mem key ["schema";"request_schema"]) fields
+      when List.for_all (fun (key,_) -> List.mem key ["description";"schema";"request_schema"]) fields
         && List.length fields=List.length (List.sort_uniq String.compare (List.map fst fields)) ->
         let* path = match List.assoc_opt "schema" fields with
           | Some (Otoml.TomlString path) -> Ok path
@@ -169,6 +170,17 @@ let exact_outputs ~tracked_files ~directory world =
               | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _
               | Otoml.TomlArray _ | Otoml.TomlTable _ | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _) ->
               Error ("world.exact_outputs." ^ name ^ " requires a schema path") in
+        let* description = match List.assoc_opt "description" fields with
+          | None -> Ok None
+          | Some (Otoml.TomlString words) ->
+              Lane_addon_presentation.text (`String words)
+              |> Result.map Option.some
+              |> Result.map_error (fun detail -> "world.exact_outputs." ^ name ^ ".description: " ^ detail)
+          | Some (Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
+              | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
+              | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _
+              | Otoml.TomlArray _ | Otoml.TomlTable _ | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _) ->
+              Error ("world.exact_outputs." ^ name ^ ".description requires a string") in
         let* request_schema = match List.assoc_opt "request_schema" fields with
           | None | Some (Otoml.TomlBoolean false) -> Ok Package_schema_only
           | Some (Otoml.TomlBoolean true) -> Ok Consumer_request_schema
@@ -177,12 +189,12 @@ let exact_outputs ~tracked_files ~directory world =
               | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _
               | Otoml.TomlArray _ | Otoml.TomlTable _ | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _) ->
               Error ("world.exact_outputs." ^ name ^ ".request_schema requires a boolean") in
-        let* schema = read_schema name path in Ok { name; schema; request_schema }
+        let* schema = read_schema name path in Ok { name; description; schema; request_schema }
     | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
               | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
     | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTable _
     | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _ ->
-        Error ("world.exact_outputs." ^ name ^ " accepts a schema path and optional request_schema boolean") in
+        Error ("world.exact_outputs." ^ name ^ " accepts a schema path, an optional description and an optional request_schema boolean") in
   match List.assoc_opt "exact_outputs" world with
   | None -> Ok []
   | Some (Otoml.TomlTable fields | Otoml.TomlInlineTable fields) ->

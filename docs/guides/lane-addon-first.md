@@ -336,12 +336,14 @@ instance를 지정하지 않습니다. 다른 run, 없는 생산자, 없는 출�
 exact_protocol = 1
 
 [world.exact_outputs.answer]
+description = "질문 하나에 답합니다."
 schema = "schemas/answer.json"
 ```
 
 이름은 소문자로 시작하고 `a-z`, `0-9`, `_`만 씁니다. schema는 패키지 루트의
 object schema여야 하고 host와 protocol 판이 같아야 합니다. Exact output이
-없으면 `exact_protocol`도 쓰지 않습니다.
+없으면 `exact_protocol`도 쓰지 않습니다. `description`은 「모델」 화면에서 이 작업의
+이름 아래에 보이는 한 줄입니다.
 
 설치 선언의 `id`와 출력 이름으로 `runtime.toml`에 답할 모델을 적습니다.
 

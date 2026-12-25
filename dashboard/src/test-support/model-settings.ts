@@ -29,7 +29,7 @@ export function makeOrder(name: string, steps: readonly ModelStep[], over: Parti
 }
 
 export function makeJob(name: string, steps: readonly ModelStep[], over: Partial<ModelJob> = {}): ModelJob {
-  return { name, required: false, enabled: true, maxOutputTokens: null, followsDefault: false, steps, lacks: null, answersNow: null, resumesAt: null, ...over }
+  return { name, description: null, required: false, enabled: true, maxOutputTokens: null, followsDefault: false, steps, lacks: null, answersNow: null, resumesAt: null, ...over }
 }
 
 export function makeAccount(name: string, place: number | null, over: Partial<ModelAccount> = {}): ModelAccount {

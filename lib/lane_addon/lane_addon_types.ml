@@ -66,7 +66,12 @@ type replacement_check = {
 type tool_hook = Validate_input | Validate_output
 type worker_service = Mcp_tools | Browser_service of Browser_lane.Backend.t
 type request_schema_policy = Package_schema_only | Consumer_request_schema
-type exact_output = { name : string; schema : Yojson.Safe.t; request_schema : request_schema_policy }
+type exact_output = {
+  name : string;
+  description : string option;
+  schema : Yojson.Safe.t;
+  request_schema : request_schema_policy;
+}
 type host_request_listing = One_answer | Pages
 type package = {
   id : string; revision : string; title : string;
@@ -332,8 +337,9 @@ let package_to_json (p : package) =
         | Validate_input -> "validate_input" | Validate_output -> "validate_output") hooks)])
     @ (match p.exact_outputs with [] -> []
       | outputs -> ["exact_outputs", `Assoc (List.map (fun output -> output.name,
-          `Assoc ["schema",output.schema;"request_schema",`Bool (match output.request_schema with
-            | Package_schema_only -> false | Consumer_request_schema -> true)]) outputs)])
+          `Assoc ((match output.description with None -> [] | Some words -> ["description", string words])
+            @ ["schema",output.schema;"request_schema",`Bool (match output.request_schema with
+            | Package_schema_only -> false | Consumer_request_schema -> true)])) outputs)])
     @ (if p.operator_asks then ["operator_asks", `Bool true] else [])
     @ (if p.web_search then ["web_search", `Bool true] else [])
     @ (if p.shared_storage then ["shared_storage", `Bool true] else [])

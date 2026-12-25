@@ -241,6 +241,8 @@ type job_lack =
 
 type job = {
   name : string;
+  description : string option;
+      (** What an Add-on says of its own job. *)
   required : bool;
   enabled : bool;
   max_output_tokens : int option;

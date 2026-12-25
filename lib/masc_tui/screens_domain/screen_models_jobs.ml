@@ -5,11 +5,11 @@ open Wire_models
 open Screen_models_line
 module T = Screen_models_text
 
-let named view ?row ?right ({ name; about } : Models_words.named) =
+let named view ?row ?right name about =
   let about =
-    match about with
-    | None -> []
-    | Some about -> [ [ T.gap 2; T.text Faint (Say.resolve view.lang about) ] ]
+    List.map (fun words -> [ T.gap 2; T.text Faint (Say.resolve view.lang words) ]) about
+    |> shorter
+    |> List.map List.concat
   in
   let text =
     roomiest view ?right [ T.gap margin; T.text Bright (Say.resolve view.lang name) ] about
@@ -52,7 +52,9 @@ let job view columns (job : job) =
         @ Screen_models_steps.steps view columns (In_job job.name) ~answers_now
             ~is_awaited:true steps
   in
-  named view ~row:(Job job.name) ~right (Models_words.job job.name) @ models
+  named view ~row:(Job job.name) ~right (Models_words.job job.name).name
+    (Models_words.about_job job)
+  @ models
 
 (* While the model that makes images is away. *)
 let another_makes_them view (media : media) =
@@ -65,7 +67,8 @@ let another_makes_them view (media : media) =
   | Makes_images | Reads_images -> []
 
 let seat view columns ({ seat; step; answers_now } as media : media) =
-  named view (Models_words.seat seat)
+  let { Models_words.name; about } = Models_words.seat seat in
+  named view name (Option.to_list about)
   @
   match step with
   | Some step ->

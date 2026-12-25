@@ -603,12 +603,12 @@ let execution =
           with
           | Error msg -> Error msg
           | Ok live ->
+              let config = live.Graphql_request_context.workspace_config in
+              let described = Lane_addon_inventory.described_jobs ~config in
               (* Reads runtime.toml and the login file of each account, so it
                  runs on the I/O pool. *)
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                Models_view.load
-                  ~now:(Time_compat.now ())
-                  ~config:live.Graphql_request_context.workspace_config)
+                Models_view.load ~now:(Time_compat.now ()) ~config ~described)
               |> Result.map (fun view ->
                 Graphql_models.{ generated_at = Masc_domain.now_iso (); view })
               |> Result.map_error Gql_field_error.failed)

@@ -494,16 +494,18 @@ Keeper가 이전 연결로 보낸 요청이 실행 전에 거절되면 현재 �
 exact_protocol = 1
 
 [world.exact_outputs.author]
+description = "운영자에게 낼 문제를 만듭니다."
 schema = "schemas/author.json"
 ```
 
+- `description` 은 모델이 무슨 일을 하는지 운영자에게 알리는 한 줄이다. 「모델」 화면의 내부 작업에서 이름 아래에 보인다. 모델에게는 보내지 않는다. 생략하면 이름만 보인다. 비어 있거나 줄이 나뉜 글은 거절한다.
 - exact output 을 선언한 패키지는 `[world]` 의 `exact_protocol` 에 자기가 쓰인 Exact 규약 판을 정수로 적는다. 규약은 host 요청 목록과 결과 전달, Exact submit·status 의 답이다. 지금 판은 1 이다.
 - 서버는 자기 판과 같은 패키지만 붙인다. 판이 없거나 다르면 manifest 를 거절하고, 거절 문장에 두 판을 적는다. exact output 이 없는 패키지에 판이 있어도 거절한다.
 - 이름은 `a-z`, `0-9`, `_` 로 쓰고 소문자로 시작한다.
 - `schema` 는 패키지 루트 기준 상대 경로다. symlink 를 풀어도 패키지 안이어야 한다.
 - 파일은 지원되는 출력 schema 검사를 통과하고 object를 설명해야 한다. object마다
   명시적인 `additionalProperties` 정책이 필요하며, 출력 계약은 `true`도 허용한다.
-- schema와 요청별 schema 권한은 패키지 값에 들어간다. 선언을 추가·수정·삭제하면
+- description, schema와 요청별 schema 권한은 패키지 값에 들어간다. 선언을 추가·수정·삭제하면
   설치 revision이 바뀐다. 이 표가 없는 패키지는 revision이 그대로다.
 
 요청마다 다른 모델 응답 schema를 사용하는 SDK 패키지는 해당 출력에만 권한을 선언한다.

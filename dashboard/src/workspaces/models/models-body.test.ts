@@ -604,3 +604,9 @@ it('saves what is chosen in an open form, and takes the last save back, once a c
   await saveForm()
   expect([server.sent[3]?.changes, effortSent().at(-1), screen.queryByTestId('models-step-editor')]).toEqual([['back'], 'high', null])
 })
+
+it('shows what an Add-on says of its own job', () => {
+  server.begin(at('r1', { jobs: [makeJob('quiz/grade', [luna], { description: 'Grades the answer' }), makeJob('quiz/author', [luna])] }))
+  open()
+  expect(screen.getAllByTestId('models-job').map((row) => row.textContent?.includes('Grades the answer'))).toEqual([true, false])
+})

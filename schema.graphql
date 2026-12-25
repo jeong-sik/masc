@@ -5414,6 +5414,7 @@ enum ModelFoundSource {
 
 type ModelJob {
   name: String!
+  description: String
   required: Boolean!
   enabled: Boolean!
   maxOutputTokens: Int

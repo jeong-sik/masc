@@ -23,6 +23,9 @@ type reading = {
 }
 type t = { description : string option; readings : reading list; actions : row_action list }
 val empty : t
+val text : Yojson.Safe.t -> (string, string) result
+(** Words a screen shows on one line: a string that is not blank and holds no
+    control character. *)
 val of_json : Yojson.Safe.t -> (t, string) result
 val to_json : t -> Yojson.Safe.t
 (** Writes [actions] only when there is one, so a package without row actions

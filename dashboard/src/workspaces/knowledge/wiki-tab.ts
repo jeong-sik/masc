@@ -20,7 +20,7 @@ import {
   useMemo,
   useRef,
   useState,
-  Suspense,
+  type MutableRefObject,
   type SyntheticEvent,
   type DragEvent as ReactDragEvent,
   type FocusEvent as ReactFocusEvent,
@@ -37,29 +37,28 @@ import {
   isEpochCurrent,
   sessionEpoch,
 } from '../../core/auth'
-import { extractObserverTopics, markViewSynced, subscribeObserverFrames, subscribeObserverResync } from '../../core/observer'
-import { RelayEnvironmentProvider, useMutation, useQueryLoader, type PreloadedQuery } from 'react-relay'
+import { markViewSynced } from '../../core/observer'
+import { RelayEnvironmentProvider, useMutation } from 'react-relay'
 import { readInlineData, type Disposable } from 'relay-runtime'
-import { fetchRelayQuery, getRelayEnvironment } from '../../core/relay-environment'
-import { resourceCache } from '../../core/resource-cache'
+import { apiErrorOf, getRelayEnvironment } from '../../core/relay-environment'
+import { observedFailed, type Observed } from '../../core/resource-cache'
 import { mapWikiSource } from '../../api/wiki'
 import type { WikiTabIndexQuery } from '../../__generated__/WikiTabIndexQuery.graphql'
-import type { WikiTabLintQuery } from '../../__generated__/WikiTabLintQuery.graphql'
 import type { WikiTabSaveMutation, WikiTabSaveMutation$data } from '../../__generated__/WikiTabSaveMutation.graphql'
-import type { WikiPageDetailQuery } from '../../__generated__/WikiPageDetailQuery.graphql'
 import type { WikiPageDetail_inline$key } from '../../__generated__/WikiPageDetail_inline.graphql'
 import { wikiTabSaveMutation } from './wiki-relay'
 import { MasterDetail } from '../../components/primitives/master-detail'
-import { RefreshButton } from '../../components/primitives/refresh-button'
 import { VirtualList, type VirtualListHandle } from '../../components/primitives/virtual-list'
 import { computeMarkdownLineDiff } from './wiki-diff'
 import { formatRelativeTime } from '../../lib/format-time'
 import { dataTransferHasFiles, WORKSPACE_MEDIA_ACCEPT, useWorkspaceMediaComposer } from '../../lib/use-workspace-media-composer'
 import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/shell-state'
-import { createButtonFace, refreshIcon } from '../../components/common/list-head-buttons'
+import { createButtonFace } from '../../components/common/list-head-buttons'
+import { ReadState } from '../../components/common/read-state'
 import { WikiEmbedPicker, type WikiEmbedPages } from './wiki-embed-picker'
 import { WikiPageDetail, wikiPageDetailData, wikiPageDetailInlineFragment, wikiPageDetailQuery } from './wiki-page-detail'
 import { WikiSearchResults } from './wiki-search-results'
+import { rereadWiki, useWikiRead, type WikiRead } from './wiki-read'
 import { WikiLogPanel } from './wiki-log-panel'
 import { DocumentTabs, UnsavedRowMark, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
 import {
@@ -92,7 +91,7 @@ function listNavDelta(event: KeyboardEvent): -1 | 1 | 'home' | 'end' | 'enter' |
   return sharedListNavDelta(event, { arrows: 'outside-vlist', homeEnd: 'outside-vlist' })
 }
 import { ErrorBoundary } from '../../components/common/error-boundary'
-import { WikiLintPanel, wikiTabLintQuery } from './wiki-lint-panel'
+import { WikiLintPanel } from './wiki-lint-panel'
 import {
   DEFAULT_WIKI_PAGE_FILTERS,
   useWikiPageList,
@@ -117,10 +116,18 @@ function wikiSourceInput(source: WikiSource): 'DIRECT_EXPERIENCE' | 'RESEARCH' |
   }
 }
 
-function embedPagesOf(indexData: WikiPageListData | null, indexError: string | null): WikiEmbedPages {
+function embedPagesOf(indexData: WikiPageListData | null, read: Observed<unknown>): WikiEmbedPages {
   if (indexData) return { kind: 'ready', pages: indexData.pages }
-  if (indexError) return { kind: 'failed', message: indexError }
-  return { kind: 'loading' }
+  switch (read.kind) {
+    case 'loading':
+    case 'value':
+      return { kind: 'loading' }
+    case 'failed':
+      return { kind: 'failed', message: read.error.message }
+    case 'absent':
+    case 'unreported':
+      return { kind: 'failed', message: read.reason ?? 'Wiki 목록이 없습니다.' }
+  }
 }
 
 const NEW_WIKI_TAB_ID = '__new__'
@@ -158,53 +165,36 @@ function createEmptyNewPageDraft(): WikiDraftState {
 }
 
 interface WikiTabContentProps extends WorkspaceViewProps {
-  readonly queryRef: PreloadedQuery<WikiTabIndexQuery>
+  readonly index: WikiRead<WikiTabIndexQuery>
+  /** How many pages the list draws now. */
+  readonly drawn: MutableRefObject<number>
   readonly filters: WikiPageFilters
   readonly onFiltersChange: (filters: WikiPageFilters) => void
-  readonly refreshIndex: () => Promise<boolean>
-  readonly refreshing: boolean
-  readonly refreshError: string | null
-}
-
-interface WikiTabContentBodyProps extends WikiTabContentProps {
-  readonly indexData: WikiPageListData | null
-  readonly indexError: string | null
-  readonly onIndexRetry?: () => void
 }
 
 function WikiTabContent(props: WikiTabContentProps) {
-  const [retryVersion, setRetryVersion] = useState(0)
+  // Without the list a page can still be read, and a draft written.
+  const withoutList = (error: Error) => html`
+    <${WikiTabContentBody}
+      ...${props}
+      index=${{ ...props.index, queryRef: null, state: { observation: observedFailed(apiErrorOf(error)) } }}
+    />
+  `
   return html`
-    <${ErrorBoundary}
-      key=${retryVersion}
-      label="Wiki 인덱스"
-      fallback=${(error: Error, reset: () => void) => html`
-        <${WikiTabContentBody}
-          ...${props}
-          indexData=${null}
-          indexError=${error.message}
-          onIndexRetry=${() => {
-            void props.refreshIndex().then((succeeded) => {
-              if (succeeded) {
-                setRetryVersion((value) => value + 1)
-                reset()
-              }
-            })
-          }}
-        />
-      `}
-    >
-      <${WikiTabContentData} ...${props} />
+    <${ErrorBoundary} resetKey=${props.index.queryRef} label="Wiki 인덱스" fallback=${withoutList}>
+      <${WikiTabContentBody} ...${props} />
     <//>
   `
 }
 
-function WikiTabContentData(props: WikiTabContentProps) {
-  const indexData = useWikiPageList(props.queryRef, props.filters)
-  return html`<${WikiTabContentBody} ...${props} indexData=${indexData} indexError=${null} />`
-}
+const NO_PAGES: readonly WikiPageListNode[] = []
 
-function WikiTabContentBody(props: WikiTabContentBodyProps) {
+function WikiTabContentBody(props: WikiTabContentProps) {
+  const indexData = useWikiPageList(props.index.queryRef)
+  const drawnPages = indexData?.pages.length
+  useLayoutEffect(() => {
+    if (drawnPages !== undefined) props.drawn.current = drawnPages
+  }, [drawnPages, props.drawn])
   const session = authSession.value
   const epoch = sessionEpoch.value
   const canReadMember = canAccessMemberWorkspace(session)
@@ -219,17 +209,13 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
     hasNext,
     isLoadingNext,
     loadNextPage,
-    paginationError,
-  } = props.indexData ?? {
+  } = indexData ?? {
     wikiIndex: null,
-    pages: [],
+    pages: NO_PAGES,
     hasNext: false,
     isLoadingNext: false,
     loadNextPage: () => undefined,
-    paginationError: null,
   }
-  const loading = props.refreshing
-  const loadError = props.refreshError ?? props.indexError ?? paginationError
   const [searchActive, setSearchActive] = useState(false)
 
   const tagFilter = props.filters.tag
@@ -383,17 +369,20 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
     return () => clearTimeout(timer)
   }, [editing, editorViewMode, editBody])
 
+  // The screen opens on the page changed last. From then on the reader opens and closes pages: a list that is read
+  // again, or narrowed, moves nobody.
+  const openedOnRef = useRef(false)
+  const changedLast = displayedPages[0]?.slug
   useEffect(() => {
-    setSelectedSlug((prev) => {
-      if (prev && (prev === props.entityId || draftsBySlugRef.current.has(prev)
-        || displayedPages.some((page) => page.slug === prev))) return prev
-      return displayedPages[0]?.slug ?? null
-    })
-  }, [displayedPages, props.entityId])
+    if (openedOnRef.current || changedLast === undefined) return
+    openedOnRef.current = true
+    setSelectedSlug((prev) => prev ?? changedLast)
+  }, [changedLast])
 
+  const rereadIndex = props.index.reread
   const loadPickerPages = useCallback((reason: 'mount' | 'manual') => {
-    if (reason === 'manual') void (props.onIndexRetry?.() ?? props.refreshIndex())
-  }, [props.onIndexRetry, props.refreshIndex])
+    if (reason === 'manual') void rereadIndex()
+  }, [rereadIndex])
 
   // The address names a page: that page is selected, once for each address.
   useLayoutEffect(() => {
@@ -487,8 +476,6 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
     resetUploadUi()
     setSaveFeedback(null)
   }, [selectedSlug, creatingNew, canReadMember, epoch, resetUploadUi])
-
-  const refreshByHand = () => props.refreshIndex()
 
   const startEdit = (page: WikiPageData) => {
     if (!canManageWorkspaceContent(authSession.peek())) return
@@ -656,23 +643,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
             `${savedSlug} (rev ${result.revision}) ${result.action === 'CREATED' ? '생성' : '저장'} 완료`,
             'success',
           )
-          resourceCache.invalidateTopic('wiki')
-          if (!result.savedPage) {
-            const reread = await fetchRelayQuery<WikiPageDetailQuery>(wikiPageDetailQuery, { slug: savedSlug })
-            // A toast, not the page notice: the user may have moved to another
-            // page during the read, and a new page that fails to load shows
-            // only its own error.
-            if (!reread.ok && isEpochCurrent(startEpoch)) {
-              pushShellToast(
-                `${savedSlug} (rev ${result.revision}) 저장은 됐지만 페이지를 다시 읽지 못했습니다: ${reread.error.message}`,
-                'error',
-              )
-            }
-          }
-          await props.refreshIndex()
-          if (leftView === 'lint') {
-            await fetchRelayQuery<WikiTabLintQuery>(wikiTabLintQuery, {})
-          }
+          await rereadWiki(result.savedPage ? { query: wikiPageDetailQuery, variables: { slug: savedSlug } } : null)
           return
         }
         default:
@@ -773,7 +744,6 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
         </select>
         <div className="kn-actions">
           ${!editLocked && html`<button type="button" className=${createFace.className} aria-label=${newPageWaits ? `${createFace.ariaLabel} · 저장되지 않은 초안` : createFace.ariaLabel} data-unsaved=${newPageWaits ? 'true' : undefined} data-opens-detail onClick=${startNewPage}>${createFace.content}</button>`}
-          <${RefreshButton} targetLabel="Wiki 목록" onRefresh=${refreshByHand} icon=${refreshIcon(mobile)} />
         </div>
       </div>
 
@@ -819,70 +789,62 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
           </details>
         </div>
 
-        ${loadError && html`
-          <div className="kn-notice kn-notice--err kn-inset" role="alert">
-            ${loadError}
-            ${props.indexError && html`
-              <button type="button" className="btn-ghost" data-testid="wiki-index-retry" onClick=${() => { void (props.onIndexRetry?.() ?? props.refreshIndex()) }}>
-                다시 시도
-              </button>
-            `}
-          </div>
-        `}
-
-        ${searchActive
-          ? null
-          : loading && !wikiIndex
-            ? html`<div className="kn-detail-pad"><span className="dtable-absent">Wiki 인덱스 불러오는 중…</span></div>`
-            : loadError && !wikiIndex
-              ? null
-              : html`
-                  <${VirtualList}
-                    navRef=${wikiListRef}
-                    selectedKey=${selectedSlug}
-                    scrollParent=${isPhoneOnItsSide.value}
-                    items=${displayedPages}
-                    estimateSize=${76}
-                    height="100%"
-                    ariaLabel="Wiki 페이지 목록"
-                    keyboardNavigation=${true}
-                    getItemKey=${(p: WikiPageListNode) => p.slug}
-                    empty=${html`<div className="kn-detail-pad"><span className="dtable-absent">등록된 Wiki 페이지가 없습니다.</span></div>`}
-                    renderItem=${(p: WikiPageListNode, index: number) => html`
-                      <button
-                        type="button"
-                        className="kn-row-btn"
-                        data-selected=${!creatingNew && selectedSlug === p.slug ? 'true' : 'false'}
-                        data-kbd-cursor=${index === kbdCursorIndex ? 'true' : undefined}
-                        onFocus=${(e: ReactFocusEvent<HTMLButtonElement>) => {
-                          if (e.relatedTarget instanceof HTMLElement && e.currentTarget.closest('.vlist')?.contains(e.relatedTarget)) {
-                            setKbdCursorIndex(index)
-                          }
-                        }}
-                        onClick=${() => {
-                          setKbdCursorIndex(index)
-                          selectWikiTab(p.slug)
-                        }}
-                      >
-                        <div className="kn-row-top">
-                          <span className="kn-row-title">${mobile && draftsBySlug.has(p.slug) && html`<${UnsavedRowMark} testId=${`row-dirty-${p.slug}`} />`}${p.title}</span>
-                          ${p.source !== null && html`<span className="kn-badge">${mapWikiSource(p.source)}</span>`}
-                        </div>
-                        <div className="kn-row-meta">
-                          <span className="mono">${p.slug}</span>
-                          <span className="tnum">rev ${p.revision}</span>
-                          ${p.backlinkCount !== null && html`<span className="tnum">← ${p.backlinkCount}</span>`}
-                          ${p.updated !== null && html`<span>${formatRelativeTime(p.updated)}</span>`}
-                        </div>
-                      </button>
-                    `}
-                  />
-                ${hasNext && html`
-                  <button type="button" className="btn-ghost kn-load-more" disabled=${isLoadingNext} onClick=${loadNextPage}>
-                    ${isLoadingNext ? '다음 페이지 불러오는 중…' : '다음 페이지'}
-                  </button>
-                `}
+        ${!searchActive && html`
+          ${wikiIndex !== null && html`
+            <${VirtualList}
+              navRef=${wikiListRef}
+              selectedKey=${selectedSlug}
+              scrollParent=${isPhoneOnItsSide.value}
+              items=${displayedPages}
+              estimateSize=${76}
+              height="100%"
+              ariaLabel="Wiki 페이지 목록"
+              keyboardNavigation=${true}
+              getItemKey=${(p: WikiPageListNode) => p.slug}
+              empty=${html`<div className="kn-detail-pad"><span className="dtable-absent">등록된 Wiki 페이지가 없습니다.</span></div>`}
+              renderItem=${(p: WikiPageListNode, index: number) => html`
+                <button
+                  type="button"
+                  className="kn-row-btn"
+                  data-selected=${!creatingNew && selectedSlug === p.slug ? 'true' : 'false'}
+                  data-kbd-cursor=${index === kbdCursorIndex ? 'true' : undefined}
+                  onFocus=${(e: ReactFocusEvent<HTMLButtonElement>) => {
+                    if (e.relatedTarget instanceof HTMLElement && e.currentTarget.closest('.vlist')?.contains(e.relatedTarget)) {
+                      setKbdCursorIndex(index)
+                    }
+                  }}
+                  onClick=${() => {
+                    setKbdCursorIndex(index)
+                    selectWikiTab(p.slug)
+                  }}
+                >
+                  <div className="kn-row-top">
+                    <span className="kn-row-title">${mobile && draftsBySlug.has(p.slug) && html`<${UnsavedRowMark} testId=${`row-dirty-${p.slug}`} />`}${p.title}</span>
+                    ${p.source !== null && html`<span className="kn-badge">${mapWikiSource(p.source)}</span>`}
+                  </div>
+                  <div className="kn-row-meta">
+                    <span className="mono">${p.slug}</span>
+                    <span className="tnum">rev ${p.revision}</span>
+                    ${p.backlinkCount !== null && html`<span className="tnum">← ${p.backlinkCount}</span>`}
+                    ${p.updated !== null && html`<span>${formatRelativeTime(p.updated)}</span>`}
+                  </div>
+                </button>
               `}
+            />
+          `}
+          ${hasNext && html`
+            <button type="button" className="btn-ghost kn-load-more" disabled=${isLoadingNext} onClick=${loadNextPage}>
+              ${isLoadingNext ? '다음 페이지 불러오는 중…' : '다음 페이지'}
+            </button>
+          `}
+        `}
+        <${ReadState}
+          reads=${[
+            { label: 'Wiki 목록', ...props.index.state },
+            ...(indexData?.pageFailure ? [{ label: '다음 페이지', observation: observedFailed(indexData.pageFailure) }] : []),
+          ]}
+          onReread=${rereadIndex}
+        />
       `}
 
       ${leftView === 'lint' && html`
@@ -1100,7 +1062,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
                 </button>
               `}
               <${WikiEmbedPicker}
-                wikiPages=${embedPagesOf(props.indexData, loadError)}
+                wikiPages=${embedPagesOf(indexData, props.index.state.observation)}
                 onLoadWikiPages=${loadPickerPages}
                 currentSlug=${creatingNew ? null : editSlug}
                 disabled=${saving}
@@ -1321,155 +1283,31 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
       linkedKey=${props.entityId ?? null}
       masterLabel="Wiki 인덱스"
       detailLabel="Wiki 본문"
-      emptyDetail=${html`<div className="kn-detail-pad"><span className="dtable-absent">${editLocked ? 'Wiki 페이지를 선택하세요.' : 'Wiki 페이지를 선택하거나 "+ 새 페이지"를 눌러 문서를 작성하세요.'}</span></div>`}
+      emptyDetail=${html`<div className="kn-detail-pad"><span className="dtable-absent">${
+        wikiIndex === null && props.index.state.observation.kind === 'loading'
+          ? 'Wiki 페이지 불러오는 중…'
+          : editLocked ? 'Wiki 페이지를 선택하세요.' : 'Wiki 페이지를 선택하거나 "+ 새 페이지"를 눌러 문서를 작성하세요.'
+      }</span></div>`}
     />
   `
 }
 
 
-function WikiIndexErrorFallback(props: {
-  readonly message: string
-  readonly onRetry: () => void
-}) {
-  return html`
-    <div className="kn-pane-col">
-      <div className="kn-pane-head kn-wiki-head">
-        <strong>Wiki 인덱스</strong>
-        <button type="button" className="btn-ghost" data-testid="wiki-index-retry" onClick=${props.onRetry}>다시 시도</button>
-      </div>
-      <${WikiSearchResults} selectedSlug=${null} onSelectPage=${() => undefined} />
-      <div className="kn-notice kn-notice--err" role="alert">Wiki 인덱스 조회 실패: ${props.message}</div>
-    </div>
-  `
-}
-
-function WikiTabLoader(props: WorkspaceViewProps) {
-  const session = authSession.value
-  const epoch = sessionEpoch.value
-  const canReadMember = canAccessMemberWorkspace(session)
+function WikiTabReader(props: WorkspaceViewProps) {
   const [filters, setFilters] = useState<WikiPageFilters>(DEFAULT_WIKI_PAGE_FILTERS)
   const variables = useMemo(() => wikiPageQueryVariables(filters), [filters])
-  const variablesRef = useRef(variables)
-  variablesRef.current = variables
-  const [queryRef, loadQuery] = useQueryLoader<WikiTabIndexQuery>(wikiTabIndexQuery)
-  const [refreshing, setRefreshing] = useState(false)
-  const [refreshError, setRefreshError] = useState<string | null>(null)
-  const [retryVersion, setRetryVersion] = useState(0)
-  const mountedRef = useRef(true)
-  const inFlightRef = useRef<Promise<boolean> | null>(null)
-
+  const drawn = useRef(0)
+  const index = useWikiRead<WikiTabIndexQuery>(wikiTabIndexQuery, variables, () => ({
+    ...variables,
+    count: Math.max(variables.count, drawn.current),
+  }))
+  const { observation } = index.state
+  const current = observation.kind === 'value' && !observation.stale
   useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
-
-  const refreshIndex = useCallback((): Promise<boolean> => {
-    if (inFlightRef.current) return inFlightRef.current
-    const startEpoch = currentSessionEpoch()
-    const requestVariables = variablesRef.current
-    setRefreshing(true)
-    setRefreshError(null)
-    const flight = (async () => {
-      const result = await fetchRelayQuery<WikiTabIndexQuery>(
-        wikiTabIndexQuery,
-        requestVariables,
-      )
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return false
-      setRefreshing(false)
-      if (!result.ok) {
-        setRefreshError(result.error.message)
-        return false
-      }
-      if (variablesRef.current === requestVariables) {
-        loadQuery(requestVariables, { fetchPolicy: 'store-only' })
-      }
-      markViewSynced()
-      return true
-    })()
-    inFlightRef.current = flight
-    void flight.finally(() => {
-      if (inFlightRef.current === flight) inFlightRef.current = null
-    })
-    return flight
-  }, [loadQuery])
-
-  useEffect(() => {
-    if (!canReadMember) return
-    setRefreshError(null)
-    loadQuery(variablesRef.current, { fetchPolicy: 'store-or-network' })
-  }, [canReadMember, epoch, loadQuery])
-
-  useEffect(() => {
-    if (!canReadMember) return
-    const unsubscribeFrames = subscribeObserverFrames((frame) => {
-      const topics = extractObserverTopics(frame)
-      if (topics.includes('wiki') || topics.includes('wiki_updated')) void refreshIndex()
-    })
-    const unsubscribeResync = subscribeObserverResync(() => {
-      void refreshIndex()
-    })
-    return () => {
-      unsubscribeFrames()
-      unsubscribeResync()
-    }
-  }, [canReadMember, epoch, refreshIndex])
-
-  if (!canReadMember) {
-    return html`<div className="kn-detail-pad"><span className="dtable-absent">Wiki 목록을 읽을 권한이 없습니다.</span></div>`
-  }
-
+    if (current) markViewSynced()
+  }, [current])
   return html`
-    <${ErrorBoundary}
-      key=${`${epoch}:${retryVersion}`}
-      label="Wiki 인덱스"
-      fallback=${(error: Error, reset: () => void) => html`
-        <${WikiIndexErrorFallback}
-          message=${error.message}
-          onRetry=${() => {
-            void refreshIndex().then((succeeded) => {
-              if (succeeded) {
-                setRetryVersion((value) => value + 1)
-                reset()
-              }
-            })
-          }}
-        />
-      `}
-    >
-      <${Suspense} fallback=${wikiIndexLoading(props)}>
-        ${queryRef
-          ? html`
-              <${WikiTabContent}
-                ...${props}
-                queryRef=${queryRef}
-                filters=${filters}
-                onFiltersChange=${setFilters}
-                refreshIndex=${refreshIndex}
-                refreshing=${refreshing}
-                refreshError=${refreshError}
-              />
-            `
-          : wikiIndexLoading(props)}
-      <//>
-    <//>
-  `
-}
-
-function wikiIndexLoading(props: WorkspaceViewProps) {
-  return html`
-    <${MasterDetail}
-      splitId="knowledge-wiki"
-      master=${html`<div className="kn-detail-pad"><span className="dtable-absent">Wiki 인덱스 불러오는 중…</span></div>`}
-      detail=${html`<div className="kn-detail-pad"><span className="dtable-absent">Wiki 페이지 불러오는 중…</span></div>`}
-      hasSelection=${props.entityId != null}
-      selectionKey=${props.entityId ?? null}
-      linkedKey=${props.entityId ?? null}
-      masterLabel="Wiki 인덱스"
-      detailLabel="Wiki 본문"
-      emptyDetail=${null}
-    />
+    <${WikiTabContent} ...${props} index=${index} drawn=${drawn} filters=${filters} onFiltersChange=${setFilters} />
   `
 }
 
@@ -1477,7 +1315,9 @@ export function WikiTab(props: WorkspaceViewProps) {
   return html`
     <${RelayEnvironmentProvider} environment=${getRelayEnvironment()}>
       <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.wiki)}</h1>
-      <${WikiTabLoader} ...${props} />
+      ${canAccessMemberWorkspace(authSession.value)
+        ? html`<${WikiTabReader} key=${sessionEpoch.value} ...${props} />`
+        : html`<div className="kn-detail-pad"><span className="dtable-absent">Wiki 목록을 읽을 권한이 없습니다.</span></div>`}
     <//>
   `
 }

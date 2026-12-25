@@ -53,6 +53,21 @@ async function settle(rounds = 10): Promise<void> {
   }
 }
 
+/** Opens a stream, and returns what sends the frame of a saved Wiki page on it. */
+async function openWikiStream(): Promise<() => void> {
+  const encoder = new TextEncoder()
+  let events!: ReadableStreamDefaultController<Uint8Array>
+  const stream = new ReadableStream<Uint8Array>({ start(controller) { events = controller } })
+  void startObserverStream({
+    fetchImpl: async () => new Response(stream, { status: 200, headers: observerHeaders }),
+    autoReconnect: false,
+  })
+  await settle()
+  return () => {
+    events.enqueue(encoder.encode('event: tui_v2_dataset_changed\ndata: {"dataset":"wiki"}\n\n'))
+  }
+}
+
 function wikiPage(number: number, overrides: Fixture = {}): Fixture {
   const slug = `page-${String(number).padStart(3, '0')}`
   return {
@@ -121,6 +136,49 @@ function indexPayload(pages: readonly Fixture[], hasNextPage: boolean): Fixture 
   }
 }
 
+function lintPayload(broken: readonly string[]): Fixture {
+  return {
+    __typename: 'WikiIndex',
+    lint: {
+      __typename: 'WikiLint',
+      totalFindings: broken.length,
+      counts: broken.length > 0 ? [{ __typename: 'WikiLintCount', kind: 'BROKEN_LINK', count: broken.length }] : [],
+      duplicateTitleCandidates: [],
+      findings: broken.map((slug) => ({
+        __typename: 'WikiLintFinding',
+        kind: 'BROKEN_LINK',
+        subject: slug,
+        page: slug,
+        file: `${slug}.md`,
+        line: 1,
+        target: `gone-from-${slug}`,
+        form: 'link',
+        reason: `broken link in ${slug}`,
+      })),
+    },
+  }
+}
+
+function logPayload(slugs: readonly string[]): Fixture {
+  return {
+    __typename: 'WikiLog',
+    totalLines: slugs.length,
+    unknownAction: 0,
+    unreadableLine: 0,
+    limit: 100,
+    entries: slugs.map((slug, index) => ({
+      __typename: 'WikiLogEntry',
+      idx: index,
+      writtenAt: '2026-12-01T00:00:00Z',
+      action: 'create',
+      revision: 1,
+      page: slug,
+      author: 'librarian',
+      note: null,
+    })),
+  }
+}
+
 function rows(container: HTMLElement): HTMLElement[] {
   return [...container.querySelectorAll<HTMLElement>('.kn-row-btn')]
 }
@@ -174,7 +232,7 @@ describe('WikiTab Relay index', () => {
     await settle()
   }
 
-  it('loads 50 then 25 through the Connection and refetches filters and sort on the server', async () => {
+  it('loads 50 then 25 through the Connection, and asks the server for every filter and sort', async () => {
     const calls: GraphqlCall[] = []
     const research = wikiPage(76, { source: 'RESEARCH', title: 'Research only' })
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -182,21 +240,17 @@ describe('WikiTab Relay index', () => {
       if (!call) return Promise.resolve(jsonResponse({}))
       calls.push(call)
       if (call.op === 'WikiTabIndexQuery') {
+        const filtered = call.variables.source === 'RESEARCH' || call.variables.tag === 'shared'
+          || call.variables.sort === 'TITLE' || call.variables.sort === 'RANK'
         return Promise.resolve(jsonResponse({
           data: {
-            wikiIndex: indexPayload(
-              Array.from({ length: 50 }, (_, index) => wikiPage(index + 1)),
-              true,
-            ),
+            wikiIndex: filtered
+              ? indexPayload([research], false)
+              : indexPayload(Array.from({ length: 50 }, (_, index) => wikiPage(index + 1)), true),
           },
         }))
       }
       if (call.op === 'WikiPageListPaginationQuery') {
-        const filtered = call.variables.source === 'RESEARCH' || call.variables.tag === 'shared'
-          || call.variables.sort === 'TITLE' || call.variables.sort === 'RANK'
-        if (filtered) {
-          return Promise.resolve(jsonResponse({ data: { wikiIndex: indexPayload([research], false) } }))
-        }
         return Promise.resolve(jsonResponse({
           data: {
             wikiIndex: indexPayload(
@@ -245,7 +299,7 @@ describe('WikiTab Relay index', () => {
     await settle()
     expect(rows(container)).toHaveLength(1)
     expect(container.textContent).toContain('Research only')
-    expect(calls.some((call) => call.op === 'WikiPageListPaginationQuery'
+    expect(calls.some((call) => call.op === 'WikiTabIndexQuery'
       && call.variables.source === 'RESEARCH')).toBe(true)
 
     const sort = container.querySelector<HTMLSelectElement>('select[aria-label="페이지 정렬"]')!
@@ -254,7 +308,7 @@ describe('WikiTab Relay index', () => {
       sort.dispatchEvent(new Event('change', { bubbles: true }))
     })
     await settle()
-    expect(calls.some((call) => call.op === 'WikiPageListPaginationQuery'
+    expect(calls.some((call) => call.op === 'WikiTabIndexQuery'
       && call.variables.sort === 'TITLE')).toBe(true)
 
     const tag = container.querySelector<HTMLSelectElement>('select[aria-label="태그 필터"]')!
@@ -263,7 +317,7 @@ describe('WikiTab Relay index', () => {
       tag.dispatchEvent(new Event('change', { bubbles: true }))
     })
     await settle()
-    expect(calls.some((call) => call.op === 'WikiPageListPaginationQuery'
+    expect(calls.some((call) => call.op === 'WikiTabIndexQuery'
       && call.variables.tag === 'shared')).toBe(true)
     expect(tag.textContent).toContain('shared (75)')
   })
@@ -287,13 +341,76 @@ describe('WikiTab Relay index', () => {
 
     await mount()
     expect(container.textContent).toContain('wiki index unavailable')
-    const retry = container.querySelector<HTMLButtonElement>('[data-testid="wiki-index-retry"]')
-    expect(retry).not.toBeNull()
-    act(() => retry?.click())
+    const retry = container.querySelector<HTMLButtonElement>('[data-testid="read-state"] button')!
+    act(() => retry.click())
     await settle()
     expect(indexCalls).toBe(2)
     expect(rows(container)).toHaveLength(1)
     expect(container.textContent).not.toContain('wiki index unavailable')
+  })
+
+  it('keeps the page being written and its cursor when the list comes, and when it can no longer be read', async () => {
+    const answers: ((body: unknown) => void)[] = []
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const call = parseGraphql(input, init)
+      if (call?.op === 'WikiTabIndexQuery') {
+        return new Promise<Response>((resolve) => { answers.push((body) => resolve(jsonResponse(body))) })
+      }
+      return Promise.resolve(jsonResponse({ data: {} }))
+    }) as typeof fetch
+
+    await mount()
+    act(() => container.querySelector<HTMLButtonElement>('button[data-opens-detail]')!.click())
+    await settle()
+    const body = container.querySelector<HTMLTextAreaElement>('textarea')!
+    act(() => body.focus())
+
+    answers[0]!({ data: { wikiIndex: indexPayload([wikiPage(1)], false) } })
+    await settle()
+    expect(rows(container)).toHaveLength(1)
+    expect(document.activeElement).toBe(body)
+
+    const source = container.querySelector<HTMLSelectElement>('select[aria-label="출처 필터"]')!
+    act(() => {
+      source.value = 'research'
+      source.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await settle()
+    answers[1]!({ errors: [{ message: 'wiki index unavailable' }] })
+    await settle()
+    expect(container.textContent).toContain('wiki index unavailable')
+    expect(rows(container)).toHaveLength(0)
+    expect(document.activeElement).toBe(body)
+  })
+
+  it('keeps the page that is open when the list is read again without it', async () => {
+    let listed = [1, 2, 3]
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const call = parseGraphql(input, init)
+      if (call?.op === 'WikiTabIndexQuery') {
+        return Promise.resolve(jsonResponse({ data: { wikiIndex: indexPayload(listed.map((number) => wikiPage(number)), true) } }))
+      }
+      if (call?.op === 'WikiPageDetailQuery') {
+        return Promise.resolve(jsonResponse({ data: { wikiPage: wikiDetail(String(call.variables.slug)) } }))
+      }
+      return Promise.resolve(jsonResponse({ data: {} }))
+    }) as typeof fetch
+    const pageSaved = await openWikiStream()
+    await mount()
+    expect(container.textContent).toContain('Body of page-001')
+    act(() => rows(container)[2]!.click())
+    await settle()
+    expect(container.textContent).toContain('Body of page-003')
+
+    // A newer page pushes the open one off the end of the list.
+    listed = [4, 1, 2]
+    pageSaved()
+    await vi.waitFor(async () => {
+      await settle(1)
+      expect(rows(container)[0]!.textContent).toContain('Page 004')
+    }, { timeout: 5_000 })
+    await settle()
+    expect(container.textContent).toContain('Body of page-003')
   })
 
   it('coalesces repeated Wiki change frames into one mounted index revalidation', async () => {
@@ -310,58 +427,169 @@ describe('WikiTab Relay index', () => {
       return Promise.resolve(jsonResponse({ data: {} }))
     }) as typeof fetch
     await mount()
-    expect(indexCalls).toBe(1)
+    const pageSaved = await openWikiStream()
+    const opened = indexCalls
 
-    const encoder = new TextEncoder()
-    let events!: ReadableStreamDefaultController<Uint8Array>
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        events = controller
-      },
-    })
-    const running = startObserverStream({
-      fetchImpl: async () => new Response(stream, { status: 200, headers: observerHeaders }),
-      autoReconnect: false,
-    })
-    await act(async () => {
-      events.enqueue(encoder.encode('event: tui_v2_dataset_changed\ndata: {"dataset":"wiki"}\n\n'))
-      events.enqueue(encoder.encode('event: tui_v2_dataset_changed\ndata: {"dataset":"wiki_updated"}\n\n'))
-      events.close()
-      await running
-    })
+    pageSaved()
+    pageSaved()
+    await vi.waitFor(() => expect(indexCalls).toBe(opened + 1), { timeout: 5_000 })
     await settle()
-    expect(indexCalls).toBe(2)
+    expect(indexCalls).toBe(opened + 1)
   })
 
-  it('does not apply an older index refresh to newer filter variables', async () => {
-    let indexCalls = 0
-    let filteredCalls = 0
-    let completeRefresh!: () => void
-    let completeFiltered!: () => void
-    const unfiltered = wikiPage(1, { title: 'Alpha unfiltered' })
-    const research = wikiPage(76, { source: 'RESEARCH', title: 'Research filtered' })
-    const refreshResponse = new Promise<Response>((resolve) => {
-      completeRefresh = () => resolve(jsonResponse({
-        data: { wikiIndex: indexPayload([unfiltered], false) },
-      }))
-    })
-    const filteredResponse = new Promise<Response>((resolve) => {
-      completeFiltered = () => resolve(jsonResponse({
-        data: { wikiIndex: indexPayload([research], false) },
-      }))
-    })
+  it('reads the list once more when a page was saved while it was being read for the first time', async () => {
+    const answers: ((pages: readonly Fixture[]) => void)[] = []
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const call = parseGraphql(input, init)
       if (call?.op === 'WikiTabIndexQuery') {
-        indexCalls += 1
-        if (indexCalls === 2) return refreshResponse
+        return new Promise<Response>((resolve) => {
+          answers.push((pages) => resolve(jsonResponse({ data: { wikiIndex: indexPayload(pages, false) } })))
+        })
+      }
+      if (call?.op === 'WikiPageDetailQuery') {
+        return Promise.resolve(jsonResponse({ data: { wikiPage: wikiDetail(String(call.variables.slug)) } }))
+      }
+      return Promise.resolve(jsonResponse({ data: {} }))
+    }) as typeof fetch
+    const pageSaved = await openWikiStream()
+    await mount()
+    expect(answers).toHaveLength(1)
+    const invalidated = vi.spyOn(resourceCache, 'invalidateTopics')
+    pageSaved()
+    await vi.waitFor(() => expect(invalidated).toHaveBeenCalled(), { timeout: 5_000 })
+
+    answers[0]!([wikiPage(1)])
+    await vi.waitFor(() => expect(answers).toHaveLength(2), { timeout: 5_000 })
+    answers[1]!([wikiPage(1), wikiPage(2)])
+    await settle()
+    expect(rows(container)).toHaveLength(2)
+  })
+
+  it('shows a page that was saved while the list, the lint report or the log was closed', async () => {
+    let saved = [1]
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const call = parseGraphql(input, init)
+      const slugs = saved.map((number) => String(wikiPage(number).slug))
+      if (call?.op === 'WikiTabIndexQuery') {
+        return Promise.resolve(jsonResponse({ data: { wikiIndex: indexPayload(saved.map((number) => wikiPage(number)), false) } }))
+      }
+      if (call?.op === 'WikiTabLintQuery') return Promise.resolve(jsonResponse({ data: { wikiIndex: lintPayload(slugs) } }))
+      if (call?.op === 'WikiLogPanelQuery') return Promise.resolve(jsonResponse({ data: { wikiLog: logPayload(slugs) } }))
+      if (call?.op === 'WikiPageDetailQuery') {
+        return Promise.resolve(jsonResponse({ data: { wikiPage: wikiDetail(String(call.variables.slug)) } }))
+      }
+      return Promise.resolve(jsonResponse({ data: {} }))
+    }) as typeof fetch
+    const pageSaved = await openWikiStream()
+    const open = async (view: 'lint' | 'log') => {
+      const select = container.querySelector<HTMLSelectElement>('select[aria-label="Wiki 보기"]')!
+      act(() => {
+        select.value = view
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await settle()
+    }
+
+    await mount()
+    await open('lint')
+    expect(container.textContent).toContain('broken link in page-001')
+    await open('log')
+    expect(container.textContent).toContain('page-001')
+    expect(container.textContent).not.toContain('page-002')
+
+    // Another screen is open while the page is saved.
+    act(() => render(null, { container }))
+    const invalidated = vi.spyOn(resourceCache, 'invalidateTopics')
+    saved = [1, 2]
+    pageSaved()
+    await vi.waitFor(() => expect(invalidated).toHaveBeenCalled(), { timeout: 5_000 })
+
+    await mount()
+    expect(rows(container)).toHaveLength(2)
+    await open('lint')
+    expect(container.textContent).toContain('broken link in page-002')
+    await open('log')
+    expect(container.textContent).toContain('page-002')
+  })
+
+  it('keeps the further pages that are open when a page is saved', async () => {
+    const counts: unknown[] = []
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const call = parseGraphql(input, init)
+      if (call?.op === 'WikiTabIndexQuery') {
+        const count = Number(call.variables.count)
+        counts.push(count)
         return Promise.resolve(jsonResponse({
-          data: { wikiIndex: indexPayload([unfiltered], false) },
+          data: { wikiIndex: indexPayload(Array.from({ length: count }, (_, index) => wikiPage(index + 1)), count < 75) },
         }))
       }
       if (call?.op === 'WikiPageListPaginationQuery') {
-        filteredCalls += 1
-        return filteredResponse
+        return Promise.resolve(jsonResponse({
+          data: { wikiIndex: indexPayload(Array.from({ length: 25 }, (_, index) => wikiPage(index + 51)), false) },
+        }))
+      }
+      if (call?.op === 'WikiPageDetailQuery') {
+        return Promise.resolve(jsonResponse({ data: { wikiPage: wikiDetail(String(call.variables.slug)) } }))
+      }
+      return Promise.resolve(jsonResponse({ data: {} }))
+    }) as typeof fetch
+    const pageSaved = await openWikiStream()
+    await mount()
+    act(() => {
+      [...container.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent?.includes('다음 페이지'))!.click()
+    })
+    await settle()
+    expect(rows(container)).toHaveLength(75)
+
+    pageSaved()
+    await vi.waitFor(() => expect(counts).toEqual([50, 75]), { timeout: 5_000 })
+    await settle()
+    expect(rows(container)).toHaveLength(75)
+  })
+
+  it('reads an open page again when someone else saves it', async () => {
+    let revision = 1
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const call = parseGraphql(input, init)
+      if (call?.op === 'WikiTabIndexQuery') {
+        return Promise.resolve(jsonResponse({ data: { wikiIndex: indexPayload([wikiPage(1, { revision })], false) } }))
+      }
+      if (call?.op === 'WikiPageDetailQuery') {
+        const page = wikiDetail('page-001', { revision })
+        return Promise.resolve(jsonResponse({
+          data: { wikiPage: { ...page, detail: { ...(page.detail as Fixture), bodyMarkdown: `Body as of revision ${revision}` } } },
+        }))
+      }
+      return Promise.resolve(jsonResponse({ data: {} }))
+    }) as typeof fetch
+    const pageSaved = await openWikiStream()
+    await mount()
+    expect(container.textContent).toContain('Body as of revision 1')
+
+    revision = 2
+    pageSaved()
+    await vi.waitFor(async () => {
+      await settle(1)
+      expect(container.textContent).toContain('Body as of revision 2')
+    }, { timeout: 5_000 })
+    expect(container.textContent).not.toContain('Body as of revision 1')
+  })
+
+  it('does not draw an older reread of the list under a newer filter', async () => {
+    const unfiltered = wikiPage(1, { title: 'Alpha unfiltered' })
+    const research = wikiPage(76, { source: 'RESEARCH', title: 'Research filtered' })
+    const answers = new Map<string, () => void>()
+    let held = false
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const call = parseGraphql(input, init)
+      if (call?.op === 'WikiTabIndexQuery') {
+        const filtered = call.variables.source === 'RESEARCH'
+        const answer = () => jsonResponse({ data: { wikiIndex: indexPayload([filtered ? research : unfiltered], false) } })
+        if (!held) return Promise.resolve(answer())
+        return new Promise<Response>((resolve) => {
+          answers.set(filtered ? 'filtered' : 'unfiltered', () => resolve(answer()))
+        })
       }
       if (call?.op === 'WikiPageDetailQuery') {
         const slug = String(call.variables.slug)
@@ -371,13 +599,12 @@ describe('WikiTab Relay index', () => {
       }
       return Promise.resolve(jsonResponse({ data: {} }))
     }) as typeof fetch
-
+    const pageSaved = await openWikiStream()
     await mount()
     expect(container.textContent).toContain('Alpha unfiltered')
-    const refresh = container.querySelector<HTMLButtonElement>('button[aria-label="Wiki 목록 새로고침"]')!
-    act(() => refresh.click())
-    await settle(2)
-    expect(indexCalls).toBe(2)
+    held = true
+    pageSaved()
+    await vi.waitFor(() => expect([...answers.keys()]).toEqual(['unfiltered']), { timeout: 5_000 })
 
     const source = container.querySelector<HTMLSelectElement>('select[aria-label="출처 필터"]')!
     act(() => {
@@ -385,17 +612,16 @@ describe('WikiTab Relay index', () => {
       source.dispatchEvent(new Event('change', { bubbles: true }))
     })
     await settle(2)
-    expect(filteredCalls).toBe(1)
+    expect([...answers.keys()]).toEqual(['unfiltered', 'filtered'])
 
-    completeRefresh()
-    await settle()
-    expect(container.textContent).toContain('Alpha unfiltered')
-    expect(container.textContent).not.toContain('Wiki 인덱스 조회 실패')
-
-    completeFiltered()
+    answers.get('filtered')!()
     await settle()
     expect(container.textContent).toContain('Research filtered')
-    expect(container.textContent).not.toContain('Wiki 인덱스 조회 실패')
+    answers.get('unfiltered')!()
+    await settle()
+    expect(rows(container)).toHaveLength(1)
+    expect(rows(container)[0]!.textContent).toContain('Research filtered')
+    expect(container.querySelector('[role="alert"]')).toBeNull()
   })
 
   it('revalidates the mounted Lint and Log once for coalesced Wiki frames', async () => {
@@ -446,28 +672,8 @@ describe('WikiTab Relay index', () => {
       return Promise.resolve(jsonResponse({ data: {} }))
     }) as typeof fetch
 
-    const emitWikiFrames = async () => {
-      const encoder = new TextEncoder()
-      let events!: ReadableStreamDefaultController<Uint8Array>
-      const stream = new ReadableStream<Uint8Array>({
-        start(controller) {
-          events = controller
-        },
-      })
-      const running = startObserverStream({
-        fetchImpl: async () => new Response(stream, { status: 200, headers: observerHeaders }),
-        autoReconnect: false,
-      })
-      await act(async () => {
-        events.enqueue(encoder.encode('event: tui_v2_dataset_changed\ndata: {"dataset":"wiki"}\n\n'))
-        events.enqueue(encoder.encode('event: tui_v2_dataset_changed\ndata: {"dataset":"wiki_updated"}\n\n'))
-        events.close()
-        await running
-      })
-      await settle()
-    }
-
     await mount()
+    const pageSaved = await openWikiStream()
     const view = container.querySelector<HTMLSelectElement>('select[aria-label="Wiki 보기"]')!
     act(() => {
       view.value = 'lint'
@@ -475,8 +681,9 @@ describe('WikiTab Relay index', () => {
     })
     await settle()
     expect(lintCalls).toBe(1)
-    await emitWikiFrames()
-    expect(lintCalls).toBe(2)
+    pageSaved()
+    pageSaved()
+    await vi.waitFor(() => expect(lintCalls).toBe(2), { timeout: 5_000 })
 
     act(() => {
       view.value = 'log'
@@ -484,9 +691,11 @@ describe('WikiTab Relay index', () => {
     })
     await settle()
     expect(logCalls).toBe(1)
-    await emitWikiFrames()
-    expect(logCalls).toBe(2)
-    expect(lintCalls).toBe(2)
+    pageSaved()
+    pageSaved()
+    await vi.waitFor(() => expect(logCalls).toBe(2), { timeout: 5_000 })
+    await settle()
+    expect([lintCalls, logCalls]).toEqual([2, 2])
   })
 
   it('preserves edits made while a save is in flight', async () => {

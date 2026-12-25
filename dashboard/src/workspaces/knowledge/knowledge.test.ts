@@ -413,6 +413,8 @@ describe('workspaces/knowledge', () => {
 
   let container: HTMLDivElement
   const origFetch = globalThis.fetch
+  const readState = () => container.querySelector<HTMLElement>('[data-testid="read-state"]')
+  const rereadButton = () => readState()!.querySelector('button')!
 
   beforeAll(async () => {
     await Promise.all([
@@ -1068,13 +1070,11 @@ describe('workspaces/knowledge', () => {
   })
 
   it('shows Wiki lint and revision-log failures and recovers on retry', async () => {
-    let indexAttempts = 0
+    let lintDenied = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlRequest(input, init)
-      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
-        if (++indexAttempts === 3) return jsonResponse({ error: 'lint denied' }, 403)
-        return gqlWikiIndex([])
-      }
+      if (gql?.op === 'WikiTabLintQuery' && lintDenied) return jsonResponse({ error: 'lint denied' }, 403)
+      if (gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery') return gqlWikiIndex([])
       if (gql?.op === 'WikiLogPanelQuery') {
         return jsonResponse({ error: 'journal unavailable' }, 404)
       }
@@ -1083,15 +1083,16 @@ describe('workspaces/knowledge', () => {
 
     render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
-    const button = (label: string) => [...container.querySelectorAll('button')].find((b) => b.textContent?.trim().startsWith(label))!
     await selectWikiView(container, 'lint')
     await flushUi()
-    button('다시 검사').click()
+    lintDenied = true
+    observer.rereadMountedViews()
     await flushUi()
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('lint denied')
     expect(container.textContent).not.toContain('Lint 보고서 불러오는 중…')
 
-    button('다시 검사').click()
+    lintDenied = false
+    rereadButton().click()
     await flushUi()
     expect(container.querySelector('[role="alert"]')).toBeNull()
     expect(container.textContent).toContain('Lint 경고가 없습니다')
@@ -1113,13 +1114,11 @@ describe('workspaces/knowledge', () => {
   })
 
   it('retires a successful Lint report when its refresh is absent', async () => {
-    let indexAttempts = 0
+    let removed = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlRequest(input, init)
-      if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
-        indexAttempts += 1
-        return indexAttempts === 3 ? jsonResponse({ error: 'wiki index removed' }, 404) : gqlWikiIndex([])
-      }
+      if (gql?.op === 'WikiTabLintQuery' && removed) return jsonResponse({ error: 'wiki index removed' }, 404)
+      if (gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery') return gqlWikiIndex([])
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -1127,7 +1126,8 @@ describe('workspaces/knowledge', () => {
     await selectWikiView(container, 'lint')
     await flushUi()
     expect(container.textContent).toContain('Lint 경고가 없습니다')
-    ;[...container.querySelectorAll('button')].find((b) => b.textContent?.trim().startsWith('다시 검사'))!.click()
+    removed = true
+    observer.rereadMountedViews()
     await vi.waitFor(() => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain('wiki index removed')
     })
@@ -2763,7 +2763,7 @@ describe('workspaces/knowledge', () => {
       await flushUi()
       expect(detail().textContent).toContain('Body of page-a')
 
-      refresh().click()
+      observer.rereadMountedViews()
       await flushUi()
       expect(detail().textContent).toContain('Body of page-a')
       expect(selectedRows().map((row) => row.textContent)).toEqual([expect.stringContaining('Title of page-a')])
@@ -2994,19 +2994,19 @@ describe('workspaces/knowledge', () => {
     })
     expect(container.textContent).not.toContain('등록된 Wiki 페이지가 없습니다.')
 
-    container.querySelector<HTMLButtonElement>('[data-testid="wiki-index-retry"]')!.click()
+    rereadButton().click()
     await flushUi()
     await selectWikiView(container, 'lint')
-    ;[...container.querySelectorAll('button')].find((b) => b.textContent?.trim().startsWith('다시 검사'))!.click()
+    observer.rereadMountedViews()
     await vi.waitFor(() => {
-      expect(container.textContent).toContain('Lint 보고서 조회 실패')
+      expect(container.textContent).toContain('Lint 보고서 조회 불가')
       expect(container.textContent).toContain('findings')
     })
     expect(container.textContent).not.toContain('Lint 경고가 없습니다')
 
     await selectWikiView(container, 'log')
     await vi.waitFor(() => {
-      expect(container.textContent).toContain('Wiki 로그 조회 실패')
+      expect(container.textContent).toContain('Wiki 로그 조회 불가')
       expect(container.textContent).toContain('entries')
     })
     expect(container.textContent).not.toContain('기록된 Wiki 로그가 없습니다.')

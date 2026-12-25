@@ -465,15 +465,14 @@ let artifacts_of_row row =
   @ Option.to_list row.row_system_prompt
 ;;
 
-let latest_row_for_reuse store =
-  match
-    Dated_jsonl.find_latest_entry_result store (fun entry ->
-      Some (row_of_recent_entry entry))
-  with
+let latest_reusable_artifacts store =
+  match Dated_jsonl.find_latest_entry_result store Option.some with
   | Error error -> Error (Store_read_failed error)
-  | Ok None -> Ok None
-  | Ok (Some (Ok row)) -> Ok (Some row)
-  | Ok (Some (Error error)) -> Error error
+  | Ok None -> Ok (reusable [])
+  | Ok (Some entry) ->
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      let+ latest = row_of_recent_entry entry in
+      reusable (artifacts_of_row latest))
 ;;
 
 (* --- Write --- *)
@@ -523,16 +522,14 @@ let write ~config ~keeper ~trace_id ~absolute_turn ~ordinary_memory_ids ~blocks 
     let store = Keeper_types_support.keeper_prompt_capture_store config keeper in
     let blob_store = Tool_blob_store.create ~base_path:config.Workspace.base_path in
     let reusable =
-      reusable
-        (match latest_row_for_reuse store with
-         | Ok (Some row) -> artifacts_of_row row
-         | Ok None -> []
-         | Error error ->
-           Log.Keeper.warn
-             ~keeper_name:keeper
-             "prompt capture artifact reuse unavailable: %s"
-             (read_error_to_string error);
-           [])
+      match latest_reusable_artifacts store with
+      | Ok reusable -> reusable
+      | Error error ->
+        Log.Keeper.warn
+          ~keeper_name:keeper
+          "prompt capture artifact reuse unavailable: %s"
+          (read_error_to_string error);
+        reusable []
     in
     let reusable, row_blocks =
       List.fold_left_map

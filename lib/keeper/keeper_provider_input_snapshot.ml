@@ -716,13 +716,16 @@ let snapshot_of_recent_entry = function
     Result.map_error (fun detail -> Malformed_snapshot detail) (of_json json)
 ;;
 
-let latest_snapshot_for_reuse store =
-  match Dated_jsonl.find_latest_entry_result store (fun entry ->
-    Some (snapshot_of_recent_entry entry)) with
+(* The artifacts of the last snapshot. Its row names one artifact for every
+   message and tool schema of that request, and each is decoded and checked. *)
+let latest_reusable_artifacts store =
+  match Dated_jsonl.find_latest_entry_result store Option.some with
   | Error error -> Error (Store_read_failed error)
-  | Ok None -> Ok None
-  | Ok (Some (Ok snapshot)) -> Ok (Some snapshot)
-  | Ok (Some (Error error)) -> Error error
+  | Ok None -> Ok (reusable [])
+  | Ok (Some entry) ->
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      let+ latest = snapshot_of_recent_entry entry in
+      reusable (artifacts_of_snapshot latest))
 ;;
 
 (* What the pool computes for one artifact: the bytes and their digest. The
@@ -773,8 +776,9 @@ let write_best_effort
   let committed_reply = ref None in
   let write () =
     (* Serialising and hashing every message and tool schema is pure, so the
-       CPU pool does it. Reuse lookup, map updates and the append stay on
-       this fiber; each new blob's addressing and durable put use the IO pool. *)
+       CPU pool does it, as it decodes the last snapshot for reuse. Map
+       updates and the append stay on this fiber; each new blob's addressing
+       and durable put use the IO pool. *)
     let work = Schema_observation.capture (fun () ->
       Schema_observation.measure ~site:Worker_work (fun () ->
         let automatic_memory_digest =
@@ -799,16 +803,14 @@ let write_best_effort
     let blob_store = Tool_blob_store.create ~base_path:config.base_path in
     let reusable =
       let store = Keeper_types_support.keeper_provider_input_store config keeper in
-      reusable
-        (match latest_snapshot_for_reuse store with
-         | Ok (Some snapshot) -> artifacts_of_snapshot snapshot
-         | Ok None -> []
-         | Error error ->
-           Log.Keeper.warn
-             ~keeper_name:keeper
-             "provider-input artifact reuse unavailable: %s"
-             (read_error_to_string error);
-           [])
+      match latest_reusable_artifacts store with
+      | Ok reusable -> reusable
+      | Error error ->
+        Log.Keeper.warn
+          ~keeper_name:keeper
+          "provider-input artifact reuse unavailable: %s"
+          (read_error_to_string error);
+        reusable []
     in
     let system_prompt, reusable =
       match system_payload with

@@ -9,6 +9,7 @@ type usage_window_kind =
   | Window_five_hour
   | Window_seven_day
   | Window_duration_minutes of int
+  | Window_own_limit of Runtime_accounts_graphql_t.own_limit
   | Window_provider_label of string
 
 type usage_window_role =
@@ -439,7 +440,10 @@ let usage_role_of_accounts_graphql :
 
 let usage_window_kind_of_accounts_graphql :
     Accounts_gql.window_kind -> usage_window_kind = function
-  | Accounts_gql.UsageWindowKindLabel { label } -> Window_provider_label label
+  | Accounts_gql.UsageWindowKindLabel { label = _; limit = Some limit } ->
+      Window_own_limit limit
+  | Accounts_gql.UsageWindowKindLabel { label; limit = None } ->
+      Window_provider_label label
   | Accounts_gql.UsageWindowKindMinutes { minutes } ->
       Window_duration_minutes minutes
   | Accounts_gql.UsageWindowKindNamed { name = Accounts_gql.Five_hour } ->
@@ -572,18 +576,3 @@ let decode_provider_usage_windows json = decode_provider_usage_windows_impl json
 
 let decode_provider_usage_windows_at ~now_unix json =
   decode_provider_usage_windows_impl ~now_unix json
-
-type window_label_kind =
-  | Window_label_session
-  | Window_label_weekly
-  | Window_label_daily
-  | Window_label_monthly
-  | Window_label_other of string
-
-let classify_window_provider_label raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "session" -> Window_label_session
-  | "weekly" | "week" -> Window_label_weekly
-  | "daily" | "day" -> Window_label_daily
-  | "monthly" | "month" -> Window_label_monthly
-  | _ -> Window_label_other raw

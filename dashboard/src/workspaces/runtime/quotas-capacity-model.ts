@@ -221,6 +221,7 @@ function historyKindOfWindowKind(kind: ProviderUsageWindowKind): string {
       return 'seven_day'
     case 'duration_minutes':
       return `duration_${kind.minutes}m`
+    case 'own_limit':
     case 'provider_label':
       return `provider:${kind.label}`
   }

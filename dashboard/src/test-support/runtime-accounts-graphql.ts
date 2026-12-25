@@ -94,7 +94,11 @@ export function runtimeAccountsGqlBody(
                           ? { __typename: 'UsageWindowKindNamed', name: 'SEVEN_DAY' }
                           : w.window.kind === 'duration_minutes'
                             ? { __typename: 'UsageWindowKindMinutes', minutes: w.window.minutes }
-                            : { __typename: 'UsageWindowKindLabel', label: w.window.label },
+                            : {
+                                __typename: 'UsageWindowKindLabel',
+                                label: w.window.label,
+                                limit: w.window.kind === 'own_limit' ? w.window.limit : null,
+                              },
                     utilization:
                       w.utilization.unit === 'fraction'
                         ? { __typename: 'UsageUtilizationFraction', fraction: w.utilization.value }

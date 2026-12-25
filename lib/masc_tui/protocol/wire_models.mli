@@ -104,6 +104,9 @@ type usage_window =
   | Included_credit
   | Purchased_credit
   | Balance
+  | Extra_credit
+  | Free_requests
+  | Tool_calls
   | Other_window  (** Only the label says what it is. *)
 
 type usage = {

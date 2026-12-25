@@ -31,6 +31,9 @@ let length : usage_window -> Say.t option = function
   | Included_credit -> Some (Say.make ~ko:"포함된 크레딧" ~en:"Included credit")
   | Purchased_credit -> Some (Say.make ~ko:"구매한 크레딧" ~en:"Purchased credit")
   | Balance -> Some (Say.make ~ko:"잔액" ~en:"Balance")
+  | Extra_credit -> Some (Say.make ~ko:"추가 사용 크레딧" ~en:"Extra usage credit")
+  | Free_requests -> Some (Say.make ~ko:"무료 모델 하루 요청" ~en:"Free model requests a day")
+  | Tool_calls -> Some (Say.make ~ko:"도구 호출 한도" ~en:"Tool call limit")
   | Other_window -> None
 
 (* The server labels a window where an account has several limits: two of them can be

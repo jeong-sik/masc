@@ -10,7 +10,10 @@ type usage_window_kind =
   | Window_five_hour
   | Window_seven_day
   | Window_duration_minutes of int
+  | Window_own_limit of Runtime_accounts_graphql_t.own_limit
+      (** A limit the provider names by a word of its own and masc knows. *)
   | Window_provider_label of string
+      (** The provider's own word, for a limit masc does not know. *)
 
 type usage_window_role =
   | Role_gates_model_calls
@@ -135,12 +138,3 @@ val decode_provider_usage_windows_at :
 (** Like {!decode_provider_usage_windows}, passing [now_unix] to
     {!classify_account_cost_state} so windows whose reset has already elapsed
     do not keep reporting stale exhaustion. *)
-
-type window_label_kind =
-  | Window_label_session
-  | Window_label_weekly
-  | Window_label_daily
-  | Window_label_monthly
-  | Window_label_other of string
-
-val classify_window_provider_label : string -> window_label_kind

@@ -110,12 +110,13 @@ let bears_on_calls (role : Usage.window_role) amount =
 ;;
 
 (* The window, and the provider's word for one that masc has no words for. *)
-let window_of : Usage.window_kind -> window * string option = function
+let window_of (window : Usage.window) : window * string option =
+  match window.kind with
   | Five_hour -> Five_hours, None
   | Seven_day -> Seven_days, None
   | Duration_minutes minutes -> Minutes (Usage.Positive_minutes.to_int minutes), None
   | Provider_label label ->
-    (match Usage.own_limit label with
+    (match Usage.own_limit window with
      | Some own -> Own own, None
      | None -> Unknown, Some label)
 ;;
@@ -155,7 +156,7 @@ let usage_of ~now (state : Usage.scope_state) =
        if ended
        then None
        else (
-         let kind, unknown = window_of window.kind in
+         let kind, unknown = window_of window in
          Some
            { window = kind
            ; label = label window ~unknown

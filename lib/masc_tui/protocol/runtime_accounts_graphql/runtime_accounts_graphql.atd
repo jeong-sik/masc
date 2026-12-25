@@ -89,8 +89,25 @@ type credit_mark = [
   | Retracted <json name="RETRACTED">
 ] <ocaml repr="classic">
 
+type own_limit = [
+  | Five_hour_extra <json name="FIVE_HOUR_EXTRA">
+  | Seven_day_extra <json name="SEVEN_DAY_EXTRA">
+  | Month <json name="MONTH">
+  | Whole_plan <json name="WHOLE_PLAN">
+  | Current <json name="CURRENT">
+  | Key_credit <json name="KEY_CREDIT">
+  | Session <json name="SESSION">
+  | Included_credit <json name="INCLUDED_CREDIT">
+  | Purchased_credit <json name="PURCHASED_CREDIT">
+  | Balance <json name="BALANCE">
+  | Extra_credit <json name="EXTRA_CREDIT">
+  | Free_requests <json name="FREE_REQUESTS">
+  | Tool_calls <json name="TOOL_CALLS">
+] <ocaml repr="classic">
+
 type window_kind_label = {
   label : string;
+  limit : own_limit nullable;
 }
 
 type window_kind_minutes = {

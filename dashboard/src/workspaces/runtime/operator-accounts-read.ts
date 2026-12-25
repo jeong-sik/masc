@@ -42,6 +42,7 @@ import {
 } from '../../api/provider-usage-history'
 import { fetchRuntimeMetrics, type RuntimeMetrics24hSnapshot } from '../../api/runtime-metrics'
 import { err, ok, type Result } from '../../lib/result'
+import { knownOwnLimit } from './own-limit-words'
 import { OPENCODE_GO_USAGE_SOURCE } from './types'
 import type {
   ProviderCredentialSource,
@@ -132,6 +133,7 @@ const operatorAccountsReadRuntimeAccountsQuery = graphql`
               }
               ... on UsageWindowKindLabel {
                 label
+                limit
               }
             }
             utilization {
@@ -307,8 +309,10 @@ function mapUsageWindowKind(
       }
     case 'UsageWindowKindMinutes':
       return ok({ kind: 'duration_minutes', minutes: raw.minutes })
-    case 'UsageWindowKindLabel':
-      return ok({ kind: 'provider_label', label: raw.label })
+    case 'UsageWindowKindLabel': {
+      const limit = knownOwnLimit(raw.limit)
+      return ok(limit === null ? { kind: 'provider_label', label: raw.label } : { kind: 'own_limit', limit, label: raw.label })
+    }
     default: {
       const _: '%other' = raw.__typename
       return err(runtimeAccountsDecodeError(`알 수 없는 UsageWindowKind 분기: ${String(_)}`))

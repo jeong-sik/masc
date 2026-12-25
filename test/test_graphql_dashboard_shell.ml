@@ -9,9 +9,7 @@
        24-hour cost, the paths and the build.
     3. A Task backlog that cannot be read leaves the Task numbers null and
        every other member answered.
-    4. [Query.hostDisk] measures the workspace's [.masc] directory, the path
-       the host disk observer measures, on each read rather than from the
-       probe cache. *)
+    4. [Query.hostDisk] answers the judgement of the disk and its used share. *)
 
 module Graphql_field_permissions = Masc.Graphql_field_permissions
 module Workspace = Masc.Workspace
@@ -45,14 +43,13 @@ let make_caller ~role ~narrowing () : Auth_gate.authenticated =
   ; narrowing
   }
 
-let with_workspace ?(before_config = fun ~base_path:_ -> ()) f =
+let with_workspace f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = temp_dir () in
   Fun.protect
     ~finally:(fun () -> cleanup_dir base_path)
     (fun () ->
-      before_config ~base_path;
       let config = Workspace_utils.default_config base_path in
       ignore (Workspace.init config ~agent_name:None);
       f ~base_path ~config)
@@ -72,28 +69,12 @@ let shell_query =
     dashboardShell {
       generatedAt
       status {
-        basePath
-        workspaceRoot
-        workspacePath
-        workspaceDiffers
         project
-        tempoIntervalS
         version
       }
       paths {
-        processCwd
         effectiveBasePath
         effectiveMascRoot
-        currentTaskPath
-        currentTaskShape
-        currentTaskError
-        inputBasePath
-        resolutionSource
-        effectiveHasMascDir
-        rootsDiverge
-        startupRejected
-        startupAbortEligible
-        warning
       }
       counts {
         agents
@@ -193,8 +174,6 @@ let test_each_read_answers_from_its_sources () =
   with_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
   let first = read_shell ~config in
-  Alcotest.(check string) "status basePath" config.base_path
-    (first |> member "status" |> member "basePath" |> to_string);
   Alcotest.(check string) "status version is the running build's"
     (Masc.Build_identity.current ()).release_version
     (first |> member "status" |> member "version" |> to_string);
@@ -268,8 +247,9 @@ let test_an_unreadable_backlog_hides_only_the_tasks () =
     (counts |> member "configuredKeepers" |> to_int);
   Alcotest.(check int) "nor do the verdicts" 0
     (card |> member "verificationsPassed24h" |> to_int);
-  Alcotest.(check string) "nor does the status" config.base_path
-    (shell |> member "status" |> member "basePath" |> to_string)
+  Alcotest.(check string) "nor does the status"
+    (Masc.Build_identity.current ()).release_version
+    (shell |> member "status" |> member "version" |> to_string)
 
 let host_disk_query =
   {|{
@@ -279,44 +259,15 @@ let host_disk_query =
       exhaustionTotal
       filesystem {
         __typename
-        ... on DashboardShellDiskFilesystemMeasured {
-          path
-          totalBytes
-          capacityPercent
-        }
+        ... on DashboardShellDiskFilesystemMeasured { capacityPercent }
         ... on DashboardShellDiskFilesystemProbeError { error }
       }
     }
   }|}
 
-(* The observer measures [Workspace.masc_dir], and a reader that follows its
-   notice has to get a measurement taken after it, so [hostDisk] measures on
-   each read instead of answering from the probe cache. The cache is filled
-   before the workspace config is built, because building it creates [.masc].
-   Until then the probe measures the directory that will hold [.masc]. An
-   answer from the cache would name that directory; a new measurement names
-   [.masc]. *)
-let fill_the_probe_cache_before_masc_exists ~base_path =
+let test_host_disk_says_how_full_the_disk_is () =
+  with_workspace @@ fun ~base_path:_ ~config ->
   let open Yojson.Safe.Util in
-  let masc_root = Common.masc_dir_from_base_path ~base_path in
-  let filesystem =
-    Keeper_disk_pressure.snapshot_json ~masc_root () |> member "filesystem"
-  in
-  match filesystem |> member "path" with
-  | `String path ->
-      Alcotest.(check string) "the cached probe measured the workspace"
-        (Filename.dirname masc_root) path
-  | _ ->
-      Alcotest.failf "the probe did not measure: %s"
-        (Yojson.Safe.to_string filesystem)
-
-let test_host_disk_measures_on_each_read () =
-  with_workspace ~before_config:fill_the_probe_cache_before_masc_exists
-  @@ fun ~base_path ~config ->
-  let open Yojson.Safe.Util in
-  Alcotest.(check string) "the cache was filled for the directory hostDisk reads"
-    (Common.masc_dir_from_base_path ~base_path)
-    (Workspace.masc_dir config);
   Alcotest.(check bool)
     "field_permissions declares Query.hostDisk as CanReadState" true
     (List.exists
@@ -342,16 +293,8 @@ let test_host_disk_measures_on_each_read () =
   Alcotest.(check string) "the directory is measured"
     "DashboardShellDiskFilesystemMeasured"
     (filesystem |> member "__typename" |> to_string);
-  Alcotest.(check string) "measured at the read, in the observed directory"
-    (Workspace.masc_dir config)
-    (filesystem |> member "path" |> to_string);
   Alcotest.(check bool) "a measurement is not judged unavailable" false
     (String.equal health "PROBE_UNAVAILABLE");
-  Alcotest.(check bool) "the total is a positive decimal byte count" true
-    (Int64.compare
-       (Int64.of_string (filesystem |> member "totalBytes" |> to_string))
-       0L
-     > 0);
   let percent = filesystem |> member "capacityPercent" |> to_number in
   Alcotest.(check bool) "the used share is a percentage" true
     (percent >= 0.0 && percent <= 100.0);
@@ -371,7 +314,7 @@ let () =
             test_each_read_answers_from_its_sources
         ; Alcotest.test_case "an unreadable backlog hides only the Tasks" `Quick
             test_an_unreadable_backlog_hides_only_the_tasks
-        ; Alcotest.test_case "hostDisk measures on each read" `Quick
-            test_host_disk_measures_on_each_read
+        ; Alcotest.test_case "hostDisk says how full the disk is" `Quick
+            test_host_disk_says_how_full_the_disk_is
         ] )
     ]

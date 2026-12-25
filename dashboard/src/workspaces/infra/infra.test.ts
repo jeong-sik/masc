@@ -1195,8 +1195,19 @@ describe('workspaces/infra', () => {
   })
 
   describe('Activity & Logs read overlap', () => {
-    const oldLog = { seq: 10, ts: '2026-11-25T00:00:00Z', message: 'retired fixture row' }
-    const liveLog = { seq: 11, ts: '2026-11-25T00:00:01Z', message: 'current fixture row' }
+    const line = (seq: number, message: string) => ({
+      seq,
+      ts: `2026-11-25T00:00:${seq}Z`,
+      level: 'INFO',
+      source: 'structured',
+      module: 'http',
+      keeper_name: 'system',
+      turn_id: null,
+      message,
+      details: {},
+    })
+    const oldLog = line(10, 'retired fixture row')
+    const liveLog = line(11, 'current fixture row')
 
     function openTimeline(snapshot: Promise<Response>, idleTimeoutMs?: number) {
       authSession.value = makeSignedInSession({ role: 'admin' })
@@ -1229,10 +1240,7 @@ describe('workspaces/infra', () => {
       timeline.send(true, [liveLog])
       await vi.waitFor(() => expect(container.textContent).toContain(liveLog.message))
       finishSnapshot(jsonResponse(logsReadFromLegacy({ entries: [oldLog] })))
-      timeline.send(false, [
-        { seq: 12, ts: '2026-11-25T00:00:02Z', message: 'next fixture row' },
-        liveLog,
-      ])
+      timeline.send(false, [line(12, 'next fixture row'), liveLog])
       timeline.close()
 
       await vi.waitFor(() => expect(container.textContent).toContain('next fixture row'))
@@ -1264,7 +1272,7 @@ describe('workspaces/infra', () => {
       await vi.waitFor(() => expect(container.textContent).toContain(liveLog.message))
       container.querySelector<HTMLButtonElement>('[data-testid="logs-refresh-btn"]')!.click()
       await vi.waitFor(() => expect(snapshots).toHaveLength(2))
-      send(false, [{ seq: 12, ts: '2026-11-25T00:00:02Z', message: 'line while refreshing' }])
+      send(false, [line(12, 'line while refreshing')])
       await vi.waitFor(() => expect(container.textContent).toContain('line while refreshing'))
 
       // The refresh answers with what the server held when it was asked.

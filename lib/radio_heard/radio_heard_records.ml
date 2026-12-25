@@ -34,7 +34,7 @@ type standing =
   | Unsent of string
   | Missed
   | Without_words of string
-  | Unanswered
+  | Unanswered of string
   | Undecided of { until : int }
   | Lapsed
   | Passed_over of { by : string; at : int; why : string }
@@ -72,6 +72,7 @@ CREATE TABLE episodes(
   PRIMARY KEY(programme, episode),
   CHECK(result IS NOT 'nothing_sent' OR sent_at IS NULL),
   CHECK((result IS 'heard') = (until IS NOT NULL)),
+  CHECK(coalesce(result IN ('nothing_sent', 'no_transcript', 'unanswered'), 0) = (reason IS NOT NULL)),
   CHECK(result IS 'heard' OR (words IS NULL AND decision IS NULL)),
   CHECK(decision IS 'wrote' OR passage IS NULL),
   CHECK((decision IS 'wrote') = (piece IS NOT NULL)),
@@ -125,7 +126,8 @@ let columns =
   "programme, episode, source, publisher, title, episode_title, aired_at, page, noted_at, sent_at, result, reason, \
    until, words, passage, decision, piece, why, decided_by, decided_at"
 
-let strange what = Error ("heard.sqlite3 has an episode with a strange " ^ what)
+let expected what = Option.to_result ~none:("heard.sqlite3 has an episode with a strange " ^ what)
+let strange what = expected what None
 let source_to_text = function Laws.Podcast -> "podcast" | Laws.Live -> "live"
 
 let source_of_text = function
@@ -355,21 +357,26 @@ let decide t ~now ~chosen key ~by verdict =
 (* -- What became of them. -- *)
 
 let standing ~now ~chosen record =
-  let reason = Option.value record.reason ~default:"" in
+  let reason = expected "reason" record.reason in
   match record.state with
   | Laws.Fetching | Laws.Handed_over -> Ok Under_way
-  | Laws.Nothing_sent -> Ok (Unsent reason)
+  | Laws.Nothing_sent -> Result.map (fun reason -> Unsent reason) reason
   | Laws.Over Laws.Missed -> Ok Missed
-  | Laws.Over Laws.No_transcript -> Ok (Without_words reason)
-  | Laws.Over Laws.Unanswered -> Ok Unanswered
+  | Laws.Over Laws.No_transcript -> Result.map (fun reason -> Without_words reason) reason
+  | Laws.Over Laws.Unanswered -> Result.map (fun reason -> Unanswered reason) reason
   | Laws.Over Laws.Heard ->
-    let kept = Option.map (Laws.tidied now (chosen record.key.programme)) record.kept in
-    (match kept, record.decided, record.why with
-     | Some { k_decision = None; k_text = Some _; k_until; _ }, None, None -> Ok (Undecided { until = k_until })
-     | Some { k_decision = None; k_text = None; _ }, None, None -> Ok Lapsed
-     | Some { k_decision = Some (Laws.Wrote piece); _ }, Some (by, at), None -> Ok (Written { by; at; piece })
-     | Some { k_decision = Some Laws.Passed_over; _ }, Some (by, at), Some why -> Ok (Passed_over { by; at; why })
-     | (None | Some _), (None | Some _), (None | Some _) -> strange "decision")
+    let* kept = expected "time to keep its words" record.kept in
+    (match kept.k_decision with
+     | None ->
+       let readable = Laws.tidied now (chosen record.key.programme) kept in
+       Ok (if Option.is_some readable.k_text then Undecided { until = kept.k_until } else Lapsed)
+     | Some decision ->
+       let* by, at = expected "editor" record.decided in
+       (match decision with
+        | Laws.Wrote piece -> Ok (Written { by; at; piece })
+        | Laws.Passed_over ->
+          let* why = expected "decision" record.why in
+          Ok (Passed_over { by; at; why })))
 
 let entries t ~now ~chosen ~since =
   Db.caught (fun () ->

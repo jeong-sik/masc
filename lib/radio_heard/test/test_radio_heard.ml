@@ -48,7 +48,10 @@ let test_what_was_handed_over_is_not_sent_again state =
     ok (start records ~now:100 morning Laws.Podcast);
     ok (Records.hand_over records ~now:101 morning));
   using state (fun records ->
-    Alcotest.(check bool) "nobody knows the answer" true (standing records morning = Records.Unanswered);
+    let unanswered = match standing records morning with
+      | Records.Unanswered _ -> true
+      | Under_way | Unsent _ | Missed | Without_words _ | Undecided _ | Lapsed | Passed_over _ | Written _ -> false in
+    Alcotest.(check bool) "nobody knows the answer" true unanswered;
     again false (Result.is_ok (start records ~now:200 morning Laws.Podcast)))
 
 let test_what_did_not_leave_is_fetched_again state =
@@ -60,6 +63,7 @@ let test_what_did_not_leave_is_fetched_again state =
     again true (Result.is_ok (start records ~now:300 morning Laws.Podcast));
     (* A broadcast is over by then. *)
     ok (start records ~now:300 afternoon Laws.Live);
+    Alcotest.(check bool) "on its way" true (standing records afternoon = Records.Under_way);
     ok (answer records ~now:301 afternoon (Records.Not_sent "no connection"));
     again false (Result.is_ok (start records ~now:400 afternoon Laws.Live)))
 

@@ -83,7 +83,7 @@ type standing =
   | Unsent of string  (** Why nothing was sent. *)
   | Missed
   | Without_words of string  (** Why there is no transcript. *)
-  | Unanswered  (** It was sent, and nobody read the answer. *)
+  | Unanswered of string  (** Why nobody read the answer to what was sent. *)
   | Undecided of { until : int }
   | Lapsed  (** The words went before anybody decided. *)
   | Passed_over of { by : string; at : int; why : string }

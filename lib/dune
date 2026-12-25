@@ -128,6 +128,7 @@
   keeper_sandbox_microvm_shim
   keeper_microvm_volume_record
   keeper_microvm_volume_choice
+  keeper_microvm_volume_copying
   keeper_sandbox_microvm_volume_probe
   keeper_sandbox_microvm_volume_claim_scripts
   keeper_sandbox_microvm_volume_claims

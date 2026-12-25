@@ -44,6 +44,18 @@ val apple_keeper_workspace_owner_containers :
     [keeper = keeper_name]), plus any volume helper container for
     [keeper_name]. *)
 
+val apple_work_volume_users :
+  run:(timeout_sec:float -> string list -> Unix.process_status * string * string)
+  -> timeout_sec:float
+  -> base_path:string
+  -> keeper_name:string
+  -> volume_name:string
+  -> (string list, string) result
+(** Observed containers that may have [keeper_name]'s work volume [volume_name]
+    mounted: the Keeper's guests in the workspace the volume's name carries, or
+    in every workspace for the older name, and the volume helpers. A listing
+    does not say which volumes a container mounts. *)
+
 val add_apple_work_volume_claim :
   run:(timeout_sec:float -> string list -> Unix.process_status * string * string)
   -> timeout_sec:float

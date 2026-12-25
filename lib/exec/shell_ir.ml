@@ -1,10 +1,10 @@
 type arg_meta = {
-  quoted : bool;
+  quoted_from : int option;
   glob : bool;
   shell_reads : bool;
 }
 
-let default_meta = { quoted = false; glob = false; shell_reads = false }
+let default_meta = { quoted_from = None; glob = false; shell_reads = false }
 
 (* [Sequence] keeps its first command in a separate field so an empty
    sequence is not representable. Each connector decides from the status of

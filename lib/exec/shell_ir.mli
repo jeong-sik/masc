@@ -25,7 +25,10 @@
     test/test_shell_costume.ml holds this as a measured table. *)
 
 type arg_meta = {
-  quoted : bool;
+  quoted_from : int option;
+      (** How many characters of the text stand before its first quote:
+          [Some 0] for ['a b'], [Some 2] for [A='a b']. [None] when no part of
+          it is quoted. *)
   glob : bool;
   shell_reads : bool;
       (** Unquoted text of the piece holds a backslash or a [\[], or begins

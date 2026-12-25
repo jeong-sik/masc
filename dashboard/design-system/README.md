@@ -33,15 +33,16 @@
 
 - Appearance state (theme preset, accent, contrast, language, UI/chat/code font scale, font family, density, chat layout/measure, reduce motion) is owned by `userPrefs` (`src/lib/user-prefs.ts`, `masc:user-prefs:v1`) and applied via CSS custom properties and `data-*` attributes on `document.documentElement`. See [CSS architecture](../CSS-ARCHITECTURE.md).
 - The Appearance panel, command palette and shell shortcuts update the stored preference. The system preset follows the OS theme.
-- Runtime CSS loads 8 lean stylesheets from `dashboard/src/main.ts`:
+- Runtime CSS loads 9 lean stylesheets from `dashboard/src/main.ts`:
   1. `src/styles/tokens.generated.css` (generated from `tokens/source.ts`)
   2. `src/styles/base.css` (Tailwind v4, local JetBrains Mono, Hangul & flex/grid `min-width: 0` safety, focus & invalid rules)
   3. `src/styles/primitives.css` (KeeperBadge, VirtualList, DataTable, MasterDetail, QuickPeekDrawer, TargetLockedAction, Buttons, PopoverMenu, Disclosure, Attachments, Pattern Atlas primitives)
   4. `src/styles/shell.css` (6-trunk collapsible rail, topbar, fast-path strip, mobile nav, command palette, toasts, 44px mobile contract)
-  5. `src/styles/charts.css`
-  6. `src/styles/chat.css`
-  7. `src/styles/surfaces.css` (Overview, Gate, Logs, Settings, SplitHandle, StructuredPayloadView, KeeperGroupSettings, ToolHierarchyView)
-  8. `src/styles/user-prefs.css` (OKLCH theme presets, accents, density/typography scale, preference panel layout)
+  5. `src/styles/server-boot.css` (Top-bar pill and gate card shown while the server starts)
+  6. `src/styles/charts.css`
+  7. `src/styles/chat.css`
+  8. `src/styles/surfaces.css` (Overview, Gate, Logs, Settings, SplitHandle, StructuredPayloadView, KeeperGroupSettings, ToolHierarchyView)
+  9. `src/styles/user-prefs.css` (OKLCH theme presets, accents, density/typography scale, preference panel layout)
 
 ---
 

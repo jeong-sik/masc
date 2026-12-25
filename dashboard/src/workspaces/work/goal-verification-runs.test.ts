@@ -393,7 +393,7 @@ describe('Goals tab: a verdict reaches its run, and a Goal pages through its own
     const { runs, graphqlCalls } = await openTwoPages()
     expect(rowParts(within(runs).getAllByTestId('goal-verification-run')[2])).toEqual({
       runId: 'run-1',
-      status: '이 화면이 모르는 결과 (GoalVerificationOutcomeFuture)',
+      status: '알 수 없는 결과 (GoalVerificationOutcomeFuture)',
       line: 'verifier-a · runtime-x',
       note: '',
     })

@@ -504,8 +504,7 @@ describe('WikiTab body links', () => {
     expect(container.querySelector<HTMLInputElement>('input[aria-label="변경 메모"]')?.value).toBe('switch tab note')
     expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')?.value)
       .toBe('Edited body of page B')
-    expect(container.textContent).toContain('rev 1')
-    expect(container.textContent).toContain('sha-page-b-r')
+    expect(container.textContent).toContain('rev 1 · sha256 sha-page-b-r')
 
     // Saving uses original rev 1 / sha-page-b-rev1 so the intervening rev 2 surfaces as 409 conflict_cas.
     const saveBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]

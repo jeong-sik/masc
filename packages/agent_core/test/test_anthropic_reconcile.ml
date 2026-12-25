@@ -1,16 +1,12 @@
 (** End-to-end regression guard for the EndTurn + tool-block reconcile fix
     (agent-core boundary).
 
-    The pure [Stop_reason_wire.reconcile] / [of_finish] unit tests in
-    [lib/llm_provider/stop_reason_wire.ml] pin the typed function contract; this
-    test exercises the full integration path
+    [Test_stop_reason_wire] pins the pure [Stop_reason_wire.reconcile] and
+    [of_finish]; this test exercises the full integration path
     (JSON -> [Backend_anthropic.parse_response] ->
     [stop_reason_of_string] -> [has_tool_blocks] -> [reconcile])
     so a future regression in any of those wiring links — not just the typed
-    [reconcile] arm — is still caught. It is a standalone test, not an inline
-    [let%test] in [stop_reason_wire.ml], because [Backend_anthropic] already
-    depends on [Stop_reason_wire] and an inline test would form a module
-    dependency cycle.
+    [reconcile] arm — is still caught.
 
     Reverting the EndTurn-with-tool-blocks arm of [reconcile] (or breaking the
     [has_tool_blocks] predicate inside [Backend_anthropic.parse_response]) turns

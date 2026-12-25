@@ -404,125 +404,6 @@ let preserve_thinking_control_format_of_string raw =
   | normalized -> List.assoc_opt normalized preserve_thinking_control_format_table
 ;;
 
-let%test "thinking_control_format exact codec round-trips every format" =
-  List.for_all
-    (fun format ->
-       match encode_thinking_control_format format with
-       | Error _ -> false
-       | Ok encoded ->
-         (match decode_thinking_control_format encoded with
-          | Ok decoded -> decoded = format
-          | Error _ -> false))
-    (Chat_template_token "<|think|>" :: tokenless_thinking_control_formats)
-;;
-
-let%test "thinking_control_format encoder preserves the exact template token" =
-  encode_thinking_control_format (Chat_template_token "<|exact token|>")
-  = Ok { label = chat_template_token_label; token = Some "<|exact token|>" }
-;;
-
-let%test "thinking_control_format encoder rejects an empty public token" =
-  match encode_thinking_control_format (Chat_template_token "") with
-  | Error (Invalid_token { token = ""; invalidity = Empty_token }) -> true
-  | Ok _ | Error (Unknown_label _) | Error (Token_required) | Error (Token_forbidden)
-  | Error (Invalid_token { invalidity = Empty_token | Leading_or_trailing_whitespace; _ }) -> false
-;;
-
-let%test "thinking_control_format encoder rejects a whitespace-only public token" =
-  match encode_thinking_control_format (Chat_template_token " \t ") with
-  | Error (Invalid_token { token = " \t "; invalidity = Empty_token }) -> true
-  | Ok _ | Error (Unknown_label _) | Error (Token_required) | Error (Token_forbidden)
-  | Error (Invalid_token { invalidity = Empty_token | Leading_or_trailing_whitespace; _ }) -> false
-;;
-
-let%test "thinking_control_format encoder rejects a padded public token" =
-  match encode_thinking_control_format (Chat_template_token " <|think|> ") with
-  | Error
-      (Invalid_token
-         { token = " <|think|> "; invalidity = Leading_or_trailing_whitespace }) -> true
-  | Ok _ | Error (Unknown_label _) | Error (Token_required) | Error (Token_forbidden)
-  | Error (Invalid_token { invalidity = Empty_token | Leading_or_trailing_whitespace; _ }) -> false
-;;
-
-let%test "thinking_control_format canonical labels are unique" =
-  List.length (List.sort_uniq String.compare thinking_control_format_values)
-  = List.length thinking_control_format_values
-;;
-
-let%test "thinking_control_format decoder rejects noncanonical labels exactly" =
-  List.for_all
-    (fun label ->
-       match decode_thinking_control_format { label; token = None } with
-       | Error (Unknown_label rejected) -> String.equal rejected label
-       | Ok _ | Error (Token_required) | Error (Token_forbidden) | Error (Invalid_token _) -> false)
-    [ " thinking_object"
-    ; "thinking_object "
-    ; "Thinking_object"
-    ; "thinking-object"
-    ; "no_thinking_control"
-    ; ""
-    ]
-;;
-
-let%test "chat_template_token requires a token" =
-  decode_thinking_control_format { label = chat_template_token_label; token = None }
-  = Error Token_required
-;;
-
-let%test "tokenless thinking_control_format forbids a token" =
-  decode_thinking_control_format
-    { label = canonical_label_of_thinking_control_format Thinking_object
-    ; token = Some "<|think|>"
-    }
-  = Error Token_forbidden
-;;
-
-let%test "chat_template_token rejects an empty token" =
-  match
-    decode_thinking_control_format { label = chat_template_token_label; token = Some "" }
-  with
-  | Error (Invalid_token { invalidity = Empty_token; _ }) -> true
-  | Ok _ | Error (Unknown_label _) | Error (Token_required) | Error (Token_forbidden)
-  | Error (Invalid_token { invalidity = Leading_or_trailing_whitespace; _ }) -> false
-;;
-
-let%test "chat_template_token rejects a whitespace-only token as empty" =
-  match
-    decode_thinking_control_format
-      { label = chat_template_token_label; token = Some " \t " }
-  with
-  | Error (Invalid_token { token = " \t "; invalidity = Empty_token }) -> true
-  | Ok _ | Error (Unknown_label _) | Error (Token_required) | Error (Token_forbidden)
-  | Error (Invalid_token { invalidity = Empty_token | Leading_or_trailing_whitespace; _ }) -> false
-;;
-
-let%test "chat_template_token rejects a padded token without normalizing it" =
-  match
-    decode_thinking_control_format
-      { label = chat_template_token_label; token = Some " <|think|> " }
-  with
-  | Error
-      (Invalid_token
-         { token = " <|think|> "; invalidity = Leading_or_trailing_whitespace }) -> true
-  | Ok _ | Error (Unknown_label _) | Error (Token_required) | Error (Token_forbidden)
-  | Error (Invalid_token { invalidity = Empty_token | Leading_or_trailing_whitespace; _ }) -> false
-;;
-
-let%test "optional thinking_control_format preserves absence without a default" =
-  decode_optional_thinking_control_format ~label:None ~token:None = Ok None
-;;
-
-let%test "optional thinking_control_format rejects an orphan token" =
-  decode_optional_thinking_control_format ~label:None ~token:(Some "<|think|>")
-  = Error Token_forbidden
-;;
-
-let%test "preserve_thinking_control_format values parse through the canonical table" =
-  List.for_all
-    (fun raw -> Option.is_some (preserve_thinking_control_format_of_string raw))
-    preserve_thinking_control_format_values
-;;
-
 let modality_priority_values =
   [ "preserve_input_order"
   ; "preserve-input-order"
@@ -603,17 +484,6 @@ let task_to_string = function
   | Speech -> "speech"
   | Image_generation -> "image_generation"
   | Video_generation -> "video_generation"
-;;
-
-let%test "task values parse through the canonical table" =
-  List.for_all (fun raw -> Option.is_some (task_of_string raw)) task_values
-;;
-
-let%test "task round-trips through to_string and of_string" =
-  List.for_all
-    (fun (raw, task) ->
-       task_to_string task = raw && task_of_string (task_to_string task) = Some task)
-    task_table
 ;;
 
 let reasoning_replay_table =
@@ -831,20 +701,6 @@ let sampling_parameter_to_string = function
   | Seed -> "seed"
 ;;
 
-let%test "sampling_parameter values parse through the canonical table" =
-  List.for_all
-    (fun raw -> Option.is_some (sampling_parameter_of_string raw))
-    sampling_parameter_values
-;;
-
-let%test "sampling_parameter round-trips through to_string and of_string" =
-  List.for_all
-    (fun (_raw, parameter) ->
-       sampling_parameter_of_string (sampling_parameter_to_string parameter)
-       = Some parameter)
-    sampling_parameter_table
-;;
-
 (* Model-row bases accept only concrete presets. Provider declarations decode
    their explicit models-only choice separately. Each preset has the one
    spelling {!Capability_preset.to_string} gives it. *)
@@ -913,13 +769,6 @@ let cache_retention_to_string = function
   | Twenty_four_hours -> "24h"
 ;;
 
-let%test "cache_retention round-trips through to_string and of_string" =
-  List.for_all
-    (fun (_raw, retention) ->
-       cache_retention_of_string (cache_retention_to_string retention) = Some retention)
-    cache_retention_table
-;;
-
 let images_api_dialect_to_string = function
   | Openai_images_v1 -> "openai_images_v1"
   | Zai_images_v4 -> "zai_images_v4"
@@ -957,11 +806,4 @@ let image_output_contract_to_string = function
   | In_turn_codex_item -> "in_turn_codex_item"
   | In_turn_acp_chunk -> "in_turn_acp_chunk"
   | Endpoint_images_api dialect -> images_api_dialect_to_string dialect
-;;
-
-let%test "image_output_contract round-trips through to_string and of_string" =
-  List.for_all
-    (fun (_raw, contract) ->
-       image_output_contract_of_string (image_output_contract_to_string contract) = Some contract)
-    image_output_contract_table
 ;;

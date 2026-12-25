@@ -13,7 +13,3 @@ val bool_of_string : ?default:bool -> string -> bool
 
 (** Read [name] with [Sys.getenv_opt] and parse it with [bool_of_string]. *)
 val bool_env : ?default:bool -> string -> bool
-
-(** Temporarily set [name] while [f] runs, then restore the previous value, or
-    remove [name] when it had none. *)
-val with_env : string -> string -> (unit -> 'a) -> 'a

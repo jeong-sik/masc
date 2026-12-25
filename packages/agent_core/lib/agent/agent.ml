@@ -209,11 +209,8 @@ let validate_user_input ~input_metadata user_blocks =
 (** Per-turn timing observability helper. Emits one structured record
     per turn so operators diagnosing wall-clock timeouts can see
     whether time was spent on many moderate turns or a single
-    slow one.  Goes through {!Log.info} rather than [Printf.eprintf]
-    so [ppx_inline_test] does not capture the line as an unexpected
-    stderr diff (raw eprintf during tests makes CI fail even when every
-    test asserts green; see #799).  With no sink registered the record is
-    dropped without being allocated. *)
+    slow one.  With no {!Log} sink registered the record is dropped without
+    being allocated. *)
 let run_loop_turns_detailed
       ~sw
       ?clock

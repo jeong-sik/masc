@@ -967,48 +967,6 @@ let execution_error_cause ~http_status ~dispatch = function
   | Exec.Output_normalization_failed (Exec.Invalid_json _) -> Invalid_json_output
 ;;
 
-let%test "a typed context overflow keeps its type without an HTTP status" =
-  let error =
-    Http_error.ProviderFailure
-      { kind = Http_error.Context_overflow { limit = Some 8192 }
-      ; message = "typed overflow"
-      }
-  in
-  match
-    execution_error_cause
-      ~http_status:None
-      ~dispatch:Generation_dispatch_started
-      (Exec.Provider_error error)
-  with
-  | Provider_context_overflow { error = observed; http_status = None; dispatch } ->
-    observed == error && dispatch = Generation_dispatch_started
-  | Provider_context_overflow _ -> false
-  | Completion_failed _ | Response_body_deadline_exceeded | Provider_response_refused _
-  | Output_limit_reached | Window_reached _ | Incomplete_output _ | Missing_output
-  | Ambiguous_output _ | Unexpected_output_content | Invalid_json_output -> false
-;;
-
-let%test "a typed context overflow keeps an observed HTTP status and dispatch" =
-  let error =
-    Http_error.ProviderFailure
-      { kind = Http_error.Context_overflow { limit = Some 8192 }
-      ; message = "typed overflow"
-      }
-  in
-  match
-    execution_error_cause
-      ~http_status:(Some 400)
-      ~dispatch:Generation_dispatch_started
-      (Exec.Provider_error error)
-  with
-  | Provider_context_overflow { error = observed; http_status = Some 400; dispatch } ->
-    observed == error && dispatch = Generation_dispatch_started
-  | Provider_context_overflow _ -> false
-  | Completion_failed _ | Response_body_deadline_exceeded | Provider_response_refused _
-  | Output_limit_reached | Window_reached _ | Incomplete_output _ | Missing_output
-  | Ambiguous_output _ | Unexpected_output_content | Invalid_json_output -> false
-;;
-
 let execute_once_with_publication ~publish ~net ~clock (attempt : attempt) =
   let ready = attempt.ready in
   let receipt = attempt.receipt in

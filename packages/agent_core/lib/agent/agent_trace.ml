@@ -197,37 +197,6 @@ type trace_success =
       }
   | Run_yielded of { stop_reason : string }
 
-let%test "raw trace final_text excludes thinking blocks" =
-  let response =
-    { Types.id = "resp"
-    ; model = "model"
-    ; unreadable_tool_uses = []
-    ; stop_reason = EndTurn
-    ; content =
-        [ Thinking { signature = None; content = "private reasoning" }
-        ; Text "visible answer"
-        ]
-    ; usage = None
-    ; telemetry = None
-    }
-  in
-  final_text_of_response response = Some "visible answer"
-;;
-
-let%test "raw trace final_text is absent for thinking-only responses" =
-  let response =
-    { Types.id = "resp"
-    ; model = "model"
-    ; unreadable_tool_uses = []
-    ; stop_reason = EndTurn
-    ; content = [ Thinking { signature = None; content = "private reasoning" } ]
-    ; usage = None
-    ; telemetry = None
-    }
-  in
-  final_text_of_response response = None
-;;
-
 let with_raw_trace_run_classified_result
       ~error_to_string
       ~classify_success

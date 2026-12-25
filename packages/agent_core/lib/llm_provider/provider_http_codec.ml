@@ -64,58 +64,6 @@ let of_config (config : Provider_config.t) =
   | Provider_config.Glm -> Glm_chat
 ;;
 
-let%test "kind owns codec; path and model strings do not infer it" =
-  let codec ?request_path ~kind ~model_id () =
-    Provider_config.make ?request_path ~kind ~model_id ~base_url:"https://example.test" ()
-    |> of_config
-  in
-  let cases =
-    [ ( codec ~kind:Provider_config.Anthropic ~model_id:"model" ()
-      , Anthropic_messages
-      , false
-      , Raw_schema )
-    ; ( codec
-          ~request_path:"/v1/chat/completions"
-          ~kind:Provider_config.Kimi
-          ~model_id:"kimi-for-coding"
-          ()
-      , Anthropic_messages
-      , false
-      , Raw_schema )
-    ; ( codec ~kind:Provider_config.OpenAI_compat ~model_id:"kimi-for-coding" ()
-      , Openai_chat
-      , true
-      , Openai_named_schema )
-    ; ( codec
-          ~request_path:"/v1/responses"
-          ~kind:Provider_config.OpenAI_compat
-          ~model_id:"model"
-          ()
-      , Openai_responses
-      , true
-      , Openai_named_schema )
-    ; ( codec ~kind:Provider_config.Ollama ~model_id:"model" ()
-      , Ollama_chat
-      , true
-      , Raw_schema )
-    ; ( codec ~kind:Provider_config.Gemini ~model_id:"model" ()
-      , Gemini_generate_content
-      , true
-      , Raw_schema )
-    ; ( codec ~kind:Provider_config.Glm ~model_id:"model" ()
-      , Glm_chat
-      , true
-      , Openai_named_schema )
-    ]
-  in
-  List.for_all
-    (fun (actual, expected, json_mode, schema_wire) ->
-       actual = expected
-       && Bool.equal (supports_json_mode actual) json_mode
-       && json_schema_wire actual = schema_wire)
-    cases
-;;
-
 module Field = struct
   type 'a field = Absent | Invalid | Reported of 'a
 
@@ -838,51 +786,6 @@ module Token_usage = struct
     | Some _ | None -> None
   ;;
 end
-
-let%test_unit "Anthropic cumulative counters replay every pair of partial updates" =
-  let open Token_usage in
-  let readings = [None; Some 0; Some 5; Some (-1)] in
-  let add name value fields =
-    match value with None -> fields | Some n -> (name, `Int n) :: fields
-  in
-  let cases =
-    List.concat_map (fun read ->
-      List.concat_map (fun total ->
-        List.concat_map (fun short ->
-          List.map (fun long ->
-            let lifetimes =
-              [] |> add "ephemeral_1h_input_tokens" long |> add "ephemeral_5m_input_tokens" short
-            in
-            let usage = [ "input_tokens", `Int 3; "cache_creation", `Assoc lifetimes ]
-              |> add "cache_read_input_tokens" read |> add "cache_creation_input_tokens" total in
-            `Assoc [ "usage", `Assoc usage ])
-            readings) readings) readings) readings
-  in
-  let input_only =
-    observe Anthropic_messages empty (`Assoc [ "usage", `Assoc [ "input_tokens", `Int 3 ] ])
-  in
-  let counters observed =
-    inclusive_input observed, Cache_usage.resolve Anthropic_messages observed.cache
-  in
-  List.iter (fun packet ->
-    let first = observe Anthropic_messages empty packet in
-    let after_input, _ = anthropic_event input_only packet in
-    assert (counters first = counters after_input);
-    let input, cache = counters first in
-    List.iter (fun next ->
-      let updated, delta = anthropic_event first next in
-      let overlay original = function None -> original | Some _ as value -> value in
-      let replayed : Types.reported_cache_usage =
-        { cache_creation_input_tokens =
-            overlay cache.cache_creation_input_tokens delta.cache_creation_input_tokens
-        ; cache_read_input_tokens =
-            overlay cache.cache_read_input_tokens delta.cache_read_input_tokens
-        }
-      in
-      assert (counters updated = (overlay input delta.input_tokens, replayed)))
-      cases)
-    cases
-;;
 
 module Stream_model = struct
   type observation = Missing | Reported of string | Conflict

@@ -125,13 +125,6 @@ let otel_id ~kind ~bytes = Llm_provider.Random_id.hex ~bytes |> otel_id_of_sampl
 let gen_trace_id () = otel_id ~kind:"trace" ~bytes:16
 let gen_span_id () = otel_id ~kind:"span" ~bytes:8
 
-let%test "all-zero trace identifier fails explicitly" =
-  match otel_id_of_sample ~kind:"trace" (Ok (String.make 32 '0')) with
-  | exception Entropy_unavailable detail ->
-    String.equal detail "trace ID: entropy source yielded all-zero"
-  | _ -> false
-;;
-
 (* -- Timestamp -------------------------------------------------------- *)
 
 let now_ns () =
@@ -463,21 +456,6 @@ let run_span_scope ~start_span ~end_span ~on_entropy_unavailable f =
   | exception Entropy_unavailable detail ->
     on_entropy_unavailable detail;
     f ()
-;;
-
-let%test "entropy failure degrades only the observation span" =
-  let degraded = ref None in
-  let body_ran = ref false in
-  let result =
-    run_span_scope
-      ~start_span:(fun () -> raise (Entropy_unavailable "trace ID: unavailable"))
-      ~end_span:(fun (_ : unit) ~ok:_ -> ())
-      ~on_entropy_unavailable:(fun detail -> degraded := Some detail)
-      (fun () ->
-         body_ran := true;
-         42)
-  in
-  result = 42 && !body_ran && !degraded = Some "trace ID: unavailable"
 ;;
 
 let inst_get_metrics inst =

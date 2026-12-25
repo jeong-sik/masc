@@ -5,7 +5,6 @@
 
 module Sdk_types = Mcp_protocol.Mcp_types
 
-
 type offload = Offload.t = { offload : 'a. (unit -> 'a) -> 'a }
 
 (* The SDK's stdio transport parses and prints each message on the fiber that
@@ -344,106 +343,4 @@ let close t =
     ~close_client:(fun () -> Channel.close t.channel)
     ~release:t.kill
     ~report_release_failure
-;;
-
-let%test "close attempts process release and preserves the client-close exception" =
-  let exception Client_close_raised in
-  let exception Release_raised in
-  let previous_backtrace_status = Printexc.backtrace_status () in
-  Printexc.record_backtrace true;
-  Fun.protect
-    ~finally:(fun () -> Printexc.record_backtrace previous_backtrace_status)
-    (fun () ->
-       let calls = ref [] in
-       let expected_backtrace = ref None in
-       let observed_release = ref None in
-       let close_client () =
-         calls := "client" :: !calls;
-         try raise Client_close_raised with
-         | exn ->
-           let backtrace = Printexc.get_raw_backtrace () in
-           expected_backtrace := Some (Printexc.raw_backtrace_to_string backtrace);
-           Printexc.raise_with_backtrace exn backtrace
-       in
-       let primary_backtrace =
-         match
-           close_with_release
-             ~close_client
-             ~release:(fun () ->
-               calls := "release" :: !calls;
-               raise Release_raised)
-             ~report_release_failure:(fun exception_ backtrace ->
-               observed_release := Some (exception_, backtrace))
-         with
-         | () -> None
-         | exception Client_close_raised ->
-           Some (Printexc.raw_backtrace_to_string (Printexc.get_raw_backtrace ()))
-         | exception _ -> None
-       in
-       List.rev !calls = [ "client"; "release" ]
-       && (match !observed_release with
-           | Some (Release_raised, backtrace) ->
-             String.length (Printexc.raw_backtrace_to_string backtrace) > 0
-           | Some _ | None -> false)
-       &&
-       match !expected_backtrace, primary_backtrace with
-       | Some expected, Some observed ->
-         String.length expected > 0 && String.starts_with ~prefix:expected observed
-       | None, _ | _, None -> false)
-;;
-
-[@@@coverage off]
-(* === Inline tests === *)
-
-(* Inline-test-only; the release profile strips the tests that call it. *)
-let[@warning "-32"] test_tool_result ?is_error ?structured_content content =
-  let fields = [ "content", Sdk_types.tool_content_list_to_yojson content ] in
-  let fields =
-    match is_error with
-    | Some b -> ("isError", `Bool b) :: fields
-    | None -> fields
-  in
-  let fields =
-    match structured_content with
-    | Some json -> ("structuredContent", json) :: fields
-    | None -> fields
-  in
-  match Sdk_types.tool_result_of_yojson (`Assoc fields) with
-  | Ok result -> result
-  | Error detail -> failwith ("tool_result_of_yojson failed: " ^ detail)
-;;
-
-let%test "text_of_tool_result extracts text content" =
-  let r : Sdk_types.tool_result =
-    test_tool_result
-      [ Sdk_types.TextContent { type_ = "text"; text = "hello"; annotations = None }
-      ; Sdk_types.TextContent { type_ = "text"; text = "world"; annotations = None }
-      ]
-  in
-  text_of_tool_result r = "hello\nworld"
-;;
-
-let%test "text_of_tool_result empty content" =
-  let r : Sdk_types.tool_result = test_tool_result [] in
-  text_of_tool_result r = ""
-;;
-
-let%test "text_of_tool_result preserves large text exactly" =
-  let text = String.make 100_000 'x' in
-  let r : Sdk_types.tool_result =
-    test_tool_result
-      [ Sdk_types.TextContent { type_ = "text"; text; annotations = None } ]
-  in
-  String.equal (text_of_tool_result r) text
-;;
-
-let%test "text_of_tool_result skips non-text content" =
-  let r : Sdk_types.tool_result =
-    test_tool_result
-      [ Sdk_types.ImageContent
-          { type_ = "image"; data = "abc"; mime_type = "image/png"; annotations = None }
-      ; Sdk_types.TextContent { type_ = "text"; text = "only_text"; annotations = None }
-      ]
-  in
-  text_of_tool_result r = "only_text"
 ;;

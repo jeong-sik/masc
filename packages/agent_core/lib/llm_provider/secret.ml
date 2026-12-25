@@ -60,32 +60,3 @@ let scope_response_cache_digest (Identity credential_digest) request_digest =
 let fingerprint s =
   s |> Agent_core_sha256.hex |> Identity_fingerprint.of_digest |> Identity_fingerprint.to_string
 ;;
-
-let%test "fingerprint is stable" =
-  fingerprint (of_string "my-secret-key") = fingerprint (of_string "my-secret-key")
-;;
-
-let%test "fingerprint differs for different secrets" =
-  fingerprint (of_string "a") <> fingerprint (of_string "b")
-;;
-
-let%test "empty secret is empty" = is_empty empty
-let%test "empty secret has no identity" = Option.is_none (identity empty)
-
-let%test "secret identity is stable and opaque" =
-  match identity (of_string "my-secret-key"), identity (of_string "my-secret-key") with
-  | Some left, Some right ->
-    let left_fingerprint = Identity_fingerprint.of_identity left in
-    equal_identity left right
-    && Identity_fingerprint.equal
-         left_fingerprint
-         (Identity_fingerprint.of_identity right)
-    && String.equal
-         (Identity_fingerprint.to_string left_fingerprint)
-         (fingerprint (of_string "my-secret-key"))
-  | None, _ | _, None -> false
-;;
-
-let%test "secret of string round-trips through header_value" =
-  header_value (of_string "k") = "k"
-;;

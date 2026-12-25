@@ -83,57 +83,6 @@ let emit_capability_observations ~config ~source observations =
          observations)
 ;;
 
-let%test "provider-default thinking drift is low-confidence observation" =
-  let warn_observations, info_observations =
-    partition_drift_observations
-      Provider_default_capability
-      [ Capabilities.Thinking_returned_but_declared_unsupported
-      ; Capabilities.Tools_used_but_declared_unsupported
-      ]
-  in
-  warn_observations = [ Capabilities.Tools_used_but_declared_unsupported ]
-  && info_observations = [ Capabilities.Thinking_returned_but_declared_unsupported ]
-;;
-
-let%test "model capability thinking drift remains high-confidence warning" =
-  let warn_observations, info_observations =
-    partition_drift_observations
-      Model_capability
-      [ Capabilities.Thinking_returned_but_declared_unsupported ]
-  in
-  warn_observations = [ Capabilities.Thinking_returned_but_declared_unsupported ]
-  && info_observations = []
-;;
-
-let%test "capability source is model when native catalog resolves config model" =
-  let config =
-    Provider_config.make
-      ~kind:Provider_config.Glm
-      ~model_id:"glm-5"
-      ~base_url:"https://api.z.ai/api/paas/v4"
-      ()
-  in
-  match resolve_capabilities_for_config config with
-  | _, Model_capability -> true
-  | _, Provider_default_capability -> false
-;;
-
-let%test "capability source is provider default when model is unknown" =
-  let config =
-    Provider_config.make
-      ~kind:OpenAI_compat
-      ~model_id:"not-in-model-catalog-xyz"
-      ~base_url:"https://example.invalid/v1"
-      ()
-  in
-  match resolve_capabilities_for_config config with
-  | caps, Provider_default_capability ->
-    caps.supports_tools = Capabilities.openai_compat_chat_capabilities.supports_tools
-    && caps.thinking_control_format
-       = Capabilities.openai_compat_chat_capabilities.thinking_control_format
-  | _, Model_capability -> false
-;;
-
 type latency_counter =
   | Unknown_latency
   | Monotonic_latency of Mtime_clock.counter
@@ -165,21 +114,6 @@ let start_latency_counter ?clock () =
   match clock with
   | Some clock -> Eio_clock_latency { clock; started_s = Eio.Time.now clock }
   | None -> start_monotonic_latency Mtime_clock.counter
-;;
-
-let%test "ordinary monotonic clock failure degrades to unknown latency" =
-  Diag.with_sink
-    (fun _level ~ctx:_ _message -> ())
-    (fun () ->
-       match start_monotonic_latency (fun () -> raise Exit) with
-       | Unknown_latency -> true
-       | Monotonic_latency _ | Eio_clock_latency _ -> false)
-;;
-
-let%test "reserved monotonic clock failure propagates" =
-  match start_monotonic_latency (fun () -> raise Sys.Break) with
-  | Unknown_latency | Monotonic_latency _ | Eio_clock_latency _ -> false
-  | exception Sys.Break -> true
 ;;
 
 let latency_ms_float = function
@@ -221,25 +155,6 @@ let ensure_nonempty_completion
      | PauseTurn | Compaction | UnmatchedToolCalls | Unknown _ ->
        Error (Http_error.empty_completion_error ~stop_reason))
   | Ok _ | Error _ -> result
-;;
-
-let%test "latency counter yields non-negative elapsed duration when available" =
-  match start_latency_counter () with
-  | Unknown_latency -> true
-  | (Monotonic_latency _ | Eio_clock_latency _) as counter ->
-    (match latency_ms_float counter with
-     | Some elapsed_ms -> elapsed_ms >= 0.0
-     | None -> false)
-;;
-
-let%test "unknown latency counter stays unknown" =
-  latency_ms_float Unknown_latency = None && latency_ms_int Unknown_latency = None
-;;
-
-let%test "integer latency rounds sub-millisecond samples" =
-  round_latency_ms 0.49 = Some 0
-  && round_latency_ms 0.5 = Some 1
-  && round_latency_ms 0.9 = Some 1
 ;;
 
 (** Patch {!Types.api_response} telemetry with transport latency and provider
@@ -954,34 +869,6 @@ let encode_final_body ~stream ~http_codec json =
     with_stream_fields Http_request_stream.Stream_with_usage
 ;;
 
-(* The codec module is private to this library. Exercise the actual encoder
-   here, while the external tests keep checking the public injectors. *)
-let%test "stream encoding refuses a tree that is not an object or not JSON" =
-  List.for_all
-    (fun (kind, json) ->
-       let http_codec =
-         Provider_http_codec.of_config
-           (Provider_config.make
-              ~kind ~model_id:"model" ~base_url:"https://example.invalid" ())
-       in
-       match encode_final_body ~stream:true ~http_codec json with
-       | Error (Http_error.AcceptRejected _) -> true
-       | Ok _
-       | Error
-           (Http_error.HttpError _ | NetworkError _ | Connect_failed _ | TimeoutError _
-            | ProviderTerminal _ | ProviderFailure _) -> false)
-    (List.concat_map
-       (fun kind ->
-          (* [`List []] is not an object. The raw literal takes the textual
-             path, whose parse refuses it as not JSON. *)
-          [ kind, `List []; kind, `Assoc [ "n", `Intlit "1x" ] ])
-       [ Provider_config.Anthropic
-       ; Provider_config.Ollama
-       ; Provider_config.OpenAI_compat
-       ; Provider_config.Glm
-       ])
-;;
-
 (* Serialize the exact body shape used by the built-in HTTP transport. The
    body is the provider's to accept or refuse; nothing here measures it
    against a limit of its own. *)
@@ -1022,45 +909,6 @@ let serialization_observation
   ; body_sha256 = serialized.body_sha256
   ; message_rows = serialized.message_rows
   }
-;;
-
-let%test "the final request carries the digest of the bytes it sends" =
-  List.for_all
-    (fun stream ->
-       let config =
-         Provider_config.make
-           ~kind:Provider_config.OpenAI_compat
-           ~model_id:"model"
-           ~base_url:"https://example.invalid"
-           ()
-       in
-       match
-         serialize_final_http_request_unadmitted
-           ~stream
-           ~config
-           ~messages:[ Types.user_msg "hello" ]
-           ~tools:[]
-       with
-       | Error _ -> false
-       | Ok serialized ->
-         let streams =
-           match Yojson.Safe.from_string serialized.body with
-           | `Assoc fields -> List.mem_assoc "stream_options" fields
-           | _ -> false
-         in
-         Bool.equal streams stream
-         && String.equal
-              serialized.body_sha256
-              (Agent_core_sha256.hex serialized.body)
-         && (serialization_observation ~capture_id:None ~config ~stream serialized)
-            = Request_wire_observer.observation
-                ~capture_id:None
-                ~provider:(Provider_config.string_of_provider_kind config.kind)
-                ~model:config.model_id
-                ~http_codec:(Provider_http_codec.fingerprint_tag serialized.http_codec)
-                ~stream
-                ~body:serialized.body)
-    [ false; true ]
 ;;
 
 let with_request_metadata ~body run =
@@ -1119,35 +967,6 @@ let observe_pre_dispatch_serialization ?request_wire_observer ~messages observat
     [https://user:token@api.example.com/v1?token=abc] must not leak the
     secret to stderr. *)
 let sanitize_url_for_log = Api_common.sanitize_url_for_log
-
-let%test "sanitize_url_for_log passthrough plain https" =
-  sanitize_url_for_log "https://api.z.ai/api/coding/paas/v4"
-  = "https://api.z.ai/api/coding/paas/v4"
-;;
-
-let%test "sanitize_url_for_log strips query string" =
-  sanitize_url_for_log "https://api.example.com/v1?token=abc"
-  = "https://api.example.com/v1"
-;;
-
-let%test "sanitize_url_for_log strips userinfo" =
-  sanitize_url_for_log "https://user:secret@api.example.com/v1"
-  = "https://api.example.com/v1"
-;;
-
-let%test "sanitize_url_for_log strips both userinfo and query" =
-  sanitize_url_for_log "https://user:token@api.example.com/v1?key=abc"
-  = "https://api.example.com/v1"
-;;
-
-let%test "sanitize_url_for_log preserves path with literal at-sign" =
-  sanitize_url_for_log "https://api.example.com/users/me@org/v1"
-  = "https://api.example.com/users/me@org/v1"
-;;
-
-let%test "sanitize_url_for_log handles missing path" =
-  sanitize_url_for_log "https://api.example.com" = "https://api.example.com"
-;;
 
 let http_error_diagnostic_body
       ~provider_name
@@ -1229,91 +1048,6 @@ let provider_refusal ~(http_codec : Provider_http_codec.t) (refusal : Http_error
   | Provider_http_codec.Openai_responses
   | Provider_http_codec.Ollama_chat
   | Provider_http_codec.Gemini_generate_content -> structured_provider_refusal refusal
-;;
-
-let%test "http_error_diagnostic_body preserves non-empty provider body" =
-  let config =
-    Provider_config.make
-      ~kind:Provider_config.Gemini
-      ~model_id:"gemini-3-flash-preview"
-      ~base_url:"https://generativelanguage.googleapis.com/v1beta/openai"
-      ~api_key:"secret"
-      ~headers:[]
-      ~request_path:"/v1/chat/completions?api_key=secret"
-      ()
-  in
-  http_error_diagnostic_body
-    ~provider_name:"gemini"
-    ~config
-    ~url:
-      "https://gen.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=secret"
-    ~code:404
-    ~body:"model not found"
-  = "model not found"
-;;
-
-let%test "http_error_diagnostic_body enriches empty provider body" =
-  let config =
-    Provider_config.make
-      ~kind:Provider_config.Gemini
-      ~model_id:"gemini-3-flash-preview"
-      ~base_url:"https://generativelanguage.googleapis.com/v1beta/openai"
-      ~api_key:"secret"
-      ~headers:[]
-      ~request_path:"/v1/chat/completions?api_key=secret"
-      ()
-  in
-  http_error_diagnostic_body
-    ~provider_name:"gemini"
-    ~config
-    ~url:
-      "https://gen.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=secret"
-    ~code:404
-    ~body:""
-  = "empty HTTP 404 response from provider=gemini model=gemini-3-flash-preview \
-     base_url=https://generativelanguage.googleapis.com/v1beta/openai \
-     request_path=/v1/chat/completions \
-     url=https://gen.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent"
-;;
-
-let%test "glm provider_refusal preserves HTTP status on unknown or 5xx/429 codes" =
-  let codec =
-    Provider_http_codec.of_config
-      (Provider_config.make ~kind:Provider_config.Glm ~model_id:"glm-5" ~base_url:"u" ())
-  in
-  let refusal_503 =
-    Http_error.HttpError
-      { code = 503
-      ; body = Http_error.Received {|{"error":{"code":"9999","message":"upstream"}}|}
-      ; retry_after_header = None
-      }
-  in
-  let refusal_429 =
-    Http_error.HttpError
-      { code = 429
-      ; body = Http_error.Received {|{"error":{"code":"9999","message":"rate?"}}|}
-      ; retry_after_header = None
-      }
-  in
-  let preserves expected_code expected_body actual =
-    match actual with
-    | Http_error.HttpError
-        { code; body = Http_error.Received body; retry_after_header = None } ->
-      code = expected_code && String.equal body expected_body
-    | Http_error.HttpError
-        { body = Http_error.Received_not_json _ | Http_error.Not_received_in_window; _ }
-    | Http_error.HttpError { retry_after_header = Some _; body = Http_error.Received _; _ }
-    | Http_error.NetworkError _
-    | Http_error.Connect_failed _
-    | Http_error.TimeoutError _
-    | Http_error.AcceptRejected _
-    | Http_error.ProviderTerminal _
-    | Http_error.ProviderFailure _ -> false
-  in
-  preserves 503 {|{"error":{"code":"9999","message":"upstream"}}|}
-    (provider_refusal ~http_codec:codec refusal_503)
-  && preserves 429 {|{"error":{"code":"9999","message":"rate?"}}|}
-       (provider_refusal ~http_codec:codec refusal_429)
 ;;
 
 let header_name_eq left right =

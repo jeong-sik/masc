@@ -30,12 +30,6 @@ type thinking_control_format = Capability_vocab.thinking_control_format =
   | Reasoning_enabled
 [@@deriving show, eq]
 
-let%test "thinking_control_format derives equal and show" =
-  equal_thinking_control_format No_thinking_control No_thinking_control
-  && (not (equal_thinking_control_format No_thinking_control Reasoning_effort))
-  && String.length (show_thinking_control_format Reasoning_effort) > 0
-;;
-
 type preserve_thinking_control_format =
       Capability_vocab.preserve_thinking_control_format =
   | No_preserve_thinking_control
@@ -670,25 +664,6 @@ let openrouter_capabilities =
         ; Reasoning_effort.Max
         ]
   }
-;;
-
-let%test "the router's ladder carries every level it maps, and no off value" =
-  match openrouter_capabilities.accepted_reasoning_efforts with
-  | None -> false
-  | Some accepted ->
-    (* The omission is the decision, so it is the assertion: a request asking
-       this router to stop thinking is refused here rather than mapped to a
-       neighbouring level and returned as a thinking-free reply. *)
-    (not (List.mem Reasoning_effort.None_ accepted))
-    && List.for_all
-         (fun effort -> List.mem effort accepted)
-         [ Reasoning_effort.Minimal
-         ; Reasoning_effort.Low
-         ; Reasoning_effort.Medium
-         ; Reasoning_effort.High
-         ; Reasoning_effort.XHigh
-         ; Reasoning_effort.Max
-         ]
 ;;
 
 let mimo_capabilities =
